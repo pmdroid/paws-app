@@ -264,7 +264,7 @@ export function telemetryRows(
         owner,
         ok: false,
         detail: input.error,
-        fix: "Check the endpoint and header on Workspace › Telemetry.",
+        fix: "Check the address and the header on the plugin's page under Workspace › Plugins.",
       },
     ];
   const failures = input.signals.reduce((sum, signal) => sum + signal.failuresLastHour, 0);

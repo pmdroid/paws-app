@@ -511,6 +511,57 @@ test("Paws starts with an installed agent package", async () => {
   }
 });
 
+test("saved OpenTelemetry settings take effect in the running Paws", async () => {
+  const home = await migratedHome();
+  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  await withHomeStore(home, (db) => installPackagedPlugin(db, "opentelemetry"));
+  const received: string[] = [];
+  const collector = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(request) {
+      received.push(new URL(request.url).pathname);
+      return new Response(new Uint8Array(), {
+        headers: { "content-type": request.headers.get("content-type")! },
+      });
+    },
+  });
+  cleanups.push(() => collector.stop(true));
+  const paws = await startPaws(localEnv(home));
+  try {
+    const { request } = await openLocalPaws(paws.server);
+    const path = "/api/settings/plugins";
+    const id = "exporter:opentelemetry";
+    const send = async (method: string, to: string, body: object) => {
+      const headers = { "content-type": "application/json" };
+      const response = await request(to, { method, headers, body: JSON.stringify(body) });
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const entry = async () => {
+      const { entries } = (await (await request(path)).json()) as {
+        entries: { id: string; revision: number; defaults: object; status: { facts: object[] } }[];
+      };
+      return entries.find((one) => one.id === id)!;
+    };
+    const { revision, defaults, status } = await entry();
+    expect(status.facts).toEqual([]);
+    const values = { ...defaults, enabled: true, endpoint: collector.url.origin };
+    expect(
+      await send("POST", `${path}/actions`, { pluginId: id, action: "test", values }),
+    ).toMatchObject({ result: { state: "working" } });
+    expect(received).toEqual(["/v1/metrics"]);
+    expect((await entry()).status.facts).toEqual([]);
+    await send("PUT", path, { id, expectedRevision: revision, values });
+    expect((await entry()).status.facts).toMatchObject([
+      { name: "Metrics" },
+      { name: "Alerts and item updates" },
+    ]);
+  } finally {
+    await paws.stop();
+  }
+});
+
 test("a plugin that doesn't run keeps its page: its reason, its values and its log", async () => {
   const home = await migratedHome();
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));

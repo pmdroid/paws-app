@@ -131,10 +131,6 @@ import {
   handleStorageSettingsRequest,
   STORAGE_CHECK_PATH,
   STORAGE_SETTINGS_PATH,
-  handleTelemetrySettingsRequest,
-  TELEMETRY_CHECK_PATH,
-  TELEMETRY_SETTINGS_PATH,
-  type TelemetrySettingsOptions,
   handleStorageUsageRequest,
   handleMetricsRequest,
   METRICS_STAGES_PATH,
@@ -252,7 +248,6 @@ export type ServerOptions = {
     sessionIds: readonly string[],
   ) => Promise<Response | null>;
   storageUsage?: StorageUsageSettingsOptions["usage"];
-  telemetry?: TelemetrySettingsOptions["telemetry"];
   probeCollection?: (
     request: Request,
     context: { csrfToken: string; workspaceId: string } & {
@@ -581,7 +576,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           installedAgents: options.installedAgents,
           ...(options.runnerControl ? { runnerControl: options.runnerControl } : {}),
           ...(options.storageUsage ? { storageUsage: options.storageUsage } : {}),
-          ...(options.telemetry ? { telemetry: options.telemetry } : {}),
           ...(options.vmProviderChecks ? { vmProviderChecks: options.vmProviderChecks } : {}),
           ...(options.vmPluginCatalogue ? { vmPluginCatalogue: options.vmPluginCatalogue } : {}),
           ...(options.doctor ? { doctor: options.doctor } : {}),
@@ -720,7 +714,6 @@ type Secrets = {
   installedAgents?: ServerOptions["installedAgents"];
   runnerControl?: ServerOptions["runnerControl"];
   storageUsage?: ServerOptions["storageUsage"];
-  telemetry?: ServerOptions["telemetry"];
   probeCollection?: ServerOptions["probeCollection"];
   vmProviderChecks?: ServerOptions["vmProviderChecks"];
   vmPluginCatalogue?: ServerOptions["vmPluginCatalogue"];
@@ -1340,29 +1333,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
       })) ?? Response.json({ error: "Not found" }, { status: 404 })
     );
-  }
-  if (
-    (path === TELEMETRY_SETTINGS_PATH || path === TELEMETRY_CHECK_PATH) &&
-    secrets.store &&
-    secrets.telemetry
-  ) {
-    const store = secrets.store;
-    return (await handleTelemetrySettingsRequest(request, {
-      home: loadRuntime(secrets.statusEnv ?? process.env).env.home,
-      store,
-      telemetry: secrets.telemetry,
-      csrfToken,
-      ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
   }
   if (path === "/api/costs" && secrets.costs) return secrets.costs(request, principal);
   if (path === ALERTS_PATH && secrets.store) {

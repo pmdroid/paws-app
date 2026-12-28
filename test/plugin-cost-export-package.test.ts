@@ -74,7 +74,7 @@ test("a broken export package never runs, and the last one installed runs", asyn
   const start = () => startInstalledPlugins({ store: db, folder: home, off: false });
   await storeExporter(db, "@acme/broken", "broken", {});
   await storeExporter(db, "@acme/monitor", "monitor", {
-    part: "monitoring: { check() {}, open() {} }",
+    part: "monitoring: { open() {} }",
   });
   const installed = await start();
   expect(costExporter(installed)).toBeNull();

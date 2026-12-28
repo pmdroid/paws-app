@@ -1,4 +1,4 @@
-import { createNetworkHost, pluginButtonsOf } from "./settings";
+import { createNetworkHost, pluginButtonsOf, readInstallationPlugin } from "./settings";
 import { createExtensions } from "./extensions";
 import {
   createIssueVmBootstrap,
@@ -407,8 +407,7 @@ import {
   createTelemetry,
   exportItemTraces,
   itemTransitionLogs,
-  readTelemetrySettings,
-  telemetryHeader,
+  telemetryFacts,
 } from "./telemetry";
 import { handleVmHostRunnerRequest } from "./vm-hosts";
 import { sweepTemporaryFiles } from "./storage-cleanup";
@@ -1190,11 +1189,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         (await costExportEnabled(store, paths.home))
       )
         used.push("parquet");
-      if (
-        (monitoring?.definition.name ?? "opentelemetry") === "opentelemetry" &&
-        (await readTelemetrySettings(store)).enabled
-      )
-        used.push("opentelemetry");
       return used;
     },
   });
@@ -1380,8 +1374,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     instanceId: instance.id,
     exporter: monitoring,
   });
-  await telemetry.apply(await readTelemetrySettings(store), telemetryHeader.read(paths.home));
-  refreshTelemetry = () => telemetry.refresh(store, paths.home);
+  if (monitoring)
+    refreshTelemetry = () =>
+      telemetry.refresh(store, () =>
+        readInstallationPlugin(store, paths.secretsDir, monitoring.definition),
+      );
+  await refreshTelemetry?.().catch((error: unknown) =>
+    journalCaught(error, "index.startPaws.telemetry", null),
+  );
   const stopTelemetry = () => {
     refreshTelemetry = undefined;
     return telemetry.shutdown();
@@ -1975,7 +1975,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         : {}),
       role: runtime.role,
       storageUsage,
-      telemetry,
       deployLag,
       costs: createCostsHandler(store),
       costExportStorage: s3,
@@ -2046,7 +2045,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             const status = telemetry.status();
             rows.push(
               ...telemetryRows(`exporter:${monitoring.definition.name}`, {
-                enabled: (await readTelemetrySettings(store)).enabled,
+                enabled: telemetry.settings().enabled,
                 error: status.error,
                 signals: [status.metrics, status.logs, status.traces],
               }),
@@ -2415,7 +2414,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               }
             : {}),
           checks: new Map([...extensions.checks, ...(options?.pluginChecks ?? [])]),
-          saved: () => doctorCache.forget(),
+          saved: async (id) => {
+            doctorCache.forget();
+            if (monitoring && id === `exporter:${monitoring.definition.name}`)
+              await refreshTelemetry?.().catch((error: unknown) =>
+                journalCaught(error, "index.savedTelemetry", null),
+              );
+          },
           actions: pluginButtonsOf([
             ...(installedPlugins.extensions ?? []),
             ...(installedPlugins.networks ?? []),
@@ -2424,6 +2429,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ...installedVms,
             ...installedAgents(),
             issueTracker,
+            ...installedPlugins.exporters,
+            ...(monitoring
+              ? [
+                  {
+                    definition: monitoring.definition,
+                    runAction: monitoring.runAction,
+                    settingsStatus: async () => ({ facts: telemetryFacts(telemetry) }),
+                  },
+                ]
+              : []),
           ]),
           addresses: async (workspaceId, id) => {
             const [kind, name] = id.split(":");

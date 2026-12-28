@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { boatVmDefinition } from "../../packages/plugin-boat/src/plugin";
 import { hetznerVmDefinition } from "../../packages/plugin-hetzner/src/plugin";
+import { settings as openTelemetry } from "../../packages/plugin-opentelemetry/src/settings";
 import { pluginEntry, SCREEN_NOW, statusApi, type Screen } from "./screen";
 import { boat, hetzner, providers, rejected } from "./workspace-runner-vms";
 
@@ -122,6 +123,22 @@ const hetznerEntry = pluginEntry(
   { id: "hetzner", label: "Hetzner Cloud", settings: hetznerVmDefinition.settings! },
   { secrets: hetznerVmDefinition.settings!.secrets },
 );
+const openTelemetryEntry = pluginEntry(
+  { id: "opentelemetry", label: "OpenTelemetry", settings: openTelemetry },
+  {
+    id: "exporter:opentelemetry",
+    workspace: { enabled: true, endpoint: "https://otel.example.com", environment: "production" },
+    bindings: openTelemetry.secrets!.map((slot) => ({ ...slot, version: 1 })),
+    actions: openTelemetry.actions,
+    presets: openTelemetry.presets,
+    status: {
+      facts: [
+        { name: "Metrics", text: "Last sent at 2026-10-09T22:14:00.000Z" },
+        { name: "Alerts and item updates", text: "Nothing sent yet" },
+      ],
+    },
+  },
+);
 const FOLDER = {
   schemaVersion: 1,
   scope: "workspace",
@@ -188,6 +205,7 @@ const list = {
     }),
     boatEntry,
     hetznerEntry,
+    openTelemetryEntry,
     ...listed,
   ],
 };
@@ -405,6 +423,13 @@ export default [
     path: pageOf("hetzner"),
     widths: [1440, 390],
     ready: "#plugin-page [aria-label=Location]",
+    api,
+  },
+  {
+    name: "workspace-plugin-opentelemetry",
+    path: `${path}/exporter/opentelemetry`,
+    widths: [1440, 390],
+    ready: "#plugin-page [aria-label=Address]",
     api,
   },
 ] satisfies Screen[];

@@ -159,9 +159,7 @@ export async function startPlugin(
     // Security: The extension becomes part of the storage key.
     if (costs && !/^[a-z0-9]{1,20}$/.test(String(costs.extension ?? "")))
       missing.push("costs.extension");
-    for (const method of ["open", "check"])
-      if (monitoring && typeof monitoring[method] !== "function")
-        missing.push("monitoring." + method);
+    if (monitoring && typeof monitoring.open !== "function") missing.push("monitoring.open");
   }
   if (missing.length)
     throw new PluginPackageError(`The plugin is incomplete. Missing: ${missing.join(", ")}.`);

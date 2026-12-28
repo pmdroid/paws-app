@@ -39,6 +39,7 @@ export {
   type PluginActionContext,
   type PluginActionResult,
   type PluginActions,
+  type PluginFact,
   type PluginSettingsStatus,
   type ConnectedApp,
   type JsonValue,
