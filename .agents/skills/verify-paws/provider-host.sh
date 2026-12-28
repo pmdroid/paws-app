@@ -6,12 +6,13 @@ test ! -e /var/lib/paws-runner/issue-vms
 stage=setup
 trap 'echo "PAWS failed-$stage-$LINENO" >/dev/ttyS1' ERR
 cd /root/provider
-install -m 755 vm.sh /usr/local/sbin/paws-issue-vm
-install -m 755 disk.sh /usr/local/sbin/paws-issue-vm-disk
+install -D -m 755 vm.sh /opt/paws-runner/deploy/issue-vm/vm.sh
+install -m 755 disk.sh /opt/paws-runner/deploy/issue-vm/disk.sh
+install -D -m 644 /dev/null /etc/paws-runner/vm-host
 install -m 755 mcopy /usr/local/bin/mcopy
 install -m 755 bun /usr/local/bin/bun
-install -D -m 755 cloud-hypervisor /usr/local/lib/paws-issue-vm/cloud-hypervisor
-install -m 644 firmware.fd /usr/local/lib/paws-issue-vm
+install -D -m 755 cloud-hypervisor /var/lib/paws-issue-vm/host/cloud-hypervisor
+install -m 644 firmware.fd /var/lib/paws-issue-vm/host
 install -m 644 *.service /etc/systemd/system
 install -D -m 644 issue-vm-network.py /opt/paws-runner/deploy/linux/issue-vm-network.py
 install -m 644 host.js /opt/host.js
@@ -26,7 +27,7 @@ echo 'PAWS pool' >/dev/ttyS1
 stage=pool
 mkdir /var/tmp/guest
 tar -xf /dev/vdc -C /var/tmp/guest
-/usr/local/sbin/paws-issue-vm-disk init 64 /var/tmp/guest/*.raw
+/opt/paws-runner/deploy/issue-vm/disk.sh init 64 /var/tmp/guest/*.raw
 systemctl start paws-issue-vm-pool.service
 stage=host
 echo 'PAWS host' >/dev/ttyS1

@@ -91,7 +91,7 @@ def assert_installed(version, role):
     launched = subprocess.run([str(runner), "runner", "unknown"], env=installer.release.COMMAND_ENV, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
     if launched.returncode != 1 or launched.stderr.decode().strip() != "Runner command failed. Check the service identity, configuration and enrollment.":
         raise RuntimeError("Runner launcher did not start the runner: " + launched.stderr.decode()[-400:])
-    for name in installer.release.ASSETS:
+    for name in installer.release.ASSETS | installer.release.VM_HOST_ASSETS:
         if name.endswith((".service", ".path")):
             unit = pathlib.Path("/usr/lib/systemd/system") / name
             if unit.stat().st_uid != 0 or unit.stat().st_mode & 0o7777 != 0o644:
@@ -103,6 +103,11 @@ def assert_installed(version, role):
     rule = pathlib.Path("/etc/polkit-1/rules.d/50-paws-runner.rules")
     if rule.exists() != (role == "issue-vm"):
         raise RuntimeError(f"The agent polkit rule is wrong for a {role}")
+    for name in ("paws-issue-vm.polkit", "paws-issue-vm-disk.polkit", "paws-issue-vm.sysusers"):
+        if installer.ROLE_FILES[name].exists() != (role == "vm-host"):
+            raise RuntimeError(f"{installer.ROLE_FILES[name]} is wrong for a {role}")
+    if not os.access(base / "deploy/issue-vm/vm.sh", os.X_OK):
+        raise RuntimeError("The package did not put vm.sh in place")
     account = pwd.getpwnam("paws-runner")
     if account.pw_uid == 0 or "paws-agent" in [entry.pw_name for entry in pwd.getpwall()]:
         raise RuntimeError("The host needs one service account")

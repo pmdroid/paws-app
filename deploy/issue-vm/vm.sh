@@ -2,7 +2,7 @@
 set -euo pipefail
 export LC_ALL=C
 
-lib=${PAWS_ISSUE_VM_LIB:-/usr/local/lib/paws-issue-vm}
+lib=${PAWS_ISSUE_VM_LIB:-/var/lib/paws-issue-vm/host}
 state=${PAWS_ISSUE_VM_STATE:-/var/lib/paws-issue-vm-state}
 dev=${PAWS_ISSUE_VM_DEV:-/dev/paws-issue-vms}
 enroll=${PAWS_ISSUE_VM_ENROLL:-/var/lib/paws-runner/issue-vm-enroll}

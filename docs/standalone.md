@@ -79,28 +79,17 @@ bun --env-file="$HOME/paws.env" run paws
 
 Open `http://127.0.0.1:8787`. An empty Paws opens on **New work** without asking for an account. To restart Paws, select **Restart Paws** under **Workspace › Plugins**, or stop it with Ctrl+C and run the same command. After you change `~/paws.env`, use Ctrl+C. Everything it stores is in `~/.paws`, so back that folder up while Paws is stopped.
 
-## Build the base disk
-
-Every issue VM starts from this disk. The build takes a while and downloads Ubuntu packages:
-
-```sh
-sudo PAWS_IMAGE_FILES=/srv/paws-files deploy/issue-vm/base-disk.sh build --out /var/lib/paws-issue-vm
-sudo PAWS_IMAGE_FILES=/srv/paws-files deploy/issue-vm/base-disk.sh check /var/lib/paws-issue-vm/paws-issue-vm-*.raw
-```
-
-If the computer runs Docker, let its firewall forward `pawsimg0` first ([Build](../deploy/issue-vm/README.md#build)).
-
 ## Add this computer as the machine
 
 1. In Paws, open **Runners**, select **Add a machine**, enter a name and the size of each VM, then select **Create command**.
 2. Run the command on this computer within ten minutes. It installs the newest runner from `https://get.paws.boo` and connects it.
-3. Set up the disks and the VMs as root, as [Disks](../deploy/issue-vm/README.md#disks) and [VMs](../deploy/issue-vm/README.md#vms) describe, with the base disk you built and `150` GB for the pool. The pool file only takes the space it uses.
-4. Restart the runner, so that it finds the VM setup:
+3. Make this computer a VM host, with `150` GB for the disk pool. The pool file only takes the space it uses. This builds the base disk that every issue VM starts from, which takes a while and downloads Ubuntu packages, and restarts the runner. If the computer runs Docker, let its firewall forward `pawsimg0` first ([Build](../deploy/issue-vm/README.md#build)).
 
    ```sh
-   sudo systemctl restart paws-runner.service
+   sudo PAWS_IMAGE_FILES=/srv/paws-files /opt/paws-runner/bin/paws-runner runner vm-host init --build --disk-gb 150
    ```
 
+4. Set up the host network for the issue VMs, as the line that `vm-host init` prints says.
 5. In **Runners**, select **Refresh runners**, then **Turn on**. A new machine stays paused until you do.
 
 Keep Paws and the runner on releases that belong together. A Paws that is newer than the newest runner in the package repository can fail at step 2 with apt's `Conflicting values set for option Signed-By`. When you publish your own releases, publish the runner before the dashboard, or together with it.
@@ -304,8 +293,8 @@ Use this list on a clean computer, before you rely on an installation or after a
    `curl -I https://github.com` and `curl -I https://api.linear.app` must both fail now, and `curl -fI https://get.paws.boo/apt/paws.gpg` must work.
 
 2. **Open Paws without an account.** [Make the certificate](#make-a-certificate-for-the-issue-vms) and [start Paws](#start-paws) with a new `~/.paws`, adding `2>&1 | tee ~/paws.log` to the start command. The dashboard opens on **New work** and never asks who you are.
-3. **Build the base disk.** Both commands in [Build the base disk](#build-the-base-disk) finish without an error.
-4. **Add the machine.** After [Add this computer as the machine](#add-this-computer-as-the-machine), **Runners** shows it online and turned on.
+3. **Add the machine.** After [Add this computer as the machine](#add-this-computer-as-the-machine), **Runners** shows it online and turned on.
+4. **Check the VM host.** `sudo /opt/paws-runner/bin/paws-runner runner vm-host status` shows the marker, `/dev/kvm`, no missing tools, the hypervisor and firmware that match their pins, and a pool that exists and whose unit is enabled and active.
 5. **Install and sign in one agent.** Only one account is listed in **Settings › Agent accounts**. Then run `sudo nft list table inet paws_offline` and note the three counters.
 6. **Run two changes at once.** Make a new Git folder for this check, with the two files that [Work on a folder](#work-on-a-folder-of-this-computer) asks for, and add it under **New work**. Start two small changes on it: "Add hello.txt with a greeting" and "Add countries.csv with the ten largest countries and their area". `systemctl list-units 'paws-issue-vm@*'` shows two VMs, and each work ends with its change on its page.
 7. **Look at both again after a restart.** Restart Paws. The pages show the same changes, at the same commits, and the transcript of each work still opens.

@@ -1,20 +1,38 @@
-# Issue VM base disk
+# Issue VMs on a VM host
 
-`base-disk.sh` builds the base disk that issue VMs on a VM host start from: Ubuntu 24.04 with Docker, kind, the common build tools and the Paws runner, and no SSH host keys, machine id, cloud-init state, runner enrollment, credentials or logs from the build. It runs on the VM host as root, for the host's own architecture (arm64 or amd64), because the build boots the image once in Cloud Hypervisor under KVM.
+A VM host runs each issue VM as a Cloud Hypervisor microVM under KVM. The `paws-runner` package carries everything a VM host needs: `vm.sh`, `disk.sh`, their units and polkit rules, the `paws-issue-vm` account, and `base-disk.sh`, `provision.sh`, `seal.sh` and `image.env` in `/opt/paws-runner/deploy/issue-vm`, so the host needs no checkout of this repository.
+
+## Set up a VM host
+
+Install the runner and enroll it with the **Add a machine** command ([add the host](../../docs/runner-enrollment.md#add-the-host)), then run, as root, with the size of the disk pool for its issue VMs in GB:
+
+```sh
+sudo /opt/paws-runner/bin/paws-runner runner vm-host init --build --disk-gb 400
+```
+
+`--build` builds the base disk first ([build](#build)); `--image <file>.raw` takes one you built before instead. `init` checks for `/dev/kvm`, `mkfs.vfat`, `mcopy` and `qemu-img` (packages `dosfstools`, `mtools` and `qemu-utils`), puts the VM host's polkit rules and the `paws-issue-vm` account in place ([the VM host marker](#the-vm-host-marker)), makes `/var/lib/paws-issue-vm-state`, downloads the Cloud Hypervisor binary and firmware that `image.env` pins into `/var/lib/paws-issue-vm/host` and checks each against its checksum, makes the disk pool with the base disk in it and enables `paws-issue-vm-pool.service` ([disks](#disks)). It turns off `paws-runner-agents.path`, `paws-runner-packages.path` and linger, which package configuration set up while the machine was not a VM host yet, writes `/etc/paws-runner/vm-host` and restarts `paws-runner.service` if it runs, which then starts managing VMs ([VMs](#vms)). It prints one JSON line with what it did, and points at the network setup that the host still needs. Running it again changes nothing that is already in place: a host with a disk pool keeps it and its base disk, and needs neither `--disk-gb` nor `--image` or `--build`. With `PAWS_IMAGE_FILES`, it takes the hypervisor and firmware from that folder ([build without GitHub](#build-without-github)).
+
+```sh
+sudo /opt/paws-runner/bin/paws-runner runner vm-host status
+```
+
+prints whether the marker and `/dev/kvm` exist, the tools that are missing, whether the hypervisor and firmware match the pins, whether the pool exists and its unit is enabled and active, the base disk and the runner release it carries, and the runner release of the package.
+
+Each package upgrade runs `vm-host update` on a VM host before it restarts the runner: when the package's `image.env` pins another Cloud Hypervisor or firmware, it downloads and checks the new ones, and it warns when the base disk carries another runner release than the package. A failed download leaves the old files and only warns; run `sudo /opt/paws-runner/bin/paws-runner runner vm-host update` to try again. The base disk is not rebuilt.
 
 ## Build
 
 The guest shares 256 MiB of temporary storage across account homes and OpenCode sessions. The host does not rebuild base disks automatically. Older images keep the 64 MiB limit even after a runner upgrade. Rebuild the base disk and use the new image for new guests to get the larger limit. Existing guest disks keep their original limit.
 
-The host needs `curl`, `git`, `qemu-img`, `mkfs.vfat` and `mcopy` (dosfstools and mtools), `losetup`, `nft`, `ip`, `ssh` and `ssh-keygen`, `/dev/kvm`, and internet access for the guest.
+The host needs `curl`, `qemu-img`, `mkfs.vfat` and `mcopy` (dosfstools and mtools), `losetup`, `nft`, `ip`, `/dev/kvm`, and internet access for the guest. `vm-host init --build` runs the build; to run it alone:
 
 ```sh
-sudo deploy/issue-vm/base-disk.sh build --out /var/lib/paws-issue-vm
+sudo /opt/paws-runner/deploy/issue-vm/base-disk.sh build --out /var/lib/paws-issue-vm
 ```
 
-The build downloads the pinned Cloud Hypervisor binary, its UEFI firmware and the Ubuntu cloud image into `/var/lib/paws-issue-vm-build/cache` and checks each against `image.env`. The guest installs the pinned `paws-runner` package from the Paws apt repository at `https://get.paws.boo/apt` and downloads `kind`, and checks both the same way. The build converts the cloud image to a raw disk (16 GB by default; `--size` changes it), boots it with a NoCloud seed (an 8 MB vfat disk labelled `CIDATA`), and waits for the guest to provision, seal and power off. Then it mounts the disk, clears the logs written during shutdown, and refuses the image if any SSH host key, machine id, cloud-init instance, runner enrollment, runner state, `authorized_keys` or Docker engine id is left, or if the pinned runner release, the overcommit setting or the enabled sign-in check socket is missing. It reads the runner's release links inside the image, so the host doesn't need that runner release itself.
+The build downloads the pinned Cloud Hypervisor binary, its UEFI firmware and the Ubuntu cloud image into `/var/lib/paws-issue-vm-build/cache` and checks each against `image.env`. The guest installs the pinned `paws-runner` package from the Paws apt repository at `https://get.paws.boo/apt` and downloads `kind`, and checks both the same way. The build converts the cloud image to a raw disk (16 GB by default; `--size` changes it), boots it with a NoCloud seed (an 8 MB vfat disk labelled `CIDATA`), and waits for the guest to provision, seal and power off. Then it mounts the disk, clears the logs written during shutdown, and refuses the image if any SSH host key, machine id, cloud-init instance, runner enrollment, runner state, `authorized_keys` or Docker engine id is left, or if the pinned runner release, the overcommit setting or the enabled sign-in check socket is missing. It reads the runner's `VERSION` file inside the image, so the host doesn't need that runner release itself.
 
-The result is `paws-issue-vm-<ubuntu serial>-runner-<version>-<arch>.raw` in the output folder, with its line in `SHA256SUMS`. Write it to a thin volume with `dd conv=sparse` or copy it with `cp --sparse=always`; the root partition grows to the volume on first boot.
+The result is `paws-issue-vm-<ubuntu serial>-runner-<version>-<arch>.raw` in the output folder, with its line in `SHA256SUMS`. `vm-host init --image` writes it into the disk pool; the root partition grows to each VM's disk on first boot.
 
 While the build VM runs, the script gives it the tap device `pawsimg0` with `10.199.250.1/24` on the host and `10.199.250.2` in the guest, turns on IPv4 forwarding and adds the nftables table `paws_image_build` to masquerade its traffic. It removes the table and restores forwarding when it exits. A host firewall that drops forwarded traffic in another table (Docker's `FORWARD` policy, for one) must allow `pawsimg0`. `PAWS_IMAGE_TAP`, `PAWS_IMAGE_NET` (the first three octets), `PAWS_IMAGE_CPUS`, `PAWS_IMAGE_MEMORY`, `PAWS_IMAGE_TIMEOUT` (seconds, 1800 by default) and `PAWS_IMAGE_WORK` change these.
 
@@ -29,66 +47,34 @@ Cloud Hypervisor, its firmware and `kind` come from GitHub. To build where GitHu
 | `kind-linux-arm64`                | `kind-linux-amd64`        | `https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/<file>`            |
 
 ```sh
-sudo PAWS_IMAGE_FILES=/srv/paws-files deploy/issue-vm/base-disk.sh build --out /var/lib/paws-issue-vm
+sudo PAWS_IMAGE_FILES=/srv/paws-files /opt/paws-runner/deploy/issue-vm/base-disk.sh build --out /var/lib/paws-issue-vm
 ```
 
-The build then takes these three files only from that folder. It checks each against `image.env` before it uses it, and stops when one is missing or its checksum differs, naming the file and the folder. The hypervisor and firmware are copied to the cache, and `kind` goes to the guest on the seed, which is 32 MB in this case. `check` takes the hypervisor and firmware from the folder too when `PAWS_IMAGE_FILES` is set. The host still needs `https://cloud-images.ubuntu.com`, and the guest the Ubuntu package archive and `https://get.paws.boo`.
+The build then takes these three files only from that folder. It checks each against `image.env` before it uses it, and stops when one is missing or its checksum differs, naming the file and the folder. The hypervisor and firmware are copied to the cache, and `kind` goes to the guest on the seed, which is 32 MB in this case. `check` and `vm-host init` take the hypervisor and firmware from the folder too when `PAWS_IMAGE_FILES` is set. The host still needs `https://cloud-images.ubuntu.com`, and the guest the Ubuntu package archive and `https://get.paws.boo`.
 
 ## Check
 
 ```sh
-sudo deploy/issue-vm/base-disk.sh check /var/lib/paws-issue-vm/paws-issue-vm-20261017-runner-0.1.149-arm64.raw
+sudo /opt/paws-runner/deploy/issue-vm/base-disk.sh check /var/lib/paws-issue-vm/paws-issue-vm-20261017-runner-0.1.149-arm64.raw
 ```
 
-`check` verifies the image against `SHA256SUMS` beside it, inspects a copy the same way the build does, boots that copy with a throwaway `paws` user and SSH key, and waits for SSH. Over SSH it checks that the VM made its own machine id and SSH host keys, has no runner enrollment, runs a container on Docker, reaches the agents' rootless Docker daemon, starts and deletes a kind cluster, and has `vm.overcommit_memory=1`. Then it copies the paws-app checkout the script sits in (its committed `HEAD`) into the VM and runs `bun install --frozen-lockfile` and `bun run knip` there with the runner's Bun, on the default 4 GB VM.
+`check` also needs `ssh` and `ssh-keygen`. It verifies the image against `SHA256SUMS` beside it, inspects a copy the same way the build does, boots that copy with a throwaway `paws` user and SSH key, and waits for SSH. Over SSH it checks that the VM made its own machine id and SSH host keys, has no runner enrollment, runs a container on Docker, reaches the agents' rootless Docker daemon, starts and deletes a kind cluster, and has `vm.overcommit_memory=1`. Run from a paws-app checkout, it then copies that checkout (its committed `HEAD`) into the VM and runs `bun install --frozen-lockfile` and `bun run knip` there with the runner's Bun, on the default 4 GB VM. Run from the package, it skips that step and says so.
 
 ## The VM host marker
 
-A machine with the file `/etc/paws-runner/vm-host` is a VM host. Every other machine is an issue VM, whether or not it has `/etc/paws-runner/issue-vm` (`provision.sh` writes that one in the base disk). A VM host runs no agents. The `paws-runner` package puts the same units on every machine, but `paws-agent@.service`, `paws-runner-agents.path` and `.service`, and `paws-runner-packages.path` and `.service` don't start where the marker exists, and package configuration enables none of them there. On a VM host it puts no polkit rule for agent turns in place and sets up no rootless Docker, linger or user namespace setting; the installer refuses `--docker-access` there. Package configuration prints the role it chose, with the files that role gets, as a `runner_role` line, and refuses a machine with both markers. The runner on a VM host doesn't check for a user manager or user namespaces in its heartbeat.
+A machine with the file `/etc/paws-runner/vm-host` is a VM host, and only `vm-host init` writes it. Every other machine is an issue VM, whether or not it has `/etc/paws-runner/issue-vm` (`provision.sh` writes that one in the base disk). The `paws-runner` package puts the same units on every machine. The VM units, `paws-issue-vm@.service`, `paws-issue-vm-sleep-check@.service`, `paws-issue-vm-disk@.service` and `paws-issue-vm-pool.service`, start only where the marker exists. `paws-agent@.service`, `paws-runner-agents.path` and `.service`, and `paws-runner-packages.path` and `.service` don't start there, and package configuration enables none of them there. The runner daemon manages VMs only where the marker exists.
 
-Create the marker on the VM host before you run the **Add a machine** command ([add the host](../../docs/runner-enrollment.md#add-the-host)):
-
-```sh
-sudo install -D -o root -g root -m 0644 /dev/null /etc/paws-runner/vm-host
-```
-
-On a host where the runner is already installed, create the marker and run `sudo dpkg-reconfigure paws-runner`: it removes the polkit rule for agent turns. It leaves the agent watchers enabled but stopped, and rootless Docker and linger as they are; reinstall the host to be rid of them.
+Polkit rules and the VM account have no such condition, so package configuration puts each role's own in place and removes the other role's: on a VM host `60-paws-issue-vm.rules` and `60-paws-issue-vm-disk.rules` in `/etc/polkit-1/rules.d`, which let `paws-runner` start and stop VM units, and the `paws-issue-vm` account from `/etc/sysusers.d/paws-issue-vm.conf`; on an issue VM, where agents run as `paws-runner`, only `50-paws-runner.rules`, the rule for agent turns. A VM host gets no rootless Docker, linger or user namespace setting; the installer refuses `--docker-access` there. Package configuration prints the role it chose, with the files that role gets, as a `runner_role` line, and refuses a machine with both markers. The runner on a VM host doesn't check for a user manager or user namespaces in its heartbeat.
 
 ## Disks
 
-Each issue VM gets its own thin snapshot of the base disk, named by its issue VM id, in the LVM volume group `paws-issue-vms`. The group lives on a sparse file, `/var/lib/paws-runner/issue-vms/pool.img`, attached as a loop device. Set up a VM host once, as root, with the pool size in GB and a built base disk:
-
-```sh
-install -m 0755 deploy/issue-vm/disk.sh /usr/local/sbin/paws-issue-vm-disk
-install -m 0644 deploy/issue-vm/paws-issue-vm-pool.service 'deploy/issue-vm/paws-issue-vm-disk@.service' /etc/systemd/system/
-install -m 0644 deploy/issue-vm/paws-issue-vm-disk.polkit /etc/polkit-1/rules.d/60-paws-issue-vm-disk.rules
-paws-issue-vm-disk init 400 /var/lib/paws-issue-vm/paws-issue-vm-20261017-runner-0.1.149-arm64.raw
-systemctl daemon-reload
-systemctl enable paws-issue-vm-pool.service
-```
-
-`init` makes the sparse file, the volume group, a thin pool on 95% of it and the read-only volume `base` with the image written sparsely. `paws-issue-vm-pool.service` attaches the file and activates the group at boot, before `paws-runner.service`.
+Each issue VM gets its own thin snapshot of the base disk, named by its issue VM id, in the LVM volume group `paws-issue-vms`. The group lives on a sparse file, `/var/lib/paws-runner/issue-vms/pool.img`, attached as a loop device. `vm-host init` runs `disk.sh init` once, with the pool size from `--disk-gb` and the base disk: it makes the sparse file, the volume group, a thin pool on 95% of it and the read-only volume `base` with the image written sparsely, and records the image's name and runner release in `/var/lib/paws-issue-vm/host/base.json`. `paws-issue-vm-pool.service` attaches the file and activates the group at boot, before `paws-runner.service`.
 
 ## VMs
 
-Each issue VM runs as one Cloud Hypervisor process in its own unit, `paws-issue-vm@<id>-<slot>-<vcpus>-<memory gb>.service`, under the service user `paws-issue-vm` with only the `kvm` group and `CAP_NET_ADMIN` for its TAP. Set up a VM host once, as root, after the disks, with the Cloud Hypervisor binary and firmware the build fetched:
+Each issue VM runs as one Cloud Hypervisor process in its own unit, `paws-issue-vm@<id>-<slot>-<vcpus>-<memory gb>.service`, under the service user `paws-issue-vm` with only the `kvm` group and `CAP_NET_ADMIN` for its TAP. The unit runs `/opt/paws-runner/deploy/issue-vm/vm.sh`, which starts the hypervisor and firmware that `vm-host init` put in `/var/lib/paws-issue-vm/host`.
 
-```sh
-install -m 0755 deploy/issue-vm/vm.sh /usr/local/sbin/paws-issue-vm
-install -m 0644 deploy/issue-vm/paws-issue-vm.sysusers /etc/sysusers.d/paws-issue-vm.conf
-systemd-sysusers
-install -d -m 0755 /usr/local/lib/paws-issue-vm
-install -d -m 0711 /var/lib/paws-issue-vm-state
-install -m 0755 /var/lib/paws-issue-vm-build/cache/cloud-hypervisor-static-aarch64-v54.1 /usr/local/lib/paws-issue-vm/cloud-hypervisor
-install -m 0644 /var/lib/paws-issue-vm-build/cache/ch-97eeb7b09-CLOUDHV_EFI.fd /usr/local/lib/paws-issue-vm/firmware.fd
-install -m 0644 'deploy/issue-vm/paws-issue-vm@.service' 'deploy/issue-vm/paws-issue-vm-sleep-check@.service' /etc/systemd/system/
-install -m 0644 deploy/issue-vm/paws-issue-vm.polkit /etc/polkit-1/rules.d/60-paws-issue-vm.rules
-systemctl daemon-reload
-```
-
-On amd64 the files are `cloud-hypervisor-static-v54.1` and `ch-97eeb7b09-CLOUDHV.fd`. The host also needs `mkfs.vfat` and `mcopy`.
-
-The VM units are not part of `paws-runner.service`, so they keep running when the runner daemon stops or crashes. When `/etc/systemd/system/paws-issue-vm@.service` exists, the daemon sends Paws the issue VMs whose units run, at start and every 30 seconds after, and gets back the host's slots, VM size and issue VMs, each with the state Paws wants it in. It compares them with the running units. It keeps a VM that is creating, awake, asleep or unknown. It stops one that is deleting or gone from Paws, one Paws wants asleep once its sign-in check passes (see below), a second unit for the same VM or slot, or one past the host's slots; on a runner that is not a VM host in Paws, every VM is gone. It starts each creating VM, and each awake or asleep VM Paws wants awake, that doesn't run, in the lowest free slot, and starts none past the host's slots. When a pass started or stopped a unit, the daemon sends Paws the running units again, so Paws sees a VM wake or sleep within one pass. Paws's issue VM lifecycle waits on these reports for a VM on a VM host: it counts a VM awake while its unit runs and asleep once it stops, and it treats a VM as missing when the host's runner is revoked. For each creating VM whose runner hasn't enrolled and whose unit doesn't run, Paws's list carries a single-use bootstrap token for the VM's member, valid for 10 minutes; a new token replaces the VM's unused ones. A creating VM that can't get a token, because its member may no longer own a runner or the workspace has too many pending enrollments, is held: the daemon doesn't start it (`issue_vm_waiting … reason=enrollment`) until a later pass brings a token. The daemon puts it in `/var/lib/paws-runner/issue-vm-enroll/<id>` (mode `0600`) before it starts that VM. The unit takes the file and deletes it, and the seed's cloud-init user data writes the token and the host's `/etc/paws-runner/config.json` into the VM, enrolls the runner as `paws-vm-<id>`, retrying every 15 seconds for the token's 10 minutes, and starts `paws-runner.service`. Paws records that runner on the issue VM, and counts a new VM created only once its unit runs and its runner has enrolled. A VM on a host runner from before bootstrap tokens never gets one, so it counts as created once its unit runs. The user data also gives each of the config's host names its own relay address, `10.199.0.<n>`, in the VM's `/etc/hosts`, so the runner reaches Paws through the host's relay ([network rules](../../docs/runner-enrollment.md#network-rules-for-issue-vms)). Each start, stop, refused sleep and wait for a slot is an `issue_vm_started`, `issue_vm_stopped`, `issue_vm_sleep_refused` or `issue_vm_waiting` line in the runner's journal. To look at them:
+The VM units are not part of `paws-runner.service`, so they keep running when the runner daemon stops or crashes. On a VM host, the daemon sends Paws the issue VMs whose units run, at start and every 30 seconds after, and gets back the host's slots, VM size and issue VMs, each with the state Paws wants it in. It compares them with the running units. It keeps a VM that is creating, awake, asleep or unknown. It stops one that is deleting or gone from Paws, one Paws wants asleep once its sign-in check passes (see below), a second unit for the same VM or slot, or one past the host's slots; on a runner that is not a VM host in Paws, every VM is gone. It starts each creating VM, and each awake or asleep VM Paws wants awake, that doesn't run, in the lowest free slot, and starts none past the host's slots. When a pass started or stopped a unit, the daemon sends Paws the running units again, so Paws sees a VM wake or sleep within one pass. Paws's issue VM lifecycle waits on these reports for a VM on a VM host: it counts a VM awake while its unit runs and asleep once it stops, and it treats a VM as missing when the host's runner is revoked. For each creating VM whose runner hasn't enrolled and whose unit doesn't run, Paws's list carries a single-use bootstrap token for the VM's member, valid for 10 minutes; a new token replaces the VM's unused ones. A creating VM that can't get a token, because its member may no longer own a runner or the workspace has too many pending enrollments, is held: the daemon doesn't start it (`issue_vm_waiting … reason=enrollment`) until a later pass brings a token. The daemon puts it in `/var/lib/paws-runner/issue-vm-enroll/<id>` (mode `0600`) before it starts that VM. The unit takes the file and deletes it, and the seed's cloud-init user data writes the token and the host's `/etc/paws-runner/config.json` into the VM, enrolls the runner as `paws-vm-<id>`, retrying every 15 seconds for the token's 10 minutes, and starts `paws-runner.service`. Paws records that runner on the issue VM, and counts a new VM created only once its unit runs and its runner has enrolled. A VM on a host runner from before bootstrap tokens never gets one, so it counts as created once its unit runs. The user data also gives each of the config's host names its own relay address, `10.199.0.<n>`, in the VM's `/etc/hosts`, so the runner reaches Paws through the host's relay ([network rules](../../docs/runner-enrollment.md#network-rules-for-issue-vms)). Each start, stop, refused sleep and wait for a slot is an `issue_vm_started`, `issue_vm_stopped`, `issue_vm_sleep_refused` or `issue_vm_waiting` line in the runner's journal. To look at them:
 
 ```sh
 systemctl list-units 'paws-issue-vm@*'

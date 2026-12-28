@@ -122,11 +122,9 @@ Work runs in VMs. Set up one of these:
 - **exe.dev:** [install its plugin](#install-plugins), `packages/plugin-exe-dev`. Then save a [token that may also run `share show`](create-vm.md#give-paws-an-exedev-token) on the exe.dev page under **Workspace › Plugins**.
 - **Hetzner Cloud:** [install its plugin](#install-plugins), `packages/plugin-hetzner`. Then follow [its steps](create-vm.md#hetzner-cloud-issue-vms) with a project of its own.
 - **Your own computer with KVM:**
-  1. On that computer, install the [host tools](standalone.md#what-you-need) and clone this repository at the same commit.
-  2. [Build and check the base disk](../deploy/issue-vm/README.md#build) there. It gets the runner that this Paws needs.
-  3. [Add the computer](runner-enrollment.md#add-the-host) in **Runners**.
-  4. Set up [the disks](../deploy/issue-vm/README.md#disks) and [the VMs](../deploy/issue-vm/README.md#vms) on it as root.
-  5. Run `sudo systemctl restart paws-runner.service`, then select **Refresh runners** and **Turn on** in **Runners**.
+  1. On that computer, install the [host tools](standalone.md#what-you-need).
+  2. [Add the computer](runner-enrollment.md#add-the-host) in **Runners**, including its last step, `vm-host init`, which builds the base disk and sets up the VMs.
+  3. Select **Refresh runners** and **Turn on** in **Runners**.
 
 Once cloud VMs have cost $50 in a month, Paws starts no new ones for work. The two VMs for the Boat snapshot don't count. To change the limit, open **Workspace › Virtual machines** and set **Monthly limit**.
 

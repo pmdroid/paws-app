@@ -1,5 +1,6 @@
 [Unit]
 Description=Attach the Paws issue VM thin pool
+ConditionPathExists=/etc/paws-runner/vm-host
 DefaultDependencies=no
 After=local-fs.target systemd-udevd.service
 Before=paws-runner.service
@@ -8,7 +9,7 @@ ConditionPathExists=/var/lib/paws-runner/issue-vms/pool.img
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/local/sbin/paws-issue-vm-disk attach
+ExecStart=/opt/paws-runner/deploy/issue-vm/disk.sh attach
 
 [Install]
 WantedBy=multi-user.target paws-runner.service
