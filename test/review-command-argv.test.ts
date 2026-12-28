@@ -1,13 +1,19 @@
 import { expect, test } from "bun:test";
 import {
   type EarlierFinding,
-  reaskArgv,
   REVIEW_COMMAND_RULE,
   REVIEW_INSTRUCTIONS_BYTES,
-  reviewArgv,
   reviewBriefWithDecisions,
   reviewInstructions,
 } from "../src/closeout-spec";
+import { agentRunner } from "../src/plugins";
+
+type Reviewer = "claude" | "codex";
+type Program = ReturnType<typeof agentRunner<Reviewer>>["review"];
+const reviewArgv = ({ agent, ...input }: Parameters<Program["start"]>[0] & { agent: Reviewer }) =>
+  agentRunner(agent).review.start(input);
+const reaskArgv = ({ agent, ...input }: Parameters<Program["askAgain"]>[0] & { agent: Reviewer }) =>
+  agentRunner(agent).review.askAgain(input);
 
 const base = "a".repeat(40);
 const head = "b".repeat(40);

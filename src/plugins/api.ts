@@ -731,6 +731,9 @@ export interface IssueSource {
 }
 
 export type * from "./agent-api";
+export type * from "./agent-runner-api";
+export { agentLimit } from "./agent-limits";
+export { mergeHooks } from "./agent-hooks";
 export type * from "./inference-api";
 export { makerProvider } from "./maker-provider";
 export type * from "./code-host-api";

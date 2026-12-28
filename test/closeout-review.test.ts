@@ -8,15 +8,24 @@ import {
   createFakeReviewCommandRunner,
   createReviewCommandRunner,
   findingsJsonSchema,
-  parseReviewEvents,
-  reaskArgv,
-  reviewArgv,
+  parseReviewEvents as parseEvents,
   runReviewCommand,
   type Finding,
-  type ReviewCommandAgent,
   type ReviewCommandRequest,
   type ReviewCommandRunner,
 } from "../src/closeout-spec";
+import { agentRunner } from "../src/plugins";
+
+type ReviewCommandAgent = "claude" | "codex";
+const reviewer = (agent: ReviewCommandAgent) => agentRunner(agent);
+const parseReviewEvents = (agent: ReviewCommandAgent, stdout: string) =>
+  parseEvents(reviewer(agent).review, stdout);
+type Launch = Parameters<ReturnType<typeof reviewer>["review"]["start"]>[0];
+const reviewArgv = ({ agent, ...input }: Launch & { agent: ReviewCommandAgent }) =>
+  reviewer(agent).review.start(input);
+type Reask = Parameters<ReturnType<typeof reviewer>["review"]["askAgain"]>[0];
+const reaskArgv = ({ agent, ...input }: Reask & { agent: ReviewCommandAgent }) =>
+  reviewer(agent).review.askAgain(input);
 
 const BASE = "a".repeat(40);
 const HEAD = "b".repeat(40);
@@ -111,7 +120,15 @@ describe("runReviewCommand runs the agent's review command", () => {
     agent: ReviewCommandAgent,
     model: string,
     extra: { base?: string; instructions?: string } = {},
-  ) => runReviewCommand(runner, { agent, model, base: BASE, head: HEAD, cwd, ...extra });
+  ) =>
+    runReviewCommand(runner, {
+      agent: reviewer(agent),
+      model,
+      base: BASE,
+      head: HEAD,
+      cwd,
+      ...extra,
+    });
 
   const execution = (command: string, exit: number, output: string) => ({
     type: "item.completed",
@@ -627,7 +644,7 @@ test("an unconfirmed review exit survives an unwritable schema directory", async
   try {
     await expect(
       runReviewCommand(runner, {
-        agent: "codex",
+        agent: reviewer("codex"),
         model: "model",
         base: BASE,
         head: HEAD,

@@ -83,6 +83,7 @@ export type { SettingSource } from "./env-settings";
 export {
   agentPresetsSchema,
   agentProfileSchema,
+  defaultAgentProfile,
   noteRetiredProfiles,
   presetNamed,
   profilesProblem,

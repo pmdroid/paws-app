@@ -2,6 +2,9 @@ import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { AgentLimit, AgentRunnerSide, AgentTurnStart } from "../../../src/plugins/api";
+import { openCodeRoute } from "./route";
+import { opencodeSession } from "./session";
 import { GOOGLE_AI_PLAN, GOOGLE_AI_PLAN_FILE, OPENCODE_CREDENTIAL_FILE } from "./sign-in-files";
 import {
   readGoogleAiPlanCredential,
@@ -9,7 +12,8 @@ import {
   writeOpenCodeCredential,
 } from "./turn";
 
-export const OPENCODE_DATABASE = ".local/share/opencode/opencode.db";
+const DATABASE_FILE = "opencode/opencode.db";
+export const OPENCODE_DATABASE = `.local/share/${DATABASE_FILE}`;
 const MIGRATE_MS = 120_000;
 const CURRENT = `SELECT id, value, time_created FROM credential WHERE integration_id = ?
   ORDER BY active DESC, time_created DESC, id DESC LIMIT 1`;
@@ -21,13 +25,10 @@ const ALLOWANCE =
   /You've reached your monthly .+? allowance in third-party apps\.(?: It resets in ((?:\d+[dhm] ?)+)\.)?/;
 const MINUTES = { d: 1440, h: 60, m: 1 } as const;
 
-type SpentLimit = { window: string; usedPercent: number; resetsAt: number | null };
-
 function usesPlan(home: string): boolean {
   return existsSync(join(home, GOOGLE_AI_PLAN_FILE));
 }
 
-/* Why: The runner removes the sign-in before it reads the result of a turn, so it asks before the turn. */
 export function openCodeTurn(home: string) {
   const plan = usesPlan(home);
   return {
@@ -38,7 +39,7 @@ export function openCodeTurn(home: string) {
   };
 }
 
-function planLimit(text: string | undefined, now: number): SpentLimit | null {
+function planLimit(text: string | undefined, now: number): AgentLimit | null {
   const match = ALLOWANCE.exec(text ?? "");
   if (!match) return null;
   const minutes = [...(match[1] ?? "").matchAll(/(\d+)([dhm])/g)].reduce(
@@ -75,12 +76,10 @@ function open(databaseHome: string): Database {
 
 export async function placeOpenCodeCredential(
   home: string,
-  agent: string,
   migrate: () => Promise<void>,
   version: () => Promise<string | null> = async () => null,
   databaseHome = home,
 ): Promise<boolean> {
-  if (agent !== "opencode") return false;
   if (usesPlan(home)) {
     const installed = await version();
     if (!installed || Bun.semver.order(installed, "2.5.0") < 0)
@@ -182,18 +181,69 @@ export async function migrateOpenCodeDatabase(
     throw new Error("OpenCode database setup failed");
 }
 
-/* Security: What a runner needs to know about OpenCode. It ships with the runner, which never reads it from an installed package. */
-export const openCodeRunner = Object.freeze({
-  storedFile: OPENCODE_CREDENTIAL_FILE,
-  // Invariant: An account has at most one of its sign-in files. The first one wins.
-  signInFiles: [GOOGLE_AI_PLAN_FILE, OPENCODE_CREDENTIAL_FILE] as const,
-  signInFile: (home: string) =>
-    join(home, usesPlan(home) ? GOOGLE_AI_PLAN_FILE : OPENCODE_CREDENTIAL_FILE),
-  turnScript: fileURLToPath(new URL("./turn.ts", import.meta.url)),
-  database: OPENCODE_DATABASE,
-  place: placeOpenCodeCredential,
-  followRenewals: followOpenCodeRenewals,
-  migrate: migrateOpenCodeDatabase,
-  readVersion: readOpenCodeVersion,
-  turn: openCodeTurn,
-});
+// Invariant: An account has at most one of its sign-in files. The first one wins.
+const SIGN_IN_FILES = [GOOGLE_AI_PLAN_FILE, OPENCODE_CREDENTIAL_FILE];
+const OWN_FILE = ".local/share/opencode/auth.json";
+
+export const openCodeSide = {
+  label: "OpenCode",
+  maker: "opencode",
+  program: { bin: "opencode", path: true, variable: null },
+  access: {
+    args: ["acp"],
+    keyVariable: "PAWS_INFERENCE_API_KEY",
+    setupToken: null,
+    secretVariables: ["PAWS_INFERENCE_API_KEY"],
+    credentials: [...SIGN_IN_FILES, OWN_FILE],
+    folders: [".local/share/opencode", ".config/opencode"],
+    sessionVariables: {},
+    homeVariable: null,
+    sessions: null,
+    turnHome: false,
+  },
+  signIn: {
+    first: [GOOGLE_AI_PLAN_FILE],
+    stored: OPENCODE_CREDENTIAL_FILE,
+    own: OWN_FILE,
+    state: null,
+    limitOwn(auth) {
+      let ends: number | null = null;
+      for (const entry of Object.values(auth as Record<string, Record<string, unknown> | null>))
+        if (entry?.type === "oauth") {
+          entry.refresh = "";
+          const { expires } = entry;
+          const end = Number.isFinite(expires) ? Math.max(0, expires as number) : 0;
+          ends = Math.min(ends ?? Infinity, end);
+        }
+      return ends;
+    },
+    expiresAt: (path, text) => (SIGN_IN_FILES.includes(path) ? accessExpiry(text) : null),
+  },
+  homeFolders: [],
+  diskFolders: [],
+  database: {
+    variable: "OPENCODE_DB",
+    file: DATABASE_FILE,
+    settings: ".config/opencode",
+    signInFile: (home) =>
+      join(home, usesPlan(home) ? GOOGLE_AI_PLAN_FILE : OPENCODE_CREDENTIAL_FILE),
+    turnScript: fileURLToPath(new URL("./turn.ts", import.meta.url)),
+    place: placeOpenCodeCredential,
+    followRenewals: followOpenCodeRenewals,
+    migrate: migrateOpenCodeDatabase,
+    readVersion: readOpenCodeVersion,
+    turn: openCodeTurn,
+  },
+  route: openCodeRoute,
+  cliLogin: null,
+  limits: null,
+  skillFolder: null,
+  review: null,
+  hooks: null,
+  lateReplyMs: 250,
+  limitError: null,
+  async startTurn({ turnHome }): Promise<AgentTurnStart> {
+    return { env: turnHome ? { OPENCODE_DB: join(turnHome, OPENCODE_DATABASE) } : {} };
+  },
+  session: opencodeSession,
+} satisfies AgentRunnerSide;

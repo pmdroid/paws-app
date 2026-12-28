@@ -4,10 +4,9 @@ import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { agentAuthProblemSteps } from "./agent-auth";
 import { isWorkspaceKeySteps, recordWorkspaceKeyFailureSteps } from "./workspace-key-health";
 import { and, count, eq, gt, gte, inArray, isNull, or, sql } from "drizzle-orm";
-import { JOB_KIND } from "../core";
+import { JOB_KIND, type SupportedAgent } from "../core";
 import { emitJobReady } from "./jobs";
 import { jsonField } from "./json-text";
-import type { RunnerCodingAgent } from "../runner-protocol";
 import { agentCredentialCiphertextSteps } from "./agent-account-credentials";
 import { type Q, type Db } from "./db";
 
@@ -29,7 +28,7 @@ export type AccountHealth = {
   scopeId: string;
   model: string;
   workspaceId: string;
-  agent: RunnerCodingAgent;
+  agent: SupportedAgent;
   state: AccountHealthState;
   source: AccountHealthSource;
   sourceId: string;
@@ -78,7 +77,7 @@ type Binding = {
   id: string;
   workspaceId: string;
   accountId: string;
-  agent: RunnerCodingAgent;
+  agent: SupportedAgent;
   runnerId: string;
   quotaScope: "account" | "unknown";
   signInMethod?: string | null;

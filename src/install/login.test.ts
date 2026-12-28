@@ -2,7 +2,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
-import { checkDeveloperLogin, checkDeveloperLogins } from "./index";
+import { checkDeveloperLogin } from "./index";
 
 const roots: string[] = [];
 
@@ -133,13 +133,16 @@ exec /bin/sleep 30
 
 test("login checks use the fixed CLI commands and do not echo stdout", async () => {
   const calls: string[][] = [];
-  const result = await checkDeveloperLogins({
-    env: {},
-    run: async (command, args) => {
-      calls.push([command, ...args]);
-      return { exitCode: 0, stdout: "token sk-live", stderr: "" };
-    },
-  });
+  const check = (cli: string) =>
+    checkDeveloperLogin({
+      cli,
+      env: {},
+      run: async (command, args) => {
+        calls.push([command, ...args]);
+        return { exitCode: 0, stdout: "token sk-live", stderr: "" };
+      },
+    });
+  const result = { claude: await check("claude"), codex: await check("codex") };
   expect(calls).toEqual([
     ["claude", "auth", "status"],
     ["codex", "login", "status"],

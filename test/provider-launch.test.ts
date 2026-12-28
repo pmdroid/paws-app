@@ -41,6 +41,7 @@ import {
   createFakeAgentProvider,
   createPluginRegistry,
   resolvePluginInputs,
+  runnerAgentRules,
 } from "../src/plugins";
 import { repositoryBinding } from "./repository-binding";
 import { workspaceSettings } from "./plugin-values";
@@ -210,19 +211,22 @@ test("provider commands require a dedicated current binding, frozen profile and 
       RunnerCommandSchema.safeParse({ ...command, provider: { ...ref, command: "sh" } }).success,
     ).toBe(false);
     expect(await commandAccount(db, command.id)).toMatchObject({ agent, accountId: account.id });
-    expect(
-      RunnerCommandSchema.safeParse({
-        ...command,
-        profile: { agent: "codex", model: null },
-        provider: { ...ref, providerId: "codex" },
-      }).success,
-    ).toBe(false);
     const verifier = {
+      agentRules: runnerAgentRules,
       runnerId: "box",
       workspaceId: "ws",
       now,
       claimCommand: () => true,
     };
+    const shipped = RunnerCommandSchema.parse({
+      ...command,
+      profile: { agent: "codex", model: null },
+      provider: { ...ref, providerId: "codex" },
+    });
+    expect(checkRunnerCommand({ ...envelope, payload: shipped }, verifier)).toEqual({
+      ok: false,
+      reason: "unknown_agent",
+    });
     expect(checkRunnerCommand(envelope, verifier)).toEqual({
       ok: false,
       reason: "unknown_agent",

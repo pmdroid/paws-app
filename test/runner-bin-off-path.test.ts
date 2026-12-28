@@ -108,7 +108,7 @@ test("a sign-in check and the Codex usage read run the CLI Paws located, not a P
       logins.push({ command, path: env.PATH });
       return { exitCode: 0, stdout: "", stderr: "" };
     },
-    async codexRateLimits(env, executable) {
+    async rateLimits(env, executable) {
       usage.push(executable);
       expect(env.PATH?.split(":")).not.toContain("/opt/paws-runner/bin");
       return { rateLimits: {} };

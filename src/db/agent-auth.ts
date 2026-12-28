@@ -1,9 +1,9 @@
+import { isSupportedAgent } from "../core";
 import {
   agentCredentialCiphertextSteps,
   agentCredentialSecretJoin,
 } from "./agent-account-credentials";
 import { and, eq, inArray, isNotNull, isNull, like, ne, or, sql } from "drizzle-orm";
-import { legacyAgent } from "../runner-protocol";
 import { agentIdProblem } from "./agent-id";
 import { AgentAccountError } from "./agent-accounts";
 import { readSettingForUpdateSteps, readSettingSteps, updateSettingSteps } from "./settings";
@@ -86,7 +86,7 @@ export function* accountsWithoutRenewalSteps(q: Q) {
         ),
       ),
   );
-  return rows.filter((row) => legacyAgent(row.agent) && !agentIdProblem(q, row.agent));
+  return rows.filter((row) => isSupportedAgent(row.agent) && !agentIdProblem(q, row.agent));
 }
 export function* listDeviceAgentAuthSteps(q: Q) {
   const s = q.t.setting;

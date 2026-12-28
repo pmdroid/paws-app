@@ -1,3 +1,4 @@
+import { isSupportedAgent } from "../core";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { AgentCredential, AgentDevicePrompt, AgentProvider } from "../plugins";
@@ -26,7 +27,6 @@ import {
   secretFileExists,
   writeAgentCredentialSteps,
 } from "../credentials";
-import { legacyAgent } from "../runner-protocol";
 import { takeOverSignIns } from "./stored-sign-ins";
 export { runnerSignIn, type PluginAgents } from "./devices";
 export { expireSignInSteps } from "./stored-sign-ins";
@@ -360,9 +360,10 @@ export function createAgentAuth(options: {
       for (const row of await store.run(listDeviceAgentAuthSteps)) await sweep(row);
       const rows = await store.run(listAgentAuthSteps);
       // Why: A plugin that hangs until its limit must not hold up the built-in agents.
-      for (const row of rows.filter((entry) => legacyAgent(entry.agent))) await refresh(row, false);
+      for (const row of rows.filter((entry) => isSupportedAgent(entry.agent)))
+        await refresh(row, false);
       await Promise.all(
-        rows.filter((entry) => !legacyAgent(entry.agent)).map((row) => refresh(row, false)),
+        rows.filter((entry) => !isSupportedAgent(entry.agent)).map((row) => refresh(row, false)),
       );
     },
   };

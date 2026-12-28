@@ -2,7 +2,6 @@ import type { AccountRedaction } from "./account-redaction";
 import type { GitCommitIdentity, GitCommitPolicy, HookEvent, WorkspaceHook } from "../core";
 import type { InferenceRoute, RunnerCommand, RunnerResult } from "../runner-protocol";
 import type { AgentInputFile } from "./input-files";
-import type { AgentProfile } from "../config";
 import type {
   CloseoutFocus,
   CloseoutRoute,
@@ -28,6 +27,9 @@ import type {
   UpdatePlanHook,
 } from "./ask-team";
 import type { ArtifactLimits, PublishArtifactHook } from "./artifacts";
+
+export type TurnHook = Omit<WorkspaceHook, "agents"> & { agents: readonly string[] };
+export type TurnProfile = { agent: string; model: string | null; effort?: string };
 
 export const DEFAULT_RUN_TIMEOUT_MS = DEFAULT_MAX_AWAKE_MS;
 export const DEFAULT_CANCEL_GRACE_MS = 2_000;
@@ -97,19 +99,21 @@ export type AgentIdentity = { session: string; model: string; provider: string }
 
 export interface RunAgentOptions {
   route?: InferenceRoute;
-  openCodeHome?: string;
+  // Why: A private folder that the runner made for this turn.
+  turnHome?: string;
   turnRecoveries?: number | undefined;
   beforeRecovery?: () => Promise<void>;
   onAgentProcessState?: (state: "running" | "closeout" | "exited") => void;
   repository?: string;
   skillsRoot?: string;
-  agentSkills?: { claude: string; codex: string };
-  workspaceHooks?: readonly WorkspaceHook[];
+  // Why: The folder that holds each agent's versioned skill folder.
+  agentSkills?: string;
+  workspaceHooks?: readonly TurnHook[];
   checkoutExclusions?: readonly string[];
   networkGit?: (args: string[]) => Promise<string>;
   requireProviderSession?: boolean;
-  profile?: AgentProfile;
-  resolveProfile?: () => Promise<AgentProfile | undefined>;
+  profile?: TurnProfile;
+  resolveProfile?: () => Promise<TurnProfile | undefined>;
   readOnly?: boolean;
   sandbox?: { writable?: string };
   checkToolHead?: string;
@@ -168,7 +172,6 @@ export interface RunAgentOptions {
   closeoutPolicy?: () => Promise<PolicyFilesLoad>;
   githubRead?: { prompt: string };
   accountRedaction?: AccountRedaction;
-  codexTurnHome?: string;
   serializeTranscript?: (record: unknown) => string;
   ghConfigDir?: string;
   ciRerun?: (reason: string) => Promise<string>;

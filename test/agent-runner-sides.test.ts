@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { accountAgentEnv, agentAccessProfile } from "../src/acp";
 import { openRunnerAccountHome, runnerAgentCredentials } from "../src/runner-execution";
-import { accessCredentialExpiry } from "../src/runner-protocol";
+import { accessCredentialExpiry } from "../src/plugins";
 import { RUNNER_ACCOUNT, codexSignIn } from "./runner-account-home";
 
 const roots: string[] = [];
@@ -23,8 +23,9 @@ const file = (path: string, value: unknown) => ({
 
 test("each agent keeps its own arguments, variables and folders", () => {
   const access = (agent: string) => {
-    const { args, keyVariable, oauthVariable, credentials, folders, sessions } =
+    const { args, keyVariable, setupToken, credentials, folders, sessions } =
       agentAccessProfile(agent) ?? {};
+    const oauthVariable = setupToken?.variable ?? null;
     return { args, keyVariable, oauthVariable, credentials, folders, sessions };
   };
   expect(access("claude")).toEqual({

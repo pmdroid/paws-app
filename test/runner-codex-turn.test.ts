@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import {
-  codexAccountTurn,
+  agentAccountTurn,
   runnerAgentCredentials,
   runnerSignInsLeft,
 } from "../src/runner-execution";
@@ -39,7 +39,7 @@ function fixture() {
   const source = join(home, ".codex/auth.json");
   mkdirSync(join(home, ".codex"), { recursive: true, mode: 0o700 });
   writeFileSync(source, signIn(100), { mode: 0o600 });
-  const turn = codexAccountTurn(home, execution);
+  const turn = agentAccountTurn(home, "codex", execution);
   mkdirSync(turn.directory, { mode: 0o700 });
   const target = join(turn.directory, "auth.json");
   return { root, home, source, turn, target };
@@ -47,7 +47,7 @@ function fixture() {
 test("a CLI rewrite before a restart is masked, and the turn reads the account's file again", () => {
   const { target, home, source } = fixture();
   writeFileSync(target, signIn(200));
-  const recovered = codexAccountTurn(home, execution, true);
+  const recovered = agentAccountTurn(home, "codex", execution, true);
   const seen: string[] = [];
   const mask = (folder: string) =>
     seen.push(readFileSync(join(folder, ".codex/auth.json"), "utf8"));
@@ -71,7 +71,7 @@ test("a link to anything but the account's own file is refused", () => {
 test("recovery refuses public turn directories", () => {
   const { turn, home } = fixture();
   chmodSync(turn.directory, 0o755);
-  expect(() => codexAccountTurn(home, execution, true)).toThrow("Cannot verify");
+  expect(() => agentAccountTurn(home, "codex", execution, true)).toThrow("Cannot verify");
 });
 test("only the removed binding's turns are cleaned up", () => {
   const { root, turn, target, source } = fixture();
@@ -80,7 +80,7 @@ test("only the removed binding's turns are cleaned up", () => {
     ...RUNNER_ACCOUNT,
     bindingId: "01J00000000000000000000004",
   });
-  const sibling = codexAccountTurn(other, execution);
+  const sibling = agentAccountTurn(other, "codex", execution);
   mkdirSync(sibling.directory, { mode: 0o700 });
   const store = runnerAgentCredentials(root);
   rmSync(source);
@@ -126,9 +126,9 @@ test("an interrupted in-memory Codex overlay prevents VM sleep until recovered",
   roots.push(parent);
   const home = join(parent, ".paws-accounts", "binding");
   mkdirSync(home, { recursive: true });
-  const turn = codexAccountTurn(home, execution);
+  const turn = agentAccountTurn(home, "codex", execution);
   expect(runnerSignInsLeft(parent).some((entry) => entry.includes(execution))).toBe(true);
-  const recovered = codexAccountTurn(home, execution, true);
+  const recovered = agentAccountTurn(home, "codex", execution, true);
   expect(recovered.directory).toBe(turn.directory);
   recovered.close();
   expect(runnerSignInsLeft(parent)).toEqual([]);
@@ -137,5 +137,5 @@ test("an interrupted in-memory Codex overlay prevents VM sleep until recovered",
 test("a resumed worker cannot reopen a turn still held by a helper unit", () => {
   const { home, turn } = fixture();
   writeFileSync(join(dirname(turn.directory), ".helper-unit"), "fixture");
-  expect(() => codexAccountTurn(home, execution, true)).toThrow("Cannot verify");
+  expect(() => agentAccountTurn(home, "codex", execution, true)).toThrow("Cannot verify");
 });

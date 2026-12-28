@@ -1,3 +1,4 @@
+import { accessCredentialExpiry } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -19,7 +20,7 @@ import { publishRunnerAnswer } from "../src/runner-answers";
 import { git } from "../src/acp";
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
 import {
-  codexAccountTurn,
+  agentAccountTurn,
   markRunnerAccountSignedIn,
   runnerAgentCredentials,
   runnerSignInsLeft,
@@ -34,7 +35,6 @@ import {
   providerAccessFiles,
   providerAccess,
   PROVIDER_ACCESS_FILE,
-  accessCredentialExpiry,
   RunnerAgentCredentialFilesSchema,
 } from "../src/runner-protocol";
 import { RUNNER_ACCOUNT, signInRunnerAccount, codexSignIn as signIn } from "./runner-account-home";
@@ -708,17 +708,16 @@ test.skipIf(!linux)(
   },
 );
 
-test("generic access cannot enter a built-in, upload or harness refresh path", () => {
+test("generic access cannot enter a built-in, upload or harness refresh path", async () => {
+  const store = runnerAgentCredentials((await fixture()).home);
   const files = providerAccessFiles(policy, subscription, now);
   expect(RunnerAgentCredentialFilesSchema.safeParse(files).success).toBe(false);
   for (const agent of ["claude", "codex", "opencode"]) {
-    expect(() =>
-      providerAccessFiles(
-        { ...policy, provider: { ...provider, providerId: agent } },
-        subscription,
-        now,
-      ),
-    ).toThrow(/Invalid plugin/);
+    const named = { ...policy, provider: { ...provider, providerId: agent } };
+    const access = providerAccessFiles(named, subscription, now);
+    expect(() => store.writeProvider(RUNNER_ACCOUNT, named, access, now)).toThrow(
+      /integration mismatch/,
+    );
   }
   expect(() => providerAccess({ ...policy, auth: "refresh" as "access-only" }, files, now)).toThrow(
     /cannot use access-only/,
@@ -834,7 +833,7 @@ test.each([
   "a failed checkout leaves no sign-in of its turn (trusted %s, resumed %s)",
   async (trusted, resumed) => {
     const { root, codex, home, output, execute } = await fixture();
-    const turn = codexAccountTurn(join(codex, ".."), EXECUTION);
+    const turn = agentAccountTurn(join(codex, ".."), "codex", EXECUTION);
     try {
       mkdirSync(turn.directory, { mode: trusted ? 0o700 : 0o755 });
       if (!trusted) chmodSync(turn.directory, 0o755);
@@ -871,7 +870,7 @@ test.each(["throw", "no exit"])(
         execute({
           managedSignIn: true,
           runAgent: async (input) => {
-            directory = input.codexTurnHome!;
+            directory = input.turnHome!;
             mkdirSync(directory, { mode: 0o700, recursive: true });
             if (mode === "throw") throw new Error("adapter interrupted");
             return {
@@ -888,7 +887,7 @@ test.each(["throw", "no exit"])(
       expect(existsSync(directory)).toBe(true);
       expect(readFileSync(path, "utf8")).toBe(signIn(100));
     } finally {
-      codexAccountTurn(join(codex, ".."), EXECUTION, true).close();
+      agentAccountTurn(join(codex, ".."), "codex", EXECUTION, true).close();
     }
   },
 );

@@ -1,3 +1,4 @@
+import { type SupportedAgent } from "../src/core";
 import { afterAll, beforeAll, beforeEach, describe } from "bun:test";
 import { and, asc, eq, is, sql } from "drizzle-orm";
 import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
@@ -16,11 +17,7 @@ import {
   type Db,
   type Q,
 } from "../src/db";
-import {
-  MINIMUM_RUNNER_VERSION,
-  RUNNER_OPENCODE_MEMORY_PROTOCOL,
-  type RunnerCodingAgent,
-} from "../src/runner-protocol";
+import { MINIMUM_RUNNER_VERSION, RUNNER_OPENCODE_MEMORY_PROTOCOL } from "../src/runner-protocol";
 import { rows, tempStore } from "./pglite";
 import { TEST_VMS } from "./vm-providers";
 
@@ -258,7 +255,7 @@ export async function bindFixtureAccounts(db: Db, runnerId?: string, agent?: str
       const account = await createAgentAccount(db, {
         ownerUserId: row.ownerUserId,
         workspaceId: row.workspaceId,
-        agent: row.agent as RunnerCodingAgent,
+        agent: row.agent as SupportedAgent,
         label: row.runnerId + "-" + row.agent,
         now: row.now,
       });

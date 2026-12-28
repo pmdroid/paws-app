@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../src/plugins";
 import { join } from "node:path";
 import { readFileSync, readdirSync, rmSync } from "node:fs";
 import { scratchDirectory } from "./local/scratch";
@@ -148,6 +149,7 @@ test("a signed run contains only secret metadata and the worker isolates targets
 test("input metadata reaches the runner unchanged and only on agent work", () => {
   const envelope = runnerCommandEnvelope(command);
   const context = {
+    agentRules: runnerAgentRules,
     runnerId: "runner",
     workspaceId: "workspace",
     now: 2,

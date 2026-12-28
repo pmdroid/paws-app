@@ -2,15 +2,15 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
-import type { WorkspaceHook } from "../core";
+import type { WorkspaceHook } from "../src/core";
+import { CLOSEOUT_STOP_TIMEOUT_SECONDS, installCloseoutStopHook } from "../src/acp/closeout-hook";
+import { HOOK_FAILURES_FILE, agentHookEvent, readHookFailures } from "../src/acp/workspace-hooks";
+import { agentRunner } from "../src/plugins";
 import {
-  CLOSEOUT_STOP_TIMEOUT_SECONDS,
-  closeoutStopCommand,
   codexHookHash,
+  codexStopCommand,
   codexStopHookTrustHash,
-  installCloseoutStopHook,
-} from "./closeout-hook";
-import { HOOK_FAILURES_FILE, agentHookEvent, readHookFailures } from "./workspace-hooks";
+} from "../packages/plugin-codex/src/run-home";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -40,7 +40,7 @@ type Handler = { type: string; command: string; args?: string[]; timeout: number
 type Group = { matcher?: string; hooks: Handler[] };
 type Hooks = Record<string, Group[]>;
 
-async function install(agent: "claude" | "codex", hooks: WorkspaceHook[], skillRoot?: string) {
+async function install(agent: "claude" | "codex", hooks: WorkspaceHook[], skills?: string) {
   const root = temp();
   const runDirectory = join(root, "run");
   const installed = await installCloseoutStopHook({
@@ -49,7 +49,7 @@ async function install(agent: "claude" | "codex", hooks: WorkspaceHook[], skillR
     socketPath: join(runDirectory, "ask-team.sock"),
     sourceEnv: { HOME: join(root, "home") },
     workspaceHooks: hooks,
-    skillRoot,
+    skills,
   });
   return { installed: installed!, runDirectory };
 }
@@ -119,7 +119,7 @@ test("the Codex overlay carries the workspace hook and the Closeout hook, both t
   const hooks = (JSON.parse(readFileSync(hooksPath, "utf8")) as { hooks: Hooks }).hooks;
   expect(hooks.Stop?.[0]?.hooks[0]).toEqual({
     type: "command",
-    command: closeoutStopCommand(process.execPath, installed.scriptPath),
+    command: codexStopCommand(process.execPath, installed.scriptPath),
     timeout: CLOSEOUT_STOP_TIMEOUT_SECONDS,
   });
   const edit = join(runDirectory, "workspace-hook-0");
@@ -132,7 +132,7 @@ test("the Codex overlay carries the workspace hook and the Closeout hook, both t
 
   const config = readFileSync(join(overlay, "config.toml"), "utf8");
   const closeoutHash = codexStopHookTrustHash(
-    closeoutStopCommand(process.execPath, installed.scriptPath),
+    codexStopCommand(process.execPath, installed.scriptPath),
     CLOSEOUT_STOP_TIMEOUT_SECONDS,
   );
   expect(config).toContain(
@@ -179,7 +179,7 @@ test("a workspace hook cannot replace or remove the Closeout hook", async () => 
     expect(hooks.Stop).toHaveLength(2);
     const first = hooks.Stop?.[0]?.hooks[0];
     expect(agent === "claude" ? first?.args : [first?.command]).toEqual([
-      agent === "claude" ? closeoutPath : closeoutStopCommand(process.execPath, closeoutPath),
+      agent === "claude" ? closeoutPath : codexStopCommand(process.execPath, closeoutPath),
     ]);
     const second = hooks.Stop?.[1]?.hooks[0];
     expect(agent === "claude" ? second?.args : [second?.command]).toEqual([
@@ -249,9 +249,7 @@ test("a skill hook executes from the supplied per-run skill root", async () => {
   for (const agent of ["claude", "codex"] as const) {
     const root = temp();
     const versioned = join(root, "skill-set");
-    const skillRoot = agent === "claude" ? versioned : join(versioned, ".codex", "skills");
-    const skillDirectory =
-      agent === "claude" ? join(skillRoot, ".claude", "skills", "guard") : join(skillRoot, "guard");
+    const skillDirectory = join(versioned, `.${agent}`, "skills", "guard");
     mkdirSync(skillDirectory, { recursive: true });
     const script = join(skillDirectory, "check");
     writeFileSync(script, "#!/bin/sh\nprintf 'executed:%s' \"$0\"\n", { mode: 0o700 });
@@ -259,7 +257,7 @@ test("a skill hook executes from the supplied per-run skill root", async () => {
     const { runDirectory } = await install(
       agent,
       [hook({ command: '"$PAWS_SKILL_DIR/check"', skill: "guard" })],
-      skillRoot,
+      versioned,
     );
     const ran = await runWrapper(join(runDirectory, "workspace-hook-0"), "{}", {
       PATH: process.env.PATH!,
@@ -297,7 +295,7 @@ test("a failing or slow hook is recorded for the run page and does not block the
 
 test("a session start hook maps to SessionStart for Claude and Codex, without a matcher", () => {
   for (const agent of ["claude", "codex"] as const)
-    expect(agentHookEvent(agent, "session_start", null)).toEqual({
+    expect(agentHookEvent(agentRunner(agent).hooks!, "session_start", null)).toEqual({
       name: "SessionStart",
       key: "session_start",
     });

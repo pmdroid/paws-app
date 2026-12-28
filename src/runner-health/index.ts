@@ -1,4 +1,4 @@
-import { SUPPORTED_AGENTS } from "../core";
+import { SUPPORTED_AGENTS, type SupportedAgent } from "../core";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import {
   emitJobReady,
@@ -39,8 +39,6 @@ import type { WorkspacePrincipal } from "../workspace";
 import type { RunnerWork } from "../runner-work";
 import {
   AGENT_SIGNED_OUT,
-  RUNNER_CODING_AGENTS,
-  type RunnerCodingAgent,
   runnerFailureStatus,
   StoredRunnerCommandSchema,
   RUNNER_RESULT_BODY_LIMIT,
@@ -55,7 +53,7 @@ const requestSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("probe"), profile: RunnerProfileSchema }),
   z.strictObject({
     type: z.literal("login_check"),
-    agent: z.enum(RUNNER_CODING_AGENTS),
+    agent: z.enum(SUPPORTED_AGENTS),
   }),
 ]);
 type HealthRequest = z.infer<typeof requestSchema>;
@@ -148,7 +146,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
     q: Q,
     runnerId: string,
     at: number,
-  ): Steps<(agent: RunnerCodingAgent) => History | undefined> {
+  ): Steps<(agent: SupportedAgent) => History | undefined> {
     const latest = new Map<string, History>();
     const rows = yield* healthCheckHistorySteps(q, runnerId, LOGIN_CHECK_KINDS, 256);
     for (const row of rows) {
@@ -156,7 +154,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
         id: string;
         type: string;
         runnerId: string;
-        agent: RunnerCodingAgent;
+        agent: SupportedAgent;
         issuedAt: number;
       };
       if (value.type !== "login_check" || value.id !== row.id || value.runnerId !== runnerId)
@@ -179,7 +177,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
           };
       }
     }
-    return (agent: RunnerCodingAgent) => latest.get(agent);
+    return (agent: SupportedAgent) => latest.get(agent);
   }
   function* accountSteps(
     q: Q,
@@ -214,7 +212,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
   function* queueCheckSteps(
     q: Q,
     runner: { id: string; workspaceId: string },
-    agent: RunnerCodingAgent,
+    agent: SupportedAgent,
     at: number,
   ) {
     if (!((yield* issueVmItemAgentsSteps(q, runner.id))?.has(agent) ?? true)) return false;
@@ -297,7 +295,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
       }
       if (errors.length) throw errors[0];
     },
-    afterSignIn(runnerId: string, agent: RunnerCodingAgent) {
+    afterSignIn(runnerId: string, agent: SupportedAgent) {
       return store.transaction(function* (q) {
         const at = now();
         const runner = yield* getRunnerSteps(q, runnerId);
@@ -320,13 +318,13 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
       signal: AbortSignal,
       pollMs = 1_000,
     ): Promise<boolean> {
-      if (!runnerAgents.includes(agent as RunnerCodingAgent)) return false;
+      if (!runnerAgents.includes(agent as SupportedAgent)) return false;
       const since = now();
-      await api.afterSignIn(runnerId, agent as RunnerCodingAgent);
+      await api.afterSignIn(runnerId, agent as SupportedAgent);
       for (let polls = 0; polls * pollMs <= 130_000; polls += 1) {
         signal.throwIfAborted();
         const entry = await store.run(function* (q) {
-          return (yield* historySteps(q, runnerId, now()))(agent as RunnerCodingAgent);
+          return (yield* historySteps(q, runnerId, now()))(agent as SupportedAgent);
         });
         if (entry?.result && entry.result.receivedAt >= since) return entry.result.authenticated;
         if (!entry?.inFlight) return false;

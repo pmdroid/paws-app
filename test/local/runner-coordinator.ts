@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../../src/plugins";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { request } from "node:https";
@@ -201,6 +202,7 @@ export async function probeRunnerCoordinator(
     );
     assert.equal(commands.commands.length, 1);
     const verified = checkRunnerCommand(commands.commands[0], {
+      agentRules: runnerAgentRules,
       runnerId: identity.runnerId,
       workspaceId: workspace.id,
       now: Date.now(),
