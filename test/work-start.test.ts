@@ -63,10 +63,16 @@ test("repository access lists names without resolving them and requests secrets 
   const dir = scratchDirectory("paws-provider-");
   try {
     const calls: string[] = [];
-    const provider = createProvider(async (_, args) => {
-      calls.push(args.at(-1)!);
-      return "synthetic-value";
-    });
+    const provider = createProvider(async () => ({
+      secrets: {
+        async resolveAll(refs) {
+          calls.push(...refs);
+          const content = { secret: "synthetic-value", itemId: "demo", vaultId: "ci" };
+          return { individualResponses: Object.fromEntries(refs.map((ref) => [ref, { content }])) };
+        },
+      },
+      vaults: { list: async () => [] },
+    }));
     const settings = pluginSettings(db, async () => "workspace", { installations: [provider] });
     const id = "secrets-provider:1password" as const;
     await settings.update("admin", id, 0, {

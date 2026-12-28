@@ -16,7 +16,8 @@ spec = importlib.util.spec_from_file_location("paws_release", pathlib.Path(__fil
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 SAFE_NAME = re.compile(r"[A-Za-z0-9@._+-]+")
-CONTROL_PLANE_ONLY = frozenset({"src/dashboard", "packages/plugin-github/src", "packages/plugin-linear/src"})
+CONTROL_PLANE_ONLY = frozenset({"src/dashboard", "packages/plugin-1password/src", "packages/plugin-github/src", "packages/plugin-linear/src"})
+CONTROL_PLANE_PACKAGES = frozenset({"@1password/sdk"})
 
 
 def read_package_file(path, limit):
@@ -75,10 +76,10 @@ def runtime_dependencies(content):
 
 
 def runner_packages(manifest, modules):
-    """Top-level packages the runner can load: the production dependencies other than the coding agents,
-    and everything they depend on. Packages only the agents need stay out; the installer installs the agents."""
+    """Top-level packages the runner can load: the production dependencies other than the coding agents
+    and the control plane's packages, and everything they depend on. Packages only the agents need stay out; the installer installs the agents."""
     root = json.loads(manifest)
-    pending = [name for field in ("dependencies", "optionalDependencies") for name in (root.get(field) or {}) if name not in release.AGENT_PACKAGES.values()]
+    pending = [name for field in ("dependencies", "optionalDependencies") for name in (root.get(field) or {}) if name not in release.AGENT_PACKAGES.values() and name not in CONTROL_PLANE_PACKAGES]
     seen = set()
     while pending:
         name = pending.pop()
