@@ -12,12 +12,13 @@ import {
   type Steps,
   type VmAllocationIdentity,
 } from "../db";
+import { knownVm } from "../plugins";
 import { issueVmSpendSteps } from "./spend";
 
 const MICRO = 1_000_000;
 const PROVIDER_ID = /^[1-9][0-9]{0,18}$/;
 
-type Claim = { vmId: string; generation: number; now: number; provider?: string };
+type Claim = { vmId: string; generation: number; now: number; provider: string };
 type Request = Claim & {
   installationId: string;
   serverType: string;
@@ -101,7 +102,8 @@ export async function reserveIssueVmAllocation(
 }
 
 function validIdentity(identity: VmAllocationIdentity, provider: string) {
-  if (provider !== "hetzner") {
+  // Security: The ledger was made for these servers, so a wrong ID can never pass for one of them.
+  if (!knownVm(provider)?.allocationLedger) {
     const { serverId, primaryIpv4Id, primaryIpv6Id } = identity;
     const values = [serverId, primaryIpv4Id, primaryIpv6Id];
     return (
@@ -133,7 +135,7 @@ export async function recordIssueVmAllocation(
   store: Db,
   input: Claim & { identity: VmAllocationIdentity },
 ): Promise<boolean> {
-  const provider = input.provider ?? "hetzner";
+  const { provider } = input;
   if (!validIdentity(input.identity, provider)) return false;
   return store.transaction(function* (q) {
     const vm = yield* lockIssueVmSteps(q, input.vmId);
@@ -175,7 +177,7 @@ export async function finishIssueVmAllocation(
     if (
       vm === null ||
       vm.generation !== input.generation ||
-      vm.provider !== (input.provider ?? "hetzner") ||
+      vm.provider !== input.provider ||
       vm.state !== "deleting" ||
       vm.operation !== null ||
       vm.deadlineAt === null ||

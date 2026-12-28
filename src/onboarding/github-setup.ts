@@ -11,12 +11,23 @@ const escape = (text: string) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 
-export function githubSetupPage(origin: string, token: string, error?: string): Response {
+type HostNames = Readonly<{ label: string; app: string }>;
+/* Why: A new Paws shows this page before any plugin is installed. */
+const NOT_INSTALLED: HostNames = { label: "GitHub", app: "GitHub App" };
+
+export function githubSetupPage(
+  origin: string,
+  token: string,
+  names: HostNames = NOT_INSTALLED,
+  error?: string,
+): Response {
   const host = escape(origin);
+  const label = escape(names.label);
+  const app = escape(names.app);
   const body = `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Set up GitHub · Paws</title>
+<title>Set up ${label} · Paws</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#f7f8f9;color:#202326;font:15px/1.5 system-ui,sans-serif}
@@ -33,9 +44,9 @@ button{background:#202326;color:white;cursor:pointer;font-weight:600}
 [role=alert]{color:#a23420}
 </style></head><body><main>
 <strong>Paws</strong>
-<h1>Set up your GitHub App</h1>
-<p>Enter the credentials from your GitHub App, then sign in with the GitHub account that should be the first Paws admin.</p>
-<details><summary>URLs to register in GitHub</summary>
+<h1>Set up your ${app}</h1>
+<p>Enter the credentials from your ${app}, then sign in with the ${label} account that should be the first Paws admin.</p>
+<details><summary>URLs to register in ${label}</summary>
 <p>Callback URLs</p>
 <code>${host}/auth/github/callback</code>
 <code>${host}/auth/github-app/callback</code>
@@ -50,7 +61,7 @@ ${error ? `<p role="alert">${escape(error)}</p>` : ""}
 <label>Client secret<input name="clientSecret" type="password" required></label>
 <label>Webhook secret<input name="webhookSecret" type="password" required></label>
 <label>Private key (PEM)<textarea name="privateKeyPem" rows="4" spellcheck="false" required></textarea></label>
-<button>Sign in with GitHub</button>
+<button>Sign in with ${label}</button>
 </form></main></body></html>`;
   return new Response(body, {
     status: error ? 400 : 200,

@@ -1,1 +1,0 @@
-ALTER TABLE "runner_host_status" DROP COLUMN "upgrading_to";

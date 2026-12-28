@@ -8,11 +8,7 @@ import {
   type Q,
 } from "../src/db";
 import { type IssueIntake, type IssueStartRequest } from "../src/issue-intake";
-import {
-  handleIssueSourceRequest,
-  ISSUE_SOURCES_PATH,
-  type IssueSources,
-} from "../src/issue-sources";
+import { handleIssueSourceRequest, ISSUE_SOURCES_PATH } from "../src/issue-sources";
 import {
   createFakeIssueSource,
   definePlugin,
@@ -23,7 +19,8 @@ import {
 } from "../src/plugins";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
-import { wireSourceHost } from "./wire-sources";
+import { callPluginPage, trackerAdministration } from "./trackers";
+import { wireSourceHost, type TestSourceHost } from "./wire-sources";
 
 const START = 1_700_000_000_000;
 const NAME = "fake-source";
@@ -110,7 +107,7 @@ async function boot(sources: readonly IssueSource[]) {
 }
 
 async function connect(
-  host: IssueSources,
+  host: TestSourceHost,
   source: FakeIssueSource,
   workspaceId = "workspace",
   options: { code?: string; actor?: string } = {},
@@ -174,7 +171,6 @@ function probeSource(name: string): { source: IssueSource; contexts: IssueSource
       apiVersion: PLUGIN_API_VERSION,
       implementationVersion: "1",
       needs: [],
-      configSchema: { type: "object", additionalProperties: false },
     }),
     label: name,
     async start(context) {
@@ -194,7 +190,7 @@ function probeSource(name: string): { source: IssueSource; contexts: IssueSource
 }
 
 describe("connecting a source", () => {
-  test("a workspace sees every source, disconnected, with what its settings still need", async () => {
+  test("a workspace sees every source, disconnected, and none connects without its settings", async () => {
     await seedWorkspace();
     const { host } = await boot([createFakeIssueSource({ now })]);
     const [listing] = await host.list("workspace");
@@ -203,51 +199,49 @@ describe("connecting a source", () => {
       label: "Fake source",
       state: "disconnected",
       account: null,
-      webhookPath: null,
-      webhookUrl: null,
     });
-    expect(listing!.settings.problem).toContain("site");
+    expect(await host.addresses("workspace", NAME, "https://paws.example.test")).toEqual({
+      "callback-url": CALLBACK,
+      "webhook-url": null,
+    });
     expect(await installRow()).toBeNull();
 
     const refused = await host.connect("workspace", NAME, {
       userId: "admin-workspace",
       callbackUrl: CALLBACK,
     });
-    expect(refused).toMatchObject({ ok: false, reason: "invalid_settings" });
+    expect(refused).toMatchObject({
+      ok: false,
+      reason: "invalid_settings",
+      message: 'Save "Site" first.',
+    });
     expect((await installRow())?.state).toBe("disconnected");
   });
 
-  test("settings are checked against the schema, and a write-only one is kept and never listed", async () => {
+  test("only the plugin gets the saved settings and secrets, and a new value reaches it at once", async () => {
     await seedWorkspace();
-    const { host } = await boot([createFakeIssueSource({ now })]);
-    expect(await host.saveSettings("workspace", NAME, { site: "" })).toMatchObject({
-      ok: false,
-      reason: "invalid_settings",
-    });
-    expect(await host.saveSettings("workspace", NAME, { site: "acme", extra: 1 })).toMatchObject({
-      ok: false,
-      reason: "invalid_settings",
-    });
-    expect(await host.saveSettings("workspace", NAME, ["acme"])).toMatchObject({
-      ok: false,
-      reason: "invalid_settings",
-    });
-    expect(await host.saveSettings("workspace", "nope", {})).toMatchObject({
-      ok: false,
-      reason: "unknown_source",
-    });
+    const source = createFakeIssueSource({ now });
+    const configs: unknown[] = [];
+    const { host } = await boot([
+      {
+        ...source,
+        provider(context) {
+          configs.push(context.config);
+          return source.provider(context);
+        },
+      },
+    ]);
+    for (const wrong of [{ site: "" }, { site: "acme", extra: 1 }, {}])
+      expect(await host.saveSettings("workspace", NAME, wrong)).toMatchObject({ ok: false });
+    expect(await installRow()).toBeNull();
 
-    const saved = await host.saveSettings("workspace", NAME, { site: "acme", apiToken: "tok-1" });
-    if (!saved.ok) throw new Error(saved.message);
-    expect(saved.listing.settings).toMatchObject({
-      values: { site: "acme" },
-      secretsSet: ["apiToken"],
-      problem: null,
-    });
-    expect(JSON.stringify(await host.list("workspace"))).not.toContain("tok-1");
-
-    await host.saveSettings("workspace", NAME, { site: "other" });
-    expect((await installRow())?.config).toEqual({ site: "other", apiToken: "tok-1" });
+    source.direct = { account: { id: "acct", name: null }, webhookSecret: "s" };
+    await host.saveSettings("workspace", NAME, { site: "acme", apiToken: "tok-1" });
+    await host.connect("workspace", NAME, { userId: null, callbackUrl: CALLBACK });
+    expect(configs.at(-1)).toEqual({ site: "acme", apiToken: "tok-1" });
+    await host.saveSettings("workspace", NAME, { site: "other", apiToken: "tok-2" });
+    expect(configs.at(-1)).toEqual({ site: "other", apiToken: "tok-2" });
+    expect(JSON.stringify([await host.list("workspace"), await installRow()])).not.toContain("tok");
   });
 
   test("a sign-in at the source connects once, with the state it was given", async () => {
@@ -301,9 +295,10 @@ describe("connecting a source", () => {
     expect(listing).toMatchObject({
       state: "connected",
       account: { id: "acct-1", name: "Acme" },
-      connectedAt: START,
-      webhookPath: "/webhooks/issues/fake-source",
-      webhookUrl: "https://paws.example.test/webhooks/issues/fake-source",
+    });
+    expect(await host.addresses("workspace", NAME, "https://paws.example.test")).toEqual({
+      "callback-url": CALLBACK,
+      "webhook-url": "https://paws.example.test/webhooks/issues/fake-source",
     });
     expect(intake.instances()).toEqual(["fake-source"]);
     expect(await links()).toEqual(["actor-admin=admin-workspace:connect"]);
@@ -359,7 +354,6 @@ describe("connecting a source", () => {
     if (!failed.ok) expect(failed.message).toContain("did not accept the sign-in code");
     const row = await installRow();
     expect(row?.state).toBe("disconnected");
-    expect(row?.config).toEqual({ site: "acme" });
     expect((await stored()).state).toBe(0);
     expect(intake.instances()).toEqual([]);
   });
@@ -394,7 +388,9 @@ describe("connecting a source", () => {
     expect(first.instance).toBe("fake-source");
     expect(second.instance).toMatch(/^fake-source-[0-9a-z]{8}$/);
     expect(intake.instances().sort()).toEqual([first.instance, second.instance].sort());
-    expect((await host.list("second"))[0]?.webhookPath).toBe(`/webhooks/issues/${second.instance}`);
+    expect(await host.addresses("second", NAME, "https://paws.example.test")).toMatchObject({
+      "webhook-url": `https://paws.example.test/webhooks/issues/${second.instance}`,
+    });
     // Security: Each install verifies with its own secret.
     expect(source.remote(first.instance).secret).toBe("secret-workspace");
     expect(source.remote(second.instance).secret).toBe("secret-second");
@@ -647,14 +643,12 @@ describe("a connected source", () => {
     expect(row).toMatchObject({
       state: "disconnected",
       instance: "fake-source",
-      config: { site: "acme" },
       accountId: null,
       connectedAt: null,
     });
     expect((await host.list("workspace"))[0]).toMatchObject({
       state: "disconnected",
       account: null,
-      webhookPath: "/webhooks/issues/fake-source",
     });
     expect(await host.disconnect("workspace", NAME)).toEqual({ ok: true });
     expect(source.disconnected).toEqual(["fake-source"]);
@@ -831,33 +825,30 @@ describe("an install's storage area", () => {
   });
 });
 
-describe("the source plugin routes", () => {
-  function routes(host: IssueSources, userId: string | null = "admin-workspace") {
+describe("the plugin page and the way back from a sign-in", () => {
+  function routes(host: TestSourceHost, userId = "admin-workspace") {
     const audit: string[] = [];
-    const call = (method: string, path: string, body?: unknown, csrf: string | null = "csrf") =>
-      handleIssueSourceRequest(
-        new Request(`https://paws.example.test${path}`, {
-          method,
-          headers: {
-            ...(csrf === null ? {} : { "x-paws-csrf": csrf }),
-            ...(body === undefined ? {} : { "content-type": "application/json" }),
-          },
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        }),
-        {
-          sources: host,
-          memberOnly: userId === "dev",
-          workspaceId: "workspace",
-          userId,
-          csrfToken: "csrf",
-          origin: "https://paws.example.test",
-          integrationsPath: "/dashboard/workspace/integrations",
-          audit: async (action) => {
-            audit.push(action);
-          },
+    const call = (method: string, path: string) =>
+      handleIssueSourceRequest(new Request(`https://paws.example.test${path}`, { method }), {
+        sources: host,
+        memberOnly: userId === "dev",
+        workspaceId: "workspace",
+        userId,
+        origin: "https://paws.example.test",
+        audit: async (action) => {
+          audit.push(action);
         },
-      );
-    return { call, audit };
+      });
+    const plugins = trackerAdministration(store.db, host);
+    const role = userId === "dev" ? "member" : "admin";
+    const page = (method: string, path: string, body?: unknown, csrf?: string) =>
+      callPluginPage(store.db, plugins, { workspaceId: "workspace", userId, role }, method, path, {
+        body,
+        csrf,
+      });
+    const press = async (action: string) =>
+      (await page("POST", "/actions", { pluginId: "issue-provider:" + NAME, action })).answer;
+    return { call, audit, page, press };
   }
 
   test("a member's single-use tracker sign-in authorizes work until unlinked", async () => {
@@ -866,7 +857,8 @@ describe("the source plugin routes", () => {
     const source = createFakeIssueSource({ now });
     const { host, intake, starts } = await boot([source]);
     await connect(host, source);
-    const { call } = routes(host, "dev");
+    const dev = routes(host, "dev");
+    const { call } = dev;
     const path = ISSUE_SOURCES_PATH + "/" + NAME;
     expect((await call("GET", ISSUE_SOURCES_PATH))?.status).toBe(403);
     expect(await host.identities("workspace", "dev")).toEqual([]);
@@ -874,33 +866,55 @@ describe("the source plugin routes", () => {
       identify: {
         start: async (_: unknown, { state }: { state: string }) => ({
           kind: "redirect",
-          url: "https://fake.test/?state=" + state,
+          url: "https://issues.example.test/?state=" + state,
         }),
         callback: async () => "tracker-dev",
       },
     });
     await host.start();
-    const begin = async (request = call) => {
-      const response = await request("POST", path + "/link");
-      const { redirect } = (await response!.json()) as { redirect: string };
-      return path + "/callback" + new URL(redirect).search;
+    const begin = async (who = dev) => {
+      const { result } = await who.press("link");
+      return path + "/callback" + new URL(result.url).search;
     };
-    const finish = async (url: string, request = call) =>
-      (await request("GET", url))?.headers.get("Location");
-    const other = routes(host).call;
-    expect((await call("POST", path + "/link", undefined, null))?.status).toBe(403);
+    const finish = async (url: string, who = dev) => {
+      const back = await who.call("GET", url);
+      expect(back?.headers.get("Location")).toBe("/dashboard/settings/connections");
+      return (await links()).some((link) => link.startsWith("tracker-dev=")) ? "linked" : "failed";
+    };
+    const other = routes(host);
+    const press = { pluginId: "issue-provider:" + NAME, action: "link" };
+    expect((await dev.page("POST", "/actions", press, "bad")).status).toBe(403);
     const expired = await begin();
     clock += 600000;
     expect(await finish(expired)).toContain("failed");
     const aborted = await begin();
     expect(await finish(aborted + "&error=access_denied")).toContain("failed");
     expect(await finish(aborted)).toContain("failed");
+    const own = async () => (await dev.page("GET", "")).answer.entries[0].member;
+    expect(await own()).toMatchObject({
+      status: {
+        connected: false,
+        facts: [{ name: "Fake source", text: "Your account could not be linked. Try again." }],
+      },
+      actions: [{ id: "link" }],
+    });
     const state = await begin();
     expect(await finish(state, other)).toContain("failed");
-    const raced = await Promise.all([finish(state), finish(state)]);
-    expect(raced.filter((url) => url?.includes("linked"))).toHaveLength(1);
-    expect(await finish(state)).toContain("failed");
-    expect(await finish(await begin(other), other)).toContain("failed");
+    const raced = await Promise.all(
+      [1, 2].map(() =>
+        host.identity("workspace", "dev", NAME, CALLBACK, new URL(state, CALLBACK).searchParams),
+      ),
+    );
+    expect(raced.filter(Boolean)).toHaveLength(1);
+    expect(await own()).toMatchObject({
+      status: { connected: true, facts: [] },
+      actions: [{ id: "unlink" }],
+    });
+    // Security: One tracker account can't be linked to a second person.
+    await finish(await begin(other), other);
+    expect((await links()).filter((link) => link.startsWith("tracker-dev="))).toEqual([
+      "tracker-dev=dev:connect",
+    ]);
     const remote = source.remote(NAME);
     remote.addIssue({ externalId: "iss", key: "FAKE-1", title: "Work" });
     remote.users.set("tracker-dev", { id: "tracker-dev", name: "Dev", email: null });
@@ -916,7 +930,9 @@ describe("the source plugin routes", () => {
     }
     await send();
     expect(starts[0]?.owner.userId).toBe("dev");
-    expect((await call("POST", path + "/unlink"))?.status).toBe(200);
+    expect(await dev.press("unlink")).toEqual({
+      result: { kind: "message", text: "Your Fake source account is no longer linked." },
+    });
     remote.users.set("tracker-dev", {
       id: "tracker-dev",
       name: "Dev",
@@ -928,82 +944,97 @@ describe("the source plugin routes", () => {
     expect(await links()).toEqual(["actor-admin-workspace=admin-workspace:connect"]);
   });
 
-  test("list, save settings, connect through the source and disconnect", async () => {
+  test("an admin saves, connects through the source, checks and disconnects", async () => {
     await seedWorkspace();
     const source = createFakeIssueSource({ now });
     source.grants.set("good", { account: { id: "acct-1", name: "Acme" }, webhookSecret: "s" });
     const { host } = await boot([source]);
-    const { call, audit } = routes(host);
+    const { call, audit, page, press } = routes(host);
+    const id = "issue-provider:" + NAME;
+    const entry = async () => (await page("GET", "")).answer.entries[0];
 
     expect(await call("GET", "/api/settings/other")).toBeNull();
     const listed = await call("GET", ISSUE_SOURCES_PATH);
-    expect(listed?.status).toBe(200);
     expect(((await listed!.json()) as { sources: { source: string }[] }).sources).toHaveLength(1);
     expect((await call("POST", ISSUE_SOURCES_PATH))?.status).toBe(405);
-    expect((await call("POST", `${ISSUE_SOURCES_PATH}/${NAME}/nope`))?.status).toBe(404);
+    expect((await call("GET", `${ISSUE_SOURCES_PATH}/${NAME}/connect`))?.status).toBe(404);
 
-    const settings = `${ISSUE_SOURCES_PATH}/${NAME}/settings`;
-    expect((await call("PUT", settings, { config: { site: "acme" } }, null))?.status).toBe(403);
-    expect((await call("POST", settings, { config: { site: "acme" } }))?.status).toBe(405);
-    const invalid = await call("PUT", settings, { config: { site: 5 } });
-    expect(invalid?.status).toBe(400);
-    expect(await invalid!.json()).toMatchObject({ reason: "invalid_settings" });
-    expect((await call("PUT", settings, { config: { site: "acme" } }))?.status).toBe(200);
+    expect(await entry()).toMatchObject({
+      status: {
+        connected: false,
+        facts: [{ name: "Webhook URL", text: "Shows on this page after you save the settings." }],
+      },
+      actions: [{ id: "connect" }],
+      copy: [
+        { id: "callback-url", value: CALLBACK },
+        { id: "webhook-url", value: null },
+      ],
+    });
+    expect(await press("connect")).toMatchObject({ result: { text: 'Save "Site" first.' } });
+    const saved = await page("PUT", "", { id, expectedRevision: 0, values: { site: "acme" } });
+    expect(saved.status).toBe(200);
+    expect((await entry()).copy[1].value).toBe(
+      "https://paws.example.test/webhooks/issues/fake-source",
+    );
+    const changed = { pluginId: id, action: "connect", values: { site: "other" } };
+    expect((await page("POST", "/actions", changed)).answer).toEqual({
+      result: { kind: "message", text: "Save your changes first." },
+    });
 
-    expect((await call("POST", `${ISSUE_SOURCES_PATH}/nope/connect`))?.status).toBe(404);
-    expect(
-      (await call("POST", `${ISSUE_SOURCES_PATH}/${NAME}/connect`, undefined, "bad"))?.status,
-    ).toBe(403);
-    const started = await call("POST", `${ISSUE_SOURCES_PATH}/${NAME}/connect`);
-    expect(started?.status).toBe(200);
-    const { redirect } = (await started!.json()) as { redirect: string };
-    const sent = new URL(redirect);
+    const { result } = await press("connect");
+    const sent = new URL(result.url);
     expect(sent.searchParams.get("redirect_uri")).toBe(CALLBACK);
-    const state = sent.searchParams.get("state")!;
-
-    const wrong = await call(
-      "GET",
-      `${ISSUE_SOURCES_PATH}/${NAME}/callback?state=forged&code=good`,
-    );
-    expect(wrong?.status).toBe(303);
-    expect(wrong!.headers.get("location")).toBe(
-      `/dashboard/workspace/integrations?source=${NAME}&connect=expired`,
-    );
-    const back = await call(
-      "GET",
-      `${ISSUE_SOURCES_PATH}/${NAME}/callback?state=${encodeURIComponent(state)}&code=good`,
-    );
-    expect(back?.status).toBe(303);
-    expect(back!.headers.get("location")).toBe(
-      `/dashboard/workspace/integrations?source=${NAME}&connect=connected`,
-    );
-    expect((await host.list("workspace"))[0]?.state).toBe("connected");
-    expect((await call("POST", `${ISSUE_SOURCES_PATH}/${NAME}/connect`))?.status).toBe(409);
-
-    const gone = await call("POST", `${ISSUE_SOURCES_PATH}/${NAME}/disconnect`);
-    expect(gone?.status).toBe(200);
-    expect(((await gone!.json()) as { sources: { state: string }[] }).sources[0]?.state).toBe(
-      "disconnected",
-    );
-    expect(audit).toEqual([
-      "issue_source.settings",
-      "issue_source.connect",
-      "issue_source.disconnect",
+    const state = encodeURIComponent(sent.searchParams.get("state")!);
+    const own = `/dashboard/workspace/plugins/issue-provider/${NAME}`;
+    const back = async (query: string) => {
+      const response = await call("GET", `${ISSUE_SOURCES_PATH}/${NAME}/callback?${query}`);
+      expect(response?.status).toBe(303);
+      expect(response!.headers.get("location")).toBe(own);
+    };
+    await back("state=forged&code=good");
+    expect((await entry()).status.facts).toEqual([
+      {
+        name: "Problem",
+        text: "This Fake source sign-in has expired or was already used. Connect again.",
+      },
     ]);
+    await back(`state=${state}&code=good`);
+    expect(await entry()).toMatchObject({
+      status: { connected: true, facts: [{ name: "Account", text: "Acme" }] },
+      actions: [{ id: "check" }, { id: "disconnect" }],
+    });
+    expect(await press("connect")).toMatchObject({
+      result: { text: "Fake source is already connected." },
+    });
+    expect(await press("check")).toMatchObject({ result: { kind: "status", state: "working" } });
+    source.remote(NAME).connected = { connected: false, reason: "token revoked" };
+    expect(await press("check")).toEqual({
+      result: {
+        kind: "status",
+        state: "rejected",
+        facts: [{ name: "Fake source", text: "token revoked" }],
+      },
+    });
+    expect(await press("disconnect")).toEqual({
+      result: { kind: "message", text: "Fake source is disconnected." },
+    });
+    expect((await host.list("workspace"))[0]?.state).toBe("disconnected");
+    expect(audit).toEqual(["issue_source.connect"]);
   });
 
-  test("a source that connects at once answers with the new list", async () => {
+  test("a source that connects at once says so, and only admins get these buttons", async () => {
     await seedWorkspace();
+    await store.db.transaction(memberSteps("workspace", "dev", "dev@example.test"));
     const source = createFakeIssueSource({ now });
     source.direct = { account: { id: "acct-1", name: null }, webhookSecret: "s" };
     const { host } = await boot([source]);
-    const { call } = routes(host, null);
-    await call("PUT", `${ISSUE_SOURCES_PATH}/${NAME}/settings`, { config: { site: "acme" } });
-    const connected = await call("POST", `${ISSUE_SOURCES_PATH}/${NAME}/connect`);
-    expect(connected?.status).toBe(200);
-    expect(await connected!.json()).toMatchObject({
-      connected: true,
-      sources: [{ source: NAME, state: "connected" }],
+    await host.saveSettings("workspace", NAME, { site: "acme" });
+    const dev = routes(host, "dev");
+    const body = { pluginId: "issue-provider:" + NAME, action: "connect" };
+    expect((await dev.page("POST", "/actions", body)).status).toBe(403);
+    expect((await dev.page("GET", "")).answer.entries[0].actions).toEqual([]);
+    expect(await routes(host).press("connect")).toEqual({
+      result: { kind: "message", text: "Fake source is connected." },
     });
   });
 });

@@ -13,19 +13,17 @@ import {
 } from "../db";
 import { insertWorkItem, seed, withoutForeignKeys } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
-import {
-  DEFAULT_TELEMETRY_SETTINGS,
-  createTelemetry,
-  itemTransitionLogs,
-  parseTelemetrySettings,
-} from ".";
+import { MONITORING_DEFAULTS, monitoringSettings } from "../../test/monitoring-settings";
+import { createTelemetry, itemTransitionLogs } from ".";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const done of cleanup.splice(0).reverse()) await done();
 });
 
-async function setup(options: { failing?: boolean; settings?: unknown } = {}) {
+async function setup(
+  options: { failing?: boolean; settings?: "off" | Parameters<typeof monitoringSettings>[0] } = {},
+) {
   const store = await tempStore();
   cleanup.push(() => store.close());
   const logs = new InMemoryLogRecordExporter();
@@ -41,11 +39,10 @@ async function setup(options: { failing?: boolean; settings?: unknown } = {}) {
     exporter: createOpenTelemetryExporter(exporters),
     countFailure() {},
   });
-  const on = { enabled: true, endpoint: "https://otel.example.com", metrics: { enabled: false } };
   await telemetry.apply(
     options.settings === "off"
-      ? DEFAULT_TELEMETRY_SETTINGS
-      : parseTelemetrySettings({ ...on, ...(options.settings as object) }),
+      ? MONITORING_DEFAULTS
+      : monitoringSettings({ metrics: { enabled: false }, ...options.settings }),
     null,
   );
   cleanup.push(onCommittedTransition(itemTransitionLogs(telemetry)), () => telemetry.shutdown());
@@ -123,7 +120,11 @@ test("a failing exporter leaves the transition committed", async () => {
 });
 
 test("export off, the items signal off or a narrower scope sends nothing for that transition", async () => {
-  for (const settings of ["off", { items: { enabled: false } }, { items: { scope: "final" } }]) {
+  for (const settings of [
+    "off",
+    { items: { enabled: false } },
+    { items: { scope: "final" } },
+  ] as const) {
     const { db, records } = await setup({ settings });
     await applyWorkItemEvent(db, "PAS-1", "dispatched");
     expect(await records()).toEqual([]);

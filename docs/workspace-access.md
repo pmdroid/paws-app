@@ -35,7 +35,7 @@ An admin [invites a GitHub login](setup-without-an-issue-source.md#invites) as `
 
 In **Workspace › Members**, an admin can filter active or revoked members, change roles, revoke access or restore it. Before revoking access, review the runners and work that will stop. Restoring access doesn't restore runners. You can't revoke your own access or remove the last active admin. **Workspace › Audit history** records changes.
 
-Paws keeps your GitHub no-reply address and uses it for work you start unless you choose another account or revoke consent in [GitHub credit](github-app.md#credit-link). Paws never needs your private email address.
+Paws keeps your GitHub no-reply address and uses it for work you start unless you choose another account or remove the link in [Settings › Connections](github-app.md#credit-link). Paws never needs your private email address.
 
 ### When nobody can sign in
 
@@ -53,13 +53,13 @@ If you previously supplied GitHub App credentials through the environment, use t
 
 ## Link your Linear account
 
-You can [start work from the dashboard](setup-without-an-issue-source.md#start-the-first-work-item) without a tracker. To delegate issues in Linear, first ask a Paws admin to [connect Linear](setup-without-an-issue-source.md#connect-linear-later) in **Workspace › Integrations**.
+You can [start work from the dashboard](setup-without-an-issue-source.md#start-the-first-work-item) without a tracker. To delegate issues in Linear, first ask a Paws admin to [connect Linear](setup-without-an-issue-source.md#connect-linear-later) in **Workspace › Plugins › Linear**.
 
-1. Sign in to Paws with GitHub and open **Settings › Connections › Tracker accounts**.
-2. Select **Link** for Linear and authorize your own account. Paws keeps your Linear account ID and discards the sign-in token.
+1. Sign in to Paws with GitHub and open **Settings › Connections**.
+2. Select **Link your account** under Linear and authorize your own account. Paws keeps your Linear account ID and discards the sign-in token.
 3. Delegate an issue in Linear. Paws uses the link to find your Paws membership and agent accounts. If you delegated before linking, the session shows a link to **Connections** and no work starts. After linking, delegate again.
 
-Select **Unlink** under **Tracker accounts** to remove your link. An admin can disconnect or reconnect the workspace's Linear integration under **Integrations**. These changes leave GitHub sign-in and Paws roles alone.
+Select **Unlink your account** in the same place to remove your link. An admin can disconnect or reconnect the workspace's Linear in **Workspace › Plugins › Linear**. These changes leave GitHub sign-in and Paws roles alone.
 
 ## Open Paws on your own computer
 
@@ -74,7 +74,7 @@ Open `http://127.0.0.1:8787`. Paws creates the workspace and its owner at that f
 An empty Paws opens on **New work**. Paws changes code, so work needs a repository or a [folder on this computer](standalone.md#work-on-a-folder-of-this-computer), and Paws refuses to start without one. You can save a draft right away. To run it, sign in to an agent in **Settings › Agent accounts** and add a machine in **Workspace › Virtual machines**. A VM host can join without a GitHub App or a public address ([private enrollment address](runner-enrollment.md#a-private-enrollment-address)). Doctor shows Linear and GitHub as not connected, and that is not a failure.
 
 - Only your own browser on this computer can use it, at the address and port that Paws prints or at `localhost` with the same port. The setting can't be combined with `PAWS_PUBLIC_DASHBOARD=1`.
-- For access from another device, list its private network under **Workspace › Runner VMs › Network**, or choose an installed network plugin. Save and restart Paws. Serve HTTPS with `PAWS_HOST=0.0.0.0`, `PAWS_TLS_KEY_PATH`, `PAWS_TLS_CERT_PATH` and a matching `PAWS_PUBLIC_URL` such as `https://paws.wg.internal:8787`. Open that exact address. Every device on an allowed network that reaches the port can use Paws as its owner. Restrict access with your firewall or VPN policy. Plain HTTP works only on this computer.
+- For access from another device, list its private network under **Workspace › Virtual machines › Network**, or choose an installed network plugin. Save and restart Paws. Serve HTTPS with `PAWS_HOST=0.0.0.0`, `PAWS_TLS_KEY_PATH`, `PAWS_TLS_CERT_PATH` and a matching `PAWS_PUBLIC_URL` such as `https://paws.wg.internal:8787`. Open that exact address. Every device on an allowed network that reaches the port can use Paws as its owner. Restrict access with your firewall or VPN policy. Plain HTTP works only on this computer.
 - It answers 403 through a reverse proxy, a tunnel or a forwarded port with another number, and refuses everything that arrives through Tailscale Funnel or Serve. Webhooks come in on [a port of their own](standalone.md#let-webhooks-in) instead. Without that port, Linear and Jira are still checked for changes every few minutes.
 - Other websites and other ports on this computer can link to its pages, but can't read or change anything. The dashboard needs a browser that sends `Sec-Fetch-Site`, as current versions of Chrome, Firefox and Safari do. A script or `curl` gets 403 from `/api`.
 - You can connect [Linear](standalone.md#work-from-linear) and [GitHub](standalone.md#work-with-github) and link your own accounts there. Only what you delegate or label yourself starts work. Connecting them doesn't turn on sign-in, and there are no invites.
@@ -89,7 +89,7 @@ Earlier versions also opened on `127.0.0.1` with neither setting. After the upda
 
 ## Repository access
 
-An admin [chooses repositories in Integrations](github-app.md#integrations). If a delegation cannot use a repository, ask an admin to check that the GitHub App has access to it and that the workspace includes it, then delegate again.
+An admin [chooses repositories on the GitHub plugin's page](github-app.md#choose-repositories). If a delegation cannot use a repository, ask an admin to check that the GitHub App has access to it and that the workspace includes it, then delegate again.
 
 ## MCP connections
 

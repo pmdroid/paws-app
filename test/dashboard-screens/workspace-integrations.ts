@@ -1,54 +1,12 @@
-import { localSession, SCREEN_NOW, statusApi, type Screen } from "./screen";
-
-const now = Date.parse(SCREEN_NOW);
+import { codeHost, gitHubConnected, gitHubSession } from "./code-host";
+import { localSession, statusApi, type Screen } from "./screen";
 
 const jira = {
   source: "jira",
   label: "Jira",
   state: "connected",
   account: { id: "acme", name: "acme.atlassian.net" },
-  connectedAt: now - 86_400_000,
   problem: null,
-  webhookPath: "/webhooks/sources/jira",
-  webhookUrl: "https://paws.example.com/webhooks/sources/jira",
-  settings: {
-    schema: {
-      type: "object",
-      required: ["site", "email", "apiToken", "startLabel"],
-      properties: {
-        site: {
-          type: "string",
-          title: "Jira site",
-          description: "Your Jira Cloud site, such as acme or acme.atlassian.net.",
-        },
-        email: {
-          type: "string",
-          title: "Account email",
-          description: "The email of the Jira account Paws acts as.",
-        },
-        apiToken: {
-          type: "string",
-          title: "API token",
-          description: "An API token of that account, made at id.atlassian.com.",
-          writeOnly: true,
-        },
-        startLabel: {
-          type: "string",
-          title: "Start label",
-          description: "Adding this label to an issue asks Paws to start work on it.",
-        },
-        projects: {
-          type: "string",
-          title: "Projects",
-          description:
-            "Project keys to take work from, separated by commas. Empty takes every project.",
-        },
-      },
-    },
-    values: { site: "acme", email: "paws@example.com", startLabel: "paws", projects: "PLT, PRD" },
-    secretsSet: ["apiToken"],
-    problem: null,
-  },
 };
 
 const api = {
@@ -74,37 +32,10 @@ const api = {
   },
 };
 
-const connected = {
-  ...api,
-  "/api/workspaces/github-connect": {
-    status: "connected",
-    canManage: true,
-    requiresSignIn: false,
-    repositoryCount: 2,
-    lastDelivery: { event: "check_suite", receivedAt: now - 240_000 },
-  },
-  "/api/workspaces/github-setup": {
-    signedIn: true,
-    cached: true,
-    installationId: "1",
-    installations: [{ id: "1", account: "acme" }],
-    repositories: [
-      { repository: "acme/platform", private: true },
-      { repository: "acme/web", private: true },
-      { repository: "acme/docs", private: false },
-      { repository: "acme/mobile", private: true },
-    ],
-    teams: [{ id: "workspace", name: "Acme", key: "" }],
-    mappings: [
-      { repository: "acme/platform", teamId: "workspace" },
-      { repository: "acme/web", teamId: "workspace" },
-    ],
-    refreshedAt: now - 120_000,
-  },
-};
+const connected = { ...api, "/api/auth/session": gitHubSession, ...gitHubConnected };
 
 const local = {
-  "/api/auth/session": localSession,
+  "/api/auth/session": { ...localSession, codeHost },
   "/api/settings/issue-sources": {
     sources: [
       {
@@ -112,23 +43,7 @@ const local = {
         label: "Linear",
         state: "connected",
         account: { id: "acme", name: "Acme" },
-        connectedAt: now - 86_400_000,
         problem: null,
-        webhookPath: "/webhooks/issues/linear",
-        webhookUrl: "https://agentbox.example.test/webhooks/issues/linear",
-        settings: {
-          schema: {
-            type: "object",
-            properties: {
-              clientId: { type: "string", title: "OAuth client ID" },
-              clientSecret: { type: "string", title: "OAuth client secret", writeOnly: true },
-              webhookSecret: { type: "string", title: "Webhook signing secret", writeOnly: true },
-            },
-          },
-          values: { clientId: "paws-example" },
-          secretsSet: ["clientSecret", "webhookSecret"],
-          problem: null,
-        },
       },
     ],
   },
@@ -180,16 +95,6 @@ export default [
     ready: "[data-issue-repository]",
     api: {
       ...connected,
-      "/api/auth/session": {
-        role: "admin",
-        signIn: "github",
-        workspaceId: "workspace",
-        userId: "admin",
-        csrfToken: "",
-        user: { name: "Aisha Khan", email: "aisha@example.com" },
-        workspaces: [{ id: "workspace", name: "Acme" }],
-        setup: { repositories: 2, complete: true },
-      },
       "/api/settings/plugins": {
         admin: true,
         repositories: ["acme/platform", "acme/web"],
@@ -207,7 +112,7 @@ export default [
     path: "/workspace/integrations",
     api: connected,
     async act(page) {
-      await page.locator("[data-selection]").scrollIntoViewIfNeeded();
+      await page.getByRole("link", { name: "Choose repositories" }).scrollIntoViewIfNeeded();
     },
   },
   {
@@ -265,7 +170,7 @@ export default [
     api: connected,
     widths: [390],
     async act(page) {
-      await page.locator("[data-selection]").scrollIntoViewIfNeeded();
+      await page.getByRole("link", { name: "Choose repositories" }).scrollIntoViewIfNeeded();
     },
   },
   {
@@ -291,9 +196,10 @@ export default [
         csrfToken: "fixture",
         workspaces: [{ id: "workspace", name: "Acme", role: "admin" }],
         setup: { complete: false },
+        codeHost,
       },
-      "/api/workspaces/github-setup": {
-        ...connected["/api/workspaces/github-setup"],
+      "/api/workspaces/repository-setup": {
+        ...gitHubConnected["/api/workspaces/repository-setup"],
         cached: false,
         login: "aisha-khan",
         mappings: [],

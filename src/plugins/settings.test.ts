@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
 import {
+  createFakeSettingsPlugin,
   createPluginRegistry,
   definePlugin,
   PLUGIN_API_VERSION,
   resolvePluginInputs,
   runSettingsOf,
+  settingNames,
+  settingsPart,
   vmKeyOf,
   type PluginDefinition,
   type PluginSettingsDeclaration,
@@ -48,18 +51,17 @@ test("a run gets the defaults, the saved values and what the repository may chan
   expect(inputs(plugin)[0]?.values).toEqual({ model: "large", effort: "high" });
 });
 
-test("only an issue source and a check may use configSchema", () => {
+test("only a check may use configSchema", () => {
   for (const definition of [base, plugin])
     expect(() =>
       createPluginRegistry([{ definition: { ...definition, configSchema: schema } }]),
     ).toThrow(
       `Plugin "sample" declares its settings in "configSchema". Declare them in "settings".`,
     );
-  // Why: These two kinds use `configSchema` for something else than their settings.
-  for (const kind of ["issue-provider", "stage"] as const)
-    expect(() =>
-      createPluginRegistry([{ definition: { ...base, kind, configSchema: schema } }]),
-    ).not.toThrow();
+  // Why: A check uses `configSchema` for something else than its settings.
+  expect(() =>
+    createPluginRegistry([{ definition: { ...base, kind: "stage", configSchema: schema } }]),
+  ).not.toThrow();
 });
 
 test("a VM provider's own key and settings stay out of runs", () => {
@@ -105,6 +107,26 @@ test("a declaration that doesn't fit its own schema is refused", () => {
     { secrets: [{ id: "access", credentialKind: "api-key" }] },
     { scope: "installation" },
     { fields: [{ id: "effort", scope: "installation" }] },
+    { fields: [{ id: "effort", scope: "member" }] },
+    { fields: [{ id: "model", workspaceDefault: true }] },
+    { actions: [{ id: "go", label: "Go", kind: "script" }] },
+    { actions: [{ id: "go", label: "Go", kind: "run", scope: "member", adminOnly: true }] },
+    {
+      actions: [
+        { id: "go", label: "Go", kind: "run" },
+        { id: "go", label: "Go again", kind: "run" },
+      ],
+    },
+    { presets: [{ id: "one", label: "One", values: { missing: true } }] },
+    { presets: [{ id: "one", label: "One", values: { model: 1 } }] },
+    {
+      fields: [{ id: "model", scope: "member" }],
+      presets: [{ id: "one", label: "One", values: { model: "large" } }],
+    },
+    { copy: [{ id: "api-key", label: "Key" }] },
+    {
+      secrets: [{ id: "access", credentialKind: "api-key", label: "Key", input: "voice" }],
+    },
   ];
   for (const change of broken) {
     const definition = {
@@ -118,6 +140,58 @@ test("a declaration that doesn't fit its own schema is refused", () => {
   expect(() => createPluginRegistry([{ definition: plugin, config: { model: 1 } }])).toThrow(
     "invalid startup config",
   );
+});
+
+test("a link needs https and a host that the plugin names", () => {
+  const load = (url: string, hosts?: readonly string[]) =>
+    createPluginRegistry([
+      {
+        definition: {
+          ...plugin,
+          hosts,
+          settings: { ...settings, links: [{ label: "Open", url }] },
+        },
+      },
+    ]);
+  const hosts = ["sample.example", "sample.example:8443"];
+  expect(() => load("https://sample.example/a?b=c", hosts)).not.toThrow();
+  expect(() => load("https://sample.example:8443/", hosts)).not.toThrow();
+  for (const url of [
+    "http://sample.example/",
+    "https://other.example/",
+    "https://app.sample.example/",
+    "https://sample.example.other.example/",
+    "https://sample.example:9000/",
+    "https://sample.example@other.example/",
+    "https://user@sample.example/",
+    "javascript:alert(1)",
+    "/settings",
+  ])
+    expect(() => load(url, hosts), url).toThrow(
+      'links "Open" to an address that isn\'t https on one of its hosts',
+    );
+  expect(() => load("https://sample.example/")).toThrow("one of its hosts");
+  for (const host of [
+    "*.sample.example",
+    "https://sample.example",
+    "127.0.0.1",
+    "localhost",
+    "a/b",
+  ])
+    expect(() => load("https://sample.example/", [...hosts, host]), host).toThrow();
+});
+
+test("each form gets only its own settings, and runs get the workspace's", () => {
+  const { definition } = createFakeSettingsPlugin();
+  const part = (name: "workspace" | "member" | "repository") =>
+    settingNames(settingsPart(definition.settings!, name));
+  expect(part("workspace")).toEqual(["interval", "region", "team", "language", "label"]);
+  expect(part("member")).toEqual(["language", "nickname"]);
+  expect(part("repository")).toEqual(["label", "branch"]);
+  const run = (values: Record<string, unknown>) =>
+    resolvePluginInputs(createPluginRegistry([{ definition }]), { "event-source:sample": values });
+  expect(run({ team: "core" })[0]!.values).toMatchObject({ team: "core", language: "en" });
+  expect(() => run({ nickname: "Ada" })).toThrow("unknown setting");
 });
 
 test("a check with settings still has its own rules for what the Closeout policy passes to it", () => {

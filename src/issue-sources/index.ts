@@ -8,6 +8,8 @@ export type {
   IssueSources,
   IssueSourcesOptions,
 } from "./sources";
+export { trackerButtons } from "./buttons";
+export { configOf, sourceSettingsSteps } from "./settings";
 export { installState, type IssueSourceSecrets } from "./state";
 export {
   handleIssueSourceRequest,

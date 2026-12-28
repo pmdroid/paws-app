@@ -1,6 +1,6 @@
 # GitHub App
 
-Members sign in to Paws with GitHub. Every workspace member can start work on any repository an admin selects in Integrations, even without personal access to that repository on GitHub. Linking a [Linear account](linear-agent-sessions.md) lets a member delegate issues to Paws.
+Members sign in to Paws with GitHub. Every workspace member can start work on any repository an admin selects on the GitHub plugin's page, even without personal access to that repository on GitHub. Linking a [Linear account](linear-agent-sessions.md) lets a member delegate issues to Paws.
 
 Paws uses short-lived GitHub App installation tokens to clone, push, open pull requests and merge. The App bot, `<app-slug>[bot]`, authors the commits. Members can also [open pull requests under their own GitHub account](#open-pull-requests-as-me).
 
@@ -8,7 +8,7 @@ Paws uses short-lived GitHub App installation tokens to clone, push, open pull r
 
 Create a GitHub App under **Settings > Developer settings > GitHub Apps**. Register these callback URLs on your configured Paws HTTPS origin. A Paws [on your own computer](standalone.md#work-with-github) uses other addresses:
 
-- `https://YOUR-PAWS-HOST/auth/github-app/callback` for Integrations.
+- `https://YOUR-PAWS-HOST/auth/github-app/callback` for choosing repositories.
 - `https://YOUR-PAWS-HOST/auth/github-attribution/callback` for the credit link.
 - `https://YOUR-PAWS-HOST/auth/github/callback` for sign-in.
 
@@ -24,9 +24,9 @@ Start Paws and run `paws setup-link` on the server. Keep the link private. Open 
 
 For an existing workspace, use **Workspace › Integrations › GitHub** to update the App. Paws keeps previously saved App settings and finds the installation when you connect repositories. Environment variables, private key paths and legacy App files cannot configure the App. If your workspace relied on those and you cannot sign in, [make an admin link](workspace-access.md#when-nobody-can-sign-in) and configure the App in Integrations.
 
-## Integrations
+## Choose repositories
 
-[Install the GitHub plugin](plugins.md#install-our-plugins), start Paws, sign in as a workspace admin, and open **Workspace > Integrations**.
+[Install the GitHub plugin](plugins.md#install-our-plugins), start Paws, sign in as a workspace admin, and open **Workspace › Plugins › GitHub**. The first setup shows the same steps after you save the App.
 
 1. Select **Sign in with GitHub** and authorize the App.
 2. If the App needs repository access, choose **Choose repositories on GitHub**, select the repositories on GitHub, then return to Paws and refresh the list.
@@ -37,7 +37,9 @@ Installing the App on an organization is done on GitHub by an organization owner
 
 Once the workspace maps a repository, a Paws admin changes repositories without signing in to GitHub. The picker then lists the App installation's repositories, except archived and disabled ones, from a list Paws keeps in memory: it reads it on the first request after a start, again every 10 minutes, and right away when an `installation` or `installation_repositories` webhook arrives. A save checks that each repository is in that list, that the App is installed and not suspended on it, and that GitHub issues the App a token for it, such as `The GitHub App is not installed on acme/widgets, or the installation is suspended.` for one that isn't.
 
-Paws keeps App credentials and temporary authorization tokens on the server. Integrations links back to this picker.
+If the App lacks a permission for a chosen repository, the page names both and links to GitHub, where you change it. If GitHub doesn't answer, the page still shows the repositories you saved, and Paws keeps them.
+
+Paws keeps App credentials and temporary authorization tokens on the server. **Workspace › Integrations** links to this page.
 
 ## Check the setup
 
@@ -57,22 +59,22 @@ Each failing check prints one fix.
 
 ## Credit link
 
-The App bot authors and commits the agent's changes. Paws credits the person who started the work, including work started through a linked Linear account. By default, Paws uses the GitHub account you signed in with. To choose a GitHub account for credit, open **Settings > Connections > GitHub credit**.
+The App bot authors and commits the agent's changes. Paws credits the person who started the work, including work started through a linked Linear account. By default, Paws uses the GitHub account you signed in with. To choose a GitHub account for credit, open **Settings › Connections › GitHub**. You don't need to be an admin.
 
-1. Check the consent box for public commit and pull request credit.
-2. Select **Link GitHub identity** and approve the App on GitHub.
+1. Select **Link GitHub account** and confirm that Paws may name you in public.
+2. Approve the App on GitHub.
 
-Until an admin configures the GitHub App in Integrations, the section shows that prerequisite and **Refresh attribution** instead of the consent box.
+The section then shows your account and the public name that Paws uses for credit. Until an admin sets up the GitHub App in Integrations, it says that instead.
 
-Your linked GitHub account takes precedence over the one you signed in with. Paws reads the account at run start and adds one `Co-authored-by: <name> <id+login@users.noreply.github.com>` trailer per commit and a credit line in the pull request body. If you have neither account or select **Revoke attribution consent**, work continues without credit. The runner checks the App bot identity and the credit trailers on the agent's new commits.
+Your linked GitHub account takes precedence over the one you signed in with. Paws reads the account at run start and adds one `Co-authored-by: <name> <id+login@users.noreply.github.com>` trailer per commit and a credit line in the pull request body. If you have neither account or select **Unlink GitHub account**, work continues without credit. The runner checks the App bot identity and the credit trailers on the agent's new commits.
 
-Paws uses the same account to recognize your commits on the branch and your [pull request feedback](configuration.md#merging). You must be an active workspace member and have push access for feedback to reach the agent. Revoking consent also stops Paws from recognizing either account for these purposes.
+Paws uses the same account to recognize your commits on the branch and your [pull request feedback](configuration.md#merging). You must be an active workspace member and have push access for feedback to reach the agent. Unlinking also stops Paws from recognizing either account for these purposes.
 
 ### Open pull requests as me
 
-The same section has an **Open pull requests as me** box, off by default. Checking it runs the same App authorization again. Paws then keeps the user token, the refresh token and their expiry times from that exchange, sealed in `~/.paws/secrets` next to the envelope key. The file is tied to the member and to the verified GitHub id. The tokens never go into the database, a log line or an agent or runner environment. Paws refreshes the user token when it has less than five minutes left. Paws deletes the stored tokens when the member unchecks the box or revokes attribution. It also deletes them when GitHub refuses a refresh, the stored file is damaged, or the linked GitHub id changes. Relinking without the box keeps them. A GitHub outage or rate limit during a refresh keeps them too, and the next call tries again. If GitHub answers a link or a refresh with tokens Paws cannot read, the GitHub identity is still linked but no tokens are kept, and the box shows unchecked.
+The same section has **Open pull requests as me**, off by default. Turn it on and save, then link your account, or select **Link again** if it is linked already. Until then the section says that Paws can't open them yet. Paws then keeps the user token, the refresh token and their expiry times from that exchange, sealed in `~/.paws/secrets` next to the envelope key. The file is tied to the member and to the verified GitHub id. The tokens never go into the database, a log line or an agent or runner environment. Paws refreshes the user token when it has less than five minutes left. Paws deletes the stored tokens when the member turns it off or unlinks the account. It also deletes them when GitHub refuses a refresh, the stored file is damaged, or the linked GitHub id changes. A GitHub outage or rate limit during a refresh keeps them too, and the next call tries again. If GitHub answers a link or a refresh with tokens Paws cannot read, the GitHub identity is still linked but no tokens are kept, and the section asks you to link again.
 
-If you started the work and checked the box, Paws uses your linked account's token to open the pull request. GitHub shows you as the author and Paws skips requesting your review. If the box is off, the link is missing, the token is unavailable or GitHub refuses it with 401, 403 or 404, the App opens the pull request. Pushing, title and body updates, comments, review requests, CI reruns, reviews and merging always use the App token.
+If you started the work and turned this on, Paws uses your linked account's token to open the pull request. GitHub shows you as the author and Paws skips requesting your review. If it is off, the link is missing, the token is unavailable or GitHub refuses it with 401, 403 or 404, the App opens the pull request. Pushing, title and body updates, comments, review requests, CI reruns, reviews and merging always use the App token.
 
 ## Screenshots on the pull request
 
@@ -80,4 +82,4 @@ Pull requests include the latest images counted by Closeout, up to 20 images of 
 
 ## Webhook deliveries
 
-GitHub deliveries let Paws react to CI results and reviews promptly. Workspace > Integrations shows the last delivery. If delivery stops, check the App's webhook configuration and the Paws service's reachability.
+GitHub deliveries let Paws react to CI results and reviews promptly. The GitHub plugin's page shows the last delivery. If delivery stops, check the App's webhook configuration and the Paws service's reachability.

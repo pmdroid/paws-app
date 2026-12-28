@@ -46,7 +46,6 @@ function source(folder: string, build: string, version = "1.0.0", name = NAME) {
       definition: {
         kind: "issue-provider", name: "acme-tracker", apiVersion: 1,
         implementationVersion: "${version}", needs: [],
-        configSchema: { type: "object", additionalProperties: false },
       },
     });`,
   );
@@ -170,10 +169,7 @@ test("a connected app keeps answering while its new build waits for the restart"
     const code = readFileSync(join(folder, "index.js"), "utf8");
     writeFileSync(
       join(folder, "index.js"),
-      code
-        .replace("issue-provider", "connected-app")
-        .replace("provider()", "handle()")
-        .replace(/configSchema: .*,/, ""),
+      code.replace("issue-provider", "connected-app").replace("provider()", "handle()"),
     );
     return folder;
   };
@@ -371,7 +367,6 @@ test("a check installs from a file and starts, unless it needs what Paws can't g
         definition: {
           kind: "stage", name: "verify-shelf", apiVersion: 1,
           implementationVersion: "1.0.0", needs: ${JSON.stringify(needs)},
-          configSchema: { type: "object", additionalProperties: false },
         },
       });`,
     );

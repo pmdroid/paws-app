@@ -10,7 +10,7 @@ import type { ItemState } from "../contract";
 import { ISSUE_VM_DEFAULTS } from "../issue-vm-settings";
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
-import { esc } from "./format";
+import { clock, esc } from "./format";
 import {
   recoveryNote,
   issueVmPhaseLabel,
@@ -21,6 +21,7 @@ import { pluginLink } from "./plugin-requests";
 import { routeHref } from "./route";
 import {
   paintSettingsActions,
+  settingsFacts,
   settingsNumber,
   settingsStatus,
   settingsTable,
@@ -30,7 +31,13 @@ import {
 import { settingsAreEditable } from "./settings-pages";
 import { paintSaveBar } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
-import { settingsFold, settingsRow, settingsSection, statusGlyph } from "./ui/design-markup";
+import {
+  settingsChoice,
+  settingsFold,
+  settingsRow,
+  settingsSection,
+  statusGlyph,
+} from "./ui/design-markup";
 import type { VmPluginStatus, VmProviderStatus } from "./vm-provider-catalogue";
 
 type Limits = { perMember: number; workspaceMax: number; deleteAfterHours: number };
@@ -51,6 +58,7 @@ type Host = {
   settings: HostSize;
   slots: { slots: number; reason: string };
 };
+const PROVIDERS_PATH = "/api/settings/vm-providers";
 const ORDER_PATH = "/api/settings/issue-vm/provider-order";
 type Note = { text: string; failed: boolean };
 type CatalogSize = { vcpus: number; memoryGb: number; diskGb: number; hourlyUsd: number | null };
@@ -147,6 +155,20 @@ const MEMBER_LEDE =
 const GRANT_FORM = "issue-vm-grant-form";
 const HOST_FORM = "vm-host-add-form";
 const SPEND_LIMIT = "issue-vm-spend-limit";
+const NETWORK = "issue-vm-network";
+const PRIVATE_NETWORKS = "issue-vm-network-private";
+const PREVIEW_HOST = "issue-vm-network-preview";
+const FACT: Record<string, string> = {
+  join: "Last join",
+  sign_in: "Sign-in",
+  scopes: "Scopes",
+  devices: "Devices",
+  tag: "Tag owner",
+  rules: "Access to Paws",
+  preview: "Preview access",
+  magic_dns: "MagicDNS",
+  https: "HTTPS",
+};
 const DAY = 86_400_000;
 const usd = (value: number) => `$${value.toFixed(2)}`;
 const hourlyUsd = new Intl.NumberFormat("en-US", {
@@ -164,6 +186,7 @@ const catalogSize = ({ vcpus, memoryGb, diskGb }: CatalogSize) =>
   machine(`${vcpus}/${memoryGb}/${diskGb}`);
 const hostField = (id: string, key: string) => `vm-host-${id}-${key}`;
 const list = (items: string) => `<div class="settings-lines">${items}</div>`;
+const networkName = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 
 function monthName(month: string) {
   const date = new Date(`${month}-01T00:00:00Z`);
@@ -646,6 +669,92 @@ export function createIssueVmSettings() {
       `<ol class="settings-grants" aria-label="Cloud provider order">${rows.join("")}</ol>${note("order")}`,
     );
   };
+  const providerControls = (plugin: VmPluginStatus) => {
+    const { id, installed, canPlace, managed, status } = plugin;
+    if (installed === false) return "";
+    const problem =
+      status.check?.state === "rejected" || status.check?.state === "unreachable"
+        ? `<p class="ds-hint" role="alert">${esc(status.check.message)}</p>`
+        : "";
+    const reason = plugin.note ? `<p class="ds-hint">${esc(plugin.note)}</p>` : "";
+    const hint = `issue-vm-off-${id}`;
+    const toggle =
+      canPlace && status.set && !managed
+        ? settingsChoice({
+            kind: "toggle",
+            id: `issue-vm-on-${id}`,
+            name: `on-${id}`,
+            label: "Make new VMs here",
+            "aria-describedby": status.off ? hint : undefined,
+            defaultChecked: !status.off,
+            ...{ "data-provider-on": id },
+          })
+        : "";
+    const cleanup =
+      toggle && status.off
+        ? `<p class="ds-hint" id="${esc(hint)}">Paws still cleans up the VMs it already made here.</p>`
+        : "";
+    return `${problem}${reason}${toggle}${cleanup}${note(`provider-${id}`)}<p>${pluginLink({ id: `vm-provider:${id}`, label: plugin.label })}</p>`;
+  };
+  const networkSection = () => {
+    const net = providers?.network;
+    if (!net) return "";
+    const { direct, network } = net.settings;
+    const facts: [string, string][] = [];
+    if (!net.check.ok) facts.push(["Addresses", esc(net.check.detail)]);
+    if (net.reach) {
+      const reached = net.reach.ok ? "reached Paws" : "could not reach Paws";
+      const at = clock(new Date(net.reach.at).toISOString());
+      facts.push(["Last VM check", esc(`${net.reach.vm} ${reached} · ${at}`)]);
+    }
+    if (net.preview) {
+      const at = clock(new Date(net.preview.at).toISOString());
+      facts.push(["Last preview", esc(`${net.preview.url} · ${at}`)]);
+    }
+    if (net.setup)
+      facts.push(
+        ["Setup", esc(net.setup.message)],
+        ...net.setup.facts.map(({ name, text }): [string, string] => [
+          FACT[name] ?? name,
+          esc(text),
+        ]),
+      );
+    const chosen = shown(NETWORK, network);
+    const options = net.choices
+      .map(
+        (id) =>
+          `<option value="${esc(id)}"${id === chosen ? " selected" : ""}>${esc(networkName(id))}</option>`,
+      )
+      .join("");
+    const ranges = direct.private.join(", ");
+    const preview = direct.preview_host ?? "";
+    const page =
+      net.active === "direct"
+        ? ""
+        : `<p>${pluginLink({ id: `network:${net.active}`, label: networkName(net.active) })}</p>`;
+    return `${settingsSection("Network")}${settingsRow(
+      {
+        label: "Network",
+        controlId: NETWORK,
+        hint: "How issue VMs reach Paws. Restart Paws after changing it.",
+      },
+      `<select id="${NETWORK}" name="network" data-saved="${esc(network)}" aria-describedby="${NETWORK}-hint">${options}</select>${page}${facts.length ? settingsFacts(facts) : ""}`,
+    )}${settingsRow(
+      {
+        label: "Private networks",
+        controlId: PRIVATE_NETWORKS,
+        hint: "Separate CIDRs and host suffixes with commas. Local sign-in gives devices on these networks owner access over HTTPS.",
+      },
+      `<input id="${PRIVATE_NETWORKS}" name="private" value="${esc(shown(PRIVATE_NETWORKS, ranges))}" data-saved="${esc(ranges)}" placeholder="10.8.0.0/24, *.wg.internal" aria-describedby="${PRIVATE_NETWORKS}-hint">`,
+    )}${settingsRow(
+      {
+        label: "Preview host",
+        controlId: PREVIEW_HOST,
+        hint: "The host name in links to a live preview. Empty uses the runner's address.",
+      },
+      `<input id="${PREVIEW_HOST}" name="preview_host" value="${esc(shown(PREVIEW_HOST, preview))}" data-saved="${esc(preview)}" placeholder="Runner address" aria-describedby="${PREVIEW_HOST}-hint">`,
+    )}`;
+  };
   const providersSection = () => {
     const rows = (providers?.plugins ?? []).map((plugin) => {
       const lines = plugin.installed === false ? "" : vmSizeLines(plugin.id);
@@ -654,12 +763,12 @@ export function createIssueVmSettings() {
           label: plugin.label,
           hint:
             plugin.installed === false
-              ? "Reinstall the plugin to manage existing VMs. Remove its key under Runner VMs."
+              ? "Reinstall the plugin to manage existing VMs. Its key and settings are kept."
               : lines
                 ? `Usual size for issue VMs on ${plugin.label}. Paws picks the smallest one that fits the repository.`
                 : `Issue VMs on ${plugin.label}.`,
         },
-        `<div data-vm-provider="${esc(plugin.id)}">${providerState(plugin)}${lines ? list(lines) : ""}${plugin.installed === false ? "" : `<p>${pluginLink({ id: `vm-provider:${plugin.id}`, label: plugin.label })}</p>`}</div>`,
+        `<div data-vm-provider="${esc(plugin.id)}">${providerState(plugin)}${lines ? list(lines) : ""}${providerControls(plugin)}</div>`,
       );
     });
     return `<section id="vm-sizes" class="scroll-mt-28">${settingsSection("Cloud providers")}${orderRow()}${rows.join("")}${notes.plugins ? settingsRow({ label: "Providers" }, note("plugins")) : ""}</section>`;
@@ -676,7 +785,8 @@ export function createIssueVmSettings() {
     )}`;
   };
 
-  const editable = () => limits !== null || spend !== null || hosts.size > 0;
+  const editable = () =>
+    limits !== null || spend !== null || hosts.size > 0 || providers?.network !== undefined;
   const fields = () =>
     [...(root?.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-saved]") ?? [])]
       .map((field) => [field, field.dataset.saved!] as const)
@@ -712,9 +822,7 @@ export function createIssueVmSettings() {
       root,
       contextSection(
         "VM allowance",
-        allowance +
-          capacity +
-          (admin() ? contextLink("Runner VMs", { view: "workspace", page: "runner-vms" }) : ""),
+        allowance + capacity + (admin() ? contextLink("View costs", { view: "costs" }) : ""),
       ),
     );
     const intro = `${deletesSection()}${limitsSection()}${spendSection()}${vmsSection()}`;
@@ -730,7 +838,7 @@ export function createIssueVmSettings() {
     }
     renderMarkup(
       root,
-      `<form id="issue-vm-settings-form">${intro}${grantsSection()}${hostsSection()}${providersSection()}</form><form id="${GRANT_FORM}" data-grant novalidate></form><form id="${HOST_FORM}" data-add-host></form>`,
+      `<form id="issue-vm-settings-form">${intro}${grantsSection()}${hostsSection()}${providersSection()}${networkSection()}</form><form id="${GRANT_FORM}" data-grant novalidate></form><form id="${HOST_FORM}" data-add-host></form>`,
     );
     paintSaveBar("issue-vm", editable() ? { busy, error, saved } : null);
   };
@@ -825,7 +933,7 @@ export function createIssueVmSettings() {
               limits = await request<Limits>(engine!, "/api/settings/issue-vm");
             }),
             attempt("plugins", async () => {
-              providers = await request<VmProviderStatus>(engine!, "/api/settings/vm-providers");
+              providers = await request<VmProviderStatus>(engine!, PROVIDERS_PATH);
             }),
             loadHosts(),
           ]
@@ -875,6 +983,26 @@ export function createIssueVmSettings() {
         },
       });
     }
+    const networkIds = [NETWORK, PRIVATE_NETWORKS, PREVIEW_HOST];
+    if (changed(networkIds)) {
+      const body = {
+        network: value(NETWORK),
+        direct: {
+          private: value(PRIVATE_NETWORKS)
+            .split(",")
+            .map((entry) => entry.trim())
+            .filter(Boolean),
+          preview_host: value(PREVIEW_HOST).trim() || null,
+        },
+      };
+      found.push({
+        fields: networkIds,
+        done: "Network saved. Restart Paws to apply it.",
+        save: async () => {
+          providers = await request<VmProviderStatus>(engine!, PROVIDERS_PATH, "PUT", body);
+        },
+      });
+    }
     for (const { runnerId: id, vmHost } of hosts.values()) {
       const ids = SIZE.map(({ key }) => hostField(id, key));
       if (!vmHost || !changed(ids)) continue;
@@ -913,7 +1041,11 @@ export function createIssueVmSettings() {
         await change.save();
         done.push(change);
       }
-      saved = pending.length ? "Issue VM settings saved." : "Nothing to save.";
+      saved = !pending.length
+        ? "Nothing to save."
+        : pending.some((change) => change.fields.includes(NETWORK))
+          ? "Issue VM settings saved. Restart Paws to apply the network."
+          : "Issue VM settings saved.";
     } catch (caught) {
       journalCaught(caught, "issue-vm-settings.save", null);
       error = [
@@ -966,9 +1098,34 @@ export function createIssueVmSettings() {
     saved = null;
     paint();
   };
+  const switchProvider = (input: HTMLInputElement, provider: string) => {
+    const turnOff = !input.checked;
+    if (!engine || busy) {
+      input.checked = turnOff;
+      return;
+    }
+    const name = providerName(provider);
+    void run(
+      `provider-${provider}`,
+      `${name} is ${turnOff ? "off" : "on"} for new VMs.`,
+      async () => {
+        try {
+          providers = await request<VmProviderStatus>(engine!, PROVIDERS_PATH, "PUT", {
+            provider,
+            off: turnOff,
+          });
+        } catch (caught) {
+          input.checked = turnOff;
+          throw caught;
+        }
+      },
+    );
+  };
   const change = (event: Event) => {
     const target = event.target as HTMLSelectElement;
     if (target.id === "issue-vm-grant-member") recipient = target.value;
+    const provider = target.dataset.providerOn;
+    if (provider) return switchProvider(target as unknown as HTMLInputElement, provider);
     const id = target.dataset.hostSize;
     if (!id) return;
     if (target.value === "custom") {

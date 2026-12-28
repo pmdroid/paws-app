@@ -186,7 +186,7 @@ export default {
       const { codeHost } = (await empty.send("/api/setup")).plugins;
       const listed = (await empty.send("/api/settings/plugin-packages")).available;
       const offered = listed.some(({ package: name }: { package: string }) => name === GITHUB);
-      const connecting = await empty.ask("/api/workspaces/github-setup", { method: "POST" });
+      const connecting = await empty.ask("/api/workspaces/repository-setup", { method: "POST" });
       proof.expect(
         "the first admin of an empty Paws gets in and is asked to install the GitHub plugin",
         entered.setup.complete && codeHost === "missing" && offered && !connecting.ok,

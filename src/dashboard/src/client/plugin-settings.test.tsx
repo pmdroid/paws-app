@@ -4,7 +4,6 @@ import { waitFor } from "../../../../test/wait-for";
 import { takePluginsNote } from "./plugin-requests";
 import { mountPluginPage } from "./plugin-settings";
 import { unmountReactRoots } from "./react-roots";
-import { createRunnerVmKeys } from "./runner-vm-keys";
 import { renderSettingsPage, setSettingsAdmin } from "./settings-pages";
 import { settleReactWork } from "./settle-react";
 
@@ -54,6 +53,7 @@ const harbor = {
   workspace: { snapshot: "nightly", network: false } as Record<string, unknown>,
   defaults: { profile: "low" } as Record<string, unknown>,
   bindings: [] as object[],
+  actions: [] as object[],
   canCheck: false,
   problem: undefined as string | undefined,
 };
@@ -71,7 +71,6 @@ let switches: object | undefined;
 let health: Record<string, object>;
 let log: object[];
 let opened: string[];
-let providers: object[];
 let admin: boolean;
 let calls: { method: string; path: string; body: unknown }[];
 let refusal: string | null;
@@ -83,7 +82,6 @@ beforeEach(() => {
     host[name] = name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
   }
   entries = [harbor];
-  providers = [];
   admin = true;
   calls = [];
   refusal = null;
@@ -96,17 +94,6 @@ beforeEach(() => {
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, path: pathname + search, body });
-    if (pathname === "/api/settings/vm-providers")
-      return Response.json({
-        plugins: providers,
-        nextCheckAt: null,
-        network: {
-          active: "direct",
-          choices: ["direct", "example"],
-          settings: { network: "direct", direct: { private: [], preview_host: null } },
-          check: { ok: true, detail: "Direct" },
-        },
-      });
     if (pathname === "/api/settings/plugin-packages") return Response.json({ canInstall: true });
     if (pathname !== "/api/settings/plugins") return Response.json({});
     if (search === "?health=1") return Response.json({ health });
@@ -164,7 +151,7 @@ async function open(id = harbor.id) {
   setSettingsAdmin(admin);
   document.body.innerHTML = `${renderSettingsPage("plugins", id)}<div id="page-chrome"></div>`;
   const root = document.querySelector<HTMLElement>("#plugin-page")!;
-  mountPluginPage(root, ENGINE, createRunnerVmKeys(), (path) => opened.push(path));
+  mountPluginPage(root, ENGINE, (path) => opened.push(path));
   await waitFor(() => !text().includes("Loading the plugin’s settings…"), { what: "settings" });
   await settleReactWork();
 }
@@ -262,26 +249,29 @@ test("an admin who can't change installation settings sees them read-only", asyn
   expect(text()).toContain("The operator of this Paws manages these settings.");
 });
 
-test("a VM provider's page also holds its connection, and a save reads it again", async () => {
-  providers = [
-    {
-      id: "harbor",
-      label: "Harbor Cloud",
-      canPlace: true,
-      credential: { key: "harbor", label: "Harbor key", help: "Paste it." },
-      status: { set: false, check: null },
-    },
-  ];
+test("a VM provider's page connects, replaces and removes its key", async () => {
+  const slot = { id: "token", label: "Harbor key", help: "Paste it." };
+  entries = [{ ...harbor, secrets: [], bindings: [{ ...slot, version: 0 }] }];
   await open();
-  await waitFor(() => document.querySelector("#runner-vm-connect-harbor") !== null, {
-    what: "connection",
-  });
-  const reads = () => calls.filter(({ path }) => path === "/api/settings/vm-providers").length;
-  expect(reads()).toBe(1);
-  await change("Issue VM snapshot", "weekly");
-  button("Save settings")!.click();
-  await shows("Settings saved.");
-  await waitFor(() => reads() === 2, { what: "connection read again" });
+  expect(text()).toContain("Paste it. Not saved yet.");
+  await change("Harbor key", "harbor-synthetic");
+  entries = [{ ...harbor, secrets: [], bindings: [{ ...slot, version: 1 }] }];
+  button("Save")!.click();
+  await waitFor(() => button("Replace") !== undefined, { what: "a saved key" });
+  expect(text()).toContain("Paws never shows a saved secret again.");
+  expect(control("Harbor key").value).toBe("");
+  button("Remove")!.click();
+  await settleReactWork();
+  const { id } = harbor;
+  expect(calls.filter(({ method }) => method !== "GET")).toEqual([
+    {
+      method: "POST",
+      path: "/api/settings/plugins",
+      body: { id, slot: "token", version: 0, secret: "harbor-synthetic" },
+    },
+    { method: "DELETE", path: "/api/settings/plugins", body: { id, slot: "token", version: 1 } },
+  ]);
+  expect(calls.some(({ path }) => path === "/api/settings/vm-providers")).toBe(false);
 });
 
 const states: [State, Partial<Page>, string][] = [
@@ -349,7 +339,7 @@ test("the parts of a plugin's page keep their order", async () => {
     "Version 1.2.0",
     "Running",
     "Needs attention",
-    "Check now",
+    "Test and refresh tools",
     "Sample key",
     "Issue VM snapshot",
     "Updated settings",
@@ -420,6 +410,27 @@ test("removing a plugin asks first and then opens the Plugins page with a note",
   expect(takePluginsNote()).toBe("Harbor Cloud is removed. It keeps running until Paws restarts.");
 });
 
+test("a setting the form can't draw says so and leaves the other parts and its value", async () => {
+  const properties = { ...harbor.schema.properties, rules: { type: ["object", "null"] } };
+  entries = [
+    {
+      ...harbor,
+      schema: { ...harbor.schema, properties } as never,
+      workspace: { snapshot: "nightly", rules: null },
+      actions: [{ id: "test", label: "Test connection", kind: "check" }],
+      bindings: [{ id: "key", label: "Access key", version: 0 }],
+    },
+  ];
+  await open();
+  expect(text()).toContain("Paws can’t show this setting in a form.");
+  expect(document.querySelector("#plugin-status button")?.textContent).toBe("Test connection");
+  expect(control("Access key").type).toBe("password");
+  await change("Issue VM snapshot", "weekly");
+  button("Save settings")!.click();
+  await shows("Settings saved.");
+  expect(puts()).toMatchObject([{ values: { snapshot: "weekly", rules: null } }]);
+});
+
 test("settings that no longer fit say so and can be saved again as they are", async () => {
   entries = [{ ...harbor, problem: "Check them and save." }];
   await open();
@@ -444,23 +455,4 @@ test("a member is not asked to repair settings", async () => {
   expect(text()).toContain("A workspace admin has to check these settings.");
   expect(text()).not.toContain("Check them and save.");
   expect(button("Save settings")).toBeUndefined();
-});
-
-test("Runner VMs shows Direct with no cloud plugins and saves only the listed networks and preview host", async () => {
-  setSettingsAdmin(true);
-  document.body.innerHTML = `${renderSettingsPage("runner-vms")}<div id="page-chrome"></div>`;
-  const root = document.querySelector<HTMLElement>("#runner-vm-keys")!;
-  createRunnerVmKeys().mount(root, ENGINE);
-  const form = await waitFor(() => root.querySelector<HTMLFormElement>("[data-network]")!);
-  expect(root.textContent).toContain("Direct");
-  form.querySelector<HTMLInputElement>("#network-private")!.value = "10.8.0.0/24, *.wg.internal";
-  form.querySelector<HTMLInputElement>("#network-preview")!.value = "10.8.0.12";
-  form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
-  expect(puts()).toEqual([
-    {
-      network: "direct",
-      direct: { private: ["10.8.0.0/24", "*.wg.internal"], preview_host: "10.8.0.12" },
-    },
-  ]);
-  await shows("Network saved");
 });

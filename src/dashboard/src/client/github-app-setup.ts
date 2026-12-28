@@ -204,7 +204,7 @@ export async function initializeGitHubAppSetup(
           if (localOwner) {
             if (!result.configured) throw new Error("GitHub App could not be saved.");
             window.location.reload();
-          } else window.location.assign(githubUrl(result.redirect ?? "", "authorize"));
+          } else window.location.assign(githubUrl(result.redirect ?? ""));
         } catch (caught) {
           say((caught as Error).message);
         } finally {

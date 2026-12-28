@@ -37,7 +37,12 @@ const values = z.strictObject({
   servers: z.array(serverValues).max(12).default([]).meta({ title: "Servers" }),
 });
 const secrets = z.strictObject({
-  "server-keys": z.string().meta({ title: "Server API keys", credentialKind: "mcp-api-key" }),
+  server: z.string().meta({
+    title: "API key",
+    description: "Paste a key or an op:// reference.",
+    credentialKind: "mcp-api-key",
+    per: "servers",
+  }),
 });
 const definition = definePlugin({
   kind: "agent-tool",
@@ -53,8 +58,10 @@ async function connected<T>(
   action: (client: Client, server: Server) => Promise<T>,
 ) {
   const server = (await context.settings()) as Server;
-  const key = await context.secret("server-keys");
+  const key = await context.secret("server");
   if (!key) throw new Error("Missing API key");
+  // Security: An address that no secrets plugin read is never sent to the server as if it were the key.
+  if (/^[a-z][a-z0-9+.-]*:\/\//.test(key)) throw new Error("The API key is a reference");
   const url = new URL(server.url);
   if (url.protocol !== "https:" || url.username || url.password)
     throw new Error("Only HTTPS servers are supported");

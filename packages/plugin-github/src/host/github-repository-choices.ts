@@ -1,4 +1,4 @@
-import { INSTALLATION_PERMISSIONS, type GitHubClient } from "../github";
+import { missingPermissions, type GitHubClient } from "../github";
 
 export async function githubRepositoryChoices(
   client: GitHubClient,
@@ -54,9 +54,7 @@ export async function githubRepositoryChoices(
       return {
         id: String(entry.id),
         account: entry.account.login,
-        missingPermissions: Object.entries(INSTALLATION_PERMISSIONS)
-          .filter(([key, value]) => !record(entry.permissions) || entry.permissions[key] !== value)
-          .map(([key]) => key),
+        missingPermissions: missingPermissions(entry.permissions),
       };
     });
   const installationId = selected ?? installations[0]?.id ?? null;
@@ -83,9 +81,13 @@ export async function githubRepositoryChoices(
             return { repository: entry.full_name.toLowerCase(), private: entry.private === true };
           });
   signal.throwIfAborted();
-  const missingPermissions =
-    installations.find((entry) => entry.id === installationId)?.missingPermissions ?? [];
-  return { installations, installationId, repositories, missingPermissions };
+  const chosen = installations.find((entry) => entry.id === installationId);
+  return {
+    installations,
+    installationId,
+    repositories,
+    missingPermissions: chosen?.missingPermissions ?? [],
+  };
 }
 
 function record(value: unknown): value is Record<string, unknown> {

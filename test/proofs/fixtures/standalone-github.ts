@@ -76,7 +76,7 @@ export async function openWithGitHub(env: Record<string, string>) {
 export type OpenedWithGitHub = Awaited<ReturnType<typeof openWithGitHub>>;
 
 export async function connectGitHub({ ask, send }: OpenedWithGitHub, workspaceId: string) {
-  const setup = "/api/workspaces/github-setup";
+  const setup = "/api/workspaces/repository-setup";
   const { authorizationUrl } = await send(setup, {});
   const state = new URL(authorizationUrl).searchParams.get("state");
   const back = await ask(`/auth/github-app/callback?state=${state}&code=fixture`);

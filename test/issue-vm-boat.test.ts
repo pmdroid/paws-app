@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BOAT_PREPARE_COMMAND } from "../packages/plugin-boat/src/plugin";
+import { BOAT_PREPARE_COMMAND, boatVmDefinition } from "../packages/plugin-boat/src/plugin";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
 import {
   IssueVmLifecycleError,
@@ -45,6 +45,7 @@ function setup(
   });
   const vms = createPreparedIssueVms({
     provider: "boat",
+    deletedOnStop: boatVmDefinition.vm?.deletedOnStop,
     adapter: fakeBoatAdapter(boat, verifyInbound),
     bootstrap,
     queue,

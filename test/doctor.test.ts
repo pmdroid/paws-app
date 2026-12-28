@@ -544,7 +544,7 @@ test("an empty local Paws passes, and a broken one still fails", () => {
   expect(names({ workspace: undefined })).toEqual(["workspace"]);
   expect(names({ configError: "settings can't be read" })).not.toEqual([]);
   expect(checks({}).find((item) => item.name === "linear")?.detail).toContain(
-    "Workspace › Integrations",
+    "Workspace › Plugins",
   );
   const connected = [{ name: "linear", ok: true, detail: "connected" }];
   expect(withSourceChecks(checks({}), connected).filter((item) => item.name === "linear")).toEqual(

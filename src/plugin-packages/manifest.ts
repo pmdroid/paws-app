@@ -10,6 +10,7 @@ import {
   missingStageNeeds,
   validSettings,
   SHIPPED_PLUGIN_IDS,
+  isPluginHost,
   type PluginDefinition,
   type PluginSettingsDeclaration,
 } from "../plugins";
@@ -98,6 +99,8 @@ const Manifest = z.strictObject({
   tools: StageTools.optional(),
   /* Why: A plugin that is off or can't start still has a settings page, and its code doesn't run to say what is on it. */
   settings: z.custom<PluginSettingsDeclaration>(validSettings).optional(),
+  /* Security: The only sites that the plugin's links and its "connect" buttons may open. */
+  hosts: z.array(z.string().refine(isPluginHost)).max(16).optional(),
   /* Security: A plain file name, so it can't point outside the package. */
   entry: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.js$/),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),

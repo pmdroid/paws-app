@@ -8,6 +8,7 @@ import { migratedHome } from "./helpers";
 import { ownersFolder } from "./local-folder";
 import { installPackage, PUBLIC, startLocalPaws } from "./local-paws-process";
 import { sqlRows } from "./pglite";
+import { trackerPage } from "./trackers";
 import { waitFor } from "./wait-for";
 
 const SECRET = "fake-webhook-secret";
@@ -20,12 +21,7 @@ afterEach(async () => {
   globalThis.fetch = realFetch;
 });
 
-type Source = {
-  source: string;
-  state: string;
-  webhookPath: string | null;
-  webhookUrl: string | null;
-};
+type Source = { source: string; state: string };
 
 /* Why: Linear is simulated. This computer's own addresses are real, and any other address answers 503. */
 function outside() {
@@ -129,6 +125,14 @@ async function start(home: string, env: Record<string, string> = {}) {
   cleanup.push(paws.stop);
   return {
     ...paws,
+    page: trackerPage("linear", async (method, path, body) => {
+      const response = await paws.request(path, {
+        method,
+        headers: { "content-type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      return { status: response.status, text: await response.text() };
+    }),
     async linear() {
       const { sources } = (await (await paws.request(SOURCES)).json()) as { sources: Source[] };
       return sources.find(({ source }) => source === "linear")!;
@@ -148,15 +152,13 @@ async function start(home: string, env: Record<string, string> = {}) {
 type Paws = Awaited<ReturnType<typeof start>>;
 
 async function connectLinear(paws: Paws) {
-  const saved = await paws.act(
-    `${SOURCES}/linear/settings`,
-    { config: { clientId: "client", clientSecret: "fake-secret", webhookSecret: SECRET } },
-    "PUT",
+  const { page } = paws;
+  await page.save({ clientId: "client" }, { clientSecret: "fake-secret", webhookSecret: SECRET });
+  expect(await paws.comeBack((await page.result("connect")).url)).toBe(
+    "/dashboard/workspace/plugins/issue-provider/linear",
   );
-  expect(saved.status).toBe(200);
-  expect(JSON.stringify(saved.body)).not.toMatch(/fake-secret|fake-webhook-secret/);
-  const { body } = await paws.act(`${SOURCES}/linear/connect`);
-  expect(await paws.comeBack(body.redirect)).toContain("connect=connected");
+  expect((await page.entry()).status?.connected).toBe(true);
+  expect(page.answers.join()).not.toMatch(/fake-secret|fake-webhook-secret/);
 }
 
 function delegation(session: string, creatorId: string, secret = SECRET): RequestInit {
@@ -216,16 +218,15 @@ test("a local Paws connects Linear, and only its linked owner starts work throug
 
   paws = await start(home, { LINEAR_WEBHOOK_SECRET: "ignored-env-secret" });
   expect(paws.session).toMatchObject({ mode: "local", signIn: null });
-  const linear = await paws.linear();
-  expect(linear).toMatchObject({ state: "connected" });
-  expect(linear.webhookUrl).toBe(`${PUBLIC}${linear.webhookPath}`);
+  expect(await paws.linear()).toMatchObject({ state: "connected" });
+  const webhookPath = "/webhooks/issues/linear";
+  expect(await paws.page.address("webhook-url")).toBe(PUBLIC + webhookPath);
   const root = realpathSync(mkdtempSync(join(tmpdir(), "paws-local-linear-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const { path } = await ownersFolder(join(root, "widgets"));
   expect((await paws.act("/api/local-repositories", { path })).status).toBe(201);
   const deliver = async (session: string, creator: string, secret?: string) =>
-    (await fetch(`${paws.webhooks}${linear.webhookPath}`, delegation(session, creator, secret)))
-      .status;
+    (await fetch(`${paws.webhooks}${webhookPath}`, delegation(session, creator, secret))).status;
 
   expect(await deliver("forged", person.id, "ignored-env-secret")).toBe(401);
   expect(await outcome(paws.store, "forged")).toBeUndefined();
@@ -237,8 +238,10 @@ test("a local Paws connects Linear, and only its linked owner starts work throug
   );
   expect(await work(paws.store)).toEqual([]);
 
-  const { body } = await paws.act(`${SOURCES}/linear/link`);
-  expect(await paws.comeBack(body.redirect)).toContain("tracker=linked");
+  expect(await paws.comeBack((await paws.page.result("link")).url)).toBe(
+    "/dashboard/settings/connections",
+  );
+  expect((await paws.page.entry()).member.status?.connected).toBe(true);
   expect(await deliver("stranger", "linear-bob")).toBe(200);
   await waitFor(async () => (await outcome(paws.store, "stranger")) === "refused");
   expect(await work(paws.store)).toEqual([]);
@@ -319,9 +322,5 @@ test("without a webhook address a local Paws has no webhook port and shows no we
   const paws = await start(home, { PAWS_WEBHOOK_PORT: "", PAWS_WEBHOOK_URL: "" });
   expect(paws.webhookServer).toBeNull();
   await connectLinear(paws);
-  expect(await paws.linear()).toMatchObject({
-    state: "connected",
-    webhookPath: null,
-    webhookUrl: null,
-  });
+  expect(await paws.page.address("webhook-url")).toBeNull();
 }, 90_000);

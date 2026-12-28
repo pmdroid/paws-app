@@ -1,5 +1,5 @@
 {
-  "id": "fcb4cc9d-037f-4706-9e9e-1c9253c02107",
+  "id": "5776e4cd-1de1-4405-8783-63948fed9678",
   "prevId": "ca21d90c-0eda-48ca-bda5-61874c942f9a",
   "version": "7",
   "dialect": "postgresql",
@@ -12603,6 +12603,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "upgrading_to": {
+          "name": "upgrading_to",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "filesystems": {
           "name": "filesystems",
           "type": "text",
@@ -16877,6 +16883,79 @@
         "github_attribution_request_check_1": {
           "name": "github_attribution_request_check_1",
           "value": "return_path IS NULL OR return_path = '/status/settings/account' OR ( length(return_path) = 35 AND substr(return_path, 1, 9) = '/onboard/' AND substr(return_path, 10) !~ '[^0-9A-Za-z]' )"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.plugin_scoped_value": {
+      "name": "plugin_scoped_value",
+      "schema": "",
+      "columns": {
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "plugin_id": {
+          "name": "plugin_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope_id": {
+          "name": "scope_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "values": {
+          "name": "values",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revision": {
+          "name": "revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "plugin_scoped_value_workspace_id_workspace_id_fk": {
+          "name": "plugin_scoped_value_workspace_id_workspace_id_fk",
+          "tableFrom": "plugin_scoped_value",
+          "tableTo": "workspace",
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "plugin_scoped_value_pk": {
+          "name": "plugin_scoped_value_pk",
+          "columns": ["workspace_id", "plugin_id", "scope", "scope_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "plugin_scoped_value_scope": {
+          "name": "plugin_scoped_value_scope",
+          "value": "scope IN ('member','repository')"
+        },
+        "plugin_scoped_value_revision": {
+          "name": "plugin_scoped_value_revision",
+          "value": "revision > 0"
         }
       },
       "isRLSEnabled": false

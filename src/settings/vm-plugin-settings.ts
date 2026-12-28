@@ -15,6 +15,7 @@ import {
   resolvePluginInputs,
   runSettingsOf,
   settingNames,
+  settingsPart,
   vmSettingValues,
   type JsonValue,
   type PluginDefinition,
@@ -32,6 +33,8 @@ export type VmPluginForm = {
   canEdit(): boolean;
   // Invariant: `fits` is false when Paws would leave out one of these values, or misses a required one, when it makes a VM.
   read(workspaceId: string): Promise<{ revision: number; values: PluginValues; fits: boolean }>;
+  // Invariant: What a save would store, or the same refusal, without saving it.
+  check(values: Record<string, unknown>): PluginValues;
   save(input: {
     workspaceId: string;
     expectedRevision: number;
@@ -93,7 +96,8 @@ function checked(
 
 function setupForm(home: string, plugin: Required<VmFormPlugin>): VmPluginForm {
   const { definition, setup } = plugin;
-  const { name, settings } = definition;
+  const { name } = definition;
+  const settings = settingsPart(definition.settings, "workspace");
   // Why: The plugin stores its settings in its own format, so what the form showed stands for its revision.
   const revisionOf = (values: unknown) =>
     Number.parseInt(
@@ -105,6 +109,7 @@ function setupForm(home: string, plugin: Required<VmFormPlugin>): VmPluginForm {
     definition,
     secrets: settings.secrets ?? [],
     canEdit,
+    check: (values) => checked(definition, settings, values),
     async read() {
       const shown = await setup.values();
       const names = settingNames(settings);
@@ -138,12 +143,13 @@ function setupForm(home: string, plugin: Required<VmFormPlugin>): VmPluginForm {
 export function vmPluginForm(store: Db, home: string, plugin: VmFormPlugin): VmPluginForm {
   const { definition, setup } = plugin;
   if (setup) return setupForm(home, { definition, setup });
-  const { settings } = definition;
+  const settings = settingsPart(definition.settings, "workspace");
   const names = settingNames(settings);
   return {
     definition,
     secrets: [],
     canEdit: () => true,
+    check: (values) => checked(definition, settings, values),
     async read(workspaceId) {
       const { revision, values } = await store.run((q) =>
         readPluginSettingsSteps(q, { definition, workspaceId }),

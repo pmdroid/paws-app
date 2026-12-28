@@ -5,13 +5,9 @@ import { ExportResultCode, hrTimeToMilliseconds, type ExportResult } from "@open
 import { InMemorySpanExporter, type ReadableSpan } from "@opentelemetry/sdk-trace";
 import { createOpenTelemetryExporter, type ExporterSet } from "./plugin-sources";
 import type { Db, Q } from "../src/db";
-import {
-  createTelemetry,
-  exportItemTraces,
-  parseTelemetrySettings,
-  saveTelemetrySettings,
-  type TelemetrySettings,
-} from "../src/telemetry";
+import { createTelemetry, exportItemTraces } from "../src/telemetry";
+import type { JsonValue, MonitoringSettings } from "../src/plugins";
+import { monitoringSettings } from "./monitoring-settings";
 import { insertWorkItemSteps } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -25,7 +21,7 @@ afterEach(async () => {
   closers = [];
 });
 
-async function setup(traces: Partial<TelemetrySettings["traces"]> = {}) {
+async function setup(traces: Partial<MonitoringSettings["traces"]> = {}) {
   const opened = await tempStore();
   const memory = new InMemorySpanExporter();
   const delivery = { failing: false, loading: Promise.resolve() };
@@ -39,7 +35,9 @@ async function setup(traces: Partial<TelemetrySettings["traces"]> = {}) {
       forceFlush: async () => {},
     }),
   } as unknown as ExporterSet;
+  const clock = { now: START };
   const telemetry = createTelemetry({
+    now: () => clock.now,
     version: "git:abc",
     instanceId: "paws.example.com",
     exporter: createOpenTelemetryExporter({
@@ -49,9 +47,7 @@ async function setup(traces: Partial<TelemetrySettings["traces"]> = {}) {
     }),
   });
   const off = { enabled: false };
-  const settings = parseTelemetrySettings({
-    enabled: true,
-    endpoint: "https://otel.example.com",
+  const settings = monitoringSettings({
     metrics: off,
     alerts: off,
     items: off,
@@ -62,7 +58,12 @@ async function setup(traces: Partial<TelemetrySettings["traces"]> = {}) {
     await telemetry.shutdown();
     await opened.close();
   });
-  return { db: opened.db, memory, telemetry, settings, delivery };
+  const save = (next: MonitoringSettings, now: number) => {
+    clock.now = now;
+    const values = next as unknown as Readonly<Record<string, JsonValue>>;
+    return telemetry.refresh(opened.db, async () => ({ values, secrets: new Map() }));
+  };
+  return { db: opened.db, memory, telemetry, settings, delivery, save };
 }
 
 function seedItem(db: Db, id: string, states: [string, number][]) {
@@ -204,16 +205,17 @@ test("an item with 600 stages is capped at 500 spans plus a summary span", async
 });
 
 test("only items that end while traces are on are sent, from the moment they were turned on", async () => {
-  const { db, memory, telemetry, settings } = await setup();
+  const { db, memory, telemetry, settings, save } = await setup();
   const off = { ...settings, traces: { ...settings.traces, enabled: false } };
   await seedItem(db, "item-a", [["merged", 10]]);
-  await saveTelemetrySettings(db, settings, at(20));
+  await save(off, at(15));
+  await save(settings, at(20));
   await seedItem(db, "item-b", [["merged", 25]]);
   expect(await exportItemTraces(db, telemetry, at(30))).toBe(1);
 
-  await saveTelemetrySettings(db, off, at(40));
+  await save(off, at(40));
   await seedItem(db, "item-c", [["merged", 45]]);
-  await saveTelemetrySettings(db, settings, at(50));
+  await save(settings, at(50));
   await seedItem(db, "item-d", [["failed", 55]]);
   expect(await exportItemTraces(db, telemetry, at(60))).toBe(1);
   const roots = spansOf(memory).filter((span) => span.name === "paws.item");

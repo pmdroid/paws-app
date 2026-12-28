@@ -102,6 +102,30 @@ export const workspaceMember = pgTable(
   ],
 );
 
+/* Invariant: What one person or one repository set for a plugin. The workspace's own values are in the table `setting`. */
+export const pluginScopedValue = pgTable(
+  "plugin_scoped_value",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id),
+    pluginId: text("plugin_id").notNull(),
+    scope: text().$type<"member" | "repository">().notNull(),
+    /* Invariant: A user's ID or a repository's, by `scope`. A repository that was removed keeps its row. */
+    scopeId: text("scope_id").notNull(),
+    values: jsonb().notNull(),
+    revision: integer().notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.pluginId, table.scope, table.scopeId],
+      name: "plugin_scoped_value_pk",
+    }),
+    check("plugin_scoped_value_scope", sql`scope IN ('member','repository')`),
+    check("plugin_scoped_value_revision", sql`revision > 0`),
+  ],
+);
+
 export const workspaceUserTeam = pgTable(
   "workspace_user_team",
   {

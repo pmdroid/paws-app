@@ -17,6 +17,7 @@ export {
 } from "./session";
 export type { RequestedWorkspaceSession, WorkspacePrincipal } from "./session";
 export { createWorkspaceAccess } from "./access";
+export type { GitHubAccount } from "./github-attribution";
 export type { WorkspaceAccess, WorkspaceAccessOptions, WorkspaceClient } from "./access";
 export { createRateLimiter, ONBOARDING_RATE_LIMITS } from "./rate-limit";
 export type { RateLimiter, RateLimitRule } from "./rate-limit";

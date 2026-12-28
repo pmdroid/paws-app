@@ -50,8 +50,7 @@ describePglite((connect) => {
       home,
       checks: vmPluginKeyChecks(home, [], [{ ...plugin, checkKey: check }]),
     });
-    expect(checks.canCheck("fake")).toBe(true);
-    expect(checks.canCheck("other")).toBe(false);
+    expect(checks.names).toEqual(["fake"]);
     await checks.runVmProviderChecks();
     expect(await rows(db)).toEqual([]);
     await saveSecret(vmProviderTokenPath(home, "fake"), "synthetic");

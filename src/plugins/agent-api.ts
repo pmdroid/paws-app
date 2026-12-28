@@ -1,5 +1,5 @@
 import type { InferenceProtocol, ModelFamily } from "../core";
-import type { PluginDefinition, JsonValue } from "./api";
+import type { PluginActions, PluginDefinition, JsonValue } from "./api";
 import type { OptionText } from "./option-text";
 
 export type AgentCredentialFile = Readonly<{ path: string; data: string }>;
@@ -31,7 +31,7 @@ export interface AgentProgram {
   lockfile: string;
 }
 
-export interface AgentProvider {
+export interface AgentProvider extends Partial<PluginActions> {
   definition: Omit<PluginDefinition, "kind"> & Readonly<{ kind: "agent-provider" }>;
   label: string;
   program?: AgentProgram;

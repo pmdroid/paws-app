@@ -7,7 +7,7 @@ import { startPaws } from "../src/index";
 import { putVmProviderCheckSteps, vmProviderCheckSteps } from "../src/db";
 import { networkFor } from "../src/network";
 
-test("a saved key and network take effect after a restart and an explicit switch back to Direct survives restart", async () => {
+test("a key saved on Tailscale's page and the chosen network take effect after a restart and an explicit switch back to Direct survives restart", async () => {
   const home = await migratedHome();
   const key = "tskey-auth-synthetic-fixture";
   try {
@@ -26,12 +26,7 @@ test("a saved key and network take effect after a restart and an explicit switch
         choices: ["direct"],
         check: { ok: true },
       });
-      const refused = await plain.request("/api/settings/runner-vm-keys", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ tailscale: "tskey-auth-synthetic" }),
-      });
-      expect(refused.status).toBe(400);
+      expect((await plain.request("/api/settings/runner-vm-keys")).status).toBe(404);
     } finally {
       await plain.instance.stop();
     }
