@@ -50,7 +50,6 @@ export function createClaudeProvider(
         kind: "token",
         id: "setup-token",
         tokenHealth,
-        billing: "subscription",
         help: "Run claude setup-token and paste it.",
         async check(token) {
           if (!/^sk-ant-oat01-[A-Za-z0-9_-]+$/.test(token) || !(await check(token))) return null;

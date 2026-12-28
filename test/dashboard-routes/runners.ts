@@ -34,8 +34,8 @@ export const RUNNERS_ROUTES: RouteEntry[] = [
     ["GET POST", "/api/runners/agent-accounts/:id/device"],
     ["DELETE", "/api/runners/agent-accounts/:id/credential"],
     ["PUT", "/api/runners/agent-accounts/:id/token"],
-    ["POST PUT", "/api/runners/agent-accounts/:id/google-sign-in"],
-    ["POST", "/api/runners/agent-accounts/:id/google-terms"],
+    ["POST PUT", "/api/runners/agent-accounts/:id/browser-sign-in"],
+    ["POST", "/api/runners/agent-accounts/:id/notice"],
   ].map(([method, pattern]) =>
     api(method!, pattern!, "delegated", "src/account-management", {
       via: "/api/runners/agent-accounts",

@@ -13,7 +13,7 @@ import {
   getRunnerSteps,
   runnerAgentCurrentVersionSteps,
   getWorkItemRepositorySteps,
-  itemAllowsGoogleAiPlanSteps,
+  itemRunProfileSteps,
   latestModelCatalogRowSteps,
   localRepositoryNamesSteps,
   runnerAgentBindingsSteps,
@@ -41,7 +41,6 @@ import {
 import {
   catalogModelId,
   legacyAgent,
-  googleAiPlanModel,
   RunnerHealthResultSchema,
   type RunnerCodingAgent,
 } from "../runner-protocol";
@@ -178,6 +177,10 @@ function* notProbedSteps(q: Q, runnerId: string, agent: string): Steps<AccountRe
   return { reason, code: "model" };
 }
 
+/* Why: Only accounts of these sign-ins run the model, so a runner's own model list doesn't show it. */
+export const signInsForModel = (q: Q, agent: string, model: string | null | undefined) =>
+  (model && q.signIns?.(agent)?.filter(({ models }) => models?.includes(model))) || [];
+
 export function* modelRefusalSteps(
   q: Q,
   runnerId: string,
@@ -190,34 +193,56 @@ export function* modelRefusalSteps(
   const catalog = yield* runnerModelCatalogSteps(q, runnerId, agent);
   if (version && catalog && catalog.agentVersion !== version)
     return yield* notProbedSteps(q, runnerId, agent);
-  if (googleAiPlanModel(model)) return null;
+  if (signInsForModel(q, agent, model).length) return null;
   if (!catalog && (model || version)) return yield* notProbedSteps(q, runnerId, agent);
   if (model && catalog && !catalogModelId(model, catalog.entries))
     return { reason: modelUnofferedReason(agent, model), code: "model", models: catalog.models };
   return null;
 }
 
-function* googleAiPlanRefusalSteps(
+/* Invariant: Null when the run stored no settings of the agent, so nobody can tell. */
+function* runSettingOnSteps(
   q: Q,
+  itemId: string,
+  agent: string,
+  setting: string,
+): Steps<boolean | null> {
+  const profile = (yield* itemRunProfileSteps(q, itemId)) as {
+    repositoryConfig?: { kind?: string };
+    pluginInputs?: { pluginId: string; values: Record<string, unknown> }[];
+  } | null;
+  if (profile?.repositoryConfig?.kind === "unavailable") return false;
+  const input = profile?.pluginInputs?.find(
+    ({ pluginId }) => pluginId === `agent-provider:${agent}`,
+  );
+  return input ? input.values[setting] === true : null;
+}
+
+function* signInRefusalSteps(
+  q: Q,
+  agent: string,
   accountId: string,
   model: string | null | undefined,
   itemId: string | undefined,
   admitting = false,
 ): Steps<AccountRefusal | null> {
-  const plan = (yield* agentAccountSignInMethodSteps(q, accountId)) === "google-ai-plan";
-  if (!plan)
-    return googleAiPlanModel(model)
-      ? { reason: "Google AI plan models need a Google AI plan account", code: "model" }
-      : null;
-  if (model && !googleAiPlanModel(model))
-    return { reason: "a Google AI plan account runs only Google AI plan models", code: "model" };
-  const allowed = itemId ? yield* itemAllowsGoogleAiPlanSteps(q, itemId) : false;
-  if (allowed === false || (allowed === null && !admitting))
+  const stored = yield* agentAccountSignInMethodSteps(q, accountId);
+  const signIn = q.signIns?.(agent)?.find(({ id }) => id === stored);
+  const only = signInsForModel(q, agent, model);
+  if (only.length && !only.some(({ id }) => id === stored))
+    return { reason: `${model} needs an account with ${only[0]!.label}`, code: "model" };
+  if (!signIn) return null;
+  const { label, models, neededSetting } = signIn;
+  if (model && models && !models.includes(model))
+    return { reason: `an account with ${label} runs only that sign-in's models`, code: "model" };
+  if (!neededSetting) return null;
+  const on = itemId ? yield* runSettingOnSteps(q, itemId, agent, neededSetting) : false;
+  if (on === false || (on === null && !admitting))
     return {
       reason:
-        allowed === false
-          ? "the repository refuses Google AI plan accounts"
-          : "Google AI plan accounts run only items whose repository settings are stored",
+        on === false
+          ? `the repository or workspace refuses accounts with ${label}`
+          : `accounts with ${label} run only work that stored its settings`,
       code: "repository",
     };
   return null;
@@ -265,15 +290,19 @@ export function* resolveRunnerAccountSteps(
       (input.bindingId && input.bindingId !== binding.id)
     )
       continue;
-    const planRefusal = yield* googleAiPlanRefusalSteps(
-      q,
-      binding.accountId,
-      input.model,
-      input.itemId,
-      input.admitting,
-    );
-    if (planRefusal) {
-      refusals.push(planRefusal);
+    // Why: A provider's key is no sign-in of the agent, so no sign-in's models or settings limit it.
+    const signInRefusal = provider
+      ? null
+      : yield* signInRefusalSteps(
+          q,
+          input.agent,
+          binding.accountId,
+          input.model,
+          input.itemId,
+          input.admitting,
+        );
+    if (signInRefusal) {
+      refusals.push(signInRefusal);
       continue;
     }
     const homeless = yield* runnerAccountUnsupportedSteps(q, runner.id, binding.id, input.agent);

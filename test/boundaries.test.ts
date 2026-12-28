@@ -336,6 +336,7 @@ describe("plugin import boundary", () => {
     for (const part of [
       "claude/src/session",
       "codex/src/session",
+      "opencode/src/runner",
       "opencode/src/session",
       "codex/src/plugin",
     ]) {

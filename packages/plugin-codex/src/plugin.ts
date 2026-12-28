@@ -88,7 +88,6 @@ export function createCodexProvider(
   const signIn: AgentDeviceSignIn = {
     kind: "device",
     id: "device",
-    billing: "subscription",
     runnerFiles({ files }) {
       if (files.length !== 1 || files[0]?.path !== ".codex/auth.json")
         throw new Error("Unsupported central credential");

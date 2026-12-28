@@ -26,7 +26,6 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import {
   externalProvider,
-  RUNNER_AGENT_CREDENTIAL_FILES,
   PROVIDER_ACCESS_FILE,
   ROUTED_TURN_FOLDER,
   providerAccess,
@@ -179,7 +178,7 @@ const CREDENTIAL_LIMIT = 196_608;
 const KEY_FOLDER = ".paws";
 const SIGN_IN_FILES = [
   PROVIDER_ACCESS_FILE,
-  ...new Set(Object.values(RUNNER_AGENT_CREDENTIAL_FILES).flat()),
+  ...new Set(RUNNER_CODING_AGENTS.flatMap((agent) => runnerCredentialProfile(agent).files)),
 ].filter((path) => path !== claudeCredentials.state);
 
 export function onTmpfs(path: string): boolean {
@@ -392,7 +391,7 @@ export function runnerAgentCredentials(
     remove(account, agent) {
       const home = runnerAccountHome(agentHome, account);
       if (agent === "codex" && !activeExecutions(home).length) retireCodexTurns(home);
-      for (const path of RUNNER_AGENT_CREDENTIAL_FILES[agent])
+      for (const path of runnerCredentialProfile(agent).files)
         if (path !== claudeCredentials.state) removeSignInFile(home, path);
       if (agent === "opencode" && !activeExecutions(home).length) removeTurnKeys(home);
     },

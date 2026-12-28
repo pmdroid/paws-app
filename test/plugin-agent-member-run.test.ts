@@ -130,7 +130,6 @@ for (const [kind, program] of [
       const device: AgentDeviceSignIn = {
         kind: "device",
         id: "plan",
-        billing: "subscription",
         start: async () => ({
           deviceId: "device-private",
           userCode: "ABCD",
@@ -152,7 +151,6 @@ for (const [kind, program] of [
       const pasted: AgentTokenSignIn = {
         kind: "token",
         id: "plan",
-        billing: "subscription",
         help: "Paste the sample token.",
         check: async (token) =>
           token === "pasted-private"

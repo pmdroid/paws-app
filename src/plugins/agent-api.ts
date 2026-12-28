@@ -74,7 +74,6 @@ export interface AgentRenewal {
 export interface AgentDeviceSignIn extends AgentRenewal {
   kind: "device";
   id: string;
-  billing: "subscription";
   start(): Promise<AgentDevicePrompt>;
   poll(prompt: AgentDevicePrompt): Promise<AgentDeviceResult>;
 }
@@ -94,7 +93,11 @@ export interface AgentBrowserSignIn extends AgentRenewal {
   kind: "browser";
   quotaRecheckMs?: number;
   id: string;
-  billing: "subscription";
+  label: string;
+  /* Invariant: Accounts signed in this way run only these models, and no other account runs them. */
+  models?: readonly string[];
+  /* Invariant: A boolean setting of this agent. Accounts signed in this way take a run only while it is on for the run. */
+  neededSetting?: string;
   /* Invariant: An admin must accept this before a member can use the sign-in. */
   notice?: Readonly<{ text: string; url: string }>;
   start(
@@ -113,7 +116,6 @@ export interface AgentBrowserSignIn extends AgentRenewal {
 export interface AgentTokenSignIn {
   kind: "token";
   id: string;
-  billing: "subscription";
   help: string;
   tokenHealth?(
     credential: AgentCredential,

@@ -6,6 +6,8 @@ type AgentSignInView = {
   id: string;
   kind: "device" | "browser" | "token";
   help?: string;
+  label?: string;
+  notice?: { text: string; url: string };
 };
 
 export type InstalledAgent = {

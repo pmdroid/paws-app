@@ -238,7 +238,7 @@ describePglite((connect) => {
       expect(await list()).toMatchObject({
         plugins: [{ id, label: "Sample agent", installed: true }],
       });
-      for (const action of ["google-sign-in", "sign-in", "extra-usage"])
+      for (const action of ["browser-sign-in", "sign-in", "extra-usage"])
         expect(
           (
             await api(

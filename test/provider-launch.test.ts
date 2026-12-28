@@ -361,7 +361,6 @@ test("provider commands require a dedicated current binding, frozen profile and 
       {
         id: "device",
         kind: "device",
-        billing: "subscription",
         async start() {
           throw Error();
         },

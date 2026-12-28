@@ -31,9 +31,9 @@ export type CentralAccount = {
   health?: "healthy" | "expiring";
   credential: { refreshedAt: number; runner: string | null; expiresAt?: number } | null;
   usage: AgentAccountUsage | null;
-  signInMethod?: "google-ai-plan";
+  signIn?: { id: string; label: string };
   email?: string;
-  googleTermsAccepted?: true;
+  noticeAccepted?: true;
   allowance?: { reached: boolean; resetsAt: number | null; recheckAt: number | null };
 };
 export type AccountsView = {
@@ -52,8 +52,7 @@ export type AccountsView = {
   editingKey?: string | null;
   open?: string | null;
   admin?: boolean;
-  googleNotice?: { text: string; url: string };
-  google?: { id: string; url: string | null } | null;
+  browser?: { id: string; url: string | null } | null;
 };
 
 const DAY = 86_400_000;
@@ -112,15 +111,15 @@ function accountStatus(account: CentralAccount, runners: Record<string, string> 
 
 function accountUsage(account: CentralAccount): string {
   const usage = account.usage;
-  if (account.signInMethod === "google-ai-plan" && account.credential) {
-    const allowance = account.allowance;
-    const resets = allowance?.resetsAt ?? allowance?.recheckAt;
-    const line = !allowance?.reached
+  const { allowance, signIn } = account;
+  if (allowance && signIn && account.credential) {
+    const resets = allowance.resetsAt ?? allowance.recheckAt;
+    const line = !allowance.reached
       ? "Allowance available"
       : resets
-        ? `Monthly allowance reached, resets ${new Date(resets).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
-        : "Monthly allowance reached";
-    return `<p class="ds-hint" data-account-usage>${account.email ? `${esc(account.email)} · ` : ""}Google AI plan</p><p class="ds-hint" data-account-allowance>${esc(line)}</p>`;
+        ? `Allowance reached, resets ${new Date(resets).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
+        : "Allowance reached";
+    return `<p class="ds-hint" data-account-usage>${account.email ? `${esc(account.email)} · ` : ""}${esc(signIn.label)}</p><p class="ds-hint" data-account-allowance>${esc(line)}</p>`;
   }
   if (!usage) return account.credential ? '<p class="ds-hint">Usage not reported yet</p>' : "";
   const soon = (time: number) => when(time, time - Date.now() > DAY / 2);
@@ -138,7 +137,7 @@ function accountUsage(account: CentralAccount): string {
 
 function usageUpdated(account: CentralAccount): string {
   const usage = account.usage;
-  if (!usage || account.enabled === false || account.signInMethod === "google-ai-plan") return "";
+  if (!usage || account.enabled === false || account.allowance) return "";
   const minutes = Math.max(0, Math.floor((Date.now() - usage.observedAt) / 60_000));
   const freshness =
     usage.unavailable ?? (usage.stale ? "Usage may be out of date" : `Updated ${minutes} min ago`);
@@ -184,36 +183,40 @@ function nextAction(account: CentralAccount, view: AccountsView, busy: string): 
       ? `<button class="btn compact primary" type="button" data-account-action="open">${account.credential ? "Renew setup token" : "Add setup token"}</button>`
       : "";
   if (account.credential || !signInOf(account, view, "device")) return "";
-  const google =
-    signInOf(account, view, "browser") && view.google?.id !== account.id
-      ? `<button class="btn compact" type="button" data-account-action="google"${busy}>Sign in with Google AI plan</button>`
+  const method = signInOf(account, view, "browser");
+  const browser =
+    method && view.browser?.id !== account.id
+      ? `<button class="btn compact" type="button" data-account-action="browser"${busy}>Sign in with ${esc(method.label!)}</button>`
       : "";
-  return `<div class="acct-buttons"><button class="btn compact primary" type="button" data-account-action="sign-in"${busy}>Sign in</button>${google}</div>`;
+  return `<div class="acct-buttons"><button class="btn compact primary" type="button" data-account-action="sign-in"${busy}>Sign in</button>${browser}</div>`;
 }
 
-function googleRow(account: CentralAccount, view: AccountsView, busy: string): string {
-  const notice = view.googleNotice
-    ? `<p class="ds-hint" data-google-notice>${esc(view.googleNotice.text)} <a href="${esc(view.googleNotice.url)}" target="_blank" rel="noopener noreferrer">${esc(view.googleNotice.url)}</a></p>`
+function browserRow(account: CentralAccount, view: AccountsView, busy: string): string {
+  const method = signInOf(account, view, "browser");
+  if (!method) return "";
+  const { label, notice: terms } = method;
+  const notice = terms
+    ? `<p class="ds-hint" data-sign-in-notice>${esc(terms.text)} <a href="${esc(terms.url)}" target="_blank" rel="noopener noreferrer">${esc(terms.url)}</a></p>`
     : "";
-  const cancel = `<button class="btn compact" type="button" data-account-action="google-cancel">Cancel</button>`;
+  const cancel = `<button class="btn compact" type="button" data-account-action="browser-cancel">Cancel</button>`;
   const row = (controls: string, controlId?: string) =>
-    `<div data-google-sign-in>${settingsRow({ label: "Google AI plan", controlId }, notice + controls)}</div>`;
-  if (!account.googleTermsAccepted) {
+    `<div data-browser-sign-in>${settingsRow({ label: label!, controlId }, notice + controls)}</div>`;
+  if (terms && !account.noticeAccepted) {
     const accept = view.admin
-      ? `<button class="btn compact primary" type="button" data-account-action="google-accept"${busy}>I accept for this account</button>`
+      ? `<button class="btn compact primary" type="button" data-account-action="browser-accept"${busy}>I accept for this account</button>`
       : "";
     const wait = view.admin
       ? ""
-      : `<p class="ds-hint" data-google-admin>An admin must accept Google's terms first.</p>`;
+      : `<p class="ds-hint" data-sign-in-admin>An admin must accept these terms first.</p>`;
     return row(`${wait}<div class="acct-buttons">${accept}${cancel}</div>`);
   }
-  const url = view.google?.url;
+  const url = view.browser?.url;
   const link = url
-    ? `<a class="btn compact primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-google-link>Open Google sign-in</a>`
+    ? `<a class="btn compact primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-sign-in-link>Open the sign-in page</a>`
     : "";
-  const fieldId = `google-address-${account.id}`;
+  const fieldId = `sign-in-address-${account.id}`;
   return row(
-    `${link}<form class="acct-form" data-google-address><p class="ds-hint" id="${esc(fieldId)}-hint">Paste the address your browser shows after signing in (it starts with http://127.0.0.1:8085).</p><input id="${esc(fieldId)}" name="address" required maxlength="4096" autocomplete="off" spellcheck="false" aria-describedby="${esc(fieldId)}-hint" placeholder="http://127.0.0.1:8085/oauth2callback?…"><button class="btn compact primary" type="submit"${busy}>Finish sign-in</button>${cancel}</form>`,
+    `${link}<form class="acct-form" data-sign-in-address><p class="ds-hint" id="${esc(fieldId)}-hint">Paste the address your browser shows after signing in (it starts with http://127.0.0.1).</p><input id="${esc(fieldId)}" name="address" required maxlength="4096" autocomplete="off" spellcheck="false" aria-describedby="${esc(fieldId)}-hint" placeholder="http://127.0.0.1…"><button class="btn compact primary" type="submit"${busy}>Finish sign-in</button>${cancel}</form>`,
     fieldId,
   );
 }
@@ -264,8 +267,8 @@ function accountPanel(
     )}${status}`,
   );
   const secret =
-    view.google?.id === account.id
-      ? googleRow(account, view, busy)
+    view.browser?.id === account.id
+      ? browserRow(account, view, busy)
       : token
         ? tokenRow(account, view, busy)
         : "";
@@ -353,7 +356,7 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
     },
     `<div class="acct-title">${rank}<strong>${label}</strong>${usageUpdated(account)}${roleLine}${duplicateRemove}${statusLine}</div><div class="acct-detail">${detail}</div>${accountBadge(account)}<div class="acct-manage">${manage}</div>`,
   );
-  const panel = open || [view.confirm, view.removing, view.google?.id].includes(account.id);
+  const panel = open || [view.confirm, view.removing, view.browser?.id].includes(account.id);
   return `<li class="acct-item" data-account-id="${esc(account.id)}">${row}${error}${view.canManage && panel ? accountPanel(account, view, busy, move) : ""}</li>`;
 }
 
@@ -458,7 +461,6 @@ export function createAgentAccountSettings(): {
       request<{
         canManage: boolean;
         admin?: boolean;
-        googleNotice?: { text: string; url: string };
         accounts: CentralAccount[];
         providers?: ProviderKey[];
         offAgents?: string[];
@@ -474,7 +476,6 @@ export function createAgentAccountSettings(): {
     ]);
     view.canManage = listing.canManage;
     view.admin = listing.admin === true;
-    view.googleNotice = listing.googleNotice;
     view.accounts = listing.accounts;
     view.providers = listing.providers ?? [];
     view.offAgents = listing.offAgents ?? [];
@@ -509,7 +510,7 @@ export function createAgentAccountSettings(): {
         id &&
         ((status === 403 && NOT_YOURS.has(message)) ||
           id.startsWith(providerKeyInput("")) ||
-          view.google?.id === id ||
+          view.browser?.id === id ||
           renameDraft !== undefined)
       )
         view.rowError = { id, message, renameDraft };
@@ -548,12 +549,12 @@ export function createAgentAccountSettings(): {
       () => void run("Loading agent accounts…"),
     );
   };
-  const googleStart = async (id: string) => {
+  const browserStart = async (id: string) => {
     const started = await request<{ url: string }>(
-      `/api/runners/agent-accounts/${encodeURIComponent(id)}/google-sign-in`,
+      `/api/runners/agent-accounts/${encodeURIComponent(id)}/browser-sign-in`,
       "POST",
     );
-    view.google = { id, url: started.url };
+    view.browser = { id, url: started.url };
   };
   const keyPath = (name: string) =>
     `/api/runners/agent-accounts/provider-keys/${encodeURIComponent(name)}`;
@@ -613,25 +614,21 @@ export function createAgentAccountSettings(): {
           `[data-account-action="${action === "open" ? "close" : "open"}"]`,
         )
       )?.focus();
-    } else if (action === "google" || action === "google-cancel") {
-      view.google = action === "google" ? { id, url: null } : null;
-      view.open = action === "google" ? id : view.open;
+    } else if (action === "browser" || action === "browser-cancel") {
+      view.browser = action === "browser" ? { id, url: null } : null;
+      view.open = action === "browser" ? id : view.open;
       view.rowError = null;
-      if (
-        action === "google" &&
-        view.accounts?.find((entry) => entry.id === id)?.googleTermsAccepted
-      )
-        void run("Starting Google sign-in…", () => googleStart(id), id);
+      const account = view.accounts?.find((entry) => entry.id === id);
+      const terms = account && signInOf(account, view, "browser")?.notice;
+      if (action === "browser" && account && (!terms || account.noticeAccepted))
+        void run("Starting sign-in…", () => browserStart(id), id);
       else paint();
-    } else if (action === "google-accept")
+    } else if (action === "browser-accept")
       void run(
         "Recording the acceptance…",
         async () => {
-          await request(
-            `/api/runners/agent-accounts/${encodeURIComponent(id)}/google-terms`,
-            "POST",
-          );
-          await googleStart(id);
+          await request(`/api/runners/agent-accounts/${encodeURIComponent(id)}/notice`, "POST");
+          await browserStart(id);
         },
         id,
       );
@@ -702,20 +699,20 @@ export function createAgentAccountSettings(): {
         );
       return;
     }
-    if (form.matches("[data-google-address]")) {
+    if (form.matches("[data-sign-in-address]")) {
       event.preventDefault();
       const id = form.closest<HTMLElement>("[data-account-id]")?.dataset.accountId;
       const address = form.querySelector<HTMLInputElement>("input")!.value.trim();
       if (id && address)
         void run(
-          "Finishing Google sign-in…",
+          "Finishing sign-in…",
           async () => {
             await request(
-              `/api/runners/agent-accounts/${encodeURIComponent(id)}/google-sign-in`,
+              `/api/runners/agent-accounts/${encodeURIComponent(id)}/browser-sign-in`,
               "PUT",
               { address },
             );
-            view.google = null;
+            view.browser = null;
           },
           id,
         );

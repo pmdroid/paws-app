@@ -16,7 +16,6 @@ import { journal, journalCaught } from "../journal";
 import { openSecret, sealSecret } from "./files";
 
 export const API_KEY_FILE = ".paws/api-key.json";
-export const GOOGLE_AI_PLAN_FILE = ".paws/opencode-google-ai-plan.json";
 
 export function agentCredentialAuth(files: { path: string }[]) {
   return files.some((file) => file.path === API_KEY_FILE) ? "api_key" : "subscription";
@@ -61,7 +60,7 @@ export function* writeAgentCredentialSteps(
   const { blob, replaced, signInMethod, ...write } = input;
   const result = yield* writeAgentCredentialCiphertextSteps(q, {
     ...write,
-    signInMethod: signInMethod ?? (blob.includes(GOOGLE_AI_PLAN_FILE) ? "google-ai-plan" : null),
+    signInMethod: signInMethod ?? null,
     ciphertext: sealSecret(secretsDir, agentCredentialSecretName(input.accountId), blob),
   });
   if (result === "written" && replaced)

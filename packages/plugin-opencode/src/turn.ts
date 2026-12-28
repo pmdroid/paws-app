@@ -1,12 +1,11 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { basename } from "node:path";
+import { GOOGLE_AI_PLAN, GOOGLE_AI_PLAN_FILE } from "./sign-in-files";
 
 const MIGRATE_MS = 120_000;
 const CURRENT = `SELECT id, value, time_created FROM credential WHERE integration_id = ?
   ORDER BY active DESC, time_created DESC, id DESC LIMIT 1`;
-const GOOGLE_AI_PLAN = "google-ai-plan";
 
 export function readOpenCodeCredential(file: string): string {
   const value = readFileSync(file, "utf8");
@@ -66,7 +65,7 @@ async function main(argv: readonly string[]): Promise<number> {
   const [credential, database, cwd, command, ...args] = argv;
   if (!credential || !database || !cwd || !command) return 2;
   if (existsSync(credential)) {
-    const google = basename(credential) === "opencode-google-ai-plan.json";
+    const google = credential.endsWith(`/${GOOGLE_AI_PLAN_FILE}`);
     const value = google
       ? readGoogleAiPlanCredential(credential)
       : readOpenCodeCredential(credential);
@@ -84,4 +83,12 @@ async function main(argv: readonly string[]): Promise<number> {
   return child.exitCode ?? 1;
 }
 
-if (import.meta.main) process.exit(await main(process.argv.slice(2)));
+// Why: Paws bundles this file through `runner.ts`, and its binary can't start with a top-level `await` in it.
+if (import.meta.main)
+  main(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (error: unknown) => {
+      console.error(error);
+      process.exit(1);
+    },
+  );

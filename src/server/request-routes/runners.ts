@@ -6,12 +6,12 @@ export const routes: readonly string[] = `
 /api/runners/:id/vm-host
 /api/runners/agent-accounts
 /api/runners/agent-accounts/:id
+/api/runners/agent-accounts/:id/browser-sign-in
 /api/runners/agent-accounts/:id/credential
 /api/runners/agent-accounts/:id/device
 /api/runners/agent-accounts/:id/enabled
 /api/runners/agent-accounts/:id/extra-usage
-/api/runners/agent-accounts/:id/google-sign-in
-/api/runners/agent-accounts/:id/google-terms
+/api/runners/agent-accounts/:id/notice
 /api/runners/agent-accounts/:id/sign-in
 /api/runners/agent-accounts/:id/token
 /api/runners/agent-accounts/order

@@ -23,6 +23,7 @@ function installedAgentView(provider: AgentProvider): InstalledAgent {
       id: method.id,
       kind: method.kind,
       ...(method.kind === "token" ? { help: method.help } : {}),
+      ...(method.kind === "browser" ? { label: method.label, notice: method.notice } : {}),
     })),
     ...(models ? { models } : {}),
     supports: {

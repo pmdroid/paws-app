@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { AgentCredential, AgentDevicePrompt, AgentProvider } from "../plugins";
-import { backfillAgentSignIns, googlePlan } from "./methods";
-export { googlePlan, legacySignInMethod } from "./methods";
+import { backfillAgentSignIns, browserSignIns } from "./methods";
+export { browserSignIns, legacySignInMethod } from "./methods";
 import { agentRegistry, type PluginAgents } from "./devices";
 import {
   claimAgentAuthSteps,
@@ -13,7 +13,7 @@ import {
   readAgentAuthSteps,
   writeAgentAuthSteps,
   bindToOwnerRunnersSteps,
-  googleSignInAccountSteps,
+  noticeAccountSteps,
   signOutAgentAccountSteps,
   removeAgentAccountSteps,
   type Db,
@@ -59,17 +59,17 @@ export function createAgentAuth(options: {
   const { store, secretsDir, providers } = options;
   const now = options.now ?? Date.now;
   const registry = agentRegistry(providers, options.plugins);
-  const plan = googlePlan(providers);
+  const browsers = browserSignIns(providers);
   async function browser(workspaceId: string, id: string) {
-    const account = await store.run((q) =>
-      googleSignInAccountSteps(q, workspaceId, id, plan?.agent),
+    const { agent, acceptedAt } = await store.run((q) =>
+      noticeAccountSteps(q, workspaceId, id, [...browsers.keys()]),
     );
-    if (account.acceptedAt === null || !plan) return null;
-    return plan.method;
+    const method = browsers.get(agent);
+    return !method || (method.notice && acceptedAt === null) ? null : method;
   }
   const secretPath = (id: string) => join(secretsDir, "agent-auth-device-" + id);
-  const browserPath = (id: string) => join(secretsDir, "agent-auth-google-" + id);
-  const reconsentKey = (id: string) => "google-reconsent:" + id;
+  const browserPath = (id: string) => join(secretsDir, "agent-auth-browser-" + id);
+  const reconsentKey = (id: string) => "browser-reconsent:" + id;
   async function forget(id: string) {
     if (secretFileExists(secretPath(id))) await removeSecret(secretPath(id));
   }
@@ -368,5 +368,5 @@ export function createAgentAuth(options: {
   };
 }
 export { createAccountUsage } from "./account-usage";
-export { createSignInPolicy } from "./sign-in-policy";
+export { createSignInFacts } from "./sign-in-facts";
 export { runnerAgentSignInRefusal, runnerAgentSignIns } from "./runner-sign-ins";

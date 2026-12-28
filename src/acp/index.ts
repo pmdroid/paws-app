@@ -56,11 +56,6 @@ export {
   minimalAgentEnv,
 } from "./env";
 export { executeItem } from "./executor";
-export {
-  readGoogleAiPlanCredential,
-  readOpenCodeCredential,
-  writeOpenCodeCredential,
-} from "./opencode-turn";
 export type { PolicyFilesLoad } from "./ask-team";
 export { GitError, git } from "./git";
 export { prepareRepositorySnapshot } from "./repository-snapshot";

@@ -70,7 +70,8 @@ function agents(): RunnerAgents {
   return {
     installed: () => installed,
     apply(list) {
-      installed = (list === undefined ? [] : readAgentList(list)).map((target) => ({
+      if (list === undefined) return;
+      installed = readAgentList(list).map((target) => ({
         ...{ agent: target.agent, version: target.version, status: "current" as const },
         target: target.id,
         ...("implementation" in target ? { implementation: target.implementation } : {}),

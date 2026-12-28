@@ -49,7 +49,6 @@ async function setup() {
   const device: AgentDeviceSignIn = {
     kind: "device",
     id: "plan",
-    billing: "subscription",
     async start() {
       attempt();
       return {

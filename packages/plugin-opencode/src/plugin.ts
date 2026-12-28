@@ -7,7 +7,8 @@ import {
 } from "../../../src/plugins/api";
 import { z } from "zod";
 import { opencodeUsage } from "./usage";
-import { googlePlan, createGoogleAiPlanProvider } from "./google-ai-plan";
+import { GOOGLE_AI_PLAN_SETTING, googlePlan, createGoogleAiPlanProvider } from "./google-ai-plan";
+import { OPENCODE_CREDENTIAL_FILE as PATH } from "./sign-in-files";
 
 const metadata = z.object({
   server: z.string(),
@@ -23,7 +24,6 @@ export type OpencodeTokens = {
   metadata: z.infer<typeof metadata>;
 };
 const CLIENT = "opencode-cli";
-const PATH = ".paws/opencode-credential.json";
 const granted = z.object({
   access_token: z.string().min(1),
   refresh_token: z.string().min(1),
@@ -112,7 +112,6 @@ export function createOpencodeProvider(
   const signIn: AgentDeviceSignIn = {
     kind: "device",
     id: "device",
-    billing: "subscription",
     runnerFiles({ files }) {
       if (files.length !== 1 || files[0]?.path !== PATH)
         throw new Error("Unsupported central credential");
@@ -188,6 +187,24 @@ export function createOpencodeProvider(
       apiVersion: PLUGIN_API_VERSION,
       implementationVersion: "1.0.0",
       needs: [],
+      settings: {
+        schemaVersion: 1,
+        scope: "workspace",
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            [GOOGLE_AI_PLAN_SETTING]: {
+              type: "boolean",
+              title: "Use a Google AI plan",
+              description:
+                "Work may run on accounts signed in with a Google AI plan. Google logs prompts, code and responses there.",
+            },
+          },
+        },
+        defaults: { [GOOGLE_AI_PLAN_SETTING]: true },
+        repoOverrideKeys: [GOOGLE_AI_PLAN_SETTING],
+      },
     },
     label: "OpenCode",
     runnerIntegrationId: "opencode",

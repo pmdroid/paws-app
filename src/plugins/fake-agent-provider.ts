@@ -22,7 +22,6 @@ export function createFakeAgentProvider(
       {
         kind: "token",
         id: "plan",
-        billing: "subscription",
         help: "Paste the sample token.",
         async check(token) {
           return token === "sample"

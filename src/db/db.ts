@@ -13,6 +13,16 @@ export type Steps<T> = Generator<Step, T, unknown>;
 
 type Body<T> = (q: Q) => Steps<T>;
 
+/* Why: What an installed agent declares about one of its sign-ins, for the code that places work and reads accounts. */
+export type SignInFacts = {
+  id: string;
+  renewable: boolean;
+  label?: string;
+  models?: readonly string[];
+  neededSetting?: string;
+  quotaRecheckMs?: number;
+};
+
 export type InferenceCatalogue = {
   // Invariant: Undefined for an agent that can use no provider's key.
   agent(id: string):
@@ -40,11 +50,7 @@ export type Q = {
   }[];
   readonly inference?: InferenceCatalogue;
   readonly vmProviders?: readonly VmProviderCatalogue[];
-  readonly signInPolicy?: (
-    agent: string,
-    id: string | null,
-    billing: "api_key" | "subscription",
-  ) => { renewable: boolean; quotaRecheckMs?: number } | undefined;
+  readonly signIns?: (agent: string) => readonly SignInFacts[] | undefined;
   readonly orm: PgOrm;
   readonly t: typeof pgSchema;
   all<R>(query: PromiseLike<R[]>): Steps<R[]>;
@@ -73,7 +79,7 @@ export function afterCommit(q: Q, hook: () => void): void {
 
 type ProviderContext = Pick<
   Q,
-  "workspaceAgents" | "agentProviders" | "vmProviders" | "signInPolicy" | "inference"
+  "workspaceAgents" | "agentProviders" | "vmProviders" | "signIns" | "inference"
 >;
 function queries(handle: unknown, hooks: (() => void)[], providers: ProviderContext): Q {
   const q: Q = {
@@ -147,11 +153,11 @@ export function postgresDb(
   pg: PgOrm,
   agentProviders?: AgentProviders,
   vmProviders?: Q["vmProviders"],
-  signInPolicy?: Q["signInPolicy"],
+  signIns?: Q["signIns"],
   workspaceAgents?: Q["workspaceAgents"],
   inference?: InferenceCatalogue,
 ): Db {
-  const providers = { agentProviders, vmProviders, signInPolicy, workspaceAgents, inference };
+  const providers = { agentProviders, vmProviders, signIns, workspaceAgents, inference };
   return {
     orm: pg,
     inference,

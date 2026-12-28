@@ -3,7 +3,6 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
-  existsSync,
   fstatSync,
   ftruncateSync,
   lstatSync,
@@ -16,13 +15,9 @@ import {
   unlinkSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { AgentProfile } from "../config";
+import { openCodeRunner } from "../plugins";
 import { agentAccessProfile } from "./access-profiles";
-
-const OPENCODE_CREDENTIAL = ".paws/opencode-credential.json";
-const GOOGLE_AI_PLAN_CREDENTIAL = ".paws/opencode-google-ai-plan.json";
-const OPENCODE_TURN = fileURLToPath(new URL("./opencode-turn.ts", import.meta.url));
 
 const runtimeDirectory = () => `/run/user/${process.getuid!()}`;
 
@@ -105,10 +100,8 @@ export function sandboxedLaunch(input: {
       process.execPath,
       "--no-env-file",
       "--config=/dev/null",
-      OPENCODE_TURN,
-      existsSync(join(input.home, GOOGLE_AI_PLAN_CREDENTIAL))
-        ? join(input.home, GOOGLE_AI_PLAN_CREDENTIAL)
-        : join(input.home, OPENCODE_CREDENTIAL),
+      openCodeRunner.turnScript,
+      openCodeRunner.signInFile(input.home),
       env.OPENCODE_DB!,
       input.cwd,
       ...command,

@@ -8,7 +8,7 @@ import {
 } from "./agent-account-credentials";
 import { enqueueJobSteps } from "./jobs";
 import { wakeRunnerSlotWaitsSteps } from "./runner-capacity";
-import type { Q, Steps } from "./db";
+import type { Q, SignInFacts, Steps } from "./db";
 import type { RunnerAgentLimit } from "./runners";
 
 export type AgentAccountOverview = {
@@ -19,10 +19,10 @@ export type AgentAccountOverview = {
   extraUsage: boolean;
   enabled: boolean;
   signingIn: boolean;
-  signInMethod?: "google-ai-plan";
+  signIn?: { id: string; label: string };
   /* Invariant: Set only on an API key: the provider it belongs to, or the method of a key from before providers. */
   keyMethod?: string;
-  googleTermsAccepted?: true;
+  noticeAccepted?: true;
   credential: { refreshedAt: number; runner: string | null } | null;
   usage: {
     limits: RunnerAgentLimit[];
@@ -32,6 +32,13 @@ export type AgentAccountOverview = {
   } | null;
   allowance?: { reached: boolean; resetsAt: number | null; recheckAt: number | null };
 };
+
+function signInView(signIn: SignInFacts | undefined, reached: AgentAccountOverview["allowance"]) {
+  if (!signIn?.label) return {};
+  const { id, label, quotaRecheckMs } = signIn;
+  const allowance = reached ?? { reached: false, resetsAt: null, recheckAt: null };
+  return { signIn: { id, label }, ...(quotaRecheckMs === undefined ? {} : { allowance }) };
+}
 
 export function* agentAccountOverviewSteps(
   q: Q,
@@ -53,7 +60,7 @@ export function* agentAccountOverviewSteps(
         enabled: a.enabled,
         auth: a.auth,
         signInMethod: a.signInMethod,
-        googleTermsAcceptedAt: a.googleTermsAcceptedAt,
+        noticeAcceptedAt: a.googleTermsAcceptedAt,
         signedOut: s.ciphertext,
         refreshedAt: c.updatedAt,
         refreshedBy: c.runnerId,
@@ -129,6 +136,8 @@ export function* agentAccountOverviewSteps(
       });
   const expired = new Set<string>();
   for (const row of accounts) if (yield* agentAuthFailureSteps(q, row.id)) expired.add(row.id);
+  const signInOf = ({ agent, auth, signInMethod }: (typeof accounts)[number]) =>
+    auth === "api_key" ? undefined : q.signIns?.(agent)?.find(({ id }) => id === signInMethod);
   return accounts.map((row) => ({
     id: row.id,
     agent: row.agent,
@@ -138,13 +147,8 @@ export function* agentAccountOverviewSteps(
     enabled: row.enabled === 1,
     signingIn: signingIn.has(row.id),
     ...(row.auth === "api_key" ? { keyMethod: row.signInMethod ?? OLD_KEY_METHOD } : {}),
-    ...(row.googleTermsAcceptedAt === null ? {} : { googleTermsAccepted: true as const }),
-    ...(row.signInMethod === "google-ai-plan"
-      ? {
-          signInMethod: "google-ai-plan" as const,
-          allowance: allowances.get(row.id) ?? { reached: false, resetsAt: null, recheckAt: null },
-        }
-      : {}),
+    ...(row.noticeAcceptedAt === null ? {} : { noticeAccepted: true as const }),
+    ...signInView(signInOf(row), allowances.get(row.id)),
     credential:
       row.refreshedAt === null || !row.signedOut || expired.has(row.id)
         ? null

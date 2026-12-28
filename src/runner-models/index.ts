@@ -47,17 +47,12 @@ import {
   modelProbeSaves,
   PlacementUnavailableError,
   resolveRunnerAccountSteps,
+  signInsForModel,
   type RunnerPlacement,
 } from "../runner-placement";
 import { MODELS_DEV_URL } from "../core";
 import { versionedModel, type AgentProfile } from "../config";
-import {
-  GOOGLE_AI_PLAN_MODELS,
-  RunnerHealthResultSchema,
-  catalogModelId,
-  googleAiPlanModel,
-  labelModels,
-} from "../runner-protocol";
+import { RunnerHealthResultSchema, catalogModelId, labelModels } from "../runner-protocol";
 import type { z } from "zod";
 import { defaultModels, modelsDevAdditions } from "./defaults";
 
@@ -136,7 +131,10 @@ export function* repositoryProfileSteps(
   const request = { itemId, role, repository, purpose: "work" as const };
   try {
     // Why: The provider's own list has the model. A runner's catalog only names the agent's own.
-    if (needsProviderRoute(q, profile) || (googleAiPlanModel(model) && effort === undefined))
+    if (
+      needsProviderRoute(q, profile) ||
+      (signInsForModel(q, agent, model).length > 0 && effort === undefined)
+    )
       return (yield* preview(q, { ...request, profile: { agent, provider, model } })).length
         ? profile
         : "no usable agent account for the model";
@@ -485,23 +483,20 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
       return parsed.get(rowKey)!;
     };
     const catalogs: AgentModelCatalog[] = [];
-    const plan = (yield* payerAccountsSteps(q, principal)).some(
-      (account) =>
-        account.signInMethod === "google-ai-plan" && account.enabled && account.credential,
+    const signedIn = (yield* payerAccountsSteps(q, principal)).filter(
+      (account) => account.enabled && account.credential,
     );
-    const planModels = (plan ? GOOGLE_AI_PLAN_MODELS : []).map((id) => ({
-      id,
-      name: id,
-      longContext: false,
-      efforts: null,
-      defaultEffort: null,
-    }));
+    const signInModels = (agent: string) =>
+      (q.signIns?.(agent) ?? [])
+        .filter(({ id }) => signedIn.some((a) => a.agent === agent && a.signIn?.id === id))
+        .flatMap(({ models = [] }) => models)
+        .map((id) => ({ id, name: id, longContext: false, efforts: null, defaultEffort: null }));
     for (const agent of IMPLEMENTERS) {
       const header = newest.get(`${agent}\n`);
       if (!header) {
         if (agent === "opencode") {
           const empty = { efforts: [], defaultModel: null, updatedAt: addedAt };
-          if (planModels.length) catalogs.push({ agent, ...empty, models: planModels });
+          if (signInModels(agent).length) catalogs.push({ agent, ...empty, models: [] });
           continue;
         }
         const choices = (ids: string[]) => ids.map((id) => ({ id, name: id }));
@@ -542,10 +537,11 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
             ...(current(id)?.fast === undefined ? {} : { fast: current(id)!.fast }),
           })),
       });
-      const listed = catalogs.at(-1)!.models;
-      if (agent === "opencode")
-        listed.push(...planModels.filter(({ id }) => !listed.some((model) => model.id === id)));
     }
+    for (const { agent, models } of catalogs)
+      models.push(
+        ...signInModels(agent).filter(({ id }) => !models.some((model) => model.id === id)),
+      );
     catalogsByPrincipal.set(key, catalogs);
     return catalogs;
   }
