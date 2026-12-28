@@ -1,5 +1,6 @@
 import { createOpencodeProvider } from "./plugin-sources";
 import { expect, test } from "bun:test";
+import type { InferenceProtocol } from "../src/core";
 import { declaredProgram, INTEGRITY } from "./agent-package";
 import { runAgentProviderContract } from "./agent-provider-contract";
 import {
@@ -114,6 +115,19 @@ test("a plugin whose agent has a bad lockfile doesn't load, and the error names 
   );
   expect(() => load({ version: "1.0.1" })).toThrow(/@acme\/acp 1\.0\.0/);
   expect(() => load({ lockfile: " ".repeat(65_537) })).toThrow();
+});
+
+test("an agent names at least one format for inference providers, and only known ones", () => {
+  const register = (protocols?: readonly string[]) =>
+    createAgentProviderRegistry({
+      ...host,
+      installed: () => [{ ...sample, inference: { protocols: protocols as InferenceProtocol[] } }],
+    });
+  register(["openai-chat"]);
+  for (const protocols of [undefined, [], ["grpc"], ["openai-chat", "grpc"]])
+    expect(() => register(protocols)).toThrow(
+      '"sample-agent" names no format for inference providers that Paws knows.',
+    );
 });
 
 test("a chosen provider restores only when ACP initialize advertises loadSession", async () => {

@@ -11,6 +11,7 @@ export const PLUGIN_KINDS = [
   "agent-tool",
   "event-source",
   "secrets-provider",
+  "inference-provider",
 ] as const;
 
 export type JsonValue =
@@ -730,6 +731,8 @@ export interface IssueSource {
 }
 
 export type * from "./agent-api";
+export type * from "./inference-api";
+export { makerProvider } from "./maker-provider";
 export type * from "./code-host-api";
 export type * from "./code-host-parts";
 export type * from "./connected-app";

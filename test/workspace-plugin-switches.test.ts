@@ -184,3 +184,22 @@ test("new work holds for disabled reviewers and repo profiles while a previous p
     await close();
   }
 });
+
+test("an inference provider is off only in the workspace that switched it off", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const { workspace, userId } = await workspaceWithRunners(db);
+    const id = "inference-provider:openrouter";
+    const change = { id, enabled: false, expectedRevision: 0 };
+    const saved = await db.transaction((q) =>
+      setWorkspacePluginSwitchSteps(q, { workspaceId: workspace.id, userId }, change, NOW),
+    );
+    expect(saved).toMatchObject({ status: 200 });
+    const off = async (workspaceId: string) =>
+      (await db.run((q) => workspacePluginSwitchesSteps(q, workspaceId))).off;
+    expect(await off(workspace.id)).toEqual([id]);
+    expect(await off("another")).toEqual([]);
+  } finally {
+    await close();
+  }
+});

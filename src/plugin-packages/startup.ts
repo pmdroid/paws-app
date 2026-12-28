@@ -1,4 +1,4 @@
-import type { AgentToolPlugin, EventSource, SecretsProvider } from "../plugins";
+import type { AgentToolPlugin, EventSource, InferenceProvider, SecretsProvider } from "../plugins";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -69,6 +69,7 @@ export type InstalledPlugins = Readonly<{
   repositoryTracker?: RepositoryTracker;
   codeHost?: CodeHostPlugin;
   agentProviders: readonly AgentProvider[];
+  inferenceProviders?: readonly InferenceProvider[];
   vmProviders: readonly VmProviderPlugin[];
   networks?: readonly NetworkPlugin[];
   extensions?: readonly (AgentToolPlugin | EventSource | SecretsProvider)[];
@@ -106,6 +107,7 @@ export async function startInstalledPlugins(options: {
   const { store, folder, off, timeoutMs = LOAD_TIMEOUT_MS } = options;
   const issueSources: IssueSource[] = [];
   const agentProviders: AgentProvider[] = [];
+  const inferenceProviders: InferenceProvider[] = [];
   const vmProviders: VmProviderPlugin[] = [];
   const networks: NetworkPlugin[] = [];
   const extensions: (AgentToolPlugin | EventSource | SecretsProvider)[] = [];
@@ -119,6 +121,7 @@ export async function startInstalledPlugins(options: {
     connectedApps,
     issueSources,
     agentProviders,
+    inferenceProviders,
     vmProviders,
     networks,
     exporters,
@@ -247,6 +250,7 @@ export async function startInstalledPlugins(options: {
       } else if (kind === "exporter") exporters.push(plugin as Exporter);
       else if (kind === "agent-tool" || kind === "event-source" || kind === "secrets-provider")
         extensions.push(plugin as AgentToolPlugin | EventSource | SecretsProvider);
+      else if (kind === "inference-provider") inferenceProviders.push(plugin as InferenceProvider);
       else if (kind === "stage") {
         const stage = plugin as StagePlugin<StageNeed>;
         if (stage.phase !== "verify")

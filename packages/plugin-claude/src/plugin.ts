@@ -85,5 +85,13 @@ export function createClaudeProvider(
       openRouterSignIn(request),
     ],
     defaultSignIn: { subscription: "setup-token", api_key: "api-key" },
+    inference: {
+      ownProvider: "anthropic",
+      protocols: ["anthropic-messages"],
+      modelNote: (model) =>
+        /(^|\/)claude-/.test(model)
+          ? null
+          : "Anthropic supports Claude Code only with Claude models. This one may work less well.",
+    },
   };
 }

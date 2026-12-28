@@ -205,5 +205,6 @@ export function createCodexProvider(
       openRouterSignIn(request),
     ],
     defaultSignIn: { subscription: "device", api_key: "api-key" },
+    inference: { ownProvider: "openai", protocols: ["openai-responses"] },
   };
 }

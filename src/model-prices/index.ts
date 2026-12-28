@@ -7,9 +7,9 @@ import {
   type JobLoop,
   type ModelsDevPriceRow,
 } from "../db";
+import { MODELS_DEV_URL } from "../core";
 import { journalCaught } from "../journal";
 import type { AgentProvider } from "../plugins";
-import { MODELS_DEV_URL } from "../runner-models";
 
 const MODEL_PRICES_JOB = "model-prices.refresh";
 const EVERY_MS = 6 * 3_600_000;
