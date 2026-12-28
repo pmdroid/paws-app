@@ -34,18 +34,10 @@ const SIGN_IN_NOT_CHOSEN = {
     "Choose how people open this Paws, then restart it. Set PAWS_SIGN_IN=local for one owner on this computer, or set up the public dashboard with sign-in.",
 } as const;
 
-const credentialsFound = (credential: string) =>
-  ({
-    refused: "already_connected",
-    message: `A local Paws has no sign-in, but ${credential} is saved from one. Remove it, or set up the public dashboard with sign-in.`,
-  }) as const;
-
 export async function decideWorkspaceMode(input: {
   store: Db;
   local: boolean;
   publicDashboard: boolean;
-  /* Why: SQL can't see saved sign-in files. Names what it finds, or null. */
-  credential: () => Promise<string | null>;
   now?: number;
 }): Promise<WorkspaceModeAtStart> {
   if (input.local && input.publicDashboard) return PUBLIC_DASHBOARD;
@@ -53,8 +45,6 @@ export async function decideWorkspaceMode(input: {
   if (stored !== null) return storedMode(stored, input);
   if (!input.local)
     return input.publicDashboard ? { mode: "connected", from: "setting" } : SIGN_IN_NOT_CHOSEN;
-  const credential = await input.credential();
-  if (credential !== null) return credentialsFound(credential);
   const now = input.now ?? Date.now();
   const opened = await openLocalWorkspace(input.store, {
     workspaceId: ulid(now),
@@ -65,18 +55,13 @@ export async function decideWorkspaceMode(input: {
   return opened === "local" ? { mode: "local", from: "setting" } : storedMode(opened, input);
 }
 
-async function storedMode(
+function storedMode(
   mode: WorkspaceMode,
-  input: Pick<
-    Parameters<typeof decideWorkspaceMode>[0],
-    "local" | "publicDashboard" | "credential"
-  >,
-): Promise<WorkspaceModeAtStart> {
+  input: Pick<Parameters<typeof decideWorkspaceMode>[0], "local" | "publicDashboard">,
+): WorkspaceModeAtStart {
   if (mode === "connected") {
     if (input.local) return ALREADY_CONNECTED;
     return input.publicDashboard ? { mode, from: "stored" } : SIGN_IN_LOST;
   }
-  if (input.publicDashboard) return PUBLIC_DASHBOARD;
-  const credential = await input.credential();
-  return credential === null ? { mode, from: "stored" } : credentialsFound(credential);
+  return input.publicDashboard ? PUBLIC_DASHBOARD : { mode, from: "stored" };
 }

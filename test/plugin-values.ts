@@ -26,25 +26,3 @@ export function savePluginValues(
     }),
   );
 }
-
-/* Why: Before each plugin had its own settings, a workspace's snapshots stood beside its VM budget. */
-export async function saveOldSnapshots(
-  db: Db,
-  workspaceId: string,
-  snapshots: Record<string, string>,
-) {
-  await db.run((q) =>
-    q.exec(
-      q.orm
-        .insert(q.t.issueVmSpend)
-        .values({
-          workspaceId,
-          snapshots,
-          monthlyLimitUsd: 50,
-          updatedBy: "owner",
-          updatedAt: 1,
-        })
-        .onConflictDoUpdate({ target: q.t.issueVmSpend.workspaceId, set: { snapshots } }),
-    ),
-  );
-}

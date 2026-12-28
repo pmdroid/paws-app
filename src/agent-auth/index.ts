@@ -38,9 +38,7 @@ export { guardedProvider, pluginCall, PluginSignInError } from "./plugin-calls";
 export class BrowserSignInError extends Error {}
 type State = {
   state: "pending" | "signed-in" | "denied" | "expired";
-  device?: Omit<AgentDevicePrompt, "deviceId" | "intervalSeconds"> & { interval: number } & {
-    deviceId?: string;
-  };
+  device?: Omit<AgentDevicePrompt, "deviceId" | "intervalSeconds"> & { interval: number };
   nextPoll: number;
   expiresAt?: number;
   failures: number;
@@ -78,12 +76,6 @@ export function createAgentAuth(options: {
   }
   async function sweep(row: { id: string; value: string }) {
     const state = JSON.parse(row.value) as State;
-    const { deviceId, ...device } = state.device ?? {};
-    if (deviceId) {
-      await saveSecret(secretPath(row.id), deviceId);
-      const value = JSON.stringify({ ...state, device });
-      await store.transaction((q) => claimAgentAuthSteps(q, "device:" + row.id, row.value, value));
-    }
     if (state.state !== "pending" || (state.device?.expiresAt ?? 0) <= now()) await forget(row.id);
   }
   async function claim(id: string, raw: string, state: State) {
@@ -298,8 +290,7 @@ export function createAgentAuth(options: {
       if (state.nextPoll > now()) return { state: "pending" };
       const locked = await claim("device:" + id, raw, state);
       if (!locked) return { state: "pending" };
-      const { deviceId: legacy, ...stored } = state.device!;
-      if (legacy) await saveSecret(secretPath(id), legacy);
+      const stored = state.device!;
       const deviceId = readSecretFile(secretPath(id), false);
       if (!deviceId) {
         const { device: _, ...rest } = state;

@@ -83,5 +83,5 @@ export function* listTaskMergeSettingsSteps(q: Q, itemIds: readonly string[]) {
 }
 
 function storedOrder(order: string): TaskMergeSettings["order"] {
-  return order === "ci-green" || order === "github-queue" ? "ci-green" : "queue";
+  return order === "ci-green" ? "ci-green" : "queue";
 }

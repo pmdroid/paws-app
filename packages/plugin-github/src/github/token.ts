@@ -201,20 +201,6 @@ export function assertScopedToken(
   return { token: body.token, expiresAt };
 }
 
-export async function revokeInstallationToken(client: GitHubClient, token: string): Promise<void> {
-  const response = await client.request({
-    method: "DELETE",
-    path: "/installation/token",
-    token,
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (response.status !== 204 && response.status !== 401)
-    throw new GitHubTokenError(
-      `installation token revoke failed with status ${response.status}`,
-      response,
-    );
-}
-
 export type GitHubAppOptions = {
   client: GitHubClient;
   appId: string;

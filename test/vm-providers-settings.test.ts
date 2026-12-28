@@ -118,8 +118,7 @@ test("the old network credential cannot be saved or removed as a VM provider key
   expect(readTailscaleAuthKey(configPath)).toBe("tskey-auth-legacy");
 });
 test("GET lists each provider, PUT turns boat off and on, and tailscale can't be turned off", async () => {
-  const legacy = "[vm_sizes.boat]\ncpu = 8\nmemory_gb = 16\n";
-  const { db, configPath, audits, providers } = await instance(legacy);
+  const { db, configPath, audits, providers } = await instance();
   const empty = { set: false, off: false, check: null };
   expect(await (await providers(new Request(`${base}/vm-providers`))).json()).toEqual({
     "exe-dev": empty,
@@ -144,7 +143,7 @@ test("GET lists each provider, PUT turns boat off and on, and tailscale can't be
   expect(tailscale.status).toBe(400);
   await providers(send("PUT", "/vm-providers", { provider: "boat", off: false }));
   expect(loadSettings(configPath).vmSizes?.offProviders).toBeUndefined();
-  expect(await savedSettingsText(db)).toBe(legacy);
+  expect(await savedSettingsText(db)).toBe("");
   expect(audits).toEqual(["Turned boat off", "Turned boat on"]);
 });
 

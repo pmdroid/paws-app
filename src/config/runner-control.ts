@@ -3,18 +3,6 @@ import { join } from "node:path";
 import type { EnvSource, PawsEnv } from "./env";
 import type { PawsRole } from "./runtime";
 
-const REMOVED_SETTINGS = [
-  "PAWS_RUNNER_HOST",
-  "PAWS_RUNNER_PORT",
-  "PAWS_RUNNER_URL",
-  "PAWS_RUNNER_TLS_KEY_PATH",
-  "PAWS_RUNNER_TLS_CERT_PATH",
-];
-
-export function removedRunnerSettings(source: EnvSource): string[] {
-  return REMOVED_SETTINGS.filter((name) => source[name]?.trim());
-}
-
 /* Invariant: Null when Paws serves no HTTPS address, so no runner can reach it. */
 export function loadRunnerControl(source: EnvSource, env: PawsEnv) {
   const enrollment = loadRunnerEnrollment(source, env);
