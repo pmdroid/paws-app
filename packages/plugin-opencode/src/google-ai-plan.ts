@@ -51,6 +51,8 @@ export class GoogleSignInError extends Error {
   }
 }
 
+class GoogleGrantRefused extends GoogleSignInError {}
+
 const random = (bytes: number) => randomBytes(bytes).toString("base64url");
 const sha256 = (value: string) => createHash("sha256").update(value).digest("base64url");
 const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -105,11 +107,9 @@ export function createGoogleAiPlanProvider(
         nonce = next;
         continue;
       }
-      throw new GoogleSignInError(
-        body?.error === "invalid_grant"
-          ? "Google refused the grant (invalid_grant). Sign in again."
-          : "Google refused the token request.",
-      );
+      if (body?.error === "invalid_grant")
+        throw new GoogleGrantRefused("Google refused the grant (invalid_grant). Sign in again.");
+      throw new GoogleSignInError("Google refused the token request.");
     }
   }
   function tokens(
@@ -268,7 +268,12 @@ export function googlePlan(oauth: GoogleAiPlanProvider): AgentBrowserSignIn {
       }
     },
     async refresh({ files, expiresAt }) {
-      return credential(await oauth.refresh({ ...oauth.storedTokens(files), expiresAt }));
+      try {
+        return credential(await oauth.refresh({ ...oauth.storedTokens(files), expiresAt }));
+      } catch (error) {
+        if (error instanceof GoogleGrantRefused) return { state: "refused" };
+        throw error;
+      }
     },
     revoke: ({ files }) => oauth.revoke(oauth.storedTokens(files).refresh),
     accountName({ files }) {

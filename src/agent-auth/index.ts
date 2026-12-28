@@ -146,6 +146,12 @@ export function createAgentAuth(options: {
     }
     const locked = await claim(row.id, row.value, state);
     if (!locked) return false;
+    const failed = async (health = state.health) => {
+      const failures = state.failures + 1;
+      const retryAt = now() + Math.min(60_000 * 2 ** Math.min(failures - 1, 10), 3_600_000);
+      await save(row.id, locked, { ...state, health, failures, retryAt });
+      return false;
+    };
     try {
       const credential = await store.transaction(function* (q) {
         const current = yield* readAgentCredentialSteps(q, secretsDir, row.id, true);
@@ -159,6 +165,7 @@ export function createAgentAuth(options: {
       const files = JSON.parse(credential.blob);
       const expiresAt = state.expiresAt!;
       const tokens = await method.refresh({ files, expiresAt });
+      if ("state" in tokens) return await failed("auth-expired");
       return await save(
         row.id,
         locked,
@@ -168,14 +175,8 @@ export function createAgentAuth(options: {
         method.id,
       );
     } catch {
-      const failures = state.failures + 1;
-      await save(row.id, locked, {
-        ...state,
-        health: "auth-expired",
-        failures,
-        retryAt: now() + Math.min(60_000 * 2 ** Math.min(failures - 1, 10), 3_600_000),
-      });
-      return false;
+      // Why: An outage of the provider says nothing about the sign-in. The next try can still renew it.
+      return await failed();
     }
   }
   return {

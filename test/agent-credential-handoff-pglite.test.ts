@@ -507,6 +507,21 @@ describePglite((connect) => {
     expect(await one.ask()).toMatchObject({ state: "ready", version: 3 });
   });
 
+  test("a turn waits while the provider can't renew an ended sign-in, and goes on by itself", async () => {
+    const s = await opened();
+    const [one] = await s.account("codex", codexSignIn(NOW + HOUR));
+    await s.auth.tick();
+    s.advance(2 * HOUR);
+    s.fake.failRefresh(503);
+    expect(await one.ask(1)).toEqual({ state: "wait" });
+    expect(await one.poll()).toEqual([]);
+    expect(await s.stored(one.accountId)).toMatchObject({ version: 1 });
+    s.fake.failRefresh(false);
+    s.advance(60_000);
+    expect(await one.ask(1)).toMatchObject({ state: "ready", version: 2 });
+    expect((await one.poll())[0]?.credential?.version).toBe(2);
+  });
+
   test("an ended Claude browser sign-in pauses the account until it has a setup token", async () => {
     const s = await opened();
     const signIn = claudeSignIn(NOW + HOUR);

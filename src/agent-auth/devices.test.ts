@@ -1,4 +1,9 @@
-import { ownAgents, createCodexProvider, createOpencodeProvider } from "../../test/plugin-sources";
+import {
+  ownAgents,
+  createCodexProvider,
+  createOpencodeProvider,
+  renewed,
+} from "../../test/plugin-sources";
 import { expect, test } from "bun:test";
 import { type AgentDeviceSignIn } from "../plugins";
 import { agentRegistry, runnerSignIn } from "./devices";
@@ -18,7 +23,7 @@ test("a stored Codex login rotates without sending the new refresh token to a ru
       auth_mode: "chatgpt",
       tokens: { access_token: "old", id_token: "old", refresh_token: "refresh-secret" },
     });
-    const rotated = await method.refresh({ files: [old], expiresAt: 0 });
+    const rotated = await renewed(method.refresh({ files: [old], expiresAt: 0 }));
     const signIn = runnerSignIn(ownAgents(), "codex", JSON.stringify(rotated.files));
     const [delivered] = signIn.files;
     expect(signIn).toMatchObject({ renewable: true, expiresAt: rotated.expiresAt });
@@ -44,7 +49,7 @@ test("a stored OpenCode login rotates without sending the new refresh token to a
       refresh: "previous",
       metadata: { server: fake.server, accountID: "old-id", email: "member@example.org" },
     });
-    const rotated = await method.refresh({ files: [old], expiresAt: 0 });
+    const rotated = await renewed(method.refresh({ files: [old], expiresAt: 0 }));
     const signIn = runnerSignIn(ownAgents(), "opencode", JSON.stringify(rotated.files));
     const [delivered] = signIn.files;
     expect(signIn).toMatchObject({ renewable: true, expiresAt: rotated.expiresAt });
@@ -55,6 +60,40 @@ test("a stored OpenCode login rotates without sending the new refresh token to a
     await fake.close();
   }
 });
+
+for (const [status, body, codex, opencode] of [
+  [401, "", true, true],
+  [400, { error: "invalid_grant" }, true, true],
+  [400, { error: { code: "refresh_token_reused" } }, true, false],
+  [400, { error: "invalid_request" }, false, false],
+  [429, { error: "invalid_grant" }, false, false],
+  [503, "<html>", false, false],
+] as const)
+  test(`renewals answered with ${status} ${JSON.stringify(body)} refuse the sign-in only when the provider says so`, async () => {
+    const text = typeof body === "string" ? body : JSON.stringify(body);
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => new Response(text, { status }),
+    });
+    const address = server.url.origin;
+    const agents = agentRegistry([createCodexProvider(address), createOpencodeProvider(address)]);
+    const tokens = { access_token: "a", id_token: "i", refresh_token: "r" };
+    const metadata = { server: address, accountID: "id", email: "member@example.org" };
+    const login = { type: "oauth", methodID: "device", access: "a", refresh: "r", metadata };
+    try {
+      for (const [agent, saved, refused] of [
+        ["codex", file(".codex/auth.json", { auth_mode: "chatgpt", tokens }), codex],
+        ["opencode", file(".paws/opencode-credential.json", login), opencode],
+      ] as const) {
+        const answer = agents.device(agent).refresh({ files: [saved], expiresAt: 0 });
+        if (refused) expect(await answer).toEqual({ state: "refused" });
+        else await expect(answer).rejects.toThrow();
+      }
+    } finally {
+      await server.stop(true);
+    }
+  });
 
 test("a new device grant can serve as the subscription default without a host branch", async () => {
   const base = createCodexProvider();

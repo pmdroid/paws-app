@@ -703,7 +703,10 @@ export function createRunnerWork(options: {
     } catch {
       throw new ProviderRefreshUnavailable();
     }
-    if (!refreshed) throw new ProviderSignInRefused();
+    if (!refreshed)
+      throw (await store.run((q) => agentAuthFailureSteps(q, accountId)))
+        ? new ProviderSignInRefused()
+        : new ProviderRefreshUnavailable();
     const next = await read();
     if (next.state === "renew" || (next.state === "ready" && next.version <= first.version))
       throw new ProviderRefreshUnavailable();

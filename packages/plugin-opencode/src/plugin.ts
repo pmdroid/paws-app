@@ -32,6 +32,7 @@ const granted = z.object({
   expires_in: z.number().finite().positive(),
   org_id: z.string().min(1).nullish(),
 });
+const refusal = z.object({ error: z.literal("invalid_grant") });
 const stored = z.object({
   type: z.literal("oauth"),
   access: z.string(),
@@ -176,8 +177,11 @@ export function createOpencodeProvider(
         refresh_token: previous.refresh,
         client_id: CLIENT,
       });
+      if (response.status === 401) return { state: "refused" };
+      const body = await response.json();
+      if (response.status === 400 && refusal.safeParse(body).success) return { state: "refused" };
       if (!response.ok) throw new Error("OpenCode token refresh failed");
-      return credential(tokens(granted.parse(await response.json()), previous.metadata));
+      return credential(tokens(granted.parse(body), previous.metadata));
     },
   };
   return {
