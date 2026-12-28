@@ -22,6 +22,7 @@ import {
   bindWorkItemRepository,
   getWorkItem,
   insertQueuedItem,
+  localAcceptanceSteps,
   openLocalWorkspace,
   saveCheckpoint,
   saveItemDependenciesSteps,
@@ -494,10 +495,21 @@ describe("after Paws stopped", () => {
     expect(await deliveredHead(work.itemId)).toBeNull();
 
     const restarted = opened(store);
-    await restarted.recover();
+    const afterWrite = folderState(work.path);
+    const receipt = () => store.run((q) => localAcceptanceSteps(q, work.itemId));
+    await Promise.all([restarted.recover(), opened(store).recover()]);
+    const accepted = await receipt();
+    expect(accepted).toMatchObject({
+      branch: NEW,
+      headSha: work.head,
+      acceptedAt: expect.any(Number),
+    });
+    await opened(store).recover();
     expect(await deliveredHead(work.itemId)).toBe(work.head);
     expect(await work.refs()).toBe(`master ${work.base}\n${NEW} ${work.head}`);
     expect(await work.accept({}, restarted)).toMatchObject({ outcome: "accepted", branch: NEW });
+    expect(await receipt()).toEqual(accepted);
+    expect(folderState(work.path)).toEqual(afterWrite);
   });
 
   test("the owner may have committed on the new branch by then", async () => {
