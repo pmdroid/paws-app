@@ -1,7 +1,6 @@
 import { createOpencodeProvider } from "./plugin-sources";
 import { expect, test } from "bun:test";
 import { runAgentProviderContract } from "./agent-provider-contract";
-import { emptyConfigFile, loadDeploymentDefaults, resolveAgentProfiles } from "../src/config";
 import {
   agentSignIn,
   createAgentProviderRegistry,
@@ -23,10 +22,9 @@ test("the host keeps shipped agents available without installed ones and preserv
     builtins,
     installed: undefined,
   });
-  const defaults = resolveAgentProfiles(emptyConfigFile(loadDeploymentDefaults({})));
   expect(registry.list().map((entry) => entry.name)).toEqual(["claude", "codex", "opencode"]);
-  expect(registry.resolve(defaults.implementer.agent).runnerIntegrationId).toBe("claude");
-  expect(registry.resolve(defaults.reviewer.agent).runnerIntegrationId).toBe("codex");
+  expect(registry.resolve("claude").runnerIntegrationId).toBe("claude");
+  expect(registry.resolve("codex").runnerIntegrationId).toBe("codex");
   expect(() => registry.resolve("sample-agent")).toThrow(/disallowed/);
 });
 

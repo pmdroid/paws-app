@@ -1,5 +1,5 @@
-import { FakeClock, JOB_KIND } from "../../src/core";
-import { getPolicyOutage, listJobs, syncSteps } from "../../src/db";
+import { FakeClock } from "../../src/core";
+import { getPolicyOutage, syncSteps } from "../../src/db";
 import { createRepositoryReader } from "../../src/git";
 import {
   readMirrorRepositoryConfig,
@@ -7,6 +7,7 @@ import {
 } from "../../src/repository-config";
 import { seed } from "../pglite-fixtures";
 import { workspaceWithRunners } from "../runner-slot-fixture";
+import type { TestIssue } from "../start-work";
 import { ACME, ACME_B, type Proof } from "./harness";
 
 const clock = new FakeClock(Date.now());
@@ -47,15 +48,15 @@ export default {
         ...(status === 429 ? { retryAt: Date.now() + 60_000 } : {}),
       };
     };
-    const waitForRetry = () =>
-      proof.waitFor("a config retry is queued", async () =>
-        (await listJobs(proof.store)).some(
-          (job) =>
-            job.queue === JOB_KIND.start && job.status === "pending" && job.runAt > clock.now(),
-        ),
-      );
+    const waitsFor = (issue: TestIssue, message: string) =>
+      proof.waitFor(`${issue.identifier} waits for ${message}`, async () => {
+        const id = (await proof.item(issue))?.id;
+        return (await proof.posts()).some(
+          ({ itemId, body }) => itemId === id && body.includes(message),
+        );
+      });
     await proof.start();
-    if (!(await waitForRetry())) throw new Error("The first config retry was never queued");
+    if (!(await waitsFor(ACME, "HTTP 429"))) throw new Error("The first read never failed");
     await proof.cancelIssue();
     await proof.waitFor(
       "the first issue is cancelled",
@@ -64,21 +65,27 @@ export default {
     const before = reads;
     clock.advance(1_000);
     await proof.start(ACME_B);
+    await proof.waitFor("the second issue is queued", async () => !!(await proof.item(ACME_B)));
+    for (let pass = 0; pass < 3; pass++) await proof.dispatch();
     proof.expect(
       "admission for a new issue makes no read during Retry-After",
-      (await waitForRetry()) && reads === before,
+      reads === before && (await proof.itemState(ACME_B)) === "queued",
       reads,
     );
     status = 500;
     clock.advance(31 * 60_000);
     proof.expect(
-      "a fresh failure after the abandoned wait starts a new backoff without an outage",
-      (await waitForRetry()) &&
+      "a fresh failure after the abandoned wait starts a new wait without an outage",
+      (await waitsFor(ACME_B, "HTTP 500")) &&
         reads > before &&
-        (await getPolicyOutage(proof.store, ACME.repository)) === null &&
-        (await listJobs(proof.store)).some(
-          (job) => job.status === "pending" && job.runAt === clock.now() + 15_000,
-        ),
+        (await getPolicyOutage(proof.store, ACME.repository)) === null,
+      reads,
+    );
+    const failed = reads;
+    clock.advance(61_000);
+    proof.expect(
+      "the waiting issue reads the file again by itself",
+      await proof.waitFor("another read", () => reads > failed),
       reads,
     );
   },

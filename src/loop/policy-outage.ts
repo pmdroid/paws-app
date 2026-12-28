@@ -120,9 +120,9 @@ export function policyOutageQuestion(
   outage: PolicyOutage,
   { name, main } = { name: outage.repository, main: "main" },
 ): string {
-  const error = outage.error.replace(/ on main$/, () => ` on ${main}`);
+  const error = outage.error.replace(/ on main$|\.$/, (end) => (end === "." ? "" : ` on ${main}`));
   if (outage.path === REPOSITORY_CONFIG_PATH)
-    return `${name} has no usable \`${outage.path}\` on ${main} (${error}); Paws starts it once ${main} has one. Please fix \`${outage.path}\` on ${main}. This question settles by itself once the file loads again.`;
+    return `${name} has no usable \`${outage.path}\` on ${main} (${error}); Paws starts it once ${main} has one. Please fix and commit \`${outage.path}\` on ${main}. This question settles by itself once the file loads again.`;
   const changed = outage.changedBy
     ? `Commit ${outage.changedBy} last changed it on ${main}.`
     : `Paws could not tell which commit last changed it on ${main}.`;

@@ -20,11 +20,12 @@ import { setJournalSink } from "../src/journal";
 import { vmProviderTokenPath } from "../src/config";
 import { writeSecretFile } from "../src/credentials";
 import { startPaws } from "../src/index";
-import { itemAgentSteps, itemAgentWaitSteps } from "../src/loop/workspace-agent";
+import { itemProfilesSteps } from "../src/loop/workspace-agent";
 import { runPluginCli } from "../src/plugin-packages";
 import { BOAT_ENDPOINT } from "../packages/plugin-boat/src/plugin";
 import { BOAT_SANDBOX, createFakeBoatApi } from "./fake-boat-api";
 import { createFakeExeDevApi } from "./fake-exe-dev-api";
+import { writeInstallationAgents } from "./fixture-agents";
 import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
 import { installPackagedPlugin } from "./packaged-plugin";
@@ -190,6 +191,10 @@ test("work and accounts of an agent without its package wait, and go on once it 
   closers.push(() => rmSync(home, { recursive: true, force: true }));
   const env = localEnv(home);
   await withHomeStore(home, (db) => installPackagedPlugin(db, "codex"));
+  writeInstallationAgents(home, {
+    implementer: { agent: "codex", model: null },
+    reviewer: { agent: "claude", model: null },
+  });
   const first = await running(env);
   const { workspaceId, userId } = first.session;
   const { id } = await createAgentAccount(first.paws.store, {
@@ -215,8 +220,10 @@ test("work and accounts of an agent without its package wait, and go on once it 
   });
   expect(created.status).toBe(201);
   const { itemId } = (await created.json()) as { itemId: string };
-  const choice = ({ paws }: typeof first) => paws.store.run((q) => itemAgentSteps(q, itemId));
-  const wait = ({ paws }: typeof first) => paws.store.run((q) => itemAgentWaitSteps(q, itemId));
+  const agents = ({ paws }: typeof first) =>
+    paws.store.run((q) =>
+      itemProfilesSteps(q, itemId, undefined, { home, readsRepositories: true }),
+    );
   const accounts = ({ paws }: typeof first) =>
     paws.store.run((q) =>
       q.all(
@@ -225,9 +232,8 @@ test("work and accounts of an agent without its package wait, and go on once it 
           .from(q.t.agentAccount),
       ),
     );
-  expect(await first.paws.store.transaction((q) => itemAgentSteps(q, itemId))).toMatchObject({
-    profile: { agent: "codex" },
-  });
+  const chosen = { profiles: { implementer: { agent: "codex" } } };
+  expect(await agents(first)).toMatchObject(chosen);
   expect(await accounts(first)).toEqual([{ id, agent: "codex" }]);
   await first.stop();
 
@@ -236,15 +242,16 @@ test("work and accounts of an agent without its package wait, and go on once it 
   expect((await without.failing()).map(({ detail }) => detail).join("\n")).toContain(
     "install @pmdroid/paws-plugin-codex",
   );
-  expect(await wait(without)).toBe("Agent not installed: codex");
+  expect(await agents(without)).toContain(
+    "names Codex as the implementer, and that agent isn't installed",
+  );
   expect(await without.read("/api/agents")).toMatchObject({ agents: [] });
   expect(await accounts(without)).toEqual([{ id, agent: "codex" }]);
   await without.stop();
 
   await withHomeStore(home, (db) => installPackagedPlugin(db, "codex"));
   const installed = await running(env);
-  expect(await wait(installed)).toBeNull();
-  expect(await choice(installed)).toMatchObject({ profile: { agent: "codex" } });
+  expect(await agents(installed)).toMatchObject(chosen);
   expect(await accounts(installed)).toEqual([{ id, agent: "codex" }]);
 }, 90_000);
 

@@ -1,16 +1,6 @@
 import type { EnvSource } from "./env";
 
 export const ENV_SETTINGS = {
-  implementer: {
-    agent: "PAWS_DEFAULT_IMPLEMENTER_AGENT",
-    model: "PAWS_DEFAULT_IMPLEMENTER_MODEL",
-    effort: "PAWS_DEFAULT_IMPLEMENTER_EFFORT",
-  },
-  reviewer: {
-    agent: "PAWS_DEFAULT_REVIEWER_AGENT",
-    model: "PAWS_DEFAULT_REVIEWER_MODEL",
-    effort: "PAWS_DEFAULT_REVIEWER_EFFORT",
-  },
   merge: {
     ciFixAttempts: "PAWS_DEFAULT_CI_FIX_ATTEMPTS",
   },
@@ -76,15 +66,6 @@ export function envSettingRefusal<G extends EnvSettingGroup>(
     : `Set by environment variable ${variable}; remove it from the service environment to edit here`;
 }
 
-export function envSettingChangeRefusal<G extends EnvSettingGroup>(
-  env: EnvSource,
-  group: G,
-  field: EnvSettingField<G>,
-): string | null {
-  const variable = envSettingVariable(env, group, [field]);
-  return variable === null ? null : `Set by ${variable}. Change it in the service environment.`;
-}
-
 export function environmentSources<G extends EnvSettingGroup>(
   env: EnvSource,
   group: G,
@@ -97,12 +78,9 @@ export function environmentSources<G extends EnvSettingGroup>(
 }
 
 export function deploymentEnv(env: EnvSource): EnvSource {
-  const groups = ["implementer", "reviewer", "merge"] as const;
   return Object.fromEntries(
-    groups.flatMap((group) =>
-      Object.values(ENV_SETTINGS[group]).flatMap((variable) =>
-        env[variable] ? [[variable, env[variable]]] : [],
-      ),
+    Object.values(ENV_SETTINGS.merge).flatMap((variable) =>
+      env[variable] ? [[variable, env[variable]]] : [],
     ),
   );
 }

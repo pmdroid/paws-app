@@ -11,7 +11,7 @@ export default {
   covers: ["src/runner-placement/**", "src/loop/orchestrator.ts", "src/loop/runner-wait.ts"],
   summary:
     "Each unavailable model prompts once, and a later answer can return to the original model.",
-  config: `[agents.defaults.implementer]\nagent = "codex"\nmodel = "${missing}"\n`,
+  agents: { implementer: { agent: "codex", model: missing } },
   agent: () => [],
   itemRunners: (_q, _item, profile) =>
     syncSteps(() => ({

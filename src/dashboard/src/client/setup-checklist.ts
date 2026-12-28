@@ -7,6 +7,7 @@ import { routeHref } from "./route";
 type Step = {
   title: string;
   hint: string | ((setup: SetupResponse) => string);
+  example?: (setup: SetupResponse) => string | undefined;
   done: (setup: SetupResponse) => boolean;
   result: (setup: SetupResponse) => string;
   action?: { label: string; href: string };
@@ -26,6 +27,19 @@ const AGENT_STEP: Step = {
 const STANDALONE_AGENT_STEP: Step = {
   ...AGENT_STEP,
   hint: "The Claude or Codex account your work runs on.",
+};
+
+const AGENTS_FILE_STEP: Step = {
+  title: "Choose your agents",
+  hint: ({ agentsFile }) =>
+    agentsFile?.example
+      ? `Create ${agentsFile.path} and name the agent that does the work and the agent that reviews it.`
+      : agentsFile?.problem
+        ? `${agentsFile.problem} Its path is ${agentsFile.path}.`
+        : "",
+  example: ({ agentsFile }) => agentsFile?.example,
+  done: ({ agentsFile }) => agentsFile?.problem === undefined,
+  result: () => "Named in paws.yaml",
 };
 
 const GITHUB_STEP: Step = {
@@ -135,7 +149,7 @@ const STEPS: readonly Step[] = [
   {
     ...FIRST_WORK_DONE,
     title: "Delegate your first issue in Linear",
-    hint: "Assign an issue to Paws. It appears on this page within seconds.",
+    hint: "Assign an issue to Paws. Its repository needs a .agents/paws.yaml that names the agents. The issue appears on this page within seconds.",
   },
 ];
 
@@ -159,10 +173,11 @@ const STANDALONE_STEPS: readonly Step[] = [
         : NO_ALLOWANCE,
   },
   STANDALONE_AGENT_STEP,
+  AGENTS_FILE_STEP,
   {
     ...FIRST_WORK_DONE,
     title: "Start your first work",
-    hint: "Open New work on the Issues page, describe the change and pick a repository.",
+    hint: "Open New work on the Issues page, describe the change and pick a repository. Its .agents/paws.yaml names the agents for its code work.",
     action: { label: "Start work", href: routeHref({ view: "issues", id: null }) },
   },
 ];
@@ -170,10 +185,11 @@ const STANDALONE_STEPS: readonly Step[] = [
 const LOCAL_STEPS: readonly Step[] = [
   ISSUE_VM_STEP,
   STANDALONE_AGENT_STEP,
+  AGENTS_FILE_STEP,
   {
     ...FIRST_WORK_DONE,
     title: "Start your first work",
-    hint: "Open New work on the Issues page and ask a question. It needs no repository.",
+    hint: "Open New work on the Issues page and ask a question. It needs no repository. Code work in a folder needs a .agents/paws.yaml in that folder.",
     action: { label: "Start work", href: routeHref({ view: "issues", id: null }) },
   },
 ];
@@ -188,7 +204,7 @@ const REASONS = {
   expired: "Your sign-in expired. ",
   missing: "",
 };
-const COUNTS = ["", "One thing is", "Two things are", "Three things are"];
+const COUNTS = ["", "One thing is", "Two things are", "Three things are", "Four things are"];
 
 export function renderSetupChecklist(setup: SetupResponse | null | undefined): string {
   if (!setup) return "";
@@ -241,11 +257,12 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
       state: current ? "next" : "todo",
       title: step.title,
       hint: esc(typeof step.hint === "string" ? step.hint : step.hint(setup)),
+      code: step.example?.(setup) ?? "",
       side:
         step.action && (current || index < last)
           ? `<a class="btn${current ? " primary" : ""}" href="${step.action.href}">${esc(step.action.label)}</a>`
           : "",
     });
   });
-  return `<section class="setup" aria-labelledby="setup-heading" data-setup-checklist><h2 id="setup-heading">Finish setting up Paws</h2><p class="setup-lede">${lede}</p><ol role="list">${rows.join("")}</ol>${admin ? `<p class="ds-hint">Optional · <a href="${routeHref({ view: "workspace", page: "agents" })}">Set up background helpers</a></p>` : ""}</section>`;
+  return `<section class="setup" aria-labelledby="setup-heading" data-setup-checklist><h2 id="setup-heading">Finish setting up Paws</h2><p class="setup-lede">${lede}</p><ol role="list">${rows.join("")}</ol>${admin ? `<p class="ds-hint">Optional · <a href="${routeHref({ view: "workspace", page: "helpers" })}">Set up background helpers</a></p>` : ""}</section>`;
 }

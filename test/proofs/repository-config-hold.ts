@@ -1,3 +1,4 @@
+import { agentsYaml } from "../fixture-agents";
 import { readAlerts } from "../../src/alerts";
 import { getPolicyOutage } from "../../src/db";
 import { setJournalSink } from "../../src/journal";
@@ -6,7 +7,6 @@ import { readMirrorRepositoryConfig } from "../../src/repository-config";
 import { ACME, ACME_B, type Proof } from "./harness";
 
 const path = ".agents/paws.yaml";
-const missing = `\`${path}\` is missing on main`;
 
 export default {
   covers: ["src/loop/orchestrator.ts", "src/loop/policy-outage.ts", "src/repository-config/**"],
@@ -22,13 +22,14 @@ export default {
     });
     try {
       await proof.start();
-      const message = `${ACME.repository} has no usable \`${path}\` on main (${missing}); Paws starts it once main has one`;
-      const hold = (id: string) => `item ${id} held: ${message}`;
+      const message = `${ACME.repository} has no usable \`${path}\` on main (\`${path}\` is not committed on the branch that work starts from. Paws takes its agents from this file.`;
+      const held = (id: string) =>
+        [...holdLines].some((line) => line.startsWith(`item ${id} held: ${message}`));
       const firstObserved = await proof.waitFor(
         "first issue is held or starts",
-        () => holdLines.has(hold(ACME.identifier)) || proof.launches.length > 0,
+        () => held(ACME.identifier) || proof.launches.length > 0,
       );
-      const firstHeld = firstObserved && holdLines.has(hold(ACME.identifier));
+      const firstHeld = firstObserved && held(ACME.identifier);
       const recorded = await outage();
       const questionId = recorded?.questionId;
       const question = questionId ? await getQuestion(proof.store, questionId) : null;
@@ -44,9 +45,7 @@ export default {
 
       if (!firstHeld) return;
       await proof.start(ACME_B);
-      const secondHeld = await proof.waitFor("second issue is held", () =>
-        holdLines.has(hold(ACME_B.identifier)),
-      );
+      const secondHeld = await proof.waitFor("second issue is held", () => held(ACME_B.identifier));
       await proof.flushPosts();
       const questions = await proof.questions();
       const alerts = await readAlerts(proof.store, Date.now());
@@ -71,7 +70,7 @@ export default {
         (await outage())?.questionId === questionId,
       );
 
-      await proof.pushToMain(path, "version: 1\n", "Fix repository config");
+      await proof.pushToMain(path, agentsYaml(), "Fix repository config");
       await proof.checkPolicyBlocks();
       proof.expect(
         "the repair ends the outage and settles the question",

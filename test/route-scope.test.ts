@@ -1,33 +1,26 @@
 import { expect, test } from "bun:test";
 import type { AgentProfile } from "../src/config";
 import { syncSteps } from "../src/db";
+import { agentsYaml } from "./fixture-agents";
 import { parseRepositoryConfig } from "../src/repository-config";
 import { writeOk } from "./e2e-harness";
 import { lines, runCiFix } from "./loop-e2e-support";
 
-const settings = {
-  defaults: {
-    implementer: { agent: "claude", model: null },
-    reviewer: { agent: "codex", model: "test-codex-model" },
-  },
-  presets: {
-    small: {
-      implementer: { agent: "claude", model: "test-claude-model" },
-      reviewer: { agent: "codex", model: "test-codex-model" },
-    },
-  },
-} as const;
+const reviewer: AgentProfile = { agent: "codex", model: "test-codex-model" };
+const implementer: AgentProfile = { agent: "claude", model: null };
+const presets = {
+  small: { implementer: { agent: "claude", model: "test-claude-model" }, reviewer },
+};
 
 async function routed(write: string) {
   const launches: { prompt: string; pulls: number }[] = [];
   const result = await runCiFix({
     failRounds: 0,
-    agentSettings: settings,
     estimate: { paths: ["ok.txt"], files: 1, lines: 1, confident: true },
     profiles: {
       readRepositoryConfig: async () =>
         parseRepositoryConfig(
-          `version: 1\nagents:\n  routing:\n    - { name: text, preset: small, paths: ["*.txt"], max_files: 2, max_lines: 40 }\n`,
+          `${agentsYaml({ implementer, reviewer }, presets)}  routing:\n    - { name: text, preset: small, paths: ["*.txt"], max_files: 2, max_lines: 40 }\n`,
         ),
       repositoryProfile: (_q, _id, _role, profile) => syncSteps(() => profile as AgentProfile),
     },

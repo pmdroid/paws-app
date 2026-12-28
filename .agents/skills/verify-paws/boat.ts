@@ -18,7 +18,6 @@ import {
 } from "../../../src/issue-vm";
 import { issueVmByIdSteps, runnerStandingSteps, issueVmAwakeIntervalsSteps } from "../../../src/db";
 import { type RunnerBootstrap, ProvisioningError } from "../../../src/provisioning";
-import { chooseAgent } from "../../../test/choose-fixture-agent";
 import type { openPaws, machineEnv } from "../../../test/proofs/fixtures/standalone-paws";
 import { command } from "./kvm";
 import { guestBubblewrap } from "./programs";
@@ -74,7 +73,6 @@ export async function boatFlow({
     session,
     paws: { store },
   } = app;
-  await chooseAgent(store, session.workspaceId, session.userId);
   const accounts = "/api/runners/agent-accounts";
   const a = await send(accounts, { agent: "claude", label: "Claude" });
   await send(accounts + "/" + a.id + "/token", { token: "sk-ant-oat01-local" }, "PUT");

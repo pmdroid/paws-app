@@ -240,7 +240,7 @@ describe("Merging settings API", () => {
     const { options, audits } = fixture();
     useMemorySettings(
       options.home,
-      `[merge]\nmain_moved = "closeout"\nci_fix_attempts = 5\n\n[merge.projects."${PAYMENTS}"]\norder = "github-queue"\n\n[[merge.rules]]\nlabel = "Bug"\nmain_moved = "overlap"\n\n[merge.repositories."acme/platform"]\npackages = ["apps/*"]\n\n[agents.defaults.implementer]\nagent = "claude"\n`,
+      `[merge]\nmain_moved = "closeout"\nci_fix_attempts = 5\n\n[merge.projects."${PAYMENTS}"]\norder = "github-queue"\n\n[[merge.rules]]\nlabel = "Bug"\nmain_moved = "overlap"\n\n[merge.repositories."acme/platform"]\npackages = ["apps/*"]\n\n[queue]\nstart_timeout_hours = 12\n`,
     );
     const stored = (await (await handleMergeSettingsRequest(request(), options))!.json()) as {
       default: unknown;
@@ -271,7 +271,7 @@ describe("Merging settings API", () => {
       sessionQuietMinutes: 10,
     });
     const text = readConfigText(options.home);
-    expect(text).toContain('[agents.defaults.implementer]\nagent = "claude"');
+    expect(text).toContain("[queue]\nstart_timeout_hours = 12");
     expect(text).not.toContain("[merge.projects.");
     expect(text).not.toContain("[[merge.rules]]");
     const config = loadSettings(options.home);

@@ -440,7 +440,7 @@ describe("a connected Paws without its sign-in", () => {
     expect((await fetch(`${origin}/health`)).status).toBe(200);
     for (const path of ["/", "/dashboard", "/api/auth/session", "/api/issues", "/webhooks/github"])
       expect([path, (await fetch(origin + path)).status]).toEqual([path, 503]);
-    const write = await fetch(`${origin}/api/settings/agents`, {
+    const write = await fetch(`${origin}/api/settings/queue`, {
       method: "PUT",
       headers: { origin, "content-type": "application/json" },
       body: "{}",
@@ -485,7 +485,7 @@ describe("a connected Paws without its sign-in", () => {
     expect(session.status).toBe(401);
     expect(session.headers.getSetCookie()).toEqual([]);
     expect((await ask("/api/issues")).status).toBe(401);
-    const write = await ask("/api/settings/agents", {
+    const write = await ask("/api/settings/queue", {
       method: "PUT",
       headers: { origin: "https://paws.example", "content-type": "application/json" },
       body: "{}",

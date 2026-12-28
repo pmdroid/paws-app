@@ -11,6 +11,7 @@ import { getLinkAsk, listWorkItems, recordItemCandidate } from "../../../src/db"
 import { setJournalSink } from "../../../src/journal";
 import { parseRepositoryConfig } from "../../../src/repository-config";
 import { gitIdentity } from "../../e2e-harness";
+import { agentsYaml } from "../../fixture-agents";
 import { runnerCheckout } from "../../helpers";
 import candidateCi, { checks } from "../candidate-ci-shards";
 import { ACME, type LaunchInput, type Proof } from "../harness";
@@ -53,7 +54,7 @@ export function runnerApproval(mode: "risk" | "visual" | "missing" | "moved"): P
     files: { ".gitignore": "*.png\n", ".rulecheck/rules/proof.yaml": "proof\n" },
     readRepositoryConfig: async () =>
       parseRepositoryConfig(
-        `version: 1\ncloseout: { test: runner }\n${visualReview ? "" : "merge: { high_risk_paths: [widgets.txt] }\n"}`,
+        `${agentsYaml()}closeout: { test: runner }\n${visualReview ? "" : "merge: { high_risk_paths: [widgets.txt] }\n"}`,
       ),
     policy: `specVersion: "0.1"
 items:

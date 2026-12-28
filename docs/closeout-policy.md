@@ -206,13 +206,18 @@ Open the work item while the preview is live, follow **Open live preview**, then
 
 ## Configure a repository in `.agents/paws.yaml`
 
-Every repository needs a valid `.agents/paws.yaml` on `origin/main` before Paws starts work. Paws holds new work in that repository until the file is present and valid. This is the smallest valid file.
+Every repository needs a valid `.agents/paws.yaml` on `origin/main` before Paws starts work. Paws holds new work in that repository until the file is present and valid. It names the [agents](configuration.md#choose-the-agents-in-pawsyaml) that work there, and this is the smallest file that code work can start with.
 
 ```yaml
 version: 1
+agents:
+  implementer:
+    agent: claude
+  reviewer:
+    agent: codex
 ```
 
-You can add settings for agent profiles, VM requirements, Rulecheck mode and retry limits. Changes to the file in a pull request take effect after they merge.
+You can add settings for agent presets, VM requirements, Rulecheck mode and retry limits. Changes to the file in a pull request take effect after they merge.
 
 ```yaml
 version: 1
@@ -243,7 +248,7 @@ limits:
 - `vm.max` caps the requested issue VM size and `vm.pinned` sets the requested size before applying caps. Both accept optional `cpus` and `memory_gb` with the same ranges as `vm.resources`. A pin above the corresponding cap in the file invalidates the file. Omitted values leave the corresponding resource uncapped or unpinned. Workspace limits still apply.
 - `vm.packages` is optional and accepts up to 100 Debian or Ubuntu package names. Each name must match `^[a-z0-9][a-z0-9+.-]{0,99}$`. Paws installs these packages on issue VMs.
 
-Unknown keys, out-of-range values, invalid package names and malformed YAML invalidate the whole file. Paws reports the reason and falls back as if the file were missing.
+Unknown keys, out-of-range values, invalid package names and malformed YAML invalidate the whole file. Paws reports the reason and holds new work until the file on `main` is valid.
 
 Every key in `limits` is optional and accepts a whole number, except `item_spend_usd`, which accepts any number of US dollars.
 
@@ -260,17 +265,25 @@ Every key in `limits` is optional and accepts a whole number, except `item_spend
 
 Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. Paws uses `shadow` when the file omits the mode or is invalid.
 
-Use the optional `agents` section to choose an `implementer` and a `reviewer`. Each profile requires an `agent` of `claude`, `codex` or `opencode`. You can also set `model` and `effort`. A `fast` key from older files is ignored: agents run with fast mode off. Omitting `model` uses the agent's default model. Paws accepts and ignores the retired `agents.reviewer_fallback` and `agents.helper` settings.
+The `agents` section chooses an `implementer` and a `reviewer`, which must differ in agent or model. Code work waits until the file names both. Each profile requires an `agent`: the ID of an installed coding agent, `claude`, `codex` or `opencode`. If the file names one that isn't installed, work waits with a message that names it. You can also set `model` and `effort`. A `fast` key from older files is ignored: agents run with fast mode off. Omitting `model` uses the agent's default model. Paws accepts and ignores the retired `agents.reviewer_fallback` and `agents.helper` settings.
 
-Use `agents.routing` to send small, well-scoped tasks to a cheaper implementer. Each rule has a `name` (lowercase letters, digits and dashes), a workspace `preset` whose implementer the route uses, up to 50 `paths` globs, `max_files` (1–100) and `max_lines` (1–2000). A file may list up to 20 rules.
+Use `agents.routing` to send small, well-scoped tasks to a cheaper implementer. `agents.presets` defines the presets that the rules name. Each preset has a name (1–40 letters, digits, spaces, dots, underscores or hyphens; matching ignores case) and its own implementer and reviewer. Each rule has a `name` (lowercase letters, digits and dashes), a `preset` whose implementer the route uses, up to 50 `paths` globs, `max_files` (1–100) and `max_lines` (1–2000). A file may list up to 20 rules.
 
 ```yaml
 agents:
+  implementer: { agent: codex, model: gpt-6.2-sol, effort: high }
+  reviewer: { agent: claude, model: opus }
+  presets:
+    small:
+      implementer: { agent: opencode }
+      reviewer: { agent: claude, model: opus }
   routing:
     - { name: infra, preset: small, paths: ["terraform/**"], max_files: 3, max_lines: 150 }
 ```
 
-When Paws starts a run, it compares the task's scope estimate with the rules in order, and the first rule that fits wins. A rule fits when every estimated file matches one of its `paths` globs, the file and line counts stay within its limits, and no file is high-risk. High-risk files are those under `.agents/`, `.paws/` and `.rulecheck/`, plus those matching `merge.high_risk_paths`. Paws doesn't route an item when the estimate is missing or not confident, when the delegation has other items, when the file is invalid, when the rule's preset doesn't exist, when the preset's implementer matches the reviewer, or when that implementer is unusable on the repository's runners. A routed run changes only the implementer; the reviewer stays as it would be. A run keeps its route for retries. Removing a rule affects only new runs.
+A rule that names a preset the file doesn't define makes the file invalid, and every agent that a used preset names must be installed. Labels in an issue tracker don't choose a preset.
+
+When Paws starts a run, it compares the task's scope estimate with the rules in order, and the first rule that fits wins. A rule fits when every estimated file matches one of its `paths` globs, the file and line counts stay within its limits, and no file is high-risk. High-risk files are those under `.agents/`, `.paws/` and `.rulecheck/`, plus those matching `merge.high_risk_paths`. Paws doesn't route an item when the estimate is missing or not confident, when the delegation has other items, when the preset's implementer matches the reviewer, or when that implementer is unusable on the repository's runners. A routed run changes only the implementer; the reviewer stays as it would be. A run keeps its route for retries. Removing a rule affects only new runs.
 
 A rule's optional `review` is `full` (the default), `security` or `none`. Only `security` changes Closeout today. For a routed run whose implementer came from the rule, Closeout skips the `independent-review` item when the head still fits the rule (its files, limits and high-risk paths) and another review item in the policy runs on the head, such as a security review. A head that has grown past the rule gets the full review. Once Paws restarts the item on its unrouted profile, later checks get the full review again. `full` and `none` currently get the full review.
 

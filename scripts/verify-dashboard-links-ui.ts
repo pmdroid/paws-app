@@ -16,13 +16,7 @@ const server = Bun.serve({
   async fetch(request) {
     const url = new URL(request.url);
     if (url.pathname === "/api/auth/session") return localSessionResponse("ui-fixture");
-    if (url.pathname === "/api/settings/agents")
-      return Response.json({
-        defaults: {
-          implementer: { agent: "claude", model: null },
-          reviewer: { agent: "codex", model: null },
-        },
-      });
+    if (url.pathname === "/api/settings/queue") return Response.json({ queue: {} });
     if (url.pathname === "/api/runners")
       return Response.json({ setupRequired: true, workspaceReady: false, runners: [] });
     if (url.pathname === "/api/linear/sessions")

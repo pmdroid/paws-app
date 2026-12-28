@@ -36,7 +36,6 @@
   "src/credentials/names.ts": 7,
   "src/dashboard/index.ts": 3,
   "src/dashboard/src/client/account-settings.ts": 4,
-  "src/dashboard/src/client/agent-settings.ts": 1,
   "src/dashboard/src/client/command-palette.tsx": 13,
   "src/dashboard/src/client/dead-deliveries.ts": 12,
   "src/dashboard/src/client/debug-settings.ts": 8,
