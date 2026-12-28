@@ -37,7 +37,10 @@ import { vmPluginForm, type VmFormPlugin } from "./vm-plugin-settings";
 export const PLUGINS_SETTINGS_PATH = "/api/settings/plugins";
 export const PLUGIN_PACKAGES_PATH = "/api/settings/plugin-packages";
 
-type Health = { state: VmProviderCheckState; facts: readonly { name: string; text: string }[] };
+type Health = {
+  state: VmProviderCheckState;
+  facts: readonly { name: string; text: string; level?: "ok" | "warn" | "error" }[];
+};
 type Values = Record<string, unknown>;
 export type PluginAdministration = {
   inspectRepository?: (workspaceId: string, repository: string) => Promise<unknown>;

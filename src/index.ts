@@ -10,7 +10,7 @@ import { mcpConnectionLive } from "./mcp-oauth";
 import { vmProviderKeyName } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { alertDeliverer } from "./alert-destinations";
-import { costExportEnabled, registerCostExport } from "./cost-export";
+import { costExportEnabled, readCostSettings, registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
 import { registerModelPrices } from "./model-prices";
 import { revokeTokensInText } from "./mcp-oauth";
@@ -36,7 +36,11 @@ import { workScheduleJobHandler } from "./work-start";
 import { handleUnhandledRejection } from "./process";
 import { runRunnerCli } from "./runner-cli";
 import { installedRunnerVersion } from "./runner-control";
-import { createAccountManagement, recheckWorkspaceKeys } from "./account-management";
+import {
+  agentAccountChecks,
+  createAccountManagement,
+  recheckWorkspaceKeys,
+} from "./account-management";
 import { X509Certificate } from "node:crypto";
 import { join } from "node:path";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -186,6 +190,7 @@ import {
   takeOverGoneRuns,
   enqueueRunnerSetupChecks,
   failedWorkspaceKeysSteps,
+  lastScheduledCostExportSteps,
   vmProviderChecksSteps,
   workspacePluginSwitchesSteps,
   githubBlobCache,
@@ -210,14 +215,19 @@ import {
 } from "./metrics";
 import {
   checkStoredAt,
+  codeHostEventRows,
+  costExportRows,
   createPluginCheckCache,
   doctorChecks,
   groupPluginChecks,
+  pluginHealthRows,
+  telemetryRows,
   realProbe,
   runningPlugins,
   storedPluginCheckRows,
   withSourceChecks,
   type DoctorCheck,
+  type InstalledPlugin,
 } from "./doctor";
 import {
   runSettingsOf,
@@ -1474,6 +1484,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return undefined;
     });
   const doctorCache = createPluginCheckCache();
+  const PLUGIN_CHECK_MS = 10_000;
   const vmProviderChecks = createVmProviderChecks({
     networkRevision: networks.revision,
     db: store,
@@ -1998,6 +2009,108 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         };
       },
       doctor: async (scope) => {
+        /* Why: The checks of plugins that bring their own (agent tools, secrets, event sources),
+         * the exporters' last results and the agents' accounts, for this workspace.
+         */
+        const doctorPluginRows = async (
+          workspaceId: string | null,
+          fresh: boolean,
+          plugins: readonly InstalledPlugin[],
+          off: ReadonlySet<string>,
+          checkedAt: Map<string, number>,
+        ): Promise<DoctorCheck[]> => {
+          if (workspaceId === null) return [];
+          const running = plugins.filter(
+            (plugin) => plugin.problem === null && !off.has(`${plugin.kind}:${plugin.pluginId}`),
+          );
+          const runs = new Map([...extensions.checks, ...(options?.pluginChecks ?? [])]);
+          const own = await Promise.all(
+            running.map(async (plugin) => {
+              const id = `${plugin.kind}:${plugin.pluginId}`;
+              const run = runs.get(id);
+              if (!run) return [];
+              try {
+                const { value, at } = await doctorCache.read(
+                  `plugin:${workspaceId}:${id}`,
+                  fresh,
+                  () => run(workspaceId, AbortSignal.timeout(PLUGIN_CHECK_MS), new Map()),
+                );
+                checkedAt.set(id, at);
+                return pluginHealthRows(id, value);
+              } catch (error) {
+                journalCaught(error, "index.doctor.pluginCheck", null);
+                return [
+                  {
+                    name: `${plugin.pluginId}-check`,
+                    label: "Setup check",
+                    owner: id,
+                    ok: true,
+                    warn: true,
+                    detail: "the plugin's check didn't finish",
+                  },
+                ];
+              }
+            }),
+          );
+          const rows: DoctorCheck[] = own.flat();
+          if (monitoring) {
+            const status = telemetry.status();
+            rows.push(
+              ...telemetryRows(`exporter:${monitoring.definition.name}`, {
+                enabled: (await readTelemetrySettings(store)).enabled,
+                error: status.error,
+                signals: [status.metrics, status.logs, status.traces],
+              }),
+            );
+          }
+          if (exporter) {
+            let enabled = false;
+            try {
+              enabled = readCostSettings(paths.home, workspaceId).enabled;
+            } catch (error) {
+              journalCaught(error, "index.doctor.costSettings", null);
+            }
+            const last = await store.run((q) => lastScheduledCostExportSteps(q, workspaceId));
+            rows.push(
+              ...costExportRows(`exporter:${exporter.definition.name}`, {
+                enabled,
+                last: last ?? null,
+              }),
+            );
+          }
+          const chosen = new Set(
+            Object.values(readInstallationAgents(paths.home).profiles ?? {}).map(
+              (profile) => profile.agent,
+            ),
+          );
+          try {
+            rows.push(
+              ...(await agentAccountChecks({
+                store,
+                secretsDir: paths.secretsDir,
+                workspaceId,
+                now: Date.now(),
+                agents: running
+                  .filter((plugin) => plugin.kind === "agent-provider")
+                  .map((plugin) => {
+                    const provider =
+                      installedAgents().find(
+                        (agent) => agent.definition.name === plugin.pluginId,
+                      ) ?? null;
+                    return {
+                      id: plugin.pluginId,
+                      label: provider?.label ?? plugin.label,
+                      provider,
+                    };
+                  }),
+                chosen,
+              })),
+            );
+          } catch (error) {
+            journalCaught(error, "index.doctor.agentAccounts", null);
+          }
+          return rows;
+        };
         const workspaceId = scope?.workspaceId ?? null;
         const fresh = scope?.fresh === true;
         const checkedAt = new Map<string, number>();
@@ -2060,8 +2173,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           checkedAt.set("code-host", at);
           return value;
         };
+        const ownChecks = await doctorPluginRows(workspaceId, fresh, plugins, off, checkedAt);
+        const codeHostEvents = (installedPlugins.extensions ?? []).flatMap((plugin) =>
+          plugin.definition.kind === "event-source" && "codeHostEvent" in plugin
+            ? [`event-source:${plugin.definition.name}`]
+            : [],
+        );
         const grouped = (rows: readonly DoctorCheck[]) =>
-          groupPluginChecks({ rows, plugins, off, checkedAt });
+          groupPluginChecks({ rows: [...rows, ...ownChecks], plugins, off, checkedAt });
         return realProbe(envSource, store, repositoryReader, codeHostHealth).then(
           async (probe) =>
             grouped(
@@ -2073,6 +2192,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   }).filter((row) => !(row.ok && storedNames.has(row.name))),
                   ...keyChecks,
                   ...storedRows,
+                  ...codeHostEvents.flatMap((owner) =>
+                    codeHostEventRows(owner, {
+                      codeHost: probe.facts.codeHost !== null,
+                      delivery: probe.facts.githubDelivery ?? null,
+                    }),
+                  ),
                 ],
                 sourceChecks,
               ),

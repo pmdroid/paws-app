@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import {
+  codeHostEventRows,
+  costExportRows,
   createPluginCheckCache,
+  pluginHealthRows,
+  telemetryRows,
   groupPluginChecks,
   runningPlugins,
   storedPluginCheckRows,
@@ -146,4 +150,67 @@ test("the cache keeps an answer until it is old or a fresh one is asked for", as
     value: "works",
     at: 200,
   });
+});
+
+test("a plugin's own check becomes one row for each fact, and an unset plugin says so", () => {
+  expect(
+    pluginHealthRows("secrets-provider:1password", {
+      state: "rejected",
+      facts: [
+        { name: "Service account", text: "Ready", level: "ok" },
+        { name: "Deploy keys", text: "Unavailable", level: "error" },
+      ],
+    }).map(({ name, ok, warn }) => [name, ok, warn ?? false]),
+  ).toEqual([
+    ["1password-service-account", true, false],
+    ["1password-deploy-keys", false, false],
+  ]);
+  expect(
+    pluginHealthRows("agent-tool:mcp", {
+      state: "limited",
+      facts: [{ name: "docs", text: "Unavailable" }],
+    })[0],
+  ).toMatchObject({ ok: true, warn: true });
+  expect(pluginHealthRows("event-source:sentry", { state: "limited", facts: [] })).toEqual([
+    expect.objectContaining({ name: "sentry-settings", ok: true, warn: true }),
+  ]);
+  expect(pluginHealthRows("agent-tool:mcp", { state: "working", facts: [] })).toEqual([]);
+});
+
+test("exporters show what their last export did", () => {
+  const signal = (failuresLastHour: number) => ({ lastExportAt: 1_000, failuresLastHour });
+  const owner = "exporter:opentelemetry";
+  expect(telemetryRows(owner, { enabled: false, error: null, signals: [] })[0]).toMatchObject({
+    note: true,
+    detail: "export is off",
+  });
+  expect(
+    telemetryRows(owner, { enabled: true, error: "refused", signals: [signal(0)] })[0],
+  ).toMatchObject({ ok: false, detail: "refused" });
+  expect(
+    telemetryRows(owner, { enabled: true, error: null, signals: [signal(2), signal(1)] })[0],
+  ).toMatchObject({ warn: true, detail: "3 exports failed in the last hour" });
+  expect(
+    costExportRows("exporter:cost-export", {
+      enabled: true,
+      last: { status: "failed", error: "AccessDenied", finishedAt: 5 },
+    })[0],
+  ).toMatchObject({ ok: false, detail: "the last daily export failed: AccessDenied" });
+  expect(costExportRows("exporter:cost-export", { enabled: true, last: null })[0]).toMatchObject({
+    note: true,
+  });
+});
+
+test("a plugin that starts work from code host events needs the code host and its webhooks", () => {
+  const owner = "event-source:ci-main";
+  expect(codeHostEventRows(owner, { codeHost: false, delivery: null })[0]).toMatchObject({
+    name: "ci-main-code-host",
+    ok: false,
+  });
+  expect(codeHostEventRows(owner, { codeHost: true, delivery: null })[0]).toMatchObject({
+    warn: true,
+  });
+  expect(
+    codeHostEventRows(owner, { codeHost: true, delivery: { receivedAt: 0 } })[0],
+  ).toMatchObject({ ok: true, detail: "GitHub webhooks arrive; last at 1970-01-01T00:00:00.000Z" });
 });

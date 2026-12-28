@@ -197,3 +197,169 @@ export function createPluginCheckCache(options: { ttlMs?: number; now?: () => nu
 }
 
 export type PluginCheckCache = ReturnType<typeof createPluginCheckCache>;
+
+const stamp = (at: number) => new Date(at).toISOString();
+const slug = (name: string) =>
+  name
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, "-")
+    .replaceAll(/^-|-$/g, "") || "check";
+
+/* Why: A plugin's own check, as its settings page runs it: each fact is a row. Without settings it
+ * has nothing to check yet, and says so.
+ */
+export function pluginHealthRows(
+  owner: string,
+  health: Readonly<{
+    state: StoredPluginCheck["state"];
+    facts: readonly Readonly<{ name: string; text: string; level?: "ok" | "warn" | "error" }>[];
+  }>,
+): DoctorCheck[] {
+  const base = owner.slice(owner.indexOf(":") + 1);
+  if (health.facts.length === 0)
+    return health.state === "working"
+      ? []
+      : [
+          {
+            name: `${base}-settings`,
+            label: "Settings",
+            owner,
+            ok: true,
+            warn: true,
+            detail: "not set up for this workspace yet",
+            fix: "Save its settings on its page under Workspace › Plugins.",
+          },
+        ];
+  return health.facts.slice(0, 12).map((fact) => {
+    const level =
+      fact.level ??
+      (fact.text === "Unavailable" ? (health.state === "rejected" ? "error" : "warn") : "ok");
+    return {
+      name: `${base}-${slug(fact.name)}`,
+      label: fact.name,
+      owner,
+      detail: fact.text,
+      ok: level !== "error",
+      ...(level === "warn" ? { warn: true } : {}),
+    };
+  });
+}
+
+export function telemetryRows(
+  owner: string,
+  input: Readonly<{
+    enabled: boolean;
+    error: string | null;
+    signals: readonly Readonly<{ lastExportAt: number | null; failuresLastHour: number }>[];
+  }>,
+): DoctorCheck[] {
+  const name = `${owner.slice(owner.indexOf(":") + 1)}-export`;
+  if (!input.enabled)
+    return [{ name, label: "Export", owner, ok: true, note: true, detail: "export is off" }];
+  if (input.error !== null)
+    return [
+      {
+        name,
+        label: "Export",
+        owner,
+        ok: false,
+        detail: input.error,
+        fix: "Check the endpoint and header on Workspace › Telemetry.",
+      },
+    ];
+  const failures = input.signals.reduce((sum, signal) => sum + signal.failuresLastHour, 0);
+  const last = Math.max(0, ...input.signals.map((signal) => signal.lastExportAt ?? 0));
+  if (failures > 0)
+    return [
+      {
+        name,
+        label: "Export",
+        owner,
+        ok: true,
+        warn: true,
+        detail: `${failures} ${failures === 1 ? "export" : "exports"} failed in the last hour`,
+      },
+    ];
+  return [
+    {
+      name,
+      label: "Export",
+      owner,
+      ok: true,
+      detail: last > 0 ? `last export at ${stamp(last)}` : "no export yet",
+    },
+  ];
+}
+
+export function costExportRows(
+  owner: string,
+  input: Readonly<{
+    enabled: boolean;
+    last: Readonly<{ status: string; error: string | null; finishedAt: number | null }> | null;
+  }>,
+): DoctorCheck[] {
+  const name = `${owner.slice(owner.indexOf(":") + 1)}-export`;
+  if (!input.enabled)
+    return [{ name, label: "Export", owner, ok: true, note: true, detail: "export is off" }];
+  if (input.last === null)
+    return [{ name, label: "Export", owner, ok: true, note: true, detail: "no daily export yet" }];
+  if (input.last.status === "failed")
+    return [
+      {
+        name,
+        label: "Export",
+        owner,
+        ok: false,
+        detail: `the last daily export failed${input.last.error ? `: ${input.last.error}` : ""}`,
+        fix: "Check its bucket settings on its page under Workspace › Plugins.",
+      },
+    ];
+  return [
+    {
+      name,
+      label: "Export",
+      owner,
+      ok: true,
+      detail:
+        input.last.finishedAt === null
+          ? "the last daily export finished"
+          : `last daily export at ${stamp(input.last.finishedAt)}`,
+    },
+  ];
+}
+
+/* Why: A plugin that starts work from the code host's events gets nothing while the code host
+ * isn't running or no webhook has arrived.
+ */
+export function codeHostEventRows(
+  owner: string,
+  input: Readonly<{ codeHost: boolean; delivery: Readonly<{ receivedAt: number }> | null }>,
+): DoctorCheck[] {
+  const base = owner.slice(owner.indexOf(":") + 1);
+  const row = { name: `${base}-code-host`, label: "Check results", owner };
+  if (!input.codeHost)
+    return [
+      {
+        ...row,
+        ok: false,
+        detail: "the GitHub plugin isn't running, so no check results arrive",
+        fix: "Install the GitHub plugin under Workspace › Plugins, then restart Paws.",
+      },
+    ];
+  if (input.delivery === null)
+    return [
+      {
+        ...row,
+        ok: true,
+        warn: true,
+        detail: "no GitHub webhook has arrived yet, so check results don't reach it",
+      },
+    ];
+  return [
+    {
+      ...row,
+      ok: true,
+      detail: `GitHub webhooks arrive; last at ${stamp(input.delivery.receivedAt)}`,
+    },
+  ];
+}
