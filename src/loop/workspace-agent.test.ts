@@ -1,3 +1,4 @@
+import { TEST_AGENTS } from "../../test/agent-facts";
 import { agentsYaml } from "../../test/fixture-agents";
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
@@ -38,7 +39,7 @@ async function installed(...agents: string[]) {
       : [];
   const store = records.postgresDb(
     db.orm,
-    undefined,
+    TEST_AGENTS,
     undefined,
     undefined,
     registry,
@@ -99,7 +100,7 @@ test("a paws.yaml that is missing or names no agents says what to add", async ()
   );
   expect(missing).toContain(example);
   const copied = /`(\{version: 1.*\})`/.exec(missing as string)![1]!;
-  expect(repositoryAgents(parseRepositoryConfig(copied))).toMatchObject({
+  expect(repositoryAgents(paws.store, parseRepositoryConfig(copied))).toMatchObject({
     implementer: { agent: "claude" },
     reviewer: { agent: "codex" },
   });

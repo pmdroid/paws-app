@@ -1,7 +1,5 @@
 import { eq, sql, type SQL, type SQLWrapper } from "drizzle-orm";
-import { RETIRED_AGENT_NAMES, SUPPORTED_AGENTS } from "../core";
 import type { Q, Steps } from "./db";
-import { runnerAgentLabel } from "./runner-agents";
 
 export const memberNameSql = ({ name, email }: { name: SQLWrapper; email: SQLWrapper }) =>
   sql<string>`coalesce(nullif(btrim(${name}), ''), ${email})`;
@@ -18,18 +16,15 @@ function accountHolderSql(q: Q): SQL<string> {
 
 export function agentAccountNameSql(q: Q): SQL<string | null> {
   const { agentAccount: a } = q.t;
-  const ids = new Set([
-    ...SUPPORTED_AGENTS,
-    ...Object.keys(RETIRED_AGENT_NAMES),
-    ...(q.agentProviders?.()?.keys() ?? []),
-  ]);
-  const names = sql.join(
-    Array.from(ids, (id) => sql`when ${id} then ${runnerAgentLabel(q, id)}`),
-    sql` `,
+  const names = [...(q.agentProviders?.() ?? [])].map(
+    ([id, { label }]) => sql`when ${a.agent} = ${id} then ${label}`,
   );
+  const name = names.length
+    ? sql`case ${sql.join(names, sql` `)} else ${a.agent} end`
+    : sql`${a.agent}`;
   return sql<
     string | null
-  >`case when ${a.id} is not null then concat_ws(' · ', case ${a.agent} ${names} else ${a.agent} end, nullif(${accountHolderSql(q)}, '')) end`;
+  >`case when ${a.id} is not null then concat_ws(' · ', ${name}, nullif(${accountHolderSql(q)}, '')) end`;
 }
 
 export function* agentAccountNameSteps(q: Q, accountId: string): Steps<string | null> {

@@ -1,3 +1,4 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { expect, test } from "bun:test";
 import {
   createAgentAccount,
@@ -21,7 +22,7 @@ test("the workspace can turn an agent off without losing existing work or accoun
     const { workspace, userId, queue } = await workspaceWithRunners(db);
     const who = { workspaceId: workspace.id, userId };
     const registry = () => [{ id: "opencode", label: "OpenCode", version: "1.0.0" }];
-    const store = postgresDb(db.orm, undefined, undefined, undefined, registry);
+    const store = postgresDb(db.orm, TEST_AGENTS, undefined, undefined, registry);
     const input = { ...who, ownerUserId: userId, agent: "opencode", now: NOW };
     const existing = await createAgentAccount(store, input);
     const id = "agent-provider:opencode";
@@ -74,7 +75,7 @@ test("first work selection and switching the last agent off share a fence", asyn
   try {
     const { workspace, userId, queue } = await workspaceWithRunners(db);
     const registry = () => [{ id: "opencode", label: "OpenCode", version: "1.0.0" }];
-    const store = postgresDb(db.orm, undefined, undefined, undefined, registry);
+    const store = postgresDb(db.orm, TEST_AGENTS, undefined, undefined, registry);
     await queue("racing");
     const who = { workspaceId: workspace.id, userId };
     const [selection, switched] = await Promise.all([
@@ -114,7 +115,7 @@ test("new work holds for disabled reviewers and repo profiles while a previous p
       { id: "opencode", label: "OpenCode", version: "1.0.0" },
       { id: "codex", label: "Codex", version: "1.0.0" },
     ];
-    const store = postgresDb(db.orm, undefined, undefined, undefined, registry);
+    const store = postgresDb(db.orm, TEST_AGENTS, undefined, undefined, registry);
     const profile = {
       implementer: { agent: "opencode" as const, model: null },
       reviewer: { agent: "codex" as const, model: null },

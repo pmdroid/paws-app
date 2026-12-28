@@ -1,3 +1,4 @@
+import { factsOf, TEST_AGENTS } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -5,7 +6,7 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { createAccountUsage } from "../src/agent-auth";
 import { readAlerts } from "../src/alerts";
-import { loadSettings, useMemorySettings, type ImplementerName } from "../src/config";
+import { loadSettings, useMemorySettings } from "../src/config";
 import { JOB_KIND } from "../src/core";
 import { createCostsHandler } from "../src/costs";
 import { writeAgentCredentialSteps } from "../src/credentials";
@@ -23,7 +24,6 @@ import {
   providerUsageSteps,
   recordAgentUsageSteps,
   recordRunnerAgentsSteps,
-  usageLimitLine,
   type RunnerAgentLimit,
 } from "../src/db";
 import { itemRunnersSteps } from "../src/loop/issue-vm-placement";
@@ -68,7 +68,7 @@ async function fixture() {
   const { program } = providerProgramPin(provider);
   const db = postgresDb(
     plain.orm,
-    () => new Map([[AGENT, provider.label]]),
+    () => new Map([...TEST_AGENTS(), ...factsOf(provider)]),
     undefined,
     undefined,
     () => [{ id: AGENT, label: provider.label, version: "1.0.0", program }],
@@ -105,7 +105,7 @@ async function fixture() {
       yield* q.exec(
         q.orm
           .update(q.t.agentAccount)
-          .set({ auth: "subscription", signInMethod: "plan", extraUsage })
+          .set({ auth: "subscription", extraUsage })
           .where(eq(q.t.agentAccount.id, account.id)),
       );
       yield* writeAgentCredentialSteps(q, secretsDir, {
@@ -114,6 +114,7 @@ async function fixture() {
         version: 1,
         blob: JSON.stringify([{ path: `${name}.json`, data: "e30=" }]),
         now: NOW,
+        signInMethod: "plan",
       });
       const { id } = yield* bindAgentAccountSteps(q, {
         userId,
@@ -214,7 +215,7 @@ test("a plugin agent's own reader feeds meters, metrics, alerts and placement, a
         *admissionProfilesSteps() {
           yield* [];
           return {
-            implementer: { agent: AGENT as ImplementerName, model: null },
+            implementer: { agent: AGENT, model: null },
             reviewer: { agent: "claude", model: null },
           };
         },
@@ -264,11 +265,6 @@ test("a plugin agent's own reader feeds meters, metrics, alerts and placement, a
   await s.poll(accountId, freed, [window("5-hour", 0), window("Weekly", 40)]);
   expect(await runAt()).toBe(freed);
   expect(await s.ready(bindingId, freed + 1)).toMatchObject({ ready: true });
-});
-
-test("the usage limit line keeps a built-in agent's name and takes a plugin agent's label", () => {
-  expect(usageLimitLine("codex", null)).toBe("Codex usage limit reached");
-  expect(usageLimitLine(AGENT, null, LABEL)).toBe("Sample agent usage limit reached");
 });
 
 test.each(["Hourly", "5-hour", "Daily", "Weekly", "Monthly"])(

@@ -1,5 +1,5 @@
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
-import type { InferenceProtocol, VmProviderCatalogue } from "../core";
+import type { InferenceProtocol, ModelFamily, VmProviderCatalogue } from "../core";
 import type { RunnerPluginAgentTarget } from "../runner-protocol";
 import * as pgSchema from "./schema-pg";
 
@@ -39,7 +39,25 @@ export type InferenceCatalogue = {
   }>[];
 };
 
-type AgentProviders = () => ReadonlyMap<string, string> | undefined;
+/* Why: What the plugin of an installed agent declares, for all code that decides by agent. */
+export type AgentFacts = Readonly<{
+  label: string;
+  // Security: True only for a package of Paws' own. Another agent signs in and launches by stricter rules.
+  own: boolean;
+  skills: boolean;
+  hooks: boolean;
+  review: "command" | "session" | null;
+  // Invariant: Null for an agent that can't use a model through another company's provider.
+  route: Readonly<{ full: boolean; reviews: boolean }> | null;
+  // Why: Its sessions are in a database that every turn gets its own copy of, so only the session of the same VM fits.
+  turnDatabase: boolean;
+  // Why: What starts a review inside a session.
+  reviewCommand?: string;
+  modelFamily?(model: string): ModelFamily | null;
+}>;
+
+/* Invariant: Holds every installed agent by its ID, and no other. */
+type AgentProviders = () => ReadonlyMap<string, AgentFacts>;
 export type Q = {
   readonly agentProviders?: AgentProviders;
   readonly workspaceAgents?: (workspaceId: string) => readonly {
@@ -69,6 +87,7 @@ type Runs = {
 export type Db = Runs & {
   readonly orm: PgOrm;
   readonly inference?: InferenceCatalogue;
+  readonly agentProviders?: AgentProviders;
 };
 
 const committedHooks = new WeakMap<Q, (() => void)[]>();
@@ -166,6 +185,7 @@ export function postgresDb(
   return {
     orm: pg,
     inference,
+    agentProviders,
     run: (body) => committed((hooks) => drivePg(pg, body, hooks, providers), true),
     transaction: (body) =>
       committed((hooks) => pg.transaction((tx) => drivePg(tx, body, hooks, providers))),

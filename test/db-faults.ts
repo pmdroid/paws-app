@@ -1,5 +1,6 @@
 import { getTableName } from "drizzle-orm";
 import { TEST_VMS } from "./vm-providers";
+import { TEST_AGENTS } from "./agent-facts";
 import { TEST_INFERENCE } from "./inference-catalogue";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { openPostgres, postgresDb, type Db, type Q, type Steps } from "../src/db";
@@ -59,7 +60,7 @@ export function secondConnection(url: string): { db: Db; close(): Promise<void> 
     throw new Error("secondConnection needs PAWS_TEST_DATABASE_URL");
   const pg = openPostgres(url);
   return {
-    db: postgresDb(pg, undefined, TEST_VMS, undefined, undefined, TEST_INFERENCE),
+    db: postgresDb(pg, TEST_AGENTS, TEST_VMS, undefined, undefined, TEST_INFERENCE),
     close: () => pg.$client.close(),
   };
 }

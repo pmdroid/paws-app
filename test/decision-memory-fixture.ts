@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,7 +9,6 @@ import {
   bindWorkItemRepository,
   getWorkItem,
   listJobs,
-  openPawsStore,
   type Db,
 } from "../src/db";
 import { changeDecision, listDecisions, suggestDecisionsSteps } from "../src/decisions";
@@ -146,7 +146,7 @@ export async function probeDecisionMemory(root: string) {
     assert.equal((await suggest(next.id, next.body)).length, 0);
     await setPaths(f.db, ["src/api/pagination.ts"]);
     assert.equal((await suggest(next.id, next.body))[0]?.statement, "Use cursor pagination.");
-    const second = await openPawsStore({ url: f.url, pgliteDir: "" });
+    const second = await openStoreWithAgents({ url: f.url, pgliteDir: "" });
     assert.equal((await listDecisions(second.store, actor))[0]?.shown, 2);
     await second.close();
     assert.equal((await getQuestion(f.db, next.id))?.status, "open");

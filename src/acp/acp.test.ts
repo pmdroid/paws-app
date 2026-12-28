@@ -199,6 +199,7 @@ test("fake agent streams events, guards permissions, and checkpoints", async () 
   };
   const files = await writeScript(layout.root, script);
   const result = await executeItem({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-1",
@@ -277,6 +278,7 @@ test.each([
   };
   const files = await writeScript(layout.root, script);
   const result = await runAgent({
+    profile: { agent: "codex", model: null },
     role: "reviewer",
     itemId: "ENG-1",
     runId: "run-ask",
@@ -324,6 +326,7 @@ test("a turn error keeps the agent's error data in the error message", async () 
     ],
   });
   const result = await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-quota",
@@ -357,6 +360,7 @@ test.each([
   });
   let asked = false;
   await runAgent({
+    profile: { agent: "codex", model: null },
     role: "reviewer",
     itemId: "ENG-1",
     runId: "run-ask-long",
@@ -389,6 +393,7 @@ test("ask_team accepts an option value of 80 characters", async () => {
   });
   let asked: unknown;
   await runAgent({
+    profile: { agent: "codex", model: null },
     role: "reviewer",
     itemId: "ENG-1",
     runId: "run-ask-value",
@@ -427,6 +432,7 @@ for (const capability of ["image", "embeddedContext", "fallback"] as const) {
       steps: [{ type: "end" }],
     });
     const result = await runAgent({
+      profile: { agent: "claude", model: null },
       role: "implementer",
       itemId: "ENG-1",
       runId: `input-${capability}`,
@@ -475,6 +481,7 @@ test("publish_artifact publishes a snapshot through MCP without an ask_team hook
   let received: ArtifactSnapshot | undefined;
   let context: PublishArtifactContext | undefined;
   const result = await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-artifact",
@@ -529,6 +536,7 @@ test.each([
   });
   let uploads = 0;
   await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-denied-artifact",
@@ -564,6 +572,7 @@ test.each(["hook failure", "signed URL"])(
       ],
     });
     await runAgent({
+      profile: { agent: "claude", model: null },
       role: "implementer",
       itemId: "ENG-1",
       runId: "run-private-upload-error",
@@ -610,6 +619,7 @@ for (const leftover of [true, false]) {
       ],
     });
     await runAgent({
+      profile: { agent: "claude", model: null },
       role: "implementer",
       itemId: "ENG-1",
       runId: "run-commits",
@@ -648,6 +658,7 @@ test("update_plan replaces the working checklist through the host tool", async (
   });
   const plans: unknown[] = [];
   await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-plan",
@@ -688,6 +699,7 @@ test("update_plan rejects an empty checklist before calling the hook", async () 
   });
   let called = false;
   await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-plan-empty",
@@ -724,6 +736,7 @@ test("post_update posts once and answers a second call within a minute with the 
   const limiter = createUpdateLimiter(() => 1_000);
   const posted: string[] = [];
   await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-update",
@@ -770,6 +783,7 @@ test("reply posts the trimmed text through its hook and refuses empty text", asy
   });
   const posted: string[] = [];
   await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-reply",
@@ -828,6 +842,7 @@ test("ask_team and publish_artifact share one MCP server", async () => {
     ],
   });
   await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-both-tools",
@@ -860,6 +875,7 @@ test("remember is offered only when the run options ask for it", async () => {
   const files = await writeScript(layout.root, { steps: [{ type: "end" }] });
   const run = (remember?: RunAgentOptions["remember"]) =>
     runAgent({
+      profile: { agent: "claude", model: null },
       role: "implementer",
       itemId: "ENG-1",
       runId: remember ? "run-remember" : "run-no-remember",
@@ -893,6 +909,7 @@ test("recall is offered only when the run options ask for it", async () => {
   const files = await writeScript(layout.root, { steps: [{ type: "end" }] });
   const run = (recall?: RunAgentOptions["recall"]) =>
     runAgent({
+      profile: { agent: "claude", model: null },
       role: "implementer",
       itemId: "ENG-1",
       runId: recall ? "run-recall" : "run-no-recall",
@@ -927,6 +944,7 @@ test("a read-only run starts the tool bridge for the tools Paws defined", async 
   const layout = await layoutRepo();
   const files = await writeScript(layout.root, { steps: [{ type: "end" }] });
   await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-defined-tools",
@@ -982,6 +1000,7 @@ test("list_checks lists the pending check, run_check runs it, and old names are 
     ],
   });
   const result = await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-closeout-tool",
@@ -1042,6 +1061,7 @@ test("list_checks lists a failed review's blocking findings under it", async () 
   const line =
     "P1 at src/auth/session.ts:42: unchecked null: the handler reads the user before the check. (session.ts:42 reads user.id)";
   await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-closeout-findings",
@@ -1072,6 +1092,7 @@ test("a read-only session offers list_checks without run_check", async () => {
     steps: [{ type: "list_checks" }, { type: "end" }],
   });
   await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-closeout-readonly",
@@ -1111,6 +1132,7 @@ for (const readOnly of [false, true]) {
     );
     try {
       await runAgent({
+        profile: { agent: "claude", model: null },
         role: "implementer",
         itemId: "ENG-1",
         runId: `run-closeout-route-${readOnly}`,
@@ -1162,6 +1184,7 @@ test("run_check refuses a command the terminal guard denies", async () => {
     ],
   });
   await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-closeout-denied",
@@ -1194,6 +1217,7 @@ test("timeout kills an agent that ignores cancel and leaves changes uncommitted"
   const files = await writeScript(layout.root, script);
   const events: AcpEvent[] = [];
   const result = await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-timeout",
@@ -1259,6 +1283,7 @@ test("a cooperative timeout returns cancelled without publishing a checkpoint", 
     return schedule(handler, milliseconds, ...args);
   }) as typeof setTimeout);
   const completion = runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-cooperative-timeout",
@@ -1338,6 +1363,7 @@ test("cancel leaves no agent process", async () => {
   const files = await writeScript(layout.root, script);
   const controller = new AbortController();
   const running = runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-cancel",
@@ -1369,6 +1395,7 @@ test("cancellation at prompt completion preserves dirty files without checkpoint
   });
   const controller = new AbortController();
   const result = await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-cancel-completed",
@@ -1409,6 +1436,7 @@ for (const boundary of ["publication", "activity"] as const) {
     });
     try {
       const result = await runAgent({
+        profile: { agent: "claude", model: null },
         role: "implementer",
         itemId: "ENG-1",
         runId: "run-checkpoint-publication",
@@ -1497,6 +1525,7 @@ test("follow-up reconstructs public context after cancellation and child cleanup
   let ready!: () => void;
   const toolFinished = new Promise<void>((resolve) => (ready = resolve));
   const options: RunAgentOptions = {
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-follow-up",
@@ -1570,6 +1599,7 @@ test("Stop terminates an uncooperative prompt and permanently closes the convers
   let ready!: () => void;
   const started = new Promise<void>((resolve) => (ready = resolve));
   const options: RunAgentOptions = {
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-stubborn-stop",
@@ -1601,6 +1631,7 @@ test("an already interrupted prompt does not start an agent", async () => {
   const controller = new AbortController();
   controller.abort(FOLLOW_UP_INTERRUPTION);
   const result = await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-never-started",
@@ -1621,6 +1652,7 @@ test("follow-up interrupts initialization without waiting for an agent response"
   const controller = new AbortController();
   const events: AcpEvent[] = [];
   const running = runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-interrupt-initialize",
@@ -2120,6 +2152,7 @@ test("ACP refuses a model change during a candidate turn", async () => {
     ],
   });
   const result = await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "changed-model",
@@ -2145,6 +2178,7 @@ test("ACP reviewer denies writes and commands", async () => {
     ],
   });
   const result = await runAgent({
+    profile: { agent: "codex", model: null },
     role: "reviewer",
     itemId: "ENG-1",
     runId: "readonly",
@@ -2663,6 +2697,7 @@ test("a killed agent reports its signal and how long the turn ran", async () => 
     steps: [{ type: "spawn", command: "sh", args: ["-c", "kill -9 $PPID"] }, { type: "hang" }],
   });
   const result = await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-killed",
@@ -2686,6 +2721,7 @@ test("a killed agent reports its signal and how long the turn ran", async () => 
 test("an agent killed while its stdout stays open names the signal", async () => {
   const layout = await layoutRepo();
   const result = await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-killed-open",
@@ -2715,6 +2751,7 @@ test("a failed event delivery returns the turn's error result and delivers later
   const files = await writeScript(layout.root, { steps: [] });
   const events: AcpEvent[] = [];
   const result = await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-emit-failure",
@@ -2745,6 +2782,7 @@ test("a transcript that never accepts a line still returns the turn's error resu
   const layout = await layoutRepo();
   const files = await writeScript(layout.root, { steps: [] });
   const result = await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-transcript-failure",
@@ -2768,6 +2806,7 @@ test("a timed-out turn reports the time limit it reached", async () => {
   const layout = await layoutRepo();
   const files = await writeScript(layout.root, { steps: [{ type: "hang" }] });
   const result = await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-limit",
@@ -2817,6 +2856,7 @@ test("failed work turns skip the final Closeout report", async () => {
   });
   const states: string[] = [];
   const result = await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "checks-quota",
@@ -2869,6 +2909,7 @@ test("turn-end Closeout marks agent state as closeout and evaluates unprobed rul
   });
   const states: string[] = [];
   const result = await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-1",
     runId: "run-turn-end-probes",

@@ -23,7 +23,7 @@ import { commandReceipt, pendingCommand, pendingRetroCommand } from "./commands-
 import {
   externalProvider,
   RUNNER_ACCOUNT_PROTOCOL,
-  RUNNER_OPENCODE_MEMORY_PROTOCOL,
+  RUNNER_MEMORY_ACCOUNT_PROTOCOL,
   RunnerAccountCapabilitySchema,
   RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS,
   runnerCommandAccount,
@@ -662,7 +662,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         ...(attempts[0] as object),
         accounts: RunnerAccountCapabilitySchema.parse({
           protocol: options.memorySignIns?.()
-            ? RUNNER_OPENCODE_MEMORY_PROTOCOL
+            ? RUNNER_MEMORY_ACCOUNT_PROTOCOL
             : RUNNER_ACCOUNT_PROTOCOL,
           bindings: heldBindings(),
         }),

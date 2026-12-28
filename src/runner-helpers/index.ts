@@ -1,6 +1,7 @@
-import { isSupportedAgent } from "../core";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import {
+  agentFacts,
+  ownAgent,
   acknowledgeRunnerHelperSteps,
   endRunnerHelperSteps,
   getLinearSessionSteps,
@@ -111,7 +112,7 @@ export function createRunnerHelpers(options: {
     const command = StoredRunnerCommandSchema.parse(saved);
     if (
       command.type !== "helper" ||
-      !isSupportedAgent(command.profile.agent) ||
+      !ownAgent(store, command.profile.agent) ||
       command.id !== id ||
       command.runnerId !== row.runnerId ||
       command.workspaceId !== row.workspaceId ||
@@ -121,8 +122,9 @@ export function createRunnerHelpers(options: {
       throw new HelperFencedError("Runner helper command is obsolete");
     return { row, command, envelope: { payload: saved as RunnerCommand } };
   }
-  function* claudeAliasSteps(q: Q, runnerId: string, profile: RunnerProfile) {
-    if (profile.agent !== "claude" || !profile.model) return undefined;
+  function* familyAliasSteps(q: Q, runnerId: string, profile: RunnerProfile) {
+    const modelFamily = agentFacts(q, profile.agent)?.modelFamily;
+    if (!modelFamily || !profile.model) return undefined;
     const catalog = yield* latestModelCatalogRowSteps(q, runnerId, profile.agent);
     let parsed: unknown = null;
     try {
@@ -131,7 +133,7 @@ export function createRunnerHelpers(options: {
       journalCaught(caught, "helpers.dispatch.catalog", null);
     }
     const models = RunnerHealthResultSchema.safeParse(parsed).data?.models;
-    const alias = models ? catalogModelId(profile.model, models) : undefined;
+    const alias = models ? catalogModelId(profile.model, models, modelFamily) : undefined;
     return alias === profile.model ? undefined : alias;
   }
   function* dispatchSteps(q: Q, input: HelperDispatch) {
@@ -144,7 +146,7 @@ export function createRunnerHelpers(options: {
     if (runner.status !== "active") throw new Error("Runner is not accepting helper work");
     const availability = yield* runnerHelperAvailabilitySteps(q, input.runnerId, now(), true, true);
     if (!availability.available) throw new RunnerHelperBusyError();
-    const model = yield* claudeAliasSteps(q, input.runnerId, input.profile);
+    const model = yield* familyAliasSteps(q, input.runnerId, input.profile);
     const at = now();
     const command = RunnerCommandSchema.parse({
       ...input,

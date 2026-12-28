@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -11,7 +12,6 @@ import {
   getJob,
   insertQueuedItem,
   insertRun,
-  openPawsStore,
   setJournalSink,
   type Db,
   type Job,
@@ -81,7 +81,7 @@ async function restartable() {
   let open: { store: Db; close(): Promise<void> } | undefined;
   const restart = async () => {
     await open?.close();
-    open = await openPawsStore({ url: null, pgliteDir: dir });
+    open = await openStoreWithAgents({ url: null, pgliteDir: dir });
     return open.store;
   };
   return Object.assign(restart, { close: () => open?.close() });

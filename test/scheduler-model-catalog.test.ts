@@ -1,3 +1,4 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { fixtureRepositoryConfig, useFixtureAgents } from "./fixture-agents";
 import { mkdtempSync, rmSync } from "node:fs";
 import { useMemorySettings } from "../src/config";
@@ -27,7 +28,7 @@ test("scheduler ticks read one model catalog per owner without retaining it acro
       },
     },
   });
-  const db = postgresDb(pg);
+  const db = postgresDb(pg, TEST_AGENTS);
   try {
     const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
     for (let index = 0; index < 3; index++) {
@@ -76,6 +77,7 @@ test("scheduler ticks read one model catalog per owner without retaining it acro
         syncSteps(() => ({
           repository: null,
           agent: profile.agent,
+          agentLabel: profile.agent,
           model: profile.model ?? null,
           runners: [],
         })),

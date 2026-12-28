@@ -2,7 +2,7 @@ import {
   lockWorkspacePluginSwitchesSteps,
   workspacePluginOffSteps,
 } from "./workspace-plugin-switches";
-import { agentIdProblem, requireAgentId } from "./agent-id";
+import { agentIdProblem, ownAgent, requireAgentId } from "./agent-id";
 import { signOutAgentAccountSteps } from "./agent-account-overview";
 import { runnerPayerSteps } from "./work-payer";
 import {
@@ -34,7 +34,6 @@ import {
 import {
   RUNNER_ACCOUNT_PROTOCOL,
   RUNNER_MEMORY_ACCOUNT_PROTOCOL,
-  RUNNER_OPENCODE_MEMORY_PROTOCOL,
   RunnerAccountCapabilitySchema,
   type RunnerAccountCapability,
   type RunnerCommand,
@@ -44,7 +43,7 @@ import { runnerAgentCurrentVersionSteps } from "./runner-agents";
 import { jsonText } from "./json-text";
 import { TEARDOWN_UNRESOLVED } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
-import { SUPPORTED_AGENTS, isSupportedAgent, type SupportedAgent, ulid } from "../core";
+import { ulid } from "../core";
 
 export type AgentAccount = {
   id: string;
@@ -72,7 +71,7 @@ type CommandAccount = {
   commandId: string;
   workspaceId: string;
   runnerId: string;
-  agent: SupportedAgent;
+  agent: string;
   accountId: string;
   bindingId: string;
   named: boolean;
@@ -574,7 +573,7 @@ function signedInAccounts(
       and(
         eq(a.workspaceId, workspaceId),
         ownerFilter,
-        inArray(a.agent, [...SUPPORTED_AGENTS, ...(q.agentProviders?.()?.keys() ?? [])]),
+        inArray(a.agent, [...(q.agentProviders?.().keys() ?? [])]),
         agent === undefined ? undefined : eq(a.agent, agent),
         eq(a.enabled, 1),
         isNull(a.removedAt),
@@ -813,9 +812,7 @@ export function* runnerAccountUnsupportedSteps(
   const issueVm = row.isolation === "issue_vm";
   if (issueVm && row.protocol < RUNNER_MEMORY_ACCOUNT_PROTOCOL)
     return "The issue VM runner can't keep agent sign-ins in memory only";
-  if (issueVm && agent === "opencode" && row.protocol < RUNNER_OPENCODE_MEMORY_PROTOCOL)
-    return "The issue VM runner is too old for OpenCode: it can't keep OpenCode's sign-in in memory only";
-  if (!isSupportedAgent(agent)) {
+  if (!ownAgent(q, agent)) {
     const reported = RunnerAccountCapabilitySchema.safeParse({
       protocol: row.protocol,
       bindings: JSON.parse(row.bindings),
@@ -834,7 +831,6 @@ export function* runnerAccountUnsupportedSteps(
       return agentIdProblem(q, agent, true);
     return null;
   }
-  if (!isSupportedAgent(agent)) return "This agent has no isolated account support on runners";
   if (typeof target !== "string")
     return (yield* accountHasControlPlaneAuthSteps(q, target.accountId, issueVm))
       ? null
@@ -907,7 +903,7 @@ export async function recordCommandAccount(
 export function* commandAccountSteps(q: Q, commandId: string) {
   const { runnerCommandAccount: c } = q.t;
   const row = yield* q.one(q.orm.select().from(c).where(eq(c.commandId, commandId)));
-  return row ? { ...row, agent: row.agent as SupportedAgent, named: row.named === 1 } : null;
+  return row ? { ...row, named: row.named === 1 } : null;
 }
 
 export async function commandAccount(store: Db, commandId: string): Promise<CommandAccount | null> {
@@ -990,7 +986,7 @@ export function* accountSlotsInUseSteps(
 export type RunnerNamedBinding = {
   bindingId: string;
   accountId: string;
-  agent: SupportedAgent;
+  agent: string;
   enabled: number;
   auth: string | null;
   method: string | null;
@@ -1003,7 +999,7 @@ export function* runnerNamedBindingsSteps(q: Q, runnerId: string, workspaceId: s
       .select({
         bindingId: b.id,
         accountId: b.accountId,
-        agent: sql<SupportedAgent>`${b.agent}`,
+        agent: b.agent,
         enabled: a.enabled,
         auth: a.auth,
         method: a.signInMethod,

@@ -1,5 +1,5 @@
-import { SUPPORTED_AGENTS } from "../core";
 import {
+  ownAgents,
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
   createRunnerEnrollmentSteps,
@@ -33,7 +33,7 @@ import { realpathSync } from "node:fs";
 import { releaseVersionFromPath } from "../runner-protocol";
 import { bindingReadinessSteps, type BindingUnavailableReason } from "../runner-placement";
 
-type AgentSignIn = { agent: (typeof SUPPORTED_AGENTS)[number] } & (
+type AgentSignIn = { agent: string } & (
   | { state: "signed-in" | "needs-sign-in" }
   | { state: "limit"; resetsAt: number | null }
   | { state: "unavailable"; reason: BindingUnavailableReason }
@@ -175,12 +175,12 @@ export function createRunnerControl(options: {
         const byRunner = Map.groupBy(bindings, (binding) => binding.runnerId);
         const rows = [];
         for (const runner of overview) {
-          const agents: AgentSignIn[] = SUPPORTED_AGENTS.map((agent) => ({
+          const agents: AgentSignIn[] = ownAgents(q).map((agent) => ({
             agent,
             state: "needs-sign-in",
           }));
           for (const binding of byRunner.get(runner.id) ?? []) {
-            const index = SUPPORTED_AGENTS.findIndex((agent) => agent === binding.agent);
+            const index = agents.findIndex(({ agent }) => agent === binding.agent);
             const previous = agents[index];
             if (binding.removedAt !== null || !previous || previous.state === "signed-in") continue;
             const readiness = yield* bindingReadinessSteps(q, {

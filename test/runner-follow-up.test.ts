@@ -24,6 +24,7 @@ test("a follow-up interrupts the running turn and continues in the same workspac
   const running = new Promise<void>((resolve) => (started = resolve));
   const result = await runWithFollowUps(
     {
+      profile: { agent: "claude", model: null },
       role: "implementer",
       itemId: "item",
       runId: "run",
@@ -63,6 +64,7 @@ test("without a follow-up the run finishes with its first turn", async () => {
   let calls = 0;
   const result = await runWithFollowUps(
     {
+      profile: { agent: "claude", model: null },
       role: "implementer",
       itemId: "item",
       runId: "run",
@@ -89,6 +91,7 @@ for (const emptyDelivery of [true, false])
     let deliveries = 0;
     const result = await runWithFollowUps(
       {
+        profile: { agent: "claude", model: null },
         role: "implementer",
         itemId: "item",
         runId: "run",
@@ -122,6 +125,7 @@ test("an unsolicited cancelled stop leaves retry decisions to the backend", asyn
   let calls = 0;
   const result = await runWithFollowUps(
     {
+      profile: { agent: "claude", model: null },
       role: "implementer",
       itemId: "item",
       runId: "run",
@@ -148,6 +152,7 @@ test("check results that finished by the turn's end go into one follow-up prompt
   let interrupted = false;
   const result = await runWithFollowUps(
     {
+      profile: { agent: "claude", model: null },
       role: "implementer",
       itemId: "item",
       runId: "run",

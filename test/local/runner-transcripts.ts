@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "../agent-facts";
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
 import { createHash, randomBytes } from "node:crypto";
@@ -9,7 +10,6 @@ import {
   bindWorkItemRepository,
   consumeWorkspaceBootstrap,
   insertQueuedItem,
-  openPawsStore,
   putWorkspaceUser,
   recordLinearInstallation,
   type Db,
@@ -36,7 +36,7 @@ export async function probeRunnerTranscripts(
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const path = join(root, "pglite");
   await copyMigratedPglite(path);
-  const { store: db, close } = await openPawsStore({ url: null, pgliteDir: path });
+  const { store: db, close } = await openStoreWithAgents({ url: null, pgliteDir: path });
   let unavailable = false;
   const refuse = () =>
     Promise.reject(Object.assign(new Error("Database unavailable"), { name: "TimeoutError" }));

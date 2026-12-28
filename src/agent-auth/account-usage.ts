@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { legacySignInMethod } from "./methods";
 import {
   staleProviderUsageSteps,
   usageAccountsSteps,
@@ -59,13 +58,10 @@ export function createAccountUsage(options: {
   const active = new Map<string, Promise<void>>();
   type Account = Awaited<ReturnType<typeof accounts>>[number];
   type Files = z.infer<typeof CredentialFiles>;
-  function resolve(account: Account, files: Files) {
+  function resolve(account: Account) {
     const provider = providerFor(account.agent);
     if (!provider || (provider.definition && provider.definition.name !== account.agent)) return;
-    const methods = provider.signIns;
-    const id = account.signInMethod ?? legacySignInMethod(account.agent, files);
-    if (id === undefined && methods.length !== 1) return;
-    const method = methods.find((m) => id === undefined || m.id === id);
+    const method = provider.signIns.find((m) => m.id === account.signInMethod);
     if (method) return { provider, method };
   }
   async function readUsage(
@@ -117,14 +113,14 @@ export function createAccountUsage(options: {
     }
     if (agentCredentialAuth(files) === "api_key") return;
     // Security: A plugin may have been disabled while queued or while loading credentials.
-    const live = resolve(account, files);
+    const live = resolve(account);
     if (!live) return;
     const { provider, method } = live;
     const result = await readUsage(provider, files, method);
     await options.store.transaction(function* (q) {
       const current = yield* currentCredential(q, account);
       if (current?.version !== credential.version) return;
-      const installed = resolve(account, files);
+      const installed = resolve(account);
       if (installed?.method.id !== method.id || installed.method.kind !== method.kind) return;
       if (result.state === "ok") {
         yield* saveProviderUsageSteps(q, account, result.limits, startedAt);

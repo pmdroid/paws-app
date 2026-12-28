@@ -547,10 +547,10 @@ describe("live status provider", () => {
       return parsed.response.runs[0]!;
     };
     const runs = [await detail("ENG-1"), await detail("ENG-2"), await detail("ENG-3")];
-    expect(runs.map((run) => run.reviewer)).toEqual(["Grok", "Claude", "Codex"]);
+    expect(runs.map((run) => run.reviewer)).toEqual(["grok", "Claude", "Codex"]);
     expect(runs.every((run) => run.agent === "Codex")).toBe(true);
     const fromEnv = await createLiveStatusProvider(db, { env: { PAWS_HOME: home } }).issue("ENG-1");
-    expect(fromEnv?.runs[0]?.reviewer).toBe("Grok");
+    expect(fromEnv?.runs[0]?.reviewer).toBe("grok");
   });
 
   test("a run's stored profile names its reviewer over a stale or missing local file", async () => {
@@ -578,7 +578,7 @@ describe("live status provider", () => {
     const reviewer = async (id: string) =>
       (await createLiveStatusProvider(db, { env: { PAWS_HOME: home } }).issue(id))?.runs[0]
         ?.reviewer;
-    expect([await reviewer("ENG-1"), await reviewer("ENG-2")]).toEqual(["Grok", "Claude"]);
+    expect([await reviewer("ENG-1"), await reviewer("ENG-2")]).toEqual(["grok", "Claude"]);
   });
 
   test("a run's stored route becomes the route fields, and partial snapshots show none", async () => {
@@ -661,7 +661,7 @@ describe("live status provider", () => {
       "{",
       "null",
       "{}",
-      JSON.stringify({ profiles: { reviewer: { agent: "unexpected-secret" } } }),
+      JSON.stringify({ profiles: { reviewer: { agent: "unexpected secret" } } }),
     ]) {
       if (snapshot !== undefined) writeFileSync(join(dir, "agent-profile.json"), snapshot);
       const response = await handleStatusRequest(new Request("http://127.0.0.1/api/issues/ENG-1"), {
@@ -673,7 +673,7 @@ describe("live status provider", () => {
       const body = parseIssueDetailResponse(await response!.json());
       expect(body.ok).toBe(true);
       if (body.ok) expect(body.response.runs[0]?.reviewer).toBe("Unknown");
-      expect(JSON.stringify(body)).not.toContain("unexpected-secret");
+      expect(JSON.stringify(body)).not.toContain("unexpected secret");
     }
   });
 
@@ -801,7 +801,7 @@ describe("live status provider", () => {
     expect(records.runs.map((run) => run.itemId).sort()).toEqual(["ENG-2", "ENG-3"]);
     const parked = records.runs.find((run) => run.itemId === "ENG-2");
     expect(parked?.state).toBe("awaiting_input");
-    expect(parked?.agent).toBe("Cursor");
+    expect(parked?.agent).toBe("cursor");
     expect(parked?.activity.some((line) => line.text === "Need a product decision.")).toBe(true);
     expect((await provider.questions()).questions).toEqual([
       expect.objectContaining({

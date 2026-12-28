@@ -514,8 +514,9 @@ test("a heartbeat that reports installed skills gets the manifest and can downlo
   await saveSkill(runner.db, pin);
   await saveSkill(runner.db, { ...pin, name: "gone", version: "1.0.0" });
   await runner.db.run((q) => markSkillRemovedSteps(q, "gone", runner.now()));
-  // Why: A skill saved for an agent that Paws no longer has must not break the runner's list.
-  await saveSkill(runner.db, { ...pin, name: "old", agents: ["grok" as "claude"] });
+  // Why: A skill of an agent whose plugin isn't installed now stays on the runner.
+  const absent = { name: "absent", agents: ["grok"] };
+  await saveSkill(runner.db, { ...pin, ...absent });
 
   const older = (await (await runner.heartbeat({}))!.json()) as Record<string, unknown>;
   expect(older.skills).toBeUndefined();
@@ -526,7 +527,9 @@ test("a heartbeat that reports installed skills gets the manifest and can downlo
   const reply = (await (await runner.heartbeat({ skills: installed }))!.json()) as {
     skills: unknown;
   };
+  const { version, sha256, sizeBytes } = pin;
   expect(reply.skills).toEqual([
+    { ...absent, version, sha256, sizeBytes },
     {
       name: "impeccable",
       version: "2.4.1",

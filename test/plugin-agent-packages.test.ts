@@ -61,7 +61,7 @@ test("a device sign-in made with the bundled copy renews with the package, and b
     const packaged = (await codex())(undefined, fake.issuer);
     const bundled = createCodexProvider(fake.issuer);
     const device = (provider: AgentProvider) => {
-      const method = agentSignIn(provider, null);
+      const method = agentSignIn(provider);
       if (method.kind !== "device") throw new Error("wrong sign-in");
       return method;
     };
@@ -170,7 +170,7 @@ test("a Claude token stored by the bundled copy gives a runner the same access w
     (await claude())(undefined, () => 1000, accept),
   ];
   const methods = providers.map((provider) => {
-    const method = agentSignIn(provider, null);
+    const method = agentSignIn(provider);
     if (method.kind !== "token") throw new Error("wrong sign-in");
     return method;
   });

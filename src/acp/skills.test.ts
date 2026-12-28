@@ -88,6 +88,7 @@ test("local additions and replacements run with resources without entering candi
   const resultFile = join(layout.root, "result.json");
   await writeFile(scriptFile, JSON.stringify(script));
   const result = await executeItem({
+    profile: { agent: "claude", model: null },
     owner: "acme",
     repo: "demo",
     remoteUrl: layout.source,
@@ -158,6 +159,7 @@ test("follow-up runs discover project skills from origin while review material s
   const resultFile = join(layout.root, "result.json");
   await writeFile(scriptFile, JSON.stringify({ steps: [{ type: "end" }] }));
   const result = await runAgent({
+    profile: { agent: "codex", model: null },
     role: "reviewer",
     repository: "acme/demo",
     itemId: "review",

@@ -1,7 +1,8 @@
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { SUPPORTED_AGENTS } from "../core";
+import { RunnerAgentIdSchema } from "../runner-protocol";
 import { accountTypeAllowed, personalSignInsSteps } from "./agent-accounts";
+import { agentFacts } from "./agent-id";
 import type { Q } from "./db";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { readSettingSteps, updateSettingSteps } from "./settings";
@@ -13,9 +14,7 @@ import {
 import { listWorkspaceMembersSteps } from "./workspace-auth";
 
 const requirement = z.enum(["subscription", "api_key", "either"]);
-const requirements = z.strictObject(
-  Object.fromEntries(SUPPORTED_AGENTS.map((agent) => [agent, requirement.optional()])),
-);
+const requirements = z.record(RunnerAgentIdSchema, requirement);
 export const RequiredAccountsChange = z.strictObject({ requirements });
 export type AccountRequirements = z.infer<typeof requirements>;
 type SignIn = { type: "subscription" | "api_key" | null; expired: boolean };
@@ -43,7 +42,8 @@ export function* viewerAccountNeedsSteps(q: Q, workspaceId: string, userId: stri
   if (!rules.length) return {};
   const own = (yield* personalSignInsSteps(q, workspaceId)).filter((row) => row.userId === userId);
   const accountNeeds = rules.flatMap(([agent, type]) => {
-    if (!type) return [];
+    // Why: Nobody can sign in to an agent whose plugin isn't installed.
+    if (!agentFacts(q, agent)) return [];
     const state = accountRequirementState(
       own.filter((row) => row.agent === agent),
       type,

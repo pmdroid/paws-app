@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "../agent-facts";
 import { runnerAgentRules } from "../../src/plugins";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -8,7 +9,6 @@ import {
   bindAgentAccount,
   createAgentAccount,
   listAgentBindings,
-  openPawsStore,
   putWorkspaceUser,
   recordRunnerAccountCapability,
   setAgentAccountEnabled,
@@ -34,7 +34,7 @@ export async function probeAgentModels(
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const pgliteDir = join(root, "pglite");
   await copyMigratedPglite(pgliteDir);
-  let open = await openPawsStore({ url: null, pgliteDir });
+  let open = await openStoreWithAgents({ url: null, pgliteDir });
   let db = open.store;
   const exec = (query: (q: Q) => PromiseLike<unknown>) => db.run((q) => q.exec(query(q)));
   let now = Date.now();
@@ -274,7 +274,7 @@ export async function probeAgentModels(
     observe("effort options belong to the selected model", true, await read(principal));
     const before = await read(principal);
     await open.close();
-    open = await openPawsStore({ url: null, pgliteDir });
+    open = await openStoreWithAgents({ url: null, pgliteDir });
     db = open.store;
     catalog = openCatalog();
     assert.deepEqual(await read(principal), before);

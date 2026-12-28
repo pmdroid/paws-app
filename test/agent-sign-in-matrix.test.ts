@@ -3,7 +3,6 @@ import { ownAgent, ownAgents } from "./plugin-sources";
 import { runnerAgentSignInRefusal, runnerAgentSignIns } from "../src/agent-auth";
 // Why: Every agent also takes a key, but that belongs to an inference provider and not to the agent.
 const modes = (agent: string) => [...runnerAgentSignIns(ownAgent(agent)), "api_key" as const];
-import { SUPPORTED_AGENTS, type SupportedAgent } from "../src/core";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
@@ -43,13 +42,15 @@ import { describePglite, seed, withoutForeignKeys, type PgliteTestDb } from "./p
 import { launchOf, packaged } from "./agent-package";
 import { seedRunner } from "./runner-rows";
 
+const AGENTS = ["claude", "codex", "opencode"] as const;
+type Agent = (typeof AGENTS)[number];
 const NOW = 1_800_000_000_000;
 const REFRESH = "refresh-secret-never-leaves";
 const ACCESS = "access-token-for-the-turn";
 const encode = (value: unknown) =>
   Buffer.from(typeof value === "string" ? value : JSON.stringify(value)).toString("base64");
 const jwt = `e30.${Buffer.from(JSON.stringify({ exp: NOW / 1000 + 3600 })).toString("base64url")}.${ACCESS}`;
-const apiKey = (agent: SupportedAgent) => [
+const apiKey = (agent: Agent) => [
   { path: ".paws/api-key.json", data: encode({ kind: "api_key", agent, key: ACCESS }) },
 ];
 const codexAuth = encode({
@@ -64,7 +65,7 @@ const opencodeAuth = encode({
 });
 
 const SIGN_INS: Record<
-  SupportedAgent,
+  Agent,
   Partial<Record<RunnerAgentSignIn, { path: string; data: string }[]>>
 > = {
   claude: {
@@ -92,7 +93,7 @@ const SIGN_INS: Record<
 };
 
 const repository = { id: "acme/app", baseSha: "a".repeat(40) };
-const work = (agent: SupportedAgent) => ({
+const work = (agent: Agent) => ({
   runId: "run",
   itemId: "item",
   generation: 1,
@@ -102,7 +103,7 @@ const work = (agent: SupportedAgent) => ({
 });
 const helper =
   (purpose: string, extra: Record<string, unknown> = {}) =>
-  (agent: SupportedAgent) => ({
+  (agent: Agent) => ({
     type: "helper",
     sessionId: "session",
     sessionGeneration: 1,
@@ -111,10 +112,7 @@ const helper =
     prompt: "Help with this.",
     ...extra,
   });
-const LAUNCH_PATHS: Record<
-  string,
-  (agent: SupportedAgent) => Record<string, unknown> & { type: string }
-> = {
+const LAUNCH_PATHS: Record<string, (agent: Agent) => Record<string, unknown> & { type: string }> = {
   run: (agent) => ({ type: "run", ...work(agent) }),
   review: (agent) => ({ type: "review", ...work(agent) }),
   "helper classify": helper("classify"),
@@ -154,8 +152,8 @@ const launchPaths = [
 ];
 
 test("the matrix names every agent, sign-in and command type that carries an account", () => {
-  expect(Object.keys(SIGN_INS).sort()).toEqual([...SUPPORTED_AGENTS].sort());
-  for (const agent of SUPPORTED_AGENTS) {
+  expect(Object.keys(SIGN_INS).sort()).toEqual([...AGENTS].sort());
+  for (const agent of AGENTS) {
     expect(Object.keys(SIGN_INS[agent]).sort()).toEqual([...modes(agent)].sort());
     for (const mode of modes(agent))
       for (const file of SIGN_INS[agent][mode]!)
@@ -197,12 +195,12 @@ describePglite((connect) => {
       agents: ownAgents(),
     });
     const cells: {
-      agent: SupportedAgent;
+      agent: Agent;
       mode: RunnerAgentSignIn;
       accountId: string;
       bindingId: string;
     }[] = [];
-    for (const agent of SUPPORTED_AGENTS)
+    for (const agent of AGENTS)
       for (const mode of modes(agent)) {
         const { id } = await db.transaction((q) =>
           createAgentAccountSteps(q, {
@@ -219,6 +217,7 @@ describePglite((connect) => {
             version: 1,
             blob: JSON.stringify(SIGN_INS[agent][mode]),
             now: NOW,
+            signInMethod: mode === "central" ? "device" : undefined,
           });
           if (mode === "central")
             yield* writeAgentAuthSteps(q, id, JSON.stringify({ state: "signed-in" }));
@@ -235,7 +234,7 @@ describePglite((connect) => {
         cells.push({ agent, mode, accountId: id, bindingId: binding.id });
       }
 
-    const resolve = (path: string, agent: SupportedAgent, bindingId?: string) =>
+    const resolve = (path: string, agent: Agent, bindingId?: string) =>
       db.run((q) =>
         resolveRunnerAccountSteps(q, { id: "runner" }, "acme", {
           agent,
@@ -246,7 +245,7 @@ describePglite((connect) => {
           ...(bindingId ? { bindingId } : {}),
         }),
       );
-    const report = (bindings: { bindingId: string; agent: SupportedAgent }[]) =>
+    const report = (bindings: { bindingId: string; agent: Agent }[]) =>
       db.run((q) =>
         recordRunnerAccountCapabilitySteps(
           q,

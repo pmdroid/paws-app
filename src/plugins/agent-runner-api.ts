@@ -45,7 +45,7 @@ export type AgentRouteSupport = Readonly<{
         at: Readonly<{ folder: string; worktree: string }>,
       ) => Promise<Record<string, string>>)
     | null;
-  /* Why: What such a session needs before its first prompt. Codex would otherwise ask the model for a title, and a restored OpenCode session keeps the model it last ran with. */
+  /* Why: What such a session needs before its first prompt. One agent would otherwise ask the model for a title, and in another a restored session keeps the model it last ran with. */
   atStart: "set-title" | "select-model" | null;
   modelName(route: Readonly<{ model: string }>): string;
 }>;

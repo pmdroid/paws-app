@@ -1,8 +1,9 @@
-import { isSupportedAgent } from "../core";
 import {
   accessCredentialExpiry,
+  agentRunner,
   agentSignIn,
   createAgentProviderRegistry,
+  isOwnAgent,
   unrenewableAccess,
   type AgentProvider,
 } from "../plugins";
@@ -21,7 +22,7 @@ export function agentRegistry(providers: readonly AgentProvider[], plugins?: Plu
     allowed: new Set(),
   });
   const resolve = (agent: string) => {
-    const plugin = isSupportedAgent(agent) ? undefined : plugins?.(agent);
+    const plugin = isOwnAgent(agent) ? undefined : plugins?.(agent);
     return plugin ? guardedProvider(plugin) : registry.resolve(agent);
   };
   function renewal(agent: string, storedId?: string | null) {
@@ -41,9 +42,6 @@ export function agentRegistry(providers: readonly AgentProvider[], plugins?: Plu
   };
 }
 
-const CLAUDE_STATE = ".claude/.claude.json";
-const FIXED = [API_KEY_FILE, ".claude/paws-oauth.json"];
-
 /* Security: The token that renews a sign-in stays in Paws. A runner gets only what a turn needs. An `expiresAt` of null means that the sign-in is an API key or a setup token. */
 export function runnerSignIn(
   providers: readonly AgentProvider[],
@@ -52,8 +50,10 @@ export function runnerSignIn(
   storedId?: string | null,
 ): { files: RunnerAgentCredentialFiles; expiresAt: number | null; renewable: boolean } {
   const files = RunnerAgentCredentialFilesSchema.parse(JSON.parse(blob));
-  if (files.some(({ path }) => FIXED.includes(path))) {
-    const fixed = files.filter(({ path }) => FIXED.includes(path) || path === CLAUDE_STATE);
+  const side = agentRunner(agent);
+  const isFixed = (path: string) => path === API_KEY_FILE || path === side?.access.setupToken?.file;
+  if (files.some(({ path }) => isFixed(path))) {
+    const fixed = files.filter(({ path }) => isFixed(path) || path === side?.signIn.state);
     return { files: fixed, expiresAt: null, renewable: false };
   }
   const unrenewable = unrenewableAccess(files);

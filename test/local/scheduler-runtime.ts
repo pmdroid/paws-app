@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "../agent-facts";
 import { fixtureRepositoryConfig } from "../fixture-agents";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -10,7 +11,6 @@ import {
   bindWorkItemRepository,
   getJob,
   getWorkItem,
-  openPawsStore,
   type Db,
 } from "../../src/db";
 import { Orchestrator } from "../../src/loop";
@@ -27,7 +27,7 @@ export async function probeSchedulerRuntime(
   const clock = new FakeClock(1000);
   const pgliteDir = join(root, "pglite");
   await copyMigratedPglite(pgliteDir);
-  let open = await openPawsStore({ url: null, pgliteDir });
+  let open = await openStoreWithAgents({ url: null, pgliteDir });
   let db = open.store;
   const repository = {
     owner: "owner",
@@ -70,7 +70,7 @@ export async function probeSchedulerRuntime(
   );
   await open.close();
   clock.advance(30000);
-  open = await openPawsStore({ url: null, pgliteDir });
+  open = await openStoreWithAgents({ url: null, pgliteDir });
   db = open.store;
   const jobs = new JobLoop(db, clock);
   const events: string[] = [];

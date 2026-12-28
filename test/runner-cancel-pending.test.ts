@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +16,6 @@ import {
   runnerCancelPending,
   runnerOccupancy,
   runnerSlotFree,
-  openPawsStore,
   runnerSlotsHeldBetweenCommands,
   type Db,
 } from "../src/db";
@@ -44,7 +44,7 @@ test("real cancellation retains ownership through receipt, expiry, live reports 
   const root = mkdtempSync(join(tmpdir(), "paws-cancel-pending-"));
   const dir = join(root, "pglite");
   await copyMigratedPglite(dir);
-  let store = await openPawsStore({ url: null, pgliteDir: dir });
+  let store = await openStoreWithAgents({ url: null, pgliteDir: dir });
   let db = store.store;
   let now = Date.now();
   const controller = () =>
@@ -151,7 +151,7 @@ test("real cancellation retains ownership through receipt, expiry, live reports 
     await work.heartbeat("box", 1, host, undefined, undefined, undefined, undefined, report);
     expect(await runnerSlotFree(db, ["box"], now, run.id)).toBe(false);
     await store.close();
-    store = await openPawsStore({ url: null, pgliteDir: dir });
+    store = await openStoreWithAgents({ url: null, pgliteDir: dir });
     db = store.store;
     work = controller();
     expect(await runnerCancelPending(db, "box")).toBe(true);

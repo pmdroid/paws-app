@@ -1,4 +1,4 @@
-import type { InferenceProtocol } from "../core";
+import type { InferenceProtocol, ModelFamily } from "../core";
 import type { PluginDefinition, JsonValue } from "./api";
 import type { OptionText } from "./option-text";
 
@@ -22,7 +22,7 @@ export interface AgentProgram {
     args: string[];
     limitPhrases: string[];
     restoresSessions: boolean;
-    /* Invariant: Older versions whose saved OpenCode sessions this version was tested to import. Others start a new session. */
+    /* Invariant: Older versions whose saved sessions this version was tested to import. Others start a new session. */
     sessionVersions?: string[];
   };
   /* Why: The agent's own command line program, when Paws reviews with it. It comes from the same install. */
@@ -39,7 +39,16 @@ export interface AgentProvider {
   signIns: readonly AgentSignIn[];
   defaultSignIn: Readonly<{ subscription?: string }>;
   restoresSessions: boolean;
+  /* Why: Paws offers its skills and hooks only to agents that take them. */
+  skills: boolean;
+  hooks: boolean;
+  /* Why: Reviews run through the agent's own review command or as a normal session. Without a way, the agent can't review. */
+  review: "command" | "session" | null;
+  /* Why: What starts a review inside a session, such as "/review". Only for `review: "session"`. */
+  reviewCommand?: string;
   models?(): readonly AgentModel[];
+  /* Why: Lets "opus" in paws.yaml mean the newest model of that family. Null for an ID that names no family. */
+  modelFamily?(model: string): ModelFamily | null;
   /* Why: Paws adds newer models from models.dev to the list above, so a new model needs no new package. */
   modelsDev?: Readonly<{ provider: string; prefix: string }>;
   /* Why: A turn whose agent reports no cost is priced from models.dev. This names where a model

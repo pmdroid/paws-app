@@ -1,9 +1,13 @@
-import { isSupportedAgent } from "../core";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import type { AgentCredential, AgentDevicePrompt, AgentProvider } from "../plugins";
-import { backfillAgentSignIns, browserSignIns } from "./methods";
-export { browserSignIns, legacySignInMethod } from "./methods";
+import {
+  isOwnAgent,
+  type AgentCredential,
+  type AgentDevicePrompt,
+  type AgentProvider,
+} from "../plugins";
+import { browserSignIns } from "./methods";
+export { browserSignIns } from "./methods";
 import { agentRegistry, type PluginAgents } from "./devices";
 import {
   claimAgentAuthSteps,
@@ -27,7 +31,6 @@ import {
   secretFileExists,
   writeAgentCredentialSteps,
 } from "../credentials";
-import { takeOverSignIns } from "./stored-sign-ins";
 export { runnerSignIn, type PluginAgents } from "./devices";
 export { expireSignInSteps } from "./stored-sign-ins";
 export { guardedProvider, pluginCall, PluginSignInError } from "./plugin-calls";
@@ -184,7 +187,6 @@ export function createAgentAuth(options: {
     }
   }
   return {
-    backfillMethods: () => backfillAgentSignIns(store, secretsDir, registry.resolve),
     async browserStart(workspaceId: string, id: string) {
       const method = await browser(workspaceId, id);
       if (!method) return null;
@@ -356,14 +358,12 @@ export function createAgentAuth(options: {
       if (row) await refresh(row, false);
     },
     async tick() {
-      await takeOverSignIns(store, secretsDir, providers, now);
       for (const row of await store.run(listDeviceAgentAuthSteps)) await sweep(row);
       const rows = await store.run(listAgentAuthSteps);
       // Why: A plugin that hangs until its limit must not hold up the built-in agents.
-      for (const row of rows.filter((entry) => isSupportedAgent(entry.agent)))
-        await refresh(row, false);
+      for (const row of rows.filter((entry) => isOwnAgent(entry.agent))) await refresh(row, false);
       await Promise.all(
-        rows.filter((entry) => !isSupportedAgent(entry.agent)).map((row) => refresh(row, false)),
+        rows.filter((entry) => !isOwnAgent(entry.agent)).map((row) => refresh(row, false)),
       );
     },
   };

@@ -1,3 +1,4 @@
+import { TEST_AGENTS, openStoreWithAgents } from "../agent-facts";
 import assert from "node:assert/strict";
 import { TEST_VMS } from "../vm-providers";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -12,7 +13,6 @@ import {
   enqueueJob,
   getJob,
   JobLoop,
-  openPawsStore,
   openPostgres,
   postgresDb,
   syncSteps,
@@ -38,7 +38,7 @@ if (process.argv[2] === "--contender") {
   try {
     const url = readFileSync(join(root, "database-url"), "utf8");
     const pg = openPostgres(url);
-    const db = postgresDb(pg, undefined, TEST_VMS);
+    const db = postgresDb(pg, TEST_AGENTS, TEST_VMS);
     await db.orm.execute(sql`select 1`);
     writeFileSync(join(root, `ready-${contender}`), "");
     const deadline = Date.now() + 15_000;
@@ -202,7 +202,7 @@ export async function probeSchedulerReservations(observe: Observe) {
     const first = (await claimNextJob(db, { now: 1000, queues: [JOB_KIND.start] }))!;
     assert(first);
     await applyWorkItemEvent(db, (first.payload as { itemId: string }).itemId, "dispatched");
-    const { store: secondDb, close: closeSecond } = await openPawsStore({
+    const { store: secondDb, close: closeSecond } = await openStoreWithAgents({
       url: server.url,
       pgliteDir: "",
     });
@@ -225,7 +225,7 @@ export async function probeSchedulerReservations(observe: Observe) {
       resume,
     });
     await closeSecond();
-    const { store: reopened, close: closeReopened } = await openPawsStore({
+    const { store: reopened, close: closeReopened } = await openStoreWithAgents({
       url: server.url,
       pgliteDir: "",
     });

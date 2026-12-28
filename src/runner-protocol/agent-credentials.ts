@@ -22,7 +22,7 @@ export const RunnerAgentCredentialFilesSchema = z
   )
   .max(4);
 
-// Security: The folder of one OpenCode turn in the account's `.paws` holds a copy of the provider's key.
+// Security: The folder of one routed turn in the account's `.paws` holds a copy of the provider's key.
 export const ROUTED_TURN_FOLDER = "inference-";
 
 // Security: Keep plugin credentials out of the schema of the built-in agents.

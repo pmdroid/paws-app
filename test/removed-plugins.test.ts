@@ -251,7 +251,7 @@ test("work and accounts of an agent without its package wait, and go on once it 
     "install @pmdroid/paws-plugin-codex",
   );
   expect(await agents(without)).toContain(
-    "names Codex as the implementer, and that agent isn't installed",
+    "names codex as the implementer, and that agent isn't installed",
   );
   expect(await without.read("/api/agents")).toMatchObject({ agents: [] });
   expect(await accounts(without)).toEqual([{ id, agent: "codex" }]);

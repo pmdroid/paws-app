@@ -1,9 +1,9 @@
+import { openStoreWithAgents } from "../agent-facts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   changeWorkspaceRevocation,
   changeWorkspaceRole,
-  openPawsStore,
   workspaceMember,
   type Db,
 } from "../../src/db";
@@ -26,7 +26,7 @@ export async function probeWorkspaceAccess(
   mkdirSync(root, { recursive: true });
   const path = join(root, "pglite");
   await copyMigratedPglite(path);
-  const opened = await openPawsStore({ url: null, pgliteDir: path });
+  const opened = await openStoreWithAgents({ url: null, pgliteDir: path });
   const db = opened.store;
   const { principal: admin, member } = await githubSignIn(db, root);
   const now = Date.now();
@@ -118,7 +118,7 @@ export async function probeWorkspaceAccess(
     }),
     responses,
   );
-  const reopened = await openPawsStore({ url: null, pgliteDir: path });
+  const reopened = await openStoreWithAgents({ url: null, pgliteDir: path });
   const restored = reopened.store;
   const idle = await issueWorkspaceSession(restored, {
     userId,

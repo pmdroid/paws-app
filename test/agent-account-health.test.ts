@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -11,7 +12,6 @@ import {
   bindAgentAccount,
   bindingAccountHealth,
   createAgentAccount,
-  openPawsStore,
   insertQueuedItem,
   holdForRunnerSetup,
   listJobs,
@@ -643,11 +643,11 @@ test("cooldowns survive a restart and resume-now makes the account due", async (
   roots.push(root);
   const pgliteDir = join(root, "pglite");
   await copyMigratedPglite(pgliteDir);
-  const first = await openPawsStore({ url: null, pgliteDir });
+  const first = await openStoreWithAgents({ url: null, pgliteDir });
   const { bindings } = await seed(first.store);
   await exhaust(first.store, bindings.a1, "cmd-1", NOW);
   await first.close();
-  const database = await openPawsStore({ url: null, pgliteDir });
+  const database = await openStoreWithAgents({ url: null, pgliteDir });
   closers.push(database.close);
   const db = database.store;
   expect(await bindingReadiness(db, { bindingId: bindings.a2, now: NOW + 1 })).toMatchObject({

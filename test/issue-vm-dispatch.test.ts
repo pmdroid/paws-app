@@ -1,3 +1,4 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -1357,7 +1358,7 @@ test("a packaged VM provider runs a fake turn, sleeps, wakes and deletes only af
     configurations.push(spec.options);
     return create(name, spec, ...rest);
   };
-  const db = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+  const db = postgresDb(original.orm, TEST_AGENTS, buildIssueVmProviders(providers));
   await member(db);
   const bootstrap = createFakeBootstrap();
   const drivers = createIssueVmDrivers(db, undefined, {
@@ -1444,7 +1445,7 @@ test("only bundled exe.dev stays eligible without an inbound check", async () =>
   const providers = await installFake(original, home);
   const plugin = providers[0]!;
   const unsafe = [{ ...plugin, adapter: { ...plugin.adapter, verifyInbound: undefined } }];
-  const db = postgresDb(original.orm, undefined, buildIssueVmProviders(unsafe));
+  const db = postgresDb(original.orm, TEST_AGENTS, buildIssueVmProviders(unsafe));
   const options = cloud();
   const drivers = createIssueVmDrivers(db, undefined, {
     ...options,
@@ -1454,7 +1455,7 @@ test("only bundled exe.dev stays eligible without an inbound check", async () =>
   writeSecretFile(vmProviderTokenPath(home, "fake"), "fake-key");
   expect(enabledIssueVmProviders(drivers, home)).toEqual(["host", "exe-dev"]);
   expect(drivers.fake).toBeUndefined();
-  const ready = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+  const ready = postgresDb(original.orm, TEST_AGENTS, buildIssueVmProviders(providers));
   const verified = createIssueVmDrivers(ready, undefined, {
     ...options,
     installed: { providers, bootstrap: options.bootstrap },
@@ -1476,7 +1477,7 @@ test("a packaged provider quota refusal holds only that provider", async () => {
   const original = await world();
   const providers = await installFake(original, home);
   const catalogues = [...TEST_VMS, ...buildIssueVmProviders(providers)];
-  const db = postgresDb(original.orm, undefined, catalogues);
+  const db = postgresDb(original.orm, TEST_AGENTS, catalogues);
   await member(db);
   providers[0]!.adapter.create = async () => {
     throw Object.assign(new Error("quota"), { status: 402 });
@@ -1503,7 +1504,7 @@ test("a provider billed until deletion keeps its cleanup driver but cannot take 
   const providers = [
     { ...plugin, adapter, catalogue: { ...boatCatalogue, billedWhile: "exists" as const } },
   ];
-  const db = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+  const db = postgresDb(original.orm, TEST_AGENTS, buildIssueVmProviders(providers));
   const setup = cloud();
   const drivers = createIssueVmDrivers(db, undefined, {
     ...setup,
@@ -1530,7 +1531,7 @@ test.each([true, false])("billing upgrade retires old VMs, lost reply %s", async
   closers.push(async () => rmSync(home, { recursive: true, force: true }));
   const original = await world();
   const providers = await installFake(original, home);
-  const db = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+  const db = postgresDb(original.orm, TEST_AGENTS, buildIssueVmProviders(providers));
   await member(db);
   const bootstrap = createFakeBootstrap();
   const drivers = () =>
@@ -1559,7 +1560,7 @@ test.each([true, false])("billing upgrade retires old VMs, lost reply %s", async
     deleteOwned: async () => [],
   };
   if (!lost) {
-    const upgraded = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+    const upgraded = postgresDb(original.orm, TEST_AGENTS, buildIssueVmProviders(providers));
     const at = Date.now() + 3_600_000;
     const spend = (store: Db) => store.run((q) => issueVmSpendSteps(q, { workspaceId: "ws", at }));
     const before = (await spend(db)).spentUsd;
@@ -1604,7 +1605,7 @@ test("first boot receives only options from the workspace that claimed the VM", 
     },
   };
   const providers = [plugin];
-  const db = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+  const db = postgresDb(original.orm, TEST_AGENTS, buildIssueVmProviders(providers));
   await member(db);
   const setup = cloud();
   await savePluginValues(original, plugin.definition, "ws", { zone: "zone-3" });
@@ -1937,7 +1938,7 @@ async function lifetimeVm(listsSizes = true) {
     },
   };
   const providers = [plugin];
-  const db = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+  const db = postgresDb(original.orm, TEST_AGENTS, buildIssueVmProviders(providers));
   await member(db);
   let now = Date.now();
   const setup = cloud(bootstrap);

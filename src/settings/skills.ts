@@ -8,9 +8,11 @@ import {
 } from "../config";
 import { journalCaught } from "../journal";
 import {
+  agentLabels,
   firstWorkspaceId,
   listSkillsSteps,
   skillRolloutsSteps,
+  type Db,
   type SkillPin,
   type SkillSource,
 } from "../db";
@@ -32,7 +34,7 @@ import {
   type SkillUpdates,
 } from "../skills";
 import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
-import { agentNames, describeHook } from "./hooks";
+import { describeHook } from "./hooks";
 import { readSkillUpload } from "./upload";
 
 export const SKILL_SETTINGS_PATH = "/api/settings/skills";
@@ -122,7 +124,7 @@ export async function handleSkillSettingsRequest(
     if (type === "multipart/form-data") {
       const upload = await readSkillUpload(request, options.limit ?? SKILL_BUNDLE_LIMIT);
       const skill = await addUploadedSkill(registry, upload.folder, upload.files, upload);
-      await options.audit("settings.skill.add", added(skill));
+      await options.audit("settings.skill.add", added(store, skill));
       return await listing(`Added ${skill.name} ${shortVersion(skill)}.`);
     }
     let body: unknown;
@@ -146,9 +148,10 @@ export async function handleSkillSettingsRequest(
             ...(agents ? { agents } : {}),
             hooks: stringList(body.hooks) ?? [],
           });
-          for (const skill of skills) await options.audit("settings.skill.add", added(skill));
+          for (const skill of skills)
+            await options.audit("settings.skill.add", added(store, skill));
           for (const hook of hooks)
-            await options.audit("settings.hook.add", `Added hook ${describeHook(hook)}`);
+            await options.audit("settings.hook.add", `Added hook ${describeHook(store, hook)}`);
           const hookCount = hooks.length
             ? ` and ${hooks.length} hook${hooks.length === 1 ? "" : "s"}`
             : "";
@@ -160,7 +163,7 @@ export async function handleSkillSettingsRequest(
           ...(name ? { name } : {}),
           ...(agents ? { agents } : {}),
         });
-        await options.audit("settings.skill.add", added(skill));
+        await options.audit("settings.skill.add", added(store, skill));
         return await listing(`Added ${skill.name} ${shortVersion(skill)}.`);
       }
       case "update": {
@@ -178,9 +181,9 @@ export async function handleSkillSettingsRequest(
         const { after } = await changeSkillAgents(registry, name, agents);
         await options.audit(
           "settings.skill.agents",
-          `Skill ${name} now applies to ${agentNames(after.agents)}`,
+          `Skill ${name} now applies to ${agentLabels(store, after.agents)}`,
         );
-        return await listing(`${name} now applies to ${agentNames(after.agents)}.`);
+        return await listing(`${name} now applies to ${agentLabels(store, after.agents)}.`);
       }
       case "remove": {
         const skill = await removeSkill(registry, name);
@@ -237,8 +240,8 @@ function stringList(value: unknown): string[] | undefined {
   return Array.isArray(value) ? value.filter((item) => typeof item === "string") : undefined;
 }
 
-function added(skill: SkillPin): string {
-  return `Added skill ${skill.name} ${shortVersion(skill)} from ${describeSource(skill.source)} for ${agentNames(skill.agents)}`;
+function added(store: Db, skill: SkillPin): string {
+  return `Added skill ${skill.name} ${shortVersion(skill)} from ${describeSource(skill.source)} for ${agentLabels(store, skill.agents)}`;
 }
 
 export function describeSource(source: SkillSource): string {

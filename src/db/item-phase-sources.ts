@@ -6,7 +6,7 @@ import { type ItemHoldReason } from "./item-hold";
 import { itemPhaseObservationsSteps, type ItemPhaseObservation } from "./item-phase-observations";
 import { itemStateSinceSql } from "./item-state-since";
 import { providerLabel } from "./inference-route";
-import { runnerAgentName } from "./runner-agents";
+import { agentLabel } from "./agent-id";
 import { jsonField } from "./json-text";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { type RunnerSetupHold } from "./runner-setup-hold";
@@ -173,7 +173,7 @@ export function* itemPhaseSourcesSteps(
         itemId,
         {
           ...hold,
-          key: provider ? providerLabel(q, provider) : runnerAgentName(hold.agent ?? "agent"),
+          key: provider ? providerLabel(q, provider) : agentLabel(q, hold.agent ?? "agent"),
           workspacePays: workspacePays.has(itemId),
           needsKey: provider !== null,
         },

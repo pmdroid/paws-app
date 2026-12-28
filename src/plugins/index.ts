@@ -1,10 +1,9 @@
-import { SUPPORTED_AGENTS } from "../core";
 import { claudeRunner } from "../../packages/plugin-claude/src/runner";
 import { codexRunner } from "../../packages/plugin-codex/src/runner";
 import { openCodeSide } from "../../packages/plugin-opencode/src/runner";
 
 import type { RunnerAgentCredentialFiles, RunnerAgentRules } from "../runner-protocol";
-import { validateAgentProvider } from "./agent-provider";
+import { isOwnAgent, validateAgentProvider as checkAgentProvider } from "./agent-provider";
 import { signInEnd, withoutRenewal } from "./agent-sign-in";
 import type { AgentProvider, AgentRunnerSide } from "./api";
 import Ajv2020 from "ajv/dist/2020";
@@ -13,7 +12,6 @@ import { z } from "zod";
 import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
 import { oldSettingsField, VM_KEY_SLOT, vmKeyOf } from "./settings";
 import { validSettings } from "./settings-check";
-import { SHIPPED_PLUGIN_IDS } from "./shipped";
 
 export { runSettingsOf, VM_KEY_SLOT, settingNames, settingScope, vmKeyOf } from "./settings";
 export { vmSettingsOf, vmSettingValues } from "./vm-settings";
@@ -218,7 +216,7 @@ export { inferenceProviderProblem } from "./inference-provider";
 export { fakeInferenceProvider } from "./fake-inference-provider";
 export type * from "./code-host-api";
 export type * from "./code-host-parts";
-export { agentProgramTarget, agentSignIn, validateAgentProvider } from "./agent-provider";
+export { agentProgramTarget, agentSignIn, isOwnAgent } from "./agent-provider";
 export { signInFiles, signInModes } from "./agent-sign-in";
 export { createFakeAgentProvider } from "./fake-agent-provider";
 export { createFakeExporter, type FakeExporter } from "./fake-exporter";
@@ -251,6 +249,27 @@ export function runnerAgentRules(agent: string): RunnerAgentRules | undefined {
   );
 }
 
+export const validateAgentProvider = (provider: AgentProvider) =>
+  checkAgentProvider(provider, runnerAgents);
+
+/* Invariant: All that the rest of Paws knows of an installed agent is what its plugin declares. */
+export function agentFacts(provider: AgentProvider) {
+  const { definition, label, skills, hooks, review, reviewCommand, modelFamily } = provider;
+  const rules = runnerAgentRules(definition.name);
+  return {
+    label,
+    own: isOwnAgent(definition.name),
+    skills,
+    hooks,
+    review,
+    // Why: The runner side of a route ships with the runner, so only Paws' own agents have one.
+    route: rules ? { full: rules.fullRoute, reviews: rules.routedReviews } : null,
+    turnDatabase: !!agentRunner(definition.name)?.database,
+    ...(reviewCommand ? { reviewCommand } : {}),
+    ...(modelFamily ? { modelFamily } : {}),
+  };
+}
+
 const sides: readonly AgentRunnerSide[] = Object.values(agentRunners);
 export const unrenewableAccess = (files: RunnerAgentCredentialFiles) =>
   withoutRenewal(sides, files);
@@ -269,17 +288,11 @@ export function createAgentProviderRegistry(options: {
     validateAgentProvider(provider);
     const name = provider.definition.name;
     const builtin = options.builtins.includes(provider);
-    if (
-      name.length > 64 ||
-      name === "constructor" ||
-      builtin !== SUPPORTED_AGENTS.some((id) => id === name) ||
-      (!builtin && SHIPPED_PLUGIN_IDS["agent-provider"].includes(name))
-    )
+    if (name.length > 64 || name === "constructor" || builtin !== isOwnAgent(name))
       throw new Error(`Invalid or reserved agent provider "${name}".`);
     if (builtin || options.allowed.has(name)) available.set(name, provider);
   }
   return {
-    labels: () => new Map([...available].map(([name, p]) => [name, p.label])),
     list: () => registry.list().filter(({ name }) => available.has(name)),
     find: (id: string) => available.get(id),
     resolve(id: string) {
@@ -290,7 +303,7 @@ export function createAgentProviderRegistry(options: {
   };
 }
 
-/* Why: Only the runner uses it, to renew a Codex sign-in. */
+/* Why: Only the runner uses it, to renew the sign-in of the one agent whose access it can renew. */
 export { createCodexProvider } from "../../packages/plugin-codex/src/plugin";
 export { defineKeyCheck } from "./key-check";
 

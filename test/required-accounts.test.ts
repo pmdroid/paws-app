@@ -56,7 +56,7 @@ test("workspace admins can set requirements and see only active members and thei
     expect((await send(change, true, "invalid")).status).toBe(403);
     for (const requirements of [
       { unknown: "either" },
-      { ["__proto__"]: "either" },
+      { constructor: "either" },
       { claude: "password" },
       { codex: { key: "invalid" } },
     ])

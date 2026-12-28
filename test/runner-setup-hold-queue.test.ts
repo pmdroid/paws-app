@@ -1,3 +1,4 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { fixtureRepositoryConfig } from "./fixture-agents";
 import { bindFixtureAccounts, bindFixtureRepository, withInstalledAgents } from "./pglite-fixtures";
 import { inferenceModels, TEST_INFERENCE } from "./inference-catalogue";
@@ -578,7 +579,7 @@ async function heldForSignIn(implementer: AgentProfile) {
   const clock = new FakeClock(START);
   const jobs = new JobLoop(db, clock);
   const agents = ["claude", "codex"].map((id) => ({ id, label: id, version: "1.0.0" }));
-  const store = postgresDb(db.orm, undefined, TEST_VMS, undefined, () => agents, TEST_INFERENCE);
+  const store = postgresDb(db.orm, TEST_AGENTS, TEST_VMS, undefined, () => agents, TEST_INFERENCE);
   const file = {
     implementer,
     reviewer: { agent: "codex", model: null } as AgentProfile,

@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { mockGitHubSignInFetch } from "./fixtures/github-sign-in";
 import { mkdirSync } from "node:fs";
 import { createHmac, randomBytes } from "node:crypto";
@@ -29,7 +30,6 @@ import { createGitHubCodeHost, createGitHubSetupCalls } from "../packages/plugin
 import {
   consumeWorkspaceBootstrap,
   deleteWorkspaceSession,
-  openPawsStore,
   putWorkspaceUser,
   recordGitHubDelivery,
   replaceWorkspaceRepositories,
@@ -117,7 +117,7 @@ async function fixture({
   let db: Db;
   if (onDisk) {
     await copyMigratedPglite(pgliteDir);
-    const opened = await openPawsStore({ url: null, pgliteDir });
+    const opened = await openStoreWithAgents({ url: null, pgliteDir });
     database = opened;
     db = opened.store;
   } else {
@@ -442,7 +442,7 @@ async function fixture({
     async restart() {
       if (!onDisk) return;
       await database.close();
-      const reopened = await openPawsStore({ url: null, pgliteDir });
+      const reopened = await openStoreWithAgents({ url: null, pgliteDir });
       database = reopened;
       db = reopened.store;
     },

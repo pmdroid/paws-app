@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { readAlerts } from "../src/alerts";
@@ -9,7 +10,6 @@ import {
   listJobs,
   listSchedulerAdmissionsSteps,
   listStartupPausesSteps,
-  openPawsStore,
   type Db,
 } from "../src/db";
 import {
@@ -175,7 +175,7 @@ test("the probe keeps its claim while its run lasts, past 30 minutes, and releas
 
 test("two startup failures committing at once still pause the repository", async () => {
   const server = await pgliteServer();
-  const other = await openPawsStore({ url: server.url, pgliteDir: "" });
+  const other = await openStoreWithAgents({ url: server.url, pgliteDir: "" });
   closers.push(server.close, other.close);
   const db = server.store;
   await bind(

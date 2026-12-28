@@ -1,3 +1,4 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { beforeEach, afterEach, expect, test } from "bun:test";
 import { postgresDb, openIssueVmAwakeSteps, updateSettingSteps, type Db } from "../src/db";
 import type { VmProviderCatalogue } from "../src/core";
@@ -53,7 +54,7 @@ async function read(path: string, providers: readonly VmProviderCatalogue[], ord
         : undefined,
     ),
     {
-      db: postgresDb(db.orm, undefined, providers),
+      db: postgresDb(db.orm, TEST_AGENTS, providers),
       csrfToken: "csrf",
       now: () => now,
       principal: {
@@ -89,7 +90,7 @@ test("installed VM sizes and rates appear in settings and price two awake hours"
   });
   expect(await read("spend", [])).toMatchObject({ spentUsd: null });
   const wake = (providers: readonly VmProviderCatalogue[]) =>
-    postgresDb(db.orm, undefined, providers).transaction((q) =>
+    postgresDb(db.orm, TEST_AGENTS, providers).transaction((q) =>
       q.transaction((nested) =>
         issueVmWakeAdmissionSteps(nested, { workspaceId: "w", provider: "fake", at: now }),
       ),
@@ -146,7 +147,7 @@ test("admission prices requested capacity on create and actual capacity on wake"
       price: ({ cpu }) => (cpu === 5 ? size : null),
     },
   };
-  const store = postgresDb(db.orm, undefined, [tiny]);
+  const store = postgresDb(db.orm, TEST_AGENTS, [tiny]);
   const input = { workspaceId: "w", provider: "fake", memberUserId: "ada", at: now };
   const spec = { vcpus: 2, memoryGb: 4, diskGb: null, packages: [] };
   const provisionedSize = { vcpus: 5, memoryGb: 9, diskGb: 60 };
@@ -170,7 +171,7 @@ test("admission prices requested capacity on create and actual capacity on wake"
 test("a quoted size needs the same rate for its exact capacity before admission", async () => {
   for (const price of [null, { ...size, hourlyUsd: 0.25 }]) {
     const provider = { ...fake, catalogue: { ...fake.catalogue, price: () => price } };
-    const store = postgresDb(db.orm, undefined, [provider]);
+    const store = postgresDb(db.orm, TEST_AGENTS, [provider]);
     expect(
       await store.run((q) =>
         issueVmAdmissionSteps(q, {
@@ -192,7 +193,7 @@ test("a plugin that cannot confirm its price does not block another provider", a
     },
   };
   const providers = [...TEST_VMS, ...buildIssueVmProviders([{ ...plugin, catalogue }])];
-  const store = postgresDb(db.orm, undefined, providers);
+  const store = postgresDb(db.orm, TEST_AGENTS, providers);
   const admit = (provider: string) =>
     store.run((q) =>
       issueVmAdmissionSteps(q, { workspaceId: "w", memberUserId: "ada", provider, at: now }),

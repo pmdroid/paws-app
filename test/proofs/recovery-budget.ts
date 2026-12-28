@@ -13,6 +13,7 @@ export default {
     syncSteps(() => ({
       repository: "acme/widgets",
       agent,
+      agentLabel: agent,
       runners:
         agent === "codex" || agent === "claude"
           ? [{ id: runnerId, name: "Fixture", rejection: null, hostConfig: null }]

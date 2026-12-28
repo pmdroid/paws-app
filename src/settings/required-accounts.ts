@@ -1,10 +1,11 @@
 import {
+  ownAgent,
+  readRequiredAccountsSteps,
   RequiredAccountsChange,
   requiredAccountsViewSteps,
   type AccountRequirements,
   type Db,
 } from "../db";
-import { SUPPORTED_AGENTS } from "../core";
 import { isWorkspaceAdmin } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
 
@@ -28,10 +29,15 @@ export async function handleRequiredAccountsRequest(
   if (request.method === "PUT") {
     if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken)) return denied();
     const parsed = RequiredAccountsChange.safeParse(await readJson(request).catch(() => null));
-    if (!parsed.success) return json({ error: "Invalid account requirements." }, 400);
+    const invalid = () => json({ error: "Invalid account requirements." }, 400);
+    if (!parsed.success) return invalid();
     change = parsed.data.requirements;
+    const saved = await store.run((q) => readRequiredAccountsSteps(q, principal.workspaceId));
+    // Invariant: The saved requirement of an agent that was removed stays until an admin clears it.
+    const known = (agent: string) => ownAgent(store, agent) || Object.hasOwn(saved, agent);
+    if (!Object.keys(change).every(known)) return invalid();
   } else if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
-  const suggested = SUPPORTED_AGENTS.filter((agent) => options.installed?.().includes(agent));
+  const suggested = (options.installed?.() ?? []).filter((agent) => ownAgent(store, agent));
   const view = await store.transaction((q) =>
     requiredAccountsViewSteps(q, principal, suggested, change),
   );

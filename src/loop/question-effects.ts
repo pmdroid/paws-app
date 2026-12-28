@@ -1,5 +1,4 @@
 import { applyVmRetrySteps } from "./vm-retry";
-import { IMPLEMENTERS } from "../config";
 import { mergeAcceptedWorkSteps } from "./accepted-work";
 import { SLOW_CI_REASON } from "./merge-jobs";
 import { askSteps, restartSteps } from "./operations";
@@ -17,6 +16,7 @@ import { startFreshBudgetSteps } from "./time-budget";
 import { ROUTE_ESCALATION_REASON, answerRouteEscalationSteps } from "./route-escalation";
 import { answerSplitSteps } from "./issue-split";
 import {
+  agentFacts,
   agentTurnStageSteps,
   applyWorkItemEventSteps,
   enqueueJobOnceSteps,
@@ -448,7 +448,7 @@ export function questionEffects(
       }
       if (question.reason === GONE_AGENT_REASON) {
         const answer = question.answer?.trim().toLowerCase();
-        const agent = IMPLEMENTERS.find((name) => name === answer);
+        const agent = answer && agentFacts(q, answer) ? answer : undefined;
         if (agent) yield* resume(q, question, [], "", true, agent);
         else if (answer === "retry" || answer === "stop")
           yield* outOfMemory(q, question, "its agent was no longer installed");
@@ -463,7 +463,7 @@ export function questionEffects(
         return;
       }
       if (question.reason === RECOVERY_BUDGET_REASON) {
-        const agent = recoveryRetryAgent(question);
+        const agent = recoveryRetryAgent(q, question);
         if (agent) yield* resume(q, question, [], "", true, agent);
         else yield* outOfMemory(q, question, "the runner recovery budget was spent");
         return;

@@ -19,7 +19,8 @@ import { RUNNER_TOKEN_HEADER } from "../../src/runner-protocol";
 import { createFakeRunnerTranscriptObjects } from "../../src/runner-transcripts";
 import { issueWorkspaceSession, workspaceId, WORKSPACE_COOKIE } from "../../src/workspace";
 import { seedGitHubWorkspace, mockGitHubSignInFetch } from "./github-sign-in";
-import { migratedHome } from "../helpers";
+import { migratedHome, withHomeStore } from "../helpers";
+import { installPackagedPlugin } from "../packaged-plugin";
 
 const nativeFetch = fetch;
 globalThis.fetch = mockGitHubSignInFetch;
@@ -163,7 +164,8 @@ if (mode === "remote") {
   rmSync(config, { force: true });
   rmSync(join(root, "pglite"), { recursive: true, force: true });
 }
-await migratedHome(root);
+if (enabled) await withHomeStore(root, (db) => installPackagedPlugin(db, "codex"));
+else await migratedHome(root);
 const paws = await startPaws(source, {
   server: browserServer,
   ...(enabled

@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { describe, expect, test } from "bun:test";
 import { OUTBOX_ACTIVITY } from "../src/core";
 import {
@@ -6,7 +7,6 @@ import {
   heartbeatInstance,
   INSTANCE_DEAD_MS,
   liveInstancesSteps,
-  openPawsStore,
   registerInstance,
   startLoops,
 } from "../src/db";
@@ -111,7 +111,7 @@ describe("instances", () => {
   test("a heartbeat keeps one instance live while the other expires", async () => {
     const server = await pgliteServer();
     const acme = server.store;
-    const other = await openPawsStore({ url: server.url, pgliteDir: "" });
+    const other = await openStoreWithAgents({ url: server.url, pgliteDir: "" });
     try {
       const a = await registerInstance(acme, {
         role: "all",

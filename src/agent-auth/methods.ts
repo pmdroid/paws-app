@@ -1,16 +1,4 @@
-import { isSupportedAgent } from "../core";
-import { z } from "zod";
-import { agentCredentialAuth, readAgentCredentialSteps } from "../credentials";
-import {
-  accountsWithoutMethodSteps,
-  agentAccountSignInMethodSteps,
-  setAgentAccountAuthSteps,
-  setAgentAccountSignInMethodSteps,
-  type Db,
-} from "../db";
-import { agentRunner, signInFiles, type AgentProvider } from "../plugins";
-
-const Paths = z.array(z.object({ path: z.string() })).min(1);
+import type { AgentProvider } from "../plugins";
 
 export function browserSignIns(providers: readonly AgentProvider[]) {
   return new Map(
@@ -19,58 +7,4 @@ export function browserSignIns(providers: readonly AgentProvider[]) {
       return method ? [[definition.name, method] as const] : [];
     }),
   );
-}
-
-/* Invariant: Credentials stored before sign-in methods had names. The names are stored too, so they never change, and they don't depend on an installed plugin. */
-const SUBSCRIPTIONS: Readonly<Record<string, string>> = {
-  ".claude/paws-oauth.json": "setup-token",
-  ".codex/auth.json": "device",
-  ".paws/opencode-credential.json": "device",
-};
-
-export function legacySignInMethod(agent: string, files: { path: string }[]) {
-  const path = files[0]?.path;
-  const side = agentRunner(agent);
-  if (files.length !== 1 || !path || !side || !signInFiles(side).includes(path)) return undefined;
-  return SUBSCRIPTIONS[path];
-}
-
-export async function backfillAgentSignIns(
-  store: Db,
-  secretsDir: string,
-  resolve: (agent: string) => AgentProvider,
-) {
-  for (const row of await store.run(accountsWithoutMethodSteps)) {
-    const { id, agent } = row;
-    await store.transaction(function* (q) {
-      let files: { path: string }[];
-      try {
-        const stored = yield* readAgentCredentialSteps(q, secretsDir, id, true);
-        if (!stored?.blob || stored.agent !== agent) return;
-        files = Paths.parse(JSON.parse(stored.blob));
-      } catch {
-        // Why: An unreadable credential should not prevent other accounts from starting.
-        return;
-      }
-      if ((yield* agentAccountSignInMethodSteps(q, id)) !== null) return;
-      const auth = agentCredentialAuth(files);
-      if (!row.owner || auth === "api_key" || (row.auth && row.auth !== auth)) return;
-      let provider: AgentProvider;
-      try {
-        provider = resolve(agent);
-      } catch {
-        return;
-      }
-      // Why: A provider's current default may differ from the method that wrote an older credential.
-      const candidates = provider.signIns;
-      const signInMethod = isSupportedAgent(agent)
-        ? legacySignInMethod(agent, files)
-        : candidates.length === 1
-          ? candidates[0]?.id
-          : undefined;
-      if (!signInMethod || !candidates.some((m) => m.id === signInMethod)) return;
-      yield* setAgentAccountAuthSteps(q, id, auth);
-      yield* setAgentAccountSignInMethodSteps(q, id, signInMethod);
-    });
-  }
 }

@@ -1043,7 +1043,7 @@ describe("skill settings API", () => {
 
     const unsupported = await add({ agents: ["opencode"] });
     expect(unsupported!.status).toBe(400);
-    expect((await read(unsupported)).error).toBe("Skills do not apply to opencode.");
+    expect((await read(unsupported)).error).toBe("Skills do not apply to OpenCode.");
 
     for (let index = 0; index < 18; index += 1)
       await saveHook(

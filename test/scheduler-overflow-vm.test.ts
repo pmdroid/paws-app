@@ -22,6 +22,7 @@ test("an overflow decision journals its slot terms once a minute", async () => {
           syncSteps(() => ({
             repository: "pmdroid/paws-app",
             agent: "claude",
+            agentLabel: "Claude",
             runners: [
               {
                 id: owner,

@@ -1,4 +1,3 @@
-import { SUPPORTED_AGENTS } from "../core";
 import { loadDeploymentDefaults, type DeploymentDefaults } from "./env";
 import { parseBriefTemplates } from "./brief";
 
@@ -28,14 +27,6 @@ import { assignMemberVmKey, memberVmSection, type VmSizes } from "./member-vm";
 import { assignIssueVmKey, type StoredIssueVmSettings } from "./issue-vm";
 import { parseProjectSkills, type ProjectSkills } from "./skills";
 import { upgradeStoredSettings } from "./retired-settings";
-
-export const IMPLEMENTERS = SUPPORTED_AGENTS;
-
-export type ImplementerName = (typeof IMPLEMENTERS)[number];
-
-export function isImplementer(value: string): value is (typeof IMPLEMENTERS)[number] {
-  return (IMPLEMENTERS as readonly string[]).includes(value);
-}
 
 /* Security: Parsed saved settings. No saved settings is empty. Secret values are paths, never the
  * secret itself.

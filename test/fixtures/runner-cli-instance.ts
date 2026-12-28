@@ -1,7 +1,8 @@
+import { openStoreWithAgents } from "../agent-facts";
 import assert from "node:assert/strict";
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { consumeWorkspaceBootstrap, openPawsStore, putWorkspaceUser } from "../../src/db";
+import { consumeWorkspaceBootstrap, putWorkspaceUser } from "../../src/db";
 import { openRunnerCoordinator } from "../../src/runner-coordinator";
 import { publishRunnerJob } from "../../src/runner-execution";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
@@ -55,7 +56,10 @@ if (process.argv[2] === "job") {
   assert.equal(generated.exitCode, 0, generated.stderr.toString());
   chmodSync(key, 0o600);
   const tls = { key: readFileSync(key, "utf8"), cert: readFileSync(cert, "utf8") };
-  const { store: db, close } = await openPawsStore({ url: null, pgliteDir: join(root, "pglite") });
+  const { store: db, close } = await openStoreWithAgents({
+    url: null,
+    pgliteDir: join(root, "pglite"),
+  });
   const now = Date.now();
   const userId = await putWorkspaceUser(db, {
     id: workspaceId(),

@@ -31,6 +31,7 @@ export default {
       data.syncSteps(() => ({
         repository: "acme/widgets",
         agent,
+        agentLabel: agent,
         runners: runnerId ? [{ id: runnerId, name: "a", rejection: null, hostConfig: null }] : [],
       })),
     eligibleRunner: async () => null,

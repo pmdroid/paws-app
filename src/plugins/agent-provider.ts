@@ -1,8 +1,12 @@
 import type { z } from "zod";
-import { INFERENCE_PROTOCOLS, SUPPORTED_AGENTS } from "../core";
+import { INFERENCE_PROTOCOLS } from "../core";
 import { agentTarget, type RunnerPluginAgentTarget } from "../runner-protocol";
 import type { AgentProvider } from "./api";
 import { optionTextProblem } from "./option-text";
+import { SHIPPED_PLUGIN_IDS } from "./shipped";
+
+/* Security: The registry refuses these IDs from any other package, so the ID proves the agent is Paws' own. */
+export const isOwnAgent = (id: string) => SHIPPED_PLUGIN_IDS["agent-provider"].includes(id);
 
 const targets = new WeakMap<object, RunnerPluginAgentTarget>();
 
@@ -24,7 +28,10 @@ export function agentProgramTarget({ definition, program }: AgentProvider) {
   }
 }
 
-export function validateAgentProvider(provider: AgentProvider) {
+export function validateAgentProvider(
+  provider: AgentProvider,
+  runnerIntegrations: readonly string[],
+) {
   const {
     definition: { name },
     runnerIntegrationId,
@@ -36,7 +43,7 @@ export function validateAgentProvider(provider: AgentProvider) {
       ? !provider.program ||
         provider.program?.agent !== name ||
         provider.program.program?.restoresSessions !== provider.restoresSessions
-      : !!provider.program || !SUPPORTED_AGENTS.some((agent) => agent === runnerIntegrationId)) ||
+      : !!provider.program || !runnerIntegrations.includes(runnerIntegrationId)) ||
     !/^[a-z][a-z0-9-]*$/.test(runnerIntegrationId)
   )
     throw new Error(`Unknown runner integration for "${name}".`);
@@ -48,6 +55,16 @@ export function validateAgentProvider(provider: AgentProvider) {
     typeof provider.restoresSessions !== "boolean"
   )
     throw new Error(`Incomplete agent provider "${name}".`);
+  if (
+    typeof provider.skills !== "boolean" ||
+    typeof provider.hooks !== "boolean" ||
+    ![null, "command", "session"].includes(provider.review)
+  )
+    throw new Error(
+      `"${name}" doesn't say whether it takes skills and hooks and how it reviews. Install a version made for this Paws.`,
+    );
+  if (provider.reviewCommand !== undefined && provider.review !== "session")
+    throw new Error(`"${name}" names a review command, but it doesn't review in a session.`);
   const { inference } = provider;
   if (
     inference &&
@@ -87,16 +104,9 @@ export function validateAgentProvider(provider: AgentProvider) {
     throw new Error(`Invalid default sign-in for "${name}".`);
 }
 
-/* Invariant: Only an account without a recorded method uses the default. */
+/* Security: Only a new sign-in uses the default. Stored credentials never go to a method that didn't write them. */
 export function agentSignIn(provider: AgentProvider, storedId?: string | null) {
-  // Security: An older plugin account cannot send stored credentials to a new default.
-  if (
-    storedId === null &&
-    !SUPPORTED_AGENTS.some((agent) => agent === provider.definition.name) &&
-    provider.signIns.length !== 1
-  )
-    throw new Error("Unknown agent sign-in method.");
-  const id = storedId ?? provider.defaultSignIn.subscription;
+  const id = storedId === undefined ? provider.defaultSignIn.subscription : storedId;
   const method = provider.signIns.find((candidate) => candidate.id === id);
   if (!method) throw new Error("Unknown agent sign-in method.");
   return method;

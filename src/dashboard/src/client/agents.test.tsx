@@ -3,11 +3,10 @@ import { Window } from "happy-dom";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { bundledAgents, sampleAgent } from "../../../../test/installed-agents-fixture";
+import { bundledAgents, sampleAgent, showAgents } from "../../../../test/installed-agents-fixture";
 import { fullStatusFixture, issueList } from "../../test/fixtures";
-import type { InstalledAgent } from "../agents";
 import type { IssueListItem } from "../contract";
-import { loadAgents, pastAgentName } from "./agents";
+import { pastAgentName } from "./agents";
 import { doingLabel } from "./doing";
 import { IssueBrowser } from "./issue-browser";
 import type { createNewWork } from "./new-work";
@@ -16,12 +15,6 @@ import { settleReactWork } from "./settle-react";
 
 const realFetch = globalThis.fetch;
 const realMatchMedia = globalThis.matchMedia;
-const load = async (agents: InstalledAgent[]) => {
-  globalThis.fetch = (async () =>
-    Response.json({ admin: true, agents })) as unknown as typeof fetch;
-  await loadAgents("http://localhost:8787");
-};
-
 beforeEach(() => {
   globalThis.matchMedia = (() => ({
     matches: false,
@@ -31,7 +24,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await load([]);
+  await showAgents([]);
   globalThis.matchMedia = realMatchMedia;
   globalThis.fetch = realFetch;
 });
@@ -76,11 +69,11 @@ const shown = (search: string) => {
   );
 };
 
-test("past work shows an added agent's label, and the bundled names without it", async () => {
+test("past work shows an agent's label while it is installed, and its ID otherwise", async () => {
   expect(pastAgentName(sampleAgent.id)).toBe(sampleAgent.id);
-  await load([sampleAgent]);
+  await showAgents([sampleAgent]);
   expect(pastAgentName(sampleAgent.id)).toBe(sampleAgent.label);
-  expect(pastAgentName("codex")).toBe("Codex");
+  expect(pastAgentName("codex")).toBe("codex");
   const doing = {
     kind: "paused" as const,
     agent: sampleAgent.id,
@@ -92,18 +85,17 @@ test("past work shows an added agent's label, and the bundled names without it",
   );
 });
 
-test("a saved link filters issues by an agent's ID, label or older name", async () => {
+test("a saved link filters issues by an agent's ID or label", async () => {
+  expect(shown("?agent=claude")).toEqual(["Written by Claude"]);
+  await showAgents([...bundledAgents, sampleAgent]);
   expect(shown("?agent=claude")).toEqual(["Written by Claude"]);
   expect(shown("?agent=Claude")).toEqual(["Written by Claude"]);
-  expect(shown("?agent=Claude+Code")).toEqual(["Written by Claude"]);
-  await load([...bundledAgents, sampleAgent]);
-  expect(shown("?agent=Claude+Code")).toEqual(["Written by Claude"]);
   expect(shown(`?agent=${sampleAgent.id}`)).toEqual(["Written by the added agent"]);
   expect(shown("")).toHaveLength(2);
 });
 
 test("a new filter link keeps an added agent's ID, so it still works after the agent is gone", async () => {
-  await load([sampleAgent]);
+  await showAgents([sampleAgent]);
   const window = new Window({ url: "http://localhost/issues" });
   const names = ["window", "document", "HTMLElement", "Element", "Node", "localStorage"] as const;
   const saved = names.map((name) => [name, Reflect.get(globalThis, name)] as const);

@@ -1,3 +1,4 @@
+import { TEST_AGENTS } from "../../test/agent-facts";
 import {
   ownAgent,
   ownAgents,
@@ -30,7 +31,7 @@ async function setup() {
   let time = 1_800_000_000_000;
   const now = () => time;
   const { db: plain, close } = await tempStore();
-  const db = postgresDb(plain.orm, undefined, undefined, createSignInFacts(ownAgent));
+  const db = postgresDb(plain.orm, TEST_AGENTS, undefined, createSignInFacts(ownAgent));
   cleanup.push(close);
   const dir = mkdtempSync(join(tmpdir(), "google-auth-"));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));

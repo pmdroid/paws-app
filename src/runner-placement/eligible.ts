@@ -2,7 +2,7 @@ import { bindingReadinessSteps } from "./account-health";
 import { isWorkspaceAdmin } from "../workspace";
 import {
   workspaceAgent,
-  runnerAgentLabel,
+  agentLabel,
   runnerAgentPinSteps,
   runnerAgentReportSteps,
   accountServes,
@@ -105,7 +105,7 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
         ) {
           const report = yield* runnerAgentReportSteps(q, runner.id, input.agent);
           missing = {
-            name: `${runnerAgentLabel(q, input.agent)} ${report?.version ?? program.version}`,
+            name: `${agentLabel(q, input.agent)} ${report?.version ?? program.version}`,
             error: report?.error ?? null,
           };
           return "program-unavailable";

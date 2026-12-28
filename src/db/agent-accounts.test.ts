@@ -1,3 +1,4 @@
+import { SAMPLE_AGENTS, TEST_AGENTS } from "../../test/agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import type { RunnerCommand } from "../runner-protocol";
 import { seed as insert } from "../../test/pglite-fixtures";
@@ -7,11 +8,9 @@ import {
   postgresDb,
   runnerAccountUnsupportedSteps,
   agentAccountOverviewSteps,
-  saveAgentModelCatalogSteps,
   ensureRunnerAgentPolicySteps,
   insertAgentModelProbeSteps,
   insertRunnerExecutionUsageSteps,
-  sealAgentSessionSnapshotSteps,
   bindAgentAccount,
   commandAccount,
   createAgentAccount,
@@ -415,9 +414,7 @@ test("provider accounts survive disabling the registry without enabling dispatch
   const db = await fresh();
   const agent = "sample-agent";
   let enabled = true;
-  const active = postgresDb(db.orm, () =>
-    enabled ? new Map([[agent, "Sample agent"]]) : undefined,
-  );
+  const active = postgresDb(db.orm, () => (enabled ? SAMPLE_AGENTS() : TEST_AGENTS()));
   const entry = { workspaceId: "W1", ownerUserId: "user-W1", agent, now: NOW };
   const saved = await createAgentAccount(active, entry);
   expect(saved.agent).toBe(agent);
@@ -457,15 +454,12 @@ test("provider accounts survive disabling the registry without enabling dispatch
   ).rejects.toThrow(/Unknown/);
 });
 
-test("unregistered IDs fail before constrained writes", async () => {
+test("no work starts for an agent that is not installed", async () => {
   const db = await fresh();
   const agent = "plausible";
   const common = { agent, runnerId: "R1", userId: "user-W1", model: "", commandId: "c" };
   const unknown = /Unknown.*plausible/;
   await expect(db.run((q) => ensureRunnerAgentPolicySteps(q, common))).rejects.toThrow(unknown);
-  await expect(
-    db.run((q) => saveAgentModelCatalogSteps(q, { ...common, resultJson: "{}", updatedAt: NOW })),
-  ).rejects.toThrow(unknown);
   await expect(
     db.run((q) => insertAgentModelProbeSteps(q, { ...common, requestedAt: NOW })),
   ).rejects.toThrow(unknown);
@@ -480,24 +474,6 @@ test("unregistered IDs fail before constrained writes", async () => {
         purpose: "work",
         startedAt: NOW,
         placementReason: null,
-      }),
-    ),
-  ).rejects.toThrow(unknown);
-  await expect(
-    db.run((q) =>
-      sealAgentSessionSnapshotSteps(q, {
-        ...common,
-        runId: "r",
-        generation: 1,
-        agentVersion: "1",
-        sessionId: "sid",
-        workspacePath: "/work",
-        commitSha: "abc",
-        turn: 0,
-        ownerUserId: "user-W1",
-        sealedSize: 1,
-        sha256: "a",
-        sealedAt: NOW,
       }),
     ),
   ).rejects.toThrow(unknown);

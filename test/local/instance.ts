@@ -172,15 +172,15 @@ async function scenario(name: string, reviewerText = "[]", agents: Partial<Agent
               ...["Verified", " locally."].map(chunk),
             ];
     const agent = input.profile?.agent ?? (input.role === "reviewer" ? "codex" : "claude");
-    const defaultModels = {
+    const defaultModels: Record<string, string> = {
       claude: "test-claude-model",
       codex: "test-codex-model",
       opencode: "test-opencode-model",
     };
-    const selectedModel = input.profile?.model ?? defaultModels[agent];
+    const selectedModel = input.profile?.model ?? defaultModels[agent]!;
     const script: FakeScript = {
-      model: defaultModels[agent],
-      models: [...new Set([defaultModels[agent], selectedModel])],
+      model: defaultModels[agent]!,
+      models: [...new Set([defaultModels[agent]!, selectedModel])],
       steps: [...steps, { type: "end", stopReason: "end_turn" }],
     };
     const scriptPath = join(dir, `agent-${sequence}.json`);
