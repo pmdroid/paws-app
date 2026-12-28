@@ -9,6 +9,7 @@ test("the runner installer installs the coding agents from their plugins' lockfi
       new URL("local/linux-release-test.py", import.meta.url).pathname,
       new URL("../deploy/linux/release.py", import.meta.url).pathname,
       "AgentInstallation",
+      "AgentPinMaintenance",
     ],
     {
       env: { PATH: "/usr/bin:/bin", LANG: "C", PAWS_TEST_BUN: process.execPath },
@@ -22,7 +23,7 @@ test("the runner installer installs the coding agents from their plugins' lockfi
     child.exited,
   ]);
   expect(stdout + stderr).not.toContain("skipped");
-  expect(stderr).toMatch(/Ran 9 tests[\s\S]*\nOK\n?$/);
+  expect(stderr).toMatch(/Ran 13 tests[\s\S]*\nOK\n?$/);
   expect(code).toBe(0);
 }, 90_000);
 

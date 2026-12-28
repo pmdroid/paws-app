@@ -538,6 +538,106 @@ def from_npm(registry, text):
     return re.sub(json.dumps(registry.url)[:-1] + '[^"]*"', '""', text)
 
 
+@unittest.skipIf(BUN is None, "the pinned Bun is required to resolve lockfiles")
+class AgentPinMaintenance(unittest.TestCase):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    names = {"claude": "@acme/claude-acp", "codex": "@acme/codex-acp", "opencode": "@acme/opencode"}
+
+    def setUp(self):
+        self.script = load("agent-pins", "scripts")
+        self.registry = FakeRegistry()
+        self.addCleanup(self.registry.close)
+        temporary = tempfile.TemporaryDirectory(prefix="paws-agent-pins-")
+        self.addCleanup(temporary.cleanup)
+        self.source = pathlib.Path(temporary.name) / "source"
+        for agent, name in self.names.items():
+            self.publish(name + "-build", "1.0.0", 30)
+            self.publish(name, "1.0.0", 30, {name + "-build": "^1.0.0"})
+            folder = self.source / f"packages/plugin-{agent}"
+            text = lock_packages(self.registry, folder / "made", {"name": "agent", "dependencies": {name: "1.0.0"}})
+            (folder / "src").mkdir()
+            (folder / "src/agent.lock").write_text(text)
+            (folder / "package.json").write_text(json.dumps({"name": agent, "version": "1.2.9"}, indent=2) + "\n")
+        self.script.NATIVE = {agent: name + "-build" for agent, name in self.names.items()}
+
+    def publish(self, name, version, days, dependencies=None):
+        self.registry.publish(name, version, {"dependencies": dependencies or {}}, {}, self.now - datetime.timedelta(days=days))
+
+    def files(self):
+        return {path.relative_to(self.source).as_posix(): path.read_text() for path in self.source.rglob("*") if path.is_file() and "made" not in path.parts}
+
+    def refresh(self, held=None):
+        run = subprocess.run
+        def npm(arguments, **options):
+            """Makes this registry look like npm in the lockfile, as in lock_packages."""
+            completed = run(arguments, **{**options, "env": {**options["env"], "BUN_CONFIG_REGISTRY": self.registry.url}})
+            lockfile = options["cwd"] / "bun.lock"
+            lockfile.write_text(from_npm(self.registry, lockfile.read_text()))
+            return completed
+        with mock.patch.object(self.script.subprocess, "run", side_effect=npm) as calls:
+            body = self.script.refresh(self.source, BUN, held or {}, 48 * 3600, self.now, self.registry.packuments.__getitem__)
+        self.assertTrue(all("--ignore-scripts" in call.args[0] for call in calls.call_args_list))
+        return body
+
+    def test_current_agents_leave_the_checkout_untouched(self):
+        self.publish(self.names["claude"], "1.1.0", 1)
+        self.publish(self.names["codex"], "2.0.0-rc.1", 30)
+        before = self.files()
+        self.assertEqual(self.refresh(), "")
+        self.assertEqual(self.files(), before)
+
+    def test_a_new_version_updates_the_lockfile_and_raises_only_that_plugins_version(self):
+        name = self.names["claude"]
+        self.publish(name + "-build", "1.4.0", 5)
+        self.publish(name + "-build", "1.5.0", 1)
+        for version, days in (("1.9.0", 4), ("1.10.0", 3), ("1.11.0", 1)):
+            self.publish(name, version, days, {name + "-build": "^1.4.0"})
+        self.publish(self.names["codex"], "3.0.0", 5)
+        before = self.files()
+        body = self.refresh({"codex": "Adapter check failed"})
+        changed = {path for path, content in self.files().items() if content != before[path]}
+        self.assertEqual(changed, {"packages/plugin-claude/src/agent.lock", "packages/plugin-claude/package.json"})
+        self.assertEqual(self.files()["packages/plugin-claude/package.json"], before["packages/plugin-claude/package.json"].replace("1.2.9", "1.2.10"))
+        packages = release.locked_packages(release.parse_lockfile(self.files()["packages/plugin-claude/src/agent.lock"]))
+        self.assertEqual({name: version for name, version in packages.values()}, {name: "1.10.0", name + "-build": "1.4.0"})
+        for row in (f"| claude | `{name}` | 1.0.0 | 1.10.0 | Updated |", f"| claude | `{name}-build` | 1.0.0 | 1.4.0 | Updated |", "| codex | `@acme/codex-acp` | 1.0.0 | 1.0.0 | Held: Adapter check failed |", "| opencode | `@acme/opencode` | 1.0.0 | 1.0.0 | Current |"):
+            self.assertIn(row, body)
+
+    def test_a_version_that_needs_a_package_younger_than_48_hours_is_left_out(self):
+        name = self.names["claude"]
+        self.publish(name + "-build", "2.0.0", 1)
+        self.publish(name, "1.1.0", 5, {name + "-build": "^1.0.0"})
+        self.publish(name, "1.2.0", 3, {name + "-build": "2.0.0"})
+        body = self.refresh()
+        self.assertIn(f"| claude | `{name}` | 1.0.0 | 1.1.0 | 1.2.0 needs a package younger than 48 hours, so an older version stays |", body)
+
+    def test_the_check_refuses_a_changed_lockfile_without_a_higher_plugin_version(self):
+        git = lambda *arguments: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *arguments], cwd=self.source, check=True, capture_output=True)
+        git("init", "-q")
+        git("add", "-A")
+        git("commit", "-qm", "base")
+        run = subprocess.run
+        installs = []
+        def without_install(arguments, **options):
+            if arguments[0] == "git":
+                return run(arguments, **options)
+            installs.append(arguments[-1])
+        with mock.patch.object(self.script.subprocess, "run", side_effect=without_install):
+            self.script.check(self.source, BUN, "HEAD")
+            self.assertEqual(installs, ["--cpu=x64", "--cpu=arm64"] * 3)
+            lockfile = self.source / "packages/plugin-codex/src/agent.lock"
+            text = lockfile.read_text()
+            lockfile.write_text(text + "\n")
+            with self.assertRaisesRegex(ValueError, "agent.lock changed, so raise the version in packages/plugin-codex/package.json"):
+                self.script.check(self.source, BUN, "HEAD")
+            manifest = self.source / "packages/plugin-codex/package.json"
+            manifest.write_text(manifest.read_text().replace("1.2.9", "1.2.10"))
+            self.script.check(self.source, BUN, "HEAD")
+            lockfile.write_text(re.sub('"sha512-[^"]*"', '"sha1-abc"', text))
+            with self.assertRaisesRegex(ValueError, "with a sha512"):
+                self.script.check(self.source, BUN, "HEAD")
+
+
 ELF = pathlib.Path("/bin/true").read_bytes()
 
 
