@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { report } from "./report";
-import { checksFor, families } from "./matrix";
+import { checksFor, families, core } from "./matrix";
 
 test("all workflows include the new journeys and every proof", () => {
   const ids = families.map(([id]) => id!);
@@ -106,6 +106,7 @@ test("F57 requires a matching checked and reviewed head plus VM cleanup", () => 
 test("core selection uses only focused Paws checks and deduplicates shared suites", () => {
   const vm = checksFor(["F57"], "core");
   expect(vm.proofs).toEqual([]);
+  expect(vm.tests).toContain(".agents/skills/verify-paws/recovery.test.ts");
   expect(vm.tests).toContain("test/issue-vm-start-wait.test.ts");
   expect(vm.tests).toContain("test/issue-vm-enrollment.test.ts");
   expect(vm.tests).not.toContain("test/issue-vm-dispatch.test.ts");
@@ -151,5 +152,15 @@ test("core results require every selected suite and show the decision under test
     });
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("every core row names a unique workflow and runnable tests", () => {
+  const ids = core.map(([id]) => id!);
+  expect(new Set(ids).size).toBe(ids.length);
+  for (const row of core) {
+    expect(row).toHaveLength(3);
+    expect(families.some(([key]) => key === row[0])).toBe(true);
+    expect(checksFor([row[0]!], "core").tests.length).toBeGreaterThan(0);
   }
 });
