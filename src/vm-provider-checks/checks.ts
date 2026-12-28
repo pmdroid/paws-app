@@ -88,7 +88,7 @@ export function createVmProviderChecks(options: VmProviderChecksOptions): VmProv
       if (name.startsWith("network:"))
         return options.networkRevision?.(name.slice("network:".length)) ?? name;
       return vmProviderTokenStatus(options.home, name) === "readable"
-        ? readVmProviderToken(options.home, name, false)
+        ? readVmProviderToken(options.home, name)
         : null;
     };
     await refreshStoredSecrets();

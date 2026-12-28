@@ -24,6 +24,7 @@ import {
   recoverOnStartup,
   saveCheckpoint,
   getRunProfileSteps,
+  saveRunProfileSteps,
 } from "../../src/db";
 import { findOpenQuestion } from "../../src/questions";
 import {
@@ -844,13 +845,8 @@ export async function probeRunnerOrchestration(
                 now: clock.now(),
               })
             ).id;
-            mkdirSync(join(home, "runs", foreignRunId), { recursive: true, mode: 0o700 });
-            writeFileSync(
-              join(home, "runs", foreignRunId, "agent-profile.json"),
-              JSON.stringify(originalProfile),
-              {
-                mode: 0o600,
-              },
+            await db.run((q) =>
+              saveRunProfileSteps(q, foreignRunId, originalProfile as object, clock.now()),
             );
             await setCurrentRun(db, item.id, foreignRunId);
           } else await markRun(db, originalRunId, "active", Date.now());

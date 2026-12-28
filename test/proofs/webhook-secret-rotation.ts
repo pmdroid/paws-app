@@ -26,7 +26,6 @@ export default {
     const body = { zen: "Keep it logically awesome." };
     const payload = JSON.stringify(body);
     let refreshes = 0;
-    await saveGitHubWebhookSecrets(home, { webhookSecret });
     const table = await useDatabaseSecrets(
       {
         ...db,
@@ -38,6 +37,7 @@ export default {
       secretsDir,
       { refreshMs: 60_000 },
     );
+    await saveGitHubWebhookSecrets(home, { webhookSecret });
     const accepted: string[] = [];
     const bodies: unknown[] = [];
     const server = startServer({

@@ -65,7 +65,6 @@ import {
 import { stageBrowserEnabled, stageBrowserPages } from "./stage-browser";
 import { drainPendingSessionMessages } from "../session-controls";
 import { queueWaitingFor } from "./queue-waiting-for";
-import { readLegacyRunProfile } from "./run-profile-backfill";
 import { routeChoiceSteps } from "./route-selection";
 import { numstatLines, routeScopeExceeded } from "./route-scope";
 import {
@@ -489,7 +488,6 @@ import {
   applyWorkCommand,
   type ConfirmedRemoteMerge,
   clearQueueWait,
-  artifactPublicationReadySteps,
   closeoutHeadsStartedSteps,
   enqueueJobOnceSteps,
   enqueueJobSteps,
@@ -4093,8 +4091,6 @@ export class Orchestrator {
       activity.flush();
       const worked = await readTurnSummary(transcript, turnStart, item.id, this.options.journal);
       if (worked) await this.post(item, "thought", worked, `${run.id}:worked:${turnStart}`);
-      if (!(await this.store.run((q) => artifactPublicationReadySteps(q, item.id))))
-        throw new Error("A requested artifact has not been uploaded successfully");
       await this.store.run((q) => saveRunResultSteps(q, run.id, activity.resultBody(), this.now()));
       /* Invariant: A fix turn for pull request comments must reply to each one it was handed
        * before Closeout. Not complete: restart() or ask() has ended the run, or another writer
@@ -7800,16 +7796,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const summary = readString(run.payload, "summary") ?? "Closeout accepted.";
     const policy = await this.commitPolicy(item);
     const stoppedSteps = (q: Q) => this.stoppedSteps(q, item.id);
-    const ready = await this.store.run(function* (q) {
-      return (yield* stoppedSteps(q)) ? null : yield* artifactPublicationReadySteps(q, item.id);
-    });
-    if (ready === null) return { kind: "obsolete" };
-    if (!ready)
-      return {
-        kind: "failed",
-        reason: "artifact_upload",
-        message: "A requested artifact has not been uploaded successfully.",
-      };
+    if (await this.store.run(stoppedSteps)) return { kind: "obsolete" };
     const storedCandidate = this.storedCandidates();
     const candidateHead = storedCandidate
       ? ref
@@ -12139,11 +12126,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private *profileSnapshotSteps(q: Q, runId: string): Steps<ProfileSnapshot | null> {
-    const stored = (yield* getRunProfileSteps(q, runId)) as ProfileSnapshot | null;
-    if (stored) return stored;
-    const legacy = readLegacyRunProfile(this.options.pawsRoot, runId, this.options.journal);
-    if (legacy) yield* insertRunProfileIfMissingSteps(q, runId, legacy, this.now());
-    return legacy as ProfileSnapshot | null;
+    return (yield* getRunProfileSteps(q, runId)) as ProfileSnapshot | null;
   }
 
   private async saveProfileSnapshot(runId: string, snapshot: ProfileSnapshot): Promise<void> {
