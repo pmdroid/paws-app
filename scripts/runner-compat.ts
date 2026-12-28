@@ -3,7 +3,11 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { MINIMUM_RUNNER_VERSION, type RunnerEvent } from "../src/runner-protocol";
+import {
+  MINIMUM_RUNNER_VERSION,
+  RUNNER_TOKEN_HEADER,
+  type RunnerEvent,
+} from "../src/runner-protocol";
 
 type Paws = {
   coordinator: typeof import("../src/runner-coordinator");
@@ -479,6 +483,42 @@ async function revision(ref: string) {
   return `${ref === "." ? "candidate" : ref} (${commit.slice(0, 12)})`;
 }
 
+async function hasRunnerToken(ref: string) {
+  if (ref === ".") return true;
+  const argv = ["git", "grep", "-q", RUNNER_TOKEN_HEADER, `${ref}^{commit}`, "--"];
+  const child = Bun.spawn([...argv, "src/runner-protocol"], { cwd: REPOSITORY, stderr: "pipe" });
+  const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+  if (code > 1) throw new Error(`Can't read ${ref}: ${stderr}`);
+  return code === 0;
+}
+
+/* Why: A runner and a Paws can talk only when both know the runner token. A pair with a release from before it says nothing about the candidate. */
+export async function compatibilityPairs(
+  options: { pawsRef?: string; runnerRef: string; pawsFirst?: boolean },
+  hasToken: (ref: string) => Promise<boolean> = hasRunnerToken,
+) {
+  const { pawsRef, runnerRef, pawsFirst = false } = options;
+  const pairs: { paws: string; runner: string; preDeploy?: boolean }[] = [];
+  const skipped: string[] = [];
+  if (pawsRef) {
+    if (await hasToken(pawsRef))
+      pairs.push({ paws: pawsRef, runner: runnerRef, preDeploy: pawsFirst });
+    else if (pawsFirst)
+      skipped.push(
+        `runner ${runnerRef} against Paws ${pawsRef}: this Paws has no runner tokens yet`,
+      );
+    else
+      throw new Error(
+        `Paws ${pawsRef} is from before runner tokens, so no runner of this release can connect to it. Deploy a Paws with runner tokens first, or name the commit that is about to be deployed.`,
+      );
+    const minimum = `v${MINIMUM_RUNNER_VERSION.join(".")}`;
+    if (await hasToken(minimum)) pairs.push({ paws: ".", runner: minimum });
+    else skipped.push(`runner ${minimum} against this Paws: this runner has no token yet`);
+  }
+  if (!pawsRef || pawsFirst) pairs.push({ paws: ".", runner: runnerRef });
+  return { pairs, skipped };
+}
+
 async function main(args: string[]) {
   const { values } = parseArgs({
     args,
@@ -488,24 +528,18 @@ async function main(args: string[]) {
       "paws-first": { type: "boolean" },
     },
   });
-  const pawsRef = values["paws-ref"];
-  // Why: Runners released before they had tokens can't connect, so a pair with one of them fails.
-  const minimum = `v${MINIMUM_RUNNER_VERSION.join(".")}`;
-  const pairs = [
-    ...(pawsRef
-      ? [
-          { paws: pawsRef, runner: values["runner-ref"] },
-          { paws: ".", runner: minimum },
-        ]
-      : []),
-    ...(!pawsRef || values["paws-first"] ? [{ paws: ".", runner: values["runner-ref"] }] : []),
-  ];
+  const { pairs, skipped } = await compatibilityPairs({
+    pawsRef: values["paws-ref"],
+    runnerRef: values["runner-ref"],
+    pawsFirst: values["paws-first"],
+  });
+  for (const line of skipped) console.log(`SKIP ${line}`);
   const root = mkdtempSync(join(tmpdir(), "paws-runner-compat-"));
   let failed = false;
   try {
     for (const [index, pair] of pairs.entries()) {
       const revisions = { paws: await revision(pair.paws), runner: await revision(pair.runner) };
-      const pawsFirstPreDeploy = Boolean(pawsRef && values["paws-first"]) && index === 0;
+      const pawsFirstPreDeploy = pair.preDeploy ?? false;
       const label = `runner ${revisions.runner} against Paws ${revisions.paws}${pawsFirstPreDeploy ? " (pre-deploy, excluding Closeout output and test permits)" : ""}`;
       const dir = join(root, String(index));
       mkdirSync(dir);
