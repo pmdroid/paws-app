@@ -7,7 +7,6 @@ import {
   MAX_CONFLICT_PRONE_AFTER,
   MAX_CONFLICT_PRONE_DAYS,
   MAX_MERGE_PARALLEL,
-  parseMergeTables,
   type MainMoved,
   type MergeOrder,
 } from "./merge";
@@ -15,9 +14,7 @@ import {
   knownConfigSection,
   readSettingSections,
   readSettingsDefaults,
-  SAVED_SETTINGS_SECTIONS,
-  savedSettingsSections,
-  SETTINGS_SECTIONS,
+  type SETTINGS_SECTIONS,
   tomlSettingSections,
   updateSettingSections,
   type SettingSections,
@@ -26,7 +23,6 @@ import { parseTimeLimitTables, type StoredTimeLimits } from "./time-limits";
 import { assignMemberVmKey, memberVmSection, type VmSizes } from "./member-vm";
 import { assignIssueVmKey, type StoredIssueVmSettings } from "./issue-vm";
 import { parseProjectSkills, type ProjectSkills } from "./skills";
-import { upgradeStoredSettings } from "./retired-settings";
 
 /* Security: Parsed saved settings. No saved settings is empty. Secret values are paths, never the
  * secret itself.
@@ -35,7 +31,6 @@ export type PawsConfigFile = {
   deploymentDefaults: DeploymentDefaults;
   mergeOrder?: MergeOrder;
   mainMoved?: MainMoved;
-  ignoredMergeOverrides?: true;
   mergeParallel?: number;
   conflictProneAfter?: number;
   conflictProneDays?: number;
@@ -74,7 +69,6 @@ export function configFromSections(
   if (skills.length > 0) config.projectSkills = skills;
   const brief = parseBriefTemplates(sections["brief"]);
   if (brief.template !== null) config.briefTemplate = brief.template;
-  Object.assign(config, parseMergeTables(sections["merge"]));
   Object.assign(config, parseTimeLimitTables(sections["time_limits"]));
   return config;
 }
@@ -84,20 +78,11 @@ function isTable(value: unknown): value is Record<string, unknown> {
 }
 
 function assignTable(config: PawsConfigFile, section: string, table: Record<string, unknown>) {
-  if (section === "vm_options") return;
   const values = Object.values(table);
   if (!knownConfigSection(section) && !(values.length > 0 && values.every(isTable)))
     throw new Error(`Saved settings have an unknown section: ${section}`);
-  if (
-    /^(brief|time_limits|item_limits|member_vm|splits|planning|experimental|linear_session)(\.|$)/.test(
-      section,
-    ) ||
-    section.startsWith("vm_sizes.")
-  )
-    return;
+  if (/^(brief|time_limits|item_limits|experimental|linear_session)(\.|$)/.test(section)) return;
   for (const [key, value] of Object.entries(table)) {
-    if (section === "merge" && key.toLowerCase() === "repositories") continue;
-    if (section === "vm_sizes" && key.toLowerCase() === "sizes") continue;
     const nested = `${section}.${/^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key)}`;
     if (isTable(value)) assignTable(config, nested.toLowerCase(), value);
     else if (Array.isArray(value) && value.length > 0 && value.every(isTable))
@@ -106,27 +91,7 @@ function assignTable(config: PawsConfigFile, section: string, table: Record<stri
   }
 }
 
-export function configSettingsSections(text: string): SettingSections {
-  return savedSettingsSections(text, (known) => void parseConfigToml(known));
-}
-
-export const SETTINGS_CONVERSION = {
-  names: SAVED_SETTINGS_SECTIONS,
-  sectionsOf: configSettingsSections,
-  upgrade: upgradeStoredSettings,
-};
-
 type ConfigValue = string | number | boolean | string[];
-
-const RETIRED_MERGE_KEYS = new Set([
-  "review_wait_max_seconds",
-  "ci_fix_attempts",
-  "lanes",
-  "lane",
-  "no_project",
-  "comment_quiet_seconds",
-  "comment_max_wait_seconds",
-]);
 
 function assignConfig(
   config: PawsConfigFile,
@@ -141,9 +106,7 @@ function assignConfig(
     config.findingsGroupingTime = value;
     return;
   }
-  if (section === "github_access") return;
   if (section === "merge") {
-    if (RETIRED_MERGE_KEYS.has(key)) return;
     if (key === "auto_approve_high_risk") config.autoApproveHighRisk = asBoolean(value, at);
     else if (key === "overlap_hold") config.overlapHold = asBoolean(value, at);
     else if (key === "parallel") config.mergeParallel = mergeParallel(value, at);
@@ -161,9 +124,7 @@ function assignConfig(
         "conflict_prone_days",
         MAX_CONFLICT_PRONE_DAYS,
       );
-    else if (key === "order")
-      config.mergeOrder =
-        value === "github-queue" ? "ci-green" : oneOf(MERGE_ORDERS, value, at, "merge.order");
+    else if (key === "order") config.mergeOrder = oneOf(MERGE_ORDERS, value, at, "merge.order");
     else if (key === "main_moved")
       config.mainMoved = oneOf(MAIN_MOVED, value, at, "merge.main_moved");
     else throw new Error(`Saved settings have an unknown key: ${section}.${key}`);
@@ -229,11 +190,7 @@ function updateMemberVmProvidersOff(
 ): Promise<void> {
   return saveSettingsSections(path, (stored) => {
     const saved = configFromSections(stored).vmSizes?.offProviders ?? [];
-    const section = { ...(stored["vm_sizes"] as Record<string, unknown> | undefined) };
-    delete section["off_providers"];
-    const flags = memberVmSection({ offProviders: change(saved) });
-    const next = { ...section, ...flags };
-    return { vm_sizes: Object.keys(next).length ? next : undefined };
+    return { vm_sizes: memberVmSection({ offProviders: change(saved) }) };
   });
 }
 

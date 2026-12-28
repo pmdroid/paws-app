@@ -73,7 +73,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/host-operation`             | Tracking which host operation runs, for the event-loop lag watchdog   |
 | `src/infra-costs`                | The daily issue VM cost ledger, priced by each VM plugin              |
 | `src/model-prices`               | Token prices from models.dev for turns that report no cost            |
-| `src/cost-export`                | Daily Parquet cost exports, S3 settings and run history               |
+| `src/cost-export`                | Daily cost exports, their buttons and the run history                 |
 | `src/install`                    | Agent adapter installation, login and usage probes                    |
 | `src/installer`                  | `paws install secrets`: env file reading and the secrets step         |
 | `src/intake`                     | Delegation intake, dependencies, ordering and repository readiness    |
@@ -90,7 +90,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/onboarding`                 | GitHub setup links                                                    |
 | `src/probe-collector`            | Helper rule suggestions and code task creation                        |
 | `src/plugin-packages`            | Plugin package format: build, check and load a package from outside   |
-| `src/plugin-settings`            | Saved plugin settings: rows, revisions and the move from old places   |
+| `src/plugin-settings`            | Saved plugin settings: rows and revisions                             |
 | `src/process`                    | Owned child processes and process anchors                             |
 | `src/project-context`            | Secret-free text for prompts and notes                                |
 | `src/provisioning`               | Remote VM bootstrap, releases, mise and network setup                 |
@@ -140,7 +140,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/storage-backfill`           | Copying a host's Linear files into shared storage                     |
 | `src/storage-usage`              | Disk use per category under the Paws home, and stored snapshots       |
 | `src/network`                    | Direct networking, private addresses and preview URLs                 |
-| `src/telemetry`                  | OTLP export: settings, header secret and export status                |
+| `src/telemetry`                  | OTLP export: what Paws sends and how the export goes                  |
 | `src/vm-hosts`                   | VM hosts: issue VM size and slots per machine                         |
 | `src/vm-provider-checks`         | VM provider key checks: when they run and the latest result kept      |
 | `src/webhook-body`               | Bounded webhook request bodies and raw signature checks               |

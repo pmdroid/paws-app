@@ -56,9 +56,67 @@ export type CodeHostContext = Readonly<{
 /* Security: Paws checked the sign-in, the admin role and the origin before it calls the plugin. */
 export type HostAdmin = Readonly<{ userId: string; workspaceId: string }>;
 
+/* Invariant: The app that Paws uses at the host. On GitHub: the GitHub App. */
+export type CodeHostApp = {
+  appId: string;
+  clientId: string;
+  privateKeyPem: string;
+  installationId?: string | null;
+};
+
+type SetupStep = Readonly<{ title: string; hint: string }>;
+
+export type RepositoryWithoutAccess = Readonly<{
+  repository: string;
+  /* Invariant: As the host's own pages name them. Empty when the app isn't installed there. */
+  missingPermissions: readonly string[];
+}>;
+
+/* Invariant: How an admin offers the host's repositories to Paws. Paws draws the pages, checks the admin and saves the choice. */
+export interface HostRepositorySetup {
+  text: Readonly<{
+    /* Why: What the host calls its app, such as "GitHub App". */
+    app: string;
+    steps: Readonly<{ connect: SetupStep; repositories: SetupStep }>;
+    /* Security: Where an admin changes the app's permissions. Only on one of the plugin's `hosts`. */
+    permissionsUrl: string;
+  }>;
+  discover(
+    app: CodeHostApp,
+    repositories: readonly string[],
+    signal: AbortSignal,
+  ): Promise<{
+    installationId: string | null;
+    installationUrl: string;
+    installed: boolean;
+    withoutAccess: readonly RepositoryWithoutAccess[];
+  }>;
+  /* Invariant: Null when every repository passed, else the first one that didn't and why. */
+  verify(
+    app: CodeHostApp & { installationId: string },
+    repositories: readonly string[],
+    userToken: string | null,
+    signal: AbortSignal,
+  ): Promise<{ reason: "installation" | "read" | "token"; repository: string } | null>;
+  choices(
+    app: CodeHostApp,
+    userToken: string,
+    selected: string | null,
+    signal: AbortSignal,
+  ): Promise<{
+    installations: { id: string; account: string; missingPermissions: readonly string[] }[];
+    installationId: string | null;
+    repositories: { repository: string; private: boolean }[];
+    missingPermissions: readonly string[];
+  }>;
+}
+
+/* Invariant: A host where people link their own account declares a "connect" and a "run" button with the scope "member", and the member's value `pullRequestsAsMember`. Paws answers them itself, because it keeps the authorization, so the plugin never sees one. */
 export interface CodeHostPlugin extends Partial<PluginActions> {
   definition: PluginDefinition & Readonly<{ kind: "code-host" }>;
   label: string;
+  /* Why: Left out by a host whose repositories an admin can't choose in Paws. */
+  repositorySetup?: HostRepositorySetup;
   /* Invariant: Null means that the address isn't one of the host's own setup pages or callbacks. */
   connect(context: CodeHostContext, request: Request, admin: HostAdmin): Promise<Response | null>;
   disconnect(context: CodeHostContext, connection: HostConnection): Promise<void>;

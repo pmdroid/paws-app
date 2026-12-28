@@ -10,7 +10,6 @@ import {
   readCommit,
   readRef,
   repositoriesRequiringUpToDate,
-  revokeInstallationToken,
   type GitHubBinding,
   type GitHubClient,
 } from "../github";
@@ -132,6 +131,5 @@ export function createGitHubAccess(resolve: (repository: string) => Promise<Inst
         return null;
       }
     },
-    revokeToken: (token: string) => revokeInstallationToken(client(), token),
   };
 }

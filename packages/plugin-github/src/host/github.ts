@@ -14,6 +14,7 @@ import {
 import {
   definePlugin,
   PLUGIN_API_VERSION,
+  pluginSettings,
   type CodeHost,
   type CodeHostPlugin,
 } from "../../../../src/plugins/api";
@@ -28,9 +29,39 @@ import {
 import { gitHubChanges } from "./github-changes";
 import { gitHubHealth } from "./github-health";
 import { gitHubParts } from "./github-parts";
+import { createGitHubRepositorySetup } from "./github-repository-setup";
 import { gitHubRuns } from "./github-runs";
 import { gitHubState, hostChecks } from "./github-state";
 import { gitHubWebhook } from "./github-webhook";
+
+const LINK = { kind: "connect", scope: "member" } as const;
+const CREDIT =
+  "Paws then names you in public, with your GitHub name and login, on the commits and pull requests of work that you start.";
+
+const settings = pluginSettings({
+  schemaVersion: 1,
+  scope: "workspace",
+  values: z.strictObject({
+    pullRequestsAsMember: z.boolean().default(false).meta({
+      title: "Open pull requests as me",
+      description:
+        "Paws keeps your GitHub authorization for it. Save this before you link your account, or link it again.",
+      scope: "member",
+    }),
+  }),
+  actions: [
+    { ...LINK, id: "link", label: "Link GitHub account", when: "disconnected", confirm: CREDIT },
+    { ...LINK, id: "relink", label: "Link again", when: "connected", confirm: CREDIT },
+    {
+      id: "unlink",
+      label: "Unlink GitHub account",
+      kind: "run",
+      scope: "member",
+      when: "connected",
+      confirm: "Paws stops naming you on commits and pull requests, and opens none as you.",
+    },
+  ],
+});
 
 const definition = definePlugin({
   kind: "code-host",
@@ -38,6 +69,8 @@ const definition = definePlugin({
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.2.0",
   needs: [],
+  hosts: ["github.com"],
+  settings,
 });
 
 const repositorySchema = z.object({ default_branch: z.string() });
@@ -58,6 +91,9 @@ export function createGitHubCodeHost(
   return {
     definition,
     label: "GitHub",
+    repositorySetup: createGitHubRepositorySetup(),
+    // Security: Paws answers the buttons for a person's account, so their authorization never gets here.
+    runAction: async () => ({ kind: "message", text: "Paws links GitHub accounts itself." }),
     connect: async (_context, request) => (await options.setup?.(request)) ?? null,
     webhook: gitHubWebhook,
     disconnect: (context, connection) => context.connections.remove(connection.id),

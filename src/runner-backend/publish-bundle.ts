@@ -33,7 +33,7 @@ import {
 } from "../runner-bundles";
 import {
   RunnerResultSchema,
-  StoredRunnerCommandSchema,
+  RunnerCommandSchema,
   type RunPublication,
   savedRunnerCommand,
 } from "../runner-protocol";
@@ -81,7 +81,7 @@ function* currentRunSteps(q: Q, receipt: RunReceipt, scope: RunScope, at: number
     return null;
   const envelope = yield* runnerCommandEnvelopeSteps(q, receipt.commandId);
   if (envelope === null) return null;
-  const command = StoredRunnerCommandSchema.parse(savedRunnerCommand(envelope));
+  const command = RunnerCommandSchema.parse(savedRunnerCommand(envelope));
   if (command.type !== "run") return null;
   yield* scope(q, receipt.runId, work.workspaceId);
   const startedAt = item.checkpoint?.baseSha;

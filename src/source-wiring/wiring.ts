@@ -25,7 +25,12 @@ import {
   type IssueIntake,
   type IssueIntakeHandlers,
 } from "../issue-intake";
-import { createIssueSources, type IssueSourceSecrets } from "../issue-sources";
+import {
+  configOf,
+  createIssueSources,
+  sourceSettingsSteps,
+  type IssueSourceSecrets,
+} from "../issue-sources";
 import type { RunnerReleases, RunningDeploy } from "../intake";
 import { createSourceWebhookRoute } from "./webhook";
 import { defaultRecorder } from "../metrics";
@@ -177,14 +182,22 @@ export async function createSourceWiring(options: SourceWiringOptions) {
             },
             issueHistory: (instance, issueId) =>
               store.run((q) => sourceIssueHistorySteps(q, instance, issueId)),
-            webhookConfigs: (workspaceId) =>
+            webhookConfigs: (only) =>
               store.run(function* (q) {
-                const installs = yield* issueSourceInstallsSteps(q, workspaceId ?? null, source);
-                return new Map(
-                  installs
-                    .filter((row) => row.state === "connected" && row.revokedAt === null)
-                    .map((row) => [row.id, row.config]),
-                );
+                const installs = yield* issueSourceInstallsSteps(q, only ?? null, source);
+                const configs = new Map<string, unknown>();
+                for (const { id, state, revokedAt, workspaceId } of installs) {
+                  const plugin = allIssueSources.find(
+                    ({ definition }) => definition.name === source,
+                  );
+                  if (state !== "connected" || revokedAt !== null || !plugin) continue;
+                  const { open } = installSecrets;
+                  configs.set(
+                    id,
+                    configOf(yield* sourceSettingsSteps(q, plugin.definition, workspaceId, open)),
+                  );
+                }
+                return configs;
               }),
             mirrorQuestions: () => store.run(linearQuestionMirrorSteps),
             activityDetail: (kind, key) =>

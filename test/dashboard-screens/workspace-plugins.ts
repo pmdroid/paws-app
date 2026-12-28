@@ -3,7 +3,17 @@ import { boatVmDefinition } from "../../packages/plugin-boat/src/plugin";
 import { exeDevVmDefinition } from "../../packages/plugin-exe-dev/src/plugin";
 import { hetznerVmDefinition } from "../../packages/plugin-hetzner/src/plugin";
 import { tailscaleDefinition } from "../../packages/plugin-tailscale/src/plugin";
-import type { PluginSettingsDeclaration } from "../../src/plugins";
+import { parquetExporter } from "../../packages/plugin-cost-export/src/plugin";
+import { jiraIssueSourceDefinition } from "../../packages/plugin-jira/src/plugin";
+import { linearSourceDefinition } from "../../packages/plugin-linear/src/linear/source";
+import mcp from "../../packages/plugin-mcp/src/plugin";
+import { settings as openTelemetry } from "../../packages/plugin-opentelemetry/src/settings";
+import {
+  createFakeSettingsPlugin,
+  settingsPart,
+  type PluginDefinition,
+  type PluginSettingsDeclaration,
+} from "../../src/plugins";
 import { pluginEntry, SCREEN_NOW, statusApi, type Screen } from "./screen";
 
 const PACKAGES = "/api/settings/plugin-packages";
@@ -116,25 +126,179 @@ const sample = {
     repoOverrideKeys: ["count"],
   },
 } as const;
-const connected = (settings: PluginSettingsDeclaration, version: number) => ({
+const withKeys = (settings: PluginSettingsDeclaration, version: number) => ({
   canCheck: true,
   bindings: (settings.secrets ?? []).map(({ id, label, help }) => ({ id, label, help, version })),
 });
 const boatEntry = pluginEntry(
   { id: "boat", label: "Boat", settings: boatVmDefinition.settings! },
-  { ...connected(boatVmDefinition.settings!, 1), workspace: { snapshot: "runner-base-12" } },
+  { ...withKeys(boatVmDefinition.settings!, 1), workspace: { snapshot: "runner-base-12" } },
 );
 const exeDevEntry = pluginEntry(
   { id: "exe-dev", label: "exe.dev", settings: exeDevVmDefinition.settings! },
-  connected(exeDevVmDefinition.settings!, 0),
+  withKeys(exeDevVmDefinition.settings!, 0),
 );
 const tailscaleEntry = pluginEntry(
   { id: "tailscale", label: "Tailscale", settings: tailscaleDefinition.settings! },
-  { ...connected(tailscaleDefinition.settings!, 1), id: "network:tailscale" },
+  { ...withKeys(tailscaleDefinition.settings!, 1), id: "network:tailscale" },
 );
 const hetznerEntry = pluginEntry(
   { id: "hetzner", label: "Hetzner Cloud", settings: hetznerVmDefinition.settings! },
   { secrets: hetznerVmDefinition.settings!.secrets },
+);
+/* Why: Draws a tracker's own page and its member's part under Connections from what its plugin declares. */
+function trackerEntry(
+  { name, settings }: PluginDefinition,
+  label: string,
+  own: {
+    workspace: Record<string, unknown>;
+    saved: readonly string[];
+    facts: { name: string; text: string }[];
+    webhook: string;
+    connected: boolean;
+    linked: boolean;
+  },
+) {
+  const { actions = [], secrets = [], copy = [], links = [] } = settings!;
+  const buttons = (member: boolean, connected: boolean) =>
+    actions.filter(
+      ({ scope, when }) =>
+        (scope === "member") === member && when !== (connected ? "disconnected" : "connected"),
+    );
+  const addresses = {
+    "webhook-url": own.webhook,
+    "callback-url": `https://paws.example.com/api/settings/issue-sources/${name}/callback`,
+  };
+  return pluginEntry(
+    { id: name, label, settings: settingsPart(settings!, "workspace") },
+    {
+      id: `issue-provider:${name}`,
+      workspace: own.workspace,
+      status: { connected: own.connected, facts: own.facts },
+      bindings: secrets.map((slot) => ({ ...slot, version: own.saved.includes(slot.id) ? 1 : 0 })),
+      actions: buttons(false, own.connected),
+      links,
+      copy: copy.map((entry) => ({ ...entry, value: addresses[entry.id] })),
+      member: {
+        ...settingsPart(settings!, "member"),
+        revision: 0,
+        values: {},
+        status: { connected: own.linked, facts: [] },
+        actions: buttons(true, own.linked),
+      },
+    },
+  );
+}
+export const linearEntry = trackerEntry(linearSourceDefinition, "Linear", {
+  workspace: { clientId: "paws-example", webhooks: true },
+  saved: ["clientSecret", "webhookSecret"],
+  facts: [{ name: "Account", text: "Acme" }],
+  webhook: "https://paws.example.com/webhooks/issues/linear",
+  connected: true,
+  linked: true,
+});
+export const jiraEntry = trackerEntry(jiraIssueSourceDefinition, "Jira", {
+  workspace: { site: "acme", email: "paws@example.com", startLabel: "paws", projects: "PLT, PRD" },
+  saved: ["apiToken"],
+  facts: [{ name: "Problem", text: "Jira could not connect: Jira refused the API token." }],
+  webhook: "https://paws.example.com/webhooks/issues/jira",
+  connected: false,
+  linked: false,
+});
+const exportEntry = pluginEntry(
+  { id: "parquet", label: "Cost export", settings: parquetExporter.definition.settings! },
+  {
+    id: "exporter:parquet",
+    workspace: { enabled: true, days: 7 },
+    actions: parquetExporter.definition.settings!.actions,
+    status: {
+      facts: [
+        { name: "Daily, 2026-10-08", text: "Succeeded, 214 rows in 2 files" },
+        { name: "Run now, 2026-10-01 to 2026-10-07", text: "Failed: Access denied" },
+      ],
+    },
+  },
+);
+const openTelemetryEntry = pluginEntry(
+  { id: "opentelemetry", label: "OpenTelemetry", settings: openTelemetry },
+  {
+    id: "exporter:opentelemetry",
+    workspace: { enabled: true, endpoint: "https://otel.example.com", environment: "production" },
+    bindings: openTelemetry.secrets!.map((slot) => ({ ...slot, version: 1 })),
+    actions: openTelemetry.actions,
+    presets: openTelemetry.presets,
+    status: {
+      facts: [
+        { name: "Metrics", text: "Last sent at 2026-10-09T22:14:00.000Z" },
+        { name: "Alerts and item updates", text: "Nothing sent yet" },
+      ],
+    },
+  },
+);
+const server = {
+  url: "https://notes.acme.example/mcp",
+  tools: ["search", "read_note"],
+  roles: ["implementer", "reviewer"],
+};
+const mcpEntry = pluginEntry(
+  { id: "mcp", label: "MCP servers", settings: mcp().definition.settings! },
+  {
+    id: "agent-tool:mcp",
+    workspace: {
+      servers: [
+        { ...server, id: "notes" },
+        { ...server, id: "wiki", url: "https://wiki.acme.example/mcp", tools: ["search"] },
+      ],
+    },
+    bindings: ["notes", "wiki"].map((id, version) => ({
+      id: `server-${id}`,
+      label: `${id} API key`,
+      help: "Paste a key or an op:// reference.",
+      version,
+    })),
+    canCheck: true,
+  },
+);
+const settings = createFakeSettingsPlugin("beacon").definition.settings!;
+const buttons = (scope: "workspace" | "member", hidden: "connected" | "disconnected") =>
+  settings.actions!.filter(
+    (action) => (action.scope ?? "workspace") === scope && action.when !== hidden,
+  );
+/* Why: Uses every part that a plugin can declare, on its own page and under Connections. */
+export const beacon = pluginEntry(
+  { id: "beacon", label: "Beacon", settings: settingsPart(settings, "workspace") },
+  {
+    id: "event-source:beacon",
+    workspace: { region: "eu", team: "design" },
+    status: { connected: true, facts: [{ name: "Workspace", text: "Acme" }] },
+    bindings: settings.secrets!.map(({ id, label, input }, index) => ({
+      id,
+      label,
+      input,
+      version: index === 0 ? 1 : 0,
+    })),
+    actions: buttons("workspace", "disconnected"),
+    presets: settings.presets,
+    links: settings.links,
+    copy: [
+      { ...settings.copy![0], value: "https://paws.example/webhooks/events/workspace/beacon" },
+      { ...settings.copy![1], value: null },
+    ],
+    member: {
+      ...settingsPart(settings, "member"),
+      revision: 1,
+      values: { nickname: "Aisha" },
+      status: { connected: false, facts: [] },
+      actions: buttons("member", "connected"),
+    },
+    repository: {
+      ...settingsPart(settings, "repository"),
+      rows: [
+        { repository: "acme/platform", revision: 1, values: { label: "ready", branch: "next" } },
+        { repository: "acme/web", revision: 0, values: {} },
+      ],
+    },
+  },
 );
 const FOLDER = {
   schemaVersion: 1,
@@ -205,6 +369,12 @@ const list = {
     exeDevEntry,
     hetznerEntry,
     tailscaleEntry,
+    linearEntry,
+    jiraEntry,
+    exportEntry,
+    mcpEntry,
+    openTelemetryEntry,
+    beacon,
     ...listed,
   ],
 };
@@ -241,9 +411,21 @@ const member = {
   [LIST]: {
     ...list,
     admin: false,
-    entries: list.entries.map((plugin) => ({ ...plugin, canEdit: false, reason: undefined })),
+    entries: list.entries.map((plugin) => ({
+      ...plugin,
+      canEdit: false,
+      reason: undefined,
+      ...((plugin === beacon || plugin === linearEntry || plugin === jiraEntry) && {
+        status: undefined,
+        copy: [],
+        actions:
+          plugin === beacon ? settings.actions!.filter((action) => action.adminOnly === false) : [],
+      }),
+    })),
   },
 };
+const trackerPageOf = (name: string) => `${path}/issue-provider/${name}`;
+const beaconPage = `${path}/event-source/beacon`;
 const pageOf = (name: string) => `${path}/vm-provider/${name}`;
 
 const manage = async (page: Page) => {
@@ -394,6 +576,20 @@ export default [
     api,
   },
   {
+    name: "workspace-plugin-cost-export",
+    path: `${path}/exporter/parquet`,
+    widths: [1440, 390],
+    ready: '#plugin-page [aria-label="Days for Run now"]',
+    api,
+  },
+  {
+    name: "workspace-plugin-mcp",
+    path: `${path}/agent-tool/mcp`,
+    widths: [1440, 390],
+    ready: "#plugin-page section[aria-label=Secrets]",
+    api,
+  },
+  {
     name: "workspace-plugin-boat",
     path: pageOf("boat"),
     widths: [1440, 390],
@@ -438,5 +634,74 @@ export default [
     widths: [1440, 390],
     ready: "#plugin-page [aria-label=Location]",
     api,
+  },
+  {
+    name: "workspace-plugin-linear",
+    path: trackerPageOf("linear"),
+    widths: [1440, 390],
+    ready: "#plugin-page [aria-label='OAuth client ID']",
+    api,
+  },
+  {
+    name: "workspace-plugin-jira",
+    path: trackerPageOf("jira"),
+    widths: [1440, 390],
+    ready: "#plugin-page [aria-label='Jira site']",
+    api,
+  },
+  {
+    name: "workspace-plugin-linear-member",
+    path: trackerPageOf("linear"),
+    ready: "[data-plugin-value=clientId]",
+    api: member,
+  },
+  {
+    name: "workspace-plugin-opentelemetry",
+    path: `${path}/exporter/opentelemetry`,
+    widths: [1440, 390],
+    ready: "#plugin-page [aria-label=Address]",
+    api,
+  },
+  {
+    name: "workspace-plugin-parts",
+    path: beaconPage,
+    widths: [1440, 1024, 390],
+    ready: "#plugin-page [aria-label=Region]",
+    api,
+  },
+  {
+    name: "workspace-plugin-preset",
+    path: beaconPage,
+    ready: "#plugin-page [aria-label=Region]",
+    api,
+    async act(tab) {
+      await tab.getByLabel("Fill in for …").selectOption("us");
+      await tab.getByRole("button", { name: "Save settings" }).scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "workspace-plugin-repositories",
+    path: beaconPage,
+    widths: [1440, 390],
+    ready: "#plugin-page [aria-label=Region]",
+    api,
+    async act(tab) {
+      await tab.getByRole("button", { name: "Edit acme/platform" }).click();
+      await tab.getByRole("button", { name: "Cancel" }).scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "workspace-plugin-confirm",
+    path: beaconPage,
+    ready: "#plugin-page [aria-label=Region]",
+    api,
+    act: (tab) => tab.getByRole("button", { name: "Disconnect" }).click(),
+  },
+  {
+    name: "workspace-plugin-parts-member",
+    path: beaconPage,
+    widths: [1440, 390],
+    ready: "[data-plugin-value=region]",
+    api: member,
   },
 ] satisfies Screen[];

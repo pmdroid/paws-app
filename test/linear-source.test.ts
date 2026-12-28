@@ -276,7 +276,7 @@ function delivery(
 }
 
 describe("Linear source settings", () => {
-  test("only Integrations supplies the OAuth client and signing secret", () => {
+  test("only the saved settings supply the OAuth client and signing secret", () => {
     const settings = linearSourceSettings(
       { ...CONFIG, team: "SAVED", webhooks: false },
       {
@@ -415,7 +415,7 @@ describe("Linear source connect flow", () => {
     const source = sourceWith(linear);
     await expect(
       source.start(contextOf({}), { callbackUrl: CALLBACK, state: "state" }),
-    ).rejects.toThrow("Save the Linear OAuth client ID and secret in Integrations first");
+    ).rejects.toThrow("Save the Linear OAuth client ID and secret first");
     const context = contextOf();
     await source.start(context, { callbackUrl: CALLBACK, state: "state" });
     await expect(
@@ -879,9 +879,9 @@ describe("Linear source in the source host", () => {
       });
       expect(await delegate(1)).toHaveLength(1);
       await linkAccount();
-      const [listing] = await host.list("workspace");
-      expect(listing!.webhookUrl).toEndWith("/webhooks/issues/linear");
-      expect(await delegate(2, listing!.webhookUrl!)).toContainEqual({
+      const shown = await host.addresses("workspace", "linear", "https://paws.example.test");
+      expect(shown["webhook-url"]).toEndWith("/webhooks/issues/linear");
+      expect(await delegate(2, shown["webhook-url"]!)).toContainEqual({
         key: "ENG-1",
         owner: "ada",
       });

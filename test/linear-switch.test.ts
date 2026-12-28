@@ -1,12 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
-import {
-  getWorkItemSteps,
-  openOldPathLinearItemsSteps,
-  setSyncCursor,
-  syncCursor,
-  type Db,
-} from "../src/db";
+import { getWorkItemSteps, setSyncCursor, syncCursor, type Db } from "../src/db";
 import { createSourceWebhookRoute } from "../src/source-wiring";
 import { receiver } from "./source-context";
 import { startWorkFromIssue } from "../src/work-start";
@@ -106,19 +100,6 @@ test("/webhooks/linear refuses an unsigned delivery and waits while the plugin c
   expect((await handle(delivery(session))).status).toBe(503);
   ready = true;
   expect((await handle(delivery(session))).status).toBe(200);
-});
-
-test("open work that the old Linear path started is named, and finished or plugin work is not", async () => {
-  const db = await store();
-  await sqlRun(
-    db,
-    `INSERT INTO work_item (id, delegation_id, linear_issue_id, linear_identifier, issue_instance, title, state, branch_name, position, created_at)
-     VALUES ('old-open', 'd-1', 'issue-1', 'PAS-1', NULL, 'Old open', 'running', 'paws/pas-1', 0, 1),
-            ('old-done', 'd-2', 'issue-2', 'PAS-2', NULL, 'Old done', 'merged', 'paws/pas-2', 1, 2),
-            ('plugin', 'd-3', 'issue-3', 'PAS-3', 'linear', 'Plugin', 'running', 'paws/pas-3', 2, 3),
-            ('native', 'd-4', NULL, NULL, NULL, 'Native', 'running', 'paws/native', 3, 4)`,
-  );
-  expect(await db.run((q) => openOldPathLinearItemsSteps(q, 10))).toEqual(["PAS-1"]);
 });
 
 test("a start request becomes started work with the issue as its source, once per key", async () => {

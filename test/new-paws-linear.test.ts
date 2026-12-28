@@ -8,6 +8,7 @@ import { runPluginCli } from "../src/plugin-packages";
 import { createAdminLink, WORKSPACE_COOKIE } from "../src/workspace";
 import { tempHome } from "./helpers";
 import { packagedPlugin } from "./packaged-plugin";
+import { trackerPage } from "./trackers";
 
 const ORIGIN = "https://paws.example";
 const PACKAGE = join(import.meta.dir, "../packages/plugin-linear");
@@ -20,7 +21,6 @@ afterEach(async () => {
 
 type Answer = Readonly<{
   csrfToken: string;
-  redirect: string;
   sources: { source: string; state: string }[];
 }>;
 
@@ -124,15 +124,16 @@ async function start(home: string, env: Record<string, string> = {}) {
       const { sources } = await json("/api/settings/issue-sources", cookie);
       return sources.filter((s) => s.source === "linear");
     },
-    async tracker(cookie: string, action: string, method = "POST", body: unknown = {}) {
-      const { csrfToken } = await json("/api/auth/session", cookie);
-      const response = await send(`/api/settings/issue-sources/linear/${action}`, cookie, {
-        method,
-        headers: { origin: ORIGIN, "x-paws-csrf": csrfToken, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      return (await response.json()) as Answer;
-    },
+    linear: (cookie: string) =>
+      trackerPage("linear", async (method, path, body) => {
+        const { csrfToken } = await json("/api/auth/session", cookie);
+        const response = await send(path, cookie, {
+          method,
+          headers: { origin: ORIGIN, "x-paws-csrf": csrfToken, "content-type": "application/json" },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+        return { status: response.status, text: await response.text() };
+      }),
     async stop() {
       running.splice(running.indexOf(paws), 1);
       await paws.stop();
@@ -177,11 +178,9 @@ test("a new Paws opens without Linear, installs it from a file and connects it",
   await installFromFile(home);
   paws = await start(home);
   expect(await paws.trackers(cookie)).toMatchObject([{ state: "disconnected" }]);
-  await paws.tracker(cookie, "settings", "PUT", {
-    config: { clientId: "client", clientSecret: "fake-secret", webhookSecret: "fake-webhook" },
-  });
-  const { redirect } = await paws.tracker(cookie, "connect");
-  const authorize = new URL(redirect);
+  const secrets = { clientSecret: "fake-secret", webhookSecret: "fake-webhook" };
+  await paws.linear(cookie).save({ clientId: "client" }, secrets);
+  const authorize = new URL((await paws.linear(cookie).result("connect")).url);
   expect(authorize.host).toBe("linear.app");
 
   // Why: Nobody finishes the connect. A restart without any sign-in setting still opens with GitHub.
@@ -191,20 +190,26 @@ test("a new Paws opens without Linear, installs it from a file and connects it",
   expect(await paws.session(await paws.signIn())).toMatchObject({ role: "admin" });
   expect(await paws.session(await paws.adminLink())).toMatchObject({ role: "admin" });
 
-  const again = new URL((await paws.tracker(cookie, "connect")).redirect);
+  const again = new URL((await paws.linear(cookie).result("connect")).url);
   const state = again.searchParams.get("state");
   const callback = new URL(again.searchParams.get("redirect_uri")!);
+  // Security: Someone who signed out since then doesn't connect anything.
+  const signedOut = await paws.send(`${callback.pathname}?state=${state}&code=fixture`);
+  expect(signedOut.status).toBe(401);
+  expect((await paws.linear(cookie).entry()).status?.connected).toBe(false);
   const done = await paws.send(`${callback.pathname}?state=${state}&code=fixture`, cookie);
-  expect(done.headers.get("location")).toContain("connect=connected");
+  expect(done.headers.get("location")).toBe("/dashboard/workspace/plugins/issue-provider/linear");
+  expect((await paws.linear(cookie).entry()).status?.connected).toBe(true);
   await paws.stop();
 
   paws = await start(home, { PAWS_WEBHOOKS: "1" });
-  const member = new URL((await paws.tracker(cookie, "link")).redirect);
+  const member = new URL((await paws.linear(cookie).result("link")).url);
   const linked = await paws.send(
     `${callback.pathname}?state=${member.searchParams.get("state")}&code=person`,
     cookie,
   );
-  expect(linked.headers.get("location")).toContain("tracker=linked");
+  expect(linked.headers.get("location")).toBe("/dashboard/settings/connections");
+  expect((await paws.linear(cookie).entry()).member.status?.connected).toBe(true);
   const body = JSON.stringify({
     type: "User",
     action: "remove",
@@ -227,10 +232,10 @@ test("a new Paws opens without Linear, installs it from a file and connects it",
   expect(await paws.trackers(cookie)).toMatchObject([{ state: "connected" }]);
   for (const path of ["/auth/linear", "/auth/linear/callback", "/auth/linear/install/callback"])
     expect((await paws.send(path)).status).toBe(404);
-  await paws.tracker(cookie, "disconnect");
+  await paws.linear(cookie).press("disconnect");
   expect(await paws.trackers(cookie)).toMatchObject([{ state: "disconnected" }]);
   expect(await paws.session(cookie)).toMatchObject({ role: "admin" });
-  const reconnect = new URL((await paws.tracker(cookie, "connect")).redirect);
+  const reconnect = new URL((await paws.linear(cookie).result("connect")).url);
   const newState = reconnect.searchParams.get("state");
   await paws.send(`${callback.pathname}?state=${newState}&code=fixture`, cookie);
   expect(await paws.trackers(cookie)).toMatchObject([{ state: "connected" }]);

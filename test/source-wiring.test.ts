@@ -34,6 +34,7 @@ import { projectLeadId } from "../src/scheduler";
 import { sessionPageActs } from "../src/session-mirror";
 import { createSourceWiring } from "../src/source-wiring";
 import { tempStore } from "./pglite";
+import { saveTracker } from "./trackers";
 import { seed } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
 
@@ -126,7 +127,13 @@ async function connected() {
   issueIntake.start();
   await sessionMirror.start();
 
-  expect((await issueSources.saveSettings("workspace", NAME, { site: "acme" })).ok).toBe(true);
+  expect(
+    (
+      await saveTracker(store.db, issueSources, (_name, value) => value, "workspace", NAME, {
+        site: "acme",
+      })
+    ).ok,
+  ).toBe(true);
   source.grants.set("code", {
     account: { id: "acct", name: "Acme" },
     actor: { id: "actor-admin" },

@@ -1,5 +1,4 @@
 import {
-  CODE_CHANGES_ONLY,
   CODE_NEEDS_REPOSITORY,
   isLocalRepository,
   isTerminalWorkItemState,
@@ -343,7 +342,6 @@ export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkRes
   const { start } = saved;
   if (input.expectedVersion !== undefined && input.expectedVersion !== start.version)
     return refuse("changed", "The work changed after you looked at it. Check it again first.");
-  if (start.withoutCode) return refuse("not_proposed", CODE_CHANGES_ONLY);
   const checked = yield* repositoryCheckSteps(q, input.actor.workspaceId, start.repository);
   if (!checked.ok) return checked;
   const now = input.now ?? Date.now();

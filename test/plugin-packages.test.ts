@@ -78,7 +78,7 @@ describe("plugin packages", () => {
     const folder = sample();
     writeFileSync(
       join(folder, "src/index.ts"),
-      `const settings = { schemaVersion: 1, scope: "workspace", schema: { type: "object", properties: { folder: { type: "string", title: "Folder" } }, additionalProperties: false }, defaults: { folder: "costs" }, repoOverrideKeys: [], secrets: [] };
+      `const settings = { schemaVersion: 1, scope: "workspace", schema: { type: "object", properties: { enabled: { type: "boolean", title: "Export" }, folder: { type: "string", title: "Folder" } }, additionalProperties: false }, defaults: { folder: "costs" }, repoOverrideKeys: [], secrets: [] };
 export default () => ({ costs: { extension: "csv", export() {} }, definition: { kind: "exporter", name: "files", apiVersion: 1, implementationVersion: "1.2.0", needs: [], settings } });`,
     );
     expect(await paws("build", folder)).toMatchObject({ code: 0 });
@@ -92,7 +92,7 @@ export default () => ({ costs: { extension: "csv", export() {} }, definition: { 
 
   test("a package carries the licenses of the libraries it bundles", async () => {
     const folder = sample();
-    const entry = `export default () => ({ costs: { extension: "csv", export() {} }, definition: { kind: "exporter", name: "colors", apiVersion: 1, implementationVersion: "1.2.0", needs: [] } });`;
+    const entry = `export default () => ({ monitoring: { open() {}, check() {} }, definition: { kind: "exporter", name: "colors", apiVersion: 1, implementationVersion: "1.2.0", needs: [] } });`;
     const library = join(folder, "node_modules/@acme/colors");
     mkdirSync(library, { recursive: true });
     writeFileSync(join(library, "index.js"), "export const red = () => 'red';");
@@ -211,7 +211,7 @@ export default () => ({ costs: { extension: "csv", export() {} }, definition: { 
     const source = (hosts: string[], rest = "") =>
       writeFileSync(
         join(folder, "src/index.ts"),
-        `export default () => ({ costs: { extension: "csv", export() {} }${rest}, definition: { kind: "exporter", name: "colors", apiVersion: 1, implementationVersion: "1.2.0", needs: [], hosts: ${JSON.stringify(hosts)}, settings: { schemaVersion: 1, scope: "workspace", schema: { type: "object", properties: {} }, actions: [{ id: "test", label: "Test", kind: "check" }] } } });`,
+        `export default () => ({ costs: { extension: "csv", export() {} }${rest}, definition: { kind: "exporter", name: "colors", apiVersion: 1, implementationVersion: "1.2.0", needs: [], hosts: ${JSON.stringify(hosts)}, settings: { schemaVersion: 1, scope: "workspace", schema: { type: "object", properties: { enabled: { type: "boolean", title: "Export" } } }, actions: [{ id: "test", label: "Test", kind: "check" }] } } });`,
       );
     source(["app.sample.example"]);
     expect((await paws("build", folder)).text).toContain("runAction");
@@ -237,7 +237,7 @@ export default () => ({ costs: { extension: "csv", export() {} }, definition: { 
     const write = (folder: string, name: string, rest: string, kind = "issue-provider") =>
       writeFileSync(
         join(folder, "src/index.ts"),
-        `export default () => ({ definition: { kind: "${kind}", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: []${kind === "issue-provider" ? ", configSchema: true" : ""} }${rest} });`,
+        `export default () => ({ definition: { kind: "${kind}", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: [] }${rest} });`,
       );
     const reserved = sample();
     write(
@@ -256,10 +256,10 @@ export default () => ({ costs: { extension: "csv", export() {} }, definition: { 
     );
     write(incomplete, "half", ', costs: { extension: "../csv" }', "exporter");
     expect((await paws("build", incomplete)).text).toContain(
-      "Missing: costs.export, costs.extension.",
+      'Missing: costs.export, costs.extension, the setting "enabled".',
     );
-    write(incomplete, "half", ", monitoring: { open() {} }", "exporter");
-    expect((await paws("build", incomplete)).text).toContain("Missing: monitoring.check.");
+    write(incomplete, "half", ", monitoring: {}", "exporter");
+    expect((await paws("build", incomplete)).text).toContain("Missing: monitoring.open.");
     write(incomplete, "half", "", "exporter");
     expect((await paws("build", incomplete)).text).toContain("Missing: costs or monitoring.");
 
@@ -277,7 +277,7 @@ export default () => ({ costs: { extension: "csv", export() {} }, definition: { 
         join(folder, "src/index.ts"),
         `import { z } from "zod";
 import { pluginSettings } from "../../../../src/plugins/api";
-const values = z.strictObject({ folder: z.string()${rule}.meta({ title: "Folder" }) });
+const values = z.strictObject({ enabled: z.boolean().meta({ title: "Export" }), folder: z.string()${rule}.meta({ title: "Folder" }) });
 const settings = pluginSettings({ schemaVersion: 1, scope: "workspace", values });
 export default () => ({ costs: { extension: "csv", export() {} }, definition: { kind: "exporter", name: "files", apiVersion: 1, implementationVersion: "1.2.0", needs: [], settings } });`,
       );

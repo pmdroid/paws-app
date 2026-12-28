@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { withoutForeignKeys } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
-import { updateSetting, type Db } from "../db";
-import { definePlugin, type PluginDefinition } from "../plugins";
+import type { Db } from "../db";
+import { definePlugin } from "../plugins";
 import {
-  pluginSettingsRowSteps,
   readPluginSettingsSteps,
   savePluginSettingsSteps,
   startupPluginSettingsSteps,
@@ -43,8 +42,8 @@ const cloud = definePlugin({
     fields: [{ id: "test", label: "Test", scope: "installation" }],
   },
 });
-const read = (workspaceId: string | null, definition: PluginDefinition = cloud) =>
-  db.run((q) => readPluginSettingsSteps(q, { definition, workspaceId }));
+const read = (workspaceId: string | null) =>
+  db.run((q) => readPluginSettingsSteps(q, { definition: cloud, workspaceId }));
 const save = (values: PluginValues, workspaceId: string | null, expectedRevision?: number) =>
   db.transaction((q) =>
     savePluginSettingsSteps(q, {
@@ -55,19 +54,6 @@ const save = (values: PluginValues, workspaceId: string | null, expectedRevision
       next: (current) => ({ ...current, ...values }),
     }),
   );
-
-test("a plugin that was removed finds its own values again, and nothing else changes them", async () => {
-  await save({ zone: "north", test: true }, "one", 0);
-  const row = () => db.run((q) => pluginSettingsRowSteps(q, "vm-provider:cloud", "one"));
-  const before = await row();
-  // Why: Paws doesn't know which settings a missing plugin has, so its row stays as it is.
-  expect(before.values).toMatchObject({ zone: "north" });
-  await updateSetting(db, "plugin-configuration.v1:one", () =>
-    JSON.stringify({ revision: 4, values: { "vm-provider:cloud": { count: 2 } } }),
-  );
-  expect(await row()).toEqual(before);
-  expect(await read("one")).toEqual({ revision: 2, values: { test: true, zone: "north" } });
-});
 
 test("a form opened before another admin's save is refused, also when only a shared value changed", async () => {
   await save({ zone: "north", test: true }, "one", 0);

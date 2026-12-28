@@ -1,16 +1,10 @@
-import { attachTestWork, postedTexts, type TestIssue } from "./start-work";
+import { attachTestWork, type TestIssue } from "./start-work";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { runAgent, type RunAgentResult } from "../src/acp";
-import {
-  CODE_CHANGES_ONLY,
-  JOB_KIND,
-  repositoryIdOf,
-  RunnerCapacityWait,
-  type Clock,
-} from "../src/core";
+import { JOB_KIND, repositoryIdOf, RunnerCapacityWait, type Clock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -36,7 +30,7 @@ import { copySeededRepo } from "./e2e-harness";
 import { EMPTY_CLOSEOUT_POLICY, tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
-import { savedWithoutCode, seed } from "./pglite-fixtures";
+import { seed } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -175,19 +169,6 @@ test("a start that finds its runner full stays queued with the wait reason, then
 
   expect(states).toEqual([1]);
   expect((await dispatchedEvents(db, item.id)).map((row) => row.event)).toContain("dispatched");
-}, 60_000);
-
-test("a queued question from before Paws only made code changes ends without a runner", async () => {
-  const { db, orchestrator, states } = await fixture(1, 2);
-  const [question, change] = await listWorkItems(db);
-  await db.run((q) => savedWithoutCode(q, question!.id));
-
-  await orchestrator.reconcileExecution();
-
-  expect((await getWorkItem(db, question!.id))?.state).toBe("failed");
-  expect((await postedTexts(db, "error")).map(({ body }) => body)).toEqual([CODE_CHANGES_ONLY]);
-  expect((await getWorkItem(db, change!.id))?.state).toBe("queued");
-  expect(states).toEqual([]);
 }, 60_000);
 
 test("with two slots and four ready items at most two are ever running", async () => {

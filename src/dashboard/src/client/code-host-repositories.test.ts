@@ -1,17 +1,32 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
-import { initializeGitHubRepositorySetup } from "./github-repository-setup";
-import { settingsPageShown } from "./settings-loads";
+import { initializeCodeHostRepositories, type SetupHost } from "./code-host-repositories";
 import { unmountReactRoots } from "./react-roots";
 
 const GLOBALS = ["window", "document", "sessionStorage", "HTMLElement", "Event"];
+const GITHUB: SetupHost = {
+  id: "code-host:github",
+  label: "GitHub",
+  app: "GitHub App",
+  hosts: ["github.com"],
+  permissionsUrl: "https://github.com/settings/installations",
+};
+const FORGE: SetupHost = {
+  id: "code-host:forge",
+  label: "Forge",
+  app: "Forge connection",
+  hosts: ["forge.example"],
+  permissionsUrl: null,
+};
 const saved = new Map<string, unknown>();
 const realFetch = globalThis.fetch;
 let window: Window;
 let puts: unknown[];
 
 beforeEach(() => {
-  window = new Window({ url: "http://127.0.0.1:8787/dashboard/workspace/integrations" });
+  window = new Window({
+    url: "http://127.0.0.1:8787/dashboard/workspace/plugins/code-host/github",
+  });
   for (const name of GLOBALS) {
     saved.set(name, (globalThis as Record<string, unknown>)[name]);
     (globalThis as Record<string, unknown>)[name] =
@@ -37,11 +52,10 @@ function serve(status: string, setup: Record<string, unknown>) {
   }) as typeof fetch;
 }
 
-async function mount(localOwner = false) {
+async function mount(localOwner = false, host = GITHUB) {
   const root = window.document.createElement("div");
   window.document.body.append(root as never);
-  initializeGitHubRepositorySetup(root as unknown as HTMLElement, "t", localOwner);
-  settingsPageShown("integrations");
+  initializeCodeHostRepositories(root as unknown as HTMLElement, "t", host, localOwner);
   for (
     let i = 0;
     i < 20 && !root.querySelector("form, [data-login], [data-install], [data-signin]");
@@ -205,7 +219,7 @@ test("a stale installation starts authorized reconnect with the workspace CSRF t
     navigated.resolve(String(url));
   });
   globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
-    if (String(url) === "/api/workspaces/github-setup")
+    if (String(url) === "/api/workspaces/repository-setup")
       return Response.json({ reconnect: { installationId: "2" } });
     if (String(url) === "/api/workspaces/github-connect" && init?.method === "POST") {
       requests.push(init);
@@ -245,6 +259,73 @@ test("an expired session reopens a local Paws or offers GitHub sign-in", async (
   expect(root.querySelector("[data-signin]")?.getAttribute("href")).toBe("/auth/github");
   const local = await mount(true);
   const reopen = local.querySelector("[data-signin]");
-  expect(reopen?.getAttribute("href")).toBe("/dashboard/workspace/integrations");
+  expect(reopen?.getAttribute("href")).toBe("/dashboard/workspace/plugins/code-host/github");
   expect(reopen?.textContent).toBe("Open this page again");
+});
+
+test("a repository without access is named, with a link to change it", async () => {
+  globalThis.fetch = (async (url: URL | string) =>
+    Response.json(
+      String(url) === "/api/workspaces/github-connect"
+        ? {
+            status: "needs_connection",
+            withoutAccess: [
+              { repository: "acme/api", missingPermissions: ["Checks"] },
+              { repository: "acme/old", missingPermissions: [] },
+            ],
+          }
+        : { signedIn: false, mappings: [] },
+    )) as typeof fetch;
+  const root = await mount();
+  const access = root.querySelector("[data-access]")!;
+  expect([...access.querySelectorAll(".ds-status")].map((entry) => entry.textContent)).toEqual([
+    "acme/api: the GitHub App needs Read and write access to Checks",
+    "acme/old: the GitHub App has no access",
+  ]);
+  expect(access.querySelector("a")?.textContent).toBe("Change permissions on GitHub");
+  expect(access.querySelector("a")?.getAttribute("href")).toBe(GITHUB.permissionsUrl);
+});
+
+test("the saved repositories stay on the page while GitHub doesn't answer", async () => {
+  globalThis.fetch = (async (url: URL | string) =>
+    String(url) === "/api/workspaces/repositories"
+      ? Response.json({
+          repositories: [
+            { repository: "acme/api", teamId: "t1" },
+            { repository: "acme/web", teamId: "t1" },
+          ],
+        })
+      : Response.json({ error: "GitHub didn't answer." }, { status: 502 })) as typeof fetch;
+  const root = await mount();
+  expect(root.querySelector("[data-status]")?.textContent).toContain("GitHub didn't answer.");
+  expect(
+    [...root.querySelectorAll("[data-saved-repositories] li")].map((entry) => entry.textContent),
+  ).toEqual(["acme/api", "acme/web"]);
+  expect(root.querySelector("form")).toBeNull();
+});
+
+test("a code host with another name offers its repositories on the same screen", async () => {
+  serve("needs_repositories", {
+    signedIn: true,
+    login: "aisha",
+    installationId: "7",
+    installations: [{ id: "7", account: "acme" }],
+    repositories: [{ repository: "acme/api", private: true }],
+    teams: [{ id: "t1", name: "Core", key: "" }],
+    mappings: [],
+  });
+  const root = await mount(false, FORGE);
+  expect(root.querySelector("tbody")?.textContent).toContain("acme/api");
+  expect(root.textContent).toContain("Paws opens pull requests with its Forge connection.");
+  expect(root.querySelector("[data-login]")?.textContent).toBe("Switch Forge account");
+  expect(root.textContent).not.toContain("GitHub");
+});
+
+test("a link outside the code host's own sites is refused", async () => {
+  serve("needs_installation", { installationUrl: "https://github.com/apps/x/installations/new" });
+  const root = await mount(false, FORGE);
+  expect(root.querySelector("[data-install]")).toBeNull();
+  expect(root.querySelector("[data-status]")?.textContent).toContain(
+    "Forge connection unavailable",
+  );
 });

@@ -4,6 +4,9 @@ import {
   createPluginRegistry,
   definePlugin,
   PLUGIN_API_VERSION,
+  secretSlots,
+  settingEntries,
+  validSettings,
   type PluginSettingsDeclaration,
 } from ".";
 import { optionsSchema, pluginSettings } from "./settings-schema";
@@ -241,4 +244,42 @@ test("a secret takes a title and a kind, and no rule that Paws would lose", () =
   expect(secret(z.string().meta(named))).toThrow('"key": a secret needs a credentialKind');
   expect(secret(z.string().meta({ credentialKind: "acme-key" }))).toThrow('"key": give it a title');
   expect(() => form(z.strictObject({}), z.object({}))).toThrow('"secrets": use z.strictObject()');
+});
+
+test("a secret can belong to each entry of a list, and Paws takes it only for an agent tool", () => {
+  const entry = z.strictObject({ id: z.string().meta(named), url: z.string().meta(named) });
+  const settings = (list: z.ZodType, per: unknown = "servers", more: z.ZodRawShape = {}) =>
+    form(
+      z.strictObject({ servers: list.meta(named), others: z.array(entry).max(2).meta(named) }),
+      z.strictObject({
+        server: z.string().meta({ title: "API key", credentialKind: "acme-key", per }),
+        ...more,
+      }),
+    );
+  const declared = settings(z.array(entry).max(2));
+  expect(declared.secrets).toEqual([
+    { id: "server", credentialKind: "acme-key", label: "API key", per: "servers" },
+  ]);
+  const values = { servers: [{ id: "a", url: "https://a.example" }, { id: "b" }, { url: "c" }] };
+  expect(settingEntries(declared, values)?.map(({ id }) => id)).toEqual(["a", "b"]);
+  expect(settingEntries(declared)).toEqual([]);
+  expect(settingEntries(one(z.string().meta(named)), values)).toBeNull();
+  expect(secretSlots(declared, values)).toEqual([
+    { id: "server-a", credentialKind: "acme-key", label: "a API key", entry: "a" },
+    { id: "server-b", credentialKind: "acme-key", label: "b API key", entry: "b" },
+  ]);
+
+  expect(validSettings(declared)).toBe(true);
+  expect(() => registry(declared)).toThrow("isn't an agent tool");
+  const other = z.string().meta({ ...named, credentialKind: "acme-key", per: "others" });
+  for (const wrong of [
+    settings(z.array(entry).max(2), "missing"),
+    settings(z.string()),
+    settings(z.array(z.string())),
+    settings(z.array(z.strictObject({ url: z.string().meta(named) }))),
+    settings(z.array(z.strictObject({ id: z.string().optional().meta(named) }))),
+    settings(z.array(entry), "servers", { other }),
+  ])
+    expect(validSettings(wrong)).toBe(false);
+  expect(() => settings(z.array(entry), 5)).toThrow('"server": per names the list');
 });

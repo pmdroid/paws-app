@@ -69,7 +69,6 @@ import {
   shownSettingsPage,
 } from "./settings-pages";
 import { scrollToSettingsMatch } from "./settings-search";
-import { checkTelemetryPage } from "./telemetry-settings";
 
 import { createSessionStart } from "./session-start";
 import { standaloneWorkspace } from "./workspace-identity";
@@ -301,7 +300,7 @@ async function boot(): Promise<void> {
   try {
     const destination = sessionStorage.getItem("paws.settingsReturn");
     sessionStorage.removeItem("paws.settingsReturn");
-    if (destination === "/workspace/integrations")
+    if (destination?.startsWith("/workspace/"))
       await router.navigate(destination, { replace: true });
     else {
       const back = signInReturn();
@@ -316,7 +315,6 @@ async function boot(): Promise<void> {
   void loadAgents(currentEngine()).then((listed) => {
     if (listed) paint();
   });
-  if (settingsAreEditable()) void checkTelemetryPage(currentEngine());
   if (followIssueRedirect()) return;
   paint();
   await reload();

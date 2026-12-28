@@ -249,13 +249,10 @@ test("Hetzner settings saved in the dashboard load without operator configuratio
   });
 }, 30_000);
 
-test("provider configuration, retired off switches and existing secret survive repeated startup", async () => {
+test("provider off switches and an existing secret survive repeated startup", async () => {
   await withPluginHome(async (env) => {
     await withHomeStore(env.PAWS_HOME, (db) =>
-      seedSettings(
-        db,
-        '[experimental]\nplugin_system = false\n[vm_sizes]\nprovider = "boat"\noff_providers = ["exe-dev", "instabox"]\n[issue_vm]\nexe_dev_image = true\n',
-      ),
+      seedSettings(db, '[vm_sizes]\noff_providers = ["exe-dev"]\n'),
     );
     const token = join(env.PAWS_HOME, "secrets", "hetzner-token");
     writeSecretFile(token, "fixture-only-key");

@@ -1,8 +1,8 @@
 import type { CommittedTransition } from "../db";
+import type { MonitoringSettings } from "../plugins";
 import type { Telemetry } from "./telemetry";
-import type { TelemetrySettings } from "./settings";
 
-const SCOPES: Record<TelemetrySettings["items"]["scope"], readonly string[] | null> = {
+const SCOPES: Record<MonitoringSettings["items"]["scope"], readonly string[] | null> = {
   all: null,
   final: ["merged", "completed", "cancelled", "failed"],
   failures_and_questions: ["failed", "awaiting_input"],

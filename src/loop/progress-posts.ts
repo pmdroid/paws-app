@@ -37,7 +37,6 @@ export type ActivityKind = "thought" | "action" | "response" | "error";
 
 export type ActivityDetails = Pick<ProgressUpdate, "id" | "ephemeral" | "action"> & {
   proof?: readonly string[];
-  readRunIds?: readonly string[];
 };
 
 export type KeepaliveOperation = {

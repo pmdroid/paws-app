@@ -27,13 +27,13 @@ import {
   validWorkspaceCsrf,
   type WorkspaceMode,
 } from "../workspace";
+import { mapLimited } from "../core";
 import { journalCaught } from "../journal";
 import { GITHUB_APP_CALLBACK, gitHubAppMissing } from "../workspace";
-import type { GitHubSetupCalls } from "../plugins";
+import type { GitHubSetupCalls, HostRepositorySetup, RepositoryWithoutAccess } from "../plugins";
 import { gitHubSetupOrigin } from "./github-setup-origin";
 import {
   createGitHubStatusCache,
-  everyLimited,
   type GitHubStatus,
   type GitHubStatusCache,
 } from "./github-status-cache";
@@ -44,7 +44,7 @@ import {
   hash,
   newGitHubOAuthSecret,
   authorizeHostedGitHubUser,
-  GitHubSetupRefusedError,
+  SetupRefusedError,
   type ActiveGitHubApp,
 } from "../auth";
 import { join } from "node:path";
@@ -81,6 +81,9 @@ export function createHostedGitHubConnect(options: {
   /* Why: GitHub reaches a local Paws at another address than its owner does. Null when it has none. */
   webhookOrigin?: string | null;
   github: GitHubSetupCalls;
+  repositories: HostRepositorySetup;
+  /* Invariant: The dashboard page where the connection started. */
+  page: string;
   fetch?: typeof fetch;
   now?: () => number;
   cache?: GitHubStatusCache;
@@ -381,7 +384,7 @@ export function createHostedGitHubConnect(options: {
       if (cached) return reply(cached);
       try {
         const signal = AbortSignal.any([request.signal, AbortSignal.timeout(30000)]);
-        const discovered = await options.github.discover(app, repositories, signal);
+        const discovered = await options.repositories.discover(app, repositories, signal);
         const expected = repositories.map((name) => name.toLowerCase()).sort();
         const approved: unknown = connection ? JSON.parse(connection.repositories) : null;
         let connected = Boolean(
@@ -394,11 +397,16 @@ export function createHostedGitHubConnect(options: {
               .sort(),
           ) === JSON.stringify(expected),
         );
-        if (connected) {
+        let withoutAccess: readonly RepositoryWithoutAccess[] = discovered.withoutAccess;
+        if (connected && !withoutAccess.length) {
           const check = options.github.check((repository) => activation.resolve(repository));
-          connected = await everyLimited(repositories, 8, (repository) =>
+          const passed = await mapLimited(repositories, 8, (repository) =>
             check(repository, "write", signal),
           );
+          withoutAccess = repositories.flatMap((repository, index) =>
+            passed[index] ? [] : [{ repository, missingPermissions: [] }],
+          );
+          connected = !withoutAccess.length;
         }
         if (!(await signedIn())) return await denied();
         if (
@@ -415,13 +423,14 @@ export function createHostedGitHubConnect(options: {
               ? "needs_repositories"
               : !discovered.installed
                 ? "needs_installation"
-                : !discovered.permissions
+                : discovered.withoutAccess.length
                   ? "needs_access"
                   : connected
                     ? "connected"
                     : "needs_connection",
             installationUrl: discovered.installationUrl,
             repositoryCount: repositories.length,
+            withoutAccess,
           }),
         );
       } catch (caughtError2) {
@@ -505,7 +514,7 @@ export function createHostedGitHubConnect(options: {
           );
         }
         try {
-          const discovered = await options.github.discover(
+          const discovered = await options.repositories.discover(
             discoveredApp,
             repositories,
             AbortSignal.any([request.signal, AbortSignal.timeout(30000)]),
@@ -519,7 +528,7 @@ export function createHostedGitHubConnect(options: {
               { error: "Workspace access changed. Refresh and try again." },
               { status: 409 },
             );
-          if (!discovered.installed || !discovered.permissions)
+          if (!discovered.installed || discovered.withoutAccess.length)
             return Response.json(
               { installationUrl: discovered.installationUrl },
               { headers: { "cache-control": "no-store" } },
@@ -651,13 +660,17 @@ export function createHostedGitHubConnect(options: {
         signal,
         ...(options.fetch ? { fetch: options.fetch } : {}),
       });
-      const refused = await options.github.verify(
+      const refused = await options.repositories.verify(
         { ...intent.app, installationId: intent.installationId },
         intent.repositories,
         human.token,
         signal,
       );
-      if (refused) throw new GitHubSetupRefusedError(refused.reason, refused.repository);
+      if (refused)
+        throw new SetupRefusedError(refused.reason, refused.repository, {
+          label: "GitHub",
+          app: "GitHub App",
+        });
       const secretId = randomUUID();
       await activation.save(secretId, { ...intent.app, installationId: intent.installationId });
       const response = await store.transaction(function* (q) {
@@ -697,7 +710,7 @@ export function createHostedGitHubConnect(options: {
         return new Response(null, {
           status: 303,
           headers: {
-            location: dashboardUrl(origin, "/workspace/integrations"),
+            location: dashboardUrl(origin, options.page),
             "cache-control": "no-store",
           },
         });
@@ -710,7 +723,7 @@ export function createHostedGitHubConnect(options: {
       return Response.json(
         {
           error:
-            caughtError7 instanceof GitHubSetupRefusedError
+            caughtError7 instanceof SetupRefusedError
               ? caughtError7.message
               : "GitHub connection could not be verified. Start again.",
         },

@@ -3,13 +3,9 @@ import { exportAlerts } from "../src/alerts";
 import { insertMetricMinutesSteps, onCommittedTransition, applyWorkItemEvent } from "../src/db";
 import { setJournalSink } from "../src/journal";
 import { createMetricsRecorder } from "../src/metrics";
-import { createFakeExporter } from "../src/plugins";
-import {
-  createTelemetry,
-  exportItemTraces,
-  itemTransitionLogs,
-  parseTelemetrySettings,
-} from "../src/telemetry";
+import { createFakeExporter, type MonitoringOptions } from "../src/plugins";
+import { createTelemetry, exportItemTraces, itemTransitionLogs } from "../src/telemetry";
+import { monitoringSettings } from "./monitoring-settings";
 import { tempStore } from "./pglite";
 import { insertWorkItem, withoutForeignKeys } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
@@ -17,9 +13,7 @@ import { waitFor } from "./wait-for";
 const MINUTE = 60_000;
 const NOW = Date.UTC(2026, 11, 1, 10, 0, 0);
 const HEADER = "Bearer s3cret-value";
-const settings = parseTelemetrySettings({
-  enabled: true,
-  endpoint: "https://otel.example.com",
+const settings = monitoringSettings({
   environment: "test",
   traces: { enabled: true },
 });
@@ -35,6 +29,9 @@ async function setup(answerTimeoutMs?: number) {
   cleanup.push(close);
   await withoutForeignKeys(db);
   const exporter = createFakeExporter();
+  const opened: MonitoringOptions[] = [];
+  const { open } = exporter.monitoring;
+  exporter.monitoring = { open: (options) => (opened.push(options), open(options)) };
   const failed: string[] = [];
   const telemetry = createTelemetry({
     version: "v1",
@@ -54,11 +51,11 @@ async function setup(answerTimeoutMs?: number) {
         },
       ]),
     );
-  return { db, exporter, telemetry, failed, lines, raiseAlert };
+  return { db, exporter, opened, telemetry, failed, lines, raiseAlert };
 }
 
-test("an exporter gets metric minutes, transitions, alerts, item traces and the check as plain data", async () => {
-  const { db, exporter, telemetry, raiseAlert } = await setup();
+test("an exporter gets metric minutes, transitions, alerts and item traces as plain data", async () => {
+  const { db, exporter, opened, telemetry, raiseAlert } = await setup();
   const { received } = exporter;
   const recorder = createMetricsRecorder({ now: () => NOW });
   recorder.setGauge("jobs.queue_depth", { queue: "merge" }, 7);
@@ -86,8 +83,7 @@ test("an exporter gets metric minutes, transitions, alerts, item traces and the 
   expect(received.alerts).toMatchObject([
     { event: "paws.alert.raised", at: NOW, severity: "critical" },
   ]);
-  expect(await telemetry.check(settings, HEADER)).toEqual({ ok: true });
-  expect(received.checks).toMatchObject([
+  expect(opened).toMatchObject([
     {
       ...{ endpoint: "https://otel.example.com", protocol: "http/protobuf", environment: "test" },
       ...{ headers: { Authorization: HEADER }, timeoutMs: 10_000, queueLimit: 2048 },
@@ -115,9 +111,6 @@ test("an exporter that hangs is given up, shown and sent the same data again", a
     traces: { lastExportAt: null, failuresLastHour: 1 },
   });
   expect(lines.filter((line) => line.includes("did not answer in time"))).toHaveLength(2);
-  expect(await telemetry.check(settings, HEADER)).toEqual({
-    ...{ ok: false, status: null, error: "The exporter did not answer in time." },
-  });
 
   exporter.hang = false;
   await exportAlerts(db, telemetry, NOW);
@@ -130,10 +123,7 @@ test("a refused export never shows the header value, wherever the exporter puts 
   const { exporter, telemetry, lines } = await setup();
   exporter.answer = { ok: false, error: `No: ${HEADER}`, status: 401, body: `token ${HEADER}` };
   expect(await telemetry.sendAlerts([{ body: "a", attributes: {} }])).toBe(false);
-  expect(await telemetry.check(settings, HEADER)).toEqual({
-    ...{ ok: false, status: 401, error: "No: [redacted]: token [redacted]" },
-  });
-  expect(lines.join("\n")).toContain("OTLP logs export failed: No: [redacted]");
+  expect(lines.join("\n")).toContain("OTLP logs export failed: No: [redacted]: token [redacted]");
   expect(lines.join("\n")).not.toContain("s3cret");
 });
 
@@ -146,7 +136,6 @@ test("an exporter that can't open is shown, and one that opens late is used unle
     exporter: {
       ...exporter,
       monitoring: {
-        ...exporter.monitoring,
         open(options) {
           const turn = Promise.withResolvers<void>();
           if (opens.push(turn) === 1) throw new Error(`cannot use ${HEADER}`);
@@ -181,7 +170,6 @@ test("an exporter that throws while it takes data is counted and never stops Paw
     exporter: {
       ...exporter,
       monitoring: {
-        ...exporter.monitoring,
         open: async (options) => ({
           ...(await open(options)),
           ...{ metrics: broken, logs: broken, close: broken },

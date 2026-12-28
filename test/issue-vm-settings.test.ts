@@ -3,7 +3,7 @@ import { rmSync } from "node:fs";
 import { issueVmSettings, loadSettings, useSettingsStore } from "../src/config";
 import { ISSUE_VM_DEFAULTS } from "../src/dashboard/src/issue-vm-settings";
 import { DEFAULT_MONTHLY_LIMIT_USD } from "../src/issue-vm";
-import { savedSettingsText, sectionSettings, seedSettings } from "./saved-settings";
+import { savedSettingsText, sectionSettings } from "./saved-settings";
 import { handleIssueVmSettingsRequest, type IssueVmSettingsOptions } from "../src/settings";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
@@ -19,7 +19,6 @@ async function instance() {
   const { db, close } = await tempStore();
   const home = tempHome();
   const configPath = home;
-  await seedSettings(db, '[vm_sizes.exe-dev]\nimage = "ubuntu:24.04"\n');
   const settings = await useSettingsStore(configPath, sectionSettings(db));
   cleanups.push(close, () => {
     settings.release();
@@ -45,22 +44,10 @@ function put(body: unknown): Request {
   });
 }
 
-test("an admin reads the defaults and replaces a legacy retention setting", async () => {
+test("an admin reads the defaults and saves new limits", async () => {
   const { db, configPath, options, audits } = await instance();
   const read = await handleIssueVmSettingsRequest(new Request(url), options("admin"));
   expect(await read!.json()).toEqual({
-    perMember: 2,
-    workspaceMax: 10,
-    deleteAfterHours: 1,
-  });
-
-  await seedSettings(
-    db,
-    '[vm_sizes.exe-dev]\nimage = "ubuntu:24.04"\n[issue_vm]\nper_member = 2\nworkspace_max = 10\ndelete_after_days = 7\n',
-  );
-  const legacy = await handleIssueVmSettingsRequest(new Request(url), options("admin"));
-  expect(legacy!.status).toBe(200);
-  expect(await legacy!.json()).toEqual({
     perMember: 2,
     workspaceMax: 10,
     deleteAfterHours: 1,
@@ -80,8 +67,6 @@ test("an admin reads the defaults and replaces a legacy retention setting", asyn
   expect(stored).toContain(
     "[issue_vm]\nper_member = 0\nworkspace_max = 500\ndelete_after_hours = 1440",
   );
-  expect(stored).not.toContain("delete_after_days");
-  expect(stored).toContain('image = "ubuntu:24.04"');
   expect(loadSettings(configPath).issueVm).toEqual({
     perMember: 0,
     workspaceMax: 500,
@@ -123,24 +108,6 @@ test("values outside the ranges are refused", async () => {
     expect(((await response!.json()) as { error: string }).error).toStartWith(message);
   }
   expect(await savedSettingsText(db)).not.toContain("issue_vm");
-});
-
-test("the VM limits route cannot change provider settings", async () => {
-  const { db, options } = await instance();
-  for (const body of [{ exeDevImage: true }, { exeDevStandalone: true }]) {
-    const response = await handleIssueVmSettingsRequest(put(body), options("admin"));
-    expect(response?.status).toBe(400);
-    expect(await response?.json()).toEqual({
-      error: expect.stringContaining("issue_vm has an unknown field"),
-    });
-  }
-  const patch = new Request(url, {
-    method: "PATCH",
-    headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
-    body: JSON.stringify({ exeDevImage: true }),
-  });
-  expect((await handleIssueVmSettingsRequest(patch, options("admin")))?.status).toBe(405);
-  expect(await savedSettingsText(db)).not.toContain("exe_dev_image");
 });
 
 test("the Virtual machines page names the defaults Paws uses", () => {

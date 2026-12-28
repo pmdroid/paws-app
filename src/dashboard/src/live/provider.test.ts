@@ -41,12 +41,7 @@ import {
   saveRunProfileSteps,
 } from "../../../db";
 import { seedCommand, seedRunner, seedWork } from "../../../../test/runner-rows";
-import {
-  blockIssues,
-  savedWithoutCode,
-  seed,
-  withoutForeignKeys,
-} from "../../../../test/pglite-fixtures";
+import { blockIssues, seed, withoutForeignKeys } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
 import {
   type IssueCheckLogResponse,
@@ -270,7 +265,6 @@ describe("live status provider", () => {
 
   test.each([
     ["agent", true],
-    ["plan-approval", true],
     ["push-outage", true],
     ["policy-outage", true],
     ["link", false],
@@ -2340,36 +2334,31 @@ describe("live status provider", () => {
   });
 
   test.each([
-    ["merged", false, null, true],
-    ["merged", false, "merged-head", false],
-    ["completed", false, null, true],
-    ["completed", true, null, false],
-    ["cancelled", false, null, true],
-  ] as const)(
-    "blocker %s that was saved without code: %s, with merge SHA %s is named: %s",
-    async (state, withoutCode, mergeSha, named) => {
-      const db = await database();
-      const blocker = await insertQueuedItem(db, { id: "PAS-709", now: 10 });
-      const blocked = await insertQueuedItem(db, { id: "PAS-710", now: 20 });
-      await updateItem(db, blocker.id, { state });
-      if (withoutCode) await db.run((q) => savedWithoutCode(q, blocker.id));
-      if (mergeSha)
-        await recordConfirmedRemoteMerge(db, {
-          itemId: blocker.id,
-          repositoryOwner: "pmdroid",
-          repositoryName: "paws-app",
-          pullNumber: 1,
-          pullUrl: null,
-          mergeSha,
-          confirmedAt: 30,
-        });
-      await blockIssues(db, [blocker.linearIssueId!, blocked.linearIssueId!]);
-      const list = await createLiveStatusProvider(db).issues();
-      const item = list.issues.find((entry) => entry.id === "PAS-710")!;
-      expect(item.blockers).toEqual(named ? ["PAS-709"] : []);
-      expect(waitReason(item)).toBe(named ? "Blocked by PAS-709" : "Waiting to start");
-    },
-  );
+    ["merged", null, true],
+    ["merged", "merged-head", false],
+    ["completed", null, true],
+    ["cancelled", null, true],
+  ] as const)("blocker %s with merge SHA %s is named: %s", async (state, mergeSha, named) => {
+    const db = await database();
+    const blocker = await insertQueuedItem(db, { id: "PAS-709", now: 10 });
+    const blocked = await insertQueuedItem(db, { id: "PAS-710", now: 20 });
+    await updateItem(db, blocker.id, { state });
+    if (mergeSha)
+      await recordConfirmedRemoteMerge(db, {
+        itemId: blocker.id,
+        repositoryOwner: "pmdroid",
+        repositoryName: "paws-app",
+        pullNumber: 1,
+        pullUrl: null,
+        mergeSha,
+        confirmedAt: 30,
+      });
+    await blockIssues(db, [blocker.linearIssueId!, blocked.linearIssueId!]);
+    const list = await createLiveStatusProvider(db).issues();
+    const item = list.issues.find((entry) => entry.id === "PAS-710")!;
+    expect(item.blockers).toEqual(named ? ["PAS-709"] : []);
+    expect(waitReason(item)).toBe(named ? "Blocked by PAS-709" : "Waiting to start");
+  });
 
   test("task blocks use the latest item on a Linear issue and skip issues with no item", async () => {
     const db = await database();

@@ -67,7 +67,7 @@ test("the workspace menu groups its pages by person, work and machines", () => {
       ["Agent instructions", "Merging", "Queue and limits", "Item limits", "Background helpers"],
     ],
     ["Machines", ["Virtual machines"]],
-    ["System", ["Health", "Storage", "Alerts", "Webhooks", "Telemetry", "Experimental"]],
+    ["System", ["Health", "Storage", "Alerts", "Webhooks", "Experimental"]],
   ]);
   expect(workspaceGroups.flatMap(([, ids]) => ids).length).toBe(WORKSPACE_PAGES.length - 1);
 });

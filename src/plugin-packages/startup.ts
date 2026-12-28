@@ -78,6 +78,9 @@ export type InstalledPlugins = Readonly<{
   starts: ReadonlyMap<string, readonly PluginStart[]>;
 }>;
 
+const referencesOf = (plugin: AgentToolPlugin | EventSource | SecretsProvider) =>
+  ("references" in plugin && plugin.references) || [];
+
 async function within<T>(work: Promise<T>, ms: number): Promise<T> {
   let timer: Timer | undefined;
   const late = new Promise<never>((_resolve, reject) => {
@@ -168,10 +171,15 @@ export async function startInstalledPlugins(options: {
     }
   }
 
+  const stored = await store.run(pluginPackagesSteps);
   // Invariant: The code host starts first, so GitHub Issues finds it whichever was installed first.
-  const rows = (await store.run(pluginPackagesSteps)).toSorted(
+  // Security: Paws' own secrets plugins start before others, so no other one takes over the addresses they read.
+  const ownSecrets = ({ kind, pluginId, package: name }: (typeof stored)[number]) =>
+    kind === "secrets-provider" && isOwnPackage(kind, pluginId, name);
+  const rows = stored.toSorted(
     (a, b) =>
       Number(b.kind === "code-host") - Number(a.kind === "code-host") ||
+      Number(ownSecrets(b)) - Number(ownSecrets(a)) ||
       b.installedAt - a.installedAt,
   );
   for (const { package: name, version, pluginId, ...listed } of rows) {
@@ -248,9 +256,18 @@ export async function startInstalledPlugins(options: {
           );
         vmProviders.push(plugin as VmProviderPlugin);
       } else if (kind === "exporter") exporters.push(plugin as Exporter);
-      else if (kind === "agent-tool" || kind === "event-source" || kind === "secrets-provider")
-        extensions.push(plugin as AgentToolPlugin | EventSource | SecretsProvider);
-      else if (kind === "inference-provider") inferenceProviders.push(plugin as InferenceProvider);
+      else if (kind === "agent-tool" || kind === "event-source" || kind === "secrets-provider") {
+        const extension = plugin as AgentToolPlugin | EventSource | SecretsProvider;
+        for (const address of referencesOf(extension)) {
+          const reader = extensions.find((other) => referencesOf(other).includes(address));
+          if (reader)
+            throw new PluginPackageError(
+              `Another plugin, "${reader.definition.name}", already reads secrets that start with ${address}. Remove one of the two, then restart Paws.`,
+            );
+        }
+        extensions.push(extension);
+      } else if (kind === "inference-provider")
+        inferenceProviders.push(plugin as InferenceProvider);
       else if (kind === "stage") {
         const stage = plugin as StagePlugin<StageNeed>;
         if (stage.phase !== "verify")

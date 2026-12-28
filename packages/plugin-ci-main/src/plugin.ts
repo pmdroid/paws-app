@@ -25,6 +25,7 @@ const definition = definePlugin({
 export default function plugin(): EventSource {
   return {
     definition,
+    repositoryEvent: "ci_main_failed",
     async codeHostEvent(context, event, facts) {
       if (event.kind !== "checks" || event.commit !== facts.defaultBranchHead) return [];
       const { checks = [] } = (await context.settings()) as Partial<z.output<typeof values>>;

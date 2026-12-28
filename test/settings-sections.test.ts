@@ -1,33 +1,21 @@
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import {
-  SETTINGS_CONVERSION,
-  writeIssueVmSettings,
   loadSettings,
   parseConfigToml,
   SETTINGS_SECTIONS,
   useSettingsStore,
   writeFindingsGroupingTime,
 } from "../src/config";
-import {
-  CONFIG_SETTINGS_KEY,
-  convertConfigSettingsSteps,
-  readSetting,
-  updateSetting,
-  updateSettingSectionsSteps,
-  type Db,
-} from "../src/db";
+import { updateSettingSectionsSteps, type Db } from "../src/db";
 import { handleTimeLimitSettingsRequest } from "../src/settings";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
-import { sectionSettings, readConfigText } from "./saved-settings";
+import { sectionSettings, seedSettings, readConfigText } from "./saved-settings";
 
-const KNOWN = `[merge]
+const STORED = `[merge]
 order = "ci-green"
 parallel = 2
-
-[merge.repositories."acme/app"]
-packages = ["apps/*"]
 
 [queue]
 start_timeout_hours = 12
@@ -35,15 +23,11 @@ start_timeout_hours = 12
 [findings]
 grouping_time = "07:30"
 
-[vm_sizes.exe-dev]
-cpu = 2
-image = "ubuntu:24.04"
+[vm_sizes]
+off_providers = ["boat"]
 
 [issue_vm]
 per_member = 2
-
-[vm_options.installation.fake]
-flavour = "small"
 
 [brief]
 template = "Summarise the issue.\\nKeep it short.\\n"
@@ -60,13 +44,6 @@ root = ".agents/skills"
 [checkout.projects."acme/app"]
 exclude = ["node_modules"]
 
-[splits]
-enabled = false
-max_sub_issues = 3
-
-[planning]
-enabled = true
-
 [experimental]
 pr_label_tool = true
 linked_pull_requests = false
@@ -74,8 +51,6 @@ linked_pull_requests = false
 [linear_session]
 detail = "quiet"
 `;
-
-const EVERY_SECTION = `${KNOWN}\n[agents]\nimplementer = "codex"\n\n[project_memory]\nwork_summary = true\n`;
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -86,10 +61,6 @@ async function database(): Promise<Db> {
   const { db, close } = await tempStore();
   cleanups.push(close);
   return db;
-}
-
-function convert(db: Db) {
-  return db.transaction((q) => convertConfigSettingsSteps(q, SETTINGS_CONVERSION));
 }
 
 async function rows(db: Db) {
@@ -108,42 +79,9 @@ async function open(db: Db) {
   return configPath;
 }
 
-test("a blob with every section converts to one row per section with the same values", async () => {
-  const db = await database();
-  await updateSetting(db, CONFIG_SETTINGS_KEY, () => EVERY_SECTION, 1);
-  expect(await convert(db)).toBe(true);
-  const stored = await rows(db);
-  expect(stored[CONFIG_SETTINGS_KEY]).toBeUndefined();
-  expect(Object.keys(stored).sort()).toEqual(
-    SETTINGS_SECTIONS.map((name) => `settings.${name}`).sort(),
-  );
-  const parsed = Bun.TOML.parse(EVERY_SECTION) as Record<string, unknown>;
-  for (const name of SETTINGS_SECTIONS)
-    expect(JSON.parse(stored[`settings.${name}`]!.value)).toEqual(parsed[name]);
-  expect(loadSettings(await open(db))).toEqual(parseConfigToml(KNOWN));
-  expect(await convert(db)).toBe(false);
-});
-
-test("a blob that does not parse stops the conversion with its line and stays in place", async () => {
-  const db = await database();
-  const broken =
-    '[merge]\norder = "queue"\n\n[project_memory]\nnote = 1\n\n[queue]\nstart_timeout_hours =\n';
-  await updateSetting(db, CONFIG_SETTINGS_KEY, () => broken, 1);
-  await expect(convert(db)).rejects.toThrow("Saved settings line 8 could not be read");
-  expect(await readSetting(db, CONFIG_SETTINGS_KEY)).toBe(broken);
-  expect(Object.keys(await rows(db))).toEqual([CONFIG_SETTINGS_KEY]);
-});
-
-test("startup without a blob writes nothing", async () => {
-  const db = await database();
-  expect(await convert(db)).toBe(false);
-  expect(await rows(db)).toEqual({});
-});
-
 test("saving through a settings route writes only its section row", async () => {
   const db = await database();
-  await updateSetting(db, CONFIG_SETTINGS_KEY, () => EVERY_SECTION, 1);
-  await convert(db);
+  await seedSettings(db, STORED);
   const before = await rows(db);
   const configPath = await open(db);
   const response = await handleTimeLimitSettingsRequest(
@@ -165,23 +103,6 @@ test("saving through a settings route writes only its section row", async () => 
   expect(loadSettings(configPath).timeLimits?.implementationMinutes).toBe(30);
 });
 
-test("a section heading in another case converts to its section row", async () => {
-  const db = await database();
-  await updateSetting(db, CONFIG_SETTINGS_KEY, () => "[Queue]\nstart_timeout_hours = 12\n", 1);
-  await convert(db);
-  const stored = await rows(db);
-  expect(JSON.parse(stored["settings.queue"]!.value)).toEqual({ start_timeout_hours: 12 });
-  expect(stored[CONFIG_SETTINGS_KEY]).toBeUndefined();
-});
-
-test("a TOML syntax error stops the conversion with its line and stays in place", async () => {
-  const db = await database();
-  const broken = "[brief]\ntemplate = ]\n";
-  await updateSetting(db, CONFIG_SETTINGS_KEY, () => broken, 1);
-  await expect(convert(db)).rejects.toThrow("Saved settings line 2 could not be read");
-  expect(await readSetting(db, CONFIG_SETTINGS_KEY)).toBe(broken);
-});
-
 test("a string with a DEL character reads back after a save", async () => {
   const db = await database();
   await db.transaction((q) =>
@@ -198,23 +119,4 @@ test("a string with a DEL character reads back after a save", async () => {
   expect(JSON.parse((await rows(db))["settings.brief"]!.value)).toEqual({
     template: "Keep\u007f short.",
   });
-});
-
-test("older VM settings stay saved, are not read and don't stop Paws from starting", async () => {
-  const db = await database();
-  const issue_vm = { exe_dev_image: true, boat_prepare_snapshot: false };
-  const vm_sizes = { boat: { cpu: 8, memory_gb: 16 }, off_providers: ["boat"] };
-  const member_vm = { cpu: 4 };
-  await db.transaction((q) =>
-    updateSettingSectionsSteps(q, SETTINGS_SECTIONS, () => ({ issue_vm, vm_sizes })),
-  );
-  await updateSetting(db, "settings.member_vm", () => JSON.stringify(member_vm), 1);
-  await convert(db);
-  const home = await open(db);
-  expect(loadSettings(home)).toMatchObject({ issueVm: {}, vmSizes: { offProviders: ["boat"] } });
-  await writeIssueVmSettings(home, { perMember: 4 });
-  const sections = await sectionSettings(db).read();
-  expect(sections).toMatchObject({ issue_vm: { ...issue_vm, per_member: 4 }, vm_sizes });
-  expect(sections.vm_options).toBeUndefined();
-  expect(JSON.parse((await rows(db))["settings.member_vm"]!.value)).toEqual(member_vm);
 });

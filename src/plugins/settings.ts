@@ -13,16 +13,23 @@ type OldFields = Readonly<{
   vm?: Readonly<{ settings?: unknown; secret?: unknown }>;
 }>;
 
-/* Why: A plugin built for an older Paws would otherwise start without the settings it declares. An issue source describes its connection in `configSchema`, and a check what the Closeout policy passes to it. */
+/* Why: Paws keeps a tracker's connection and account links, so it answers these buttons of a tracker itself. */
+export const TRACKER_BUTTONS: readonly string[] = [
+  "connect",
+  "check",
+  "disconnect",
+  "link",
+  "unlink",
+];
+
+/* Why: A plugin built for an older Paws would otherwise start without the settings it declares. Only a check still uses `configSchema`, for what the Closeout policy passes to it. */
 export function oldSettingsField(definition: PluginDefinition): string | null {
   const { configuration, vm } = definition as OldFields;
   if (configuration !== undefined) return "configuration";
   if (vm?.settings !== undefined) return "vm.settings";
   if (vm?.secret !== undefined) return "vm.secret";
   const { kind, configSchema } = definition;
-  return configSchema !== undefined && kind !== "issue-provider" && kind !== "stage"
-    ? "configSchema"
-    : null;
+  return configSchema !== undefined && kind !== "stage" ? "configSchema" : null;
 }
 
 export function vmKeyOf({ settings }: PluginDefinition): PluginSecretSlot | null {
@@ -39,6 +46,43 @@ export function settingNames(
 export function settingScope(settings: PluginSettingsDeclaration, key: string) {
   const own = settings.fields?.find(({ id }) => id === key)?.scope ?? settings.scope;
   return own === "installation" ? own : "workspace";
+}
+
+export type SettingsEntry = Readonly<Record<string, JsonValue>> & Readonly<{ id: string }>;
+
+/* Why: Paws gives a plugin with a secret per entry one entry at a time. Null for every other plugin. */
+export function settingEntries(
+  settings: PluginSettingsDeclaration | null | undefined,
+  values: Readonly<Record<string, unknown>> = {},
+): readonly SettingsEntry[] | null {
+  const list = settings?.secrets?.find(({ per }) => per)?.per;
+  if (!list) return null;
+  const entries = values[list];
+  return Array.isArray(entries)
+    ? entries.filter((entry): entry is SettingsEntry => typeof entry?.id === "string")
+    : [];
+}
+
+export const entrySlot = (slot: string, entry: string) => `${slot}-${entry}`;
+
+export type EntrySecretSlot = PluginSecretSlot & Readonly<{ entry?: string }>;
+
+/* Invariant: The secrets that can be saved with these values: a secret per entry is there once for each of them. */
+export function secretSlots(
+  settings: PluginSettingsDeclaration | null | undefined,
+  values?: Readonly<Record<string, unknown>>,
+): EntrySecretSlot[] {
+  const entries = settingEntries(settings, values) ?? [];
+  return (settings?.secrets ?? []).flatMap(({ per, ...slot }) =>
+    per
+      ? entries.map(({ id }) => ({
+          ...slot,
+          id: entrySlot(slot.id, id),
+          label: `${id} ${slot.label}`,
+          entry: id,
+        }))
+      : [slot],
+  );
 }
 
 export type SettingsPart = "workspace" | "member" | "repository";

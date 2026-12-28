@@ -94,8 +94,7 @@ const send = (method: string, path: string, body: unknown, withCsrf = true) =>
 const list = () => new Request(`${base}/vm-providers`);
 
 test("GET lists each provider, PUT turns boat off and on, and tailscale can't be turned off", async () => {
-  const legacy = "[vm_sizes.boat]\ncpu = 8\nmemory_gb = 16\n";
-  const { db, home, audits, providers } = await instance(legacy);
+  const { db, home, audits, providers } = await instance();
   const status = { set: false, off: false, check: null };
   expect(await (await providers(list())).json()).toEqual({
     plugins: BOTH()!.map((plugin) => ({ ...plugin, status })),
@@ -112,7 +111,7 @@ test("GET lists each provider, PUT turns boat off and on, and tailscale can't be
   expect((await turn("tailscale", true)).status).toBe(400);
   await turn("boat", false);
   expect(loadSettings(home).vmSizes?.offProviders).toBeUndefined();
-  expect(await savedSettingsText(db)).toBe(legacy);
+  expect(await savedSettingsText(db)).toBe("");
   expect(audits).toEqual(["Turned boat off", "Turned boat on"]);
 });
 

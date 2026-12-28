@@ -1,5 +1,3 @@
-import type { SettingSections } from "./settings-store";
-
 export type VmSizes = { offProviders?: string[] };
 
 export function assignMemberVmKey(settings: VmSizes, key: string, value: unknown): void {
@@ -27,20 +25,4 @@ export function memberVmSection(
     ...(settings?.offProviders?.length ? { off_providers: settings.offProviders } : {}),
   };
   return Object.keys(section).length ? section : undefined;
-}
-
-const RETIRED_MEMBER_VM_PROVIDERS: readonly unknown[] = ["instabox"];
-
-export function upgradeSettingSections(sections: SettingSections): SettingSections {
-  const vmSizes = sections["vm_sizes"] as Record<string, unknown> | undefined;
-  const off = vmSizes?.["off_providers"];
-  if (!Array.isArray(off) || !off.some((id) => RETIRED_MEMBER_VM_PROVIDERS.includes(id)))
-    return sections;
-  return {
-    ...sections,
-    vm_sizes: {
-      ...vmSizes,
-      off_providers: off.filter((id) => !RETIRED_MEMBER_VM_PROVIDERS.includes(id)),
-    },
-  };
 }

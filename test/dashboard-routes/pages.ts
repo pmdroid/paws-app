@@ -9,7 +9,6 @@ const WORKSPACE_PAGE_IDS = [
   "limits",
   "item-limits",
   "alerts",
-  "telemetry",
   "virtual-machines",
   "brief",
   "integrations",

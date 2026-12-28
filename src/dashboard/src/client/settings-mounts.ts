@@ -22,7 +22,6 @@ import { createSkillSettings } from "./skills";
 import { createStorageDisk } from "./storage-disk";
 import { createStorageSettings } from "./storage-settings";
 import { createAlertSettings } from "./alert-settings";
-import { createTelemetrySettings } from "./telemetry-settings";
 import { createVmTest } from "./vm-test";
 import { createItemLimitSettings } from "./item-limit-settings";
 import { createLimitSettings } from "./limit-settings";
@@ -36,7 +35,6 @@ export function createSettingsMounts(paint: () => void, open: (path: string) => 
   const briefSettings = createBriefSettings();
   const storageSettings = createStorageSettings();
   const alertSettings = createAlertSettings();
-  const telemetrySettings = createTelemetrySettings();
   const storageDisk = createStorageDisk();
   const performancePage = createPerformance();
   const issueVmSettings = createIssueVmSettings();
@@ -83,8 +81,6 @@ export function createSettingsMounts(paint: () => void, open: (path: string) => 
       if (storageRoot) storageSettings.mount(storageRoot, engine);
       const alertRoot = document.querySelector<HTMLElement>("#alert-settings");
       if (alertRoot) alertSettings.mount(alertRoot, engine);
-      const telemetryRoot = document.querySelector<HTMLElement>("#telemetry-settings");
-      if (telemetryRoot) telemetrySettings.mount(telemetryRoot, engine);
       const storageDiskRoot = document.querySelector<HTMLElement>("#storage-disk-settings");
       if (storageDiskRoot) storageDisk.mount(storageDiskRoot, engine);
       const performanceRoot = document.querySelector<HTMLElement>("#performance-settings");

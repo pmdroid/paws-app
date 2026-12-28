@@ -1,16 +1,19 @@
 import { journalCaught } from "../journal";
-import { loadWhenShown } from "./settings-loads";
 import { renderMarkup } from "./theme";
 import { ago, esc } from "./format";
-import { DASHBOARD_PATH } from "../../../dashboard-links";
-import { githubUrl } from "./github-url";
+import { dashboardPath } from "../../../dashboard-links";
+import type { CodeHostGuide } from "../../../plugins";
+import { routeHref, routePath } from "./route";
 import { githubDeliveryLine, type GitHubDelivery } from "./github-delivery";
 import { plainMarkup, settingsCheckbox } from "./settings-forms";
 import { settingsStatus, settingsTable } from "./settings-markup";
 import { settingsRow, settingsSection } from "./ui/design-markup";
 
 const PAGE_SIZE = 25;
+const SETUP = "/api/workspaces/repository-setup";
+const CONNECTION = "/api/workspaces/github-connect";
 
+type WithoutAccess = { repository: string; missingPermissions: string[] };
 type Mapping = { repository: string; teamId: string };
 type SetupResponse = {
   authorizationUrl?: string;
@@ -31,31 +34,45 @@ type Catalog = {
   refreshedAt?: number;
 };
 
-export function initializeGitHubRepositorySetup(
+export type SetupHost = Pick<CodeHostGuide, "id" | "label" | "app" | "hosts" | "permissionsUrl">;
+
+/* Security: The browser only goes to the code host's own sites. */
+function hostUrl({ hosts, label }: SetupHost, value = ""): string {
+  const url = URL.canParse(value) ? new URL(value) : null;
+  if (url?.protocol !== "https:" || url.username || url.password || !hosts.includes(url.host))
+    throw new Error(`${label} returned an invalid connection link. Refresh to try again.`);
+  return url.href;
+}
+
+/* Invariant: The part of a code host's page where an admin chooses its repositories. The first setup shows the same part. */
+export function initializeCodeHostRepositories(
   root: HTMLElement,
   csrfToken: string,
+  host: SetupHost,
   localOwner = false,
 ) {
-  const connectionHint = "Paws opens pull requests with its GitHub App.";
+  const { label, app } = host;
+  const ownPage = routePath({ view: "workspace", page: "plugins", plugin: host.id });
+  const connectionHint = `Paws opens pull requests with its ${app}.`;
   const accessHint = `Select the repositories Paws can work on.${localOwner ? "" : " Every member can start work on every repository you choose."}`;
   // Why: A local Paws has no sign-in page. Opening its dashboard again gives the owner a session.
   const [signInPath, signInLabel] = localOwner
-    ? [`${DASHBOARD_PATH}/workspace/integrations`, "Open this page again"]
+    ? [dashboardPath(ownPage), "Open this page again"]
     : ["/auth/github", "Sign in again"];
   const section = document.createElement("section");
-  section.id = "workspace-github-integration";
-  section.dataset.settingsPage = "integrations";
+  section.id = "code-host-repositories";
   renderMarkup(
     section,
-    `<div>${settingsSection("GitHub")}${settingsRow(
+    `<div>${settingsSection("Repositories")}${settingsRow(
       { label: "Connection", hint: connectionHint },
       '<div data-status role="status"></div><div class="settings-buttons" data-actions hidden></div><div data-feedback role="alert" hidden></div>',
-    )}<div data-github-secrets></div><div data-repository-editor></div></div>`,
+    )}<div data-access role="alert" hidden></div><div data-repository-editor></div></div>`,
   );
   root.append(section);
   const status = section.querySelector<HTMLElement>("[data-status]")!;
   const actions = section.querySelector<HTMLElement>("[data-actions]")!;
   const feedback = section.querySelector<HTMLElement>("[data-feedback]")!;
+  const access = section.querySelector<HTMLElement>("[data-access]")!;
   const editor = section.querySelector<HTMLElement>("[data-repository-editor]")!;
   let catalog: Catalog | null = null;
   let requiresSignIn = false;
@@ -74,12 +91,12 @@ export function initializeGitHubRepositorySetup(
   };
   const showStatus = (
     state: Parameters<typeof settingsStatus>[0] | null,
-    label: string,
+    text: string,
     detail = "",
   ) =>
     fill(
       status,
-      `<div class="settings-stack">${state ? settingsStatus(state, label) : `<p class="ds-hint">${esc(label)}</p>`}${detail ? `<p class="ds-hint">${esc(detail)}</p>` : ""}</div>`,
+      `<div class="settings-stack">${state ? settingsStatus(state, text) : `<p class="ds-hint">${esc(text)}</p>`}${detail ? `<p class="ds-hint">${esc(detail)}</p>` : ""}</div>`,
     );
   const showFeedback = (text: string) => fill(feedback, text ? settingsStatus("bad", text) : "");
   function showSaveResult(state: "ok" | "bad" | null, text: string) {
@@ -101,18 +118,22 @@ export function initializeGitHubRepositorySetup(
       else updateSelection();
     }
   }
+  const link = (url: string, text: string, attributes = "") =>
+    `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer"${attributes}>${esc(text)}</a>`;
+  const permissionsLink = () =>
+    host.permissionsUrl ? link(host.permissionsUrl, `Change permissions on ${label}`) : "";
   function paintActions() {
-    if (connected) return fill(actions, "");
+    if (connected) return fill(actions, permissionsLink());
     if (installRequired && installationUrl && !requiresSignIn) {
       fill(
         actions,
-        `<a class="btn primary" href="${esc(githubUrl(installationUrl, "install"))}" target="_blank" rel="noopener noreferrer" data-install>Install the GitHub App</a><button class="btn" type="button" data-refresh${pending ? " disabled" : ""}>Refresh repositories</button>`,
+        `<a class="btn primary" href="${esc(installationUrl)}" target="_blank" rel="noopener noreferrer" data-install>Install the ${esc(app)}</a><button class="btn" type="button" data-refresh${pending ? " disabled" : ""}>Refresh repositories</button>`,
       );
       return;
     }
     fill(
       actions,
-      `${requiresSignIn ? `<a class="btn primary" href="${signInPath}" data-signin>${signInLabel}</a>` : catalog?.signedIn ? '<button class="btn" type="button" data-login>Switch GitHub account</button>' : '<button class="btn primary" type="button" data-login>Sign in with GitHub</button>'}${catalog?.signedIn && installationUrl ? `<a class="btn" href="${esc(githubUrl(installationUrl, "install"))}" target="_blank" rel="noopener noreferrer" data-install>Choose repositories on GitHub</a>` : ""}<button class="btn" type="button" data-refresh>Refresh repositories</button>`,
+      `${requiresSignIn ? `<a class="btn primary" href="${signInPath}" data-signin>${signInLabel}</a>` : catalog?.signedIn ? `<button class="btn" type="button" data-login>Switch ${esc(label)} account</button>` : `<button class="btn primary" type="button" data-login>Sign in with ${esc(label)}</button>`}${catalog?.signedIn && installationUrl ? link(installationUrl, `Choose repositories on ${label}`, " data-install") : ""}<button class="btn" type="button" data-refresh>Refresh repositories</button>`,
     );
     for (const button of actions.querySelectorAll<HTMLButtonElement>("button"))
       button.disabled = pending;
@@ -129,7 +150,7 @@ export function initializeGitHubRepositorySetup(
           }),
     });
     const data = (await response.json().catch((caughtError1) => {
-      journalCaught(caughtError1, "github-repository-setup.request.json", null);
+      journalCaught(caughtError1, "code-host-repositories.request.json", null);
       return null;
     })) as
       | ({
@@ -150,7 +171,7 @@ export function initializeGitHubRepositorySetup(
         paintActions();
       }
       throw new Error(
-        data?.error ?? "GitHub could not be reached. Refresh repositories to try again.",
+        data?.error ?? `${label} could not be reached. Refresh repositories to try again.`,
         { cause: data?.error ? "server" : undefined },
       );
     }
@@ -158,7 +179,7 @@ export function initializeGitHubRepositorySetup(
   }
   async function authorize(path: string, body: object) {
     const { authorizationUrl } = await request(path, "POST", body);
-    window.location.assign(githubUrl(authorizationUrl ?? "", "authorize"));
+    window.location.assign(hostUrl(host, authorizationUrl));
   }
   async function recoverInstallation(data: SetupResponse) {
     if (!data.reconnect && !data.installationUrl) return false;
@@ -167,16 +188,16 @@ export function initializeGitHubRepositorySetup(
     renderMarkup(editor, "");
     if (data.reconnect) {
       installRequired = false;
-      showStatus(null, "Opening GitHub to reconnect…");
+      showStatus(null, `Opening ${label} to reconnect…`);
       paintActions();
-      await authorize("/api/workspaces/github-connect", data.reconnect);
+      await authorize(CONNECTION, data.reconnect);
     } else {
-      installationUrl = githubUrl(data.installationUrl!, "install");
+      installationUrl = hostUrl(host, data.installationUrl);
       installRequired = true;
       showStatus(
         "attention",
         "Not installed",
-        "Give the GitHub App access to this workspace’s repositories.",
+        `Give the ${app} access to this workspace’s repositories.`,
       );
       paintActions();
     }
@@ -187,7 +208,7 @@ export function initializeGitHubRepositorySetup(
     fill(
       editor.querySelector<HTMLElement>("[data-unavailable]")!,
       unavailable.length
-        ? `<div class="settings-stack">${settingsStatus("bad", "Some saved access is unavailable to this GitHub account")}<p class="ds-hint">Switch accounts or remove these entries before saving.</p>${unavailable.map((entry) => `<span>${esc(entry.repository)} · ${esc(catalog?.teams?.find((team) => team.id === entry.teamId)?.name ?? entry.teamId)}</span>`).join("")}<div class="settings-buttons"><button class="btn" type="button" data-remove-unavailable${pending ? " disabled" : ""}>Remove unavailable repository access</button></div></div>`
+        ? `<div class="settings-stack">${settingsStatus("bad", `Some saved access is unavailable to this ${label} account`)}<p class="ds-hint">Switch accounts or remove these entries before saving.</p>${unavailable.map((entry) => `<span>${esc(entry.repository)} · ${esc(catalog?.teams?.find((team) => team.id === entry.teamId)?.name ?? entry.teamId)}</span>`).join("")}<div class="settings-buttons"><button class="btn" type="button" data-remove-unavailable${pending ? " disabled" : ""}>Remove unavailable repository access</button></div></div>`
         : "",
     );
     const count = new Set(selection.map((entry) => entry.repository)).size;
@@ -256,32 +277,26 @@ export function initializeGitHubRepositorySetup(
     }
     const repositories = catalog.repositories ?? [];
     const teams = catalog.teams ?? [];
-    const permissionNames: Record<string, string> = {
-      contents: "Contents",
-      pull_requests: "Pull requests",
-      checks: "Checks",
-      issues: "Issues",
-    };
     const missing = catalog.missingPermissions ?? [];
     const permissions = missing.length
       ? settingsRow(
           {
             label: "App permissions",
-            hint: "Ask the Paws operator to update the App permissions, then approve the update on GitHub and refresh repositories.",
+            hint: `Ask the Paws operator to update the App permissions, then approve the update on ${label} and refresh repositories.`,
           },
-          `<div role="alert">${settingsStatus("bad", `The Paws GitHub App needs Read and write access to: ${missing.map((permission) => permissionNames[permission] ?? permission).join(", ")}`)}</div><div class="settings-buttons"><a class="btn" href="https://github.com/settings/installations" target="_blank" rel="noopener noreferrer">Review GitHub App permissions</a></div>`,
+          `<div role="alert">${settingsStatus("bad", `The ${app} needs Read and write access to: ${missing.join(", ")}`)}</div><div class="settings-buttons">${permissionsLink()}</div>`,
         )
       : "";
     const account = catalog.installations?.length
       ? settingsRow(
-          { label: "GitHub account", controlId: "github-installation" },
-          `<select id="github-installation" name="installationId">${catalog.installations.map((installation) => `<option value="${esc(installation.id)}"${installation.id === catalog!.installationId ? " selected" : ""}>${esc(installation.account)}</option>`).join("")}</select>`,
+          { label: `${label} account`, controlId: "code-host-installation" },
+          `<select id="code-host-installation" name="installationId">${catalog.installations.map((installation) => `<option value="${esc(installation.id)}"${installation.id === catalog!.installationId ? " selected" : ""}>${esc(installation.account)}</option>`).join("")}</select>`,
         )
       : "";
     const choices =
       repositories.length && teams.length
         ? `<input class="settings-narrow" type="search" name="repositorySearch" aria-label="Find a repository" placeholder="Search repositories"><div data-repository-rows class="settings-fill"></div><div class="settings-buttons" data-paging hidden><button class="btn" type="button" data-previous>Previous</button><span class="settings-unit" data-page></span><button class="btn" type="button" data-next>Next</button></div>`
-        : `<span>${!catalog.installations?.length ? "Give the Paws App access to your GitHub repositories, then refresh this list." : !repositories.length ? "Choose repositories the App can access on GitHub, then refresh this list." : "Workspace access is unavailable. Refresh this list to try again."}</span>`;
+        : `<span>${!catalog.installations?.length ? `Give the ${esc(app)} access to your repositories, then refresh this list.` : !repositories.length ? `Choose repositories the App can access on ${esc(label)}, then refresh this list.` : "Workspace access is unavailable. Refresh this list to try again."}</span>`;
     renderMarkup(
       editor,
       plainMarkup(
@@ -297,6 +312,44 @@ export function initializeGitHubRepositorySetup(
     if (repositories.length && teams.length) paintRows();
     else updateSelection();
   }
+  function paintAccess(entries: readonly WithoutAccess[]) {
+    const says = ({ repository, missingPermissions: missing }: WithoutAccess) =>
+      settingsStatus(
+        "bad",
+        missing.length
+          ? `${repository}: the ${app} needs Read and write access to ${missing.join(", ")}`
+          : `${repository}: the ${app} has no access`,
+      );
+    fill(
+      access,
+      entries.length
+        ? settingsRow(
+            {
+              label: "Missing access",
+              hint: `Paws can’t work on these repositories. Change the access on ${label}, then reload this page.`,
+            },
+            `<div class="settings-stack">${entries.map(says).join("")}</div><div class="settings-buttons">${permissionsLink()}</div>`,
+          )
+        : "",
+    );
+  }
+  /* Why: What Paws saved stays in use while the code host doesn't answer, so the page still shows it. */
+  async function paintSaved() {
+    const response = await fetch("/api/workspaces/repositories", { cache: "no-store" });
+    const saved = response.ok ? ((await response.json()) as { repositories?: Mapping[] }) : null;
+    const names = [...new Set((saved?.repositories ?? []).map((entry) => entry.repository))];
+    if (!names.length) return;
+    renderMarkup(
+      editor,
+      settingsRow(
+        {
+          label: "Saved repositories",
+          hint: `${label} didn’t answer, so you can’t change them now. Paws keeps them.`,
+        },
+        `<ul class="settings-stack" data-saved-repositories>${names.map((name) => `<li>${esc(name)}</li>`).join("")}</ul>`,
+      ),
+    );
+  }
   async function load(selected?: string) {
     if (pending) return;
     pending = true;
@@ -304,41 +357,46 @@ export function initializeGitHubRepositorySetup(
     showFeedback("");
     paintActions();
     try {
-      const healthResponse = await fetch("/api/workspaces/github-connect", { cache: "no-store" });
+      const healthResponse = await fetch(CONNECTION, { cache: "no-store" });
       const health = (await healthResponse.json().catch((caughtError2) => {
-        journalCaught(caughtError2, "github-repository-setup.load.json", null);
+        journalCaught(caughtError2, "code-host-repositories.load.json", null);
         return null;
       })) as {
         status?: string;
         requiresSignIn?: boolean;
         installationUrl?: string;
         repositoryCount?: number;
+        withoutAccess?: WithoutAccess[];
         lastDelivery?: GitHubDelivery;
         error?: string;
       } | null;
       if (!healthResponse.ok || !health)
         throw new Error(
-          health?.error ?? "GitHub could not be checked. Refresh repositories to try again.",
+          health?.error ?? `${label} could not be checked. Refresh repositories to try again.`,
           { cause: health?.error ? "server" : undefined },
         );
       if (health.status === "setup_required") {
         catalog = null;
-        fill(actions, "");
+        fill(
+          actions,
+          `<a class="btn primary" href="${esc(routeHref({ view: "workspace", page: "integrations" }))}">Open Integrations</a>`,
+        );
         renderMarkup(editor, "");
-        showStatus("attention", "Setup needed", "Ask your Paws operator to finish GitHub setup.");
+        showStatus("attention", "Setup needed", `Set up the ${app} under Integrations first.`);
         return;
       }
       installRequired = false;
-      installationUrl = health.installationUrl;
+      installationUrl = health.installationUrl && hostUrl(host, health.installationUrl);
+      paintAccess(health.withoutAccess ?? []);
       requiresSignIn = health.requiresSignIn === true;
       if (requiresSignIn) {
         connected = false;
         catalog = null;
         renderMarkup(editor, "");
-        showStatus("attention", "Sign in again to manage GitHub repositories");
+        showStatus("attention", `Sign in again to manage ${label} repositories`);
       } else {
         let data = await request(
-          `/api/workspaces/github-setup${selected ? `?installationId=${encodeURIComponent(selected)}` : ""}`,
+          `${SETUP}${selected ? `?installationId=${encodeURIComponent(selected)}` : ""}`,
         );
         if (await recoverInstallation(data)) return;
         catalog = data as unknown as Catalog;
@@ -349,9 +407,7 @@ export function initializeGitHubRepositorySetup(
               catalog!.mappings[0]!.repository.split("/")[0]!.toLowerCase(),
           );
           if (account && account.id !== catalog.installationId) {
-            data = await request(
-              "/api/workspaces/github-setup?installationId=" + encodeURIComponent(account.id),
-            );
+            data = await request(`${SETUP}?installationId=${encodeURIComponent(account.id)}`);
             if (await recoverInstallation(data)) return;
             catalog = data as unknown as Catalog;
           }
@@ -370,7 +426,7 @@ export function initializeGitHubRepositorySetup(
           showStatus(
             "ok",
             account ? `Connected · ${account}` : "Connected",
-            `${updated}${githubDeliveryLine(health.lastDelivery)}`.trim(),
+            `${updated}${githubDeliveryLine(label, health.lastDelivery)}`.trim(),
           );
         } else if (catalog.signedIn)
           showStatus(
@@ -378,20 +434,25 @@ export function initializeGitHubRepositorySetup(
             "Choose the repositories Paws can work on",
             catalog.cached ? "" : `Signed in as @${catalog.login ?? ""}.`,
           );
-        else showStatus("off", "Not connected", "Sign in with GitHub to choose your repositories.");
+        else
+          showStatus("off", "Not connected", `Sign in with ${label} to choose your repositories.`);
         paintEditor();
-        if (catalog.signedIn) root.dispatchEvent(new Event("paws:github-signed-in"));
+        if (catalog.signedIn) root.dispatchEvent(new Event("paws:code-host-signed-in"));
       }
       paintActions();
     } catch (error) {
-      journalCaught(error, "github-repository-setup.load.fetch", null);
+      journalCaught(error, "code-host-repositories.load.fetch", null);
       connected = false;
       showStatus(
         "bad",
-        "GitHub connection unavailable",
+        `${label} connection unavailable`,
         error instanceof Error && error.cause === "server" ? error.message : "",
       );
       paintActions();
+      if (!requiresSignIn)
+        await paintSaved().catch((caught: unknown) =>
+          journalCaught(caught, "code-host-repositories.load.saved", null),
+        );
     } finally {
       pending = false;
       setControls(false);
@@ -404,11 +465,11 @@ export function initializeGitHubRepositorySetup(
     if (!target) return;
     if (target.hasAttribute("data-signin")) {
       try {
-        sessionStorage.setItem("paws.settingsReturn", "/workspace/integrations");
+        sessionStorage.setItem("paws.settingsReturn", ownPage);
       } catch (caughtError3) {
         journalCaught(
           caughtError3,
-          "github-repository-setup.initializeGitHubRepositorySetup.setItem",
+          "code-host-repositories.initializeCodeHostRepositories.setItem",
           null,
         );
       }
@@ -427,14 +488,12 @@ export function initializeGitHubRepositorySetup(
       pending = true;
       setControls(true);
       paintActions();
-      void authorize("/api/workspaces/github-setup", {})
+      void authorize(SETUP, {})
         .catch((error: unknown) => {
-          journalCaught(
-            error,
-            "github-repository-setup.initializeGitHubRepositorySetup.then",
-            null,
+          journalCaught(error, "code-host-repositories.initializeCodeHostRepositories.then", null);
+          showFeedback(
+            error instanceof Error ? error.message : `${label} sign-in could not start.`,
           );
-          showFeedback(error instanceof Error ? error.message : "GitHub sign-in could not start.");
         })
         .finally(() => {
           pending = false;
@@ -484,7 +543,7 @@ export function initializeGitHubRepositorySetup(
     pending = true;
     showSaveResult(null, "Saving repository access…");
     setControls(true);
-    void request("/api/workspaces/github-setup", "PUT", { installationId, mappings, setupId })
+    void request(SETUP, "PUT", { installationId, mappings, setupId })
       .then(async (data) => {
         if (await recoverInstallation(data)) {
           return;
@@ -492,10 +551,10 @@ export function initializeGitHubRepositorySetup(
         pending = false;
         await load(installationId);
         showSaveResult("ok", "Repository access saved.");
-        document.dispatchEvent(new Event("paws:github-access-changed"));
+        document.dispatchEvent(new Event("paws:repositories-changed"));
       })
       .catch((error: unknown) => {
-        journalCaught(error, "github-repository-setup.initializeGitHubRepositorySetup.then", null);
+        journalCaught(error, "code-host-repositories.initializeCodeHostRepositories.then", null);
         showSaveResult(
           "bad",
           error instanceof Error ? error.message : "Repository access could not be saved.",
@@ -512,6 +571,6 @@ export function initializeGitHubRepositorySetup(
       void load();
     }
   });
-  showStatus(null, "Checking GitHub…");
-  loadWhenShown("integrations", () => void load());
+  showStatus(null, `Checking ${label}…`);
+  void load();
 }

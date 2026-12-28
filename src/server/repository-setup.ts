@@ -1,12 +1,10 @@
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import {
-  authorizeHostedGitHubUser,
   createWorkspaceGitHubActivation,
-  githubAppAuthorization,
   hash,
   newGitHubOAuthSecret,
-  GitHubSetupRefusedError,
+  SetupRefusedError,
   type ActiveGitHubApp,
 } from "../auth";
 import {
@@ -38,12 +36,12 @@ import {
   type WorkspaceMode,
 } from "../workspace";
 import type { GitHubStatusCache } from "./github-status-cache";
-import type { GitHubSetupCalls } from "../plugins";
+import type { CodeHostPlugin, HostRepositorySetup } from "../plugins";
 import { gitHubSetupOrigin } from "./github-setup-origin";
 import type { InstallationRepositoryCache } from "./github-installation-cache";
 import { dashboardUrl } from "../dashboard-links";
 
-const START = "/api/workspaces/github-setup";
+const START = "/api/workspaces/repository-setup";
 const CALLBACK = GITHUB_APP_CALLBACK;
 const KIND = "repository-setup";
 type Pending = {
@@ -60,24 +58,49 @@ type Secret = {
   user?: { id: number; login: string; token: string };
 };
 
-export function createGitHubRepositorySetup(options: {
+export type SetupHost = Pick<CodeHostPlugin, "label"> & { repositorySetup: HostRepositorySetup };
+
+/* Why: An admin signs in at the host once, so that Paws offers only repositories that this person can read. */
+export type HostUserSignIn = Readonly<{
+  authorizationUrl(input: {
+    clientId: string;
+    redirectUri: string;
+    state: string;
+    verifier: string;
+  }): string;
+  user(input: {
+    app: ActiveGitHubApp;
+    code: string;
+    verifier: string;
+    redirectUri: string;
+    signal: AbortSignal;
+  }): Promise<{ login: string; id: number; token: string }>;
+}>;
+
+export function createRepositorySetup(options: {
   store: Db;
   home: string;
   origin: string;
   mode?: WorkspaceMode;
-  github: GitHubSetupCalls;
+  host: SetupHost;
+  signIn: HostUserSignIn;
+  /* Invariant: The dashboard page where the sign-in started. */
+  page: string;
   teams: (
     request: Request,
     signal: AbortSignal,
   ) => Promise<{ id: string; name: string; key: string }[]>;
-  fetch?: typeof fetch;
   now?: () => number;
   cache?: GitHubStatusCache;
   installations: InstallationRepositoryCache;
 }) {
   const { store } = options;
   const now = options.now ?? Date.now;
-  const http = options.fetch ?? fetch;
+  const { label, repositorySetup: host } = options.host;
+  const refusal = (
+    reason: ConstructorParameters<typeof SetupRefusedError>[0],
+    repository: string,
+  ) => new SetupRefusedError(reason, repository, { label, app: host.text.app });
   const activation = createWorkspaceGitHubActivation(store, options.home);
   const origin = gitHubSetupOrigin(options.origin, options.mode);
   return async (request: Request): Promise<Response | null> => {
@@ -98,8 +121,8 @@ export function createGitHubRepositorySetup(options: {
           code: access?.principal.role === "admin" ? "reauth_required" : "admin_required",
           error:
             access?.principal.role === "admin"
-              ? "Sign in again to set up GitHub repositories."
-              : "Ask a workspace admin to set up GitHub repositories.",
+              ? `Sign in again to set up ${label} repositories.`
+              : `Ask a workspace admin to set up ${label} repositories.`,
         },
         403,
       );
@@ -185,10 +208,7 @@ export function createGitHubRepositorySetup(options: {
         )
           return reply({ error: "Choose an available repository for this workspace." }, 400);
         if (!available.some((repo) => repo.repository === entry.repository))
-          return reply(
-            { error: new GitHubSetupRefusedError("installation", entry.repository).message },
-            409,
-          );
+          return reply({ error: refusal("installation", entry.repository).message }, 409);
         const key = `${entry.repository}:${entry.teamId}`;
         if (seen.has(key)) return reply({ error: "Choose each repository only once." }, 400);
         seen.add(key);
@@ -208,13 +228,13 @@ export function createGitHubRepositorySetup(options: {
     }) {
       const { mappings, installationId } = input;
       const repositories = [...new Set(mappings.map((entry) => entry.repository))].sort();
-      const refused = await options.github.verify(
+      const refused = await host.verify(
         { ...input.app, installationId },
         repositories,
         input.user?.token ?? null,
         signal,
       );
-      if (refused) throw new GitHubSetupRefusedError(refused.reason, refused.repository);
+      if (refused) throw refusal(refused.reason, refused.repository);
       const currentTeams = await options.teams(request, signal);
       if (mappings.some((entry) => !currentTeams.some((team) => team.id === entry.teamId)))
         return reply({ error: "Workspace access changed. Refresh and try again." }, 409);
@@ -244,7 +264,7 @@ export function createGitHubRepositorySetup(options: {
               repositories,
             }))
           )
-            throw new Error("A newer GitHub connection is active. Refresh and try again.");
+            throw new Error("A newer connection is active. Refresh and try again.");
           if (input.afterSteps) yield* input.afterSteps(q);
           yield* auditWorkspaceAccessSteps(q, {
             workspaceId,
@@ -272,7 +292,7 @@ export function createGitHubRepositorySetup(options: {
       if (url.pathname === CALLBACK) {
         const code = url.searchParams.get("code");
         if (!state || !code || code.length > 4096 || url.searchParams.has("error"))
-          return reply({ error: "GitHub sign-in was not completed. Start again." }, 400);
+          return reply({ error: `${label} sign-in was not completed. Start again.` }, 400);
         const pending = await store.run((q) =>
           claimGithubOAuthSteps(q, hash(state), requester, now()),
         );
@@ -280,14 +300,13 @@ export function createGitHubRepositorySetup(options: {
         const secret = activation.read<Secret>(pending.secret_id);
         let grantId: string | undefined;
         try {
-          const user = await authorizeHostedGitHubUser({
+          const user = await options.signIn.user({
             ...secret,
             code,
             redirectUri: origin + CALLBACK,
             signal,
-            fetch: http,
           });
-          await options.github.discover(secret.app, [], signal);
+          await host.discover(secret.app, [], signal);
           if (
             !(await permitted()) ||
             pending.expires_at <= now() ||
@@ -300,12 +319,12 @@ export function createGitHubRepositorySetup(options: {
           await activation.save(grantId, { ...secret, user });
           const granted = grantId;
           if (!(await store.run((q) => completeGithubOAuthSteps(q, pending.state_hash, granted))))
-            throw new Error("GitHub setup changed. Start again.");
+            throw new Error("The setup changed. Start again.");
           grantId = undefined;
           return new Response(null, {
             status: 303,
             headers: {
-              location: dashboardUrl(origin, "/workspace/integrations"),
+              location: dashboardUrl(origin, options.page),
               "cache-control": "no-store",
             },
           });
@@ -318,7 +337,7 @@ export function createGitHubRepositorySetup(options: {
       if (request.method === "POST") {
         const body = await readWorkspaceJson(request);
         if (!record(body) || Object.keys(body).length)
-          return reply({ error: "Invalid GitHub sign-in request." }, 400);
+          return reply({ error: "Invalid sign-in request." }, 400);
         const app = activation.template();
         const secret = newGitHubOAuthSecret();
         await activation.save(secret.id, { app, verifier: secret.verifier });
@@ -340,7 +359,7 @@ export function createGitHubRepositorySetup(options: {
           throw error;
         }
         return reply({
-          authorizationUrl: githubAppAuthorization({
+          authorizationUrl: options.signIn.authorizationUrl({
             clientId: app.clientId,
             redirectUri: origin + CALLBACK,
             state: secret.state,
@@ -367,14 +386,16 @@ export function createGitHubRepositorySetup(options: {
         if (!listing) {
           if (!(await permitted())) return denied();
           const repositories = [...new Set(initialRepositories.map((entry) => entry.repository))];
-          const discovered = await options.github.discover(template, repositories, signal);
+          const discovered = await host.discover(template, repositories, signal);
           if (!(await permitted())) return denied();
           if (
             (await scope()) !== JSON.stringify(initialRepositories) ||
             JSON.stringify(activation.template()) !== JSON.stringify(template)
           )
             return reply({ error: "Workspace access changed. Refresh and try again." }, 409);
-          return discovered.installed && discovered.permissions && discovered.installationId
+          return discovered.installed &&
+            !discovered.withoutAccess.length &&
+            discovered.installationId
             ? reply({ reconnect: { installationId: discovered.installationId } })
             : reply({ installationUrl: discovered.installationUrl });
         }
@@ -408,8 +429,8 @@ export function createGitHubRepositorySetup(options: {
         return request.method === "PUT"
           ? reply(
               {
-                error: "Sign in with GitHub before saving repositories.",
-                code: "github_signin_required",
+                error: `Sign in with ${label} before saving repositories.`,
+                code: "signin_required",
               },
               409,
             )
@@ -419,8 +440,8 @@ export function createGitHubRepositorySetup(options: {
       if (!user || !(await unchanged(pending, secret)))
         return reply(
           {
-            error: "Workspace access changed. Sign in with GitHub again.",
-            code: "github_signin_required",
+            error: `Workspace access changed. Sign in with ${label} again.`,
+            code: "signin_required",
           },
           409,
         );
@@ -430,9 +451,9 @@ export function createGitHubRepositorySetup(options: {
           ? body.installationId
           : url.searchParams.get("installationId");
       if (selection !== null && (typeof selection !== "string" || !/^[1-9][0-9]*$/.test(selection)))
-        return reply({ error: "Choose a GitHub account." }, 400);
+        return reply({ error: `Choose a ${label} account.` }, 400);
       const [choices, teams] = await Promise.all([
-        options.github.choices(secret.app, user.token, selection as string | null, signal),
+        host.choices(secret.app, user.token, selection as string | null, signal),
         options.teams(request, signal),
       ]);
       if (!(await unchanged(pending, secret))) return denied();
@@ -448,8 +469,8 @@ export function createGitHubRepositorySetup(options: {
       if (choices.missingPermissions.length)
         return reply(
           {
-            code: "github_permissions_required",
-            error: "Approve the required GitHub App permissions before saving repository access.",
+            code: "permissions_required",
+            error: `Approve the required ${host.text.app} permissions before saving repository access.`,
           },
           409,
         );
@@ -475,13 +496,13 @@ export function createGitHubRepositorySetup(options: {
         },
       });
     } catch (caughtError1) {
-      journalCaught(caughtError1, "github-repository-setup.createGitHubRepositorySetup.all", null);
+      journalCaught(caughtError1, "repository-setup.createRepositorySetup.all", null);
       return reply(
         {
           error:
-            caughtError1 instanceof GitHubSetupRefusedError
+            caughtError1 instanceof SetupRefusedError
               ? caughtError1.message
-              : "GitHub setup could not be completed. Refresh or sign in with GitHub again.",
+              : `${label} setup could not be completed. Refresh or sign in with ${label} again.`,
         },
         409,
       );

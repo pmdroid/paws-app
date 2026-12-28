@@ -4,10 +4,6 @@ export const routes: readonly string[] = `
 /api/settings/brief/preview
 /api/settings/closeout-summary
 /api/settings/cost-budget
-/api/settings/cost-export
-/api/settings/cost-export/check
-/api/settings/cost-export/run
-/api/settings/cost-export/runs
 /api/settings/doctor
 /api/settings/experimental
 /api/settings/findings
@@ -15,11 +11,6 @@ export const routes: readonly string[] = `
 /api/settings/hooks
 /api/settings/issue-sources
 /api/settings/issue-sources/:source/callback
-/api/settings/issue-sources/:source/connect
-/api/settings/issue-sources/:source/disconnect
-/api/settings/issue-sources/:source/link
-/api/settings/issue-sources/:source/settings
-/api/settings/issue-sources/:source/unlink
 /api/settings/issue-sources/identities
 /api/settings/issue-vm
 /api/settings/issue-vm/debug
@@ -44,8 +35,6 @@ export const routes: readonly string[] = `
 /api/settings/storage-usage
 /api/settings/storage-usage/refresh
 /api/settings/storage/check
-/api/settings/telemetry
-/api/settings/telemetry/check
 /api/settings/time-limits
 /api/settings/vm-providers
 /api/settings/webhooks

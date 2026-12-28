@@ -51,6 +51,7 @@ import { tempStore } from "./pglite";
 
 import { waitFor } from "./wait-for";
 import { forGitHub } from "./github-repository";
+import { useFixtureAgents } from "./fixture-agents";
 
 export const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 
@@ -147,6 +148,15 @@ export const errorRows: [string, Row][] = [
     },
   ],
   [
+    "a refused provider key during the turn",
+    {
+      fault: { ...{ error: () => null, times: 0, authErrors: Infinity }, provider: "acme" },
+      state: "awaiting_input",
+      asks: /^ENG-7 can't continue: Claude couldn't use its acme API key\. The key was refused, or the runner has none\. Save a new key under Settings › Agent accounts\. Waiting won't change this\. Choose Retry once it's saved, or stop\.$/,
+      faults: 0,
+    },
+  ],
+  [
     "a provider quota window",
     {
       fault: {
@@ -173,6 +183,7 @@ export async function runWithFault(fault: {
   times: number;
   authErrors?: number;
   signedIn?: boolean;
+  provider?: string;
   overview?: boolean;
   clock?: FakeClock;
   untilMs?: number;
@@ -202,6 +213,10 @@ export async function runWithFault(fault: {
   detail: string;
 }> {
   const layout = await repoLayout("paws-faults-");
+  if (fault.provider)
+    useFixtureAgents(layout.pawsRoot, {
+      implementer: { agent: "claude", model: null, provider: fault.provider },
+    });
   const { db, close } = await tempStore();
   const clock = fault.clock ?? systemClock;
   const jobs = new JobLoop(db, clock);

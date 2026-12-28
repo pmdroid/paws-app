@@ -1,4 +1,4 @@
-import { saveSettingsSections } from "./file";
+import { saveSettingsSection } from "./file";
 
 export type IssueVmSettings = {
   perMember: number;
@@ -35,8 +35,8 @@ export function assignIssueVmKey(
   key: string,
   value: string | number | boolean | string[],
 ): void {
-  // Why: A key this Paws doesn't use stays saved and must not keep Paws from starting.
-  if (!isIssueVmKey(key)) return;
+  if (!isIssueVmKey(key))
+    throw new Error(`Saved settings have an unknown key: issue_vm.${key} (use ${KEYS.join(", ")})`);
   try {
     assignIssueVmValue(settings, key, value);
   } catch (error) {
@@ -75,11 +75,5 @@ export function writeIssueVmSettings(path: string, settings: StoredIssueVmSettin
       return value === undefined ? [] : [[key, value]];
     }),
   );
-  return saveSettingsSections(path, (stored) => {
-    const unused = Object.entries((stored["issue_vm"] as object | undefined) ?? {}).filter(
-      ([key]) => !isIssueVmKey(key.toLowerCase()) && key.toLowerCase() !== "delete_after_days",
-    );
-    const next = { ...Object.fromEntries(unused), ...section };
-    return { issue_vm: Object.keys(next).length ? next : undefined };
-  });
+  return saveSettingsSection(path, "issue_vm", Object.keys(section).length ? section : undefined);
 }

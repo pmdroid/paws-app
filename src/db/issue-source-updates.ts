@@ -27,7 +27,7 @@ export type IssueSourceDelivery = {
   itemId: string;
   instance: string;
   externalId: string;
-  update: IssueSourceUpdate | { kind: "follow_ups" };
+  update: IssueSourceUpdate;
 };
 
 export function* sourceIssueOfItemSteps(q: Q, itemId: string) {

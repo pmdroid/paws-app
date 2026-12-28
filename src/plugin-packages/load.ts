@@ -7,7 +7,9 @@ import {
   vmCapabilityProblem,
   inferenceProviderProblem,
   isPluginSettingsError,
+  settingNames,
   PLUGIN_API_VERSION,
+  TRACKER_BUTTONS,
   type AgentProvider,
   type AgentToolPlugin,
   type EventSource,
@@ -86,6 +88,10 @@ const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   network: [],
 };
 
+/* Security: Only a whole scheme. A shorter start would make Paws hand ordinary keys to the plugin. */
+const isReferenceStart = (start: unknown) =>
+  typeof start === "string" && /^[a-z][a-z0-9+.-]{0,31}:\/\/$/.test(start);
+
 export async function startPlugin(
   path: string,
   vm: VmPluginHost | null = NO_VMS,
@@ -126,10 +132,15 @@ export async function startPlugin(
     ),
     ...(tracker ? [] : FIELDS[definition.kind]).filter((name) => members[name] == null),
   ];
-  if (
-    (definition.settings?.actions?.length || members.runAction !== undefined) &&
-    typeof members.runAction !== "function"
-  )
+  // Why: Core answers these itself: a cost export's two, because it has the rows and the storage, and a tracker's sign-in.
+  const byCore =
+    definition.kind === "issue-provider" && !tracker
+      ? TRACKER_BUTTONS
+      : members.costs === undefined
+        ? []
+        : ["check", "run"];
+  const own = (definition.settings?.actions ?? []).filter(({ id }) => !byCore.includes(id));
+  if ((own.length || members.runAction !== undefined) && typeof members.runAction !== "function")
     missing.push("runAction");
   if (members.settingsStatus !== undefined && typeof members.settingsStatus !== "function")
     missing.push("settingsStatus");
@@ -151,6 +162,17 @@ export async function startPlugin(
     !["webhook", "poll", "codeHostEvent"].some((k) => typeof members[k] === "function")
   )
     missing.push("webhook, poll or codeHostEvent");
+  const { references, repositoryEvent } = members;
+  if (
+    references !== undefined &&
+    !(Array.isArray(references) && references.length && references.every(isReferenceStart))
+  )
+    missing.push("references");
+  if (
+    repositoryEvent !== undefined &&
+    !(typeof repositoryEvent === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(repositoryEvent))
+  )
+    missing.push("repositoryEvent");
   if (definition.kind === "exporter") {
     const costs = members.costs as Record<string, unknown> | undefined;
     const monitoring = members.monitoring as Record<string, unknown> | undefined;
@@ -159,9 +181,9 @@ export async function startPlugin(
     // Security: The extension becomes part of the storage key.
     if (costs && !/^[a-z0-9]{1,20}$/.test(String(costs.extension ?? "")))
       missing.push("costs.extension");
-    for (const method of ["open", "check"])
-      if (monitoring && typeof monitoring[method] !== "function")
-        missing.push("monitoring." + method);
+    if (costs && !settingNames(definition.settings).includes("enabled"))
+      missing.push('the setting "enabled"');
+    if (monitoring && typeof monitoring.open !== "function") missing.push("monitoring.open");
   }
   if (missing.length)
     throw new PluginPackageError(`The plugin is incomplete. Missing: ${missing.join(", ")}.`);

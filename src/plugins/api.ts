@@ -31,6 +31,8 @@ export type PluginSecretSlot = Readonly<{
   help?: string;
   // Why: A private key has several lines, and some services give it as a file. Without it the secret is one line.
   input?: "line" | "text" | "file";
+  // Invariant: Names a list of the workspace. Each entry has its own secret, saved under the entry's `id`. While it's saved, the entry can't be removed or get another `url`.
+  per?: string;
 }>;
 
 export type PluginSettingScope = "installation" | "workspace" | "member" | "repository";
@@ -108,7 +110,7 @@ export type PluginSettingsDeclaration = Readonly<{
   secrets?: readonly PluginSecretSlot[];
   // Why: Order, labels, help and scope for the settings page. The schema's own title and description are used without it.
   fields?: readonly PluginSettingsField[];
-  // Invariant: A plugin with buttons has the function `runAction`.
+  // Invariant: A plugin with buttons has the function `runAction`. Paws answers a tracker's "connect", "check", "disconnect", "link" and "unlink" itself.
   actions?: readonly PluginAction[];
   // Invariant: Fills these fields of the workspace's form. Nothing is saved until Save.
   presets?: readonly Readonly<{
@@ -144,7 +146,7 @@ export type PluginDefinition = Readonly<{
       // Security: Two installations can share an account. A plugin's snapshots are named after this Paws alone, without the provider.
       bareSnapshotScope?: true;
     }>;
-  // Why: Not settings. An issue source describes its connection here, and a check what the Closeout policy passes to it. Other kinds can't use it.
+  // Why: Not settings. A check describes here what the Closeout policy passes to it. Other kinds can't use it.
   configSchema?: boolean | Readonly<Record<string, JsonValue>>;
 }>;
 

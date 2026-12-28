@@ -55,8 +55,7 @@ function folder(path: string) {
 }
 
 const NAME = "@acme/paws-tracker";
-const connectedApp = (code: string) =>
-  code.replace("issue-provider", "connected-app").replace(/configSchema: .*,/, "");
+const connectedApp = (code: string) => code.replace("issue-provider", "connected-app");
 
 const tracker = (version: string, before = "", id = "acme-tracker") => `
   ${before}
@@ -66,7 +65,6 @@ const tracker = (version: string, before = "", id = "acme-tracker") => `
     definition: {
       kind: "issue-provider", name: "${id}", apiVersion: 1,
       implementationVersion: "${version}", needs: [],
-      configSchema: { type: "object", additionalProperties: false },
     },
   });`;
 
@@ -75,7 +73,7 @@ const checkPlugin = (id: string, change = "", needs: string[] = []) => `
     phase: "verify", run: async () => ({ kind: "pass", evidence: [] }),
     definition: {
       kind: "stage", name: "${id}", apiVersion: 1, implementationVersion: "1.0.0",
-      needs: ${JSON.stringify(needs)}, configSchema: { type: "object" },
+      needs: ${JSON.stringify(needs)},
     }, ${change}
   });`;
 
@@ -91,6 +89,7 @@ async function store(
     needs?: string[];
     label?: string;
     settings?: unknown;
+    hosts?: string[];
   } = {},
   installedAt = NOW,
   stored = code,
@@ -169,6 +168,61 @@ test("a plugin that was installed or removed since the start asks for a restart,
   expect(pluginsNeedRestart(updated, await stored())).toBe(false);
   await db.run((q) => deletePluginPackageSteps(q, NAME));
   expect(pluginsNeedRestart(updated, await stored())).toBe(true);
+});
+
+const secretsPlugin = (id: string, references: unknown) => `
+  export default () => ({
+    references: ${JSON.stringify(references)}, async resolve() { return { values: {}, missing: [] }; },
+    definition: {
+      kind: "secrets-provider", name: "${id}", apiVersion: 1, implementationVersion: "1.0.0", needs: [],
+    },
+  });`;
+
+test("two secrets plugins never read the same addresses, and Paws' own one goes first", async () => {
+  const { db, start } = await fixture();
+  const add = (id: string, references: unknown, at: number, name = `@acme/paws-${id}`) =>
+    store(db, secretsPlugin(id, references), { package: name, id, kind: "secrets-provider" }, at);
+  await add("1password", ["op://"], NOW, "@pmdroid/paws-plugin-1password");
+  await add("copycat", ["op://"], NOW + 3);
+  await add("vault", ["vault://", "kv://"], NOW + 2);
+  await add("other-vault", ["kv://"], NOW + 1);
+  const installed = await start();
+  const names = installed.extensions!.map(({ definition }) => definition.name);
+  expect(names).toEqual(["1password", "vault"]);
+  const problem = (id: string) => installed.starts.get(`@acme/paws-${id}`)![0]!.problem;
+  expect(problem("copycat")).toBe(
+    'Another plugin, "1password", already reads secrets that start with op://. Remove one of the two, then restart Paws.',
+  );
+  expect(problem("other-vault")).toContain('"vault", already reads secrets that start with kv://');
+});
+
+test.each([[[]], ["op://"], [["op"]], [["://"]], [[""]], [["OP://"]], [["op://team"]], [[5]]])(
+  "a secrets plugin that declares the addresses %j doesn't start",
+  async (references) => {
+    const { db, start } = await fixture();
+    await store(db, secretsPlugin("vault", references), { id: "vault", kind: "secrets-provider" });
+    expect((await start()).starts.get(NAME)![0]!.problem).toBe(
+      "The plugin is incomplete. Missing: references.",
+    );
+  },
+);
+
+test("an event plugin names its part of paws.yaml in small letters", async () => {
+  const { db, start } = await fixture();
+  const code = (part: string) => `export default () => ({
+    repositoryEvent: ${part}, async codeHostEvent() { return []; },
+    definition: {
+      kind: "event-source", name: "nightly", apiVersion: 1, implementationVersion: "1.0.0", needs: [],
+    },
+  });`;
+  const about = { id: "nightly", kind: "event-source" };
+  await store(db, code('"nightly_failed"'), about);
+  expect((await start()).starts.get(NAME)![0]!.problem).toBeNull();
+  for (const wrong of ['"Nightly"', '"a.b"', '""', "null"]) {
+    const { db: other, start: startOther } = await fixture();
+    await store(other, code(wrong), about);
+    expect((await startOther()).starts.get(NAME)![0]!.problem).toContain("repositoryEvent");
+  }
 });
 
 const folderSetting = {
@@ -466,6 +520,7 @@ test("Paws starts with an installed sample tracker, and without it when plugins 
       package: "@acme/paws-sample-tracker",
       version: "1.2.0",
       id: "sample-tracker",
+      hosts: ["issues.example.test"],
     }),
   );
   const env = localEnv(home);
@@ -506,6 +561,57 @@ test("Paws starts with an installed agent package", async () => {
       detail: "no Claude account yet; work that names Claude waits until a member signs in",
       plugin: { id: "agent-provider:claude", version: "1.2.0" },
     });
+  } finally {
+    await paws.stop();
+  }
+});
+
+test("saved OpenTelemetry settings take effect in the running Paws", async () => {
+  const home = await migratedHome();
+  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  await withHomeStore(home, (db) => installPackagedPlugin(db, "opentelemetry"));
+  const received: string[] = [];
+  const collector = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(request) {
+      received.push(new URL(request.url).pathname);
+      return new Response(new Uint8Array(), {
+        headers: { "content-type": request.headers.get("content-type")! },
+      });
+    },
+  });
+  cleanups.push(() => collector.stop(true));
+  const paws = await startPaws(localEnv(home));
+  try {
+    const { request } = await openLocalPaws(paws.server);
+    const path = "/api/settings/plugins";
+    const id = "exporter:opentelemetry";
+    const send = async (method: string, to: string, body: object) => {
+      const headers = { "content-type": "application/json" };
+      const response = await request(to, { method, headers, body: JSON.stringify(body) });
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const entry = async () => {
+      const { entries } = (await (await request(path)).json()) as {
+        entries: { id: string; revision: number; defaults: object; status: { facts: object[] } }[];
+      };
+      return entries.find((one) => one.id === id)!;
+    };
+    const { revision, defaults, status } = await entry();
+    expect(status.facts).toEqual([]);
+    const values = { ...defaults, enabled: true, endpoint: collector.url.origin };
+    expect(
+      await send("POST", `${path}/actions`, { pluginId: id, action: "test", values }),
+    ).toMatchObject({ result: { state: "working" } });
+    expect(received).toEqual(["/v1/metrics"]);
+    expect((await entry()).status.facts).toEqual([]);
+    await send("PUT", path, { id, expectedRevision: revision, values });
+    expect((await entry()).status.facts).toMatchObject([
+      { name: "Metrics" },
+      { name: "Alerts and item updates" },
+    ]);
   } finally {
     await paws.stop();
   }

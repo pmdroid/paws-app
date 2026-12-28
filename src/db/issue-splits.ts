@@ -137,11 +137,10 @@ export function* approvedSplitCountSteps(q: Q, workspaceId: string | null): Step
 export function* recordSplitFiledSteps(
   q: Q,
   id: string,
-  filed: readonly (FiledSubIssue | null)[],
+  filed: readonly FiledSubIssue[],
   now: number,
 ): Steps<void> {
   for (const [position, issue] of filed.entries()) {
-    if (issue === null) continue;
     yield* q.exec(
       q.orm
         .insert(q.t.issueSplitPart)
@@ -155,8 +154,6 @@ export function* recordSplitFiledSteps(
         .onConflictDoNothing(),
     );
   }
-  // Invariant: A refused legacy split retains previously filed positions without filing the missing ones.
-  if (filed.includes(null)) return;
   const table = q.t.issueSplit;
   yield* q.exec(
     q.orm

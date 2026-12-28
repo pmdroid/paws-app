@@ -1,6 +1,7 @@
 import { emptyOverview } from "../../src/dashboard/src/live/overview";
 import type { SetupResponse } from "../../src/dashboard/src/contract";
 import { fullStatusFixture, mergeQueueOf } from "../../src/dashboard/test/fixtures";
+import { codeHost } from "./code-host";
 import { SCREEN_NOW, statusApi, type Screen } from "./screen";
 
 const api = statusApi();
@@ -27,6 +28,7 @@ function session(role: "admin" | "member") {
     workspaces: [{ id: "workspace", name: "Acme", role }],
     signIn: "github",
     setup: { complete: false },
+    codeHost,
   };
 }
 
@@ -127,7 +129,7 @@ export default [
     api: {
       "/api/auth/session": session("admin"),
       ...repositories,
-      "/api/workspaces/github-setup": catalog,
+      "/api/workspaces/repository-setup": catalog,
     },
     ready: "[data-repository-rows] table",
   },
