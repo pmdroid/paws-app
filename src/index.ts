@@ -399,7 +399,6 @@ import {
   COST_BUDGET_JOB,
   createCostsHandler,
 } from "./costs";
-import { createRunnerHostMetrics } from "./runner-host-metrics";
 import { itemReviews } from "./dashboard";
 import {
   createSkillResolver,
@@ -1311,7 +1310,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     return telemetry.shutdown();
   };
   const stopTransitionLogs = onCommittedTransition(itemTransitionLogs(telemetry));
-  const runnerHostMetrics = createRunnerHostMetrics({ store });
   let latestRunner = { at: 0, version: Promise.resolve<string | null>(null) };
   const latestRunnerVersion = () => {
     if (Date.now() - latestRunner.at > 15 * 60_000)
@@ -1375,8 +1373,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         listener: { ...runnerConfig.enrollment, tls: enrollmentTls! },
       },
       serverCa: runnerCa,
-      storageReports: async (request, runnerId) =>
-        (await storageUsage.fetch(request, runnerId)) ?? runnerHostMetrics.fetch(request, runnerId),
+      storageReports: (request, runnerId) => storageUsage.fetch(request, runnerId),
       issueVms: (request, runnerId) => handleVmHostRunnerRequest(request, runnerId, store),
       observeRequest: (labels, ms) => recordDuration("http.request", labels, ms),
     });
