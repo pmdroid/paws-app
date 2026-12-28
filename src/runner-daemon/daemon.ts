@@ -89,7 +89,6 @@ import {
 } from "../agent-sessions";
 import { forgetState, identifier, readState, writeState, type RunnerState } from "./state";
 import { downloadRunnerInputs } from "./inputs";
-import { pendingPackageUpgrade } from "./host";
 import {
   httpsOrigin,
   isIdentityRejected,
@@ -156,7 +155,6 @@ export type RunnerDaemonOptions = {
   allowedRepositories?: readonly string[];
   concurrency?: number;
   conversationConcurrency?: number;
-  packageManifest?: string;
   manageSystemPackages?: boolean;
   now?: () => number;
   sampleHost?: () => RunnerHostStatus;
@@ -686,11 +684,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
             return [attempt, rest];
           }),
         );
-      const upgradingTo =
-        options.packageManifest && body.runnerVersion
-          ? pendingPackageUpgrade(body.runnerVersion, options.packageManifest)
-          : undefined;
-      if (upgradingTo) attempts.unshift({ ...(attempts[0] as object), upgradingTo });
       const filesystems = options.sampleFilesystems?.();
       if (filesystems?.length) attempts.unshift({ ...(attempts[0] as object), filesystems });
       const packages = options.manageSystemPackages ? readPackageStatus(options.root) : undefined;

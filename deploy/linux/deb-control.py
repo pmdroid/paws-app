@@ -6,63 +6,14 @@ import pathlib
 import shlex
 import subprocess
 import sys
-import tempfile
-from types import SimpleNamespace
 
 
 ROOT = pathlib.Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("installer", ROOT / "install.py")
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
-UNITS = ("paws-runner.service",)
-RETIRED = ("paws-runner-broker.socket", "paws-runner-broker.service")
-RESTART = installer.STATE / "debian-services.json"
 SYSTEMD_RUNTIME = pathlib.Path("/run/systemd/system")
 APT_SOURCE = "Types: deb\nURIs: https://get.paws.boo/apt\nSuites: stable\nComponents: main\nSigned-By: /usr/share/keyrings/paws-archive-keyring.gpg\n"
-
-
-def active_services():
-    active = []
-    for unit in UNITS:
-        result = subprocess.run(["/usr/bin/systemctl", "is-active", unit], env=installer.release.COMMAND_ENV, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
-        # Why: A daemon waiting out RestartSec after a crash is "activating" and exits 3; it is meant to run.
-        if result.returncode == 0 or result.stdout.strip() == b"activating":
-            active.append(unit)
-        elif result.returncode not in (3, 4):
-            raise ValueError("Cannot determine runner service state")
-    return active
-
-
-def enabled_services():
-    enabled = []
-    for unit in UNITS:
-        result = subprocess.run(["/usr/bin/systemctl", "is-enabled", unit], env=installer.release.COMMAND_ENV, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
-        if result.returncode == 0 and result.stdout.strip() in (b"enabled", b"enabled-runtime"):
-            enabled.append(unit)
-    return enabled
-
-
-def stop(next_version):
-    current = installer.release.parse_manifest(installer.release.read_regular(ROOT / "manifest.json", 65536))
-    if next_version is not None:
-        if not installer.release.SEMVER.fullmatch(next_version) or tuple(map(int, next_version.split("."))) < tuple(map(int, current["version"].split("."))):
-            raise ValueError("Runner package downgrades are not allowed")
-    installer.refuse_active_executions()
-    active = active_services()
-    if not RESTART.exists():
-        installer.write_atomic(RESTART, json.dumps(active).encode(), 0o600)
-    # Invariant: Keep the current release running until configure can switch to the prepared one.
-    if next_version is None:
-        installer.stop_for_install()
-
-
-def admit():
-    """Refuse what configure would refuse, while dpkg can still leave the installed package as it is."""
-    incoming = json.loads(installer.release.read_regular(ROOT / "admission.json", 65536))
-    try:
-        installer.admitted_release(incoming, incoming["releaseKeyFingerprint"], reinstall=True)
-    except ValueError as error:
-        sys.exit(str(error))
 
 
 def configure_user_namespaces(root=pathlib.Path("/"), command=None):
@@ -128,19 +79,6 @@ def write_apt_source(root=""):
         print(f"Warning: Could not add the Paws apt source: {error}", file=sys.stderr)
 
 
-def configure_image():
-    if SYSTEMD_RUNTIME.exists() or installer.RUNNER_CONFIG.exists():
-        raise ValueError("Image installation requires a fresh root filesystem without a running systemd")
-    write_apt_source()
-    configure_runtime_path()
-    arguments = SimpleNamespace(manifest=str(ROOT / "manifest.json"), artifact=str(ROOT / "artifact.tar"))
-    with tempfile.TemporaryDirectory(prefix="paws-debian-") as temporary:
-        manifest, artifact, fingerprint = installer.release.verify_release(arguments, pathlib.Path(temporary))
-        installer.install(manifest, artifact, fingerprint, offline=True)
-    installer.release.command(["/usr/bin/systemctl", "--root=/", "enable", "paws-runner-packages.path", "paws-runner-agents.path"])
-    installer.write_atomic(installer.STATE / "image-installed", b"", 0o600)
-
-
 def prepare_vm():
     configure_user_namespaces()
     configure_runtime_path()
@@ -149,67 +87,37 @@ def prepare_vm():
 
 
 def configure():
-    if os.environ.get("PAWS_RUNNER_BUILD_IMAGE") == "1":
-        configure_image()
-        return
+    """The package's postinst: the account, its folders and the role's files, then what this machine needs once."""
+    image = os.environ.get("PAWS_RUNNER_BUILD_IMAGE") == "1"
+    if image and (SYSTEMD_RUNTIME.exists() or installer.RUNNER_CONFIG.exists()):
+        raise ValueError("Image installation requires a fresh root filesystem without a running systemd")
     docker = installer.docker_access_choice()
-    applying = installer.applying_configure()
+    role = installer.machine_role()
     # Why: A VM host runs no agents, so it gets no Docker for them, no linger, no user namespaces and no agent installer.
-    agents = installer.machine_role() == installer.release.ISSUE_VM
+    agents = role == installer.release.ISSUE_VM
     write_apt_source()
     configure_runtime_path()
-    journal = installer.Journal()
-    arguments = SimpleNamespace(**{name: str(ROOT / filename) for name, filename in (("manifest", "manifest.json"), ("artifact", "artifact.tar"))})
-    with tempfile.TemporaryDirectory(prefix="paws-debian-") as temporary:
-        with journal.phase("verify"):
-            manifest, artifact, fingerprint = installer.release.verify_release(arguments, pathlib.Path(temporary))
-        defer = lambda: installer.defer_configure(docker, manifest["version"], installer.agents_path_unit(artifact))
-        if installer.active_executions():
-            print(json.dumps(defer()))
-            return
-        if not RESTART.exists():
-            installer.write_atomic(RESTART, json.dumps(active_services()).encode(), 0o600)
-        installed = installer.install(manifest, artifact, fingerprint, reinstall=True, journal=journal, defer=defer)
-        if installed.get("pending"):
-            print(json.dumps(installed))
-            return
-        if agents:
-            # Why: Before the runner starts again, so it comes back without a docker group membership Paws removed.
-            installed["docker"] = installer.configure_docker_access(docker)
-            installed["linger"] = installer.configure_runner_linger()
-            configure_user_namespaces()
+    installer.set_up_host(role)
+    report = {"installed": True, "version": installer.installed_version(), "role": role}
+    if image:
+        # Why: No systemd runs while an image is built. The first boot's prepare-vm sets up Docker, linger and user namespaces.
+        installer.release.command(["/usr/bin/systemctl", "--root=/", "enable", "paws-runner-packages.path", "paws-runner-agents.path"])
+        installer.write_atomic(installer.STATE / "image-installed", b"", 0o600)
+        print(json.dumps(report))
+        return
+    installer.release.command(["/usr/bin/systemctl", "daemon-reload"])
     if agents:
+        report["docker"] = installer.configure_docker_access(docker)
+        report["linger"] = installer.configure_runner_linger()
+        configure_user_namespaces()
         try:
             installer.release.command(["/usr/bin/systemctl", "enable", "--now", "--", "paws-runner-packages.path"])
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             print(f"Warning: Could not enable paws-runner-packages.path: {error}", file=sys.stderr)
-    restore()
-    installer.clear_pending_configure(applying)
-    journal.end("stop-to-start")
-    if agents:
         installer.release.command(["/usr/bin/systemctl", "enable", "--now", "--", "paws-runner-agents.path"])
-    try:
-        with journal.phase("prune"):
-            installed["pruned"] = installer.prune()
-    except (OSError, ValueError) as error:
-        # Why: The runner is already running the new release; old versions stay until the next upgrade.
-        installed["pruned"] = {"skipped": " ".join(str(error).split())[:300]}
-    print(json.dumps(installed))
-
-
-def restore():
-    try:
-        active = json.loads(installer.release.read_regular(RESTART, 65536))
-    except FileNotFoundError:
-        active = []
-    if not isinstance(active, list) or any(unit not in {*UNITS, *RETIRED} for unit in active):
-        raise ValueError("Invalid runner restart state")
-    # Why: Enrollment ends with `systemctl enable --now`, so an enabled runner always starts again, whatever state the upgrade found it in.
-    start = [unit for unit in UNITS if unit in active or unit in enabled_services()]
-    if start:
-        installer.release.command(["/usr/bin/systemctl", "start", "--", *start])
-    RESTART.unlink(missing_ok=True)
-
+    # Why: try-restart leaves a runner that is not enrolled yet stopped. A VM host's vm-host update, which builds the base disk for this release, goes before it.
+    installer.release.command(["/usr/bin/systemctl", "try-restart", "--", "paws-runner.service"])
+    print(json.dumps(report))
 
 
 def control_plane_settings(root=""):
@@ -312,20 +220,12 @@ if [ "$1" = purge ]; then
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("admit", "configure", "stop", "restore", "prepare-vm"))
-    parser.add_argument("--next-version")
+    parser.add_argument("operation", choices=("configure", "prepare-vm"))
     arguments = parser.parse_args()
-    if arguments.operation == "admit":
-        admit()
-    elif arguments.operation == "configure":
+    if arguments.operation == "configure":
         configure()
-    elif arguments.operation == "prepare-vm":
-        prepare_vm()
-    elif arguments.operation == "restore":
-        restore()
     else:
-        stop(arguments.next_version)
-
+        prepare_vm()
 
 if __name__ == "__main__":
     main()

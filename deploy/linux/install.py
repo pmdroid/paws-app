@@ -1,5 +1,3 @@
-import argparse
-import contextlib
 import ctypes
 import fcntl
 import importlib.util
@@ -23,16 +21,11 @@ release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 BASE = pathlib.Path("/opt/paws-runner")
 STATE = pathlib.Path("/var/lib/paws-runner-install")
-# Why: Resolve gh through current so it switches with the release.
-AGENT_BIN_POINTER = "current/agent-bin"
 DEFAULT_REGISTRY = "https://registry.npmjs.org/"
 AGENT_REQUESTS = pathlib.Path("/var/lib/paws-runner/agent-requests.json")
 AGENT_STATUS = pathlib.Path("/var/lib/paws-runner-agents/status.json")
 AGENT_LIST_LIMIT = 1_048_576
 AGENTS_SHA256 = pathlib.Path("/etc/paws-runner/agents.sha256")
-CONFIGURE_POLL_SECONDS = 5
-CONFIGURE_OPERATION_ENV = "PAWS_RUNNER_CONFIGURE_OPERATION"
-CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 
 def sync_directory(path):
@@ -44,7 +37,7 @@ def sync_directory(path):
 
 
 def sync_filesystem(path):
-    """syncfs(2) on the filesystem holding path: one flush for a whole extracted release."""
+    """syncfs(2) on the filesystem holding path: one flush for a whole installed agent."""
     descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         if ctypes.CDLL(None, use_errno=True).syncfs(descriptor) != 0:
@@ -52,76 +45,6 @@ def sync_filesystem(path):
             raise OSError(error, os.strerror(error), str(path))
     finally:
         os.close(descriptor)
-
-
-class Journal:
-    """One stderr line per upgrade phase with its duration, so the runner's downtime shows in the install log."""
-
-    def __init__(self, clock=time.monotonic):
-        self.clock = clock
-        self.started = {}
-
-    def start(self, phase):
-        self.started[phase] = self.clock()
-
-    def end(self, phase):
-        seconds = self.clock() - self.started.pop(phase)
-        print(json.dumps({"event": "runner_upgrade_phase", "phase": phase, "seconds": round(seconds, 3)}), file=sys.stderr)
-
-    @contextlib.contextmanager
-    def phase(self, name):
-        self.start(name)
-        yield
-        self.end(name)
-
-
-def take_over_tree(path, owners, uid, gid):
-    """Give what `owners` hold in path's tree to uid:gid alone. Returns (entries changed, entries left as they are).
-
-    A folder changes after what is in it, so a run that was cut short starts again.
-    """
-    counts = {"changed": 0, "left": 0}
-
-    # Security: Agents wrote these trees. Every step uses an open folder and follows no link, so root changes nothing outside them.
-    def visit(name, parent, device):
-        try:
-            descriptor = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=parent)
-        except OSError:
-            counts["left"] += 1
-            return
-        try:
-            info = os.fstat(descriptor)
-            # Why: An overlay file system gives files another device number than their folder, so only folders tell where a mount begins.
-            mounted = stat.S_ISDIR(info.st_mode) and info.st_dev != (device or info.st_dev)
-            if info.st_uid not in owners or mounted:
-                counts["left"] += 1
-                return
-            entry = f"/proc/self/fd/{descriptor}"
-            if stat.S_ISDIR(info.st_mode):
-                folder = os.open(entry, os.O_RDONLY | os.O_DIRECTORY)
-                try:
-                    for child in os.listdir(folder):
-                        visit(child, folder, info.st_dev)
-                finally:
-                    os.close(folder)
-            mode = stat.S_IMODE(info.st_mode) & 0o700 | (0o700 if stat.S_ISDIR(info.st_mode) else 0)
-            if stat.S_ISLNK(info.st_mode):
-                if (info.st_uid, info.st_gid) == (uid, gid):
-                    return
-                os.chown(name, uid, gid, dir_fd=parent, follow_symlinks=False)
-            elif (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != (uid, gid, mode):
-                os.chown(entry, uid, gid)
-                os.chmod(entry, mode)
-            else:
-                return
-            counts["changed"] += 1
-        except (OSError, RecursionError):
-            counts["left"] += 1
-        finally:
-            os.close(descriptor)
-
-    visit(path, None, None)
-    return counts["changed"], counts["left"]
 
 
 def unsafe_reason(path, info):
@@ -177,13 +100,9 @@ def write_atomic(path, content, mode, owner=None):
 
 
 RUNNER = "paws-runner"
-# Why: Hosts that ran agents as a second account keep it, but nothing runs as it any more.
-FORMER_AGENT = "paws-agent"
 STATE_DIRECTORIES = ("/var/lib/paws-runner", "/var/lib/paws-agent", "/var/lib/paws-runner-spool", "/var/lib/paws-agent-results")
-ACCOUNT_HOMES = pathlib.Path("/var/lib/paws-agent/.paws-accounts")
 POLKIT_RULE = pathlib.Path("/etc/polkit-1/rules.d/50-paws-runner.rules")
 RUNNER_CONFIG = pathlib.Path("/etc/paws-runner/config.json")
-RUNNER_SETTINGS = ("controlPlaneUrl", "allowedRepositories", "serverCa", "concurrency", "conversationConcurrency")
 ISSUE_VM = pathlib.Path("/etc/paws-runner/issue-vm")
 VM_HOST = pathlib.Path("/etc/paws-runner/vm-host")
 
@@ -215,38 +134,40 @@ def runner_account():
     return runner
 
 
-def take_over_agent_state(directories=STATE_DIRECTORIES[1:], homes=ACCOUNT_HOMES):
-    """Give the folders agents worked in to paws-runner, on a host where a second account shared them."""
-    runner = pwd.getpwnam(RUNNER)
-    owners = {runner.pw_uid}
-    with contextlib.suppress(KeyError):
-        owners.add(pwd.getpwnam(FORMER_AGENT).pw_uid)
-    changed = left = 0
-    for path in map(pathlib.Path, directories):
-        try:
-            info = path.lstat()
-        except FileNotFoundError:
-            continue
-        if (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (runner.pw_uid, runner.pw_gid, 0o700):
-            continue
-        for tree in [homes, path] if homes.is_mount() and homes.parent == path else [path]:
-            counts = take_over_tree(tree, owners, runner.pw_uid, runner.pw_gid)
-            changed, left = changed + counts[0], left + counts[1]
-    if changed or left:
-        print(json.dumps({"event": "agent_state_taken_over", "changed": changed, "left": left}), file=sys.stderr)
+SYSUSERS = pathlib.Path("/usr/lib/sysusers.d/paws-runner.conf")
+RUNNER_TMPFILES = pathlib.Path("/usr/lib/tmpfiles.d/paws-runner.conf")
+# Why: The package puts these where they belong for the machine's role. Units ship to every machine and refuse to start on the wrong one, but polkit has no such condition.
+ROLE_FILES = {"paws-runner.polkit": POLKIT_RULE}
 
 
-def stop_former_agent():
-    """Stop what still runs as the second account: its user manager with its Docker daemon, and its cleanups."""
-    try:
-        account = pwd.getpwnam(FORMER_AGENT)
-    except KeyError:
-        return
-    if (LINGER / FORMER_AGENT).exists():
-        release.command([LOGINCTL, "disable-linger", FORMER_AGENT])
-    failure = run_tool([SYSTEMCTL, "stop", "--", f"user@{account.pw_uid}.service", "paws-agent-sweep@*.service"], timeout=180)
-    if failure is not None:
-        raise ValueError(f"Could not stop what runs as {FORMER_AGENT}: {failure}")
+def installed_version():
+    """The runner release the package put in BASE, from the VERSION file that the package build writes."""
+    path = BASE / "VERSION"
+    version = release.read_regular(path, 64).decode().strip()
+    if not release.SEMVER.fullmatch(version):
+        raise ValueError(f"{path} does not hold a runner release version")
+    return version
+
+
+def place_role_files(role):
+    """Put the role's polkit rule in place and take away one that belongs to the other role."""
+    assets = BASE / "deploy/linux"
+    kept = release.role_assets(role) & ROLE_FILES.keys()
+    print(json.dumps({"event": "runner_role", "role": role, "files": sorted(str(ROLE_FILES[name]) for name in kept)}), file=sys.stderr)
+    for name, target in sorted(ROLE_FILES.items()):
+        if name in kept:
+            write_atomic(target, release.read_regular(assets / name, 65536), 0o644)
+        else:
+            target.unlink(missing_ok=True)
+
+
+def set_up_host(role):
+    """The service account, its state folders and the role's files, from what the package put in /usr/lib."""
+    release.command(["/usr/bin/systemd-sysusers", str(SYSUSERS)])
+    release.command([TMPFILES, "--create", str(RUNNER_TMPFILES)])
+    root_directory(pathlib.Path("/etc/paws-runner"))
+    validate_state_directories(runner_account())
+    place_role_files(role)
 
 
 # Security: Docker for agents is rootless. The root daemon would make every agent root on this host.
@@ -638,418 +559,12 @@ def prerequisites():
     release.command(["/usr/bin/systemctl", "--version"])
 
 
-def admitted_release(manifest, fingerprint, reinstall=False):
-    record = STATE / "release.json"
-    accepted = {"version": manifest["version"], "artifactSha256": manifest["artifactSha256"], "releaseKeyFingerprint": fingerprint}
-    try:
-        previous = json.loads(release.read_regular(record, 65536))
-    except FileNotFoundError:
-        return accepted
-    if not isinstance(previous, dict) or set(previous) != set(accepted) | {"status"} or previous["status"] not in ("pending", "installed") or not release.SEMVER.fullmatch(previous["version"]):
-        raise ValueError("Invalid installed release state")
-    info = record.lstat()
-    if info.st_uid != 0 or info.st_mode & 0o7777 != 0o600:
-        raise ValueError("Unsafe installed release state")
-    if fingerprint != "apt" and previous["releaseKeyFingerprint"] != fingerprint:
-        raise ValueError("Release trust key does not match installed trust")
-    incoming = tuple(map(int, manifest["version"].split(".")))
-    installed = tuple(map(int, previous["version"].split(".")))
-    recovering = (previous["status"] == "pending" or reinstall) and all(previous[key] == value for key, value in accepted.items())
-    if previous["status"] == "pending" and not recovering:
-        raise ValueError("Pending release must recover its exact artifact")
-    if incoming <= installed and not recovering:
-        raise ValueError("Release version must advance the installed version")
-    return accepted
-
-
-def active_executions():
-    """The agent and check units still running, as systemctl lists them; raises when systemctl cannot say."""
-    return release.command(["/usr/bin/systemctl", "list-units", "--all", "--state=active,activating,deactivating", "--no-legend", "--no-pager", "--plain", "paws-agent@*.service"]).strip()
-
-
-def refuse_active_executions():
-    if active_executions():
-        raise ValueError("Active agent executions must stop before installation")
-
-
-def pending_configure():
-    return STATE / "configure-pending.json"
-
-
-def operation_id():
-    value = time.time_ns() // 1_000_000 << 80 | int.from_bytes(os.urandom(10), "big")
-    return "".join(CROCKFORD[value >> shift & 31] for shift in range(125, -1, -5))
-
-
-@contextlib.contextmanager
-def lock_pending_configure():
-    root_directory(STATE, 0o700)
-    descriptor = os.open(STATE / "configure-pending.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(descriptor)
-
-
-def read_pending_configure():
-    try:
-        record = json.loads(release.read_regular(pending_configure(), 65536))
-    except FileNotFoundError:
-        return None
-    if not isinstance(record, dict) or record.get("docker") not in (None, "grant", "deny") or not isinstance(record.get("id", ""), str):
-        raise ValueError(f"Invalid pending runner configuration in {pending_configure()}")
-    return {"id": record.get("id"), "docker": record.get("docker") or ""}
-
-
-def applying_configure(environ=os.environ):
-    if CONFIGURE_OPERATION_ENV in environ:
-        return environ[CONFIGURE_OPERATION_ENV] or None
-    record = read_pending_configure()
-    if record is None or "DPKG_MAINTSCRIPT_NAME" not in environ and record["docker"] != environ.get(DOCKER_ACCESS_ENV, ""):
-        return ""
-    return record["id"]
-
-
-def clear_pending_configure(operation):
-    if not pending_configure().exists():
-        return
-    with lock_pending_configure():
-        record = read_pending_configure()
-        if record is not None and record["id"] == operation:
-            pending_configure().unlink()
-            sync_directory(STATE)
-
-
-def run_package_configure(env):
-    subprocess.run(["/usr/bin/python3", "-I", "-B", str(pathlib.Path(__file__).with_name("deb-control.py")), "configure"], env=env, stdin=subprocess.DEVNULL, check=True)
-
-
-def apply_pending_configure(run=run_package_configure, sleep=time.sleep):
-    while (pending := read_pending_configure()) is not None:
-        if active_executions():
-            sleep(CONFIGURE_POLL_SECONDS)
-            continue
-        run({**release.COMMAND_ENV, DOCKER_ACCESS_ENV: pending["docker"], CONFIGURE_OPERATION_ENV: pending["id"] or ""})
-        clear_pending_configure(pending["id"])
-
-
-def agents_path_unit(artifact):
-    return read_member(artifact, release.inspect_archive(artifact), "deploy/linux/paws-runner-agents.path", 65536)
-
-
-def defer_configure(docker, version, unit):
-    write_atomic(asset_target("paws-runner-agents.path"), unit, 0o644)
-    release.command(["/usr/bin/systemctl", "daemon-reload"])
-    release.command(["/usr/bin/systemctl", "enable", "--", "paws-runner-agents.path"])
-    release.command(["/usr/bin/systemctl", "restart", "--", "paws-runner-agents.path"])
-    with lock_pending_configure():
-        write_atomic(pending_configure(), json.dumps({"id": operation_id(), "version": version, "docker": docker}).encode(), 0o600)
-    release.command(["/usr/bin/systemctl", "start", "--no-block", "--", "paws-runner-agents.service"])
-    return {"installed": False, "pending": True}
-
-
-def installed_units(units):
-    existing = release.command(["/usr/bin/systemctl", "list-unit-files", "--no-legend", "--no-pager"]).decode()
-    return [unit for unit in units if any(line.split()[0] == unit for line in existing.splitlines() if line.split())]
-
-
-def restart_runner():
-    if installed_units(["paws-runner.service"]):
-        release.command(["/usr/bin/systemctl", "start", "--", "paws-runner.service"])
-
-
-def stop_for_install():
-    refuse_active_executions()
-    present = installed_units(["paws-runner.service", "paws-runner-broker.socket", "paws-runner-broker.service"])
-    if present:
-        release.command(["/usr/bin/systemctl", "stop", "--", *present])
-    refuse_active_executions()
-
-def extract_verified(artifact, destination):
-    members = release.inspect_archive(artifact)
-    with artifact.open("rb") as incoming:
-        for name, member in members.items():
-            target = destination / name
-            target.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
-            with target.open("xb") as outgoing:
-                incoming.seek(member.offset_data)
-                remaining = member.size
-                while remaining:
-                    chunk = incoming.read(min(1_048_576, remaining))
-                    if not chunk:
-                        raise ValueError("Truncated verified artifact")
-                    outgoing.write(chunk)
-                    remaining -= len(chunk)
-                outgoing.flush()
-                mode = member.mode
-                if member.name in release.BINARIES:
-                    mode = 0o755
-                elif member.name.startswith("deploy/linux/"):
-                    mode = 0o644
-                os.fchmod(outgoing.fileno(), mode)
-    # Why: No per-file fsync: install() calls sync_filesystem once after the release is extracted and checked.
-    for current, _, _ in os.walk(destination, topdown=False):
-        os.chmod(current, 0o755)
-
-
-def verify_selected_release(destination, unpacked):
-    expected = {path.relative_to(unpacked / "app"): path for path in (unpacked / "app").rglob("*") if path.is_file()}
-    expected.update({pathlib.Path("deploy/linux") / name: unpacked / "deploy/linux" / name for name in release.ASSETS})
-    for name in release.BINARIES:
-        expected[pathlib.Path(name)] = unpacked / name
-    seen = set()
-    directories = {pathlib.Path(".")}
-    for path in expected:
-        directories.update(path.parents)
-    for current, children, files in os.walk(destination, followlinks=False):
-        parent = pathlib.Path(current)
-        info = parent.lstat()
-        if parent.relative_to(destination) not in directories or not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o755:
-            raise ValueError("Selected pending release directory differs from its artifact")
-        for name in children:
-            if (parent / name).is_symlink():
-                raise ValueError("Selected pending release contains a directory link")
-        for name in files:
-            path = parent / name
-            relative = path.relative_to(destination)
-            source = expected.get(relative)
-            info = path.lstat()
-            if source is None or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != stat.S_IMODE(source.stat().st_mode) or release.read_regular(path, 536_870_912) != release.read_regular(source, 536_870_912):
-                raise ValueError("Selected pending release differs from its artifact")
-            seen.add(relative)
-    if seen != expected.keys():
-        raise ValueError("Selected pending release is incomplete")
-
-
-def write_staged(root, name, content, mode):
-    """Write one file into the unpacked release. Its sync is the single sync_filesystem after extraction."""
-    path = root / name
-    for parent in reversed(pathlib.Path(name).parents[:-1]):
-        (root / parent).mkdir(mode=0o755, exist_ok=True)
-        (root / parent).chmod(0o755)
-    path.unlink(missing_ok=True)
-    with path.open("xb") as stream:
-        stream.write(content)
-        os.fchmod(stream.fileno(), mode)
-
-
-def agent_bin_pointer():
-    """Check BASE/agent-bin names the current release's agent-bin, and put it in place when it is missing."""
-    pointer = BASE / "agent-bin"
-    if pointer.is_symlink():
-        if pointer.lstat().st_uid != 0 or os.readlink(pointer) != AGENT_BIN_POINTER:
-            raise ValueError("Unsafe agent tools pointer")
-    elif pointer.exists():
-        raise ValueError("Unsafe agent tools pointer")
-    else:
-        pointer.symlink_to(AGENT_BIN_POINTER)
-        sync_directory(BASE)
-
-
-def asset_target(name):
-    if name.endswith((".service", ".socket", ".path")):
-        return pathlib.Path("/etc/systemd/system") / name
-    if name.endswith(".sysusers"):
-        return pathlib.Path("/etc/sysusers.d/paws-runner.conf")
-    if name.endswith(".tmpfiles"):
-        return pathlib.Path("/etc/tmpfiles.d/paws-runner.conf")
-    if name.endswith(".polkit"):
-        return POLKIT_RULE
-    return None
-
-
-def drop_unread_settings(path=RUNNER_CONFIG):
-    """Take settings this release does not read out of the host config, because the runner refuses to start with one."""
-    try:
-        info = os.lstat(path)
-        config = json.loads(release.read_regular(path, 65536))
-    except (OSError, ValueError):
-        # Why: Missing, or unreadable: the runner reports a bad config itself, and the install leaves it.
-        return []
-    if not isinstance(config, dict):
-        return []
-    dropped = sorted(config.keys() - set(RUNNER_SETTINGS))
-    if dropped:
-        write_atomic(path, (json.dumps({key: value for key, value in config.items() if key not in dropped}) + "\n").encode(), stat.S_IMODE(info.st_mode), (info.st_uid, info.st_gid))
-        print(f"Removed settings this release does not use from {path}: {', '.join(dropped)}", file=sys.stderr)
-    return dropped
-
-
-RETIRED_UNITS = ("paws-docker.service", "paws-agent-sweep@.service")
-
-
-def remove_installed(paths):
-    """Disable and delete files a release or role put in place that this machine must not have."""
-    present = [path for path in paths if path.exists() or path.is_symlink()]
-    if not present:
-        return
-    running = [path.name for path in present if path.suffix in (".service", ".socket", ".path") and "@" not in path.name]
-    if running:
-        release.command(["/usr/bin/systemctl", "disable", "--now", "--", *running])
-    for path in present:
-        path.unlink()
-    release.command(["/usr/bin/systemctl", "daemon-reload"])
-
-
-def switch_release(unpacked, destination, pointers, role, offline=False):
-    """With the runner stopped: put the role's units, the accounts and runtime pointers in place, then point `current` at destination."""
-    root_directory(BASE / "bin")
-    for name, target in pointers.items():
-        pointer = BASE / "bin" / name
-        if not pointer.is_symlink():
-            pointer.symlink_to(target)
-            sync_directory(pointer.parent)
-    assets = unpacked / "deploy/linux"
-    deployed_assets = destination / "deploy/linux"
-    root_directory(deployed_assets)
-    kept = release.role_assets(role)
-    print(json.dumps({"event": "runner_role", "role": role, "assets": sorted(kept)}), file=sys.stderr)
-    for name in sorted(kept):
-        target = asset_target(name)
-        if target is not None:
-            write_atomic(target, (assets / name).read_bytes(), 0o644)
-    release.command(["/usr/bin/systemd-sysusers", "/etc/sysusers.d/paws-runner.conf"])
-    if not offline:
-        stop_former_agent()
-    take_over_agent_state()
-    release.command(["/usr/bin/systemd-tmpfiles", "--create", "/etc/tmpfiles.d/paws-runner.conf"])
-    root_directory(pathlib.Path("/etc/paws-runner"))
-    drop_unread_settings()
-    validate_state_directories(runner_account())
-    current = BASE / "current"
-    if current.exists() and not current.is_symlink():
-        raise ValueError("Unsafe current release pointer")
-    temporary_pointer = BASE / ".current-pending"
-    temporary_pointer.unlink(missing_ok=True)
-    temporary_pointer.symlink_to(destination)
-    os.replace(temporary_pointer, current)
-    sync_directory(BASE)
-    if offline:
-        return
-    release.command(["/usr/bin/systemctl", "daemon-reload"])
-    other = [asset_target(name) for name in [*RETIRED_UNITS, *sorted(release.ASSETS - kept)]]
-    remove_installed([path for path in other if path is not None])
-
-
-def lock_install():
-    root_directory(STATE, 0o700)
-    lock = os.open(STATE / "install.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    info = os.fstat(lock)
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or info.st_mode & 0o7777 != 0o600:
-        os.close(lock)
-        raise ValueError("Unsafe installation lock")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        os.close(lock)
-        raise
-    return lock
-
-
-def install(manifest, artifact, fingerprint, reinstall=False, journal=None, defer=None, offline=False):
-    """Put the release in place beside the running one, then stop the runner and switch `current`.
-
-    Anything that fails before the stop leaves the runner running on the release it had. The caller
-    starts the runner again.
-    """
-    journal = journal or Journal()
-    prerequisites()
-    role = machine_role()
-    lock = lock_install()
-    try:
-        accepted = admitted_release(manifest, fingerprint, reinstall)
-        pointers = {"bun": "../current/bin/bun", "mise": "../current/bin/mise", "paws-runner": "../current/bin/paws-runner", "rulecheck": "../current/bin/rulecheck"}
-        for name, target in pointers.items():
-            pointer = BASE / "bin" / name
-            if pointer.is_symlink():
-                if pointer.lstat().st_uid != 0 or os.readlink(pointer) != target:
-                    raise ValueError("Unsafe runtime release pointer")
-            elif pointer.exists():
-                raise ValueError("Unsafe runtime release pointer")
-        root_directory(BASE)
-        # Why: Before the runner stops: until `current` switches, it names the running release's folder.
-        agent_bin_pointer()
-        root_directory(BASE / "releases")
-        with tempfile.TemporaryDirectory(prefix=".install-", dir=BASE / "releases") as temporary:
-            # Why: The running runner executes from BASE/current, so the new release goes in place beside it.
-            journal.start("extract")
-            unpacked = pathlib.Path(temporary)
-            extract_verified(artifact, unpacked)
-            bun = unpacked / "bin/bun"
-            if release.read_regular(unpacked / "bin/paws-runner", 4096) != release.RUNNER_LAUNCHER:
-                raise ValueError("Packaged runner is not the runner launcher")
-            if release.command([str(bun), "--version"]).decode().strip() != release.BUN_VERSION:
-                raise ValueError("Packaged Bun does not match the pinned runtime")
-            release.verify_mise(release.read_regular(unpacked / "bin/mise", release.MISE_LIMIT), manifest["platform"])
-            destination = BASE / "releases" / manifest["version"]
-            current = BASE / "current"
-            if current.exists() and not current.is_symlink():
-                raise ValueError("Unsafe current release pointer")
-            selected = destination.exists() and current.is_symlink() and current.resolve(strict=False) == destination
-            if destination.exists() or destination.is_symlink():
-                if destination.is_symlink() or not destination.is_dir() or destination.stat().st_uid != 0:
-                    raise ValueError("Unsafe existing release directory")
-                if selected:
-                    verify_selected_release(destination, unpacked)
-                else:
-                    shutil.rmtree(destination)
-            if not selected:
-                staged = unpacked / "app"
-                for name in release.BINARIES:
-                    write_staged(staged, name, (unpacked / name).read_bytes(), 0o755)
-                for name in sorted(release.ASSETS):
-                    write_staged(staged, "deploy/linux/" + name, (unpacked / "deploy/linux" / name).read_bytes(), 0o644)
-                os.rename(staged, destination)
-            # Why: One flush for the whole release, before `current` can name it.
-            sync_filesystem(destination)
-            journal.end("extract")
-            if defer is not None and active_executions():
-                return defer()
-            journal.start("stop-to-start")
-            try:
-                if not offline:
-                    stop_for_install()
-                write_atomic(STATE / "release.json", json.dumps({**accepted, "status": "pending"}).encode(), 0o600)
-                switch_release(unpacked, destination, pointers, role, offline=offline)
-                remove_bundled_agents()
-                write_atomic(STATE / "release.json", json.dumps({**accepted, "status": "installed"}).encode(), 0o600)
-            except BaseException:
-                if not offline:
-                    restart_runner()
-                raise
-        return {"installed": True, "version": manifest["version"], "releaseKeyFingerprint": fingerprint, "role": role}
-    finally:
-        os.close(lock)
-
-
-def remove_bundled_agents(base=None):
-    """Runner packages once came with their own agents, about 2 GB."""
-    base = BASE if base is None else base
-    if real_directory(base / "agents"):
-        shutil.rmtree(base / "agents")
-    for name in ("claude-agent-acp", "claude", "codex-acp", "codex", "opencode"):
-        (base / "bin" / name).unlink(missing_ok=True)
-
-
 class AgentInstallError(ValueError):
     """`final` when the same list would fail the same way again."""
 
     def __init__(self, detail, final=True):
         super().__init__(detail)
         self.final = final
-
-
-def read_member(artifact, members, name, limit):
-    member = members[name]
-    if member.size > limit:
-        raise ValueError("Release member exceeds size limit")
-    with artifact.open("rb") as incoming:
-        incoming.seek(member.offset_data)
-        content = incoming.read(member.size)
-    if len(content) != member.size:
-        raise ValueError("Truncated verified artifact")
-    return content
 
 
 def lock_agents():
@@ -1077,43 +592,11 @@ def package_root(parts):
     return len(parts) == 1 or parts[-2] == "node_modules"
 
 
-def version_key(value):
-    match = release.SEMVER.fullmatch(value)
-    return tuple(int(part) for part in match.groups())
-
-
 def real_directory(path):
     try:
         return stat.S_ISDIR(path.lstat().st_mode)
     except FileNotFoundError:
         return False
-
-
-def prune(base=None):
-    """Keep the current and previous release; remove older ones.
-
-    Nothing is removed while an agent or check execution runs, or when systemctl cannot say whether one does.
-    """
-    base = BASE if base is None else base
-    try:
-        if active_executions():
-            return {"skipped": "an execution is running"}
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return {"skipped": "the execution state is unreadable"}
-    releases = base / "releases"
-    try:
-        current = pathlib.Path(os.readlink(base / "current"))
-    except OSError:
-        return {"removed": []}
-    if current.parent != releases or not release.SEMVER.fullmatch(current.name) or not real_directory(current):
-        return {"removed": []}
-    older = sorted((path for path in releases.iterdir() if release.SEMVER.fullmatch(path.name) and real_directory(path) and version_key(path.name) < version_key(current.name)), key=lambda path: version_key(path.name))
-    for path in older[:-1]:
-        # Why: rmtree removes links, never what they point at.
-        shutil.rmtree(path)
-    if older[:-1]:
-        sync_directory(releases)
-    return {"removed": [str(path) for path in older[:-1]]}
 
 
 AGENT_RECORD = ".paws-agent.json"
@@ -1514,23 +997,8 @@ def main():
     if sys.argv[1:] == ["agent-requests"]:
         prerequisites()
         print(json.dumps(process_agent_requests(BASE / "bin/bun")))
-        apply_pending_configure()
         return
-    parser = argparse.ArgumentParser()
-    for name in ("manifest", "signature", "artifact", "release-key"):
-        parser.add_argument("--" + name, required=name not in ("signature", "release-key"))
-    arguments = parser.parse_args()
-    docker = docker_access_choice()
-    with tempfile.TemporaryDirectory(prefix="paws-release-") as temporary:
-        manifest, artifact, fingerprint = release.verify_release(arguments, pathlib.Path(temporary))
-        prerequisites()
-        installed = install(manifest, artifact, fingerprint)
-        if installed["role"] == release.ISSUE_VM:
-            # Why: The installer leaves the runner service stopped, so it starts without a removed docker group.
-            installed["docker"] = configure_docker_access(docker)
-            installed["linger"] = configure_runner_linger()
-        print(json.dumps(installed))
-
+    sys.exit("Usage: install.py agent-requests | package-requests | docker-check")
 
 if __name__ == "__main__":
     main()

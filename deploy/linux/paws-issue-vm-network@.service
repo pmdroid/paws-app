@@ -6,8 +6,8 @@ After=paws-issue-vm-network.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/bin/python3 -I -B /opt/paws-runner/current/deploy/linux/issue-vm-network.py up %i
-ExecStop=/usr/bin/python3 -I -B /opt/paws-runner/current/deploy/linux/issue-vm-network.py down %i
+ExecStart=/usr/bin/python3 -I -B /opt/paws-runner/deploy/linux/issue-vm-network.py up %i
+ExecStop=/usr/bin/python3 -I -B /opt/paws-runner/deploy/linux/issue-vm-network.py down %i
 TimeoutStartSec=60s
 TimeoutStopSec=60s
 UMask=0077

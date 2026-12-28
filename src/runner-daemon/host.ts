@@ -6,8 +6,7 @@ import {
   RunnerFilesystemSchema,
   type RunnerFilesystem,
   miseVersionFromOutput,
-  pendingUpgradeVersion,
-  releaseVersionFromPath,
+  releaseVersionFromFile,
   type RunnerHostStatus,
   type RunnerStrayProcess,
 } from "../runner-protocol";
@@ -59,8 +58,14 @@ export function createRunnerHostSampler(options: RunnerHostSamplerOptions) {
       }),
       attempt(() => osRelease(readFileSync(options.osRelease ?? "/etc/os-release", "utf8"))),
     );
+    // Why: The package puts Bun in <install>/bin and writes its release to <install>/VERSION.
     const version = attempt(() =>
-      releaseVersionFromPath(realpathSync(options.executable ?? process.execPath)),
+      releaseVersionFromFile(
+        readFileSync(
+          join(dirname(dirname(realpathSync(options.executable ?? process.execPath))), "VERSION"),
+          "utf8",
+        ),
+      ),
     );
     if (version) sample.runnerVersion = version;
     sample.miseVersion = mise(
@@ -144,12 +149,6 @@ export function createMiseVersionProbe(spawn: typeof Bun.spawn = Bun.spawn) {
     });
     return undefined;
   };
-}
-
-export function pendingPackageUpgrade(running: string, manifest: string): string | undefined {
-  if (!existsSync(manifest)) return undefined;
-  const parsed = attempt(() => JSON.parse(readFileSync(manifest, "utf8")));
-  return pendingUpgradeVersion(running, parsed) ?? undefined;
 }
 
 const TICKS_PER_SECOND = 100;

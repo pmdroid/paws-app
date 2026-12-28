@@ -65,13 +65,8 @@ ASSETS = {
 VM_HOST = "vm-host"
 ISSUE_VM = "issue-vm"
 ROLES = (VM_HOST, ISSUE_VM)
-# Security: A VM host runs no agents, so it gets no agent unit, agent installer or rule that lets paws-runner start one. An asset left out goes to every role.
+# Security: The package places these for one role only. A VM host runs no agents, so it gets no rule that lets paws-runner start one. Units ship to every machine and refuse to start on the wrong role. An asset left out goes to every role.
 ASSET_ROLES = {
-    "paws-agent@.service": {ISSUE_VM},
-    "paws-runner-agents.path": {ISSUE_VM},
-    "paws-runner-agents.service": {ISSUE_VM},
-    "paws-runner-packages.path": {ISSUE_VM},
-    "paws-runner-packages.service": {ISSUE_VM},
     "paws-runner.polkit": {ISSUE_VM},
 }
 REQUIRED = {
@@ -89,7 +84,7 @@ REQUIRED = {
 } | {f"deploy/linux/{name}" for name in ASSETS}
 BINARIES = ("bin/bun", "bin/mise", "bin/paws-runner", "agent-bin/gh", "bin/rulecheck", "bin/rulecheck-evaluator")
 # Why: Bun would otherwise read .env and bunfig.toml (which can preload code) from the working directory.
-RUNNER_LAUNCHER = b"#!/bin/sh\nexec /opt/paws-runner/bin/bun --no-env-file --config=/dev/null /opt/paws-runner/current/src/runner-cli/main.ts \"$@\"\n"
+RUNNER_LAUNCHER = b"#!/bin/sh\nexec /opt/paws-runner/bin/bun --no-env-file --config=/dev/null /opt/paws-runner/src/runner-cli/main.ts \"$@\"\n"
 COMMAND_ENV = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "LANG": "C"}
 
 
@@ -101,7 +96,7 @@ def command(arguments):
 
 
 def role_assets(role):
-    """The assets a machine of `role` gets; the release folder still holds them all."""
+    """The assets a machine of `role` uses; the package carries them all."""
     if role not in ROLES:
         raise ValueError("Unknown runner role")
     return {name for name in ASSETS if role in ASSET_ROLES.get(name, ROLES)}

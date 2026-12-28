@@ -27,8 +27,8 @@ test("the installer ships the agent unit, its polkit rule and its environment di
   expect(await releaseTests("AgentUnit")).toMatch(/Ran 6 tests[\s\S]*\nOK\n?$/);
 });
 
-test("a VM host gets no agent units and loses old ones, and an issue VM gets them all", async () => {
-  expect(await releaseTests("RunnerRoles")).toMatch(/Ran 8 tests[\s\S]*\nOK\n?$/);
+test("a VM host gets no agent polkit rule and loses an old one, and its agent units don't start", async () => {
+  expect(await releaseTests("RunnerRoles")).toMatch(/Ran 7 tests[\s\S]*\nOK\n?$/);
 });
 
 test("the agent execution service has private temporary directories", () => {
@@ -38,20 +38,6 @@ test("the agent execution service has private temporary directories", () => {
   );
   const service = unit.split("[Service]\n")[1]?.split(/^\[/m)[0];
   expect(service).toMatch(/^PrivateTmp=yes$/m);
-});
-
-test("an update takes out host settings that this release does not read", async () => {
-  expect(await releaseTests("RunnerSettings")).toMatch(/Ran 3 tests[\s\S]*\nOK\n?$/);
-});
-
-test("an update gives the agent folders to paws-runner once and follows no link", async () => {
-  expect(await releaseTests("AgentStateTakeover")).toMatch(/Ran 7 tests[\s\S]*\nOK\n?$/);
-});
-
-test("the runner can delete what the former agent account left (root only, skipped elsewhere)", async () => {
-  expect(await releaseTests("AgentStateTakeoverAsRoot", true)).toMatch(
-    /Ran 1 test[\s\S]*\nOK( \(skipped=1\))?\n?$/,
-  );
 });
 
 test("the polkit rule lets an agent start, stop and reset turns and nothing else", () => {

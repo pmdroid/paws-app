@@ -2,7 +2,7 @@
 
 The apt installer, `deploy/linux/install.sh`, served at `https://get.paws.boo`, installs the runner with `--runner` (without it, it installs the control plane). It adds the Paws apt keyring at `/usr/share/keyrings/paws.gpg` and the `https://get.paws.boo/apt stable main` source. It installs `paws-runner` through apt, or pins `paws-runner=<version>` when a version is supplied. Set `PAWS_RUNNER_DOWNLOAD_BASE` to an HTTPS apt repository base URL to use a mirror. A `paws-runner` or `paws-control-plane` `.deb` installed on its own adds `/etc/apt/sources.list.d/paws.sources` for `https://get.paws.boo/apt` when the host has no Paws source yet. On a host with `dnf` and without `apt-get`, `--runner` stops with an error: there is no runner RPM. Without `--runner`, such a host gets the control plane from the dnf repository at `<base>/rpm`.
 
-The **Add a machine** command runs this installer: see [Add the host](#add-the-host). The installer removes `/etc/apt/sources.list.d/paws.sources` when that file names the same repository, because apt refuses two entries for one repository with different keyrings. Paws does not upgrade runners through the control plane. To upgrade a runner, wait for active work to finish and run the installer again as shown there. Upgrade Paws before its runners: a runner hands each finished candidate to Paws as an encrypted Git bundle and Paws publishes the branch, so a runner newer than its Paws keeps the commits, retries that handoff and doesn't report the turn.
+The **Add a machine** command runs this installer: see [Add the host](#add-the-host). The installer removes `/etc/apt/sources.list.d/paws.sources` when that file names the same repository, because apt refuses two entries for one repository with different keyrings. Paws does not upgrade runners through the control plane, and nothing upgrades the runner on an issue VM: a VM keeps the runner it was made with until Paws replaces it. Only a VM host takes a new package, as [updating a VM host](#update-a-vm-host) shows. Upgrade Paws before its runners: a runner hands each finished candidate to Paws as an encrypted Git bundle and Paws publishes the branch, so a runner newer than its Paws keeps the commits, retries that handoff and doesn't report the turn.
 
 Enrollment connects a Linux host to your Paws workspace. The runner daemon, the coding agents (Claude, Codex, OpenCode) and the checks all run as one non-root user, `paws-runner`. Read [what an agent can read on its VM](#what-an-agent-can-read-on-its-vm) for what that means. Install the languages, browsers and other tools your repositories need on the VM. Each task receives its own workspace. Run the host commands over SSH on the VM. Paws gives you one command with a single-use token to run on the VM.
 
@@ -74,7 +74,7 @@ curl -fsSL https://get.paws.boo | sudo sh -s -- --runner --no-docker-access
 
 With `--docker-access` on a host where Docker Engine (`dockerd`) is installed, the installer first runs `apt-get install -y rootlesskit uidmap slirp4netns dbus-user-session`. The package never installs Docker Engine itself.
 
-Package configuration never prompts. It reads `PAWS_RUNNER_DOCKER_ACCESS=grant` or `deny`; to grant access later, install the packages above and run `sudo PAWS_RUNNER_DOCKER_ACCESS=grant dpkg-reconfigure paws-runner`. Without a choice, an upgrade keeps the daemon if it's set up and adds nothing if it isn't. Read [Docker access](security-considerations.md#runner-accounts-and-docker) before granting it.
+Package configuration never prompts. It reads `PAWS_RUNNER_DOCKER_ACCESS=grant` or `deny`; to grant access later, install the packages above and run `sudo PAWS_RUNNER_DOCKER_ACCESS=grant dpkg-reconfigure paws-runner`. Without a choice, package configuration keeps the daemon if it's set up and adds nothing if it isn't. Read [Docker access](security-considerations.md#runner-accounts-and-docker) before granting it.
 
 On a grant, package configuration:
 
@@ -94,7 +94,7 @@ Package configuration also checks these kernel settings. Where AppArmor restrict
 
 The runner checks on every heartbeat that this user manager runs and that the kernel allows unprivileged user namespaces (`user.max_user_namespaces` above 0, `kernel.unprivileged_userns_clone` not 0, `kernel.apparmor_restrict_unprivileged_userns` not 1). When either fails, the Runners page shows the runner as unhealthy with the reason, because sandboxed helper turns can't start there.
 
-An earlier release added `paws-runner` to the `docker` group instead. An upgrade removes that membership when the install state in `/var/lib/paws-runner-install/docker-group.json` records that Paws added it. A membership Paws did not record adding stays, and the install prints a warning.
+An earlier release added `paws-runner` to the `docker` group instead. Package configuration removes that membership when the install state in `/var/lib/paws-runner-install/docker-group.json` records that Paws added it. A membership Paws did not record adding stays, and the install prints a warning.
 
 To check the daemon:
 
@@ -158,7 +158,7 @@ The runner sizes the most simultaneous tasks this host accepts from its resource
 
 `conversationConcurrency` sets simultaneous conversation turns, from 0 to 16, with a default of 2. These turns answer a person without taking a work slot. `0` disables them. Change it in `/etc/paws-runner/config.json` and restart `paws-runner.service`.
 
-Agents keep their state in `/var/lib/paws-agent` and in the account homes under `.paws-accounts` there. Every turn, usage probe and account sign-in runs in a unit of its own, `paws-agent@<executionId>.service`, as `paws-runner`. The first upgrade from a release that ran agents as `paws-agent` gives these folders to `paws-runner` and closes them to other users. It leaves the `paws-agent` user on the host, where nothing uses it any more. That upgrade also removes settings from `/etc/paws-runner/config.json` that the runner no longer reads, such as `agentUser`, and prints their names.
+Agents keep their state in `/var/lib/paws-agent` and in the account homes under `.paws-accounts` there. Every turn, usage probe and account sign-in runs in a unit of its own, `paws-agent@<executionId>.service`, as `paws-runner`.
 
 ## Sign in to agent accounts
 
@@ -205,6 +205,23 @@ sudo /opt/paws-runner/bin/paws-runner runner enroll \
 
 The command starts as root to read the token, then continues as `paws-runner`. The token never appears on the command line.
 
+### What the package installs
+
+`paws-runner` is a plain Debian package. Its files are the runner in `/opt/paws-runner`, with the release it carries in `/opt/paws-runner/VERSION`, which the runner reports in its heartbeat; its systemd units in `/usr/lib/systemd/system`; the `paws-runner` account in `/usr/lib/sysusers.d/paws-runner.conf`; its folders in `/usr/lib/tmpfiles.d/paws-runner.conf`; and its helper scripts in `/usr/lib/paws-runner-package`. Package configuration creates the account and folders, puts the polkit rule for agent turns in `/etc/polkit-1/rules.d/50-paws-runner.rules` on an issue VM and removes it on a VM host ([the VM host marker](../deploy/issue-vm/README.md#the-vm-host-marker)), reloads systemd and restarts `paws-runner.service` if it runs. On an issue VM it also sets up Docker access, linger and user namespaces as described above and enables `paws-runner-agents.path` and `paws-runner-packages.path`. Removing the package stops and disables the runner first; purging it also deletes `/etc/paws-runner/config.json` and `/var/lib/paws-runner-install`.
+
+An issue VM gets the package once, when its base disk, snapshot or image is built or at its first boot, and never again. A runner image build (`PAWS_RUNNER_BUILD_IMAGE=1`, as in `deploy/runner-vm/Dockerfile`) installs it without a running systemd: it starts nothing, enables the two watchers, and leaves Docker access, linger and user namespaces to the VM's first boot.
+
+### Update a VM host
+
+A VM host runs no turns, and its issue VMs run in units of their own, so a package upgrade restarts only the runner daemon and leaves the VMs running. Update Paws first, then run the **Add a machine** command again, or:
+
+```sh
+sudo apt-get update
+sudo apt-get install paws-runner
+```
+
+Don't upgrade a host whose runner is under `/opt/paws-runner/releases`, from a release that staged runners there: purge that package with `sudo apt-get purge paws-runner`, then install the new one.
+
 ### Add a workspace VM host
 
 A workspace admin can enroll a machine directly as a workspace VM host. `POST /api/runners/enrollments` takes `"kind": "vm_host"` and an optional `vmHost` object with the issue VM size and reserve that **Workspace › Virtual machines** accepts (`vmVcpus`, `vmMemoryGb`, `vmDiskGb`, `reserveVcpus`, `reserveMemoryGb`, `slotCap`). Fields you leave out take the defaults: 2 vCPUs, 4 GB memory, 30 GB disk, a reserve of 4 vCPUs and 8 GB, and no slot cap. A size out of range is refused with the field's limits. Run the command it gives on the host as for any runner. When the host enrolls, Paws creates the runner, owned by you and paused, together with its VM host settings. Paws doesn't bind your agent accounts to it, neither when you resume it nor when you sign in an account later. Members receive a 403 response and Paws records the attempt in the workspace audit log. The API rejects a missing kind, `personal`, and requests to enroll on behalf of a member.
@@ -239,7 +256,7 @@ Browser check plugins need a root-installed compatible runner, working system Ch
 Before enabling browser checks on a new runner release, run this on a disposable Linux runner installed from that release:
 
 ```sh
-sudo -u paws-runner env PAWS_VERIFY_BROWSER_SANDBOX=1 /opt/paws-runner/bin/bun --no-env-file --config=/dev/null test /opt/paws-runner/current/src/runner-worker/browser/browser.test.ts
+sudo -u paws-runner env PAWS_VERIFY_BROWSER_SANDBOX=1 /opt/paws-runner/bin/bun --no-env-file --config=/dev/null test /opt/paws-runner/src/runner-worker/browser/browser.test.ts
 ```
 
 Expect five tests passing and none skipped. The browser fixture starts two synthetic app versions in succession, checks their distinct output, obtains PNG screenshots, and proves that the app cannot read a synthetic account marker or driver files and that the page cannot reach another loopback origin. The normal CI run does not qualify a real browser sandbox. Repeat with one disposable Paws issue, the exact released runner and the installed check plugin before enabling this capability.

@@ -227,7 +227,7 @@ def pack_with(arguments, source, bun, runtime, manifest, development, modules):
                         release.validate_member(target_member)
                         launcher_targets.add(target_member.name)
                         content = read_package_file(target, 536_870_912)
-                        installed = "/opt/paws-runner/current/" + target_relative
+                        installed = "/opt/paws-runner/" + target_relative
                         interpreter = "/opt/paws-runner/bin/bun --no-env-file " if content.startswith(b"#!") and b"node" in content.split(b"\n", 1)[0] else ""
                         content = ("#!/bin/sh\nexec " + interpreter + "'" + installed + "' \"$@\"\n").encode()
                         add_content(archive, "app/" + relative, content, True)

@@ -1,7 +1,6 @@
 import argparse
 import hashlib
 import importlib.util
-import json
 import pathlib
 import shutil
 import sys
@@ -35,54 +34,34 @@ def write(path, content, mode=0o644):
     path.chmod(mode)
 
 
-def preinst(root=""):
-    """The package's preinst. dpkg runs it from the unpacked control files, before the payload exists on disk.
+def postinst(root=""):
+    """The package's postinst. dpkg-reconfigure runs it with `configure`, the same step as an install."""
+    return f'#!/bin/sh\nset -eu\nif [ "$1" = configure ]; then\n  exec /usr/bin/python3 -I -B {root}/usr/lib/paws-runner-package/deb-control.py configure\nfi\n'
 
-    No recorded release means nothing to compare, and python3 may not be installed yet. dpkg-reconfigure runs it
-    from /var/lib/dpkg/info, which keeps no control file with a dot in its name: there the installed copy admits.
-    """
+
+def prerm(root=""):
+    """The package's prerm. An upgrade keeps the runner running: postinst restarts it on the new files."""
     return f"""#!/bin/sh
 set -eu
 case "$1" in
-  install|upgrade)
-    if [ -e {root}/var/lib/paws-runner-install/release.json ]; then
-      control="${{0%/*}}/deb-control.py"
-      [ -f "$control" ] || control={root}/usr/lib/paws-runner-package/deb-control.py
-      exec /usr/bin/python3 -I -B "$control" admit
+  remove|deconfigure)
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl disable --now -- paws-runner.service paws-runner-agents.path paws-runner-packages.path || true
+      systemctl stop -- paws-runner-agents.service paws-runner-packages.service 'paws-agent@*.service' || true
     fi
     ;;
 esac
 """
 
 
-def postinst(root=""):
-    """The package's postinst. dpkg-reconfigure runs it with `configure`, the same step as an install."""
-    control = f"/usr/bin/python3 -I -B {root}/usr/lib/paws-runner-package/deb-control.py"
-    return f'#!/bin/sh\nset -eu\ncase "$1" in\n  configure) exec {control} configure ;;\n  abort-upgrade|abort-remove|abort-deconfigure) exec {control} restore ;;\nesac\n'
-
-
-def prerm(root=""):
-    """The package's prerm. dpkg-reconfigure runs it with `upgrade`, so it refuses while agent executions are active."""
-    control = f"/usr/bin/python3 -I -B {root}/usr/lib/paws-runner-package/deb-control.py"
-    return f'#!/bin/sh\nset -eu\ncase "$1" in\n  upgrade) exec {control} stop --next-version "$2" ;;\n  remove|deconfigure) exec {control} stop ;;\nesac\n'
-
-
-def postrm(units, root=""):
+def postrm(root=""):
     """The package's postrm. `root` prefixes every host path, so a test can run it against a fake root."""
-    paths = [*(f"{root}/etc/systemd/system/{name}" for name in units), f"{root}/etc/sysctl.d/60-paws-runner-userns.conf", f"{root}/etc/profile.d/paws-runtime.sh", f"{root}/etc/sysusers.d/paws-runner.conf", f"{root}/etc/tmpfiles.d/paws-runner.conf", f"{root}/etc/polkit-1/rules.d/50-paws-runner.rules"]
+    paths = [f"{root}/etc/sysctl.d/60-paws-runner-userns.conf", f"{root}/etc/profile.d/paws-runtime.sh", f"{root}/etc/polkit-1/rules.d/50-paws-runner.rules"]
     return f"""#!/bin/sh
 set -eu
 case "$1" in
-  failed-upgrade)
-    if [ -f {root}/usr/lib/paws-runner-package/deb-control.py ]; then
-      /usr/bin/python3 -I -B {root}/usr/lib/paws-runner-package/deb-control.py restore
-    fi
-    ;;
   remove|purge)
     if command -v systemctl >/dev/null 2>&1; then
-      systemctl disable --now -- paws-runner-agents.path || true
-      systemctl disable --now -- paws-runner-packages.path || true
-      systemctl disable -- paws-runner.service paws-runner-broker.socket paws-runner-broker.service || true
       if [ -e {root}/etc/systemd/user/paws-agent-docker.service ]; then
         systemctl --user --machine=paws-runner@ stop -- paws-agent-docker.service || true
         systemctl --global disable -- paws-agent-docker.service || true
@@ -92,7 +71,7 @@ case "$1" in
       fi
     fi
     rm -rf -- {root}/opt/paws-runner
-    rm -f -- {" ".join(paths)} {root}/var/lib/paws-runner-install/debian-services.json
+    rm -f -- {" ".join(paths)}
     rm -f -- {root}/etc/systemd/user/paws-agent-docker.service {root}/etc/tmpfiles.d/paws-agent-docker.conf {root}/etc/systemd/system/user@.service.d/delegate.conf
     if command -v systemctl >/dev/null 2>&1; then
       systemctl daemon-reload || true
@@ -101,7 +80,7 @@ case "$1" in
 esac
 if [ "$1" = purge ]; then
   rm -f -- {root}/etc/paws-runner/config.json
-  rm -rf -- {root}/var/lib/paws-runner-docker {root}/var/lib/paws-agent-docker
+  rm -rf -- {root}/var/lib/paws-runner-install {root}/var/lib/paws-runner-docker {root}/var/lib/paws-agent-docker
 {control().apt_source_purge(root, "/usr/lib/paws/paws")}  for file in {root}/etc/subuid {root}/etc/subgid; do
     if [ -f "$file" ] && grep -Eq '^paws-(runner|agent):' "$file"; then
       sed -i -E '/^paws-(runner|agent):/d' "$file"
@@ -115,17 +94,46 @@ def verified_launcher():
     return release.verify_dockerd_rootless(release.read_regular(ROOT / "dockerd-rootless.sh", 1_048_576))
 
 
-def stage_runner(package, artifact, manifest_path, manifest, fingerprint, launcher):
-    payload = package / "usr/lib/paws-runner-package"
-    payload.mkdir(parents=True)
-    for source, name in ((artifact, "artifact.tar"), (manifest_path, "manifest.json"), *((ROOT / name, name) for name in ("install.py", "release.py", "deb-control.py"))):
-        shutil.copyfile(source, payload / name)
-        (payload / name).chmod(0o644)
-    (payload / "dockerd-rootless.sh").write_bytes(launcher)
-    (payload / "dockerd-rootless.sh").chmod(0o755)
-    admission = json.dumps({"version": manifest["version"], "artifactSha256": manifest["artifactSha256"], "releaseKeyFingerprint": fingerprint})
-    write(payload / "admission.json", admission)
-    return payload
+def payload_path(name):
+    """Where the package puts a member of the runner archive, relative to the file system root."""
+    if name.startswith("app/"):
+        return "opt/paws-runner/" + name.removeprefix("app/")
+    if name in release.BINARIES:
+        return "opt/paws-runner/" + name
+    asset = name.removeprefix("deploy/linux/")
+    if asset.endswith((".service", ".socket", ".path")):
+        return "usr/lib/systemd/system/" + asset
+    if asset.endswith(".sysusers"):
+        return "usr/lib/sysusers.d/paws-runner.conf"
+    if asset.endswith(".tmpfiles"):
+        return "usr/lib/tmpfiles.d/paws-runner.conf"
+    return "opt/paws-runner/" + name
+
+
+def stage_runner(package, artifact, manifest, launcher):
+    """Lay out the runner's files under `package` from the verified archive, with the release in /opt/paws-runner/VERSION."""
+    members = release.inspect_archive(artifact)
+    with artifact.open("rb") as incoming:
+        for name, member in sorted(members.items()):
+            target = package / payload_path(name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as outgoing:
+                incoming.seek(member.offset_data)
+                remaining = member.size
+                while remaining:
+                    chunk = incoming.read(min(1_048_576, remaining))
+                    if not chunk:
+                        raise ValueError("Truncated verified artifact")
+                    outgoing.write(chunk)
+                    remaining -= len(chunk)
+            target.chmod(0o755 if name in release.BINARIES else 0o644 if name.startswith("deploy/linux/") else member.mode)
+    # Why: The runner reports this file's release in its heartbeat, and Paws replaces an issue VM whose runner is another release.
+    write(package / "opt/paws-runner/VERSION", manifest["version"] + "\n")
+    helpers = package / "usr/lib/paws-runner-package"
+    for name in ("install.py", "release.py", "deb-control.py"):
+        write(helpers / name, (ROOT / name).read_text())
+    (helpers / "dockerd-rootless.sh").write_bytes(launcher)
+    (helpers / "dockerd-rootless.sh").chmod(0o755)
 
 
 def build(arguments):
@@ -134,23 +142,16 @@ def build(arguments):
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="paws-deb-") as temporary:
         root = pathlib.Path(temporary)
-        manifest, artifact, fingerprint = release.verify_release(arguments, root)
+        manifest, artifact, _ = release.verify_release(arguments, root)
         architecture = {"linux-x64": "amd64", "linux-arm64": "arm64"}[manifest["platform"]]
         package = root / "package"
-        payload = stage_runner(package, artifact, root / "manifest.json", manifest, fingerprint, launcher)
+        stage_runner(package, artifact, manifest, launcher)
         stage_keyring(package)
-        admission = (payload / "admission.json").read_text()
-        size = sum(path.stat().st_size for path in payload.iterdir())
+        size = sum(path.stat().st_size for path in package.rglob("*") if path.is_file())
         write(package / "DEBIAN/control", f"Package: paws-runner\nVersion: {manifest['version']}\nArchitecture: {architecture}\nMaintainer: pmdroid <pmdroid@users.noreply.github.com>\nSection: devel\nPriority: optional\nDepends: git, openssl (>= 3), python3, util-linux, coreutils (>= 8.28), systemd, bubblewrap, tar\nInstalled-Size: {(size + 1023) // 1024}\nHomepage: https://github.com/pmdroid/paws-app\nDescription: Paws remote Linux runner\n Runs paired coding agents and isolated verification for Paws.\n")
-        # Why: dpkg keeps no control file with a dot in its name once the package is unpacked: these exist for preinst only.
-        for name in ("install.py", "release.py", "deb-control.py"):
-            write(package / "DEBIAN" / name, (ROOT / name).read_text())
-        write(package / "DEBIAN/admission.json", admission)
-        write(package / "DEBIAN/preinst", preinst(), 0o755)
         write(package / "DEBIAN/postinst", postinst(), 0o755)
         write(package / "DEBIAN/prerm", prerm(), 0o755)
-        units = sorted(name for name in release.ASSETS if name.endswith((".service", ".socket", ".path")))
-        write(package / "DEBIAN/postrm", postrm(units), 0o755)
+        write(package / "DEBIAN/postrm", postrm(), 0o755)
         for directory in [package, *[path for path in package.rglob("*") if path.is_dir()]]:
             directory.chmod(0o755)
         destination = output / f"paws-runner_{manifest['version']}_{architecture}.deb"

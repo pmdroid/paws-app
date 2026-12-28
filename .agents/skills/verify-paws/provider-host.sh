@@ -13,7 +13,7 @@ install -m 755 bun /usr/local/bin/bun
 install -D -m 755 cloud-hypervisor /usr/local/lib/paws-issue-vm/cloud-hypervisor
 install -m 644 firmware.fd /usr/local/lib/paws-issue-vm
 install -m 644 *.service /etc/systemd/system
-install -D -m 644 issue-vm-network.py /opt/paws-runner/current/deploy/linux/issue-vm-network.py
+install -D -m 644 issue-vm-network.py /opt/paws-runner/deploy/linux/issue-vm-network.py
 install -m 644 host.js /opt/host.js
 install -m 640 -g paws-runner config.json /etc/paws-runner/config.json
 install -m 600 -o paws-runner enrollment /var/lib/paws-runner/enrollment

@@ -672,6 +672,18 @@ test("runner packages use apt trust without a manifest signing job", () => {
   expect(JSON.stringify(workflow.jobs.prepare)).not.toContain("secrets.");
 });
 
+test("the release checks that the runner package holds its release in VERSION, its units in /usr/lib and no second archive", () => {
+  const step: { run: string } = workflow.jobs.build.steps.find(
+    (value: { name?: string }) => value.name === "Verify Debian package",
+  );
+  expect(step.run).toContain(
+    'test "$(cat "$extracted/opt/paws-runner/VERSION")" = "$RUNNER_VERSION"',
+  );
+  expect(step.run).toContain("usr/lib/systemd/system/paws-runner.service");
+  expect(step.run).toContain('test ! -e "$extracted/usr/lib/paws-runner-package/artifact.tar"');
+  expect(step.run).not.toContain("release.py");
+});
+
 test("the dnf repository publishes only from a release, behind the same gate and environment as apt", () => {
   const job = workflow.jobs["publish-rpm"];
   const release = (tag: string, result: string) =>

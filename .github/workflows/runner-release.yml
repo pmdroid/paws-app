@@ -178,9 +178,12 @@ jobs:
           case "$(dpkg-deb --field "$package" Depends)" in *nodejs*) exit 1 ;; esac
           mkdir "$RUNNER_TEMP/debian-extracted"
           dpkg-deb --extract "$package" "$RUNNER_TEMP/debian-extracted"
-          payload="$RUNNER_TEMP/debian-extracted/usr/lib/paws-runner-package"
-          python3 -I -B "$payload/release.py" verify --artifact "$payload/artifact.tar" --manifest "$payload/manifest.json"
-          tar -tf "$payload/artifact.tar" deploy/linux/paws-runner-packages.path deploy/linux/paws-runner-packages.service bin/rulecheck bin/rulecheck-evaluator
+          extracted="$RUNNER_TEMP/debian-extracted"
+          test "$(cat "$extracted/opt/paws-runner/VERSION")" = "$RUNNER_VERSION"
+          for file in opt/paws-runner/bin/paws-runner opt/paws-runner/bin/rulecheck opt/paws-runner/bin/rulecheck-evaluator usr/lib/systemd/system/paws-runner.service usr/lib/systemd/system/paws-runner-packages.path usr/lib/systemd/system/paws-runner-packages.service usr/lib/paws-runner-package/deb-control.py; do
+            test -f "$extracted/$file"
+          done
+          test ! -e "$extracted/usr/lib/paws-runner-package/artifact.tar"
           cd dist
           sha256sum --check *.sha256
       - name: Attest runner package
