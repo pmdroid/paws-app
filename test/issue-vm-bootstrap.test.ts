@@ -96,7 +96,7 @@ test("new VMs get the runner of the installed Paws, or the latest release from a
   expect(await installed.resolve()).toBe("1.4.0");
   const answers: (string | null)[] = [null, "0.1.40", "0.1.41"];
   const asked: number[] = [];
-  const source = createNewVmRunnerRelease({
+  const checkout = createNewVmRunnerRelease({
     installed: null,
     latest: async () => {
       asked.push(clock);
@@ -104,16 +104,16 @@ test("new VMs get the runner of the installed Paws, or the latest release from a
     },
     now: () => clock,
   });
-  expect(source.current()).toBeNull();
-  expect(await source.resolve()).toBeNull();
+  expect(checkout.current()).toBeNull();
+  expect(await checkout.resolve()).toBeNull();
   clock += 1;
-  expect(await source.resolve()).toBe("0.1.40");
-  expect(source.current()).toEqual({ version: "0.1.40", since: 1_001 });
+  expect(await checkout.resolve()).toBe("0.1.40");
+  expect(checkout.current()).toEqual({ version: "0.1.40", since: 1_001 });
   clock += 60_000;
-  expect(await source.resolve()).toBe("0.1.40");
+  expect(await checkout.resolve()).toBe("0.1.40");
   clock += 15 * 60_000;
-  expect(await source.resolve()).toBe("0.1.41");
-  expect(source.current()).toEqual({ version: "0.1.41", since: clock });
+  expect(await checkout.resolve()).toBe("0.1.41");
+  expect(checkout.current()).toEqual({ version: "0.1.41", since: clock });
   expect(asked).toEqual([1_000, 1_001, 1_001 + 60_000 + 15 * 60_000]);
 });
 
