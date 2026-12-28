@@ -50,11 +50,12 @@ import {
   issueVmSizes,
   type IssueVmDrivers,
 } from "../src/issue-vm";
-import { movePluginSettingsSteps, startupPluginSettingsSteps } from "../src/plugin-settings";
+import { startupPluginSettingsSteps } from "../src/plugin-settings";
 import { fakeVmProvider } from "./fake-vm-provider";
 import { createExeDevVmPlugin, exeDevVmDefinition } from "../packages/plugin-exe-dev/src/plugin";
 import { TEST_VMS, testOwnVms } from "./vm-providers";
 import { boatCatalogue } from "../packages/plugin-boat/src/catalogue";
+import { boatVmDefinition } from "../packages/plugin-boat/src/plugin";
 import { type PluginSettingsDeclaration, type VmProviderPlugin } from "../src/plugins";
 import { setJournalSink } from "../src/journal";
 import {
@@ -69,7 +70,7 @@ import type { RepositoryVm } from "../src/repository-config";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
-import { saveOldSnapshots, savePluginValues } from "./plugin-values";
+import { savePluginValues } from "./plugin-values";
 import { sectionSettings } from "./saved-settings";
 
 const GIB = 1024 ** 3;
@@ -641,9 +642,8 @@ test.each([
   async (_, boatSnapshot) => {
     const db = await world();
     await member(db);
-    // Why: An admin saved this one before Boat had settings of its own.
-    if (boatSnapshot) await saveOldSnapshots(db, "ws", { boat: boatSnapshot });
-    await db.transaction((q) => movePluginSettingsSteps(q));
+    if (boatSnapshot)
+      await savePluginValues(db, boatVmDefinition, "ws", { snapshot: boatSnapshot });
     const options = cloud();
     const drivers = { boat: createIssueVmDrivers(db, undefined, options).boat! };
     const sweep = createIssueVmSweep(db, { drivers });

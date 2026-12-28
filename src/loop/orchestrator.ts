@@ -147,7 +147,6 @@ import {
   runnerSetupKeepsRunSteps,
   takeRunnerSetupResumeSteps,
   insertRunSteps,
-  carryConnectionReadsSteps,
   setCurrentRunSteps,
   claimRunSteps,
   runOwnerSteps,
@@ -256,7 +255,6 @@ import type { HostTools } from "./host-tools";
 import { notebookBrief, notebookToolsFor } from "./notebook-tools";
 import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
 import { joinHostTools, repositoryNote, repositoryTools } from "./repositories";
-import { readsPublishable } from "./connection-tools";
 import { pullRequestLabelTools } from "./pull-request-label-tool";
 import { suggestDecisionsSteps } from "../decisions";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
@@ -423,7 +421,6 @@ import {
   riskLine,
   type RiskClassification,
   policyCoauthors,
-  CODE_CHANGES_ONLY,
   commitIdentityEnv,
   policyPullRequestCredit,
   commitPolicyMessage,
@@ -519,8 +516,6 @@ import {
   recordItemBranchStateSteps,
   releaseRunnerSetupHoldSteps,
   replaceLeasedJobPayloadSteps,
-  queuedWithoutCodeSteps,
-  savedWithoutCodeSteps,
   restartHoldSteps,
   saveRunResultSteps,
   readSettingSectionsSteps,
@@ -537,7 +532,6 @@ import {
   releaseTestPermit,
   takeTestPermit,
   listRunsSteps,
-  connectionReadsSteps,
   itemFiledIssuesSteps,
   type Job,
   type JobLoop,
@@ -938,6 +932,7 @@ import {
   UNCHANGING_ERROR_STOP,
   savedWorkNotOnBranchIn,
   savedWorkQuestion,
+  unusableKeyQuestion,
   signedOutQuestion,
   unchangingErrorQuestion,
   databaseUnavailableQuestion,
@@ -3118,10 +3113,6 @@ export class Orchestrator {
     )
       return;
     if ((await this.store.run((q) => restartHoldSteps(q, loaded))) !== null) return;
-    if ((await this.store.run((q) => savedWithoutCodeSteps(q, [loaded.id]))).has(loaded.id)) {
-      await this.fail(loaded, "not_code_work", CODE_CHANGES_ONLY);
-      return;
-    }
     if (loaded.state === "recovering" && loaded.currentRunId) {
       const choice = await this.store.run((q) => itemAgentSteps(q, loaded.id));
       if (choice && choice.reason !== null) {
@@ -3951,7 +3942,7 @@ export class Orchestrator {
           promptRunner,
           askTeam,
           updatePlan: planHook(this.planStepState(), item, sessionProgress),
-          pullRequest: this.pullRequestHook(item, run.id),
+          pullRequest: this.pullRequestHook(item),
           postUpdate: this.updateHook(item),
           reply: this.replyHook(item),
           publishArtifact: await this.workFilePublisher(item),
@@ -4008,11 +3999,11 @@ export class Orchestrator {
           await this.retryAuthError(finished, run.id, profiles.implementer.agent, controller.signal)
         )
           throw new AgentServiceError(message);
-        const body = signedOutQuestion(
-          finished.key,
-          agentLabel(this.store, profiles.implementer.agent),
-          message,
-        );
+        const { agent, provider } = profiles.implementer;
+        const name = agentLabel(this.store, agent);
+        const body = provider
+          ? unusableKeyQuestion(finished.key, name, providerLabel(this.store, provider))
+          : signedOutQuestion(finished.key, name, message);
         if (!(await this.askUnchangingError(finished, body)))
           await this.fail(finished, "auth", message);
         return;
@@ -4889,7 +4880,6 @@ export class Orchestrator {
           ownerInstance,
         });
         ownedRunId = run.id;
-        yield* carryConnectionReadsSteps(q, prior.id, run.id);
         yield* saveRunProfileSteps(q, run.id, snapshot, now());
         yield* setCurrentRunSteps(q, current.id, run.id);
         return (yield* getWorkItemSteps(q, current.id))!;
@@ -7785,7 +7775,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const repositoryName = repositoryIdOf(repository);
     const guard = publicationGuard({
       signal: live.controller.signal,
-      publishable: this.pullRequestPublishable(item.id),
       ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
       push: {
         before: () => holdPush(this.store, repositoryName, run.jobId),
@@ -7992,12 +7981,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       });
       return { kind: "merged" };
     }
-    if (published.outcome === "withheld")
-      return this.askWithheldPullRequest(
-        item,
-        repository,
-        published.number ?? facts.pull?.pullNumber ?? null,
-      );
     if (published.outcome === "closed" || published.outcome === "nothing_to_open")
       return this.askNothingToPublish(
         item,
@@ -8119,9 +8102,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
     const sessionDone = (await readSessionDone(this.store)).sessionDone;
     const summaryRun = runs.findLast((stored) => stored.checkpoint?.resultBody?.trim());
-    const bodyRuns = [
-      ...new Set([summaryRun?.id, item.currentRunId].filter((id): id is string => !!id)),
-    ];
     await this.post(
       item,
       sessionDone === "pull_request" ? "response" : "thought",
@@ -8142,12 +8122,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         journal: this.options.journal,
       }),
       `${sessionDone === "pull_request" ? "pull-request-ready" : "pull-request-opened"}:${item.id}:${generation}`,
-      function* (q) {
-        const reads = {
-          readRunIds: (yield* connectionReadsSteps(q, item.id, bodyRuns)).length ? bodyRuns : [],
-        };
-        return reads;
-      },
     );
     const sessionProgress = await openSessionProgress(this.sessionActivityState(), item);
     await sessionProgress?.link("Pull request", published.pull.url);
@@ -9673,20 +9647,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return completedDependencies(yield* landedItemBlockersSteps(q, itemId));
   }
 
-  /* Why: Work saved before Paws only made code changes ends here, so it never waits for a runner,
-   * an account or a repository first.
-   */
-  private async endWorkWithoutCode(): Promise<void> {
-    for (const id of await this.store.run((q) => queuedWithoutCodeSteps(q))) {
-      const item = await this.store.run((q) => getWorkItemSteps(q, id));
-      if (item?.state === "queued" && !item.cancelRequested)
-        await this.fail(item, "not_code_work", CODE_CHANGES_ONLY);
-    }
-  }
-
   private async dispatch(): Promise<void> {
     if (this.options.executes === false) return;
-    await this.endWorkWithoutCode();
     const { ownerHasRunner, itemRunners, issueVm } = this.options;
     const placement = {
       ...this.issueVmPlacementState(),
@@ -10151,7 +10113,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const ownerInstance = this.options.instanceId ?? null;
     const cooled = fresh ? usageLimitSwitchIn(payload) : null;
     const previousRunId = item.currentRunId;
-    const carries = item.checkpoint?.restartFrom !== "main";
     const sessionId = this.questionSession(item);
     const implementer = selection.profiles.implementer;
     const created = await this.store.transaction(function* (q) {
@@ -10166,7 +10127,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ownerInstance,
       });
       yield* saveRunProfileSteps(q, run.id, snapshot, now);
-      if (previousRunId && carries) yield* carryConnectionReadsSteps(q, previousRunId, run.id);
       yield* setCurrentRunSteps(q, item.id, run.id);
       if (cooled)
         yield* usageLimitSwitchSteps(q, item.id, sessionId, run.id, cooled, implementer, now);
@@ -10665,7 +10625,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       await this.post(item, "thought", line, `${item.id}:pull-request-labels:${this.now()}`);
   }
 
-  private pullRequestHook(item: WorkItemRecord, runId: string): PullRequestHook {
+  private pullRequestHook(item: WorkItemRecord): PullRequestHook {
     return {
       update: async (description) => {
         if (await this.stopped(item.id))
@@ -10681,7 +10641,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           draft: description,
           previous,
           stopped: () => this.stopped(item.id),
-          publishable: this.pullRequestPublishable(item.id),
           ...(signal ? { signal } : {}),
           repository,
           host: repository && this.codeHost(repository),
@@ -10693,8 +10652,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           ...(this.options.journal ? { journal: this.options.journal } : {}),
         });
         const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
-        if (applied === "withheld")
-          throw new Error(await this.askWithheldDuringTurn(item, runId, pull?.pullNumber ?? null));
         if (pull && repository && (applied === "updated" || applied === "unchanged"))
           await this.addDraftLabels(item, repository, pull.pullNumber, description.labels, signal);
       },
@@ -13071,79 +13028,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (!asked) return { kind: "obsolete" };
     await this.flush(signal);
     return asked === "completed" ? { kind: "obsolete" } : { kind: "asked" };
-  }
-
-  private pullRequestPublishable(itemId: string): () => Promise<boolean> {
-    return async () => {
-      const current = await this.store.run((q) => getWorkItemSteps(q, itemId));
-      return readsPublishable({
-        store: this.store,
-        itemId,
-        runIds: current?.currentRunId ? [current.currentRunId] : [],
-      });
-    };
-  }
-
-  private async leaveQueueWhenWithheld(
-    repository: RepositoryBinding | null | undefined,
-    pullNumber: number | null,
-  ): Promise<string> {
-    const github = repository ? this.githubForRepository(repository) : null;
-    if (pullNumber === null || !repository || !github) return "";
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await github.leaveMergeQueue({
-          number: pullNumber,
-        });
-        return ` Pull request #${pullNumber} is out of GitHub's merge queue.`;
-      } catch (error) {
-        if (attempt >= 3) {
-          journalCaught(error, "loop.withheldPullRequest.dequeue", String(pullNumber));
-          return ` Paws couldn't confirm that pull request #${pullNumber} left GitHub's merge queue: remove it there before it merges.`;
-        }
-      }
-    }
-  }
-
-  private withheldText(item: WorkItemRecord): string {
-    return `Paws didn't write ${item.key}'s pull request text: this work used a retired Connections tool. Ask the agent to start over from main without that read.`;
-  }
-
-  private async askWithheldDuringTurn(
-    item: WorkItemRecord,
-    runId: string,
-    pullNumber: number | null,
-  ): Promise<string> {
-    const dequeued = await this.leaveQueueWhenWithheld(
-      await this.repositoryForItem(item),
-      pullNumber,
-    );
-    const sessionId = this.questionSession(item);
-    const question = `${this.withheldText(item)}${dequeued} Reply to continue, or with guidance for the agent.`;
-    await this.store.transaction((q) =>
-      this.recordAgentQuestionSteps(q, item.id, runId, sessionId, { question }),
-    );
-    this.askedRuns.add(runId);
-    await this.flush();
-    return `${this.withheldText(item)} Paws asked the team. End your turn now without further changes; you will be resumed with the answer as your next message.`;
-  }
-
-  private async askWithheldPullRequest(
-    item: WorkItemRecord,
-    repository: RepositoryBinding,
-    pullNumber: number | null,
-  ): Promise<MergeStep> {
-    const dequeued = await this.leaveQueueWhenWithheld(repository, pullNumber);
-    const asked = await askMergeHelp(this.store, {
-      itemId: item.id,
-      body: `${this.withheldText(item)}${dequeued} Reply with guidance to send the task back to its agent.`,
-      now: this.now(),
-      session: (current) => this.questionSession(current),
-      ask: askSteps,
-    });
-    if (!asked) return { kind: "obsolete" };
-    await this.flush();
-    return { kind: "asked" };
   }
 
   private async branchMoved(item: WorkItemRecord, error: unknown): Promise<null> {

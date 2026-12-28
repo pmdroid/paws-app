@@ -9,15 +9,11 @@ import {
   type ExporterLoaders,
   type ExporterSet,
 } from "../../test/plugin-sources";
-import {
-  DEFAULT_TELEMETRY_SETTINGS,
-  TelemetrySettingsError,
-  createTelemetry,
-  parseTelemetrySettings,
-  type TelemetryProtocol,
-  type TelemetrySettings,
-  type TelemetrySignal,
-} from ".";
+import { MONITORING_DEFAULTS, monitoringSettings } from "../../test/monitoring-settings";
+import type { JsonValue, MonitoringOptions } from "../plugins";
+import { createTelemetry, telemetryFacts, type TelemetrySignal } from ".";
+
+type Protocol = MonitoringOptions["protocol"];
 
 const METRIC = {
   ...{ minute: 0, name: "x", labels: {}, count: 1, sum: 1, max: 1 },
@@ -30,7 +26,7 @@ const TRACE = {
 };
 
 function fakes(fail?: ExportResult) {
-  const made: { protocol: TelemetryProtocol; signal: string; config: ExporterConfig }[] = [];
+  const made: { protocol: Protocol; signal: string; config: ExporterConfig }[] = [];
   const memory = {
     metrics: new InMemoryMetricExporter(AggregationTemporality.DELTA),
     logs: new InMemoryLogRecordExporter(),
@@ -42,7 +38,7 @@ function fakes(fail?: ExportResult) {
       : Object.assign(Object.create(exporter) as T, {
           export: (_items: unknown, done: (result: ExportResult) => void) => done(fail),
         });
-  const set = (protocol: TelemetryProtocol): ExporterSet => ({
+  const set = (protocol: Protocol): ExporterSet => ({
     metrics: (config) => (
       made.push({ protocol, signal: "metrics", config }),
       failing(memory.metrics)
@@ -58,10 +54,18 @@ function fakes(fail?: ExportResult) {
   return { made, memory, loaders };
 }
 
-const on = (patch: Partial<TelemetrySettings> = {}): TelemetrySettings => ({
-  ...parseTelemetrySettings({ enabled: true, endpoint: "https://otel.example.com/" }),
-  ...patch,
-});
+const on = monitoringSettings;
+/* Why: Send test is a button of the plugin, so it doesn't go through the running export. */
+const sendTest = async (loaders: ExporterLoaders, values: object, header?: string) => {
+  const result = await createOpenTelemetryExporter(loaders).runAction!("test", {
+    ...{ workspaceId: "workspace", userId: "admin", repository: null },
+    ...{ signal: new AbortController().signal, fetch: globalThis.fetch },
+    values: { endpoint: "https://otel.example.com", ...values } as Record<string, JsonValue>,
+    secrets: new Map(header === undefined ? [] : [["header", header]]),
+  });
+  if (result.kind !== "status") throw new Error(`Send test answered ${result.kind}.`);
+  return { state: result.state, text: result.facts[0]?.text };
+};
 
 function telemetry(loaders: ExporterLoaders) {
   const failed: TelemetrySignal[] = [];
@@ -77,7 +81,7 @@ function telemetry(loaders: ExporterLoaders) {
 test("off by default: the emitters are no-ops and nothing is built or sent", async () => {
   const { made, memory, loaders } = fakes();
   const { handle } = telemetry(loaders);
-  await handle.apply(DEFAULT_TELEMETRY_SETTINGS, "secret");
+  await handle.apply(MONITORING_DEFAULTS, "secret");
   handle.exportMetricMinutes([METRIC]);
   handle.sendLogs([{ body: "x", attributes: {} }]);
   await handle.sendTrace(TRACE);
@@ -92,99 +96,82 @@ test("off by default: the emitters are no-ops and nothing is built or sent", asy
   });
 });
 
-test("defaults match the approved settings and bad values are refused", () => {
-  expect(DEFAULT_TELEMETRY_SETTINGS).toMatchObject({
-    enabled: false,
-    protocol: "http/protobuf",
-    headerName: "Authorization",
-    metrics: { enabled: true, intervalMinutes: 1, temporality: "delta", durations: "histogram" },
-    alerts: { enabled: true, minSeverity: "warning", sendCleared: true },
-    items: { enabled: true, scope: "all", includeRepositoryAndRunner: true },
-    traces: { enabled: false, which: "all", detail: "stages_and_checks", slowHours: 4 },
-  });
-  for (const body of [
-    { protocol: "udp" },
-    { metrics: { intervalMinutes: 2 } },
-    { traces: { which: "some" } },
-    { alerts: { minSeverity: "loud" } },
-    { endpoint: "http://otel.example.com" },
-    { endpoint: "ftp://localhost" },
-    { enabled: true },
-    { headerName: "bad name" },
-  ])
-    expect(() => parseTelemetrySettings(body)).toThrow(TelemetrySettingsError);
-  expect(parseTelemetrySettings({ endpoint: "http://localhost:4318/" }).endpoint).toBe(
-    "http://localhost:4318",
-  );
+test("a missing address sends nothing and says why", async () => {
+  const { made, loaders } = fakes();
+  const { handle } = telemetry(loaders);
+  await handle.apply(on({ endpoint: "" }), "secret");
+  expect(made).toEqual([]);
+  expect(telemetryFacts(handle)).toEqual([
+    { name: "Problem", text: "Nothing is sent, because the address is missing." },
+  ]);
+  await handle.apply(MONITORING_DEFAULTS, null);
+  expect(telemetryFacts(handle)).toEqual([]);
 });
 
-test("each protocol picks its own exporter and the check reports success", async () => {
+test("each protocol picks its own exporter and Send test reports success", async () => {
   for (const protocol of ["http/protobuf", "http/json", "grpc"] as const) {
     const { made, memory, loaders } = fakes();
-    const { handle } = telemetry(loaders);
-    expect(await handle.check(on({ protocol }), "Bearer t")).toEqual({ ok: true });
+    const connection = { protocol, headerName: "x-key", temporality: "cumulative" };
+    expect(await sendTest(loaders, { connection }, "Bearer t")).toEqual({
+      state: "working",
+      text: "The test metric arrived. Nothing was saved.",
+    });
     expect(made).toEqual([
       {
         protocol,
         signal: "metrics",
         config: {
           url: "https://otel.example.com",
-          headers: { Authorization: "Bearer t" },
+          headers: { "x-key": "Bearer t" },
           timeoutMillis: 10_000,
-          temporality: "delta",
+          temporality: "cumulative",
         },
       },
     ]);
     const exported = memory.metrics.getMetrics()[0]!;
-    expect(exported.resource.attributes).toMatchObject({
-      "service.name": "paws",
-      "service.version": "git:abc",
-      "service.instance.id": "paws.example.com",
-    });
+    expect(exported.resource.attributes).toMatchObject({ "service.name": "paws" });
     expect(exported.scopeMetrics[0]!.metrics[0]!.descriptor.name).toBe("paws.telemetry.check");
   }
 });
 
-test("a refused export shows the collector's response body", async () => {
-  const error = Object.assign(new Error("Bad Request"), {
-    code: 400,
-    data: "invalid\n  temporality",
+test("Send test needs an address, and an empty header goes without one", async () => {
+  const { made, loaders } = fakes();
+  expect(await sendTest(loaders, { endpoint: "" }, "secret")).toEqual({
+    state: "unreachable",
+    text: "Enter an address first.",
   });
-  const { handle } = telemetry(fakes({ code: ExportResultCode.FAILED, error }).loaders);
-  expect(await handle.check(on(), "Bearer secret")).toEqual({
-    ok: false,
-    status: 400,
-    error: "Bad Request: invalid temporality",
-  });
-  const long = Object.assign(new Error("Bad Request"), { code: 400, data: "x".repeat(400) });
-  const result = await telemetry(
-    fakes({ code: ExportResultCode.FAILED, error: long }).loaders,
-  ).handle.check(on(), null);
-  expect(result).toMatchObject({ error: `Bad Request: ${"x".repeat(300)}` });
+  expect(made).toEqual([]);
+  expect(await sendTest(loaders, {})).toMatchObject({ state: "working" });
+  expect(made[0]!.config.headers).toEqual({});
 });
 
-test("a collector's response never shows the header value", async () => {
-  const error = Object.assign(new Error("Unauthorized"), {
-    code: 401,
-    data: "bad header Authorization: Bearer glc_s3cret_token; token glc_s3cret_token",
+test("a refused Send test shows the collector's response body", async () => {
+  const refused = (code: number | string, data?: string) => {
+    const error = Object.assign(new Error("Bad Request"), { code, data });
+    return sendTest(fakes({ code: ExportResultCode.FAILED, error }).loaders, {});
+  };
+  expect(await refused(400, "invalid\n  temporality")).toEqual({
+    state: "limited",
+    text: "Bad Request (400): invalid temporality",
   });
-  const { handle } = telemetry(fakes({ code: ExportResultCode.FAILED, error }).loaders);
-  expect(await handle.check(on(), "Bearer glc_s3cret_token")).toMatchObject({
-    error: "Unauthorized: bad header Authorization: [redacted]; token [redacted]",
+  expect(await refused(401, "x".repeat(400))).toEqual({
+    state: "rejected",
+    text: `Bad Request (401): ${"x".repeat(300)}`,
   });
-  const short = Object.assign(new Error("Unauthorized"), { code: 401, data: "key k3y! rejected" });
-  const result = await telemetry(
-    fakes({ code: ExportResultCode.FAILED, error: short }).loaders,
-  ).handle.check(on(), "k3y!");
-  expect(result).toMatchObject({ error: "Unauthorized: key [redacted] rejected" });
+  expect(await refused("ECONNREFUSED")).toEqual({ state: "unreachable", text: "Bad Request" });
+  const broken = { ...fakes().loaders, grpc: () => Promise.reject(new Error("no grpc")) };
+  const connection = { ...MONITORING_DEFAULTS.connection, protocol: "grpc" };
+  expect(await sendTest(broken, { connection })).toEqual({
+    state: "unreachable",
+    text: "The grpc exporter could not load: no grpc",
+  });
 });
 
 test("a failing transport counts the failure and never throws to the caller", async () => {
   const error = Object.assign(new Error("Unauthorized"), { code: 401 });
   const { loaders } = fakes({ code: ExportResultCode.FAILED, error });
   const { handle, failed } = telemetry(loaders);
-  expect(await handle.check(on(), null)).toEqual({ ok: false, status: 401, error: "Unauthorized" });
-  await handle.apply(on({ traces: { ...on().traces, enabled: true } }), null);
+  await handle.apply(on({ traces: { enabled: true } }), null);
   handle.sendLogs([{ body: "alert", attributes: {} }]);
   await handle.sendTrace(TRACE);
   await handle.flush();
@@ -208,8 +195,6 @@ test("turning export off drops queued records and an exporter that cannot load i
   expect(memory.logs.getFinishedLogRecords().map((r) => r.body)).toEqual(["kept"]);
   const broken = { ...fakes().loaders, grpc: () => Promise.reject(new Error("no grpc")) };
   const grpc = telemetry(broken).handle;
-  await grpc.apply(on({ protocol: "grpc" }), null);
+  await grpc.apply(on({ connection: { protocol: "grpc" } }), null);
   expect(grpc.status().error).toBe("The grpc exporter could not load: no grpc");
-  expect(await grpc.check(on({ protocol: "grpc" }), null)).toMatchObject({ ok: false });
-  expect(await grpc.check(on({ protocol: "http/json" }), null)).toEqual({ ok: true });
 });

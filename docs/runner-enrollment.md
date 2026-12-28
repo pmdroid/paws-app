@@ -254,15 +254,6 @@ If the runner can't set this up, the turn starts without `gh`. If `gh` says "Paw
 
 Every implementation and fix turn gets this access; there is no setting to turn it off. See [GitHub access](configuration.md#github-access).
 
-## Remove a personal runner
-
-A personal runner is a machine enrolled for one member before issue VMs. Paws accepts no new ones, and those left take no work. **Runners** no longer lists them. When Paws starts, its log names each one that is still connected, with the address of its page. To retire one:
-
-1. As a workspace admin, open that page and choose **Remove**. Paws refuses its calls from then on. Nothing changes on the machine.
-2. On the machine, run `sudo apt-get remove paws-runner`. To delete its configuration and data as well, use `sudo apt-get purge paws-runner`.
-
-To host issue VMs on the machine instead, use **Workspace › Virtual machines** while the runner is idle.
-
 ## Working through a Paws outage
 
 Runners keep working during a short Paws outage and retain events and results until the service returns. The offline work budget is at most 30 minutes and is also bounded by the command's expiry. A turn that needs to read code or hand over commits waits for Paws within that budget. Keep the runner online so it can reconnect.

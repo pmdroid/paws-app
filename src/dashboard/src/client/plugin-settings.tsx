@@ -632,7 +632,7 @@ function PluginPage({
                   disabled={busy || dirty}
                   onClick={() => void run(async () => setChecked(await request("POST", { id })))}
                 >
-                  {id === "agent-tool:mcp" ? "Test and refresh tools" : "Check now"}
+                  {id.startsWith("agent-tool:") ? "Test and refresh tools" : "Check now"}
                 </button>
               )}
             </PluginActionBar>

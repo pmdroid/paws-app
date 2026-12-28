@@ -75,7 +75,7 @@ export function pluginButtonsOf(
 type Values = Record<string, unknown>;
 export type PluginParts = {
   store: Db;
-  plugins: PluginButtons & { saved?: (pluginId: string) => void };
+  plugins: PluginButtons & { saved?: (pluginId: string) => void | Promise<void> };
   workspaceId: string;
   // Security: From the session, never from a request's body.
   userId: string;
@@ -306,7 +306,7 @@ export async function savePluginValues(parts: PluginParts, body: unknown): Promi
       values,
     ),
   );
-  if (repository !== undefined) parts.plugins.saved?.(pluginId);
+  if (repository !== undefined) await parts.plugins.saved?.(pluginId);
   else
     await parts.accountLinks
       .get(pluginId)
@@ -403,7 +403,7 @@ export async function pressPluginButton(parts: PluginParts, body: unknown): Prom
         : json({ error: "The plugin couldn't do this. Try again." }, 502);
     const result = shownResult(asked.answer, action, definition, cleaner(used));
     if ("error" in result) return json(result, 502);
-    if (scope === "workspace" && action.kind !== "check") plugins.saved?.(id);
+    if (scope === "workspace" && action.kind !== "check") await plugins.saved?.(id);
     const response = json({ result });
     for (const cookie of cookies) response.headers.append("set-cookie", cookie);
     return response;

@@ -1,7 +1,4 @@
-import { secretFileExists, uncopiedSecretFile } from "../credentials";
 import { journalCaught } from "../journal";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { DEFAULT_MAX_AWAKE_MS } from "../core";
 import { loadEnv, type EnvSource, type PawsEnv } from "./env";
 import { emptyConfigFile, loadSettings, type PawsConfigFile } from "./file";
@@ -29,15 +26,9 @@ export type RuntimeConfig = {
 /* Invariant: Where a local Paws takes signed webhooks: a port of its own on this computer, and the public address that leads there. */
 export type LocalWebhooks = Readonly<{ port: number; url: string }>;
 
-const RETIRED_CONFIG_FILE = "config.toml";
-
-export const CONFIG_FILE_RETIRED = `Set PAWS_DATABASE_URL in the service environment; ${RETIRED_CONFIG_FILE} is no longer read`;
-
 export function startupSettings(source: EnvSource = process.env) {
   const env = loadEnv(source);
   const url = optional(source, "PAWS_DATABASE_URL");
-  if (url === null && existsSync(join(env.home, RETIRED_CONFIG_FILE)))
-    throw new Error(CONFIG_FILE_RETIRED);
   return {
     env,
     role: readRole(optional(source, "PAWS_ROLE")),
@@ -118,40 +109,6 @@ function localWebhooksOf(source: EnvSource, dashboardPort: number): LocalWebhook
 
 export function maxAwakeMsFrom(source: EnvSource = process.env): number {
   return positiveInt(optional(source, "PAWS_MAX_AWAKE_MS")) ?? DEFAULT_MAX_AWAKE_MS;
-}
-
-// Security: Older installed plugins may otherwise read these variables before saved settings.
-export function integrationEnvironment(env: EnvSource): EnvSource {
-  const clean = { ...env };
-  for (const key of [
-    "GITHUB_APP_ID",
-    "PAWS_GITHUB_CLIENT_ID",
-    "PAWS_GITHUB_CLIENT_SECRET",
-    "GITHUB_APP_PRIVATE_KEY_PATH",
-    "GITHUB_WEBHOOK_SECRET",
-    "GITHUB_APP_INSTALLATION_ID",
-    "LINEAR_CLIENT_ID",
-    "LINEAR_CLIENT_SECRET",
-    "LINEAR_WEBHOOK_SECRET",
-  ])
-    delete clean[key];
-  return clean;
-}
-
-// Security: These files identify a former sign-in. Local owners can save both Apps in Integrations.
-const LEGACY_SIGN_IN_FILES = [
-  "linear-oauth.json",
-  "linear-browser-client.json",
-  "linear-setup-pending",
-];
-
-export function linearOrGitHubCredential(secretsDir: string): string | null {
-  return (
-    LEGACY_SIGN_IN_FILES.find((name) => {
-      const path = join(secretsDir, name);
-      return secretFileExists(path) || uncopiedSecretFile(path);
-    }) ?? null
-  );
 }
 
 export type SignInSetting = "github" | "local";

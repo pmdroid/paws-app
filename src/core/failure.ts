@@ -341,7 +341,9 @@ export class RunnerSetupRequired extends Error {
       need.reason === "no-runner"
         ? "No issue VM is set up for this work"
         : need.reason === "sign-in-expired"
-          ? `${need.agent} sign-in was rejected by the provider`
+          ? need.provider
+            ? `${need.provider} refused the API key`
+            : `${need.agent} sign-in was rejected by the provider`
           : `${need.agent} isn't signed in${need.reason === "agent-not-signed-in" ? ` on runner ${need.runnerName}` : ""}`,
     );
   }

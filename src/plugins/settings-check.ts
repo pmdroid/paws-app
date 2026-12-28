@@ -8,6 +8,15 @@ const OTHERS = ["member", "repository"];
 const unique = (entries: readonly { id: string }[]) =>
   new Set(entries.map(({ id }) => id)).size === entries.length;
 
+const entryList = z.object({
+  type: z.literal("array"),
+  items: z.object({
+    type: z.literal("object"),
+    properties: z.object({ id: z.object({ type: z.literal("string") }) }),
+    required: z.array(z.string()).refine((names) => names.includes("id")),
+  }),
+});
+
 const declaration = z
   .object({
     schemaVersion: z.number().int().positive(),
@@ -27,6 +36,7 @@ const declaration = z
           label: text,
           help: z.string().optional(),
           input: z.enum(["line", "text", "file"]).optional(),
+          per: slotId.optional(),
         }),
       )
       .refine(unique)
@@ -87,6 +97,7 @@ const declaration = z
     const known = (key: string) => Object.hasOwn(schema.properties ?? {}, key);
     const field = (key: string) => fields?.find(({ id }) => id === key);
     const others = (key: string) => OTHERS.includes(field(key)?.scope ?? "");
+    const lists = new Set((secrets ?? []).flatMap(({ per }) => per ?? []));
     return (
       [
         ...Object.keys(defaults ?? {}),
@@ -99,6 +110,11 @@ const declaration = z
         .every((key) => known(key) && (!others(key) || field(key)?.workspaceDefault === true)) &&
       // Security: A credential is never an ordinary setting. A repository's file never changes what the whole installation uses, nor what is saved in Paws for one person or repository.
       !(secrets ?? []).some(({ id }) => known(id)) &&
+      // Invariant: The entries of one list are what Paws gives the plugin one by one.
+      lists.size < 2 &&
+      [...lists].every(
+        (key) => entryList.safeParse(schema.properties?.[key]).success && !others(key),
+      ) &&
       !(repoOverrideKeys ?? []).some(
         (key) => (field(key)?.scope ?? whole) === "installation" || others(key),
       )

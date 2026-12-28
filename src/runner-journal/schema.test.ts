@@ -246,21 +246,21 @@ test("a crash between Paws's decision and the phase change is recovered on open"
 });
 
 test.each([false, true])(
-  "a stored task execution stops on open and still reports its termination (result kept: %p)",
+  "an execution this runner cannot read stops on open and still reports its termination (result kept: %p)",
   (kept) => {
     const root = privateRoot();
     openExecutionJournal(root).close();
-    const task = { ...command("old"), type: "task", purpose: "answer", repository: undefined };
+    const unreadable = { ...command("old"), type: "unknown" };
     const db = new Database(join(root, "executions.db"));
     db.run("INSERT INTO execution(id,command_id,payload,phase) VALUES (?,?,?,'running')", [
-      "task-execution",
-      task.id,
-      JSON.stringify(task),
+      "old-execution",
+      unreadable.id,
+      JSON.stringify(unreadable),
     ]);
     if (kept)
       db.run(
         "INSERT INTO result_delivery(execution_id,payload,failure,accepted) VALUES (?,'{}',0,0)",
-        ["task-execution"],
+        ["old-execution"],
       );
     db.close();
     const journal = openExecutionJournal(root);
@@ -268,7 +268,7 @@ test.each([false, true])(
     expect(journal.executions(true)).toEqual([]);
     expect(journal.unconfirmedTerminations()).toEqual([
       {
-        id: "task-execution",
+        id: "old-execution",
         command: { id: "old", runId: "run-old", generation: 1, itemId: "item-old" },
       },
     ]);

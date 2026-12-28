@@ -3,6 +3,7 @@ import {
   createNetworkHost,
   opensPullRequestsAsMember,
   pluginButtonsOf,
+  readInstallationPlugin,
 } from "./settings";
 import { createExtensions } from "./extensions";
 import {
@@ -15,7 +16,12 @@ import { mcpConnectionLive } from "./mcp-oauth";
 import { vmProviderKeyName } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { alertDeliverer } from "./alert-destinations";
-import { costExportEnabled, readCostSettings, registerCostExport } from "./cost-export";
+import {
+  costExportButtons,
+  costExportEnabled,
+  costExportOn,
+  registerCostExport,
+} from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
 import { registerModelPrices } from "./model-prices";
 import { revokeTokensInText } from "./mcp-oauth";
@@ -65,7 +71,6 @@ import {
   storeSecretKeys,
   useDatabaseSecrets,
   completeSecretStart,
-  migrateAgentCredentials,
 } from "./credentials";
 import { ArtifactRejectedError, mirrorPath } from "./acp";
 import { createRunnerModelCatalog, repositoryProfileSteps } from "./runner-models";
@@ -101,8 +106,6 @@ import {
   sealGitHubAppFields,
   loadGitHubAppCredentials,
   gitHubWebhookSecret,
-  integrationEnvironment,
-  linearOrGitHubCredential,
   loadRuntime,
   startupSettings,
   loadEnv,
@@ -112,15 +115,12 @@ import {
   resolveTimeLimits,
   loadRunnerRoles,
   loadRunnerControl,
-  removedRunnerSettings,
   pawsPaths,
   readMergeSettings,
   readQueueSettings,
-  MERGE_OVERRIDES_IGNORED,
   signInModeOf,
   type SignInSetting,
   useSettingsStore,
-  SETTINGS_CONVERSION,
   SETTINGS_SECTIONS,
   type EnvSource,
   type PawsEnv,
@@ -133,7 +133,6 @@ import {
   JOB_KIND,
   type IssueClosedEvent,
   repositoryIdOf,
-  storedCommitPolicy,
   githubHttpsUrl,
   parseGitHubRemote,
   cachedRepositoryPermission,
@@ -145,7 +144,6 @@ import {
   UnknownDatabaseError,
   readSettingSteps,
   updateSettingSteps,
-  convertConfigSettingsSteps,
   settingSectionsStore,
   openPawsStore,
   PgliteInUseError,
@@ -180,7 +178,6 @@ import {
   issueVmByIdSteps,
   getWorkItemRepositorySteps,
   listSkillsSteps,
-  openOldPathLinearItemsSteps,
   type AgentUse,
   type Db,
   clearUsagePausesSteps,
@@ -198,7 +195,6 @@ import {
   vmProviderChecksSteps,
   workspacePluginSwitchesSteps,
   githubBlobCache,
-  leftoverMachinesSteps,
   postgresDb,
   observeDb,
   onCommittedTransition,
@@ -243,7 +239,7 @@ import {
   type IssueSource,
   type PluginInstallation,
 } from "./plugins";
-import { movePluginSettingsSteps, pluginIdOf, startupPluginSettingsSteps } from "./plugin-settings";
+import { pluginIdOf, startupPluginSettingsSteps } from "./plugin-settings";
 import {
   costExporter,
   monitoringExporter,
@@ -413,8 +409,7 @@ import {
   createTelemetry,
   exportItemTraces,
   itemTransitionLogs,
-  readTelemetrySettings,
-  telemetryHeader,
+  telemetryFacts,
 } from "./telemetry";
 import { handleVmHostRunnerRequest } from "./vm-hosts";
 import { sweepTemporaryFiles } from "./storage-cleanup";
@@ -641,12 +636,10 @@ async function modeAtStart(
   paths: PawsPaths,
   input: { signIn: SignInSetting | null; publicDashboard: boolean },
 ): Promise<{ local: boolean; closed: string | null }> {
-  const { secretsDir } = paths;
   const start = await decideWorkspaceMode({
     store,
     local: input.signIn === "local",
     publicDashboard: input.publicDashboard,
-    credential: async () => linearOrGitHubCredential(secretsDir),
   });
   if ("mode" in start) {
     // Security: An existing workspace must never receive another first-admin link.
@@ -682,18 +675,9 @@ async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
 export async function startPaws(source?: EnvSource, options?: StartOptions): Promise<PawsProcess> {
   const envSource = source ?? process.env;
   const issueVmDebugScope = parseIssueVmDebugScope(envSource.PAWS_ISSUE_VM_DEBUG);
-  const ignoredVmSizes = Object.keys(envSource).filter((key) => key.startsWith("PAWS_MEMBER_VM_"));
-  if (ignoredVmSizes.length)
-    journal(`member_vm_settings_ignored variables=${ignoredVmSizes.sort().join(",")}`);
   const execution = envSource.PAWS_EXECUTION;
-  if (execution === "local") throw new Error("Paws places work on a remote runner.");
   if (execution !== undefined && execution !== "remote")
     throw new Error("PAWS_EXECUTION must be remote.");
-  const ignoredRunnerSettings = removedRunnerSettings(envSource);
-  if (ignoredRunnerSettings.length)
-    journal(
-      `${ignoredRunnerSettings.join(", ")} ${ignoredRunnerSettings.length === 1 ? "is" : "are"} no longer used: runners connect to PAWS_PUBLIC_URL or PAWS_RUNNER_ENROLLMENT_URL`,
-    );
   const startup = checkStartup(envSource, execution);
   const { publicDashboard, proxy, tls, runnerConfig, runnerDispatch, enrollmentTls } = startup;
   const { runnerAddress, runnerCa } = startup;
@@ -860,21 +844,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     recordDuration("db.transaction", {}, ms);
     recordDbCall(ms, site);
   });
-  // Why: The Linear plugin finds work by its install, so work the removed old Linear path started hears nothing more from Linear. Startup names it and goes on, so nobody is locked out.
-  const oldPathWork = await store.run((q) => openOldPathLinearItemsSteps(q, 10));
-  if (oldPathWork.length > 0)
-    console.warn(
-      `The old Linear path started this open work, and this release no longer has it, so Linear updates no longer reach it. Finish or stop it in Paws: ${oldPathWork.join(", ")}.`,
-    );
-  const leftover = await store.transaction((q) => leftoverMachinesSteps(q, Date.now()));
-  if (leftover.vms.length > 0)
-    console.warn(
-      `Paws no longer manages VMs made for single members. Delete these at their provider if they still exist, because they can cost money: ${leftover.vms.join(", ")}.`,
-    );
-  if (leftover.runners.length > 0)
-    console.warn(
-      `Personal runners take no work and Paws no longer lists them. Turn one into a VM host under Workspace › Virtual machines, or remove it on its page: ${leftover.runners.map(({ id, name }) => `${name} (/dashboard/runners/${id})`).join(", ")}.`,
-    );
   const activeNetwork = await networks.activate(store, installedPlugins.networks ?? [], [
     runnerAddress?.enrollment?.url ?? runtime.publicUrl,
   ]);
@@ -904,7 +873,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   await importLinearUploadManifests(store, paths.secretsDir);
   const linearArtifactObjects = () => sharedObjects;
   await store.run(clearUsagePausesSteps);
-  const sourceEnv = integrationEnvironment(envSource);
   const instance = await store.run((q) =>
     registerInstanceSteps(q, {
       role: runtime.role,
@@ -915,15 +883,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }),
   );
   bindInstance(store, instance.id);
-  try {
-    await store.transaction(function* (q) {
-      yield* convertConfigSettingsSteps(q, SETTINGS_CONVERSION);
-      yield* movePluginSettingsSteps(q);
-    });
-  } catch (error) {
-    await database.close();
-    throw error;
-  }
   const savedSettings = await useSettingsStore(
     paths.home,
     settingSectionsStore(store, SETTINGS_SECTIONS),
@@ -989,11 +948,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     clearInterval(repositorySweep);
     savedSettings.release();
   };
-  try {
-    if (loadSettings(paths.home).ignoredMergeOverrides) journal(MERGE_OVERRIDES_IGNORED);
-  } catch (error) {
-    journalCaught(error, "index.startPaws.ignoredMergeOverrides", null);
-  }
   const appActivation = createWorkspaceGitHubActivation(store, runtime.env.home);
   const hostContext = createCodeHostContext({
     db: store,
@@ -1062,7 +1016,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const runnerAccess: RunnerRepositoryAccessOptions = {
     ...(options?.runnerRepositoryAccess ?? {
       agentRead: gitHub?.access.agentRead,
-      revokeToken: gitHub?.revokeToken,
     }),
     granted: repositoryGrant({ store, codeHost: repositoryHost }),
     listed: listedRepository(store),
@@ -1194,14 +1147,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       const used = [];
       if (
         (exporter?.definition.name ?? "parquet") === "parquet" &&
-        (await costExportEnabled(store, paths.home))
+        (await costExportEnabled(store, exporter))
       )
         used.push("parquet");
-      if (
-        (monitoring?.definition.name ?? "opentelemetry") === "opentelemetry" &&
-        (await readTelemetrySettings(store)).enabled
-      )
-        used.push("opentelemetry");
       return used;
     },
   });
@@ -1302,6 +1250,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
     });
   }
+  const commitCredit = (member: Awaited<ReturnType<typeof delegatorCommitCredit>>) =>
+    member && { login: member.login, name: member.name, email: member.email };
   const commitPolicyForItem = async (
     item: WorkItemRecord,
     chosen?: RepositoryBinding | null,
@@ -1314,7 +1264,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const bot = readyValue(await repositoryAccess.bot(repositoryIdOf(selected)));
     const policy = options?.commitPolicyForItem
       ? await options.commitPolicyForItem(item)
-      : storedCommitPolicy({ bot, credit: await delegatorCommitCredit(store, item.id) });
+      : { bot, credit: commitCredit(await delegatorCommitCredit(store, item.id)) };
     if (!Bun.deepEquals(bot, policy.bot)) throw new Error("Attribution App bot authority changed");
     return policy;
   };
@@ -1393,8 +1343,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     instanceId: instance.id,
     exporter: monitoring,
   });
-  await telemetry.apply(await readTelemetrySettings(store), telemetryHeader.read(paths.home));
-  refreshTelemetry = () => telemetry.refresh(store, paths.home);
+  if (monitoring)
+    refreshTelemetry = () =>
+      telemetry.refresh(store, () =>
+        readInstallationPlugin(store, paths.secretsDir, monitoring.definition),
+      );
+  await refreshTelemetry?.().catch((error: unknown) =>
+    journalCaught(error, "index.startPaws.telemetry", null),
+  );
   const stopTelemetry = () => {
     refreshTelemetry = undefined;
     return telemetry.shutdown();
@@ -1852,7 +1808,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     paths,
     // Why: A webhook address is of no use while the sources only poll, so it turns their webhooks on.
-    env: localWebhooks === null ? sourceEnv : { PAWS_WEBHOOKS: "1", ...sourceEnv },
+    env: localWebhooks === null ? envSource : { PAWS_WEBHOOKS: "1", ...envSource },
     publicUrl: runtime.publicUrl,
     ...(local
       ? {
@@ -1988,11 +1944,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         : {}),
       role: runtime.role,
       storageUsage,
-      telemetry,
       deployLag,
       costs: createCostsHandler(store),
-      costExportStorage: s3,
-      costExporter: exporter,
       issueVmProviders,
       pluginSetup: async () => {
         const stored = await pluginPackages.list();
@@ -2059,23 +2012,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             const status = telemetry.status();
             rows.push(
               ...telemetryRows(`exporter:${monitoring.definition.name}`, {
-                enabled: (await readTelemetrySettings(store)).enabled,
+                enabled: telemetry.settings().enabled,
                 error: status.error,
                 signals: [status.metrics, status.logs, status.traces],
               }),
             );
           }
           if (exporter) {
-            let enabled = false;
-            try {
-              enabled = readCostSettings(paths.home, workspaceId).enabled;
-            } catch (error) {
-              journalCaught(error, "index.doctor.costSettings", null);
-            }
             const last = await store.run((q) => lastScheduledCostExportSteps(q, workspaceId));
             rows.push(
               ...costExportRows(`exporter:${exporter.definition.name}`, {
-                enabled,
+                enabled: await costExportOn(store, exporter, workspaceId),
+                storage: s3 !== null,
                 last: last ?? null,
               }),
             );
@@ -2428,7 +2376,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               }
             : {}),
           checks: new Map([...extensions.checks, ...(options?.pluginChecks ?? [])]),
-          saved: () => doctorCache.forget(),
+          saved: async (id) => {
+            doctorCache.forget();
+            if (monitoring && id === `exporter:${monitoring.definition.name}`)
+              await refreshTelemetry?.().catch((error: unknown) =>
+                journalCaught(error, "index.savedTelemetry", null),
+              );
+          },
           actions: pluginButtonsOf([
             ...(installedPlugins.extensions ?? []),
             ...(installedPlugins.networks ?? []),
@@ -2438,6 +2392,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ...installedAgents(),
             issueTracker,
             codeHost ?? undefined,
+            ...(exporter ? [{ ...exporter, ...costExportButtons(store, s3, exporter) }] : []),
+            ...(monitoring
+              ? [
+                  {
+                    definition: monitoring.definition,
+                    runAction: monitoring.runAction,
+                    settingsStatus: async () => ({ facts: telemetryFacts(telemetry) }),
+                  },
+                ]
+              : []),
           ]),
           accountLinks: (request) =>
             codeHostAccountLink(codeHost, async (workspaceId, userId) =>
@@ -3043,7 +3007,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         agents: installedAgents,
         providers: installedPlugins.inferenceProviders,
       });
-      await registerCostExport(store, created.jobs, paths.home, s3, exporter);
+      await registerCostExport(store, created.jobs, s3, exporter);
       created.jobs.register(PROBE_COLLECT_JOB, async (job, context) => {
         await probeCollection.run(job.payload, AbortSignal.any([context.signal, abort.signal]));
       });
@@ -3447,7 +3411,6 @@ async function withDatabaseSecrets(
       await secrets.close();
       throw error;
     });
-    await migrateAgentCredentials(opened.store, secretsDir);
     return {
       store: opened.store,
       close: async () => {

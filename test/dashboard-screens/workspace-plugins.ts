@@ -1,6 +1,9 @@
 import type { Page } from "@playwright/test";
 import { boatVmDefinition } from "../../packages/plugin-boat/src/plugin";
+import { parquetExporter } from "../../packages/plugin-cost-export/src/plugin";
 import { hetznerVmDefinition } from "../../packages/plugin-hetzner/src/plugin";
+import mcp from "../../packages/plugin-mcp/src/plugin";
+import { settings as openTelemetry } from "../../packages/plugin-opentelemetry/src/settings";
 import { createFakeSettingsPlugin, settingsPart } from "../../src/plugins";
 import { pluginEntry, SCREEN_NOW, statusApi, type Screen } from "./screen";
 import { boat, hetzner, providers, rejected } from "./workspace-runner-vms";
@@ -123,6 +126,60 @@ const hetznerEntry = pluginEntry(
   { id: "hetzner", label: "Hetzner Cloud", settings: hetznerVmDefinition.settings! },
   { secrets: hetznerVmDefinition.settings!.secrets },
 );
+const exportEntry = pluginEntry(
+  { id: "parquet", label: "Cost export", settings: parquetExporter.definition.settings! },
+  {
+    id: "exporter:parquet",
+    workspace: { enabled: true, days: 7 },
+    actions: parquetExporter.definition.settings!.actions,
+    status: {
+      facts: [
+        { name: "Daily, 2026-10-08", text: "Succeeded, 214 rows in 2 files" },
+        { name: "Run now, 2026-10-01 to 2026-10-07", text: "Failed: Access denied" },
+      ],
+    },
+  },
+);
+const openTelemetryEntry = pluginEntry(
+  { id: "opentelemetry", label: "OpenTelemetry", settings: openTelemetry },
+  {
+    id: "exporter:opentelemetry",
+    workspace: { enabled: true, endpoint: "https://otel.example.com", environment: "production" },
+    bindings: openTelemetry.secrets!.map((slot) => ({ ...slot, version: 1 })),
+    actions: openTelemetry.actions,
+    presets: openTelemetry.presets,
+    status: {
+      facts: [
+        { name: "Metrics", text: "Last sent at 2026-10-09T22:14:00.000Z" },
+        { name: "Alerts and item updates", text: "Nothing sent yet" },
+      ],
+    },
+  },
+);
+const server = {
+  url: "https://notes.acme.example/mcp",
+  tools: ["search", "read_note"],
+  roles: ["implementer", "reviewer"],
+};
+const mcpEntry = pluginEntry(
+  { id: "mcp", label: "MCP servers", settings: mcp().definition.settings! },
+  {
+    id: "agent-tool:mcp",
+    workspace: {
+      servers: [
+        { ...server, id: "notes" },
+        { ...server, id: "wiki", url: "https://wiki.acme.example/mcp", tools: ["search"] },
+      ],
+    },
+    bindings: ["notes", "wiki"].map((id, version) => ({
+      id: `server-${id}`,
+      label: `${id} API key`,
+      help: "Paste a key or an op:// reference.",
+      version,
+    })),
+    canCheck: true,
+  },
+);
 const settings = createFakeSettingsPlugin("beacon").definition.settings!;
 const buttons = (scope: "workspace" | "member", hidden: "connected" | "disconnected") =>
   settings.actions!.filter(
@@ -230,6 +287,9 @@ const list = {
     }),
     boatEntry,
     hetznerEntry,
+    exportEntry,
+    mcpEntry,
+    openTelemetryEntry,
     beacon,
     ...listed,
   ],
@@ -431,6 +491,20 @@ export default [
     api,
   },
   {
+    name: "workspace-plugin-cost-export",
+    path: `${path}/exporter/parquet`,
+    widths: [1440, 390],
+    ready: '#plugin-page [aria-label="Days for Run now"]',
+    api,
+  },
+  {
+    name: "workspace-plugin-mcp",
+    path: `${path}/agent-tool/mcp`,
+    widths: [1440, 390],
+    ready: "#plugin-page section[aria-label=Secrets]",
+    api,
+  },
+  {
     name: "workspace-plugin-boat",
     path: pageOf("boat"),
     widths: [1440, 390],
@@ -458,6 +532,13 @@ export default [
     path: pageOf("hetzner"),
     widths: [1440, 390],
     ready: "#plugin-page [aria-label=Location]",
+    api,
+  },
+  {
+    name: "workspace-plugin-opentelemetry",
+    path: `${path}/exporter/opentelemetry`,
+    widths: [1440, 390],
+    ready: "#plugin-page [aria-label=Address]",
     api,
   },
   {

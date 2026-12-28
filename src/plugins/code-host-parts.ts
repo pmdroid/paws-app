@@ -73,7 +73,6 @@ export interface CodeHostAccess {
   ): (name: string, mergeSha: string, signal?: AbortSignal) => Promise<string | null>;
   requiringUpToDate(repositories: readonly Repository[], signal: AbortSignal): Promise<string[]>;
   installationForRepository(repository: string): Promise<string | null>;
-  revokeToken(token: string): Promise<void>;
 }
 
 export interface CodeHostParts {

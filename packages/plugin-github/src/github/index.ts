@@ -41,7 +41,6 @@ export {
   assertScopedToken,
   createGitHubApp,
   mintInstallationToken,
-  revokeInstallationToken,
   splitRepository,
 } from "./token";
 export { listAppRepositories } from "./repository-catalog";

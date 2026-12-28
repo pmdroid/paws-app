@@ -1,4 +1,4 @@
-import { LINEAR_PROVIDER, type SubIssueDraft, repositoryIdOf } from "../core";
+import { repositoryIdOf, type SubIssueDraft } from "../core";
 import {
   delegatedLinearUserIdSteps,
   itemOwnerScopeRowSteps,
@@ -53,7 +53,6 @@ function acceptance(lines: readonly string[]): string | null {
 }
 
 type DraftItemsInput = {
-  previousIssues?: readonly (string | null)[] | undefined;
   key: string;
   drafts: readonly SubIssueDraft[];
   actor: StartActor;
@@ -66,8 +65,6 @@ function* saveDraftItemsSteps(q: Q, input: DraftItemsInput) {
   const starts: WorkStartRecord[] = [];
   let created = false;
   for (const [index, draft] of input.drafts.entries()) {
-    // Invariant: Retain the original position in the idempotency key after a partial delivery.
-    if (input.previousIssues?.[index]) continue;
     const saved = yield* saveWorkSteps(q, {
       actor: input.actor,
       title: draft.title.slice(0, 200),
@@ -93,7 +90,6 @@ function* saveDraftItemsSteps(q: Q, input: DraftItemsInput) {
 }
 
 type DraftGroupingInput = {
-  previousIssues?: readonly (string | null)[] | undefined;
   drafts: readonly SubIssueDraft[];
   group: boolean;
   started: boolean;
@@ -107,14 +103,10 @@ function* groupDraftItemsSteps(
   items: readonly WorkItemRecord[],
   input: DraftGroupingInput,
 ) {
-  const positions = input.drafts.map((_, i) => i).filter((i) => !input.previousIssues?.[i]);
-  const nodes = new Map(positions.map((position, i) => [position, items[i]!.id]));
   for (const [index, item] of items.entries()) {
     if (input.group) yield* setWorkGroupParentSteps(q, item.id, originItemId);
-    const blockers = input.drafts[positions[index]!]!.blockedBy.map((earlier) => {
-      const issue = input.previousIssues?.[earlier];
-      if (issue) return { kind: LINEAR_PROVIDER, ref: issue };
-      const ref = nodes.get(earlier);
+    const blockers = input.drafts[index]!.blockedBy.map((earlier) => {
+      const ref = items[earlier]?.id;
       if (!ref) throw new Error("Missing prerequisite for a follow-up step.");
       return { kind: ITEM_DEPENDENCY, ref };
     });
@@ -139,8 +131,7 @@ function* groupDraftItemsSteps(
         sourceRef,
       });
     if (input.group) yield* mark(MANAGED_KINDS[0], originItemId);
-    const local = blockers.filter((node) => node.kind === ITEM_DEPENDENCY);
-    if (local.length) yield* mark(MANAGED_KINDS[1], local.map((b) => b.ref).join(","));
+    if (blockers.length) yield* mark(MANAGED_KINDS[1], blockers.map((b) => b.ref).join(","));
   }
 }
 
@@ -206,7 +197,6 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
 }
 
 export type SaveSplitChildrenInput = {
-  previousIssues?: readonly (string | null)[] | undefined;
   originItemId: string;
   splitId: string;
   drafts: readonly SubIssueDraft[];
@@ -231,7 +221,6 @@ export function* saveAndStartSplitChildrenSteps(
   if (owner !== null && owner !== input.actor.workspaceId)
     return refuse("Paws has no such work in this workspace.");
   const saved = yield* saveDraftItemsSteps(q, {
-    previousIssues: input.previousIssues,
     key: `split:${input.splitId}`,
     drafts: input.drafts,
     actor: input.actor,
@@ -243,7 +232,6 @@ export function* saveAndStartSplitChildrenSteps(
   const ids = saved.items.map((item) => item.id);
   yield* inheritPersonMergeSteps(q, origin, ids, input.now);
   yield* groupDraftItemsSteps(q, origin.id, saved.items, {
-    previousIssues: input.previousIssues,
     drafts: input.drafts,
     group: true,
     started: true,

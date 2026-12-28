@@ -14,7 +14,7 @@ import { request } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadEnv, loadRunnerRoles } from "../src/config";
-import { readSecretFile, saveSecret, useDatabaseSecrets } from "../src/credentials";
+import { useDatabaseSecrets } from "../src/credentials";
 import {
   beginImplementRun,
   bindLinearSessionTask,
@@ -35,7 +35,6 @@ import {
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
-import { waitFor } from "./wait-for";
 import { answeredCandidate } from "./published-candidate";
 import { repositoryBinding } from "./repository-binding";
 import { repositorySourceFor } from "../src/local-repositories";
@@ -147,14 +146,10 @@ test("a worker dispatches through web without a listener", async () => {
       }),
   });
   cleanup.push(() => gitHost.stop(true));
-  const handedOut = join(web.root, "agent-read-tokens.json");
-  await saveSecret(handedOut, JSON.stringify(["ghs_from_an_earlier_paws"]));
-  const revoked: string[] = [];
   let http: RunnerHttp | undefined = await startRunnerHttp(webServices, {
     root: web.root,
     enrollment,
     repositoryAccess: {
-      revokeToken: async (token) => void revoked.push(token),
       source: repositorySourceFor({
         gitAccess: async (name) => ({
           state: "ready",
@@ -164,8 +159,6 @@ test("a worker dispatches through web without a listener", async () => {
     },
   });
   cleanup.push(() => http?.stop());
-  await waitFor(() => readSecretFile(handedOut) === null);
-  expect(revoked).toEqual(["ghs_from_an_earlier_paws"]);
   await webSecrets.close();
 
   const worker = home("runner-worker");

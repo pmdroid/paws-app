@@ -23,6 +23,8 @@ import {
   PluginConfigError,
   resolvePluginInputs,
   runSettingsOf,
+  secretSlots,
+  settingEntries,
   settingNames,
   settingsPart,
   VM_KEY_SLOT,
@@ -31,7 +33,8 @@ import {
   type InferenceProvider,
   type PluginDefinition,
   type PluginInstallation,
-  type PluginSecretSlot,
+  type EntrySecretSlot,
+  type SettingsEntry,
 } from "../plugins";
 import { pluginIdOf, type PluginValues } from "../plugin-settings";
 import { journalCaught } from "../journal";
@@ -83,8 +86,8 @@ export type PluginAdministration = PluginButtons & {
       values: Values,
     ): Promise<{ revision: number }>;
   };
-  // Why: The Prerequisites page keeps check results for a while; a save makes them old.
-  saved?: (pluginId: string) => void;
+  // Why: The Prerequisites page keeps check results for a while; a save makes them old. A running export takes its new settings here, before the page shows them as saved.
+  saved?: (pluginId: string) => void | Promise<void>;
   checks?: ReadonlyMap<
     string,
     (
@@ -134,7 +137,8 @@ const UNREADABLE = "Paws can’t read the saved settings of this plugin. Reload 
 const isVmProvider = (definition: PluginDefinition): definition is VmFormPlugin["definition"] =>
   definition.kind === "vm-provider" && definition.settings !== undefined;
 
-export function bindingName(workspace: string, id: string, slot: string, kind: string) {
+/* Invariant: Null for a plugin whose settings count for the whole installation. Its secrets do too. */
+export function bindingName(workspace: string | null, id: string, slot: string, kind: string) {
   const hash = createHash("sha256")
     .update(JSON.stringify([id.startsWith("network:") ? null : workspace, id, slot, kind]))
     .digest("hex");
@@ -178,23 +182,16 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     const spec = definitions.get(id)?.settings;
     return spec ? settingsPart(spec, "workspace") : null;
   };
+  const perEntry = (id: string) => settingEntries(settingsOf(id)) !== null;
+  const entriesIn = [...definitions.keys()].some(perEntry) ? await settings.current() : undefined;
+  const secretName = (id: string, slot: string, kind: string) =>
+    bindingName(settingsOf(id)?.scope === "installation" ? null : workspaceId, id, slot, kind);
   // Why: A VM provider's key is saved with the other VM keys or by the provider itself.
-  const mcpServers = definitions.has("agent-tool:mcp")
-    ? ((await settings.current())["agent-tool:mcp"]?.values.servers as
-        | { id: string; url: string }[]
-        | undefined)
-    : undefined;
-  const slotsOf = (id: string): PluginSecretSlot[] =>
-    id === "agent-tool:mcp"
-      ? (mcpServers ?? []).map(({ id: serverId }) => ({
-          id: "server-" + serverId,
-          credentialKind: "mcp-api-key",
-          label: serverId + " API key",
-          help: "Paste a key or an op:// reference.",
-        }))
-      : (forms.get(id)?.secrets.length ? [] : (settingsOf(id)?.secrets ?? [])).filter(
-          (slot) => !forms.has(id) || slot.id !== VM_KEY_SLOT,
-        );
+  const slotsOf = (id: string): EntrySecretSlot[] =>
+    (forms.get(id)?.secrets.length
+      ? []
+      : secretSlots(settingsOf(id), entriesIn?.[id]?.values)
+    ).filter((slot) => !forms.has(id) || slot.id !== VM_KEY_SLOT);
   const audit = (subject: string) =>
     auditWorkspaceAccess(store, {
       workspaceId,
@@ -207,7 +204,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
   async function savedSecrets(id: string) {
     const found = new Map<string, string>();
     for (const slot of slotsOf(id)) {
-      const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
+      const name = secretName(id, slot.id, slot.credentialKind);
       const row = await store.run((q) => readSecretSteps(q, name));
       if (row?.value) found.set(slot.id, openSecret(dir, name, row.value));
     }
@@ -341,7 +338,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
             );
             const bindings = await Promise.all(
               slotsOf(id).map(async (slot) => {
-                const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
+                const name = secretName(id, slot.id, slot.credentialKind);
                 const row = await store.run((q) => readSecretSteps(q, name));
                 const { label, help, input } = slot;
                 return { id: slot.id, label, help, input, version: row?.value ? row.version : 0 };
@@ -421,28 +418,24 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       const parsed = save.safeParse(body);
       if (!parsed.success) return invalid();
       const { id, expectedRevision, values, secrets = {} } = parsed.data;
-      if (
-        id === "agent-tool:mcp" &&
-        Array.isArray(values.servers) &&
-        new Set(values.servers.map((s) => s?.id)).size !== values.servers.length
-      )
-        return invalid();
-      if (id === "agent-tool:mcp") {
-        const next = Array.isArray(values.servers) ? values.servers : [];
-        for (const server of mcpServers ?? []) {
-          if (next.some((s) => s?.id === server.id && s?.url === server.url)) continue;
-          const name = bindingName(workspaceId, id, "server-" + server.id, "mcp-api-key");
-          if ((await store.run((q) => readSecretSteps(q, name)))?.value)
-            return json(
-              {
-                error:
-                  "Remove the key for " +
-                  server.id +
-                  " before removing the server or changing its address.",
-              },
-              409,
-            );
-        }
+      const next = settingEntries(settingsOf(id), values) ?? [];
+      if (new Set(next.map((entry) => entry.id)).size !== next.length) return invalid();
+      // Security: A saved secret never goes to another address, nor stays behind for a later entry of the same name.
+      const kept = (saved: SettingsEntry) =>
+        next.some((entry) => entry.id === saved.id && entry.url === saved.url);
+      const moved = settingEntries(settingsOf(id), entriesIn?.[id]?.values)?.filter(
+        (saved) => !kept(saved),
+      );
+      for (const slot of moved?.length ? slotsOf(id) : []) {
+        if (!moved?.some((entry) => entry.id === slot.entry)) continue;
+        const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
+        if ((await store.run((q) => readSecretSteps(q, name)))?.value)
+          return json(
+            {
+              error: `Remove the saved “${slot.label}” before you remove ${slot.entry} or change its address.`,
+            },
+            409,
+          );
       }
       const form = forms.get(id);
       const slots = form?.secrets.map((slot) => slot.id) ?? [];
@@ -450,10 +443,10 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       const { revision } = form
         ? await form.save({ workspaceId, expectedRevision, values, secrets })
         : await settings.update(member.role, id, expectedRevision, values);
-      if (id === "agent-tool:mcp")
+      if (perEntry(id))
         await plugins.checks?.get(id)?.(workspaceId, AbortSignal.timeout(20000), new Map());
       if (id.startsWith("network:")) await store.run((q) => deleteVmProviderCheckSteps(q, id));
-      plugins.saved?.(id);
+      await plugins.saved?.(id);
       await audit("Updated settings of " + id);
       return json({ saved: true, revision });
     }
@@ -476,10 +469,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         }
       }
       const state = z.enum(["working", "limited", "rejected", "unreachable"]).parse(result.state);
-      if (id === "agent-tool:mcp")
-        for (const { id: server } of mcpServers ?? [])
-          await audit("Tested and refreshed MCP tools for " + server);
-      else await audit("Checked " + id);
+      await audit("Checked " + id);
       return json({ state, facts });
     }
     const parsed = bind.safeParse(body);
@@ -492,17 +482,18 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     const network = plugins.networks?.find((p) => pluginIdOf(p.definition) === id);
     if (secret && network?.acceptsSecret?.(slot, secret) === false)
       return json({ error: "Enter a valid " + binding.label + "." }, 400);
-    const name = bindingName(workspaceId, id, slot, binding.credentialKind);
+    const name = secretName(id, slot, binding.credentialKind);
     const value = secret ? sealSecret(dir, name, secret) : null;
     if ((await store.run((q) => replaceSecretSteps(q, name, value, version))) === null)
       return stale();
-    if (id === "agent-tool:mcp")
+    if (perEntry(id))
       await plugins.checks?.get(id)?.(workspaceId, AbortSignal.timeout(20000), new Map());
     if (id.startsWith("network:"))
       await store.run(function* (q) {
         yield* deleteVmProviderCheckSteps(q, id);
         if (secret) yield* releaseNetworkIssueVmHoldsSteps(q);
       });
+    await plugins.saved?.(id);
     await audit((secret ? "Saved" : "Removed") + " credential for " + id + " " + slot);
     return json({ saved: true });
   } catch (error) {

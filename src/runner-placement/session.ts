@@ -101,7 +101,7 @@ export function* handedOverFromSteps(q: Q, itemId: string, runId?: string | null
   if (!row) return null;
   if ((JSON.parse(row.payload) as { handedOver?: boolean }).handedOver !== true) return null;
   const command = savedRunnerCommand(row.envelope) as {
-    repository?: { id?: string; owner?: string; repo?: string };
+    repository?: { id?: string };
   };
   const current = runId ? yield* runPlacementCommandSteps(q, runId) : undefined;
   if (current && current.runnerId !== row.runnerId) return null;
@@ -110,10 +110,6 @@ export function* handedOverFromSteps(q: Q, itemId: string, runId?: string | null
   return {
     from: row.runnerId,
     ...(repository?.id ? { repository: repository.id } : {}),
-    // Why: Commands stored before runners read through Paws name the owner and the repository.
-    ...(repository?.owner && repository.repo
-      ? { repository: `${repository.owner}/${repository.repo}` }
-      : {}),
   };
 }
 

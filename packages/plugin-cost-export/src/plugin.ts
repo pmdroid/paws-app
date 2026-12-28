@@ -2,8 +2,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BasicType } from "hyparquet-writer";
+import { z } from "zod";
 import {
   PLUGIN_API_VERSION,
+  pluginSettings,
   type CostColumn,
   type CostExportBatch,
   type Exporter,
@@ -59,6 +61,18 @@ async function writeParquet({ columns, rows, send }: CostExportBatch) {
   }
 }
 
+const values = z.strictObject({
+  enabled: z.boolean().default(false).meta({
+    title: "Daily export",
+    description:
+      "Runs at 01:00 UTC. The files go to paws/costs/ in the S3 storage that is set under Workspace › Storage.",
+  }),
+  days: z.int().min(1).max(92).default(1).meta({
+    title: "Days for Run now",
+    description: "How many days Run now exports. The last one is yesterday in UTC.",
+  }),
+});
+
 export const parquetExporter: Exporter = {
   definition: {
     kind: "exporter",
@@ -66,6 +80,15 @@ export const parquetExporter: Exporter = {
     apiVersion: PLUGIN_API_VERSION,
     implementationVersion: "0.1.0",
     needs: [],
+    settings: pluginSettings({
+      schemaVersion: 1,
+      scope: "workspace",
+      values,
+      actions: [
+        { id: "check", label: "Check connection", kind: "check" },
+        { id: "run", label: "Run now", kind: "run" },
+      ],
+    }),
   },
   costs: { extension: "parquet", export: writeParquet },
 };

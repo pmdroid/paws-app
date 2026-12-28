@@ -3335,9 +3335,8 @@ function readMergeAfter(input: unknown, path: string): { itemId: string; files: 
 function readMergeSettings(input: unknown, path: string): StatusMergeSettings {
   if (input === undefined) return { order: "queue", mainMoved: "ci", rule: null };
   const body = object(input, path);
-  const order = string(body, "order", path);
   return {
-    order: order === "github-queue" ? "ci-green" : oneOf(order, MERGE_ORDERS, `${path}.order`),
+    order: oneOf(string(body, "order", path), MERGE_ORDERS, `${path}.order`),
     mainMoved: oneOf(string(body, "mainMoved", path), MAIN_MOVED_CHOICES, `${path}.mainMoved`),
     rule: body.rule === undefined ? null : nullableText(body, "rule", path),
   };
