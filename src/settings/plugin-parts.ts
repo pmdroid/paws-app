@@ -17,6 +17,7 @@ import {
   type PluginValues,
 } from "../plugin-settings";
 import {
+  movedSecret,
   pluginAddress,
   settingNames,
   settingsPart,
@@ -353,6 +354,18 @@ async function hold(store: Db, key: string, forMs: number) {
     });
 }
 
+/* Security: A saved secret never goes to a server that the form names after it was saved. */
+export function secretStays(
+  slots: readonly PluginSecretSlot[],
+  saved: ReadonlyMap<string, string>,
+  before: Values,
+  next: Values,
+): Response | null {
+  const slot = movedSecret(slots, (id) => saved.has(id), before, next);
+  const error = `Remove the saved “${slot?.label}” before you change to another server.`;
+  return slot ? json({ error }, 409) : null;
+}
+
 export async function pressPluginButton(parts: PluginParts, body: unknown): Promise<Response> {
   const parsed = Press.safeParse(body);
   if (!parsed.success) return invalid();
@@ -376,6 +389,8 @@ export async function pressPluginButton(parts: PluginParts, body: unknown): Prom
 
   const used = await parts.savedSecrets(id);
   const slots = parts.slots(id);
+  const kept = new Map(used);
+  for (const slot of Object.keys(secrets)) kept.delete(slot);
   for (const [slot, value] of Object.entries(secrets)) {
     const declared = slots.find((entry) => entry.id === slot);
     const text = declared && secretText(declared, value);
@@ -383,7 +398,11 @@ export async function pressPluginButton(parts: PluginParts, body: unknown): Prom
     used.set(slot, text);
   }
   const context = await contextOf(parts, id, scope);
-  if (values && scope === "workspace") context.values = parts.checkValues(id, values);
+  if (values && scope === "workspace") {
+    const refused = secretStays(slots, kept, context.values, values);
+    if (refused) return refused;
+    context.values = parts.checkValues(id, values);
+  }
   if (values && scope === "member") {
     const target = { definition, workspaceId, scope } as const;
     const own = await store.run((q) => checkScopedPluginSettingsSteps(q, target, values));

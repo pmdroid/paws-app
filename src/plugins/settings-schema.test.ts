@@ -283,3 +283,16 @@ test("a secret can belong to each entry of a list, and Paws takes it only for an
     expect(validSettings(wrong)).toBe(false);
   expect(() => settings(z.array(entry), 5)).toThrow('"server": per names the list');
 });
+
+test("a secret can name the setting with the address that it goes to", () => {
+  const settings = (address: unknown) =>
+    form(
+      z.strictObject({ url: z.string().meta(named) }),
+      z.strictObject({ key: z.string().meta({ ...named, credentialKind: "acme-key", address }) }),
+    );
+  const declared = settings("url");
+  expect(declared.secrets).toMatchObject([{ id: "key", address: "url" }]);
+  expect(validSettings(declared)).toBe(true);
+  expect(validSettings(settings("missing"))).toBe(false);
+  expect(() => settings(5)).toThrow('"key": address names the setting');
+});

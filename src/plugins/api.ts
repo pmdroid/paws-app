@@ -33,6 +33,8 @@ export type PluginSecretSlot = Readonly<{
   input?: "line" | "text" | "file";
   // Invariant: Names a list of the workspace. Each entry has its own secret, saved under the entry's `id`. While it's saved, the entry can't be removed or get another `url`.
   per?: string;
+  // Security: Names the setting that says where this secret goes. While the secret is saved, that setting can't name another server.
+  address?: string;
 }>;
 
 export type PluginSettingScope = "installation" | "workspace" | "member" | "repository";

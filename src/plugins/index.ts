@@ -24,6 +24,7 @@ export {
   TRACKER_BUTTONS,
   vmKeyOf,
   entrySlot,
+  movedSecret,
   secretSlots,
   settingEntries,
   type EntrySecretSlot,

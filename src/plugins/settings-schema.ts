@@ -33,7 +33,7 @@ const WORDS = ["title", "description"];
 const META: Readonly<Record<Place, readonly string[]>> = {
   form: WORDS,
   setting: [...WORDS, "scope", "workspaceDefault", "repoOverride"],
-  secret: [...WORDS, "credentialKind", "input", "per"],
+  secret: [...WORDS, "credentialKind", "input", "per", "address"],
   field: WORDS,
   choice: WORDS,
   part: WORDS,
@@ -179,7 +179,7 @@ export function optionsSchema(options: z.ZodObject): Schema {
 }
 
 function secretSlot([id, type]: [string, z.core.$ZodType]): PluginSecretSlot {
-  const { title, description, credentialKind, input, per } = checkType(type, id, "secret");
+  const { title, description, credentialKind, input, per, address } = checkType(type, id, "secret");
   const def = definitionOf(type);
   // Why: Paws passes no rule for a secret on, so a rule would be lost without a word.
   if (def.type !== "string" || def.checks?.length || "format" in def)
@@ -188,6 +188,8 @@ function secretSlot([id, type]: [string, z.core.$ZodType]): PluginSecretSlot {
   if (input !== undefined && !["line", "text", "file"].includes(String(input)))
     refuse(id, `a secret has no input "${String(input)}".`);
   if (per !== undefined && !text(per)) refuse(id, "per names the list whose entries have it.");
+  if (address !== undefined && !text(address))
+    refuse(id, "address names the setting that says where it goes.");
   return {
     id,
     credentialKind,
@@ -195,6 +197,7 @@ function secretSlot([id, type]: [string, z.core.$ZodType]): PluginSecretSlot {
     ...(text(description) ? { help: description } : {}),
     ...(input === undefined ? {} : { input: input as PluginSecretSlot["input"] }),
     ...(text(per) ? { per } : {}),
+    ...(text(address) ? { address } : {}),
   };
 }
 

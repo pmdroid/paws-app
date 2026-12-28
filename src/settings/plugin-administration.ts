@@ -49,6 +49,7 @@ import {
   pressPluginButton,
   readPluginParts,
   savePluginValues,
+  secretStays,
   secretText,
   type PluginButtons,
   type PluginParts,
@@ -455,6 +456,11 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
             },
             409,
           );
+      }
+      if (definitions.has(id)) {
+        const saved = await savedSecrets(id);
+        const refused = secretStays(usedSlots(id), saved, await parts.savedValues(id), values);
+        if (refused) return refused;
       }
       const form = forms.get(id);
       const slots = form?.secrets.map((slot) => slot.id) ?? [];

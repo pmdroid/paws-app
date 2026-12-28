@@ -253,12 +253,12 @@ test("a VM provider's page connects, replaces and removes its key", async () => 
   const slot = { id: "token", label: "Harbor key", help: "Paste it." };
   entries = [{ ...harbor, secrets: [], bindings: [{ ...slot, version: 0 }] }];
   await open();
-  expect(text()).toContain("Paste it. Not connected.");
+  expect(text()).toContain("Paste it. Not saved yet.");
   await change("Harbor key", "harbor-synthetic");
   entries = [{ ...harbor, secrets: [], bindings: [{ ...slot, version: 1 }] }];
-  button("Connect")!.click();
+  button("Save")!.click();
   await waitFor(() => button("Replace") !== undefined, { what: "a saved key" });
-  expect(text()).toContain("Paws never displays a saved credential.");
+  expect(text()).toContain("Paws never shows a saved secret again.");
   expect(control("Harbor key").value).toBe("");
   button("Remove")!.click();
   await settleReactWork();

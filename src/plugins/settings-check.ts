@@ -37,6 +37,7 @@ const declaration = z
           help: z.string().optional(),
           input: z.enum(["line", "text", "file"]).optional(),
           per: slotId.optional(),
+          address: slotId.optional(),
         }),
       )
       .refine(unique)
@@ -110,6 +111,7 @@ const declaration = z
         .every((key) => known(key) && (!others(key) || field(key)?.workspaceDefault === true)) &&
       // Security: A credential is never an ordinary setting. A repository's file never changes what the whole installation uses, nor what is saved in Paws for one person or repository.
       !(secrets ?? []).some(({ id }) => known(id)) &&
+      (secrets ?? []).every(({ address }) => address === undefined || known(address)) &&
       // Invariant: The entries of one list are what Paws gives the plugin one by one.
       lists.size < 2 &&
       [...lists].every(

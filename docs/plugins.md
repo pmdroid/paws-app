@@ -204,6 +204,7 @@ export type Settings = z.output<typeof values>;
 - For a list without doubles, add `uniqueItems: true` to its `.meta()`.
 - A secret is a plain `z.string()`. Paws saves it under its name and `credentialKind`, so keep both when you update the plugin. For a key with several lines add `input: "text"` to its `.meta()`, for a file `input: "file"`.
 - In an agent tool, a secret can belong to each entry of a list: name the list with `per: "servers"`. Each entry is a `z.strictObject()` with a string `id`, and its secret is saved under that `id`. Paws then calls your plugin for one entry at a time: `context.settings()` is that entry, and `context.secret()` gives its secret. An entry with a saved secret can't be removed or get another `url` until the secret is removed.
+- A secret that goes to an address in your settings names that setting with `address: "endpoint"`. While the secret is saved, an admin can't change that setting to another server, neither to save it nor to press a button with it. They remove the secret first.
 - A check uses `configSchema: optionsSchema(z.strictObject({ … }))` instead, for the options that it gets from the Closeout policy.
 
 `paws plugin build` writes the settings into the package's manifest, so the page also shows them while the plugin doesn't run. Build the plugin again after you change them.

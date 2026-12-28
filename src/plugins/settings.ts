@@ -85,6 +85,24 @@ export function secretSlots(
   );
 }
 
+const serverOf = (address: unknown) => {
+  const url = URL.parse(String(address ?? ""));
+  return url ? url.origin : String(address ?? "");
+};
+
+/* Security: The first saved secret that these values would send to another server than the one it was saved for. */
+export function movedSecret(
+  slots: readonly PluginSecretSlot[],
+  saved: (slot: string) => boolean,
+  before: Readonly<Record<string, unknown>>,
+  next: Readonly<Record<string, unknown>>,
+): PluginSecretSlot | undefined {
+  return slots.find(({ id, address }) => {
+    const server = address && serverOf(before[address]);
+    return server && server !== serverOf(next[address!]) && saved(id);
+  });
+}
+
 export type SettingsPart = "workspace" | "member" | "repository";
 
 /* Invariant: What one form holds: the workspace's own settings with the defaults it sets for others, or what one person or one repository sets. Runs get only the workspace's part. */

@@ -197,6 +197,33 @@ test("Send test uses the form's values and header before they are saved", async 
   expect(site.answers.join("\n")).not.toContain("s3cret");
 });
 
+test("a saved header never goes to another server", async () => {
+  await using site = await fixture();
+  const endpoint = site.collector.url.origin;
+  const values = { ...(await site.entry()).values, enabled: true, endpoint };
+  await site.save(values);
+  await site.saveHeader(HEADER);
+  const other = { ...values, endpoint: "https://other.example.com" };
+  const refused = {
+    status: 409,
+    body: { error: "Remove the saved “Header value” before you change to another server." },
+  };
+  expect(await site.save(other)).toEqual(refused);
+  expect(await site.save({ ...values, endpoint: "" })).toEqual(refused);
+  expect(await site.press({ values: other })).toEqual(refused);
+  expect((await site.entry()).values.endpoint).toBe(endpoint);
+
+  expect((await site.save({ ...values, endpoint: `${endpoint}/otlp` })).status).toBe(200);
+  const typed = {
+    ...values,
+    endpoint: site.collector.url.origin.replace("127.0.0.1", "localhost"),
+  };
+  expect((await site.press({ values: typed, secrets: { header: "typed" } })).status).toBe(200);
+  const { version } = (await site.entry()).bindings[0]!;
+  expect((await site.call("DELETE", "", { id, slot: "header", version })).status).toBe(200);
+  expect((await site.save({ ...other, enabled: false })).status).toBe(200);
+});
+
 test("a member can't change or test the settings, and values that can't work are refused", async () => {
   await using site = await fixture();
   const { values } = await site.entry();

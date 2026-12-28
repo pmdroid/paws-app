@@ -17,7 +17,7 @@ const values = z.strictObject({
   endpoint: z.string().max(2048).regex(ADDRESS).default("").meta({
     title: "Address",
     description:
-      "Where your OpenTelemetry collector takes OTLP, such as https://otel.example.com:4318. http works only for this computer. A new address gets the saved header too, so replace the header first.",
+      "Where your OpenTelemetry collector takes OTLP, such as https://otel.example.com:4318. http works only for this computer. Remove a saved header before you change to another server.",
   }),
   environment: z.string().max(200).default("").meta({
     title: "Environment",
@@ -113,6 +113,7 @@ const secrets = z.strictObject({
     description:
       "The API key or license key of your service. For Grafana Cloud, Basic and the instance ID and access policy token in Base64, as its OpenTelemetry card shows it. Leave it out for a collector without sign-in.",
     credentialKind: "opentelemetry-header",
+    address: "endpoint",
   }),
 });
 
