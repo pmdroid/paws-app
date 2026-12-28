@@ -211,7 +211,7 @@ type CatalogOptions = {
 export function createRunnerModels(
   options: CatalogOptions & {
     work: RunnerWork;
-    defaultProfiles?: () => AgentProfiles;
+    defaultProfiles?: () => AgentProfiles | undefined;
     catalog?: ReturnType<typeof createRunnerModelCatalog>;
   },
 ) {
@@ -249,7 +249,7 @@ export function createRunnerModels(
     const add = (id: string, profiles: ProbeProfile[]) =>
       needs.set(id, [...(needs.get(id) ?? []), ...profiles]);
     for (const vm of yield* issueVmModelTargetsSteps(q, runnerId)) {
-      const agent = vm.agent ?? options.defaultProfiles?.().implementer.agent;
+      const agent = vm.agent ?? options.defaultProfiles?.()?.implementer.agent;
       if (!vm.runnerId) continue;
       if (vm.profiles.length) add(vm.runnerId, vm.profiles);
       else if (agent) add(vm.runnerId, [{ agent, model: null }]);
@@ -426,6 +426,8 @@ export function createRunnerModels(
   }
   return { ...modelCatalog, refresh };
 }
+
+export { MODELS_DEV_URL } from "./defaults";
 
 export function createRunnerModelCatalog(options: CatalogOptions) {
   const { store, secretsDir } = options;

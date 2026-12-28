@@ -209,8 +209,6 @@ function runnerGlyph(runner: Runner, now: number): GlyphName {
   return runner.running?.length || !runner.idle ? "running" : "idle";
 }
 
-const RUNNER_PRICES_PATH = "/api/settings/runner-prices";
-
 export function listedRunners(runners: readonly Runner[]): Runner[] {
   return runners.filter((runner) => runner.status !== "revoked");
 }
@@ -227,7 +225,6 @@ type RunnerListView = {
   latestRunnerVersion?: string | null;
   minimumRunnerVersion?: string | null;
   issueVms?: readonly IssueVmRow[] | null;
-  prices?: ReadonlyMap<string, number | null> | null;
   selected?: string | null;
 };
 type RowTag = [tone: string, text: string, href?: string];
@@ -396,14 +393,6 @@ function versionMarkup(runner: Runner | null, view: RunnerListView): string {
   return `<span class="mono" data-runner-version-behind title="${esc(`Older than the latest release, ${latest}`)}">${esc(runner.version)}</span>`;
 }
 
-function priceLabel(monthlyUsd: number): string {
-  return `$${Number.isInteger(monthlyUsd) ? monthlyUsd : monthlyUsd.toFixed(2)}/mo`;
-}
-
-function priceMarkup(price: number | null): string {
-  return `<span>${price === null ? "Not set" : esc(priceLabel(price))}</span><a class="muted" href="${esc(routeHref({ view: "costs" }))}">Set in Costs › Settings</a>`;
-}
-
 function noteMarkup([tone, text, href]: RowTag): string {
   const kind = `runner-note${tone === "bad" ? " bad" : ""}`;
   return href
@@ -531,7 +520,6 @@ function lineMarkup(line: RunnerLine, view: RunnerListView): string {
         )
         .join(", ")
     : BLANK;
-  const price = view.prices?.get(line.id) ?? null;
   const chosen = view.selected === line.id ? ' data-selected="true" aria-current="true"' : "";
   const cpu = line.runner?.metrics?.cpuPercent;
   const title = line.current.length === 1 ? currentTitle(line, line.current[0]!, view) : null;
@@ -539,8 +527,7 @@ function lineMarkup(line: RunnerLine, view: RunnerListView): string {
   const more = `<details data-details="row:${id}"><summary aria-label="Machine information for ${esc(line.name)}" data-focus="info:${id}"></summary><div><span class="runner-facts">${facts}</span>
   <span role="cell"${line.capacity ? ` title="${esc(line.capacity.label)}"` : ""}>${line.capacity ? `${line.capacity.used}/${line.capacity.total} slots` : BLANK}</span>
   Seen <span class="runner-seen" role="cell">${seen}</span>
-  Version <span class="runner-version" role="cell">${versionMarkup(line.runner, view)}</span>
-  ${view.prices ? `Price <span class="runner-price" role="cell">${price === null ? BLANK : esc(priceLabel(price))}</span>` : ""}</div></details>`;
+  Version <span class="runner-version" role="cell">${versionMarkup(line.runner, view)}</span></div></details>`;
   return `<div class="op-machine" role="row" data-runner-row="${id}"${line.host ? ` data-vm-host="${id}"` : ""}${chosen}>
   <span class="runner-row-name" role="cell"><span class="line">${icon("Server")}<a href="${link}" data-focus="open:${id}">${esc(line.name)}</a></span>${line.notes.map(noteMarkup).join("")}</span><span role="cell"><span class="line" title="${esc(label)}">${glyphMarkup(line.glyph, label)}${stateName(line)}</span></span>
   <span class="runner-current" role="cell">${line.current.length ? `<code>${current}</code>${title ? `<small>${esc(title)}</small>` : ""}` : "<small>No active session</small>"}</span>
@@ -562,11 +549,7 @@ export function runnerTallyMarkup(hosts: readonly VmHost[], view: RunnerListView
   const online = hosts.filter((host) => host.online).length;
   const sum = (key: "used" | "total") =>
     lines.reduce((total, line) => total + (line.capacity?.[key] ?? 0), 0);
-  const priced = lines.flatMap((line) => view.prices?.get(line.id) ?? []);
-  const price = priced.length
-    ? ` <span><b>${esc(priceLabel(priced.reduce((total, value) => total + value, 0)))}</b></span>`
-    : "";
-  return `<span class="runner-tally" role="group" aria-label="Runner summary"><span><b>${online}</b> online</span> <span><b>${sum("used")}</b>/${sum("total")} slots</span>${price}</span>`;
+  return `<span class="runner-tally" role="group" aria-label="Runner summary"><span><b>${online}</b> online</span> <span><b>${sum("used")}</b>/${sum("total")} slots</span></span>`;
 }
 
 function columnHead() {
@@ -734,7 +717,7 @@ function lineRailMarkup(
  <div class="line ov-tabs" role="group" aria-label="Machine details">${panels}</div>
  <div${active === "Resources" ? "" : " hidden"}>${usage}<p class="runner-rail-status">${status}</p></div>
  <div${active === "Software" ? "" : " hidden"}><dl>${fact("Agents", lines(agents) || "Not reported")}${runtime}</dl></div>
- <div${active === "Access" ? "" : " hidden"}><dl>${fact("Owner", esc(runner?.ownerName ?? ""))}${fact("Capacity", slots)}${view.prices ? fact("Price", priceMarkup(view.prices.get(line.id) ?? null)) : ""}${fact("Each VM", size)}${fact("Added by", host ? esc(host.addedBy ?? "a former member") : "")}${runner ? fact("Host", lines(hostFacts(metrics, os))) : ""}${fact("Current", current || (runner ? '<span class="muted">Nothing running</span>' : ""))}</dl>${access}${advanced}</div>
+ <div${active === "Access" ? "" : " hidden"}><dl>${fact("Owner", esc(runner?.ownerName ?? ""))}${fact("Capacity", slots)}${fact("Each VM", size)}${fact("Added by", host ? esc(host.addedBy ?? "a former member") : "")}${runner ? fact("Host", lines(hostFacts(metrics, os))) : ""}${fact("Current", current || (runner ? '<span class="muted">Nothing running</span>' : ""))}</dl>${access}${advanced}</div>
  ${runner ? `<a class="runner-rail-open" href="${esc(routeHref({ view: "runners", id: line.id }))}" data-focus="rail-open:${id}">Settings, skills and history</a>` : ""}</aside>`;
 }
 
@@ -1176,7 +1159,6 @@ export function runnerDetailMarkup(
     open?: ReadonlySet<string>;
     repositoryDraft?: readonly string[] | null;
     workspaceRepositories?: readonly string[];
-    price?: number | null;
   },
 ): string {
   const host = view.host;
@@ -1278,9 +1260,6 @@ export function runnerDetailMarkup(
     repositories
       ? `<div class="ds-setting"><h3>Repositories</h3><div>${repositories}</div></div>`
       : "",
-    view.price === undefined
-      ? ""
-      : `<div class="ds-setting"><h3>Price</h3><div>${priceMarkup(view.price)}</div></div>`,
   ].join("");
   return `${card}${settings ? block("settings", "Settings", "", settings) : ""}`;
 }
@@ -1322,7 +1301,6 @@ export function createRunners() {
   const repositoryDrafts = new Map<string, string[] | null>();
   let workspaceRepositories: string[] = [];
   let stopPolling: (() => void) | null = null;
-  let prices: ReadonlyMap<string, number | null> | null = null;
   let highlighted: string | null = null;
   let railOpen = true;
   let tab = "Resources";
@@ -1336,7 +1314,6 @@ export function createRunners() {
   }
   function reset() {
     session = null;
-    prices = null;
     highlighted = null;
     railOpen = true;
     tab = "Resources";
@@ -1499,22 +1476,6 @@ export function createRunners() {
           },
         );
       if (current !== generation) return;
-      prices =
-        identity.role === "admin"
-          ? await api<{ runners?: { runnerId: string; monthlyUsd: number | null }[] }>(
-              RUNNER_PRICES_PATH,
-            ).then(
-              (answer) =>
-                answer.runners
-                  ? new Map(answer.runners.map((entry) => [entry.runnerId, entry.monthlyUsd]))
-                  : null,
-              (caught) => {
-                journalCaught(caught, "runners.load.prices", null);
-                return prices;
-              },
-            )
-          : null;
-      if (current !== generation) return;
       queued = queue;
       runners = listedRunners(list.runners);
       loaded = true;
@@ -1602,7 +1563,6 @@ export function createRunners() {
       latestRunnerVersion,
       minimumRunnerVersion,
       issueVms,
-      prices,
       tab,
       selected: highlighted,
     };
@@ -1694,7 +1654,6 @@ export function createRunners() {
           ? { repositoryDraft: repositoryDrafts.get(runner.id)! }
           : {}),
         workspaceRepositories,
-        ...(prices ? { price: prices.get(runner.id) ?? null } : {}),
       },
     )}<section class="runner-block" aria-labelledby="runner-history-heading"><div class="runner-block-head"><h3 id="runner-history-heading">Execution history</h3></div>${usageRunner === id ? runnerHistoryMarkup(usage) : '<p class="muted">Loading execution history…</p>'}</section></div>`;
   }

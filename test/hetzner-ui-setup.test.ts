@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { inspectHetznerServerType } from "../packages/plugin-hetzner/src/plugin";
+import {
+  ECB_RATES_URL,
+  ecbUsdPer,
+  inspectHetznerServerType,
+  readHetznerPrices,
+} from "../packages/plugin-hetzner/src/plugin";
 import { runnerPackageSha256 } from "../src/provisioning";
 
 const serverType = {
@@ -49,6 +54,87 @@ test("an unknown server type, a missing location and a refused token are told ap
   await expect(
     inspectHetznerServerType(hetzner(200, {}).options, "Bad Type", "fsn1"),
   ).rejects.toMatchObject({ code: "invalid_config" });
+});
+
+const pricing = (currency: string) => ({
+  pricing: {
+    currency,
+    vat_rate: "19.00",
+    server_types: [
+      {
+        name: "cpx31",
+        prices: [
+          { location: "fsn1", price_hourly: { net: "0.0230", gross: "0.0273700000000000" } },
+          { location: "ash", price_hourly: { net: "0.0280", gross: "0.0280000000000000" } },
+        ],
+      },
+    ],
+    primary_ips: [
+      { type: "ipv6", prices: [{ location: "fsn1", price_hourly: { net: "0", gross: "0" } }] },
+      {
+        type: "ipv4",
+        prices: [
+          { location: "fsn1", price_hourly: { net: "0.0008", gross: "0.0009520000000000" } },
+        ],
+      },
+    ],
+  },
+});
+
+test("Hetzner's own price list sets the hourly price, converted to USD when the account bills in EUR", async () => {
+  const asked: string[] = [];
+  const usdPer = async (currency: string) => {
+    asked.push(currency);
+    return 1.1;
+  };
+  const usd = hetzner(200, pricing("USD"));
+  expect(await readHetznerPrices(usd.options, "cpx31", "fsn1", usdPer)).toEqual({
+    serverHourlyUsdMicros: 27_370,
+    primaryIpv4HourlyUsdMicros: 952,
+  });
+  expect(usd.paths).toEqual(["/v1/pricing"]);
+  expect(asked).toEqual([]);
+  expect(
+    await readHetznerPrices(hetzner(200, pricing("EUR")).options, "cpx31", "fsn1", usdPer),
+  ).toEqual({ serverHourlyUsdMicros: 30_107, primaryIpv4HourlyUsdMicros: 1_048 });
+  expect(asked).toEqual(["EUR"]);
+  await expect(
+    readHetznerPrices(hetzner(200, pricing("EUR")).options, "cpx31", "fsn1", async () => null),
+  ).rejects.toMatchObject({
+    code: "missing",
+    message: "Paws could not convert Hetzner's EUR prices to USD. Try again.",
+  });
+  await expect(
+    readHetznerPrices(hetzner(200, pricing("USD")).options, "cpx31", "ash", usdPer),
+  ).rejects.toMatchObject({ code: "missing" });
+  await expect(
+    readHetznerPrices(hetzner(200, pricing("USD")).options, "cpx99", "fsn1", usdPer),
+  ).rejects.toMatchObject({ code: "missing" });
+  await expect(
+    readHetznerPrices(hetzner(401, { error: {} }).options, "cpx31", "fsn1", usdPer),
+  ).rejects.toMatchObject({ code: "unauthorized" });
+});
+
+test("the euro rate comes from the European Central Bank's daily reference rates", async () => {
+  const urls: string[] = [];
+  const ecb =
+    (text: string, status = 200) =>
+    async (url: string) => {
+      urls.push(url);
+      return new Response(text, { status });
+    };
+  const xml = `<Cube time='2026-12-24'><Cube currency='JPY' rate='170.12'/><Cube currency='USD' rate='1.0942'/></Cube>`;
+  expect(await ecbUsdPer("EUR", ecb(xml))).toBe(1.0942);
+  expect(urls).toEqual([ECB_RATES_URL]);
+  expect(await ecbUsdPer("EUR", ecb(xml, 503))).toBeNull();
+  expect(await ecbUsdPer("EUR", ecb("<Cube/>"))).toBeNull();
+  expect(
+    await ecbUsdPer("EUR", async () => {
+      throw new Error("offline");
+    }),
+  ).toBeNull();
+  expect(await ecbUsdPer("GBP", ecb(xml))).toBeNull();
+  expect(urls).toHaveLength(3);
 });
 
 test("the runner package checksum comes from the file the release publishes beside it", async () => {

@@ -18,17 +18,33 @@ test("agents.google_ai_plan accepts only a boolean", () => {
 const rule = (extra = "") =>
   `    - { name: config-only, preset: small, paths: ["**/*.yaml"], max_files: 3, max_lines: 40${extra} }`;
 
+const PRESET = "{ implementer: { agent: claude, model: haiku }, reviewer: { agent: codex } }";
+
 const routing = (...rules: string[]) =>
-  parseRepositoryConfig(["version: 1", "agents:", "  routing:", ...rules].join("\n"));
+  parseRepositoryConfig(
+    [
+      "version: 1",
+      "agents:",
+      `  presets: { small: ${PRESET}, Small Model: ${PRESET} }`,
+      "  routing:",
+      ...rules,
+    ].join("\n"),
+  );
 
 test("agents.routing parses with camelCased keys and review defaulting to full", () => {
   const file = routing(
     rule(),
     `    - { name: infra, preset: Small Model, paths: ["terraform/**/*.tfvars"], max_files: 1, max_lines: 2000, review: security }`,
   );
-  expect(file).toEqual({
+  expect(file).toMatchObject({
     vm: { packages: [] },
     agents: {
+      presets: {
+        small: {
+          implementer: { agent: "claude", model: "haiku" },
+          reviewer: { agent: "codex", model: null },
+        },
+      },
       routing: [
         {
           name: "config-only",
@@ -77,6 +93,9 @@ test("an invalid agents.routing rule invalidates the file with its path", () => 
   expect(invalid(routing(...many))).toStartWith("/agents/routing ");
   expect(invalid(routing(rule(", model: opus")))).toBe(
     '/agents/routing/0 Unrecognized key: "model"',
+  );
+  expect(invalid(routing(rule().replace("preset: small", "preset: tiny")))).toBe(
+    "/agents/routing/0/preset names tiny, which /agents/presets does not define",
   );
 });
 

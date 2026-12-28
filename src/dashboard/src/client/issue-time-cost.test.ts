@@ -286,7 +286,7 @@ describe("summary", () => {
       expect(totals.combined).toEqual({ amounts: totals.agent.amounts, complete: false });
       const table = meter(detail.timeCost);
       expect(metrics(table)).toMatchObject({ "Agent cost": label, "Total cost": label });
-      expect(note(table).includes("estimated from model prices")).toBe(estimate !== null);
+      expect(note(table).includes("estimated from models.dev prices")).toBe(estimate !== null);
       const sidebar = issueUsage(detail, {
         mode: "simple",
         costsOpen: false,
@@ -333,7 +333,7 @@ describe("summary", () => {
 describe("bill note", () => {
   test("takes the VM rate from the model and says what Total cost leaves out", () => {
     expect(note(meter(model()))).toBe(
-      "Estimated VM cost at $0.60/hour of runtime. Agent cost is partly estimated from model prices. Total cost includes agent and issue VM only. The runner share, $3.00, is not included.",
+      "Estimated VM cost at $0.60/hour of runtime. Agent cost is partly estimated from models.dev prices. Total cost includes agent and issue VM only. The runner share, $3.00, is not included.",
     );
     const dearer = model(JOURNEY, {
       ...RECORDS,

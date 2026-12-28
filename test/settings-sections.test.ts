@@ -35,13 +35,6 @@ start_timeout_hours = 12
 [findings]
 grouping_time = "07:30"
 
-[agents]
-implementer = "codex"
-
-[agents.defaults.implementer]
-agent = "claude"
-model = "implement-model"
-
 [vm_sizes.exe-dev]
 cpu = 2
 image = "ubuntu:24.04"
@@ -82,7 +75,7 @@ linked_pull_requests = false
 detail = "quiet"
 `;
 
-const EVERY_SECTION = `${KNOWN}\n[project_memory]\nwork_summary = true\n`;
+const EVERY_SECTION = `${KNOWN}\n[agents]\nimplementer = "codex"\n\n[project_memory]\nwork_summary = true\n`;
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

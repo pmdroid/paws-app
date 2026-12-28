@@ -46,19 +46,11 @@ export const WORKSPACE_PAGES = [
     sections: ["Services and access", "Agents and work", "Virtual machines", "System"],
   },
   {
-    id: "agents",
-    name: "Agents",
+    id: "helpers",
+    name: "Background helpers",
     description:
-      "Choose the agents that implement and review your work. Sign in to each agent in Settings › Agent accounts.",
-    sections: [
-      "Global defaults",
-      "Implementer",
-      "Reviewer",
-      "Helper",
-      "Routing presets",
-      "Model",
-      "Effort",
-    ],
+      "A model key that chooses the kind of work and repository, and groups findings. It never writes or reviews code.",
+    sections: ["Provider", "Model", "API key", "Monthly token limit"],
   },
   {
     id: "merging",
@@ -161,8 +153,8 @@ export const WORKSPACE_PAGES = [
     id: "runner-vms",
     name: "Runner VMs",
     description:
-      "Choose VM providers and a network. Connect directly or install a plugin to join a tailnet. Set monthly runner prices for the cost ledger.",
-    sections: ["VM providers", "Network", "Runner prices"],
+      "Choose VM providers and a network. Connect directly or install a plugin to join a tailnet.",
+    sections: ["VM providers", "Network"],
   },
   {
     id: "brief",
@@ -276,13 +268,7 @@ function pagesChanged(): void {
   pagesVersion++;
   for (const listener of [...settingsRoleListeners]) listener();
 }
-const MEMBER_PAGES: readonly string[] = [
-  "agents",
-  "item-limits",
-  "issue-vms",
-  "plugins",
-  "experimental",
-];
+const MEMBER_PAGES: readonly string[] = ["item-limits", "issue-vms", "plugins", "experimental"];
 const memberPage = (page: string | null | undefined) => MEMBER_PAGES.includes(page ?? "");
 
 function memberCanOpen(page: string | null | undefined): boolean {
@@ -344,7 +330,7 @@ export function settingsPageRoute(page: SettingsPage): Route {
 export function shownSettingsPage(route: Route): SettingsPage | null {
   if (route.view === "settings") return route.page ?? "account";
   if (route.view !== "workspace") return null;
-  if (settingsAdmin) return route.page ?? "agents";
+  if (settingsAdmin) return route.page ?? "overview";
   return route.page && memberPage(route.page) ? route.page : "account";
 }
 
@@ -375,7 +361,7 @@ export function settingsSearchPath(route: Route, query: string): string {
   return query === "" ? path : `${path}?q=${encodeURIComponent(query)}`;
 }
 
-const RETIRED_PAGES: readonly string[] = ["repositories", "closeout"];
+const RETIRED_PAGES: readonly string[] = ["agents", "repositories", "closeout"];
 
 export function settingsRedirect(path: string): string | null {
   const [head, page] = path
@@ -386,7 +372,7 @@ export function settingsRedirect(path: string): string | null {
   if ((head === "settings" || head === "workspace") && page === "member-vm")
     return "/workspace/issue-vms#vm-sizes";
   if ((head === "settings" || head === "workspace") && RETIRED_PAGES.includes(page ?? ""))
-    return "/workspace/agents";
+    return settingsAdmin ? "/workspace/overview" : "/settings/account";
   if ((head === "settings" || head === "workspace") && page === "workspace")
     return settingsAdmin ? "/workspace/integrations" : "/settings/account";
   if (head === "settings" && isWorkspacePage(page))
@@ -424,9 +410,7 @@ const mountPoint = (id: string, className = "") =>
 const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => string> = {
   account: () => "",
   overview: () => mountPoint("settings-overview"),
-  agents: () =>
-    mountPoint("agent-settings", "agent-settings") +
-    (settingsAdmin ? mountPoint("helper-settings", "agent-settings") : ""),
+  helpers: () => mountPoint("helper-settings", "agent-settings"),
   merging: () => mountPoint("merge-settings"),
   brief: () =>
     mountPoint("brief-settings", "settings-instructions") +

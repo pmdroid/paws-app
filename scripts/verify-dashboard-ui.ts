@@ -662,9 +662,7 @@ async function verifyCostsSettings() {
         json: { status: "connected", canManage: true, requiresSignIn: false, repositoryCount: 1 },
       }),
     );
-    const prices = "/api/settings/runner-prices";
     const s3 = "/api/settings/cost-export";
-    const runner = { runnerId: "r1", name: "Build runner", monthlyUsd: 99 };
     let storageKind: "local" | "s3" = "s3";
     await page.route("**/api/settings/storage", (route) =>
       route.fulfill({ json: { kind: storageKind } }),
@@ -675,13 +673,6 @@ async function verifyCostsSettings() {
       expect(route.request().headers()["x-paws-csrf"] === csrfToken).toBe(true);
       return route.request().postDataJSON();
     };
-    let monthlyUsd: number | null = 125.5;
-    await page.route(`**${prices}`, (route) => {
-      if (route.request().method() === "GET") return route.fulfill({ json: { runners: [runner] } });
-      const saved = { runnerId: runner.runnerId, monthlyUsd };
-      expect(expectWrite(route, "PUT")).toEqual(saved);
-      return route.fulfill({ json: saved });
-    });
     await page.route(`**${s3}`, (route) => {
       if (route.request().method() === "GET") return route.fulfill({ json: { enabled: true } });
       expect(expectWrite(route, "PUT")).toEqual({ enabled: false });
@@ -723,18 +714,9 @@ async function verifyCostsSettings() {
     await page.goto(`${f.origin}/dashboard/costs`);
     csrfToken = await page.locator('meta[name="paws-csrf"]').getAttribute("content");
     await page.getByRole("button", { name: "Cost settings" }).click();
-    const price = page.getByRole("spinbutton", { name: "Build runner" });
-    const savePrice = page
-      .getByRole("form", { name: "Build runner" })
-      .getByRole("button", { name: "Save" });
-    await expect(price).toHaveValue("99");
-    await price.fill("125.50");
-    await savePrice.click();
-    await expect(price).toHaveValue("125.5");
-    monthlyUsd = null;
-    await price.fill("");
-    await savePrice.click();
-    await expect(savePrice).toBeEnabled();
+    const prices = page.getByRole("region", { name: "Prices" });
+    await expect(prices).toContainText("models.dev");
+    await expect(prices.locator("input")).toHaveCount(0);
 
     const save = page.getByRole("button", { name: "Save export settings" });
     const form = page.getByRole("form", { name: "Daily export settings" });
@@ -2145,61 +2127,13 @@ async function verifyDashboard() {
     await admin.unroute("**/api/metrics?**");
     await admin.unroute("**/api/metrics/stages?**");
 
-    await admin.route("**/api/settings/agents", (route) =>
-      route.fulfill({
-        json: {
-          defaults: {
-            implementer: { agent: "claude", model: "opus" },
-            reviewer: { agent: "codex", model: "gpt-5.4" },
-          },
-          presets: {
-            Opus: {
-              implementer: { agent: "claude", model: "opus", effort: "high" },
-              reviewer: { agent: "codex", model: "gpt-5.4", effort: "high" },
-            },
-            Codex: {
-              implementer: { agent: "codex", model: "gpt-5.4", effort: "high" },
-              reviewer: { agent: "claude", model: "opus", effort: "high" },
-            },
-          },
-        },
-      }),
+    await visit(
+      admin,
+      width,
+      "settings-helpers",
+      "/dashboard/workspace/helpers",
+      "Background helpers",
     );
-    await admin.route("**/api/runners/models", (route) =>
-      route.fulfill({
-        json: {
-          catalogs: [
-            {
-              agent: "claude",
-              updatedAt: 1,
-              efforts: [{ id: "high", name: "High" }],
-              models: [{ id: "opus", name: "Opus", efforts: [{ id: "high", name: "High" }] }],
-            },
-            {
-              agent: "codex",
-              updatedAt: 1,
-              efforts: [{ id: "high", name: "High" }],
-              models: [{ id: "gpt-5.4", name: "GPT 5.4", efforts: [{ id: "high", name: "High" }] }],
-            },
-          ],
-        },
-      }),
-    );
-    await visit(admin, width, "settings-agents", "/dashboard/workspace/agents", "Agents");
-    await expect(admin.locator("#preset-0-name")).toHaveValue("Opus");
-    await expect(admin.locator("#preset-1-name")).toHaveValue("Codex");
-    if (width === 1440) {
-      await expect(admin.getByLabel("Implementer", { exact: true }).first()).toBeInViewport();
-      await expect(admin.getByRole("button", { name: "Add preset", exact: true })).toBeInViewport();
-    }
-    await admin.screenshot({ path: join(out, `settings-agents-summary-${width}.png`) });
-    const presetEditor = admin.locator("#preset-0-editor > summary");
-    await presetEditor.click();
-    await expect(admin.locator("#preset-0-reviewer-model")).toBeVisible();
-    await expect(admin.locator("#preset-1-name")).toBeHidden();
-    await admin.screenshot({ path: join(out, `settings-agents-preset-${width}.png`) });
-    await presetEditor.click();
-    await expect(admin.locator("#preset-0-reviewer-model")).toBeHidden();
     await expect(admin.locator(".settings-nav")).toHaveCount(0);
     if (width <= 390) await admin.getByRole("button", { name: "Open navigation" }).click();
     const submenu = (width <= 390 ? admin.getByRole("dialog") : admin)
@@ -2207,7 +2141,9 @@ async function verifyDashboard() {
       .getByRole("list", { name: "Workspace pages" })
       .getByRole("link");
     await expect(submenu).toHaveCount(18);
-    await expect(submenu.and(admin.locator('[aria-current="page"]'))).toHaveText("Agents");
+    await expect(submenu.and(admin.locator('[aria-current="page"]'))).toHaveText(
+      "Background helpers",
+    );
     await admin.screenshot({
       path: join(out, `workspace-submenu-${width}.png`),
       animations: "disabled",
@@ -2216,35 +2152,14 @@ async function verifyDashboard() {
       await submenu.filter({ hasText: "Merging" }).click();
       await expect(admin.locator("#content h1")).toHaveText("Merging");
       await admin.goBack();
-      await expect(admin.locator("#content h1")).toHaveText("Agents");
+      await expect(admin.locator("#content h1")).toHaveText("Background helpers");
     }
     expect(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
-    await expect(admin.getByRole("heading", { name: "Agent commands" })).toHaveCount(0);
-    await expect(admin.getByLabel("Grok binary path")).toHaveCount(0);
-    await admin.route("**/api/settings/agents", async (route) => {
-      const body = route.request().postDataJSON();
-      expect(body).not.toHaveProperty("grok");
-      expect(body).not.toHaveProperty("opencode");
-      await route.fulfill({ json: body });
-    });
-    await admin.locator("#agent-save").click();
-    await expect(
-      admin.getByText("Agent settings saved. New work will use these profiles."),
-    ).toBeVisible();
-    await admin.screenshot({
-      path: join(out, `agent-settings-saved-${width}.png`),
-      fullPage: true,
-    });
-    await admin.unroute("**/api/settings/agents");
-    await admin.route("**/api/settings/agents", (route) =>
+    await admin.route("**/api/settings/queue", (route) =>
       route.fulfill({ status: 502, contentType: "text/html", body: "<html>Bad gateway</html>" }),
     );
-    await admin.goto(`${f.origin}/dashboard/workspace/agents`);
-    await expect(admin.getByText("Couldn't load agent settings.")).toBeVisible();
-    await expect(admin.getByText("Bad gateway")).toHaveCount(0);
-    await admin.screenshot({ path: join(out, `agent-settings-failed-${width}.png`) });
     const timeLimits = { implementationMinutes: 120 };
     let timeLimitPuts = 0;
     await admin.route("**/api/settings/time-limits", (route) => {
@@ -2275,14 +2190,10 @@ async function verifyDashboard() {
       path: join(out, `queue-settings-failed-${width}.png`),
       fullPage: true,
     });
-    await admin.unroute("**/api/settings/agents");
-    await admin.route("**/api/settings/agents", (route) =>
+    await admin.unroute("**/api/settings/queue");
+    await admin.route("**/api/settings/queue", (route) =>
       route.fulfill({
         json: {
-          defaults: {
-            implementer: { agent: "claude", model: null },
-            reviewer: { agent: "codex", model: null },
-          },
           queue: { startTimeoutHours: 24, maxRunningPerOwner: null },
         },
       }),
@@ -2293,9 +2204,8 @@ async function verifyDashboard() {
       path: join(out, `queue-settings-retried-${width}.png`),
       fullPage: true,
     });
-    await admin.unroute("**/api/settings/agents");
+    await admin.unroute("**/api/settings/queue");
     await admin.unroute("**/api/settings/time-limits");
-    await admin.unroute("**/api/runners/models");
     const at = Date.UTC(2026, 10, 20, 12);
     const latest = "Run bun run check before pushing; Closeout runs only the affected tests.";
     const notebook = {

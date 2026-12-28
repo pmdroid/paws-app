@@ -146,6 +146,8 @@ describe("an unreadable Closeout policy on main", () => {
   });
 });
 
+const AGENTS = "agents: { implementer: { agent: claude }, reviewer: { agent: codex } }\n";
+
 describe("settings that break just as work starts", () => {
   const main = "b".repeat(40);
   const POLICY = 'specVersion: "0.1"\nitems: []\n';
@@ -190,10 +192,10 @@ describe("settings that break just as work starts", () => {
 
   test.each([
     ["don't parse", "version: ["],
-    ["have an invalid probe", "version: 1\nprobes: [{ id: x }]\n"],
+    ["have an invalid probe", "version: 1\n" + AGENTS + "probes: [{ id: x }]\n"],
     [
       "name a probe that isn't there",
-      "version: 1\nprobes: [{ id: x, probe: gone.ts, summary: Gone, failOn: P1 }]\n",
+      "version: 1\n" + AGENTS + "probes: [{ id: x, probe: gone.ts, summary: Gone, failOn: P1 }]\n",
     ],
   ])("one question asks for settings that %s", async (_, yaml) => {
     const { db, orchestrator, policy, files } = await queueWith({
@@ -210,11 +212,11 @@ describe("settings that break just as work starts", () => {
 
     const asked = await questions(db);
     expect(asked).toHaveLength(1);
-    expect(asked[0]!.body).toContain("Please fix `.agents/paws.yaml` on main");
+    expect(asked[0]!.body).toContain("Please fix and commit `.agents/paws.yaml` on main");
     expect(asked[0]!.body).toContain(policy.message);
     expect((await getQuestion(db, asked[0]!.id))?.status).toBe("open");
 
-    files[".agents/paws.yaml"] = "version: 1\n";
+    files[".agents/paws.yaml"] = "version: 1\n" + AGENTS;
     await orchestrator.checkPolicyBlocks();
     expect((await getQuestion(db, asked[0]!.id))?.status).toBe("cancelled");
     expect(await getPolicyOutage(db, REPOSITORY)).toBeNull();
@@ -222,7 +224,7 @@ describe("settings that break just as work starts", () => {
 
   test("GitHub not answering keeps the question about a faulty probe", async () => {
     const { db, orchestrator, files, git } = await queueWith({
-      ".agents/paws.yaml": "version: 1\nprobes: [{ id: x }]\n",
+      ".agents/paws.yaml": "version: 1\n" + AGENTS + "probes: [{ id: x }]\n",
       ".agents/closeout.yaml": POLICY,
     });
     await orchestrator.reconcileExecution();
@@ -230,7 +232,7 @@ describe("settings that break just as work starts", () => {
     const outage = await getPolicyOutage(db, REPOSITORY);
 
     files[".agents/paws.yaml"] =
-      "version: 1\nprobes: [{ id: x, probe: gone.ts, summary: Gone, failOn: P1 }]\n";
+      "version: 1\n" + AGENTS + "probes: [{ id: x, probe: gone.ts, summary: Gone, failOn: P1 }]\n";
     git.outage = "GitHub is down";
     await orchestrator.checkPolicyBlocks();
     expect(await getPolicyOutage(db, REPOSITORY)).toEqual(outage);
@@ -239,7 +241,7 @@ describe("settings that break just as work starts", () => {
 
   test("a Closeout policy with a fault of its own holds the work without a question", async () => {
     const { db, orchestrator } = await queueWith({
-      ".agents/paws.yaml": "version: 1\n",
+      ".agents/paws.yaml": "version: 1\n" + AGENTS,
       ".agents/closeout.yaml": "items: [",
     });
     const outage = await getPolicyOutage(db, REPOSITORY);
@@ -276,7 +278,7 @@ describe("settings that break just as work starts", () => {
     await waitFor(async () => (await questions(db)).length > 0);
     const [first] = await questions(db);
 
-    files[".agents/paws.yaml"] = "version: 1\nprobes: [{ id: x }]\n";
+    files[".agents/paws.yaml"] = "version: 1\n" + AGENTS + "probes: [{ id: x }]\n";
     await orchestrator.checkPolicyBlocks();
     expect((await getQuestion(db, first!.id))?.status).toBe("cancelled");
     const policy = await readMainPolicy("/mirror", main, createFakeGitReader(files));
@@ -294,7 +296,7 @@ describe("settings that break just as work starts", () => {
 
   test("an item that waits to merge asks when the queued item with the question left", async () => {
     const { db, orchestrator, policy } = await queueWith({
-      ".agents/paws.yaml": "version: 1\nprobes: [{ id: x }]\n",
+      ".agents/paws.yaml": "version: 1\n" + AGENTS + "probes: [{ id: x }]\n",
       ".agents/closeout.yaml": POLICY,
     });
     await orchestrator.reconcileExecution();
@@ -315,7 +317,7 @@ describe("settings that break just as work starts", () => {
 
   test("another waiting item gets the question when the first one leaves", async () => {
     const { db, orchestrator } = await queueWith({
-      ".agents/paws.yaml": "version: 1\nprobes: [{ id: x }]\n",
+      ".agents/paws.yaml": "version: 1\n" + AGENTS + "probes: [{ id: x }]\n",
       ".agents/closeout.yaml": POLICY,
     });
     await orchestrator.reconcileExecution();
@@ -400,7 +402,7 @@ test.each([
   const { db, close } = await tempStore();
   open.push(close);
   const home = "/tmp/paws-plugin-outage-test";
-  const files = { ".agents/paws.yaml": "version: 1\n" + yaml + "\n" };
+  const files = { ".agents/paws.yaml": "version: 1\n" + AGENTS + yaml + "\n" };
   const lines: string[] = [];
   const orchestrator = attachOrchestrator({
     store: db,
@@ -432,7 +434,7 @@ test.each([
     JSON.stringify([lines, await getPolicyOutage(db, REPOSITORY), await questions(db)]),
   ).not.toContain("marker");
 
-  files[".agents/paws.yaml"] = "version: 1\n";
+  files[".agents/paws.yaml"] = "version: 1\n" + AGENTS;
   await orchestrator.checkPolicyBlocks();
   expect((await getQuestion(db, question!.id))?.status).toBe("cancelled");
   expect(await getPolicyOutage(db, REPOSITORY)).toBeNull();

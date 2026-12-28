@@ -211,12 +211,6 @@ describe("config", () => {
     ).toThrow("Saved settings have an unknown section: update");
   });
 
-  test("no saved settings default the implementer to claude", () => {
-    const home = tempHome();
-    const paths = pawsPaths(home);
-    expect(loadSettings(paths.home).agents).toEqual({ implementer: "claude" });
-  });
-
   test("agents.grok and agents.opencode are unknown sections", () => {
     expect(() =>
       parseConfigToml('[agents]\nimplementer = "grok"\n\n[agents.grok]\npath = "/opt/grok"\n'),

@@ -76,8 +76,6 @@ const form = {
   token: "fixture-token",
   location: "fsn1",
   serverType: "cpx31",
-  serverHourlyUsd: "0.04",
-  ipv4HourlyUsd: "0.002",
   firewallId: "",
   placement: true,
 };
@@ -94,6 +92,10 @@ function setupDeps(overrides: Partial<HetznerSetupDeps> = {}) {
     inspect: async (used, serverType, location) => {
       calls.push(`inspect ${used} ${serverType} ${location}`);
       return { size: { vcpus: 4, memoryGb: 8, diskGb: 160 }, architecture: "amd64" };
+    },
+    prices: async (used, serverType, location) => {
+      calls.push(`prices ${used} ${serverType} ${location}`);
+      return { serverHourlyUsdMicros: 40_000, primaryIpv4HourlyUsdMicros: 2_000 };
     },
     runnerVersion: async () => runnerVersion,
     runnerSha256: async (version, architecture) => {
@@ -130,12 +132,20 @@ test("an admin sets up Hetzner from the dashboard with nothing else configured",
     expect(await empty.values()).toMatchObject({ location: null, placement: false });
     const { deps, calls } = setupDeps();
     await expect(empty.save({ ...form, token: "" }, deps)).rejects.toThrow(HetznerSetupRefused);
-    await expect(empty.save({ ...form, serverHourlyUsd: "0" }, deps)).rejects.toThrow(
-      "server price per hour",
+    const unpriced = setupDeps({
+      prices: async () => {
+        throw Object.assign(new Error("Hetzner lists no hourly price for cpx31 in fsn1."), {
+          code: "missing",
+        });
+      },
+    });
+    await expect(empty.save(form, unpriced.deps)).rejects.toThrow(
+      "Hetzner lists no hourly price for cpx31 in fsn1.",
     );
     await empty.save(form, deps);
     expect(calls).toEqual([
       "inspect fixture-token cpx31 fsn1",
+      "prices fixture-token cpx31 fsn1",
       `checksum ${runnerVersion} amd64`,
       "save token",
     ]);
@@ -161,8 +171,6 @@ test("an admin sets up Hetzner from the dashboard with nothing else configured",
     expect(await saved.values()).toEqual({
       location: "fsn1",
       serverType: "cpx31",
-      serverHourlyUsd: "0.04",
-      ipv4HourlyUsd: "0.002",
       firewallId: "",
       placement: true,
       installationId: saved.config!.installationId,
@@ -176,12 +184,35 @@ test("an admin sets up Hetzner from the dashboard with nothing else configured",
     );
 
     calls.length = 0;
-    await saved.save({ placement: false, serverHourlyUsd: "0.05" }, deps);
-    expect(calls).toEqual([]);
+    const raised = setupDeps({
+      readToken: () => "fixture-token",
+      prices: async (used, serverType, location) => {
+        calls.push(`prices ${used} ${serverType} ${location}`);
+        return { serverHourlyUsdMicros: 50_000, primaryIpv4HourlyUsdMicros: 2_000 };
+      },
+    });
+    await saved.save({ placement: true }, raised.deps);
+    expect(calls).toEqual(["prices fixture-token cpx31 fsn1"]);
     const again = await openHetznerUiSetup(db, {}, endpoints);
     expect(again.config).toMatchObject({
-      placement: false,
+      placement: true,
       installationId: saved.config!.installationId,
+      quote: { serverHourlyUsdMicros: 50_000, hourlyCeilingUsdMicros: 52_000 },
+    });
+
+    // Why: Hetzner being unreachable can't stop an admin from turning new VMs off.
+    const down = setupDeps({
+      readToken: () => "fixture-token",
+      prices: async () => {
+        throw Object.assign(new Error("Could not reach Hetzner Cloud."), { code: "unreachable" });
+      },
+    });
+    await expect(again.save({ placement: true }, down.deps)).rejects.toThrow(
+      "Paws could not reach Hetzner to check these settings. Try again.",
+    );
+    await again.save({ placement: false }, down.deps);
+    expect((await openHetznerUiSetup(db, {}, endpoints)).config).toMatchObject({
+      placement: false,
       quote: { serverHourlyUsdMicros: 50_000 },
     });
   } finally {

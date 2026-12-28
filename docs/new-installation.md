@@ -70,7 +70,7 @@ It is ready when it prints `Paws is ready for its first admin.` If your hosting 
 
 ## Install plugins
 
-Paws comes with no plugins. It needs the GitHub plugin to change code, open pull requests and merge them, and at least one coding agent to work: Claude, Codex or OpenCode. Its reviewer is Codex by default, so install that too or [set another](configuration.md#deployment-defaults). It also needs [somewhere to run](#give-paws-somewhere-to-run), such as Boat. A tracker is optional: without one, work starts from **New work** in the dashboard. The other plugins in this repository are up to you.
+Paws comes with no plugins. It needs the GitHub plugin to change code, open pull requests and merge them, and at least one coding agent to work: Claude, Codex or OpenCode. Changes to code need a reviewer too: a second agent, or another model of the same one. You [choose both in a file](#choose-the-agents). It also needs [somewhere to run](#give-paws-somewhere-to-run), such as Boat. A tracker is optional: without one, work starts from **New work** in the dashboard. The other plugins in this repository are up to you.
 
 1. Stop Paws with Ctrl+C. The built-in database takes no plugin while Paws runs.
 2. Name the folder of each plugin that you want. Paws builds each one into a file and installs it. For GitHub, Boat, Claude and Codex without a tracker:
@@ -95,9 +95,26 @@ Open the private link, [enter the GitHub App credentials](github-app.md#configur
 
 Then set up the rest in the dashboard:
 
-1. In **Workspace › Integrations**, connect GitHub and choose the repositories. Before Paws changes code in one, it needs [`.agents/paws.yaml`](configuration.md) and a [Closeout policy](closeout-policy.md) in `.agents/closeout.yaml` on its main branch.
+1. In **Workspace › Integrations**, connect GitHub and choose the repositories. Before Paws changes code in one, it needs [`.agents/paws.yaml`](#choose-the-agents) and a [Closeout policy](closeout-policy.md) in `.agents/closeout.yaml` on its main branch.
 2. In **Settings › Agent accounts**, add an account for each agent that you installed.
-3. In **Workspace › Agents**, choose the implementer. The reviewer is Codex unless you [set another](configuration.md#deployment-defaults), so add an account for it too.
+
+## Choose the agents
+
+Paws takes its agents from files, not from a setting in the dashboard. For Claude as the implementer and Codex as the reviewer, both files can hold the same text:
+
+```yaml
+version: 1
+agents:
+  implementer:
+    agent: claude
+  reviewer:
+    agent: codex
+```
+
+1. Save it as `~/.paws/paws.yaml` on the computer that runs Paws, or as `paws.yaml` in your `PAWS_HOME`. Work without a repository uses it: questions, plans and files. It needs no restart.
+2. Commit it as `.agents/paws.yaml` on the main branch of each repository where Paws changes code. That file can hold [more settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml).
+
+To set a model or an effort, or to use only one agent, see [Choose the agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml). Overview lists this step until the first file is there. Work that finds no agents, or one that isn't installed, waits and says what to change.
 
 ## Give Paws somewhere to run
 

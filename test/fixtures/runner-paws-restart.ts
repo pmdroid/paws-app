@@ -1,4 +1,5 @@
-import { pinFixtureModel } from "../choose-fixture-agent";
+import { agentsYaml, PINNED_AGENTS, writeInstallationAgents } from "../fixture-agents";
+import { readUpstreamFrom } from "./upstream-reads";
 import { acceptedBundles, directGitRelay, publishingTo } from "../run-bundle-fake";
 import { bindFixtureAccounts } from "../pglite-fixtures";
 import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account";
@@ -105,6 +106,7 @@ writeFileSync(
     ],
   }),
 );
+writeFileSync(join(source, ".agents/paws.yaml"), agentsYaml(PINNED_AGENTS));
 writeFileSync(join(source, "app.txt"), "base\n");
 await git(["-C", source, "add", "."]);
 await git(["-C", source, "commit", "-m", "Base"]);
@@ -116,6 +118,7 @@ const head = await git(["-C", source, "rev-parse", "HEAD"]);
 await git(["-C", source, "bundle", "create", join(root, "candidate.bundle"), "HEAD", `^${base}`]);
 mkdirSync(home, { recursive: true });
 await migratedHome(home);
+writeInstallationAgents(home, PINNED_AGENTS);
 
 const github = createFakeGitHub();
 const signing = generateKeyPairSync("ed25519");
@@ -194,10 +197,6 @@ const start = () =>
     {
       PAWS_HOME: home,
       PAWS_PORT: "0",
-      PAWS_DEFAULT_IMPLEMENTER_AGENT: "claude",
-      PAWS_DEFAULT_IMPLEMENTER_MODEL: "implement-model",
-      PAWS_DEFAULT_REVIEWER_AGENT: "codex",
-      PAWS_DEFAULT_REVIEWER_MODEL: "review-model",
     },
     { refreshRepositories: false, ownAgents: ownAgents() },
   );
@@ -222,7 +221,7 @@ await seed(paws.store, (q) =>
     .insert(q.t.workspaceRepository)
     .values({ workspaceId: workspace.id, repository: "pmdroid/paws-demo", teamId: "team" }),
 );
-await pinFixtureModel(paws.store, workspace.id, userId, remoteUrl, origin);
+readUpstreamFrom(remoteUrl, origin);
 const issuer = join(root, "issuer");
 const control = createRunnerControl({
   store: paws.store,

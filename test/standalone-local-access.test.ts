@@ -270,7 +270,7 @@ describe("a local Paws", () => {
     const { "x-paws-csrf": _token, ...noToken } = page;
     for (const [path, method] of [
       ["/api/auth/logout", "POST"],
-      ["/api/settings/agents", "PUT"],
+      ["/api/settings/queue", "PUT"],
       ["/api/work", "POST"],
     ] as const) {
       for (const headers of [

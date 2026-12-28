@@ -1,16 +1,5 @@
 import { sql } from "drizzle-orm";
 import { bigint, date, pgTable, text, unique, uniqueIndex } from "drizzle-orm/pg-core";
-import { runner } from "./runners";
-import { workspaceUser } from "./workspace";
-
-export const runnerPrice = pgTable("runner_price", {
-  runnerId: text("runner_id")
-    .primaryKey()
-    .references(() => runner.id),
-  monthlyMicros: bigint("monthly_micros", { mode: "bigint" }).notNull(),
-  updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
-  updatedBy: text("updated_by").references(() => workspaceUser.id),
-});
 
 export const infraCostDay = pgTable("infra_cost_day", {
   day: date().primaryKey(),

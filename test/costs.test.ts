@@ -461,13 +461,13 @@ test("costs filter agent usage to paid billing on request", async () => {
     await seed(
       db,
       (q) =>
-        q.orm.insert(q.t.modelPrice).values({
-          workspaceId: turn.workspaceId,
+        q.orm.insert(q.t.modelsDevPrice).values({
           agent: turn.agent,
           model: "fractional",
           inputMicros: 600_000,
           cachedReadMicros: 0,
           outputMicros: 0,
+          fetchedAt: 0,
         }),
       (q) =>
         q.orm.insert(q.t.agentUsage).values(

@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { SettingsError } from "./agent-settings";
+import { errorBanner } from "./page-states";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
 import { settingsNumber } from "./settings-markup";
@@ -48,6 +48,24 @@ export function focusFirstProblem(
 ): void {
   const id = Object.keys(problems).find((field) => problems[field]);
   if (id) root.querySelector<HTMLInputElement>(`#${id}`)?.focus();
+}
+
+class SettingsError extends Error {
+  constructor(
+    message: string,
+    status: number,
+    readonly fromServer: boolean,
+  ) {
+    super(message, { cause: status });
+  }
+}
+
+export function loadDetail(error: unknown): string {
+  return error instanceof SettingsError && error.fromServer ? error.message : "";
+}
+
+export function loadFailed(resource: string, retry: string, detail: string): string {
+  return errorBanner(`Couldn't load ${resource}.`, detail, retry);
 }
 
 export async function limitRequest<T>(engine: string, path: string, body?: unknown): Promise<T> {

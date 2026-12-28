@@ -62,7 +62,7 @@ import { tempStore } from "./pglite";
 import { unownedGitExec } from "./e2e-harness";
 import { createFakeRunnerAuthority, fakeRunnerCsr } from "./runner-authority-fixture";
 import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "./runner-instance-fixture";
-import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
+import { CURRENT_RUNNER_RELEASE, offerFixtureModels } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
 import { seedRun } from "./runner-rows";
 import { forGitHub } from "./github-repository";
@@ -351,6 +351,8 @@ async function runRemoteFault(fault: Fault) {
   const clock = { held: fault.startsWith("silent") ? Date.now() : null };
   const clockNow = () => clock.held ?? Date.now();
   await boundPlacementAccounts(db);
+  await offerFixtureModels(db, runnerId, "claude", ["fixture-implement-model"]);
+  await offerFixtureModels(db, runnerId, "codex", ["fixture-review-model"]);
   const work = createRunnerWork({
     store: db,
     now: clockNow,

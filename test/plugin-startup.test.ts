@@ -3,7 +3,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readSecretFile, writeSecretFile } from "../src/credentials";
 import { experimentalSettings, loadSettings } from "../src/config";
-import { updateSettingSteps, workspaceAgentChoiceSteps, localOwnerSteps } from "../src/db";
+import { updateSettingSteps, localOwnerSteps, syncSteps } from "../src/db";
 import { startPaws } from "../src/index";
 import { createFakeAgentProvider, definePlugin, PLUGIN_API_VERSION } from "../src/plugins";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
@@ -231,7 +231,7 @@ test("Hetzner settings saved in the dashboard load without operator configuratio
       });
       expect(await pluginEntry(paws.server, "hetzner")).toMatchObject({
         restartRequired: true,
-        workspace: { location: "fsn1", serverType: "cpx31", serverHourlyUsd: "0.04" },
+        workspace: { location: "fsn1", serverType: "cpx31" },
       });
       expect(JSON.stringify(catalogue)).not.toContain("fixture-only-key");
     } finally {
@@ -364,17 +364,17 @@ test("trusted agent registrations work, also in nested database steps", async ()
         );
       const owner = await paws.store.run(localOwnerSteps);
       expect(owner).not.toBeNull();
-      const catalogue = () =>
-        paws.store.run((q) => workspaceAgentChoiceSteps(q, owner!.workspaceId));
       expect(await labels()).toEqual([
         ["sample-agent", "Sample agent"],
         ["requires-slots", "Sample agent"],
         ["no-config", "Sample agent"],
       ]);
-      const enabled = await catalogue();
-      expect(enabled.agents.map((p) => p.id)).toEqual(["sample-agent"]);
-      expect(enabled.agents.at(-1)).toMatchObject({ label: "Sample agent", version: "0.2.0" });
-      expect(enabled.selected).toEqual({ agent: "sample-agent", model: null });
+      const agents = await paws.store.run((q) =>
+        syncSteps(() => q.workspaceAgents?.(owner!.workspaceId)),
+      );
+      expect(agents?.filter(({ program }) => program !== null)).toMatchObject([
+        { id: "sample-agent", label: "Sample agent", version: "0.2.0" },
+      ]);
     } finally {
       await paws.stop();
     }

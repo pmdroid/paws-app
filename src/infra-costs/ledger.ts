@@ -2,7 +2,6 @@ import { issueVmAwakeRate } from "../issue-vm";
 import {
   infraUsageSteps,
   lockInfraCostDaySteps,
-  pricedRunnersSteps,
   replaceInfraCostsSteps,
   type Db,
   type InfraCostRow,
@@ -32,42 +31,12 @@ export async function writeInfraCostDay(store: Db, from: number, missingOnly = f
   const day = new Date(from).toISOString().slice(0, 10);
   await store.transaction(function* (q) {
     yield* lockInfraCostDaySteps(q, day);
-    const runners = yield* pricedRunnersSteps(q, from, from + DAY_MS);
-    const { executions, vms, allocations } = yield* infraUsageSteps(
-      q,
-      from,
-      from + DAY_MS,
-      runners.map((runner) => runner.runnerId),
-    );
-    const runnerUsage = new Map(
-      runners.map(({ runnerId }) => [
-        runnerId,
-        new Map<string, { item: Attribution; ms: number }>(),
-      ]),
-    );
-    function addRunnerUsage(
-      runnerId: string | null,
-      item: Attribution & { itemId: string },
-      ms: number,
-    ) {
-      const byItem = runnerId === null ? undefined : runnerUsage.get(runnerId);
-      if (!byItem || ms === 0) return;
-      const previous = byItem.get(item.itemId);
-      if (previous) previous.ms += ms;
-      else byItem.set(item.itemId, { item: attribution(item), ms });
-    }
-
-    for (const interval of executions) {
-      addRunnerUsage(interval.runnerId, interval, duration(interval, from));
-    }
+    const { vms, allocations } = yield* infraUsageSteps(q, from, from + DAY_MS);
     const vmUsage = new Map<string, { row: InfraCostRow; ms: number; micros: number }>();
     for (const interval of vms) {
       const ms = duration(interval, from);
-      if (ms === 0) continue;
-      if (interval.provider === "host") {
-        addRunnerUsage(interval.hostRunnerId, interval, ms);
-        continue;
-      }
+      // Why: A VM host is a runner the workspace owns. No plugin prices it, so its VMs cost nothing here.
+      if (ms === 0 || interval.provider === "host") continue;
       const hourlyUsd = issueVmAwakeRate(interval, q.vmProviders);
       if (hourlyUsd === null || hourlyUsd === "allocation") continue;
       let entry = vmUsage.get(interval.vmId);
@@ -113,25 +82,6 @@ export async function writeInfraCostDay(store: Db, from: number, missingOnly = f
         provider: allocation.provider,
         seconds: seconds(duration(allocation, from)),
         amountMicros: BigInt(hours) * BigInt(allocation.hourlyUsdMicros),
-      });
-    }
-    for (const { runnerId, monthlyMicros, capacity } of runners) {
-      const items = [...runnerUsage.get(runnerId)!.values()];
-      const totalMs = items.reduce((sum, item) => sum + item.ms, 0);
-      const capacityMs = (capacity ?? 1) * DAY_MS;
-      const divisor = BigInt(Math.max(capacityMs, totalMs));
-      const dailyMicros = (monthlyMicros * 12n + 182n) / 365n;
-      const source = { day, kind: "runner", sourceId: runnerId } as const;
-      let unusedMicros = dailyMicros;
-      for (const { item, ms } of items) {
-        const amountMicros = (dailyMicros * BigInt(ms)) / divisor;
-        rows.push({ ...source, ...item, seconds: seconds(ms), amountMicros });
-        unusedMicros -= amountMicros;
-      }
-      rows.push({
-        ...source,
-        seconds: seconds(Math.max(0, capacityMs - totalMs)),
-        amountMicros: unusedMicros,
       });
     }
     yield* replaceInfraCostsSteps(q, day, rows, missingOnly);

@@ -344,17 +344,10 @@ export async function probeWorkspaceAuthorization(
       ownArtifact.status === 200 && foreignArtifact.status === 404 && reads.join() === ids[0],
       { own: ownArtifact.status, foreign: foreignArtifact.status, reads },
     );
-    const settings = await fetch(`${origin}/api/settings/agents`, { headers: headers(member) });
-    const probe = await fetch(`${origin}/api/settings/agents/test`, {
-      method: "POST",
-      headers: headers(member),
-      body: JSON.stringify({ profile: { agent: "claude", model: null } }),
+    const settings = await fetch(`${origin}/api/settings/queue`, { headers: headers(member) });
+    observe("members cannot read queue settings", settings.status === 403, {
+      settings: settings.status,
     });
-    observe(
-      "members cannot read agent settings or invoke host credential probes",
-      settings.status === 403 && probe.status === 403,
-      { settings: settings.status, probe: probe.status },
-    );
     const skills = (session: typeof owner, body?: unknown) =>
       fetch(`${origin}/api/settings/skills`, {
         headers: headers(session),
@@ -367,7 +360,7 @@ export async function probeWorkspaceAuthorization(
       (await skills(admin, { action: "add", source: impeccable, name: "impeccable" })).status,
       (await skills(admin, { action: "update", name: "impeccable" })).status,
       (await skills(owner, { action: "remove", name: "impeccable" })).status,
-      (await fetch(`${origin}/api/settings/agents`, { headers: headers(admin) })).status,
+      (await fetch(`${origin}/api/settings/queue`, { headers: headers(admin) })).status,
     ];
     const skillAudit = await db.run((q) => {
       const audit = q.t.workspaceAccessAudit;
@@ -552,7 +545,7 @@ export async function probeWorkspaceAuthorization(
     );
     const ownerPage = await fetch(`${origin}/dashboard/`, { headers: headers(owner) });
     const pageCsrf = (await ownerPage.text()).match(/name="paws-csrf" content="([^"]+)"/)?.[1];
-    const pageAction = await fetch(`${origin}/api/settings/agents`, {
+    const pageAction = await fetch(`${origin}/api/settings/queue`, {
       method: "PUT",
       headers: {
         ...headers(owner),
@@ -560,10 +553,7 @@ export async function probeWorkspaceAuthorization(
         "x-paws-csrf": pageCsrf ?? "",
       },
       body: JSON.stringify({
-        defaults: {
-          implementer: { agent: "claude", model: null },
-          reviewer: { agent: "codex", model: null },
-        },
+        queue: { startTimeoutHours: 12, maxRunningPerOwner: null },
       }),
     });
     observe(
