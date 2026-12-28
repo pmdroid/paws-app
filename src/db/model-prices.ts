@@ -1,40 +1,44 @@
-import { and, eq, getTableColumns, isNotNull } from "drizzle-orm";
+import { isNotNull } from "drizzle-orm";
 import type { Q } from "./db";
-import type { modelPrice } from "./schema-pg/model-prices";
 
-export function* listModelPricesSteps(q: Q, workspaceId: string) {
-  const { modelPrice: price, agentUsage: usage } = q.t;
-  const { workspaceId: workspace, ...fields } = getTableColumns(price);
-  const prices = yield* q.all(
+export type ModelsDevPriceRow = {
+  agent: string;
+  model: string;
+  inputMicros: number;
+  cachedReadMicros: number;
+  cachedWriteMicros: number | null;
+  outputMicros: number;
+};
+
+export function* seenAgentModelsSteps(q: Q) {
+  const u = q.t.agentUsage;
+  const rows = yield* q.all(
     q.orm
-      .select(fields)
-      .from(price)
-      .where(eq(workspace, workspaceId))
-      .orderBy(price.agent, price.model),
+      .selectDistinct({ agent: u.agent, model: u.model })
+      .from(u)
+      .where(isNotNull(u.model))
+      .orderBy(u.agent, u.model),
   );
-  const seenModels = yield* q.all(
-    q.orm
-      .selectDistinct({ agent: usage.agent, model: usage.model })
-      .from(usage)
-      .where(and(eq(usage.workspaceId, workspaceId), isNotNull(usage.model)))
-      .orderBy(usage.agent, usage.model),
-  );
-  const providers = q.agentProviders?.();
-  return {
-    prices,
-    seenModels: providers
-      ? seenModels.map((row) => ({ ...row, agentLabel: providers.get(row.agent) }))
-      : seenModels,
-  };
+  return rows.flatMap(({ agent, model }) => (model === null ? [] : [{ agent, model }]));
 }
 
-export function* setModelPriceSteps(q: Q, price: typeof modelPrice.$inferSelect) {
-  const table = q.t.modelPrice;
-  const { workspaceId, agent, model, ...rates } = price;
-  yield* q.exec(
-    q.orm
-      .insert(table)
-      .values({ workspaceId, agent, model, ...rates })
-      .onConflictDoUpdate({ target: [table.workspaceId, table.agent, table.model], set: rates }),
-  );
+/* Why: A model that models.dev no longer lists keeps its last price, which was real, so older
+ * turns don't turn unknown.
+ */
+export function* saveModelsDevPricesSteps(q: Q, rows: readonly ModelsDevPriceRow[], now: number) {
+  const table = q.t.modelsDevPrice;
+  for (const { agent, model, ...rates } of rows) {
+    const values = { ...rates, fetchedAt: now };
+    yield* q.exec(
+      q.orm
+        .insert(table)
+        .values({ agent, model, ...values })
+        .onConflictDoUpdate({ target: [table.agent, table.model], set: values }),
+    );
+  }
+}
+
+export function* modelsDevPricesSteps(q: Q) {
+  const table = q.t.modelsDevPrice;
+  return yield* q.all(q.orm.select().from(table).orderBy(table.agent, table.model));
 }

@@ -1,23 +1,15 @@
-import {
-  contextFacts,
-  contextLink,
-  contextSection,
-  contextTotal,
-  workspaceContext,
-} from "./workspace-context";
+import { contextLink, contextSection, workspaceContext } from "./workspace-context";
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { ago, clock, esc } from "./format";
 import { routeHref } from "./route";
 import { settingsFacts, settingsStatus } from "./settings-markup";
-import { paintSaveBar } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
 import { settingsChoice, settingsRow, settingsSection } from "./ui/design-markup";
 import type { VmProviderCheck, VmProviderEntry, VmProviderStatus } from "./vm-provider-catalogue";
 
 type Fact = VmProviderCheck["facts"][number];
 type Tone = Parameters<typeof settingsStatus>[0];
-type RunnerPrice = { runnerId: string; name: string; monthlyUsd: number | null };
 type Spend = {
   prices?: Record<string, number | null>;
   catalog?: {
@@ -26,9 +18,8 @@ type Spend = {
 };
 type Panel = { id: string; mode: "connect" | "details" | "replace" };
 
-const SAVE = "runner-vms";
-const FORM = `${SAVE}-settings-form`;
-const PRICES_PATH = "/api/settings/runner-prices";
+// Why: The provider switches belong to no other form, so pressing Enter on one saves nothing.
+const FORM = "runner-vms-settings-form";
 const HEALTH: Record<string, [Tone, string]> = {
   working: ["ok", "Working"],
   limited: ["attention", "Limited"],
@@ -65,8 +56,6 @@ const hourlyUsd = new Intl.NumberFormat("en-US", {
 
 const stateOf = (entry: VmProviderEntry) =>
   !entry.set ? "missing" : entry.off ? "off" : (entry.check?.state ?? "unchecked");
-const priceValue = (text: string) => Number(text) || null;
-const priceText = (usd: number | null) => (usd ? usd.toFixed(2) : "");
 const hint = (html: string) => `<p class="ds-hint">${html}</p>`;
 
 function button(label: string, attributes: string, disabled: boolean, quiet = false): string {
@@ -79,18 +68,12 @@ export function createRunnerVmKeys() {
   let root: HTMLElement | undefined;
   let engine = "";
   let status: VmProviderStatus | null = null;
-  let prices: RunnerPrice[] | null = null;
-  let pricesError = "";
   let spend: Spend = {};
   let loadError = "";
   let panel: Panel | null = null;
   let notice: { id: string; text: string; failed: boolean } | null = null;
   let busy: string | null = null;
-  let saving = false;
-  let saved: string | null = null;
-  let saveError: string | null = null;
   let switching: { id: string; off: boolean } | null = null;
-  const priceDrafts = new Map<string, string>();
 
   const plugins = () => status?.plugins ?? [];
   const plugin = (id: string) => plugins().find((item) => item.id === id);
@@ -291,50 +274,9 @@ export function createRunnerVmKeys() {
  <div class="settings-panel-actions"><button class="btn compact" type="submit"${busy ? " disabled" : ""}>Save network</button>${settings}${check}</div>${feedback}</form>`,
     );
   };
-  const priceRow = ({ runnerId, name, monthlyUsd }: RunnerPrice, index: number) => {
-    const id = `runner-price-${runnerId}`;
-    return settingsRow(
-      {
-        label: name,
-        controlId: id,
-        hint:
-          index === 0
-            ? "Optional monthly cost for this machine. Used in the VM cost ledger. Leave empty when the host has no monthly charge."
-            : "Same as above. Empty is the default: no monthly price.",
-      },
-      `<div class="settings-number"><input id="${esc(id)}" name="${esc(id)}" form="${FORM}" type="number" inputmode="decimal" min="0" max="100000" step="0.01" placeholder="—" value="${esc(priceDrafts.get(runnerId) ?? priceText(monthlyUsd))}" aria-describedby="${esc(id)}-hint" data-runner-price="${esc(runnerId)}"><span class="settings-unit">USD / month</span></div>`,
-    );
-  };
-
   const paintBar = () => {
-    if (!root?.isConnected) return;
-    if (only === null) {
-      const assigned = prices?.filter(
-        (price) => (priceDrafts.get(price.runnerId) ?? price.monthlyUsd ?? "") !== "",
-      );
-      const total = assigned?.reduce(
-        (sum, price) => sum + Number(priceDrafts.get(price.runnerId) ?? price.monthlyUsd ?? 0),
-        0,
-      );
-      workspaceContext(
-        root,
-        contextSection(
-          "Monthly base cost",
-          (assigned && total !== undefined
-            ? contextTotal("$" + total.toFixed(2), "per month") +
-              contextFacts([
-                ["Priced runners", assigned.length],
-                ["All runners", prices?.length ?? 0],
-              ])
-            : "") + contextLink("View costs", { view: "costs" }),
-        ),
-      );
-    }
-    // Why: A plugin's page has its own Save, so its switch applies at once. A save bar there would call the plugin's unsaved settings saved.
-    paintSaveBar(
-      SAVE,
-      only === null && prices ? { busy: saving ? "Saving…" : null, error: saveError, saved } : null,
-    );
+    if (!root?.isConnected || only !== null) return;
+    workspaceContext(root, contextSection("Costs", contextLink("View costs", { view: "costs" })));
   };
 
   const paint = () => {
@@ -358,14 +300,9 @@ export function createRunnerVmKeys() {
       : loadError
         ? `<div class="settings-panel"><p class="settings-empty" role="alert">${esc(loadError)}</p><div class="settings-panel-actions">${button("Try again", "data-reload", busy !== null)}</div></div>`
         : '<p class="settings-empty" role="status">Loading VM providers…</p>';
-    const priceRows = prices
-      ? prices.map(priceRow).join("") || empty("No runners in this workspace.")
-      : pricesError
-        ? `<p class="settings-empty" role="alert">${esc(pricesError)}</p>`
-        : '<p class="settings-empty" role="status">Loading runner prices…</p>';
     renderMarkup(
       root,
-      `<div><form id="${FORM}" hidden></form>${settingsSection(only === null ? "VM providers" : "Connection")}${providers}${only === null ? settingsSection("Runner prices") + priceRows : ""}</div>`,
+      `<div><form id="${FORM}" hidden></form>${settingsSection(only === null ? "VM providers" : "Connection")}${providers}</div>`,
     );
     paintBar();
   };
@@ -389,7 +326,7 @@ export function createRunnerVmKeys() {
 
   const load = async () => {
     busy = "load";
-    loadError = pricesError = "";
+    loadError = "";
     paint();
     const optional = async (path: string) => {
       try {
@@ -405,11 +342,6 @@ export function createRunnerVmKeys() {
         (next) => (status = next),
         (error) => (loadError = failure(error)),
       ),
-      only === null &&
-        call(PRICES_PATH).then(
-          (next) => (prices = next.runners ?? []),
-          (error) => (pricesError = failure(error)),
-        ),
     ]);
     busy = null;
     paint();
@@ -428,51 +360,10 @@ export function createRunnerVmKeys() {
     paint();
   };
 
-  const saveDrafts = async () => {
-    saving = true;
-    saved = saveError = null;
-    paintBar();
-    const count = priceDrafts.size;
-    let subject = "";
-    try {
-      for (const [runnerId, text] of [...priceDrafts]) {
-        const runner = prices?.find((item) => item.runnerId === runnerId);
-        if (!runner) continue;
-        subject = runner.name;
-        const next = await call(PRICES_PATH, "PUT", { runnerId, monthlyUsd: priceValue(text) });
-        runner.monthlyUsd = next.monthlyUsd;
-        if (priceDrafts.get(runnerId) === text) priceDrafts.delete(runnerId);
-      }
-      saved = count ? "Runner VM settings saved." : "Nothing to save.";
-    } catch (error) {
-      saveError = `${subject} was not saved: ${failure(error)}`;
-    }
-    saving = false;
-    resetPrices();
-    paint();
-  };
-
-  const resetPrices = () => {
-    for (const input of root?.querySelectorAll<HTMLInputElement>("[data-runner-price]") ?? [])
-      if (!priceDrafts.has(input.dataset.runnerPrice!)) input.value = input.defaultValue;
-  };
-
-  const reset = (event: Event) => {
-    if ((event.target as HTMLElement).id !== FORM || saving) return;
-    priceDrafts.clear();
-    saved = saveError = null;
-    resetPrices();
-    paint();
-  };
-
   const submit = (event: Event) => {
     const form = event.target as HTMLFormElement;
     event.preventDefault();
-    if (form.id === FORM) {
-      if (!saving && !busy) void saveDrafts();
-      return;
-    }
-    if (busy || saving) return;
+    if (form.id === FORM || busy) return;
     if (form.hasAttribute("data-network")) {
       const field = (name: string) =>
         form.querySelector<HTMLInputElement>('[name="' + name + '"]')!.value.trim();
@@ -508,7 +399,7 @@ export function createRunnerVmKeys() {
 
   const change = (event: Event) => {
     const input = event.target as HTMLInputElement;
-    const { providerOn, runnerPrice } = input.dataset;
+    const { providerOn } = input.dataset;
     if (providerOn && canSwitch(providerOn)) {
       const off = !input.checked;
       const key = `switch:${providerOn}:${off}`;
@@ -533,14 +424,6 @@ export function createRunnerVmKeys() {
           ? `${title(providerOn)} is off for new VMs.`
           : `${title(providerOn)} is on for new VMs.`;
       });
-    } else if (runnerPrice) {
-      const runner = prices?.find((item) => item.runnerId === runnerPrice);
-      if (!runner) return;
-      if (!input.validity?.badInput && priceValue(input.value) === (runner.monthlyUsd || null))
-        priceDrafts.delete(runnerPrice);
-      else priceDrafts.set(runnerPrice, input.value);
-      saved = saveError = null;
-      paintBar();
     }
   };
 
@@ -556,7 +439,7 @@ export function createRunnerVmKeys() {
     const target = (event.target as HTMLElement).closest<HTMLElement>(
       "[data-network-check],[data-check],[data-clear],[data-panel],[data-cancel],[data-reload]",
     );
-    if (!target || busy || saving) return;
+    if (!target || busy) return;
     const { check, clear, panelFor: id, cancel, reload } = target.dataset;
     if (target.hasAttribute("data-network-check"))
       void run("network", "network", async () => {
@@ -603,7 +486,7 @@ export function createRunnerVmKeys() {
   return {
     mount(next: HTMLElement, nextEngine: string | null, provider: string | null = null) {
       if ((root === next && engine === nextEngine && only === provider) || !nextEngine) return;
-      const events = { submit, reset, click, change, input: change };
+      const events = { submit, click, change, input: change };
       for (const [name, listener] of Object.entries(events)) {
         root?.removeEventListener(name, listener);
         next.addEventListener(name, listener);
@@ -611,14 +494,12 @@ export function createRunnerVmKeys() {
       root = next;
       engine = nextEngine;
       only = provider;
-      status = prices = panel = notice = null;
-      saved = saveError = null;
+      status = panel = notice = null;
       spend = {};
-      priceDrafts.clear();
       void load();
     },
     reload() {
-      if (root?.isConnected && !busy && !saving) void load();
+      if (root?.isConnected && !busy) void load();
     },
   };
 }

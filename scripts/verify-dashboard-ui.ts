@@ -662,9 +662,7 @@ async function verifyCostsSettings() {
         json: { status: "connected", canManage: true, requiresSignIn: false, repositoryCount: 1 },
       }),
     );
-    const prices = "/api/settings/runner-prices";
     const s3 = "/api/settings/cost-export";
-    const runner = { runnerId: "r1", name: "Build runner", monthlyUsd: 99 };
     let storageKind: "local" | "s3" = "s3";
     await page.route("**/api/settings/storage", (route) =>
       route.fulfill({ json: { kind: storageKind } }),
@@ -675,13 +673,6 @@ async function verifyCostsSettings() {
       expect(route.request().headers()["x-paws-csrf"] === csrfToken).toBe(true);
       return route.request().postDataJSON();
     };
-    let monthlyUsd: number | null = 125.5;
-    await page.route(`**${prices}`, (route) => {
-      if (route.request().method() === "GET") return route.fulfill({ json: { runners: [runner] } });
-      const saved = { runnerId: runner.runnerId, monthlyUsd };
-      expect(expectWrite(route, "PUT")).toEqual(saved);
-      return route.fulfill({ json: saved });
-    });
     await page.route(`**${s3}`, (route) => {
       if (route.request().method() === "GET") return route.fulfill({ json: { enabled: true } });
       expect(expectWrite(route, "PUT")).toEqual({ enabled: false });
@@ -723,18 +714,9 @@ async function verifyCostsSettings() {
     await page.goto(`${f.origin}/dashboard/costs`);
     csrfToken = await page.locator('meta[name="paws-csrf"]').getAttribute("content");
     await page.getByRole("button", { name: "Cost settings" }).click();
-    const price = page.getByRole("spinbutton", { name: "Build runner" });
-    const savePrice = page
-      .getByRole("form", { name: "Build runner" })
-      .getByRole("button", { name: "Save" });
-    await expect(price).toHaveValue("99");
-    await price.fill("125.50");
-    await savePrice.click();
-    await expect(price).toHaveValue("125.5");
-    monthlyUsd = null;
-    await price.fill("");
-    await savePrice.click();
-    await expect(savePrice).toBeEnabled();
+    const prices = page.getByRole("region", { name: "Prices" });
+    await expect(prices).toContainText("models.dev");
+    await expect(prices.locator("input")).toHaveCount(0);
 
     const save = page.getByRole("button", { name: "Save export settings" });
     const form = page.getByRole("form", { name: "Daily export settings" });

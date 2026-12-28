@@ -192,6 +192,13 @@ export function createOpencodeProvider(
     runnerIntegrationId: "opencode",
     restoresSessions: true,
     usage: (saved) => opencodeUsage(saved, now, usageOrigin),
+    // Why: OpenCode names a model "provider/model" with models.dev's own provider IDs.
+    modelsDevModel(model) {
+      const slash = model.indexOf("/");
+      return slash > 0 && slash < model.length - 1
+        ? { provider: model.slice(0, slash), model: model.slice(slash + 1) }
+        : null;
+    },
     signIns: [
       signIn,
       googlePlan(google),

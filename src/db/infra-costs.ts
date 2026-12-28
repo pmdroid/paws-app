@@ -28,52 +28,6 @@ import type { infraCost } from "./schema-pg";
 
 export type InfraCostRow = typeof infraCost.$inferInsert;
 
-export function* listRunnerPricesSteps(q: Q, workspaceId: string) {
-  const { runner, runnerPrice } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({ runnerId: runner.id, name: runner.name, monthlyMicros: runnerPrice.monthlyMicros })
-      .from(runner)
-      .leftJoin(runnerPrice, eq(runnerPrice.runnerId, runner.id))
-      .where(eq(runner.workspaceId, workspaceId))
-      .orderBy(runner.name, runner.id),
-  );
-}
-
-export function* setRunnerPriceSteps(
-  q: Q,
-  input: {
-    workspaceId: string;
-    runnerId: string;
-    monthlyMicros: bigint | null;
-    userId: string | null;
-    now: number;
-  },
-) {
-  const { runner, runnerPrice } = q.t;
-  const { runnerId, monthlyMicros, userId, now } = input;
-  const found = yield* q.one(
-    q.orm
-      .select({ id: runner.id })
-      .from(runner)
-      .where(and(eq(runner.id, runnerId), eq(runner.workspaceId, input.workspaceId)))
-      .for("update"),
-  );
-  if (!found) return false;
-  if (monthlyMicros === null) {
-    yield* q.exec(q.orm.delete(runnerPrice).where(eq(runnerPrice.runnerId, runnerId)));
-  } else {
-    const price = { monthlyMicros, updatedAt: now, updatedBy: userId };
-    yield* q.exec(
-      q.orm
-        .insert(runnerPrice)
-        .values({ runnerId, ...price })
-        .onConflictDoUpdate({ target: runnerPrice.runnerId, set: price }),
-    );
-  }
-  return true;
-}
-
 export function* lockInfraCostDaySteps(q: Q, day: string) {
   const { infraCostDay } = q.t;
   yield* q.exec(
@@ -84,30 +38,8 @@ export function* lockInfraCostDaySteps(q: Q, day: string) {
   );
 }
 
-export function* pricedRunnersSteps(q: Q, from: number, to: number) {
-  const { runner, runnerPrice, runnerCapacity } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({
-        runnerId: runnerPrice.runnerId,
-        monthlyMicros: runnerPrice.monthlyMicros,
-        capacity: sql<number | null>`CASE WHEN ${runner.isolation} = 'issue_vm' THEN 1
-          ELSE ${runnerCapacity.capacity} END`,
-      })
-      .from(runnerPrice)
-      .innerJoin(runner, eq(runner.id, runnerPrice.runnerId))
-      .leftJoin(runnerCapacity, eq(runnerCapacity.runnerId, runnerPrice.runnerId))
-      .where(
-        and(lt(runner.createdAt, to), or(isNull(runner.revokedAt), gt(runner.revokedAt, from))),
-      ),
-  );
-}
-
-export function* infraUsageSteps(q: Q, from: number, to: number, runnerIds: string[]) {
+export function* infraUsageSteps(q: Q, from: number, to: number) {
   const {
-    runnerExecutionUsage: usage,
-    runnerWork: work,
-    runnerHelper: helper,
     issueVm: vm,
     issueVmAwake: awake,
     hetznerAllocation: allocation,
@@ -121,27 +53,6 @@ export function* infraUsageSteps(q: Q, from: number, to: number, runnerIds: stri
     linearProjectName: workItem.projectName,
     repository: repositoryIdSql(workItemRepository),
   };
-  const executionEnd =
-    sql<number>`coalesce(${usage.endedAt}, ${work.endedAt}, ${work.leaseUntil}, ${helper.endedAt}, ${helper.expiresAt})`.mapWith(
-      Number,
-    );
-  const executions = yield* q.all(
-    q.orm
-      .select({
-        ...item,
-        runnerId: usage.runnerId,
-        startedAt: usage.startedAt,
-        endedAt: executionEnd,
-      })
-      .from(usage)
-      .leftJoin(work, eq(work.commandId, usage.commandId))
-      .leftJoin(helper, eq(helper.id, usage.commandId))
-      .innerJoin(workItem, eq(workItem.id, usage.itemId))
-      .leftJoin(workItemRepository, eq(workItemRepository.itemId, workItem.id))
-      .where(
-        and(inArray(usage.runnerId, runnerIds), lt(usage.startedAt, to), gt(executionEnd, from)),
-      ),
-  );
   const vms = yield* q.all(
     q.orm
       .select({
@@ -149,7 +60,6 @@ export function* infraUsageSteps(q: Q, from: number, to: number, runnerIds: stri
         memberUserId: vm.memberUserId,
         vmId: vm.id,
         provider: vm.provider,
-        hostRunnerId: vm.hostRunnerId,
         startedAt: awake.startedAt,
         endedAt: awake.endedAt,
         hourlyUsd: awake.hourlyUsd,
@@ -200,7 +110,7 @@ export function* infraUsageSteps(q: Q, from: number, to: number, runnerIds: stri
         ),
       ),
   );
-  return { executions, vms, allocations };
+  return { vms, allocations };
 }
 
 export function* replaceInfraCostsSteps(
