@@ -7,7 +7,7 @@ A standalone Paws runs on one Linux computer for one person. It needs no Paws ac
 ## What you need
 
 - A computer with Ubuntu 24.04, `amd64` or `arm64`, root access and a working `/dev/kvm`.
-- By default Paws keeps 4 CPUs and 8 GB of memory for the host and gives each issue VM 2 CPUs and 4 GB. Two VMs at once need 8 CPUs and 16 GB that the system reports as usable, three need 10 CPUs and 20 GB. A computer sold with 16 GB reports a little less, so there keep less for the host. You choose the size of a VM when you add the machine, and what the host keeps later in **Workspace › Issue VMs**.
+- By default Paws keeps 4 CPUs and 8 GB of memory for the host and gives each issue VM 2 CPUs and 4 GB. Two VMs at once need 8 CPUs and 16 GB that the system reports as usable, three need 10 CPUs and 20 GB. A computer sold with 16 GB reports a little less, so there keep less for the host. You choose the size of a VM when you add the machine, and what the host keeps later in **Workspace › Virtual machines**.
 - Free disk space for the VMs: 150 GB is enough for three.
 - A browser on that computer, or on another device of your tailnet ([Open Paws on your own computer](workspace-access.md#open-paws-on-your-own-computer)). On a server without Tailscale, forward the same port over SSH: `ssh -L 8787:127.0.0.1:8787 <server>`, then open `http://127.0.0.1:8787`.
 - An account for one coding agent: Claude, Codex or OpenCode.
@@ -141,7 +141,7 @@ Paws has another agent or model review each change: the reviewer in the folder's
 
 4. Describe the change and select **Start work**. The first work takes longer, because Paws starts a VM for it.
 
-You can have 2 issue VMs at once, so a third piece of work waits until one is free. To change that, open **Workspace › Issue VMs** and set **Each member**. New work can also start in a VM that finished earlier work of yours and is asleep. Transcripts are stored encrypted in `~/.paws/runner-transcripts`. Open one from the work's page.
+You can have 2 issue VMs at once, so a third piece of work waits until one is free. To change that, open **Workspace › Virtual machines** and set **Each member**. New work can also start in a VM that finished earlier work of yours and is asleep. Transcripts are stored encrypted in `~/.paws/runner-transcripts`. Open one from the work's page.
 
 What you can rely on:
 
@@ -210,7 +210,7 @@ Delegate an issue to Paws in Linear, and it starts work on a [folder of this com
    If you open Paws at its MagicDNS name, start with `https://<full-magicdns-name>:8787` instead.
 
 4. In **Workspace › Integrations**, enter the app's client ID and client secret under Linear, save, and select **Connect**. Approve Paws in Linear.
-5. Open **Settings › Your account**, select **Link** next to Linear, and sign in with your own Linear account. Until you do, Paws starts nothing and adds a link to this page to the issue instead.
+5. Open **Settings › Connections**, select **Link** next to Linear, and sign in with your own Linear account. Until you do, Paws starts nothing and adds a link to this page to the issue instead.
 
 Paws now checks Linear for new issues by itself. To have them arrive at once, [let webhooks in](#let-webhooks-in).
 
@@ -235,7 +235,7 @@ Paws can also work on your GitHub repositories and open pull requests there. It 
 3. For the webhook, first [let webhooks in](#let-webhooks-in). The webhook URL is `https://<full-magicdns-name>/webhooks/github`, and you choose the webhook secret yourself. Without webhooks, turn **Active** off and still make up a secret, because Paws asks for one. Paws then checks CI and merges only about every 15 minutes, comments and reviews on a pull request don't reach the agent, and nothing starts from GitHub Issues.
 4. Open **Workspace › Integrations** and select **Set up GitHub App**. Enter the App ID, client ID, client secret, private key and webhook secret, and save.
 5. Select **Sign in with GitHub** there, install the App on your repositories, choose the ones Paws can work on, and save. Each needs `.agents/paws.yaml` and a [Closeout policy](closeout-policy.md) on its main branch before Paws changes code.
-6. Open **Settings › Your account** and link your own account under **GitHub credit**. Paws knows you on GitHub only through this link.
+6. Open **Settings › Connections** and link your own account under **GitHub credit**. Paws knows you on GitHub only through this link.
 7. For GitHub Issues, turn on each repository in **Workspace › Integrations** and restart Paws.
 
 Now choose a repository in **New work**, or add the label `paws:start` to one of its open issues.

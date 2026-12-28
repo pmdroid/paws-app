@@ -70,7 +70,7 @@ const FIX = {
 
 const LOCAL_WITHOUT_WEBHOOK =
   "no signed GitHub webhook has arrived; without webhooks no work starts from GitHub issues, and comments on pull requests don't reach the agent (docs/standalone.md)";
-const SOURCE_NOT_CONNECTED = "not connected; connect it in Settings › Integrations if you use it";
+const SOURCE_NOT_CONNECTED = "not connected; connect it in Workspace › Integrations if you use it";
 
 export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): DoctorCheck[] {
   const env = loadEnv(probe.env);

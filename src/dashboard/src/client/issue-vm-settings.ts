@@ -832,8 +832,6 @@ export function createIssueVmSettings() {
     ]);
     loaded = true;
     paint();
-    if (root?.ownerDocument.location?.hash === "#vm-sizes")
-      root.querySelector("#vm-sizes")?.scrollIntoView();
   };
 
   const run = async (key: string, done: string, work: () => Promise<unknown>) => {

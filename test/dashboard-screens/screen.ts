@@ -47,6 +47,18 @@ export const standaloneSession = {
   setup: { repositories: 2, complete: true },
 };
 
+export const localSession = {
+  mode: "local",
+  signIn: null,
+  role: "admin",
+  userId: "owner",
+  csrfToken: "",
+  user: { name: "Owner", email: "owner@paws.invalid" },
+  workspaceId: "workspace",
+  workspaces: [{ id: "workspace", name: "Paws", role: "admin" }],
+  setup: { repositories: 1, complete: true, local: true },
+};
+
 export const SCREEN_NOW = "2026-10-09T22:15:00.000Z";
 
 const GIB = 1024 ** 3;

@@ -42,7 +42,7 @@ function pageState(id: SettingsPage, summaries: Summaries): string {
     const on = switches.filter((key) => summaries.flags![key] === true).length;
     return `<span>${on === 0 ? "All off" : `${on} of ${switches.length} on`}</span>`;
   }
-  if (id === "integrations" && summaries.doctor)
+  if (id === "health" && summaries.doctor)
     return summaries.doctor.missing === 0
       ? settingsStatus("ok", `All ${plural(summaries.doctor.checks, "prerequisite")} pass`)
       : settingsStatus("bad", `${plural(summaries.doctor.missing, "prerequisite")} missing`);
@@ -118,7 +118,7 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
     renderMarkup(
       aside,
       `<div data-design-primitive><div><section><h2>Workspace health</h2>
-   ${row(routeHref({ view: "workspace", page: "integrations" }), ShieldCheck, checks ? (checks.missing ? "Needs attention" : "All checks passed") : "Prerequisites", `<small>${checks ? `${checks.checks - checks.missing} of ${checks.checks} prerequisites met` : "Check service connections"}</small>`)}
+   ${row(routeHref({ view: "workspace", page: "health" }), ShieldCheck, checks ? (checks.missing ? "Needs attention" : "All checks passed") : "Prerequisites", `<small>${checks ? `${checks.checks - checks.missing} of ${checks.checks} prerequisites met` : "Check what Paws needs"}</small>`)}
    ${row(routeHref({ view: "runners", id: null }), Monitor, "Runners", `<small data-online>${esc(count || "View runner status")}</small>`)}</section>
    ${repos ? `<section><h2>Repositories <small>${repos.length}</small></h2>${repos.map((name) => `<div class="adm-row">${icon(BookMarked)}<span class="adm-copy">${esc(name)}</span></div>`).join("") || "<p>No repositories connected.</p>"}</section>` : ""}
    <section><h2>Recent changes</h2>${changes?.map((entry) => `<div class="adm-event">${icon(Clock3)}<div class="adm-copy">${esc(entry.action.replaceAll(/[._]/g, " "))} · ${esc(entry.subject)}<small>${esc(entry.actorName ?? entry.actorId ?? "Paws")} · ${settingsTime(entry.createdAt)}</small></div></div>`).join("") ?? ""}

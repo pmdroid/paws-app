@@ -298,8 +298,8 @@ async function boot(): Promise<void> {
   try {
     const destination = sessionStorage.getItem("paws.settingsReturn");
     sessionStorage.removeItem("paws.settingsReturn");
-    if (["/workspace/integrations", "/settings/account"].includes(destination ?? ""))
-      await router.navigate(destination!, { replace: true });
+    if (destination === "/workspace/integrations")
+      await router.navigate(destination, { replace: true });
     else {
       const back = signInReturn();
       if (back !== null) await router.navigate(back, { replace: true });
@@ -463,18 +463,15 @@ async function followAlias(route: Extract<Route, { view: "alias" }>): Promise<vo
 function followIssueRedirect(): boolean {
   const pathname = router.state.location.pathname;
   const path = pathname.slice(routerBase(pathname).length);
+  const { search } = router.state.location;
   const settingsPath = settingsRedirect(path);
   if (settingsPath !== null) {
-    void router.navigate(settingsPath.replace(/(?=#|$)/, router.state.location.search), {
-      replace: true,
-    });
+    void router.navigate(`${settingsPath}${search}`, { replace: true });
     return true;
   }
   const target = issueListRedirect(path);
   if (target === null) return false;
-  void router.navigate(`${target}${router.state.location.search}${location.hash}`, {
-    replace: true,
-  });
+  void router.navigate(`${target}${search}${location.hash}`, { replace: true });
   return true;
 }
 

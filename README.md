@@ -9,7 +9,7 @@ Paws picks up issues you delegate in Linear or start from its dashboard, runs co
 
 To delegate issues from Linear, [link your Linear account](docs/workspace-access.md#link-your-linear-account) after signing in with GitHub. To send work events to another service, configure [workspace webhooks](docs/workspace-webhooks.md).
 
-Workspace › Integrations lists the prerequisite checks under Prerequisites: Paws' own checks first, then a section for each installed plugin with that plugin's own checks, its version and a link to its settings. A plugin that isn't installed, or is off for the workspace, shows nothing. Coding agents show what Paws holds for them: their accounts, logins that need signing in again, quotas and token expiry. Exporters show their last export, and plugins such as 1Password, MCP and Sentry run their own setup check. Checks that ask GitHub or an issue tracker show their answer from the last five minutes; **Check again** asks again. Paws starts work once they pass.
+Workspace › Health lists the prerequisite checks under Prerequisites: Paws' own checks first, then a section for each installed plugin with that plugin's own checks, its version and a link to its settings. A plugin that isn't installed, or is off for the workspace, shows nothing. Coding agents show what Paws holds for them: their accounts, logins that need signing in again, quotas and token expiry. Exporters show their last export, and plugins such as 1Password, MCP and Sentry run their own setup check. Checks that ask GitHub or an issue tracker show their answer from the last five minutes; **Check again** asks again. Paws starts work once they pass.
 
 ## Install the control plane from the package
 

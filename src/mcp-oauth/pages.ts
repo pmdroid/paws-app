@@ -132,7 +132,7 @@ ${startRepositories === "" ? "" : `<p class="muted">Approve starts in advance in
           ? "Reading alone can't change anything."
           : "It can't start, stop, answer or change anything."
   }</p>
-<p class="muted">After you allow it, your browser returns to ${escapeHtml(redirect.host)}. You can disconnect it any time in Paws under Account › MCP connections.</p>
+<p class="muted">After you allow it, your browser returns to ${escapeHtml(redirect.host)}. You can disconnect it any time in Paws under Settings › Connections › MCP connections.</p>
 ${input.error ? `<p class="error">${escapeHtml(input.error)}</p>` : ""}
 <form method="post" action="/oauth/authorize">
 ${hidden}

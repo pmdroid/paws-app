@@ -866,7 +866,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     );
   if (leftover.runners.length > 0)
     console.warn(
-      `Personal runners take no work and Paws no longer lists them. Turn one into a VM host under Workspace › Issue VMs, or remove it on its page: ${leftover.runners.map(({ id, name }) => `${name} (/dashboard/runners/${id})`).join(", ")}.`,
+      `Personal runners take no work and Paws no longer lists them. Turn one into a VM host under Workspace › Virtual machines, or remove it on its page: ${leftover.runners.map(({ id, name }) => `${name} (/dashboard/runners/${id})`).join(", ")}.`,
     );
   const activeNetwork = await networks.activate(store, installedPlugins.networks ?? [], [
     runnerAddress?.enrollment?.url ?? runtime.publicUrl,

@@ -143,7 +143,7 @@ test("the old VM limits route cannot change provider settings", async () => {
   expect(await savedSettingsText(db)).not.toContain("exe_dev_image");
 });
 
-test("the Issue VMs page names the defaults Paws uses", () => {
+test("the Virtual machines page names the defaults Paws uses", () => {
   expect({
     ...issueVmSettings(undefined),
     monthlyLimitUsd: DEFAULT_MONTHLY_LIMIT_USD,

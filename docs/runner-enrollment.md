@@ -154,7 +154,7 @@ The host may also limit itself with an optional `allowedRepositories` list of ex
 
 When no runner the delegator may use allows an item's repository, by either list, Paws asks in the item's Linear session which list to fix instead of waiting: the question names the runner, the list that refuses and the fix, with **Retry** and **Stop**. Fixing either list answers it as Retry on its own. See [Linear agent sessions](linear-agent-sessions.md#when-work-is-waiting).
 
-The runner sizes the most simultaneous tasks this host accepts from its resources: one slot per 2 CPUs and 4 GiB of memory, the smaller of the two, from 1 to 16. It reads the CPUs the process may use and the total memory once when the daemon starts and logs one line such as `runner slots 6 from 12 CPUs and 31 GiB`. The install command and Create VM write no `concurrency`, so new runners size themselves. `concurrency` in the config, from 1 to 16, overrides the sizing; runners that already have it keep their value. Each task has its own private workspace. The value is the host's ceiling: change it in `/etc/paws-runner/config.json` and restart `paws-runner.service` to apply it. An issue VM always runs one item. A VM host runs as many VMs as Workspace › Issue VMs allows it. Pull request merges remain serialized.
+The runner sizes the most simultaneous tasks this host accepts from its resources: one slot per 2 CPUs and 4 GiB of memory, the smaller of the two, from 1 to 16. It reads the CPUs the process may use and the total memory once when the daemon starts and logs one line such as `runner slots 6 from 12 CPUs and 31 GiB`. The install command and Create VM write no `concurrency`, so new runners size themselves. `concurrency` in the config, from 1 to 16, overrides the sizing; runners that already have it keep their value. Each task has its own private workspace. The value is the host's ceiling: change it in `/etc/paws-runner/config.json` and restart `paws-runner.service` to apply it. An issue VM always runs one item. A VM host runs as many VMs as Workspace › Virtual machines allows it. Pull request merges remain serialized.
 
 `conversationConcurrency` sets simultaneous conversation turns, from 0 to 16, with a default of 2. These turns answer a person without taking a work slot. `0` disables them. Change it in `/etc/paws-runner/config.json` and restart `paws-runner.service`.
 
@@ -206,7 +206,7 @@ The command starts as root to read the token, then continues as `paws-runner`. T
 
 ### Add a workspace VM host
 
-A workspace admin can enroll a machine directly as a workspace VM host. `POST /api/runners/enrollments` takes `"kind": "vm_host"` and an optional `vmHost` object with the issue VM size and reserve that **Workspace › Issue VMs** accepts (`vmVcpus`, `vmMemoryGb`, `vmDiskGb`, `reserveVcpus`, `reserveMemoryGb`, `slotCap`). Fields you leave out take the defaults: 2 vCPUs, 4 GB memory, 30 GB disk, a reserve of 4 vCPUs and 8 GB, and no slot cap. A size out of range is refused with the field's limits. Run the command it gives on the host as for any runner. When the host enrolls, Paws creates the runner, owned by you and paused, together with its VM host settings. Paws doesn't bind your agent accounts to it, neither when you resume it nor when you sign in an account later. Members receive a 403 response and Paws records the attempt in the workspace audit log. The API rejects a missing kind, `personal`, and requests to enroll on behalf of a member.
+A workspace admin can enroll a machine directly as a workspace VM host. `POST /api/runners/enrollments` takes `"kind": "vm_host"` and an optional `vmHost` object with the issue VM size and reserve that **Workspace › Virtual machines** accepts (`vmVcpus`, `vmMemoryGb`, `vmDiskGb`, `reserveVcpus`, `reserveMemoryGb`, `slotCap`). Fields you leave out take the defaults: 2 vCPUs, 4 GB memory, 30 GB disk, a reserve of 4 vCPUs and 8 GB, and no slot cap. A size out of range is refused with the field's limits. Run the command it gives on the host as for any runner. When the host enrolls, Paws creates the runner, owned by you and paused, together with its VM host settings. Paws doesn't bind your agent accounts to it, neither when you resume it nor when you sign in an account later. Members receive a 403 response and Paws records the attempt in the workspace audit log. The API rejects a missing kind, `personal`, and requests to enroll on behalf of a member.
 
 ## Start the daemon and check health
 
@@ -260,7 +260,7 @@ A personal runner is a machine enrolled for one member before issue VMs. Paws ac
 1. As a workspace admin, open that page and choose **Remove**. Paws refuses its calls from then on. Nothing changes on the machine.
 2. On the machine, run `sudo apt-get remove paws-runner`. To delete its configuration and data as well, use `sudo apt-get purge paws-runner`.
 
-To host issue VMs on the machine instead, use **Workspace › Issue VMs** while the runner is idle.
+To host issue VMs on the machine instead, use **Workspace › Virtual machines** while the runner is idle.
 
 ## Working through a Paws outage
 

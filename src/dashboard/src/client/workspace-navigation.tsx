@@ -7,6 +7,7 @@ import {
   Bot,
   Box,
   ChevronRight,
+  CircleUserRound,
   Clock3,
   Cpu,
   Database,
@@ -15,6 +16,7 @@ import {
   GitMerge,
   HardDrive,
   KeyRound,
+  Link2,
   ListOrdered,
   PanelLeftClose,
   PanelLeftOpen,
@@ -24,10 +26,10 @@ import {
   Timer,
   Users,
   Webhook,
-  Wrench,
 } from "lucide-react";
 import {
   openableSettingsPages,
+  isUserSettingsPage,
   searchSettings,
   settingsAreEditable,
   settingsPagesVersion,
@@ -50,16 +52,16 @@ export const workspaceIcons = {
   merging: GitMerge,
   limits: ListOrdered,
   "item-limits": Timer,
-  "issue-vms": Cpu,
+  "virtual-machines": Cpu,
   "runner-vms": HardDrive,
   storage: Database,
   telemetry: Radio,
   alerts: Bell,
-  performance: Activity,
+  health: Activity,
   plugins: Box,
   experimental: FlaskConical,
-  debug: Wrench,
 };
+const ownIcons = { account: CircleUserRound, "agent-accounts": Bot, connections: Link2 };
 const path = (page: WorkspacePage) => routePath({ view: "workspace", page });
 const directory = () =>
   settingsAreEditable() ? path("overview") : routePath({ view: "settings" });
@@ -81,6 +83,11 @@ export function WorkspaceNavigation({ page }: { page: WorkspacePage }) {
   const root = useRef<HTMLElement>(null);
   useSyncExternalStore(subscribeSettingsPages, settingsPagesVersion);
   const filtered = groups(query);
+  const own = query.trim()
+    ? searchSettings(query).flatMap(({ id, name }) =>
+        isUserSettingsPage(id) ? [{ id, name }] : [],
+      )
+    : [];
   useEffect(() => {
     setQuery(initial);
   }, [page, initial]);
@@ -153,7 +160,24 @@ export function WorkspaceNavigation({ page }: { page: WorkspacePage }) {
             })}
           </section>
         ))}
-        {!filtered.length && <p role="status">No matching settings</p>}
+        {own.length > 0 && (
+          <section>
+            <h3>Your settings</h3>
+            {own.map(({ id, name }) => {
+              const Icon = ownIcons[id];
+              return (
+                <Link
+                  key={id}
+                  to={`${routePath({ view: "settings", page: id })}?q=${encodeURIComponent(query)}`}
+                >
+                  <Icon />
+                  {name}
+                </Link>
+              );
+            })}
+          </section>
+        )}
+        {!filtered.length && !own.length && <p role="status">No matching settings</p>}
       </nav>
     </aside>
   );

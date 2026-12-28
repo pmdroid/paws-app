@@ -120,7 +120,7 @@ export function createRunnerVmKeys() {
     return row?.hourlyUsd != null
       ? `<p class="settings-provider-size">Default size ${row.vcpus} vCPU / ${row.memoryGb} GB · <strong>${hourlyUsd.format(row.hourlyUsd)}/hr</strong></p>`
       : hint(
-          `VM sizes and limits are in <a href="${routeHref({ view: "workspace", page: "issue-vms" })}">Workspace › Issue VMs</a>.`,
+          `VM sizes and limits are in <a href="${routeHref({ view: "workspace", page: "virtual-machines" })}">Workspace › Virtual machines</a>.`,
         );
   };
 

@@ -51,7 +51,7 @@ function markup(view: View, editing: string | null) {
     { label: "Machines", hint: "Work the workspace pays for runs only in issue VMs." },
     view.machines
       ? settingsStatus("ok", "Ready")
-      : `${settingsStatus("attention", "Not set up")} <a class="btn compact" href="${routeHref({ view: "workspace", page: "issue-vms" })}">Set up VMs</a>`,
+      : `${settingsStatus("attention", "Not set up")} <a class="btn compact" href="${routeHref({ view: "workspace", page: "virtual-machines" })}">Set up VMs</a>`,
   )}
   ${settingsSection("Providers")}
   ${view.agents?.length === 0 ? addAgentNotice(true) : ""}${view.keys.map((key) => providerKeyRow(key, key.name === editing)).join("")}${view.keys.length ? "" : NO_PROVIDER}

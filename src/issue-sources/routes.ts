@@ -75,7 +75,9 @@ export async function handleIssueSourceRequest(
     ) {
       const params = url.searchParams;
       const linked = await sources.identity(workspaceId, userId, source, callbackUrl, params);
-      const target = dashboardPath("/settings/account?tracker=" + (linked ? "linked" : "failed"));
+      const target = dashboardPath(
+        "/settings/connections?tracker=" + (linked ? "linked" : "failed"),
+      );
       return new Response(null, {
         status: 303,
         headers: { Location: target, "Cache-Control": "no-store" },

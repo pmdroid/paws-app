@@ -26,7 +26,7 @@ Paws uses Jira account IDs to recognize members because GitHub sign-in supplies 
 3. Under **Distribution**, turn on sharing. Without it, only the app's owner can sign in.
 4. Save the app's client ID and secret in the Jira settings under **Workspace › Integrations**.
 
-Each member then opens **Settings › Your account › Tracker accounts**, selects **Link** for Jira and signs in. Paws reads the account ID once, checks that the account belongs to the connected site and discards the sign-in token.
+Each member then opens **Settings › Connections › Tracker accounts**, selects **Link** for Jira and signs in. Paws reads the account ID once, checks that the account belongs to the connected site and discards the sign-in token.
 
 ## Starting work
 

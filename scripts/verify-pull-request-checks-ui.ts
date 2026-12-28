@@ -71,7 +71,7 @@ try {
       await page.emulateMedia({ colorScheme: scheme });
       const checks = page.getByRole("heading", { name: "Pull request checks" });
 
-      await page.goto(`http://127.0.0.1:${server.port}/dashboard/settings/merging`);
+      await page.goto(`http://127.0.0.1:${server.port}/dashboard/workspace/merging`);
       await expect(page.locator("#default-order")).toBeVisible();
       if (!before) {
         await expect(checks).toBeVisible();

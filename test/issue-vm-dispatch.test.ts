@@ -731,7 +731,7 @@ test("after a failed issue VM setup, an item with no usable VM provider waits wi
   expect(await tick(db, {})).toEqual([]);
   expect(await listItemHolds(db)).toEqual(
     hold(
-      "Waiting for an issue VM: no VM host or cloud provider is set up. An admin can add one under Workspace › Issue VMs",
+      "Waiting for an issue VM: no VM host or cloud provider is set up. An admin can add one under Workspace › Virtual machines",
     ),
   );
   expect(await vms(db)).toHaveLength(1);
