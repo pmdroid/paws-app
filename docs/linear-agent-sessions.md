@@ -51,5 +51,3 @@ Check the issue page for the reason. It may need a dependency to finish, a runne
 An admin [connects the Linear plugin](setup-without-an-issue-source.md#connect-linear-later) in **Workspace › Integrations**. Each member [links their Linear account](workspace-access.md#link-your-linear-account) once before delegating work. Everyone signs in to Paws with GitHub.
 
 Linear sends to `/webhooks/linear`, and Paws hands each delivery to the plugin. Until the plugin is connected for the workspace, Paws answers `503`, and Linear sends the delivery again.
-
-Updates from Linear reach only work that the plugin started. If work from before the plugin is still open, the log names up to 10 such items when Paws starts: finish or stop them in Paws.
