@@ -152,6 +152,7 @@ test("terms accepted in another tab don't have to be accepted again", async () =
 });
 
 test("an account another tab signed in to isn't signed in to a second time", async () => {
-  await browserSignIn({ credential: { refreshedAt: 1, runner: null } }, "[data-account-manage]");
+  const credential = { refreshedAt: 1, runner: null };
+  await browserSignIn({ noticeAccepted: true, credential }, ".acct-detail .ds-hint");
   expect(sent).toEqual([]);
 });

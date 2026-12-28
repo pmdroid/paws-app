@@ -502,12 +502,10 @@ export function createAgentAccountSettings(): {
         "Starting sign-in…",
         async () => {
           const account = await accountFor(agent, id);
-          const listed = () => view.accounts?.find((entry) => entry.id === account);
-          const again = Boolean(listed()?.credential);
           // Why: Another tab may have accepted the terms or signed in since the list was read.
           await load();
-          const added = listed();
-          if (added?.credential && !again) return;
+          const added = view.accounts?.find((entry) => entry.id === account);
+          if (added?.credential) return;
           const terms = added && signInOf(added, view, "browser")?.notice;
           const asks = Boolean(terms && !added?.noticeAccepted);
           view.browser = asks ? { id: account, url: null } : null;
