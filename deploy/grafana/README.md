@@ -1,6 +1,6 @@
 # Grafana dashboards for Paws
 
-Two dashboards for the OpenTelemetry data Paws exports (Workspace › Telemetry):
+Two dashboards for the OpenTelemetry data Paws exports (Workspace › Plugins › OpenTelemetry):
 
 - `paws-overview.json`: item moves, merged and failed items, questions, waiting jobs and outbox, event-loop lag, job run and wait times, memory, CPU, and a log of the latest item moves.
 - `paws-runner-fleet.json`: every runner side by side from the `paws_runner_host_*` gauges: a table of vCPUs, memory, and CPU, memory and root disk use, then CPU, memory, load per vCPU, root disk, network, disk I/O and memory pressure over time.
@@ -26,11 +26,11 @@ The OTLP ports listen only on the local machine. Publish port 3000 only on an ad
 
 ## Runner machine metrics
 
-A runner with the node exporter sends its CPU, memory, root disk, load, network, disk I/O and memory pressure to Paws every 30 seconds. The runner package installs the node exporter and binds it to `127.0.0.1`. Paws exports the values with its own metrics once Telemetry export is on, as `paws_runner_host_*` gauges with a `runner` label, so Prometheus needs no extra configuration.
+A runner with the node exporter sends its CPU, memory, root disk, load, network, disk I/O and memory pressure to Paws every 30 seconds. The runner package installs the node exporter and binds it to `127.0.0.1`. Paws exports the values with its own metrics once the OpenTelemetry plugin sends metrics, as `paws_runner_host_*` gauges with a `runner` label, so Prometheus needs no extra configuration.
 
 ## Connect Paws
 
-[Install the OpenTelemetry plugin](../../docs/plugins.md#install-a-plugin), `@pmdroid/paws-plugin-opentelemetry`, and restart Paws. Then open Workspace › Telemetry in the dashboard, set the endpoint to `http://127.0.0.1:4318`, choose OTLP/HTTP protobuf, leave the header empty, turn export on and send a test.
+[Install the OpenTelemetry plugin](../../docs/plugins.md#install-a-plugin), `@pmdroid/paws-plugin-opentelemetry`, and restart Paws. Then open Workspace › Plugins › OpenTelemetry in the dashboard, turn on **Send data**, set the address to `http://127.0.0.1:4318`, leave the header empty, select **Send test** and save.
 
 ## Import the dashboards
 
