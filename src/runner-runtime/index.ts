@@ -26,6 +26,7 @@ import {
 } from "../agent-sessions";
 import {
   RunnerRequestError,
+  isTemporaryFailure,
   type CodeHostRelay,
   type GitRelay,
   type RunnerDaemon,
@@ -1726,6 +1727,8 @@ export async function openRunnerRuntime(options: {
       return;
     }
     await options.daemon.prepareCredentials(command.id).catch((error: unknown) => {
+      if (error instanceof Error && isTemporaryFailure(error.cause))
+        throw new RemoteFailure(SIGN_IN_RETRY, { cause: error.cause });
       // Security: An error from a plugin's sign-in can hold the sign-in itself.
       throw new Error(
         signInFailure(error),

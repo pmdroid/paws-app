@@ -355,11 +355,20 @@ test.each([".claude", ""])(
     const hb = runnerAccountHome(root, b);
     rmSync(join(ha, subdir), { recursive: true });
     symlinkSync(join(hb, subdir), join(ha, subdir));
-    expect(() => removeRunnerSignIn(ha, "claude", execution)).toThrow();
-    expect(() => store.remove(a, "claude")).toThrow();
     expect(() =>
       store.write(a, "claude", [{ path, data: Buffer.from("wrong").toString("base64") }]),
     ).toThrow();
+    if (subdir) {
+      removeRunnerSignIn(ha, "claude", execution);
+      expect(readdirSync(ha)).not.toContain(subdir);
+      symlinkSync(join(hb, subdir), join(ha, subdir));
+      store.removeIdle!(new Set([b.bindingId]));
+      expect(readdirSync(ha)).not.toContain(subdir);
+      expect(runnerSignInsLeft(root)).toEqual([`${b.bindingId}/${path}`]);
+    } else {
+      expect(() => removeRunnerSignIn(ha, "claude", execution)).toThrow();
+      expect(() => store.remove(a, "claude")).toThrow();
+    }
     expect(readFileSync(join(hb, path), "utf8")).toBe("other");
   },
 );

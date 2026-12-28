@@ -16,7 +16,7 @@ import { join } from "node:path";
 import type { z } from "zod";
 import { accountHomeEnv } from "../src/acp";
 import { runnerSleepLeftovers } from "../src/runner-cli";
-import { openRunnerDaemon } from "../src/runner-daemon";
+import { isTemporaryFailure, openRunnerDaemon } from "../src/runner-daemon";
 import {
   onTmpfs,
   openRunnerAccountHome,
@@ -502,6 +502,52 @@ test("a released turn that a worker still held is cleaned up with the next heart
   });
 });
 
+test.each([
+  ["claude", "a link", stored],
+  ["codex", "a file", codex("fixture")],
+] as const)(
+  "a %s turn that puts %s in place of its folder ends, leaves no sign-in and lets the VM sleep",
+  async (agent, kind, files) => {
+    await withRunner(async ({ daemon, root, home, at, plane }) => {
+      plane.files = [...files];
+      plane.commands = () => [command("moved", agent), command("again", agent)];
+      await daemon.pollCommands();
+      await daemon.prepareCredentials("moved");
+      const elsewhere = join(root, "elsewhere");
+      mkdirSync(elsewhere);
+      const kept = join(elsewhere, files[0]!.path.split("/")[1]!);
+      writeFileSync(kept, "not a sign-in");
+      const agentFolder = at(`.${agent}`);
+      rmSync(agentFolder, { recursive: true });
+      if (kind === "a link") symlinkSync(elsewhere, agentFolder);
+      else writeFileSync(agentFolder, "");
+
+      expect(() => daemon.releaseCredentials("moved")).not.toThrow();
+      expect(existsSync(agentFolder)).toBe(false);
+      expect(readFileSync(kept, "utf8")).toBe("not a sign-in");
+      expect(runnerSleepLeftovers(home)).toEqual([]);
+
+      await daemon.prepareCredentials("again");
+      expect(readFileSync(at(files[0]!.path), "base64")).toBe(files[0]!.data);
+    });
+  },
+);
+
+test("an outage before the first sign-in says that it is one, and the next try gets it", async () => {
+  await withRunner(async ({ daemon, plane }) => {
+    plane.delivered = false;
+    plane.fault = 503;
+    plane.commands = () => [command("early")];
+    await daemon.pollCommands();
+    const error = await daemon.prepareCredentials("early").catch((caught: unknown) => caught);
+    expect((error as Error).message).toBe(SIGN_IN_RETRY);
+    expect(isTemporaryFailure((error as Error).cause)).toBe(true);
+    plane.fault = 0;
+    await daemon.prepareCredentials("early");
+    expect(daemon.carriesCredential("early")).toBe(true);
+  });
+});
+
 test("re-enrolling forgets the sign-ins of the retired identity", async () => {
   await withRunner(async ({ daemon, at, plane }) => {
     plane.commands = () => [command("check-20")];
@@ -526,13 +572,14 @@ test("re-enrolling forgets the sign-ins of the retired identity", async () => {
 test("a sign-in that can't be written fails its turn and not the poll", async () => {
   await withRunner(async ({ daemon, home, at, plane }) => {
     runnerAgentCredentials(home).write(account, "claude", []);
-    rmSync(at(".claude"), { recursive: true });
-    symlinkSync(home, at(".claude"));
+    rmSync(at("."), { recursive: true });
+    symlinkSync(home, join(home, ".paws-accounts", account.bindingId));
     plane.commands = () => [command("unsafe")];
     expect((await daemon.pollCommands()).rejected).toEqual([]);
     await expect(daemon.prepareCredentials("unsafe")).rejects.toThrow(SIGN_IN_RETRY);
     expect(daemon.carriesCredential("unsafe")).toBe(false);
-    rmSync(at(".claude"));
+    expect(() => daemon.releaseCredentials("unsafe")).not.toThrow();
+    rmSync(join(home, ".paws-accounts", account.bindingId));
     await daemon.prepareCredentials("unsafe");
     expect(readFileSync(at(stored[0]!.path), "base64")).toBe(stored[0]!.data);
   });

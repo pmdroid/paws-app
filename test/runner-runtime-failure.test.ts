@@ -3,11 +3,13 @@ import { test, expect } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { RunnerRequestError } from "../src/runner-daemon";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import { sourceRepository } from "./local/source-repository";
 import { waitFor } from "./wait-for";
 import {
   RUNNER_LEASE_GRACE_MS,
+  SIGN_IN_RETRY,
   type RunnerCommand,
   type RunnerResult,
 } from "../src/runner-protocol";
@@ -22,7 +24,7 @@ async function fixture(
     unit?: string;
     resume?: boolean;
     gitError?: string;
-    plugin?: boolean | "network";
+    plugin?: boolean | "network" | "outage";
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-failure-"));
@@ -81,6 +83,7 @@ async function fixture(
   const starts: string[] = [];
   let gitCalls = 0;
   let resumes = 0;
+  let outages = options.plugin === "outage" ? 2 : 0;
   const runtime = await openRunnerRuntime({
     root,
     spool,
@@ -124,6 +127,9 @@ async function fixture(
     daemon: {
       ...acceptedBundles(),
       async prepareCredentials() {
+        if (outages-- > 0)
+          throw new Error(SIGN_IN_RETRY, { cause: new RunnerRequestError(503, "POST", "/v1", 1) });
+        if (options.plugin === "outage") return;
         if (options.plugin === "network") throw new Error("private network details");
         if (options.plugin) throw new Error("Agent sign-in unavailable. Sign in again.");
       },
@@ -161,9 +167,10 @@ async function fixture(
     },
   });
   await runtime.tick();
-  await waitFor(
-    () => starts.length > 0 || results.length > 0 || (gitCalls > 0 && !!options.gitError),
-  );
+  if (options.plugin !== "outage")
+    await waitFor(
+      () => starts.length > 0 || results.length > 0 || (gitCalls > 0 && !!options.gitError),
+    );
   return {
     runtime,
     starts,
@@ -209,6 +216,21 @@ test("a plugin network fault reports a retryable runner failure without asking f
     expect(f.results[0]!.errorMessage).toContain("Retry");
     expect(f.results[0]!.errorMessage).not.toMatch(/Sign in|private|worker output/);
     expect(f.starts).toEqual([]);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a launch that can't reach Paws for its sign-in waits and starts later", async () => {
+  const f = await fixture({ plugin: "outage" });
+  try {
+    await waitFor(async () => {
+      await f.runtime.tick();
+      return f.starts.length > 0 || f.results.length > 0;
+    });
+    expect(f.starts).toHaveLength(1);
+    expect(f.results).toEqual([]);
+    expect(f.errors).toEqual([SIGN_IN_RETRY, SIGN_IN_RETRY]);
   } finally {
     await f.cleanup();
   }
