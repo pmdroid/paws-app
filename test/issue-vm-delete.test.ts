@@ -10,6 +10,7 @@ import {
   type Db,
   type IssueVm,
   type IssueVmProvider,
+  type IssueVmSpec,
   type Q,
 } from "../src/db";
 import {
@@ -86,7 +87,9 @@ const place = (
   provider: IssueVmProvider = "host",
   packages: string[] = [],
   create = true,
-  extra: { probeAgent?: string; resources?: { cpus: number; memory_gb: number } } = {},
+  extra: Pick<IssueVmSpec, "probeAgent" | "probeProfiles"> & {
+    resources?: { cpus: number; memory_gb: number };
+  } = {},
 ) =>
   db.transaction((q) =>
     issueVmPlacementSteps(q, {
@@ -104,6 +107,7 @@ const place = (
       },
       create,
       ...(extra.probeAgent ? { probeAgent: extra.probeAgent } : {}),
+      ...(extra.probeProfiles ? { probeProfiles: extra.probeProfiles } : {}),
     }),
   );
 
@@ -170,12 +174,14 @@ test.each(
     const w = await world();
     await seedSettings(w.db, `[issue_vm]\nper_member = ${limit}\nworkspace_max = ${limit}\n`);
     await setState(w.db, "running");
-    await place(w, "PAS-1", "owner", provider, ["jq"], true, hint ? { probeAgent: "claude" } : {});
+    const hints = (agent: string) =>
+      hint ? { probeAgent: agent, probeProfiles: [{ agent, model: null }] } : {};
+    await place(w, "PAS-1", "owner", provider, ["jq"], true, hints("claude"));
     await w.sweep();
     const [vm] = await vms(w.db);
     expect(vm).toMatchObject({
       state: "awake",
-      spec: { packages: ["jq"], ...(hint ? { probeAgent: "claude" } : {}) },
+      spec: { packages: ["jq"], ...hints("claude") },
     });
     await w.db.run((q) => setIssueVmRunnerSteps(q, { id: vm!.id, runnerId: "vm-runner" }));
     await seed(
@@ -188,7 +194,7 @@ test.each(
     await insertWorkItem(w.db, "PAS-2");
     w.clock.t += MINUTE;
 
-    const probe = hint ? { probeAgent: "codex" } : {};
+    const probe = hints("codex");
     expect(await place(w, "PAS-2", "owner", provider, ["jq"], false, probe)).toEqual({
       prepare: true,
     });
@@ -208,7 +214,7 @@ test.each(
       memoryGb: vm!.spec!.memoryGb,
       diskGb: vm!.spec!.diskGb,
       packages: ["jq"],
-      ...(hint ? { probeAgent: "codex" } : {}),
+      ...probe,
     });
     await w.sweep();
     expect(ops(w)).toEqual([`create:${vm!.id}`, `sleep:${vm!.id}`, `wake:${vm!.id}`]);

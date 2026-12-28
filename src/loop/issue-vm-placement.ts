@@ -9,11 +9,13 @@ import {
   latestItemIssueVmSteps,
   missingModelOptions,
   modelsNotProbedReason,
+  pendingRestartHandoffSteps,
   pluginAgentLabel,
   runnerVerdictsMissing,
   runnerVerdictsOnly,
   type ItemRunnerVerdicts,
   type ItemRunnerVerdictsOutcome,
+  type ProbeProfile,
   type Q,
   type Steps,
   type WorkItemRecord,
@@ -123,13 +125,13 @@ export function* placeAndReportIssueVmSteps(
   const now = state.now();
   const item = yield* getWorkItemSteps(q, itemId);
   if (yield* itemAgentWaitSteps(q, itemId)) return null;
-  const probeAgent =
+  const profiles =
     item && options?.create !== false && !hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId))
-      ? (yield* state.admissionProfilesSteps(q, item, loadSettings(state.options.pawsRoot)))
-          ?.implementer.agent
-      : undefined;
+      ? yield* state.admissionProfilesSteps(q, item, loadSettings(state.options.pawsRoot))
+      : null;
   const placement = yield* state.options.issueVm!(q, itemId, now, {
-    probeAgent,
+    probeAgent: profiles?.implementer.agent,
+    probeProfiles: profiles ? yield* probeProfilesSteps(state, q, itemId, profiles) : undefined,
     ...options,
     ...(item?.brief?.issueVmIntake
       ? { repository: state.repositoryAdmissions.get(itemId)?.repository ?? null }
@@ -138,6 +140,32 @@ export function* placeAndReportIssueVmSteps(
   if (placement && options?.create !== false)
     yield* reportIssueVmPhaseSteps(q, itemId, now, "wait" in placement ? placement.wait : null);
   return placement;
+}
+
+/* Why: Until the item's VM has a runner, no runner can confirm the repository's profiles and the
+ * defaults stand in for them. The VM therefore probes for both, the repository's profile first.
+ */
+function* probeProfilesSteps(
+  state: IssueVmPlacementState,
+  q: Q,
+  itemId: string,
+  profiles: AgentProfiles,
+): Steps<ProbeProfile[]> {
+  const file = state.repositoryAdmissions.get(itemId)?.file;
+  const asked = file?.error === undefined ? file?.agents : undefined;
+  const { recoveryAgent } = yield* pendingRestartHandoffSteps(q, itemId);
+  return [
+    recoveryAgent ? undefined : asked?.implementer,
+    profiles.implementer,
+    asked?.reviewer,
+    profiles.reviewer,
+  ]
+    .filter((profile) => profile !== undefined)
+    .map(({ agent, model, effort }) => ({
+      agent,
+      model,
+      ...(effort === undefined ? {} : { effort }),
+    }));
 }
 
 export function* itemRunnersSteps(

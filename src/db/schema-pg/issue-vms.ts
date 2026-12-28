@@ -24,7 +24,11 @@ export type IssueVmSpec = {
   diskGb: number | null;
   packages: string[];
   probeAgent?: string;
+  probeProfiles?: ProbeProfile[];
 };
+
+/* Invariant: A list of these has the implementer first. */
+export type ProbeProfile = { agent: string; model: string | null; effort?: string };
 
 export type IssueVmProviderProgress = {
   generation: number;
