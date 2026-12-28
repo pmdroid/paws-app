@@ -16,9 +16,12 @@ import {
   holdForRunnerSetup,
   getWorkItem,
   insertQueuedItem,
+  insertRun,
   listOutbox,
   putWorkspaceUser,
   recordLinearInstallation,
+  saveRunProfileSteps,
+  setCurrentRun,
   syncWorkspaceMember,
   enqueueJob,
   enqueueRunnerSetupCheck,
@@ -763,6 +766,42 @@ test("work held for a provider's key starts with a plan login once paws.yaml dro
     await work.recheck();
     expect(await work.hold()).toMatchObject({ agent: "claude", provider: "north" });
     work.file.readable = true;
+    await work.recheck();
+    await work.recheck();
+    expect(await work.hold()).toBeNull();
+    expect(await work.asked()).toHaveLength(1);
+  } finally {
+    await work.close();
+  }
+});
+
+test("work whose run already started keeps waiting for that run's key when paws.yaml changes", async () => {
+  const work = await heldForSignIn(NORTH);
+  try {
+    const { db, clock, users } = work;
+    const now = clock.now();
+    const run = await insertRun(db, { itemId: "mine", agent: "claude", status: "lost", now });
+    const { implementer, reviewer } = work.file;
+    await db.run((q) =>
+      saveRunProfileSteps(q, run.id, { profiles: { implementer, reviewer } }, now),
+    );
+    await setCurrentRun(db, "mine", run.id);
+    await holdForRunnerSetup(db, {
+      itemId: "mine",
+      ownerUserId: users.me!,
+      reason: "no-agent-account",
+      agent: "claude",
+      provider: "north",
+      runId: run.id,
+      now,
+    });
+    await work.claude({ enabled: 1 });
+    work.file.implementer = PLAN;
+    await work.recheck();
+    await work.recheck();
+    expect(await work.hold()).toMatchObject({ provider: "north", runId: run.id });
+    expect(await work.asked()).toHaveLength(1);
+    await work.claude({ auth: "api_key", signInMethod: "north" });
     await work.recheck();
     await work.recheck();
     expect(await work.hold()).toBeNull();

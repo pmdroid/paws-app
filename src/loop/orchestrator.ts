@@ -144,6 +144,7 @@ import {
   loseActiveItemRunsSteps,
   getRunSteps,
   markRunSteps,
+  runnerSetupKeepsRunSteps,
   takeRunnerSetupResumeSteps,
   insertRunSteps,
   carryConnectionReadsSteps,
@@ -9886,7 +9887,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const { recoveryAgent } = yield* pendingRestartHandoffSteps(q, item.id);
     const current = item.currentRunId ? yield* getRunSteps(q, item.currentRunId) : null;
     const saved =
-      current && (current.status === "active" || current.status === "ended")
+      current &&
+      (current.status === "active" ||
+        current.status === "ended" ||
+        (current.status === "lost" && (yield* runnerSetupKeepsRunSteps(q, item.id, current.id))))
         ? yield* this.profileSnapshotSteps(q, current.id)
         : null;
     const entry =

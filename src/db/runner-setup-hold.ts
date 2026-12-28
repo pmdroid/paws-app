@@ -139,6 +139,19 @@ export function* releaseRunnerSetupHoldSteps(q: Q, itemId: string, now?: number)
   return true;
 }
 
+// Why: The run that a hold stopped goes on once the hold ends, so its agents and providers still count.
+export function* runnerSetupKeepsRunSteps(q: Q, itemId: string, runId: string): Steps<boolean> {
+  const { runnerSetupResume } = q.t;
+  if ((yield* getRunnerSetupHoldSteps(q, itemId))?.runId === runId) return true;
+  const row = yield* q.one(
+    q.orm
+      .select({ runId: runnerSetupResume.runId })
+      .from(runnerSetupResume)
+      .where(eq(runnerSetupResume.itemId, itemId)),
+  );
+  return row?.runId === runId;
+}
+
 export function* takeRunnerSetupResumeSteps(q: Q, itemId: string, runId: string): Steps<boolean> {
   const { runnerSetupResume } = q.t;
   const row = yield* q.one(
