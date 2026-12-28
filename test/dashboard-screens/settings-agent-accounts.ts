@@ -129,9 +129,8 @@ export default [
     name: "settings-agent-accounts-browser",
     widths: [1440, 390],
     act: async (page) => {
-      await manage("Shared")(page);
-      await page.locator('.acct-panel [data-account-action="browser"]').click();
-      await page.locator("[data-browser-sign-in]").waitFor();
+      await page.getByRole("button", { name: "Sign in with Google AI plan" }).click();
+      await page.getByRole("button", { name: "I accept for this account" }).waitFor();
     },
     api: api([plan, account("A6", "opencode", "Shared", { credential: null })]),
   },
