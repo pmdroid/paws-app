@@ -116,3 +116,12 @@ test("a provider's key row takes its words from the provider's plugin", () => {
   const gone = render([], { providers: [{ ...provider, key: null, agents: ["Claude"] }] });
   expect(gone.querySelector("[data-providers]")?.textContent).toContain("North");
 });
+
+test("an account whose agent isn't installed is still listed and can only be removed", () => {
+  const page = render([account("A1", "gone-agent")]);
+  const row = page.querySelector('[data-account-id="A1"]')!;
+  expect(row.textContent).toContain("Agent not installed");
+  expect([...row.querySelectorAll("button")].map((button) => button.dataset.accountAction)).toEqual(
+    ["remove"],
+  );
+});

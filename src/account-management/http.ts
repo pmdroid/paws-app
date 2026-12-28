@@ -23,11 +23,7 @@ import {
   type Db,
 } from "../db";
 import { journal, journalCaught } from "../journal";
-import {
-  agentCredentialAuth,
-  readAgentCredentialSteps,
-  writeAgentCredentialSteps,
-} from "../credentials";
+import { readAgentCredentialSteps, writeAgentCredentialSteps } from "../credentials";
 import { RunnerAgentIdSchema, type RunnerAgentSignIn } from "../runner-protocol";
 import { agentSignIn, type AgentProvider, type InferenceProvider } from "../plugins";
 import {
@@ -223,7 +219,6 @@ export function createAccountManagement(
             )
               return account;
             const files: { path: string; data: string }[] = JSON.parse(stored.blob);
-            if (agentCredentialAuth(files) === "api_key") return account;
             // Security: A plugin may have been switched off while waiting for the credential.
             if (!installed()) return unavailable();
             let provider: AgentProvider;

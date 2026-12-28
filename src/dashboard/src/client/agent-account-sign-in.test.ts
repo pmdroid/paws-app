@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import { bundledAgents } from "../../../../test/installed-agents-fixture";
 import { waitFor } from "../../../../test/wait-for";
 import { createAgentAccountSettings, type CentralAccount } from "./agent-account-settings";
+import type { ProviderKey } from "./provider-keys";
 import { unmountReactRoots } from "./react-roots";
 import { settleReactWork } from "./settle-react";
 
@@ -24,10 +25,12 @@ let root: HTMLElement;
 let accounts: CentralAccount[];
 let sent: string[];
 let refuse: boolean;
+let providers: ProviderKey[];
+let answers: Record<string, () => Response>;
 
-const account = (id: string): CentralAccount => ({
+const account = (id: string, agent = "claude"): CentralAccount => ({
   id,
-  agent: "claude",
+  agent,
   extraUsage: false,
   signingIn: false,
   credential: null,
@@ -45,14 +48,18 @@ beforeEach(async () => {
   accounts = [];
   sent = [];
   refuse = false;
+  providers = [];
+  answers = {};
   globalThis.fetch = (async ({ pathname }: URL, init: RequestInit) => {
     const error = (message: string, status: number) =>
       Response.json({ error: message }, { status });
     if (pathname === "/api/agents") return Response.json({ admin: true, agents: bundledAgents });
     if (pathname === "/api/auth/session") return Response.json({ userId: "user-1" });
     if (pathname === "/api/runners") return Response.json({ runners: [] });
-    if (init.method === "GET") return Response.json({ canManage: true, accounts });
+    if (init.method === "GET") return Response.json({ canManage: true, accounts, providers });
     sent.push(`${init.method} ${pathname} ${String(init.body)}`);
+    const answer = answers[pathname];
+    if (answer) return answer();
     if (init.method === "POST") {
       if (accounts.length) return error("This member already has a Claude account.", 409);
       accounts = [account("A1")];
@@ -102,4 +109,49 @@ test("an account another tab added is used on the next try", async () => {
     `POST ${ACCOUNTS} {"agent":"claude"}`,
     `PUT ${ACCOUNTS}/A9/token {"token":"second"}`,
   ]);
+});
+
+async function mountAgain(ready: string) {
+  root.remove();
+  root = document.body.appendChild(document.createElement("div"));
+  createAgentAccountSettings().mount(root, "http://127.0.0.1:8787");
+  await waitFor(() => root.querySelector(ready) !== null);
+}
+
+test("a key for a provider that was removed meanwhile says why it wasn't saved", async () => {
+  const north = { name: "north", label: "North", saved: false, state: "missing" as const };
+  providers = [{ ...north, key: null, agents: ["Claude"] }];
+  await mountAgain('[data-provider-key="north"]');
+  answers[`${ACCOUNTS}/provider-keys/north`] = () => {
+    providers = [];
+    return Response.json({ error: "This provider isn't installed." }, { status: 404 });
+  };
+  const form = root.querySelector<HTMLFormElement>('[data-provider-key="north"]')!;
+  form.querySelector("input")!.value = "key";
+  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  await waitFor(() => (root.textContent ?? "").includes("This provider isn't installed."));
+  expect(root.querySelector('[data-provider-key="north"]')).toBeNull();
+});
+
+async function browserSignIn(changed: Partial<CentralAccount>, ready: string) {
+  accounts = [account("A2", "opencode")];
+  const button = '[data-sign-in-options="opencode"] [data-account-action="browser"]';
+  await mountAgain(button);
+  answers[`${ACCOUNTS}/A2/browser-sign-in`] = () =>
+    Response.json({ url: "https://north.example/authorize" });
+  accounts = [{ ...accounts[0]!, ...changed }];
+  root
+    .querySelector(button)!
+    .dispatchEvent(new Event("click", { bubbles: true, cancelable: true }));
+  await waitFor(() => root.querySelector(ready) !== null);
+}
+
+test("terms accepted in another tab don't have to be accepted again", async () => {
+  await browserSignIn({ noticeAccepted: true }, "[data-sign-in-link]");
+  expect(sent).toEqual([`POST ${ACCOUNTS}/A2/browser-sign-in undefined`]);
+});
+
+test("an account another tab signed in to isn't signed in to a second time", async () => {
+  await browserSignIn({ credential: { refreshedAt: 1, runner: null } }, "[data-account-manage]");
+  expect(sent).toEqual([]);
 });

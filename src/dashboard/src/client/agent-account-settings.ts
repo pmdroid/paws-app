@@ -420,7 +420,8 @@ export function createAgentAccountSettings(): {
           journalCaught(failed, "agent-account-settings.run.load", null),
         );
       const drawn =
-        id?.startsWith(providerKeyInput("")) || view.accounts?.some((account) => account.id === id);
+        view.providers.some(({ name }) => providerKeyInput(name) === id) ||
+        view.accounts?.some((account) => account.id === id);
       if (
         id &&
         drawn &&
@@ -501,9 +502,12 @@ export function createAgentAccountSettings(): {
         "Starting sign-in…",
         async () => {
           const account = await accountFor(agent, id);
-          // Why: The terms may have been accepted in another tab since the list was read.
+          const listed = () => view.accounts?.find((entry) => entry.id === account);
+          const again = Boolean(listed()?.credential);
+          // Why: Another tab may have accepted the terms or signed in since the list was read.
           await load();
-          const added = view.accounts?.find((entry) => entry.id === account);
+          const added = listed();
+          if (added?.credential && !again) return;
           const terms = added && signInOf(added, view, "browser")?.notice;
           const asks = Boolean(terms && !added?.noticeAccepted);
           view.browser = asks ? { id: account, url: null } : null;
