@@ -13,11 +13,8 @@ import {
   runnerAgentBindingsSteps,
   saveRunProfileSteps,
 } from "../src/db";
-import {
-  installedPluginChecks,
-  startInstalledPlugins,
-  takeOwnAgents,
-} from "../src/plugin-packages";
+import { startInstalledPlugins, takeOwnAgents } from "../src/plugin-packages";
+import { groupPluginChecks, runningPlugins } from "../src/doctor";
 import { commandAgentPackage, verifyRunnerCommand } from "../src/runner-protocol";
 import { createRunnerWork, createRunnerWorkHttp, providerProgramPin } from "../src/runner-work";
 import { installPackagedPlugin } from "./packaged-plugin";
@@ -59,9 +56,11 @@ test("an installed Claude, Codex or OpenCode plugin starts the copy its runner c
   for (const start of ["first", "again"]) {
     const started = await startInstalledPlugins({ store: store.db, folder, off: false });
     const installed = takeOwnAgents(started, ownAgents());
-    expect(installedPluginChecks(installed).map(({ detail }) => detail)).toEqual(
-      AGENTS.map(() => "Version 1.1.0 is running."),
-    );
+    expect(
+      groupPluginChecks({ rows: [], plugins: runningPlugins(installed.starts) }).map(
+        ({ detail }) => detail,
+      ),
+    ).toEqual(AGENTS.map(() => "Version 1.1.0 is running."));
     expect(started.agentProviders.map(({ program }) => program?.agent).toSorted()).toEqual([
       ...AGENTS,
     ]);

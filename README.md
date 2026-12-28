@@ -9,7 +9,7 @@ Paws picks up issues you delegate in Linear or start from its dashboard, runs co
 
 To sign in with Linear instead of GitHub, configure [workspace access](docs/workspace-access.md) with `PAWS_SIGN_IN=linear`. To send work events to another service, configure [workspace webhooks](docs/workspace-webhooks.md).
 
-Workspace › Integrations lists the prerequisite checks under Prerequisites. Paws starts work once they pass.
+Workspace › Integrations lists the prerequisite checks under Prerequisites: Paws' own checks first, then a section for each installed plugin with that plugin's own checks, its version and a link to its settings. A plugin that isn't installed, or is off for the workspace, shows nothing. Checks that ask GitHub or an issue tracker show their answer from the last five minutes; **Check again** asks again. Paws starts work once they pass.
 
 ## Install the control plane from the package
 

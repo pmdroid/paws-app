@@ -198,6 +198,8 @@ import {
   takeOverGoneRuns,
   enqueueRunnerSetupChecks,
   failedWorkspaceKeysSteps,
+  vmProviderChecksSteps,
+  workspacePluginSwitchesSteps,
   githubBlobCache,
   leftoverMachinesSteps,
   postgresDb,
@@ -218,7 +220,17 @@ import {
   recordQueueDepths,
   setGauge,
 } from "./metrics";
-import { doctorChecks, realProbe, withSourceChecks } from "./doctor";
+import {
+  checkStoredAt,
+  createPluginCheckCache,
+  doctorChecks,
+  groupPluginChecks,
+  realProbe,
+  runningPlugins,
+  storedPluginCheckRows,
+  withSourceChecks,
+  type DoctorCheck,
+} from "./doctor";
 import {
   runSettingsOf,
   vmKeyOf,
@@ -234,7 +246,6 @@ import {
   createNpmRegistry,
   createPluginPackages,
   handlePluginPackages,
-  installedPluginChecks,
   takeOwnAgents,
   missingStage,
   movedPluginChecks,
@@ -1715,6 +1726,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       journalCaught(caughtError1, "index.startPaws", null);
       return undefined;
     });
+  const doctorCache = createPluginCheckCache();
   const vmProviderChecks = createVmProviderChecks({
     networkRevision: networks.revision,
     db: store,
@@ -2296,18 +2308,36 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         };
       },
       doctor: async (scope) => {
-        let sourceChecks: { name: string; ok: boolean; detail: string; fix?: string }[] = [];
+        const workspaceId = scope?.workspaceId ?? null;
+        const fresh = scope?.fresh === true;
+        const checkedAt = new Map<string, number>();
+        let sourceChecks: DoctorCheck[] = [];
         try {
-          sourceChecks = (await issueSources.health(scope?.workspaceId ?? null)).map((row) => ({
+          const { value, at } = await doctorCache.read(`sources:${workspaceId}`, fresh, () =>
+            issueSources.health(workspaceId),
+          );
+          checkedAt.set("issue-provider", at);
+          sourceChecks = value.map((row) => ({
             name: row.label,
+            owner: `issue-provider:${row.source}`,
             ok: row.ok,
             detail: row.detail ?? (row.ok ? "ok" : "needs attention"),
+            ...(row.level === "warn" ? { warn: true } : row.level === "note" ? { note: true } : {}),
             ...(row.fix === null ? {} : { fix: row.fix }),
           }));
         } catch (error) {
           journalCaught(error, "index.doctor.issueSources", null);
         }
-        const pluginChecks = installedPluginChecks(installedPlugins);
+        const stored = await store.run((q) => vmProviderChecksSteps(q));
+        for (const [id, at] of checkStoredAt(stored)) checkedAt.set(id, at);
+        const storedRows = storedPluginCheckRows(stored);
+        const storedNames = new Set(stored.map(({ name }) => name));
+        const plugins = runningPlugins(installedPlugins.starts);
+        const off = new Set(
+          workspaceId === null
+            ? []
+            : (await store.run((q) => workspacePluginSwitchesSteps(q, workspaceId))).off,
+        );
         const movedChecks = movedPluginChecks(await pluginPackages.moved(scope?.workspaceId));
         const failedKeys = await store.run((q) =>
           failedWorkspaceKeysSteps(q, scope?.workspaceId ?? undefined),
@@ -2332,34 +2362,47 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ...movedChecks,
           ...pluginsOffChecks(installedPlugins, await pluginPackages.list()),
         ];
-        const codeHostHealth = (chosen: readonly string[]) =>
-          codeHostChecks(codeHost && { plugin: codeHost, context: hostContext }, {
-            workspaceId: scope?.workspaceId ?? null,
-            repositories: chosen,
-          });
+        const codeHostHealth = async (chosen: readonly string[]) => {
+          const { value, at } = await doctorCache.read(
+            `code-host:${workspaceId}:${chosen.join(",")}`,
+            fresh,
+            () =>
+              codeHostChecks(codeHost && { plugin: codeHost, context: hostContext }, {
+                workspaceId,
+                repositories: chosen,
+              }),
+          );
+          checkedAt.set("code-host", at);
+          return value;
+        };
+        const grouped = (rows: readonly DoctorCheck[]) =>
+          groupPluginChecks({ rows, plugins, off, checkedAt });
         return realProbe(envSource, store, repositoryReader, codeHostHealth).then(
-          async (probe) => [
-            ...withSourceChecks(
-              [
-                ...doctorChecks(probe, {
-                  deployLagUnavailable: await deployLagUnavailable(deployLag),
-                }),
-                ...keyChecks,
-                ...pluginChecks,
-              ],
-              sourceChecks,
+          async (probe) =>
+            grouped(
+              withSourceChecks(
+                [
+                  // Why: A provider's own key check says more than a key file that is there.
+                  ...doctorChecks(probe, {
+                    deployLagUnavailable: await deployLagUnavailable(deployLag),
+                  }).filter((row) => !(row.ok && storedNames.has(row.name))),
+                  ...keyChecks,
+                  ...storedRows,
+                ],
+                sourceChecks,
+              ),
             ),
-          ],
-          (error: unknown) => [
-            {
-              name: "doctor",
-              ok: false,
-              detail: error instanceof Error ? error.message : String(error),
-            },
-            ...keyChecks,
-            ...pluginChecks,
-            ...sourceChecks,
-          ],
+          (error: unknown) =>
+            grouped([
+              {
+                name: "doctor",
+                ok: false,
+                detail: error instanceof Error ? error.message : String(error),
+              },
+              ...keyChecks,
+              ...storedRows,
+              ...sourceChecks,
+            ]),
         );
       },
       vmPluginCatalogue: () => {
@@ -2592,6 +2635,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               }
             : {}),
           checks: new Map([...extensions.checks, ...(options?.pluginChecks ?? [])]),
+          saved: () => doctorCache.forget(),
         },
         readRunValues: async (identifier, workspaceId) =>
           (await orchestrator?.readRunValues(identifier, workspaceId)) ?? null,

@@ -48,7 +48,14 @@ import {
 const LOAD_TIMEOUT_MS = 10_000;
 
 /* Why: A file can be rebuilt with the same version, so the checksum says which build was started. */
-export type PluginStart = Readonly<{ version: string; sha256: string; problem: string | null }>;
+export type PluginStart = Readonly<{
+  version: string;
+  sha256: string;
+  problem: string | null;
+  kind: string;
+  pluginId: string;
+  label: string;
+}>;
 type InstalledStage = Readonly<{ plugin: StagePlugin<StageNeed>; displayName: string }>;
 export type InstalledPlugins = Readonly<{
   off: boolean;
@@ -169,6 +176,8 @@ export async function startInstalledPlugins(options: {
       b.installedAt - a.installedAt,
   );
   for (const { package: name, version, pluginId, ...listed } of rows) {
+    const label = labelOf(listed.manifest, name);
+    const about = { kind: listed.kind, pluginId, label };
     const tried = starts.get(name) ?? [];
     if (tried.some(({ problem }) => problem === null)) continue;
     starts.set(name, tried);
@@ -240,7 +249,7 @@ export async function startInstalledPlugins(options: {
           throw new PluginPackageError("This Paws can't use this version of GitHub.");
         result.codeHost = plugin as CodeHostPlugin;
       } else throw new PluginPackageError("Paws can't run plugins of this kind yet.");
-      tried.push({ version, sha256, problem: null });
+      tried.push({ version, sha256, problem: null, ...about });
       journal(`plugin started: ${name}@${version}`);
       await store.run((q) => deleteOlderPluginPackagesSteps(q, name, row.installedAt));
     } catch (error) {
@@ -248,6 +257,7 @@ export async function startInstalledPlugins(options: {
       tried.push({
         version,
         sha256,
+        ...about,
         problem:
           error instanceof PluginPackageError ? error.message : "The plugin failed to start.",
       });
@@ -436,12 +446,7 @@ export function pluginsOffChecks(
   ];
 }
 
-export function installedPluginChecks(installed: InstalledPlugins) {
-  return [...installed.starts].flatMap(([name, tried]) =>
-    tried.map(({ version, problem }) => ({
-      name: `Plugin ${name}`,
-      ok: problem === null,
-      detail: `Version ${version}${problem === null ? " is running." : `: ${problem}`}`,
-    })),
-  );
+function labelOf(manifest: unknown, name: string): string {
+  const label = (manifest as Partial<PluginManifest> | null)?.label;
+  return typeof label === "string" && label.trim() !== "" ? label : name;
 }

@@ -2,22 +2,61 @@ import { SCREEN_NOW, statusApi, type Screen } from "./screen";
 
 const now = Date.parse(SCREEN_NOW);
 
+const LINEAR = {
+  id: "issue-provider:linear",
+  label: "Linear",
+  version: "0.1.0",
+  checkedAt: now - 120_000,
+};
+const GITHUB = {
+  id: "code-host:github",
+  label: "GitHub",
+  version: "0.1.0",
+  checkedAt: now - 120_000,
+};
+const TAILSCALE = {
+  id: "network:tailscale",
+  label: "Tailscale",
+  version: "0.1.0",
+  checkedAt: now - 3_600_000,
+};
 const PASSING = [
   { name: "git", ok: true, detail: "/usr/bin/git" },
   { name: "bun", ok: true, detail: "1.4.4" },
   { name: "home", ok: true, detail: "/home/paws/.paws" },
-  { name: "linear-client", ok: true, detail: "OAuth client from settings" },
-  { name: "linear-webhook", ok: true, detail: "secret configured (settings)" },
-  { name: "github-app", ok: true, detail: "app 123456" },
   { name: "repository", ok: true, detail: "acme/platform, acme/web" },
   { name: "public-url", ok: true, detail: "https://paws.example.com" },
-  { name: "tailscale-authkey", ok: true, note: true, detail: "the key expires in 6 days" },
+  { name: "linear-client", ok: true, detail: "OAuth client from settings", plugin: LINEAR },
+  {
+    name: "linear-scopes",
+    ok: true,
+    detail: "read, write, app:assignable, app:mentionable",
+    plugin: LINEAR,
+  },
+  { name: "linear-webhook", ok: true, detail: "secret configured (settings)", plugin: LINEAR },
+  { name: "github-app", ok: true, detail: "app 123456", plugin: GITHUB },
+  {
+    name: "tailscale-check",
+    label: "Setup check",
+    ok: true,
+    detail: "The OAuth client works.",
+    plugin: TAILSCALE,
+  },
+  {
+    name: "tailscale-tag_owners",
+    label: "Tag owners",
+    ok: true,
+    warn: true,
+    detail: "tag:paws-runner has no owner in the tailnet policy.",
+    plugin: TAILSCALE,
+  },
 ];
 const WEBHOOK_MISSING = {
   name: "github-webhook",
   ok: false,
   detail: "no signed GitHub webhook delivery has arrived",
   fix: "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with GITHUB_WEBHOOK_SECRET and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
+  plugin: GITHUB,
 };
 
 const jira = {
@@ -127,13 +166,19 @@ const local = {
     checks: [
       ...PASSING.slice(0, 3),
       { name: "workspace", ok: true, detail: "Paws" },
-      { name: "linear-client", ok: true, detail: "OAuth client configured (settings)" },
-      { name: "linear-webhook", ok: true, detail: "secret configured (settings)" },
+      {
+        name: "linear-client",
+        ok: true,
+        detail: "OAuth client configured (settings)",
+        plugin: LINEAR,
+      },
+      { name: "linear-webhook", ok: true, detail: "secret configured (settings)", plugin: LINEAR },
       {
         name: "github",
         ok: true,
         note: true,
         detail: "not connected; connect it in Settings › Integrations if you use it",
+        plugin: GITHUB,
       },
     ],
   },

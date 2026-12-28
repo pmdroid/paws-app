@@ -307,24 +307,18 @@ test("code work without a repository is refused with the sentence New work shows
   expect((await revise({ mode: "code" })).status).toBe(200);
 }, 60_000);
 
-test("Doctor passes on an empty local Paws and names Linear and GitHub as not connected", async () => {
+test("Doctor passes on an empty local Paws and shows no row for plugins that aren't installed", async () => {
   const { read } = await started(localEnv(await migratedHome()));
   const { checks } = (await read("/api/settings/doctor")).body as {
-    checks: { name: string; ok: boolean; note?: true; detail: string }[];
+    checks: { name: string; ok: boolean; note?: true; detail: string; plugin?: unknown }[];
   };
   // Why: Whether the agent programs are installed depends on the computer that runs this test.
   const failing = checks.filter((check) => !check.ok && !check.name.endsWith("-acp"));
   expect(failing).toEqual([]);
-  for (const [name, detail] of [
-    ["linear", "not connected; connect it in Settings › Integrations if you use it"],
-    ["github", "not connected; connect it in Settings › Integrations if you use it"],
-  ])
-    expect(checks.find((check) => check.name === name)).toEqual({
-      name: name!,
-      ok: true,
-      note: true,
-      detail: detail!,
-    });
+  const names = checks.map((check) => check.name);
+  for (const name of ["linear", "github", "github-webhook", "deploy-lag", "code-host"])
+    expect(names).not.toContain(name);
+  expect(checks.filter((check) => check.plugin !== undefined)).toEqual([]);
 }, 60_000);
 
 test("a runner joins a local Paws that has no GitHub App and no public address", async () => {

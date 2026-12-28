@@ -168,9 +168,9 @@ test("Paws starts without the packages of plugins in use, names each one, and go
   // Why: This home has no GitHub plugin, which GitHub Issues works through.
   expect(
     (await installed.failing())
-      .filter(({ name }) => name.startsWith("Plugin "))
+      .filter(({ name }) => name.startsWith("plugin:"))
       .map(({ name, detail }) => `${name}: ${detail}`),
-  ).toEqual([expect.stringMatching(/plugin-github-issues: .*needs the GitHub plugin/)]);
+  ).toEqual([expect.stringMatching(/github-issues: .*needs the GitHub plugin/)]);
   expect((await installed.failing()).map(({ detail }) => detail).join("\n")).not.toContain(
     "no longer ships",
   );

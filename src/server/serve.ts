@@ -282,7 +282,10 @@ export type ServerOptions = {
   ) => Promise<Response>;
   vmProviderChecks?: VmProviderCheckService;
   vmPluginCatalogue?: VmPluginCatalogue;
-  doctor?: (scope?: { workspaceId: string | null }) => Promise<readonly DoctorCheck[]>;
+  doctor?: (scope?: {
+    workspaceId: string | null;
+    fresh?: boolean;
+  }) => Promise<readonly DoctorCheck[]>;
   deployLag?: DeployLagCheck;
   /* Invariant: What an admin must do before Linear works again. */
   linearAlerts?: () => Promise<Alert[]>;
@@ -1430,7 +1433,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     if (principal !== undefined && !isWorkspaceAdmin(principal.role))
       return Response.json({ error: "Workspace admin required." }, { status: 403 });
     return Response.json({
-      checks: await secrets.doctor({ workspaceId: principal?.workspaceId ?? null }),
+      checks: await secrets.doctor({
+        workspaceId: principal?.workspaceId ?? null,
+        fresh: new URL(request.url).searchParams.get("fresh") === "1",
+      }),
     });
   }
   if (secrets.linearMissing && LINEAR_SETTINGS_PATHS.includes(path))

@@ -26,6 +26,21 @@ export type DoctorCheck = {
   detail: string;
   fix?: string;
   note?: boolean;
+  /* Invariant: A warning passes, like a note, but the page shows it beside the problems. */
+  warn?: boolean;
+  /* Why: The plugin a row belongs to: a plugin ID such as "code-host:github", or a kind for the one
+   * installed plugin of that kind. A row whose plugin isn't installed doesn't show. Without it the
+   * row's name decides, and a name that names no installed plugin is Paws' own.
+   */
+  owner?: string;
+  plugin?: DoctorPlugin;
+};
+
+export type DoctorPlugin = {
+  id: string;
+  label: string;
+  version: string;
+  checkedAt: number | null;
 };
 
 export type DoctorContext = {
@@ -56,6 +71,7 @@ const FIX = {
   closeout: "Fix .agents/closeout.yaml on origin/main.",
   pawsConfig: "Add a valid .agents/paws.yaml on origin/main (at least `version: 1`)",
   repo: "Connect GitHub and choose repositories in workspace settings.",
+  codeHost: "Install the GitHub plugin under Workspace › Plugins, then restart Paws.",
   publicUrl: "Set PAWS_PUBLIC_URL to the public https origin.",
   githubApp:
     "Set GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_PATH (mode 0600), or save the GitHub App in Workspace > Integrations (docs/github-app.md).",
@@ -99,8 +115,10 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
       checks.push(linearClientCheck(facts.linearClient));
     if (facts.configError !== null)
       checks.push(check("config", false, facts.configError, FIX.config));
-    if (facts.local) checks.push(localWorkspaceCheck(facts), note("linear", SOURCE_NOT_CONNECTED));
-    else if (facts.linearConnected === false) checks.push(standaloneWorkspaceCheck(facts));
+    if (facts.local) {
+      checks.push(localWorkspaceCheck(facts));
+      if (facts.linearInstalled) checks.push(note("linear", SOURCE_NOT_CONNECTED));
+    } else if (facts.linearConnected === false) checks.push(standaloneWorkspaceCheck(facts));
   }
   checks.push(...codeHostRows(probe, facts));
   checks.push(
@@ -109,8 +127,11 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
       ? [note("repository", "no repository yet; questions, files and plans need none")]
       : repositoryChecks(facts)),
   );
-  if (context.deployLagUnavailable)
-    checks.push(note("deploy-lag", `deploy lag can't be checked: ${context.deployLagUnavailable}`));
+  if (context.deployLagUnavailable && facts.codeHost !== null)
+    checks.push({
+      ...note("deploy-lag", `deploy lag can't be checked: ${context.deployLagUnavailable}`),
+      owner: "code-host",
+    });
   if (facts.secrets) checks.push(secretsCheck(facts.secrets), ...secretFileChecks(facts.secrets));
   for (const { id, label, status } of facts.vmKeys ?? []) {
     const fix = `Save a valid ${label} API key on its page under Workspace › Plugins (docs/create-vm.md).`;
@@ -128,10 +149,12 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
       ),
     );
   }
+  // Why: Webhooks only reach the code host plugin, so without it the row says nothing to act on.
   if (
-    facts.webhooks ||
-    (facts.githubWebhookSecret ?? env.githubWebhookSecret !== null) ||
-    facts.githubDelivery
+    facts.codeHost !== null &&
+    (facts.webhooks ||
+      (facts.githubWebhookSecret ?? env.githubWebhookSecret !== null) ||
+      facts.githubDelivery)
   ) {
     const delivery = facts.githubDelivery ?? null;
     if (facts.local && delivery === null)
@@ -168,7 +191,7 @@ export function withSourceChecks(
 export function formatDoctor(checks: readonly DoctorCheck[]): string {
   const lines = ["paws doctor"];
   for (const item of checks) {
-    const label = item.note ? "note" : item.ok ? "ok" : "missing";
+    const label = item.warn ? "warning" : item.note ? "note" : item.ok ? "ok" : "missing";
     lines.push(`${label} ${item.name}: ${item.detail}`);
     if (!item.ok && item.fix) lines.push(`  fix: ${item.fix}`);
   }
@@ -226,14 +249,16 @@ export async function realProbe(
   };
 }
 
-const NO_GITHUB_PLUGIN =
-  "the GitHub plugin (@pmdroid/paws-plugin-github) isn't running, so work on repositories waits; install or update it and restart Paws";
+const NO_CODE_HOST =
+  "no code host plugin is running, so work on these repositories waits; install or update the GitHub plugin (@pmdroid/paws-plugin-github) and restart Paws";
 
+// Invariant: Without a code host plugin the GitHub rows don't show. A chosen repository still needs one, so Paws says so.
 function codeHostRows(probe: DoctorProbe, facts: ProbeFacts): readonly DoctorCheck[] {
+  if (facts.codeHost === null)
+    return facts.repos.length > 0 ? [check("code-host", false, NO_CODE_HOST, FIX.codeHost)] : [];
   const { appId, privateKeyPath } = facts.githubDoctor;
   if (facts.local && appId === null && privateKeyPath === null)
     return [note("github", SOURCE_NOT_CONNECTED)];
-  if (facts.codeHost === null) return [note("github", NO_GITHUB_PLUGIN)];
   const credentials = githubAppCheck(probe, facts.githubDoctor);
   return credentials.ok ? [credentials, ...facts.codeHost] : [credentials];
 }

@@ -10,8 +10,8 @@ import {
   type Db,
 } from "../src/db";
 import { startPaws } from "../src/index";
+import { groupPluginChecks, runningPlugins } from "../src/doctor";
 import {
-  installedPluginChecks,
   takeOwnAgents,
   missingStage,
   pluginSetup,
@@ -25,6 +25,11 @@ import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
+
+const pluginRows = (installed: { starts: Parameters<typeof runningPlugins>[0] }) =>
+  groupPluginChecks({ rows: [], plugins: runningPlugins(installed.starts) }).map(
+    ({ name, ok, detail }) => ({ name, ok, detail }),
+  );
 
 const NOW = Date.UTC(2026, 11, 25);
 const stateOf = (
@@ -177,9 +182,14 @@ test("when a new version fails, the version before it runs and stays stored", as
     state: "failed",
     problem: "The plugin failed to start.",
   });
-  expect(installedPluginChecks(installed)).toEqual([
-    { name: `Plugin ${NAME}`, ok: false, detail: "Version 1.1.0: The plugin failed to start." },
-    { name: `Plugin ${NAME}`, ok: true, detail: "Version 1.0.0 is running." },
+  expect(installed.starts.get(NAME)?.map(({ version, problem }) => ({ version, problem }))).toEqual(
+    [
+      { version: "1.1.0", problem: "The plugin failed to start." },
+      { version: "1.0.0", problem: null },
+    ],
+  );
+  expect(pluginRows(installed)).toEqual([
+    { name: "plugin:issue-provider:acme-tracker", ok: true, detail: "Version 1.0.0 is running." },
   ]);
 });
 
@@ -256,7 +266,7 @@ test("only our own package may carry Claude's, Codex's or OpenCode's ID, and run
   const kept = takeOwnAgents(started);
   expect(kept.ownAgents.map(({ definition }) => definition.name)).toEqual(["claude"]);
   expect(kept.agentProviders.map(({ definition }) => definition.name)).toEqual(["sample-agent"]);
-  const details = installedPluginChecks(kept).map(({ detail }) => detail);
+  const details = pluginRows(kept).map(({ detail }) => detail);
   expect(details).toContain("Version 3.0.0: The plugin failed to start.");
   expect(details).toContain("Version 3.0.0 is running.");
 });
@@ -287,21 +297,21 @@ test("a check runs from its package, and work that needs one that doesn't run is
   const installed = await start();
   expect(installed.stages.map(({ plugin }) => plugin.definition.name)).toEqual(["good"]);
   expect(installed.stages[0]?.displayName).toBe("Acme");
-  expect(installedPluginChecks(installed).filter(({ ok }) => !ok)).toEqual([
+  expect(pluginRows(installed).filter(({ ok }) => !ok)).toEqual([
     {
-      name: "Plugin commands",
+      name: "plugin:stage:commands",
       ok: false,
       detail: "Version 1.0.0: This plugin needs runChecks. Paws can't give a check that yet.",
     },
     {
-      name: "Plugin work",
-      ok: false,
-      detail: "Version 1.0.0: Paws only runs plugins that check finished work.",
-    },
-    {
-      name: "Plugin same",
+      name: "plugin:stage:good",
       ok: false,
       detail: "Version 1.0.0: Another installed plugin has the same ID.",
+    },
+    {
+      name: "plugin:stage:work",
+      ok: false,
+      detail: "Version 1.0.0: Paws only runs plugins that check finished work.",
     },
   ]);
 
@@ -350,7 +360,7 @@ test("Paws starts with an installed sample tracker, and without it when plugins 
   const env = localEnv(home);
   const check = async (
     extra: Record<string, string>,
-    name = "Plugin @acme/paws-sample-tracker",
+    name = "plugin:issue-provider:sample-tracker",
   ) => {
     const paws = await startPaws({ ...env, ...extra });
     try {
@@ -379,7 +389,7 @@ test("Paws starts with an installed agent package", async () => {
     const { request } = await openLocalPaws(paws.server);
     const response = await request("/api/settings/doctor");
     const { checks } = (await response.json()) as { checks: { name: string; detail: string }[] };
-    expect(checks.find(({ name }) => name === "Plugin @pmdroid/paws-plugin-claude")?.detail).toBe(
+    expect(checks.find(({ name }) => name === "plugin:agent-provider:claude")?.detail).toBe(
       "Version 1.1.0 is running.",
     );
   } finally {
@@ -398,7 +408,21 @@ test("a new Paws asks for a coding agent, then for a restart, and then it's read
   expect(setup(empty, [])).toBe("missing");
   expect(setup(empty, [row])).toBe("restart");
   expect(pluginSetup(empty, [row], "vm-provider")).toBe("missing");
-  const failed = new Map([[NAME, [{ version: "1.0.0", sha256: "a", problem: "broken" }]]]);
+  const failed = new Map([
+    [
+      NAME,
+      [
+        {
+          version: "1.0.0",
+          sha256: "a",
+          problem: "broken",
+          kind: "agent-provider",
+          pluginId: NAME,
+          label: NAME,
+        },
+      ],
+    ],
+  ]);
   expect(setup({ ...empty, starts: failed }, [row])).toBe("missing");
   const running = { ...empty, agentProviders: [{} as (typeof empty.agentProviders)[number]] };
   expect(setup(running, [row])).toBe("ready");

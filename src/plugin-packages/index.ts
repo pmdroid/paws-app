@@ -10,7 +10,6 @@ export {
   type RegistryFetch,
 } from "./registry";
 export {
-  installedPluginChecks,
   takeOwnAgents,
   missingStage,
   costExporter,
