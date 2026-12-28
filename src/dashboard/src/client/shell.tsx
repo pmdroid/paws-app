@@ -1,6 +1,6 @@
 import { WorkspaceNavigation, WorkspaceTrail } from "./workspace-navigation";
 import { AGENT_ACCOUNT_SHORTCUTS, agentAccountShortcut } from "./agent-account-shortcuts";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import {
@@ -32,7 +32,9 @@ import {
   ownSettingsPages,
   settingsAreEditable,
   SETTINGS_PAGES,
+  settingsPagesVersion,
   shownSettingsPage,
+  subscribeSettingsPages,
   workspacePages,
 } from "./settings-pages";
 import type { RunnerPresence } from "./runner-presence";
@@ -193,6 +195,7 @@ export function Navigation({
   onNavigate?: () => void;
   flyout?: boolean;
 }) {
+  useSyncExternalStore(subscribeSettingsPages, settingsPagesVersion);
   const pages = workspacePages();
   return (
     <nav aria-label="Main navigation" className="ds-nav">
