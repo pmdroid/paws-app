@@ -23,6 +23,7 @@ export {
   isInferenceAddress,
   type InferenceProtocol,
 } from "./inference-protocol";
+export { MODELS_DEV_URL } from "./models-dev";
 export { fixesLine, publishedPullRequestBody, pullRequestBody } from "./change-text";
 export { isIssueKey, isClosingLine, LINEAR_PROVIDER, type IssueRef } from "./identity";
 export {

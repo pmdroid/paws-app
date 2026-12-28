@@ -1,3 +1,4 @@
+import type { InferenceProtocol } from "../core";
 import type { PluginDefinition, JsonValue } from "./api";
 
 export type AgentCredentialFile = Readonly<{ path: string; data: string }>;
@@ -49,6 +50,12 @@ export interface AgentProvider {
    * spent limit. Without a reader or a reading it stays "included".
    */
   usage?(credential: AgentCredential): Promise<AgentUsageResult>;
+  /* Why: Says which providers' models the agent can use: those that speak one of its formats, the preferred one first. The key of its own maker works in the agent directly. */
+  inference?: Readonly<{
+    ownProvider?: string;
+    protocols: readonly InferenceProtocol[];
+    modelNote?(model: string): string | null;
+  }>;
 }
 
 export type AgentSignIn =

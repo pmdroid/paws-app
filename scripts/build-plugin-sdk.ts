@@ -11,6 +11,8 @@ const TYPES = [
   "sdk",
   "api",
   "agent-api",
+  "inference-api",
+  "maker-provider",
   "extensions",
   "connected-app",
   "vm-api",
@@ -53,8 +55,10 @@ try {
     "brief",
     "code-host-error",
     "commit-identity",
+    "inference-protocol",
     "issue-snapshot",
     "issue-source-rate-limit",
+    "models-dev",
     "repository",
     "repository-access",
     "repository-permission",
@@ -68,7 +72,15 @@ try {
     coreTypes.map((name) => `export * from "./${name}";`).join("\n"),
   );
   cpSync(join(root, "src/git/types.ts"), join(sources, "git.ts"));
-  for (const name of ["api", "code-host-api", "code-host-parts", "repository-host"]) {
+  for (const name of [
+    "api",
+    "agent-api",
+    "inference-api",
+    "maker-provider",
+    "code-host-api",
+    "code-host-parts",
+    "repository-host",
+  ]) {
     const file = join(sources, `${name}.ts`);
     writeFileSync(
       file,

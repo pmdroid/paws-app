@@ -932,6 +932,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...(installedPlugins.extensions ?? []).map(({ definition }) => ({ definition })),
       ...(installedPlugins.networks ?? []).map(({ definition }) => ({ definition })),
       ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
+      ...(installedPlugins.inferenceProviders ?? []).map(({ definition }) => ({ definition })),
       ...((githubSignIn || local) && issueTracker ? [{ definition: issueTracker.definition }] : []),
     ];
     return {
@@ -2387,6 +2388,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           installations: vmPlugins.installations,
           vms: vmPlugins.vms,
           networks: installedPlugins.networks,
+          inferenceProviders: installedPlugins.inferenceProviders,
           forWorkspace,
           githubIssues,
           ...(installedPlugins.extensions?.length
@@ -2571,9 +2573,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           installations: vmPlugins.installations.filter(
             ({ definition }) =>
               runSettingsOf(definition) &&
-              !["network", "event-source", "agent-tool", "secrets-provider"].includes(
-                definition.kind,
-              ),
+              ![
+                "network",
+                "event-source",
+                "agent-tool",
+                "secrets-provider",
+                "inference-provider",
+              ].includes(definition.kind),
           ),
           granted: options?.pluginGrant,
         },

@@ -214,5 +214,6 @@ export function createOpencodeProvider(
       ),
     ],
     defaultSignIn: { subscription: "device", api_key: "api-key" },
+    inference: { protocols: ["openai-chat", "openai-responses", "anthropic-messages"] },
   };
 }

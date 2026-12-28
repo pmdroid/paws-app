@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin adds GitHub, a tracker, a coding agent, a cloud VM provider, an export or a check to Paws. A new Paws has none, and an admin [installs them](#install-our-plugins). Paws needs at least one coding agent before it can work, and GitHub before it can change code and open pull requests.
+A plugin adds GitHub, a tracker, a coding agent, an inference provider, a cloud VM provider, an export or a check to Paws. A new Paws has none, and an admin [installs them](#install-our-plugins). Paws needs at least one coding agent before it can work, and GitHub before it can change code and open pull requests.
 
 A plugin runs inside Paws and can do anything Paws can, including reading its secrets. For a package from npm, Paws checks that a download matches npm's checksum, but not what the code does. For a file, it can't check who made it either. Only install plugins you trust.
 
@@ -21,6 +21,8 @@ A check verifies finished work. It runs once a repository names it in its [Close
 
 Claude, Codex and OpenCode only come from our own packages, `@pmdroid/paws-plugin-claude`, `-codex` and `-opencode`. The package gives Paws the agent's sign-in, models and usage, and names the program that each new issue VM installs. When Paws names agents under **Needs its own package**, one button installs the packages of all the agents you have accounts for. Another plugin can still choose a similar label, so check the package name before you install it.
 
+An inference provider is a service that runs models, such as Anthropic, OpenAI or OpenRouter. An admin can switch each one on or off for the workspace under **Workspace › Plugins**. Coding agents can't use a provider yet: their accounts keep their own sign-ins and API keys.
+
 ## Install our plugins
 
 These plugins have their own packages:
@@ -37,6 +39,9 @@ These plugins have their own packages:
 | Linear            | `packages/plugin-linear`        | `@pmdroid/paws-plugin-linear`        |
 | Jira              | `packages/plugin-jira`          | `@pmdroid/paws-plugin-jira`          |
 | GitHub Issues     | `packages/plugin-github-issues` | `@pmdroid/paws-plugin-github-issues` |
+| Anthropic         | `packages/plugin-anthropic`     | `@pmdroid/paws-plugin-anthropic`     |
+| OpenAI            | `packages/plugin-openai`        | `@pmdroid/paws-plugin-openai`        |
+| OpenRouter        | `packages/plugin-openrouter`    | `@pmdroid/paws-plugin-openrouter`    |
 | 1Password         | `packages/plugin-1password`     | `@pmdroid/paws-plugin-1password`     |
 | MCP servers       | `packages/plugin-mcp`           | `@pmdroid/paws-plugin-mcp`           |
 | Default branch CI | `packages/plugin-ci-main`       | `@pmdroid/paws-plugin-ci-main`       |

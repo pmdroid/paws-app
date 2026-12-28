@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { SUPPORTED_AGENTS } from "../core";
+import { INFERENCE_PROTOCOLS, SUPPORTED_AGENTS } from "../core";
 import { agentTarget, type RunnerPluginAgentTarget } from "../runner-protocol";
 import type { AgentProvider, AgentSignIn } from "./api";
 
@@ -47,6 +47,13 @@ export function validateAgentProvider(provider: AgentProvider) {
     typeof provider.restoresSessions !== "boolean"
   )
     throw new Error(`Incomplete agent provider "${name}".`);
+  const { inference } = provider;
+  if (
+    inference &&
+    (!inference.protocols?.length ||
+      inference.protocols.some((format) => !INFERENCE_PROTOCOLS.includes(format)))
+  )
+    throw new Error(`"${name}" names no format for inference providers that Paws knows.`);
   const ids = new Set<string>();
   for (const method of signIns) {
     if (!/^[a-z][a-z0-9-]{0,63}$/.test(method.id) || ids.has(method.id))

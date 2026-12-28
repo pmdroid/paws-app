@@ -50,6 +50,7 @@ import {
   resolveRunnerAccountSteps,
   type RunnerPlacement,
 } from "../runner-placement";
+import { MODELS_DEV_URL } from "../core";
 import { versionedModel, type AgentProfile } from "../config";
 import {
   GOOGLE_AI_PLAN_MODELS,
@@ -60,7 +61,6 @@ import {
 } from "../runner-protocol";
 import type { z } from "zod";
 import {
-  MODELS_DEV_URL,
   OPENROUTER_MODELS_URL,
   defaultModels,
   modelsDevAdditions,
@@ -424,8 +424,6 @@ export function createRunnerModels(
   }
   return { ...modelCatalog, refresh };
 }
-
-export { MODELS_DEV_URL } from "./defaults";
 
 export function createRunnerModelCatalog(options: CatalogOptions) {
   const { store, secretsDir } = options;

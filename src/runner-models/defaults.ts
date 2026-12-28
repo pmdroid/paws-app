@@ -8,8 +8,6 @@ type DefaultModels = {
   defaultModel: string | null;
 };
 
-export const MODELS_DEV_URL = "https://models.dev/api.json";
-
 const ModelsDevSchema = z.record(
   z.string(),
   z.looseObject({ models: z.record(z.string(), z.looseObject({ id: z.string() })).optional() }),

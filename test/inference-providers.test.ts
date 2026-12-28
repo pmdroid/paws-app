@@ -1,0 +1,218 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { createProvider as anthropic } from "../packages/plugin-anthropic/src/plugin";
+import { createProvider as openai } from "../packages/plugin-openai/src/plugin";
+import { createProvider as openrouter } from "../packages/plugin-openrouter/src/plugin";
+import { inferenceProviderProblem, sessionAgents } from "../src/plugins";
+import { ownAgents } from "./plugin-sources";
+
+const KEY = "sk-private-marker";
+const signal = () => AbortSignal.timeout(5_000);
+const closers: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const close of closers.splice(0).reverse()) await close();
+});
+
+/* Why: A local server answers in the service's place, so redirects and aborts are the real ones. */
+function service(answer: (request: Request) => Response | Promise<Response>) {
+  const asked: { url: string; headers: Headers }[] = [];
+  const server = Bun.serve({ port: 0, fetch: (request) => answer(request) });
+  closers.push(() => server.stop(true));
+  const request = (url: string, init?: RequestInit) => {
+    asked.push({ url, headers: new Headers(init?.headers) });
+    return fetch(new URL(new URL(url).pathname, server.url), init);
+  };
+  return { asked, request };
+}
+const answering = (body: unknown) => service(() => Response.json(body)).request;
+
+const modelsDev = {
+  anthropic: {
+    models: {
+      "claude-sonnet-9": {
+        id: "claude-sonnet-9",
+        name: "Claude Sonnet 9",
+        tool_call: true,
+        limit: { context: 1_000_000, output: 64_000 },
+        cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 },
+      },
+      "claude-old": { id: "claude-old", status: "deprecated", cost: { input: 1, output: 2 } },
+      changed: { id: 7 },
+    },
+  },
+  openai: {
+    models: {
+      "gpt-9": { id: "gpt-9", tool_call: true, cost: { input: 1.25, output: 10 } },
+      "gpt-free": { id: "gpt-free", name: "Free", cost: { input: 0, output: 0 } },
+      "gpt-unpriced": { id: "gpt-unpriced", limit: { context: 0 } },
+    },
+  },
+};
+
+for (const [name, create, url, header, value] of [
+  ["Anthropic", anthropic, "https://api.anthropic.com/v1/models", "x-api-key", KEY],
+  ["OpenAI", openai, "https://api.openai.com/v1/models", "authorization", `Bearer ${KEY}`],
+  ["OpenRouter", openrouter, "https://openrouter.ai/api/v1/key", "authorization", `Bearer ${KEY}`],
+] as const)
+  describe(name, () => {
+    test("its addresses are ones Paws accepts", () => {
+      const provider = create();
+      expect(provider.label).toBe(name);
+      expect(inferenceProviderProblem(provider)).toBeNull();
+    });
+
+    test("a good key passes and a refused one doesn't", async () => {
+      let status = 200;
+      const { asked, request } = service(() => Response.json({}, { status }));
+      const provider = create(request);
+      expect(await provider.checkKey(KEY, signal())).toBe(true);
+      expect(asked[0]!.url).toBe(url);
+      expect(asked[0]!.headers.get(header)).toBe(value);
+      for (status of [401, 403]) expect(await provider.checkKey(KEY, signal())).toBe(false);
+    });
+
+    test("any other answer throws without the key", async () => {
+      const late = Promise.withResolvers<Response>();
+      closers.push(() => late.resolve(new Response()));
+      const cases = [
+        [() => new Response(KEY, { status: 500 }), signal()],
+        [() => new Response(null, { status: 302, headers: { location: "/other" } }), signal()],
+        [() => late.promise, AbortSignal.timeout(50)],
+      ] as const;
+      for (const [answer, limit] of cases) {
+        const { asked, request } = service(answer);
+        const error = await create(request)
+          .checkKey(KEY, limit)
+          .then(
+            () => null,
+            (failure: unknown) => failure,
+          );
+        expect(error).toBeInstanceOf(Error);
+        expect(Bun.inspect(error)).not.toContain(KEY);
+        expect(asked).toHaveLength(1);
+      }
+    });
+
+    test("a list that fails throws", async () => {
+      const failing = service(() => new Response(null, { status: 500 })).request;
+      await expect(create(failing).models(signal())).rejects.toThrow("failed with status 500");
+      for (const data of ["changed", [], [{ id: 7 }]])
+        await expect(create(answering({ data })).models(signal())).rejects.toThrow();
+    });
+  });
+
+test("Anthropic's and OpenAI's models and prices come from models.dev", async () => {
+  const { asked, request } = service(() => Response.json(modelsDev));
+  expect(await anthropic(request).models(signal())).toEqual([
+    {
+      id: "claude-sonnet-9",
+      label: "Claude Sonnet 9",
+      contextTokens: 1_000_000,
+      tools: true,
+      protocols: ["anthropic-messages"],
+      price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+    },
+  ]);
+  expect(await openai(request).models(signal())).toEqual([
+    {
+      id: "gpt-9",
+      label: "gpt-9",
+      contextTokens: null,
+      tools: true,
+      protocols: ["openai-responses"],
+      price: { input: 1.25, output: 10 },
+    },
+    {
+      id: "gpt-free",
+      label: "Free",
+      contextTokens: null,
+      tools: false,
+      protocols: ["openai-responses"],
+      price: { input: 0, output: 0 },
+    },
+    {
+      id: "gpt-unpriced",
+      label: "gpt-unpriced",
+      contextTokens: null,
+      tools: false,
+      protocols: ["openai-responses"],
+      price: null,
+    },
+  ]);
+  expect(asked.map(({ url }) => url)).toEqual(Array(2).fill("https://models.dev/api.json"));
+  await expect(openai(answering({ anthropic: { models: {} } })).models(signal())).rejects.toThrow(
+    "models.dev doesn't list openai",
+  );
+});
+
+test("OpenRouter's prices are per million tokens, and entries that pick a model per request are left out", async () => {
+  const tools = ["tools", "max_tokens"];
+  const models = await openrouter(
+    answering({
+      data: [
+        {
+          id: "z-ai/glm-9",
+          name: "Z.AI: GLM 9",
+          context_length: 200_000,
+          supported_parameters: tools,
+          pricing: {
+            prompt: "0.0000006",
+            completion: "0.0000022",
+            input_cache_read: "0.00000011",
+            input_cache_write: "0",
+          },
+        },
+        {
+          id: "z-ai/glm-9:free",
+          supported_parameters: ["max_tokens"],
+          pricing: { prompt: "0", completion: "0" },
+        },
+        { id: "acme/unpriced", pricing: { prompt: "", completion: "soon" } },
+        { id: "openrouter/auto", pricing: { prompt: "-1", completion: "-1" } },
+        { id: "openrouter/free", pricing: { prompt: "0", completion: "0" } },
+        { id: "acme/router", pricing: { prompt: "-1", completion: "-1" } },
+        { id: "acme/changed", pricing: { prompt: 3 } },
+      ],
+    }),
+  ).models(signal());
+  const protocols = ["openai-chat", "openai-responses", "anthropic-messages"] as const;
+  expect(models).toEqual([
+    {
+      id: "z-ai/glm-9",
+      label: "Z.AI: GLM 9",
+      contextTokens: 200_000,
+      tools: true,
+      protocols,
+      price: { input: 0.6, output: 2.2, cacheRead: 0.11, cacheWrite: 0 },
+    },
+    {
+      id: "z-ai/glm-9:free",
+      label: "z-ai/glm-9:free",
+      contextTokens: null,
+      tools: false,
+      protocols,
+      price: { input: 0, output: 0 },
+    },
+    {
+      id: "acme/unpriced",
+      label: "acme/unpriced",
+      contextTokens: null,
+      tools: false,
+      protocols,
+      price: null,
+    },
+  ]);
+});
+
+test("each coding agent names its formats and its own maker", () => {
+  const agents = ownAgents();
+  expect(agents.map(({ definition }) => definition.name)).toEqual(sessionAgents);
+  expect(agents.map(({ inference }) => [inference?.ownProvider, inference?.protocols])).toEqual([
+    ["anthropic", ["anthropic-messages"]],
+    ["openai", ["openai-responses"]],
+    [undefined, ["openai-chat", "openai-responses", "anthropic-messages"]],
+  ]);
+  const note = agents[0]!.inference!.modelNote!;
+  expect(note("claude-sonnet-9")).toBeNull();
+  expect(note("anthropic/claude-sonnet-9")).toBeNull();
+  expect(note("z-ai/glm-9")).toContain("only with Claude models");
+});

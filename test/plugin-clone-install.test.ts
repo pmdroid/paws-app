@@ -254,6 +254,9 @@ test("a local Paws offers what it can use, installs it with one request and runs
     "Claude",
     "Codex",
     "OpenCode",
+    "Anthropic",
+    "OpenAI",
+    "OpenRouter",
   ]);
   expect(new Set(body.available.map(({ source }) => source))).toEqual(new Set(["clone"]));
   const name = "@pmdroid/paws-plugin-boat";

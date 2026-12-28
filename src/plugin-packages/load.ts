@@ -5,11 +5,13 @@ import {
   createPluginRegistry,
   validateAgentProvider,
   vmCapabilityProblem,
+  inferenceProviderProblem,
   PLUGIN_API_VERSION,
   type AgentProvider,
   type AgentToolPlugin,
   type EventSource,
   type SecretsProvider,
+  type InferenceProvider,
   type CodeHostPlugin,
   type ConnectedApp,
   type Exporter,
@@ -34,6 +36,7 @@ const NO_VMS: VmPluginHost = Object.freeze({
 
 export type LoadedPlugin =
   | SecretsProvider
+  | InferenceProvider
   | EventSource
   | AgentToolPlugin
   | IssueSource
@@ -60,6 +63,7 @@ const METHODS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   stage: ["run"],
   "agent-tool": ["tools", "call"],
   "secrets-provider": ["resolve"],
+  "inference-provider": ["checkKey", "models"],
   "event-source": [],
   network: [],
 };
@@ -73,6 +77,7 @@ const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   stage: ["phase"],
   "agent-tool": [],
   "secrets-provider": [],
+  "inference-provider": ["label", "endpoints"],
   "event-source": [],
   network: [],
 };
@@ -157,6 +162,10 @@ export async function startPlugin(
     } catch (error) {
       throw new PluginPackageError((error as Error).message, { cause: error });
     }
+  if (definition.kind === "inference-provider") {
+    const problem = inferenceProviderProblem(plugin as InferenceProvider);
+    if (problem) throw new PluginPackageError(problem);
+  }
   return plugin as LoadedPlugin;
 }
 
