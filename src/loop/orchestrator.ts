@@ -147,6 +147,7 @@ import {
   runnerVerdictsOnly,
   type ItemRunnerVerdicts,
   type ItemRunnerVerdictsOutcome,
+  type ProbeProfile,
   type RunnerHostRefusal,
 } from "../db";
 import { finishOpenedSessions } from "./session-done";
@@ -1106,7 +1107,12 @@ export type OrchestratorOptions = {
     q: Q,
     itemId: string,
     now: number,
-    options?: { create?: boolean; repository?: RepositoryBinding | null; probeAgent?: string },
+    options?: {
+      create?: boolean;
+      repository?: RepositoryBinding | null;
+      probeAgent?: string;
+      probeProfiles?: ProbeProfile[];
+    },
   ) => Steps<IssueVmPlacement | null>;
   runnerSetupNeed?: (itemId: string, agent: string, now: number) => Promise<RunnerSetupNeed | null>;
   repositoryRefusals?: (

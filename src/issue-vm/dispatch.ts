@@ -29,6 +29,7 @@ import {
   type IssueVm,
   type IssueVmProvider,
   type IssueVmSpec,
+  type ProbeProfile,
   type Q,
   type Steps,
   type VmHostMachine,
@@ -127,6 +128,7 @@ function largestSpec(specs: IssueVmSpec[]): IssueVmSpec {
 
 type IssueVmDispatchInput = {
   probeAgent?: string;
+  probeProfiles?: ProbeProfile[];
   workspaceId: string;
   itemId: string;
   memberUserId: string;
@@ -433,6 +435,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
             claim: write,
             paidBy,
           });
+    const { probeAgent, probeProfiles } = input;
     if (candidate) {
       const admission = yield* issueVmWakeAdmissionSteps(q, {
         ...request,
@@ -441,7 +444,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
       });
       if (!admission.ok) return { wait: refusalLine(admission) };
       if (!write) return { prepare: true };
-      if (yield* reuseIssueVmSteps(q, { ...request, probeAgent: input.probeAgent }, candidate)) {
+      if (yield* reuseIssueVmSteps(q, { ...request, probeAgent, probeProfiles }, candidate)) {
         afterCommit(q, () =>
           journal(`issue_vm_reused vm=${candidate.id} from=${candidate.itemId} item=${itemId}`),
         );
@@ -479,7 +482,11 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
   const readiness = yield* requestIssueVmAwakeSteps(q, {
     ...request,
     hostRunnerId,
-    spec: input.probeAgent ? { ...spec, probeAgent: input.probeAgent } : spec,
+    spec: {
+      ...spec,
+      ...(input.probeAgent ? { probeAgent: input.probeAgent } : {}),
+      ...(input.probeProfiles ? { probeProfiles: input.probeProfiles } : {}),
+    },
   });
   if (!readiness.ok)
     return {

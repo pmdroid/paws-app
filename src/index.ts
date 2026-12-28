@@ -2856,6 +2856,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   ),
                   now,
                   probeAgent: opts?.probeAgent,
+                  probeProfiles: opts?.probeProfiles,
                   ...(opts?.create === undefined ? {} : { create: opts.create }),
                 });
               },
