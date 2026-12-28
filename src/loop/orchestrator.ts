@@ -1108,6 +1108,8 @@ export type OrchestratorOptions = {
       probeProfiles?: ProbeProfile[];
     },
   ) => Steps<IssueVmPlacement | null>;
+  // Why: The runner release new issue VMs get, so a VM with another one is replaced at its next turn.
+  issueVmRunner?: () => { version: string; since: number } | null;
   runnerSetupNeed?: (itemId: string, use: AgentUse, now: number) => Promise<RunnerSetupNeed | null>;
   repositoryRefusals?: (
     itemId: string,

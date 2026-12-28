@@ -108,7 +108,7 @@ Open the **Workflow** link in `matrix-results.md`. Check the guest boot ID, host
 
 ### Local issue VM provider (F57)
 
-Use a disposable KVM host to check the provider itself. In addition to the KVM prerequisites above, enable nested virtualization, allow 11 GiB RAM for QEMU and reserve 40 GiB of free space on the temporary filesystem. Use a checksum-verified sealed Paws Ubuntu issue VM image with LVM, systemd, cloud-init and a runner meeting the checkout’s minimum version. Check that `/usr/bin/mcopy` and the pinned `cloud-hypervisor` and `firmware.fd` under `/usr/local/lib/paws-issue-vm` are installed. Run one proof at a time from the checkout root.
+Use a disposable KVM host to check the provider itself. In addition to the KVM prerequisites above, enable nested virtualization, allow 11 GiB RAM for QEMU and reserve 40 GiB of free space on the temporary filesystem. Use a checksum-verified sealed Paws Ubuntu issue VM image with LVM, systemd, cloud-init and the runner release of the Paws under test. Check that `/usr/bin/mcopy` and the pinned `cloud-hypervisor` and `firmware.fd` under `/usr/local/lib/paws-issue-vm` are installed. Run one proof at a time from the checkout root.
 
 ```sh
 TMPDIR=/var/tmp PAWS_TEST_VM_IMAGE=/absolute/path/to/image.raw bun --no-env-file .agents/skills/verify-paws/provider.ts

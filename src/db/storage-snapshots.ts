@@ -63,7 +63,7 @@ export function* latestStorageSnapshotsSteps(q: Q): Steps<StorageSnapshotRow[]> 
 export const STORAGE_REPORT_KIND = "storage.report";
 
 export function* storageRunnersSteps(q: Q) {
-  const { runner, runnerHostStatus } = q.t;
+  const { runner } = q.t;
   return yield* q.all(
     q.orm
       .select({
@@ -71,10 +71,8 @@ export function* storageRunnersSteps(q: Q) {
         name: runner.name,
         status: runner.status,
         lastSeenAt: runner.lastSeenAt,
-        version: runnerHostStatus.runnerVersion,
       })
       .from(runner)
-      .leftJoin(runnerHostStatus, eq(runnerHostStatus.runnerId, runner.id))
       .where(isNull(runner.revokedAt))
       .orderBy(runner.id),
   );

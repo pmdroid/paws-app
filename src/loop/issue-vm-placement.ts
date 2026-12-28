@@ -19,7 +19,7 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import { replaceIssueVmWithoutAgentSteps } from "../issue-vm";
+import { replaceOldIssueVmSteps } from "../issue-vm";
 import type { RepositoryConfig } from "../repository-config";
 import type { IssueVmPlacement } from "../scheduler";
 import { reportIssueVmPhaseSteps } from "./issue-vm-progress";
@@ -112,10 +112,11 @@ export function* placeAndReportIssueVmSteps(
     const next = yield* state.admissionProfilesSteps(q, item);
     if (next && vm) {
       yield* setIssueVmProbesSteps(q, { id: vm.id, ...issueVmProbes(q, next) });
-      yield* replaceIssueVmWithoutAgentSteps(q, {
+      yield* replaceOldIssueVmSteps(q, {
         itemId,
         runId: item.currentRunId,
         agents: [next.implementer.agent, next.reviewer.agent],
+        runner: state.options.issueVmRunner?.() ?? null,
         now,
       });
     }

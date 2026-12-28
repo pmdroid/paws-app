@@ -4,6 +4,8 @@
 
 ## Build
 
+Issue VMs need the runner release of the Paws they work for. Paws never upgrades the runner in a VM: after an update of Paws it replaces each VM whose runner is another release at its issue's next turn. The base disk gets the runner release pinned as `PAWS_RUNNER_VERSION` in `image.env`, with its checksums, and the host doesn't build or change base disks by itself. So for each Paws update, pin its runner release there, build a new base disk and use it for new VMs before you update Paws. Until then the host's new VMs start with the old runner, and Paws keeps those VMs, because replacing them would only make another VM with the same runner.
+
 The guest shares 256 MiB of temporary storage across account homes and OpenCode sessions. The host does not rebuild base disks automatically. Older images keep the 64 MiB limit even after a runner upgrade. Rebuild the base disk and use the new image for new guests to get the larger limit. Existing guest disks keep their original limit.
 
 The host needs `curl`, `git`, `qemu-img`, `mkfs.vfat` and `mcopy` (dosfstools and mtools), `losetup`, `nft`, `ip`, `ssh` and `ssh-keygen`, `/dev/kvm`, and internet access for the guest.

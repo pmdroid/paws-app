@@ -1,7 +1,4 @@
 import { z } from "zod";
-import { MINIMUM_RUNNER_VERSION } from "./versions";
-
-export const CONTROL_PLANE_PROTOCOL_LEVEL = MINIMUM_RUNNER_VERSION.join(".");
 
 // Why: Refused paths by response. Held here, so no listener setup can send them to a runner.
 const rejectedFields = new WeakMap<Response, string>();

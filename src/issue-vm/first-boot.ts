@@ -17,7 +17,6 @@ import {
 import type { VmCatalogue } from "../core";
 import type { VmLifecycleReporter, VmRunnerBootstrap } from "../plugins";
 import { RUNNER_ONLINE_MS } from "../runner-placement";
-import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../runner-protocol";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
 import { IssueVmCreateAbandonedError } from "./driver";
 import type { IssueVmCall, IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
@@ -114,10 +113,7 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
       standing.lastSeenAt <= now() - RUNNER_ONLINE_MS
     )
       return false;
-    const version = yield* runnerHostVersionSteps(q, vm.runnerId);
-    return (
-      version === options.runnerVersion && runnerReleaseAtLeast(version, MINIMUM_RUNNER_VERSION)
-    );
+    return (yield* runnerHostVersionSteps(q, vm.runnerId)) === options.runnerVersion;
   }
 
   async function remove(id: string, call: IssueVmCall) {

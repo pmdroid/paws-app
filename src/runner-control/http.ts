@@ -1,4 +1,3 @@
-import { MINIMUM_RUNNER_VERSION } from "../runner-protocol";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { journalCaught } from "../journal";
 import { z } from "zod";
@@ -103,7 +102,6 @@ export function createRunnerHttp(
             })),
             serverVersion: control.serverVersion(),
             latestRunnerVersion: (await options.latestRunnerVersion?.()) ?? null,
-            minimumRunnerVersion: MINIMUM_RUNNER_VERSION.join("."),
           });
         if (path === "/api/runners/enrollments" && request.method === "POST") {
           const input = enrollmentRequest.parse(await readBoundedJson(request, CONTROL_BODY_LIMIT));

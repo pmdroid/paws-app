@@ -229,7 +229,7 @@ sudo journalctl -u paws-runner.service -n 100 --no-pager
 
 A runner clones and fetches repositories through Paws, and hands its commits to Paws, which checks and publishes them. The runner has no token that can write to a repository and needs no connection to GitHub for this. If the branch got other commits in the meantime, the runner rebases onto them and hands over again, up to three times.
 
-Let running work finish, then update Paws and every runner together: an older runner can't deliver its result or take work from this version of Paws, and this runner can't work with an older Paws. Stop new work before you publish or install the new runner release: a Paws that runs from a source checkout installs the latest release on each new cloud VM, and a sleeping issue VM keeps the runner it was made with.
+Let running work finish, then update Paws and its VM hosts together: neither side speaks an older runner protocol, so an update that changes it breaks a turn that is running at that moment. Stop new work before you publish or install the new runner release: a Paws that runs from a source checkout installs the latest release on each new cloud VM. Paws doesn't upgrade the runner on an issue VM. A VM keeps the runner it was made with. When that runner is not the release this Paws puts on new VMs, Paws deletes the VM at the next sweep once its item is finished, or at the item's next turn once nothing runs on it, and the item continues on a new VM from its saved session. The journal line is `issue_vm_recycled` with `reason=runner` and both versions.
 
 ## Verify browser checks on a runner
 

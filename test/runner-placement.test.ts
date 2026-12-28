@@ -1,5 +1,5 @@
 import { boundAccountSteps } from "./bound-runner-account";
-import { bindFixtureAccounts, offerFixtureModels } from "./pglite-fixtures";
+import { bindFixtureAccounts, CURRENT_RUNNER_RELEASE, offerFixtureModels } from "./pglite-fixtures";
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -28,7 +28,6 @@ import {
   type PlacementRequest,
 } from "../src/runner-placement";
 import { recordIssueVmSteps } from "../src/issue-vm";
-import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { RunnerCapacityWait, placementWaitMs } from "../src/core";
 import { createRunnerWork } from "../src/runner-work";
 import { workspaceId } from "../src/workspace";
@@ -468,7 +467,7 @@ test("an item never runs on its owner's runner that hosts issue VMs, and does on
 test("work skips a runner that reports a pending upgrade, and returns once it stops", async () => {
   const placed = await placeItem();
   try {
-    const version = MINIMUM_RUNNER_VERSION.join(".");
+    const version = CURRENT_RUNNER_RELEASE;
     const report = (upgradingTo?: string) =>
       recordRunnerHostStatus(
         placed.db,
@@ -501,7 +500,7 @@ test("a small issue VM can use healthy shared memory while every work disk keeps
         placed.db,
         "own",
         {
-          runnerVersion: MINIMUM_RUNNER_VERSION.join("."),
+          runnerVersion: CURRENT_RUNNER_RELEASE,
           filesystems: [{ mount, totalBytes, freeBytes, totalInodes: 1000, freeInodes }],
         },
         placed.now(),
@@ -534,7 +533,7 @@ test("work skips a runner whose /tmp is almost full and names the mount", async 
         placed.db,
         "own",
         {
-          runnerVersion: MINIMUM_RUNNER_VERSION.join("."),
+          runnerVersion: CURRENT_RUNNER_RELEASE,
           ...(tmpFree === undefined
             ? {}
             : { filesystems: [disk("/", 157 * gib, 91 * gib), disk("/tmp", 8 * gib, tmpFree)] }),
@@ -848,7 +847,7 @@ async function ownerPool(capacities: Record<string, number> = { a: 2, b: 2, c: 2
       return recordRunnerHostStatus(
         db,
         runnerId,
-        { cpuPercent, runnerVersion: MINIMUM_RUNNER_VERSION.join(".") },
+        { cpuPercent, runnerVersion: CURRENT_RUNNER_RELEASE },
         placed.now() - ageMs,
       );
     },

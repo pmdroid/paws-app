@@ -29,7 +29,6 @@ import {
   requestIssueVmAsleepSteps,
   requestIssueVmAwakeSteps,
 } from "../../../src/issue-vm";
-import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../../../src/runner-protocol";
 import { eligibleRunnersSteps } from "../../../src/runner-placement";
 import { ulid } from "../../../src/core";
 
@@ -50,7 +49,6 @@ const receipt: Record<string, unknown> = {
   phases,
   memoryGb,
   image: basename(image),
-  minimum: MINIMUM_RUNNER_VERSION.join("."),
 };
 function record(phase: string) {
   phases.push(phase);
@@ -290,8 +288,8 @@ async function drive(root: string) {
     receipt.diskRemoved = true;
     record("runner compatibility");
     assert(
-      runnerReleaseAtLeast(version, MINIMUM_RUNNER_VERSION),
-      "Guest runner " + version + " requires " + MINIMUM_RUNNER_VERSION.join(".") + " or newer",
+      basename(image).includes("-runner-" + version + "-"),
+      "Guest runner " + version + " is not the runner in the image name",
     );
     assert.equal(initial, "issue-vm");
     assert.equal(resumed, "issue-vm");

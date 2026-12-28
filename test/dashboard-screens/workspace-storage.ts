@@ -74,7 +74,7 @@ const api = {
       {
         machine: "runner-2",
         name: "spare-box",
-        state: "unsupported",
+        state: "missing",
         online: true,
         reporting: false,
         snapshot: null,
@@ -103,7 +103,7 @@ export default [
     ready,
     act: async (page) => {
       await page.getByText("By category", { exact: true }).click();
-      await page.getByText("Update the runner to see disk use").scrollIntoViewIfNeeded();
+      await page.getByText("Not scanned yet.").scrollIntoViewIfNeeded();
     },
   },
   {

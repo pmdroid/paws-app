@@ -11,10 +11,10 @@ import {
   createIssueVmSweep,
   recordIssueVmSteps,
 } from "../src/issue-vm";
-import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
+import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 
 test("protected first boot waits for a runner check-in, then deletion needs verified absence", () =>
   checkBoot("fixed"));
@@ -44,7 +44,7 @@ async function checkBoot(mode: "fixed" | "custom" | "missing") {
           .where(eq(q.t.issueVm.id, vmId)),
       ),
     );
-    const runnerVersion = MINIMUM_RUNNER_VERSION.join(".");
+    const runnerVersion = CURRENT_RUNNER_RELEASE;
     const runnerId = workspaceId(NOW + 1);
     const calls: string[] = [];
     let phase: "stopped" | "running" | "missing" = "stopped";
@@ -169,7 +169,7 @@ test("disabled admission after restart does not strand a failed powered-off serv
       store: db,
       size: { vcpus: 4, memoryGb: 8, diskGb: 80 },
       canCreate: () => false,
-      runnerVersion: MINIMUM_RUNNER_VERSION.join("."),
+      runnerVersion: CURRENT_RUNNER_RELEASE,
       now: () => NOW,
       bootstrap: {
         kind: "first-boot",

@@ -19,7 +19,6 @@ import {
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import {
   currentRunnerHost,
-  CURRENT_RUNNER_RELEASE,
   offerFixtureModels,
   reportFixtureBindings,
   seed,
@@ -306,44 +305,3 @@ for (const state of ["exhausted", "restricted"] as const)
     expect(placed).toEqual([]);
     expect(rejected.some((r) => r.runnerId === "acme-1" && (r.until ?? 0) > f.now)).toBe(true);
   });
-
-test("work and reviews require the same minimum runner version", async () => {
-  const f = await acme();
-  const selected = await f.createAccount();
-  for (const id of ["acme-1", "acme-2"]) await f.bind(id, selected.id);
-  for (const [runnerId, runnerVersion] of [
-    ["acme-1", "0.1.132"],
-    ["acme-2", CURRENT_RUNNER_RELEASE],
-  ] as const)
-    await seed(f.db, (q) =>
-      q.orm
-        .insert(q.t.runnerHostStatus)
-        .values({ runnerId, runnerVersion, reportedAt: f.now })
-        .onConflictDoUpdate({ target: q.t.runnerHostStatus.runnerId, set: { runnerVersion } }),
-    );
-  const placement = createRunnerPlacement({
-    store: f.db,
-    now: () => f.now,
-  });
-  const place = async (role: "implementer" | "reviewer") => {
-    const rejected: string[] = [];
-    const placed = await placement.candidates({
-      itemId: f.item.id,
-      profile: { agent: "claude" },
-      role,
-      purpose: "work",
-      onRejected: ({ detail }) => {
-        rejected.push(detail);
-      },
-    });
-    return { placed: placed.map((r) => r.id).sort(), rejected };
-  };
-  expect(await place("implementer")).toEqual({
-    placed: ["acme-2"],
-    rejected: [`Upgrade this runner to ${CURRENT_RUNNER_RELEASE}`],
-  });
-  expect(await place("reviewer")).toEqual({
-    placed: ["acme-2"],
-    rejected: [`Upgrade this runner to ${CURRENT_RUNNER_RELEASE}`],
-  });
-});
