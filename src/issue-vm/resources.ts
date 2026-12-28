@@ -66,7 +66,7 @@ export function buildIssueVmProviders(
         ...(catalogue.billedWhile === "exists" && supportsVmBilling(billing)
           ? { allocationLedger: true }
           : {}),
-        verifiesInbound: typeof adapter.verifyInbound === "function",
+        verifiesNetwork: typeof adapter.verifyNetwork === "function",
         firstBoot: runnerBootstrap?.kind === "first-boot",
         reuseSleeping:
           catalogue.billedWhile === "awake" &&

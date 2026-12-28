@@ -128,6 +128,11 @@ export interface VmLifecycleReporter {
   report(event: VmLifecycleEvent): Promise<void>;
 }
 
+/* Why: "internet" reaches only the public internet; "open" also reaches the provider's own
+ * network and metadata service. A plugin says only what its provider confirms.
+ */
+export type VmNetwork = Readonly<{ inbound: "closed"; outbound: "open" | "internet" }>;
+
 export interface VmAdapter {
   // Invariant: The host chooses both values. After an uncertain create, look up that same name.
   create(
@@ -138,8 +143,10 @@ export interface VmAdapter {
   ): Promise<ProviderVmRef>;
   status(name: string): Promise<ProviderVmState>;
   delete(name: string, reporter?: VmLifecycleReporter): Promise<"deleted" | "missing">;
-  // Invariant: Apply or verify the provider's inbound firewall. Failure must block readiness.
-  closeInbound?(name: string): Promise<void>;
+  /* Invariant: Apply or check the provider's firewall for this VM and say what holds. Throw when
+   * the provider can't confirm that inbound traffic is closed: Paws then gives the VM no runner.
+   */
+  verifyNetwork(name: string): Promise<VmNetwork>;
   sleep?(name: string, reporter?: VmLifecycleReporter): Promise<void>;
   wake?(name: string, reporter?: VmLifecycleReporter): Promise<void>;
   exec?(name: string, command: string, options: { timeoutMs: number }): Promise<VmExecResult>;

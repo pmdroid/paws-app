@@ -35,7 +35,7 @@ export function vmContract(
     test("the shared provider contract", async () => {
       const checks = await runVmProviderContract(fixture);
       expect(checks.filter(({ ok }) => !ok)).toEqual([]);
-      expect(checks).toHaveLength(6);
+      expect(checks).toHaveLength(7);
     });
   });
 }

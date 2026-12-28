@@ -1,5 +1,5 @@
 import { journal } from "../journal";
-import type { VmLifecycleReporter, VmRunnerBootstrap } from "../plugins";
+import type { VmLifecycleReporter, VmProviderPlugin, VmRunnerBootstrap } from "../plugins";
 import {
   isProvisioningError,
   enableIssueSwap,
@@ -16,6 +16,7 @@ import { createBudget, type CreateBudget } from "./budget";
 import type { ProviderIssueVms } from "./driver";
 import { issueVmAptCommand } from "./resources";
 import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
+import { verifyVmNetwork } from "./network";
 
 const PACKAGES = "/tmp/paws-iv-packages";
 const packagesStart = (apt: string) =>
@@ -49,7 +50,7 @@ export type RemoteVmAdapter = {
     image: "yes" | "no";
     checkImage?(bootstrap: RunnerBootstrap): Promise<void>;
   }>;
-  verifyInbound?(name: string): Promise<void>;
+  verifyNetwork(name: string): ReturnType<VmProviderPlugin["adapter"]["verifyNetwork"]>;
   status(name: string): Promise<ProviderVm["state"] | "missing">;
   inspect(name: string): Promise<Pick<ProviderVm, "state" | "status"> | null>;
   exec(name: string, command: string, options: { timeoutMs: number }): Promise<VmExecResult>;
@@ -133,6 +134,10 @@ export function createRemoteIssueVms({
       await input.owned?.();
       budget.check("recording the created VM");
       await remember(input.name, created.id, version === undefined ? undefined : image === "no");
+      await input.reporter?.report({ stage: "securing_network" });
+      await input.owned?.();
+      budget.check("checking the VM's firewall");
+      await verifyVmNetwork(adapter, input.name);
       if (adapter.bootstrap.prepare) {
         await input.owned?.();
         budget.check("preparing the VM");
