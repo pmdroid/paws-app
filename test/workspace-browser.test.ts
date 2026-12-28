@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { probeWorkspaceBrowser } from "./local/workspace-browser";
 
-test("browser OAuth, paginated membership, session identity and revocation", async () => {
+test("GitHub browser sign-in, invited membership, session identity and revocation", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-workspace-browser-"));
   const failed: string[] = [];
   try {

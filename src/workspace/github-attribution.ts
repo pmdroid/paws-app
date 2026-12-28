@@ -12,8 +12,8 @@ import {
   type Db,
 } from "../db";
 import { readWorkspaceJson } from "./administration";
+import { type GitHubAppClient, exchangeGitHubUser, githubNoreplyEmail } from "./github-identity";
 import { GITHUB_ATTRIBUTION_CALLBACK, gitHubAppMissing } from "./github-callbacks";
-import { exchangeGitHubUser, githubNoreplyEmail } from "./github-identity";
 import { createGitHubUserGrants } from "./github-user-grant";
 import {
   cookieValue,
@@ -23,15 +23,15 @@ import {
   workspaceTokenHash,
 } from "./session";
 
-export const GITHUB_ATTRIBUTION_PATH = "/api/workspaces/github-attribution";
-const PATH = GITHUB_ATTRIBUTION_PATH;
+const PATH = "/api/workspaces/github-attribution";
 const CALLBACK = GITHUB_ATTRIBUTION_CALLBACK;
 const AS_MEMBER = ".pr";
+const NOT_CONFIGURED = "Ask a workspace admin to set up the GitHub App in Settings.";
 
 export function createGitHubAttributionLink(options: {
   store: Db;
   origin: string;
-  client?: { clientId: string; clientSecret: string };
+  client: () => GitHubAppClient | undefined;
   local?: boolean;
   refresh: (workspaceId: string, userId: string) => Promise<void>;
   secretsDir?: string;
@@ -40,20 +40,19 @@ export function createGitHubAttributionLink(options: {
 }) {
   const now = options.now ?? Date.now;
   const http = options.fetch ?? fetch;
-  const notConfigured = gitHubAppMissing(options.local);
   const { origin, protocol } = new URL(options.origin);
   // Why: A browser keeps a `Secure` cookie only from HTTPS. Only a local Paws opens without it.
   const [cookieName, cookieAttributes] =
-    protocol === "https:"
+    !options.local || protocol === "https:"
       ? ["__Host-paws-attribution", "Path=/; Secure; HttpOnly; SameSite=Lax"]
       : ["paws-attribution", "Path=/; HttpOnly; SameSite=Lax"];
-  if (options.client && (!options.client.clientId || !options.client.clientSecret))
-    throw new Error("Configured GitHub App client metadata is required.");
-  const { client: appClient, secretsDir } = options;
+  const notConfigured = options.local ? gitHubAppMissing(true) : NOT_CONFIGURED;
+  const { secretsDir } = options;
+  // Security: Keep each member's grant operations serialized across App secret rotations.
   const grants =
-    appClient && secretsDir !== undefined
-      ? createGitHubUserGrants({ ...options, client: appClient, secretsDir, fetch: http, now })
-      : undefined;
+    secretsDir === undefined
+      ? undefined
+      : createGitHubUserGrants({ ...options, secretsDir, fetch: http, now });
   async function begin(
     client: { clientId: string; clientSecret: string },
     binding: AttributionBinding,
@@ -81,7 +80,6 @@ export function createGitHubAttributionLink(options: {
     };
   }
   return {
-    configured: options.client !== undefined,
     githubUserToken: (workspaceId: string, userId: string) =>
       grants?.token(workspaceId, userId) ?? Promise.resolve(null),
     async handle(request: Request): Promise<Response | null> {
@@ -98,6 +96,7 @@ export function createGitHubAttributionLink(options: {
         (url.pathname === PATH && !["GET", "POST", "DELETE"].includes(request.method))
       )
         return reply({ error: "Method not allowed" }, 405);
+      const client = options.client();
       let access = await requestWorkspaceSession(options.store, request, now());
       if (!access) return reply({ error: "Sign in to Paws." }, 401);
       const selected =
@@ -126,11 +125,13 @@ export function createGitHubAttributionLink(options: {
           throw new Error("Session changed.");
         if (url.pathname === PATH && request.method === "GET")
           return reply({
-            configured: options.client !== undefined,
+            configured: client !== undefined,
             identity: await githubAttribution(options.store, binding.workspaceId, binding.userId),
             pullRequestsAsMember: {
-              available: grants !== undefined,
-              enabled: (await grants?.enabled(binding.workspaceId, binding.userId)) ?? false,
+              available: client !== undefined && grants !== undefined,
+              enabled:
+                client !== undefined &&
+                ((await grants?.enabled(binding.workspaceId, binding.userId)) ?? false),
             },
           });
         await requireAttributionSession(options.store, binding, now());
@@ -140,7 +141,7 @@ export function createGitHubAttributionLink(options: {
             await grants?.clear(binding.workspaceId, binding.userId);
             return reply({ ok: true });
           }
-          if (!options.client) return reply({ error: notConfigured }, 503);
+          if (!client) return reply({ error: notConfigured }, 503);
           const body = await readWorkspaceJson(request);
           const asMember = record(body) ? body["pullRequestsAsMember"] : undefined;
           if (asMember === false && Object.keys(body as object).length === 1) {
@@ -162,7 +163,7 @@ export function createGitHubAttributionLink(options: {
             );
           if (asMember === true && grants === undefined)
             return reply({ error: notConfigured }, 503);
-          const started = await begin(options.client, binding, asMember === true);
+          const started = await begin(client, binding, asMember === true);
           return reply({ authorizeUrl: started.authorizeUrl }, 200, {
             "set-cookie": started.cookie,
           });
@@ -183,12 +184,12 @@ export function createGitHubAttributionLink(options: {
           browserHash: workspaceTokenHash(browser),
           now: now(),
         });
-        if (!options.client) return reply({ error: notConfigured }, 503);
+        if (!client) return reply({ error: notConfigured }, 503);
         const code = url.searchParams.get("code");
         if (url.searchParams.has("error") || !code || code.length > 4096)
           throw new Error("Authorization not completed.");
         const { grant, id, login, name } = await exchangeGitHubUser({
-          client: options.client,
+          client,
           code,
           redirectUri: `${origin}${CALLBACK}`,
           verifier: verifier(browser, state),

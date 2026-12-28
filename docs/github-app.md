@@ -1,6 +1,8 @@
 # GitHub App
 
-Paws reaches GitHub through one credential: a GitHub App. Every clone, push, pull request and merge uses a short-lived installation token, and commits are authored by the App bot, `<app-slug>[bot]`. No member needs their own GitHub access to a repository. With Linear, a member reaches a repository when Integrations maps it to a Linear team they work in; Linear intake and questions are described in [Linear agent sessions](linear-agent-sessions.md). Without Linear, people sign in to Paws with GitHub and every invited member reaches every repository Integrations connected ([Set up Paws with no issue source](setup-without-an-issue-source.md)).
+Members sign in to Paws with GitHub. Every workspace member can start work on any repository an admin selects in Integrations, even without personal access to that repository on GitHub. Linking a [Linear account](linear-agent-sessions.md) lets a member delegate issues to Paws.
+
+Paws uses short-lived GitHub App installation tokens to clone, push, open pull requests and merge. The App bot, `<app-slug>[bot]`, authors the commits. Members can also [open pull requests under their own GitHub account](#open-pull-requests-as-me).
 
 ## Create the App
 
@@ -8,29 +10,19 @@ Create a GitHub App under **Settings > Developer settings > GitHub Apps**. Regis
 
 - `https://YOUR-PAWS-HOST/auth/github-app/callback` for Integrations.
 - `https://YOUR-PAWS-HOST/auth/github-attribution/callback` for the credit link.
-- `https://YOUR-PAWS-HOST/auth/github/callback` for sign-in, when people sign in with GitHub, the default.
+- `https://YOUR-PAWS-HOST/auth/github/callback` for sign-in.
 
 Grant repository **Contents**, **Pull requests**, **Checks**, **Issues**, **Workflows** and **Actions** permissions with **Read and write** access, and **Commit statuses** and **Merge queues** with **Read-only** access. GitHub grants **Metadata** read access automatically. Each agent turn on a runner gets a read-only token for the task's repository, with Contents, Metadata, Actions, Checks, Commit statuses, Pull requests and Issues read, so the agent reads CI with `gh run view --log-failed`; see [The agent's read-only GitHub token](runner-enrollment.md#the-agents-read-only-github-token). Push, pull request and merge tokens also ask for Actions read so Paws can read failed job logs; an installation without Actions gets them without it. **Actions** write lets `rerun_ci` re-run a head commit's failed jobs once, with a token that holds Actions write and Metadata read. The same token cancels an item's older `paws-ci/` candidate run that is still queued or running when Paws pushes a newer candidate for that item; without Actions write the older run keeps going unless the CI workflow cancels it itself, for example with a concurrency group per branch. With only **Read-only** Actions, `rerun_ci` answers that the App lacks Actions write permission, so the agent asks a person instead. Grant **Workflows** only after the release key is set up as described in [Security considerations](security-considerations.md).
 
-Under **Webhook**, check **Active** and set the URL to your HTTPS origin followed by `/webhooks/github`. Choose a webhook secret and set `GITHUB_WEBHOOK_SECRET`, or enter it when you save the App in Settings. Subscribe to **Check runs**, **Check suites**, **Statuses**, **Pull requests**, **Pull request reviews**, **Pull request review comments**, **Issue comments**, **Merge groups**, **Pushes**, **Releases**, **Installations** and **Installation repositories**. For [GitHub Issues](setup-without-an-issue-source.md#start-work-from-github-issues), add **Issues**.
+Under **Webhook**, check **Active** and set the URL to your HTTPS origin followed by `/webhooks/github`. Choose a webhook secret and keep it for the Paws setup form. Subscribe to **Check runs**, **Check suites**, **Statuses**, **Pull requests**, **Pull request reviews**, **Pull request review comments**, **Issue comments**, **Merge groups**, **Pushes**, **Releases**, **Installations** and **Installation repositories**. For [GitHub Issues](setup-without-an-issue-source.md#start-work-from-github-issues), add **Issues**.
 
 Generate a client secret and a private key. Install the App on the repositories Paws will work on.
 
 ## Configure Paws
 
-Set these on the Paws server:
+Start Paws and run `paws setup-link` on the server. Keep the link private. Open it in your browser and enter the App ID, OAuth client ID, OAuth client secret, private key (the PEM contents) and webhook secret. Sign in with GitHub to become the first admin. Paws stores the settings encrypted after sign-in succeeds.
 
-| Variable                      | Value                                                       |
-| ----------------------------- | ----------------------------------------------------------- |
-| `GITHUB_APP_ID`               | The App ID.                                                 |
-| `PAWS_GITHUB_CLIENT_ID`       | The App client ID.                                          |
-| `PAWS_GITHUB_CLIENT_SECRET`   | The App client secret.                                      |
-| `GITHUB_APP_PRIVATE_KEY_PATH` | Path to the private key, mode `0600`.                       |
-| `GITHUB_APP_INSTALLATION_ID`  | Optional. Integrations finds the installation when omitted. |
-
-You can instead save the App in Workspace › Integrations, where Paws stores it encrypted. Each variable that is set wins over the saved value, and Settings shows that field as read-only. When `GITHUB_APP_PRIVATE_KEY_PATH` is set, Paws reads the key only from that path. If that file is missing or isn't a valid private key, GitHub access stops and Paws doesn't use the saved key. Paws imports an older `~/.paws/secrets/github-app.json` and `github-webhook` once, on its first start without a saved App.
-
-Paws needs no GitHub credential besides the App.
+For an existing workspace, use **Workspace › Integrations › GitHub** to update the App. Paws keeps previously saved App settings and finds the installation when you connect repositories. Environment variables, private key paths and legacy App files cannot configure the App. If your workspace relied on those and you cannot sign in, [make an admin link](workspace-access.md#when-nobody-can-sign-in) and configure the App in Integrations.
 
 ## Integrations
 
@@ -38,7 +30,7 @@ Paws needs no GitHub credential besides the App.
 
 1. Select **Sign in with GitHub** and authorize the App.
 2. If the App needs repository access, choose **Choose repositories on GitHub**, select the repositories on GitHub, then return to Paws and refresh the list.
-3. Check the Linear teams that can use each repository. A repository can match several teams. Without Linear, there are no teams: check the repositories every member can work on.
+3. Select the repositories that every workspace member can work on.
 4. Choose **Save repository access**.
 
 Installing the App on an organization is done on GitHub by an organization owner. Once it is installed, a Paws admin connects GitHub, first time or later, without being a GitHub organization admin: the picker lists every repository on the installation that their GitHub account can read. Setup checks that the account can read each chosen repository, that the App is installed and not suspended on the repository and that GitHub issues the App a token for it. A refused save names the cause, such as `Your GitHub account can't read acme/widgets.`
@@ -53,7 +45,7 @@ Workspace › Integrations shows the prerequisite checks under Prerequisites. Th
 
 | Check                     | Passes when                                                                 |
 | ------------------------- | --------------------------------------------------------------------------- |
-| `github-app`              | The App ID and a private key at mode `0600` or `0400` are configured.       |
+| `github-app`              | An App ID and a usable RSA private key are saved in Paws.                   |
 | `github-app-installation` | The App is installed on `github.repo` and the installation is active.       |
 | `github-app-push`         | Paws can mint a write token for that repository with the App's grants.      |
 | `github-rate`             | The installation has at least 100 core REST calls left.                     |
@@ -69,7 +61,7 @@ The App bot authors and commits the agent's changes. Paws credits the person who
 1. Check the consent box for public commit and pull request credit.
 2. Select **Link GitHub identity** and approve the App on GitHub.
 
-Until the GitHub App is configured on the server, the section shows that prerequisite and **Refresh attribution** instead of the consent box.
+Until an admin configures the GitHub App in Integrations, the section shows that prerequisite and **Refresh attribution** instead of the consent box.
 
 Your linked GitHub account takes precedence over the one you signed in with. Paws reads the account at run start and adds one `Co-authored-by: <name> <id+login@users.noreply.github.com>` trailer per commit and a credit line in the pull request body. If you have neither account or select **Revoke attribution consent**, work continues without credit. The runner checks the App bot identity and the credit trailers on the agent's new commits.
 

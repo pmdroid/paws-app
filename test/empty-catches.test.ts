@@ -134,7 +134,6 @@ const SLEEPING_TESTS = new Set([
   "session-scoped-flush.test.ts",
   "shutdown-wip.test.ts",
   "storage-usage.test.ts",
-  "workspace-access-startup.test.ts",
   "workspace-required.test.ts",
   "workspace-revocation.test.ts",
 ]);

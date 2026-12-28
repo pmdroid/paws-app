@@ -1,6 +1,8 @@
 import { GitHubHttpError } from "../git";
 import {
   workspaceMemberUsable,
+  readSecretSteps,
+  localOwnerSteps,
   advanceGithubConnectionSteps,
   auditWorkspaceAccessSteps,
   claimGithubOAuthSteps,
@@ -17,6 +19,8 @@ import {
   type Steps,
 } from "../db";
 import {
+  beginGitHubAppRotation,
+  saveGitHubAppSteps,
   holdWorkspaceSessionSteps,
   isWorkspaceAdmin,
   requestWorkspaceSessionSteps,
@@ -33,7 +37,7 @@ import {
   type GitHubStatus,
   type GitHubStatusCache,
 } from "./github-status-cache";
-import { createPrivateKey, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   createWorkspaceGitHubActivation,
   githubAppAuthorization,
@@ -43,17 +47,17 @@ import {
   GitHubSetupRefusedError,
   type ActiveGitHubApp,
 } from "../auth";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  envSetting,
-  envSettingRefusal,
+  GITHUB_APP_RECORD,
+  validateGitHubAppFields,
+  type GitHubAppFields,
   gitHubAppSources,
   loadGitHubAppCredentials,
   saveGitHubWebhookSecrets,
   savedGitHubWebhookSecrets,
 } from "../config";
-import { refreshStoredSecrets, saveSecret, storedSecrets } from "../credentials";
+import { refreshStoredSecrets, storedSecrets } from "../credentials";
 import { readWorkspaceJson } from "../workspace";
 import { dashboardUrl } from "../dashboard-links";
 
@@ -72,7 +76,6 @@ type Intent = {
 export function createHostedGitHubConnect(options: {
   store: Db;
   home: string;
-  env: Record<string, string | undefined>;
   origin: string;
   mode?: WorkspaceMode;
   /* Why: GitHub reaches a local Paws at another address than its owner does. Null when it has none. */
@@ -87,7 +90,7 @@ export function createHostedGitHubConnect(options: {
   const cache = options.cache ?? createGitHubStatusCache(0);
   const origin = gitHubSetupOrigin(options.origin, options.mode);
   const webhookOrigin = options.webhookOrigin === undefined ? origin : options.webhookOrigin;
-  const activation = createWorkspaceGitHubActivation(store, options.home, options.env);
+  const activation = createWorkspaceGitHubActivation(store, options.home);
   return async (request: Request): Promise<Response | null> => {
     const url = new URL(request.url);
     if (![START, CALLBACK, APP, ROTATE].includes(url.pathname)) return null;
@@ -142,9 +145,8 @@ export function createHostedGitHubConnect(options: {
     async function rotateWebhookSecret(): Promise<Response> {
       const reply = (body: unknown, status = 200) =>
         Response.json(body, { status, headers: { "cache-control": "no-store" } });
-      const refusal = envSettingRefusal(options.env, "github", ["webhookSecret"]);
-      if (refusal !== null) return reply({ error: refusal }, 409);
-      const app = loadGitHubAppCredentials(options.home, options.env);
+      await refreshStoredSecrets();
+      const app = loadGitHubAppCredentials(options.home);
       if (!app?.privateKeyPem) return reply({ error: "Set up the GitHub App first." }, 409);
       if (storedSecrets() === null)
         return reply({ error: "The database secret store is unavailable." }, 503);
@@ -158,7 +160,6 @@ export function createHostedGitHubConnect(options: {
           return false;
         }
       };
-      await refreshStoredSecrets();
       const saved = savedGitHubWebhookSecrets(options.home);
       const refused = () =>
         reply({ error: "A previous rotation is still pending. Try again." }, 409);
@@ -208,17 +209,23 @@ export function createHostedGitHubConnect(options: {
       return denied();
     if (url.pathname !== CALLBACK && !(await administrator())) return denied();
     if (url.pathname === APP) {
-      const configured = () => loadGitHubAppCredentials(options.home, options.env) !== null;
+      const stored = await store.run((q) => readSecretSteps(q, GITHUB_APP_RECORD));
+      await refreshStoredSecrets();
+      const previous = loadGitHubAppCredentials(options.home);
       const reply = (body: unknown, status = 200) =>
         Response.json(body, { status, headers: { "cache-control": "no-store" } });
       if (request.method === "GET")
         return reply({
-          configured: configured(),
+          configured: previous !== null,
+          needsPrivateKey: !previous?.privateKeyPem,
+          needsWebhookSecret: !previous?.webhookSecret,
+          appId: previous?.appId,
+          clientId: previous?.clientId,
           canManage: true,
           webhookUrl: webhookOrigin === null ? null : webhookOrigin + "/webhooks/github",
           permissions: options.github.permissions,
           events: options.github.events,
-          sources: gitHubAppSources(options.home, options.env),
+          sources: gitHubAppSources(options.home),
         });
       if (
         request.method !== "POST" ||
@@ -227,59 +234,39 @@ export function createHostedGitHubConnect(options: {
         !(await permitted())
       )
         return denied();
-      if (configured()) return reply({ error: "The GitHub App is already configured." }, 409);
       if (storedSecrets() === null)
         return reply({ error: "The database secret store is unavailable." }, 503);
-      const fields = ["appId", "privateKeyPem", "webhookSecret", "clientId", "clientSecret"];
-      const envField = (field: string) =>
-        (field === "privateKeyPem" ? "privateKeyPath" : field) as "appId";
-      const fromEnv = (field: string) => envSetting(options.env, "github", envField(field));
-      let input: Record<string, string>;
-      let saved: Record<string, string>;
-      let refusal: string | null;
+      const webhook = savedGitHubWebhookSecrets(options.home);
+      if (webhook.rotatingUntil > now())
+        return reply({ error: "Finish rotating the webhook secret first." }, 409);
+      let input: GitHubAppFields;
       try {
         const body = await readWorkspaceJson(request);
-        if (
-          !body ||
-          typeof body !== "object" ||
-          Array.isArray(body) ||
-          Object.keys(body).some((key) => !fields.includes(key)) ||
-          fields.some((field) => {
-            const value = (body as Record<string, unknown>)[field];
-            return fromEnv(field) && value === undefined
-              ? false
-              : typeof value !== "string" || !value.trim();
-          })
-        )
-          throw new Error();
-        const submitted = body as Record<string, string>;
-        refusal = envSettingRefusal(
-          options.env,
-          "github",
-          fields.filter((field) => submitted[field] !== undefined).map(envField),
-        );
-        saved = Object.fromEntries(fields.flatMap((f) => (fromEnv(f) ? [] : [[f, submitted[f]!]])));
-        input = Object.fromEntries(fields.map((f) => [f, fromEnv(f) ?? submitted[f]!]));
-        if (fromEnv("privateKeyPem"))
-          input.privateKeyPem = readFileSync(input.privateKeyPem!, "utf8");
-        if (!/^[1-9][0-9]{0,19}$/.test(input.appId!)) throw new Error();
+        if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error();
+        input = validateGitHubAppFields({
+          ...(previous && {
+            privateKeyPem: previous.privateKeyPem,
+            clientSecret: previous.clientSecret,
+            webhookSecret: previous.webhookSecret,
+          }),
+          ...body,
+        });
       } catch {
         return reply(
           {
             error:
-              "Enter an App ID, PEM private key, webhook secret, OAuth client ID and client secret.",
+              "Enter an App ID, RSA private key in PEM format, webhook secret, OAuth client ID and client secret.",
           },
           400,
         );
       }
-      try {
-        createPrivateKey(input.privateKeyPem!);
-      } catch {
-        return reply({ error: "The private key must be a valid RSA PEM private key." }, 400);
-      }
+      if (previous && input.clientId !== previous.clientId)
+        return reply({ error: "Use the same OAuth client ID." }, 409);
+      if (previous?.webhookSecret && input.webhookSecret !== previous.webhookSecret)
+        return reply({ error: "Rotate the webhook secret separately." }, 409);
       try {
         const app = await options.github.registration(
-          { appId: input.appId!, privateKeyPem: input.privateKeyPem! },
+          { appId: input.appId, privateKeyPem: input.privateKeyPem },
           AbortSignal.any([request.signal, AbortSignal.timeout(30000)]),
         );
         if (app.appId !== input.appId || app.clientId !== input.clientId)
@@ -291,7 +278,7 @@ export function createHostedGitHubConnect(options: {
         if (error instanceof GitHubHttpError && error.status < 500)
           return reply(
             {
-              error: [input.privateKeyPem!, input.clientSecret!, input.webhookSecret!].reduce(
+              error: [input.privateKeyPem, input.clientSecret, input.webhookSecret].reduce(
                 (text, secret) => text.replaceAll(secret, "[redacted]"),
                 error.message,
               ),
@@ -300,18 +287,48 @@ export function createHostedGitHubConnect(options: {
           );
         return reply({ error: "GitHub could not be reached. Try again." }, 503);
       }
+      const proposed = {
+        fields: input,
+        sessionHash: access!.session.tokenHash,
+        version: stored?.version ?? null,
+      };
+      if (options.mode === "local") {
+        // Security: A local owner never signs in with GitHub. Recheck and hold the owner's session through the write.
+        try {
+          const response = await store.transaction(function* (q) {
+            const owner = yield* localOwnerSteps(q);
+            if (
+              !owner ||
+              owner.workspaceId !== access!.principal.workspaceId ||
+              owner.userId !== access!.principal.userId ||
+              !(yield* permittedSteps(q))
+            )
+              return yield* deniedSteps(q);
+            yield* saveGitHubAppSteps(q, proposed, join(options.home, "secrets"), now());
+            yield* auditSteps(q, "github.app.configured");
+            return reply({ configured: true });
+          });
+          await refreshStoredSecrets();
+          return response;
+        } catch {
+          return reply(
+            { error: "Could not save the GitHub App. Reload Integrations and try again." },
+            409,
+          );
+        }
+      }
       if (!(await permitted())) return denied();
-      if (configured()) return reply({ error: "The GitHub App is already configured." }, 409);
-      await saveSecret(
-        join(options.home, "secrets", "github-browser-app.json"),
-        JSON.stringify({
-          ...saved,
-          privateKeyPath: join(options.home, "secrets", "github-app.pem"),
-          installationId: null,
-        }),
-        true,
-      );
-      return refusal === null ? reply({ configured: true }) : reply({ error: refusal }, 409);
+      // Security: Commit only after GitHub accepts the proposed OAuth secret for this admin.
+      const start = await beginGitHubAppRotation(store, {
+        ...proposed,
+        origin,
+        secretsDir: join(options.home, "secrets"),
+        now: now(),
+      });
+      if (start.status !== 303) return start;
+      const response = reply({ redirect: start.headers.get("location") });
+      response.headers.set("set-cookie", start.headers.get("set-cookie")!);
+      return response;
     }
     if (url.pathname === ROTATE) {
       if (

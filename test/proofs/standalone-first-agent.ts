@@ -99,8 +99,17 @@ async function open(env: Record<string, string>) {
     ...paws,
     ask,
     session,
-    async signIn(path: string) {
-      const begun = await ask(path);
+    async signIn(path: string, fields?: Record<string, string>) {
+      const begun = fields
+        ? await ask("/setup", {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              ...fields,
+              token: new URL(path, PUBLIC).searchParams.get("token")!,
+            }).toString(),
+          })
+        : await ask(path);
       const state = new URL(begun.headers.get("location")!).searchParams.get("state");
       cookie = begun.headers.get("set-cookie")!.split(";")[0]!;
       const done = await ask(`/auth/github/callback?state=${state}&code=fixture`);
@@ -122,7 +131,7 @@ async function open(env: Record<string, string>) {
     },
     // Why: The scheduler looks every 30 seconds. The proof has it look now instead of waiting.
     async look() {
-      for (const queue of [JOB_KIND.schedulerTick, ISSUE_VM_SWEEP_JOB])
+      for (const queue of [JOB_KIND.schedulerTick, ISSUE_VM_SWEEP_JOB, "runner.models.refresh"])
         await paws.store.run((q) =>
           q.exec(q.orm.update(q.t.job).set({ runAt: Date.now() }).where(pending(q, queue))),
         );
@@ -236,7 +245,6 @@ export default {
       const home = await migratedHome(join(root, "paws"));
       const env: Record<string, string> = {
         ...machineEnv(root, home, process.env.PATH!),
-        ...github.env,
         // Why: The default reviewer is Codex. The proof's fake model provider signs in only Claude.
         PAWS_DEFAULT_REVIEWER_AGENT: "claude",
         PAWS_DEFAULT_REVIEWER_MODEL: "claude-sonnet-5-6",
@@ -250,7 +258,7 @@ export default {
       const empty = await open(env);
       closers.push(empty.stop);
       const link = new URL(setupLink(join(home, "secrets"), PUBLIC));
-      const admin = await empty.signIn(link.pathname + link.search);
+      const admin = await empty.signIn(link.pathname + link.search, github.fields);
       const entered = await empty.send("/api/auth/session");
       const { codeHost } = (await empty.send("/api/setup")).plugins;
       const listed = (await empty.send("/api/settings/plugin-packages")).available;
@@ -351,15 +359,17 @@ export default {
         state === "merged" && items === 1,
         { state, items },
       );
-      const agents = [
-        ...new Set(
-          host.ran.flatMap(({ command }) => ("profile" in command ? [command.profile.agent] : [])),
-        ),
-      ];
+      const commands = host.ran.flatMap(({ command }) =>
+        "profile" in command ? [{ type: command.type, agent: command.profile.agent }] : [],
+      );
       proof.expect(
-        "only the installed agent ran",
-        Bun.deepEquals(agents, ["sample-agent"]),
-        agents,
+        "only the installed agent performed work",
+        commands.some(({ type }) => type === "run") &&
+          commands.every(
+            ({ type, agent }) =>
+              agent === "sample-agent" || (type === "probe" && agent === "claude"),
+          ),
+        commands,
       );
       proof.expect(
         "GitHub merged one pull request with the agent's file",

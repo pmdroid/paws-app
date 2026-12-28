@@ -19,7 +19,7 @@ export {
   secretFilesOnDisk,
   useDatabaseSecrets,
 } from "./secret-table";
-export { isOwnedSecretName } from "./names";
+export { GITHUB_APP_RECORD, isOwnedSecretName } from "./names";
 export { loadSecretKey, storeSecretKeys } from "./key";
 export {
   API_KEY_FILE,

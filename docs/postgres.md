@@ -127,11 +127,11 @@ A single host runs one `PAWS_ROLE=all` process, the default, which does everythi
 | `web`    | The dashboard and API, the Linear and GitHub webhooks, and runner enrollment and traffic. It records webhook events and dashboard commands in the database for the workers; it never runs jobs, admits work, delivers outgoing messages or owns a run. | `PAWS_HOST`:`PAWS_PORT`, with the public TLS settings, and the runner listener (`PAWS_RUNNER_*`). |
 | `worker` | Linear intake processing, admission and scheduling, agent turns and their supervision, recovery of a stopped process's runs, scheduled jobs and outgoing Linear and GitHub messages.                                                                   | `127.0.0.1` on a free port, printed on its ready line, for `GET /health` only.                    |
 
-Set `PAWS_SIGN_IN` to the same value on every process, or on none of them. Processes with different values disagree on how people sign in, and a worker on `linear` without a Linear setup does not start.
+Leave `PAWS_SIGN_IN` unset on all processes to use GitHub sign-in.
 
 Route the public origin in `PAWS_PUBLIC_URL`, the webhooks and the runner URL to the `web` processes only. Workers need no inbound route: they reach the database, the bucket, GitHub and Linear on their own, and runners collect the commands workers write from a web process. Point the alerts for each host at its own `/health`, which reports the process `role`; a web process reports `jobProgress` as `not_observed` because it runs no jobs. A worker's `/health` answers only on `127.0.0.1` on a free port, so several workers can share a host; from elsewhere, read the `instances` list in a web process's `/health`, which shows each process's role and heartbeat.
 
-Finish browser setup on a `web` or `all` process. A worker with `PAWS_PUBLIC_DASHBOARD=1` that starts before setup is complete, or while Linear needs reconnecting, exits with `Paws setup is not complete or Linear needs reconnecting. Finish it on a web process, then start this worker.` Start it again once setup is done.
+Finish [GitHub sign-in](workspace-access.md#set-up-github-sign-in) on a `web` or `all` process before starting the workers.
 
 You can replace a web process at any time; runs continue on the workers and runners reconnect to the replacement. When a worker stops or its host is lost, another worker takes over its runs within about a minute, or sooner when the old process ran on the same host.
 

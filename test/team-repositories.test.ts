@@ -41,7 +41,7 @@ test("the workspace GitHub App resolves a repository found in the access catalog
   const home = tempHome();
   try {
     mkdirSync(join(home, "secrets"), { recursive: true, mode: 0o700 });
-    const activation = createWorkspaceGitHubActivation(db, home, {});
+    const activation = createWorkspaceGitHubActivation(db, home);
     activation.save("secret-1", {
       appId: "1",
       clientId: "client",

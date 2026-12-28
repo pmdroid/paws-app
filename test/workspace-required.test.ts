@@ -1,14 +1,12 @@
 import { and, eq, gt } from "drizzle-orm";
 import { expect, test } from "bun:test";
-import { insertQueuedItem, setJournalSink } from "../src/db";
+import { insertQueuedItem } from "../src/db";
 import { startPaws } from "../src/index";
 import { tempHome, withHomeStore } from "./helpers";
 
-test("startup without a Linear workspace says why and admits nothing", async () => {
+test("startup without a workspace admits nothing", async () => {
   const home = tempHome();
   await withHomeStore(home, (store) => insertQueuedItem(store, { id: "waiting", now: Date.now() }));
-  const lines: string[] = [];
-  const restore = setJournalSink((line) => lines.push(line));
   const paws = await startPaws({
     PAWS_HOME: home,
     PAWS_PORT: "0",
@@ -40,9 +38,7 @@ test("startup without a Linear workspace says why and admits nothing", async () 
         ),
       ),
     ).toEqual([]);
-    expect(lines.join("\n")).toContain("Linear workspace");
   } finally {
     await paws.stop();
-    restore();
   }
 });

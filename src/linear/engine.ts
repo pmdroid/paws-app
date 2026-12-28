@@ -10,7 +10,7 @@ export function useLinearEngine(installed: object | null): void {
 }
 export const hasLinearEngine = (): boolean => current !== null;
 
-/* Security: A package that lacks a part or was made for another Paws never runs, so sign-in can't fail halfway. */
+/* Security: A package that lacks a part or was made for another Paws never runs. */
 export function linearEngineOf(plugin: object): LinearEngine | null {
   const { engine, engineVersion } = plugin as {
     engine?: Record<string, unknown>;

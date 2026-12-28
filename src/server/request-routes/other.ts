@@ -5,9 +5,6 @@ export const routes: readonly string[] = `
 /auth/github-app/callback
 /auth/github-attribution/callback
 /auth/github/callback
-/auth/linear
-/auth/linear/callback
-/auth/linear/install/callback
 /health
 /setup
 /webhooks

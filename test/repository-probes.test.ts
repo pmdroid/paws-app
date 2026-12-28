@@ -696,7 +696,7 @@ test("unsupported schema expressions fail closed", () => {
 
 test("a negated method guard detects a changed method outside src/server", () => {
   const route =
-    'export function handle(request: Request, path: string): Response | null { if (path === "/auth/linear/callback") { if (request.method !== "GET") return new Response(null, {status:405}); return new Response(null); } return null; }';
+    'export function handle(request: Request, path: string): Response | null { if (path === "/auth/github/callback") { if (request.method !== "GET") return new Response(null, {status:405}); return new Response(null); } return null; }';
   const ran = probe(
     "api-contract",
     candidate(
@@ -707,7 +707,7 @@ test("a negated method guard detects a changed method outside src/server", () =>
     ),
   );
   expect(ran.exitCode).toBe(1);
-  expect(ran.output).toContain("GET /auth/linear/callback\tGET no longer served; now POST");
+  expect(ran.output).toContain("GET /auth/github/callback\tGET no longer served; now POST");
 });
 
 test("regex routes are compared and path classifiers are excluded", () => {

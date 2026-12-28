@@ -43,7 +43,7 @@ test("startServer reloads TLS in place", async () => {
     port: 0,
     tls: a.tls,
     webhooks: false,
-    onboarding: async () => {
+    connectedApp: async () => {
       if (!first) return new Response("ok");
       first = false;
       entered.resolve();

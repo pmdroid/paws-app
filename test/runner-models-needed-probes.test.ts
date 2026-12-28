@@ -1,0 +1,243 @@
+import { afterEach, expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
+import { eq } from "drizzle-orm";
+import type { AgentProfiles } from "../src/config";
+import { insertIssueVmSteps, setIssueVmRunnerSteps, syncSteps, type ProbeProfile } from "../src/db";
+import {
+  placeAndReportIssueVmSteps,
+  type IssueVmPlacementState,
+} from "../src/loop/issue-vm-placement";
+import { createRunnerModels } from "../src/runner-models";
+import { createRunnerWork } from "../src/runner-work";
+import { workspaceId } from "../src/workspace";
+import { sqlRows, tempStore } from "./pglite";
+import { seed, signInFixtureRunner } from "./pglite-fixtures";
+import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
+
+const closers: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const close of closers.splice(0)) await close();
+});
+
+const MODELS: Record<string, string[]> = {
+  claude: ["sonnet", "opus"],
+  codex: ["gpt-6-luna", "gpt-6.2-sol"],
+};
+const OPUS: ProbeProfile = { agent: "claude", model: "opus" };
+const SOL: ProbeProfile = { agent: "codex", model: "gpt-6.2-sol" };
+
+async function newRunner() {
+  const { db, close } = await tempStore();
+  closers.push(close);
+  const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
+  let now = NOW;
+  const runnerId = await pair("issue-vm", 1, null);
+  await signInFixtureRunner(db, runnerId, "codex");
+  const work = createRunnerWork({
+    store: db,
+    now: () => now,
+    keyId: "needed",
+    privateKey: generateKeyPairSync("ed25519").privateKey,
+    eventKey: Buffer.alloc(32),
+  });
+  const models = createRunnerModels({
+    store: db,
+    work,
+    now: () => now,
+    defaultProfiles: () => ({
+      implementer: { agent: "claude", model: "opus" },
+      reviewer: { agent: "codex", model: "gpt-6.2-sol" },
+    }),
+  });
+  return {
+    async waits(itemId: string, probeProfiles?: ProbeProfile[], createdAt = NOW) {
+      await queue(itemId);
+      await seed(db, (q) =>
+        q.orm.update(q.t.workItem).set({ createdAt }).where(eq(q.t.workItem.id, itemId)),
+      );
+      await db.transaction(function* (q) {
+        const id = yield* insertIssueVmSteps(q, {
+          workspaceId: workspace.id,
+          memberUserId: userId,
+          itemId,
+          provider: "host",
+          spec: {
+            vcpus: 4,
+            memoryGb: 8,
+            diskGb: null,
+            packages: [],
+            probeAgent: "claude",
+            ...(probeProfiles ? { probeProfiles } : {}),
+          },
+          now: NOW,
+        });
+        yield* setIssueVmRunnerSteps(q, { id, runnerId });
+      });
+    },
+    async starts(itemId: string, implementer: ProbeProfile, reviewer: ProbeProfile) {
+      const runId = `run-${itemId}`;
+      await seed(
+        db,
+        (q) =>
+          q.orm.insert(q.t.run).values({
+            id: runId,
+            itemId,
+            kind: "implement",
+            agent: "claude",
+            status: "active",
+            createdAt: NOW,
+            updatedAt: NOW,
+          }),
+        (q) =>
+          q.orm.insert(q.t.runProfile).values({
+            runId,
+            snapshot: { profiles: { implementer, reviewer } },
+            updatedAt: NOW,
+          }),
+        (q) =>
+          q.orm
+            .update(q.t.workItem)
+            .set({ currentRunId: runId })
+            .where(eq(q.t.workItem.id, itemId)),
+      );
+    },
+    async probes(count: number, fails: string[] = []) {
+      const order: string[] = [];
+      for (let i = 0; i < count; i++) {
+        await models.refresh();
+        const open = await sqlRows<{ command_id: string; agent: string; model: string }>(
+          db,
+          "SELECT command_id, agent, model FROM agent_model_probe WHERE finished_at IS NULL",
+        );
+        if (!open.length) break;
+        expect(open).toHaveLength(1);
+        const { command_id: commandId, agent, model } = open[0]!;
+        const name = `${agent} ${model || "default"}`;
+        order.push(name);
+        now += 1_000;
+        await seed(db, (q) =>
+          q.orm.insert(q.t.runnerHealthResult).values({
+            commandId,
+            runnerId,
+            resultJson: JSON.stringify({
+              executionId: workspaceId(),
+              commandId,
+              role: "reviewer",
+              stopReason: "end_turn",
+              timedOut: false,
+              cancelled: false,
+              authRequired: false,
+              agentExited: true,
+              identity: { session: "s", model: model || MODELS[agent]![0]!, provider: agent },
+              models: MODELS[agent]!.map((id) => ({ id, name: id })),
+              efforts: [{ id: "high", name: "High" }],
+              ...(fails.includes(name) ? { errorMessage: "No space left on device" } : {}),
+            }),
+            receivedAt: now,
+          }),
+        );
+      }
+      return order;
+    },
+  };
+}
+
+test("a waiting item's agents list their models before any other probe runs", async () => {
+  const runner = await newRunner();
+  await runner.waits("one", [OPUS, SOL]);
+  expect(await runner.probes(9)).toEqual([
+    "claude default",
+    "codex default",
+    "claude opus",
+    "codex gpt-6.2-sol",
+  ]);
+});
+
+test("a role's effort needs its model's probe, unless the default probe covers it", async () => {
+  const runner = await newRunner();
+  await runner.waits("one", [
+    { ...OPUS, effort: "high" },
+    { ...SOL, model: "gpt-6-luna", effort: "high" },
+  ]);
+  expect(await runner.probes(9)).toEqual([
+    "claude default",
+    "claude opus",
+    "codex default",
+    "codex gpt-6.2-sol",
+  ]);
+});
+
+test("a failed needed probe doesn't hold back the next needed one", async () => {
+  const runner = await newRunner();
+  await runner.waits("one", [OPUS, SOL]);
+  expect(await runner.probes(9, ["claude default"])).toEqual([
+    "claude default",
+    "codex default",
+    "codex gpt-6.2-sol",
+  ]);
+});
+
+test("the oldest waiting item goes first, with its run's saved profiles last", async () => {
+  const runner = await newRunner();
+  await runner.waits("newer", [OPUS, SOL], NOW + 1);
+  await runner.waits("older", [OPUS, SOL]);
+  await runner.starts("older", { ...SOL, effort: "high" }, OPUS);
+  expect(await runner.probes(9)).toEqual([
+    "claude default",
+    "codex default",
+    "codex gpt-6.2-sol",
+    "claude opus",
+  ]);
+});
+
+test("a restarted item's new VM ignores the order of the run before it", async () => {
+  const runner = await newRunner();
+  await runner.waits("one", [SOL, SOL]);
+  await runner.starts("one", { ...OPUS, model: "sonnet", effort: "high" }, OPUS);
+  expect((await runner.probes(9)).slice(0, 2)).toEqual(["codex default", "claude default"]);
+});
+
+test("a VM without saved profiles probes its agent's models first, as before", async () => {
+  const runner = await newRunner();
+  await runner.waits("one");
+  expect(await runner.probes(9)).toEqual([
+    "claude default",
+    "claude opus",
+    "codex default",
+    "codex gpt-6.2-sol",
+  ]);
+});
+
+test("a new VM is placed with what both roles need, the repository's choice first", async () => {
+  const { db, close } = await tempStore();
+  closers.push(close);
+  const { queue } = await workspaceWithRunners(db);
+  await queue("one");
+  const profiles: AgentProfiles = {
+    implementer: { agent: "claude", model: "opus", effort: "high" },
+    reviewer: { agent: "codex", model: "gpt-6.2-sol" },
+  };
+  const asks = { agent: "claude", model: "sonnet", effort: "high" };
+  const asked: unknown[] = [];
+  const state = {
+    now: () => NOW,
+    repositoryAdmissions: new Map([
+      [
+        "one",
+        { version: 1, repository: null, expires: 0, file: { agents: { implementer: asks } } },
+      ],
+    ]),
+    admissionProfilesSteps: () => syncSteps(() => profiles),
+    options: {
+      issueVm: (_q: unknown, _id: string, _now: number, options: unknown) =>
+        syncSteps(() => {
+          asked.push(options);
+          return { wait: "Waiting for its issue VM" };
+        }),
+    },
+  } as unknown as IssueVmPlacementState;
+  await db.transaction((q) => placeAndReportIssueVmSteps(state, q, "one"));
+  expect(asked).toEqual([
+    { probeAgent: "claude", probeProfiles: [asks, { ...OPUS, effort: "high" }, SOL] },
+  ]);
+});

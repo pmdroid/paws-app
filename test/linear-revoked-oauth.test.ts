@@ -179,7 +179,7 @@ test("incomplete configured identity cannot bypass a possibly matching revocatio
   ).toBe(false);
 });
 
-test("the production startup guard uses persisted revocation when the configured app user is absent", async () => {
+test("startup refuses an old workspace with a revoked Linear sign-in without contacting Linear", async () => {
   const child = Bun.spawn(
     [process.execPath, "test/fixtures/linear-revoked-startup.ts", await migratedHome()],
     {

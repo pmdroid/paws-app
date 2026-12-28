@@ -47,20 +47,24 @@ export type { PawsPaths } from "./paths";
 export {
   CONFIG_FILE_RETIRED,
   databaseUrlOf,
-  LINEAR_WORKSPACE_REQUIRED,
   loadRuntime,
   maxAwakeMsFrom,
   roleOf,
   installedPluginsOff,
+  integrationEnvironment,
+  linearOrGitHubCredential,
   signInModeOf,
   startupSettings,
 } from "./runtime";
 export type { PawsRole, RuntimeConfig, SignInSetting } from "./runtime";
 export {
+  GITHUB_APP_RECORD,
   gitHubAppSources,
   gitHubWebhookSecret,
   gitHubWebhookSecrets,
-  importLegacyGitHubApp,
+  sealGitHubAppFields,
+  validateGitHubAppFields,
+  type GitHubAppFields,
   loadGitHubAppCredentials,
   saveGitHubAppFields,
   saveGitHubWebhookSecrets,

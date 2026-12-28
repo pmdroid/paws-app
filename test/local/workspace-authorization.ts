@@ -12,7 +12,6 @@ import {
   recordLinearInstallation,
   replaceWorkspaceRepositories,
   saveArtifact,
-  MEMBERSHIP_BACKSTOP_MS,
   syncWorkspaceMember,
   workspaceMember,
 } from "../../src/db";
@@ -624,7 +623,7 @@ export async function probeWorkspaceAuthorization(
       userId: ownerId,
       now,
     });
-    await updateMember(ownerId, { checkedAt: now - MEMBERSHIP_BACKSTOP_MS - 60_000 });
+    await updateMember(ownerId, { checkedAt: now - 7 * 60 * 60_000 });
     membershipFailure = true;
     const outagePage = await fetch(`${origin}/dashboard/`, { headers: headers(outageSession) });
     const outageCsrf = (await outagePage.text()).match(/name="paws-csrf" content="([^"]+)"/)?.[1];
@@ -636,8 +635,8 @@ export async function probeWorkspaceAuthorization(
     membershipFailure = false;
     await updateMember(ownerId, { checkedAt: now });
     observe(
-      "a dashboard reload during a Linear outage supplies logout CSRF while data stays closed",
-      outagePage.status === 200 && outageData.status === 503 && outageLogout.status === 200,
+      "a tracker outage does not block Paws access or sign-out",
+      outagePage.status === 200 && outageData.status === 200 && outageLogout.status === 200,
       { page: outagePage.status, data: outageData.status, logout: outageLogout.status },
     );
     const enrollment = await fetch(`${origin}/api/runner-enrollments`, { method: "POST" });
@@ -683,7 +682,14 @@ export async function probeWorkspaceAuthorization(
     );
     guest = false;
     memberTeams = [];
-    await access.refreshMemberships();
+    await syncWorkspaceMember(db, {
+      workspaceId: workspace.id,
+      userId: memberId,
+      role: "member",
+      active: true,
+      teamIds: memberTeams,
+      now: Date.now() + 1,
+    });
     member = await issueWorkspaceSession(db, {
       workspaceId: workspace.id,
       userId: memberId,
@@ -719,12 +725,11 @@ export async function probeWorkspaceAuthorization(
       headers: headers(owner),
       body: JSON.stringify({ userId: memberId, role: "admin" }),
     });
-    await access.refreshMemberships();
     const restoredOverrideSession = (await (
       await fetch(`${origin}/api/auth/session`, { headers: headers(member) })
     ).json()) as { role: string };
     observe(
-      "a new manual role replaces the preserved override and survives verified membership sync",
+      "a new manual role is visible in the open session",
       restoredOverride.status === 200 && restoredOverrideSession.role === "admin",
       { status: restoredOverride.status, role: restoredOverrideSession.role },
     );

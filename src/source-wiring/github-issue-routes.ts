@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { envSetting, loadGitHubAppCredentials, type EnvSource } from "../config";
+import { loadGitHubAppCredentials } from "../config";
 import {
   githubConnectionSteps,
   listWorkspaceIds,
@@ -34,7 +34,6 @@ type Resolve = (workspaceId: string, repository: string) => Promise<Credentials 
 export function githubIssueCredentials(
   store: Db,
   home: string,
-  env: EnvSource,
   resolve: (repository: string) => Promise<{
     appId: string;
     clientId: string;
@@ -50,14 +49,8 @@ export function githubIssueCredentials(
       !z.array(z.string()).parse(JSON.parse(connected.repositories)).includes(repository)
     )
       return null;
-    const current = loadGitHubAppCredentials(home, env);
+    const current = loadGitHubAppCredentials(home);
     if (!current?.webhookSecret || !current.privateKeyPem) return null;
-    // Security: Never join one App's environment signing key to another App saved through the dashboard.
-    if (
-      Boolean(envSetting(env, "github", "appId")) !==
-      Boolean(envSetting(env, "github", "webhookSecret"))
-    )
-      return null;
     const active = await resolve(repository);
     if (
       active.appId !== current.appId ||
