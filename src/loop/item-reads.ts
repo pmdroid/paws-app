@@ -1,6 +1,5 @@
 import { itemOwnerScopeSteps } from "../runner-placement";
 import {
-  getTaskModeSteps,
   ownerAgentSignInSteps,
   ownerHasSignedInAgentAccountSteps,
   type Q,
@@ -9,7 +8,7 @@ import {
   workAccountPolicySteps,
 } from "../db";
 import type { AgentProfiles } from "../config";
-import { isResponseTaskMode, type RunnerSetupNeed } from "../core";
+import type { RunnerSetupNeed } from "../core";
 
 export type ProfileRole = "implementer" | "reviewer";
 export type MissingAgentAccount = Extract<
@@ -54,7 +53,6 @@ export function* missingAgentAccountSteps(
     };
   if (
     reviewer.agent !== implementer.agent &&
-    !isResponseTaskMode(yield* getTaskModeSteps(q, itemId)) &&
     !(yield* ownerHasSignedInAgentAccountSteps(q, payer, reviewer.agent))
   )
     return { ...missing(reviewer.agent), forReviews: true };

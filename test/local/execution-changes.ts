@@ -59,7 +59,7 @@ export async function probeExecutionChanges(
     clock,
     pawsRoot: root,
     remoteExecution: remote,
-    issues: [testIssue("PAUSE-1", { mode: "answer" })],
+    issues: [testIssue("PAUSE-1")],
     launch: () => {
       throw new Error("Local agent launch is forbidden");
     },

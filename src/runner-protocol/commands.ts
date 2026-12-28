@@ -445,27 +445,6 @@ export const RunnerCommandSchema = z
     }),
     z.strictObject({
       ...common,
-      type: z.literal("task"),
-      runId: id,
-      itemId: id,
-      generation,
-      sessionId: id,
-      sessionGeneration: generation,
-      taskModeGeneration: generation,
-      purpose: z.enum(["answer", "artifact", "plan"]),
-      publishArtifacts: z.literal(true).optional(),
-      tools: HostToolDefinitionsSchema.optional(),
-      repository: RunnerRepositorySchema.optional(),
-      profile: RunnerProfileSchema,
-      prompt: agentWork.prompt,
-      inputFiles: agentWork.inputFiles,
-      promptContext: agentWork.promptContext,
-      runtimes: work.runtimes,
-      account: agentWork.account,
-      agentPackage,
-    }),
-    z.strictObject({
-      ...common,
       type: z.literal("helper"),
       sessionId: id,
       sessionGeneration: generation,
@@ -737,8 +716,8 @@ export type RunnerCommand = z.infer<typeof RunnerCommandSchema>;
 
 export function isLeasedRunnerCommand(
   command: Pick<RunnerCommand, "type">,
-): command is Extract<RunnerCommand, { type: "run" | "review" | "task" | "checks" }> {
-  return ["run", "review", "task", "checks"].includes(command.type);
+): command is Extract<RunnerCommand, { type: "run" | "review" | "checks" }> {
+  return ["run", "review", "checks"].includes(command.type);
 }
 export type RunnerProfile = z.infer<typeof RunnerProfileSchema>;
 export type RunnerRuntime = z.infer<typeof RunnerRuntimeSchema>;

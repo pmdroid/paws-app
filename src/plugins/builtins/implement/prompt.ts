@@ -41,13 +41,13 @@ export function closeoutFocusPrompt(
     : `list_checks lists as pending only the checks whose paths include files you change after ${head}. The others passed on ${head}, and Closeout reruns them at the end.`;
 }
 
-export const POST_UPDATE_PROMPT =
+const POST_UPDATE_PROMPT =
   "Call post_update when a step of your plan completes or changes, when you find something that matters (a cause, a constraint, a failing or passing check), and when you are blocked. Say what you found and what you do next. Combine changes that happen close together.";
 
 const REPLY_PROMPT =
   "When a person asks you something or sends a follow-up, answer them with reply; it posts in the conversation where they wrote. Use post_update only for progress.";
 
-export function hiddenPathsPrompt(paths: readonly string[]): string {
+function hiddenPathsPrompt(paths: readonly string[]): string {
   return `Not checked out in this run: ${paths.join(", ")}.\nAsk in the session if the task needs one of them.`;
 }
 

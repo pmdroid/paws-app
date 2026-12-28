@@ -248,7 +248,7 @@ jobs:
         env:
           BASE: origin/${{ github.base_ref }}
         run: |
-          if git diff --quiet "$BASE...HEAD" -- src/db/work-archive.ts src/work-start/archive.ts test/proofs/native-work-answer.ts; then
+          if git diff --quiet "$BASE...HEAD" -- src/db/work-archive.ts src/work-start/archive.ts test/proofs/native-work-archive.ts; then
             echo "archive=false" >> "$GITHUB_OUTPUT"
           else
             echo "archive=true" >> "$GITHUB_OUTPUT"
@@ -273,7 +273,7 @@ jobs:
           PAWS_EVIDENCE_DIR: ${{ runner.temp }}/native-work-proof
         run: |
           scenarios=()
-          if [ "$ARCHIVE" = true ]; then scenarios+=(native-work-answer); fi
+          if [ "$ARCHIVE" = true ]; then scenarios+=(native-work-archive); fi
           if [ "$SPLIT" = true ]; then scenarios+=(native-work-split); fi
           bun --no-env-file scripts/verify-proof.ts "${scenarios[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

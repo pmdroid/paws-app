@@ -1,6 +1,5 @@
 export { holdsExecution, isBlockerSatisfied } from "../../core";
 
-import { TASK_MODES, type TaskMode } from "../../core";
 import { journalCaught } from "./journal";
 import { readTimeCost, type StatusTimeCost } from "./time-cost-contract";
 
@@ -765,7 +764,6 @@ export type IssueListItem = Pick<
 > & {
   agent?: string;
   repository?: string;
-  mode?: TaskMode;
   workState?: "paused" | "failed";
   owner?: string | null;
   finishedAt?: string;
@@ -1331,7 +1329,6 @@ export interface SetupResponse {
   }[];
   /* Why: Whether GitHub, a coding agent and a place to run work are installed. "restart" is installed but not running yet. */
   plugins?: { codeHost: PluginSetupState; agent: PluginSetupState; place: PluginSetupState };
-  helperKey?: boolean;
   /* Why: The file that names the agents for work without a repository. Only admins see its path. */
   agentsFile?: { path: string; problem?: string; example?: string };
   workspacePays?: boolean;
@@ -1401,7 +1398,6 @@ export function parseSetupResponse(input: unknown) {
           : { workspacePays: boolean(body, "workspacePays", path) }),
         ...(body.plugins === undefined ? {} : { plugins: pluginSetup(body.plugins, path) }),
         ...(body.agentsFile === undefined ? {} : { agentsFile: agentsFile(body.agentsFile, path) }),
-        ...(body["helperKey"] === undefined ? {} : { helperKey: boolean(body, "helperKey", path) }),
         issueVms: boolean(body, "issueVms", path),
         issueVmAllowance: boolean(body, "issueVmAllowance", path),
         agent: boolean(body, "agent", path),
@@ -1436,7 +1432,6 @@ export interface OverviewIssue extends Pick<
   | "currentPhase"
 > {
   repository?: string;
-  mode?: TaskMode;
   workState?: "paused" | "failed";
   visualReviews?: Pick<StatusVisualReview, "round" | "state">[];
   run: { state: RunState; usagePause?: StatusUsagePause } | null;
@@ -1521,9 +1516,6 @@ export function parseOverviewResponse(input: unknown): OverviewParseResult {
 function listContext(body: Record<string, unknown>, path: string) {
   return {
     ...(body.repository === undefined ? {} : { repository: text(body, "repository", path) }),
-    ...(body.mode === undefined
-      ? {}
-      : { mode: oneOf(string(body, "mode", path), TASK_MODES, `${path}.mode`) }),
     ...(body.workState === undefined
       ? {}
       : {

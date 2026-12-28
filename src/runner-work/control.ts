@@ -10,12 +10,7 @@ import type { AgentProvider } from "../plugins";
 import { legacySignInMethod, runnerAccessFiles } from "../agent-auth";
 import { randomUUID, type KeyObject } from "node:crypto";
 import type { z } from "zod";
-import {
-  isResponseTaskMode,
-  repositoryIdOf,
-  RunnerBlockedError,
-  RunnerCapacityWait,
-} from "../core";
+import { CODE_CHANGES_ONLY, repositoryIdOf, RunnerBlockedError, RunnerCapacityWait } from "../core";
 import { RunnerWorkFencedError } from "./failure";
 import { blockingIssuesSteps } from "../intake";
 import {
@@ -42,20 +37,15 @@ import {
   boundRepositoryAllowedSteps,
   getLinearSessionAccessSteps,
   workStartSteps,
-  getLinearSessionSteps,
   getRunSteps,
-  getTaskModeGenerationSteps,
-  getTaskModeSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
-  isNativeWorkItem,
   insertRunnerCommandSteps,
   parkRunnerTurnWaitSteps,
   wakeRunnerTurnWaitSteps,
   insertRunnerEventSteps,
   insertRunnerWorkGrantSteps,
   lastInstanceHeartbeatSteps,
-  linearSessionClientIdSteps,
   listSkillsSteps,
   lockWorkRelationsSteps,
   loseRunnerWorkSteps,
@@ -95,11 +85,7 @@ import {
   runTeardownOwnerSteps,
   setRunnerWorkLastSequenceSteps,
   storedRunnerEventSteps,
-  taskRequiresRepositorySteps,
   wakeRunnerSlotWaitsSteps,
-  workspaceInLinearOrganizationSteps,
-  workspaceMemberSteps,
-  workspaceSessionIdsSteps,
   workspaceSessionRepositoryAllowedSteps,
   type Db,
   type Q,
@@ -167,7 +153,7 @@ import {
   RUNNER_CHECKPOINT_LIMIT_MS,
   RUNNER_WAKE_EVENT_TYPES,
 } from "../runner-protocol";
-import { canStartWork, workspaceSecret, workspaceTokenHash } from "../workspace";
+import { workspaceSecret, workspaceTokenHash } from "../workspace";
 import { findOpenQuestionSteps } from "../questions";
 import {
   deliverRepositoryCommands,
@@ -191,16 +177,7 @@ function assertAgentFiles(agent: string, files: RunnerAgentCredentialFiles) {
 }
 
 export { RunnerEventSchema, type RunnerEvent } from "../runner-protocol";
-type WorkCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" | "task" }>;
-type ResponseTask = {
-  item: { id: string };
-  sessionId: string;
-  sessionGeneration: number;
-  taskModeGeneration: number;
-  purpose: string | null;
-  publishArtifacts: boolean;
-  repository: { owner: string; repo: string; remoteUrl: string } | undefined;
-};
+type WorkCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" }>;
 
 export class RunnerTeardownPending extends Error {
   override readonly name = "RunnerTeardownPending";
@@ -326,74 +303,6 @@ export function createRunnerWork(options: {
       throw new Error("Run is outside the runner workspace repository access.");
     return { item, repository };
   }
-  function* responseTaskSteps(
-    q: Q,
-    runId: string,
-    workspaceId: string,
-    allowPendingQuestion = false,
-    userId?: string,
-    allowQueued = false,
-  ) {
-    const { item, sessionId, startedIn, startedBy } = yield* activeTaskSteps(
-      q,
-      runId,
-      allowPendingQuestion,
-      allowQueued,
-    );
-    const purpose = yield* getTaskModeSteps(q, item.id);
-    if (!isResponseTaskMode(purpose)) throw new RunnerWorkFencedError("Response task mode changed");
-    let sessionGeneration: number;
-    if (sessionId === null) {
-      if (!isNativeWorkItem(item)) throw new Error("Linear task access is unavailable.");
-      if (
-        startedIn !== workspaceId ||
-        !startedBy ||
-        startedBy !== userId ||
-        !canStartWork(yield* workspaceMemberSteps(q, workspaceId, startedBy)).allowed
-      )
-        throw new RunnerWorkFencedError("Paws response task authority changed");
-      // Security: Paws sessions have no generation. Recheck the starter on every live request.
-      sessionGeneration = 0;
-    } else {
-      const session = yield* getLinearSessionSteps(q, sessionId);
-      const clientId = yield* linearSessionClientIdSteps(q, sessionId);
-      if (
-        !session ||
-        session.stoppedAt !== null ||
-        !clientId ||
-        !(yield* workspaceInLinearOrganizationSteps(q, workspaceId, session.organizationId)) ||
-        (userId !== undefined &&
-          !(yield* workspaceSessionIdsSteps(q, workspaceId, userId, clientId)).includes(sessionId))
-      )
-        throw new RunnerWorkFencedError("Linear response task authority changed");
-      sessionGeneration = session.generation;
-    }
-    return {
-      item,
-      sessionId: sessionId ?? item.sessionId,
-      sessionGeneration,
-      taskModeGeneration: yield* getTaskModeGenerationSteps(q, item.id),
-      purpose,
-      publishArtifacts: purpose === "artifact",
-      repository: (yield* taskRequiresRepositorySteps(q, item.id))
-        ? (yield* taskSteps(q, runId, workspaceId, allowPendingQuestion, allowQueued)).repository
-        : undefined,
-    };
-  }
-  function bindTask(command: Extract<WorkCommand, { type: "task" }>, current: ResponseTask) {
-    if (
-      command.itemId !== current.item.id ||
-      command.sessionId !== current.sessionId ||
-      command.sessionGeneration !== current.sessionGeneration ||
-      command.taskModeGeneration !== current.taskModeGeneration ||
-      command.purpose !== current.purpose ||
-      (command.publishArtifacts === true && !current.publishArtifacts) ||
-      command.tools !== undefined ||
-      (command.repository === undefined) !== (current.repository === undefined) ||
-      (current.repository && command.repository?.id !== repositoryIdOf(current.repository))
-    )
-      throw new RunnerWorkFencedError("Response task binding changed");
-  }
   function* liveSteps(
     q: Q,
     runnerId: string,
@@ -423,13 +332,6 @@ export function createRunnerWork(options: {
     const command = yield* workCommandSteps(q, work);
     if (command.expiresAt <= at && !settled)
       throw new RunnerWorkFencedError("Runner command expired.");
-    if (command.type === "task") {
-      bindTask(
-        command,
-        yield* responseTaskSteps(q, runId, work.workspaceId, allowPendingQuestion, identity.userId),
-      );
-      return work;
-    }
     const current = yield* taskSteps(q, runId, work.workspaceId, allowPendingQuestion);
     if (
       current.item.id !== command.itemId ||
@@ -469,14 +371,12 @@ export function createRunnerWork(options: {
     const stored = yield* runnerCommandEnvelopeSteps(q, work.commandId);
     if (stored === null) throw new Error("Run command is unavailable.");
     const envelope = JSON.parse(stored) as { payload: string };
-    const command = StoredRunnerCommandSchema.parse(
-      JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")),
-    );
+    const payload = JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8"));
+    // Why: A question, plan or file job queued before Paws only made code changes stops here.
+    if (payload.type === "task") throw new RunnerWorkFencedError(CODE_CHANGES_ONLY);
+    const command = StoredRunnerCommandSchema.parse(payload);
     if (
-      (command.type !== "run" &&
-        command.type !== "checks" &&
-        command.type !== "review" &&
-        command.type !== "task") ||
+      (command.type !== "run" && command.type !== "checks" && command.type !== "review") ||
       command.runId !== work.runId ||
       command.runnerId !== work.runnerId ||
       command.workspaceId !== work.workspaceId ||
@@ -596,12 +496,7 @@ export function createRunnerWork(options: {
     deadline?: number,
   ) {
     const command = RunnerCommandSchema.parse(input);
-    if (
-      command.type !== "run" &&
-      command.type !== "checks" &&
-      command.type !== "review" &&
-      command.type !== "task"
-    )
+    if (command.type !== "run" && command.type !== "checks" && command.type !== "review")
       throw new Error("Work command is required.");
     yield* lockWorkRelationsSteps(q, command.workspaceId);
     const at = now();
@@ -623,24 +518,15 @@ export function createRunnerWork(options: {
       if (command.type === "checks") throw new RunnerCapacityWait([command.runnerId]);
       throw new Error("Runner is occupied by active work.");
     }
-    let item;
-    if (command.type === "task") {
-      const scoped = yield* responseTaskSteps(
-        q,
-        command.runId,
-        command.workspaceId,
-        false,
-        accepting.userId,
-        startQueued,
-      );
-      bindTask(command, scoped);
-      item = scoped.item;
-    } else {
-      const scoped = yield* taskSteps(q, command.runId, command.workspaceId, false, startQueued);
-      item = scoped.item;
-      if (item.id !== command.itemId || repositoryIdOf(scoped.repository) !== command.repository.id)
-        throw new Error("Run assignment repository or task changed.");
-    }
+    const { item, repository } = yield* taskSteps(
+      q,
+      command.runId,
+      command.workspaceId,
+      false,
+      startQueued,
+    );
+    if (item.id !== command.itemId || repositoryIdOf(repository) !== command.repository.id)
+      throw new Error("Run assignment repository or task changed.");
     if (item.state === "queued" && (yield* blockingIssuesSteps(q, item.id)).length > 0)
       throw new RunnerBlockedError("Run waits for blockers.");
     const owner = yield* runTeardownOwnerSteps(q, command.runId);
@@ -760,8 +646,7 @@ export function createRunnerWork(options: {
     const command = yield* workCommandSteps(q, work);
     return {
       command,
-      branch:
-        command.type === "task" ? null : (yield* getWorkItemSteps(q, command.itemId))!.branchName,
+      branch: (yield* getWorkItemSteps(q, command.itemId))!.branchName,
     };
   }
   function openEventSteps(q: Q, row: StoredRunnerEvent): Steps<RunnerEvent> {
@@ -856,12 +741,6 @@ export function createRunnerWork(options: {
     scope(runId: string, workspaceId: string, allowQueued = false) {
       return store.run((q) => taskSteps(q, runId, workspaceId, false, allowQueued));
     },
-    scopeTask(runId: string, workspaceId: string, userId?: string, allowQueued = false) {
-      return store.run((q) => responseTaskSteps(q, runId, workspaceId, false, userId, allowQueued));
-    },
-    scopeTaskSteps(q: Q, runId: string, workspaceId: string, userId?: string, allowQueued = false) {
-      return responseTaskSteps(q, runId, workspaceId, false, userId, allowQueued);
-    },
     scopeSteps(q: Q, runId: string, workspaceId: string, allowQueued = false) {
       return taskSteps(q, runId, workspaceId, false, allowQueued);
     },
@@ -910,17 +789,14 @@ export function createRunnerWork(options: {
             const payload = JSON.parse(
               Buffer.from(envelope.payload, "base64url").toString("utf8"),
             ) as RunnerCommand;
+            // Why: A question, plan or file job queued before Paws only made code changes stays.
+            if ((payload.type as string) === "task") continue;
             if (
               (payload.type === "probe" || payload.type === "login_check") &&
               row.ordinal !== routine
             )
               continue;
-            if (
-              payload.type === "run" ||
-              payload.type === "checks" ||
-              payload.type === "review" ||
-              payload.type === "task"
-            ) {
+            if (payload.type === "run" || payload.type === "checks" || payload.type === "review") {
               try {
                 yield* liveSteps(q, runnerId, row.runId!, row.generation!, now());
                 if (!(yield* currentWorkAdmissionSteps(q, payload, runnerId, now()))) continue;
@@ -1547,15 +1423,6 @@ export function createRunnerWork(options: {
         const saved = yield* storedRunnerEventSteps(q, key, key.sequence);
         const work = yield* authorizedSteps(q, input, saved !== null);
         const command = yield* workCommandSteps(q, work);
-        if (
-          command.type === "task" &&
-          (input.event.type === "candidate" ||
-            (command.purpose !== "artifact" &&
-              command.publishArtifacts !== true &&
-              input.event.type === "artifact") ||
-            (input.event.type === "tool" && !command.tools?.length))
-        )
-          throw new Error("Response task event is not authorized");
         if (input.event.type === "test_permit" && command.type !== "run")
           throw new Error("Test permit requests belong to agent runs.");
         if (saved) {

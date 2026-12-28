@@ -2,13 +2,13 @@ import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { count, eq, sql } from "drizzle-orm";
-import type { AcpEvent } from "../src/acp";
-import { PawsShutdown, RunnerCapacityWait, type ResponseTaskMode } from "../src/core";
+import { git, type AcpEvent } from "../src/acp";
+import { PawsShutdown, RunnerCapacityWait } from "../src/core";
 import {
   beginImplementRun,
   bindLinearSessionTask,
@@ -25,7 +25,6 @@ import {
   recordLinearInstallation,
   recordRunnerCapacity,
   recoverOnStartup,
-  saveTaskMode,
   stopInstance,
   type Db,
 } from "../src/db";
@@ -34,18 +33,16 @@ import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { createRunnerPlacement, type RunnerPlacement } from "../src/runner-placement";
-import {
-  HOST_TOOL_LIMITS,
-  RUNNER_LEASE_GRACE_MS,
-  type RunnerCommand,
-  type RunnerEvent,
-} from "../src/runner-protocol";
+import { type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { seedCandidate } from "./helpers";
+import { sourceRepository } from "./local/source-repository";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { seed } from "./pglite-fixtures";
 import { copyMigratedPglite } from "./pglite";
+import { waitFor } from "./wait-for";
 
 const ANSWER = "Before the restart. After the restart.";
 const TRANSCRIPT_TIME = "2026-11-03T18:09:14.123Z";
@@ -64,12 +61,9 @@ const REPOSITORY = { owner: "acme", repo: "paws", remoteUrl: "https://github.com
 
 async function fixture(
   pollIntervalMs: number | null = 5,
-  queued?: {
-    mode: ResponseTaskMode;
-    admitted?: (db: Db, runnerId: string, workspace: string) => Promise<void>;
-  },
+  filled?: (db: Db, runnerId: string, workspace: string) => Promise<void>,
 ) {
-  const root = mkdtempSync(join(tmpdir(), "paws-response-restart-"));
+  const root = mkdtempSync(join(tmpdir(), "paws-run-restart-"));
   const path = join(root, "pglite");
   await copyMigratedPglite(path);
   let store = await openPawsStore({ url: null, pgliteDir: path });
@@ -124,28 +118,27 @@ async function fixture(
   await seed(db, (q) =>
     q.orm.update(q.t.workItem).set({ ownerUserId: userId }).where(eq(q.t.workItem.id, item.id)),
   );
-  await saveTaskMode(db, item.id, queued?.mode ?? "answer", 0, queued !== undefined);
-  const worktree = join(root, "task");
-  mkdirSync(worktree);
-  if (queued) {
-    await bindWorkItemRepository(db, item.id, REPOSITORY);
-    await seed(
-      db,
-      (q) =>
-        q.orm.insert(q.t.repositoryCatalog).values({
-          repository: "acme/paws",
-          ...REPOSITORY,
-          defaultBranch: "main",
-          refreshedAt: now,
-        }),
-      (q) =>
-        q.orm.update(q.t.workItem).set({ state: "queued" }).where(eq(q.t.workItem.id, item.id)),
-    );
-    const commit = "a".repeat(40);
-    writeFileSync(`${worktree}.repository.json`, JSON.stringify({ ...REPOSITORY, commit }), {
-      mode: 0o600,
-    });
-  }
+  await bindWorkItemRepository(db, item.id, REPOSITORY);
+  await seed(db, (q) =>
+    q.orm
+      .insert(q.t.workspaceRepository)
+      .values({ workspaceId: workspace.id, repository: "acme/paws", teamId: "team" }),
+  );
+  const source = sourceRepository(root, { "app.txt": "one\n" });
+  seedCandidate(root, item.id, source.path, REPOSITORY);
+
+  const networkGit = async (args: string[]) => {
+    const target = args.at(-1)!;
+    if (args.includes("fetch"))
+      return git([
+        "--git-dir",
+        args[1]!,
+        "update-ref",
+        target.slice(target.indexOf(":") + 1),
+        source.repository.baseSha,
+      ]);
+    return "";
+  };
 
   const keys = generateKeyPairSync("ed25519");
   let downloads = 0;
@@ -156,8 +149,8 @@ async function fixture(
     ...placement,
     async candidates(request) {
       const chosen = await placement.candidates(request);
-      if (queued?.admitted && request.purpose === "work" && chosen.length && ++admissions === 2)
-        await queued.admitted(db, runnerId, workspace.id);
+      if (filled && request.purpose === "work" && chosen.length && ++admissions === 2)
+        await filled(db, runnerId, workspace.id);
       return chosen;
     },
   });
@@ -183,9 +176,7 @@ async function fixture(
       health,
       placement: admitted(createRunnerPlacement({ store: db })),
       pollIntervalMs: pollIntervalMs ?? undefined,
-      async fetchCandidate() {
-        throw new Error("A response task has no candidate");
-      },
+      async fetchCandidate() {},
       transcripts: {
         async download() {
           downloads++;
@@ -197,7 +188,7 @@ async function fixture(
   }
   let services = await open();
 
-  const tasks: Extract<RunnerCommand, { type: "task" }>[] = [];
+  const placed: Extract<RunnerCommand, { type: "run" }>[] = [];
   const sim = { stopped: false, paused: false };
   const handled = new Set<string>();
   const beat = async () => {
@@ -210,39 +201,38 @@ async function fixture(
       if (handled.has(command.id)) continue;
       handled.add(command.id);
       await work.acknowledge(runnerId, command.id);
-      if (command.type === "task") tasks.push(command);
+      if (command.type === "run") placed.push(command);
     }
   };
   let beating: Promise<void> = Promise.resolve();
-  const runner = (async () => {
-    while (!sim.stopped) {
-      if (!sim.paused) {
+  const runner = waitFor(
+    async () => {
+      if (!sim.stopped && !sim.paused) {
         beating = beat();
         await beating;
       }
-      await Bun.sleep(5);
-    }
-  })();
+      return sim.stopped;
+    },
+    { timeoutMs: 120_000, what: "the runner to be stopped" },
+  );
 
   const events: AcpEvent[] = [];
   const options = (signal: AbortSignal) => ({
     role: "implementer" as const,
     itemId: item.id,
     runId: run.id,
-    prompt: "Answer the question",
-    worktreePath: worktree,
+    prompt: "Implement the request",
+    worktreePath: source.path,
     pawsRoot: root,
     profile: { agent: "claude" as const, model: null },
-    readOnly: true,
-    checkpoint: false as const,
+    networkGit,
     signal,
     onEvent(event: AcpEvent) {
       events.push(event);
     },
   });
   const until = async (ready: () => boolean | Promise<boolean>) => {
-    for (let i = 0; i < 2_000 && !(await ready()); i++) await Bun.sleep(5);
-    if (!(await ready())) throw new Error("Timed out");
+    await waitFor(ready, { timeoutMs: 10_000 });
   };
   const commandCount = async (kind?: string) =>
     (
@@ -263,10 +253,11 @@ async function fixture(
 
   return {
     root,
+    baseSha: source.repository.baseSha,
     runnerId,
     item,
     run,
-    tasks,
+    placed,
     sim,
     events,
     options,
@@ -284,7 +275,7 @@ async function fixture(
       return services;
     },
     async say(
-      command: Extract<RunnerCommand, { type: "task" }>,
+      command: Extract<RunnerCommand, { type: "run" }>,
       sequence: number,
       text: string,
       t?: string,
@@ -309,7 +300,7 @@ async function fixture(
         } as RunnerEvent,
       });
     },
-    async finish(command: Extract<RunnerCommand, { type: "task" }>) {
+    async finish(command: Extract<RunnerCommand, { type: "run" }>) {
       return services.results.submit({
         runnerId,
         runId: command.runId,
@@ -331,6 +322,7 @@ async function fixture(
           cancelled: false,
           authRequired: false,
           agentExited: true,
+          candidateSha: source.repository.baseSha,
           identity: { session: `session-${command.id}`, model: "fixture", provider: "fixture" },
         },
       });
@@ -354,9 +346,15 @@ async function fixture(
 }
 
 const messages = (events: AcpEvent[]) =>
-  events.flatMap((event) => (event.type === "progress" && event.messageChunk ? [event.text] : []));
+  events.flatMap((event) =>
+    event.type === "session_update" &&
+    event.update.sessionUpdate === "agent_message_chunk" &&
+    event.update.content.type === "text"
+      ? [event.update.content.text]
+      : [],
+  );
 
-test("an answer task mid-turn keeps running through a Paws restart and finishes once", async () => {
+test("an implement turn keeps running through a Paws restart and finishes once", async () => {
   const f = await fixture();
   try {
     const shutdown = new AbortController();
@@ -366,8 +364,8 @@ test("an answer task mid-turn keeps running through a Paws restart and finishes 
         () => null,
         (error: unknown) => error,
       );
-    await f.until(() => f.tasks.length === 1);
-    const command = f.tasks[0]!;
+    await f.until(() => f.placed.length === 1);
+    const command = f.placed[0]!;
     await f.say(command, 1, "Before the restart.");
     await f.until(async () => (await f.consumed()) === 1);
     expect(await f.say(command, 1, "Before the restart.", "2026-11-03T18:09:13.000Z")).toEqual({
@@ -385,7 +383,12 @@ test("an answer task mid-turn keeps running through a Paws restart and finishes 
     expect((await getRun(f.db, f.run.id))?.status).toBe("active");
     await f.restart();
     expect(await recoverOnStartup(f.db)).toEqual([
-      { type: "resume", freshSession: true, checkpoint: null, reattach: true },
+      {
+        type: "resume",
+        freshSession: true,
+        checkpoint: { phase: "running", baseSha: f.baseSha, wipCommit: f.baseSha },
+        reattach: true,
+      },
     ]);
     expect(await getWorkItem(f.db, f.item.id)).toMatchObject({
       state: "running",
@@ -405,17 +408,9 @@ test("an answer task mid-turn keeps running through a Paws restart and finishes 
     const result = await resumed;
 
     expect(result).toMatchObject({ stopReason: "end_turn", agentExited: true });
-    expect(f.tasks).toHaveLength(1);
+    expect(f.placed).toHaveLength(1);
     expect(await f.commandCount()).toBe(commands);
     expect(messages(f.events)).toEqual(["After the restart."]);
-    const answers = f.events.filter(
-      (event) =>
-        event.type === "session_update" &&
-        event.update.sessionUpdate === "agent_message_chunk" &&
-        event.update.content.type === "text" &&
-        event.update.content.text === ANSWER,
-    );
-    expect(answers).toHaveLength(1);
     expect(f.events.filter((event) => event.type === "prompt_complete")).toHaveLength(1);
     expect(f.downloads()).toBe(1);
     const transcript = readFileSync(join(f.root, "runs", f.run.id, "acp.jsonl"), "utf8");
@@ -433,35 +428,6 @@ test("an answer task mid-turn keeps running through a Paws restart and finishes 
         q.all(q.orm.select().from(q.t.runnerResult).where(eq(q.t.runnerResult.runId, f.run.id))),
       ),
     ).toHaveLength(1);
-  } finally {
-    await f.close();
-  }
-}, 60_000);
-
-test("an answer task whose runner lease ran past its grace resumes from the start", async () => {
-  const f = await fixture();
-  try {
-    const shutdown = new AbortController();
-    const first = f.services.backend
-      .forItem(f.item.id)(f.options(shutdown.signal))
-      .then(
-        () => null,
-        (error: unknown) => error,
-      );
-    await f.until(() => f.tasks.length === 1);
-    shutdown.abort(new PawsShutdown());
-    expect(await first).not.toBeNull();
-    expect(await f.commandCount("cancel")).toBe(0);
-
-    f.sim.paused = true;
-    const later = (await f.runnerWork())!.leaseUntil + RUNNER_LEASE_GRACE_MS + 1_000;
-    await prepareShutdown(f.db, later);
-    expect((await getWorkItem(f.db, f.item.id))?.state).toBe("recovering");
-    await f.restart();
-    expect(await recoverOnStartup(f.db, later)).toEqual([
-      { type: "resume", freshSession: true, checkpoint: null },
-    ]);
-    expect(await getWorkItem(f.db, f.item.id)).toMatchObject({ recoveryAttempts: 1 });
   } finally {
     await f.close();
   }
@@ -488,7 +454,7 @@ test("a stopped reader cannot cancel, finish or publish after a successor attach
   let successor: ReturnType<ReturnType<typeof backend.forItem>> | undefined;
   try {
     await reading.promise;
-    await f.until(() => f.tasks.length === 1);
+    await f.until(() => f.placed.length === 1);
     const candidate = await f.open();
     const run = candidate.backend.forItem(f.item.id);
     await expect(run(f.options(abort.signal))).rejects.toBeInstanceOf(RunnerCapacityWait);
@@ -502,8 +468,8 @@ test("a stopped reader cannot cancel, finish or publish after a successor attach
       },
     });
     await attached.promise;
-    await f.say(f.tasks[0]!, 1, "After takeover.");
-    await f.finish(f.tasks[0]!);
+    await f.say(f.placed[0]!, 1, "After takeover.");
+    await f.finish(f.placed[0]!);
     abort.abort();
     gate.resolve();
     expect(await old).toBeInstanceOf(RunnerCapacityWait);
@@ -514,7 +480,7 @@ test("a stopped reader cannot cancel, finish or publish after a successor attach
     publish.resolve();
     expect((await successor).stopReason).toBe("end_turn");
     expect(messages(f.events)).toEqual(["After takeover."]);
-    expect(f.tasks).toHaveLength(1);
+    expect(f.placed).toHaveLength(1);
   } finally {
     abort.abort();
     gate.resolve();
@@ -527,8 +493,8 @@ test("a stopped reader cannot cancel, finish or publish after a successor attach
 
 async function started(f: Awaited<ReturnType<typeof fixture>>) {
   const run = f.services.backend.forItem(f.item.id)(f.options(new AbortController().signal));
-  await f.until(() => f.tasks.length === 1);
-  return { run, command: f.tasks[0]! };
+  await f.until(() => f.placed.length === 1);
+  return { run, command: f.placed[0]! };
 }
 
 test("a notified run reads on each committed event and result, not every 250 ms", async () => {
@@ -566,16 +532,16 @@ test("a result committed while Paws is down completes the reattached run", async
     const first = f.services.backend
       .forItem(f.item.id)(f.options(shutdown.signal))
       .catch((error: unknown) => error);
-    await f.until(() => f.tasks.length === 1);
+    await f.until(() => f.placed.length === 1);
     shutdown.abort(new PawsShutdown());
     await first;
     await prepareShutdown(f.db);
-    await f.finish(f.tasks[0]!);
+    await f.finish(f.placed[0]!);
     await f.restart();
     await recoverOnStartup(f.db);
     const resumed = f.services.backend.forItem(f.item.id)(f.options(new AbortController().signal));
     expect(await resumed).toMatchObject({ stopReason: "end_turn" });
-    expect(f.tasks).toHaveLength(1);
+    expect(f.placed).toHaveLength(1);
   } finally {
     await f.close();
   }
@@ -588,11 +554,11 @@ test("a result committed before the deadline completes a turn reattached after i
     const first = f.services.backend
       .forItem(f.item.id)(f.options(shutdown.signal))
       .catch((error: unknown) => error);
-    await f.until(() => f.tasks.length === 1);
+    await f.until(() => f.placed.length === 1);
     shutdown.abort(new PawsShutdown());
     await first;
     await prepareShutdown(f.db);
-    await f.finish(f.tasks[0]!);
+    await f.finish(f.placed[0]!);
     await f.restart();
     await recoverOnStartup(f.db);
     const wait = (await listJobs(f.db)).find(
@@ -607,76 +573,7 @@ test("a result committed before the deadline completes a turn reattached after i
     );
     const resumed = f.services.backend.forItem(f.item.id)(f.options(new AbortController().signal));
     expect(await resumed).toMatchObject({ stopReason: "end_turn" });
-    expect(f.tasks).toHaveLength(1);
-  } finally {
-    await f.close();
-  }
-}, 60_000);
-
-for (const mode of ["plan", "answer"] as const)
-  test(`a queued ${mode} item with an active run and a repository is placed on a free runner`, async () => {
-    const f = await fixture(5, { mode });
-    try {
-      expect(await getWorkItem(f.db, f.item.id)).toMatchObject({
-        state: "queued",
-        currentRunId: f.run.id,
-      });
-      expect((await getRun(f.db, f.run.id))?.status).toBe("active");
-      const turn = f.services.backend.forItem(f.item.id)(f.options(new AbortController().signal));
-      await f.until(() => f.tasks.length === 1);
-      expect(f.tasks[0]).toMatchObject({
-        runId: f.run.id,
-        purpose: mode,
-        repository: { id: "acme/paws" },
-      });
-      expect(await f.finish(f.tasks[0]!)).toEqual({ duplicate: false });
-      expect(await turn).toMatchObject({ stopReason: "end_turn" });
-    } finally {
-      await f.close();
-    }
-  }, 60_000);
-
-const fakeTool = { name: "fake_consult", description: "Ask a fake agent.", inputSchema: {} };
-
-test("a plan task carries no host tools and its tool calls are refused", async () => {
-  const f = await fixture(5, { mode: "plan" });
-  try {
-    const calls: unknown[] = [];
-    const turn = f.services.backend.forItem(f.item.id)({
-      ...f.options(new AbortController().signal),
-      hostTools: {
-        definitions: [fakeTool],
-        async call(name: string, args: Record<string, unknown>) {
-          calls.push({ name, args });
-          return { text: "x".repeat(HOST_TOOL_LIMITS.answerBytes + 10) };
-        },
-      },
-    });
-    await f.until(() => f.tasks.length === 1);
-    const command = f.tasks[0]!;
-    expect(command.tools).toBeUndefined();
-    const access = {
-      runnerId: f.runnerId,
-      runId: command.runId,
-      generation: command.generation,
-      token: (
-        await f.services.work.issueGrant({
-          runnerId: f.runnerId,
-          runId: command.runId,
-          commandId: command.id,
-          generation: command.generation,
-        })
-      ).token,
-    };
-    const call = f.services.work.event({
-      ...access,
-      sequence: 1,
-      event: { type: "tool", name: fakeTool.name, arguments: { agent: "codex" } },
-    });
-    await expect(call).rejects.toThrow("Response task event is not authorized");
-    expect(calls).toEqual([]);
-    expect(await f.finish(command)).toEqual({ duplicate: false });
-    expect(await turn).toMatchObject({ stopReason: "end_turn" });
+    expect(f.placed).toHaveLength(1);
   } finally {
     await f.close();
   }
@@ -713,15 +610,15 @@ const refusals = (f: Awaited<ReturnType<typeof fixture>>) =>
     ),
   );
 
-test("an answer task on a runner whose slots filled before assignment is still refused as busy", async () => {
-  const f = await fixture(5, { mode: "answer", admitted: fill(2) });
+test("an implement turn on a runner whose slots filled before assignment is still refused as busy", async () => {
+  const f = await fixture(5, fill(2));
   try {
     await slots(f);
     const error = await f.services.backend
       .forItem(f.item.id)(f.options(new AbortController().signal))
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(RunnerCapacityWait);
-    expect(f.tasks).toEqual([]);
+    expect(f.placed).toEqual([]);
     expect(await refusals(f)).toEqual([
       {
         failure: expect.objectContaining({ reason: "Runner became busy before assignment" }),

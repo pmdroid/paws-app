@@ -62,7 +62,6 @@ export const WORK_ITEM_EDGES: readonly Edge<WorkItemState, WorkItemEvent>[] = [
   { from: "running", event: "turn_ended", to: "verifying" },
   { from: "running", event: "answer_completed", to: "completed" },
   { from: "verifying", event: "answer_completed", to: "completed" },
-  { from: "running", event: "artifact_completed", to: "completed" },
   { from: "running", event: "run_failed", to: "failed" },
   { from: "verifying", event: "closeout_infra_failed", to: "failed" },
   { from: "verifying", event: "closeout_accepted", to: "merge_queue" },

@@ -33,17 +33,6 @@ const commands = {
     prompt: "Review",
     reviewCommand: { base: "b".repeat(40) },
   },
-  task: {
-    ...common,
-    ...run,
-    type: "task",
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-    purpose: "answer",
-    profile,
-    prompt: "Answer",
-  },
   helper: {
     ...common,
     type: "helper",

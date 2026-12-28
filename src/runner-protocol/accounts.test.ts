@@ -64,7 +64,7 @@ test("a runner refuses a named account it does not hold, before claiming the com
   expect(verifyRunnerCommand(signed(named), held.verifier)).toEqual({ ok: true, command: named });
 });
 
-test.each<RunnerCommand["type"]>(["run", "review", "task", "helper", "probe", "login_check"])(
+test.each<RunnerCommand["type"]>(["run", "review", "helper", "probe", "login_check"])(
   "%s commands carry an optional signed account",
   (type) => {
     const shape = RunnerCommandSchema.options.find((option) => option.shape.type.value === type);

@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import { ensureBareMirror, runAgent } from "../src/acp";
-import type { TaskMode } from "../src/core";
 import { FakeClock } from "../src/core";
 import {
   JobLoop,
@@ -13,7 +12,6 @@ import {
   bindWorkItemRepository,
   getWorkItem,
   insertQueuedItem,
-  saveTaskMode,
   type WorkItemRecord,
 } from "../src/db";
 import { Orchestrator } from "../src/loop";
@@ -64,7 +62,7 @@ async function repositoryWithStaleMirror() {
 
 async function runtimesFor(
   fixture: Awaited<ReturnType<typeof repositoryWithStaleMirror>>,
-  options: { mode: TaskMode; remote: boolean; worktreePath: string },
+  options: { remote: boolean; worktreePath: string },
 ): Promise<RuntimeList | undefined> {
   const { db, close } = await tempStore();
   const clock = new FakeClock(1_000);
@@ -83,7 +81,6 @@ async function runtimesFor(
   try {
     await insertQueuedItem(db, { id: "task", sessionKey: "session", now: 1_000 });
     await bindWorkItemRepository(db, "task", fixture.repository);
-    await saveTaskMode(db, "task", options.mode);
     const inputs = await (
       orchestrator as unknown as {
         trustedRunInputs(
@@ -95,7 +92,7 @@ async function runtimesFor(
       role: "implementer",
       runId: "run",
       worktreePath: options.worktreePath,
-      readOnly: options.mode !== "code",
+      readOnly: false,
     });
     return await inputs.runtimes?.();
   } finally {
@@ -104,27 +101,20 @@ async function runtimesFor(
   }
 }
 
-test("a runner-backed answer task reads the runtimes from the shared mirror, not its task folder", async () => {
-  const fixture = await repositoryWithStaleMirror();
-  const taskFolder = join(fixture.pawsRoot, "tasks", "task", "answer");
-  mkdirSync(taskFolder, { recursive: true });
-  expect(
-    await runtimesFor(fixture, { mode: "answer", remote: true, worktreePath: taskFolder }),
-  ).toEqual({ runtimes: [{ tool: "bun", version: "1.0.0" }], notices: [] });
-}, 60_000);
-
-test("a runner-backed code task still reads the runtimes from the shared mirror", async () => {
+test("a runner-backed task reads the runtimes from the shared mirror", async () => {
   const fixture = await repositoryWithStaleMirror();
   const noCheckout = join(fixture.root, "no-checkout");
   mkdirSync(noCheckout);
-  expect(
-    await runtimesFor(fixture, { mode: "code", remote: true, worktreePath: noCheckout }),
-  ).toEqual({ runtimes: [{ tool: "bun", version: "1.0.0" }], notices: [] });
+  expect(await runtimesFor(fixture, { remote: true, worktreePath: noCheckout })).toEqual({
+    runtimes: [{ tool: "bun", version: "1.0.0" }],
+    notices: [],
+  });
 }, 60_000);
 
-test("a local answer task still reads the runtimes from its worktree", async () => {
+test("a local task reads the runtimes from its worktree", async () => {
   const fixture = await repositoryWithStaleMirror();
-  expect(
-    await runtimesFor(fixture, { mode: "answer", remote: false, worktreePath: fixture.seed }),
-  ).toEqual({ runtimes: [{ tool: "bun", version: "2.0.0" }], notices: [] });
+  expect(await runtimesFor(fixture, { remote: false, worktreePath: fixture.seed })).toEqual({
+    runtimes: [{ tool: "bun", version: "2.0.0" }],
+    notices: [],
+  });
 }, 60_000);

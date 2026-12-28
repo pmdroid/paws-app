@@ -59,7 +59,6 @@ function request(overrides: Partial<SaveWorkInput>): SaveWorkInput {
     title: "Sort widgets by colour",
     brief: "Add a colour sort to the widget list.",
     repository: "acme/widgets",
-    mode: "code",
     idempotencyKey: "key-1",
     now: 10,
     ...overrides,

@@ -1,5 +1,4 @@
 import { expect } from "bun:test";
-import { eq } from "drizzle-orm";
 import { FakeClock, ulid } from "../src/core";
 import {
   beginImplementRun,
@@ -10,7 +9,6 @@ import {
   listOutbox,
   listWorkGroupChildrenSteps,
   OutboxDispatcher,
-  savePlanProposalSteps,
   sessionActivitySteps,
   workStartSteps,
   type Db,
@@ -20,19 +18,13 @@ import { answerSteps } from "../src/questions";
 import { seed } from "./pglite-fixtures";
 import type { wireSources } from "./wire-sources";
 
-export const sourceCases = [
-  "plan",
-  "split",
-  "plan without a member",
-  "split without a member",
-] as const;
+export const sourceCases = ["split", "split without a member"] as const;
 
 export async function checkSourceFollowUps(
   db: Db,
   scenario: (typeof sourceCases)[number],
   deliver: Awaited<ReturnType<typeof wireSources>>["deliverIssueUpdate"],
 ) {
-  const plan = scenario.startsWith("plan");
   const orphaned = scenario.endsWith("without a member");
   const drafts = ["Add the sort key", "Sort the list"].map((title, i) => ({
     title,
@@ -45,41 +37,34 @@ export async function checkSourceFollowUps(
   const itemId = source!.id;
   expect(source?.issueInstance).toBeTruthy();
   const origin = (await db.run((q) => workStartSteps(q, itemId)))!;
-  if (plan)
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.workItemTask)
-        .set({ mode: "plan" })
-        .where(eq(q.t.workItemTask.itemId, itemId)),
-    );
   const { item, run } = await beginImplementRun(db, itemId, now);
   const { sessionId, version } = item;
   await db.transaction(function* (q) {
     const { question } = yield* askSteps(
       q,
       { itemId, version, runId: run.id, sessionId },
-      plan ? "plan-approval" : "split",
+      "split",
       "Approve both steps?",
       { now },
     );
-    const proposal = { itemId, drafts, repository: origin.repository, questionId: question.id };
-    if (plan) yield* savePlanProposalSteps(q, { ...proposal, parentIssueId: null, now });
-    else
-      yield* insertIssueSplitSteps(q, {
-        ...proposal,
-        id: ulid(now),
-        parentIssueId: itemId,
-        parentIdentifier: item.key,
-        workspaceId: origin.workspaceId,
-        status: "asked",
-        createdAt: now,
-      });
+    yield* insertIssueSplitSteps(q, {
+      id: ulid(now),
+      itemId,
+      questionId: question.id,
+      drafts,
+      repository: origin.repository,
+      parentIssueId: itemId,
+      parentIdentifier: item.key,
+      workspaceId: origin.workspaceId,
+      status: "asked",
+      createdAt: now,
+    });
   });
   if (orphaned) await seed(db, (q) => q.orm.update(q.t.workspaceMember).set({ active: 0 }));
   const reply = {
     sessionId,
     deliveryId: "approval",
-    body: plan ? "Create" : "Split",
+    body: "Split",
     answeredBy: "paws:" + origin.startedBy,
     now,
   };
@@ -106,7 +91,7 @@ export async function checkSourceFollowUps(
     const child = (await getWorkItem(db, id))!;
     expect(child).toMatchObject({
       title: draft.title,
-      state: plan ? "proposed" : "queued",
+      state: "queued",
       issue: null,
       linearIssueId: null,
     });
@@ -131,9 +116,7 @@ export async function checkSourceFollowUps(
   }
   const outgoing = await listOutbox(db);
   expect(
-    outgoing.filter((r) =>
-      ["follow_ups", "linear.plan_project", "linear.sub_issues", "linear.split"].includes(r.op),
-    ),
+    outgoing.filter((r) => ["follow_ups", "linear.sub_issues", "linear.split"].includes(r.op)),
   ).toEqual([]);
   const updates = outgoing.filter((r) => r.target === ISSUE_SOURCE_TARGET);
   expect(updates.length).toBeGreaterThan(0);

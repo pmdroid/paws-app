@@ -189,7 +189,7 @@ export function startKeepalive(
   };
 }
 
-export async function postKeepalive(
+async function postKeepalive(
   state: ProgressPostState,
   item: WorkItemRecord,
   key: string,

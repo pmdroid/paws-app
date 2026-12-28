@@ -80,9 +80,8 @@ async function setup(): Promise<{ db: Db; storage: WorkFileStorage }> {
 
 const work = (userId: string, key: string) => ({
   actor: { workspaceId: "workspace", userId },
-  title: "Summarise the report",
-  brief: "Read the attached report and write a summary.",
-  mode: "artifact" as const,
+  title: "Add the report",
+  brief: "Add the attached report to the docs.",
   idempotencyKey: key,
   now: 1_000,
 });

@@ -22,10 +22,11 @@ import { writeSecretFile } from "../src/credentials";
 import { startPaws } from "../src/index";
 import { itemProfilesSteps } from "../src/loop/workspace-agent";
 import { runPluginCli } from "../src/plugin-packages";
+import { parseRepositoryConfig } from "../src/repository-config";
 import { BOAT_ENDPOINT } from "../packages/plugin-boat/src/plugin";
 import { BOAT_SANDBOX, createFakeBoatApi } from "./fake-boat-api";
 import { createFakeExeDevApi } from "./fake-exe-dev-api";
-import { writeInstallationAgents } from "./fixture-agents";
+import { agentsYaml } from "./fixture-agents";
 import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
 import { installPackagedPlugin } from "./packaged-plugin";
@@ -191,10 +192,6 @@ test("work and accounts of an agent without its package wait, and go on once it 
   closers.push(() => rmSync(home, { recursive: true, force: true }));
   const env = localEnv(home);
   await withHomeStore(home, (db) => installPackagedPlugin(db, "codex"));
-  writeInstallationAgents(home, {
-    implementer: { agent: "codex", model: null },
-    reviewer: { agent: "claude", model: null },
-  });
   const first = await running(env);
   const { workspaceId, userId } = first.session;
   const { id } = await createAgentAccount(first.paws.store, {
@@ -205,25 +202,37 @@ test("work and accounts of an agent without its package wait, and go on once it 
     now: 1,
   });
   await seedCredential(first.paws.store, id, "codex");
-  const question = {
-    clientToken: "question-1",
-    title: "Which database should a small shop use?",
-    brief: "Compare two options.",
+  await seed(
+    first.paws.store,
+    (q) =>
+      q.orm.insert(q.t.repositoryCatalog).values({
+        ...{ repository: "acme/widgets", owner: "acme", repo: "widgets", refreshedAt: 1 },
+        ...{ remoteUrl: "https://git.example.invalid/acme/widgets.git", defaultBranch: "main" },
+      }),
+    (q) =>
+      q.orm
+        .insert(q.t.workspaceRepository)
+        .values({ workspaceId, repository: "acme/widgets", teamId: "" }),
+  );
+  const work = {
+    clientToken: "work-1",
+    title: "Sort widgets by colour",
+    brief: "Add a colour sort.",
     acceptanceCriteria: "",
-    repository: null,
-    mode: "answer",
+    repository: "acme/widgets",
   };
   const created = await first.request("/api/work", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(question),
+    body: JSON.stringify(work),
   });
   expect(created.status).toBe(201);
   const { itemId } = (await created.json()) as { itemId: string };
+  const codex = { agent: "codex", model: "implement-model" };
+  const review = { ...codex, model: "review-model" };
+  const file = parseRepositoryConfig(agentsYaml({ implementer: codex, reviewer: review }));
   const agents = ({ paws }: typeof first) =>
-    paws.store.run((q) =>
-      itemProfilesSteps(q, itemId, undefined, { home, readsRepositories: true }),
-    );
+    paws.store.run((q) => itemProfilesSteps(q, itemId, file, { home, readsRepositories: true }));
   const accounts = ({ paws }: typeof first) =>
     paws.store.run((q) =>
       q.all(

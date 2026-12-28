@@ -213,13 +213,13 @@ describePglite((connect) => {
     ]);
   });
 
-  test("a task command takes keyed follow-ups only on runners that poll them", async () => {
+  test("a run takes keyed follow-ups only on runners that poll them", async () => {
     const db = await connected(connect);
     await seedRunner(db, "box");
     await seed(db, (q) =>
       q.orm
         .insert(q.t.runnerHostStatus)
-        .values({ runnerId: "box", runnerVersion: "0.1.147", reportedAt: 0 }),
+        .values({ runnerId: "box", runnerVersion: "0.1.11", reportedAt: 0 }),
     );
     await db.run((q) => insertWorkItemSteps(q, "item"));
     await db.run((q) =>
@@ -229,7 +229,7 @@ describePglite((connect) => {
     );
     await seedWork(db, "run", "box", { leaseUntil: 100 });
     const command = {
-      type: "task",
+      type: "run",
       id: "command",
       runId: "run",
       itemId: "item",
@@ -316,7 +316,7 @@ describePglite((connect) => {
     });
     expect(await db.run((q) => claimSessionMessageSteps(q, row.id, 2, 0))).toBe(true);
     const command = {
-      type: "task",
+      type: "run",
       id: "command",
       runId: "run",
       itemId: "item",

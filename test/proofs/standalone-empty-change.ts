@@ -67,7 +67,6 @@ export default {
         brief: "Update the file.",
         acceptanceCriteria: "",
         repository: added.id,
-        mode: "code",
       });
       const wait = (state: string) =>
         waitCalmly(

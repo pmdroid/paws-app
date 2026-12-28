@@ -36,7 +36,6 @@ import {
   archiveEligibleItemIdsSteps,
   commentsWaitingLineSteps,
   getLinearConversationSourcesSteps,
-  getTaskModesSteps,
   itemActivityFactsForItemsSteps,
   latestCandidateRisksSteps,
   latestRiskFixesSteps,
@@ -70,7 +69,7 @@ import {
   getRiskFixSteps,
   getRunSteps,
   listTaskMergeSettingsSteps,
-  getTaskModeSteps,
+  savedWithoutCodeSteps,
   itemRepositoryNamesSteps,
   listWorkItemRepositoriesSteps,
   listConfirmedRemoteMergesSteps,
@@ -386,9 +385,6 @@ async function readIssueList(store: Db, options: LiveStatusOptions): Promise<Iss
   const { scope, records } = await readIssueScope(store, options);
   const native = records.filter(isNativeWorkItem);
   const ids = native.map((item) => item.id);
-  const modes = ids.length
-    ? await store.run((q) => getTaskModesSteps(q, ids))
-    : new Map<string, never>();
   const repositories = await store.run((q) => itemRepositoryNamesSteps(q, ids));
   const states = new Map(native.map((item) => [item.id, item.state]));
   return {
@@ -403,7 +399,6 @@ async function readIssueList(store: Db, options: LiveStatusOptions): Promise<Iss
       const repository = repositories.get(id);
       return {
         ...row,
-        mode: modes.get(id),
         ...(repository ? { repository } : {}),
         ...(item.owner ? { owner: item.owner } : {}),
         ...(state === "paused" || state === "failed" ? { workState: state } : {}),
@@ -1723,7 +1718,7 @@ function* itemReadsSteps(
     ),
     edges,
     items: itemsByRef,
-    modes: yield* getTaskModesSteps(q, blockers),
+    withoutCode: yield* savedWithoutCodeSteps(q, blockers),
     merges: yield* listConfirmedMergeShasSteps(q, blockers),
     events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
     reruns: yield* listCiRerunsForItemsSteps(q, ids),
@@ -2354,22 +2349,26 @@ async function blockedBy(
 }
 
 async function blockerSatisfied(store: Db, blocker: WorkItemRecord): Promise<boolean> {
-  const mode = await store.run((q) => getTaskModeSteps(q, blocker.id));
+  const saved = await store.run((q) => savedWithoutCodeSteps(q, [blocker.id]));
   const merge = await store.run((q) => getConfirmedRemoteMergeSteps(q, blocker.id));
-  return isBlockerSatisfied({ ...blocker, mode, mergeSha: merge?.mergeSha ?? null });
+  return isBlockerSatisfied({
+    ...blocker,
+    withoutCode: saved.has(blocker.id),
+    mergeSha: merge?.mergeSha ?? null,
+  });
 }
 
 export function blockersFrom(
-  reads: Pick<ItemReads, "edges" | "items" | "modes" | "merges">,
+  reads: Pick<ItemReads, "edges" | "items" | "withoutCode" | "merges">,
   record: WorkItemRecord,
 ): string[] {
   const ids: string[] = [];
   for (const ref of dependencyRefs(record).flatMap((own) => reads.edges.get(own) ?? [])) {
     const blocker = reads.items.get(ref);
     if (blocker === undefined) continue;
-    const mode = reads.modes.get(blocker.id) ?? null;
+    const withoutCode = reads.withoutCode.has(blocker.id);
     const mergeSha = reads.merges.get(blocker.id) ?? null;
-    if (isBlockerSatisfied({ ...blocker, mode, mergeSha })) continue;
+    if (isBlockerSatisfied({ ...blocker, withoutCode, mergeSha })) continue;
     const id = publicId(blocker);
     if (!ids.includes(id)) ids.push(id);
   }

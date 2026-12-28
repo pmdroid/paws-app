@@ -1,6 +1,5 @@
 import {
   getRunSteps,
-  getTaskModeSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   repositoryDescriptionsSteps,
@@ -24,8 +23,6 @@ function* otherRepositoriesSteps(
   q: Q,
   item: WorkItemRecord,
 ): Steps<{ workspaceId: string; names: string[] } | null> {
-  const mode = yield* getTaskModeSteps(q, item.id);
-  if (mode !== null && mode !== "code") return null;
   const member = yield* workStarterSteps(q, item);
   if (!member) return null;
   const own = yield* getWorkItemRepositorySteps(q, item.id);

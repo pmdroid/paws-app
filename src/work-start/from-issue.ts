@@ -179,7 +179,6 @@ function* startOne(q: Q, request: IssueStart, grouped: boolean, now: number): St
     actor: request.owner,
     ...issueText(brief),
     repository: request.repository ?? null,
-    mode: "code",
     source: request.issue,
     ...(request.closingLine ? { closingLine: request.closingLine } : {}),
     sourceInstance: request.instance,

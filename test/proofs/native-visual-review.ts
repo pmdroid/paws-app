@@ -97,7 +97,6 @@ Path("${shot}").write_bytes(bytes.fromhex("89504e470d0a1a0a") + b"${label}")
         title: "Sort widgets by colour",
         brief: "Sort the widget list by colour and show the settings screen.",
         repository: "acme/widgets",
-        mode: "code",
       }),
     );
     proof.expect("the work starts on the connected repository", started.ok, started);

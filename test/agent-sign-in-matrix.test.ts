@@ -124,14 +124,6 @@ const LAUNCH_PATHS: Record<
 > = {
   run: (agent) => ({ type: "run", ...work(agent) }),
   review: (agent) => ({ type: "review", ...work(agent) }),
-  task: (agent) => ({
-    type: "task",
-    ...work(agent),
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-    purpose: "answer",
-  }),
   "helper classify": helper("classify"),
   "helper select_repository": helper("select_repository"),
   "helper finding_groups": helper("finding_groups"),

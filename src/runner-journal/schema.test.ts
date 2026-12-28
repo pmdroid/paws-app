@@ -138,19 +138,16 @@ function privateRoot(): string {
   return root;
 }
 
-function command(id: string): RunnerCommand & { type: "task" } {
+function command(id: string): RunnerCommand & { type: "run" } {
   return {
     id,
-    type: "task",
+    type: "run",
     runnerId: "runner",
     workspaceId: "workspace",
     runId: `run-${id}`,
     itemId: `item-${id}`,
     generation: 1,
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-    purpose: "answer",
+    repository: { id: "acme/widgets", baseSha: "a".repeat(40) },
     issuedAt: 1000,
     expiresAt: 2000,
     profile: { agent: "claude", model: null },
@@ -247,3 +244,41 @@ test("a crash between Paws's decision and the phase change is recovered on open"
   expect(journal.execution(admitted.id)?.phase).toBe("complete");
   journal.close();
 });
+
+test.each([false, true])(
+  "a stored task execution stops on open and still reports its termination (result kept: %p)",
+  (kept) => {
+    const root = privateRoot();
+    openExecutionJournal(root).close();
+    const task = { ...command("old"), type: "task", purpose: "answer", repository: undefined };
+    const db = new Database(join(root, "executions.db"));
+    db.run("INSERT INTO execution(id,command_id,payload,phase) VALUES (?,?,?,'running')", [
+      "task-execution",
+      task.id,
+      JSON.stringify(task),
+    ]);
+    if (kept)
+      db.run(
+        "INSERT INTO result_delivery(execution_id,payload,failure,accepted) VALUES (?,'{}',0,0)",
+        ["task-execution"],
+      );
+    db.close();
+    const journal = openExecutionJournal(root);
+    expect(journal.pendingResults()).toEqual([]);
+    expect(journal.executions(true)).toEqual([]);
+    expect(journal.unconfirmedTerminations()).toEqual([
+      {
+        id: "task-execution",
+        command: { id: "old", runId: "run-old", generation: 1, itemId: "item-old" },
+      },
+    ]);
+    journal.confirmTermination({ id: "old", runId: "run-old", generation: 1 });
+    expect(journal.unconfirmedTerminations()).toEqual([]);
+    journal.close();
+    const stored = new Database(join(root, "executions.db"));
+    expect(stored.query("SELECT phase FROM execution").all()).toEqual([
+      { phase: kept ? "complete" : "interrupted" },
+    ]);
+    stored.close();
+  },
+);

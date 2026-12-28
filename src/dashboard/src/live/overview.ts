@@ -1,5 +1,5 @@
 import {
-  getTaskModesSteps,
+  savedWithoutCodeSteps,
   isNativeWorkItem,
   itemRepositoryNamesSteps,
   itemActivityFactsForItemsSteps,
@@ -192,7 +192,7 @@ function* overviewReadsSteps(
     reviews: yield* listVisualReviewsForItemsSteps(q, ids),
     edges,
     items: itemsByRef,
-    modes: yield* getTaskModesSteps(q, [...ids, ...blockers]),
+    withoutCode: yield* savedWithoutCodeSteps(q, blockers),
     names: yield* itemRepositoryNamesSteps(q, ids),
     merges: yield* listConfirmedMergeShasSteps(q, blockers),
     events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
@@ -266,7 +266,6 @@ function overviewIssue(
     id,
     title: textOr(record.title, id),
     repository: reads.names.get(record.id) ?? place?.repository,
-    mode: reads.modes.get(record.id),
     ...(record.state === "paused" ||
     (record.state === "failed" && isNativeWorkItem(record) && record.archivedAt === null)
       ? { workItemId: record.id, version: record.version }

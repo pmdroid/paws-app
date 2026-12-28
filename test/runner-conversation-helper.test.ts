@@ -6,7 +6,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import type { FakeScript } from "../src/acp/testing/script";
 import { RunnerHelperResultSchema, type RunnerCommand } from "../src/runner-protocol";
 import { CONVERSATION_RESULT_MARGIN_MS, executeRunnerCommand } from "../src/runner-worker";
+import { sourceRepository } from "./local/source-repository";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
 const env = {
@@ -281,6 +284,17 @@ test(
   15_000,
 );
 
+test("a conversation helper refuses a link in place of the item's checkout", () =>
+  withFixture(async (fixture) => {
+    const moved = join(fixture.root, "moved");
+    renameSync(fixture.checkout, moved);
+    symlinkSync(moved, fixture.checkout);
+    await expect(converse(fixture, command(), { steps: [{ type: "end" }] })).rejects.toThrow(
+      "Unsafe runner workspace",
+    );
+    expect(existsSync(join(fixture.root, "agent.json"))).toBe(false);
+  }));
+
 test("a conversation helper refuses to start without the item's checkout", () =>
   withFixture(async (fixture) => {
     rmSync(fixture.checkout, { recursive: true, force: true });
@@ -396,35 +410,33 @@ test(
 );
 
 test(
-  "a task turn is not offered start_work",
+  "a review turn is not offered start_work",
   () =>
     withFixture(async ({ root }) => {
       const executionId = "1".repeat(26);
       const worktree = join(root, "work", executionId);
       mkdirSync(worktree, { mode: 0o770 });
       chmodSync(worktree, 0o770);
+      const { repository, bundle } = sourceRepository(root);
       const now = Date.now();
-      const task: Extract<RunnerCommand, { type: "task" }> = {
+      const review: Extract<RunnerCommand, { type: "review" }> = {
         id: randomUUID(),
-        type: "task",
+        type: "review",
         runnerId: "runner",
         workspaceId: "workspace",
-        runId: "run-acme-task",
+        runId: "run-acme-review",
         itemId: "item-acme",
         generation: 1,
-        sessionId: "linear-session",
-        sessionGeneration: 1,
-        taskModeGeneration: 1,
-        purpose: "answer",
+        repository,
         issuedAt: now,
         expiresAt: now + 60_000,
         profile: { agent: "claude", model: "fixture-model" },
         account: RUNNER_ACCOUNT,
-        prompt: "What does the acme checkout page do?",
+        prompt: "Review the acme checkout page",
         inputFiles: [],
       };
-      const scriptPath = join(root, "task-script.json");
-      const recorded = join(root, "task-agent.json");
+      const scriptPath = join(root, "review-script.json");
+      const recorded = join(root, "review-agent.json");
       writeFileSync(
         scriptPath,
         JSON.stringify({
@@ -433,7 +445,8 @@ test(
         }),
       );
       await executeRunnerCommand({
-        job: { executionId, command: task },
+        job: { executionId, command: review },
+        repositoryBundle: bundle,
         outputDirectory: join(root, "output"),
         workRoot: join(root, "work"),
         home: join(root, "home"),

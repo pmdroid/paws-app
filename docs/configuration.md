@@ -63,7 +63,7 @@ Paws takes every agent from a `paws.yaml` file. There is no setting for it in th
 | Work                                             | File                                                                                                                                                |
 | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | In a repository, or in a folder on this computer | [`.agents/paws.yaml`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) in it, as committed on its main branch or on the folder's branch |
-| Without a repository: questions, plans and files | `paws.yaml` in `PAWS_HOME`, so `~/.paws/paws.yaml` by default. `PAWS_YAML_PATH` names another file                                                  |
+| No repository yet                                | `paws.yaml` in `PAWS_HOME`, so `~/.paws/paws.yaml` by default. `PAWS_YAML_PATH` names another file                                                  |
 
 The file of the installation holds the agents and nothing else:
 

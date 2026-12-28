@@ -177,7 +177,7 @@ const STANDALONE_STEPS: readonly Step[] = [
   {
     ...FIRST_WORK_DONE,
     title: "Start your first work",
-    hint: "Open New work on the Issues page, describe the change and pick a repository. Its .agents/paws.yaml names the agents for its code work.",
+    hint: "Open New work on the Issues page, describe the change and pick a repository. Its .agents/paws.yaml names the agents.",
     action: { label: "Start work", href: routeHref({ view: "issues", id: null }) },
   },
 ];
@@ -189,7 +189,7 @@ const LOCAL_STEPS: readonly Step[] = [
   {
     ...FIRST_WORK_DONE,
     title: "Start your first work",
-    hint: "Open New work on the Issues page and ask a question. It needs no repository. Code work in a folder needs a .agents/paws.yaml in that folder.",
+    hint: "Open New work on the Issues page, choose a Git folder and describe the change. The folder needs a committed .agents/paws.yaml that names the agents.",
     action: { label: "Start work", href: routeHref({ view: "issues", id: null }) },
   },
 ];

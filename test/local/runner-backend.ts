@@ -30,7 +30,6 @@ import {
   bindWorkItemRepositorySteps,
   getWorkItem,
   saveCheckpoint,
-  saveTaskMode,
   saveHook,
   deleteHookSteps,
   listAgentCloseout,
@@ -66,7 +65,6 @@ import {
   ArtifactRejectedError,
   candidateRef,
   mirrorPath,
-  prepareRepositorySnapshot,
   recoverAcpConversation,
   runDir,
   type RunAgentOptions,
@@ -1799,7 +1797,7 @@ items:
       },
     });
     async function seal(
-      command: Extract<RunnerCommand, { type: "run" | "review" | "task" }>,
+      command: Extract<RunnerCommand, { type: "run" | "review" }>,
       token: string,
       executionId: string,
       bytes: Buffer,
@@ -1823,334 +1821,231 @@ items:
         sha256: createHash("sha256").update(bytes).digest("hex"),
       });
     }
-    for (const purpose of ["answer", "artifact"] as const) {
-      for (const withRepository of [false, true]) {
-        const task = await item();
-        await saveTaskMode(db, task.id, purpose, 0, withRepository);
-        const directory = join(root, `response-${task.id}`);
-        mkdirSync(directory, { mode: 0o700 });
-        if (withRepository)
-          await prepareRepositorySnapshot({
-            checkoutExclusions: Array.from(
-              { length: 10 },
-              (_, index) => `omitted-${index}-${"x".repeat(500)}`,
-            ),
-            owner: "fixture",
-            repo: "repository",
-            remoteUrl: source,
-            workspace: directory,
-            signal: new AbortController().signal,
-          });
-        assert(!existsSync(join(directory, ".git")));
-        const fullResponse = `Complete ${purpose} ` + "x".repeat(1024 * 1024);
-        const raw = Buffer.from(
-          [
-            {
-              event: {
-                type: "session_update",
-                update: {
-                  sessionUpdate: "agent_message_chunk",
-                  content: { type: "text", text: fullResponse },
-                },
-              },
-            },
-            { type: "question", text: "Which format?" },
-            {
-              event: {
-                type: "session_update",
-                update: {
-                  sessionUpdate: "tool_call",
-                  toolCallId: "read",
-                  status: "completed",
-                  rawOutput: "source inspected",
-                },
-              },
-            },
-          ]
-            .map((row) => JSON.stringify(row) + "\n")
-            .join(""),
-        );
-        const taskEvents: AcpEvent[] = [];
-        const taskUpdates: string[] = [];
-        const publicActivities: { body: string; action?: unknown }[] = [];
-        const reporter = createAcpActivityReporter((activity) => publicActivities.push(activity));
-        const beforeFetch: number = fetched;
-        const response = sealedBackend.forItem(task.id)(
-          input(task, {
-            worktreePath: directory,
-            readOnly: purpose === "answer",
-            closeoutCheckResults: "notify",
-            networkGit: undefined,
-            onEvent(event) {
-              taskEvents.push(event);
-              reporter.onEvent(event);
-            },
-            postUpdate: {
-              async post(update) {
-                taskUpdates.push(update);
-                return { posted: true };
-              },
-            },
-            askTeam: {
-              async ask(request) {
-                assert.equal(request.question, "Which format?");
-                return { answer: "Text" };
-              },
-            },
-            publishArtifact: {
-              async publish(snapshot) {
-                assert.equal(await snapshot.bytes.text(), "Remote evidence");
-                return { url: "https://linear.app/artifact/task" };
-              },
-            },
-          }),
-        );
-        const command = await next();
-        assert.equal(command.type, "task");
-        if (command.type !== "task") throw new Error("Expected response task");
-        assert(!Object.hasOwn(command, "closeoutCheckResults"));
-        assert.equal(command.purpose, purpose);
-        assert.equal(command.repository !== undefined, withRepository);
-        if (withRepository) {
-          assert.equal(command.repository?.baseSha, head);
-          assert(!existsSync(join(directory, "repository", ".git")));
-        }
-        assert.equal(command.sessionId, `session-${sequence}`);
-        const taskGrant = await work.issueGrant({
-          runnerId,
-          runId: command.runId,
-          commandId: command.id,
-          generation: command.generation,
-        });
-        await work.event({
-          runnerId,
-          runId: command.runId,
-          generation: command.generation,
-          token: taskGrant.token,
-          sequence: 1,
-          event: { type: "progress", text: "Bounded progress" },
-        });
-        await work.event({
-          runnerId,
-          runId: command.runId,
-          generation: command.generation,
-          token: taskGrant.token,
-          sequence: 2,
-          event: { type: "question", text: "Which format?", options: [] },
-        });
-        if (purpose === "artifact") {
-          await artifacts.upload({
-            runnerId,
-            runId: command.runId,
-            token: taskGrant.token,
-            chunk: {
-              generation: command.generation,
-              artifact,
-              index: 0,
-              data: artifactBytes.toString("base64"),
-            },
-          });
-          await work.event({
-            runnerId,
-            runId: command.runId,
-            generation: command.generation,
-            token: taskGrant.token,
-            sequence: 3,
-            event: { type: "artifact", artifact },
-          });
-        }
-        for (let i = 0; i < 500; i++) {
-          const answers = await results.answers({
-            runnerId,
-            runId: command.runId,
-            generation: command.generation,
-            token: taskGrant.token,
-            after: 0,
-          });
-          if (
-            answers.some((value) => value.sequence === 2) &&
-            (purpose !== "artifact" || answers.some((value) => value.sequence === 3))
-          )
-            break;
-          if (i === 499) throw new Error("Response task callbacks did not answer");
-          await delay(5);
-        }
-        assert.deepEqual(taskUpdates, ["Bounded progress"]);
-        let activitySequence = purpose === "artifact" ? 3 : 2;
-        for (const update of [
+    {
+      const record = await item();
+      await git(["-C", source, "reset", "--hard", base]);
+      const fullResponse = "Complete review " + "x".repeat(1024 * 1024);
+      const raw = Buffer.from(
+        [
           {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: 'Setting up the frontend. token="split' },
-          },
-          {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: '-credential".' },
-          },
-          {
-            sessionUpdate: "tool_call",
-            toolCallId: "browser",
-            title: "Run browser",
-            kind: "execute",
-            status: "in_progress",
-            rawInput: { command: "chromium", token: "private-typed-input" },
-            _meta: { terminal_output_delta: { data: 'token="split' } },
-          },
-          {
-            sessionUpdate: "tool_call_update",
-            toolCallId: "browser",
-            status: "completed",
-            _meta: {
-              terminal_output_delta: {
-                data:
-                  '-credential". Screenshot saved {"access_token":"private-typed-output"} ' +
-                  "x".repeat(100_000),
+            event: {
+              type: "session_update",
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: fullResponse },
               },
             },
           },
-        ] as const)
-          assert.equal(
-            (await createRunnerWorkHttp(work)(
-              new Request("https://runner.example/v1/events", {
-                method: "POST",
-                headers: {
-                  "content-type": "application/json",
-                  authorization: `Bearer ${taskGrant.token}`,
-                },
-                body: JSON.stringify({
-                  runId: command.runId,
-                  generation: command.generation,
-                  sequence: ++activitySequence,
-                  event: { type: "activity", update },
-                }),
-              }),
-              runnerId,
-            ))!.status,
-            200,
-          );
-        const receipt = result(command);
-        await seal(command, taskGrant.token, receipt.executionId, raw);
-        await results.submit({
-          runnerId,
-          runId: command.runId,
-          generation: command.generation,
-          token: taskGrant.token,
-          result: receipt,
-        });
-        const taskCompleted = await response;
-        reporter.flush();
-        assert.deepEqual(
-          taskEvents
-            .filter((event) => event.type === "progress" && event.messageChunk)
-            .map((event) => (event.type === "progress" ? event.text : "")),
-          ['Setting up the frontend. token="split', '-credential".'],
-        );
-        assert(!JSON.stringify(publicActivities).includes("Setting up the frontend"));
-        assert(!JSON.stringify(publicActivities).includes("Screenshot saved"));
-        assert(!JSON.stringify(publicActivities).includes("private-typed-input"));
-        assert(!JSON.stringify(publicActivities).includes("private-typed-output"));
-        assert(!JSON.stringify(publicActivities).includes("-credential"));
-
-        const messages = taskEvents.filter(
-          (event) =>
-            event.type === "session_update" && event.update.sessionUpdate === "agent_message_chunk",
-        );
-        assert.equal(messages.length, 1);
-        const message = messages[0]!;
-        assert(
-          message.type === "session_update" &&
-            message.update.sessionUpdate === "agent_message_chunk" &&
-            message.update.content.type === "text",
-        );
-        assert.equal(message.update.content.text, fullResponse);
-        assert(taskCompleted.transcriptPath);
-        const history = await recoverAcpConversation(taskCompleted.transcriptPath);
-        assert.equal(
-          history
-            .filter((entry) => entry.kind === "response")
-            .map((entry) => entry.body)
-            .join(""),
-          fullResponse,
-        );
-        assert.equal(
-          JSON.parse(history.find((entry) => entry.kind === "tool_result")!.body).rawOutput,
-          "source inspected",
-        );
-        assert.equal(fetched, beforeFetch);
-        assert.equal((await getWorkItem(db, task.id))?.checkpoint, null);
-        await assert.rejects(work.currentAsync(command.runId, command.generation), /fenced/);
-        observe(
-          `remote ${purpose} task with repository=${withRepository} returns complete sealed text and tool history`,
-          true,
+          { type: "question", text: "Which format?" },
           {
-            responseBytes: fullResponse.length,
-            candidateImports: fetched - beforeFetch,
-            questionAnswered: true,
-            artifactPublished: purpose === "artifact",
+            event: {
+              type: "session_update",
+              update: {
+                sessionUpdate: "tool_call",
+                toolCallId: "read",
+                status: "completed",
+                rawOutput: "source inspected",
+              },
+            },
           },
-        );
-      }
-    }
-    const changedTask = await item();
-    await saveTaskMode(db, changedTask.id, "answer");
-    await assert.rejects(
-      sealedBackend.forItem(changedTask.id)(
-        input(changedTask, {
+        ]
+          .map((row) => JSON.stringify(row) + "\n")
+          .join(""),
+      );
+      const reviewEvents: AcpEvent[] = [];
+      const postedUpdates: string[] = [];
+      const publicActivities: { body: string; action?: unknown }[] = [];
+      const reporter = createAcpActivityReporter((activity) => publicActivities.push(activity));
+      const beforeFetch: number = fetched;
+      const response = sealedBackend.forItem(record.id)(
+        input(record, {
+          role: "reviewer",
           readOnly: true,
-          async prepareInputFiles({ prompt }) {
-            await seed(db, (q) =>
-              q.orm
-                .update(q.t.linearSession)
-                .set({ generation: sql`${q.t.linearSession.generation} + 1` })
-                .where(eq(q.t.linearSession.sessionId, `session-${sequence}`)),
-            );
-            return { prompt, inputFiles: [] };
+          closeoutCheckResults: "notify",
+          onEvent(event) {
+            reviewEvents.push(event);
+            reporter.onEvent(event);
+          },
+          postUpdate: {
+            async post(update) {
+              postedUpdates.push(update);
+              return { posted: true };
+            },
+          },
+          askTeam: {
+            async ask(request) {
+              assert.equal(request.question, "Which format?");
+              return { answer: "Text" };
+            },
           },
         }),
-      ),
-      /binding changed/,
-    );
-    assert.equal((await work.commands(runnerId)).length, 0);
-    observe(
-      "remote response dispatch rejects a session generation changed during preparation",
-      true,
-      { commands: 0 },
-    );
-    const unsafeTask = await item();
-    await saveTaskMode(db, unsafeTask.id, "artifact", 0, true);
-    const unsafeDirectory = join(root, "unsafe-response");
-    mkdirSync(unsafeDirectory, { mode: 0o700 });
-    writeFileSync(
-      `${unsafeDirectory}.repository.json`,
-      JSON.stringify({ owner: "wrong", repo: "repository", commit: head }),
-      { mode: 0o600 },
-    );
-    await assert.rejects(
-      sealedBackend.forItem(unsafeTask.id)(input(unsafeTask, { worktreePath: unsafeDirectory })),
-      /snapshot binding changed/,
-    );
-    assert.equal((await work.commands(runnerId)).length, 0);
-    observe("remote response repository metadata must match the canonical selection", true, {
-      commands: 0,
-    });
+      );
+      const command = await next();
+      if (command.type !== "review") throw new Error("Expected a review");
+      assert(!Object.hasOwn(command, "closeoutCheckResults"));
+      const sealedGrant = await work.issueGrant({
+        runnerId,
+        runId: command.runId,
+        commandId: command.id,
+        generation: command.generation,
+      });
+      await work.event({
+        runnerId,
+        runId: command.runId,
+        generation: command.generation,
+        token: sealedGrant.token,
+        sequence: 1,
+        event: { type: "progress", text: "Bounded progress" },
+      });
+      await work.event({
+        runnerId,
+        runId: command.runId,
+        generation: command.generation,
+        token: sealedGrant.token,
+        sequence: 2,
+        event: { type: "question", text: "Which format?", options: [] },
+      });
+      for (let i = 0; i < 500; i++) {
+        const answers = await results.answers({
+          runnerId,
+          runId: command.runId,
+          generation: command.generation,
+          token: sealedGrant.token,
+          after: 0,
+        });
+        if (answers.some((value) => value.sequence === 2)) break;
+        if (i === 499) throw new Error("Review callbacks did not answer");
+        await delay(5);
+      }
+      assert.deepEqual(postedUpdates, ["Bounded progress"]);
+      let activitySequence = 2;
+      for (const update of [
+        {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: 'Setting up the frontend. token="split' },
+        },
+        {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: '-credential".' },
+        },
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "browser",
+          title: "Run browser",
+          kind: "execute",
+          status: "in_progress",
+          rawInput: { command: "chromium", token: "private-typed-input" },
+          _meta: { terminal_output_delta: { data: 'token="split' } },
+        },
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "browser",
+          status: "completed",
+          _meta: {
+            terminal_output_delta: {
+              data:
+                '-credential". Screenshot saved {"access_token":"private-typed-output"} ' +
+                "x".repeat(100_000),
+            },
+          },
+        },
+      ] as const)
+        assert.equal(
+          (await createRunnerWorkHttp(work)(
+            new Request("https://runner.example/v1/events", {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                authorization: `Bearer ${sealedGrant.token}`,
+              },
+              body: JSON.stringify({
+                runId: command.runId,
+                generation: command.generation,
+                sequence: ++activitySequence,
+                event: { type: "activity", update },
+              }),
+            }),
+            runnerId,
+          ))!.status,
+          200,
+        );
+      const receipt = { ...result(command, "reviewer"), reviewText: "[]" };
+      await seal(command, sealedGrant.token, receipt.executionId, raw);
+      await results.submit({
+        runnerId,
+        runId: command.runId,
+        generation: command.generation,
+        token: sealedGrant.token,
+        result: receipt,
+      });
+      const sealedReview = await response;
+      reporter.flush();
+      assert.deepEqual(
+        reviewEvents.flatMap((event) =>
+          event.type === "session_update" &&
+          event.update.sessionUpdate === "agent_thought_chunk" &&
+          event.update.content.type === "text"
+            ? [event.update.content.text]
+            : [],
+        ),
+        ['Setting up the frontend. token="split', '-credential".'],
+      );
+      assert(!JSON.stringify(publicActivities).includes("Setting up the frontend"));
+      assert(!JSON.stringify(publicActivities).includes("Screenshot saved"));
+      assert(!JSON.stringify(publicActivities).includes("private-typed-input"));
+      assert(!JSON.stringify(publicActivities).includes("private-typed-output"));
+      assert(!JSON.stringify(publicActivities).includes("-credential"));
+
+      const messages = reviewEvents.filter(
+        (event) =>
+          event.type === "session_update" && event.update.sessionUpdate === "agent_message_chunk",
+      );
+      assert.equal(messages.length, 1);
+      const message = messages[0]!;
+      assert(
+        message.type === "session_update" &&
+          message.update.sessionUpdate === "agent_message_chunk" &&
+          message.update.content.type === "text",
+      );
+      assert.equal(message.update.content.text, receipt.reviewText);
+      assert(sealedReview.transcriptPath);
+      const history = await recoverAcpConversation(sealedReview.transcriptPath);
+      assert.equal(
+        history
+          .filter((entry) => entry.kind === "response")
+          .map((entry) => entry.body)
+          .join(""),
+        fullResponse + receipt.reviewText,
+      );
+      assert.equal(
+        JSON.parse(history.find((entry) => entry.kind === "tool_result")!.body).rawOutput,
+        "source inspected",
+      );
+      assert.equal(fetched, beforeFetch);
+      assert.equal((await getWorkItem(db, record.id))?.checkpoint, null);
+      await assert.rejects(work.currentAsync(command.runId, command.generation), /fenced/);
+      observe("a remote review returns complete sealed text and tool history", true, {
+        responseBytes: fullResponse.length,
+        candidateImports: fetched - beforeFetch,
+        questionAnswered: true,
+      });
+    }
     const inputs = createRunnerInputStore({ root: join(root, "private-inputs"), work });
     const inputBackend = createRemoteAgentRunner({ ...backendOptions, transcripts, inputs });
-    for (const kind of ["run", "review", "answer", "artifact"] as const) {
+    for (const kind of ["run", "review", "long run"] as const) {
       const record = await item();
-      const isTask = kind === "answer" || kind === "artifact";
-      if (isTask) await saveTaskMode(db, record.id, kind);
-      const directory = isTask ? join(root, `inputs-${record.id}`) : source;
-      mkdirSync(directory, { recursive: true, mode: 0o700 });
-      if (!isTask) await git(["-C", source, "reset", "--hard", base]);
+      const directory = source;
+      await git(["-C", source, "reset", "--hard", base]);
       const supplied = Buffer.from("original caller input");
       const preparedBytes = Buffer.from("prepared Linear attachment");
       const fullPrompt =
-        kind === "artifact"
+        kind === "long run"
           ? "Restored conversation 😺\n" + "h".repeat(20 * 1024 * 1024)
           : `Prepared ${kind} prompt`;
       const request = input(record, {
         worktreePath: directory,
         role: kind === "review" ? "reviewer" : "implementer",
-        readOnly: kind === "review" || kind === "answer",
+        readOnly: kind === "review",
         inputFiles: [
           { path: "private/supplied.bin", mimeType: "application/octet-stream", bytes: supplied },
         ],
@@ -2171,9 +2066,9 @@ items:
       });
       const pendingInput = inputBackend.forItem(record.id)(request);
       const dispatched = await next();
-      if (dispatched.type !== "run" && dispatched.type !== "review" && dispatched.type !== "task")
+      if (dispatched.type !== "run" && dispatched.type !== "review")
         throw new Error("Expected input-bearing command");
-      assert.equal(dispatched.type, isTask ? "task" : kind);
+      assert.equal(dispatched.type, kind === "review" ? "review" : "run");
       assert.equal(dispatched.inputFiles?.length, 2);
       const expected = [
         Buffer.from("original caller input"),
@@ -2200,7 +2095,7 @@ items:
         assert.deepEqual(Buffer.from(chunk.data, "base64"), bytes);
         assert(!existsSync(join(directory, descriptor.path)));
       }
-      if (kind === "artifact") {
+      if (kind === "long run") {
         assert(dispatched.promptContext);
         assert.equal(dispatched.promptContext.sizeBytes, Buffer.byteLength(fullPrompt));
         assert.equal(
@@ -2250,8 +2145,7 @@ items:
         token: inputGrant.token,
         result: {
           ...inputReceipt,
-          ...(kind === "run" ? { candidateSha: head } : {}),
-          ...(kind === "review" ? { reviewText: "[]" } : {}),
+          ...(kind === "review" ? { reviewText: "[]" } : { candidateSha: head }),
         },
       });
       await pendingInput;
@@ -2269,7 +2163,7 @@ items:
           callerMutationIgnored: true,
           preparedMutationIgnored: true,
           fullPromptBytes: Buffer.byteLength(fullPrompt),
-          context: kind === "artifact",
+          context: kind === "long run",
           endedGrantDenied: true,
         },
       );
@@ -3037,69 +2931,6 @@ items:
         true,
         { states: ["offline", "revoked", "draining", "paused"] },
       );
-    }
-    {
-      const responseBackend = createRemoteAgentRunner({
-        ...backendOptions,
-        placement,
-        transcripts,
-      });
-      for (const purpose of ["answer", "artifact"] as const) {
-        const record = await item();
-        await saveTaskMode(db, record.id, purpose);
-        const host = (
-          await placement.candidates({
-            itemId: record.id,
-            profile: { agent: "codex", model: "model" },
-            role: "implementer",
-            purpose: "work",
-          })
-        )[0]!.id;
-        for (let round = 0; round < 2; round++) {
-          const affinityTurn = responseBackend.forItem(record.id)(
-            input(record, { readOnly: purpose === "answer" }),
-          );
-          const command = await next(host);
-          assert.equal(command.type, "task");
-          if (command.type !== "task") throw new Error("Expected response task");
-          const affinityGrant = await work.issueGrant({
-            runnerId: host,
-            runId: command.runId,
-            commandId: command.id,
-            generation: command.generation,
-          });
-          const receipt = result(command);
-          await seal(
-            command,
-            affinityGrant.token,
-            receipt.executionId,
-            Buffer.from(
-              JSON.stringify({
-                event: {
-                  type: "session_update",
-                  update: {
-                    sessionUpdate: "agent_message_chunk",
-                    content: { type: "text", text: "Response" },
-                  },
-                },
-              }) + "\n",
-            ),
-          );
-          await results.submit({
-            runnerId: host,
-            runId: command.runId,
-            generation: command.generation,
-            token: affinityGrant.token,
-            result: receipt,
-          });
-          await affinityTurn;
-          assert.equal(await slotsTaken(db, hostIds, now, false), 1);
-        }
-        await setRunStatus(record.run.id, "ended");
-      }
-      observe("Response tasks keep the run's runner and a single slot across turns", true, {
-        modes: ["answer", "artifact"],
-      });
     }
     const dispatched = async () => {
       for (let attempt = 0; attempt < 500; attempt++) {

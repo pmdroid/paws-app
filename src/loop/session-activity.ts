@@ -1,4 +1,4 @@
-import { COAUTHOR_REJECTION, IDENTITY_REJECTION, type TaskMode } from "../core";
+import { COAUTHOR_REJECTION, IDENTITY_REJECTION } from "../core";
 import {
   attachSessionUpdatesSteps,
   dropUnsentSessionActivitySteps,
@@ -100,18 +100,13 @@ export async function startupFailure(
   );
 }
 
-export async function sessionProgress(
-  state: SessionActivityState,
-  item: WorkItemRecord,
-  mode: TaskMode = "code",
-) {
+export async function sessionProgress(state: SessionActivityState, item: WorkItemRecord) {
   const sessionId = questionSession(item);
   return await createLinearSessionProgress(
     state.store,
     sessionId,
     item.key,
     () => state.now(),
-    mode,
     item.id,
   );
 }
@@ -120,17 +115,9 @@ export function* sessionProgressSteps(
   state: Pick<SessionActivityState, "now">,
   q: Q,
   item: WorkItemRecord,
-  mode: TaskMode = "code",
 ) {
   const sessionId = questionSession(item);
-  return yield* linearSessionProgressSteps(
-    q,
-    sessionId,
-    item.key,
-    () => state.now(),
-    mode,
-    item.id,
-  );
+  return yield* linearSessionProgressSteps(q, sessionId, item.key, () => state.now(), item.id);
 }
 
 export function activityKey(

@@ -13,9 +13,7 @@ import {
   markCloseoutAccepted,
   restartedFromMergeQueue,
   saveCheckpoint,
-  savePlanProposalSteps,
   emitJobReady,
-  saveTaskMode,
   type Db,
 } from "../src/db";
 import { askSteps, questionEffects, restart } from "../src/loop";
@@ -162,42 +160,6 @@ test("an answered runner wait re-verifies without passing through running", asyn
     "awaiting_input -reverify_requested-> verifying",
   ]);
   expect((await listJobs(db)).some((job) => job.queue === "run.reverify")).toBe(true);
-});
-
-test("Discarding a plan completes it from the wait with one answer_completed", async () => {
-  const db = await database();
-  const item = await insertQueuedItem(db, { id: "eng-9", sessionKey: "ses", now: 1_000 });
-  await saveTaskMode(db, item.id, "plan");
-  const { run } = await beginImplementRun(db, item.id, 1_000);
-  const asked = await loopAsk(
-    db,
-    { itemId: item.id, runId: run.id, sessionId: "ses" },
-    "plan-approval",
-    "File these sub-issues?",
-    { options: ["Create", "Edit", "Discard"], now: 2_000 },
-  );
-  await db.run((q) =>
-    savePlanProposalSteps(q, {
-      questionId: asked.question.id,
-      itemId: item.id,
-      parentIssueId: "issue-9",
-      repository: null,
-      drafts: [
-        {
-          title: "One",
-          description: "Do one.",
-          acceptanceCriteria: ["One is done."],
-          blockedBy: [],
-        },
-      ],
-      now: 2_000,
-    }),
-  );
-  const askedAt = (await getWorkItem(db, item.id))!.version;
-  expect((await reply(db, "Discard", 3_000)).status).toBe("answered");
-  expect(await history(db, item.id, askedAt)).toEqual([
-    "awaiting_input -answer_completed-> completed",
-  ]);
 });
 
 test("a failed recovery records crash budget exhaustion before takeover and cancellation", async () => {

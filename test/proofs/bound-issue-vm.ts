@@ -215,7 +215,6 @@ export default {
         brief: issue.description || issue.title,
         acceptanceCriteria: null,
         repository,
-        mode: "code",
         source: { provider: "tracker", externalId: issue.id, key: issue.identifier },
         sourceInstance: "tracker",
         idempotencyKey: `start:${issue.id}`,
@@ -315,24 +314,6 @@ export default {
           (await reviewLines()).length === 1,
         { reviewerHold, lines: await reviewLines() },
       );
-      await bind("question");
-      await seed(store, (q) =>
-        q.orm
-          .insert(q.t.workItemTask)
-          .values({ itemId: "question", mode: "answer" })
-          .onConflictDoUpdate({ target: q.t.workItemTask.itemId, set: { mode: "answer" } }),
-      );
-      await orchestrator.reconcileExecution();
-      proof.expect(
-        "A question asks for its VM with only the implementer signed in",
-        (await getRunnerSetupHold(store, "question")) === null &&
-          (await vms("question")).length === 1,
-        await getRunnerSetupHold(store, "question"),
-      );
-      await store.transaction((q) =>
-        cancelPendingItemJobsSteps(q, JOB_KIND.start, "question", now()),
-      );
-      await applyWorkItemEvent(store, "question", "cancel");
       await jobs.tick([JOB_KIND.runnerSetupCheck]);
       const reviewer = await account("codex");
       const api = createAccountManagement({

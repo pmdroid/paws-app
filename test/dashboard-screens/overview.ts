@@ -220,7 +220,6 @@ standalone.linearWebhook = {
 };
 for (const issue of standalone.issues) {
   issue.repository = ["PAW-286", "PAW-278", "PAW-275"].includes(issue.id) ? other : repository;
-  issue.mode = issue.id === "PAW-286" ? "plan" : issue.id === "PAW-276" ? "answer" : "code";
   if (issue.id === "PAW-281") {
     Object.assign(issue, { workState: "paused", workItemId: "paused", version: 1 });
     issue.timeline = [
@@ -315,7 +314,6 @@ export default [
       "/api/work": {
         canStart: true,
         repositories: [repository, other],
-        modes: ["code", "plan"],
       },
       "/api/work/proposals": {
         proposals: [
@@ -328,7 +326,6 @@ export default [
             proposedAt: Date.parse(SCREEN_NOW) - 3 * HOUR,
             title: "Add keyboard shortcuts for questions",
             brief: "Make exports usable from the keyboard.",
-            mode: "code",
             repository,
             version: 1,
           },
@@ -338,7 +335,6 @@ export default [
             proposedAt: Date.parse(SCREEN_NOW) - 26 * HOUR,
             title: "Audit slow checks",
             brief: "Review check timings.",
-            mode: "plan",
             repository: other,
             version: 1,
           },

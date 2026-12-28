@@ -1,5 +1,4 @@
 import type { Delivery } from "./delivery";
-import { isResponseTaskMode, type TaskMode } from "./task";
 
 // Invariant: Work-item states. The `work_item.state` CHECK list must match this union.
 export const WORK_ITEM_STATES = [
@@ -57,7 +56,6 @@ export const WORK_ITEM_EVENTS = [
   "answer_completed",
   "answer_stopped",
   "work_failed",
-  "artifact_completed",
   "cancel",
   "start_timed_out",
   "work_started",
@@ -73,7 +71,8 @@ export function isTerminalWorkItemState(state: WorkItemState): state is Terminal
 
 export type Blocker = Readonly<{
   state: WorkItemState;
-  mode: TaskMode | null;
+  /* Why: A question, a plan or a file finished before Paws made only code changes. */
+  withoutCode?: boolean;
   mergeSha: string | null;
   delivery: Delivery;
   deliveredHead: string | null;
@@ -84,11 +83,10 @@ export type Blocker = Readonly<{
 export function isBlockerSatisfied(blocker: Blocker): boolean {
   return (
     (blocker.state === "merged" && !!blocker.mergeSha) ||
-    (blocker.state === "completed" && isResponseTaskMode(blocker.mode)) ||
+    (blocker.state === "completed" && blocker.withoutCode === true) ||
     (blocker.state === "completed" &&
       blocker.delivery === "local_branch" &&
-      (!!blocker.deliveredHead ||
-        (blocker.mode === "code" && blocker.completedWithoutChange === true)))
+      (!!blocker.deliveredHead || blocker.completedWithoutChange === true))
   );
 }
 

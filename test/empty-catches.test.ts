@@ -115,7 +115,6 @@ const SLEEPING_TESTS = new Set([
   "runner-process-cleanup.test.ts",
   "runner-repository-commands.test.ts",
   "runner-repository-rebase.test.ts",
-  "runner-response-task-restart.test.ts",
   "runner-runtime-failure.test.ts",
   "runner-runtime-grant.test.ts",
   "runner-runtime-inputs.test.ts",

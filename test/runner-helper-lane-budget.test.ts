@@ -4,12 +4,12 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { runAgent } from "../src/acp";
 import { RunnerSlotsBusyError, systemClock } from "../src/core";
-import { JobLoop, OutboxDispatcher, getTaskMode, listWorkItems } from "../src/db";
+import { JobLoop, OutboxDispatcher, listWorkItems } from "../src/db";
 import { tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 
-test("without a key, new work becomes code without sending a command to the runner helper lane", async () => {
+test("without a key, new work starts without sending a command to the runner helper lane", async () => {
   const home = tempHome();
   const root = join(home, "paws");
   mkdirSync(root);
@@ -53,9 +53,8 @@ test("without a key, new work becomes code without sending a command to the runn
   try {
     await orchestrator.startIssue();
     intake = false;
-    const itemId = (await listWorkItems(db))[0]!.id;
+    expect(await listWorkItems(db)).toHaveLength(1);
     await jobs.tick();
-    expect(await getTaskMode(db, itemId)).toBe("code");
     expect(helperCalls).not.toContain("classify");
     expect(helperCalls).not.toContain("select_repository");
   } finally {

@@ -23,7 +23,7 @@ afterAll(() => Promise.all(stores.map((store) => store.close())));
 
 const SHA = "a".repeat(40);
 
-async function setup(options: { mode?: string; repositories?: string[] } = {}) {
+async function setup(options: { repositories?: string[] } = {}) {
   const handle = await tempStore();
   stores.push(handle);
   const db: Db = handle.db;
@@ -36,9 +36,6 @@ async function setup(options: { mode?: string; repositories?: string[] } = {}) {
         .values({ id: "ws", linearOrganizationId: null, name: "ws", createdAt: 0 }),
     );
     yield* insertWorkItemSteps(q, "item");
-    yield* q.exec(
-      q.orm.insert(q.t.workItemTask).values({ itemId: "item", mode: options.mode ?? "code" }),
-    );
     yield* q.exec(
       q.orm
         .insert(q.t.workItemRepository)
@@ -122,10 +119,7 @@ test("list_repositories and its parameter are described, within the host tool li
   });
 });
 
-test("an item that is not in code mode or has no other repository gets no list", async () => {
-  const answer = await setup({ mode: "answer" });
-  expect(await repositoryNote(answer.db, answer.item)).toBeNull();
-  expect(await repositoryTools(answer.db, answer.item)).toBeUndefined();
+test("an item that has no other repository gets no list", async () => {
   const alone = await setup({ repositories: ["acme/app"] });
   expect(await repositoryNote(alone.db, alone.item)).toBeNull();
   expect(await repositoryTools(alone.db, alone.item)).toBeUndefined();
@@ -161,7 +155,7 @@ test("a listed repository is found by the run's list alone", async () => {
   expect(await listed("missing", "acme/web")).toBeNull();
 });
 
-test("granted refuses an unlisted repository, another mode, a removed one and an error", async () => {
+test("granted refuses an unlisted repository, a removed one and an error", async () => {
   const { db, granted, runId, host, lines } = await setup();
   expect(await granted(runId, "other/secret")).toBeNull();
   expect(await granted(runId, "acme/app")).toBeNull();
@@ -180,16 +174,6 @@ test("granted refuses an unlisted repository, another mode, a removed one and an
   );
   expect(await granted(runId, "acme/docs")).toBeNull();
   host.files.resolve = async () => ({ state: "unavailable", message: "The host is down." });
-  expect(await granted(runId, "acme/web")).toBeNull();
-  await db.run((q) =>
-    q.exec(
-      q.orm
-        .update(q.t.workItemTask)
-        .set({ mode: "answer" })
-        .where(eq(q.t.workItemTask.itemId, "item")),
-    ),
-  );
-  host.files.resolve = () => Promise.reject(new Error("must not be called"));
   expect(await granted(runId, "acme/web")).toBeNull();
   expect(lines.filter((line) => line.startsWith("run repository-grant"))).toEqual([]);
 });

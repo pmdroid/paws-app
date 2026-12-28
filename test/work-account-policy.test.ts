@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { eq, notInArray } from "drizzle-orm";
-import type { TaskMode } from "../src/core";
 import {
   bindToOwnerRunnersSteps,
   listAgentBindings,
@@ -149,7 +148,6 @@ beforeAll(async () => {
     title: "Sort widgets",
     brief: "Add a sort.",
     repository: null,
-    mode: "code",
   });
   if (!saved.ok) throw new Error(saved.refusal.message);
   const started = await startWork(db, { actor, itemId: saved.item.id });
@@ -262,19 +260,14 @@ for (const agent of AGENTS)
         expect(await placed(agent)).toEqual({ offered: false, need, missing: need });
       });
 
-const RESPONSE_MODES = ["answer", "plan", "artifact"] as const;
-
-async function missingFor(mode: TaskMode, signedIn: readonly string[]) {
+async function missingFor(signedIn: readonly string[]) {
   await onlyRequesterVm("subscription");
   await requireTypes({});
-  await seed(
-    db,
-    (q) =>
-      q.orm
-        .update(q.t.agentAccount)
-        .set({ enabled: 0 })
-        .where(notInArray(q.t.agentAccount.agent, [...signedIn, "none"])),
-    (q) => q.orm.update(q.t.workItemTask).set({ mode }).where(eq(q.t.workItemTask.itemId, itemId)),
+  await seed(db, (q) =>
+    q.orm
+      .update(q.t.agentAccount)
+      .set({ enabled: 0 })
+      .where(notInArray(q.t.agentAccount.agent, [...signedIn, "none"])),
   );
   return db.run((q) =>
     missingAgentAccountSteps(q, itemId, {
@@ -284,29 +277,15 @@ async function missingFor(mode: TaskMode, signedIn: readonly string[]) {
   );
 }
 
-for (const mode of RESPONSE_MODES) {
-  test(`${mode} work starts with only its implementer signed in`, async () => {
-    expect(await missingFor(mode, ["claude"])).toBeNull();
-    expect(await missingFor(mode, ["claude", "codex"])).toBeNull();
+test("work needs its implementer and its reviewer signed in", async () => {
+  expect(await missingFor(["codex"])).toEqual({ reason: "no-agent-account", agent: "claude" });
+  expect(await missingFor(["claude"])).toEqual({
+    reason: "no-agent-account",
+    agent: "codex",
+    forReviews: true,
   });
-
-  test(`${mode} work without a signed-in implementer names the implementer`, async () => {
-    expect(await missingFor(mode, ["codex"])).toEqual({
-      reason: "no-agent-account",
-      agent: "claude",
-    });
-  });
-
-  test(`${mode} work that becomes code needs its reviewer too`, async () => {
-    expect(await missingFor(mode, ["claude"])).toBeNull();
-    expect(await missingFor("code", ["claude"])).toEqual({
-      reason: "no-agent-account",
-      agent: "codex",
-      forReviews: true,
-    });
-    expect(await missingFor("code", ["claude", "codex"])).toBeNull();
-  });
-}
+  expect(await missingFor(["claude", "codex"])).toBeNull();
+});
 
 test("a rule for one agent leaves the others alone", async () => {
   await onlyRequesterVm("subscription");

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { SessionPlanStep, TaskMode } from "../src/core";
+import type { SessionPlanStep } from "../src/core";
 import { enqueueOutboxOnce, sessionMirrorEventsSteps } from "../src/db";
 import { createAcpActivityReporter, createLinearSessionProgress } from "../src/loop";
 import { tempStore } from "./pglite";
@@ -34,8 +34,7 @@ async function shown(key = "ENG-1") {
   return {
     [Symbol.asyncDispose]: close,
     item,
-    progress: (mode?: TaskMode) =>
-      createLinearSessionProgress(db, item.sessionId, item.key, Date.now, mode, item.id),
+    progress: () => createLinearSessionProgress(db, item.sessionId, item.key, Date.now, item.id),
     plans,
     titles,
     plan: async () => (await plans()).at(-1),
@@ -138,34 +137,20 @@ test("work starts its own plan without requiring an ACP plan event", async () =>
   expect(await f.plan()).toEqual(PENDING);
 });
 
-test("response plans recover their ACP steps without code milestones and reset for a changed mode", async () => {
+test("plan advancement preserves canceled steps across reporter reconstruction", async () => {
   await using f = await shown();
-  await (await f.progress("answer")).plan([{ content: "Explain the API", status: "inProgress" }]);
-  await (await f.progress("answer")).phase("working");
-  expect(await f.plan()).toEqual([{ content: "Explain the API", status: "inProgress" }]);
-  expect(await f.title()).toBe("ENG-1: preparing answer");
-  await (await f.progress("artifact")).phase("working");
-  expect(await f.plans()).toHaveLength(1);
-  expect(await f.title()).toBe("ENG-1: creating files");
+  await (
+    await f.progress()
+  ).plan([
+    { content: "Discarded approach", status: "canceled" },
+    { content: "Chosen approach", status: "pending" },
+  ]);
+  await (await f.progress()).phase("verifying");
+  expect((await f.plan())?.slice(0, 2)).toEqual([
+    { content: "Discarded approach", status: "canceled" },
+    { content: "Chosen approach", status: "completed" },
+  ]);
 });
-
-test.each(["code", "answer", "artifact"] as const)(
-  "%s plan advancement preserves canceled steps across reporter reconstruction",
-  async (mode) => {
-    await using f = await shown();
-    await (
-      await f.progress(mode)
-    ).plan([
-      { content: "Discarded approach", status: "canceled" },
-      { content: "Chosen approach", status: "pending" },
-    ]);
-    await (await f.progress(mode)).phase(mode === "code" ? "verifying" : "completed");
-    expect((await f.plan())?.slice(0, 2)).toEqual([
-      { content: "Discarded approach", status: "canceled" },
-      { content: "Chosen approach", status: "completed" },
-    ]);
-  },
-);
 
 test("post-PR reconstruction refuses backwards phases and appends rebase verification", async () => {
   await using f = await shown();

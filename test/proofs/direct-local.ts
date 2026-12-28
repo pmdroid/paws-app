@@ -88,7 +88,6 @@ items:
         brief: "Open the widget preview.",
         acceptanceCriteria: "",
         repository: repo.id,
-        mode: "code",
       });
       const url = "http://127.0.0.1:" + port;
       await waitCalmly(proof, "the runner reports a preview", async () => {

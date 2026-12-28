@@ -19,7 +19,7 @@ const common = {
 };
 const profile = { agent: "codex", model: null };
 const context = { sizeBytes: 20_972_002, sha256: "a".repeat(64) };
-test("context descriptor is bounded independently and only permitted on signed run/review/task commands", () => {
+test("context descriptor is bounded independently and only permitted on signed run and review commands", () => {
   expect(RunnerPromptContextSchema.safeParse(context).success).toBe(true);
   expect(
     RunnerPromptContextSchema.safeParse({ ...context, sizeBytes: RUNNER_PROMPT_CONTEXT_MAX_BYTES })
@@ -48,16 +48,6 @@ test("context descriptor is bounded independently and only permitted on signed r
     expect(RunnerCommandSchema.safeParse({ ...work, type, repository }).success).toBe(true);
   expect(
     RunnerCommandSchema.safeParse({
-      ...work,
-      type: "task",
-      sessionId: "session",
-      sessionGeneration: 0,
-      taskModeGeneration: 0,
-      purpose: "answer",
-    }).success,
-  ).toBe(true);
-  expect(
-    RunnerCommandSchema.safeParse({
       ...common,
       type: "helper",
       sessionId: "session",
@@ -78,14 +68,11 @@ test("prompt context digest is part of the signed command authority", () => {
   const keys = generateKeyPairSync("ed25519");
   const command: RunnerCommand = {
     ...common,
-    type: "task",
+    type: "run",
     runId: "run",
     itemId: "item",
     generation: 1,
-    sessionId: "session",
-    sessionGeneration: 0,
-    taskModeGeneration: 0,
-    purpose: "answer",
+    repository: { id: "fixture/repo", baseSha: "b".repeat(40) },
     profile: { agent: "codex", model: null },
     prompt: "Read full context",
     promptContext: context,
@@ -96,7 +83,7 @@ test("prompt context digest is part of the signed command authority", () => {
     runnerId: "runner",
     workspaceId: "workspace",
     now: 2,
-    allowedRepositories: [],
+    allowedRepositories: ["fixture/repo"],
     claimCommand: () => true,
   };
   expect(verifyRunnerCommand(envelope, verifier).ok).toBe(true);

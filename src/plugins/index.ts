@@ -169,13 +169,7 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
 
 export { checksStage } from "./builtins/checks";
 export { implementStage } from "./builtins/implement";
-export {
-  closeoutFocusPrompt,
-  closeoutPrompt,
-  hiddenPathsPrompt,
-  implementPrompt,
-  POST_UPDATE_PROMPT,
-} from "./builtins/implement/prompt";
+export { closeoutFocusPrompt, closeoutPrompt, implementPrompt } from "./builtins/implement/prompt";
 export { reviewStage } from "./builtins/review";
 
 export {

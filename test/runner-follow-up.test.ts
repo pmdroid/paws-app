@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { RunAgentOptions, RunAgentResult } from "../src/acp";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { executeRunnerCommand, runWithFollowUps } from "../src/runner-worker";
+import { sourceRepository } from "./local/source-repository";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
 const finished = (cancelled: boolean): RunAgentResult => ({
@@ -181,8 +182,8 @@ test("check results that finished by the turn's end go into one follow-up prompt
   expect(result.checkResults).toBeUndefined();
 });
 
-test("a task turn receives a follow-up while it is running", async () => {
-  const root = mkdtempSync(join(tmpdir(), "paws-task-follow-up-"));
+test("a run command receives a follow-up while it is running", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-run-follow-up-"));
   const executionId = "0".repeat(26);
   try {
     const workRoot = join(root, "work");
@@ -193,23 +194,22 @@ test("a task turn receives a follow-up while it is running", async () => {
       mkdirSync(directory, { recursive: true, mode: 0o700 });
     signInRunnerAccount(home, "claude");
     chmodSync(worktree, 0o770);
-    const command: Extract<RunnerCommand, { type: "task" }> = {
+    const { repository, bundle } = sourceRepository(root);
+    const command: Extract<RunnerCommand, { type: "run" }> = {
       id: "command",
-      type: "task",
+      type: "run",
       runnerId: "runner",
       workspaceId: "workspace",
       runId: "run",
       itemId: "item",
       generation: 1,
-      sessionId: "session",
-      sessionGeneration: 1,
-      taskModeGeneration: 1,
-      purpose: "answer",
+      repository,
+      checkpoint: false,
       issuedAt: Date.now(),
       expiresAt: Date.now() + 60_000,
       profile: { agent: "claude", model: "fixture-model" },
       account: RUNNER_ACCOUNT,
-      prompt: "Answer the question",
+      prompt: "Build the gallery",
     };
     const prompts: string[] = [];
     let started = () => {};
@@ -217,6 +217,7 @@ test("a task turn receives a follow-up while it is running", async () => {
     let interrupted = false;
     const result = await executeRunnerCommand({
       job: { executionId, command },
+      repositoryBundle: bundle,
       outputDirectory,
       workRoot,
       home,
@@ -251,7 +252,7 @@ test("a task turn receives a follow-up while it is running", async () => {
     expect(interrupted).toBe(true);
     expect(prompts).toHaveLength(2);
     expect(prompts[1]).toContain("Use the blue palette for empty shelves.");
-    expect(prompts[1]).toContain("Answer the question");
+    expect(prompts[1]).toContain("Build the gallery");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

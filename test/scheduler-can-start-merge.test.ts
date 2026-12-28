@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { saveTaskMode, type Db } from "../src/db";
-import { seed } from "./pglite-fixtures";
+import type { Db } from "../src/db";
+import { savedWithoutCode, seed } from "./pglite-fixtures";
 import { confirmFakeMergePg, workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 
@@ -57,7 +57,7 @@ test("an Item starts once its blocker in the delegation merged", async () => {
   }
 });
 
-test("a completed blocker satisfies the Block only for answer and artifact work", async () => {
+test("a completed blocker satisfies the Block only for saved work without code", async () => {
   const { db, close } = await tempStore();
   try {
     await item(db, { id: "blocker", state: "completed" });
@@ -65,7 +65,7 @@ test("a completed blocker satisfies the Block only for answer and artifact work"
     await block(db, "blocker", "blocked");
     const admission = workspaceAdmission(db);
     assert.deepEqual(await admission.canStart("blocked"), { ok: false, held: "blocked" });
-    await saveTaskMode(db, "blocker", "answer");
+    await db.run((q) => savedWithoutCode(q, "blocker"));
     assert.deepEqual(await admission.canStart("blocked"), { ok: true });
   } finally {
     await close();

@@ -5,7 +5,6 @@ import {
   type AgentProfile,
   type AgentProfiles,
 } from "../config";
-import { isResponseTaskMode, type ResponseTaskMode } from "../core";
 import { legacyAgent } from "../runner-protocol";
 import * as db from "../db";
 import { REPOSITORY_CONFIG_PATH, type RepositoryConfig } from "../repository-config";
@@ -127,16 +126,15 @@ export function* itemProfilesSteps(
   }
   const workspaceId = (yield* db.itemOwnerScopeRowSteps(q, itemId))?.workspaceId;
   const installation = readInstallationAgents(options.home);
-  const uses = !options.readsRepositories || (yield* db.taskNeedsNoRepositorySteps(q, itemId));
+  const uses = !options.readsRepositories;
   if (uses || (options.placing && installation.profiles)) {
     if (!installation.profiles) return installation.error;
     const { implementer, reviewer } = installation.profiles;
-    const response = isResponseTaskMode(yield* db.getTaskModeSteps(q, itemId));
     const problem =
       workspaceId &&
       agentNotInstalled(q, workspaceId, "The installation's `paws.yaml`", [
         ["the implementer", implementer.agent],
-        ...(response ? [] : [["the reviewer", reviewer.agent] as const]),
+        ["the reviewer", reviewer.agent],
       ]);
     if (!problem) return { profiles: installation.profiles, source: "workspace" };
     if (uses) return problem;
@@ -168,11 +166,10 @@ function* standInProfilesSteps(
   return first ?? "Add a coding agent under Plugins.";
 }
 
-export function unsupportedProviderCommand(agent: string, mode: ResponseTaskMode | "probe") {
-  if (legacyAgent(agent)) return null;
-  return mode === "probe"
-    ? `The runner cannot verify the model for ${agent} during independent review preparation.`
-    : `The runner cannot use ${agent} for ${mode} tasks. This plugin supports code tasks only.`;
+export function unverifiableModel(agent: string) {
+  return legacyAgent(agent)
+    ? null
+    : `The runner cannot verify the model for ${agent} during independent review preparation.`;
 }
 
 export function* itemAgentWaitSteps(q: db.Q, itemId: string) {
@@ -183,17 +180,12 @@ export function* itemPluginProfilesWaitSteps(
   q: db.Q,
   itemId: string,
   profiles: AgentProfiles,
-  requiresReview = false,
   pinAllowed = false,
 ): db.Steps<string | null> {
   if (!q.workspaceAgents) return null;
   const workspaceId = (yield* db.itemOwnerScopeRowSteps(q, itemId))?.workspaceId;
   if (!workspaceId) return null;
-  const mode = yield* db.getTaskModeSteps(q, itemId);
-  const roles =
-    !requiresReview && isResponseTaskMode(mode)
-      ? (["implementer"] as const)
-      : (["implementer", "reviewer"] as const);
+  const roles = ["implementer", "reviewer"] as const;
   const check = function* (tx: db.Q): db.Steps<string | null> {
     if (pinAllowed) yield* db.lockWorkspacePluginSwitchesSteps(tx, workspaceId);
     const key = "item-implementer:" + itemId;

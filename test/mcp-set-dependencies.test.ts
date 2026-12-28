@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import {
   createMcpGrantSteps,
@@ -7,7 +7,6 @@ import {
   getWorkItemSteps,
   listItemBlockerNodesSteps,
   mcpStartRequestSteps,
-  savePlanProposalSteps,
   workItemParentSteps,
   workspaceSessionIds,
   workStartSteps,
@@ -94,7 +93,6 @@ async function add(db: Db, actor = ADA, repository = "acme/widgets"): Promise<Ad
     title: `Work ${counter}`,
     brief: "Do it.",
     repository,
-    mode: "code",
     idempotencyKey: `key-${counter}`,
     now: counter,
   });
@@ -484,7 +482,6 @@ test("retrying identical relationships leaves versions and pending starts unchan
     title: "Keep blockers stable",
     brief: "Retry the same relationship edit.",
     repository: "acme/widgets",
-    mode: "code",
     idempotencyKey: "stable-1",
     needsApproval: true,
     now: 500,
@@ -516,110 +513,8 @@ test("retrying identical relationships leaves versions and pending starts unchan
   expect((await db.run((q) => mcpStartRequestSteps(q, first.itemId)))!.resolution).toBeNull();
 });
 
-test("legacy plan links stay managed while manual follow-up links can change", async () => {
+test("follow-up links can change by hand", async () => {
   const db = await openStore();
-  const removeMarkers = () =>
-    db.run((q) =>
-      q.exec(
-        q.orm
-          .delete(q.t.itemFiledIssue)
-          .where(inArray(q.t.itemFiledIssue.sourceKind, ["managed-parent", "managed-blocker"])),
-      ),
-    );
-  const drafts = [
-    {
-      title: "First legacy step",
-      description: "Do the first step.",
-      acceptanceCriteria: ["First done."],
-      blockedBy: [],
-    },
-    {
-      title: "Second legacy step",
-      description: "Do the second step.",
-      acceptanceCriteria: ["Second done."],
-      blockedBy: [0],
-    },
-  ];
-  const origin = await add(db);
-  await db.transaction((q) =>
-    savePlanProposalSteps(q, {
-      questionId: "plan-legacy",
-      itemId: origin.id,
-      parentIssueId: null,
-      repository: "acme/widgets",
-      drafts,
-      now: 5_000,
-    }),
-  );
-  const planned = await db.transaction((q) =>
-    saveFollowUpsSteps(q, {
-      originItemId: origin.id,
-      kind: "plan",
-      key: "plan:plan-legacy",
-      drafts,
-      now: 5_050,
-    }),
-  );
-  if (!planned.ok) throw new Error(planned.refusal.message);
-  const [first, second] = planned.items;
-  await removeMarkers();
-  expect(
-    await putRelations(db, "ada", {
-      key: second!.identifier,
-      version: 0,
-      dependsOn: [],
-      parentKey: origin.key,
-    }),
-  ).toMatchObject({ status: 409, body: { reason: "managed_relation" } });
-  expect(
-    await putRelations(db, "ada", {
-      key: second!.identifier,
-      version: 0,
-      dependsOn: [first!.identifier],
-      parentKey: null,
-    }),
-  ).toMatchObject({ status: 409, body: { reason: "managed_relation" } });
-  expect(await blockersOf(db, second!.id)).toEqual([{ kind: "item", ref: first!.id }]);
-
-  const soleOrigin = await add(db);
-  const soleDrafts = [
-    {
-      title: "Only legacy step",
-      description: "Do the only step.",
-      acceptanceCriteria: ["Only step done."],
-      blockedBy: [],
-    },
-  ];
-  await db.transaction((q) =>
-    savePlanProposalSteps(q, {
-      questionId: "plan-sole",
-      itemId: soleOrigin.id,
-      parentIssueId: null,
-      repository: "acme/widgets",
-      drafts: soleDrafts,
-      now: 5_100,
-    }),
-  );
-  const sole = await db.transaction((q) =>
-    saveFollowUpsSteps(q, {
-      originItemId: soleOrigin.id,
-      kind: "plan",
-      key: "plan:plan-sole",
-      drafts: soleDrafts,
-      now: 5_150,
-    }),
-  );
-  if (!sole.ok) throw new Error(sole.refusal.message);
-  await removeMarkers();
-  expect(
-    await putRelations(db, "ada", {
-      key: sole.items[0]!.identifier,
-      version: 0,
-      dependsOn: [],
-      parentKey: null,
-    }),
-  ).toMatchObject({ status: 409, body: { reason: "managed_relation" } });
-
   const manualOrigin = await add(db);
   const manualDrafts = [
     { title: "Manual one", description: "First.", acceptanceCriteria: [], blockedBy: [] },

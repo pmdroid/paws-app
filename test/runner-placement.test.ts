@@ -1530,7 +1530,6 @@ async function placeStartedWork(input: {
     title: "Sort widgets by colour",
     brief: "Add a colour sort to the widget list.",
     repository: input.repository === undefined ? "acme/widgets" : input.repository,
-    mode: "code" as const,
   };
   let itemId: string;
   if (input.via === "form") {
@@ -1685,7 +1684,6 @@ test("work saved in Paws but not started is not placed", async () => {
       title: "Later",
       brief: "Not started yet.",
       repository: "acme/widgets",
-      mode: "code",
     });
     if (!saved.ok) throw new Error(saved.refusal.message);
     await expect(started.place({ itemId: saved.item.id })).rejects.toMatchObject({

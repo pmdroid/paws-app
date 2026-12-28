@@ -3,7 +3,7 @@ import { z } from "zod";
 import { RUNNER_INPUT_CHUNK_BYTES, type RunnerCommand } from "../runner-protocol";
 
 export type RunnerDownloadedInputs = { inputFiles: Uint8Array[]; promptContext?: Uint8Array };
-type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" | "task" | "checks" }>;
+type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" | "checks" }>;
 const chunk = z.strictObject({
   commandId: z.string(),
   offset: z.number().int().nonnegative(),

@@ -1,10 +1,11 @@
 import { askedQuestions, attachTestWork, type TestIssue } from "./start-work";
 import { expect, spyOn, test } from "bun:test";
+import { join } from "node:path";
 import { systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getWorkItem, listWorkItems, setJournalSink } from "../src/db";
 import { unavailableRemoteExecution } from "../src/index";
 import { workspaceAdmission } from "./fake-workspace";
-import { tempHome } from "./helpers";
+import { policyFixtureRepo, tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
@@ -13,7 +14,6 @@ test("with a workspace and no paired runner a delegated task retries, then asks 
   const { db, close } = await tempStore();
   const issues: TestIssue[] = [
     {
-      mode: "answer",
       id: "issue",
       identifier: "ENG-1",
       title: "Explain the queue",
@@ -32,11 +32,12 @@ test("with a workspace and no paired runner a delegated task retries, then asks 
     home,
     pawsRoot: home,
     issues,
+    repositories: [
+      { owner: "acme", repo: "widgets", remoteUrl: policyFixtureRepo(join(home, "origin")) },
+    ],
     retryBaseMs: 10,
     admission: workspaceAdmission(db),
-    launch: () => {
-      throw new Error("Remote execution must not launch a local agent");
-    },
+    launch: () => ({ command: "false" }),
     remoteExecution: unavailableRemoteExecution(),
   });
   try {

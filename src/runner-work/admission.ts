@@ -26,8 +26,8 @@ export function* runnerAccountRouteSteps(q: Q, accountId: string) {
 
 function isAgentWork(
   command: RunnerCommand,
-): command is Extract<RunnerCommand, { type: "run" | "task" | "review" }> {
-  return command.type === "run" || command.type === "task" || command.type === "review";
+): command is Extract<RunnerCommand, { type: "run" | "review" }> {
+  return command.type === "run" || command.type === "review";
 }
 
 export function* workAdmissionSteps(q: Q, command: RunnerCommand, now: number) {

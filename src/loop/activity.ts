@@ -59,7 +59,6 @@ export function createAcpActivityReporter(
 
   return {
     onEvent(event, origin) {
-      if (event.type === "progress" && event.messageChunk) return;
       if (event.type === "session_update") {
         const update = event.update;
         if (update.sessionUpdate === "plan") {

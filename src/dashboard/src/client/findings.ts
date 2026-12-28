@@ -527,8 +527,7 @@ export function createFindings(
     const target = event.target as Element;
     if (target.closest("[data-finding-work]")) {
       const selected = selectedWork(view);
-      if (selected && view.local)
-        newWork?.reuse({ ...selected, mode: "code", acceptanceCriteria: "" });
+      if (selected && view.local) newWork?.reuse({ ...selected, acceptanceCriteria: "" });
       return;
     }
     const mode = target.closest<HTMLButtonElement>("[data-findings-mode]");

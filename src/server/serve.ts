@@ -1,5 +1,5 @@
 import { networkFor } from "../network";
-import { manageHelpers, hasHelperKeySteps } from "../helper-models";
+import { manageHelpers } from "../helper-models";
 import { repositoryIdOf } from "../core";
 import type { IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
@@ -968,7 +968,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
             issueVmAllowance: (yield* issueVmAllowanceSteps(q, viewer)) > 0,
             ...(admin
               ? {
-                  helperKey: yield* hasHelperKeySteps(q, workspaceId),
                   agentsFile: setupAgentsFile(
                     loadRuntime(secrets.statusEnv ?? process.env).env.home,
                   ),

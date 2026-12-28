@@ -74,7 +74,6 @@ export default [
             brief: "Summarize runner usage",
             acceptanceCriteria: null,
             repository: "acme/platform",
-            mode: "plan",
           },
         ],
       },
@@ -114,13 +113,11 @@ export default [
         issueVmAllowance: true,
         agent: false,
         delegated: false,
-        helperKey: false,
       },
       "/api/overview": { ...emptyOverview(), generatedAt: SCREEN_NOW },
       "/api/work": {
         canStart: true,
         repositories: [],
-        modes: ["answer", "artifact", "plan"],
         local: {
           codeRefusal: CODE_NEEDS_REPOSITORY,
           missing: ["agent", "machine"],
@@ -131,7 +128,6 @@ export default [
     },
     act: async (page) => {
       await expect(page.locator('#new-work [name="title"]')).toBeVisible();
-      await expect(page.locator('#new-work [name="mode"]')).toHaveValue("answer");
     },
   },
   {
@@ -149,13 +145,11 @@ export default [
         issueVmAllowance: true,
         agent: false,
         delegated: false,
-        helperKey: false,
       },
       "/api/overview": { ...emptyOverview(), generatedAt: SCREEN_NOW },
       "/api/work": {
         canStart: true,
         repositories: [],
-        modes: ["code", "answer", "artifact", "plan"],
         local: {
           codeRefusal: null,
           missing: [],
@@ -187,13 +181,11 @@ export default [
         issueVmAllowance: true,
         agent: false,
         delegated: false,
-        helperKey: false,
       },
       "/api/overview": { ...emptyOverview(), generatedAt: SCREEN_NOW },
       "/api/work": {
         canStart: true,
         repositories: [],
-        modes: ["code", "answer", "artifact", "plan"],
         local: {
           codeRefusal: null,
           missing: [],
@@ -229,7 +221,6 @@ export default [
             brief: "Check docs",
             version: 0,
             repository: "acme/web",
-            mode: "code",
             proposedPriority: "low",
             proposedByName: "Aisha Khan",
           },
@@ -240,7 +231,6 @@ export default [
             brief: "Check audit",
             version: 0,
             repository: "acme/platform",
-            mode: "code",
             proposedPriority: "high",
             proposedByName: "Jordan Lee",
           },
@@ -251,7 +241,6 @@ export default [
             brief: "Review loading",
             version: 0,
             repository: "acme/web",
-            mode: "plan",
             proposedPriority: "normal",
             proposedByName: "Aisha Khan",
           },
@@ -288,7 +277,6 @@ export default [
       "/api/work": {
         canStart: true,
         repositories: ["acme/platform", "acme/web"],
-        modes: ["code", "answer", "plan"],
       },
       "/api/work/templates": {
         templates: [
@@ -299,7 +287,6 @@ export default [
             brief: "Summarize usage for the last seven days and identify meaningful changes.",
             acceptanceCriteria: "Use the dashboard cost totals. Include a short comparison.",
             repository: "acme/platform",
-            mode: "answer",
           },
         ],
       },
@@ -308,7 +295,6 @@ export default [
       await page.locator('#new-work summary, [data-panel-open="new-work-panel"]').first().click();
       await page.locator('[data-template-action="reuse"]').click();
       await expect(page.locator('[name="title"]')).toHaveValue("Review weekly repository usage");
-      await expect(page.locator('[name="mode"]')).toHaveValue("answer");
     },
   },
   {

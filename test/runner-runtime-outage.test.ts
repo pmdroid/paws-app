@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { RunnerRequestError } from "../src/runner-daemon";
 import { openExecutionJournal } from "../src/runner-journal";
 import { openRunnerRuntime } from "../src/runner-runtime";
+import { sourceRepository } from "./local/source-repository";
 import {
   PAWS_ALIVE_LEASE_SKEW_MS,
   RUNNER_AUTHORITY_STOP_MS,
@@ -27,6 +28,7 @@ async function fixture(
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-outage-"));
+  const { repository, networkGit } = sourceRepository(root);
   const now = Date.now();
   let clock = 0;
   let wall = now;
@@ -66,16 +68,13 @@ async function fixture(
   }
   const command: RunnerCommand = {
     id: "command",
-    type: "task",
+    type: "run",
     runnerId: "runner",
     workspaceId: "workspace",
     runId: "run",
     itemId: "item",
     generation: 1,
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-    purpose: "answer",
+    repository,
     issuedAt: now,
     expiresAt: now + (options.expiresMs ?? 3_600_000),
     profile: { agent: "claude", model: null },
@@ -105,6 +104,7 @@ async function fixture(
     results,
     repositoryRoot: join(root, "repositories"),
     home: root,
+    networkGit,
     now: () => wall,
     monotonic: () => clock,
     onError: (error) => errors.push(error.message),

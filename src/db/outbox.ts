@@ -930,7 +930,6 @@ const SESSION_FIELDS = new Set([
   "summary",
   "addedExternalUrls",
   "identifier",
-  "mode",
   "itemId",
 ]);
 

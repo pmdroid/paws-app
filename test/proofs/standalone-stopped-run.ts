@@ -82,7 +82,6 @@ export default {
         brief: "Make them.",
         acceptanceCriteria: "",
         repository: added.id,
-        mode: "code",
       });
       const read = () =>
         store.run(function* (q) {

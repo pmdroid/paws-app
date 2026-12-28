@@ -494,7 +494,6 @@ try {
     title: "Sort widgets by colour",
     brief: "Sort the widget list by colour.",
     repository: "acme/widgets",
-    mode: "code",
   });
   assert(started.ok, JSON.stringify(started));
   const itemId = started.item.id;

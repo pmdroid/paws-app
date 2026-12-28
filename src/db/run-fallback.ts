@@ -54,7 +54,7 @@ export function* recordFallbackAttemptSteps(q: Q, input: FallbackAttempt): Steps
           eq(runnerCommand.runId, input.runId),
           eq(runnerCommand.runnerId, input.runnerId),
           eq(runnerCommand.generation, generation),
-          inArray(runnerCommand.kind, ["run", "review", "task"]),
+          inArray(runnerCommand.kind, ["run", "review"]),
         ),
       )
       .orderBy(desc(runnerCommand.ordinal))

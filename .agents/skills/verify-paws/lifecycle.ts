@@ -69,14 +69,22 @@ async function retire(app: App, host: Host, itemId: string) {
   };
 }
 
-export async function followLocalChange(app: App, host: Host, itemId: string, key: string) {
+const TURNS = ["run", "checks", "review"];
+
+/* Why: The dependent makes the same edit, because accepting the first change adds a branch and leaves the folder's own branch where it was. */
+export async function followLocalChange(
+  app: App,
+  host: Host,
+  itemId: string,
+  key: string,
+  folder: string,
+) {
   const next = await app.send("/api/work", {
     clientToken: "dependent",
-    title: "Confirm delivery",
-    brief: "Confirm delivery.",
+    title: "Fix integer addition after the first change",
+    brief: "Change the subtraction in add.py to an addition.",
     acceptanceCriteria: "",
-    mode: "answer",
-    repository: null,
+    repository: folder,
   });
   const dependent: string = next.itemId;
   const item = await getWorkItem(app.paws.store, dependent);
@@ -89,14 +97,14 @@ export async function followLocalChange(app: App, host: Host, itemId: string, ke
   assert.equal(relation.readiness, "blocked");
   const work = () =>
     host.ran
-      .filter(({ command }) => ["run", "checks", "review", "task"].includes(command.type))
+      .filter(({ command }) => TURNS.includes(command.type))
       .map(({ vm, command }) => ({
         vm,
         type: command.type,
         itemId: "itemId" in command ? command.itemId : null,
       }));
   const dispatches = () =>
-    host.ran.filter(({ command: c }) => c.type === "task" && c.itemId === dependent).length;
+    host.ran.filter(({ command: c }) => c.type === "run" && c.itemId === dependent).length;
   const blocked = async () => {
     assert.equal((await getWorkItem(app.paws.store, itemId))?.deliveredHead, null);
     assert.equal(await itemReadiness(app.paws.store, dependent, "start"), "blocked");
@@ -110,7 +118,7 @@ export async function followLocalChange(app: App, host: Host, itemId: string, ke
       first = await retire(app, host, itemId);
       assert.deepEqual(
         work(),
-        ["run", "checks", "review"].map((type) => ({ vm: first!.id, type, itemId })),
+        TURNS.map((type) => ({ vm: first!.id, type, itemId })),
       );
       await blocked();
     },
@@ -184,8 +192,10 @@ export async function followLocalChange(app: App, host: Host, itemId: string, ke
       assert.equal(dispatches(), 1);
       assert.deepEqual(host.started(), [first.id, second.id]);
       assert.deepEqual(host.failures, []);
-      assert.equal(work().length, 4);
-      assert.deepEqual(work().at(-1), { vm: second.id, type: "task", itemId: dependent });
+      assert.deepEqual(work(), [
+        ...TURNS.map((type) => ({ vm: first!.id, type, itemId })),
+        ...TURNS.map((type) => ({ vm: second.id, type, itemId: dependent })),
+      ]);
       return {
         commands: work(),
         interrupted,

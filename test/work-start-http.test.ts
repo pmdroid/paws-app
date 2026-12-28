@@ -109,10 +109,9 @@ const form = {
   brief: "Add a colour sort to the widget list.",
   acceptanceCriteria: "",
   repository: "acme/widgets",
-  mode: "code",
 };
 
-test("a member sees every connected repository and the modes", async () => {
+test("a member sees every connected repository", async () => {
   const store = await openStore();
   const response = (await handleWorkRequest(get(), { store, principal: ADA }))!;
   expect(response.status).toBe(200);
@@ -120,7 +119,6 @@ test("a member sees every connected repository and the modes", async () => {
     canStart: true,
     reason: null,
     repositories: ["Acme/Gadgets", "acme/widgets"],
-    modes: ["code", "answer", "artifact", "plan"],
   });
 });
 
@@ -223,7 +221,6 @@ const draft = {
   brief: "Add a colour sort.",
   acceptanceCriteria: "Grey last.",
   repository: "acme/widgets",
-  mode: "code",
 };
 
 test("proposals refuse outsiders and bad CSRF, and recheck repository and approval", async () => {
@@ -253,7 +250,6 @@ test("proposals refuse outsiders and bad CSRF, and recheck repository and approv
   const approval = await saveWork(store, {
     actor: ADA,
     ...form,
-    mode: "code",
     idempotencyKey: "mcp-like",
     needsApproval: true,
     now: 2,
@@ -326,7 +322,6 @@ test("proposal list hides follow-ups whose origin the member cannot see", async 
       actor: ADA,
       ...form,
       repository: null,
-      mode: "code",
       idempotencyKey: `proposal:${key}`,
     });
   const origin = await save("origin");
@@ -392,7 +387,6 @@ test("saved proposal tokens never collide with immediate keys and legacy starts 
   const legacy = await saveAndStartWork(store, {
     actor: ADA,
     ...form,
-    mode: "code",
     idempotencyKey: "legacy-token",
     now: 5,
   });
@@ -407,7 +401,6 @@ test("saved proposal tokens never collide with immediate keys and legacy starts 
   const privateStep = await saveWork(store, {
     actor: ADA,
     ...form,
-    mode: "code",
     idempotencyKey: "plan:private:1",
   });
   if (!privateStep.ok) throw new Error(privateStep.refusal.message);
@@ -488,7 +481,6 @@ test("a text-only edit keeps a saved repository that is no longer connected", as
         brief: draft.brief,
         acceptanceCriteria: draft.acceptanceCriteria,
         repository: "Acme/Gadgets",
-        mode: "code",
       },
     },
     { store, principal: ADA },
@@ -638,7 +630,6 @@ const templateDraft = {
   brief: "Add a colour sort.",
   acceptanceCriteria: "Grey last.",
   repository: "Acme/Gadgets",
-  mode: "code",
 };
 const templateRequest = (path: string, method: string, body?: unknown, headers = {}) =>
   new Request(`http://paws.test${path}`, {
@@ -677,7 +668,7 @@ test("templates scope to the caller, require CSRF, ignore execution fields and r
   });
   expect(created.status).toBe(201);
   const template = (await created.json()) as Record<string, unknown> & { id: string };
-  expect(Object.keys(template)).toHaveLength(7);
+  expect(Object.keys(template)).toHaveLength(6);
   expect(template).toMatchObject(templateDraft);
   expect(template.id).not.toBe("forged");
   expect(await store.run((q) => q.all(q.orm.select().from(q.t.workItem)))).toEqual([]);
@@ -703,11 +694,10 @@ test("templates scope to the caller, require CSRF, ignore execution fields and r
   await missing("PUT", { store, principal: BEA, session });
   const foreignMalformed = await send(updatePath, "PUT", {}, { store, principal: BEA, session });
   expect(foreignMalformed.status).toBe(404);
-  expect((await send(templatesPath, "POST", { ...templateDraft, mode: 42 })).status).toBe(400);
+  expect((await send(templatesPath, "POST", { ...templateDraft, name: 42 })).status).toBe(400);
   const updated = await send(updatePath, "PUT", {
     ...templateDraft,
     name: "Renamed",
-    mode: "plan",
   });
   expect(updated.status).toBe(200);
   await store.run((q) =>

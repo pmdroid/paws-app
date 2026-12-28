@@ -25,7 +25,6 @@ import {
   insertQueuedItem,
   listWorkItems,
   putWorkspaceUser,
-  saveTaskMode,
   setJournalSink,
   type Q,
 } from "../../src/db";
@@ -503,7 +502,7 @@ async function until(label: string, done: () => boolean | Promise<boolean>) {
     },
   );
 }
-async function addItem(id: string, answer = false) {
+async function addItem(id: string) {
   await insertQueuedItem(paws.store, { id, now: Date.now() });
   await seed(paws.store, (q) =>
     q.orm
@@ -516,20 +515,18 @@ async function addItem(id: string, answer = false) {
       itemId: id,
       workspaceId: workspace.id,
       idempotencyKey: `start:${id}`,
-      mode: answer ? "answer" : "code",
+      mode: "code",
       proposedBy: userId,
       proposedAt: Date.now(),
       startedBy: userId,
       startedAt: Date.now(),
     }),
   );
-  if (answer) await saveTaskMode(paws.store, id, "answer");
-  else
-    await bindWorkItemRepository(paws.store, id, {
-      owner: "pmdroid",
-      repo: "paws-demo",
-      remoteUrl,
-    });
+  await bindWorkItemRepository(paws.store, id, {
+    owner: "pmdroid",
+    repo: "paws-demo",
+    remoteUrl,
+  });
   const { run } = await beginImplementRun(paws.store, id, Date.now(), undefined, "claude");
   await enqueueJob(paws.store, {
     queue: JOB_KIND.resume,
@@ -590,7 +587,7 @@ function finish(command: RunnerCommand) {
   finished.add(id);
 }
 async function restartMidTurn(command: RunnerCommand) {
-  assert(command.type === "run" || command.type === "review" || command.type === "task");
+  assert(command.type === "run" || command.type === "review");
   const execution = executions.get(command.id)!;
   const consumed = async () =>
     (await paws.store.run((q) =>
@@ -733,24 +730,14 @@ try {
     await until("reviewer running", () => !!activeCommand("review"));
     await restartMidTurn(activeCommand("review")!);
     await until("one pull request published", () => github.opened.length === 1);
-    const answer = await addItem("answer", true);
-    await until("answer running", () => !!activeCommand("task"));
-    await restartMidTurn(activeCommand("task")!);
-    await until(
-      "answer completed",
-      async () => (await getWorkItem(paws.store, answer))?.state === "completed",
-    );
     assert.equal(github.opened.length, 1);
     assert.equal((await getWorkItem(paws.store, code))?.acceptedHead, head);
     assert.equal(stops, 0);
     assert.equal(await commandRows((q) => eq(q.t.runnerCommand.kind, "cancel")), 0);
-    assert.equal(executions.size, 3);
-    assert.equal(
-      await commandRows((q) => inArray(q.t.runnerCommand.kind, ["run", "review", "task"])),
-      3,
-    );
-    assert.equal(accepted.length, 3);
-    assert(duplicateEvents >= 3, "lost event receipts must replay across restarts");
+    assert.equal(executions.size, 2);
+    assert.equal(await commandRows((q) => inArray(q.t.runnerCommand.kind, ["run", "review"])), 2);
+    assert.equal(accepted.length, 2);
+    assert(duplicateEvents >= 2, "lost event receipts must replay across restarts");
     for (const value of accepted) {
       assert.equal(value.stopReason, "end_turn");
       assert.equal(value.cancelled, false);

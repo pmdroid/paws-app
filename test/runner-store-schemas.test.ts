@@ -143,6 +143,35 @@ test("health.db: the Drizzle schema matches the bootstrap, new and upgraded", ()
   upgraded.close();
 });
 
+test("a runner that opens commands.db drops its stored question, plan and file jobs", () => {
+  const fixture = openFixture("commands.db", OLD_COMMANDS_BOOTSTRAP);
+  for (const type of ["task", "run", "review"]) {
+    fixture.run("INSERT INTO command_receipt VALUES (?,?)", [type, DAY]);
+    fixture.run("INSERT INTO pending_command (id,payload) VALUES (?,?)", [
+      type,
+      JSON.stringify({ type, id: type }),
+    ]);
+  }
+  fixture.close();
+
+  openRunnerDaemon({
+    root,
+    controlPlaneUrl: "https://paws.invalid/",
+    runnerApiUrl: "https://runner.paws.invalid/",
+  }).close();
+
+  const db = openDatabase(join(root, "commands.db"));
+  try {
+    const stored = drizzle(db)
+      .select({ id: commandSchema.pendingCommand.id })
+      .from(commandSchema.pendingCommand)
+      .all();
+    expect(stored.map((row) => row.id).toSorted()).toEqual(["review", "run"]);
+  } finally {
+    db.close();
+  }
+});
+
 test("a commands.db made by the old bootstrap opens, keeps its rows and prunes", async () => {
   const now = 10 * DAY;
   const old = now - 2 * DAY;

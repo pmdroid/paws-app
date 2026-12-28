@@ -34,7 +34,7 @@ import {
 import { ddl } from "./ddl";
 import { cleanup, delivery, execution, publication, resultDelivery, termination } from "./schema";
 
-export type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" | "task" | "checks" }>;
+export type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" | "checks" }>;
 export type Execution = { id: string; command: WorkCommand; phase: string };
 const HandOverSchema = z.strictObject({
   sequence: z.number().int().nonnegative(),
@@ -154,6 +154,12 @@ export type TerminalExecution = {
   command: { id: string; runId: string; generation: number; itemId: string };
 };
 
+const terminationCommand = z.object({
+  id: z.string(),
+  runId: z.string(),
+  generation: z.number(),
+  itemId: z.string(),
+});
 const TERMINAL_PHASES = ["complete", "interrupted"];
 const payloadRunId = sql<string>`json_extract(${execution.payload},'$.runId')`;
 const payloadGeneration = sql<number>`json_extract(${execution.payload},'$.generation')`;
@@ -189,6 +195,23 @@ export function openExecutionJournal(root: string) {
   ddl(db);
   const orm = drizzle(db);
   const store = sqliteDb(db);
+  /* Why: A question, plan or file job from before Paws only made code changes cannot go on, and its
+   * result has no reader. Paws still hears that it stopped.
+   */
+  const task = eq(sql`json_extract(${execution.payload},'$.type')`, "task");
+  orm
+    .update(resultDelivery)
+    .set({ accepted: 1 })
+    .where(
+      and(
+        eq(resultDelivery.accepted, 0),
+        inArray(
+          resultDelivery.executionId,
+          orm.select({ id: execution.id }).from(execution).where(task),
+        ),
+      ),
+    )
+    .run();
   // Invariant: Recover a crash between recording Paws's decision and changing the execution phase.
   orm
     .update(execution)
@@ -208,17 +231,17 @@ export function openExecutionJournal(root: string) {
       ),
     )
     .run();
+  orm
+    .update(execution)
+    .set({ phase: "interrupted" })
+    .where(and(notInArray(execution.phase, TERMINAL_PHASES), task))
+    .run();
   const unterminated = notExists(
     orm.select(one).from(termination).where(eq(termination.commandId, execution.commandId)),
   );
   function parseExecution(row: { id: string; payload: string; phase: string }) {
     const command = StoredRunnerCommandSchema.parse(JSON.parse(row.payload));
-    if (
-      command.type !== "run" &&
-      command.type !== "review" &&
-      command.type !== "task" &&
-      command.type !== "checks"
-    )
+    if (command.type !== "run" && command.type !== "review" && command.type !== "checks")
       throw new Error("Invalid persisted work command");
     return { id: row.id, command, phase: row.phase } satisfies Execution;
   }
@@ -291,15 +314,9 @@ export function openExecutionJournal(root: string) {
         .where(and(inArray(execution.phase, TERMINAL_PHASES), unterminated))
         .orderBy(rowid(execution))
         .all()
-        .map(parseExecution)
-        .map(({ id, command }) => ({
-          id,
-          command: {
-            id: command.id,
-            runId: command.runId,
-            generation: command.generation,
-            itemId: command.itemId,
-          },
+        .map((row) => ({
+          id: row.id,
+          command: terminationCommand.parse(JSON.parse(row.payload)),
         }));
     },
     terminationPending(runId: string, generation: number) {
@@ -557,12 +574,7 @@ export function openExecutionJournal(root: string) {
     },
     admit(command: WorkCommand, now: number): Execution | null {
       const parsed = RunnerCommandSchema.parse(command);
-      if (
-        parsed.type !== "run" &&
-        parsed.type !== "review" &&
-        parsed.type !== "task" &&
-        parsed.type !== "checks"
-      )
+      if (parsed.type !== "run" && parsed.type !== "review" && parsed.type !== "checks")
         throw new Error("Work command is required");
       if (
         orm

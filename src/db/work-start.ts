@@ -9,7 +9,6 @@ import {
   type IssueRef,
   type ProposedPriority,
   type RepositoryBinding,
-  type TaskMode,
   type WorkBrief,
   type WorkItemProject,
 } from "../core";
@@ -21,6 +20,7 @@ import {
   localRepositoryBinding,
   localRepositorySteps,
 } from "./local-repositories";
+import { CODE } from "./tasks";
 import { nativeWorkItemKeySteps } from "./paws-keys";
 import { resolveMcpStartRequestSteps } from "./mcp-start-requests";
 import type { workStart as workStartTable } from "./schema-pg";
@@ -31,7 +31,8 @@ export type WorkStartRecord = {
   itemId: string;
   workspaceId: string;
   idempotencyKey: string;
-  mode: TaskMode;
+  /* Why: Saved before Paws made only code changes, as a question, a plan or a file. */
+  withoutCode: boolean;
   repository: string | null;
   version: number;
   needsApproval: boolean;
@@ -55,7 +56,7 @@ function startRecordOf(row: typeof workStartTable.$inferSelect): WorkStartRecord
     itemId: row.itemId,
     workspaceId: row.workspaceId,
     idempotencyKey: row.idempotencyKey,
-    mode: row.mode as TaskMode,
+    withoutCode: row.mode !== CODE,
     repository: row.repository,
     version: row.version,
     needsApproval: row.needsApproval === 1,
@@ -161,7 +162,6 @@ export type ProposedWorkInsert = {
   idempotencyKey: string;
   title: string;
   brief: WorkBrief;
-  mode: TaskMode;
   repository: string | null;
   issue: IssueRef | null;
   issueInstance?: string | null;
@@ -224,7 +224,7 @@ export function* insertProposedWorkSteps(
         itemId: input.itemId,
         workspaceId: input.workspaceId,
         idempotencyKey: input.idempotencyKey,
-        mode: input.mode,
+        mode: CODE,
         repository: input.repository,
         needsApproval: input.needsApproval ? 1 : 0,
         proposedBy: input.proposedBy,
@@ -248,7 +248,6 @@ export function* reviseProposedWorkSteps(
     title?: string;
     brief?: WorkBrief;
     repository?: string | null;
-    mode?: TaskMode;
     proposedPriority?: ProposedPriority | null;
     actorId?: string;
   },
@@ -272,13 +271,19 @@ export function* reviseProposedWorkSteps(
               ),
             ),
         );
+  /* Why: A saved question, plan or file becomes a code change only once someone rewrites what it asks for. */
+  const saved = patch.brief ? yield* getWorkItemSteps(q, itemId) : null;
+  const rewritten =
+    patch.brief?.issue.description !== saved?.brief?.issue.description ||
+    (patch.brief?.issue.acceptanceCriteria ?? null) !==
+      (saved?.brief?.issue.acceptanceCriteria ?? null);
   const changed = yield* q.all(
     q.orm
       .update(workStart)
       .set({
         version: sql`${workStart.version} + 1`,
         ...(patch.repository !== undefined ? { repository: patch.repository } : {}),
-        ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
+        ...(rewritten ? { mode: CODE } : {}),
       })
       .where(
         and(
@@ -433,7 +438,6 @@ export function* proposedWorkSteps(q: Q, workspaceId: string) {
         acceptanceCriteria: brief?.acceptanceCriteria ?? null,
         version: start.version,
         repository: start.repository,
-        mode: start.mode as TaskMode,
         proposedPriority,
         proposedBy: start.proposedBy,
         proposedAt: start.proposedAt,

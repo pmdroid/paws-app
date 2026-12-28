@@ -90,15 +90,6 @@ async function fixture(agent: "claude" | "codex" | "opencode" = "claude") {
     account: work.account,
     prompt: "Classify the request",
   });
-  const task = (): Extract<RunnerJob["command"], { type: "task" }> => ({
-    ...work,
-    type: "task",
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-    purpose: "answer",
-    repository: undefined,
-  });
   async function execute(
     executionId: string,
     command: RunnerJob["command"],
@@ -143,7 +134,7 @@ async function fixture(agent: "claude" | "codex" | "opencode" = "claude") {
     mkdirSync(directory, { recursive: true });
     return directory;
   }
-  return { root, home, workRoot, run, review, helper, task, execute, output, runId: work.runId };
+  return { root, home, workRoot, run, review, helper, execute, output, runId: work.runId };
 }
 
 const FIRST = "01J00000000000000000000001";
@@ -164,12 +155,9 @@ test("three runner workers execute overlapping turns with the same account", asy
       },
     ]);
     runner.output(FIRST);
-    const checkout = join(runner.workRoot, FIRST);
-    mkdirSync(checkout, { recursive: true, mode: 0o700 });
-    chmodSync(checkout, 0o770);
     return runner.execute(
       FIRST,
-      { ...runner.task(), account, runnerId: `vm-${index}` },
+      runner.run({ account, runnerId: `vm-${index}` }),
       { steps: [{ type: "ask_team", question: "Continue the fixture turn?" }, { type: "end" }] },
       async () => {
         reached.add(index);
@@ -225,16 +213,11 @@ test("two run commands of one run use the same cwd and replace the earlier check
   expect(existsSync(join(workRoot, SECOND))).toBe(false);
 });
 
-test("review and task commands keep their execution checkout paths", async () => {
-  const { workRoot, review, task, execute, output } = await fixture();
+test("a review keeps its execution checkout path", async () => {
+  const { workRoot, review, execute, output } = await fixture();
   output(FIRST);
   const reviewed = await execute(FIRST, review());
   expect(reviewed.trace.sessionCwd).toBe(join(workRoot, FIRST));
-  mkdirSync(join(workRoot, SECOND), { mode: 0o700 });
-  chmodSync(join(workRoot, SECOND), 0o770);
-  output(SECOND);
-  const answered = await execute(SECOND, task());
-  expect(answered.trace.sessionCwd).toBe(join(workRoot, SECOND));
 });
 
 test("OpenCode review captures reply chunks sent after end_turn", async () => {

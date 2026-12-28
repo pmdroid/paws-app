@@ -39,6 +39,7 @@ import { createRunnerResults } from "../src/runner-results";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import { createRunnerWork, runnerFailureStatus } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { sourceRepository } from "./local/source-repository";
 import { seed } from "./pglite-fixtures";
 import { copyMigratedPglite } from "./pglite";
 import { repositoryBinding } from "./repository-binding";
@@ -48,10 +49,10 @@ const STEP = 15_000;
 const linuxUser =
   process.platform === "linux" && process.getuid!() !== 0 && process.getgid!() !== 0;
 
-const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
-
 async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) {
   const root = mkdtempSync(join(tmpdir(), "paws-offline-authority-"));
+  const source = sourceRepository(root);
+  const repository = { ...source.repository, id: "fixture/repository" };
   const pgliteDir = join(root, "pglite");
   await copyMigratedPglite(pgliteDir);
   const clock = { at: Date.now(), monotonic: 0 };
@@ -192,16 +193,13 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
   }
   const task: RunnerCommand = {
     id: first.id,
-    type: "task",
+    type: "run",
     runnerId,
     workspaceId: workspace.id,
     runId: run.id,
     itemId: item.id,
     generation: 1,
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-    purpose: "answer",
+    repository: repository,
     issuedAt: first.issuedAt,
     expiresAt: first.expiresAt,
     profile: { agent: "claude", model: null },
@@ -228,6 +226,7 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
     results: resultsDir,
     repositoryRoot: join(root, "repositories"),
     home: root,
+    networkGit: source.networkGit,
     now: () => clock.at + (options.skewMs ?? 0),
     monotonic: () => clock.monotonic,
     onError: (error) => errors.push(error.message),

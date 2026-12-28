@@ -1,5 +1,5 @@
 import { asc, eq } from "drizzle-orm";
-import type { RepositoryBinding, TaskMode } from "../src/core";
+import type { RepositoryBinding } from "../src/core";
 import {
   listWorkItems,
   pgSchema,
@@ -22,7 +22,6 @@ export type TestIssue = {
   title: string;
   description?: string | null;
   acceptanceCriteria?: string | null;
-  mode?: TaskMode;
   /* Why: Null leaves the repository open, so Paws asks for it. Left out, it is the only repository there is. */
   repository?: string | null;
   blockedBy?: readonly string[];
@@ -99,7 +98,6 @@ export async function startTestWork(
     acceptanceCriteria: issue.acceptanceCriteria ?? null,
     repository:
       issue.repository === undefined ? only && `${only.owner}/${only.repo}` : issue.repository,
-    mode: issue.mode ?? "code",
     source: { provider: "tracker", externalId: issue.id, key: issue.identifier },
     sourceInstance: "tracker",
     ...(issue.blockedBy
