@@ -5,4 +5,4 @@ export const GITHUB_ATTRIBUTION_CALLBACK = "/auth/github-attribution/callback";
 export const gitHubAppMissing = (local = false) =>
   local
     ? "Set up the GitHub App in Workspace › Integrations first."
-    : "Ask the Paws operator to configure the GitHub App on the server, then restart Paws.";
+    : "Save the GitHub App in Workspace > Integrations first.";

@@ -2,7 +2,6 @@ import { isPrivateAddress } from "../network";
 import type { NetworkAddresses } from "../plugins";
 import { localOwnerSteps, type Db } from "../db";
 import { createWorkspaceAccess, type WorkspaceAccess, type WorkspaceClient } from "./access";
-import { GITHUB_ATTRIBUTION_PATH } from "./github-attribution";
 import { GITHUB_APP_CALLBACK, GITHUB_ATTRIBUTION_CALLBACK } from "./github-callbacks";
 import {
   cookieValue,
@@ -179,11 +178,9 @@ export function startLocalWorkspaceAccess(options: {
 }) {
   const now = options.now ?? Date.now;
   // Why: The owner opens Paws under 127.0.0.1 or localhost, so the origin comes from each request. `refuseLocalRequest` runs first.
-  const { githubAttributionClient, ...shared } = options;
-  const at = (request: Request, client = false) =>
+  const at = (request: Request) =>
     createWorkspaceAccess({
-      ...shared,
-      ...(client ? { githubAttributionClient: githubAttributionClient?.() } : {}),
+      ...options,
       publicUrl: new URL(request.url).origin,
       clientId: "",
       installedOrganization: null,
@@ -219,8 +216,6 @@ export function startLocalWorkspaceAccess(options: {
     if (under(INVITES_PATH, path)) return refusal(NO_INVITES, 409);
     const reopened = reopenedCallback(request);
     if (reopened !== null) return reopened;
-    if (path === GITHUB_ATTRIBUTION_PATH || path === GITHUB_ATTRIBUTION_CALLBACK)
-      return at(request, true).handle(request, client);
     if (path !== "/api/auth/session" || request.method !== "GET")
       return at(request).handle(request, client);
     const opened = await signedIn(request);
@@ -236,17 +231,17 @@ export function startLocalWorkspaceAccess(options: {
     operations.add(operation);
     return operation.finally(() => operations.delete(operation));
   }
+  const base = at(new Request("http://localhost/"));
   const access: WorkspaceAccess = {
-    ...at(new Request("http://localhost/")),
+    ...base,
+    githubUserToken: (workspaceId, userId) =>
+      track(() => base.githubUserToken(workspaceId, userId)),
     authenticate: (request) => track(() => authenticate(request)),
     repositoryTeams: (request, signal) => track(() => at(request).repositoryTeams(request, signal)),
     handle: (request, client) => track(() => handle(request, client)),
-    githubUserToken: (workspaceId, userId) =>
-      track(() => at(new Request("http://localhost/"), true).githubUserToken(workspaceId, userId)),
   };
   return {
     access: Promise.resolve(access),
-    refresh: async () => {},
     async stop() {
       closed = true;
       await Promise.allSettled([...operations]);

@@ -18,7 +18,7 @@ import {
   type ProviderVm,
 } from "../provisioning";
 import { journal, journalCaught } from "../journal";
-import { recordTailnetJoin } from "../vm-provider-checks";
+import { recordNetworkJoin } from "../vm-provider-checks";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
 import type { PreparedVmAdapter } from "./own-vms";
 import { createPreparedIssueVms, type PreparedSnapshots } from "./prepared-vms";
@@ -55,10 +55,10 @@ export type CloudIssueVmDriverOptions = {
   now?: () => number;
   onPhase?: IssueVmPhaseObserver;
   clock?: BootstrapClock;
-  /* Why: A VM joins the tailnet as a lasting device. Removing it when the VM is gone keeps the
-   * tailnet from filling with dead machines.
+  /* Why: A network plugin may keep each VM as a lasting machine. Removing it when the VM is gone
+   * keeps that network from filling with dead machines.
    */
-  forgetTailnetDevice?: (vmId: string, provider: string) => Promise<unknown>;
+  forgetNetworkMachine?: (vmId: string, provider: string) => Promise<unknown>;
 };
 
 export async function issueVmProviderVmId(store: Db, name: string): Promise<string | null> {
@@ -85,7 +85,7 @@ export function lazyBootstrap(
     installStatus: async (vm, mode) => (await load()).installStatus(vm, mode),
     installFailure: async (vm, token) => (await load()).installFailure(vm, token),
     stageToken: async (vm, token) => (await load()).stageToken(vm, token),
-    joinTailnet: async (vm) => (await load()).joinTailnet(vm),
+    joinNetwork: async (vm) => (await load()).joinNetwork(vm),
     enroll: async (vm) => (await load()).enroll(vm),
     startRunner: async (vm, mode) => (await load()).startRunner(vm, mode),
     resetIdentity: async (vm) => (await load()).resetIdentity(vm),
@@ -98,7 +98,7 @@ export function lazyBootstrap(
 function recordingJoins(store: Db, now: () => number, bootstrap: RunnerBootstrap): RunnerBootstrap {
   return {
     ...bootstrap,
-    async joinTailnet(vm) {
+    async joinNetwork(vm) {
       const record = (ok: boolean) =>
         store.run((q) =>
           updateSettingSteps(
@@ -109,14 +109,14 @@ function recordingJoins(store: Db, now: () => number, bootstrap: RunnerBootstrap
           ),
         );
       try {
-        const joined = await bootstrap.joinTailnet(vm);
+        const joined = await bootstrap.joinNetwork(vm);
         await record(true);
-        if (joined === "joined") await recordTailnetJoin(store, { vm, outcome: joined, at: now() });
+        if (joined === "joined") await recordNetworkJoin(store, { vm, outcome: joined, at: now() });
         return joined;
       } catch (error) {
         if (isBootstrapError(error) && !error.join) await record(false);
         if (isBootstrapError(error) && error.join !== undefined)
-          await recordTailnetJoin(store, { vm, outcome: error.join, at: now() });
+          await recordNetworkJoin(store, { vm, outcome: error.join, at: now() });
         throw error;
       }
     },
@@ -305,7 +305,7 @@ export function createCloudIssueVmDrivers(
       journal(`Could not initialize the issue VM driver for ${id}.`);
     }
   }
-  const forget = given.forgetTailnetDevice;
+  const forget = given.forgetNetworkMachine;
   if (forget === undefined) return drivers;
   return Object.fromEntries(
     Object.entries(drivers).map(([provider, driver]) => [
@@ -314,9 +314,9 @@ export function createCloudIssueVmDrivers(
         ...driver,
         async delete(id, call) {
           await driver.delete(id, call);
-          // Why: The VM is already gone. A tailnet that can't be reached must not keep the delete open.
+          // Why: The VM is already gone. A network that can't be reached must not keep the delete open.
           await forget(id, provider).catch((error: unknown) =>
-            journalCaught(error, "cloud.forgetTailnetDevice", null),
+            journalCaught(error, "cloud.forgetNetworkMachine", null),
           );
         },
       } satisfies IssueVmDriver,

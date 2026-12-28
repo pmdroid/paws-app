@@ -14,18 +14,6 @@ export const ENV_SETTINGS = {
   merge: {
     ciFixAttempts: "PAWS_DEFAULT_CI_FIX_ATTEMPTS",
   },
-  github: {
-    appId: "GITHUB_APP_ID",
-    clientId: "PAWS_GITHUB_CLIENT_ID",
-    clientSecret: "PAWS_GITHUB_CLIENT_SECRET",
-    privateKeyPath: "GITHUB_APP_PRIVATE_KEY_PATH",
-    webhookSecret: "GITHUB_WEBHOOK_SECRET",
-  },
-  linear: {
-    clientId: "LINEAR_CLIENT_ID",
-    clientSecret: "LINEAR_CLIENT_SECRET",
-    webhookSecret: "LINEAR_WEBHOOK_SECRET",
-  },
   storage: {
     bucket: "PAWS_S3_BUCKET",
     endpoint: "PAWS_S3_ENDPOINT",

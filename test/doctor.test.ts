@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFakeGitReader } from "../src/closeout-spec";
 import { useSettingsStore, vmProviderTokenPath } from "../src/config";
-import { saveSecret, useDatabaseSecrets, writeSecretFile } from "../src/credentials";
+import { writeSecretFile } from "../src/credentials";
 import {
   doctorChecks,
   formatDoctor,
@@ -24,7 +24,7 @@ async function seedWorkspace(store: Db): Promise<void> {
     yield* q.exec(
       q.orm.insert(q.t.workspace).values({
         id: "workspace",
-        linearOrganizationId: "org",
+        linearOrganizationId: null,
         name: "Workspace",
         createdAt: 1000,
       }),
@@ -43,7 +43,7 @@ const NAMES = [
   "git",
   "bun",
   "home",
-  "linear-workspace",
+  "workspace",
   "github-app",
   "github-app-installation",
   "github-app-push",
@@ -53,21 +53,6 @@ const NAMES = [
   "paws-config",
   "repository",
 ];
-
-const LINEAR_NAMES: readonly string[] = ["linear-client", "linear-workspace"];
-
-// Invariant: The Linear plugin's health rows own these, so core Doctor never shows them.
-const PLUGIN_NAMES: readonly string[] = [
-  "linear",
-  "linear-team",
-  "linear-webhook",
-  "linear-webhook-delivery",
-];
-
-function withoutLinear(probed: DoctorProbe): DoctorProbe {
-  probed.facts = { ...probed.facts, linearInstalled: false };
-  return probed;
-}
 
 test("doctor reports the local prerequisites and skips webhook checks", () => {
   const checks = doctorChecks(probe(true));
@@ -89,7 +74,7 @@ test("doctor reports the local prerequisites and skips webhook checks", () => {
 
 test("doctor reports where secrets are read from and fails when the key does not decrypt them", () => {
   const ready = probe(true);
-  ready.facts.secrets = { where: "the database secret table", count: 3, failed: [], stored: [] };
+  ready.facts.secrets = { where: "the database secret table", count: 3, failed: [] };
   expect(doctorChecks(ready).find((item) => item.name === "secrets")).toMatchObject({
     ok: true,
     detail: expect.stringContaining("3 read from the database secret table"),
@@ -117,7 +102,7 @@ test("doctor reports where secrets are read from and fails when the key does not
 
 test("doctor warns about secret files still on disk and names the retired copies", () => {
   const ready = probe(true);
-  ready.facts.secrets = { where: "the database secret table", count: 3, failed: [], stored: [] };
+  ready.facts.secrets = { where: "the database secret table", count: 3, failed: [] };
   expect(doctorChecks(ready).some((item) => item.name.startsWith("secret-files"))).toBe(false);
   ready.facts.secrets.files = { kept: 2, retired: [".retired-20261128T101500Z"] };
   const checks = doctorChecks(ready);
@@ -190,24 +175,6 @@ test("doctor shows the active network and reports invalid settings", () => {
     );
   }
 });
-test("doctor fails without a Linear workspace and says how to configure one", () => {
-  const unconfigured = probe(true);
-  delete unconfigured.env.PAWS_PUBLIC_DASHBOARD;
-  const checks = doctorChecks(unconfigured);
-  const workspace = checks.find((item) => item.name === "linear-workspace");
-  expect(workspace?.ok).toBe(false);
-  expect(workspace?.fix).toContain("PAWS_PUBLIC_DASHBOARD=1");
-  expect(workspace?.fix).toContain("docs/workspace-access.md");
-  expect(formatDoctor(checks)).toContain("missing linear-workspace:");
-});
-
-test("doctor fails while no Linear workspace admin has signed in", () => {
-  const pending = probe(true);
-  pending.facts.workspace = null;
-  const workspace = doctorChecks(pending).find((item) => item.name === "linear-workspace");
-  expect(workspace?.ok).toBe(false);
-  expect(workspace?.detail).toContain("signed in");
-});
 
 test("doctor names what is missing and does not print secret values", () => {
   const checks = doctorChecks(
@@ -223,7 +190,7 @@ test("doctor names what is missing and does not print secret values", () => {
   expect(checks.every((item) => item.ok)).toBe(false);
   const text = formatDoctor(checks);
   const names = checks.map((item) => item.name);
-  expect(names.filter((name) => LINEAR_NAMES.includes(name))).toEqual([]);
+  expect(names.filter((name) => name.startsWith("linear"))).toEqual([]);
   expect(text).toContain("missing github-app:");
   expect(text).not.toContain("ngrok");
   expect(text).not.toContain("linear-mode");
@@ -235,7 +202,6 @@ test("doctor names what is missing and does not print secret values", () => {
 
 test("doctor reads the GitHub App key and webhook secret the resolver picks", () => {
   const saved = probe(true);
-  saved.facts.githubDoctor = { ...githubReady(), privateKeyPath: null, privateKeyReadable: true };
   saved.facts.githubWebhookSecret = true;
   const checks = doctorChecks(saved);
   expect(checks.find((item) => item.name === "github-app")).toMatchObject({
@@ -249,13 +215,11 @@ test("doctor reads the GitHub App key and webhook secret the resolver picks", ()
     ok: false,
     detail: "GitHub App private key is not a usable key",
   });
-  saved.facts.githubDoctor = { ...githubReady(), privateKeyPath: null, privateKeyReadable: false };
-  expect(doctorChecks(saved).find((item) => item.name === "github-app")?.ok).toBe(false);
 });
 
 test("doctor shows whether GitHub webhook deliveries arrive", () => {
   const waiting = probe(true);
-  waiting.env.GITHUB_WEBHOOK_SECRET = "github-secret";
+  waiting.facts.githubWebhookSecret = true;
   const missing = doctorChecks(waiting).find((item) => item.name === "github-webhook");
   expect(missing).toMatchObject({
     ok: false,
@@ -344,16 +308,15 @@ test("doctor names the chosen repositories and fails when none is chosen", () =>
 });
 
 test("doctor shows no Linear rows without a Linear credential, only the GitHub ones", () => {
-  const ready = withoutLinear(probe(true));
+  const ready = probe(true);
   ready.facts = {
     ...ready.facts,
     webhooks: true,
     publicUrl: "https://paws.example.com",
-    linearClient: { client: "unset", webhook: "unset", error: null } as const,
   };
   const checks = doctorChecks(ready);
   const names = checks.map((item) => item.name);
-  expect(names.filter((name) => LINEAR_NAMES.includes(name))).toEqual([]);
+  expect(names.filter((name) => name.startsWith("linear"))).toEqual([]);
   expect(names).not.toContain("config");
   expect(checks.find((item) => item.name === "public-url")?.ok).toBe(true);
   for (const name of ["github-app", "github-app-installation", "github-app-push"])
@@ -363,24 +326,8 @@ test("doctor shows no Linear rows without a Linear credential, only the GitHub o
   expect(formatDoctor(checks)).not.toContain("ghs_");
 });
 
-test("doctor shows its Linear setup rows with a Linear install and leaves the rest to the plugin", () => {
+test("the Linear plugin reports its own connection checks alongside Paws workspace access", () => {
   const ready = probe(true);
-  ready.facts = {
-    ...ready.facts,
-    webhooks: true,
-    publicUrl: "https://paws.example.com",
-    linearClient: { client: "settings", webhook: "settings", error: null },
-  };
-  const names = doctorChecks(ready).map((item) => item.name);
-  expect(names.filter((name) => LINEAR_NAMES.includes(name))).toEqual([...LINEAR_NAMES]);
-  expect(names.filter((name) => PLUGIN_NAMES.includes(name))).toEqual([]);
-  expect(names.slice(0, 5)).toEqual(["git", "bun", "home", "linear-client", "linear-workspace"]);
-  expect(names).toContain("public-url");
-});
-
-test("each Linear problem shows once when the plugin reports it too", () => {
-  const ready = probe(true);
-  ready.facts.linearClient = { client: "unset", webhook: "unset", error: null };
   const plugin = [
     { name: "linear-client", ok: false, detail: "no Linear OAuth client", fix: "Save one." },
     { name: "linear", ok: false, detail: "Linear is not connected.", fix: "Connect it." },
@@ -393,17 +340,12 @@ test("each Linear problem shows once when the plugin reports it too", () => {
     "no Linear OAuth client",
   );
 
-  // Invariant: A core problem the plugin's row doesn't see still shows, next to the plugin's row.
-  delete ready.env.PAWS_PUBLIC_DASHBOARD;
-  const workspace = withSourceChecks(doctorChecks(ready), plugin).filter(
-    (item) => item.name === "linear-workspace",
-  );
-  expect(workspace.map((item) => item.ok)).toEqual([false, true]);
+  expect(checks.find((item) => item.name === "workspace")?.detail).toBe("Paws Demo");
 });
 
-test("doctor reports a settings error as config with or without Linear", () => {
+test("doctor reports a settings error as config", () => {
   const error = "PAWS_GITHUB_REPOS: repository must be owner/name";
-  const standalone = withoutLinear(probe(true));
+  const standalone = probe(true);
   standalone.facts.configError = error;
   const checks = doctorChecks(standalone);
   expect(checks.find((item) => item.name === "config")).toEqual({
@@ -413,29 +355,7 @@ test("doctor reports a settings error as config with or without Linear", () => {
     fix: "Fix the setting the detail names, then restart Paws.",
   });
   const names = checks.map((item) => item.name);
-  expect(names.filter((name) => LINEAR_NAMES.includes(name))).toEqual([]);
-
-  const connected = probe(true);
-  connected.facts.configError = error;
-  const rows = doctorChecks(connected);
-  expect(rows.find((item) => item.name === "config")).toMatchObject({ ok: false, detail: error });
-  expect(rows.some((item) => item.name === "linear")).toBe(false);
-});
-
-test("a half-set Linear OAuth client shows without a Linear credential, alone", () => {
-  const standalone = withoutLinear(probe(true));
-  standalone.facts.linearClient = {
-    client: "unset",
-    webhook: "unset",
-    error: "LINEAR_CLIENT_SECRET is set, but LINEAR_CLIENT_ID is not",
-  };
-  const linearRows = doctorChecks(standalone).filter((item) => LINEAR_NAMES.includes(item.name));
-  expect(linearRows).toHaveLength(1);
-  expect(linearRows[0]).toMatchObject({
-    name: "linear-client",
-    ok: false,
-    detail: "LINEAR_CLIENT_SECRET is set, but LINEAR_CLIENT_ID is not",
-  });
+  expect(names.filter((name) => name.startsWith("linear"))).toEqual([]);
 });
 
 test("missing App credentials are one actionable line that names the GitHub App doc", () => {
@@ -459,7 +379,7 @@ test("Doctor shows the code host's own rows, and without one only says that chos
   ready.facts = {
     ...ready.facts,
     codeHost: null,
-    githubDoctor: { appId: null, privateKeyPath: null },
+    githubDoctor: { appId: null, privateKeyReadable: false },
   };
   const checks = doctorChecks(ready);
   expect(checks.filter((item) => item.name.startsWith("github"))).toEqual([]);
@@ -488,18 +408,16 @@ test("doctor notes when deploy lag can't be checked", () => {
   expect(doctorChecks(probe(true)).some((check) => check.name === "deploy-lag")).toBe(false);
 });
 
-test("doctor leaves out Linear rows when people sign in with GitHub and Linear is not connected", () => {
+test("doctor reports the GitHub workspace and how to set up the first admin", () => {
   const ready = probe(true);
   const standalone = {
     ...ready,
     env: { ...ready.env, PAWS_SIGN_IN: "github" },
     facts: {
       ...ready.facts,
-      linearConnected: false,
       webhooks: true,
       publicUrl: "https://paws.example",
       githubDelivery: { event: "push", receivedAt: 1000 },
-      linearInstalled: false,
     },
   } satisfies DoctorProbe;
   const checks = doctorChecks(standalone);
@@ -517,34 +435,28 @@ test("doctor leaves out Linear rows when people sign in with GitHub and Linear i
   }).find((check) => check.name === "workspace");
   expect(unclaimed?.ok).toBe(false);
   expect(unclaimed?.detail).toBe("no admin has signed in with GitHub yet");
+  expect(unclaimed?.fix).toContain("paws setup-link");
 });
 
-test("doctor keeps its Linear rows while Linear is connected", () => {
-  const names = doctorChecks({
-    ...probe(true),
-    facts: { ...probe(true).facts, linearConnected: true },
-  }).map((check) => check.name);
-  expect(names).toEqual(NAMES);
-});
-
-test("the real probe treats Linear as not connected only in GitHub sign-in with no Linear credential", async () => {
+test("the real probe checks GitHub sign-in even with Linear plugin credentials", async () => {
   const home = mkdtempSync(join(tmpdir(), "paws-doctor-standalone-"));
   const { db, close } = await tempStore();
   const settings = await useSettingsStore(home, sectionSettings(db));
   try {
     const env = { HOME: home, PAWS_HOME: home, PATH: process.env.PATH ?? "" };
     const git = createFakeGitReader();
-    const github = await realProbe({ ...env, PAWS_SIGN_IN: "github" }, db, git);
-    expect(github.facts.linearConnected).toBe(false);
-    const client = await realProbe(
-      { ...env, PAWS_SIGN_IN: "github", LINEAR_CLIENT_ID: "id", LINEAR_CLIENT_SECRET: "secret" },
-      db,
-      git,
-    );
-    expect(client.facts.linearConnected).toBe(true);
-    const linear = await realProbe(env, db, git);
-    expect(linear.facts.linearConnected).toBe(true);
-    expect(linear.facts.linearInstalled).toBe(false);
+    for (const extra of [
+      {},
+      { LINEAR_CLIENT_SECRET: "secret" },
+      { LINEAR_CLIENT_ID: "id", LINEAR_CLIENT_SECRET: "secret" },
+    ]) {
+      const rows = doctorChecks(await realProbe({ ...env, ...extra }, db, git));
+      expect(rows.filter((row) => row.name.startsWith("linear"))).toEqual([]);
+      expect(rows.find((row) => row.name === "workspace")).toMatchObject({
+        ok: false,
+        detail: "no admin has signed in with GitHub yet",
+      });
+    }
   } finally {
     settings.release();
     await close();
@@ -569,9 +481,6 @@ function probe(
     which(bin) {
       return ok ? `/usr/bin/${bin}` : null;
     },
-    stat() {
-      return ok ? { mode: 0o100600 } : null;
-    },
     canWrite() {
       return ok;
     },
@@ -581,7 +490,7 @@ function probe(
 function githubReady(): GitHubDoctorFacts {
   return {
     appId: "99",
-    privateKeyPath: "/tmp/paws-home/.paws/secrets/github-app.pem",
+    privateKeyReadable: true,
   };
 }
 
@@ -603,7 +512,6 @@ function greenFacts(): ProbeFacts {
     repos: ["pmdroid/paws-demo"],
     closeout: { ok: true, detail: "policy loads on origin/main", fix: null },
     pawsConfig: { ok: true, detail: "config loads on origin/main" },
-    linearInstalled: true,
   };
 }
 
@@ -612,7 +520,7 @@ function redFacts(override: Partial<ProbeFacts>): ProbeFacts {
     configError: null,
     githubDoctor: {
       appId: null,
-      privateKeyPath: "/tmp/missing.pem",
+      privateKeyReadable: false,
     },
     codeHost: [],
     webhooks: false,
@@ -628,61 +536,22 @@ function redFacts(override: Partial<ProbeFacts>): ProbeFacts {
   };
 }
 
-test("doctor reports the Linear client from the same source Paws resolves", async () => {
-  const home = mkdtempSync(join(tmpdir(), "paws-doctor-linear-client-"));
-  const { db, close } = await tempStore();
-  const secrets = await useDatabaseSecrets(db, join(home, "secrets"));
-  try {
-    const env = { HOME: home, PAWS_HOME: home, PATH: process.env.PATH ?? "" };
-    // Security: No Linear install in this home, so the probe hides the row.
-    expect(
-      doctorChecks(await realProbe(env, db)).some((item) => item.name === "linear-client"),
-    ).toBe(false);
-    // Security: Stand in for a connected Linear install.
-    const clientCheck = async (extra: Record<string, string>) => {
-      const probed = await realProbe({ ...env, ...extra }, db);
-      probed.facts.linearInstalled = true;
-      return doctorChecks(probed).find((item) => item.name === "linear-client");
-    };
-    expect(await clientCheck({})).toMatchObject({ ok: false, detail: "no Linear OAuth client" });
-    await saveSecret(
-      join(home, "secrets/linear-browser-client.json"),
-      JSON.stringify({ clientId: "settings-id", clientSecret: "settings-marker" }),
-    );
-    expect(await clientCheck({})).toMatchObject({ ok: true, detail: "OAuth client from settings" });
-    expect(
-      await clientCheck({ LINEAR_CLIENT_ID: "env-id", LINEAR_CLIENT_SECRET: "env-marker" }),
-    ).toMatchObject({ ok: true, detail: "OAuth client from environment" });
-    const mismatched = await clientCheck({ LINEAR_CLIENT_SECRET: "env-marker" });
-    expect(mismatched?.ok).toBe(false);
-    expect(mismatched?.detail).toContain(
-      "LINEAR_CLIENT_SECRET is set in the environment, but the client id comes from Settings",
-    );
-    expect(mismatched?.detail).not.toContain("marker");
-  } finally {
-    await secrets.close();
-    await close();
-    rmSync(home, { recursive: true, force: true });
-  }
-});
-
 test("an empty local Paws passes, and a broken one still fails", () => {
   const site = probe(true);
-  const failing = (override: Partial<ProbeFacts>) =>
+  const checks = (override: Partial<ProbeFacts>) =>
     doctorChecks({
       ...site,
       facts: {
         ...site.facts,
         repos: [],
-        githubDoctor: { ...redFacts({}).githubDoctor, privateKeyPath: null },
+        githubDoctor: redFacts({}).githubDoctor,
         pawsConfig: { ok: false, detail: "no repository is chosen" },
         workspace: "Local Paws",
-        linearInstalled: false,
-        linearConnected: false,
         local: true,
         ...override,
       },
-    }).filter((check) => !check.ok);
+    });
+  const failing = (override: Partial<ProbeFacts>) => checks(override).filter((check) => !check.ok);
   const names = (override: Partial<ProbeFacts>) => failing(override).map((check) => check.name);
   expect(failing({})).toEqual([]);
   expect(names({ local: false })).toEqual(
@@ -690,14 +559,18 @@ test("an empty local Paws passes, and a broken one still fails", () => {
   );
   expect(names({ workspace: undefined })).toEqual(["workspace"]);
   expect(names({ configError: "settings can't be read" })).not.toEqual([]);
-  const connected = {
-    linearConnected: true,
-    linearInstalled: true,
-    linearOrganizationId: null,
-    linearClient: { client: "unset", webhook: "unset", error: null } as const,
-  };
-  expect(names(connected)).toEqual([]);
-  expect(names({ ...connected, workspace: undefined })).toEqual(["workspace"]);
+  expect(checks({}).find((item) => item.name === "linear")?.detail).toContain(
+    "Settings › Integrations",
+  );
+  const connected = [{ name: "linear", ok: true, detail: "connected" }];
+  expect(withSourceChecks(checks({}), connected).filter((item) => item.name === "linear")).toEqual(
+    connected,
+  );
+  expect(
+    withSourceChecks(checks({ workspace: undefined }), connected)
+      .filter((item) => !item.ok)
+      .map((item) => item.name),
+  ).toEqual(["workspace"]);
   expect(names({ repos: ["acme/web"] })).toEqual(["paws-config"]);
   const github = {
     repos: ["acme/web"],

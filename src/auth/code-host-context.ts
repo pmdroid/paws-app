@@ -34,18 +34,17 @@ const detailsSchema = z.object({ installationId: z.string() });
 export function createCodeHostContext(options: {
   db: Db;
   home: string;
-  env: Record<string, string | undefined>;
   now?: () => number;
 }): CodeHostContext {
-  const { db, home, env } = options;
-  const activation = createWorkspaceGitHubActivation(db, home, env);
-  const app = () => loadGitHubAppCredentials(home, env);
+  const { db, home } = options;
+  const activation = createWorkspaceGitHubActivation(db, home);
+  const app = () => loadGitHubAppCredentials(home);
   const readers: Record<string, () => string | null | undefined> = {
     "private-key": () => app()?.privateKeyPem,
     "client-secret": () => app()?.clientSecret,
-    "webhook-secret": () => gitHubWebhookSecret(home, env),
+    "webhook-secret": () => gitHubWebhookSecret(home),
     "pending-webhook-secret": () =>
-      gitHubWebhookSecrets(home, env).find((secret) => secret !== gitHubWebhookSecret(home, env)),
+      gitHubWebhookSecrets(home).find((secret) => secret !== gitHubWebhookSecret(home)),
   };
 
   /* Why: A connection made with another app than the one of today keeps the app it was made with. */
@@ -82,7 +81,7 @@ export function createCodeHostContext(options: {
           return [yield* activeGithubConnectionsSteps(q), yield* anyWorkspaceSteps(q)] as const;
         });
         const installationId = any ? null : app()?.installationId;
-        // Why: Without a workspace the app from the environment is the only connection.
+        // Why: Without a workspace the saved app is the only connection.
         if (installationId)
           return [
             {

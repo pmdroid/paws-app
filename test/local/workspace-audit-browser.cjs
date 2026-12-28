@@ -1,3 +1,4 @@
+const signInRoute = require("./github-sign-in.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -20,30 +21,14 @@ const errors = [];
       await context.route("**/*", async (route) => {
         const url = new URL(route.request().url());
         if (url.origin !== fixture.origin) return route.abort();
-        if (url.pathname !== "/auth/linear") return route.continue();
-        const response = await route.fetch({ maxRedirects: 0 });
-        const provider = new URL(response.headers().location);
-        assert.equal(provider.searchParams.get("actor"), "user");
-        assert.equal(provider.searchParams.get("scope"), "read");
-        assert.equal(provider.searchParams.get("code_challenge_method"), "S256");
-        const callback = new URL(provider.searchParams.get("redirect_uri"));
-        callback.searchParams.set("state", provider.searchParams.get("state"));
-        callback.searchParams.set("code", identity);
-        return route.fulfill({
-          response,
-          headers: { ...response.headers(), location: callback.href },
-        });
+        return url.pathname === "/auth/github" ? signInRoute(route, identity) : route.continue();
       });
       const page = await context.newPage();
       page.on("pageerror", (error) => errors.push(String(error)));
       await page.goto(`${fixture.origin}/dashboard/`);
       await page.getByRole("heading", { name: "Sign in to Paws" }).waitFor();
-      if (identity === "owner") {
-        await page.locator("summary").filter({ hasText: "Set up your first workspace" }).click();
-        await page.locator("input[name=bootstrap]").fill(fixture.bootstrap);
-        await page.getByRole("button", { name: "Connect workspace" }).click();
-      } else await page.getByRole("link", { name: "Sign in with Linear" }).click();
-      await page.getByRole("button", { name: "Sign out" }).waitFor();
+      await page.getByRole("link", { name: "Sign in with GitHub" }).click();
+      await page.getByRole("navigation", { name: "Main navigation" }).waitFor();
       return { context, page };
     }
     const owner = await account("owner");
@@ -58,11 +43,11 @@ const errors = [];
     );
     assert.notEqual(identities[0].session.userId, identities[1].session.userId);
     assert.equal(identities[0].session.workspaceId, identities[1].session.workspaceId);
-    assert.equal(identities[0].session.role, "owner");
+    assert.equal(identities[0].session.role, "admin");
     assert.equal(identities[1].session.role, "member");
     assert.deepEqual(identities[0].issues.issues, identities[1].issues.issues);
     observations.push(
-      "Two independent Linear browser sessions read the same permitted live workspace",
+      "Two independent GitHub browser sessions read the same permitted live workspace",
     );
     const cookies = await owner.context.cookies();
     assert.ok(
@@ -82,7 +67,7 @@ const errors = [];
           method: "PUT",
           headers: { "content-type": "application/json", "x-paws-csrf": session.csrfToken },
           body: JSON.stringify({
-            repositories: [{ repository: "fixture/repo", teamId: "fixture-team" }],
+            repositories: [{ repository: "fixture/repo", teamId: session.workspaceId }],
           }),
         });
         if (response.status !== 200)

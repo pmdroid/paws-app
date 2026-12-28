@@ -1,6 +1,6 @@
 # Set up Paws with no issue source
 
-Paws can run without Linear. People sign in with GitHub, only the people an admin invited get in, and work starts from the **New work** form in the dashboard. To use Linear instead, follow [workspace access](workspace-access.md).
+Paws can run without Linear. People sign in with GitHub, only the people an admin invited get in, and work starts from the **New work** form in the dashboard. You can [connect Linear later](#connect-linear-later).
 
 ## Create or change the GitHub App
 
@@ -14,9 +14,7 @@ An App you already use with Paws needs only the sign-in callback added.
 
 ## Configure Paws
 
-Set the App on the server before you start Paws: `GITHUB_APP_ID`, `PAWS_GITHUB_CLIENT_ID`, `PAWS_GITHUB_CLIENT_SECRET` and `GITHUB_APP_PRIVATE_KEY_PATH` ([Configure Paws](github-app.md#configure-paws)). Sign-in uses the App's client ID and secret, and Paws reads them when it starts, so the first person can't sign in before they are set. Saving the App in Workspace › Integrations needs a signed-in admin, so it can't replace these values for the first sign-in.
-
-Then start Paws with the public dashboard. GitHub is the default sign-in of a new Paws, and `PAWS_SIGN_IN=github` sets it for a Paws that signed in with Linear. Keep it set there, because without it such a Paws goes back to Linear sign-in:
+Start Paws with the public dashboard. You can omit `PAWS_SIGN_IN=github` because GitHub is the default.
 
 ```sh
 PAWS_PUBLIC_DASHBOARD=1 \
@@ -29,9 +27,9 @@ PAWS_TLS_CERT_PATH=/etc/paws/tls.crt \
 bun run paws
 ```
 
-`PAWS_PUBLIC_URL` must be an `https:` origin with no path, or Paws refuses to start. `PAWS_SIGN_IN=github` without `PAWS_PUBLIC_DASHBOARD=1` stops startup too. With `github`, Paws starts without Linear credentials and offers no Linear sign-in. Behind a proxy that ends HTTPS, use `PAWS_PUBLIC_TLS=proxy` instead of the TLS paths ([Behind a proxy](workspace-access.md#behind-a-proxy)). To use Paws alone on your own computer, [open it for one owner](workspace-access.md#open-paws-on-your-own-computer) instead.
+`PAWS_PUBLIC_URL` must be an `https:` origin with no path, or Paws refuses to start. `PAWS_SIGN_IN=github` without `PAWS_PUBLIC_DASHBOARD=1` stops startup too. Behind a proxy that ends HTTPS, use `PAWS_PUBLIC_TLS=proxy` instead of the TLS paths ([Behind a proxy](workspace-access.md#behind-a-proxy)). To use Paws alone on your own computer, [open it for one owner](workspace-access.md#open-paws-on-your-own-computer) instead.
 
-With GitHub sign-in, `bun run paws install secrets` leaves Linear out and prints the sign-in callback URL to add to the App ([`paws install secrets`](configuration.md#paws-install-secrets)).
+`bun run paws install secrets` prints the sign-in callback URL to add to the App ([`paws install secrets`](configuration.md#paws-install-secrets)).
 
 ## The address
 
@@ -41,7 +39,7 @@ GitHub's servers send webhooks to `/webhooks/github`. They need a public address
 
 ## First sign-in
 
-Until a workspace exists, Paws prints `Paws is ready for its first admin. Run "paws setup-link" for the setup link.` Run `paws setup-link` on the server and open the link it prints. Select **Sign in with GitHub**. Paws creates the workspace with that GitHub account as its first admin, and the setup link stops working.
+Until a workspace exists, Paws prints `Paws is ready for its first admin. Run "paws setup-link" for the setup link.` Run `paws setup-link` on the server and open the private link it prints. [Enter the GitHub App credentials](github-app.md#configure-paws) in the browser and select **Sign in with GitHub**. Paws creates the workspace with that GitHub account as its first admin, and the setup link stops working.
 
 ## Invites
 
@@ -77,7 +75,7 @@ Workspace › Integrations shows the prerequisite checks under Prerequisites. Wh
 
 ## Connect Linear later
 
-First [install the Linear plugin](plugins.md) and restart Paws. Until then Paws offers no Linear sign-in, connection or setting. Then create an OAuth app in Linear, with the callback URL `https://<your Paws address>/api/settings/issue-sources/linear/callback`. An admin can now open **Workspace › Integrations**, save the app's client ID and secret and select **Connect** for Linear. Authorize the app in the Linear organization you want to use. Each organization can connect to only one workspace. If authorization fails, you can keep working and try again later.
+First [install the Linear plugin](plugins.md) and restart Paws. Then create an OAuth app in Linear, with the callback URL `https://<your Paws address>/api/settings/issue-sources/linear/callback`. An admin can now open **Workspace › Integrations**, save the app's client ID and secret and select **Connect** for Linear. Authorize the app in the Linear organization you want to use. Each organization can connect to only one workspace. If authorization fails, you can keep working and try again later.
 
 If you use webhooks, copy the **Webhook URL** shown for Linear in **Workspace › Integrations** into the Linear app and save the webhook secret in Paws. Without webhooks, Paws polls Linear.
 
@@ -87,14 +85,14 @@ Everyone still signs in with GitHub. Connecting Linear imports no members and le
 
 Once an admin connects a supported issue source in **Workspace › Integrations**, open **Settings › Your account › Tracker accounts**. Select **Link** for that source and sign in to your own tracker account within ten minutes. Paws uses the account ID to recognize issues you delegate and discards the sign-in token. Each tracker account can belong to only one member in the workspace.
 
-Select **Unlink** in the same place to remove the link. This leaves your Paws sign-in unchanged. Workspaces using [Linear sign-in](workspace-access.md) can still match members by email.
+Select **Unlink** in the same place to remove the link. This leaves your Paws sign-in unchanged.
 
-Sign-in with GitHub asks GitHub only who the person is. It does not link their GitHub account for commit credit; that stays the separate, optional [credit link](github-app.md#credit-link).
+Paws credits work to the GitHub account you sign in with unless you link another account or revoke consent in [GitHub credit](github-app.md#credit-link).
 
 ## Start work from GitHub Issues
 
-An admin first [installs the plugin](plugins.md#install-a-plugin) `@pmdroid/paws-plugin-github-issues`. Then opt in each connected repository under **Workspace › Integrations › GitHub Issues**. The GitHub App needs read and write access to Issues and a subscription to Issues events. Check Doctor for missing access. Use the same App for sign-in, installation and webhook delivery. If you configure the App ID through the environment, configure its webhook secret there too.
+An admin first [installs the plugin](plugins.md#install-a-plugin) `@pmdroid/paws-plugin-github-issues`. Then opt in each connected repository under **Workspace › Integrations › GitHub Issues**. The GitHub App needs read and write access to Issues and a subscription to Issues events. Check Doctor for missing access. Use the same App for sign-in, installation and webhook delivery. Save the App credentials and webhook secret in **Workspace › Integrations › GitHub**.
 
-Change the trigger and status labels under **Workspace › Plugins**. Then select [**Restart Paws**](plugins.md#restart-paws) there after enabling a repository or changing labels. After you change the webhook secret in the environment, stop Paws and start it again. Reconnects that change the installation require turning the switch off and on again. Turning off a repository stops intake and status updates immediately.
+Change the trigger and status labels under **Workspace › Plugins**. Then select [**Restart Paws**](plugins.md#restart-paws) there after enabling a repository or changing labels. Rotate the webhook secret in Integrations. Reconnects that change the installation require turning the switch off and on again. Turning off a repository stops intake and status updates immediately.
 
 An active workspace member with write access can add the `paws:start` label to an open issue. Paws posts one session link, applies `paws:started` and later `paws:in-review`, and closes the issue on merge. Cancellation leaves the issue open. Ask and answer questions in Paws. Linear label presets, blocker labels, project merge lanes, planning sessions and Linear updates do not apply.

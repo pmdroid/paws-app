@@ -43,9 +43,6 @@ export { REQUIRED_ACCOUNTS_PATH, handleRequiredAccountsRequest } from "./require
 export type { ExperimentalSettingsOptions } from "./experimental";
 export { LINEAR_SESSION_SETTINGS_PATH, handleLinearSessionSettingsRequest } from "./linear-session";
 export type { LinearSessionSettingsOptions } from "./linear-session";
-export { LINEAR_WEBHOOK_SECRET_SETTINGS_PATH, linearWebhookSecret } from "./linear-client";
-export { handleLinearWebhookSecretSettingsRequest } from "./linear-client";
-export { LINEAR_CLIENT_SETTINGS_PATH, handleLinearClientSettingsRequest } from "./linear-client";
 export {
   keyName as vmProviderKeyName,
   RUNNER_VM_KEYS_SETTINGS_PATH,

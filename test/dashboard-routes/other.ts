@@ -56,33 +56,25 @@ export const OTHER_ROUTES: RouteEntry[] = [
     publicReason: "redirects to the dashboard evidence page",
   }),
   api("*", "/api/*", "preserved", "src/server", { sample: "/api/unknown" }),
-  api("GET POST", "/setup", "delegated", "src/onboarding", {
-    anonymous: 404,
+  api("POST", "/setup", "delegated", "src/workspace", {
+    anonymous: 403,
+    publicReason: "the first admin needs a private setup token and matching origin",
+  }),
+  api("GET", "/setup", "delegated", "src/workspace", {
+    anonymous: 403,
     publicReason: "first-run setup before any session exists",
-  }),
-  api("GET", "/auth/linear", "delegated", "src/workspace", {
-    anonymous: 303,
-    publicReason: "starts Linear sign-in",
-  }),
-  api("GET", "/auth/linear/callback", "delegated", "src/workspace", {
-    anonymous: 400,
-    publicReason: "Linear OAuth callback, checked by its state",
   }),
   api("GET", "/auth/admin", "delegated", "src/workspace", {
     anonymous: 403,
     publicReason: "opens a one-time link from paws admin-link, checked by its token",
   }),
   api("GET", "/auth/github", "delegated", "src/workspace", {
-    anonymous: 404,
-    publicReason: "starts GitHub sign-in when Paws runs without Linear",
+    anonymous: 303,
+    publicReason: "starts GitHub sign-in",
   }),
   api("GET", "/auth/github/callback", "delegated", "src/workspace", {
-    anonymous: 404,
+    anonymous: 400,
     publicReason: "GitHub sign-in callback, checked by its state",
-  }),
-  api("GET", "/auth/linear/install/callback", "delegated", "src/onboarding", {
-    anonymous: 404,
-    publicReason: "Linear install OAuth callback, checked by its state",
   }),
   api("GET", "/auth/github-app/callback", "delegated", "src/server", {
     unprobed: "GitHub setup throws on the fixture's http origin",

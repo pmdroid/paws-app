@@ -8,14 +8,9 @@ import { createConnection } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 import { join } from "node:path";
 import {
-  putWorkspaceUser,
   refreshRepositoryCatalog,
-  syncWorkspaceMember,
   insertQueuedItem,
-  recordLinearInstallation,
-  bindLinearSessionTask,
   getWorkItem,
-  listOutbox,
   runnerNamedBindings,
 } from "../../src/db";
 import { seed, signInFixtureRunner } from "../pglite-fixtures";
@@ -26,16 +21,17 @@ import { initializeRunnerCoordinator } from "../../src/runner-coordinator";
 import { readSecretFile, secretFileExists } from "../../src/credentials";
 import { createFakeRunnerTranscriptObjects } from "../../src/runner-transcripts";
 import { issueWorkspaceSession, workspaceId, WORKSPACE_COOKIE } from "../../src/workspace";
-import { addLinearAdministrator, signedInLinearHome } from "./linear-sign-in";
-import { runtimeLinear, runtimeNativeFetch } from "./workspace-runtime-linear";
+import { seedGitHubWorkspace, mockGitHubSignInFetch } from "./github-sign-in";
+import { migratedHome } from "../helpers";
 
+const nativeFetch = fetch;
+globalThis.fetch = mockGitHubSignInFetch;
 const mode = process.argv[2]!;
 const enabled = mode === "enabled" || mode === "remote";
 const source: EnvSource = { ...process.env, PAWS_PORT: "0", PAWS_HOST: "127.0.0.1" };
 if (mode === "remote") source.PAWS_EXECUTION = "remote";
 if (mode === "enabled") {
   source.PAWS_WEBHOOKS = "true";
-  source.LINEAR_WEBHOOK_SECRET = "execution-runtime-webhook";
 }
 const observations: { name: string; passed: boolean; observed: unknown }[] = [];
 const observe = (name: string, observed: unknown) =>
@@ -84,14 +80,10 @@ if (mode !== "disabled") {
   source.PAWS_RUNNER_PORT = String(runnerPort);
 }
 if (mode === "transcripts-later") {
-  source.GITHUB_AUTH = "app";
-  source.GITHUB_APP_ID = "99";
-  source.GITHUB_APP_INSTALLATION_ID = "1";
-  source.GITHUB_APP_PRIVATE_KEY_PATH = source.PAWS_TLS_KEY_PATH;
-  await signedInLinearHome(root);
+  await migratedHome(root);
   const paws = await startPaws(source, { server: browserServer });
   try {
-    const health = await runtimeNativeFetch(`https://127.0.0.1:${browserPort}/health`, {
+    const health = await nativeFetch(`https://127.0.0.1:${browserPort}/health`, {
       tls: { ca },
     });
     assert.equal(health.status, 200);
@@ -130,14 +122,14 @@ if (mode === "proxy") {
   });
   mkdirSync(join(root, "secrets"), { recursive: true, mode: 0o700 });
   await initializeRunnerCoordinator(join(root, "secrets", "runner-identity"));
-  await signedInLinearHome(root);
+  await migratedHome(root);
   const paws = await startPaws(source, {
     runnerRepositoryAccess: {},
     runnerTranscriptObjects: createFakeRunnerTranscriptObjects(),
   });
   try {
     await paws.ready;
-    const health = await runtimeNativeFetch(`http://127.0.0.1:${paws.server.port}/health`, {
+    const health = await nativeFetch(`http://127.0.0.1:${paws.server.port}/health`, {
       headers: { host: "paws.example.invalid" },
     });
     assert.equal(health.status, 200);
@@ -188,8 +180,6 @@ const identityHashes = () =>
       )
       .digest("hex"),
   );
-const pending = Promise.withResolvers<void>();
-if (mode === "pending") runtimeLinear.installation = pending.promise;
 if (mode === "remote") {
   mkdirSync(join(root, "secrets"), { recursive: true, mode: 0o700 });
   const config = join(root, "secrets", "runner-transcript-storage.json");
@@ -208,7 +198,7 @@ if (mode === "missing") {
   mkdirSync(join(root, "secrets", "runner-identity", "inputs"), { recursive: true, mode: 0o700 });
   writeFileSync(join(root, "secrets", "runner-identity", "agent-read-tokens.json"), "{}");
 }
-await signedInLinearHome(root);
+await migratedHome(root);
 const paws = await startPaws(source, {
   server: browserServer,
   ...(enabled
@@ -220,7 +210,6 @@ const paws = await startPaws(source, {
       }
     : {}),
 });
-let stopped = false;
 let firstIdentity: string[] = [];
 async function call<T = Record<string, unknown>>(
   port: number,
@@ -305,21 +294,10 @@ try {
       runnerListenerOpen: true,
       existingFilesKept: true,
     });
-  } else if (mode === "pending") {
-    assert.equal((await call(browserPort, "/api/runners")).status, 503);
-    const stopping = paws.stop();
-    pending.resolve();
-    await stopping;
-    stopped = true;
-    await assert.rejects(paws.ready, /stopping/);
-    observe("shutdown during pending workspace readiness joins the runner startup", {
-      pendingApiStatus: 503,
-      readinessRejected: true,
-    });
   } else {
     await paws.ready;
     const now = Date.now();
-    const { userId, workspace } = await addLinearAdministrator(paws.store, now);
+    const { userId, memberId, workspace } = await seedGitHubWorkspace(paws.store);
     const issued = await issueWorkspaceSession(paws.store, {
       userId,
       workspaceId: workspace.id,
@@ -409,20 +387,6 @@ try {
           approved: true,
         },
       );
-      const memberId = await putWorkspaceUser(paws.store, {
-        id: workspaceId(),
-        linearUserId: "member",
-        name: "Member",
-        email: "member@example.invalid",
-      });
-      await syncWorkspaceMember(paws.store, {
-        workspaceId: workspace.id,
-        userId: memberId,
-        role: "member",
-        active: true,
-        teamIds: [],
-        now,
-      });
       const memberSession = await issueWorkspaceSession(paws.store, {
         userId: memberId,
         workspaceId: workspace.id,
@@ -515,18 +479,21 @@ try {
         });
         const controlled = await insertQueuedItem(paws.store, {
           id: "startup-controlled",
-          sessionKey: "startup-controlled-session",
           now,
         });
-        await recordLinearInstallation(paws.store, {
-          sessionId: controlled.sessionKey!,
-          organizationId: "org",
-          teamId: "team",
-          oauthClientId: "client",
-          appUserId: "app",
-          observedAtMs: now,
-        });
-        await bindLinearSessionTask(paws.store, controlled.sessionKey!, controlled.delegationId);
+        await paws.store.run((q) =>
+          q.exec(
+            q.orm
+              .update(q.t.workItem)
+              .set({
+                ownerUserId: userId,
+                sessionKey: null,
+                linearIssueId: null,
+                linearIdentifier: null,
+              })
+              .where(eq(q.t.workItem.id, controlled.id)),
+          ),
+        );
         const available = await call<{ available: boolean; actions: string[] }>(
           browserPort,
           `/api/execution-controls?itemId=${controlled.id}`,
@@ -548,13 +515,6 @@ try {
         );
         assert.equal(stopResult.status, 200);
         assert.equal((await getWorkItem(paws.store, controlled.id))?.state, "cancelled");
-        assert(
-          (await listOutbox(paws.store, controlled.sessionKey!)).some(
-            (row) =>
-              row.delivery === "stop" &&
-              (row.payload as { body?: string }).body?.startsWith("Stopped from Paws. ") === true,
-          ),
-        );
         observe(
           "Production Paws startup exposes scoped selected-item Stop through its actual orchestrator",
           {
@@ -598,7 +558,7 @@ try {
     }
   }
 } finally {
-  if (!stopped) await paws.stop();
+  await paws.stop();
 }
 assert(await closed(browserPort));
 assert(await closed(runnerPort));

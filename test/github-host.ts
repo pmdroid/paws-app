@@ -5,7 +5,6 @@ import {
   createGitHubInstallationCheck,
   gitHubDelivery,
 } from "../packages/plugin-github/src/host";
-import { loadGitHubAppCredentials } from "../src/config";
 import type { GitHubDelivery } from "../packages/plugin-github/src/github";
 import type { CodeHostContext } from "../src/plugins";
 import type { ServerOptions } from "../src/server";
@@ -20,12 +19,16 @@ export { createGitHubAccess, createGitHubInstallationCheck };
 type Host = NonNullable<ServerOptions["codeHost"]>;
 type Secrets = string | null | readonly string[] | (() => Promise<readonly string[]>);
 
-/* Invariant: The app that the environment names, as on a Paws without a workspace. */
-export const environmentApp =
-  (home: string, env: Record<string, string | undefined>) => async () => {
-    const app = loadGitHubAppCredentials(home, env)!;
-    return { ...app, privateKeyPem: app.privateKeyPem!, generation: 0 };
-  };
+export const scriptedApp =
+  (privateKeyPem: string, installationId: string, clientId = "Iv1.fake-app") =>
+  async () => ({
+    appId: "99",
+    privateKeyPem,
+    installationId,
+    clientId,
+    clientSecret: "fake-secret",
+    generation: 0,
+  });
 
 export const noApp = async (): Promise<never> => {
   throw new Error("No GitHub App is scripted");
@@ -63,13 +66,12 @@ export function gitHubHost(
     | {
         store?: Parameters<typeof createCodeHostContext>[0]["db"];
         home: string;
-        env?: Record<string, string | undefined>;
       },
   inbox?: Inbox,
 ): Host {
   const context =
     from && typeof from === "object" && "home" in from
-      ? createCodeHostContext({ db: from.store!, home: from.home, env: from.env ?? {} })
+      ? createCodeHostContext({ db: from.store!, home: from.home })
       : secretContext(from as Secrets);
   return {
     plugin: createGitHubCodeHost(),

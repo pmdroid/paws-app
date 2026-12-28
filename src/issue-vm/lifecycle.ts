@@ -7,7 +7,7 @@ import {
   upsertIssueVmOversizeSteps,
   getWorkItemSteps,
   holdIssueVmProviderSteps,
-  ISSUE_VM_TAILNET_HOLD_STATUS,
+  ISSUE_VM_NETWORK_HOLD_STATUS,
   issueVmByIdSteps,
   issueVmProviderIdSteps,
   latestItemIssueVmSteps,
@@ -67,7 +67,7 @@ function createHold(error: unknown): ProviderHold | undefined {
   if (error instanceof PluginVmRefusal)
     return { status: error.status, message: error.message, gone: false };
   if (isBootstrapError(error) && error.join === "rejected")
-    return { status: ISSUE_VM_TAILNET_HOLD_STATUS, message: error.message, gone: false };
+    return { status: ISSUE_VM_NETWORK_HOLD_STATUS, message: error.message, gone: false };
   const found = isProvisioningError(error)
     ? error
     : error instanceof Error && isProvisioningError(error.cause)

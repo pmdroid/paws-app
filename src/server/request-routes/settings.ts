@@ -30,8 +30,6 @@ export const routes: readonly string[] = `
 /api/settings/issue-vm/provider-order
 /api/settings/issue-vm/spend
 /api/settings/item-limits
-/api/settings/linear-client
-/api/settings/linear-client/webhook-secret
 /api/settings/linear-session
 /api/settings/merging
 /api/settings/model-prices

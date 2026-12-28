@@ -30,7 +30,7 @@ const out =
   args.find((arg) => !arg.startsWith("--")) ??
   join(process.env.TMPDIR ?? "/tmp", `paws-dashboard-ui-${Date.now()}`);
 mkdirSync(out, { recursive: true });
-const f = await startDashboardFixture({});
+const f = await startDashboardFixture({ trackerSettings: args.includes("--workspace-access") });
 
 const browser = await chromium.launch({
   headless: true,
@@ -97,7 +97,15 @@ async function open(width: number, cookie = f.cookie, timezoneId?: string) {
   const page = await context.newPage();
   await page.route("**/api/workspaces/github-app", (route) =>
     route.fulfill({
-      json: { configured: true, canManage: true, webhookUrl: "", permissions: {}, events: [] },
+      json: {
+        configured: true,
+        canManage: cookie === f.adminCookie,
+        appId: "123",
+        clientId: "Iv1.fixture",
+        webhookUrl: "https://paws.example.com/webhooks/github",
+        permissions: { contents: "write", pull_requests: "write" },
+        events: ["pull_request", "check_run"],
+      },
     }),
   );
   await page.route(/\/api\/workspaces\/github-connect$/, (route) =>
@@ -170,7 +178,7 @@ async function prepareDashboard() {
       [
         ["setup-admin", f.adminCookie, "Choose repositories"],
         ["setup-member", f.cookie, "An admin is still setting up Paws."],
-        ["sign-in", "", "After setup, other people only need to sign in with Linear."],
+        ["sign-in", "", "Use the GitHub account a workspace admin invited."],
       ] as const
     ).flatMap((screen) => [1440, 390].map((size) => [...screen, size] as const))) {
       current = `${name}@${width}`;
@@ -203,10 +211,16 @@ async function prepareDashboard() {
           name === "setup-admin" ? 1 : 0,
         );
       }
+      if (name === "sign-in") {
+        await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toHaveAttribute(
+          "href",
+          "/auth/github",
+        );
+      }
       if (name === "setup-admin") {
         await page.getByLabel("Match acme/app to Team").check();
         await page.getByRole("button", { name: "Save repository access" }).click();
-        await expect(page.locator("[data-setup-github] [data-feedback]")).toHaveText(REFUSAL);
+        await expect(page.locator("[data-setup-github] [data-save-result]")).toHaveText(REFUSAL);
       }
       await page.evaluate(() => scrollTo(0, 0));
       await page.screenshot({ path: join(out, `${name}-${width}.png`), fullPage: true });
@@ -296,6 +310,19 @@ try {
       now: Date.now(),
     });
     await verifyAlerts();
+  } else if (args.includes("--workspace-access")) {
+    await prepareDashboard();
+    for (const width of [1440, 390]) {
+      const admin = await open(width, f.adminCookie);
+      await verifyIntegrations(admin, width);
+      await verifyTrackerSettings(admin, width);
+      await verifyGitHubAppSettings(admin, width);
+      await admin.context().close();
+    }
+    expect(errors).toEqual([]);
+    console.log(
+      `Verified workspace sign-in, setup and Integrations at 1440px and 390px. Screenshots in ${out}`,
+    );
   } else if (args.includes("--costs")) await verifyCosts();
   else if (args.includes("--costs-settings")) await verifyCostsSettings();
   else if (issueCiOnly) {
@@ -1231,6 +1258,115 @@ async function captureDesignScreens() {
   }
   expect(errors).toEqual([]);
   console.log(`Captured dashboard screenshots in ${out}`);
+}
+
+async function verifyGitHubAppSettings(admin: Page, width: number) {
+  await admin.getByRole("button", { name: "Edit GitHub App" }).click();
+  const panel = admin.locator("#workspace-github-app-setup");
+  await expect(panel.getByLabel("App ID")).toHaveValue("123");
+  await expect(panel.getByLabel("OAuth client ID")).toHaveValue("Iv1.fixture");
+  const secret = panel.getByLabel("OAuth client secret");
+  await expect(secret).toHaveAttribute("type", "password");
+  await expect(panel.getByLabel("Private key PEM")).toHaveValue("");
+  await panel.screenshot({ path: join(out, `github-app-settings-${width}.png`) });
+  await secret.fill("fixture-new-secret");
+  const redirect = "https://github.com/login/oauth/authorize?client_id=Iv1.fixture";
+  await admin.route(
+    "**/api/workspaces/github-app",
+    (route) => route.fulfill({ json: { redirect } }),
+    { times: 1 },
+  );
+  await admin.route("https://github.com/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Mock GitHub</title>" }),
+  );
+  const [request] = await Promise.all([
+    admin.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/github-app")),
+    admin.waitForURL(redirect),
+    panel.getByRole("button", { name: "Verify and save with GitHub" }).click(),
+  ]);
+  expect(request.postDataJSON()).toEqual({
+    appId: "123",
+    clientId: "Iv1.fixture",
+    clientSecret: "fixture-new-secret",
+  });
+  await expect(admin).toHaveTitle("Mock GitHub");
+}
+
+async function verifyTrackerSettings(admin: Page, width: number) {
+  const section = admin.locator("[data-issue-source]");
+  const form = section.getByRole("form");
+  const id = form.locator('input[name="clientId"]');
+  const client = form.locator('input[name="clientSecret"]');
+  const webhook = form.locator('input[name="webhookSecret"]');
+  const clientId = `fixture-app-${width}`;
+  const clientSecret = `fixture-client-secret-${width}`;
+  const signingSecret = `fixture-signing-secret-${width}`;
+  await id.fill(clientId);
+  await expect(client).toHaveAttribute("type", "password");
+  await expect(webhook).toHaveAttribute("type", "password");
+  await client.fill(clientSecret);
+  await webhook.fill(signingSecret);
+  const [saved] = await Promise.all([
+    admin.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith("/settings")),
+    form.getByRole("button", { name: "Save settings" }).click(),
+  ]);
+  expect(saved.ok()).toBe(true);
+  const response = await saved.text();
+  expect(response).not.toContain(clientSecret);
+  expect(response).not.toContain(signingSecret);
+  await expect(section.locator("[data-source-notice]")).toContainText("Saved");
+  await admin.reload();
+  await expect(id).toHaveValue(clientId);
+  for (const field of [client, webhook]) {
+    await expect(field).toHaveValue("");
+    await expect(field).toHaveAttribute("placeholder", "Saved");
+  }
+  await section.screenshot({ path: join(out, `tracker-settings-${width}.png`) });
+}
+
+async function verifyIntegrations(admin: Page, width: number) {
+  await admin.route("**/api/workspaces/github-connect", (route) =>
+    route.fulfill({
+      json: {
+        status: "connected",
+        canManage: true,
+        requiresSignIn: false,
+        repositoryCount: 1,
+        lastDelivery: { event: "check_suite", receivedAt: Date.now() },
+      },
+    }),
+  );
+  await admin.route("**/api/workspaces/github-setup*", (route) =>
+    route.fulfill({
+      json: {
+        signedIn: true,
+        cached: true,
+        installationId: "1",
+        repositories: [
+          { repository: "acme/app", private: true },
+          { repository: "acme/site", private: false },
+        ],
+        teams: [{ id: "team", name: "Team", key: "TEAM" }],
+        mappings: [{ repository: "acme/app", teamId: "team" }],
+        refreshedAt: Date.now() - 120_000,
+      },
+    }),
+  );
+  await visit(
+    admin,
+    width,
+    "integrations-admin",
+    "/dashboard/workspace/integrations",
+    "Integrations",
+  );
+  const github = admin.locator("#workspace-github-integration");
+  await expect(github.locator("[data-status] .ds-status")).toHaveText("Connected · acme");
+  await expect(github.getByRole("button", { name: /Sign in|Refresh/ })).toHaveCount(0);
+  await expect(github.getByLabel("Match acme/app to Team")).toBeChecked();
+  await expect(github.getByLabel("Match acme/site to Team")).not.toBeChecked();
+  await expect(github.getByRole("button", { name: "Save repository access" })).toBeVisible();
+  await admin.unroute("**/api/workspaces/github-connect");
+  await admin.unroute("**/api/workspaces/github-setup*");
 }
 
 async function verifyDashboard() {
@@ -2397,48 +2533,7 @@ async function verifyDashboard() {
     await visit(page, width, "issue-vms-member", "/dashboard/workspace/issue-vms", "Issue VMs");
     await expect(page.locator("#settings-head-actions")).toHaveText("View only");
     await expect(page.locator("#issue-vm-settings :is(input, select, button)")).toHaveCount(0);
-    await admin.route("**/api/workspaces/github-connect", (route) =>
-      route.fulfill({
-        json: {
-          status: "connected",
-          canManage: true,
-          requiresSignIn: false,
-          repositoryCount: 1,
-          lastDelivery: { event: "check_suite", receivedAt: Date.now() },
-        },
-      }),
-    );
-    await admin.route("**/api/workspaces/github-setup*", (route) =>
-      route.fulfill({
-        json: {
-          signedIn: true,
-          cached: true,
-          installationId: "1",
-          repositories: [
-            { repository: "acme/app", private: true },
-            { repository: "acme/site", private: false },
-          ],
-          teams: [{ id: "team", name: "Team", key: "TEAM" }],
-          mappings: [{ repository: "acme/app", teamId: "team" }],
-          refreshedAt: Date.now() - 120_000,
-        },
-      }),
-    );
-    await visit(
-      admin,
-      width,
-      "integrations-admin",
-      "/dashboard/workspace/integrations",
-      "Integrations",
-    );
-    const github = admin.locator("#workspace-github-integration");
-    await expect(github.locator("[data-status] .ds-status")).toHaveText("Connected · acme");
-    await expect(github.getByRole("button", { name: /Sign in|Refresh/ })).toHaveCount(0);
-    await expect(github.getByLabel("Match acme/app to Team")).toBeChecked();
-    await expect(github.getByLabel("Match acme/site to Team")).not.toBeChecked();
-    await expect(github.getByRole("button", { name: "Save repository access" })).toBeVisible();
-    await admin.unroute("**/api/workspaces/github-connect");
-    await admin.unroute("**/api/workspaces/github-setup*");
+    await verifyIntegrations(admin, width);
     for (const [reader, name, canManage] of [
       [admin, "settings-agent-accounts", true],
       [page, "settings-agent-accounts-member", false],

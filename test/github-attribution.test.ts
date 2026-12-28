@@ -15,6 +15,7 @@ import { createWorkspaceAccess, issueWorkspaceSession, WORKSPACE_COOKIE } from "
 import { setJournalSink } from "../src/journal";
 import { seed } from "./pglite-fixtures";
 import { copyMigratedPglite } from "./pglite";
+import { waitFor } from "./wait-for";
 
 async function fixture(configured = true) {
   const root = mkdtempSync(join(tmpdir(), "paws-attribution-"));
@@ -25,7 +26,7 @@ async function fixture(configured = true) {
   const now = Date.now();
   await seed(db, (q) =>
     q.orm.insert(q.t.workspace).values([
-      { id: "workspace", linearOrganizationId: "org", name: "Workspace", createdAt: now },
+      { id: "workspace", linearOrganizationId: null, name: "Workspace", createdAt: now },
       { id: "other", linearOrganizationId: "other-org", name: "Other", createdAt: now },
     ]),
   );
@@ -68,8 +69,7 @@ async function fixture(configured = true) {
     userId: "alice",
     now,
   });
-  let active = true;
-  let guest = false;
+  let clientSecret = "fixture-client-secret";
   let tokenScope = "";
   let accountType = "User";
   let beforeUser: (() => Promise<void>) | undefined;
@@ -78,7 +78,7 @@ async function fixture(configured = true) {
   let clock = 0;
   let exchangeGrant: Record<string, unknown> = {};
   const refreshes: string[] = [];
-  let refreshAnswer: (refreshToken: string) => Response = () =>
+  let refreshAnswer: (refreshToken: string) => Response | Promise<Response> = () =>
     Response.json({ error: "bad_refresh_token" });
   const provider = Bun.serve({
     hostname: "127.0.0.1",
@@ -88,7 +88,7 @@ async function fixture(configured = true) {
       if (new URL(request.url).pathname === "/login/oauth/access_token") {
         const body = new URLSearchParams(await request.text());
         pkce = body.get("code_verifier")!;
-        expect(body.get("client_secret")).toBe("fixture-client-secret");
+        expect(body.get("client_secret")).toBe(clientSecret);
         if (body.get("grant_type") === "refresh_token") {
           refreshes.push(body.get("refresh_token")!);
           return refreshAnswer(body.get("refresh_token")!);
@@ -124,21 +124,12 @@ async function fixture(configured = true) {
     access = createWorkspaceAccess({
       store: db,
       publicUrl: origin,
-      clientId: "linear-client",
-      installedOrganization: { id: "org", name: "Workspace" },
+      clientId: "",
+      installedOrganization: null,
       now: () => now + clock,
       secretsDir: join(root, "secrets"),
-      githubAttributionClient: configured
-        ? { clientId: "app-client", clientSecret: "fixture-client-secret" }
-        : undefined,
-      memberships: {
-        async installation() {
-          return { id: "org", name: "Workspace" };
-        },
-        async member(organizationId, userId) {
-          return { organizationId, userId, active, guest, admin: false, teamIds: ["team"] };
-        },
-      },
+      githubAttributionClient: () =>
+        configured ? { clientId: "app-client", clientSecret } : undefined,
       fetch: ((input, init) => {
         const url = new URL(String(input));
         expect(["https://github.com", "https://api.github.com"]).toContain(url.origin);
@@ -148,13 +139,13 @@ async function fixture(configured = true) {
     });
   }
   reconstruct();
-  const request = (
+  const attributionRequest = (
     method: string,
     session = alice,
     body?: unknown,
     csrf = session.session.csrfToken,
   ) =>
-    fetch(`${origin}/api/workspaces/github-attribution`, {
+    new Request(`${origin}/api/workspaces/github-attribution`, {
       method,
       headers: {
         cookie: `${WORKSPACE_COOKIE}=${session.token}`,
@@ -164,6 +155,8 @@ async function fixture(configured = true) {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
+  const request = (...args: Parameters<typeof attributionRequest>) =>
+    fetch(attributionRequest(...args));
   async function begin(body: Record<string, boolean> = { consent: true }) {
     const response = await request("POST", alice, body);
     expect(response.status).toBe(200);
@@ -189,6 +182,7 @@ async function fixture(configured = true) {
     bob,
     other,
     request,
+    attributionRequest,
     begin,
     callback,
     get db() {
@@ -201,10 +195,13 @@ async function fixture(configured = true) {
     set clock(value: number) {
       clock = value;
     },
+    set clientSecret(value: string) {
+      clientSecret = value;
+    },
     set exchangeGrant(value: Record<string, unknown>) {
       exchangeGrant = value;
     },
-    set refreshAnswer(value: (refreshToken: string) => Response) {
+    set refreshAnswer(value: (refreshToken: string) => Response | Promise<Response>) {
       refreshAnswer = value;
     },
     get calls() {
@@ -212,12 +209,6 @@ async function fixture(configured = true) {
     },
     get pkce() {
       return pkce;
-    },
-    set active(value: boolean) {
-      active = value;
-    },
-    set guest(value: boolean) {
-      guest = value;
     },
     set scope(value: string) {
       tokenScope = value;
@@ -306,15 +297,15 @@ for (const scenario of [
   "expired-state",
   "expired-session",
   "stale-inactive",
-  "stale-guest",
+  "stale-revoked",
   "logout",
-  "demotion",
+  "revoked",
   "removed",
   "personal-scope",
   "bot",
   "revoke-inflight",
   "logout-inflight",
-  "demote-inflight",
+  "revoke-member-inflight",
 ] as const) {
   test(`self-link rejects ${scenario}`, async () => {
     const f = await fixture();
@@ -322,10 +313,13 @@ for (const scenario of [
       const pending = await f.begin();
       let session = f.alice;
       let overrides = "";
-      if (scenario === "stale-inactive" || scenario === "stale-guest") {
+      if (scenario === "stale-inactive" || scenario === "stale-revoked") {
         await seed(f.db, (q) => q.orm.update(q.t.workspaceMember).set({ checkedAt: f.now + 1 }));
-        if (scenario === "stale-inactive") f.active = false;
-        else f.guest = true;
+        await seed(f.db, (q) =>
+          q.orm
+            .update(q.t.workspaceMember)
+            .set(scenario === "stale-inactive" ? { active: 0 } : { revokedAt: f.now }),
+        );
       }
       if (scenario === "wrong-user") session = f.bob;
       if (scenario === "wrong-workspace") session = f.other;
@@ -339,8 +333,10 @@ for (const scenario of [
       if (scenario === "expired-session")
         await seed(f.db, (q) => q.orm.update(q.t.workspaceSession).set({ expiresAt: f.now }));
       if (scenario === "logout") await deleteWorkspaceSession(f.db, f.alice.session.tokenHash);
-      if (scenario === "demotion") f.guest = true;
-      if (scenario === "removed") f.active = false;
+      if (scenario === "revoked")
+        await seed(f.db, (q) => q.orm.update(q.t.workspaceMember).set({ revokedAt: f.now }));
+      if (scenario === "removed")
+        await seed(f.db, (q) => q.orm.update(q.t.workspaceMember).set({ active: 0 }));
       if (scenario === "personal-scope") f.scope = "repo";
       if (scenario === "bot") f.type = "Bot";
       if (scenario === "revoke-inflight")
@@ -351,15 +347,15 @@ for (const scenario of [
         f.beforeUser = async () => {
           await deleteWorkspaceSession(f.db, f.alice.session.tokenHash);
         };
-      if (scenario === "demote-inflight")
+      if (scenario === "revoke-member-inflight")
         f.beforeUser = async () => {
-          f.guest = true;
+          await seed(f.db, (q) => q.orm.update(q.t.workspaceMember).set({ revokedAt: f.now }));
         };
       if (scenario === "wrong-state") pending.target.searchParams.set("state", "a".repeat(43));
       expect([401, 403]).toContain((await f.callback(pending, session, overrides)).status);
       expect(await githubAttribution(f.db, "workspace", "alice")).toBeNull();
       if (
-        ["wrong-user", "wrong-workspace", "wrong-state", "logout", "demotion", "removed"].includes(
+        ["wrong-user", "wrong-workspace", "wrong-state", "logout", "revoked", "removed"].includes(
           scenario,
         )
       )
@@ -383,7 +379,7 @@ test("missing App credentials keep attribution readable and revocable without st
     const start = await f.request("POST", f.alice, { consent: true });
     expect(start.status).toBe(503);
     expect(await start.json()).toEqual({
-      error: "Ask the Paws operator to configure the GitHub App on the server, then restart Paws.",
+      error: "Ask a workspace admin to set up the GitHub App in Settings.",
     });
     expect((await f.request("POST", f.alice, { consent: true }, "wrong")).status).toBe(403);
     expect((await f.request("GET", f.other)).status).toBe(403);
@@ -430,8 +426,8 @@ test("an older sign-in can still change its own attribution while the session is
     expect((await f.request("DELETE")).status).toBe(200);
     expect(await githubAttribution(f.db, "workspace", "alice")).toBeNull();
     expect((await f.request("GET", f.other)).status).toBe(403);
-    f.guest = true;
-    expect((await f.request("GET")).status).toBe(403);
+    await seed(f.db, (q) => q.orm.update(q.t.workspaceMember).set({ revokedAt: f.now }));
+    expect((await f.request("GET")).status).toBe(401);
   } finally {
     await f.close();
   }
@@ -494,6 +490,7 @@ test("opting in seals the user grant, refreshes it near expiry and clears it whe
     });
     expect(await f.access.githubUserToken("workspace", "alice")).toBe("ghu_fixtureUserToken");
 
+    f.clientSecret = "rotated-client-secret";
     f.clock = (28_800 - 299) * 1000;
     f.refreshAnswer = () =>
       Response.json({ ...GRANT, access_token: "ghu_refreshed", refresh_token: "ghr_rotated" });
@@ -519,6 +516,59 @@ test("opting in seals the user grant, refreshes it near expiry and clears it whe
     expect(lines.join("\n")).not.toMatch(/gh[ur]_/);
   } finally {
     restore();
+    await f.close();
+  }
+});
+
+test("repairing the GitHub App secret lets the owner refresh the same grant", async () => {
+  const f = await fixture();
+  try {
+    f.exchangeGrant = GRANT;
+    const pending = await f.begin({ consent: true, pullRequestsAsMember: true });
+    expect((await f.callback(pending)).status).toBe(303);
+    f.clock = 28_800 * 1000;
+    f.clientSecret = "mistyped";
+    for (const [error, status] of [
+      ["invalid_client", 401],
+      ["incorrect_client_credentials", 200],
+    ] as const) {
+      f.refreshAnswer = () => Response.json({ error }, { status });
+      expect(await f.access.githubUserToken("workspace", "alice")).toBeNull();
+      expect(grantFiles(f.root)).toHaveLength(1);
+    }
+    f.clientSecret = "corrected";
+    await f.restart();
+    f.refreshAnswer = () => Response.json({ ...GRANT, access_token: "ghu_refreshed" });
+    expect(await f.access.githubUserToken("workspace", "alice")).toBe("ghu_refreshed");
+    expect(f.refreshes).toEqual(Array(3).fill("ghr_fixtureRefresh"));
+  } finally {
+    await f.close();
+  }
+});
+
+test("a refresh in flight across App secret rotation cannot undo an opt-out", async () => {
+  const f = await fixture();
+  const release = Promise.withResolvers<Response>();
+  try {
+    f.exchangeGrant = GRANT;
+    const pending = await f.begin({ consent: true, pullRequestsAsMember: true });
+    expect((await f.callback(pending)).status).toBe(303);
+
+    f.clock = GRANT.expires_in * 1000;
+    f.refreshAnswer = () => release.promise;
+    const refreshing = f.access.githubUserToken("workspace", "alice");
+    await waitFor(() => f.refreshes.length === 1);
+    f.clientSecret = "rotated-client-secret";
+    const request = f.attributionRequest("POST", f.alice, { pullRequestsAsMember: false });
+    const optingOut = f.access.handle(request);
+    await waitFor(() => request.bodyUsed);
+    release.resolve(Response.json({ ...GRANT, access_token: "ghu_refreshed" }));
+    expect(await refreshing).toBe("ghu_refreshed");
+    expect((await optingOut)?.status).toBe(200);
+    expect(grantFiles(f.root)).toEqual([]);
+    expect(await f.access.githubUserToken("workspace", "alice")).toBeNull();
+  } finally {
+    release.resolve(new Response(null, { status: 503 }));
     await f.close();
   }
 });

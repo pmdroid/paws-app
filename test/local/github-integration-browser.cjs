@@ -1,3 +1,4 @@
+const signInRoute = require("./github-sign-in.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -16,26 +17,13 @@ const observations = [];
       await context.route("**/*", async (route) => {
         const url = new URL(route.request().url());
         if (url.origin !== fixture.origin) return route.abort();
-        if (url.pathname !== "/auth/linear") return route.continue();
-        const response = await route.fetch({ maxRedirects: 0 });
-        const provider = new URL(response.headers().location);
-        const callback = new URL(provider.searchParams.get("redirect_uri"));
-        callback.searchParams.set("state", provider.searchParams.get("state"));
-        callback.searchParams.set("code", identity);
-        return route.fulfill({
-          response,
-          headers: { ...response.headers(), location: callback.href },
-        });
+        return url.pathname === "/auth/github" ? signInRoute(route, identity) : route.continue();
       });
       const page = await context.newPage();
       await page.goto(`${fixture.origin}/dashboard/`);
       await page.getByRole("heading", { name: "Sign in to Paws" }).waitFor();
-      if (identity === "owner") {
-        await page.locator("summary").filter({ hasText: "Set up your first workspace" }).click();
-        await page.locator("input[name=bootstrap]").fill(fixture.bootstrap);
-        await page.getByRole("button", { name: "Connect workspace" }).click();
-      } else await page.getByRole("link", { name: "Sign in with Linear" }).click();
-      await page.getByRole("button", { name: "Sign out" }).waitFor();
+      await page.getByRole("link", { name: "Sign in with GitHub" }).click();
+      await page.getByRole("navigation", { name: "Main navigation" }).waitFor();
       await page.goto(`${fixture.origin}/dashboard/workspace/integrations`);
       await page.getByRole("navigation", { name: "Main navigation" }).waitFor();
       return page;

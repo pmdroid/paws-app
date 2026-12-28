@@ -364,7 +364,7 @@ export function createPreparedIssueVms(options: PreparedIssueVmOptions): Prepare
           budget.check("staging the enrollment token");
           await bootstrap.stageToken(input.name, await input.mintToken());
           budget.check("checking the network");
-          await bootstrap.joinTailnet(input.name);
+          await bootstrap.joinNetwork(input.name);
           budget.check("enrolling the runner");
           await input.owned?.();
           return bootstrap.enroll(input.name);

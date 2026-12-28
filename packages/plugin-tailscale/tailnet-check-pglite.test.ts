@@ -3,12 +3,11 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readTailscaleAuthKey, tailscaleAuthKeyPath } from "../../src/config";
-import { saveSecret } from "../../src/credentials";
 import { vmProviderCheckSteps } from "../../src/db";
 
-import { createFakeTailscale, checkTailnetSetup, createTailnetKeys } from "./src";
-import { createVmProviderChecks, recordTailnetJoin } from "../../src/vm-provider-checks";
+import { createFakeTailscale } from "./src";
+import { createTailscalePackage } from "./src/plugin";
+import { createVmProviderChecks, recordNetworkJoin } from "../../src/vm-provider-checks";
 import { describePglite, type PgliteTestDb } from "../../test/pglite-fixtures";
 
 const opened: PgliteTestDb[] = [];
@@ -24,35 +23,44 @@ async function setup(connect: () => Promise<PgliteTestDb>) {
   const home = mkdtempSync(join(tmpdir(), "paws-tailnet-check-"));
   homes.push(home);
   const tailscale = createFakeTailscale();
-  const keys = createTailnetKeys({
-    read: () => readTailscaleAuthKey(home),
-    fetch: tailscale.fetch,
-  });
+  let credential: string | null = null;
+  // Why: Core runs the check through the plugin and its host, the way src/index.ts wires it.
+  const plugin = createTailscalePackage(
+    {
+      apiVersion: 1,
+      network: {
+        readSecret: async (id) => (id === "credential" ? credential : null),
+        settings: async () => ({}),
+      },
+    },
+    { fetch: tailscale.fetch },
+  );
   testNetwork(handle.db, home);
   const checks = createVmProviderChecks({
     db: handle.db,
     home,
     checks: {
-      "network:tailscale": async (signal) => {
-        const api = keys.api();
-        return api ? checkTailnetSetup(api, signal) : null;
+      "network:tailscale": async (signal: AbortSignal) => {
+        const result = await plugin.check!(signal);
+        return result ? { ...result, facts: [...result.facts] } : null;
       },
     },
     now: () => 5_000,
   });
   const row = () => handle.db.run((q) => vmProviderCheckSteps(q, "network:tailscale"));
-  return { db: handle.db, home, tailscale, checks, row };
+  const save = (value: string) => void (credential = value);
+  return { db: handle.db, tailscale, checks, row, save };
 }
 
 describePglite((connect) => {
   test("a saved OAuth client gets the setup check; a pasted auth key waits for a join", async () => {
-    const { home, tailscale, checks, row } = await setup(connect);
-    await saveSecret(tailscaleAuthKeyPath(home), "tskey-auth-kAbCdEf1CNTRL-0123");
+    const { tailscale, checks, row, save } = await setup(connect);
+    save("tskey-auth-kAbCdEf1CNTRL-0123");
     expect(await checks.runVmProviderCheck("network:tailscale")).toBeNull();
     expect(await row()).toBeNull();
     expect(tailscale.calls).toEqual([]);
 
-    await saveSecret(tailscaleAuthKeyPath(home), tailscale.clientSecret);
+    save(tailscale.clientSecret);
     const checked = await checks.runVmProviderCheck("network:tailscale");
     expect(checked).toMatchObject({
       name: "network:tailscale",
@@ -63,19 +71,19 @@ describePglite((connect) => {
   });
 
   test("a join keeps the setup check's warnings in view", async () => {
-    const { db, home, tailscale, checks, row } = await setup(connect);
+    const { db, tailscale, checks, row, save } = await setup(connect);
     tailscale.magicDNS = false;
-    await saveSecret(tailscaleAuthKeyPath(home), tailscale.clientSecret);
+    save(tailscale.clientSecret);
     await checks.runVmProviderCheck("network:tailscale");
     expect((await row())?.state).toBe("limited");
-    await recordTailnetJoin(db, { vm: "paws-iv-a", outcome: "joined", at: 9_000 });
+    await recordNetworkJoin(db, { vm: "paws-iv-a", outcome: "joined", at: 9_000 });
     const joined = (await row())!;
     expect(joined.state).toBe("limited");
     expect(joined.facts.map((fact) => fact.name)).toContain("magic_dns");
     expect(joined.facts.filter((fact) => fact.name === "join")).toEqual([
       { name: "join", text: "paws-iv-a joined at 1970-01-01 00:00 UTC", level: "ok" },
     ]);
-    await recordTailnetJoin(db, { vm: "paws-iv-b", outcome: "rejected", at: 10_000 });
+    await recordNetworkJoin(db, { vm: "paws-iv-b", outcome: "rejected", at: 10_000 });
     const refused = (await row())!;
     expect(refused.state).toBe("rejected");
     expect(refused.facts.filter((fact) => fact.name === "join")).toHaveLength(1);

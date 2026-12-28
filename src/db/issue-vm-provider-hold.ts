@@ -26,9 +26,9 @@ export function* holdIssueVmProviderSteps(q: Q, row: typeof issueVmProviderHold.
   );
 }
 
-export const ISSUE_VM_TAILNET_HOLD_STATUS = 0;
+export const ISSUE_VM_NETWORK_HOLD_STATUS = 0;
 
-export function* releaseTailnetIssueVmHoldsSteps(q: Q) {
+export function* releaseNetworkIssueVmHoldsSteps(q: Q) {
   const table = q.t.issueVmProviderHold;
-  yield* q.exec(q.orm.delete(table).where(eq(table.status, ISSUE_VM_TAILNET_HOLD_STATUS)));
+  yield* q.exec(q.orm.delete(table).where(eq(table.status, ISSUE_VM_NETWORK_HOLD_STATUS)));
 }

@@ -1,18 +1,10 @@
 import { journalCaught } from "../journal";
-import { accessSync, constants, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { accessSync, constants } from "node:fs";
 import type { GitReader } from "../closeout-spec";
-import { checkSecrets, isOwnedSecretName, secretFilesOnDisk, storedSecrets } from "../credentials";
-import {
-  LINEAR_WORKSPACE_REQUIRED,
-  loadEnv,
-  pawsPaths,
-  type EnvSource,
-  type VmProviderTokenStatus,
-} from "../config";
+import { checkSecrets, isOwnedSecretName, secretFilesOnDisk } from "../credentials";
+import { loadEnv, pawsPaths, type EnvSource, type VmProviderTokenStatus } from "../config";
 import type { Db } from "../db";
 import {
-  linearConnected,
   realProbeFacts,
   type CodeHostHealth,
   type GitHubDoctorFacts,
@@ -49,7 +41,6 @@ export type DoctorContext = {
 
 export type DoctorProbe = {
   which(bin: string): string | null;
-  stat(path: string): { mode: number } | null;
   canWrite(dir: string): boolean;
   bunVersion: string | null;
   env: EnvSource;
@@ -60,11 +51,8 @@ const FIX = {
   git: "Install git and put it on PATH.",
   bun: "Install Bun 1.4 or newer and run this process with bun.",
   home: "Create ~/.paws and make sure this user can write it.",
-  linearClient:
-    "Set LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET together in the service environment, or remove both and enter the client through the setup link.",
   config: "Fix the setting the detail names, then restart Paws.",
-  workspace: LINEAR_WORKSPACE_REQUIRED,
-  standaloneWorkspace:
+  workspace:
     'Run "paws setup-link", open the link and sign in with GitHub to become the first admin.',
   localWorkspace:
     "Restart Paws with PAWS_SIGN_IN=local, then read its log if the owner is still missing.",
@@ -74,9 +62,9 @@ const FIX = {
   codeHost: "Install the GitHub plugin under Workspace › Plugins, then restart Paws.",
   publicUrl: "Set PAWS_PUBLIC_URL to the public https origin.",
   githubApp:
-    "Set GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_PATH (mode 0600), or save the GitHub App in Workspace > Integrations (docs/github-app.md).",
+    "Save the GitHub App through the setup link or in Workspace > Integrations (docs/github-app.md).",
   githubWebhook:
-    "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with GITHUB_WEBHOOK_SECRET and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
+    "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with the secret saved in Paws and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
 } as const;
 
 const LOCAL_WITHOUT_WEBHOOK =
@@ -102,6 +90,7 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
       FIX.home,
     ),
   ];
+<<<<<<< HEAD
   if (linearConnected(facts)) {
     // Why: A local Paws keeps the OAuth client in the source's own settings, and the source checks it.
     const client = facts.linearClient;
@@ -121,6 +110,13 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
     } else if (facts.linearConnected === false) checks.push(standaloneWorkspaceCheck(facts));
   }
   checks.push(...codeHostRows(probe, facts));
+=======
+  if (facts.configError !== null)
+    checks.push(check("config", false, facts.configError, FIX.config));
+  if (facts.local) checks.push(localWorkspaceCheck(facts), note("linear", SOURCE_NOT_CONNECTED));
+  else checks.push(workspaceCheck(facts));
+  checks.push(...codeHostRows(facts));
+>>>>>>> origin/main
   checks.push(
     closeoutCheck(facts),
     ...(facts.local && facts.repos.length === 0
@@ -149,6 +145,7 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
       ),
     );
   }
+<<<<<<< HEAD
   // Why: Webhooks only reach the code host plugin, so without it the row says nothing to act on.
   if (
     facts.codeHost !== null &&
@@ -156,6 +153,9 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
       (facts.githubWebhookSecret ?? env.githubWebhookSecret !== null) ||
       facts.githubDelivery)
   ) {
+=======
+  if (facts.webhooks || facts.githubWebhookSecret || facts.githubDelivery) {
+>>>>>>> origin/main
     const delivery = facts.githubDelivery ?? null;
     if (facts.local && delivery === null)
       checks.push(note("github-webhook", LOCAL_WITHOUT_WEBHOOK));
@@ -174,7 +174,7 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
   return checks;
 }
 
-// Why: The Linear plugin reports its own client and workspace rows. A core row with the same name stays only when it finds a problem the plugin's rows pass.
+// Why: Keep a core problem visible even when a plugin reports success under the same name.
 export function withSourceChecks(
   core: readonly DoctorCheck[],
   source: readonly DoctorCheck[],
@@ -205,8 +205,7 @@ export async function realProbe(
   codeHost?: CodeHostHealth,
 ): Promise<DoctorProbe> {
   const secretsDir = pawsPaths(loadEnv(env).home).secretsDir;
-  const stored = storedSecrets()?.map((row) => resolve(secretsDir, row.name)) ?? null;
-  const secrets = { ...checkSecrets(secretsDir), stored, files: secretFilesOnDisk(secretsDir) };
+  const secrets = { ...checkSecrets(secretsDir), files: secretFilesOnDisk(secretsDir) };
   let facts: ProbeFacts;
   try {
     facts = { ...(await realProbeFacts(env, store, git, codeHost)), secrets };
@@ -222,15 +221,6 @@ export async function realProbe(
       const command = bin.split(/\s+/)[0];
       if (command === undefined || command.length === 0) return null;
       return Bun.which(command);
-    },
-    stat(path) {
-      if (facts.secrets?.stored?.includes(resolve(path))) return { mode: 0o100600 };
-      try {
-        return { mode: statSync(path).mode };
-      } catch (caughtError1) {
-        journalCaught(caughtError1, "doctor.stat.statSync", null, "prerequisite may be absent");
-        return null;
-      }
     },
     canWrite(dir) {
       try {
@@ -252,6 +242,7 @@ export async function realProbe(
 const NO_CODE_HOST =
   "no code host plugin is running, so work on these repositories waits; install or update the GitHub plugin (@pmdroid/paws-plugin-github) and restart Paws";
 
+<<<<<<< HEAD
 // Invariant: Without a code host plugin the GitHub rows don't show. A chosen repository still needs one, so Paws says so.
 function codeHostRows(probe: DoctorProbe, facts: ProbeFacts): readonly DoctorCheck[] {
   if (facts.codeHost === null)
@@ -260,33 +251,20 @@ function codeHostRows(probe: DoctorProbe, facts: ProbeFacts): readonly DoctorChe
   if (facts.local && appId === null && privateKeyPath === null)
     return [note("github", SOURCE_NOT_CONNECTED)];
   const credentials = githubAppCheck(probe, facts.githubDoctor);
+=======
+function codeHostRows(facts: ProbeFacts): readonly DoctorCheck[] {
+  if (facts.local && facts.githubDoctor.appId === null)
+    return [note("github", SOURCE_NOT_CONNECTED)];
+  if (facts.codeHost === null) return [note("github", NO_GITHUB_PLUGIN)];
+  const credentials = githubAppCheck(facts.githubDoctor);
+>>>>>>> origin/main
   return credentials.ok ? [credentials, ...facts.codeHost] : [credentials];
 }
 
-function linearClientCheck(client: NonNullable<ProbeFacts["linearClient"]>): DoctorCheck {
-  if (client.error !== null) return check("linear-client", false, client.error, FIX.linearClient);
-  if (client.client === "unset")
-    return check("linear-client", false, "no Linear OAuth client", FIX.linearClient);
-  return check("linear-client", true, `OAuth client from ${client.client}`);
-}
-
-function workspaceCheck(env: EnvSource, facts: ProbeFacts): DoctorCheck {
-  if (env.PAWS_PUBLIC_DASHBOARD !== "1")
-    return check("linear-workspace", false, "PAWS_PUBLIC_DASHBOARD is not 1", FIX.workspace);
-  if (!facts.workspace)
-    return check(
-      "linear-workspace",
-      false,
-      "no Linear workspace admin has signed in",
-      FIX.workspace,
-    );
-  return check("linear-workspace", true, facts.workspace);
-}
-
-function standaloneWorkspaceCheck(facts: ProbeFacts): DoctorCheck {
+function workspaceCheck(facts: ProbeFacts): DoctorCheck {
   return facts.workspace
     ? check("workspace", true, facts.workspace)
-    : check("workspace", false, "no admin has signed in with GitHub yet", FIX.standaloneWorkspace);
+    : check("workspace", false, "no admin has signed in with GitHub yet", FIX.workspace);
 }
 
 function localWorkspaceCheck(facts: ProbeFacts): DoctorCheck {
@@ -325,18 +303,11 @@ function closeoutCheck(facts: ProbeFacts): DoctorCheck {
   return check("closeout", false, facts.closeout.detail, facts.closeout.fix ?? FIX.closeout);
 }
 
-function githubAppCheck(probe: DoctorProbe, github: GitHubDoctorFacts): DoctorCheck {
-  const { appId, privateKeyPath: keyPath, privateKeyReadable: readable } = github;
-  if (keyPath === null && appId !== null)
-    return readable
-      ? check("github-app", true, `app ${appId} configured (key saved in Settings)`)
-      : check("github-app", false, "GitHub App private key is missing", FIX.githubApp);
-  const keyStat = keyPath === null ? null : probe.stat(keyPath);
-  const mode = keyStat === null ? null : keyStat.mode & 0o777;
-  if (appId !== null && keyStat !== null && readable === false)
-    return check("github-app", false, "GitHub App private key is not a usable key", FIX.githubApp);
-  const ok = appId !== null && keyStat !== null && (mode === 0o600 || mode === 0o400);
-  return check("github-app", ok, githubDetail(appId, keyStat !== null, mode), FIX.githubApp);
+function githubAppCheck({ appId, privateKeyReadable }: GitHubDoctorFacts): DoctorCheck {
+  if (appId === null) return check("github-app", false, "GitHub App id is required", FIX.githubApp);
+  return privateKeyReadable
+    ? check("github-app", true, `app ${appId} configured (key saved in Settings)`)
+    : check("github-app", false, "GitHub App private key is not a usable key", FIX.githubApp);
 }
 
 function providerKeyCheck(
@@ -405,11 +376,4 @@ function secretFileChecks({ files }: NonNullable<ProbeFacts["secrets"]>): Doctor
 
 function check(name: string, ok: boolean, detail: string, fix?: string): DoctorCheck {
   return fix === undefined ? { name, ok, detail } : { name, ok, detail, fix };
-}
-
-function githubDetail(appId: string | null, keyExists: boolean, mode: number | null): string {
-  if (appId === null) return "GitHub App id is required";
-  if (!keyExists) return "GitHub App private key file is missing";
-  if (mode !== 0o600 && mode !== 0o400) return "GitHub App private key must be mode 0600";
-  return `app ${appId} configured`;
 }

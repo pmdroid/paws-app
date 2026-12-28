@@ -11,5 +11,5 @@ export type {
   VmProviderKeyCheck,
 } from "./checks";
 export { bundledKeyCheck, vmPluginKeyChecks } from "./plugins";
-export { recordTailnetJoin } from "./network";
-export type { TailnetJoin } from "./network";
+export { recordNetworkJoin } from "./network";
+export type { NetworkJoinRecord } from "./network";

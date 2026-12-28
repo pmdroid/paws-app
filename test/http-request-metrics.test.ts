@@ -20,7 +20,7 @@ function serve(respond: (path: string) => Response | Promise<Response>) {
   server = startServer({
     port: 0,
     metrics: { recordDuration: (name, labels, value) => recorded.push({ name, labels, value }) },
-    onboarding: async (request) => respond(new URL(request.url).pathname),
+    connectedApp: async (request) => respond(new URL(request.url).pathname),
   });
   const base = `http://127.0.0.1:${server.port}`;
   return { recorded, base };

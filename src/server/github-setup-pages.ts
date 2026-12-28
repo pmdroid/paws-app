@@ -22,7 +22,6 @@ type Workspace = {
 export function createGitHubSetupPages(options: {
   store: Db;
   home: string;
-  env: Record<string, string | undefined>;
   github: GitHubSetupCalls;
   repositories: Parameters<typeof createInstallationRepositoryCache>[0]["read"];
   workspace: () => Promise<Workspace>;
@@ -38,9 +37,8 @@ export function createGitHubSetupPages(options: {
       const shared = {
         store: options.store,
         home: options.home,
-        env: options.env,
         github: options.github,
-        // Security: A local Paws has two names for itself. `refuseLocalRequest` let only those two or its tailnet address through.
+        // Security: A local Paws has two names for itself. `refuseLocalRequest` let only those two or its private network address through.
         origin: local ? new URL(request.url).origin : workspace.origin,
         mode: workspace.mode,
         cache,

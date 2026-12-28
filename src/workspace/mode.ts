@@ -2,7 +2,7 @@ import { knownWorkspaceModeSteps, openLocalWorkspace, type Db } from "../db";
 import { ulid } from "../core";
 
 export const WORKSPACE_MODES = ["local", "connected"] as const;
-/* Invariant: `local` has one owner, on this computer, and no sign-in. In `connected` people sign in with Linear or GitHub. */
+/* Invariant: `local` has one owner, on this computer, and no sign-in. In `connected` people sign in with GitHub. */
 export type WorkspaceMode = (typeof WORKSPACE_MODES)[number];
 
 /* Invariant: The stored mode always wins. The setting only counts while the database is empty. A database that can't be read stops the start, it never counts as empty. */

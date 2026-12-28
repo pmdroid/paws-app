@@ -36,7 +36,7 @@ beforeEach(async () => {
   mkdirSync(join(home, "secrets"), { recursive: true, mode: 0o700 });
   await saveGitHubAppFields(home, { ...APP, webhookSecret: "old-secret" });
   // Invariant: Rows and secrets as Paws stored them before the code host plugin, with no step to connect again.
-  const activation = createWorkspaceGitHubActivation(db, home, {});
+  const activation = createWorkspaceGitHubActivation(db, home);
   for (const { id, secretId, installationId, repository } of WORKSPACES) {
     await activation.save(secretId, { ...APP, installationId, generation: 1 });
     await seed(
@@ -93,7 +93,7 @@ const LATER = new Date(NOW + 3_600_000).toISOString();
 
 const setup = () => ({
   plugin: createGitHubCodeHost({ client }),
-  context: createCodeHostContext({ db, home, env: {}, now: () => NOW }),
+  context: createCodeHostContext({ db, home, now: () => NOW }),
 });
 
 function delivery(secret: string, installationId: string, repository: string) {

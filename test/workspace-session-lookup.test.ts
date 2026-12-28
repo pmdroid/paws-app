@@ -1,12 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
-  applyLinearUserChangeSteps,
   changeWorkspaceRevocation,
   changeWorkspaceRole,
   deleteWorkspaceSession,
   openPawsStore,
-  putWorkspaceUser,
-  syncWorkspaceMember,
   type Db,
 } from "../src/db";
 import { startServer } from "../src/server";
@@ -31,12 +28,10 @@ async function twoWebs() {
   const db = database.store;
   const start = Date.now();
   let now = start;
-  let linearActive = true;
-  const linearReads: string[] = [];
   await seed(db, (q) =>
     q.orm.insert(q.t.workspace).values({
       id: "workspace",
-      linearOrganizationId: "org",
+      linearOrganizationId: null,
       name: "Workspace",
       createdAt: 0,
     }),
@@ -47,20 +42,29 @@ async function twoWebs() {
     ["owner", "admin"],
     ["member", "member"],
   ] as const) {
-    await putWorkspaceUser(db, {
-      id,
-      linearUserId: `linear-${id}`,
-      name: id,
-      email: `${id}@x.test`,
-    });
-    await syncWorkspaceMember(db, {
-      workspaceId: "workspace",
-      userId: id,
-      role,
-      active: true,
-      teamIds: ["team"],
-      now,
-    });
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.workspaceUser).values({
+          id,
+          githubId: Object.keys(sessions).length + 1,
+          name: id,
+          email: id + "@x.test",
+        }),
+      (q) =>
+        q.orm.insert(q.t.workspaceMember).values({
+          workspaceId: "workspace",
+          userId: id,
+          role,
+          source: "invite",
+          active: 1,
+          checkedAt: now,
+        }),
+      (q) =>
+        q.orm
+          .insert(q.t.workspaceUserTeam)
+          .values({ workspaceId: "workspace", userId: id, teamId: "workspace" }),
+    );
     sessions[id] = await issueWorkspaceSession(db, { workspaceId: "workspace", userId: id, now });
   }
   const web = (store: Db) => {
@@ -77,22 +81,8 @@ async function twoWebs() {
       store,
       publicUrl: origin,
       clientId: "client",
-      installedOrganization: { id: "org", name: "Workspace" },
+      installedOrganization: null,
       now: () => now,
-      memberships: {
-        installation: async () => ({ id: "org", name: "Workspace" }),
-        member: async (organizationId, userId) => {
-          linearReads.push(userId);
-          return {
-            organizationId,
-            userId,
-            active: linearActive,
-            guest: false,
-            admin: false,
-            teamIds: ["team"],
-          };
-        },
-      },
     });
     ready.resolve(access);
     const call = async (user: string, path: string, method = "GET") => {
@@ -122,12 +112,10 @@ async function twoWebs() {
     db,
     other: other.store,
     sessions,
-    linearReads,
     first: first.call,
     second: second.call,
     now: () => now,
     advance: (ms: number) => void (now += ms),
-    leaveLinear: () => void (linearActive = false),
     request: (user: string) =>
       new Request("https://paws.example", {
         headers: { cookie: `${WORKSPACE_COOKIE}=${sessions[user]!.token}` },
@@ -217,34 +205,9 @@ test("a role change applies to the very next request", async () => {
   expect(await settings("member")).not.toBe(403);
 });
 
-const linearNotice = (user: string, active: boolean | null) =>
-  f.db.transaction((q) =>
-    applyLinearUserChangeSteps(q, {
-      organizationId: "org",
-      userId: `linear-${user}`,
-      active,
-      guest: null,
-      now: f.now(),
-    }),
-  );
-
-test("a member deactivated in Linear is refused on the very next request", async () => {
-  expect(await f.second("member", "/api/overview")).toBe(200);
-  await linearNotice("member", false);
-  expect(await f.second("member", "/api/overview")).toBe(401);
-  expect(f.linearReads).toEqual([]);
-});
-
-test("a membership Linear reported changed, or six hours old, is read again before the answer", async () => {
-  expect(await f.second("member", "/api/overview")).toBe(200);
-  await linearNotice("member", null);
-  expect(await f.second("member", "/api/overview")).toBe(200);
-  expect(await f.second("member", "/api/overview")).toBe(200);
-  expect(f.linearReads).toEqual(["linear-member"]);
-  f.leaveLinear();
+test("a GitHub member stays signed in after six hours without consulting a tracker", async () => {
   f.advance(6 * HOUR);
-  expect(await f.second("member", "/api/overview")).toBe(401);
-  expect(f.linearReads).toEqual(["linear-member", "linear-member"]);
+  expect(await f.second("member", "/api/overview")).toBe(200);
 });
 
 test("a sign-out waits for a write that was checked against the session", async () => {

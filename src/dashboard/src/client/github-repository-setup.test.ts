@@ -37,12 +37,16 @@ function serve(status: string, setup: Record<string, unknown>) {
   }) as typeof fetch;
 }
 
-async function mount(linear = true) {
+async function mount(localOwner = false) {
   const root = window.document.createElement("div");
   window.document.body.append(root as never);
-  initializeGitHubRepositorySetup(root as unknown as HTMLElement, "t", linear);
+  initializeGitHubRepositorySetup(root as unknown as HTMLElement, "t", localOwner);
   settingsPageShown("integrations");
-  for (let i = 0; i < 20 && !root.querySelector("form, [data-login], [data-install]"); i++)
+  for (
+    let i = 0;
+    i < 20 && !root.querySelector("form, [data-login], [data-install], [data-signin]");
+    i++
+  )
     await new Promise((resolve) => setTimeout(resolve, 5));
   await new Promise((resolve) => setTimeout(resolve, 5));
   return root;
@@ -103,7 +107,7 @@ test("without Linear each repository is offered to every member, not to Linear t
     mappings: [{ repository: "acme/api", teamId: "w1" }],
     refreshedAt: Date.now(),
   });
-  const root = await mount(false);
+  const root = await mount();
   expect(root.textContent).not.toContain("Linear");
   expect(root.querySelector("th:last-child")?.textContent).toBe("Available to");
   const boxes = [
@@ -231,23 +235,16 @@ test("a missing installation offers the GitHub App install link", async () => {
   expect(root.querySelector("form, [data-login]")).toBeNull();
 });
 
-test("signing in again uses the workspace's own sign-in", async () => {
-  for (const [linear, localOwner, href] of [
-    [true, false, "/auth/linear"],
-    [false, false, "/auth/github"],
-    [false, true, "/dashboard/settings/integrations"],
-  ] as const) {
-    globalThis.fetch = (async () =>
-      Response.json({
-        status: "needs_connection",
-        requiresSignIn: true,
-      })) as unknown as typeof fetch;
-    const root = window.document.createElement("div");
-    window.document.body.append(root as never);
-    initializeGitHubRepositorySetup(root as unknown as HTMLElement, "t", linear, localOwner);
-    settingsPageShown("integrations");
-    for (let i = 0; i < 40 && !root.querySelector("[data-signin]"); i++)
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(root.querySelector("[data-signin]")?.getAttribute("href")).toBe(href);
-  }
+test("an expired session reopens a local Paws or offers GitHub sign-in", async () => {
+  globalThis.fetch = (async () =>
+    Response.json({
+      status: "needs_connection",
+      requiresSignIn: true,
+    })) as unknown as typeof fetch;
+  const root = await mount();
+  expect(root.querySelector("[data-signin]")?.getAttribute("href")).toBe("/auth/github");
+  const local = await mount(true);
+  const reopen = local.querySelector("[data-signin]");
+  expect(reopen?.getAttribute("href")).toBe("/dashboard/settings/integrations");
+  expect(reopen?.textContent).toBe("Open this page again");
 });

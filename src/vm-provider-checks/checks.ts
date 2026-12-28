@@ -24,8 +24,8 @@ export type VmProviderCheckResult = {
 
 export type VmProviderKeyCheck = (signal: AbortSignal) => Promise<VmProviderCheckResult>;
 
-/* Why: Null means this key has nothing to check now, such as a pasted Tailscale auth key that only
- * a VM join can test, so no result is saved.
+/* Why: Null means this key has nothing to check now, such as a network credential that only a VM
+ * join can test, so no result is saved.
  */
 export type VmProviderOptionalKeyCheck = (
   signal: AbortSignal,

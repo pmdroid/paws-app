@@ -5,11 +5,13 @@ import {
   databaseUrlOf,
   emptyConfigFile,
   ensureLayout,
+  integrationEnvironment,
   loadSettings,
   loadEnv,
   loadRuntime,
   parseConfigToml,
   pawsPaths,
+  signInModeOf,
   startupSettings,
   useMemorySettings,
 } from "../src/config";
@@ -17,6 +19,23 @@ import { DEFAULT_MAX_AWAKE_MS } from "../src/core";
 import { tempHome } from "./helpers";
 
 describe("config", () => {
+  test("older plugins never receive the retired App environment settings", () => {
+    const env = {
+      LINEAR_CLIENT_ID: "old-id",
+      LINEAR_CLIENT_SECRET: "old-secret",
+      LINEAR_WEBHOOK_SECRET: "old-hook",
+      GITHUB_APP_ID: "12",
+      PAWS_GITHUB_CLIENT_ID: "app-id",
+      PAWS_GITHUB_CLIENT_SECRET: "secret",
+      GITHUB_APP_PRIVATE_KEY_PATH: "path",
+      GITHUB_WEBHOOK_SECRET: "old",
+      GITHUB_APP_INSTALLATION_ID: "45",
+      PAWS_WEBHOOKS: "1",
+      LINEAR_TEAM: "team",
+    };
+    expect(integrationEnvironment(env)).toEqual({ PAWS_WEBHOOKS: "1", LINEAR_TEAM: "team" });
+    expect(env.LINEAR_CLIENT_ID).toBe("old-id");
+  });
   test("a saved Closeout policy root is ignored", () => {
     const MERGE = '[merge]\nmain_moved = "closeout"\n';
     const paths = pawsPaths(tempHome());
@@ -32,7 +51,6 @@ describe("config", () => {
     expect(env.host).toBe("127.0.0.1");
     expect(env.port).toBe(8787);
     expect(env.home.endsWith(".paws")).toBe(true);
-    expect(env.linearWebhookSecret).toBeNull();
     expect(env.githubAppId).toBeNull();
   });
 
@@ -45,25 +63,23 @@ describe("config", () => {
     );
   });
 
-  test("loads the operator's Linear organization binding from the environment", () => {
-    const home = tempHome();
-    expect(loadRuntime({ PAWS_HOME: home }).linearOrganizationId).toBeNull();
-    expect(
-      loadRuntime({ PAWS_HOME: home, LINEAR_ORGANIZATION_ID: "  org-operator  " })
-        .linearOrganizationId,
-    ).toBe("org-operator");
-    expect(
-      loadRuntime({ PAWS_HOME: home, LINEAR_ORGANIZATION_ID: "  " }).linearOrganizationId,
-    ).toBeNull();
+  test("only GitHub and local mode can be selected", () => {
+    expect(signInModeOf({})).toBeNull();
+    expect(signInModeOf({ PAWS_SIGN_IN: "github" })).toBe("github");
+    expect(signInModeOf({ PAWS_SIGN_IN: "local" })).toBe("local");
+    for (const value of ["linear", "unknown"]) {
+      expect(() => signInModeOf({ PAWS_SIGN_IN: value })).toThrow(
+        'PAWS_SIGN_IN must be "github" or "local".',
+      );
+    }
   });
 
-  test("reads overrides and rejects a bad port", () => {
+  test("reads deployment overrides, ignores GitHub App variables and rejects a bad port", () => {
     const env = loadEnv({
       PAWS_HOME: "/tmp/paws-home",
       PAWS_HOST: "127.0.0.1",
       PAWS_PORT: "0",
       PAWS_PUBLIC_URL: "https://example.ngrok-free.app",
-      LINEAR_WEBHOOK_SECRET: "secret",
       GITHUB_APP_ID: "1",
       GITHUB_APP_INSTALLATION_ID: "2",
       GITHUB_APP_PRIVATE_KEY_PATH: "/tmp/key.pem",
@@ -73,11 +89,8 @@ describe("config", () => {
       home: "/tmp/paws-home",
       port: 0,
       publicUrl: "https://example.ngrok-free.app",
-      linearWebhookSecret: "secret",
-      githubAppId: "1",
-      githubAppInstallationId: "2",
-      githubAppPrivateKeyPath: "/tmp/key.pem",
-      githubWebhookSecret: "gh",
+      githubAppId: null,
+      githubWebhookSecret: null,
     });
     expect(() => loadEnv({ PAWS_PORT: "nope" })).toThrow(/PAWS_PORT/);
   });
@@ -107,7 +120,6 @@ describe("config", () => {
     const runtime = loadRuntime({ PAWS_HOME: home });
     expect(runtime.configError).toBeNull();
     expect(runtime.databaseUrl).toBeNull();
-    expect(runtime.linearViewerId).toBeNull();
     expect(runtime.repos).toEqual([]);
     expect(runtime.publicUrl).toBeNull();
     expect(runtime.webhooks).toBe(false);
@@ -116,14 +128,12 @@ describe("config", () => {
     const set = loadRuntime({
       PAWS_HOME: home,
       PAWS_DATABASE_URL: "postgres://env@localhost/paws",
-      LINEAR_APP_USER_ID: "viewer_2",
       PAWS_WEBHOOKS: "1",
       PAWS_GITHUB_REPOS: "acme/env",
       PAWS_PUBLIC_URL: "https://env.example",
     });
     expect(set).toMatchObject({
       databaseUrl: "postgres://env@localhost/paws",
-      linearViewerId: "viewer_2",
       webhooks: true,
       repos: ["acme/env"],
       publicUrl: "https://env.example",

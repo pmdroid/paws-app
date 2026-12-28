@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, gt, isNotNull, isNull, lt, notExists, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, lt, notExists, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
+import { anyWorkspaceSteps } from "./github-activation-reads";
 import { endRevokedRunnerAuthoritySteps } from "./runner-lease";
 import type { workspaceSession } from "./schema-pg";
 import { claimWorkspaceModeSteps } from "./workspace-mode";
@@ -24,18 +25,9 @@ export type WorkspaceMember = {
   checkedAt: number;
   teamIds: string[];
 };
-export const MEMBERSHIP_BACKSTOP_MS = 6 * 60 * 60_000;
 
 export function standaloneTeamId(workspaceId: string): string {
   return workspaceId;
-}
-
-/* Invariant: The owner of a local Paws has no outside account to check again, so that membership never goes stale. */
-export function membershipFresh(member: WorkspaceMember, now: number): boolean {
-  return (
-    member.source === "local" ||
-    (member.checkedAt <= now && now - member.checkedAt < MEMBERSHIP_BACKSTOP_MS)
-  );
 }
 
 export type WorkspaceSession = typeof workspaceSession.$inferSelect;
@@ -119,30 +111,6 @@ export function* standaloneWorkspaceSteps(q: Q) {
 
 export async function standaloneWorkspace(store: Db): Promise<WorkspaceRecord | null> {
   return store.run((q) => standaloneWorkspaceSteps(q));
-}
-
-/* Invariant: The one stored workspace that belongs to a Linear organization. Null when there is none, more than one, or it belongs to another organization than the expected one. */
-export async function storedLinearWorkspace(
-  store: Db,
-  expected: string | null = null,
-): Promise<{ id: string; name: string } | null> {
-  const rows = await store.run((q) => {
-    const { workspace: w } = q.t;
-    return q.all(
-      q.orm
-        .select({ id: w.linearOrganizationId, name: w.name })
-        .from(w)
-        .where(
-          expected === null
-            ? isNotNull(w.linearOrganizationId)
-            : eq(w.linearOrganizationId, expected),
-        )
-        .limit(2),
-    );
-  });
-  const [row] = rows;
-  if (rows.length !== 1 || row?.id == null) return null;
-  return { id: row.id, name: row.name };
 }
 
 export async function workspaceForOrganization(
@@ -391,6 +359,11 @@ export function* consumeWorkspaceBootstrapSteps(q: Q, input: WorkspaceBootstrapC
       .returning({ tokenHash: bootstrap.tokenHash }),
   );
   if (claimed.length !== 1) throw new Error("Workspace bootstrap is invalid or expired.");
+  if ((yield* claimWorkspaceModeSteps(q, "connected")).mode !== "connected")
+    throw new Error("This Paws is local. Nobody can sign in to it.");
+  // Security: Separate callbacks have different bootstrap rows. Serialize them before checking for an admin.
+  const mode = q.t.workspaceMode;
+  yield* q.one(q.orm.select({ id: mode.id }).from(mode).where(eq(mode.id, 1)).for("update"));
   if (input.organizationId !== null) {
     yield* lockLinearOrganizationSteps(q, input.organizationId);
     if (yield* linearTrackerWorkspaceSteps(q, input.organizationId))
@@ -398,11 +371,9 @@ export function* consumeWorkspaceBootstrapSteps(q: Q, input: WorkspaceBootstrapC
   }
   const existing =
     input.organizationId === null
-      ? yield* standaloneWorkspaceSteps(q)
-      : yield* workspaceForOrganizationSteps(q, input.organizationId);
-  if (existing !== null) throw new Error("This workspace already has an admin.");
-  if ((yield* claimWorkspaceModeSteps(q, "connected")).mode !== "connected")
-    throw new Error("This Paws is local. Nobody can sign in to it.");
+      ? yield* anyWorkspaceSteps(q)
+      : (yield* workspaceForOrganizationSteps(q, input.organizationId)) !== null;
+  if (existing) throw new Error("This workspace already has an admin.");
   yield* q.exec(
     q.orm.insert(workspace).values({
       id: input.id,

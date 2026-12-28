@@ -170,7 +170,7 @@ test("every other path and method answers 404", async () => {
     ["GET", "/"],
     ["GET", "/health"],
     ["GET", "/issues"],
-    ["GET", "/auth/linear"],
+    ["GET", "/auth/github"],
     ["GET", "/api/runners"],
     ["POST", "/api/runners/enrollments"],
     ["POST", "/webhooks/linear"],

@@ -1,4 +1,4 @@
-import { releaseTailnetIssueVmHoldsSteps } from "../src/db";
+import { releaseNetworkIssueVmHoldsSteps } from "../src/db";
 import { testNetwork } from "./network-fixture";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
 import { createExeDevVmPlugin } from "../packages/plugin-exe-dev/src/plugin";
@@ -11,7 +11,7 @@ import {
   issueVmAdmissionSteps,
   issueVmPlacementSteps,
 } from "../src/issue-vm";
-import { createFakeBoat, createFakeBootstrap, type TailnetJoinFailure } from "../src/provisioning";
+import { createFakeBoat, createFakeBootstrap, type NetworkJoinFailure } from "../src/provisioning";
 import { createFakeExeDev } from "./fake-exe-dev";
 import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -23,7 +23,7 @@ afterEach(async () => {
 
 const REFUSED = "tailnet: the Tailscale auth key is expired or revoked.";
 
-async function world(forgetTailnetDevice?: (vmId: string) => Promise<unknown>) {
+async function world(forgetNetworkMachine?: (vmId: string) => Promise<unknown>) {
   const { db, close } = await tempStore();
   closers.push(close);
   await withoutForeignKeys(db);
@@ -59,7 +59,7 @@ async function world(forgetTailnetDevice?: (vmId: string) => Promise<unknown>) {
     readToken: () => "fake-key",
     bootstrap: async () => bootstrap,
     clock: { now: Date.now, sleep: async () => undefined },
-    ...(forgetTailnetDevice ? { forgetTailnetDevice } : {}),
+    ...(forgetNetworkMachine ? { forgetNetworkMachine } : {}),
   });
   const sweep = createIssueVmSweep(db, { drivers: { boat: driver! } });
   const place = (itemId: string) =>
@@ -81,8 +81,8 @@ async function world(forgetTailnetDevice?: (vmId: string) => Promise<unknown>) {
   testNetwork(db, "test-network");
   const check = async () =>
     (await db.run((q) => vmProviderCheckSteps(q, "network:tailscale")))?.state;
-  const refuse = (join: TailnetJoinFailure = "rejected") =>
-    bootstrap.fail("joinTailnet", REFUSED, 1, join);
+  const refuse = (join: NetworkJoinFailure = "rejected") =>
+    bootstrap.fail("joinNetwork", REFUSED, 1, join);
   return { db, boat, driver: driver!, sweep, place, vms, holds, check, refuse };
 }
 
@@ -136,7 +136,7 @@ test("releasing a network provider hold lets placement resume, so the waiting it
   await w.sweep();
   await w.sweep();
   expect(await w.vms()).toHaveLength(1);
-  await w.db.run((q) => releaseTailnetIssueVmHoldsSteps(q));
+  await w.db.run((q) => releaseNetworkIssueVmHoldsSteps(q));
   expect(await w.holds()).toEqual([]);
   await w.place("PAS-1");
   await w.sweep();

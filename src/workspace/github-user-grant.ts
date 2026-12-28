@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { readSecretFile, removeSecret, saveSecret } from "../credentials";
 import { githubAttribution, type Db } from "../db";
 import { journalCaught } from "../journal";
+import type { GitHubAppClient } from "./github-identity";
 
 type StoredGrant = {
   githubId: number;
@@ -21,7 +22,7 @@ const queues = new Map<string, Promise<void>>();
 export function createGitHubUserGrants(options: {
   store: Db;
   secretsDir: string;
-  client: { clientId: string; clientSecret: string };
+  client: () => GitHubAppClient | undefined;
   fetch?: typeof fetch;
   now?: () => number;
 }) {
@@ -69,7 +70,9 @@ export function createGitHubUserGrants(options: {
   }
   async function token(workspaceId: string, userId: string): Promise<string | null> {
     const { grant, fresh } = (await usable(workspaceId, userId)) ?? {};
-    if (!grant || fresh) return grant?.accessToken ?? null;
+    const client = options.client();
+    if (!client || !grant) return null;
+    if (fresh) return grant.accessToken;
     let response: Response;
     let body: unknown;
     try {
@@ -82,8 +85,8 @@ export function createGitHubUserGrants(options: {
           "content-type": "application/x-www-form-urlencoded",
         },
         body: new URLSearchParams({
-          client_id: options.client.clientId,
-          client_secret: options.client.clientSecret,
+          client_id: client.clientId,
+          client_secret: client.clientSecret,
           grant_type: "refresh_token",
           refresh_token: grant.refreshToken!,
         }),
@@ -93,6 +96,9 @@ export function createGitHubUserGrants(options: {
       journalCaught(caught, "github-user-grant.refresh", null);
       return null;
     }
+    // Why: An incorrect App secret says nothing about the member's grant. Keep it for the repaired client.
+    const error = body && typeof body === "object" && "error" in body ? body.error : null;
+    if (error === "invalid_client" || error === "incorrect_client_credentials") return null;
     const refused = "error" in Object(body) && response.status < 500 && response.status !== 429;
     if (!refused && !response.ok) return null;
     const refreshed = refused ? null : parseGrant(grant.githubId, body, now());
