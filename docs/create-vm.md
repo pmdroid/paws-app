@@ -10,7 +10,7 @@ Paws creates issue VMs only. Older versions also created VMs for individual memb
 
 ## Give Paws an exe.dev token
 
-[Install the exe.dev plugin](plugins.md#install-a-plugin) first. Its page appears after the restart.
+[Install the exe.dev plugin](plugins.md#install-a-plugin) first. You can save its key after the restart.
 
 Generate an exe.dev API token that may run `new`, `ls`, `ssh`, `rm`, `pause`, `resume` and `share show`, and save it on the exe.dev page.
 
@@ -24,7 +24,7 @@ Select a provider for issue VMs in **Workspace › Virtual machines**.
 
 ## boat
 
-[Install the Boat plugin](plugins.md#install-a-plugin) first. Its page appears after the restart.
+[Install the Boat plugin](plugins.md#install-a-plugin) first. You can save its key after the restart.
 
 [boat](https://boat.dev) rents Ubuntu VMs in Germany, Finland and France, billed per second. Create an API key (it starts with `boat_`) with boat's `full-sandbox` scopes: create, read, update, stop, resume, delete and exec, plus `network.write`. Save it on the Boat page under Workspace › Plugins.
 
@@ -56,7 +56,7 @@ A VM that is ready gets no other list. It keeps its agents as they are until Paw
 
 ### Hetzner Cloud issue VMs
 
-[Install the Hetzner plugin](plugins.md#install-a-plugin) first. Its page appears after the restart.
+[Install the Hetzner plugin](plugins.md#install-a-plugin) first. You can save its key after the restart.
 
 Hetzner is for short-lived **issue VMs**. A workspace admin sets it up on the Hetzner Cloud page under **Workspace › Plugins**; no environment variable, config file or custom image is needed, and repository YAML can't change it. Use a dedicated Hetzner Cloud project for this Paws, and don't point another Paws database at the same project.
 
