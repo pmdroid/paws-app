@@ -1,6 +1,6 @@
 import { ownAgents } from "../../test/plugin-sources";
 import { expect, test } from "bun:test";
-import { accessCredentialExpiry, GOOGLE_AI_PLAN_CREDENTIAL_FILE } from "../runner-protocol";
+import { accessCredentialExpiry } from "../runner-protocol";
 import { runnerSignIn } from "./devices";
 
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64");
@@ -57,7 +57,7 @@ test("a central Google AI plan sign-in goes to the runner access-only with its e
   const { files } = runnerSignIn(
     ownAgents(),
     "opencode",
-    JSON.stringify([{ path: GOOGLE_AI_PLAN_CREDENTIAL_FILE, data: encoded(stored) }]),
+    JSON.stringify([{ path: ".paws/opencode-google-ai-plan.json", data: encoded(stored) }]),
     "google-ai-plan",
   );
   expect(decoded(files[0]!.data)).toEqual({ ...stored, refresh: "" });

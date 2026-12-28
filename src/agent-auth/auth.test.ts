@@ -851,7 +851,6 @@ test("backfill records old member and workspace methods once without replacing c
     ["oauth", "claude", ".claude/.credentials.json", null, "user"],
     ["settings", "claude", ".claude/.claude.json", null, "user"],
     ["setup", "claude", ".claude/paws-oauth.json", "setup-token", "user"],
-    ["plan", "opencode", ".paws/opencode-google-ai-plan.json", "google-ai-plan", "user"],
     ["device", "opencode", ".paws/opencode-credential.json", "device", "user"],
     ["unknown", "codex", "unknown.json", null, "user"],
   ] as const;

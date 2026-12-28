@@ -15,7 +15,7 @@ import { registerInfraCosts } from "./infra-costs";
 import { registerModelPrices } from "./model-prices";
 import { revokeTokensInText } from "./mcp-oauth";
 import { assetPath, buildVersion, compiled } from "./assets";
-import { createAccountUsage, createAgentAuth, createSignInPolicy } from "./agent-auth";
+import { createAccountUsage, createAgentAuth, createSignInFacts } from "./agent-auth";
 import { forgetSetupToken, SETUP_TOKEN_FILE, setupLink, setupToken } from "./onboarding";
 import { createRepositorySummaries } from "./repository-summaries";
 import {
@@ -237,7 +237,7 @@ import {
   type IssueSource,
   type PluginInstallation,
 } from "./plugins";
-import { movePluginSettingsSteps, startupPluginSettingsSteps } from "./plugin-settings";
+import { movePluginSettingsSteps, pluginIdOf, startupPluginSettingsSteps } from "./plugin-settings";
 import {
   costExporter,
   monitoringExporter,
@@ -820,7 +820,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     database.store.orm,
     agentProviders ? () => agentLabels : undefined,
     vmCatalogues,
-    createSignInPolicy(agentProvider),
+    createSignInFacts(agentProvider),
     () =>
       installedAgents()
         .map((provider) => ({
@@ -929,6 +929,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ? []
           : [{ definition: provider.definition }];
       }) ?? []),
+      ...ownAgents.flatMap(({ definition }) => (runSettingsOf(definition) ? [{ definition }] : [])),
       ...(installedPlugins.extensions ?? []).map(({ definition }) => ({ definition })),
       ...(installedPlugins.networks ?? []).map(({ definition }) => ({ definition })),
       ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
@@ -2580,6 +2581,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 "secrets-provider",
                 "inference-provider",
               ].includes(definition.kind),
+          ),
+          everyRun: new Set(
+            installedAgents()
+              .filter(({ signIns }) =>
+                signIns.some((method) => method.kind === "browser" && method.neededSetting),
+              )
+              .map(({ definition }) => pluginIdOf(definition)),
           ),
           granted: options?.pluginGrant,
         },

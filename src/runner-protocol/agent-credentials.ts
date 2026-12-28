@@ -6,26 +6,33 @@ const API_KEY_FILE = ".paws/api-key.json";
 const CLAUDE_BROWSER = ".claude/.credentials.json";
 const OPENCODE_AUTH = ".paws/opencode-credential.json";
 const OPENCODE_OWN = ".local/share/opencode/auth.json";
-export const GOOGLE_AI_PLAN_CREDENTIAL_FILE = ".paws/opencode-google-ai-plan.json";
 
 export const RUNNER_AGENT_CREDENTIAL_FILES: Record<RunnerCodingAgent, readonly string[]> = {
   claude: [CLAUDE_BROWSER, ".claude/.claude.json", ".claude/paws-oauth.json", API_KEY_FILE],
   codex: [".codex/auth.json", API_KEY_FILE],
-  opencode: [OPENCODE_OWN, OPENCODE_AUTH, GOOGLE_AI_PLAN_CREDENTIAL_FILE, API_KEY_FILE],
+  opencode: [OPENCODE_OWN, OPENCODE_AUTH, API_KEY_FILE],
 };
+
+export const PROVIDER_ACCESS_FILE = ".paws/agent-credential.json";
+
+/* Security: Only the shape of a path inside the account's own folder. The runner writes a file only when it knows that the agent has it. */
+const CredentialPath = z
+  .string()
+  .max(128)
+  .regex(/^\.[a-z0-9]+(?:\/\.?[a-z0-9][a-z0-9_-]*)+\.json$/)
+  .refine((path) => path !== PROVIDER_ACCESS_FILE);
 
 export type RunnerAgentSignIn = "central" | "api_key" | "oauth_token";
 
 export const RunnerAgentCredentialFilesSchema = z
   .array(
     z.object({
-      path: z.enum(Object.values(RUNNER_AGENT_CREDENTIAL_FILES).flat() as [string, ...string[]]),
+      path: CredentialPath,
       data: z.base64().max(262_144),
     }),
   )
   .max(4);
 
-export const PROVIDER_ACCESS_FILE = ".paws/agent-credential.json";
 // Security: The folder of one OpenCode turn in the account's `.paws` holds a copy of the provider's key.
 export const ROUTED_TURN_FOLDER = "inference-";
 
@@ -168,9 +175,7 @@ export function accessCredentialExpiry(files: RunnerAgentCredentialFiles): numbe
   }
   const unrenewable = unrenewableAccess(files);
   if (unrenewable) return unrenewable.expiresAt;
-  const opencode = files.find(
-    (entry) => entry.path === OPENCODE_AUTH || entry.path === GOOGLE_AI_PLAN_CREDENTIAL_FILE,
-  );
+  const opencode = files.find((entry) => entry.path.startsWith(".paws/opencode-"));
   if (opencode) {
     const auth = JSON.parse(Buffer.from(opencode.data, "base64").toString());
     if (auth.type !== "oauth" || auth.refresh !== "") return null;

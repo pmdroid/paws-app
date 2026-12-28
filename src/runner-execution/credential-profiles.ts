@@ -1,5 +1,5 @@
+import { openCodeRunner } from "../plugins";
 import {
-  GOOGLE_AI_PLAN_CREDENTIAL_FILE,
   legacyAgent,
   RUNNER_AGENT_CREDENTIAL_FILES,
   type RunnerAgentCredentialFiles,
@@ -20,10 +20,9 @@ const codexCredentials = Object.freeze({
   key: ".paws/api-key.json",
 });
 
-export const openCodeCredentials = Object.freeze({
+const openCodeCredentials = Object.freeze({
   id: "opencode",
-  stored: ".paws/opencode-credential.json",
-  googlePlan: GOOGLE_AI_PLAN_CREDENTIAL_FILE,
+  stored: openCodeRunner.storedFile,
   key: ".paws/api-key.json",
 });
 
@@ -32,14 +31,20 @@ const profiles = [claudeCredentials, codexCredentials, openCodeCredentials] as c
 // Security: A package can select only its own reserved ID. External providers use the separate access-only file.
 export function runnerCredentialProfile(agent: string) {
   if (!legacyAgent(agent)) throw new Error("Unknown runner credential profile");
-  const files = RUNNER_AGENT_CREDENTIAL_FILES[agent];
+  const known = RUNNER_AGENT_CREDENTIAL_FILES[agent];
+  const files =
+    agent === "opencode" ? [...new Set([...known, ...openCodeRunner.signInFiles])] : known;
   const profile = profiles.find((entry) => entry.id === agent)!;
   // Invariant: An account holds one of these at a time. The order says which one wins.
   const modes: readonly string[] =
     profile.id === "claude"
       ? [profile.oauth, profile.key, profile.stored]
       : profile.id === "opencode"
-        ? [profile.googlePlan, profile.key, profile.stored]
+        ? [
+            ...openCodeRunner.signInFiles.filter((path) => path !== profile.stored),
+            profile.key,
+            profile.stored,
+          ]
         : [profile.key, profile.stored];
   return {
     id: agent,

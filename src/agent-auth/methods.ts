@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { agentCredentialAuth, GOOGLE_AI_PLAN_FILE, readAgentCredentialSteps } from "../credentials";
+import { agentCredentialAuth, readAgentCredentialSteps } from "../credentials";
 import {
   accountsWithoutMethodSteps,
   agentAccountSignInMethodSteps,
@@ -12,13 +12,13 @@ import { legacyAgent, RUNNER_AGENT_CREDENTIAL_FILES } from "../runner-protocol";
 
 const Paths = z.array(z.object({ path: z.string() })).min(1);
 
-export function googlePlan(providers: readonly AgentProvider[]) {
-  for (const provider of providers) {
-    const method = provider.signIns.find((m) => m.id === "google-ai-plan");
-    if (method?.kind === "browser" && method.billing === "subscription")
-      return { agent: provider.definition.name, method };
-  }
-  return undefined;
+export function browserSignIns(providers: readonly AgentProvider[]) {
+  return new Map(
+    providers.flatMap(({ definition, signIns }) => {
+      const method = signIns.find((m) => m.kind === "browser");
+      return method ? [[definition.name, method] as const] : [];
+    }),
+  );
 }
 
 /* Invariant: Credentials stored before sign-in methods had names. The names are stored too, so they never change, and they don't depend on an installed plugin. */
@@ -26,7 +26,6 @@ const SUBSCRIPTIONS: Readonly<Record<string, string>> = {
   ".claude/paws-oauth.json": "setup-token",
   ".codex/auth.json": "device",
   ".paws/opencode-credential.json": "device",
-  [GOOGLE_AI_PLAN_FILE]: "google-ai-plan",
 };
 
 export function legacySignInMethod(agent: string, files: { path: string }[]) {

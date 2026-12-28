@@ -59,7 +59,7 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
       groupPluginChecks({ rows: [], plugins: runningPlugins(installed.starts) }).map(
         ({ detail }) => detail,
       ),
-    ).toEqual(AGENTS.map(() => "Version 1.2.0 is running."));
+    ).toEqual(["1.2.0", "1.2.0", "1.3.0"].map((version) => `Version ${version} is running.`));
     expect(started.agentProviders.map(({ program }) => program?.agent).toSorted()).toEqual([
       ...AGENTS,
     ]);

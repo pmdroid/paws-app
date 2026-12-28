@@ -25,7 +25,10 @@ export {
   type ExporterSet,
 } from "../packages/plugin-opentelemetry/src/plugin";
 export { checkClaudeToken } from "../packages/plugin-claude/src/plugin";
-export { createGoogleAiPlanProvider } from "../packages/plugin-opencode/src/google-ai-plan";
+export {
+  createGoogleAiPlanProvider,
+  GOOGLE_AI_PLAN_MODELS,
+} from "../packages/plugin-opencode/src/google-ai-plan";
 export { createClaudeProvider, createCodexProvider, createOpencodeProvider };
 
 /* Why: Claude, Codex and OpenCode as Paws runs them once their packages are installed. */

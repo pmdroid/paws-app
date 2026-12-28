@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { createSignInPolicy } from "../src/agent-auth";
+import { createSignInFacts } from "../src/agent-auth";
 import { createFakeAgentProvider } from "../src/plugins";
 import { eq } from "drizzle-orm";
 import { JOB_KIND, USAGE_LIMIT_RETRY_MS } from "../src/core";
@@ -64,20 +64,23 @@ async function accounts(db: Db) {
 const observe = (db: Db, observation: AccountObservation) =>
   db.transaction((q) => recordAccountObservationSteps(q, observation));
 
-test("an installed policy chooses the stored method and fails closed on missing methods", () => {
+test("Paws knows only the sign-ins of installed agents", () => {
   let on = true;
   const provider = createFakeAgentProvider();
-  const policy = createSignInPolicy((name) =>
+  const facts = createSignInFacts((name) =>
     name === "sample-agent" ? (on ? provider : undefined) : ownAgent(name),
   );
-  expect(policy("sample-agent", "plan", "subscription")?.renewable).toBe(false);
-  expect(policy("sample-agent", "unknown", "subscription")).toBeUndefined();
-  expect(policy("sample-agent", "plan", "api_key")).toBeUndefined();
-  expect(policy("opencode", null, "subscription")).toBeUndefined();
+  const fact = (agent: string, id: string) => facts(agent)?.find((signIn) => signIn.id === id);
+  expect(fact("sample-agent", "plan")).toMatchObject({ billing: "subscription", renewable: false });
+  expect(fact("sample-agent", "unknown")).toBeUndefined();
   on = false;
-  expect(policy("sample-agent", "plan", "subscription")).toBeUndefined();
-  expect(policy("codex", null, "subscription")?.renewable).toBe(true);
-  expect(policy("opencode", "google-ai-plan", "subscription")?.quotaRecheckMs).toBe(86_400_000);
+  expect(facts("sample-agent")).toBeUndefined();
+  expect(fact("codex", "device")?.renewable).toBe(true);
+  expect(fact("opencode", "google-ai-plan")).toMatchObject({
+    label: "Google AI plan",
+    neededSetting: "googleAiPlan",
+    quotaRecheckMs: 86_400_000,
+  });
 });
 
 describePglite((connect) => {
@@ -96,7 +99,7 @@ describePglite((connect) => {
       handle.db.orm,
       undefined,
       undefined,
-      createSignInPolicy(() => undefined),
+      createSignInFacts(() => undefined),
     );
     await accounts(db);
     await db.transaction(function* (q) {

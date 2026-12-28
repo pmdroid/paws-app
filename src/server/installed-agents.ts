@@ -26,6 +26,7 @@ function installedAgentView(provider: AgentProvider): InstalledAgent {
       billing: method.billing,
       ...(method.kind === "api-key" ? { vendor: method.vendor } : {}),
       ...(method.kind === "token" ? { help: method.help } : {}),
+      ...(method.kind === "browser" ? { label: method.label, notice: method.notice } : {}),
     })),
     ...(models ? { models } : {}),
     supports: {

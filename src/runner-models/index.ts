@@ -48,17 +48,12 @@ import {
   openRouterModel,
   PlacementUnavailableError,
   resolveRunnerAccountSteps,
+  signInsForModel,
   type RunnerPlacement,
 } from "../runner-placement";
 import { MODELS_DEV_URL } from "../core";
 import { versionedModel, type AgentProfile } from "../config";
-import {
-  GOOGLE_AI_PLAN_MODELS,
-  RunnerHealthResultSchema,
-  catalogModelId,
-  googleAiPlanModel,
-  labelModels,
-} from "../runner-protocol";
+import { RunnerHealthResultSchema, catalogModelId, labelModels } from "../runner-protocol";
 import type { z } from "zod";
 import {
   OPENROUTER_MODELS_URL,
@@ -147,7 +142,7 @@ export function* repositoryProfileSteps(
     if (model === null && effort === undefined) return profile;
     if (
       model !== null &&
-      (openRouterModel(agent, model) || googleAiPlanModel(model)) &&
+      (openRouterModel(agent, model) || signInsForModel(q, agent, model).length > 0) &&
       effort === undefined
     ) {
       return (yield* preview(q, { ...request, profile: { agent, model } })).length
@@ -505,20 +500,25 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
     };
     const catalogs: AgentModelCatalog[] = [];
     const apiKey = openRouter.length > 0 && apiKeyAccountSteps;
-    const plan = (yield* payerAccountsSteps(q, principal)).some(
-      (account) =>
-        account.signInMethod === "google-ai-plan" && account.enabled && account.credential,
+    const signedIn = (yield* payerAccountsSteps(q, principal)).filter(
+      (account) => account.enabled && account.credential,
     );
-    const routed = [
-      ...(apiKey && (yield* apiKey(q, principal, "opencode")) ? openRouter : []),
-      ...(plan ? GOOGLE_AI_PLAN_MODELS.map((id) => ({ id, name: id, longContext: false })) : []),
-    ].map((model) => ({ ...model, efforts: null, defaultEffort: null }));
+    const signInModels = (agent: string) =>
+      (q.signIns?.(agent) ?? [])
+        .filter(({ id }) => signedIn.some((a) => a.agent === agent && a.signIn?.id === id))
+        .flatMap(({ models = [] }) => models);
+    const routed = apiKey && (yield* apiKey(q, principal, "opencode")) ? openRouter : [];
+    const more = (agent: string) =>
+      [
+        ...(agent === "opencode" ? routed : []),
+        ...signInModels(agent).map((id) => ({ id, name: id, longContext: false })),
+      ].map((model) => ({ ...model, efforts: null, defaultEffort: null }));
     for (const agent of IMPLEMENTERS) {
       const header = newest.get(`${agent}\n`);
       if (!header) {
         if (agent === "opencode") {
           const empty = { efforts: [], defaultModel: null, updatedAt: openRouterAt };
-          if (routed.length) catalogs.push({ agent, ...empty, models: routed });
+          if (more(agent).length) catalogs.push({ agent, ...empty, models: [] });
           continue;
         }
         const choices = (ids: string[]) => ids.map((id) => ({ id, name: id }));
@@ -559,10 +559,9 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
             ...(current(id)?.fast === undefined ? {} : { fast: current(id)!.fast }),
           })),
       });
-      const listed = catalogs.at(-1)!.models;
-      if (agent === "opencode")
-        listed.push(...routed.filter(({ id }) => !listed.some((model) => model.id === id)));
     }
+    for (const { agent, models } of catalogs)
+      models.push(...more(agent).filter(({ id }) => !models.some((model) => model.id === id)));
     catalogsByPrincipal.set(key, catalogs);
     return catalogs;
   }

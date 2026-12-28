@@ -1,7 +1,7 @@
 import { checkoutInputs, targetEnvironments } from "./secrets";
 import { AgentExitUnconfirmed } from "../process";
 import { accountSafeEvent } from "./account-events";
-import { sessionFor, type AgentSessionSupport } from "../plugins";
+import { openCodeRunner, sessionFor, type AgentSessionSupport } from "../plugins";
 import {
   FULL,
   prepareOpenCodeExecution,
@@ -72,15 +72,6 @@ import { hostname } from "node:os";
 import { dirname, join, isAbsolute } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { missingToolchainQuestion } from "./toolchain";
-import {
-  followOpenCodeRenewals,
-  googleAiPlanAllowance,
-  googleAiPlanModel,
-  migrateOpenCodeDatabase,
-  placeOpenCodeCredential,
-  readOpenCodeVersion,
-  usesGoogleAiPlan,
-} from "./opencode-credential";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   createUpdateLimiter,
@@ -1302,7 +1293,7 @@ export async function executeRunnerCommand(
   const codexFailure = new Error("Codex sign-in cleanup could not be verified");
   const openCodeFailure = new Error("OpenCode sign-in cleanup could not be verified");
   let stopFollowing: (() => void) | undefined;
-  const googlePlan = !!binding && usesGoogleAiPlan(home, binding.agent);
+  const openCodeTurn = binding?.agent === "opencode" ? openCodeRunner.turn(home) : null;
   const removeSignIn = () => {
     stopFollowing?.();
     stopFollowing = undefined;
@@ -2079,15 +2070,15 @@ export async function executeRunnerCommand(
     }
     if (temporary && !temporary.hasRoom()) throw new Error(FULL);
     if (!options.preserveStalled) {
-      const placed = await placeOpenCodeCredential(
+      const placed = await openCodeRunner.place(
         home,
         binding.agent,
-        () => migrateOpenCodeDatabase(openCodeProgram(), home, agentEnv),
-        () => readOpenCodeVersion(openCodeProgram(), temporary ? agentEnv : undefined),
+        () => openCodeRunner.migrate(openCodeProgram(), home, agentEnv),
+        () => openCodeRunner.readVersion(openCodeProgram(), temporary ? agentEnv : undefined),
         temporary?.directory,
       );
-      if (placed !== null || googlePlan)
-        stopFollowing = followOpenCodeRenewals(home, temporary?.directory ?? home, (error) =>
+      if (placed)
+        stopFollowing = openCodeRunner.followRenewals(home, temporary?.directory ?? home, (error) =>
           journalCaught(error, "runner-worker.followOpenCodeRenewals", null),
         );
     }
@@ -2185,16 +2176,11 @@ export async function executeRunnerCommand(
       profile:
         command.type === "login_check"
           ? { agent: requireRunnerAgent(command.agent), model: null }
-          : googlePlan
-            ? {
-                ...command.profile,
-                agent: requireRunnerAgent(command.profile.agent),
-                model: googleAiPlanModel(command.profile.model),
-              }
-            : {
-                ...command.profile,
-                agent: provider ? "codex" : requireRunnerAgent(command.profile.agent),
-              },
+          : {
+              ...command.profile,
+              agent: provider ? "codex" : requireRunnerAgent(command.profile.agent),
+              ...(openCodeTurn ? { model: openCodeTurn.model(command.profile.model) } : {}),
+            },
       role: command.type === "review" ? "reviewer" : "implementer",
       readOnly: command.type !== "run" && !probeWrite,
       checkpoint: command.type === "run" && command.checkpoint !== false,
@@ -3177,7 +3163,7 @@ export async function executeRunnerCommand(
               : "other",
       };
     }
-    const allowance = googlePlan ? googleAiPlanAllowance(run.errorMessage, Date.now()) : null;
+    const allowance = openCodeTurn?.spentLimit(run.errorMessage, Date.now());
     if (allowance) agentLimits = [allowance];
     if (agentLimits.length) result.run = { ...result.run, agentLimits };
     if (tokens > 0) result.run = { ...result.run, tokens };

@@ -7,4 +7,5 @@ export default [
   "worktree-checkout",
   "closeout-spec",
   "runner-protocol",
+  "plugins",
 ];

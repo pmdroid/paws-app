@@ -7,12 +7,15 @@ test("a repository without an agents section has no repository reviewer", () => 
   expect(resolveRepositorySettings(file).agents).toEqual({ reviewer: null });
 });
 
-test("agents.google_ai_plan accepts only a boolean", () => {
-  const file = parseRepositoryConfig("version: 1\nagents: { google_ai_plan: false }");
-  expect(file).toEqual({ vm: { packages: [] }, agents: { google_ai_plan: false } });
-  expect(parseRepositoryConfig("version: 1\nagents: { google_ai_plan: no }").error).toBe(
-    "`.agents/paws.yaml` is invalid: /agents/google_ai_plan must be boolean",
+test("the removed agents.google_ai_plan names its new place, whatever its value", () => {
+  for (const value of ["true", "false", "no"])
+    expect(parseRepositoryConfig(`version: 1\nagents: { google_ai_plan: ${value} }`).error).toBe(
+      "`.agents/paws.yaml` is invalid: replace agents.google_ai_plan with plugins.agent-provider:opencode.googleAiPlan.",
+    );
+  const moved = parseRepositoryConfig(
+    "version: 1\nplugins: { agent-provider:opencode: { googleAiPlan: false } }",
   );
+  expect(moved).toEqual({ vm: { packages: [] } });
 });
 
 const rule = (extra = "") =>
@@ -66,9 +69,6 @@ test("agents.routing parses with camelCased keys and review defaulting to full",
     },
   });
   expect(routing(rule(", review: none")).agents?.routing?.[0]?.review).toBe("none");
-  expect(parseRepositoryConfig("version: 1\nagents: { google_ai_plan: true }").agents).toEqual({
-    google_ai_plan: true,
-  });
 });
 
 test("an invalid agents.routing rule invalidates the file with its path", () => {

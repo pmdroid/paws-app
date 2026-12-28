@@ -287,7 +287,13 @@ When Paws starts a run, it compares the task's scope estimate with the rules in 
 
 A rule's optional `review` is `full` (the default), `security` or `none`. Only `security` changes Closeout today. For a routed run whose implementer came from the rule, Closeout skips the `independent-review` item when the head still fits the rule (its files, limits and high-risk paths) and another review item in the policy runs on the head, such as a security review. A head that has grown past the rule gets the full review. Once Paws restarts the item on its unrouted profile, later checks get the full review again. `full` and `none` currently get the full review.
 
-Set `agents.google_ai_plan: false` to keep the repository's work off OpenCode accounts signed in with a Google AI plan. Google logs prompts, code and responses on these accounts. Paws then never places the repository's items on such an account, even when it is the only free one. When the key is omitted, these accounts are allowed.
+The OpenCode plugin's `googleAiPlan` setting keeps the repository's work off OpenCode accounts signed in with a Google AI plan. Google logs prompts, code and responses on these accounts. With `false`, Paws never places the repository's items on such an account, even when it is the only free one. Without it, the workspace's plugin setting decides, and these accounts are allowed by default.
+
+```yaml
+plugins:
+  agent-provider:opencode:
+    googleAiPlan: false
+```
 
 The optional `merge` section describes how the repository merges. Paws reads it from `main` for publication, merge and scheduling decisions.
 

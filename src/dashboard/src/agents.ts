@@ -8,6 +8,8 @@ type AgentSignInView = {
   billing: "subscription" | "api_key";
   vendor?: string;
   help?: string;
+  label?: string;
+  notice?: { text: string; url: string };
 };
 
 export type InstalledAgent = {
