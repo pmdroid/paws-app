@@ -145,7 +145,7 @@ import {
   type RunnerEvent,
   type RunnerProfile,
   type RunnerResult,
-  StoredRunnerCommandSchema,
+  RunnerCommandSchema,
   savedRunnerCommand,
 } from "../runner-protocol";
 
@@ -850,9 +850,7 @@ export function createRemoteAgentRunner(options: {
     if (!runId) return undefined;
     const row = await store.run((q) => attachableRunnerWorkCommandSteps(q, runId, now()));
     if (!row) return undefined;
-    const command = StoredRunnerCommandSchema.parse(
-      savedRunnerCommand(row.envelope),
-    ) as WorkCommand;
+    const command = RunnerCommandSchema.parse(savedRunnerCommand(row.envelope)) as WorkCommand;
     const sameCloseout =
       command.type === "checks"
         ? checksMatch?.(command) === true
