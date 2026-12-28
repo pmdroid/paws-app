@@ -105,10 +105,10 @@ async function addMachine(
   closers: Closers,
 ) {
   const accounts = "/api/runners/agent-accounts";
-  const account = await send(accounts, { agent: "sample-agent", label: "Sample" });
+  const account = await send(accounts, { agent: "sample-agent" });
   await send(`${accounts}/${account.id}/token`, { token: "sample" }, "PUT");
   // Why: Paws wants a signed-in reviewer before any code work, also where no review is asked.
-  const reviewer = await send(accounts, { agent: "claude", label: "Reviewer" });
+  const reviewer = await send(accounts, { agent: "claude" });
   await send(`${accounts}/${reviewer.id}/token`, { token: "sk-ant-oat01-fixture" }, "PUT");
   const offered = await send("/api/runners/enrollments", {
     ...{ name: "Home server", kind: "vm_host" },

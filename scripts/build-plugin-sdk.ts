@@ -12,6 +12,7 @@ const TYPES = [
   "api",
   "agent-api",
   "inference-api",
+  "option-text",
   "maker-provider",
   "extensions",
   "connected-app",

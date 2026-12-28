@@ -160,7 +160,7 @@ export async function addVmHost(
 ) {
   const { send, session, request } = paws;
   const accounts = "/api/runners/agent-accounts";
-  const account = await send(accounts, { agent: "claude", label: "Claude" });
+  const account = await send(accounts, { agent: "claude" });
   await send(`${accounts}/${account.id}/token`, { token: input.signIn }, "PUT");
   const offered = await send("/api/runners/enrollments", {
     name: "Home server",

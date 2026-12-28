@@ -196,7 +196,7 @@ function accountPanel(account: CentralAccount, view: AccountsView, busy: string)
     ? settingsRow({ label: "Sign-in" }, `${buttons(button("sign-out", "Sign out"))}${status}`)
     : "";
   const again =
-    agent && account.credential
+    agent && account.credential && account.enabled !== false
       ? agent.signIns
           .filter(({ kind }) => kind !== "browser")
           .map((method) =>
@@ -432,8 +432,8 @@ export function createAgentAccountSettings(): {
       journalCaught(error, "agent-account-settings.run", null);
       const message = error instanceof Error ? error.message : "Try again.";
       const status = (error as { status?: number }).status;
-      // Why: The account can already exist, from another tab for example. The list then shows it, so the next try uses it.
-      if (status === 409)
+      // Why: Another tab can have added or removed the account. The list then shows it as it is, so the next try works.
+      if (status === 404 || status === 409)
         await load().catch((failed) =>
           journalCaught(failed, "agent-account-settings.run.load", null),
         );
@@ -516,10 +516,11 @@ export function createAgentAccountSettings(): {
         "Starting sign-in…",
         async () => {
           const account = await accountFor(agent, id);
-          view.browser = { id: account, url: null };
           const added = view.accounts?.find((entry) => entry.id === account);
           const terms = added && signInOf(added, view, "browser")?.notice;
-          if (!terms || added.noticeAccepted) await browserStart(account);
+          const asks = Boolean(terms && !added?.noticeAccepted);
+          view.browser = asks ? { id: account, url: null } : null;
+          if (!asks) await browserStart(account);
         },
         id,
       );

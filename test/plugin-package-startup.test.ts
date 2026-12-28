@@ -232,7 +232,11 @@ test("each broken plugin is left out with its reason, and the others start", asy
 
 test("an inference provider starts only with every part and an address that is safe for keys", async () => {
   const { db, start } = await fixture();
-  const add = (id: string, endpoints: string, parts = "async checkKey() {}, async models() {}") =>
+  const keyText = (url: string) =>
+    `key: { label: "Key", description: "Billed per use.", link: { label: "Get one", url: "${url}" } }`;
+  const text = keyText("https://acme.test/keys");
+  const calls = "async checkKey() {}, async models() {}";
+  const add = (id: string, endpoints: string, parts = `${text}, ${calls}`) =>
     store(
       db,
       `export default () => ({
@@ -245,8 +249,10 @@ test("an inference provider starts only with every part and an address that is s
   const address = (value: string) => JSON.stringify({ "openai-chat": value });
   const https = address("https://models.acme.test/v1");
   await add("good", https);
-  await add("no-check", https, "async models() {}");
-  await add("no-models", https, "async checkKey() {}");
+  await add("no-check", https, `${text}, async models() {}`);
+  await add("no-models", https, `${text}, async checkKey() {}`);
+  await add("no-text", https, calls);
+  await add("plain-link", https, `${keyText("http://acme.test/keys")}, ${calls}`);
   await add("no-address", "{}");
   await add("other-format", '{ grpc: "https://models.acme.test" }');
   const unsafe = {
@@ -264,6 +270,8 @@ test("an inference provider starts only with every part and an address that is s
   const problem = (id: string) => stateOf(installed, id, "1.0.0").problem;
   expect(problem("no-check")).toBe("The plugin is incomplete. Missing: checkKey.");
   expect(problem("no-models")).toBe("The plugin is incomplete. Missing: models.");
+  expect(problem("no-text")).toBe("The plugin is incomplete. Missing: key.");
+  expect(problem("plain-link")).toContain("The provider's key");
   expect(problem("no-address")).toBe("The provider names no address.");
   expect(problem("other-format")).toBe("The provider names a format that Paws doesn't know: grpc.");
   for (const id of Object.keys(unsafe))
@@ -435,7 +443,7 @@ test("Paws starts with an installed agent package", async () => {
     };
     // Why: The agent's own rows say what Paws holds for it, here no account yet.
     expect(checks.find(({ name }) => name === "claude-accounts")).toMatchObject({
-      detail: "no Claude account yet; work that names Claude waits until one is added",
+      detail: "no Claude account yet; work that names Claude waits until a member signs in",
       plugin: { id: "agent-provider:claude", version: "1.2.0" },
     });
   } finally {
