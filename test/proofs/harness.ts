@@ -651,7 +651,7 @@ export type Proof = {
   ownerHasRunner?: OrchestratorOptions["ownerHasRunner"];
   runnerSetup?: (
     db: Db,
-  ) => Pick<OrchestratorOptions, "runnerSetupNeed" | "eligibleRunner" | "issueVm">;
+  ) => Pick<OrchestratorOptions, "runnerSetupNeed" | "eligibleRunner" | "issueVm" | "itemRunners">;
   gitFault?: (args: string[], itemState: string | null) => string | null;
   agent(input: LaunchInput): FakeStep[];
   agentOptions?(input: LaunchInput): Partial<FakeScript>;

@@ -10,6 +10,7 @@ import { ACME, type Proof } from "./harness";
 
 const origin = "https://paws.example";
 const line = `You haven't signed in a Codex account in Paws yet. Add one in Settings › Agent accounts: ${origin}/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.`;
+let runnerId = "";
 export default {
   covers: [
     "src/{db/agent-accounts.ts,runner-placement/eligible.ts,loop/orchestrator.ts,scheduler/scheduler.ts,account-management/**}",
@@ -26,6 +27,12 @@ export default {
   runnerSetup: (db) => ({
     runnerSetupNeed: (itemId, agent, now) =>
       db.run((q) => placement.itemOwnerRunnerSetupNeedSteps(q, { itemId, agent, now })),
+    itemRunners: (_q, _itemId, { agent }) =>
+      data.syncSteps(() => ({
+        repository: "acme/widgets",
+        agent,
+        runners: runnerId ? [{ id: runnerId, name: "a", rejection: null, hostConfig: null }] : [],
+      })),
     eligibleRunner: async () => null,
     issueVm: (_q, _itemId, _now, options) =>
       data.syncSteps(() => (options?.create === false ? { prepare: true } : null)),
@@ -33,7 +40,8 @@ export default {
   async run(proof) {
     const db = proof.store;
     const pawsRoot = process.env.PAWS_HOME!;
-    const { workspace, userId } = await workspaceWithRunners(db, ACME.repository);
+    const { workspace, userId, pair } = await workspaceWithRunners(db, ACME.repository);
+    runnerId = await pair("a", 1, null);
     const principal = {
       workspaceId: workspace.id,
       userId,

@@ -49,7 +49,9 @@ import {
 import { CI_TEST_SHARDS } from "../src/loop/candidate-ci";
 import { itemPathId, type AgentLaunch } from "../src/loop";
 import { taskBranchKey } from "../src/loop/sources";
+import { parseRepositoryConfig } from "../src/repository-config";
 import { githubClient } from "./e2e-harness";
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { workspaceAdmission } from "./fake-workspace";
 import { seed as seedRows } from "./pglite-fixtures";
 import { cloneRunner, runnerCheckout } from "./helpers";
@@ -84,6 +86,7 @@ function instance(input: {
   publicationGitExec?: GitExec;
   ciRuns?: FakeCiRun[];
   cancelFirstCiRun?: boolean;
+  readRepositoryConfig?: typeof fixtureRepositoryConfig;
 }) {
   const pawsRoot = path.join(input.root, input.name);
   const home = path.join(input.root, `${input.name}-home`);
@@ -220,6 +223,7 @@ function instance(input: {
     remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
     ciRecheckWait: { pollMs: 10, maxWaitMs: 50 },
     ...(input.journal ? { journal: input.journal } : {}),
+    ...(input.readRepositoryConfig ? { readRepositoryConfig: input.readRepositoryConfig } : {}),
     ...(input.publicationGitExec ? { publicationGitExec: input.publicationGitExec } : {}),
   });
   const flush = async () => {
@@ -383,15 +387,16 @@ test("verification keeps the runner checkpoint's main", async () => {
   }
 }, 120_000);
 
-test.each(["missing", "invalid"])(
+test.each(["missing", "invalid since the start"])(
   "a runner-backed candidate runs test on the runner when the setting is %s",
   async (setting) => {
     const root = await mkdtemp(path.join(tmpdir(), "paws-runner-test-"));
     const marker = path.join(root, "check-ran");
-    const bare = await originWithPolicy(root, marker, true, setting === "invalid" ? "local" : null);
+    const bare = await originWithPolicy(root, marker, true, false);
     const shared = await pgliteDb();
     const checksRuns: string[] = [];
     const journal: string[] = [];
+    let invalid = false;
     const a = instance({
       root,
       name: "a",
@@ -399,11 +404,16 @@ test.each(["missing", "invalid"])(
       shared,
       checksRuns,
       journal: (line) => journal.push(line),
+      readRepositoryConfig: async (mirror, commit) =>
+        invalid
+          ? parseRepositoryConfig("version: 1\ncloseout: { test: local }\n")
+          : fixtureRepositoryConfig(mirror, commit),
     });
     try {
       await a.orchestrator.startIssue();
       const turn = a.jobs.tick();
       await attachRunnerLease(a.db);
+      invalid = setting !== "missing";
       await turn;
       await a.flush();
 
@@ -419,9 +429,7 @@ test.each(["missing", "invalid"])(
       expect(journal.filter((line) => line.includes("test runs on the runner"))).toEqual([
         "item ACME-7 test runs on the runner for acme/app",
       ]);
-      expect(journal.some((line) => line.includes("is invalid: /closeout/test"))).toBe(
-        setting === "invalid",
-      );
+      expect(journal.some((line) => line.includes("is invalid: /closeout/test"))).toBe(invalid);
       expect(await askedQuestions(a.db)).toHaveLength(0);
     } finally {
       await a.orchestrator.shutdown();
@@ -651,7 +659,7 @@ async function originWithPolicy(
   root: string,
   checkMark: string,
   ci = false,
-  testMode: string | null = ci ? "ci" : null,
+  testInCi = ci,
 ): Promise<string> {
   const bare = path.join(root, "origin.git");
   const seed = path.join(root, "seed");
@@ -685,7 +693,7 @@ async function originWithPolicy(
     path.join(seed, ".agents", "paws.yaml"),
     [
       "version: 1",
-      ...(testMode === null ? [] : [`closeout: { test: ${testMode} }`]),
+      ...(testInCi ? ["closeout: { test: ci }"] : []),
       "probes:",
       "  - id: api-contract",
       "    summary: No removed field or route.",

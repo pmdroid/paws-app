@@ -178,8 +178,13 @@ export default {
         },
         ownerHasRunner: (q, itemId, agent, at) =>
           itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now: at }),
-        itemRunners: (q, itemId, profile, at, repository) =>
-          itemRunnerVerdictsOutcomeSteps(q, store, { itemId, ...profile, now: at, repository }),
+        itemRunners: (q, itemId, profile, at, target) =>
+          itemRunnerVerdictsOutcomeSteps(q, store, {
+            itemId,
+            ...profile,
+            now: at,
+            repository: target,
+          }),
         eligibleRunner: async () => null,
         issueVm: function* (q, itemId, at, options) {
           const scope = yield* itemOwnerScopeSteps(q, itemId);
