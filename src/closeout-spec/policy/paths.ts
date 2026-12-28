@@ -1,3 +1,5 @@
+import { posix } from "node:path";
+
 const SLUG = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
 export function isSlug(value: string): boolean {
@@ -18,6 +20,11 @@ export function repoPath(value: string): string | undefined {
     if (segment.length === 0 || segment === "." || segment === "..") return undefined;
   }
   return value;
+}
+
+export function insideDir(dir: string, path: string): boolean {
+  const normal = posix.normalize(path).replace(/\/+$/, "");
+  return normal === dir || normal.startsWith(`${dir}/`);
 }
 
 export function checkPathPattern(pattern: string): string | undefined {
@@ -66,6 +73,18 @@ export function anyPathMatches(
   );
 }
 
+/* Invariant: True only when every path that `inner` matches is also matched by `outer`. It can miss an unusual overlap, never allow a wider pattern. A trailing slash counts as a trailing two-star segment, so only a file named like the folder itself can differ. */
+export function patternCovers(outer: string, inner: string): boolean {
+  const segments = (pattern: string) => pattern.replace(/\/$/, "/**").split("/");
+  return matchSegments(segments(outer), segments(inner), segmentCovers);
+}
+
+function segmentCovers(outer: string, inner: string): boolean {
+  if (outer === inner) return true;
+  if (inner === "**" || (outer.includes("?") && inner.includes("*"))) return false;
+  return segmentMatch(outer, inner);
+}
+
 function drivePrefix(pattern: string): boolean {
   if (pattern.length < 2) return false;
   const first = pattern.charCodeAt(0);
@@ -73,7 +92,11 @@ function drivePrefix(pattern: string): boolean {
   return letter && pattern.charCodeAt(1) === 58;
 }
 
-function matchSegments(pattern: readonly string[], path: readonly string[]): boolean {
+function matchSegments(
+  pattern: readonly string[],
+  path: readonly string[],
+  matches = segmentMatch,
+): boolean {
   let patternIndex = 0;
   let pathIndex = 0;
   let starPattern: number | undefined;
@@ -91,7 +114,7 @@ function matchSegments(pattern: readonly string[], path: readonly string[]): boo
       patternIndex < pattern.length &&
       patternSegment !== undefined &&
       pathSegment !== undefined &&
-      segmentMatch(patternSegment, pathSegment)
+      matches(patternSegment, pathSegment)
     ) {
       patternIndex += 1;
       pathIndex += 1;
@@ -119,6 +142,12 @@ function segmentMatch(pattern: string, text: string): boolean {
   while (textIndex < textChars.length) {
     const patternChar = patternChars[patternIndex];
     const textChar = textChars[textIndex];
+    if (patternIndex < patternChars.length && patternChar === "*") {
+      star = patternIndex;
+      starText = textIndex;
+      patternIndex += 1;
+      continue;
+    }
     if (
       patternIndex < patternChars.length &&
       patternChar !== undefined &&
@@ -127,12 +156,6 @@ function segmentMatch(pattern: string, text: string): boolean {
     ) {
       patternIndex += 1;
       textIndex += 1;
-      continue;
-    }
-    if (patternIndex < patternChars.length && patternChar === "*") {
-      star = patternIndex;
-      starText = textIndex;
-      patternIndex += 1;
       continue;
     }
     if (star === undefined) return false;

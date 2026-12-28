@@ -353,17 +353,12 @@ function insideRoot(path: string): boolean {
   return !path.startsWith("/") && normal !== ".." && !normal.startsWith("../");
 }
 
-function decodeDir(id: string, dir: string): string {
+function decodeDir(owner: string, dir: string): string {
   if (!insideRoot(dir) || dir === "." || dir.endsWith("/") || posix.normalize(dir) !== dir)
     throw new Error(
-      `item ${id}: dir ${dir} must be a normalized path inside the repository, such as apps/web`,
+      `${owner}: dir ${dir} must be a normalized path inside the repository, such as apps/web`,
     );
   return dir;
-}
-
-function inside(dir: string, path: string): boolean {
-  const normal = posix.normalize(path).replace(/\/+$/, "");
-  return normal === dir || normal.startsWith(`${dir}/`);
 }
 
 function decodeSelect(item: PolicyCommand, value: unknown): TestSelect {
@@ -412,7 +407,12 @@ function decodeImports(value: unknown): PolicyImport[] {
     if (!isRecord(entry) || typeof entry.path !== "string" || typeof entry.as !== "string") {
       throw new Error("document does not match the schema");
     }
-    return { path: entry.path, as: entry.as };
+    const decoded: PolicyImport = { path: entry.path, as: entry.as };
+    if (entry.paths !== undefined) decoded.paths = expectStrings(entry.paths);
+    if (entry.except !== undefined) decoded.except = expectStrings(entry.except);
+    if (entry.dir !== undefined)
+      decoded.dir = decodeDir(`import ${entry.as}`, expectString(entry.dir));
+    return decoded;
   });
 }
 
@@ -447,13 +447,7 @@ function decodeItem(value: unknown): PolicyItem {
       item.since = since;
     }
     if (value.select !== undefined) item.select = decodeSelect(item, value.select);
-    if (value.dir !== undefined) item.dir = decodeDir(value.id, expectString(value.dir));
-    const dir = item.dir;
-    const outside = dir && item.select?.package_roots?.find((root) => !inside(dir, root));
-    if (outside)
-      throw new Error(
-        `item ${value.id}: select.package_roots entry ${outside} is outside dir ${dir}`,
-      );
+    if (value.dir !== undefined) item.dir = decodeDir(`item ${value.id}`, expectString(value.dir));
     if (value.parallel !== undefined) item.parallel = value.parallel === true;
     if (value.fast !== undefined) item.fast = expectBoolean(value.fast);
     if (isRecord(value.resources))
