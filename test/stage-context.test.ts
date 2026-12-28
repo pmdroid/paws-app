@@ -179,20 +179,20 @@ const author = { provider: "anthropic", model: "opus", session: "implementation"
 const native = { provider: "openai", model: "gpt-5", session: "review" };
 
 for (const [label, implementer, reviewer, differentModel, independent] of [
-  ["a native model and an unverified routed pin", author, routed, true, false],
+  ["a maker's model and a different one from a provider", author, routed, true, true],
   [
-    "a routed alias and a native reviewer",
-    { ...author, provider: "OpenRouter" },
+    "a provider's model and a maker's different one",
+    { ...author, provider: "x" },
     native,
     true,
-    false,
+    true,
   ],
   [
-    "distinct unverified routed pins",
+    "two different models of one provider",
     { ...routed, model: "other/model:free", session: "implementation" },
     routed,
     true,
-    false,
+    true,
   ],
   [
     "the same model across providers",

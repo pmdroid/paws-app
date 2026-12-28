@@ -19,6 +19,8 @@ export const agentUsage = pgTable(
     repository: text(),
     agent: text().notNull(),
     model: text(),
+    // Why: The provider of the signed route. Empty when the agent reached its own maker.
+    provider: text(),
     accountId: text("account_id"),
     billing: text({ enum: ["included", "extra_usage", "pay_per_use"] }),
     sessionId: text("session_id"),

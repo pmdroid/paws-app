@@ -229,6 +229,14 @@ export function createRunnerHelpers(options: {
           agent: command.profile.agent,
           model: command.profile.model ?? null,
           identity: parsed.identity,
+          ...(command.account?.route
+            ? {
+                route: {
+                  provider: command.account.route.provider,
+                  model: command.account.route.model,
+                },
+              }
+            : {}),
           accountId: command.account?.accountId ?? null,
           observedAt: now(),
           agentLimits: parsed.agentLimits,

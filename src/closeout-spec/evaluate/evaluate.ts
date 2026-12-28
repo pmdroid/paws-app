@@ -1,4 +1,4 @@
-import { evidenceModel } from "../../core";
+import { evidenceModel, sameModel } from "../../core";
 import {
   SPEC_VERSION,
   STALE_POLICY_EVIDENCE,
@@ -713,7 +713,7 @@ export function reviewIndependenceFailure(
       !producer.provider.trim() ||
       !implementation ||
       !review ||
-      implementation === review
+      sameModel(implementation, review)
     )
       return "differentModel";
   }

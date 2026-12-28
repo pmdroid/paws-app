@@ -49,7 +49,7 @@ import {
   type Steps,
   lockAgentAccountSteps,
 } from "../db";
-import { apiKeyUsedUp, repositoryIdOf } from "../core";
+import { apiKeyUsedUp, repositoryIdOf, sameModel } from "../core";
 import type { RunnerCodingAgent } from "../runner-protocol";
 import type {
   EligibleRunner,
@@ -622,12 +622,14 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         }
         fit = resolved;
       }
+      const reviewing = input.profile?.model ?? runner.resolvedModel;
       // Invariant: Preparation must probe fresh identities; preflight compares them against each other.
       if (
         input.purpose !== "prepare" &&
         input.role === "reviewer" &&
         lastImplementation?.model &&
-        (input.profile?.model ?? runner.resolvedModel) === lastImplementation.model
+        reviewing &&
+        sameModel(reviewing, lastImplementation.model)
       ) {
         reject("reviewer model matches implementation model");
         continue;
@@ -825,7 +827,8 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       usage.purpose === "work" &&
       usage.role === "reviewer" &&
       model !== null &&
-      model === latestImplementation?.model;
+      !!latestImplementation?.model &&
+      sameModel(model, latestImplementation.model);
     yield* finishRunnerExecutionUsageSteps(q, {
       commandId: input.commandId,
       endedAt: input.finishedAt,
