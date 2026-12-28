@@ -54,7 +54,7 @@ import {
   type FakeMergeQueue,
 } from "../packages/plugin-github/src/github";
 
-import { LinearRateLimitError } from "../src/linear";
+import { LinearRateLimitError } from "../packages/plugin-linear/src/linear";
 
 import { findOpenQuestion } from "../src/questions";
 

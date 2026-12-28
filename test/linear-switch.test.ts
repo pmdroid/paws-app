@@ -7,7 +7,8 @@ import {
   syncCursor,
   type Db,
 } from "../src/db";
-import { createLinearWebhookRoute, isLinearSourceInstance } from "../src/linear";
+import { createSourceWebhookRoute } from "../src/source-wiring";
+import { receiver } from "./source-context";
 import { startWorkFromIssue } from "../src/work-start";
 import { sqlRows, sqlRun, tempStore } from "./pglite";
 
@@ -58,8 +59,9 @@ function route(
   plugin: (request: Request, workspaceId: string) => Promise<Response | null>,
   db?: Db,
 ) {
-  return createLinearWebhookRoute({
-    webhookSecrets: async () => [null, SECRET],
+  return createSourceWebhookRoute({
+    source: "linear",
+    receive: receiver(SECRET, NOW),
     workspaceFor: async (organizationId) => (organizationId === "org-1" ? "ws-1" : null),
     plugin,
     setCursor: async (name, cursorMs) => {
@@ -117,12 +119,6 @@ test("open work that the old Linear path started is named, and finished or plugi
             ('native', 'd-4', NULL, NULL, NULL, 'Native', 'running', 'paws/native', 3, 4)`,
   );
   expect(await db.run((q) => openOldPathLinearItemsSteps(q, 10))).toEqual(["PAS-1"]);
-});
-
-test("the Linear plugin's installs are named linear or linear-<id>", () => {
-  expect(isLinearSourceInstance("linear")).toBe(true);
-  expect(isLinearSourceInstance("linear-ab12cd34")).toBe(true);
-  expect(isLinearSourceInstance("github")).toBe(false);
 });
 
 test("a start request becomes started work with the issue as its source, once per key", async () => {

@@ -33,7 +33,7 @@ export default {
     "src/questions/**",
     "src/runner-worker/**",
     "src/runner-backend/**",
-    "src/linear/**",
+    "src/source-wiring/webhook.ts",
     "packages/plugin-linear/src/linear/**",
   ],
   summary:

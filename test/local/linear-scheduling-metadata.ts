@@ -1,8 +1,7 @@
-import "../linear-engine";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createLinearClient, createLinearTracker } from "../../src/linear";
+import { createLinearClient, createLinearTracker } from "../../packages/plugin-linear/src/linear";
 
 export async function probeLinearSchedulingMetadata(
   observe: (name: string, passed: boolean, observed: unknown) => void,

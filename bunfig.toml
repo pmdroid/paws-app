@@ -6,5 +6,4 @@ preload = [
   "./test/test-progress.ts",
   "./test/memory-settings.ts",
   "./test/base-ui-effects.ts",
-  "./test/linear-engine.ts",
 ]

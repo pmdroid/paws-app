@@ -1,4 +1,4 @@
-export type LinearSchedulingMetadata = {
+export type IssueSchedulingMetadata = {
   teamId?: string;
   projectId?: string | null;
   projectLeadId?: string | null;
@@ -8,7 +8,7 @@ export type LinearSchedulingMetadata = {
   labels?: string[];
 };
 
-export type LinearSubIssue = LinearSchedulingMetadata & {
+export type SubIssue = IssueSchedulingMetadata & {
   linearIssueId: string;
   identifier: string;
   title: string;
@@ -18,14 +18,14 @@ export type LinearSubIssue = LinearSchedulingMetadata & {
   url?: string | null;
 };
 
-export type EpicSnapshot = LinearSchedulingMetadata & {
+export type EpicSnapshot = IssueSchedulingMetadata & {
   linearIssueId: string;
   identifier: string;
   title: string;
   description: string | null;
   acceptanceCriteria?: string | null;
   stateType?: string | null;
-  subIssues: readonly LinearSubIssue[];
+  subIssues: readonly SubIssue[];
 };
 
 export type DependencyEdge = {

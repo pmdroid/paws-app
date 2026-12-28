@@ -14,7 +14,6 @@ import {
 } from "../db";
 import { startupProbeStartedSteps } from "../intake";
 import { journalCaught } from "../journal";
-import { FIRST_ACTIVITY_BODY } from "../linear";
 import type { ActivityOrigin } from "./activity";
 import { fixRoundFinishedSteps, fixRoundNoticeSteps } from "./fix-round-notice";
 import { questionSession } from "./item-reads";
@@ -44,7 +43,7 @@ export async function startPost(state: SessionActivityState, id: number): Promis
   await state.store.run((q) =>
     dropUnsentSessionActivitySteps(q, {
       orderingKey,
-      body: FIRST_ACTIVITY_BODY,
+      body: "Picked up this issue.",
       error: `Sent as outbox ${id}.`,
       now: state.now(),
     }),

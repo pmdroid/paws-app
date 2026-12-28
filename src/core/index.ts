@@ -68,8 +68,8 @@ export type {
 export type {
   DependencyEdge,
   EpicSnapshot,
-  LinearSchedulingMetadata,
-  LinearSubIssue,
+  IssueSchedulingMetadata,
+  SubIssue,
 } from "./issue-snapshot";
 export type {
   ActionDetails,
@@ -325,3 +325,4 @@ export type { VmCapacity, VmRate, VmSize, VmCatalogue, VmProviderCatalogue } fro
 export { branchForIssue, squashCommitMessage } from "./branch-names";
 export { cachedRepositoryPermission, type RepositoryPermission } from "./repository-permission";
 export { githubHttpsUrl, parseGitHubRemote } from "./repository-url";
+export { IssueSourceRateLimit, isIssueSourceRateLimit } from "./issue-source-rate-limit";

@@ -7,7 +7,7 @@ import {
   linearCaller,
   linearItem,
   LinearRateLimitError,
-} from "../src/linear";
+} from "../packages/plugin-linear/src/linear";
 import { transientRetryDelayMs } from "../src/core";
 
 const AUTH = {

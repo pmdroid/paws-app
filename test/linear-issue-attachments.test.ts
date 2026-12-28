@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { createLinearTracker } from "../src/linear";
-import type { IssueAttachment, LinearClient } from "../src/linear";
+import { createLinearTracker } from "../packages/plugin-linear/src/linear";
+import type { IssueAttachment, LinearClient } from "../packages/plugin-linear/src/linear";
 
 function fixture() {
   const input: IssueAttachment = {

@@ -1,4 +1,3 @@
-import { journalCaught } from "../../../../src/plugins/bundled-host";
 import type { PolledComment } from "./catchup";
 import type { AcceptedLinearEvent } from "./events";
 import { isRecord, readString } from "./read";
@@ -91,8 +90,7 @@ export function linearCommentOf(event: AcceptedLinearEvent): LinearComment | nul
   let parsed: unknown;
   try {
     parsed = JSON.parse(event.payload);
-  } catch (error) {
-    journalCaught(error, "comments.linearCommentOf.parse", null);
+  } catch {
     return null;
   }
   if (!isRecord(parsed)) return null;
@@ -192,8 +190,7 @@ export function linearSourceCommentId(event: AcceptedLinearEvent): string | null
   let parsed: unknown;
   try {
     parsed = JSON.parse(event.payload);
-  } catch (error) {
-    journalCaught(error, "comments.linearSourceCommentId.parse", null);
+  } catch {
     return null;
   }
   if (!isRecord(parsed)) return null;

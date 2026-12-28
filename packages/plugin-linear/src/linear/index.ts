@@ -162,21 +162,12 @@ export type LinearProjectIssues = ReturnType<
 >;
 export {
   createLinearSource,
-  isLinearSource,
   LINEAR_SOURCE_ENV,
   linearSourceDefinition,
   linearSourceSettings,
-  type LinearSource,
-  type LinearSourceInstall,
   type LinearSourceOptions,
   type LinearSourceSettings,
 } from "./source";
-export {
-  linearTeamKey,
-  isHootIssueIdentifier,
-  isLinearTestIdentifier,
-  linearIssueLink,
-} from "./issue-links";
 export { promptMetadata } from "./events";
 export { callerClient, defaultCallerClient } from "./graphql";
 export type { EnvSource } from "./oauth";
@@ -184,6 +175,4 @@ export type { IssueStartReads } from "./issue-start";
 export { createLinearIssueDelegation } from "./issue-delegation";
 export { LinearReconnectError } from "./oauth";
 export type { Installation } from "./source";
-export { verifyLinearDelivery, WEBHOOK_CURSOR, WEBHOOK_SESSION_CURSOR } from "./webhook";
-export { LINEAR_ENGINE_VERSION } from "./engine-version";
-export { linearEngine, type LinearEngine } from "./engine";
+export { verifyLinearDelivery } from "./webhook";

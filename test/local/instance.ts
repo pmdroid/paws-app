@@ -1,4 +1,3 @@
-import "../linear-engine";
 import { useFixtureSettings } from "../fixture-agent-defaults";
 import { writeAgentSettings } from "../fixture-agent-defaults";
 import assert from "node:assert/strict";

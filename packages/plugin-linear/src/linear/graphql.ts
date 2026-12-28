@@ -1,10 +1,5 @@
 import { sameName } from "./same-name";
-import { journal, journalCaught } from "../../../../src/plugins/bundled-host";
-import {
-  defaultRecorder,
-  statusClass,
-  type MetricsRecorder,
-} from "../../../../src/plugins/bundled-host";
+import type { IssueSourceHost } from "../../../../src/plugins/api";
 import {
   budgetFromHeaders,
   createLinearLedger,
@@ -34,15 +29,21 @@ export type LinearClient = {
   ): Promise<unknown>;
 };
 
+function statusClass(status: number | null): string {
+  return status === null ? "network" : `${Math.floor(status / 100)}xx`;
+}
+
 export function createLinearClient(options: {
   auth: LinearAuth;
   fetch?: FetchLike;
   ledger?: LinearLedger;
-  metrics?: MetricsRecorder;
+  now?: () => number;
+  metrics?: IssueSourceHost["count"];
+  log?: (line: string) => void;
 }): LinearClient {
   const fetchImpl = options.fetch ?? fetch;
-  const metrics = options.metrics ?? defaultRecorder;
-  const ledger = options.ledger ?? createLinearLedger();
+  const metrics = options.metrics;
+  const ledger = options.ledger ?? createLinearLedger({ log: options.log, now: options.now });
   const client: LinearClient = {
     async query(query, variables, { signal, isCurrent } = {}) {
       const began = performance.now();
@@ -54,12 +55,12 @@ export function createLinearClient(options: {
           return await work();
         } finally {
           const now = performance.now();
-          metrics.recordDuration("linear.phase", { phase }, now - at);
+          metrics?.recordDuration("linear.phase", { phase }, now - at);
           phases.set(phase, (phases.get(phase) ?? 0) + now - at);
           if (!slow && now - began > LINEAR_SLOW_CALL_MS) {
             slow = true;
             const spent = [...phases].sort((x, y) => y[1] - x[1]);
-            journal(
+            options.log?.(
               `linear call ${currentLinearCaller().caller} slow ${Math.round(now - began)}ms phase=${spent[0]![0]} ${spent.map(([name, ms]) => `${name}=${Math.round(ms)}`).join(" ")}`,
             );
           }
@@ -71,7 +72,7 @@ export function createLinearClient(options: {
           if (isCurrent && !(await isCurrent())) throw new Error("Linear request was superseded.");
         });
       await current();
-      const { caller, priority, item, itemId } = currentLinearCaller();
+      const { caller, priority, item } = currentLinearCaller();
       const held = ledger.admit(caller, priority, query);
       if (held !== null) throw held;
       const run = async (token: string) => {
@@ -79,7 +80,7 @@ export function createLinearClient(options: {
         await timed("authorize", async () => options.auth.assertAuthorized?.());
         const started = performance.now();
         const observe = (status: number | null) =>
-          metrics.recordDuration(
+          metrics?.recordDuration(
             "linear.call",
             { caller, status_class: statusClass(status) },
             performance.now() - started,
@@ -109,19 +110,19 @@ export function createLinearClient(options: {
       }
       const budget = budgetFromHeaders(response.headers);
       if (budget.requestsRemaining !== null)
-        metrics.setGauge("linear.rate_remaining", {}, budget.requestsRemaining);
+        metrics?.setGauge("linear.rate_remaining", {}, budget.requestsRemaining);
       ledger.observe(caller, budget, item, query);
       const body = () => readBody(response, signal);
       const json: unknown = await timed("body", body).catch((error: unknown) => {
         signal?.throwIfAborted();
         if (error instanceof Error && error.name === "AbortError") throw error;
-        journalCaught(error, "graphql.query.abortable", itemId, "cancellation may interrupt work");
+        options.log?.("Linear returned an unreadable GraphQL response.");
         return null;
       });
       await current();
       const limited = rateLimitFrom(response, json, budget, ledger.now());
       if (limited !== null) {
-        metrics.incrementCounter("linear.rate_limited", { caller });
+        metrics?.incrementCounter("linear.rate_limited", { caller });
         throw ledger.limited(caller, limited);
       }
       const errors = isRecord(json) ? json["errors"] : undefined;
@@ -193,9 +194,7 @@ async function readBody(response: Response, signal?: AbortSignal): Promise<unkno
 async function abortable<T>(operation: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (signal === undefined) return operation;
   if (signal.aborted) {
-    void operation.catch((error: unknown) =>
-      journalCaught(error, "graphql.abortable", null, "cancellation may interrupt work"),
-    );
+    void operation.catch(() => undefined);
     signal.throwIfAborted();
   }
   let abort: () => void = () => {};

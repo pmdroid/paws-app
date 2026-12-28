@@ -4,7 +4,7 @@ import {
   parseLinearSessionContext,
   renderLinearSessionContext,
   type LinearClient,
-} from "../src/linear";
+} from "../packages/plugin-linear/src/linear";
 
 const date = "2026-10-11T00:00:00.000Z";
 const activity = (id: string, type = "prompt", body = "Request") => ({

@@ -74,7 +74,7 @@ import {
   pawsPaths,
 } from "../config";
 import { createFollowUpRoute, saveFindingGroupSteps } from "../follow-ups";
-import { webhookChecksNeeded } from "../linear";
+import { webhookChecksNeeded } from "../config";
 import {
   AGENTS_API_PATH,
   FINDING_ISSUE_PATH,
@@ -316,7 +316,7 @@ export type ServerOptions = {
   ) => Promise<Response | null>;
   hostname?: string;
   port?: number;
-  linearWebhookSecret?: string | null | (() => Promise<string | null>);
+  linearWebhookReady?: () => Promise<boolean>;
   codeHost?: ServerCodeHost;
   linearPath?: { route(request: Request): Promise<Response> };
   linearMissing?: boolean;
@@ -423,9 +423,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
     );
   const hostname = options.hostname ?? DEFAULT_HOST;
   const port = options.port ?? DEFAULT_PORT;
-  const linearSecret = options.linearWebhookSecret ?? null;
-  const linearWebhookSecret =
-    typeof linearSecret === "function" ? linearSecret : async () => linearSecret;
   const codeHost = options.codeHost;
   const enabled = options.webhooks ?? webhookChecksNeeded();
   const webhooks = typeof enabled === "function" ? enabled : () => enabled;
@@ -436,8 +433,8 @@ export function startServer(options: ServerOptions = {}): TlsServer {
     linearWebhook: async () =>
       webhooks() &&
       Boolean(
-        await linearWebhookSecret().catch((error: unknown) => {
-          journalCaught(error, "serve.health.linearWebhookSecret", null);
+        await options.linearWebhookReady?.().catch((error: unknown) => {
+          journalCaught(error, "serve.health.linearWebhookReady", null);
           return null;
         }),
       ),

@@ -52,6 +52,7 @@ export {
   roleOf,
   installedPluginsOff,
   integrationEnvironment,
+  webhookChecksNeeded,
   linearOrGitHubCredential,
   signInModeOf,
   startupSettings,
