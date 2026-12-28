@@ -20,13 +20,14 @@ import {
   createRunnerPlacement,
   type PlacementRefusal,
 } from "../src/runner-placement";
-import {
-  MINIMUM_RUNNER_VERSION,
-  RUNNER_ACCOUNT_PROTOCOL,
-  RUNNER_MEMORY_ACCOUNT_PROTOCOL,
-} from "../src/runner-protocol";
+import { RUNNER_ACCOUNT_PROTOCOL, RUNNER_MEMORY_ACCOUNT_PROTOCOL } from "../src/runner-protocol";
 import { workspaceId, workspaceTokenHash } from "../src/workspace";
-import { offerFixtureModels, sealedCredentialSecret, seed } from "./pglite-fixtures";
+import {
+  CURRENT_RUNNER_RELEASE,
+  offerFixtureModels,
+  sealedCredentialSecret,
+  seed,
+} from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
 
@@ -158,7 +159,7 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
     yield* recordRunnerHostStatusSteps(
       q,
       runnerId,
-      { runnerVersion: MINIMUM_RUNNER_VERSION.join(".") },
+      { runnerVersion: CURRENT_RUNNER_RELEASE },
       NOW + 4,
     );
     yield* recordRunnerRepositoriesSteps(q, runnerId, [REPOSITORY], NOW + 4);

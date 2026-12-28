@@ -2,21 +2,14 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { RunAgentOptions, RunAgentResult } from "../acp";
 import type { CandidateSide, JsonValue, ObservationHandle, PageObservation } from "../plugins";
-import {
-  MINIMUM_RUNNER_VERSION,
-  runnerReleaseAtLeast,
-  type RunnerVersion,
-} from "../runner-protocol";
 import type { StageHost } from "./stage-context";
 
 /* Invariant: Publishing the browser worker and qualifying the image is separate from merging this
- * bridge. An unreleased protocol must never be sent to an existing runner. */
-const STAGE_BROWSER_RUNNER_RELEASE: RunnerVersion | null = null;
-export function stageBrowserEnabled(
-  required: RunnerVersion | null = STAGE_BROWSER_RUNNER_RELEASE,
-  minimum: RunnerVersion = MINIMUM_RUNNER_VERSION,
-) {
-  return required !== null && runnerReleaseAtLeast(minimum.join("."), required);
+ * bridge. Set only once a published runner release ships it: an unreleased protocol must never be
+ * sent to a runner. */
+const STAGE_BROWSER_RUNNER_RELEASED = false;
+export function stageBrowserEnabled() {
+  return STAGE_BROWSER_RUNNER_RELEASED;
 }
 
 type Checks = NonNullable<RunAgentOptions["checksCommand"]>;

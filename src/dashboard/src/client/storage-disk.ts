@@ -24,7 +24,7 @@ type Snapshot = {
 type RunnerView = {
   machine: string;
   name: string;
-  state: "fresh" | "stale" | "missing" | "unsupported";
+  state: "fresh" | "stale" | "missing";
   online: boolean;
   reporting: boolean;
   snapshot: Snapshot | null;
@@ -202,11 +202,6 @@ export function createStorageDisk() {
 
   const runnerRows = (runner: RunnerView, now: number) => {
     const { machine, name, snapshot } = runner;
-    if (runner.state === "unsupported")
-      return settingsRow(
-        { label: name },
-        settingsStatus("attention", "Update the runner to see disk use"),
-      );
     const scanned = runner.reporting
       ? "Scanning now."
       : snapshot

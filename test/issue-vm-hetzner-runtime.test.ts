@@ -17,7 +17,6 @@ import {
   HetznerSetupRefused,
   type HetznerSetupDeps,
 } from "../packages/plugin-hetzner/src/setup";
-import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../src/runner-protocol";
 import { workspaceId, workspaceTokenHash } from "../src/workspace";
 import {
   hasOpenHetznerAllocationSteps,
@@ -25,10 +24,11 @@ import {
   openHetznerUiSetup,
   withHetznerSetup,
 } from "./hetzner-setup";
+import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
-const runnerVersion = MINIMUM_RUNNER_VERSION.join(".");
+const runnerVersion = CURRENT_RUNNER_RELEASE;
 const input = {
   serverType: "cpx31",
   image: "ubuntu-24.04",
@@ -52,7 +52,7 @@ const input = {
 };
 
 const loadHetznerIssueVmConfig = (source: { PAWS_HETZNER_ISSUE_VM?: string }) =>
-  loadProfile(source, (version) => runnerReleaseAtLeast(version, MINIMUM_RUNNER_VERSION));
+  loadProfile(source, (version) => version === runnerVersion);
 
 test("operator configuration defaults off and is strict about repository-style overrides", () => {
   expect(loadHetznerIssueVmConfig({})).toBeNull();
@@ -373,7 +373,7 @@ async function createAttempt(options: {
       },
       adapter: {
         ...base.adapter,
-        verifyInbound: async () => {},
+        verifyNetwork: async () => ({ inbound: "closed", outbound: "open" }),
         status: async () => (paidRequests > 0 && !gone ? "stopped" : "missing"),
         async createFirstBoot(name, _spec, _operation, claim) {
           options.preflight?.(stop, () => (placement = false));
@@ -491,7 +491,10 @@ test("the default-off Hetzner runtime bills only after preflight and holds until
         adapter: {
           ...base.adapter,
           createFirstBoot,
-          verifyInbound: async () => void calls.push("verify firewall"),
+          async verifyNetwork() {
+            calls.push("verify firewall");
+            return { inbound: "closed", outbound: "open" };
+          },
           async delete() {
             throw new Error("raw cloud deletion bypass");
           },

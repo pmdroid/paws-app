@@ -68,8 +68,6 @@ import {
   RunnerInstalledRuntimesSchema,
   RunnerInstalledSkillsSchema,
   RunnerSkillSchema,
-  runnerReleaseAtLeast,
-  type RunnerVersion,
 } from "../runner-protocol";
 import {
   RunnerTranscriptChunkSchema,
@@ -183,7 +181,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   let state = readState(options.root);
   let closed = false;
   let observedAt = 0;
-  let belowMinimum = false;
   let rejection: { error: RunnerRequestError; attemptAt: number } | null = null;
   let refusedFields: string[][] = [];
   let refusedAt = 0;
@@ -573,7 +570,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       return stored !== null && stored.token !== state.token;
     },
     capacity: () => applied,
-    belowMinimum: () => belowMinimum,
     filesystems: () => options.sampleFilesystems?.() ?? [],
     ceiling: () => ceiling,
     conversationCapacity: () => conversations ?? 0,
@@ -724,12 +720,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       const response = RunnerHeartbeatSchema.parse(reply);
       if (options.manageSystemPackages && response.packages !== undefined)
         writePackageRequests(options.root, response.packages);
-      const level = response.protocolLevel?.split(".").map(Number);
-      belowMinimum =
-        body.runnerVersion !== undefined &&
-        level?.length === 3 &&
-        level.every(Number.isSafeInteger) &&
-        !runnerReleaseAtLeast(body.runnerVersion, level as unknown as RunnerVersion);
       if (response.observedAt !== undefined) observedAt = Math.max(observedAt, response.observedAt);
       if (options.concurrency !== undefined && response.concurrency !== undefined)
         applied = Math.min(response.concurrency, ceiling);

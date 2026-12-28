@@ -69,7 +69,6 @@ export interface VmProviderPlugin {
   }>;
   capabilities: Readonly<{ sleep: boolean; exec: boolean; snapshot: boolean }>;
   adapter: VmAdapter & {
-    verifyInbound?(name: string): Promise<void>;
     createFirstBoot?(
       name: string,
       spec: VmCapacity & Pick<VmCreateSpec, "options"> & { startupData: string },

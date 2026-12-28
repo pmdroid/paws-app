@@ -3,7 +3,11 @@ import { tailscalePlugin } from "./network-fixture";
 import { PINNED_TAILSCALE } from "../packages/plugin-tailscale/src/join";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { createIssueVmBootstrap, type IssueVmBootstrapSource } from "../src/issue-vm";
+import {
+  createIssueVmBootstrap,
+  createNewVmRunnerRelease,
+  type IssueVmBootstrapSource,
+} from "../src/issue-vm";
 import {
   createFakeBoat,
   createFakeBootstrap,
@@ -25,16 +29,15 @@ function source(overrides: Partial<IssueVmBootstrapSource> = {}) {
   const exeDev = createFakeExeDev();
   exeDev.addVm(VM);
   exeDev.scriptExec(VM, /.*/, {});
-  const control: { serverVersion: string | null } = { serverVersion: "1.4.0" };
   const value: IssueVmBootstrapSource = {
     installer: () => INSTALLER,
     publicUrl: "https://paws.example.invalid",
-    runnerControl: async () => control,
-    latestRelease: async () => null,
+    runnerControl: async () => true,
+    runnerRelease: async () => "1.4.0",
     providers: [exeDev],
     ...overrides,
   };
-  return { value, exeDev, control };
+  return { value, exeDev };
 }
 
 test("the pinned mise release matches the one the runner package ships", () => {
@@ -49,15 +52,8 @@ test("the pinned mise release matches the one the runner package ships", () => {
 test("each missing prerequisite is named before any exe.dev call", async () => {
   const cases: [Partial<IssueVmBootstrapSource>, RegExp][] = [
     [{ publicUrl: null }, /PAWS_PUBLIC_URL/],
-    [{ runnerControl: async () => null }, /HTTPS address of this Paws/],
-    [
-      {
-        runnerControl: async () => ({
-          serverVersion: null,
-        }),
-      },
-      /latest runner release/,
-    ],
+    [{ runnerControl: async () => false }, /HTTPS address of this Paws/],
+    [{ runnerRelease: async () => null }, /latest runner release/],
     [{ installer: () => null }, /install\.sh/],
   ];
   for (const [overrides, message] of cases) {
@@ -81,13 +77,44 @@ test("the bootstrap points the VM at this Paws alone", async () => {
   expect(staged).toContain("'1.4.0'");
 });
 
-test("a source checkout installs the latest runner release on the VM", async () => {
-  const { value, exeDev, control } = source({ latestRelease: async () => "0.1.40" });
-  control.serverVersion = null;
+test("the VM gets the runner release that Paws puts on new VMs", async () => {
+  const { value, exeDev } = source({ runnerRelease: async () => "0.1.40" });
   const bootstrap = await createIssueVmBootstrap(value)("exe-dev");
   await bootstrap.startInstall(VM, "t".repeat(43)).catch(() => undefined);
   const commands = exeDev.calls.map((call) => (call.operation === "execVm" ? call.command : ""));
   expect(commands.some((command) => command.includes("'0.1.40'"))).toBe(true);
+});
+
+test("new VMs get the runner of the installed Paws, or the latest release from a source checkout", async () => {
+  let clock = 1_000;
+  const installed = createNewVmRunnerRelease({
+    installed: "1.4.0",
+    latest: async () => "9.9.9",
+    now: () => clock,
+  });
+  expect(installed.current()).toEqual({ version: "1.4.0", since: 1_000 });
+  expect(await installed.resolve()).toBe("1.4.0");
+  const answers: (string | null)[] = [null, "0.1.40", "0.1.41"];
+  const asked: number[] = [];
+  const checkout = createNewVmRunnerRelease({
+    installed: null,
+    latest: async () => {
+      asked.push(clock);
+      return answers.shift() ?? null;
+    },
+    now: () => clock,
+  });
+  expect(checkout.current()).toBeNull();
+  expect(await checkout.resolve()).toBeNull();
+  clock += 1;
+  expect(await checkout.resolve()).toBe("0.1.40");
+  expect(checkout.current()).toEqual({ version: "0.1.40", since: 1_001 });
+  clock += 60_000;
+  expect(await checkout.resolve()).toBe("0.1.40");
+  clock += 15 * 60_000;
+  expect(await checkout.resolve()).toBe("0.1.41");
+  expect(checkout.current()).toEqual({ version: "0.1.41", since: clock });
+  expect(asked).toEqual([1_000, 1_001, 1_001 + 60_000 + 15 * 60_000]);
 });
 
 test("without the package repository the latest runner is read from the release page's redirect, not the rate-limited API", async () => {
@@ -254,7 +281,7 @@ test("Boat's install guard is used again after the bootstrap is reconstructed", 
 });
 
 test("a worker without the runner listener points the VM at PAWS_PUBLIC_URL", async () => {
-  const runnerControl = async () => ({ serverVersion: "1.4.0" });
+  const runnerControl = async () => true;
   for (const provider of ["exe-dev", "boat"] as const) {
     const unused = createFakeExeDev();
     const providers = [unused, createFakeBoat()];

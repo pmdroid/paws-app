@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { JOB_KIND } from "../../../src/core";
 import { startPaws } from "../../../src/index";
-import { MINIMUM_RUNNER_VERSION } from "../../../src/runner-protocol";
 import { migratedHome, withHomeStore } from "../../helpers";
 import { localEnv, openLocalPaws } from "../../local-paws";
 import { createRunnerCaFixture } from "../../local/runner-ca";
@@ -16,6 +15,7 @@ import {
   type AgentSteps,
   type PawsAddresses,
 } from "./standalone-vms";
+import { CURRENT_RUNNER_RELEASE } from "../../pglite-fixtures";
 
 const PACKAGES = "https://get.paws.boo/apt/";
 
@@ -33,7 +33,7 @@ export const say = (text: string) => ({
 export function reachable(url: URL): Response | null {
   if (url.href === "https://api.anthropic.com/v1/models") return Response.json({ data: [] });
   if (url.href.startsWith(PACKAGES))
-    return new Response(`Package: paws-runner\nVersion: ${MINIMUM_RUNNER_VERSION.join(".")}\n`);
+    return new Response(`Package: paws-runner\nVersion: ${CURRENT_RUNNER_RELEASE}\n`);
   return null;
 }
 

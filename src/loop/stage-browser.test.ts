@@ -86,8 +86,6 @@ test("unexpected paths, screenshots and runner movement refuse the observation",
 
 test("a missing browser worker release stays disabled; the trusted start config is bounded", () => {
   expect(stageBrowserEnabled()).toBe(false);
-  expect(stageBrowserEnabled([0, 1, 150], [0, 1, 149])).toBe(false);
-  expect(stageBrowserEnabled([0, 1, 150], [0, 1, 150])).toBe(true);
   expect(
     parseRepositoryConfig("version: 1\nbrowser_check: {command: bun start, port: 3000}")
       .browser_check,

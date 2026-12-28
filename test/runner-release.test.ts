@@ -491,35 +491,6 @@ describe("the import check of the packed runner", () => {
   }
 });
 
-test("the release fails before building when the minimum runner version is above the tag, and names it", async () => {
-  const steps: { name?: string; run?: string }[] = workflow.jobs.prepare.steps;
-  const check = steps.findIndex((value) => value.name === "Check minimum runner versions");
-  expect(check).toBeGreaterThan(
-    steps.findIndex((value) => value.name === "Validate release version"),
-  );
-  expect(check).toBeLessThan(steps.findIndex((value) => value.name === "Build runner archive"));
-  const { MINIMUM_RUNNER_VERSION } = await import("../src/runner-protocol/versions");
-  const minimum = [...MINIMUM_RUNNER_VERSION];
-  const below = [...minimum.slice(0, 2), minimum[2]! - 1].join(".");
-  const run = async (version: string) => {
-    const child = Bun.spawn(["/bin/bash", "-e", "-o", "pipefail", "-c", steps[check]!.run!], {
-      cwd: new URL("../", import.meta.url).pathname,
-      env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, RUNNER_VERSION: version },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
-    return { stderr, code };
-  };
-  const failed = await run(below);
-  expect(failed.code).not.toBe(0);
-  expect(failed.stderr).toContain(
-    `MINIMUM_RUNNER_VERSION needs runner ${minimum.join(".")}, but this release is ${below}.`,
-  );
-  expect((await run(minimum.join("."))).code).toBe(0);
-  expect((await run([minimum[0], minimum[1]! + 1, 0].join("."))).code).toBe(0);
-});
-
 test("release actions are immutable and builds have no environment or secrets", () => {
   for (const job of Object.values(workflow.jobs) as { steps: { uses?: string }[] }[]) {
     for (const step of job.steps) {

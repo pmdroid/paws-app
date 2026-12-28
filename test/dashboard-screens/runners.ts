@@ -168,7 +168,6 @@ const listing = {
   runners,
   serverVersion: version,
   latestRunnerVersion: version,
-  minimumRunnerVersion: "0.1.100",
   workspaceReady: true,
 };
 
