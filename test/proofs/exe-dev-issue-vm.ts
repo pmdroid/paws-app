@@ -54,10 +54,7 @@ export default {
   async run(proof) {
     const db = proof.store;
     const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-    await seedSettings(
-      db,
-      '[issue_vm]\nper_member = 5\n[vm_sizes.exe-dev]\ncpu = 8\nmemory_gb = 16\ndisk_gb = 256\npool = "schnell"\n',
-    );
+    await seedSettings(db, "[issue_vm]\nper_member = 5\n");
     const home = process.env.PAWS_HOME!;
     writeSecretFile(vmProviderTokenPath(home, "exe-dev"), "fake-token");
     const exeDev = createFakeExeDev();

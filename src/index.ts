@@ -95,8 +95,6 @@ import {
   sealGitHubAppFields,
   loadGitHubAppCredentials,
   gitHubWebhookSecret,
-  integrationEnvironment,
-  linearOrGitHubCredential,
   loadRuntime,
   startupSettings,
   loadEnv,
@@ -109,11 +107,9 @@ import {
   pawsPaths,
   readMergeSettings,
   readQueueSettings,
-  MERGE_OVERRIDES_IGNORED,
   signInModeOf,
   type SignInSetting,
   useSettingsStore,
-  SETTINGS_CONVERSION,
   SETTINGS_SECTIONS,
   type EnvSource,
   type PawsEnv,
@@ -138,7 +134,6 @@ import {
   UnknownDatabaseError,
   readSettingSteps,
   updateSettingSteps,
-  convertConfigSettingsSteps,
   settingSectionsStore,
   openPawsStore,
   PgliteInUseError,
@@ -233,7 +228,7 @@ import {
   type IssueSource,
   type PluginInstallation,
 } from "./plugins";
-import { movePluginSettingsSteps, pluginIdOf, startupPluginSettingsSteps } from "./plugin-settings";
+import { pluginIdOf, startupPluginSettingsSteps } from "./plugin-settings";
 import {
   costExporter,
   monitoringExporter,
@@ -630,12 +625,10 @@ async function modeAtStart(
   paths: PawsPaths,
   input: { signIn: SignInSetting | null; publicDashboard: boolean },
 ): Promise<{ local: boolean; closed: string | null }> {
-  const { secretsDir } = paths;
   const start = await decideWorkspaceMode({
     store,
     local: input.signIn === "local",
     publicDashboard: input.publicDashboard,
-    credential: async () => linearOrGitHubCredential(secretsDir),
   });
   if ("mode" in start) {
     // Security: An existing workspace must never receive another first-admin link.
@@ -869,7 +862,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   await importLinearUploadManifests(store, paths.secretsDir);
   const linearArtifactObjects = () => sharedObjects;
   await store.run(clearUsagePausesSteps);
-  const sourceEnv = integrationEnvironment(envSource);
   const instance = await store.run((q) =>
     registerInstanceSteps(q, {
       role: runtime.role,
@@ -880,15 +872,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }),
   );
   bindInstance(store, instance.id);
-  try {
-    await store.transaction(function* (q) {
-      yield* convertConfigSettingsSteps(q, SETTINGS_CONVERSION);
-      yield* movePluginSettingsSteps(q);
-    });
-  } catch (error) {
-    await database.close();
-    throw error;
-  }
   const savedSettings = await useSettingsStore(
     paths.home,
     settingSectionsStore(store, SETTINGS_SECTIONS),
@@ -954,11 +937,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     clearInterval(repositorySweep);
     savedSettings.release();
   };
-  try {
-    if (loadSettings(paths.home).ignoredMergeOverrides) journal(MERGE_OVERRIDES_IGNORED);
-  } catch (error) {
-    journalCaught(error, "index.startPaws.ignoredMergeOverrides", null);
-  }
   const appActivation = createWorkspaceGitHubActivation(store, runtime.env.home);
   const hostContext = createCodeHostContext({
     db: store,
@@ -1809,7 +1787,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     paths,
     // Why: A webhook address is of no use while the sources only poll, so it turns their webhooks on.
-    env: localWebhooks === null ? sourceEnv : { PAWS_WEBHOOKS: "1", ...sourceEnv },
+    env: localWebhooks === null ? envSource : { PAWS_WEBHOOKS: "1", ...envSource },
     publicUrl: runtime.publicUrl,
     ...(local
       ? {
