@@ -160,7 +160,7 @@ function isTransientGitError(stderr: string): boolean {
 export function rateLimitedBody(body: unknown, depth = 0): boolean {
   if (depth > 4) return false;
   if (typeof body === "string")
-    return /\bRATELIMITED\b|\bsecondary rate limit\b|\brate limit exceeded\b|\brate limited\b/i.test(
+    return /\bRATE_?LIMITED\b|\bsecondary rate limit\b|\brate limit exceeded\b|\brate limited\b/i.test(
       body,
     );
   if (typeof body !== "object" || body === null) return false;

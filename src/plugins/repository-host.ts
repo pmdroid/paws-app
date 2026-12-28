@@ -77,7 +77,7 @@ export interface RepositoryHost {
     members: readonly MemberGitHubIdentity[],
   ): Promise<boolean>;
   commit(input: Call & { sha: string }): Promise<{ subject: string }>;
-  deleteBranch(input: OnBranch): Promise<void>;
+  deleteBranch(input: OnBranch & { expected: string }): Promise<void>;
   deleteHiddenRef(input: Call & { ref: string }): Promise<boolean>;
   storeEvidenceFiles(
     input: Call & { issue: string; files: readonly { bytes: Uint8Array; extension: string }[] },

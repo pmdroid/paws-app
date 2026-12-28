@@ -5,7 +5,7 @@ import {
   GitHubNetworkError,
   type GitHubResponse,
 } from "../host-fault";
-import { isTransient } from "../helpers";
+import { isTransient, rateLimitedBody } from "../helpers";
 import { journalCaught, defaultRecorder, type MetricsRecorder } from "../runtime";
 import { type GitHubClient } from "./types";
 import { githubCallerFor, observeGitHubCall, observeGitHubRemaining } from "./call-metrics";
@@ -66,7 +66,7 @@ export function createFetchGitHubClient(
         status: response.status,
         body: parsed,
         ...(link ? { link } : {}),
-        ...limitsOf(response),
+        ...limitsOf(response, parsed),
         ...(requestId ? { requestId } : {}),
       });
     },
@@ -104,10 +104,13 @@ function retryAfterHeaderMs(headers: Headers): number | undefined {
 
 export function limitsOf(
   response: Response,
+  body?: unknown,
 ): Pick<GitHubResponse, "retryAfterMs" | "rateLimitResetAt"> {
   const reset = response.headers.get("x-ratelimit-reset")?.trim() ?? "";
   const spent =
-    (response.status === 403 || response.status === 429) &&
+    (response.status === 403 ||
+      response.status === 429 ||
+      rateLimitedBody((body as { errors?: unknown } | null)?.errors)) &&
     response.headers.get("x-ratelimit-remaining")?.trim() === "0";
   const retryAfterMs =
     retryAfterHeaderMs(response.headers) ?? (spent ? GITHUB_WORKSPACE_RETRY_MS : undefined);

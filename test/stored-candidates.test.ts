@@ -4,6 +4,7 @@ import { CHECKPOINT_COMMIT_MESSAGE } from "../src/core";
 import { isCodeHostError } from "../src/plugins";
 import {
   pushBranch,
+  deleteRemoteBranch,
   readBranchTip,
   readRef,
   type GitHubClient,
@@ -68,7 +69,8 @@ function fakeRefs(branches: Record<string, string>, race?: string) {
         if (race) branches[branch] = race;
         if (branches[branch] !== update.beforeOid)
           return { status: 200, body: { errors: [{ message: "ref changed" }] } };
-        branches[branch] = update.afterOid;
+        if (update.afterOid === "0".repeat(40)) delete branches[branch];
+        else branches[branch] = update.afterOid;
         return {
           status: 200,
           body: { data: { updateRefs: { clientMutationId: input.clientMutationId } } },
@@ -186,6 +188,50 @@ test("stored candidates on linked branches require a fast-forward and an exact t
   expect(github.updates).toEqual([
     { name: "refs/heads/feature/linked", beforeOid: MAIN, afterOid: CANDIDATE, force: false },
   ]);
+});
+
+test("cleanup only removes the exact Paws tip and leaves concurrent work alone", async () => {
+  const theirs = "d".repeat(40);
+  for (const branch of ["paws/acme-1", "paws-ci/acme-1"]) {
+    for (const race of [undefined, theirs]) {
+      const github = fakeRefs({ [branch]: CANDIDATE }, race);
+      await deleteRemoteBranch({
+        client: github.client,
+        owner: "acme",
+        repo: "app",
+        tokenProvider,
+        branch,
+        expected: CANDIDATE,
+      });
+      expect(github.branches[branch]).toBe(race);
+      expect(github.updates).toEqual([
+        {
+          name: "refs/heads/" + branch,
+          beforeOid: CANDIDATE,
+          afterOid: "0".repeat(40),
+          force: false,
+        },
+      ]);
+    }
+  }
+});
+
+test("cleanup skips a missing lease, a stale lease and non-Paws branches", async () => {
+  const github = fakeRefs({ "paws/acme-1": CANDIDATE, main: MAIN });
+  const clean = (branch: string, expected: string) =>
+    deleteRemoteBranch({
+      client: github.client,
+      owner: "acme",
+      repo: "app",
+      tokenProvider,
+      branch,
+      expected,
+    });
+  await clean("paws/acme-1", "");
+  await clean("paws/acme-1", MAIN);
+  await clean("main", MAIN);
+  expect(github.branches).toEqual({ "paws/acme-1": CANDIDATE, main: MAIN });
+  expect(github.calls.every((call) => call.startsWith("GET "))).toBe(true);
 });
 
 test("a refused branch move fails the publication", async () => {

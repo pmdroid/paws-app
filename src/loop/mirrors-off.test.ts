@@ -64,9 +64,30 @@ function githubRepository(root: string) {
   const main = git("rev-parse", "HEAD").trim();
   const calls: string[] = [];
   const client: GitHubClient = {
-    async request({ method, path }) {
+    async request({ method, path, body }) {
       calls.push(`${method} ${path}`);
-      if (method === "DELETE") return { status: 204, body: null };
+      if (path === "/repos/acme/app") return { status: 200, body: { node_id: "app-id" } };
+      if (path === "/repos/acme/app/git/ref/heads/paws-ci/eng-3")
+        return { status: 200, body: { object: { sha: main } } };
+      if (path === "/graphql") {
+        const {
+          variables: {
+            input: { refUpdates },
+          },
+        } = body as { variables: { input: { refUpdates: unknown[] } } };
+        expect(refUpdates).toEqual([
+          {
+            name: "refs/heads/paws-ci/eng-3",
+            beforeOid: main,
+            afterOid: "0".repeat(40),
+            force: false,
+          },
+        ]);
+        return {
+          status: 200,
+          body: { data: { updateRefs: { clientMutationId: "0".repeat(40) } } },
+        };
+      }
       if (path === "/repos/acme/app/git/ref/heads/main")
         return { status: 200, body: { object: { sha: main, type: "commit" } } };
       return { status: 404, body: { message: "Not Found" } };
@@ -172,16 +193,29 @@ test("with mirrors off, a fixed policy on main retries the item it blocked", asy
   expect(existsSync(s.mirror)).toBe(false);
 });
 
-test("with mirrors off, a stopped item's paws-ci branch is deleted", async () => {
+test("with mirrors off, stopping an item without a known CI push preserves the branch", async () => {
   const s = await mirrorsOff();
   await parked(s.db, "ENG-2");
   await applyWorkItemEvent(s.db, "ENG-2", "answer_stopped");
 
   s.orchestrator.bus.emit({ type: "stop", itemId: "ENG-2", source: "linear", requestedAt: NOW });
 
-  await waitFor(() => s.calls.some((call) => call.startsWith("DELETE ")));
-  expect(s.calls.filter((call) => call.startsWith("DELETE "))).toEqual([
-    "DELETE /repos/acme/app/git/refs/heads/paws-ci/eng-2",
-  ]);
+  await s.orchestrator["deleteCiBranch"]("ENG-2");
+  expect(s.calls.filter((call) => !call.startsWith("GET "))).toEqual([]);
+  expect(existsSync(s.mirror)).toBe(false);
+});
+
+test("with mirrors off, a stopped item's known CI tip is cleaned up with a lease", async () => {
+  const s = await mirrorsOff();
+  await parked(s.db, "ENG-3");
+  await applyWorkItemEvent(s.db, "ENG-3", "answer_stopped");
+  s.orchestrator["ciPublications"].set("ENG-3", {
+    repository: "acme/app",
+    branch: "paws-ci/eng-3",
+    head: s.main,
+  });
+  s.orchestrator.bus.emit({ type: "stop", itemId: "ENG-3", source: "linear", requestedAt: NOW });
+  await waitFor(() => s.calls.includes("POST /graphql"));
+  expect(s.calls.filter((call) => !call.startsWith("GET "))).toEqual(["POST /graphql"]);
   expect(existsSync(s.mirror)).toBe(false);
 });

@@ -3,7 +3,7 @@ import { BranchMovedError } from "../host-fault";
 import { repoApiPath } from "./client";
 import type { GitHubClient } from "./types";
 
-const updateRefsMutation = `mutation PublishCandidate($input: UpdateRefsInput!) {
+const updateRefsMutation = `mutation UpdatePawsRef($input: UpdateRefsInput!) {
   updateRefs(input: $input) { clientMutationId }
 }`;
 
@@ -17,18 +17,33 @@ function isCommit(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{40}$/i.test(value) && value !== "0".repeat(40);
 }
 
-export async function moveBranchToCandidate(input: {
+type BranchInput = {
   client: GitHubClient;
   owner: string;
   repo: string;
   branch: string;
-  sha: string;
-  expected: string | null;
   token: string;
   signal?: AbortSignal;
   fastForward?: boolean;
-}): Promise<void> {
+};
+
+export async function moveBranchToCandidate(
+  input: BranchInput & { sha: string; expected: string | null },
+): Promise<void> {
   if (!isCommit(input.sha)) throw new Error("invalid candidate commit");
+  await changeBranch(input);
+}
+
+export async function deletePublishedBranch(
+  input: BranchInput & { expected: string },
+): Promise<void> {
+  if (!isCommit(input.expected) || !/^paws(?:-ci)?\//.test(input.branch)) return;
+  await changeBranch({ ...input, sha: null, fastForward: true });
+}
+
+async function changeBranch(
+  input: BranchInput & { sha: string | null; expected: string | null },
+): Promise<void> {
   const call = (method: "GET" | "POST", path: string, body?: unknown) =>
     input.client.request({
       method,
@@ -49,15 +64,18 @@ export async function moveBranchToCandidate(input: {
   };
   const tip = await readTip();
   if (tip === input.sha) return;
-  if (tip !== input.expected) throw new BranchMovedError(input.branch, tip);
+  if (tip !== input.expected) {
+    if (input.sha === null) return;
+    throw new BranchMovedError(input.branch, tip);
+  }
 
   const name = `refs/heads/${input.branch}`;
   if (tip === null) {
     const created = await call("POST", `${repo}/git/refs`, { ref: name, sha: input.sha });
     if (created.status === 201) return;
   } else {
-    // Why: REST's force update can lose a push between the read and write. GitHub checks
-    // beforeOid atomically even for a non-fast-forward update to a Paws-owned branch.
+    // Security: GitHub checks beforeOid atomically, protecting pushes made after our read.
+    const afterOid = input.sha ?? "0".repeat(40);
     const repository = await call("GET", repo);
     const repositoryId = (repository.body as { node_id?: unknown } | null)?.node_id;
     if (repository.status !== 200 || typeof repositoryId !== "string" || !repositoryId)
@@ -67,8 +85,8 @@ export async function moveBranchToCandidate(input: {
       variables: {
         input: {
           repositoryId,
-          clientMutationId: input.sha,
-          refUpdates: [{ name, beforeOid: tip, afterOid: input.sha, force: !input.fastForward }],
+          clientMutationId: afterOid,
+          refUpdates: [{ name, beforeOid: tip, afterOid, force: !input.fastForward }],
         },
       },
     });
@@ -76,12 +94,16 @@ export async function moveBranchToCandidate(input: {
     if (
       updated.status === 200 &&
       result.success &&
-      result.data.data.updateRefs.clientMutationId === input.sha
+      result.data.data.updateRefs.clientMutationId === afterOid
     )
       return;
   }
   const current = await readTip();
   if (current === input.sha) return;
+  if (input.sha === null) {
+    if (current !== tip) return;
+    throw new Error(`Deleting branch ${input.branch} failed`);
+  }
   if (current !== tip) throw new BranchMovedError(input.branch, current);
   throw new Error(`moving ${input.branch} to ${input.sha.slice(0, 7)} failed`);
 }

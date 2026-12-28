@@ -103,7 +103,7 @@ export function githubRateLimitResetAt(error: unknown, now: number, depth = 0): 
       retryAt(
         {
           status: error.status,
-          body: null,
+          body: error.body,
           retryAfterMs: error.retryAfterMs,
           rateLimitResetAt: error.rateLimitResetAt,
         },

@@ -178,3 +178,28 @@ test.each(["diff", "zip"] as const)(
     }
   },
 );
+
+test.each([{ type: "RATE_LIMITED" }, { message: "API rate limit exceeded" }])(
+  "GraphQL rate limits keep the later retry deadline, %j",
+  async (detail) => {
+    const reset = 2_000_000_000_000;
+    const client = createFetchGitHubClient(async () =>
+      Response.json(
+        { errors: [detail] },
+        {
+          headers: {
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-reset": String(reset / 1000),
+            "retry-after": "60",
+          },
+        },
+      ),
+    );
+    const fault = await client
+      .request({ ...request, path: "/graphql" })
+      .catch((failure: unknown) => failure);
+    expect(fault).toMatchObject({ status: 200, code: "rate_limited", rateLimitResetAt: reset });
+    expect(githubRateLimitResetAt(fault, 0)).toBe(reset);
+    expect(githubRateLimitResetAt(fault, reset - 1000)).toBe(reset + 59000);
+  },
+);

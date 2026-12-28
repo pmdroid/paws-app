@@ -1188,6 +1188,11 @@ export class Orchestrator {
   private readonly preparationFailures = new WeakSet<object>();
   private readonly pullRequestReads = new Set<string>();
   private readonly itemIdentifiers = new Map<string, string>();
+  // Security: Only a CI tip this process published can authorize its replacement or cleanup.
+  private readonly ciPublications = new Map<
+    string,
+    { repository: string; branch: string; head: string }
+  >();
   private readonly runStartHeads = new Map<string, string>();
   private releasingBlocks: Promise<void> | null = null;
   private readonly live = new Map<string, LiveOperation>();
@@ -1713,8 +1718,11 @@ export class Orchestrator {
         signal: context.signal,
         ...(comment ? { comment } : {}),
       });
-      if (completed && github)
+      const published =
+        completed && github ? await this.store.run((q) => getPublishedHeadSteps(q, item.id)) : null;
+      if (published && github)
         await github.deleteBranch({
+          expected: published,
           branch,
           signal: context.signal,
         });
@@ -8604,24 +8612,22 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (named && (await git(["-C", worktree, "rev-parse", at.ref])).trim() !== head)
         throw new Error(`push failed: ${at.ref} no longer names ${head.slice(0, 7)}`);
       if (!(await this.cancelSupersededCi(item, ci, head))) return deferred;
-      const push = (expected: string | null) =>
-        ci.github.pushBranch({
-          worktree,
-          ...(this.storedCandidates() ? { candidate: head } : { ref: named ? at.ref : head }),
-          expected,
-          ci: true,
-          issue: item.key,
-          branchKey: taskBranchKey(item),
-          ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
-        });
-      await push(null).catch((error: unknown) => {
-        if (
-          error instanceof BranchMovedError ||
-          (isCodeHostError(error) && error.code === "branch_moved")
-        )
-          return push(error.tip);
-        throw error;
+      const previous = this.ciPublications.get(item.id);
+      const repository = repositoryIdOf(ci.repository);
+      const expected =
+        previous?.repository === repository && previous.branch === ciBranch(item)
+          ? previous.head
+          : null;
+      const published = await ci.github.pushBranch({
+        worktree,
+        ...(this.storedCandidates() ? { candidate: head } : { ref: named ? at.ref : head }),
+        expected,
+        ci: true,
+        issue: item.key,
+        branchKey: taskBranchKey(item),
+        ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
       });
+      this.ciPublications.set(item.id, { repository, ...published });
       return true;
     } catch (error) {
       this.options.journal?.(
@@ -8731,13 +8737,23 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async deleteCiBranch(itemId: string): Promise<void> {
+    const published = this.ciPublications.get(itemId);
+    if (!published) return;
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
     if (!item || !["merged", "completed", "cancelled", "failed"].includes(item.state)) return;
+    if (this.ciPublications.get(itemId) !== published) return;
+    this.ciPublications.delete(itemId);
     const ci = await this.candidateCiRepository(item).catch(() => null);
-    if (!ci) return;
+    if (
+      !ci ||
+      published.repository !== repositoryIdOf(ci.repository) ||
+      published.branch !== ciBranch(item)
+    )
+      return;
     await ci.github
       .deleteBranch({
-        branch: ciBranch(item),
+        expected: published.head,
+        branch: published.branch,
       })
       .catch((error: unknown) =>
         journalCaught(
