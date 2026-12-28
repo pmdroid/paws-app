@@ -1,4 +1,4 @@
-import { writeAgentSettings } from "./fixture-agent-defaults";
+import { useFixtureAgents } from "./fixture-agents";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,7 +12,6 @@ import {
   insertRunSteps,
   setCurrentRunSteps,
   getRunProfileSteps,
-  readSettingSteps,
   getWorkItem,
   insertQueuedItem,
   insertRunProfileIfMissingSteps,
@@ -78,8 +77,6 @@ type Internals = {
   saveCandidate(runId: string, candidate: unknown): Promise<void>;
   profileSnapshot(runId: string): Promise<unknown>;
   candidateFor(runId: string): Promise<unknown>;
-  reconcileWaitingProfiles(): Promise<number>;
-  applyAgentSettingsToWaiting(): Promise<number>;
   checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean>;
 };
 
@@ -100,11 +97,11 @@ function worker(
   }) as unknown as Internals;
 }
 
-test("a second worker with a fresh home recovers the saved identity after the defaults changed", async () => {
+test("a second worker whose paws.yaml names other agents goes on with the saved ones", async () => {
   const db = await store();
   const [one, two] = [home(), home()];
-  await writeAgentSettings(one, { defaults: first });
-  await writeAgentSettings(two, { defaults: changed });
+  useFixtureAgents(one, first);
+  useFixtureAgents(two, changed);
   const queued = await insertQueuedItem(db, { id: "item-1", now: 1000 });
   const a = worker(db, one);
   const run = await a.ensureRun((await getWorkItem(db, queued.id))!);
@@ -117,63 +114,14 @@ test("a second worker with a fresh home recovers the saved identity after the de
   expect(await b.profileSnapshot(run.id)).toEqual(first);
   expect(await b.candidateFor(run.id)).toEqual(candidate);
   expect(existsSync(join(runDir(two, run.id), "agent-profile.json"))).toBe(false);
-  const edited = { ...first, implementer: { agent: "claude", model: "edited" } } as const;
-  await writeAgentSettings(two, { defaults: edited });
-  await b.ensureRun((await getWorkItem(db, queued.id))!);
-  expect(await b.profileSnapshot(run.id)).toEqual(edited);
-  expect(await b.candidateFor(run.id)).toEqual(candidate);
 });
 
-test("after a local settings change, later reconciliations keep runs another worker chose", async () => {
-  const db = await store();
-  const [one, two] = [home(), home()];
-  await writeAgentSettings(one, { defaults: first });
-  await writeAgentSettings(two, { defaults: changed });
-  const a = worker(db, one);
-  const edited = { ...first, implementer: { agent: "claude", model: "edited" } } as const;
-  await writeAgentSettings(one, { defaults: edited });
-  await a.reconcileWaitingProfiles();
-  const queued = await insertQueuedItem(db, { id: "item-1", now: 1000 });
-  const run = await worker(db, two, 2000).ensureRun((await getWorkItem(db, queued.id))!);
-  await seed(db, (q) =>
-    q.orm.update(q.t.workItem).set({ state: "running" }).where(eq(q.t.workItem.id, queued.id)),
-  );
-  expect(await a.reconcileWaitingProfiles()).toBe(0);
-  expect(await a.profileSnapshot(run.id)).toEqual(changed);
-});
-
-test("an earlier local settings change never replaces profiles another worker decided later", async () => {
-  const db = await store();
-  const [one, two] = [home(), home()];
-  await writeAgentSettings(one, { defaults: first });
-  await writeAgentSettings(two, { defaults: changed });
-  const a = worker(db, one);
-  const chosen = await insertQueuedItem(db, { id: "item-1", now: 1000 });
-  const run = await a.ensureRun((await getWorkItem(db, chosen.id))!);
-  const legacy = await runFor(db, "item-2");
-  await db.run((q) => insertRunProfileIfMissingSteps(q, legacy.id, { profiles: first }, 1000));
-  for (const id of [chosen.id, legacy.itemId])
-    await seed(db, (q) =>
-      q.orm.update(q.t.workItem).set({ state: "running" }).where(eq(q.t.workItem.id, id)),
-    );
-  const edited = { ...first, implementer: { agent: "claude", model: "edited" } } as const;
-  await writeAgentSettings(one, { defaults: edited });
-  expect(await a.reconcileWaitingProfiles()).toBe(2);
-  expect(await worker(db, two, 2000).applyAgentSettingsToWaiting()).toBe(2);
-  expect(await a.reconcileWaitingProfiles()).toBe(0);
-  for (const id of [run.id, legacy.id]) expect(await a.profileSnapshot(id)).toEqual(changed);
-});
-
-test("a legacy snapshot is stored as written and keeps its settings change on resume", async () => {
+test("a legacy snapshot is stored as written and kept on resume", async () => {
   const db = await store();
   const root = home();
-  await writeAgentSettings(root, { defaults: first });
+  useFixtureAgents(root, first);
   const run = await runFor(db, "item-1");
-  const saved = {
-    profiles: changed,
-    candidate,
-    settingsSwitch: { id: "switch", previousAgent: "claude" },
-  };
+  const saved = { profiles: changed, candidate };
   legacyFile(root, run.id, saved);
   expect(await backfillRunProfiles(db, root)).toBe(1);
   expect(await profileOf(db, run.id)).toEqual(saved);
@@ -229,37 +177,14 @@ test("concurrent writers keep one profile row per run", async () => {
   );
 });
 
-test("waiting profile reconciliation updates reviewers without replacing a retry implementer", async () => {
+test("a run without saved profiles takes them from paws.yaml only for its own agent", async () => {
   const db = await store();
   const root = home();
-  const run = await runFor(db, "retry");
-  const implementer = { agent: "grok", model: null } as const;
-  await db.run((q) =>
-    insertRunProfileIfMissingSteps(
-      q,
-      run.id,
-      {
-        profiles: { ...first, implementer },
-        sources: { implementer: "override", reviewer: "workspace" },
-      },
-      1000,
-    ),
-  );
-  await writeAgentSettings(root, { defaults: changed });
-  expect(await worker(db, root).applyAgentSettingsToWaiting()).toBe(1);
-  expect(await profileOf(db, run.id)).toMatchObject({
-    profiles: { implementer, reviewer: changed.reviewer },
-    sources: { implementer: "override", reviewer: "workspace" },
-  });
-});
-
-test("missing run profiles never restore the deployment agent over a workspace choice", async () => {
-  const db = await store();
-  const root = home();
-  await writeAgentSettings(root, { defaults: first });
+  useFixtureAgents(root, { ...first, implementer: { agent: "opencode", model: null } });
   const { queue } = await workspaceWithRunners(db);
   const selected = postgresDb(db.orm, undefined, undefined, undefined, () => [
     { id: "opencode", label: "OpenCode", version: "1.0.0" },
+    { id: "codex", label: "Codex", version: "1.0.0" },
   ]);
   const current = worker(selected, root);
   for (const agent of ["opencode", "sample"]) {
@@ -279,7 +204,6 @@ test("missing run profiles never restore the deployment agent over a workspace c
         "profile is missing for sample",
       );
       expect(await profileOf(db, run.id)).toBeNull();
-      expect(await db.run((q) => readSettingSteps(q, "item-implementer:" + agent))).toBeNull();
     }
   }
 });

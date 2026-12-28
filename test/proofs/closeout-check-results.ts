@@ -1,10 +1,11 @@
+import { agentsYaml } from "../fixture-agents";
 import { runAgent, type RunAgentOptions } from "../../src/acp";
 import { readMirrorRepositoryConfig } from "../../src/repository-config";
 import { cloneRunnerPg } from "../e2e-harness";
 import { ACME_B, type Proof } from "./harness";
 
 const configPath = ".agents/paws.yaml";
-const config = (mode: "notify" | "poll") => `version: 1\ncloseout: { check_results: ${mode} }\n`;
+const config = (mode: "notify" | "poll") => `${agentsYaml()}closeout: { check_results: ${mode} }\n`;
 const implementerInputs: RunAgentOptions[] = [];
 
 export default {

@@ -1,3 +1,4 @@
+import { agentsYaml } from "../fixture-agents";
 import { join } from "node:path";
 import { latestCandidateRisk, listWorkItemsByStates } from "../../src/db";
 import { parseRepositoryConfig } from "../../src/repository-config";
@@ -11,7 +12,7 @@ export default {
     "A change matching the repository's paws.yaml merge.high_risk_paths records high risk and waits for approval.",
   publicUrl: "https://paws.example.test",
   readRepositoryConfig: async () =>
-    parseRepositoryConfig("version: 1\nmerge:\n  high_risk_paths: [docs/**]\n"),
+    parseRepositoryConfig(`${agentsYaml()}merge:\n  high_risk_paths: [docs/**]\n`),
   agent: (input) =>
     input.purpose === "implement"
       ? [

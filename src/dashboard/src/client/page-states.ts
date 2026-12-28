@@ -19,10 +19,11 @@ export function setupStep(step: {
   state: SetupStepState;
   title: string;
   hint?: string;
+  code?: string;
   side?: string;
 }): string {
   const [glyph, label] = STEP_GLYPHS[step.state];
-  return `<li class="setup-step" data-setup-step="${step.state}"${step.state === "next" ? ' aria-current="step"' : ""}>${stateGlyph(glyph)}<div><span class="setup-step-title">${esc(step.title)}</span><span class="sr-only">${label}</span>${step.hint ? `<p class="setup-step-hint">${step.hint}</p>` : ""}</div>${step.side ? `<div class="setup-step-side">${step.side}</div>` : ""}</li>`;
+  return `<li class="setup-step" data-setup-step="${step.state}"${step.state === "next" ? ' aria-current="step"' : ""}>${stateGlyph(glyph)}<div><span class="setup-step-title">${esc(step.title)}</span><span class="sr-only">${label}</span>${step.hint ? `<p class="setup-step-hint">${step.hint}</p>` : ""}${step.code ? `<pre class="setup-step-code"><code>${esc(step.code)}</code></pre>` : ""}</div>${step.side ? `<div class="setup-step-side">${step.side}</div>` : ""}</li>`;
 }
 
 function stateGlyph(state: ItemState): string {

@@ -23,7 +23,7 @@ export default {
   covers: ["src/scheduler/scheduler.ts", "src/db/{jobs,scheduling}.ts"],
   summary:
     "A restarted Paws requests an issue VM within two ticks for an item whose start claim was lost and whose owner's runner was revoked.",
-  env: { PAWS_DEFAULT_REVIEWER_AGENT: "claude", PAWS_DEFAULT_REVIEWER_MODEL: "opus" },
+  agents: { reviewer: { agent: "claude", model: "opus" } },
   clock,
   agent: () => [],
   itemRunners: (q, itemId, profile, now) =>

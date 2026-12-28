@@ -17,47 +17,6 @@ function sectionTable(sections: SettingSections, name: string): Table | undefine
   return isTable(value) ? value : undefined;
 }
 
-function retireAgentSettings(sections: SettingSections): SettingSections {
-  const agents = sectionTable(sections, "agents");
-  const defaults = agents && sectionTable(agents, "defaults");
-  if (!agents || !defaults || !("reviewer_fallback" in defaults || "helper" in defaults))
-    return sections;
-  const { reviewer_fallback: _fallback, helper: _helper, ...kept } = defaults;
-  return withSection(sections, "agents", withSection(agents, "defaults", kept));
-}
-
-function retireFastMode(sections: SettingSections): SettingSections {
-  const agents = sectionTable(sections, "agents");
-  if (!agents) return sections;
-  let changed = false;
-  const withoutFast = (profiles: Table | undefined) =>
-    profiles &&
-    Object.fromEntries(
-      Object.entries(profiles).map(([role, profile]) => {
-        if (!isTable(profile) || !("fast" in profile)) return [role, profile];
-        changed = true;
-        const { fast: _fast, ...rest } = profile;
-        return [role, rest];
-      }),
-    );
-  const defaults = withoutFast(sectionTable(agents, "defaults"));
-  const presetTable = sectionTable(agents, "presets");
-  const presets =
-    presetTable &&
-    Object.fromEntries(
-      Object.entries(presetTable).map(([name, preset]) => [
-        name,
-        isTable(preset) ? withoutFast(preset) : preset,
-      ]),
-    );
-  if (!changed) return sections;
-  return withSection(sections, "agents", {
-    ...agents,
-    ...(defaults ? { defaults } : {}),
-    ...(presets ? { presets } : {}),
-  });
-}
-
 const LIMIT_SWITCHES = [
   { key: "agent_turn_limit", limit: "turns", old: 15 },
   { key: "item_spend_budget", limit: "spend_usd", old: 60 },
@@ -100,7 +59,6 @@ function retireMergeSettings(sections: SettingSections): SettingSections {
 const RETIRED_KEYS: Record<string, readonly string[]> = {
   time_limits: ["fixes_minutes", "closeout_minutes"],
   experimental: ["move_stored_sessions", "plugin_system"],
-  agents: ["allowed", "failover_context"],
   merge: ["lanes", "lane", "no_project", "comment_quiet_seconds", "comment_max_wait_seconds"],
 };
 
@@ -120,8 +78,6 @@ function retireKeys(sections: SettingSections): SettingSections {
 
 export function upgradeStoredSettings(sections: SettingSections): SettingSections {
   return [
-    retireAgentSettings,
-    retireFastMode,
     retireLimitSwitches,
     retireVmSettings,
     migrateVmOptions,

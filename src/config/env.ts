@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { readDefaultProfiles } from "./agents";
+import { noteIgnoredAgentVariables } from "./agents";
 import { DEFAULT_CI_FIX_ATTEMPTS, MAX_CI_FIX_ATTEMPTS } from "./merge";
 import { deploymentEnv, ENV_SETTINGS, envSetting } from "./env-settings";
 
@@ -32,7 +32,7 @@ export function loadEnv(source: EnvSource = process.env): PawsEnv {
 }
 
 export type DeploymentDefaults = {
-  profiles: ReturnType<typeof readDefaultProfiles>;
+  agentsFile?: string;
   ciFixAttempts: number;
   env?: EnvSource;
 };
@@ -44,7 +44,13 @@ export function loadDeploymentDefaults(source: EnvSource = process.env): Deploym
     throw new Error(
       `${ENV_SETTINGS.merge.ciFixAttempts} must be an integer from 1 to ${MAX_CI_FIX_ATTEMPTS}`,
     );
-  return { profiles: readDefaultProfiles(source), ciFixAttempts, env: deploymentEnv(source) };
+  noteIgnoredAgentVariables(source);
+  const agentsFile = optional(source, "PAWS_YAML_PATH");
+  return {
+    ...(agentsFile === null ? {} : { agentsFile }),
+    ciFixAttempts,
+    env: deploymentEnv(source),
+  };
 }
 
 function readPort(value: string | undefined): number {

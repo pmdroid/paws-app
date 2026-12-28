@@ -1,3 +1,4 @@
+import { agentsYaml } from "../fixture-agents";
 import { openItemIdForPullSteps } from "../../src/db";
 import { createFakeReviewThreads } from "../../packages/plugin-github/src/github";
 import { setJournalSink } from "../../src/journal";
@@ -34,7 +35,8 @@ export default {
       : mainMoved.agent(input),
   readRepositoryConfig: async () =>
     parseRepositoryConfig(
-      'version: 1\nmerge:\n  review_apps: [cursor]\n  ignore_comment_bots: ["vercel[bot]"]\n  ignore_comment_markers: ["<!-- status -->"]\n  comment_quiet_seconds: 0\n  comment_max_wait_seconds: 0\n',
+      agentsYaml() +
+        'merge:\n  review_apps: [cursor]\n  ignore_comment_bots: ["vercel[bot]"]\n  ignore_comment_markers: ["<!-- status -->"]\n  comment_quiet_seconds: 0\n  comment_max_wait_seconds: 0\n',
     ),
   async run(proof) {
     proof.github.queue!.branches.clear();

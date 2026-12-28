@@ -32,7 +32,6 @@ import {
   setIssueVmRunnerSteps,
 } from "./issue-vms";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
-import { boundAgentAccountWhere } from "./agent-accounts";
 import { bindPayerAccountsToRunnerSteps } from "./payer-bindings";
 import {
   conversationsInUseSteps,
@@ -1613,20 +1612,6 @@ export function* runnerNameAndOwnerSteps(q: Q, id: string) {
       .where(eq(r.id, id)),
   );
   return row ?? null;
-}
-
-export function* runnerAgentReadinessSteps(q: Q, agent: string) {
-  const { runner: r } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({
-        name: r.name,
-        ready: sql<boolean>`${boundAgentAccountWhere(q, r.id, agent)}`.mapWith(Boolean),
-      })
-      .from(r)
-      .where(and(eq(r.status, "active"), isNull(r.revokedAt)))
-      .orderBy(r.name),
-  );
 }
 
 export function* enabledRunnerIdsSteps(q: Q) {

@@ -1,6 +1,5 @@
 import { AGENTS_API_PATH, type InstalledAgent, type InstalledAgentsResponse } from "../agents";
 import { journalCaught } from "../journal";
-import { esc } from "./format";
 import { routeHref } from "./route";
 import { settingsChoice } from "./ui/design-markup";
 
@@ -105,20 +104,4 @@ export async function refreshAgents(
 export function installedName(agents: readonly InstalledAgent[] | null, id: string): string {
   const missing = agents && !agents.some((agent) => agent.id === id) ? " (not installed)" : "";
   return agentName(agents ?? [], id) + missing;
-}
-
-/* Invariant: A saved agent stays selected when it was removed, so saving a form never changes it. */
-export function agentOptions(
-  agents: readonly InstalledAgent[] | null,
-  selected: string,
-  feature: keyof InstalledAgent["supports"],
-): string {
-  const offered = agentsWith(agents, feature);
-  const ids = !selected || offered.includes(selected) ? offered : [selected, ...offered];
-  return ids
-    .map(
-      (id) =>
-        `<option value="${esc(id)}"${id === selected ? " selected" : ""}>${esc(installedName(agents, id))}</option>`,
-    )
-    .join("");
 }

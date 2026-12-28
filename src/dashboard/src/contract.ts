@@ -1332,6 +1332,8 @@ export interface SetupResponse {
   /* Why: Whether GitHub, a coding agent and a place to run work are installed. "restart" is installed but not running yet. */
   plugins?: { codeHost: PluginSetupState; agent: PluginSetupState; place: PluginSetupState };
   helperKey?: boolean;
+  /* Why: The file that names the agents for work without a repository. Only admins see its path. */
+  agentsFile?: { path: string; problem?: string; example?: string };
   workspacePays?: boolean;
   role: "admin" | "member";
   linear: boolean;
@@ -1351,6 +1353,15 @@ function pluginSetup(value: unknown, path: string): NonNullable<SetupResponse["p
     codeHost: oneOf(string(plugins, "codeHost", path), PLUGIN_SETUP_STATES, path),
     agent: oneOf(string(plugins, "agent", path), PLUGIN_SETUP_STATES, path),
     place: oneOf(string(plugins, "place", path), PLUGIN_SETUP_STATES, path),
+  };
+}
+
+function agentsFile(value: unknown, path: string): NonNullable<SetupResponse["agentsFile"]> {
+  const file = object(value, path);
+  return {
+    path: string(file, "path", path),
+    ...(file["problem"] === undefined ? {} : { problem: string(file, "problem", path) }),
+    ...(file["example"] === undefined ? {} : { example: string(file, "example", path) }),
   };
 }
 
@@ -1389,6 +1400,7 @@ export function parseSetupResponse(input: unknown) {
           ? {}
           : { workspacePays: boolean(body, "workspacePays", path) }),
         ...(body.plugins === undefined ? {} : { plugins: pluginSetup(body.plugins, path) }),
+        ...(body.agentsFile === undefined ? {} : { agentsFile: agentsFile(body.agentsFile, path) }),
         ...(body["helperKey"] === undefined ? {} : { helperKey: boolean(body, "helperKey", path) }),
         issueVms: boolean(body, "issueVms", path),
         issueVmAllowance: boolean(body, "issueVmAllowance", path),

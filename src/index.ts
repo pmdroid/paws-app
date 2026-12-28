@@ -96,10 +96,10 @@ import {
   linearOrGitHubCredential,
   loadRuntime,
   startupSettings,
-  resolveAgentProfiles,
   loadEnv,
   loadSettings,
-  ignoredAgentDefaults,
+  readInstallationAgents,
+  isImplementer,
   savedVmProviderKeys,
   readVmProviderToken,
   resolveTimeLimits,
@@ -135,7 +135,6 @@ import {
   workspaceMemberUsable,
   journal,
   UnknownDatabaseError,
-  preserveAgentChoicesSteps,
   readSettingSteps,
   updateSettingSteps,
   convertConfigSettingsSteps,
@@ -379,7 +378,6 @@ import {
   type WebhookServer,
   type TlsServer,
 } from "./server";
-import { activeRunnerReadiness } from "./settings";
 import { createStorageUsage } from "./storage-usage";
 import {
   TRACES_EXPORT_EVERY_MS,
@@ -693,17 +691,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     true,
     storageMode === "shared" ? () => verifySharedKey(paths.secretsDir) : undefined,
   );
-  let runtime = await loadSecretRuntime(envSource, paths)
-    .then(async (loaded) => {
-      // Invariant: Capture existing workspaces before local mode can create the first one.
-      const previous = startup.settings.env.defaults.profiles.implementer;
-      await database.store.transaction((q) => preserveAgentChoicesSteps(q, previous, Date.now()));
-      return loaded;
-    })
-    .catch(async (error: unknown) => {
-      await database.close().catch(() => undefined);
-      throw error;
-    });
+  let runtime = await loadSecretRuntime(envSource, paths).catch(async (error: unknown) => {
+    await database.close().catch(() => undefined);
+    throw error;
+  });
   const { local, closed: closedReason } = await modeAtStart(database.store, paths, startup).catch(
     async (error: unknown) => {
       await database.close().catch(() => undefined);
@@ -896,16 +887,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }),
   );
   bindInstance(store, instance.id);
-  let ignoredDefaults: string | undefined;
   try {
     await store.transaction(function* (q) {
-      yield* convertConfigSettingsSteps(q, {
-        ...SETTINGS_CONVERSION,
-        upgrade: (sections) => {
-          ignoredDefaults = ignoredAgentDefaults(sections["agents"]);
-          return SETTINGS_CONVERSION.upgrade(sections);
-        },
-      });
+      yield* convertConfigSettingsSteps(q, SETTINGS_CONVERSION);
       yield* movePluginSettingsSteps(q);
     });
   } catch (error) {
@@ -958,7 +942,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }
     throw error;
   });
-  if (ignoredDefaults) journal(ignoredDefaults);
   runtime = loadRuntime(envSource);
   let refreshTelemetry: (() => Promise<void>) | undefined;
   const settingsTimer = setInterval(() => {
@@ -1412,7 +1395,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     agents: ownAgents,
     discoverModels: false,
     modelCatalog: runnerModels,
-    defaultProfiles: () => resolveAgentProfiles(loadSettings(paths.home)),
+    defaultProfiles: () => readInstallationAgents(paths.home).profiles,
     checkSignIn: false,
     root,
     repositoryAccess: runnerAccess,
@@ -1652,8 +1635,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           at: Date.now(),
         }),
       ),
-    requiredAgents: () =>
-      Object.values(resolveAgentProfiles(loadSettings(paths.home))).map((profile) => profile.agent),
+    requiredAgents: () => {
+      const { profiles } = readInstallationAgents(paths.home);
+      return profiles
+        ? [profiles.implementer.agent, profiles.reviewer.agent]
+        : installedAgents()
+            .map(({ definition }) => definition.name)
+            .filter(isImplementer);
+    },
   });
   const onlyAt = (expected: string | null): AllowedPositions => ({
     absent: expected === null,
@@ -2274,8 +2263,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
         readRunValues: async (identifier, workspaceId) =>
           (await orchestrator?.readRunValues(identifier, workspaceId)) ?? null,
-        applyToWaiting: async () => (await orchestrator?.applyAgentSettingsToWaiting()) ?? 0,
-        runnerReadiness: (agent) => activeRunnerReadiness(store, agent),
         home: paths.home,
         repos: repositories.map((value) => repositoryIdOf(value)),
         readRepositoryConfig,
@@ -2713,7 +2700,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const workspaceId = await readAlertExportWorkspaceId(store);
         await exportAlerts(store, telemetry, Date.now(), {
           workspaceId,
-          agents: resolveAgentProfiles(loadSettings(paths.home)),
+          agents: readInstallationAgents(paths.home).profiles,
         });
       });
       await enqueueJobOnce(store, {

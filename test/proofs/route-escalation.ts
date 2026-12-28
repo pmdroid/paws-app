@@ -1,5 +1,6 @@
+import type { AgentProfile, AgentProfiles } from "../../src/config";
+import { agentsYaml } from "../fixture-agents";
 import { join } from "node:path";
-import type { AgentProfile } from "../../src/config";
 import { getRunProfileSteps, syncSteps } from "../../src/db";
 import { parseRepositoryConfig } from "../../src/repository-config";
 import { ACME, type Proof } from "./harness";
@@ -9,6 +10,11 @@ const RESTART = "Restart on claude opus";
 const FINDING = "Acme must count shelf b";
 const estimate = { paths: ["widgets.txt"], files: 1, lines: 1, confident: true };
 let [reviews, commits] = [0, 0];
+const reviewer: AgentProfile = { agent: "codex", model: "gpt" };
+const agents: AgentProfiles = { implementer: { agent: "claude", model: "opus" }, reviewer };
+const presets: Record<string, AgentProfiles> = {
+  small: { implementer: { agent: "claude", model: "sonnet" }, reviewer },
+};
 
 const commit = (cwd: string): ReturnType<Proof["agent"]> => [
   { type: "fs_write", path: join(cwd, "widgets.txt"), content: `${++commits}\n` },
@@ -24,21 +30,6 @@ export default {
   covers: ["src/loop/route-escalation.ts", "src/loop/question-effects.ts"],
   summary:
     "A routed item whose review fails on a second head asks whether to restart on the default implementer; Restart starts a fresh unrouted run with the findings and the item merges.",
-  config: [
-    "[agents.defaults.implementer]",
-    'agent = "claude"',
-    'model = "opus"',
-    "[agents.defaults.reviewer]",
-    'agent = "codex"',
-    'model = "gpt"',
-    "[agents.presets.small.implementer]",
-    'agent = "claude"',
-    'model = "sonnet"',
-    "[agents.presets.small.reviewer]",
-    'agent = "codex"',
-    'model = "gpt"',
-    "",
-  ].join("\n"),
   files: {
     "widgets.txt": "0\n",
     ".agents/skills/acme-review/SKILL.md":
@@ -46,7 +37,7 @@ export default {
   },
   readRepositoryConfig: async () =>
     parseRepositoryConfig(
-      `version: 1\nagents:\n  routing:\n    - { name: shelves, preset: small, paths: ["*.txt"], max_files: 2, max_lines: 40 }\n`,
+      `${agentsYaml(agents, presets)}  routing:\n    - { name: shelves, preset: small, paths: ["*.txt"], max_files: 2, max_lines: 40 }\n`,
     ),
   repositoryProfile: (_q, _id, _role, profile) => syncSteps(() => profile as AgentProfile),
   reviewer: {
@@ -115,7 +106,7 @@ items:
       "the fresh run's snapshot shows the route disabled by the person",
       runId !== question.runId &&
         snapshot.routeDisabled === "escalated" &&
-        snapshot.sources?.implementer === "workspace",
+        snapshot.sources?.implementer === "repository",
       snapshot,
     );
   },

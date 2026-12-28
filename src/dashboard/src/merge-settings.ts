@@ -1,4 +1,4 @@
-import type { EnvironmentSource } from "./agent-settings";
+type EnvironmentSource = { source: "environment"; variable: string };
 export type MergeOrder = "queue" | "ci-green";
 export type MainMoved = "overlap" | "green" | "ci" | "closeout";
 export type MergeChoice = { order: MergeOrder; mainMoved: MainMoved };

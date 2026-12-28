@@ -1,6 +1,6 @@
 export const AGENTS_API_PATH = "/api/agents";
 
-type AgentFeature = "presets" | "sharedKeys" | "extraUsage" | "skills" | "hooks";
+type AgentFeature = "accountRules" | "sharedKeys" | "extraUsage" | "skills" | "hooks";
 
 type AgentSignInView = {
   id: string;

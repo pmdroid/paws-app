@@ -7,6 +7,7 @@ import { getWorkItemSteps } from "../../src/db";
 import { itemReadiness } from "../../src/intake";
 import { ISSUE_VM_SWEEP_JOB } from "../../src/issue-vm";
 import { findOpenQuestion } from "../../src/questions";
+import { agentsYaml, CLAUDE_ONLY } from "../fixture-agents";
 import { gitIn, ownersFolder } from "../local-folder";
 import { refuseNetwork } from "./fixtures/refused-network";
 import {
@@ -41,15 +42,11 @@ export default {
     const closers: (() => Promise<unknown>)[] = [];
     try {
       const { path } = await ownersFolder(join(root, "widgets"), {
-        ".agents/paws.yaml": "version: 1\n",
+        ".agents/paws.yaml": agentsYaml(CLAUDE_ONLY),
         ".agents/closeout.yaml":
           'specVersion: "0.1"\nitems:\n  - id: readme\n    kind: command\n    gate: beforePR\n    exec: ["test", "-f", "README.md"]\n    timeoutSeconds: 60\n',
       });
-      const env = {
-        ...machineEnv(root, await homeWithClaude(root), network.path),
-        PAWS_DEFAULT_REVIEWER_AGENT: "claude",
-        PAWS_DEFAULT_REVIEWER_MODEL: "claude-sonnet-5-6",
-      };
+      const env = machineEnv(root, await homeWithClaude(root), network.path);
       let paws = await openPaws(env);
       closers.push(() => paws.paws.stop());
       let edit: string;

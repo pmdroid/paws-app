@@ -38,7 +38,7 @@ export async function probeResponseTaskRecovery(root: string) {
         .set({ linearIssueId: null, sessionKey: null })
         .where(eq(q.t.workItem.id, item.id)),
     );
-    const { run } = await beginImplementRun(db, item.id, clock.now());
+    const { run } = await beginImplementRun(db, item.id, clock.now(), undefined, "claude");
     await saveTaskMode(db, item.id, mode);
     await saveConversation(
       db,
