@@ -80,12 +80,6 @@ export {
 } from "./code-host-read";
 
 export {
-  GITHUB_READ_CONFIRM_MS,
-  GITHUB_READ_FAILURES,
-  type GitHubReadFailure,
-} from "./github-read";
-
-export {
   CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
   RunnerTestPermitEventSchema,
   RunnerTestPermitAnswerSchema,
@@ -176,7 +170,6 @@ export {
   redactGitHubTokens,
   redactedJson,
 } from "./activity";
-export { RUNNER_TOKEN_MAX_LENGTH, RunnerTokenSchema, isRunnerToken } from "./token";
 
 export {
   RunnerHostStatusSchema,

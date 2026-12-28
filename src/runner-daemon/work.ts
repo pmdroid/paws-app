@@ -7,7 +7,6 @@ import {
   RunnerResultSchema,
   RunnerPackageRequestsSchema,
   RunnerSkillManifestSchema,
-  RunnerTokenSchema,
 } from "../runner-protocol";
 import { identifier } from "./state";
 
@@ -56,10 +55,6 @@ export const RunnerFollowUpsSchema = z.strictObject({
   followUps: z
     .array(z.strictObject({ sequence: generation, body: z.string().min(1).max(65536) }))
     .max(64),
-});
-export const RunnerGitHubReadCredentialSchema = z.strictObject({
-  token: RunnerTokenSchema,
-  expiresAt: timestamp,
 });
 
 export type RunnerGrantRequest = z.infer<typeof RunnerGrantRequestSchema>;

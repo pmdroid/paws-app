@@ -120,7 +120,13 @@ export interface FakeResult {
     xaiApiKey: boolean;
     ghToken: boolean;
     githubToken: boolean;
-    ghConfig?: { directory: string; directoryMode: number; hostsMode?: number; hosts?: unknown };
+    ghConfig?: {
+      directory: string;
+      directoryMode: number;
+      hostsMode?: number;
+      hosts?: unknown;
+      config?: unknown;
+    };
     sshAuthSock: boolean;
     aws: boolean;
     openRouterApiKey?: string;

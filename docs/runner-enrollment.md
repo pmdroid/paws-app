@@ -260,13 +260,15 @@ sudo -u paws-agent env PAWS_VERIFY_BROWSER_SANDBOX=1 /opt/paws-runner/bin/bun --
 
 Expect five tests passing and none skipped. The browser fixture starts two synthetic app versions in succession, checks their distinct output, obtains PNG screenshots, and proves that the app cannot read a synthetic account marker or driver files and that the page cannot reach another loopback origin. The normal CI run does not qualify a real browser sandbox. Repeat with one disposable Paws issue, the exact released runner and the installed check plugin before enabling this capability.
 
-## The agent's read-only GitHub token
+## What the agent can read on GitHub
 
-During an implementation or fix turn, the agent can use the bundled GitHub CLI to read the task repository's issues, pull requests and Actions logs. Its token is read-only, limited to that repository and revoked when the turn ends. Code running during the turn can read it.
+During an implementation or fix turn, the agent can use the bundled GitHub CLI, `gh`, to read the task repository's issues, pull requests and Actions runs and logs. Paws answers each of these reads itself, so no GitHub token reaches the runner. When the turn ends, `gh` stops working there.
 
-The agent's prompt says `gh` is signed in only when the token reaches the runner within 30 seconds of the turn starting. When the runner can't deliver a token, the run's transcript shows "GitHub read access: not delivered" with a reason: `format` (the runner rejected the token), `fetch` (fetching it failed), `expiry` (its expiry was out of range) or `write` (the runner could not save it for `gh`). Paws also journals `agent-read item=… run=… not delivered: <reason>`.
+The agent can't change anything on GitHub this way. A command that writes, such as `gh pr comment`, fails with "Paws lets the agent read GitHub, not change it." Paws' log has a line for each refused request, such as `code-host-read refused run=… status=403 reason=…`.
 
-Every implementation and fix turn gets this token; there is no setting to turn it off. See [GitHub access](configuration.md#github-access).
+If the runner can't set this up, the turn starts without `gh`. If `gh` says "Paws can't read the code host right now. Try again.", check that the runner is connected and that Paws can reach GitHub.
+
+Every implementation and fix turn gets this access; there is no setting to turn it off. See [GitHub access](configuration.md#github-access).
 
 ## Remove a personal runner
 

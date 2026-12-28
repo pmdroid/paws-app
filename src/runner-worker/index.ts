@@ -32,7 +32,6 @@ import {
   redactedJson,
   legacyAgent,
   requireRunnerAgent,
-  isRunnerToken,
   agentCredentialReturnContext,
   sealForRunner,
   type RunnerResult,
@@ -174,11 +173,9 @@ import {
   runnerCheckpointRequestId,
   runnerCheckpointPublishedId,
   RUNNER_CODE_ADDRESS_ID,
-  runnerGitHubReadId,
-  runnerGitHubReadFailedId,
-  GITHUB_READ_TOKENS_PER_TURN,
+  RUNNER_CODE_HOST_SOCKET_ID,
 } from "../runner-answers";
-import { openGitHubReadConfig, type GitHubReadConfig, type GitHubReadSource } from "./github-read";
+import { openGitHubReadConfig, type GitHubReadConfig } from "./github-read";
 import {
   installRuntimes,
   prependRuntimePath,
@@ -209,13 +206,10 @@ import {
   type RunnerProbeResult,
   RUNNER_SKILL_FOLDERS,
   AGENT_SIGNED_OUT,
-  GITHUB_READ_CONFIRM_MS,
-  GITHUB_READ_FAILURES,
   HOST_TOOL_LIMITS,
   HostToolArgumentsSchema,
   RUNNER_HELPER_REPOSITORIES,
   RunnerRepositoryNameSchema,
-  type GitHubReadFailure,
   type HostToolDefinitions,
   type RunnerArtifact,
   type RunnerCommand,
@@ -301,9 +295,7 @@ export interface RunnerWorkerOptions {
   livePreviewSystem?: LivePreviewSystem;
   loadNetwork?: NetworkLoader;
   codeAddress?: () => string | undefined;
-  githubRead?: GitHubReadSource;
-  githubReadFailures?: () => readonly GitHubReadFailure[];
-  githubReadConfirmMs?: number;
+  codeHostSocket?: () => string | undefined;
   toolTransport?: ToolTransport;
 }
 
@@ -796,7 +788,6 @@ export type RunnerWorkerEvent =
           | "reply"
           | "closeout"
           | "hook_failed"
-          | "github_read_failed"
           | "session_restore"
           | "handover"
           | "handover_interrupted"
@@ -1480,16 +1471,16 @@ export async function executeRunnerCommand(
   redaction.resetOnTool = !!talk;
   // Security: A short account value must not obscure a longer GitHub token prefix.
   if (command.type === "run" && command.githubRead)
-    redaction.beforeText = (text) => redactGitHubTokens(text, githubRead?.tokens());
+    redaction.beforeText = (text) => redactGitHubTokens(text);
   const sessionRedactor = () =>
     command.type === "run" && command.githubRead
-      ? (text: string) => redactGitHubTokens(redaction.bytes(text), githubRead?.tokens())
+      ? (text: string) => redactGitHubTokens(redaction.bytes(text))
       : redaction.active
         ? (text: string) => redaction.bytes(text)
         : undefined;
   function emit(event: RunnerWorkerEvent): void {
     const stamped = { ...accountSafeEvent(event, redaction), t: new Date().toISOString() };
-    const line = `${command.type === "run" && command.githubRead ? redactedJson(stamped, githubRead?.tokens()) : JSON.stringify(stamped)}\n`;
+    const line = `${command.type === "run" && command.githubRead ? redactedJson(stamped) : JSON.stringify(stamped)}\n`;
     const length = Buffer.byteLength(line);
     if (event.type === "acp" && journalSize + length > ACTIVITY_JOURNAL_LIMIT) {
       if (activityOmitted) return;
@@ -1514,7 +1505,7 @@ export async function executeRunnerCommand(
     });
     if (!parsed.success || parsed.data.type !== "closeout") return;
     if (parsed.data.progress.type !== "output") return emit(parsed.data);
-    const snapshot = redactedJson(accountSafeEvent(parsed.data, redaction), githubRead?.tokens());
+    const snapshot = redactedJson(accountSafeEvent(parsed.data, redaction));
     replaceOutputFile(options, "closeout-output.json", snapshot);
     emit({ type: "closeout_output", sha256: createHash("sha256").update(snapshot).digest("hex") });
   }
@@ -1545,11 +1536,9 @@ export async function executeRunnerCommand(
     redaction.remember(secrets);
     const message = redactGitHubTokens(
       redaction.text(error instanceof Error ? error.message : String(error)),
-      githubRead?.tokens(),
     );
-    const cause = describeRunnerFailure(new Error(message), githubRead?.tokens() ?? [], true);
-    const exact = [...(githubRead?.tokens() ?? []), ...secrets];
-    const redacted = redactAgentText(message, exact).trim();
+    const cause = describeRunnerFailure(new Error(message), [], true);
+    const redacted = redactAgentText(message, secrets).trim();
     if (cause === "Error." && ended === undefined && redacted) {
       const nameFromError =
         error instanceof Error
@@ -1558,7 +1547,7 @@ export async function executeRunnerCommand(
             : error.name
           : "";
       const errorClass =
-        redactAgentText(redaction.text(nameFromError), exact).replace(/\s+/g, " ").trim() ||
+        redactAgentText(redaction.text(nameFromError), secrets).replace(/\s+/g, " ").trim() ||
         "Error";
       const detail = `${errorClass}: ${redacted}`;
       writeJournal(`runner failure unclassified ${detail.replace(/\s+/g, " ")}`);
@@ -2123,24 +2112,13 @@ export async function executeRunnerCommand(
           openRouterModel: route?.model,
         }),
       );
-    if (command.type === "run" && command.githubRead && options.githubRead)
+    const codeHostSocket =
+      command.type === "run" && command.githubRead ? options.codeHostSocket?.() : undefined;
+    if (command.type === "run" && codeHostSocket)
       githubRead = openGitHubReadConfig(
         join(options.workRoot, `.gh-${command.runId}`),
-        options.githubRead,
-        undefined,
-        GITHUB_READ_TOKENS_PER_TURN,
-        {
-          read: () => options.githubReadFailures?.() ?? [],
-          report: (reason) => emit({ type: "github_read_failed", reason }),
-        },
+        codeHostSocket,
       );
-    const readDelivered =
-      command.type === "run" && command.githubRead && !resumed
-        ? ((await githubRead?.delivered(
-            options.githubReadConfirmMs ?? GITHUB_READ_CONFIRM_MS,
-            options.signal,
-          )) ?? false)
-        : true;
     /* Invariant: The runner's agent tools (its `gh`) go last, after the runtime bin folders
      * Closeout prepends. The worker may inherit unrelated runtimes; session resumes must use the
      * same explicit base as a fresh agent turn.
@@ -2157,7 +2135,7 @@ export async function executeRunnerCommand(
       repository || task || command.type === "helper"
         ? (options.inputs?.prompt ?? command.prompt)
         : "Check agent connection.";
-    const prompt = readDelivered ? given : withoutGitHubReadPrompt(given);
+    const prompt = githubRead ? given : withoutGitHubReadPrompt(given);
     const conversationPrompt = talk ? `${CONVERSATION_PREAMBLE}\n\n${prompt}` : undefined;
     if (resumed && !options.preserveStalled)
       emit({ type: "progress", text: "The agent restarted after a crash." });
@@ -2321,7 +2299,7 @@ export async function executeRunnerCommand(
       accountRedaction: redaction,
       ...(codexTurn ? { codexTurnHome: codexTurn.directory } : {}),
       ...(command.type === "run" && command.githubRead
-        ? { serializeTranscript: (record: unknown) => redactedJson(record, githubRead?.tokens()) }
+        ? { serializeTranscript: (record: unknown) => redactedJson(record) }
         : {}),
       ...(githubRead ? { ghConfigDir: githubRead.directory } : {}),
       ...(installed.binPaths.length ? { runtimeBinPaths: installed.binPaths } : {}),
@@ -3550,9 +3528,7 @@ export async function executeRunnerCommand(
         : result,
     );
     const redacted =
-      command.type === "run" && command.githubRead
-        ? redactGitHubTokens(serialized, githubRead?.tokens())
-        : serialized;
+      command.type === "run" && command.githubRead ? redactGitHubTokens(serialized) : serialized;
     if (Buffer.byteLength(redacted) > 1_048_576)
       throw new Error("Runner result exceeds size limit");
     returnCredentials();
@@ -3857,23 +3833,8 @@ export async function runRunnerWorker(options: {
           },
           codeAddress: () =>
             readRunnerAnswer(spool, options.executionId, RUNNER_CODE_ADDRESS_ID)?.answer,
-          githubRead(sequence: number) {
-            const published = readRunnerAnswer(
-              spool,
-              options.executionId,
-              runnerGitHubReadId(sequence),
-              { logMissing: false },
-            );
-            if (!published) return null;
-            const value = JSON.parse(published.answer) as { token?: unknown; expiresAt?: unknown };
-            if (!isRunnerToken(value.token)) throw new Error("Runner GitHub read token is invalid");
-            return { token: value.token, expiresAt: Number(value.expiresAt) };
-          },
-          githubReadFailures() {
-            return GITHUB_READ_FAILURES.filter((_, index) =>
-              readRunnerAnswer(spool, options.executionId, runnerGitHubReadFailedId(index + 1)),
-            );
-          },
+          codeHostSocket: () =>
+            readRunnerAnswer(spool, options.executionId, RUNNER_CODE_HOST_SOCKET_ID)?.answer,
           checkpointPublished(sequence: number) {
             return (
               readRunnerAnswer(spool, options.executionId, runnerCheckpointPublishedId(sequence))

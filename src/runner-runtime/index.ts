@@ -25,14 +25,15 @@ import {
   RestorableAgentSchema,
 } from "../agent-sessions";
 import {
-  GitHubReadExpiryError,
   RunnerRequestError,
+  type CodeHostRelay,
   type GitRelay,
   type RunnerDaemon,
   type RunnerGrant,
 } from "../runner-daemon";
 import {
   createDirectWorkerSupervisor,
+  RUNNER_AGENT_ENV_ROOT,
   publishRunnerHelperRepository,
   publishRunnerJob,
   runnerHelperRepositories,
@@ -54,10 +55,7 @@ import {
   runnerCheckpointRequestId,
   runnerCheckpointPublishedId,
   RUNNER_CODE_ADDRESS_ID,
-  runnerGitHubReadId,
-  runnerGitHubReadFailedId,
-  removeRunnerGitHubRead,
-  GITHUB_READ_TOKENS_PER_TURN,
+  RUNNER_CODE_HOST_SOCKET_ID,
 } from "../runner-answers";
 import {
   CandidateRebaseConflict,
@@ -75,11 +73,9 @@ import {
   RUNNER_LEASE_GRACE_MS,
   isLeasedRunnerCommand,
   RUNNER_HANDOVER_LIMIT_MS,
-  GITHUB_READ_FAILURES,
   RUNNER_HELPER_REPOSITORIES,
   RunnerResultSchema,
   filesystemAlmostFull,
-  type GitHubReadFailure,
   type RunnerRepositoryCommand,
   type RunnerRepositoryCommandResult,
   type RunnerResult,
@@ -214,19 +210,8 @@ type Active = {
   handedOver?: { sequence: number; offset: number };
   checkpointsPublished?: number;
   code?: ReturnType<GitRelay["open"]>;
-  githubRead?: {
-    sent: number;
-    expiresAt: number;
-    nextAt: number;
-    failures: number;
-    fetching?: Promise<void>;
-    reported?: Set<GitHubReadFailure>;
-  };
+  hostRead?: Promise<Awaited<ReturnType<CodeHostRelay["open"]>> | null>;
 };
-
-const GITHUB_READ_REFRESH_MS = 10 * 60_000;
-const GITHUB_READ_RECHECK_MS = 5 * 60_000;
-const GITHUB_READ_RETRY_MS = [5_000, 15_000, 30_000, 60_000];
 
 const SessionMetadataSchema = AgentSessionFinishSchema.omit({
   generation: true,
@@ -277,7 +262,7 @@ export async function openRunnerRuntime(options: {
         | "readSession"
         | "repositoryCommandGrant"
         | "postRepositoryCommandResult"
-        | "githubReadCredential"
+        | "codeHostRelay"
         | "addedRepository"
         | "carriesCredential"
         | "credentialRecipient"
@@ -298,6 +283,7 @@ export async function openRunnerRuntime(options: {
   agents?: RunnerAgents;
   onFinishedRuns?: (runIds: readonly string[]) => void;
   networkGit?: Parameters<typeof createRunnerRepositories>[0]["networkGit"];
+  agentRoot?: string;
   now?: () => number;
   monotonic?: () => number;
   onError?: (error: Error) => void;
@@ -750,18 +736,38 @@ export async function openRunnerRuntime(options: {
     entry.code = undefined;
     await (await code)?.close();
   }
+  const hostReadFolder = (id: string) =>
+    join(options.agentRoot ?? RUNNER_AGENT_ENV_ROOT, `${id}.gh`);
+  // Why: A turn without the socket still does its work, so a failure to open it stops nothing.
+  function openHostRead(entry: Active) {
+    const { command, id } = entry.execution;
+    const relay = options.daemon.codeHostRelay;
+    if (command.type !== "run" || !command.githubRead || !relay) return null;
+    const { runId, generation, itemId } = command;
+    return (entry.hostRead ??= relay
+      .open({ runId, generation }, { directory: hostReadFolder(id), gid: options.spool.agentGid })
+      .catch((error: unknown) => {
+        journalCaught(error, "runner-runtime.openHostRead", itemId);
+        return null;
+      }));
+  }
+  async function closeHostRead(entry: Active) {
+    const { command, id } = entry.execution;
+    const { hostRead } = entry;
+    if (command.type !== "run" || !command.githubRead) return;
+    entry.hostRead = Promise.resolve(null);
+    await (await hostRead)?.close();
+    await rm(hostReadFolder(id), { recursive: true, force: true });
+  }
   function retire(entry: Active) {
     active.delete(key(entry.execution.command));
     const command = entry.execution.command;
     void closeCode(entry).catch(
       journalRejection("runner-runtime.retire.closeCode", report, command.itemId),
     );
-    if (command.type === "run" && command.githubRead)
-      try {
-        removeRunnerGitHubRead(options.spool, entry.execution.id);
-      } catch (error) {
-        journalCaught(error, "runner-runtime.retire.removeRunnerGitHubRead", command.itemId);
-      }
+    void closeHostRead(entry).catch(
+      journalRejection("runner-runtime.retire.closeHostRead", report, command.itemId),
+    );
     releaseJob(entry.execution);
   }
   function releaseJob(execution: Execution) {
@@ -776,55 +782,6 @@ export async function openRunnerRuntime(options: {
       broker.discard?.(execution.id);
     } catch (error) {
       journalCaught(error, "runner-runtime.releaseJob", execution.command.itemId);
-    }
-  }
-  async function fetchGitHubRead(entry: Active) {
-    const command = entry.execution.command;
-    const fetch = options.daemon.githubReadCredential;
-    if (command.type !== "run" || !command.githubRead || !fetch) return;
-    const read = (entry.githubRead ??= { sent: 0, expiresAt: 0, nextAt: 0, failures: 0 });
-    if (read.sent >= GITHUB_READ_TOKENS_PER_TURN) return;
-    read.nextAt = now() + GITHUB_READ_RECHECK_MS;
-    try {
-      const credential = await withGrant(entry, (token) =>
-        fetch(command.runId, command.generation, token),
-      );
-      check(entry);
-      if (credential.expiresAt <= read.expiresAt) return;
-      publishRunnerAnswer(options.spool, entry.execution.id, {
-        requestId: runnerGitHubReadId(read.sent + 1),
-        answer: JSON.stringify(credential),
-      });
-      read.sent += 1;
-      read.failures = 0;
-      read.expiresAt = credential.expiresAt;
-      read.nextAt = Math.min(
-        credential.expiresAt - GITHUB_READ_REFRESH_MS,
-        now() + GITHUB_READ_RECHECK_MS,
-      );
-      removeRunnerGitHubRead(options.spool, entry.execution.id, read.sent);
-    } catch (error) {
-      if (entry.abort.signal.aborted) return;
-      read.nextAt =
-        now() + GITHUB_READ_RETRY_MS[Math.min(read.failures++, GITHUB_READ_RETRY_MS.length - 1)]!;
-      journalCaught(error, "runner-runtime.fetchGitHubRead", command.itemId);
-      const cause = error instanceof RemoteFailure ? error.cause : error;
-      const reason: GitHubReadFailure =
-        cause instanceof z.ZodError
-          ? "format"
-          : cause instanceof GitHubReadExpiryError
-            ? "expiry"
-            : "fetch";
-      if (read.reported?.has(reason)) return;
-      try {
-        publishRunnerAnswer(options.spool, entry.execution.id, {
-          requestId: runnerGitHubReadFailedId(GITHUB_READ_FAILURES.indexOf(reason) + 1),
-          answer: reason,
-        });
-        (read.reported ??= new Set()).add(reason);
-      } catch (published) {
-        journalCaught(published, "runner-runtime.fetchGitHubRead.report", command.itemId);
-      }
     }
   }
   async function addRepository(entry: Active, repository: string) {
@@ -1887,7 +1844,12 @@ export async function openRunnerRuntime(options: {
           requestId: RUNNER_CODE_ADDRESS_ID,
           answer: await codeAddress(entry),
         });
-      await fetchGitHubRead(entry);
+      const hostRead = await openHostRead(entry);
+      if (hostRead)
+        publishRunnerAnswer(options.spool, entry.execution.id, {
+          requestId: RUNNER_CODE_HOST_SOCKET_ID,
+          answer: hostRead.socketPath,
+        });
       check(entry);
       if (entry.execution.command.expiresAt <= now())
         throw new Error("Runner command expired before dispatch");
@@ -2545,11 +2507,6 @@ export async function openRunnerRuntime(options: {
         });
         entry.checkpoints.sent++;
       }
-      const read = entry.githubRead;
-      if (read && entry.execution.phase === "running" && now() >= read.nextAt)
-        read.fetching ??= fetchGitHubRead(entry).finally(() => {
-          read.fetching = undefined;
-        });
       const command = entry.execution.command;
       if (
         entry.execution.phase === "running" &&
@@ -2802,7 +2759,9 @@ export async function openRunnerRuntime(options: {
          */
         void draining.then(() => journal.close());
         await settle([draining]);
-        await settle([...active.values()].map(closeCode));
+        await settle(
+          [...active.values()].flatMap((entry) => [closeCode(entry), closeHostRead(entry)]),
+        );
       })();
       return stopping;
     },
