@@ -145,6 +145,7 @@ import {
   type RunnerEvent,
   type RunnerResult,
   StoredRunnerCommandSchema,
+  savedRunnerCommand,
 } from "../runner-protocol";
 
 import type { RunnerTranscripts } from "../runner-transcripts";
@@ -896,12 +897,7 @@ export function createRemoteAgentRunner(options: {
     const row = await store.run((q) => attachableRunnerWorkCommandSteps(q, runId, now()));
     if (!row) return undefined;
     const command = StoredRunnerCommandSchema.parse(
-      JSON.parse(
-        Buffer.from(
-          (JSON.parse(row.envelope) as { payload: string }).payload,
-          "base64url",
-        ).toString("utf8"),
-      ),
+      savedRunnerCommand(row.envelope),
     ) as WorkCommand;
     const sameCloseout =
       command.type === "checks"

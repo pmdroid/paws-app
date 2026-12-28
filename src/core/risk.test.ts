@@ -10,7 +10,7 @@ import {
 const PAWS_APP = [
   "src/auth/**",
   "src/credentials/**",
-  "src/runner-identity/**",
+  "src/runner-control/**",
   "src/db/migrations.ts",
   ".github/workflows/**",
   ".agents/closeout.yaml",

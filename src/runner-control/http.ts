@@ -1,8 +1,7 @@
-import { runnerFailureStatus, MINIMUM_RUNNER_VERSION } from "../runner-protocol";
+import { MINIMUM_RUNNER_VERSION } from "../runner-protocol";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { journalCaught } from "../journal";
 import { z } from "zod";
-import type { RunnerPeer } from "../runner-identity";
 import type { WorkspacePrincipal } from "../workspace";
 import {
   RunnerEnrollmentDenied,
@@ -19,7 +18,6 @@ const hostEnrollment = z
       .max(256)
       .regex(/^[A-Za-z0-9_-]+$/),
     name: z.string().max(80),
-    csr: z.string().max(16_384),
   })
   .strip();
 const enrollmentRequest = z
@@ -31,7 +29,6 @@ const enrollmentRequest = z
   })
   .strict();
 const CONTROL_BODY_LIMIT = 24_576;
-const certificate = z.object({ csr: z.string().max(16_384) });
 const runnerStatus = z
   .object({ status: z.enum(["active", "paused", "draining", "revoked"]) })
   .strict();
@@ -50,7 +47,6 @@ const runnerRepositories = z
 
 export type RunnerHostConfig = {
   controlPlaneUrl: string;
-  runnerApiUrl: string;
   serverCa?: string;
 };
 
@@ -147,20 +143,6 @@ export function createRunnerHttp(
         if (error instanceof VmHostEnrollmentForbidden)
           return jsonResponse({ error: error.message }, 403);
         return jsonResponse({ error: "Runner access denied or request is invalid." }, 403);
-      }
-    },
-    async runner(request: Request, peer: RunnerPeer): Promise<Response | null> {
-      if (new URL(request.url).pathname !== "/v1/certificate") return null;
-      if (request.method !== "POST") return jsonResponse({ error: "Use POST." }, 405);
-      try {
-        const input = certificate.parse(await readBoundedJson(request, CONTROL_BODY_LIMIT));
-        return jsonResponse(await control.renew(peer, input.csr));
-      } catch (caughtError3) {
-        journalCaught(caughtError3, "http.runner.parse", null);
-        return jsonResponse(
-          { error: "Runner certificate renewal denied." },
-          runnerFailureStatus(caughtError3),
-        );
       }
     },
   };

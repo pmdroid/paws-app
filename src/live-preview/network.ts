@@ -35,14 +35,14 @@ export async function runnerNetwork(load?: NetworkLoader): Promise<PreviewNetwor
 }
 export type NetworkLoader = (name: string) => Promise<NetworkPlugin>;
 export async function previewNetworkFrom(
-  { runnerApiUrl, ...values }: { runnerApiUrl: string; network: string; direct?: unknown },
+  { controlPlaneUrl, ...values }: { controlPlaneUrl: string; network: string; direct?: unknown },
   route = routeAddress,
   load?: NetworkLoader,
 ): Promise<PreviewNetwork> {
   const { network, direct } = networkSchema.parse(values);
   if (network === "direct")
     return {
-      address: direct.preview_host ?? (await route(new URL(runnerApiUrl))),
+      address: direct.preview_host ?? (await route(new URL(controlPlaneUrl))),
       addresses: addressesOf(direct),
     };
   if (!load) throw new Error("Missing runner network loader.");

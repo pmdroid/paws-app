@@ -109,6 +109,7 @@ import {
   resolveTimeLimits,
   loadRunnerRoles,
   loadRunnerControl,
+  removedRunnerSettings,
   pawsPaths,
   readMergeSettings,
   readQueueSettings,
@@ -427,9 +428,9 @@ import {
   SKILL_UPDATE_INTERVAL,
 } from "./skills";
 import {
-  loadPublicTls,
+  loadEnrollmentTls,
+  loadLocalDashboardTls,
   loadRunnerCa,
-  loadRunnerTls,
   publicTlsProxy,
   validatePublicTls,
   reloadPublicTls,
@@ -446,7 +447,6 @@ import {
   type WorkspacePrincipal,
 } from "./workspace";
 import {
-  ensureRunnerCoordinator,
   openRunnerCoordinator,
   openRunnerServices,
   type RunnerHttp,
@@ -581,7 +581,7 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
       ? undefined
       : publicDashboard
         ? validatePublicTls(envSource)
-        : loadPublicTls(envSource);
+        : loadLocalDashboardTls(envSource);
   const { listener: runnerConfig, dispatch: runnerDispatch } = loadRunnerRoles(
     envSource,
     settings.env,
@@ -590,13 +590,9 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
   );
   if (execution === "remote" && runnerDispatch === null)
     throw new Error("Remote execution requires runner HTTPS.");
-  if (runnerConfig !== null && !publicDashboard && runnerConfig.enrollment === null)
-    throw new Error(
-      "Runner control requires the public HTTPS dashboard or PAWS_RUNNER_ENROLLMENT_HOST.",
-    );
-  const runnerTls = runnerConfig === null ? undefined : loadRunnerTls(runnerConfig, tls, proxy);
+  const enrollmentTls = loadEnrollmentTls(envSource, runnerConfig?.enrollment ?? null);
   const runnerAddress = loadRunnerControl(envSource, settings.env);
-  const runnerCa = loadRunnerCa(runnerAddress?.caPath ?? null, runnerTls);
+  const runnerCa = loadRunnerCa(runnerAddress?.caPath ?? null, enrollmentTls ?? tls);
   if (publicDashboard) {
     const origin = settings.publicUrl === null ? null : new URL(settings.publicUrl);
     if (
@@ -618,7 +614,7 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
     tls,
     runnerConfig,
     runnerDispatch,
-    runnerTls,
+    enrollmentTls,
     runnerAddress,
     runnerCa,
   };
@@ -687,8 +683,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   if (execution === "local") throw new Error("Paws places work on a remote runner.");
   if (execution !== undefined && execution !== "remote")
     throw new Error("PAWS_EXECUTION must be remote.");
+  const ignoredRunnerSettings = removedRunnerSettings(envSource);
+  if (ignoredRunnerSettings.length)
+    journal(
+      `${ignoredRunnerSettings.join(", ")} ${ignoredRunnerSettings.length === 1 ? "is" : "are"} no longer used: runners connect to PAWS_PUBLIC_URL or PAWS_RUNNER_ENROLLMENT_URL`,
+    );
   const startup = checkStartup(envSource, execution);
-  const { publicDashboard, proxy, tls, runnerConfig, runnerDispatch, runnerTls } = startup;
+  const { publicDashboard, proxy, tls, runnerConfig, runnerDispatch, enrollmentTls } = startup;
   const { runnerAddress, runnerCa } = startup;
   const { databaseUrl } = startup.settings;
   const components = roleComponents(startup.settings.role);
@@ -727,16 +728,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     throw new Error("PAWS_WEBHOOK_PORT is only for a local Paws, which has no sign-in.");
   }
   const githubSignIn = publicDashboard;
-  if (runnerConfig !== null) {
-    const ensured = await ensureRunnerCoordinator(runnerConfig.root).catch(
-      async (error: unknown) => {
-        await database.close().catch(() => undefined);
-        throw error;
-      },
-    );
-    if (ensured.created)
-      journal(`Runner authority initialized. Command key: ${ensured.signingKeys[0].keyId}`);
-  }
   const env = { ...runtime.env, host: publicDashboard || local ? runtime.env.host : LOOPBACK };
   const placeOnRunner = runnerDispatch !== null;
   const recordDbCall = observeDbCalls({ log: journal });
@@ -747,7 +738,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     source: envSource,
     publicUrl: runnerAddress?.enrollment?.url ?? runtime.publicUrl,
     serverCa: runnerCa,
-    runnerAddress,
     runnerVersion: installedRunnerVersion(),
     vmId: async (provider, name) =>
       snapshotJobs.get(provider)?.vmId(name) ?? (await pluginVmId(database.store, provider, name)),
@@ -862,7 +852,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       `Personal runners take no work and Paws no longer lists them. Turn one into a VM host under Workspace › Issue VMs, or remove it on its page: ${leftover.runners.map(({ id, name }) => `${name} (/dashboard/runners/${id})`).join(", ")}.`,
     );
   const activeNetwork = await networks.activate(store, installedPlugins.networks ?? [], [
-    runnerAddress?.url ?? null,
     runnerAddress?.enrollment?.url ?? runtime.publicUrl,
   ]);
   const network = activeNetwork.plugin;
@@ -1266,7 +1255,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
         onMemberRevoked: async () => {
           await runnerReady;
-          await runnerHttp?.control.expireConnections();
+          await runnerHttp?.endRevokedRequests();
         },
         interruptItem: async (itemId) => {
           await orchestrator?.interruptItem(itemId);
@@ -1446,16 +1435,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...runnerServiceOptions(runnerConfig.root),
       hostWarnings: runnerHostRefusals.lines,
       latestRunnerVersion,
-      hostname: runnerConfig.hostname,
-      port: runnerConfig.port,
-      tls: runnerTls!,
       skillsRoot: paths.skillsDir,
       skillObjects: skillRegistry.objects,
       publicUrl: runtime.publicUrl,
-      runnerUrl: runnerConfig.url,
       enrollment: runnerConfig.enrollment && {
         url: runnerConfig.enrollment.url,
-        listener: { ...runnerConfig.enrollment, tls: runnerTls! },
+        listener: { ...runnerConfig.enrollment, tls: enrollmentTls! },
       },
       serverCa: runnerCa,
       storageReports: async (request, runnerId) =>
@@ -1592,13 +1577,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
     publicUrl: runtime.publicUrl,
     enrollmentUrl: runnerAddress?.enrollment?.url ?? null,
-    runnerUrl: runnerAddress?.url ?? null,
     serverCa: runnerCa,
     latestRelease: () => latestRunnerRelease(),
     runnerControl: async () => {
       await runnerReady;
-      if (runnerHttp)
-        return { port: runnerHttp.port, serverVersion: runnerHttp.control.serverVersion() };
+      if (runnerHttp) return { serverVersion: runnerHttp.control.serverVersion() };
       return runnerConfig === null && runnerDispatch?.root
         ? { serverVersion: installedRunnerVersion() }
         : null;
@@ -2299,6 +2282,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 : Promise.resolve(
                     Response.json({ error: "Runner control is starting." }, { status: 503 }),
                   ),
+            runnerApi: (request: Request, timeout: (seconds: number) => void) =>
+              runnerHttp
+                ? runnerHttp.api(request, timeout)
+                : Promise.resolve(new Response(null, { status: 503 })),
             runnerControl: async (
               request: Request,
               principal: WorkspacePrincipal,
@@ -3095,11 +3082,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       if (publicPair !== undefined)
         await server.reloadTls(publicPair).catch((error: unknown) => failures.push(error));
       const runnerPair =
-        pairs.runnerTls !== undefined && runnerConfig !== null ? pairs.runnerTls : undefined;
+        pairs.runnerTls !== undefined && enrollmentTls !== undefined ? pairs.runnerTls : undefined;
       if (runnerPair !== undefined) {
         try {
           await runnerReady;
-          if (runnerHttp === undefined) throw new Error("Runner listener is unavailable.");
+          if (runnerHttp === undefined) throw new Error("Runner control is unavailable.");
           await runnerHttp.reloadTls(runnerPair);
         } catch (error) {
           failures.push(error);

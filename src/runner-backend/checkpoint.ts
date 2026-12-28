@@ -18,6 +18,7 @@ import {
   RUNNER_CHECKPOINT_LIMIT_MS,
   type RunnerCommand,
   type RunnerEvent,
+  savedRunnerCommand,
 } from "../runner-protocol";
 import { RUNNER_ONLINE_MS } from "../runner-placement";
 import type { RunnerWork } from "../runner-work";
@@ -88,12 +89,7 @@ export function createRemoteCheckpoint(options: {
         (row.acknowledgedAt === null && row.confirmedAt === null && row.lastSequence === 0)
       )
         return null;
-      const command = JSON.parse(
-        Buffer.from(
-          (JSON.parse(row.envelope) as { payload: string }).payload,
-          "base64url",
-        ).toString("utf8"),
-      ) as RunnerCommand;
+      const command = savedRunnerCommand(row.envelope) as RunnerCommand;
       if (command.type !== "run" || command.checkpoint === false) return null;
       if (yield* runnerHandoverSentSteps(q, runId, row.generation)) return null;
       if ((row.lastSeen ?? 0) <= now() - RUNNER_ONLINE_MS) return null;

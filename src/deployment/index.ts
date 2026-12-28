@@ -1,9 +1,9 @@
 export {
+  loadEnrollmentTls,
+  loadLocalDashboardTls,
   loadPublicTls,
   loadRunnerCa,
-  loadRunnerTls,
   publicTlsProxy,
-  PROXY_RUNNER_TLS_REQUIRED,
   type PublicTls,
 } from "./tls";
 export {

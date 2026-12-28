@@ -47,17 +47,15 @@ def paws_endpoints(config=None):
         loaded = json.loads((config or CONFIG).read_text())
     except (OSError, ValueError):
         return []
-    found = set()
-    for key in ("controlPlaneUrl", "runnerApiUrl"):
-        value = loaded.get(key) if isinstance(loaded, dict) else None
-        try:
-            url = urllib.parse.urlsplit(value) if isinstance(value, str) else None
-            port = (url.port or DEFAULT_PORTS.get(url.scheme)) if url else None
-        except ValueError:
-            continue
-        if port and url.hostname and HOSTNAME.match(url.hostname):
-            found.add((url.hostname, port))
-    return sorted(found)
+    value = loaded.get("controlPlaneUrl") if isinstance(loaded, dict) else None
+    try:
+        url = urllib.parse.urlsplit(value) if isinstance(value, str) else None
+        port = (url.port or DEFAULT_PORTS.get(url.scheme)) if url else None
+    except ValueError:
+        return []
+    if port and url.hostname and HOSTNAME.match(url.hostname):
+        return [(url.hostname, port)]
+    return []
 
 
 def relay_hosts(endpoints):

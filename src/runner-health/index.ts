@@ -46,6 +46,7 @@ import {
   RunnerProfileSchema,
   runnerAccountEchoed,
   type RunnerHealthResult,
+  savedRunnerCommand,
 } from "../runner-protocol";
 
 const requestSchema = z.discriminatedUnion("type", [
@@ -126,10 +127,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
   function* commandSteps(q: Q, commandId: string, runnerId: string) {
     const envelopeJson = yield* healthCommandEnvelopeSteps(q, commandId, runnerId);
     if (envelopeJson === null) throw new Error("Runner health command is unavailable");
-    const envelope = JSON.parse(envelopeJson) as { payload: string };
-    const value = StoredRunnerCommandSchema.parse(
-      JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")),
-    );
+    const value = StoredRunnerCommandSchema.parse(savedRunnerCommand(envelopeJson));
     if (
       (value.type !== "probe" && value.type !== "login_check") ||
       value.id !== commandId ||
@@ -146,8 +144,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
     const latest = new Map<string, History>();
     const rows = yield* healthCheckHistorySteps(q, runnerId, LOGIN_CHECK_KINDS, 256);
     for (const row of rows) {
-      const envelope = JSON.parse(row.envelope) as { payload: string };
-      const value = JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")) as {
+      const value = savedRunnerCommand(row.envelope) as {
         id: string;
         type: string;
         runnerId: string;

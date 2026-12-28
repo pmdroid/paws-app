@@ -235,7 +235,6 @@ export async function checkRunnerCompatibility(options: {
   const identity = join(options.root, "identity");
   const secretsDir = join(options.root, "secrets");
   mkdirSync(secretsDir, { mode: 0o700 });
-  await paws.coordinator.initializeRunnerCoordinator(identity);
   const tls = await serverTls(options.root);
   const { db, close } = await paws.pglite.tempStore();
   const now = Date.now();
@@ -278,9 +277,6 @@ export async function checkRunnerCompatibility(options: {
     .openRunnerCoordinator({
       eventKey: Buffer.alloc(32, 7),
       root: identity,
-      tls,
-      hostname: "127.0.0.1",
-      port: 0,
       db,
       secretsDir,
       onError: () => {},
@@ -289,11 +285,14 @@ export async function checkRunnerCompatibility(options: {
     .finally(() => {
       console.warn = warn;
     });
-  const browser = Bun.serve({
+  const address = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     tls,
-    fetch: (request) => coordinator.hostEnrollment(request),
+    fetch: (request, server) =>
+      new URL(request.url).pathname.startsWith("/v1/")
+        ? coordinator.api(request, (seconds) => server.timeout(request, seconds))
+        : coordinator.hostEnrollment(request),
   });
   let held: { bindingId: string; agent: "codex" }[] = [];
   const received: string[] = [];
@@ -310,8 +309,7 @@ export async function checkRunnerCompatibility(options: {
   const sample = runner.daemon.createRunnerHostSampler({ workRoot: options.root });
   const daemon = runner.daemon.openRunnerDaemon({
     root: join(options.root, "runner"),
-    controlPlaneUrl: `https://127.0.0.1:${browser.port}`,
-    runnerApiUrl: `https://127.0.0.1:${coordinator.port}`,
+    controlPlaneUrl: `https://127.0.0.1:${address.port}`,
     serverCa: tls.cert,
     allowedRepositories: ["fixture/repository"],
     concurrency: 1,
@@ -452,7 +450,7 @@ export async function checkRunnerCompatibility(options: {
     };
   } finally {
     daemon.close();
-    await browser.stop(true);
+    await address.stop(true);
     await coordinator.stop();
     await close();
   }
@@ -471,7 +469,7 @@ export function compatibilityFailures(
     ...(report.heartbeatError ? [`Heartbeat failed: ${report.heartbeatError}`] : []),
     ...(report.delivered ? [] : ["The login_check command was not delivered."]),
     ...report.rejected.map((reason) => `The runner rejected a command: ${reason}`),
-    ...(report.credentialDelivered ? [] : ["The command's sealed sign-in was not delivered."]),
+    ...(report.credentialDelivered ? [] : ["The command's sign-in was not delivered."]),
     ...(report.issueVmError ? [`The unit report failed: ${report.issueVmError}`] : []),
   ];
 }
@@ -492,24 +490,24 @@ async function main(args: string[]) {
       "paws-first": { type: "boolean" },
     },
   });
-  if (!values["paws-ref"]) {
-    console.error(
-      "Usage: bun scripts/runner-compat.ts --paws-ref <sha> [--runner-ref <ref>] [--paws-first]",
-    );
-    return 2;
-  }
+  const pawsRef = values["paws-ref"];
+  // Why: Runners released before they had tokens can't connect, so a pair with one of them fails.
   const minimum = `v${MINIMUM_RUNNER_VERSION.join(".")}`;
   const pairs = [
-    { paws: values["paws-ref"], runner: values["runner-ref"] },
-    { paws: ".", runner: minimum },
-    ...(values["paws-first"] ? [{ paws: ".", runner: values["runner-ref"] }] : []),
+    ...(pawsRef
+      ? [
+          { paws: pawsRef, runner: values["runner-ref"] },
+          { paws: ".", runner: minimum },
+        ]
+      : []),
+    ...(!pawsRef || values["paws-first"] ? [{ paws: ".", runner: values["runner-ref"] }] : []),
   ];
   const root = mkdtempSync(join(tmpdir(), "paws-runner-compat-"));
   let failed = false;
   try {
     for (const [index, pair] of pairs.entries()) {
       const revisions = { paws: await revision(pair.paws), runner: await revision(pair.runner) };
-      const pawsFirstPreDeploy = values["paws-first"] && index === 0;
+      const pawsFirstPreDeploy = Boolean(pawsRef && values["paws-first"]) && index === 0;
       const label = `runner ${revisions.runner} against Paws ${revisions.paws}${pawsFirstPreDeploy ? " (pre-deploy, excluding Closeout output and test permits)" : ""}`;
       const dir = join(root, String(index));
       mkdirSync(dir);

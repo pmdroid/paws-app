@@ -134,7 +134,6 @@ export type HostEnrollment = {
   name: string;
   config: {
     controlPlaneUrl: string;
-    runnerApiUrl: string;
   } | null;
 };
 
@@ -1659,7 +1658,7 @@ export function createRunners() {
   }
   function markup(open: ReadonlySet<string>): string {
     if (setupRequired)
-      return `<div class="runner-page">${toolbar("Runners", "", "")}<section class="runner-panel" aria-labelledby="runner-setup-heading"><h2 id="runner-setup-heading">Set up runners</h2><p class="muted">VM hosts and issue VMs connect to Paws at a runner address.</p><ol>${workspaceReady ? "" : '<li>Configure workspace sign-in over HTTPS. <a href="https://github.com/pmdroid/paws-app/blob/main/docs/workspace-access.md" target="_blank" rel="noopener noreferrer">Open the workspace setup guide</a>.</li>'}<li>Set <code>PAWS_RUNNER_HOST</code> to the address runners connect to, and <code>PAWS_RUNNER_PORT</code> (usually 8788), in the Paws service environment, then restart Paws.</li></ol><button class="btn" data-runners-setup data-focus="setup"${busy ? " disabled" : ""}>${busy ? "Checking setup…" : "Check setup"}</button>${error ? `<p role="alert" class="err">${esc(error)}</p>` : ""}<details data-details="runner-setup-details"><summary>Setup details</summary><p>After setup, select <b>Add a machine</b> and run its command on the Linux machine.</p></details></section></div>`;
+      return `<div class="runner-page">${toolbar("Runners", "", "")}<section class="runner-panel" aria-labelledby="runner-setup-heading"><h2 id="runner-setup-heading">Set up runners</h2><p class="muted">VM hosts and issue VMs connect to Paws at an HTTPS address.</p><ol>${workspaceReady ? "" : '<li>Configure workspace sign-in over HTTPS. <a href="https://github.com/pmdroid/paws-app/blob/main/docs/workspace-access.md" target="_blank" rel="noopener noreferrer">Open the workspace setup guide</a>.</li>'}<li>Give this Paws an HTTPS address with <code>PAWS_PUBLIC_URL</code>, or one for runners alone with <code>PAWS_RUNNER_ENROLLMENT_HOST</code> and <code>PAWS_RUNNER_ENROLLMENT_URL</code>, in the Paws service environment, then restart Paws.</li></ol><button class="btn" data-runners-setup data-focus="setup"${busy ? " disabled" : ""}>${busy ? "Checking setup…" : "Check setup"}</button>${error ? `<p role="alert" class="err">${esc(error)}</p>` : ""}<details data-details="runner-setup-details"><summary>Setup details</summary><p>After setup, select <b>Add a machine</b> and run its command on the Linux machine.</p></details></section></div>`;
     const disabled = busy ? " disabled" : "";
     const now = Date.now();
     const status = `${stale ? `<p class="muted">${esc(stale)}</p>` : ""}<p role="status">${busy && !loaded ? "Loading runners…" : esc(feedback)}</p>`;

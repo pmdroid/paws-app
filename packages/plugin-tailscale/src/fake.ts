@@ -47,7 +47,7 @@ export function createFakeTailscale(options: { clientSecret?: string } = {}): Fa
     policy: {
       tagOwners: { [PAWS_RUNNER_TAG]: ["autogroup:admin"] },
       grants: [
-        { src: [PAWS_RUNNER_TAG], dst: ["100.64.0.1"], ip: ["tcp:8787", "tcp:8788"] },
+        { src: [PAWS_RUNNER_TAG], dst: ["100.64.0.1"], ip: ["tcp:8787"] },
         { src: ["autogroup:member"], dst: [PAWS_RUNNER_TAG], ip: ["*"] },
       ],
     },

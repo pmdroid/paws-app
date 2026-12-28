@@ -8,7 +8,7 @@ import { providerCredentialSteps } from "./provider-credential";
 import { programTargets, resolveProviderLaunch, type ProviderPilot } from "./provider";
 import type { AgentProvider } from "../plugins";
 import { legacySignInMethod, runnerAccessFiles } from "../agent-auth";
-import { randomUUID, type KeyObject } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import {
   isResponseTaskMode,
@@ -107,7 +107,6 @@ import {
   type WorkItemRecord,
   type RunnerAssignment as Assignment,
   type RunnerHostSample,
-  currentRunnerCertificatePemSteps,
   getAgentAccountSteps,
   runnerHostVersionSteps,
   runnerSignInsOnDiskSteps,
@@ -134,7 +133,9 @@ import {
   RunnerEventSchema,
   type RunnerEvent,
   legacyAgent,
-  signRunnerCommand,
+  canonicalJson,
+  runnerCommandEnvelope,
+  savedRunnerCommand,
   type RunnerCommand,
   type RunnerAgentTarget,
   type RunnerPluginAgentTarget,
@@ -144,7 +145,9 @@ import {
   type RunnerInstalledRuntime,
   type RunnerInstalledSkill,
   type RunnerSkill,
-  type SignedRunnerCommand,
+  RunnerAgentCredentialSchema,
+  type RunnerAgentCredential,
+  type RunnerCommandEnvelope,
   withoutJournalTime,
   rotatingRunnerCredential,
   fixedRunnerSignIn,
@@ -158,11 +161,9 @@ import {
   RUNNER_AGENT_CREDENTIAL_FILES,
   type RunnerCredentialRefreshRequestSchema,
   type RunnerCredentialRefreshReturnSchema,
-  agentCredentialContext,
   catalogModelId,
   RunnerHealthResultSchema,
   runnerCommandAccount,
-  sealForRunner,
   type RunnerAgentCredentialFiles,
   RUNNER_CHECKPOINT_LIMIT_MS,
   RUNNER_WAKE_EVENT_TYPES,
@@ -209,7 +210,7 @@ export class RunnerTeardownPending extends Error {
   }
 }
 
-const UNSEALABLE_JOURNAL_EVERY_MS = 60 * 60_000;
+const UNDELIVERED_SIGN_IN_EVERY_MS = 60 * 60_000;
 
 export const STOP_CHECKPOINT_WINDOW_MS = RUNNER_CHECKPOINT_LIMIT_MS + 30_000;
 
@@ -218,8 +219,6 @@ export function createRunnerWork(options: {
   /* Why: Paws' own agents. Work on a sign-in of an agent that isn't here waits. */
   agents?: readonly AgentProvider[];
   store: Db;
-  keyId: string;
-  privateKey: KeyObject;
   eventKey: Buffer;
   secretsDir?: string;
   onFirstHeartbeat?: (runnerId: string) => Promise<void>;
@@ -228,7 +227,7 @@ export function createRunnerWork(options: {
   const { store, eventKey } = options;
   const ownAgents = options.agents ?? [];
   const now = options.now ?? Date.now;
-  const unsealableJournaledAt = new Map<string, number>();
+  const undeliveredSignInAt = new Map<string, number>();
   function* skillManifestSteps(q: Q): Steps<RunnerSkill[]> {
     return (yield* listSkillsSteps(q))
       .filter((skill) => skill.removedAt === null)
@@ -468,10 +467,7 @@ export function createRunnerWork(options: {
   function* workCommandSteps(q: Q, work: Assignment): Steps<WorkCommand> {
     const stored = yield* runnerCommandEnvelopeSteps(q, work.commandId);
     if (stored === null) throw new Error("Run command is unavailable.");
-    const envelope = JSON.parse(stored) as { payload: string };
-    const command = StoredRunnerCommandSchema.parse(
-      JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")),
-    );
+    const command = StoredRunnerCommandSchema.parse(savedRunnerCommand(stored));
     if (
       (command.type !== "run" &&
         command.type !== "checks" &&
@@ -566,11 +562,7 @@ export function createRunnerWork(options: {
           throw new Error("Cannot convert a provider attempt to a legacy agent.");
       }
     }
-    const envelope = signRunnerCommand({
-      keyId: options.keyId,
-      privateKey: options.privateKey,
-      command,
-    });
+    const envelope = runnerCommandEnvelope(command);
     if (!externalProvider(command))
       yield* q.transaction((savepoint) => recordCommandAccountSteps(savepoint, command, now()));
     const admission = yield* workAdmissionSteps(q, command, now());
@@ -582,7 +574,7 @@ export function createRunnerWork(options: {
       runId: "runId" in command ? command.runId : null,
       generation: "generation" in command ? command.generation : null,
       kind: command.type === "checks" ? "check" : command.type,
-      // Invariant: The control plane stores the pin separately from the signed runner payload.
+      // Invariant: The control plane stores the pin beside the payload and never sends it.
       envelope: admission ? { ...envelope, admission } : envelope,
       expiresAt: command.expiresAt,
     });
@@ -772,7 +764,7 @@ export function createRunnerWork(options: {
     accountId: string,
     commandId: string,
     afterVersion?: number,
-    expectedPayload?: string,
+    expected?: RunnerCommand,
   ) {
     const { providerPilot: pilot, secretsDir } = options;
     const delivery = pilot?.credentials;
@@ -786,12 +778,10 @@ export function createRunnerWork(options: {
           throw new RunnerWorkFencedError("This plugin needs a newer runner.");
         const envelope = yield* runnerCommandEnvelopeSteps(q, commandId);
         if (!envelope) throw new RunnerWorkFencedError();
-        const { payload } = JSON.parse(envelope);
-        if (expectedPayload !== undefined && expectedPayload !== payload)
+        const saved = savedRunnerCommand(envelope);
+        if (expected !== undefined && canonicalJson(expected) !== canonicalJson(saved))
           throw new RunnerWorkFencedError();
-        const command = StoredRunnerCommandSchema.parse(
-          JSON.parse(Buffer.from(payload, "base64url").toString()),
-        );
+        const command = StoredRunnerCommandSchema.parse(saved);
         if (
           command.id !== commandId ||
           command.runnerId !== runnerId ||
@@ -802,15 +792,13 @@ export function createRunnerWork(options: {
           !(yield* activeAccountRunnerWorkSteps(q, runnerId, accountId, now(), commandId))
         )
           throw new RunnerWorkFencedError();
-        // Why: Only a runner that has the command asks for its sign-in without the signed payload.
-        yield* providerSteps(q, command, undefined, expectedPayload === undefined);
+        // Why: Only a runner that has the command asks for its sign-in without naming the payload.
+        yield* providerSteps(q, command, undefined, expected === undefined);
         const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
-        const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, now());
         if (
           !stored?.blob ||
           stored.refreshLease ||
           stored.agent !== command.provider.providerId ||
-          !pem ||
           (afterVersion !== undefined && afterVersion > stored.version)
         )
           throw new RunnerWorkFencedError();
@@ -820,17 +808,16 @@ export function createRunnerWork(options: {
         if (view.wait || (afterVersion === version && !view.reissue))
           return { state: "wait" as const };
         const data = Buffer.from(JSON.stringify(view.access)).toString("base64");
-        const sealed = sealForRunner(
-          pem,
-          JSON.stringify([{ path: PROVIDER_ACCESS_FILE, data }]),
-          agentCredentialContext(commandId, accountId, version),
-        );
-        return { state: "ready" as const, version, sealed };
+        const { files } = RunnerAgentCredentialSchema.required().parse({
+          version,
+          files: [{ path: PROVIDER_ACCESS_FILE, data }],
+        });
+        return { state: "ready" as const, version, files };
       });
     const first = await read();
     if (first.state !== "renew") return first;
     // Why: Only command preparation can wait for vendor I/O. Poll also carries unrelated work.
-    if (expectedPayload !== undefined) return { state: "wait" as const };
+    if (expected !== undefined) return { state: "wait" as const };
     // Invariant: Agent auth owns the refresh lease. Recheck the command and version after network I/O.
     let refreshed: boolean;
     try {
@@ -888,14 +875,14 @@ export function createRunnerWork(options: {
         closeoutStopLimits?: boolean;
         testRetries?: boolean;
       } = {},
-    ): Promise<SignedRunnerCommand[]> {
+    ): Promise<RunnerCommandEnvelope[]> {
       const result = await store.transaction(function* (q) {
         yield* runnerSteps(q, runnerId);
-        const signed: SignedRunnerCommand[] = [];
+        const found: RunnerCommandEnvelope[] = [];
         let claudeModels: Array<{ id: string; name: string }> | null | undefined;
         const routine = yield* nextRoutineHealthCommandSteps(q, runnerId, now());
         let ordinal = 0;
-        while (signed.length < 16) {
+        while (found.length < 16) {
           const rows = yield* deliverableRunnerCommandsSteps(q, {
             runnerId,
             now: now(),
@@ -904,12 +891,7 @@ export function createRunnerWork(options: {
           });
           for (const row of rows) {
             ordinal = row.ordinal;
-            const { admission: _, ...envelope } = JSON.parse(
-              row.envelope,
-            ) as SignedRunnerCommand & { admission?: string };
-            const payload = JSON.parse(
-              Buffer.from(envelope.payload, "base64url").toString("utf8"),
-            ) as RunnerCommand;
+            const payload = savedRunnerCommand(row.envelope) as RunnerCommand;
             if (
               (payload.type === "probe" || payload.type === "login_check") &&
               row.ordinal !== routine
@@ -968,21 +950,15 @@ export function createRunnerWork(options: {
             if (alias || omitStopLimits || omitTestRetries) {
               if (omitTestRetries) delete payload.testRetries;
               if (omitStopLimits) delete payload.closeoutStopLimits;
-              signed.push(
-                signRunnerCommand({
-                  keyId: options.keyId,
-                  privateKey: options.privateKey,
-                  command: payload,
-                }),
-              );
+              found.push(runnerCommandEnvelope(payload));
             } else {
-              signed.push(envelope);
+              found.push({ payload });
             }
-            if (signed.length === 16) break;
+            if (found.length === 16) break;
           }
           if (rows.length < 64) break;
         }
-        return signed;
+        return found;
       });
       for (const command of await deliverRepositoryCommands(
         store,
@@ -990,53 +966,47 @@ export function createRunnerWork(options: {
         now(),
         16 - result.length,
       ))
-        result.push(
-          signRunnerCommand({ keyId: options.keyId, privateKey: options.privateKey, command }),
-        );
+        result.push(runnerCommandEnvelope(command));
       return api.attachCredentials(runnerId, result);
     },
     async attachCredentials(
       runnerId: string,
-      envelopes: SignedRunnerCommand[],
-    ): Promise<SignedRunnerCommand[]> {
+      envelopes: RunnerCommandEnvelope[],
+    ): Promise<RunnerCommandEnvelope[]> {
       const { secretsDir } = options;
       if (!secretsDir || envelopes.length === 0) return Promise.resolve(envelopes);
-      const delivery = new Map<string, { version: number; sealed: string }>();
+      const delivery = new Map<string, RunnerAgentCredential>();
       const waiting = new Set<string>();
-      for (const { payload } of envelopes) {
-        const command = JSON.parse(Buffer.from(payload, "base64url").toString()) as RunnerCommand;
+      for (const { payload: command } of envelopes) {
         if (command.type !== "run" || !command.account || !externalProvider(command)) continue;
         const result = await pluginCredential(
           runnerId,
           command.account.accountId,
           command.id,
           undefined,
-          payload,
+          command,
         ).catch(() => null);
         if (result?.state === "ready")
-          delivery.set(payload, { version: result.version, sealed: result.sealed });
-        // Why: A bound integration renews expiring access during command preparation. Plugin programs require sealed access up front.
+          delivery.set(command.id, { version: result.version, files: result.files });
+        // Why: A bound integration renews expiring access during command preparation. Plugin programs require access up front.
         if (result?.state === "wait" && command.provider?.runnerIntegrationId !== "plugin")
-          waiting.add(payload);
+          waiting.add(command.id);
       }
       return store.transaction(function* (q) {
-        const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, now());
         const onDisk = yield* runnerSignInsOnDiskSteps(q, runnerId);
         const supportsRefresh = runnerReleaseAtLeast(
           yield* runnerHostVersionSteps(q, runnerId),
           MINIMUM_RUNNER_VERSION,
         );
-        const sent: SignedRunnerCommand[] = [];
+        const sent: RunnerCommandEnvelope[] = [];
         for (const envelope of envelopes) {
-          const command = JSON.parse(
-            Buffer.from(envelope.payload, "base64url").toString("utf8"),
-          ) as RunnerCommand;
+          const command = envelope.payload;
           if (!(yield* currentWorkAdmissionSteps(q, command, runnerId, now()))) continue;
           if (command.type === "run" && command.provider) {
             const external = externalProvider(command);
-            const credential = delivery.get(envelope.payload);
+            const credential = delivery.get(command.id);
             if (q.workspaceAgents) {
-              if (external && !credential && !waiting.has(envelope.payload)) continue;
+              if (external && !credential && !waiting.has(command.id)) continue;
               try {
                 if (external) yield* providerSteps(q, command);
               } catch (error) {
@@ -1061,14 +1031,11 @@ export function createRunnerWork(options: {
             named &&
             named.agent !== "claude" &&
             (yield* readAgentAuthSteps(q, named.account.accountId));
-          if (central && !pem) throw new RunnerWorkFencedError();
-          if (!named || !pem || stored?.agent !== named.agent || stored.blob === null) {
+          if (!named || stored?.agent !== named.agent || stored.blob === null) {
             if (!q.workspaceAgents || !named || !("runId" in command)) sent.push(envelope);
             continue;
           }
-          const at = stored?.version ?? 0;
-          const context = agentCredentialContext(command.id, named.account.accountId, at);
-          let sealed: string;
+          let credential: RunnerAgentCredential;
           try {
             // Why: A replacement key can outlive the previous device session's auth row.
             const files =
@@ -1085,21 +1052,24 @@ export function createRunnerWork(options: {
               rotatingRunnerCredential(RunnerAgentCredentialFilesSchema.parse(JSON.parse(blob)))
             )
               continue;
-            sealed = sealForRunner(pem, blob, context);
+            credential = RunnerAgentCredentialSchema.required().parse({
+              version: stored.version,
+              files: JSON.parse(blob),
+            });
           } catch (error) {
             if (q.workspaceAgents && "runId" in command) continue;
             const accountId = named.account.accountId;
-            const last = unsealableJournaledAt.get(accountId);
-            if (last === undefined || now() - last >= UNSEALABLE_JOURNAL_EVERY_MS) {
-              unsealableJournaledAt.set(accountId, now());
+            const last = undeliveredSignInAt.get(accountId);
+            if (last === undefined || now() - last >= UNDELIVERED_SIGN_IN_EVERY_MS) {
+              undeliveredSignInAt.set(accountId, now());
               journal(
-                `runner ${runnerId} gets command ${command.id} without the sign-in of account ${accountId}: ${error instanceof Error ? error.message : String(error)}`,
+                `runner ${runnerId} gets command ${command.id} without the sign-in of account ${accountId}: ${error instanceof Error ? error.name : "unreadable"}`,
               );
             }
             sent.push(envelope);
             continue;
           }
-          sent.push({ ...envelope, credential: { version: at, sealed } });
+          sent.push({ ...envelope, credential });
         }
         return sent;
       });
@@ -1122,16 +1092,11 @@ export function createRunnerWork(options: {
         const route = yield* runnerAccountRouteSteps(q, accountId);
         if (route?.agent !== account.agent) throw new RunnerWorkFencedError();
         const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId);
-        const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, now());
-        if (!stored?.blob || stored.agent !== route.agent || stored.refreshLease || !pem)
+        if (!stored?.blob || stored.agent !== route.agent || stored.refreshLease)
           throw new RunnerWorkFencedError();
         return {
           version: stored.version,
-          sealed: sealForRunner(
-            pem,
-            JSON.stringify(runnerAccessFiles(ownAgents, stored.agent, stored.blob, route.method)),
-            agentCredentialContext("current", accountId, stored.version),
-          ),
+          files: runnerAccessFiles(ownAgents, stored.agent, stored.blob, route.method),
         };
       });
     },
@@ -1165,15 +1130,9 @@ export function createRunnerWork(options: {
         const files = RunnerAgentCredentialFilesSchema.parse(JSON.parse(stored.blob));
         assertAgentFiles(stored.agent, files);
         const oauth = rotatingRunnerCredential(files);
-        const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, at);
-        if (!pem) throw new RunnerWorkFencedError();
         const reply = (view: RunnerAgentCredentialFiles) => ({
           version: stored.version,
-          sealed: sealForRunner(
-            pem,
-            JSON.stringify(view),
-            agentCredentialContext(commandId, accountId, stored.version),
-          ),
+          files: view,
         });
         // Security: An expired lease cannot prove that the provider left the refresh token unused.
         if (stored.refreshLease) {

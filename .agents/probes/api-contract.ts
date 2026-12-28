@@ -21,7 +21,7 @@ const STATUS_FILES = DASHBOARD_ROOTS.map((root) => `${root}/src/contract.ts`);
 
 const RUNNER_INPUT_SCHEMAS = new Set([
   "RunnerCommandSchema",
-  "SignedRunnerCommandSchema",
+  "RunnerCommandEnvelopeSchema",
   "RunnerRepositorySchema",
   "RunnerCheckoutExclusionsSchema",
   "RunnerCheckpointBotSchema",
