@@ -25,20 +25,17 @@ export const ISSUE_VM_SLEEP_OVERTIME_MS = 30 * MINUTE;
 const ASK_EVERY_MS = MINUTE;
 const ANSWER_MS = 15_000;
 
-type Overtime = { rule: "token" | "turn" | "sleep"; since: number; limit: number; runId?: string };
+type Overtime = { rule: "turn" | "sleep"; since: number; limit: number; runId?: string };
 
 const MESSAGE = {
-  token: () => "This VM's runner is from before the update, so Paws deleted it.",
   turn: (minutes: number) =>
     `The VM gave no result ${minutes} minutes after its turn's time was over, so Paws deleted it.`,
   sleep: (minutes: number) =>
     `The VM stayed awake ${minutes} minutes after its work was done, so Paws deleted it.`,
 };
 
-function overtimes({ vm, turn, tokenless }: OvertimeIssueVm): Overtime[] {
+function overtimes({ vm, turn }: OvertimeIssueVm): Overtime[] {
   const found: Overtime[] = [];
-  if (tokenless)
-    found.push({ rule: "token", since: vm.answersSince ?? 0, limit: 0, runId: turn?.runId });
   if (turn)
     found.push({
       rule: "turn",

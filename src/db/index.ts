@@ -251,7 +251,6 @@ export * from "./cost-export";
 export * from "./alert-destinations";
 export * from "./cost-budget";
 export * from "./run-bundles";
-export * from "./connection-reads";
 
 export * from "./workspace-webhooks";
 export * from "./mcp-connections";

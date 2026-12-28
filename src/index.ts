@@ -122,7 +122,6 @@ import {
   JOB_KIND,
   type IssueClosedEvent,
   repositoryIdOf,
-  storedCommitPolicy,
   githubHttpsUrl,
   parseGitHubRemote,
   cachedRepositoryPermission,
@@ -1238,6 +1237,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
     });
   }
+  const commitCredit = (member: Awaited<ReturnType<typeof delegatorCommitCredit>>) =>
+    member && { login: member.login, name: member.name, email: member.email };
   const commitPolicyForItem = async (
     item: WorkItemRecord,
     chosen?: RepositoryBinding | null,
@@ -1250,7 +1251,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const bot = readyValue(await repositoryAccess.bot(repositoryIdOf(selected)));
     const policy = options?.commitPolicyForItem
       ? await options.commitPolicyForItem(item)
-      : storedCommitPolicy({ bot, credit: await delegatorCommitCredit(store, item.id) });
+      : { bot, credit: commitCredit(await delegatorCommitCredit(store, item.id)) };
     if (!Bun.deepEquals(bot, policy.bot)) throw new Error("Attribution App bot authority changed");
     return policy;
   };

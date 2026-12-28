@@ -16,7 +16,6 @@ import {
 } from "../core";
 import { readyValue } from "../git";
 import type { CodeHost } from "../plugins";
-import { formatStoredPullRequestCloseout } from "../closeout";
 
 const CLOSED_STATES = new Set(["merged", "completed", "cancelled"]);
 
@@ -32,9 +31,8 @@ export async function applyPullRequestDraft(input: {
   status: (line: string) => void;
   journal?: (line: string) => void;
   stopped: () => Promise<boolean>;
-  publishable?: () => Promise<boolean>;
   signal?: AbortSignal;
-}): Promise<"updated" | "unchanged" | "no_pull" | "failed" | "stopped" | "withheld"> {
+}): Promise<"updated" | "unchanged" | "no_pull" | "failed" | "stopped"> {
   const { store } = input;
   const [pull, item] = await store.run(function* (q) {
     const row = yield* getItemPullRequestSteps(q, input.itemId);
@@ -69,9 +67,8 @@ export async function applyPullRequestDraft(input: {
       await store.run((q) => savePullRequestTextSteps(q, input.itemId, recovered, input.now));
       if (sameText(written, text, title, input.draft)) return "unchanged";
     }
-    const evidence = refreshCloseout(written.evidence);
+    const { evidence } = written;
     const body = textBody(evidence, text, input.draft);
-    if (input.publishable && !(await input.publishable().catch(() => false))) return "withheld";
     readyValue(await changes.edit(ref, { title, body }, call));
     if (await input.stopped()) return "stopped";
     const saved = { title, body, evidence };
@@ -86,13 +83,6 @@ export async function applyPullRequestDraft(input: {
     );
     return "failed";
   }
-}
-
-function refreshCloseout(evidence: string): string {
-  const legacy = /^(Closeout: accepted\n[\s\S]*?)\n\n(Risk: [^\n]+)(?=\n\n|$)/.exec(evidence);
-  if (!legacy) return evidence;
-  const [prefix, summary = "", risk = ""] = legacy;
-  return formatStoredPullRequestCloseout(summary, risk) + evidence.slice(prefix.length);
 }
 
 type BodyIssue = { issue: string; closes: boolean | string };

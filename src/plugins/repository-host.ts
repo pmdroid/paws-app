@@ -142,7 +142,6 @@ export type PublicationPurpose = "push" | "pr" | "merge" | "ci_rerun" | "ci_read
 export type PublicationGuard = Readonly<{
   current(fresh?: boolean): Promise<void>;
   check(purpose?: PublicationPurpose, merging?: boolean, fresh?: boolean): Promise<void>;
-  assertPublishable(pullNumber: number | null): Promise<void>;
   within(signal?: AbortSignal): AbortSignal;
   gitExec: GitExec;
 }>;

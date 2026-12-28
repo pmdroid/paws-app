@@ -43,9 +43,7 @@ describePglite((connect) => {
     const run = {
       runnerId: "box",
       kind: "run",
-      envelope: {
-        payload: Buffer.from(JSON.stringify({ type: "run", generation: 1 })).toString("base64url"),
-      },
+      envelope: { payload: { type: "run", generation: 1 } },
     };
     await seedCommand(db, "command-open", { ...run, runId: "open" });
     const request = createRemoteCheckpoint({

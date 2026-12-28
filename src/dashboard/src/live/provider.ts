@@ -69,7 +69,6 @@ import {
   getRiskFixSteps,
   getRunSteps,
   listTaskMergeSettingsSteps,
-  savedWithoutCodeSteps,
   itemRepositoryNamesSteps,
   listWorkItemRepositoriesSteps,
   listConfirmedRemoteMergesSteps,
@@ -1719,7 +1718,6 @@ function* itemReadsSteps(
     ),
     edges,
     items: itemsByRef,
-    withoutCode: yield* savedWithoutCodeSteps(q, blockers),
     merges: yield* listConfirmedMergeShasSteps(q, blockers),
     events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
     reruns: yield* listCiRerunsForItemsSteps(q, ids),
@@ -2363,26 +2361,23 @@ async function blockedBy(
 }
 
 async function blockerSatisfied(store: Db, blocker: WorkItemRecord): Promise<boolean> {
-  const saved = await store.run((q) => savedWithoutCodeSteps(q, [blocker.id]));
   const merge = await store.run((q) => getConfirmedRemoteMergeSteps(q, blocker.id));
   return isBlockerSatisfied({
     ...blocker,
-    withoutCode: saved.has(blocker.id),
     mergeSha: merge?.mergeSha ?? null,
   });
 }
 
 export function blockersFrom(
-  reads: Pick<ItemReads, "edges" | "items" | "withoutCode" | "merges">,
+  reads: Pick<ItemReads, "edges" | "items" | "merges">,
   record: WorkItemRecord,
 ): string[] {
   const ids: string[] = [];
   for (const ref of dependencyRefs(record).flatMap((own) => reads.edges.get(own) ?? [])) {
     const blocker = reads.items.get(ref);
     if (blocker === undefined) continue;
-    const withoutCode = reads.withoutCode.has(blocker.id);
     const mergeSha = reads.merges.get(blocker.id) ?? null;
-    if (isBlockerSatisfied({ ...blocker, withoutCode, mergeSha })) continue;
+    if (isBlockerSatisfied({ ...blocker, mergeSha })) continue;
     const id = publicId(blocker);
     if (!ids.includes(id)) ids.push(id);
   }
@@ -2728,7 +2723,6 @@ const PAWS_ANSWER_KINDS: ReadonlySet<string> = new Set([
   "time-limit",
   "closeout-help",
   "ci-help",
-  "plan-approval",
   "split",
   "push-outage",
   "policy-outage",
