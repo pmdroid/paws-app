@@ -1,3 +1,4 @@
+import { factsOf } from "./agent-facts";
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -63,7 +64,7 @@ test("provider commands require a dedicated current binding, frozen profile and 
   });
   const db = postgresDb(
     store.db.orm,
-    installed.labels,
+    () => factsOf(provider),
     undefined,
     undefined,
     undefined,

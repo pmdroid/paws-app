@@ -1,3 +1,4 @@
+import { SAMPLE_AGENTS } from "./agent-facts";
 import { fixtureRepositoryConfig, useFixtureAgents } from "./fixture-agents";
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
@@ -58,9 +59,9 @@ type Internals = {
   leasedJobs: Map<string, Job>;
 };
 
-async function fixture(frozen: object = codex, agent = "codex", labels?: Map<string, string>) {
+async function fixture(frozen: object = codex, agent = "codex", agents?: typeof SAMPLE_AGENTS) {
   const { db: plain, close } = await tempStore();
-  const db = labels ? postgresDb(plain.orm, () => labels) : plain;
+  const db = agents ? postgresDb(plain.orm, agents) : plain;
   const root = tempHome();
   const clock = new FakeClock(Date.UTC(2026, 11, 10, 4));
   const settings = useMemorySettings(root);
@@ -159,12 +160,11 @@ test("a frozen Codex run in a 3-day cooldown starts a fresh Claude run, ends the
 test("a plugin agent's cooldown is named by its label in the hold and in the switch", async () => {
   const agent = "sample-agent";
   const frozen = { implementer: { agent, model: "sample" }, reviewer: claude.reviewer };
-  const labels = new Map([[agent, "Sample agent"]]);
-  const held = await fixture(frozen, agent, labels);
+  const held = await fixture(frozen, agent, SAMPLE_AGENTS);
   expect(await usageHold(held, held.clock.now() + 72 * HOUR, agent)).toMatchObject([
     { blockers: ["Sample agent usage limit reached until Sun 13 Dec 04:00 UTC"] },
   ]);
-  const f = await fixture(frozen, agent, labels);
+  const f = await fixture(frozen, agent, SAMPLE_AGENTS);
   useFixtureAgents(f.root, claude);
   expect(await f.internals.leaveCoolingAgent(await f.item(), f.job, f.pause(72 * HOUR))).toBe(true);
   const resume = (await listJobs(f.db)).find(

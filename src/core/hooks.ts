@@ -15,9 +15,6 @@ export const HOOK_EVENT_LABELS: Record<HookEvent, string> = {
   session_start: "When a session starts",
 };
 
-export const HOOK_AGENTS = ["claude", "codex"] as const;
-export type HookAgent = (typeof HOOK_AGENTS)[number];
-
 export const HOOK_COMMAND_MAX_LENGTH = 4096;
 export const HOOK_MATCHER_MAX_LENGTH = 256;
 export const HOOK_TIMEOUT_DEFAULT_SECONDS = 60;
@@ -30,7 +27,7 @@ export type WorkspaceHook = {
   matcher: string | null;
   command: string;
   timeoutSeconds: number;
-  agents: HookAgent[];
+  agents: string[];
   skill: string | null;
 };
 
@@ -57,11 +54,7 @@ export function workspaceHookProblem(hook: Omit<WorkspaceHook, "id">): string | 
     hook.timeoutSeconds > HOOK_TIMEOUT_MAX_SECONDS
   )
     return `Set a timeout between 1 and ${HOOK_TIMEOUT_MAX_SECONDS} seconds.`;
-  if (
-    hook.agents.length === 0 ||
-    hook.agents.some((agent) => !HOOK_AGENTS.includes(agent)) ||
-    new Set(hook.agents).size !== hook.agents.length
-  )
+  if (hook.agents.length === 0 || new Set(hook.agents).size !== hook.agents.length)
     return "Choose the agents the hook applies to.";
   if (hook.skill !== null && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(hook.skill))
     return "Choose a registered skill.";

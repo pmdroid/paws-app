@@ -19,6 +19,12 @@ export async function checkClaudeToken(
   throw new Error(`Claude token check failed with status ${response.status}`);
 }
 
+// Why: "claude-opus-4-6" is version 4.6 of "opus".
+function claudeModelFamily(model: string) {
+  const [, family, version] = /^claude-([a-z]+)-(\d+(?:-\d+)*)$/.exec(model) ?? [];
+  return family ? { family, version: version!.split("-").map(Number) } : null;
+}
+
 export function createClaudeProvider(
   now = Date.now,
   check: (token: string) => Promise<boolean> = checkClaudeToken,
@@ -35,6 +41,10 @@ export function createClaudeProvider(
     label: "Claude",
     runnerIntegrationId: "claude",
     restoresSessions: true,
+    skills: true,
+    hooks: true,
+    review: "command",
+    modelFamily: claudeModelFamily,
     usage: (credential) => claudeUsage(credential, now, usageOrigin),
     models: () =>
       ["opus", "fable", "sonnet", "haiku"].map((id) => ({

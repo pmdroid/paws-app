@@ -178,7 +178,7 @@ async function verified(
                 profile.model === "gpt-other" && offered.refusal ? `no: ${code}` : null;
               const box = { id: "box", name: "box", rejection, code, hostConfig: null };
               const runners = offered.refusal === "empty" ? [] : [box];
-              return { repository: null, agent: profile.agent, runners };
+              return { repository: null, agent: profile.agent, agentLabel: profile.agent, runners };
             },
           }
         : {}),

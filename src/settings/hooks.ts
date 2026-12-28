@@ -2,21 +2,22 @@ import { isWorkspaceAdmin } from "../workspace";
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import {
-  HOOK_AGENTS,
   HOOK_EVENT_LABELS,
   HOOK_EVENTS,
   HOOK_TIMEOUT_DEFAULT_SECONDS,
   WORKSPACE_HOOK_LIMIT,
   workspaceHookProblem,
-  type HookAgent,
   type HookEvent,
   type WorkspaceHook,
 } from "../core";
 import {
+  agentFacts,
+  agentLabel,
+  agentLabels,
+  agentsWith,
   deleteHookSteps,
   listHooksSteps,
   listSkillsSteps,
-  runnerAgentName,
   saveHookSteps,
   type Db,
 } from "../db";
@@ -104,7 +105,7 @@ export async function handleHookSettingsRequest(
     const id = body.id;
     const removed = typeof id === "string" ? await store.run((q) => deleteHookSteps(q, id)) : null;
     if (!removed) return json({ error: "That hook is already gone." }, 404);
-    await options.audit("settings.hook.remove", `Removed hook ${describeHook(removed)}`);
+    await options.audit("settings.hook.remove", `Removed hook ${describeHook(store, removed)}`);
     return listing("Removed the hook. Runs that already started keep it until they end.");
   }
   if (body.action !== "add") return json({ error: "Unknown hook action" }, 400);
@@ -119,19 +120,24 @@ export async function handleHookSettingsRequest(
         ? HOOK_TIMEOUT_DEFAULT_SECONDS
         : Number(body.timeoutSeconds),
     agents: Array.isArray(body.agents)
-      ? (body.agents.filter((agent) => typeof agent === "string") as HookAgent[])
-      : [...HOOK_AGENTS],
+      ? body.agents.filter((agent) => typeof agent === "string")
+      : agentsWith(store, "hooks"),
     skill: text(body.skill) || null,
   };
   const problem = workspaceHookProblem(hook);
   if (problem) return json({ error: problem }, 400);
+  const unable = hook.agents.filter((agent) => !agentFacts(store, agent)?.hooks);
+  if (unable.length)
+    return json({ error: `Hooks do not run for ${agentLabels(store, unable)}.` }, 400);
   if (hook.skill !== null) {
     const skill = (await skills()).find((entry) => entry.name === hook.skill);
     if (!skill) return json({ error: `No registered skill is named ${hook.skill}.` }, 400);
-    const missing = hook.agents.filter((agent) => !(skill.agents as string[]).includes(agent));
+    const missing = hook.agents.filter((agent) => !skill.agents.includes(agent));
     if (missing.length)
       return json(
-        { error: `${hook.skill} is not installed for ${agentNames(missing)}. Pick its agents.` },
+        {
+          error: `${hook.skill} is not installed for ${agentLabels(store, missing)}. Pick its agents.`,
+        },
         400,
       );
   }
@@ -146,7 +152,7 @@ export async function handleHookSettingsRequest(
       { error: `Paws runs at most ${WORKSPACE_HOOK_LIMIT} hooks. Remove one first.` },
       409,
     );
-  await options.audit("settings.hook.add", `Added hook ${describeHook(hook)}`);
+  await options.audit("settings.hook.add", `Added hook ${describeHook(store, hook)}`);
   return listing(`Added the hook. Runs that start from now on get it.`);
 }
 
@@ -160,9 +166,14 @@ async function uploadHook(request: Request, options: HookSettingsOptions): Promi
   if (/[\r\n]/.test(path)) throw new SkillError("The hook file name must stay on one line.");
   const command = `"$PAWS_SKILL_DIR/${path.replace(/[\\"$`]/g, (character) => `\\${character}`)}"`;
   if (command.length > 4096) throw new SkillError("The hook file name is too long.");
-  const agents = upload.agents ?? [...HOOK_AGENTS];
-  if (agents.some((agent) => !(HOOK_AGENTS as readonly string[]).includes(agent)))
-    throw new SkillError("Hook scripts run only for Claude and Codex.");
+  const able = agentsWith(options.store, "hooks");
+  const agents = upload.agents ?? able;
+  if (agents.some((agent) => !able.includes(agent)))
+    throw new SkillError(
+      able.length
+        ? `Hook scripts run only for ${new Intl.ListFormat("en").format(able.map((id) => agentLabel(options.store, id)))}.`
+        : "No installed agent runs hook scripts.",
+    );
   const manifest = new TextEncoder().encode(
     "---\ndescription: Workspace hook uploaded in Paws settings.\n---\n",
   );
@@ -188,12 +199,8 @@ async function uploadHook(request: Request, options: HookSettingsOptions): Promi
   return { skill: skill.name, path, command };
 }
 
-export function describeHook(hook: WorkspaceHook): string {
+export function describeHook(store: Db, hook: WorkspaceHook): string {
   const matcher = hook.matcher ? ` matching ${hook.matcher}` : "";
   const skill = hook.skill ? ` from skill ${hook.skill}` : "";
-  return `${HOOK_EVENT_LABELS[hook.event].toLowerCase()}${matcher}: ${hook.command}${skill} for ${agentNames(hook.agents)}`;
-}
-
-export function agentNames(agents: readonly string[]): string {
-  return agents.map(runnerAgentName).join(", ");
+  return `${HOOK_EVENT_LABELS[hook.event].toLowerCase()}${matcher}: ${hook.command}${skill} for ${agentLabels(store, hook.agents)}`;
 }

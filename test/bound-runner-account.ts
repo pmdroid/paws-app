@@ -1,7 +1,6 @@
-import { type SupportedAgent } from "../src/core";
 import * as database from "../src/db";
 import { runnerHostVersionSteps } from "../src/db";
-import { RUNNER_OPENCODE_MEMORY_PROTOCOL } from "../src/runner-protocol";
+import { RUNNER_MEMORY_ACCOUNT_PROTOCOL } from "../src/runner-protocol";
 import {
   bindFixtureAccounts,
   CURRENT_RUNNER_RELEASE,
@@ -46,10 +45,10 @@ export function boundHeartbeat(
     const runner = await db.run((q) => database.getRunnerSteps(q, args[0]));
     const bindings = runner ? await database.listAgentBindings(db, runner.workspaceId) : [];
     args[11] = {
-      protocol: RUNNER_OPENCODE_MEMORY_PROTOCOL,
+      protocol: RUNNER_MEMORY_ACCOUNT_PROTOCOL,
       bindings: bindings
         .filter((b) => b.runnerId === args[0])
-        .map((b) => ({ bindingId: b.id, agent: b.agent as SupportedAgent })),
+        .map((b) => ({ bindingId: b.id, agent: b.agent })),
     };
     return heartbeat(...args);
   };

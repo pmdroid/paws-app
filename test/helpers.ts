@@ -1,8 +1,9 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { candidateRef, mirrorPath, type RunAgentOptions, type RunAgentResult } from "../src/acp";
-import { openPawsStore, type Db } from "../src/db";
+import { type Db } from "../src/db";
 import { pawsPaths } from "../src/config";
 import { copyMigratedPglite } from "./pglite";
 export function tempHome(): string {
@@ -116,7 +117,7 @@ export async function migratedHome(home: string = tempHome()): Promise<string> {
 
 export async function withHomeStore<T>(home: string, work: (store: Db) => Promise<T>): Promise<T> {
   await migratedHome(home);
-  const database = await openPawsStore({ url: null, pgliteDir: pawsPaths(home).pgliteDir });
+  const database = await openStoreWithAgents({ url: null, pgliteDir: pawsPaths(home).pgliteDir });
   try {
     return await work(database.store);
   } finally {

@@ -77,7 +77,8 @@ import {
   type AgentUse,
   providerLabel,
   providerModelNote,
-  runnerAgentName,
+  agentFacts,
+  agentLabel,
   startsNewSession,
   saveCheckpoint,
   saveCheckpointSteps,
@@ -634,7 +635,7 @@ export function createRemoteAgentRunner(options: {
   /* Why: Only an admin can end this wait, so it spends no recovery and rules out no VM. Closeout and the merge queue keep their state, so there it is a runner wait instead of a hold. */
   async function workspaceKeyWait(itemId: string, { agent, provider }: AgentUse): Promise<Error> {
     const [state, keyWait] = await store.run(function* (q) {
-      const name = provider ? providerLabel(q, provider) : runnerAgentName(agent);
+      const name = provider ? providerLabel(q, provider) : agentLabel(q, agent);
       return [(yield* getWorkItemSteps(q, itemId))?.state, workspaceKeyWaitLine(name)] as const;
     });
     return state === "verifying" || state === "merge_queue"
@@ -999,10 +1000,10 @@ export function createRemoteAgentRunner(options: {
           throw new Error("A review command runs only as read-only reviewer work");
         if (
           input.reviewCommand &&
-          (!input.profile || input.profile.agent === "opencode" || !input.profile.model)
+          (!input.profile?.model || agentFacts(store, input.profile.agent)?.review !== "command")
         )
           throw new Error(
-            "The reviewer profile needs a Claude or Codex model to run the agent's review command",
+            "A review command needs a reviewer with a model and a review command of its own",
           );
         const suppliedInputs = isChecks
           ? []
@@ -1663,7 +1664,8 @@ export function createRemoteAgentRunner(options: {
 
               const temporarySession =
                 continuesSession &&
-                profile?.agent === "opencode" &&
+                profile &&
+                agentFacts(store, profile.agent)?.turnDatabase === true &&
                 (await store.run((q) => isIssueVmTargetSteps(q, selected.id)));
               let restorePlan: SessionRestorePlan | undefined =
                 !isChecks &&

@@ -1,3 +1,4 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { fixtureRepositoryConfig, useFixtureAgents } from "./fixture-agents";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -184,7 +185,7 @@ test("a run without saved profiles takes them from paws.yaml only for its own ag
   const root = home();
   useFixtureAgents(root, { ...first, implementer: { agent: "opencode", model: null } });
   const { queue } = await workspaceWithRunners(db);
-  const selected = postgresDb(db.orm, undefined, undefined, undefined, () => [
+  const selected = postgresDb(db.orm, TEST_AGENTS, undefined, undefined, () => [
     { id: "opencode", label: "OpenCode", version: "1.0.0" },
     { id: "codex", label: "Codex", version: "1.0.0" },
   ]);

@@ -1,3 +1,4 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { createGoogleAiPlanProvider, createOpencodeProvider, ownAgent } from "./plugin-sources";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -27,7 +28,7 @@ const as = (userId: string, role: WorkspacePrincipal["role"]): WorkspacePrincipa
 
 test("Google sign-in needs an admin's recorded acceptance and shows the Google email and method", async () => {
   const { db: plain, close } = await tempStore();
-  const db = postgresDb(plain.orm, undefined, undefined, createSignInFacts(ownAgent));
+  const db = postgresDb(plain.orm, TEST_AGENTS, undefined, createSignInFacts(ownAgent));
   cleanup.push(close);
   const secretsDir = mkdtempSync(join(tmpdir(), "google-accounts-"));
   cleanup.push(() => rmSync(secretsDir, { recursive: true, force: true }));

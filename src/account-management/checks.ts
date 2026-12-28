@@ -146,7 +146,7 @@ async function tokenExpiry(
     (signIn) =>
       signIn.kind === "token" &&
       signIn.tokenHealth !== undefined &&
-      (live.signInMethod === null || live.signInMethod === signIn.id),
+      live.signInMethod === signIn.id,
   );
   if (!method || method.kind !== "token" || !method.tokenHealth) return null;
   try {

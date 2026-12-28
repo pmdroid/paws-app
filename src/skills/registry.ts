@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { HOOK_AGENTS, WORKSPACE_HOOK_LIMIT, type HookAgent, type WorkspaceHook } from "../core";
+import { WORKSPACE_HOOK_LIMIT, type WorkspaceHook } from "../core";
 import {
+  agentLabel,
+  agentLabels,
+  agentsWith,
   firstWorkspaceId,
   getSkillSteps,
   listHooksSteps,
@@ -11,10 +14,8 @@ import {
   saveHookSteps,
   saveSkillSteps,
   setSkillAgentsSteps,
-  SKILL_AGENTS,
   type Db,
   type Q,
-  type SkillAgent,
   type SkillPin,
   type SkillSource,
 } from "../db";
@@ -38,6 +39,13 @@ import { skillFolders, skillManifests, type SkillFolder } from "./discover";
 import { hookFiles, skillHooks, type SkillHook } from "./hooks";
 import type { SkillRequest, SkillResolver } from "./resolve";
 
+function noHookAgent(q: Pick<Q, "agentProviders">) {
+  const names = agentsWith(q, "hooks").map((agent) => agentLabel(q, agent));
+  return names.length
+    ? `Hooks run only for ${new Intl.ListFormat("en").format(names)}. Choose one of them, or leave the hooks out.`
+    : "No installed agent runs hooks. Leave the hooks out.";
+}
+
 export type SkillRegistry = {
   store: Db;
   root: string;
@@ -48,11 +56,17 @@ export type SkillRegistry = {
   signal?: AbortSignal;
 };
 
-export function skillAgents(agents: readonly string[] | undefined): SkillAgent[] {
-  if (agents === undefined) return [...SKILL_AGENTS];
-  const unknown = agents.filter((agent) => !(SKILL_AGENTS as readonly string[]).includes(agent));
-  if (unknown.length) throw new SkillError(`Skills do not apply to ${unknown.join(", ")}.`);
-  const chosen = SKILL_AGENTS.filter((agent) => agents.includes(agent));
+/* Invariant: An agent that a skill already has stays allowed while its plugin isn't installed. */
+export function skillAgents(
+  store: Pick<Db, "agentProviders">,
+  agents: readonly string[] | undefined,
+  kept: readonly string[] = [],
+): string[] {
+  const offered = [...new Set([...agentsWith(store, "skills"), ...kept])];
+  const chosen = offered.filter((agent) => agents?.includes(agent) ?? true);
+  const unknown = agents?.filter((agent) => !offered.includes(agent)) ?? [];
+  if (unknown.length)
+    throw new SkillError(`Skills do not apply to ${agentLabels(store, unknown)}.`);
   if (chosen.length === 0) throw new SkillError("Choose at least one agent for this skill.");
   return chosen;
 }
@@ -62,7 +76,7 @@ export async function addSkill(
   request: SkillRequest,
   options: { name?: string; agents?: readonly string[] } = {},
 ): Promise<SkillPin> {
-  const agents = skillAgents(options.agents);
+  const agents = skillAgents(registry.store, options.agents);
   const resolved = await registry.resolver.resolve(request, registry.signal);
   const name = chooseName(options.name, resolved.files, resolved.suggestedName);
   return pin(
@@ -102,7 +116,7 @@ export async function addSkills(
   paths: readonly string[],
   options: { agents?: readonly string[]; hooks?: readonly string[] } = {},
 ): Promise<{ skills: SkillPin[]; hooks: WorkspaceHook[] }> {
-  const agents = skillAgents(options.agents);
+  const agents = skillAgents(registry.store, options.agents);
   if (paths.length === 0) throw new SkillError("Choose at least one skill to add.");
   if (paths.some((path) => path !== "" && skillPath(path) !== path))
     throw new SkillError("The subfolder must be a relative path.");
@@ -110,7 +124,7 @@ export async function addSkills(
     ...paths,
     ...hookFiles(tree),
   ]);
-  const hookAgents = HOOK_AGENTS.filter((agent: HookAgent) => agents.includes(agent));
+  const hookAgents = agentsWith(registry.store, "hooks").filter((agent) => agents.includes(agent));
   const chosen = paths.map((path) => {
     const files = skillSubfolder(resolved.files, path || undefined);
     const name = chooseName(undefined, files, path.split("/").at(-1) || resolved.suggestedName);
@@ -132,10 +146,7 @@ export async function addSkills(
     return { path, files, name, hooks };
   });
   const hooks = chosen.flatMap((skill) => skill.hooks);
-  if (hooks.length && hookAgents.length === 0)
-    throw new SkillError(
-      "Hooks run only for Claude and Codex. Choose one of them, or leave the hooks out.",
-    );
+  if (hooks.length && hookAgents.length === 0) throw new SkillError(noHookAgent(registry.store));
   const { store } = registry;
   if ((await store.run(listHooksSteps)).length + hooks.length > WORKSPACE_HOOK_LIMIT)
     throw new SkillError(
@@ -170,7 +181,7 @@ export async function addUploadedSkill(
   files: SkillFiles,
   options: { name?: string; agents?: readonly string[] } = {},
 ): Promise<SkillPin> {
-  const agents = skillAgents(options.agents);
+  const agents = skillAgents(registry.store, options.agents);
   const name = chooseName(options.name, files, folder);
   const version = skillContentHash(files).slice(0, 12);
   return pin(registry, { name, source: { kind: "upload", folder }, version, agents }, files);
@@ -251,7 +262,7 @@ export async function changeSkillAgents(
 ): Promise<{ before: SkillPin; after: SkillPin }> {
   return registry.store.transaction(function* (q) {
     const before = yield* activeSkillSteps(q, name);
-    yield* setSkillAgentsSteps(q, name, skillAgents(agents), registry.now);
+    yield* setSkillAgentsSteps(q, name, skillAgents(q, agents, before.agents), registry.now);
     return { before, after: (yield* getSkillSteps(q, name))! };
   });
 }
@@ -290,7 +301,7 @@ function chooseName(requested: string | undefined, files: SkillFiles, fallback: 
 
 async function pin(
   registry: SkillRegistry,
-  skill: { name: string; source: SkillSource; version: string; agents: SkillAgent[] },
+  skill: { name: string; source: SkillSource; version: string; agents: string[] },
   files: SkillFiles,
   replacing = false,
 ): Promise<SkillPin> {

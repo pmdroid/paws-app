@@ -1,5 +1,5 @@
 import type { SetupResponse } from "../contract";
-import { pastAgentName } from "./agents";
+import { agentsExample, pastAgentName } from "./agents";
 import { esc } from "./format";
 import { setupStep } from "./page-states";
 import { routeHref } from "./route";
@@ -7,7 +7,7 @@ import { routeHref } from "./route";
 type Step = {
   title: string;
   hint: string | ((setup: SetupResponse) => string);
-  example?: string;
+  example?: () => string;
   done: (setup: SetupResponse) => boolean;
   result: (setup: SetupResponse) => string;
   action?: { label: string; href: string };
@@ -28,14 +28,6 @@ const STANDALONE_AGENT_STEP: Step = {
   ...AGENT_STEP,
   hint: "A login for your agent, or a provider key. Your work runs on it.",
 };
-
-const AGENTS_EXAMPLE = `version: 1
-agents:
-  implementer:
-    agent: claude
-  reviewer:
-    agent: codex
-`;
 
 const GITHUB_STEP: Step = {
   title: "Connect the GitHub App",
@@ -145,7 +137,7 @@ const STEPS: readonly Step[] = [
     ...FIRST_WORK_DONE,
     title: "Delegate your first issue in Linear",
     hint: "Assign an issue to Paws. Its repository needs a .agents/paws.yaml that names the agents. The issue appears on this page within seconds.",
-    example: AGENTS_EXAMPLE,
+    example: agentsExample,
   },
 ];
 
@@ -173,7 +165,7 @@ const STANDALONE_STEPS: readonly Step[] = [
     ...FIRST_WORK_DONE,
     title: "Start your first work",
     hint: "Open New work on the Issues page, describe the change and pick a repository. Its .agents/paws.yaml names the agents.",
-    example: AGENTS_EXAMPLE,
+    example: agentsExample,
     action: { label: "Start work", href: routeHref({ view: "issues", id: null }) },
   },
 ];
@@ -185,7 +177,7 @@ const LOCAL_STEPS: readonly Step[] = [
     ...FIRST_WORK_DONE,
     title: "Start your first work",
     hint: "Open New work on the Issues page, choose a Git folder and describe the change. The folder needs a committed .agents/paws.yaml that names the agents.",
-    example: AGENTS_EXAMPLE,
+    example: agentsExample,
     action: { label: "Start work", href: routeHref({ view: "issues", id: null }) },
   },
 ];
@@ -253,7 +245,7 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
       state: current ? "next" : "todo",
       title: step.title,
       hint: esc(typeof step.hint === "string" ? step.hint : step.hint(setup)),
-      code: step.example ?? "",
+      code: step.example?.() ?? "",
       side:
         step.action && (current || index < last)
           ? `<a class="btn${current ? " primary" : ""}" href="${step.action.href}">${esc(step.action.label)}</a>`

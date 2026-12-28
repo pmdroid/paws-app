@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "../agent-facts";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -5,7 +6,6 @@ import {
   consumeWorkspaceBootstrap,
   bindAgentAccount,
   createAgentAccount,
-  openPawsStore,
   pgSchema,
   putWorkspaceUser,
   recordLinearInstallation,
@@ -78,7 +78,7 @@ if (mode === "prepare") {
   chmodSync(join(server, "server.key"), 0o600);
   writeFileSync(join(root, "server.pem"), tls().cert);
   await copyMigratedPglite(pgliteDir);
-  const { store: db, close } = await openPawsStore({ url: null, pgliteDir });
+  const { store: db, close } = await openStoreWithAgents({ url: null, pgliteDir });
   const now = Date.now();
   const userId = await putWorkspaceUser(db, {
     id: workspaceId(),
@@ -200,7 +200,7 @@ if (mode === "prepare") {
   }
 } else if (mode === "coordinator") {
   const config = configuration();
-  const { store: db, close } = await openPawsStore({ url: null, pgliteDir });
+  const { store: db, close } = await openStoreWithAgents({ url: null, pgliteDir });
   const coordinator = await openRunnerCoordinator({
     eventKey: Buffer.alloc(32, 7),
     db,

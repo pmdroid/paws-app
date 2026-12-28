@@ -23,6 +23,7 @@ import {
   setAgentAccountSignInMethodSteps,
   setIssueVmProbesSteps,
   setIssueVmRunnerSteps,
+  writeAgentAuthSteps,
 } from "../src/db";
 import { setJournalSink } from "../src/journal";
 import { onTmpfs, runnerAgentCredentials, runnerAccountHome } from "../src/runner-execution";
@@ -109,7 +110,8 @@ async function fixture(db: PgliteTestDb["db"]) {
     renewSignIn: (accountId) => auth.renew(accountId),
   });
   const http = createRunnerWorkHttp(work);
-  const store = async (accountId: string, version: number, files: Files) =>
+  const store = async (accountId: string, version: number, files: Files) => {
+    const device = files.find(({ path }) => path === ".codex/auth.json");
     expect(
       await db.transaction((q) =>
         writeAgentCredentialSteps(q, secretsDir, {
@@ -118,11 +120,31 @@ async function fixture(db: PgliteTestDb["db"]) {
           version,
           blob: JSON.stringify(files),
           auth: agentCredentialAuth(files),
+          signInMethod: device ? "device" : undefined,
           now: clock,
           replaced: version > 1,
         }),
       ),
     ).toBe("written");
+    // Why: A device sign-in in Paws records when its access ends, so that Paws renews it in time.
+    const claims = /"access_token":"e30\.([^."]+)/.exec(decode(files))?.[1];
+    if (claims)
+      await db.transaction((q) =>
+        writeAgentAuthSteps(
+          q,
+          accountId,
+          JSON.stringify({
+            state: "signed-in",
+            version,
+            expiresAt: JSON.parse(Buffer.from(claims, "base64url").toString()).exp * 1000,
+            nextPoll: 0,
+            failures: 0,
+            retryAt: 0,
+            health: "ok",
+          }),
+        ),
+      );
+  };
   return {
     db,
     secretsDir,

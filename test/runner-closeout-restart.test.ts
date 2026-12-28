@@ -868,6 +868,7 @@ test.each(["shadow", "enforce"] as const)(
       const checks = f.checks(new AbortController().signal);
       const { profile: _, ...accountless } = checks;
       const running = f.services.backend.forItem(f.item.id)({
+        profile: { agent: "claude", model: null },
         ...accountless,
         checksCommand: { rulecheckMode },
         fromCi: ["test"],
@@ -902,6 +903,7 @@ test("checks take the slot their item's finished turn left, and another item wai
     const start = (itemId: string) => {
       const { profile: _, ...options } = f.checks(stop.signal);
       return f.services.backend.forItem(itemId)({
+        profile: { agent: "claude", model: null },
         ...options,
         itemId,
         runId: `${options.runId}-${itemId}`,

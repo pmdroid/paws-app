@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AcpEvent, RunAgentOptions, RunAgentResult } from "../src/acp";
 import { FINDING_FORMAT, reviewInstructions } from "../src/closeout-spec";
-import type { AgentProfiles } from "../src/config";
 import { createAcpReviewer } from "../src/loop";
 
 const finished: RunAgentResult = {
@@ -99,19 +98,12 @@ test("a refused tool call does not fail a review that finishes", async () => {
   expect(runs).toHaveLength(1);
 });
 
-function answering(replies: string[], tokens?: number, agent?: AgentProfiles["reviewer"]["agent"]) {
+function answering(replies: string[], tokens?: number, reviewCommand?: string) {
   const runs: RunAgentOptions[] = [];
   const review = createAcpReviewer({
     pawsRoot: "/tmp/unused",
     launch: () => ({}),
-    ...(agent
-      ? {
-          profiles: async () => ({
-            implementer: { agent: "claude", model: null },
-            reviewer: { agent, model: null },
-          }),
-        }
-      : {}),
+    reviewCommand,
     async agentRunner(options: RunAgentOptions) {
       runs.push(options);
       await options.onEvent?.({
@@ -177,8 +169,8 @@ test("a review reports the tokens of every turn it took", async () => {
   expect((await answering(["[]"]).review.review(request)).tokens).toBeUndefined();
 });
 
-test("an OpenCode review starts with its /review command over the base to head range", async () => {
-  const { review, runs } = answering([JSON.stringify([finding])], undefined, "opencode");
+test("a review starts with the review command of its agent over the base to head range", async () => {
+  const { review, runs } = answering([JSON.stringify([finding])], undefined, "/review");
   expect((await review.review(request)).findings).toEqual([finding]);
   const lines = runs[0]!.prompt.split("\n");
   expect(lines[0]).toBe("/review");
@@ -189,8 +181,8 @@ test("an OpenCode review starts with its /review command over the base to head r
   expect(runs[0]!.readOnly).toBe(true);
 });
 
-test("a Codex review without a review command keeps the Paws review prompt", async () => {
-  const { review, runs } = answering(["[]"], undefined, "codex");
+test("a review without a review command keeps the Paws review prompt", async () => {
+  const { review, runs } = answering(["[]"]);
   await review.review(request);
   expect(runs[0]!.prompt).toBe(
     [

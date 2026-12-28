@@ -134,6 +134,7 @@ test("a capacity wait keeps its start time across reads and admit passes", async
         syncSteps(() => ({
           repository: REPOSITORY,
           agent: "claude",
+          agentLabel: "Claude",
           runners: [
             {
               id: runnerId,

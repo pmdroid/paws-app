@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
@@ -11,7 +12,6 @@ import {
   INSTANCE_DEAD_MS,
   RUNNER_RESERVATION_MS,
   heartbeatInstance,
-  openPawsStore,
   releaseRunnerReservation,
   renewRunnerReservationSteps,
   reserveRunnerSlot,
@@ -58,7 +58,7 @@ async function replicas() {
   roots.push(root);
   const server = process.env.PAWS_TEST_DATABASE_URL ? await pgliteServer() : undefined;
   const { db, close } = server ? { db: server.store, close: server.close } : await tempStore();
-  const replica = server && (await openPawsStore({ url: server.url, pgliteDir: "" }));
+  const replica = server && (await openStoreWithAgents({ url: server.url, pgliteDir: "" }));
   const clock = Date.now();
   const userId = await putWorkspaceUser(db, {
     id: workspaceId(),

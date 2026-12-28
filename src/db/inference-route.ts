@@ -1,7 +1,7 @@
-import { isSupportedAgent, type InferenceProtocol } from "../core";
+import type { InferenceProtocol } from "../core";
+import { agentFacts, agentLabel } from "./agent-id";
 import type { Q, Steps } from "./db";
 import { codingModelsSteps, hasInferenceModelsSteps, inferenceModelSteps } from "./model-prices";
-import { runnerAgentName } from "./runner-agents";
 import { workspacePluginOffSteps } from "./workspace-plugin-switches";
 
 type ProviderUse = {
@@ -17,7 +17,7 @@ export type ProviderRoute = {
   model: string;
 };
 
-type Catalogued = Pick<Q, "inference">;
+type Catalogued = Pick<Q, "inference" | "agentProviders">;
 
 const providerNamed = (q: Catalogued, name: string) =>
   q.inference?.providers.find((provider) => provider.name === name);
@@ -40,9 +40,9 @@ export function keyNeedsRoute(
   );
 }
 
-/* Why: Claude and Codex can't continue a session through a provider, so each such turn starts a new one. */
+/* Why: Most agents can't continue a session through a provider, so each such turn starts a new one. */
 export const startsNewSession = (q: Catalogued, use: ProviderUse) =>
-  needsProviderRoute(q, use) && use.agent !== "opencode";
+  needsProviderRoute(q, use) && !agentFacts(q, use.agent)?.route?.full;
 
 /* Why: Says why a provider can't serve an entry of paws.yaml, as the end of a sentence that names
  * the entry, and what to change. The file check, placement and admission ask the same question. */
@@ -65,19 +65,20 @@ export function* providerRouteSteps(
       problem:
         "that provider is off in this workspace. Turn it on under Plugins, or name another provider in the file.",
     };
-  const agent = runnerAgentName(use.agent);
+  const facts = agentFacts(q, use.agent);
+  const agent = agentLabel(q, use.agent);
   const inference = q.inference?.agent(use.agent);
   const shared = (inference?.protocols ?? []).filter((protocol) => provider.endpoints[protocol]);
   const routed = needsProviderRoute(q, use);
-  // Why: Runners know routes only for the three agents that Paws ships.
-  if (!shared.length || (routed && !isSupportedAgent(use.agent)))
+  // Why: Runners know routes only for the agents that Paws ships.
+  if (!shared.length || (routed && !facts?.route))
     return {
       problem: `${agent} can't use it, because they share no format. Name another provider or agent in the file.`,
     };
   if (!routed) return { route: null };
   const { label } = provider;
-  // Why: Claude Code reviews with its own command, which works only with its maker's models.
-  if (role === "reviewer" && use.agent === "claude")
+  // Why: A review command can work only with the models of the agent's maker.
+  if (role === "reviewer" && facts?.review === "command" && !facts.route?.reviews)
     return {
       problem: `${agent} can't review through ${label}. Name another agent as the reviewer.`,
     };

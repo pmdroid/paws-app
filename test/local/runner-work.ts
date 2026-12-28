@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "../agent-facts";
 import { runnerAgentRules } from "../../src/plugins";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -14,7 +15,6 @@ import {
   consumeWorkspaceBootstrap,
   getWorkItem,
   insertQueuedItem,
-  openPawsStore,
   putWorkspaceUser,
   recordLinearInstallation,
   recordRunnerSkills,
@@ -834,7 +834,7 @@ export async function probeRunnerWork(
       const commandsBeforeTeardown = await storedCommands(db);
       await assert.rejects(work.assign(afterCancel), /(?:cancellation|free slot)/);
       assert.equal(await storedCommands(db), commandsBeforeTeardown);
-      const waitingForTeardown = await openPawsStore({ url: postgres.url, pgliteDir: "" });
+      const waitingForTeardown = await openStoreWithAgents({ url: postgres.url, pgliteDir: "" });
       try {
         const reconstructed = createRunnerWork({
           store: waitingForTeardown.store,

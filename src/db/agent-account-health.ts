@@ -1,10 +1,9 @@
-import { requireAgentId } from "./agent-id";
 import { updateSettingSteps } from "./settings";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { agentAuthProblemSteps } from "./agent-auth";
 import { isWorkspaceKeySteps, recordWorkspaceKeyFailureSteps } from "./workspace-key-health";
 import { and, count, eq, gt, gte, inArray, isNull, or, sql } from "drizzle-orm";
-import { JOB_KIND, type SupportedAgent } from "../core";
+import { JOB_KIND } from "../core";
 import { emitJobReady } from "./jobs";
 import { jsonField } from "./json-text";
 import { agentCredentialCiphertextSteps } from "./agent-account-credentials";
@@ -28,7 +27,7 @@ export type AccountHealth = {
   scopeId: string;
   model: string;
   workspaceId: string;
-  agent: SupportedAgent;
+  agent: string;
   state: AccountHealthState;
   source: AccountHealthSource;
   sourceId: string;
@@ -77,7 +76,7 @@ type Binding = {
   id: string;
   workspaceId: string;
   accountId: string;
-  agent: SupportedAgent;
+  agent: string;
   runnerId: string;
   quotaScope: "account" | "unknown";
   signInMethod?: string | null;
@@ -91,9 +90,7 @@ function policy(q: Q, binding: Pick<Binding, "agent" | "signInMethod" | "auth">)
   const { agent, signInMethod: id, auth } = binding;
   // Why: A key is never renewed, and only its provider knows when it works again.
   if (auth === "api_key") return undefined;
-  const methods = q.signIns(agent) ?? [];
-  if (id) return methods.find((m) => m.id === id);
-  return methods.length === 1 ? methods[0] : undefined;
+  return q.signIns(agent)?.find((method) => method.id === id);
 }
 
 function* bindingForSteps(q: Q, bindingId: string) {
@@ -159,7 +156,6 @@ export function* recordAccountObservationSteps(q: Q, observation: AccountObserva
   const { agentAccountHealth: health } = q.t;
   const binding = yield* bindingForSteps(q, observation.bindingId);
   if (!binding) throw new Error("Agent account binding is unavailable");
-  requireAgentId(q, binding.agent);
   /* Why: Every VM uses the same workspace key, so its failure belongs to the account, not to one VM's binding. */
   if (observation.state === "auth_required" && (yield* isWorkspaceKeySteps(q, binding.accountId))) {
     const recorded = yield* recordWorkspaceKeyFailureSteps(q, {
@@ -413,8 +409,8 @@ export function* resumeAccountCredentialSteps(q: Q, accountId: string, now: numb
   const account = yield* q.one(q.orm.select({ agent: a.agent }).from(a).where(eq(a.id, accountId)));
   if (!account) return;
 
-  // Security: Older workers check this key before restoring an agent session.
-  yield* updateSettingSteps(q, `opencode-sign-in:${accountId}`, () => String(now), now);
+  // Security: A session from before this sign-in is never restored.
+  yield* updateSettingSteps(q, `agent-sign-in:${accountId}`, () => String(now), now);
   yield* resumeAccountHealthNowSteps(q, account.agent, null, now, accountId);
   yield* q.exec(
     q.orm

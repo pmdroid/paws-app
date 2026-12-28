@@ -58,6 +58,7 @@ export type AcpAgentDeps = {
   onCandidate?: (identity: AgentIdentity) => void | Promise<void>;
   home?: string;
   launch: AgentLaunch;
+  reviewCommand?: string;
   brief?: string;
   decisions?: readonly string[];
   signal?: AbortSignal;
@@ -76,9 +77,9 @@ export function createAcpReviewer(deps: AcpAgentDeps): Reviewer {
       await deps.checkReviewer?.();
       const launchProfiles = await deps.profiles?.();
       const prompt = [
-        ...(launchProfiles?.reviewer?.agent === "opencode"
+        ...(deps.reviewCommand
           ? [
-              "/review",
+              deps.reviewCommand,
               `Review the changes from base ${request.base} to head ${request.head}: run \`git diff ${request.base}...${request.head}\`.`,
             ]
           : []),
@@ -154,7 +155,7 @@ export function createAcpReviewer(deps: AcpAgentDeps): Reviewer {
           );
         }
         if (result.authRequired) {
-          throw new Error(result.errorMessage ?? "Codex login is missing");
+          throw new Error(result.errorMessage ?? "The agent's sign-in is missing.");
         }
         if (
           result.cancelled ||

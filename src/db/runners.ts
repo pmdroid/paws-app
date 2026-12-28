@@ -302,7 +302,6 @@ export async function recordRunnerAgentUsage(
 
 export function* recordRunnerAgentUsageSteps(q: Q, usage: RunnerAgentUsageReport) {
   const { runnerAgentUsage: stored } = q.t;
-  requireAgentId(q, usage.agent);
   const limitsJson = JSON.stringify(usage.limits);
   yield* q.exec(
     q.orm

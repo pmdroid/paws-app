@@ -1,27 +1,30 @@
-import { RETIRED_AGENT_NAMES } from "../../../core";
 import { AGENTS_API_PATH, type InstalledAgent, type InstalledAgentsResponse } from "../agents";
 import { journalCaught } from "../journal";
 import { routeHref } from "./route";
 import { settingsChoice } from "./ui/design-markup";
 
-/* Why: Accounts, costs and old runs still name agents that are no longer installed. */
-const PAST_NAMES: ReadonlyMap<string, string> = new Map([
-  ["claude", "Claude"],
-  ["codex", "Codex"],
-  ["opencode", "OpenCode"],
-  // Why: Saved links to a filtered issue list still carry this older name.
-  ["Claude Code", "Claude"],
-  ...Object.entries(RETIRED_AGENT_NAMES),
-]);
-
 let lastLoaded: readonly InstalledAgent[] = [];
 
 export function agentName(agents: readonly InstalledAgent[], id: string): string {
-  return agents.find((agent) => agent.id === id)?.label ?? PAST_NAMES.get(id) ?? id;
+  return agents.find((agent) => agent.id === id)?.label ?? id;
 }
 
 /* Why: Lists of past work show many agents and have no installed list of their own. */
 export const pastAgentName = (id: string): string => agentName(lastLoaded, id);
+
+/* Why: Any agent can write the code, and only one that can review can be the reviewer. */
+export function agentsExample(): string {
+  const reviewers = agentsWith(lastLoaded, "review");
+  const implementer = lastLoaded[0]?.id ?? "<agent>";
+  const reviewer = reviewers.find((id) => id !== implementer) ?? reviewers[0] ?? "<agent>";
+  return `version: 1
+agents:
+  implementer:
+    agent: ${implementer}
+  reviewer:
+    agent: ${reviewer}
+`;
+}
 
 export function addAgentNotice(admin: boolean): string {
   return `<p class="settings-empty" data-no-agent>No coding agent is installed. ${

@@ -142,7 +142,7 @@ describe("skills section", () => {
     const one = markup(
       renderSkillSettings({ data: listing, agents, busy: null, error: null, notice: null }),
     );
-    expect(one).toContain("<td>npm impeccable</td><td>Claude, Codex (not installed)</td>");
+    expect(one).toContain("<td>npm impeccable</td><td>Claude, codex (not installed)</td>");
     expect(one).toContain('name="skill-agent" checked="" value="claude"');
     expect(one).not.toContain('value="codex"');
   });

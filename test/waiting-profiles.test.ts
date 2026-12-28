@@ -1,3 +1,4 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { fixtureRepositoryConfig, useFixtureAgents } from "./fixture-agents";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
@@ -70,7 +71,7 @@ async function fixture(agents?: readonly string[]) {
   const { db: opened, close } = await tempStore();
   const installed = agents?.map((id) => ({ id, label: id, version: "1.0.0" }));
   const db = installed
-      ? postgresDb(opened.orm, undefined, undefined, undefined, () => installed)
+      ? postgresDb(opened.orm, TEST_AGENTS, undefined, undefined, () => installed)
       : opened,
     root = tempHome(),
     clock = new FakeClock(1000),
@@ -238,9 +239,9 @@ test("a run whose agent is no longer installed asks before launch and carries th
   expect(await gate.checkRunProfiles((await getWorkItem(f.db, item.id))!, run.id)).toBe(false);
   const question = await findOpenQuestion(f.db, "retired-session");
   expect(question?.body).toBe(
-    "Grok is no longer installed. Which agent should continue in a fresh session?",
+    "grok is no longer installed. Which agent should continue in a fresh session?",
   );
-  expect(question?.options).toEqual(["claude", "codex", "Retry", "Stop"]);
+  expect(question?.options).toEqual(["claude", "codex", "sample-agent", "Retry", "Stop"]);
   expect(f.calls).toHaveLength(0);
   await f.db.transaction((q) =>
     answerSteps(

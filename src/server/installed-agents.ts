@@ -1,16 +1,14 @@
-import { HOOK_AGENTS, SUPPORTED_AGENTS } from "../core";
 import type { InstalledAgent, InstalledAgentsResponse } from "../dashboard";
-import { SKILL_AGENTS } from "../db";
 import { journalCaught } from "../journal";
-import type { AgentProvider } from "../plugins";
+import { isOwnAgent, type AgentProvider } from "../plugins";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
 /* Security: Every member can read this, so it holds only what a provider declares, never a credential or setting. */
 function installedAgentView(provider: AgentProvider): InstalledAgent {
   const id = provider.definition.name;
-  const among = (names: readonly string[]) => names.includes(id);
+  const own = isOwnAgent(id);
   // Invariant: Paws signs in to an added agent only by its default methods, and never through a browser address.
-  const signIns = among(SUPPORTED_AGENTS)
+  const signIns = own
     ? provider.signIns
     : provider.signIns.filter(
         (method) => method.kind !== "browser" && method.id === provider.defaultSignIn.subscription,
@@ -29,10 +27,11 @@ function installedAgentView(provider: AgentProvider): InstalledAgent {
     })),
     ...(models ? { models } : {}),
     supports: {
-      accountRules: among(SUPPORTED_AGENTS),
-      extraUsage: among(SUPPORTED_AGENTS),
-      skills: among(SKILL_AGENTS),
-      hooks: among(HOOK_AGENTS),
+      accountRules: own,
+      extraUsage: own,
+      skills: provider.skills,
+      hooks: provider.hooks,
+      review: provider.review !== null,
     },
   };
 }

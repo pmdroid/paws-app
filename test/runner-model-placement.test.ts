@@ -249,6 +249,7 @@ test("a quota cooldown names the usage limit and its reset ahead of an unoffered
   const verdicts = (until: number | null) => ({
     repository: null,
     agent: "claude",
+    agentLabel: "Claude",
     model: "opus",
     runners: [
       {
@@ -289,23 +290,24 @@ test("repository profiles need a signed-in runner with the model and effort prob
   const runnerId = await pair("runner", 2, null);
   await queue("item");
   const placement = createRunnerPlacement({ store: db, now: () => NOW });
-  const profile = { agent: "claude" as const, model: MODEL, effort: "high" };
+  const model = "claude-opus-5-5";
+  const profile = { agent: "claude" as const, model, effort: "high" };
   const select = (role: "implementer" | "reviewer", input = profile) =>
     db.run((q) => repositoryProfileSteps(q, placement, "item", role, input));
   expect(await select("implementer")).toContain("missing");
-  await offer(db, runnerId, [MODEL]);
+  await offer(db, runnerId, [model]);
   expect(await select("reviewer")).toContain("no matching probed effort");
   const header = await db.run((q) => latestModelCatalogSteps(q, runnerId, "claude"));
   await saveAgentModelCatalog(db, {
     agent: "claude",
     runnerId,
     userId,
-    model: MODEL,
+    model,
     updatedAt: NOW,
     resultJson: JSON.stringify({ ...JSON.parse(header!), efforts: [{ id: "high", name: "High" }] }),
   });
   expect(await select("implementer")).toEqual(profile);
-  expect(await select("reviewer", { ...profile, model: "sol" })).toEqual(profile);
+  expect(await select("reviewer", { ...profile, model: "opus" })).toEqual(profile);
 });
 
 test("a file's entry with a provider needs that provider's key, never a model a runner lists", async () => {

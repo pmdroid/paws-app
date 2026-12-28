@@ -9,7 +9,6 @@ import {
   missingModelOptions,
   modelsNotProbedReason,
   needsProviderRoute,
-  pluginAgentLabel,
   runnerVerdictsMissing,
   runnerVerdictsOnly,
   setIssueVmProbesSteps,
@@ -196,8 +195,6 @@ export function* itemRunnersSteps(
         return { ...review, runners: [own] };
     }
   }
-  const agentLabel = pluginAgentLabel(q, verdicts.agent);
-  if (agentLabel !== undefined) verdicts.agentLabel = agentLabel;
   if (profile.model) {
     const status = yield* itemQuestionStatusSteps(
       q,

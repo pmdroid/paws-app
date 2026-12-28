@@ -85,6 +85,10 @@ test("an ACP reviewer refused a terminal tool with only allow options finishes i
   };
   writeFileSync(scriptPath, JSON.stringify(script));
   const reviewer = createAcpReviewer({
+    profiles: async () => ({
+      implementer: { agent: "claude", model: null },
+      reviewer: { agent: "codex", model: null },
+    }),
     pawsRoot: layout.pawsRoot,
     home: layout.home,
     launch: () => ({

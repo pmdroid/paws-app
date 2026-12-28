@@ -1,6 +1,6 @@
-import { isSupportedAgent } from "../core";
 import {
   agentProgramTarget,
+  agentRunner,
   createPluginRegistry,
   type createAgentProviderRegistry,
   pluginInputOutdated,
@@ -61,7 +61,7 @@ export function resolveProviderLaunch(
     provider.definition.name !== providerId ||
     (provider.runnerIntegrationId === "plugin"
       ? provider.program?.agent !== providerId
-      : !isSupportedAgent(provider.runnerIntegrationId)) ||
+      : !agentRunner(provider.runnerIntegrationId)) ||
     saved?.profiles?.implementer?.agent !== providerId ||
     (provider.definition.settings ? inputs?.length !== 1 : settings) ||
     provider.definition.settings?.secrets?.length

@@ -1,3 +1,4 @@
+import { factsOf } from "./agent-facts";
 import { execFileSync } from "node:child_process";
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -218,7 +219,7 @@ for (const [kind, program] of [
       });
       const db = postgresDb(
         store.db.orm,
-        installed.labels,
+        () => factsOf(provider),
         undefined,
         undefined,
         () => [

@@ -79,7 +79,7 @@ test("a requirement for a removed agent is marked and saved again unchanged", as
   installed = bundledAgents.filter((agent) => agent.id === "claude");
   await open();
   expect(rows()).toEqual(["claude", "codex"]);
-  expect(root.textContent).toContain("Codex (not installed)");
+  expect(root.textContent).toContain("codex (not installed)");
   root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
   await waitFor(() => sent.length === 1);
   expect(sent).toEqual([{ requirements }]);

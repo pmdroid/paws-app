@@ -1,3 +1,4 @@
+import { factsOf } from "./agent-facts";
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -88,9 +89,7 @@ async function setup() {
       },
     ],
   ]);
-  const store = postgresDb(db.orm, () =>
-    on ? new Map([...providers].map(([id, p]) => [id, p.label])) : undefined,
-  );
+  const store = postgresDb(db.orm, () => factsOf(...(on ? providers.values() : [])));
   await withoutForeignKeys(db);
   await seed(db, (q) =>
     q.orm.insert(q.t.workspace).values({ id: "acme", name: "Acme", createdAt: START }),
@@ -177,6 +176,44 @@ test("a member signs in to a plugin agent with a device code, and only they can"
     expect(listed.accounts[0].credential).not.toBeNull();
     expect(listed.accounts[0].auth).toBeUndefined();
     expect(s.said()).not.toMatch(/refresh-secret|device-secret/);
+  } finally {
+    await s.close();
+  }
+});
+
+test("a plugin agent can't use the browser sign-in of Paws' own agents", async () => {
+  const s = await setup();
+  try {
+    const id = await s.add();
+    let started = 0;
+    s.providers.set("sample-agent", {
+      ...createFakeAgentProvider(),
+      defaultSignIn: { subscription: "browser" },
+      signIns: [
+        {
+          kind: "browser",
+          id: "browser",
+          label: "Browser",
+          description: "Signs in on a page.",
+          link: { label: "About it", url: "https://sample.example/browser" },
+          async start() {
+            started += 1;
+            return { url: "https://sample.example", flow: null };
+          },
+          finish: async () => ({ state: "refused", message: "No", canRetry: false }),
+          refresh: async () => ({ state: "refused" }),
+          runnerFiles: () => [],
+        },
+      ],
+    });
+    for (const method of ["POST", "PUT"])
+      expect((await s.send(method, `/${id}/browser-sign-in`, {})).status).toBeGreaterThanOrEqual(
+        400,
+      );
+    expect(started).toBe(0);
+    const { plugins } = (await s.send("GET")).body;
+    const shown = plugins.find((plugin: { id: string }) => plugin.id === "sample-agent");
+    expect(shown).not.toHaveProperty("signIn");
   } finally {
     await s.close();
   }
@@ -332,18 +369,17 @@ test("only an owner's stored token method can report expiry while its plugin is 
   }
 });
 
-test("a changed plugin default cannot renew an ambiguous older subscription", async () => {
+test("a changed plugin default does not renew what another sign-in stored", async () => {
   const s = await setup();
   try {
     const id = await s.add();
     await s.signIn(id);
-    await s.store.run((q) => q.exec(q.orm.update(q.t.agentAccount).set({ signInMethod: null })));
     const provider = s.providers.get("sample-agent")!;
     const replacement = { ...provider.signIns[0]!, id: "new" };
     s.providers.set("sample-agent", {
       ...provider,
       defaultSignIn: { ...provider.defaultSignIn, subscription: "new" },
-      signIns: [...provider.signIns, replacement],
+      signIns: [replacement],
     });
     s.advance(HOUR);
     await s.auth.tick();

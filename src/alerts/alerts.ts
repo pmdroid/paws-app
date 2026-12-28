@@ -39,7 +39,6 @@ import {
   type FailedWorkspaceKey,
   type PolicyOutage,
   type Steps,
-  runnerAgentName,
   workAccountPolicySteps,
   costBudgetTitle,
 } from "../db";
@@ -341,9 +340,7 @@ export function agentQuotaExhausted(facts: QuotaExhaustionFacts, now: number): A
           .map((item) => item.identifier),
       ]),
     ].sort();
-    const name =
-      account.agentLabel ??
-      runnerAgentName(account.agent).replace(/^./, (letter) => letter.toUpperCase());
+    const name = account.agentLabel;
     const until =
       account.resetsAt === null ? ", reset time unknown" : ` until ${utcWhen(account.resetsAt)}`;
     const more = waiting.length - 5;

@@ -1,3 +1,4 @@
+import { SAMPLE_AGENTS } from "./agent-facts";
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,7 +33,7 @@ describePglite((connect) => {
       await seed(db, (q) =>
         q.orm.insert(q.t.workspace).values({ id: "acme", name: "acme", createdAt: NOW }),
       );
-      const store = postgresDb(db.orm, () => new Map([["sample-agent", "Sample agent"]]));
+      const store = postgresDb(db.orm, SAMPLE_AGENTS);
       const empty = await agentAccountChecks({
         store,
         secretsDir,
@@ -74,6 +75,7 @@ describePglite((connect) => {
           runnerId: null,
           version: 1,
           now: NOW,
+          signInMethod: "plan",
           blob: JSON.stringify([{ path: "sample.json", data: "e30=" }]),
         }),
       );

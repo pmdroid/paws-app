@@ -504,7 +504,16 @@ test("readAlerts raises shared_check_failure from stored steps until a fix merge
 const RESET = Date.UTC(2026, 11, 1, 20, 20);
 const WAIT = { kind: "quota" as const, agent: "codex", text: "Codex usage limit reached" };
 const quota = (resetsAt: number | null, paused: string[], queued: string[] = []) => ({
-  accounts: [{ agent: "codex", accountId: "acct-1", label: "Team", resetsAt, since: NOW }],
+  accounts: [
+    {
+      agent: "codex",
+      agentLabel: "Codex",
+      accountId: "acct-1",
+      label: "Team",
+      resetsAt,
+      since: NOW,
+    },
+  ],
   paused: paused.map((identifier) => ({ agent: "codex", identifier })),
   queued: queued.map((identifier) => ({ identifier, waitingFor: WAIT })),
 });
@@ -525,7 +534,11 @@ test("agent_quota_exhausted counts the paused items and turns critical a day bef
     "Codex usage limit reached until Tue 1 Dec 20:20 UTC, 7 issues waiting: A, B, C, D, E and 2 more",
   ]);
   expect(agentQuotaExhausted({ ...quota(RESET, []), accounts: [] }, NOW)).toEqual([]);
-  const accounts = quota(RESET, []).accounts.map((account) => ({ ...account, agent: "opencode" }));
+  const accounts = quota(RESET, []).accounts.map((account) => ({
+    ...account,
+    agent: "opencode",
+    agentLabel: "OpenCode",
+  }));
   expect(agentQuotaExhausted({ ...quota(RESET, []), accounts }, NOW)[0]?.title).toStartWith(
     "OpenCode usage limit reached",
   );

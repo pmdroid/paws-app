@@ -64,6 +64,7 @@ import {
   readPushOutages,
   runState,
   textOr,
+  agentName,
   usagePauseOf,
   visibleRecordsWithFacts,
   visualReviewRounds,
@@ -187,6 +188,7 @@ function* overviewReadsSteps(
   const edges = yield* listTaskBlockersOfSteps(q, records.flatMap(dependencyRefs));
   const blockers = [...edges.values()].flat().flatMap((issue) => itemsByRef.get(issue)?.id ?? []);
   return {
+    agentName: (agent: string) => agentName(q, agent),
     mergeStatuses: yield* mergeStatusesSteps(q, records, jobs),
     pauses: yield* usagePausesSteps(q, currents),
     reviews: yield* listVisualReviewsForItemsSteps(q, ids),
@@ -231,7 +233,7 @@ function overviewIssue(
   const id = publicId(record);
   const current = context.storedRuns.get(record.id)?.find((run) => run.id === record.currentRunId);
   const paused = current ? reads.pauses.get(current.id) : undefined;
-  const pause = paused ? usagePauseOf(paused, context.generatedAt) : null;
+  const pause = paused ? usagePauseOf(reads, paused, context.generatedAt) : null;
   const reviews = reads.reviews.get(record.id) ?? [];
   const last = reviews.at(-1);
   const place =

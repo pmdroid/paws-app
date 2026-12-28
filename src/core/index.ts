@@ -1,9 +1,3 @@
-export const SUPPORTED_AGENTS = ["claude", "codex", "opencode"] as const;
-export type SupportedAgent = (typeof SUPPORTED_AGENTS)[number];
-export const isSupportedAgent = (id: string): id is SupportedAgent =>
-  SUPPORTED_AGENTS.some((agent) => agent === id);
-/* Why: Paws needs a stored sign-in to place work of these agents. */
-export const CENTRAL_SIGN_IN_AGENTS: readonly string[] = ["claude", "codex"];
 export function evidenceModel(
   identity: { provider: string; model: string } | undefined,
   requested?: string | null,
@@ -23,7 +17,7 @@ export {
   type InferenceProtocol,
 } from "./inference-protocol";
 export { MODELS_DEV_URL } from "./models-dev";
-export { sameModel } from "./same-model";
+export { sameModel, type ModelFamily } from "./same-model";
 export { fixesLine, publishedPullRequestBody, pullRequestBody } from "./change-text";
 export { isIssueKey, isClosingLine, LINEAR_PROVIDER, type IssueRef } from "./identity";
 export {
@@ -137,7 +131,6 @@ export {
 export { CommandBus, parseWorkCommand, type WorkCommand } from "./commands";
 export { WAKE_GAP_MS } from "./limits";
 export { JOB_KIND, MERGE_WORK, OUTBOX_ACTIVITY, isMergeWork } from "./kinds";
-export { RETIRED_AGENT_NAMES } from "./retired-agents";
 export {
   decideStartup,
   hasVerificationCandidate,
@@ -238,13 +231,11 @@ export {
 } from "./failure";
 export { mergeQueueLine, ordinal, queueLine } from "./queue-line";
 export {
-  HOOK_AGENTS,
   HOOK_EVENTS,
   HOOK_EVENT_LABELS,
   HOOK_TIMEOUT_DEFAULT_SECONDS,
   WORKSPACE_HOOK_LIMIT,
   workspaceHookProblem,
-  type HookAgent,
   type HookEvent,
   type WorkspaceHook,
 } from "./hooks";

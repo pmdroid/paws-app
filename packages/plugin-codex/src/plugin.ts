@@ -42,6 +42,12 @@ const MODELS = [
   "gpt-5.6-luna",
 ];
 
+// Why: "gpt-6.1-sol" is version 6.1 of "sol".
+function codexModelFamily(model: string) {
+  const [, version, family] = /^[a-z]+-(\d+(?:\.\d+)*)-(.+)$/.exec(model) ?? [];
+  return family ? { family: family.toLowerCase(), version: version!.split(".").map(Number) } : null;
+}
+
 export function createCodexProvider(
   issuer = "https://auth.openai.com",
   now = Date.now,
@@ -183,6 +189,10 @@ export function createCodexProvider(
     label: "Codex",
     runnerIntegrationId: "codex",
     restoresSessions: true,
+    skills: true,
+    hooks: true,
+    review: "command",
+    modelFamily: codexModelFamily,
     usage: (saved) => codexUsage(saved, now, usageOrigin),
     models: () =>
       MODELS.map((id) => ({

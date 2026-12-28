@@ -1,11 +1,11 @@
+import { openStoreWithAgents } from "../agent-facts";
 import { createHash } from "node:crypto";
-import { openPawsStore } from "../../src/db";
 import { createRunnerInputStore } from "../../src/runner-inputs";
 import { RUNNER_INPUT_CHUNK_BYTES } from "../../src/runner-protocol";
 import { createRunnerWork } from "../../src/runner-work";
 
 const input = await Bun.stdin.json();
-const { store: db, close } = await openPawsStore({ url: input.url, pgliteDir: "" });
+const { store: db, close } = await openStoreWithAgents({ url: input.url, pgliteDir: "" });
 try {
   const work = createRunnerWork({
     store: db,

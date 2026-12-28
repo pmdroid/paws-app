@@ -20,7 +20,7 @@ export function usageLimitWait(
       const run = await target();
       if (!run) throw limit;
       const { itemId, runId } = run;
-      const label = await agentLabel(store, limit.agent);
+      const label = agentLabel(store, limit.agent);
       await startUsagePause(
         store,
         {

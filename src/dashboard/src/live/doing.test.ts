@@ -1,3 +1,4 @@
+import { bundledAgents, showAgents } from "../../../../test/installed-agents-fixture";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import {
@@ -214,6 +215,7 @@ describe("what an item does now", () => {
       pausedAt: START + MINUTE,
     });
     const shown = await item(db, "paused", START + 2 * MINUTE);
+    await showAgents(bundledAgents);
     expect(shown.doing).toMatchObject({ kind: "paused", until: "2026-11-01T15:00:00.000Z" });
     expect(shown.usageWait).toEqual({
       agent: "Claude",

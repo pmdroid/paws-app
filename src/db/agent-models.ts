@@ -1,4 +1,3 @@
-import { type SupportedAgent } from "../core";
 import { requireAgentId } from "./agent-id";
 import {
   and,
@@ -29,7 +28,7 @@ export type AgentModelSource = {
   runnerId: string;
   workspaceId: string;
   userId: string;
-  agent: SupportedAgent;
+  agent: string;
 };
 
 type CatalogPrincipal = Pick<AgentModelSource, "workspaceId" | "userId">;
@@ -71,7 +70,7 @@ export function* agentModelSourcesSteps(
         runnerId: r.id,
         workspaceId: r.workspaceId,
         userId: r.ownerUserId,
-        agent: sql<SupportedAgent>`${p.agent}`,
+        agent: p.agent,
       })
       .from(r)
       .innerJoin(p, eq(p.runnerId, r.id))
@@ -229,7 +228,7 @@ export function* newestAgentModelsSteps(q: Q, sources: readonly ProbeOwner[]) {
   return yield* q.all(
     q.orm
       .selectDistinctOn([m.agent, m.model], {
-        agent: sql<SupportedAgent>`${m.agent}`,
+        agent: m.agent,
         model: m.model,
         resultJson: sql<string>`(case when ${m.model} = '' then ${m.resultJson} else jsonb_strip_nulls(jsonb_build_object('efforts', ${m.resultJson}->'efforts', 'effort', ${m.resultJson}->'effort', 'fast', ${m.resultJson}->'fast')) end)::text`,
         updatedAt: m.updatedAt,
@@ -258,7 +257,7 @@ export function* pendingAgentModelProbesSteps(q: Q) {
         commandId: p.commandId,
         runnerId: p.runnerId,
         userId: p.userId,
-        agent: sql<SupportedAgent>`${p.agent}`,
+        agent: p.agent,
         model: p.model,
         resultJson: h.resultJson,
         expiresAt: c.expiresAt,
@@ -274,7 +273,6 @@ type AgentModelEntry = ProbeOwner & { model: string; resultJson: string; updated
 
 export function* saveAgentModelCatalogSteps(q: Q, entry: AgentModelEntry) {
   const { agentModelCatalog: m } = q.t;
-  requireAgentId(q, entry.agent);
   const agentVersion = yield* runnerAgentCurrentVersionSteps(q, entry.runnerId, entry.agent);
   yield* q.exec(
     q.orm

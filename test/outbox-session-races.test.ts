@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { expect, test } from "bun:test";
 import {
   advanceOutboxSessionSteps,
@@ -6,7 +7,6 @@ import {
   completeOutbox,
   enqueueOutbox,
   getOutboxSteps,
-  openPawsStore,
   stopOutboxSessionSteps,
   type Db,
   type Q,
@@ -44,7 +44,7 @@ async function racing<T, U>(
 
 async function twoConnections() {
   const server = await pgliteServer();
-  const other = await openPawsStore({ url: server.url, pgliteDir: "" });
+  const other = await openStoreWithAgents({ url: server.url, pgliteDir: "" });
   return {
     first: server.store,
     other: other.store,

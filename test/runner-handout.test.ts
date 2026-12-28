@@ -1,3 +1,4 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
@@ -40,6 +41,7 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
           runnerId: null,
           version,
           now: now(),
+          signInMethod: "device",
           blob: JSON.stringify([
             {
               path: ".codex/auth.json",
@@ -55,7 +57,7 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
     let agents: (typeof row)[] = [];
     const restart = () =>
       createRunnerWork({
-        store: postgresDb(db.orm, undefined, undefined, undefined, (id) =>
+        store: postgresDb(db.orm, TEST_AGENTS, undefined, undefined, (id) =>
           id === workspaceId ? agents : [],
         ),
         eventKey: Buffer.alloc(32, 7),
@@ -216,7 +218,7 @@ test("a provider's key goes out with the signed route until the key or the provi
       createRunnerWork({
         store: postgresDb(
           db.orm,
-          undefined,
+          TEST_AGENTS,
           undefined,
           undefined,
           () => [{ id: agent, version: "1.0.0", label: "Codex" }],

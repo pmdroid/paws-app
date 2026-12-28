@@ -1,10 +1,10 @@
-import { openPawsStore } from "../../src/db";
+import { openStoreWithAgents } from "../agent-facts";
 import { createRunnerHealth } from "../../src/runner-health";
 import { createRunnerWork } from "../../src/runner-work";
 
 const [url, runnerId, commandId, timestamp] = process.argv.slice(2);
 if (!url || !runnerId || !commandId || !timestamp) throw new Error("Missing health recovery input");
-const { store, close } = await openPawsStore({ url, pgliteDir: "" });
+const { store, close } = await openStoreWithAgents({ url, pgliteDir: "" });
 try {
   const work = createRunnerWork({
     store,

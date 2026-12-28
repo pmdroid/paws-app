@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +9,6 @@ import {
   bindWorkItemRepository,
   consumeWorkspaceBootstrap,
   insertQueuedItem,
-  openPawsStore,
   putWorkspaceUser,
   recordLinearInstallation,
   type Db,
@@ -31,7 +31,7 @@ export async function runnerWorkFixture() {
   const clock = { at: Date.now() };
   const now = () => clock.at;
   await copyMigratedPglite(path);
-  let store = await openPawsStore({ url: null, pgliteDir: path });
+  let store = await openStoreWithAgents({ url: null, pgliteDir: path });
   let db = store.store;
   const userId = await putWorkspaceUser(db, {
     id: workspaceId(),
@@ -159,7 +159,7 @@ export async function runnerWorkFixture() {
     },
     async reopen() {
       await store.close();
-      store = await openPawsStore({ url: null, pgliteDir: path });
+      store = await openStoreWithAgents({ url: null, pgliteDir: path });
       db = store.store;
       services = open();
     },

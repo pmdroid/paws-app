@@ -17,6 +17,7 @@ export default {
     syncSteps(() => ({
       repository: ACME.repository,
       ...profile,
+      agentLabel: profile.agent,
       runners: [
         {
           id: runnerId,

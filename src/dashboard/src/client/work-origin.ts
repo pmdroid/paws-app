@@ -3,7 +3,7 @@ import { ago, esc } from "./format";
 
 const WAYS: Record<StatusItemOrigin["via"], string> = { mcp: "MCP" };
 
-/* Invariant: "Added by ada through “Claude”", as plain text. The client name never becomes markup. */
+/* Invariant: "Added by ada through “My editor”", as plain text. The client name never becomes markup. */
 export function originText(origin: StatusItemOrigin): string {
   return `Added by ${origin.proposedBy} through \u201c${origin.client}\u201d`;
 }

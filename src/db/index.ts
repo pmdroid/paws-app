@@ -268,6 +268,15 @@ export * from "./issue-source-updates";
 export * from "./issue-sources";
 export * from "./linear-plugin-path";
 export * from "./provider-launch";
-export { agentLabel, pluginAgentLabel } from "./agent-id";
+export type { AgentFacts } from "./db";
+export {
+  agentFacts,
+  agentLabel,
+  agentLabels,
+  agentsWith,
+  isAgentId,
+  ownAgent,
+  ownAgents,
+} from "./agent-id";
 
 export * from "./workspace-plugin-switches";

@@ -229,6 +229,7 @@ import {
   type InstalledPlugin,
 } from "./doctor";
 import {
+  agentFacts,
   runSettingsOf,
   vmKeyOf,
   type AgentProvider,
@@ -787,7 +788,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ]),
       }
     : options?.agentProviders;
-  let agentLabels: ReadonlyMap<string, string> | undefined;
   let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
   const pluginAgent = (agent: string) => agentPlugins?.find(agent);
   const agentProvider = (agent: string) =>
@@ -815,10 +815,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ...ownAgents,
     ...(agentPlugins?.list().map(({ name }) => agentPlugins!.resolve(name)) ?? []),
   ];
+  const factsNow = () =>
+    new Map(installedAgents().map((entry) => [entry.definition.name, agentFacts(entry)] as const));
+  let facts = factsNow();
   const { inferenceProviders = [] } = installedPlugins;
   const providersStore = postgresDb(
     database.store.orm,
-    agentProviders ? () => agentLabels : undefined,
+    () => facts,
     vmCatalogues,
     createSignInFacts(agentProvider),
     () =>
@@ -930,7 +933,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ...agentProviders,
         builtins: [],
       });
-      agentLabels = agentPlugins.labels();
+      facts = factsNow();
     }
     const installations = [
       ...(options?.pluginInstallations ?? []),
@@ -1602,7 +1605,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     providers: ownAgents,
     plugins: pluginAgent,
   });
-  await agentAuth.backfillMethods();
   periodic.push({
     queue: "agent.auth.refresh",
     everyMs: 60_000,

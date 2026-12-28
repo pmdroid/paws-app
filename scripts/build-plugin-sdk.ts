@@ -85,6 +85,7 @@ try {
     "repository",
     "repository-access",
     "repository-permission",
+    "same-model",
     "session-update",
     "source-events",
   ];

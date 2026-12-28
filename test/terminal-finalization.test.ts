@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
@@ -22,7 +23,6 @@ import {
   setCurrentRun,
   type WorkItemRecord,
   syncSteps,
-  openPawsStore,
   type Db,
   type Q,
 } from "../src/db";
@@ -45,7 +45,7 @@ async function onDisk() {
   await copyMigratedPglite(pgliteDir);
   return {
     open: async () => {
-      const opened = await openPawsStore({ url: null, pgliteDir });
+      const opened = await openStoreWithAgents({ url: null, pgliteDir });
       return { db: opened.store, close: opened.close };
     },
   };

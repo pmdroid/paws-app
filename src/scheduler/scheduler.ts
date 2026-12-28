@@ -17,7 +17,7 @@ import {
   emitJobReady,
   enqueueJobOnce,
   enqueueJobSteps,
-  pluginAgentLabel,
+  agentLabel,
   cancelAdmittedJobSteps,
   cancelPendingItemJobsSteps,
   dropSchedulerAdmissionSteps,
@@ -1245,7 +1245,7 @@ async function admit(
       holds.push({
         itemId: wait.itemId,
         reason: "slot",
-        blockers: [usageLimitLine(wait.agent, wait.until, pluginAgentLabel(q, wait.agent))],
+        blockers: [usageLimitLine(agentLabel(q, wait.agent), wait.until)],
       });
     }
     holds.push(

@@ -33,6 +33,7 @@ export default {
     syncSteps(() => ({
       repository: ACME.repository,
       agent: profile.agent,
+      agentLabel: profile.agent,
       model: profile.model ?? null,
       runners: [{ id: runnerId, name: "test", rejection: null, hostConfig: null }],
     })),

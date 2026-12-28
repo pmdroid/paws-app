@@ -233,10 +233,10 @@ describePglite((connect) => {
     await credential(null);
     expect((await restore()).eligible).toBe(false);
     await credential("replaced");
-    await db.run((q) => updateSettingSteps(q, "opencode-sign-in:login", () => String(NOW + 1)));
+    await db.run((q) => updateSettingSteps(q, "agent-sign-in:login", () => String(NOW + 1)));
     expect((await restore()).eligible).toBe(false);
     await db.run(function* (q) {
-      yield* updateSettingSteps(q, "opencode-sign-in:login", () => String(NOW - 1));
+      yield* updateSettingSteps(q, "agent-sign-in:login", () => String(NOW - 1));
       yield* q.exec(
         q.orm.insert(q.t.runnerCommand).values({
           runnerId: "runner-old",

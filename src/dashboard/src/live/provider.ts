@@ -1,4 +1,4 @@
-import { livePreviewSteps, runnerAgentName } from "../../../db";
+import { agentLabel, isAgentId, livePreviewSteps } from "../../../db";
 import {
   issueVmProviderLabel,
   itemIssueVmAttemptsSteps,
@@ -447,7 +447,7 @@ async function readQuestionList(
     issues.set(id, {
       id,
       title: textOr(record.title, id),
-      agent: current === undefined ? "Paws" : agentName(current.agent),
+      agent: current === undefined ? "Paws" : agentName(store, current.agent),
     });
   }
   return {
@@ -1667,7 +1667,7 @@ async function evidenceFor(
       sizeBytes: row.sizeBytes,
       headCommit: row.headCommit,
       publishedAt: new Date(row.createdAt).toISOString(),
-      publisher: agentName(runs.get(row.runId)?.agent ?? "paws"),
+      publisher: agentName(store, runs.get(row.runId)?.agent ?? "paws"),
       ...verdictOf(itemId, row.headCommit),
     })),
   );
@@ -1686,6 +1686,7 @@ const NO_CONTROL_STATES: readonly WorkItemRecord["state"][] = [
   "failed",
 ];
 
+type AgentNames = Readonly<{ agentName(agent: string): string }>;
 type ItemReads = ReturnType<typeof itemReadsSteps> extends Generator<unknown, infer T> ? T : never;
 
 function* itemReadsSteps(
@@ -1705,6 +1706,7 @@ function* itemReadsSteps(
   const blockers = [...edges.values()].flat().flatMap((issue) => itemsByRef.get(issue)?.id ?? []);
   const running = records.flatMap((record) => record.currentRunId ?? []);
   return {
+    agentName: (agent: string) => agentName(q, agent),
     reviews,
     evidence: yield* listEvidenceForItemsSteps(q, [...reviews.keys()]),
     marks: yield* listVisualReviewMarksForQuestionsSteps(q, questions),
@@ -1825,7 +1827,7 @@ function usageWaitOf(
   const checked = reads.quotaChecks.get(wait.agent);
   return {
     usageWait: {
-      agent: agentName(wait.agent),
+      agent: reads.agentName(wait.agent),
       until: wait.until === null ? null : new Date(wait.until).toISOString(),
       checkedAt: checked === undefined ? null : new Date(checked).toISOString(),
     },
@@ -2167,6 +2169,7 @@ async function runsFor(
   const ids = [...currents.values()].map((run) => run.id);
   const reads = await store.run(function* (q) {
     return {
+      agentName: (agent: string) => agentName(q, agent),
       turns: yield* listLinearTurnsForItemsSteps(q, [...attempts.keys()]),
       pauses: yield* usagePausesSteps(q, ids),
       setups: yield* runAgentSetupsSteps(q, ids),
@@ -2190,6 +2193,7 @@ async function runsFor(
     const first = stored[0]!;
     const current = currents.get(itemId)!;
     const activity = activityFor(
+      reads,
       reads.turns.get(itemId) ?? [],
       record,
       stored,
@@ -2198,11 +2202,12 @@ async function runsFor(
     );
     const recent = activity.at(-1);
     const paused = record.currentRunId === current.id ? reads.pauses.get(current.id) : undefined;
-    const pause = paused === undefined ? null : usagePauseOf(paused, generatedAt);
+    const pause = paused === undefined ? null : usagePauseOf(reads, paused, generatedAt);
     const setup = reads.setups.get(current.id) ?? null;
-    const reviewer = runReviewer(pawsHome, current.id, reads.profiles.get(current.id));
+    const reviewer = runReviewer(reads, pawsHome, current.id, reads.profiles.get(current.id));
     const runner = reads.runners.get(current.id) ?? null;
     const route = runRoute(
+      reads,
       reads.profiles.get(current.id),
       stored.map((run) => earlier.get(run.id)).reverse(),
     );
@@ -2213,7 +2218,7 @@ async function runsFor(
       state: stored.some((run) => run.id === record.currentRunId)
         ? runState(record, current.status)
         : "done",
-      agent: agentName(current.agent),
+      agent: reads.agentName(current.agent),
       reviewer,
       runner,
       startedAt: iso(first.createdAt, generatedAt),
@@ -2242,7 +2247,7 @@ async function runsFor(
 
 type RouteSnapshot = { route?: unknown; routeDisabled?: unknown } | null;
 
-function matchedRoute(route: unknown) {
+function matchedRoute(reads: AgentNames, route: unknown) {
   const body = route as {
     name?: unknown;
     preset?: unknown;
@@ -2261,12 +2266,16 @@ function matchedRoute(route: unknown) {
   const model = body.unrouted?.model;
   const unrouted =
     typeof agent === "string" && agent.trim()
-      ? agentName(agent) + (typeof model === "string" && model.trim() ? ` ${model}` : "")
+      ? reads.agentName(agent) + (typeof model === "string" && model.trim() ? ` ${model}` : "")
       : "the default implementer";
   return { name: body.name, preset: body.preset, reasons, review: body.review, unrouted };
 }
 
-function runRoute(stored: unknown, earlier: readonly unknown[]): StatusRunRoute | undefined {
+function runRoute(
+  reads: AgentNames,
+  stored: unknown,
+  earlier: readonly unknown[],
+): StatusRunRoute | undefined {
   if (typeof stored !== "object" || stored === null) return undefined;
   const snapshot = stored as RouteSnapshot;
   const disabled =
@@ -2279,10 +2288,10 @@ function runRoute(stored: unknown, earlier: readonly unknown[]): StatusRunRoute 
   if (typeof route !== "object" || route === null) return undefined;
   const none = (route as { none?: unknown }).none;
   const matched =
-    matchedRoute(route) ??
+    matchedRoute(reads, route) ??
     (disabled && typeof none === "string"
       ? (earlier
-          .map((entry) => matchedRoute((entry as RouteSnapshot)?.route))
+          .map((entry) => matchedRoute(reads, (entry as RouteSnapshot)?.route))
           .find((found) => found !== null) ?? null)
       : null);
   if (matched)
@@ -2296,16 +2305,24 @@ function runRoute(stored: unknown, earlier: readonly unknown[]): StatusRunRoute 
   return typeof none === "string" && none.trim() ? { none } : undefined;
 }
 
-export function usagePauseOf(pause: UsagePause, generatedAt: string): StatusUsagePause {
-  return { agent: agentName(pause.agent), resumeAt: iso(pause.resumeAt, generatedAt) };
+export function usagePauseOf(
+  reads: AgentNames,
+  pause: UsagePause,
+  generatedAt: string,
+): StatusUsagePause {
+  return { agent: reads.agentName(pause.agent), resumeAt: iso(pause.resumeAt, generatedAt) };
 }
 
-function runReviewer(pawsHome: string | undefined, runId: string, stored: unknown): string {
+function runReviewer(
+  reads: AgentNames,
+  pawsHome: string | undefined,
+  runId: string,
+  stored: unknown,
+): string {
   const named = (snapshot: unknown) => {
     const reviewer = (snapshot as { profiles?: { reviewer?: { agent?: unknown } } } | null)
       ?.profiles?.reviewer?.agent;
-    const name = typeof reviewer === "string" ? runnerAgentName(reviewer) : reviewer;
-    return typeof name === "string" && name !== reviewer ? name : "Unknown";
+    return isAgentId(reviewer) ? reads.agentName(reviewer) : "Unknown";
   };
   if (stored !== undefined) return named(stored);
   if (!pawsHome || !/^[A-Za-z0-9_-]+$/.test(runId)) return "Unknown";
@@ -3493,6 +3510,7 @@ function indexActivityRows(rows: readonly OutboxRow[]) {
 }
 
 function activityFor(
+  reads: AgentNames,
   turns: readonly StoredLinearTurn[],
   record: WorkItemRecord,
   stored: readonly StoredRun[],
@@ -3527,7 +3545,7 @@ function activityFor(
         text:
           run.kind === "recheck"
             ? "Closeout re-check started."
-            : `${run.kind === "review" ? "Review" : "Implementation"} started with ${agentName(run.agent)}.`,
+            : `${run.kind === "review" ? "Review" : "Implementation"} started with ${reads.agentName(run.agent)}.`,
       },
     });
   return lines.sort((left, right) => left.at - right.at).map((entry) => entry.line);
@@ -3664,16 +3682,11 @@ export function publicId(record: WorkItemRecord): string {
   return textOr(record.key, record.id);
 }
 
-function agentName(agent: string): string {
-  const known: Record<string, string> = {
-    cursor: "Cursor",
-    gemini: "Gemini",
-    paws: "Paws",
-  };
+export function agentName(q: Pick<Q, "agentProviders">, agent: string): string {
   const trimmed = agent.trim();
-  if (!trimmed) return "Paws";
   const id = trimmed.toLowerCase();
-  const name = known[id] ?? runnerAgentName(id);
+  if (!id || id === "paws") return "Paws";
+  const name = agentLabel(q, id);
   return name === id ? trimmed : name;
 }
 

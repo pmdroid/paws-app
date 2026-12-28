@@ -1,3 +1,4 @@
+import { SAMPLE_AGENTS } from "./agent-facts";
 import { afterEach, expect, mock, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
 import {
@@ -408,7 +409,7 @@ describePglite((connect) => {
 
   test("a plugin agent's turn is counted and listed under its own name", async () => {
     const { db } = await fixture(connect);
-    const store = postgresDb(db.orm, () => new Map([["sample-agent", "Sample agent"]]));
+    const store = postgresDb(db.orm, SAMPLE_AGENTS);
     await store.run((q) =>
       recordAgentUsageSteps(q, () => undefined, {
         runId: "run",

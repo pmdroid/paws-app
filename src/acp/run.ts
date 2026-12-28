@@ -23,7 +23,7 @@ import {
   type AnyMessage,
   type Stream,
 } from "@agentclientprotocol/sdk";
-import { defaultAgentProfile, loadSettings } from "../config";
+import { loadSettings } from "../config";
 import { agentRunner } from "../plugins";
 import { loadImplementationSkills } from "./skills";
 import { buildAgentPrompt, snapshotAgentInputs } from "./input-files";
@@ -115,7 +115,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     guard.skillRoots = skills.roots;
     if (skills.prompt) preparedInput.prompt += `\n\n${skills.prompt}`;
   }
-  const { profile = defaultAgentProfile(options.role), route } = options;
+  const { profile, route } = options;
+  if (!profile) throw new Error("This turn names no agent.");
   const side = agentRunner(profile.agent);
   const sourceEnv = options.env ?? process.env;
   if (route) {

@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -14,7 +15,6 @@ import {
   getWorkItem,
   heartbeatInstance,
   insertQueuedItem,
-  openPawsStore,
   prepareShutdown,
   putWorkspaceUser,
   recordLinearInstallation,
@@ -55,7 +55,7 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
   await copyMigratedPglite(pgliteDir);
   const clock = { at: Date.now(), monotonic: 0 };
   const pawsNow = () => clock.at;
-  let { store: db, close } = await openPawsStore({ url: null, pgliteDir });
+  let { store: db, close } = await openStoreWithAgents({ url: null, pgliteDir });
   const userId = await putWorkspaceUser(db, {
     id: workspaceId(),
     linearUserId: "owner",
@@ -389,7 +389,7 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
       await stopInstance(db, instance.id, clock.at);
       await close();
       await this.advance(ms, false);
-      ({ store: db, close } = await openPawsStore({ url: null, pgliteDir }));
+      ({ store: db, close } = await openStoreWithAgents({ url: null, pgliteDir }));
       instance = await start();
       paws = open();
       link = "up";

@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "../../test/agent-facts";
 import { expect, mock, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -19,7 +20,6 @@ import {
   saveCheckpoint,
   setCurrentRun,
   startUsagePause,
-  openPawsStore,
   type Db,
   type PawsStore,
 } from "../db";
@@ -37,7 +37,7 @@ test("quiet verification retries once across restart, then asks a person", async
   let opened: PawsStore | undefined;
   const reopen = async () => {
     await opened?.close();
-    opened = await openPawsStore({ url: null, pgliteDir });
+    opened = await openStoreWithAgents({ url: null, pgliteDir });
     return opened.store;
   };
   let db = await reopen();

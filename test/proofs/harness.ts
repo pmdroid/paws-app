@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "../agent-facts";
 import { createEvidenceStore } from "../../src/evidence";
 import { createExecutionControls, type ExecutionControlCore } from "../../src/execution-controls";
 import { fixtureRepositoryConfig, useFixtureAgents } from "../fixture-agents";
@@ -21,7 +22,6 @@ import {
   listWorkItemEventRows,
   listOutbox,
   listWorkItemsByStates,
-  openPawsStore,
   submitCommand,
   type Db,
   type IssueSourceDelivery,
@@ -716,7 +716,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   const pgliteDir = pawsPaths(pawsRoot).pgliteDir;
   const externalUrl = process.env.PAWS_DATABASE_URL ?? null;
   const open = async () => {
-    if (externalUrl !== null) return await openPawsStore({ url: externalUrl, pgliteDir });
+    if (externalUrl !== null) return await openStoreWithAgents({ url: externalUrl, pgliteDir });
     const pooled = await tempStore();
     return { store: pooled.db, close: pooled.close };
   };

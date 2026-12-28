@@ -1,4 +1,3 @@
-import { IMPLEMENTERS, isImplementer } from "../config";
 import {
   afterCommit,
   getWorkItemSteps,
@@ -31,6 +30,9 @@ import {
   saveAgentModelCatalogSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
+  agentFacts,
+  ownAgent,
+  type AgentFacts,
   type AgentModelSource,
   type ProbeProfile,
   type Q,
@@ -51,7 +53,7 @@ import {
   type RunnerPlacement,
 } from "../runner-placement";
 import { MODELS_DEV_URL } from "../core";
-import { versionedModel, type AgentProfile } from "../config";
+import type { AgentProfile } from "../config";
 import { RunnerHealthResultSchema, catalogModelId, labelModels } from "../runner-protocol";
 import type { z } from "zod";
 import { defaultModels, modelsDevAdditions } from "./defaults";
@@ -82,24 +84,28 @@ const refreshMs = 6 * 60 * 60_000;
 const modelRefreshMs = 24 * 60 * 60_000;
 const recentUsageMs = 7 * 24 * 60 * 60_000;
 const retryMs = 10 * 60_000;
-const concrete = (id: string) =>
-  !["default", "auto", "claude", "codex", "opencode"].includes(id.toLowerCase());
+const concrete = (q: Q, id: string) =>
+  !["default", "auto"].includes(id.toLowerCase()) && !agentFacts(q, id.toLowerCase());
 
-function compareVersions(left: bigint[], right: bigint[]): number {
+function compareVersions(left: readonly number[], right: readonly number[]): number {
   for (let i = 0; i < Math.max(left.length, right.length); i++) {
-    const difference = (left[i] ?? 0n) - (right[i] ?? 0n);
-    if (difference !== 0n) return difference > 0n ? 1 : -1;
+    const difference = (left[i] ?? 0) - (right[i] ?? 0);
+    if (difference) return difference;
   }
   return 0;
 }
 
-export function resolveModelFamily(value: string, catalogIds: readonly string[]): string {
-  if (catalogIds.includes(value)) return value;
+export function resolveModelFamily(
+  value: string,
+  catalogIds: readonly string[],
+  modelFamily: AgentFacts["modelFamily"],
+): string {
+  if (!modelFamily || catalogIds.includes(value)) return value;
   const family = value.toLowerCase();
   let selected = value;
-  let newest: bigint[] | undefined;
+  let newest: readonly number[] | undefined;
   for (const id of catalogIds) {
-    const match = versionedModel(id);
+    const match = modelFamily(id);
     if (!match || match.family !== family) continue;
     const { version } = match;
     if (newest && compareVersions(version, newest) <= 0) continue;
@@ -118,6 +124,7 @@ export function* repositoryProfileSteps(
   repository?: { owner: string; repo: string },
 ): Steps<AgentProfile | string> {
   const { agent, provider, model, effort } = profile;
+  const modelFamily = agentFacts(q, agent)?.modelFamily;
   const item = yield* getWorkItemSteps(q, itemId);
   const workspaceId = (yield* itemOwnerScopeRowSteps(q, itemId))?.workspaceId;
   if (
@@ -148,7 +155,8 @@ export function* repositoryProfileSteps(
       if (!row) continue;
       const header = RunnerHealthResultSchema.parse(JSON.parse(row.resultJson));
       const ids = model === null ? [header.identity?.model] : header.models?.map(({ id }) => id);
-      const alias = model === null ? undefined : catalogModelId(model, header.models ?? []);
+      const alias =
+        model === null ? undefined : catalogModelId(model, header.models ?? [], modelFamily);
       for (const id of ids ?? []) {
         if (!id) continue;
         const key = model !== null && id === alias ? model : id;
@@ -169,8 +177,8 @@ export function* repositoryProfileSteps(
     }
     if (model === null)
       return supported.size ? profile : "the default model has no matching probed effort";
-    const listedModel = resolveModelFamily(model, [...listed]);
-    const selected = resolveModelFamily(model, [...supported.keys()]);
+    const listedModel = resolveModelFamily(model, [...listed], modelFamily);
+    const selected = resolveModelFamily(model, [...supported.keys()], modelFamily);
     const concreteModel = supported.has(selected) ? selected : listedModel;
     const runners = supported.get(concreteModel);
     if (!runners)
@@ -249,7 +257,8 @@ export function createRunnerModels(
     const ranked: Array<{ source: Source; lastAt: number; priority: number }> = [];
     const itemAgents = new Map<string, ReadonlySet<string> | null>();
     for (const source of yield* agentModelSourcesSteps(q, now(), undefined, runnerId)) {
-      if (!isImplementer(source.agent)) continue;
+      // Why: Only Paws' own agents have a model probe on the runner.
+      if (!ownAgent(q, source.agent)) continue;
       if (!itemAgents.has(source.runnerId))
         itemAgents.set(source.runnerId, yield* issueVmItemAgentsSteps(q, source.runnerId));
       if (!(itemAgents.get(source.runnerId)?.has(source.agent) ?? true)) continue;
@@ -294,12 +303,14 @@ export function createRunnerModels(
       const last = yield* lastAgentModelProbeAtSteps(q, source, model);
       return last < since || last <= now() - retryMs;
     };
-    const ids = (catalog?.models ?? []).map(({ id }) => id).filter(concrete);
+    const ids = (catalog?.models ?? []).map(({ id }) => id).filter((id) => concrete(q, id));
+    const modelFamily = agentFacts(q, source.agent)?.modelFamily;
     const eligible = new Set<string>();
     for (const { agent, model } of need ? [need] : yield* modelsInUse()) {
-      if (agent === source.agent && model && concrete(model))
+      if (agent === source.agent && model && concrete(q, model))
         eligible.add(
-          catalogModelId(model, catalog?.models ?? []) ?? resolveModelFamily(model, ids),
+          catalogModelId(model, catalog?.models ?? [], modelFamily) ??
+            resolveModelFamily(model, ids, modelFamily),
         );
     }
     const lacking = [...eligible].some((model) => !ids.includes(model));
@@ -491,18 +502,17 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
         .filter(({ id }) => signedIn.some((a) => a.agent === agent && a.signIn?.id === id))
         .flatMap(({ models = [] }) => models)
         .map((id) => ({ id, name: id, longContext: false, efforts: null, defaultEffort: null }));
-    for (const agent of IMPLEMENTERS) {
+    for (const agent of q.agentProviders?.().keys() ?? []) {
       const header = newest.get(`${agent}\n`);
       if (!header) {
-        if (agent === "opencode") {
+        const choices = (ids: string[]) => ids.map((id) => ({ id, name: id }));
+        const provider = agents().find(({ definition }) => definition.name === agent);
+        const defaults = provider && defaultModels(provider, added.get(agent));
+        if (!defaults) {
           const empty = { efforts: [], defaultModel: null, updatedAt: addedAt };
           if (signInModels(agent).length) catalogs.push({ agent, ...empty, models: [] });
           continue;
         }
-        const choices = (ids: string[]) => ids.map((id) => ({ id, name: id }));
-        const provider = agents().find(({ definition }) => definition.name === agent);
-        const defaults = provider && defaultModels(provider, added.get(agent));
-        if (!defaults) continue;
         const { models, efforts, defaultModel } = defaults;
         catalogs.push({
           agent,
@@ -527,7 +537,7 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
         efforts: result.efforts ?? [],
         defaultModel: result.identity?.model ?? null,
         models: labelModels(result.models ?? [])
-          .filter((model) => concrete(model.id))
+          .filter((model) => concrete(q, model.id))
           .map(({ id, name, longContext }) => ({
             id,
             name,

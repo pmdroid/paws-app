@@ -1,3 +1,4 @@
+import { bundledAgents, showAgents } from "../../../../test/installed-agents-fixture";
 import {
   openedView,
   fullStatusFixture,
@@ -408,7 +409,8 @@ describe("status views", () => {
     expect(empty).not.toContain("ds-group");
   });
 
-  test("overview shows the setup checklist until every step is done", () => {
+  test("overview shows the setup checklist until every step is done", async () => {
+    await showAgents(bundledAgents);
     const snapshot = fullStatusFixture();
     snapshot.items = [];
     snapshot.questions = [];

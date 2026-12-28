@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { count, like } from "drizzle-orm";
@@ -7,7 +8,6 @@ import { createHash, createHmac } from "node:crypto";
 import {
   deleteWorkspaceSession,
   githubAttribution,
-  openPawsStore,
   putWorkspaceUser,
   syncWorkspaceMember,
 } from "../src/db";
@@ -21,7 +21,7 @@ async function fixture(configured = true) {
   const root = mkdtempSync(join(tmpdir(), "paws-attribution-"));
   const path = join(root, "pglite");
   await copyMigratedPglite(path);
-  let database = await openPawsStore({ url: null, pgliteDir: path });
+  let database = await openStoreWithAgents({ url: null, pgliteDir: path });
   let db = database.store;
   const now = Date.now();
   await seed(db, (q) =>
@@ -222,7 +222,7 @@ async function fixture(configured = true) {
       configured = nextConfigured;
       await access.stop();
       await database.close();
-      database = await openPawsStore({ url: null, pgliteDir: path });
+      database = await openStoreWithAgents({ url: null, pgliteDir: path });
       db = database.store;
       reconstruct();
     },

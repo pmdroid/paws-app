@@ -39,11 +39,12 @@ test("discovery, stage selection and sign-ins use scoped IDs", async () => {
   ]);
   const provider = registry.resolve("sample-agent");
   expect(provider.models?.()[0]).toMatchObject({ efforts: ["low", "high"], fast: false });
-  const method = agentSignIn(provider, null);
+  const method = agentSignIn(provider);
   if (method.kind !== "token") throw new Error("wrong default");
   expect(method.id).toBe("plan");
   expect(await method.check("wrong")).toBeNull();
   expect(() => agentSignIn(provider, "removed")).toThrow();
+  expect(() => agentSignIn(provider, null)).toThrow();
   expect(() => registry.resolve("unknown")).toThrow();
   const denied = createAgentProviderRegistry({ ...host, allowed: new Set<string>() });
   expect(denied.list()).toEqual([]);
@@ -165,6 +166,6 @@ test("agent IDs have one reserved namespace and the gate controls membership", (
     expect(() =>
       createAgentProviderRegistry({ ...host, installed: () => [createFakeAgentProvider(id)] }),
     ).toThrow(/reserved/);
-  expect(createAgentProviderRegistry(host).labels().get("sample-agent")).toBe("Sample agent");
-  expect(createAgentProviderRegistry({ ...host, allowed: new Set() }).labels().size).toBe(0);
+  expect(createAgentProviderRegistry(host).find("sample-agent")?.label).toBe("Sample agent");
+  expect(createAgentProviderRegistry({ ...host, allowed: new Set() }).list()).toEqual([]);
 });

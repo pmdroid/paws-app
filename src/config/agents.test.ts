@@ -35,9 +35,8 @@ test("a profile takes any agent, model and effort, and drops the retired fast ke
     expect(agentProfileSchema.safeParse(wrong).success).toBe(false);
 });
 
-test("the implementer and the reviewer must differ, and Paws must have a review path", () => {
+test("the implementer and the reviewer must differ", () => {
   const sol: AgentProfile = { agent: "codex", model: "sol" };
-  const sample = { agent: "sample-agent", model: null } as object as AgentProfile;
   expect(profilesProblem({ implementer: sol, reviewer: { ...sol, model: "astra" } })).toBe(
     undefined,
   );
@@ -58,9 +57,6 @@ test("the implementer and the reviewer must differ, and Paws must have a review 
     undefined,
   );
   expect(profilesProblem({ implementer: unnamed("codex"), reviewer: sol })).toBe(undefined);
-  expect(profilesProblem({ implementer: sol, reviewer: sample })).toBe(
-    "Paws has no review path for sample-agent; choose another reviewer",
-  );
 });
 
 test("a preset is found by its name in any case, and two names that match are refused", () => {

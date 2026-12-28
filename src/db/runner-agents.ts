@@ -1,5 +1,4 @@
-import { RETIRED_AGENT_NAMES } from "../core";
-import { pluginAgentLabel, requireAgentId } from "./agent-id";
+import { agentLabel, requireAgentId } from "./agent-id";
 import { and, eq } from "drizzle-orm";
 import type { Q, Db, Steps } from "./db";
 
@@ -21,17 +20,6 @@ export type RunnerAgentView = {
   error: string | null;
   reportedAt: number;
 };
-
-const NAMES: Record<string, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  opencode: "OpenCode",
-  ...RETIRED_AGENT_NAMES,
-};
-export const runnerAgentName = (agent: string) => NAMES[agent] ?? agent;
-/* Invariant: A plugin's own label goes first. */
-export const runnerAgentLabel = (q: Q, agent: string) =>
-  pluginAgentLabel(q, agent) ?? runnerAgentName(agent);
 
 export function* recordRunnerAgentsSteps(
   q: Q,
@@ -123,7 +111,7 @@ export function* listRunnerAgentsSteps(q: Q, runnerId: string): Steps<RunnerAgen
   return rows
     .map((row) => ({
       ...row,
-      name: runnerAgentLabel(q, row.agent),
+      name: agentLabel(q, row.agent),
       status: row.status as ReportedStatus,
     }))
     .sort((a, b) => a.agent.localeCompare(b.agent));
