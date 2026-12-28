@@ -91,7 +91,7 @@ test("a plugin's text can't add markup, and only an https link is drawn", () => 
 test("several accounts of one agent from an older Paws are told apart and can be removed", () => {
   const page = render([
     account("A1", "claude"),
-    account("A2", "claude", { createdAt: NOW - 9 * DAY }),
+    account("A2", "claude", { createdAt: NOW - DAY - 5 * 60_000 }),
     account("A3", "codex"),
   ]);
   const rows = ["A1", "A2", "A3"].map((id) => page.querySelector(`[data-account-id="${id}"]`)!);
@@ -102,6 +102,30 @@ test("several accounts of one agent from an older Paws are told apart and can be
   const removes = rows.map((row) => Boolean(row.querySelector('[data-account-action="remove"]')));
   expect(removes).toEqual([true, true, false]);
   expect(page.textContent).toContain("Remove the ones you don't use.");
+});
+
+test("a disabled duplicate doesn't hide how to sign in to the other account", () => {
+  const page = render([
+    account("A1", "claude", { enabled: false }),
+    account("A2", "claude", { credential: null }),
+  ]);
+  const shown = page.querySelector('[data-sign-in-options="claude"]');
+  expect(shown?.getAttribute("data-option-account")).toBe("A2");
+});
+
+test("a browser sign-in draws its terms and sign-in page as links only with an https address", () => {
+  const browser = (address: string) =>
+    render([account("A1", "claude", { credential: null, noticeAccepted: true })], {
+      agents: [agent({ kind: "browser", notice: { text: "Terms", url: address } })],
+      browser: { id: "A1", url: address },
+    });
+  const links = (page: HTMLElement) =>
+    [...page.querySelectorAll("[data-sign-in-notice] a, [data-sign-in-link]")].map((link) =>
+      link.getAttribute("href"),
+    );
+  expect(links(browser("javascript:alert(1)"))).toEqual([]);
+  const url = "https://north.example/terms";
+  expect(links(browser(url))).toEqual([url, url]);
 });
 
 test("a key from before providers can only be removed", () => {

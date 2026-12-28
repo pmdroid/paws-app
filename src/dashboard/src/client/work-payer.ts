@@ -1,7 +1,7 @@
 import type { InstalledAgent } from "../agents";
 import { addAgentNotice, agentName, loadAgents } from "./agents";
 import { readCsrfToken } from "./csrf";
-import { esc } from "./format";
+import { addedTime, esc } from "./format";
 import { OLD_KEY_NOTE, providerKeyInput, providerKeyRow, type ProviderKey } from "./provider-keys";
 import { routeHref } from "./route";
 import { settingsStatus } from "./settings-markup";
@@ -31,7 +31,7 @@ function missingLine(view: View) {
 }
 
 const oldKeyRow = (view: View, { id, agent, createdAt }: View["oldKeys"][number]) => {
-  const label = `${agentName(view.agents ?? [], agent)} key added ${new Date(createdAt).toLocaleDateString()}`;
+  const label = `${agentName(view.agents ?? [], agent)} key added ${addedTime(createdAt)}`;
   return settingsRow(
     { label, hint: OLD_KEY_NOTE },
     `<button type="button" class="btn compact" data-key-action="remove-old" data-account="${esc(id)}" aria-label="Remove the ${esc(label)}">Remove</button>`,

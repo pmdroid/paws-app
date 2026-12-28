@@ -5,7 +5,7 @@ import { openAgentDeviceDialog } from "./agent-device-dialog";
 import { signInOption } from "./agent-sign-in-options";
 import { addAgentNotice, agentName, loadAgents, refreshAgents } from "./agents";
 import { readCsrfToken } from "./csrf";
-import { esc } from "./format";
+import { addedTime, esc } from "./format";
 import { OLD_KEY_NOTE, providerKeyInput, providerKeyRow, type ProviderKey } from "./provider-keys";
 import { agentAccountsHeader } from "./settings-pages";
 import { renderMarkup } from "./theme";
@@ -150,9 +150,8 @@ function signInOf(account: CentralAccount, view: AccountsView, kind: SignInKind)
   return agent?.signIns.find((method) => method.kind === kind);
 }
 
-/* Why: An older Paws let a member add several accounts of one agent, so the day tells those apart. */
-const addedOn = ({ createdAt }: CentralAccount) =>
-  `Added ${new Date(createdAt).toLocaleDateString()}`;
+/* Why: An older Paws let a member add several accounts of one agent, so the time tells those apart. */
+const addedOn = ({ createdAt }: CentralAccount) => `Added ${addedTime(createdAt)}`;
 
 function accountTitle(account: CentralAccount, view: AccountsView): string {
   if (account.oldKey) return "API key";
@@ -254,7 +253,7 @@ function accountRow(account: CentralAccount, view: AccountsView, duplicate = fal
   const open = view.canManage && view.open === account.id;
   const renew =
     view.canManage && account.health === "expiring" && !open
-      ? `<button class="btn compact primary" type="button" data-account-action="open">Renew sign-in</button>`
+      ? `<button class="btn compact primary" type="button" data-account-action="open" data-account-renew>Renew sign-in</button>`
       : "";
   const detail =
     account.enabled === false
@@ -285,9 +284,12 @@ function keyError({ name }: ProviderKey, view: AccountsView): string {
 
 /* Why: Choosing how to sign in adds the account, so there is nothing else to fill in. */
 function signInOptions(agent: InstalledAgent, rows: CentralAccount[], view: AccountsView): string {
-  const used = rows.some((row) => row.credential || row.signingIn || row.enabled === false);
+  const enabled = rows.filter((row) => row.enabled !== false);
+  const used = enabled.length
+    ? enabled.some((row) => row.credential || row.signingIn)
+    : rows.length > 0;
   if (!view.canManage || used || !agent.signIns.length) return "";
-  const [account] = rows;
+  const [account] = enabled;
   const browser = account && view.browser?.id === account.id ? view.browser : null;
   const open = browser && {
     url: browser.url,
@@ -300,7 +302,8 @@ function signInOptions(agent: InstalledAgent, rows: CentralAccount[], view: Acco
   return `<div class="acct-panel" data-sign-in-options="${esc(agent.id)}"${account ? ` data-option-account="${esc(account.id)}"` : ""}>${options.join("")}</div>`;
 }
 
-const DUPLICATES = "Paws needs one account per agent. Remove the ones you don't use.";
+const DUPLICATES =
+  "Paws needs one account per agent and uses the oldest one first. Remove the ones you don't use.";
 
 export function renderAgentAccountSettings(view: AccountsView): string {
   const message = view.error
@@ -429,6 +432,11 @@ export function createAgentAccountSettings(): {
       journalCaught(error, "agent-account-settings.run", null);
       const message = error instanceof Error ? error.message : "Try again.";
       const status = (error as { status?: number }).status;
+      // Why: The account can already exist, from another tab for example. The list then shows it, so the next try uses it.
+      if (status === 409)
+        await load().catch((failed) =>
+          journalCaught(failed, "agent-account-settings.run.load", null),
+        );
       if (
         id &&
         ((status === 403 && NOT_YOURS.has(message)) ||
@@ -442,11 +450,15 @@ export function createAgentAccountSettings(): {
     paint();
   };
   const accountPath = (id: string) => `/api/runners/agent-accounts/${encodeURIComponent(id)}`;
-  /* Why: The list loads again at once, so a sign-in that fails can be tried again on the same account. */
+  /* Why: The page keeps the new account at once, so a sign-in that fails can be tried again on it. */
   const accountFor = async (agent: string, id: string | undefined) => {
     if (id) return id;
     const created = await request<{ id: string }>("/api/runners/agent-accounts", "POST", { agent });
-    await load();
+    const account = { agent, createdAt: Date.now(), extraUsage: false, signingIn: false };
+    view.accounts = [
+      ...(view.accounts ?? []),
+      { ...account, id: created.id, credential: null, usage: null },
+    ];
     return created.id;
   };
   const signIn = async (agent: string, id: string | undefined) => {
@@ -532,11 +544,12 @@ export function createAgentAccountSettings(): {
       const row = [...(root?.querySelectorAll<HTMLElement>("[data-account-id]") ?? [])].find(
         (entry) => entry.dataset.accountId === id,
       );
-      row
-        ?.querySelector<HTMLElement>(
-          `[data-account-action="${action === "open" ? "close" : "open"}"]`,
-        )
-        ?.focus();
+      const next = "accountRenew" in control.dataset ? "[data-account-token] input" : null;
+      const manage = `[data-account-action="${action === "open" ? "close" : "open"}"]`;
+      (
+        (next && row?.querySelector<HTMLElement>(next)) ||
+        row?.querySelector<HTMLElement>(manage)
+      )?.focus();
     } else if (action === "browser-cancel") {
       view.browser = null;
       view.rowError = null;

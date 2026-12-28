@@ -227,12 +227,14 @@ describePglite((connect) => {
     const second = await create();
     await old("OLD", "owner");
     await old("SHARED", null);
+    await old("LEFT", "someone who left");
     await old("OLD-KEY", "owner", { auth: "api_key", signInMethod: "api-key" });
     await old("KEY", "owner", { auth: "api_key", signInMethod: "openai", label: "OpenAI" });
     expect(await name(mine.id)).toBe("Claude · Ada");
     expect(await name(second.id)).toBe("Claude · Ada");
     expect(await name("OLD")).toBe("Codex · Ada");
     expect(await name("SHARED")).toBe("Codex · Workspace");
+    expect(await name("LEFT")).toBe("Codex");
     expect(await name("OLD-KEY")).toBe("Codex · Ada · API key");
     expect(await name("KEY")).toBe("Codex · Ada · OpenAI");
     expect(await name("unknown")).toBeNull();

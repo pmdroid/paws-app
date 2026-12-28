@@ -110,6 +110,9 @@ export function safeHref(href: string): string | null {
   }
 }
 
+export const addedTime = (at: number) =>
+  new Date(at).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+
 export function httpsHref(href: string): string | null {
   const url = URL.canParse(href) ? new URL(href) : null;
   return url?.protocol === "https:" && !url.username && !url.password ? url.href : null;

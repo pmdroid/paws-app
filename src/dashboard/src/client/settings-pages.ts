@@ -373,7 +373,7 @@ export function settingsRedirect(path: string): string | null {
   return head === "workspace" && !settingsAdmin && !memberPage(page) ? "/settings/account" : null;
 }
 
-function directoryHeader(page: UserSettingsPage | "overview", add = "") {
+function directoryHeader(page: UserSettingsPage | "overview") {
   const personal = page !== "overview";
   const tabs = personal
     ? USER_SETTINGS_PAGES
@@ -383,7 +383,7 @@ function directoryHeader(page: UserSettingsPage | "overview", add = "") {
   const href = (id: SettingsPage) => routeHref(settingsPageRoute(id));
   const actions = personal
     ? page === "agent-accounts"
-      ? add && `<div class="ds-markup-slot">${add}</div>`
+      ? ""
       : settingsAdmin
         ? `<a ${actionStyle("outline")} href="${href("overview")}">Workspace settings${icon(ArrowRight)}</a>`
         : ""

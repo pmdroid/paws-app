@@ -1,5 +1,5 @@
 import type { AgentSignInView } from "../agents";
-import { esc } from "./format";
+import { esc, httpsHref } from "./format";
 import { optionRow } from "./ui/design-markup";
 
 export function secretForm(
@@ -7,7 +7,7 @@ export function secretForm(
   attribute: string,
   busy: string,
 ): string {
-  return `<form class="acct-form" ${attribute}><input id="${field.id}" type="password" name="${field.name}" required maxlength="512" autocomplete="off" spellcheck="false" placeholder="${field.placeholder}"><button class="btn compact primary" type="submit"${busy}>${field.save}</button></form>`;
+  return `<form class="acct-form" ${attribute}><input id="${field.id}" type="password" name="${field.name}" required maxlength="512" autocomplete="off" spellcheck="false" aria-describedby="${field.id}-hint" placeholder="${field.placeholder}"><button class="btn compact primary" type="submit"${busy}>${field.save}</button></form>`;
 }
 
 export type OpenBrowser = {
@@ -24,8 +24,10 @@ function browserControls(
   busy: string,
 ): string {
   const { notice: terms } = method;
+  const termsHref = terms && httpsHref(terms.url);
+  const signInHref = url && httpsHref(url);
   const notice = terms
-    ? `<p class="ds-hint" data-sign-in-notice>${esc(terms.text)} <a href="${esc(terms.url)}" target="_blank" rel="noopener noreferrer">${esc(terms.url)}</a></p>`
+    ? `<p class="ds-hint" data-sign-in-notice>${esc(terms.text)} ${termsHref ? `<a href="${esc(termsHref)}" target="_blank" rel="noopener noreferrer">${esc(termsHref)}</a>` : esc(terms.url)}</p>`
     : "";
   const cancel = `<button class="btn compact" type="button" data-account-action="browser-cancel">Cancel</button>`;
   if (terms && !accepted) {
@@ -37,8 +39,8 @@ function browserControls(
       : `<p class="ds-hint" data-sign-in-admin>An admin must accept these terms first.</p>`;
     return `${notice}${wait}<div class="acct-buttons">${accept}${cancel}</div>`;
   }
-  const link = url
-    ? `<a class="btn compact primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-sign-in-link>Open the sign-in page</a>`
+  const link = signInHref
+    ? `<a class="btn compact primary" href="${esc(signInHref)}" target="_blank" rel="noopener noreferrer" data-sign-in-link>Open the sign-in page</a>`
     : "";
   return `${notice}${link}<form class="acct-form" data-sign-in-address><p class="ds-hint" id="${esc(field)}-address">Paste the address your browser shows after signing in (it starts with http://127.0.0.1).</p><input id="${esc(field)}" name="address" required maxlength="4096" autocomplete="off" spellcheck="false" aria-describedby="${esc(field)}-address" placeholder="http://127.0.0.1…"><button class="btn compact primary" type="submit"${busy}>Finish sign-in</button>${cancel}</form>`;
 }

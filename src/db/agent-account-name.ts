@@ -1,5 +1,5 @@
 import { eq, sql, type SQL, type SQLWrapper } from "drizzle-orm";
-import { SUPPORTED_AGENTS } from "../core";
+import { RETIRED_AGENT_NAMES, SUPPORTED_AGENTS } from "../core";
 import { OLD_KEY_METHOD } from "./agent-accounts";
 import type { Q, Steps } from "./db";
 import { runnerAgentLabel } from "./runner-agents";
@@ -19,14 +19,18 @@ function accountHolderSql(q: Q): SQL<string> {
 
 export function agentAccountNameSql(q: Q): SQL<string | null> {
   const { agentAccount: a } = q.t;
-  const ids = new Set([...SUPPORTED_AGENTS, ...(q.agentProviders?.()?.keys() ?? [])]);
+  const ids = new Set([
+    ...SUPPORTED_AGENTS,
+    ...Object.keys(RETIRED_AGENT_NAMES),
+    ...(q.agentProviders?.()?.keys() ?? []),
+  ]);
   const names = sql.join(
     Array.from(ids, (id) => sql`when ${id} then ${runnerAgentLabel(q, id)}`),
     sql` `,
   );
   return sql<
     string | null
-  >`case when ${a.id} is not null then concat_ws(' · ', case ${a.agent} ${names} else ${a.agent} end, ${accountHolderSql(q)}) end`;
+  >`case when ${a.id} is not null then concat_ws(' · ', case ${a.agent} ${names} else ${a.agent} end, nullif(${accountHolderSql(q)}, '')) end`;
 }
 
 export function* agentAccountNameSteps(q: Q, accountId: string): Steps<string | null> {

@@ -223,9 +223,9 @@ test("workspace keys are checked by their provider and stored encrypted without 
         (await db.run((q) => readAgentCredentialSteps(q, secretsDir, id)))!.blob!,
       );
       expect(stored?.ciphertext).not.toContain(files[0].data);
-      const key = JSON.parse(Buffer.from(files[0].data, "base64").toString());
-      expect(key).toMatchObject({ agent, kind: "api_key" });
-      keys.add(key.key);
+      const saved = JSON.parse(Buffer.from(files[0].data, "base64").toString());
+      expect(saved).toMatchObject({ agent, kind: "api_key" });
+      keys.add(saved.key);
     }
     expect(keys.size).toBe(1);
     expect(["sk-next", "sk-latest"]).toContain([...keys][0]!);
