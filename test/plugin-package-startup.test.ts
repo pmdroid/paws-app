@@ -449,6 +449,13 @@ test("an admin can switch an installed inference provider off and on", async () 
   await withHomeStore(home, async (db) => {
     for (const name of ["anthropic", "openai", "openrouter"]) await installPackagedPlugin(db, name);
   });
+  const real = globalThis.fetch;
+  cleanups.push(() => void (globalThis.fetch = real));
+  // Why: Paws reads the providers' model lists when it starts, and a test never leaves this machine.
+  globalThis.fetch = (async (input, init) =>
+    new URL(input instanceof Request ? input.url : input).hostname === "127.0.0.1"
+      ? real(input, init)
+      : new Response(null, { status: 503 })) as typeof fetch;
   const paws = await startPaws(localEnv(home));
   try {
     const { request } = await openLocalPaws(paws.server);

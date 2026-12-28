@@ -1,18 +1,23 @@
 import { z } from "zod";
 import {
   enqueueJobOnce,
+  hasInferenceModelsSteps,
+  runPendingJobNowSteps,
+  saveInferenceModelsSteps,
   saveModelsDevPricesSteps,
   seenAgentModelsSteps,
   type Db,
+  type InferenceModelRow,
   type JobLoop,
   type ModelsDevPriceRow,
 } from "../db";
 import { MODELS_DEV_URL } from "../core";
 import { journalCaught } from "../journal";
-import type { AgentProvider } from "../plugins";
+import type { AgentProvider, InferenceModel, InferenceProvider } from "../plugins";
 
 const MODEL_PRICES_JOB = "model-prices.refresh";
 const EVERY_MS = 6 * 3_600_000;
+const FIRST_LIST_RETRY_MS = 5 * 60_000;
 const MICRO = 1_000_000;
 
 const rate = z.number().finite().nonnegative();
@@ -82,8 +87,39 @@ export function modelsDevPrices(
   });
 }
 
+function offered({ id, price, ...model }: InferenceModel): InferenceModelRow {
+  const cost = (usd: number | undefined) => (usd === undefined ? null : micros(usd));
+  return {
+    model: id,
+    label: model.label,
+    contextTokens: model.contextTokens,
+    tools: model.tools,
+    protocols: [...model.protocols],
+    inputMicros: cost(price?.input),
+    cachedReadMicros: cost(price?.cacheRead),
+    cachedWriteMicros: cost(price?.cacheWrite),
+    outputMicros: cost(price?.output),
+  };
+}
+
+type Provider = Pick<InferenceProvider, "definition" | "models">;
+
+// Why: A plugin that ignores the signal must not hold up the other providers.
+async function modelsFrom(provider: Provider, limitMs: number) {
+  const signal = AbortSignal.timeout(limitMs);
+  const answer = provider.models(signal);
+  const late = new Promise<never>((_resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason as Error), { once: true });
+  });
+  const models = await Promise.race([answer, late]);
+  if (!models.length) throw new Error(`${provider.definition.name} listed no models.`);
+  return models.map(offered);
+}
+
 type Options = {
   agents: () => readonly Agent[];
+  providers?: readonly Provider[];
+  providerLimitMs?: number;
   fetch?: (url: string, init?: RequestInit) => Promise<Response>;
   now?: () => number;
 };
@@ -91,7 +127,20 @@ type Options = {
 export function createModelPrices(store: Db, options: Options) {
   const now = options.now ?? Date.now;
   let failing = false;
-  async function refresh() {
+  const down = new Set<string>();
+  async function refreshProvider(provider: Provider) {
+    const { name } = provider.definition;
+    try {
+      const rows = await modelsFrom(provider, options.providerLimitMs ?? 30_000);
+      await store.transaction((q) => saveInferenceModelsSteps(q, name, rows, now()));
+      down.delete(name);
+    } catch (error) {
+      // Why: The last list stays, and the next refresh tries again.
+      if (!down.has(name)) journalCaught(error, "model-prices.provider", null);
+      down.add(name);
+    }
+  }
+  async function refreshAgents() {
     const seen = await store.run(seenAgentModelsSteps);
     if (!seen.length) return 0;
     let rows: ModelsDevPriceRow[];
@@ -111,7 +160,21 @@ export function createModelPrices(store: Db, options: Options) {
     if (rows.length) await store.transaction((q) => saveModelsDevPricesSteps(q, rows, now()));
     return rows.length;
   }
-  return { refresh };
+  async function refresh() {
+    const [priced] = await Promise.all([
+      refreshAgents(),
+      ...(options.providers ?? []).map(refreshProvider),
+    ]);
+    return priced;
+  }
+  // Why: Work can't use a provider before its first list, so that one is worth asking for sooner.
+  async function unlisted() {
+    const names: string[] = [];
+    for (const name of down)
+      if (!(await store.run((q) => hasInferenceModelsSteps(q, name)))) names.push(name);
+    return names;
+  }
+  return { refresh, unlisted };
 }
 
 export async function registerModelPrices(
@@ -122,11 +185,19 @@ export async function registerModelPrices(
   const prices = createModelPrices(store, options);
   jobs.register(MODEL_PRICES_JOB, async () => {
     await prices.refresh();
+    const unlisted = await prices.unlisted();
+    if (unlisted.length)
+      throw Object.assign(new Error(`No models yet from ${unlisted.join(", ")}.`), {
+        retryAfterMs: FIRST_LIST_RETRY_MS,
+      });
   });
-  await enqueueJobOnce(store, {
+  const now = (options.now ?? Date.now)();
+  const id = await enqueueJobOnce(store, {
     queue: MODEL_PRICES_JOB,
     jobKey: MODEL_PRICES_JOB,
     recurringEveryMs: EVERY_MS,
-    now: (options.now ?? Date.now)(),
+    now,
   });
+  // Why: A provider installed since the last start needs its models before new work can use them.
+  await store.run((q) => runPendingJobNowSteps(q, id, now));
 }

@@ -73,7 +73,7 @@ agents:
 ```
 
 - `agent` is the ID of an [installed](plugins.md) coding agent: `claude`, `codex` or `opencode`. `model` and `effort` are optional; without them the agent uses its own default.
-- The implementer and the reviewer must differ in agent or model. With only Claude, give the reviewer another model, such as `claude-sonnet-5-6`.
+- The implementer and the reviewer must use different models, also when they are different agents. With only Claude, give the reviewer another model, such as `claude-sonnet-5-6`.
 - A change to the file applies to new work once it is on the main branch or, for a folder, on the folder's branch. Paws needs no restart.
 - Paws doesn't pick another agent for a run when something is wrong. If the file is missing or invalid, names no agents or names one that isn't installed, work that needs it waits and says what to change.
 - When the reviewer reaches its usage limit, reviews wait until it is available again.

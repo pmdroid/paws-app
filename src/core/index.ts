@@ -8,7 +8,6 @@ export function evidenceModel(
   identity: { provider: string; model: string } | undefined,
   requested?: string | null,
 ) {
-  if (identity?.provider.trim().toLowerCase() === "openrouter") return null;
   return identity?.model ?? requested ?? null;
 }
 export {
@@ -24,6 +23,7 @@ export {
   type InferenceProtocol,
 } from "./inference-protocol";
 export { MODELS_DEV_URL } from "./models-dev";
+export { sameModel } from "./same-model";
 export { fixesLine, publishedPullRequestBody, pullRequestBody } from "./change-text";
 export { isIssueKey, isClosingLine, LINEAR_PROVIDER, type IssueRef } from "./identity";
 export {

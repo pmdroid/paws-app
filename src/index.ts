@@ -2977,7 +2977,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       await maintainPglite(store, created.jobs, journal);
       await registerInfraCosts(store, created.jobs);
-      await registerModelPrices(store, created.jobs, { agents: installedAgents });
+      await registerModelPrices(store, created.jobs, {
+        agents: installedAgents,
+        providers: installedPlugins.inferenceProviders,
+      });
       await registerCostExport(store, created.jobs, paths.home, s3, exporter);
       created.jobs.register(PROBE_COLLECT_JOB, async (job, context) => {
         await probeCollection.run(job.payload, AbortSignal.any([context.signal, abort.signal]));
