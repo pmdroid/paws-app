@@ -104,7 +104,7 @@ async function fixture(agent: "claude" | "codex" | "opencode" = "claude") {
         executionId,
         command,
         ...(command.type === "run" && command.account?.route
-          ? { returnsSignIn: true as const }
+          ? { managedSignIn: true as const }
           : {}),
       },
       ...("repository" in command && command.repository ? { repositoryBundle } : {}),

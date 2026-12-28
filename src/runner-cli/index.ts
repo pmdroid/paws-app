@@ -22,9 +22,8 @@ import { installedAgent } from "../runner-runtime";
 import { heartbeatHealthFailure, helperSandboxFailure } from "../runner-health-runtime";
 import { describeRunnerFailure, RunnerCliFailure, journalRunnerFailure } from "../runner-failure";
 import { runPairedDaemon } from "./daemon";
-import { refreshAgentCredential } from "./credential-refresh";
 import { hostResources, runnerConcurrency } from "./slots";
-import { ISSUE_VM_CREDENTIALS, runnerSleepLeftovers } from "./sleep-check";
+import { runnerSleepLeftovers } from "./sleep-check";
 
 export {
   CAUSE_LIMIT,
@@ -310,11 +309,7 @@ export async function runRunnerCli(
       if (args.length !== 0) throw new RunnerCliFailure("usage", "Invalid sleep check command.");
       if (process.getuid?.() !== ids.runnerUid)
         throw new RunnerCliFailure("identity", "Runner service identity is invalid.");
-      const left = runnerSleepLeftovers(
-        "/var/lib/paws-agent",
-        ISSUE_VM_CREDENTIALS,
-        existsSync(ISSUE_VM_MARKER),
-      );
+      const left = runnerSleepLeftovers("/var/lib/paws-agent", existsSync(ISSUE_VM_MARKER));
       if (left.length === 0) {
         write("No agent sign-ins remain.");
         return 0;
@@ -346,14 +341,9 @@ export async function runRunnerCli(
       },
       accountBindings: () => runnerAccountBindings("/var/lib/paws-agent"),
       programReady: (agent) => installedAgent(agent) !== null,
-      refreshAgentCredential: (agent, files) =>
-        refreshAgentCredential(ISSUE_VM_CREDENTIALS, agent, files),
       agentCredentials: runnerAgentCredentials("/var/lib/paws-agent", issueVm),
       ...(issueVm
-        ? {
-            credentialStore: ISSUE_VM_CREDENTIALS,
-            memorySignIns: () => existsSync(accountHomes) && onTmpfs(accountHomes),
-          }
+        ? { memorySignIns: () => existsSync(accountHomes) && onTmpfs(accountHomes) }
         : {}),
     });
     try {

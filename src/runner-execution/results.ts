@@ -107,7 +107,6 @@ export function readRunnerResultFile(
   executionId: string,
   name:
     | "candidate.bundle"
-    | "credentials.json"
     | "events.jsonl"
     | "closeout-output.json"
     | "result.json"
@@ -120,7 +119,6 @@ export function readRunnerResultFile(
 ): Buffer {
   const limits = {
     "candidate.bundle": 536_870_912,
-    "credentials.json": 2_097_152,
     "events.jsonl": 16_777_216,
     "closeout-output.json": 6 * CLOSEOUT_LIVE_OUTPUT_MAX_BYTES + 32_768,
     "result.json": 1_048_576,
@@ -163,15 +161,6 @@ export function readRunnerResultFile(
   } finally {
     if (fd !== undefined) closeSync(fd);
     closeSync(directory);
-  }
-}
-
-export function readRunnerCredentials(options: RunnerResults, executionId: string): Buffer | null {
-  try {
-    return readRunnerResultFile(options, executionId, "credentials.json");
-  } catch (error) {
-    journalCaught(error, "results.readRunnerCredentials", null, "optional file may be absent");
-    return null;
   }
 }
 

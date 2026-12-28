@@ -1,6 +1,5 @@
 import { Database } from "bun:sqlite";
-import { randomUUID } from "node:crypto";
-import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   readGoogleAiPlanCredential,
@@ -11,7 +10,6 @@ import {
   accessCredentialExpiry,
   GOOGLE_AI_PLAN_CREDENTIAL_FILE,
   type RunnerCodingAgent,
-  type RunnerAgentCredentialFiles,
 } from "../runner-protocol";
 import type { AgentLimit } from "../install";
 
@@ -129,7 +127,7 @@ export function followOpenCodeRenewals(
       const expiry = accessCredentialExpiry([{ path, data: Buffer.from(raw).toString("base64") }]);
       const integration = plan ? "google-ai-plan" : "opencode";
       const current = currentOpenCodeCredential(databaseHome, integration);
-      // Invariant: OpenCode renews a sign-in that has its own refresh token. A removed or newer one stays as it is.
+      // Invariant: A removed sign-in or a newer one stays as it is.
       if (expiry !== null && current && expiry > (Number(JSON.parse(current).expires) || 0))
         writeOpenCodeCredential(
           join(databaseHome, OPENCODE_DATABASE),
@@ -146,18 +144,6 @@ export function followOpenCodeRenewals(
   });
 }
 
-export function refreshOpenCodeReturn(
-  files: RunnerAgentCredentialFiles,
-  directory: string,
-  placed: string,
-) {
-  const file = files.find((f) => f.path === OPENCODE_CREDENTIAL_FILE);
-  if (!file || Buffer.from(file.data, "base64").toString() !== placed) return;
-  const value = currentOpenCodeCredential(directory);
-  if (!value) throw new Error("OpenCode did not return its sign-in");
-  file.data = Buffer.from(value).toString("base64");
-}
-
 function currentOpenCodeCredential(home: string, integration = "opencode") {
   const db = open(home);
   let current: string | undefined;
@@ -167,20 +153,6 @@ function currentOpenCodeCredential(home: string, integration = "opencode") {
     db.close();
   }
   return current;
-}
-
-export function collectOpenCodeCredential(home: string, placed: string): boolean {
-  const current = currentOpenCodeCredential(home);
-  if (current === undefined || current === placed) return false;
-  const target = join(home, OPENCODE_CREDENTIAL_FILE);
-  const temporary = `${target}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, current, { mode: 0o600, flag: "wx" });
-    renameSync(temporary, target);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
-  return true;
 }
 
 export async function migrateOpenCodeDatabase(

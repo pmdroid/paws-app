@@ -12,17 +12,6 @@ export const claudeCredentials = Object.freeze({
   key: ".paws/api-key.json",
   oauth: ".claude/paws-oauth.json",
   state: ".claude/.claude.json",
-  stateForReturn(data: Buffer) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(data.toString("utf8"));
-    } catch {
-      // Security: JSON errors may quote bytes of the credential.
-      throw new Error("Invalid Claude account state");
-    }
-    if (!parsed || typeof parsed !== "object" || !("oauthAccount" in parsed)) return null;
-    return Buffer.from(JSON.stringify({ oauthAccount: parsed.oauthAccount }));
-  },
 });
 
 const codexCredentials = Object.freeze({
@@ -66,7 +55,6 @@ export function runnerCredentialProfile(agent: string) {
       }
       if (profile.id === "claude" && seen.size === 1 && seen.has(profile.state))
         throw new Error("Missing Claude sign-in");
-      // Security: A key in the same delivery would bypass the stored sign-in's refresh lease.
       if (seen.has(profile.key) && seen.has(profile.stored))
         throw new Error("Agent sign-in is unsafe");
       if (profile.id === "opencode" && modes.filter((path) => seen.has(path)).length > 1)

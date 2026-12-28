@@ -2,7 +2,8 @@ import {
   agentCredentialCiphertextSteps,
   agentCredentialSecretJoin,
 } from "./agent-account-credentials";
-import { and, eq, inArray, isNotNull, isNull, like, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, like, ne, or, sql } from "drizzle-orm";
+import { legacyAgent } from "../runner-protocol";
 import { agentIdProblem } from "./agent-id";
 import { AgentAccountError } from "./agent-accounts";
 import { readSettingForUpdateSteps, readSettingSteps, updateSettingSteps } from "./settings";
@@ -66,6 +67,27 @@ export function* accountsWithoutMethodSteps(q: Q) {
   );
   return rows.filter((row) => !agentIdProblem(q, row.agent, "active"));
 }
+/* Why: Claude never has a renewal state in Paws, so only its sign-ins without a method need a look. */
+export function* accountsWithoutRenewalSteps(q: Q) {
+  const { agentAccount: a, agentAccountCredential: c, secret: s, setting } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ id: a.id, agent: a.agent, signInMethod: a.signInMethod })
+      .from(a)
+      .innerJoin(c, eq(c.accountId, a.id))
+      .innerJoin(s, agentCredentialSecretJoin(q))
+      .leftJoin(setting, eq(setting.key, sql`'agent-auth:' || ${a.id}`))
+      .where(
+        and(
+          isNull(a.removedAt),
+          ne(s.ciphertext, ""),
+          sql`${a.auth} IS DISTINCT FROM 'api_key'`,
+          or(isNull(a.signInMethod), and(ne(a.agent, "claude"), isNull(setting.key))),
+        ),
+      ),
+  );
+  return rows.filter((row) => legacyAgent(row.agent) && !agentIdProblem(q, row.agent, "active"));
+}
 export function* listDeviceAgentAuthSteps(q: Q) {
   const s = q.t.setting;
   const rows = yield* q.all(
@@ -76,18 +98,8 @@ export function* listDeviceAgentAuthSteps(q: Q) {
   );
   return rows.map((row) => ({ id: row.key.slice(key("device:").length), value: row.value }));
 }
-export function* agentAuthFailureSteps(q: Q, id: string, now = Date.now()) {
+export function* agentAuthFailureSteps(q: Q, id: string) {
   const credential = yield* agentCredentialCiphertextSteps(q, id);
-  const lease = credential?.refreshLease;
-  // Invariant: Only a confirmed refresh or a new sign-in clears this lease when saving the next credential version.
-  if (lease && lease.expiresAt <= now)
-    return {
-      health: "auth-expired",
-      version: lease.version,
-      failures: 1,
-      updatedAt: lease.expiresAt,
-      retryAt: undefined,
-    };
   const raw = yield* readAgentAuthSteps(q, id);
   if (!raw) return null;
   const state = JSON.parse(raw) as {

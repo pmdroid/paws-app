@@ -347,9 +347,6 @@ test("vm.sh moves a staged bootstrap token into the seed once and deletes the se
   );
   expect(userData).toContain("for try in $(seq 40)");
   expect(userData).toContain("    content: |\n      10.199.0.1 paws.test\n");
-  expect(userData).toContain(
-    "  - path: /etc/systemd/system/paws-runner.service.d/credentials.conf\n    content: |\n      [Service]\n      RuntimeDirectory=paws-runner/credentials\n      RuntimeDirectoryMode=0700\n      RuntimeDirectoryPreserve=no\nruncmd:",
-  );
   expect(existsSync(join(enroll, A))).toBe(false);
   const seed = join(state, `seed-${A}.img`);
   expect(existsSync(seed)).toBe(true);

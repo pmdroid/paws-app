@@ -1390,6 +1390,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     agents: installedAgents,
   });
   const runnerServiceOptions = (root: string): RunnerServiceOptions => ({
+    renewSignIn: (id: string) => agentAuth.renew(id),
     ...(agentPlugins
       ? {
           providerPilot: {

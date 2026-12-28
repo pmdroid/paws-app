@@ -12,6 +12,7 @@ type Paws = {
   workspace: typeof import("../src/workspace");
   pglite: typeof import("../test/pglite");
   fixtures: typeof import("../test/pglite-fixtures");
+  plugins: typeof import("../test/plugin-sources");
   vmHosts: typeof import("../src/vm-hosts");
 };
 type Runner = {
@@ -88,6 +89,7 @@ async function loadPaws(tree: string): Promise<Paws> {
     workspace: await import(join(tree, "src/workspace/index.ts")),
     pglite: await import(join(tree, "test/pglite.ts")),
     fixtures: await import(join(tree, "test/pglite-fixtures.ts")),
+    plugins: await import(join(tree, "test/plugin-sources.ts")),
     vmHosts: await import(join(tree, "src/vm-hosts/index.ts")),
   };
 }
@@ -279,6 +281,7 @@ export async function checkRunnerCompatibility(options: {
       root: identity,
       db,
       secretsDir,
+      agents: paws.plugins.ownAgents(),
       onError: () => {},
       issueVms,
     })
@@ -320,7 +323,6 @@ export async function checkRunnerCompatibility(options: {
         ...(options.unknownHostField ? { [options.unknownHostField]: null } : {}),
       }) as never,
     accountBindings: () => held,
-    refreshAgentCredential: async () => oauthFiles(now / 1000, now / 1000 + 3600),
     agentCredentials: {
       write: (account, _agent, files) => {
         if (files.length) received.push(account.bindingId);
@@ -340,11 +342,7 @@ export async function checkRunnerCompatibility(options: {
     const [bound] = await paws.db.runnerNamedBindings(db, paired.runnerId, workspace.id);
     assert(bound, "The fixture account is not bound to the runner.");
     held = [{ bindingId: bound.bindingId, agent: "codex" }];
-    const verifyRefresh =
-      typeof daemon.prepareCredentials === "function" && !options.pawsFirstPreDeploy;
-    const files = verifyRefresh
-      ? oauthFiles(now / 1000 - 3600, now / 1000 - 1)
-      : [{ path: ".codex/auth.json", data: Buffer.from("{}").toString("base64") }];
+    const files = oauthFiles(now / 1000, now / 1000 + 3600);
     let written = "stale_version";
     for (let version = 1; written !== "written" && version <= 4; version++)
       written = await db.transaction((q) =>
@@ -383,11 +381,11 @@ export async function checkRunnerCompatibility(options: {
     });
     const polled = await daemon.pollCommands();
     const rejected = polled.rejected.map(String);
-    if (verifyRefresh && polled.commands.some((entry) => entry.id === command.commandId)) {
+    if (polled.commands.some((entry) => entry.id === command.commandId)) {
       try {
         await daemon.prepareCredentials(command.commandId);
       } catch (error) {
-        rejected.push(`Leased credential refresh failed: ${error}`);
+        rejected.push(`Preparing the sign-in failed: ${error}`);
       }
     }
     const issueVmError = await daemon.issueVmHost([], [], ["01JVM00000000000000000000A"]).then(

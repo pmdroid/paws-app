@@ -6,7 +6,6 @@ import {
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
   bindingAccountHealthSteps,
-  agentCredentialCiphertextSteps,
   commandAccountSteps,
   getRunnerSteps,
   HEALTH_COMMAND_KINDS,
@@ -186,7 +185,6 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
       if (
         row.agent === agent &&
         (!enabled || row.enabled === 1) &&
-        !(yield* agentCredentialCiphertextSteps(q, row.accountId))?.refreshLease &&
         !(yield* runnerAccountUnsupportedSteps(q, runner.id, row.bindingId, row.agent))
       )
         ranked.push({
@@ -393,7 +391,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
         if (assigned.type === "login_check" && result.login) {
           const health =
             owner && (runtimeFailed || result.login.authenticated)
-              ? yield* bindingAccountHealthSteps(q, owner.bindingId, null, at)
+              ? yield* bindingAccountHealthSteps(q, owner.bindingId, null)
               : [];
           const runnerHealth = health.find((row) => row.kind === "runner");
           if (runtimeFailed) {

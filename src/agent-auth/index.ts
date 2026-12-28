@@ -27,7 +27,9 @@ import {
   writeAgentCredentialSteps,
 } from "../credentials";
 import { legacyAgent } from "../runner-protocol";
-export { runnerAccessFiles, type PluginAgents } from "./devices";
+import { takeOverSignIns } from "./stored-sign-ins";
+export { runnerSignIn, type PluginAgents } from "./devices";
+export { expireSignInSteps } from "./stored-sign-ins";
 export { guardedProvider, PluginSignInError } from "./plugin-calls";
 
 export class BrowserSignInError extends Error {}
@@ -343,7 +345,13 @@ export function createAgentAuth(options: {
       const row = (await store.run(listAgentAuthSteps)).find((entry) => entry.id === id);
       return row ? (await refresh(row, true)) === "signed-in" : false;
     },
+    /* Why: Many turns can ask at once, and a sign-in that Paws renewed a moment ago needs no second renewal. */
+    async renew(id: string) {
+      const row = (await store.run(listAgentAuthSteps)).find((entry) => entry.id === id);
+      if (row) await refresh(row, false);
+    },
     async tick() {
+      await takeOverSignIns(store, secretsDir, providers, now);
       for (const row of await store.run(listDeviceAgentAuthSteps)) await sweep(row);
       const rows = await store.run(listAgentAuthSteps);
       // Why: A plugin that hangs until its limit must not hold up the built-in agents.

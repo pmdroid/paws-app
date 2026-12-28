@@ -1,7 +1,7 @@
 import { ownAgents, createCodexProvider, createOpencodeProvider } from "../../test/plugin-sources";
 import { expect, test } from "bun:test";
 import { type AgentDeviceSignIn } from "../plugins";
-import { agentRegistry, runnerAccessFiles } from "./devices";
+import { agentRegistry, runnerSignIn } from "./devices";
 import { fakeCodexOAuth, fakeOpencodeConsole } from "./fake";
 
 const file = (path: string, value: unknown) => ({
@@ -19,7 +19,9 @@ test("a stored Codex login rotates without sending the new refresh token to a ru
       tokens: { access_token: "old", id_token: "old", refresh_token: "refresh-secret" },
     });
     const rotated = await method.refresh({ files: [old], expiresAt: 0 });
-    const [delivered] = runnerAccessFiles(ownAgents(), "codex", JSON.stringify(rotated.files));
+    const signIn = runnerSignIn(ownAgents(), "codex", JSON.stringify(rotated.files));
+    const [delivered] = signIn.files;
+    expect(signIn).toMatchObject({ renewable: true, expiresAt: rotated.expiresAt });
     const stored = read(rotated.files[0]!.data);
     expect(stored.tokens.refresh_token).toBe("refresh-secret-1");
     expect(read(delivered!.data)).toEqual({
@@ -43,7 +45,9 @@ test("a stored OpenCode login rotates without sending the new refresh token to a
       metadata: { server: fake.server, accountID: "old-id", email: "member@example.org" },
     });
     const rotated = await method.refresh({ files: [old], expiresAt: 0 });
-    const [delivered] = runnerAccessFiles(ownAgents(), "opencode", JSON.stringify(rotated.files));
+    const signIn = runnerSignIn(ownAgents(), "opencode", JSON.stringify(rotated.files));
+    const [delivered] = signIn.files;
+    expect(signIn).toMatchObject({ renewable: true, expiresAt: rotated.expiresAt });
     const stored = read(rotated.files[0]!.data);
     expect(stored.refresh).toBe("refresh-secret-1");
     expect(read(delivered!.data)).toEqual({ ...stored, refresh: "" });

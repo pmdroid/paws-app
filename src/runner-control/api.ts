@@ -342,7 +342,6 @@ export const RUNNER_BODY_LIMIT = Math.max(
 function bodyLimit(method: string, path: string): number {
   if (method === "POST" && path === "/v1/events")
     return 6 * CLOSEOUT_LIVE_OUTPUT_MAX_BYTES + 32_768;
-  if (method === "POST" && path === "/v1/agent-credentials") return 1_310_720;
   if (method === "POST" && /^\/v1\/repository-commands\/[^/]+\/result$/.test(path))
     return 1_200_000;
   if (method === "POST" && isGitReadPath(path)) return GIT_READ_BODY_LIMIT;

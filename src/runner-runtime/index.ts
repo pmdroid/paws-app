@@ -37,7 +37,6 @@ import {
   publishRunnerHelperRepository,
   publishRunnerJob,
   runnerHelperRepositories,
-  readRunnerCredentials,
   readRunnerResultFile,
   readRunnerResultRange,
   removeRunnerJob,
@@ -63,8 +62,9 @@ import {
 } from "../runner-repositories";
 import {
   externalProvider,
-  PLUGIN_SIGN_IN,
-  PLUGIN_RETRY,
+  runnerCommandAccount,
+  SIGN_IN_REFUSED,
+  SIGN_IN_RETRY,
   creditedLeaseUntil,
   executionAuthorityUntil,
   PAWS_ALIVE_LEASE_SKEW_MS,
@@ -218,8 +218,8 @@ const SessionMetadataSchema = AgentSessionFinishSchema.omit({
   agentVersion: true,
 }).extend({ agent: RestorableAgentSchema });
 const SESSION_UPLOAD_TRIES = 5;
-const pluginFailure = (error: unknown) =>
-  error instanceof Error && error.message === PLUGIN_SIGN_IN ? PLUGIN_SIGN_IN : PLUGIN_RETRY;
+const signInFailure = (error: unknown) =>
+  error instanceof Error && error.message === SIGN_IN_REFUSED ? SIGN_IN_REFUSED : SIGN_IN_RETRY;
 const LEASE_PASSED = "lease deadline passed";
 const fencedRefusal = (error: unknown): error is RunnerRequestError =>
   error instanceof RunnerRequestError &&
@@ -266,7 +266,7 @@ export async function openRunnerRuntime(options: {
         | "carriesCredential"
         | "restoreCredentials"
         | "prepareCredentials"
-        | "returnCredentials"
+        | "releaseCredentials"
         | "belowMinimum"
         | "filesystems"
       >
@@ -892,6 +892,7 @@ export async function openRunnerRuntime(options: {
     entry.execution.phase = "cleaning";
     entry.stopped ??= (async () => {
       await quiesce(entry);
+      releaseCredentials(entry.execution);
       const intent = entry.interruption!;
       const publication =
         !intent.recover && !journal.hasResult(entry.execution.id)
@@ -925,11 +926,13 @@ export async function openRunnerRuntime(options: {
     const { command } = execution;
     if (journal.hasResult(execution.id)) return deliverResult(execution);
     if (command.type !== "run" && command.type !== "review" && command.type !== "checks") return;
-    const authRequired = command.type === "run" && !!command.provider && reason === PLUGIN_SIGN_IN;
-    const tail = (authRequired || reason === PLUGIN_RETRY ? "" : (broker.log?.(execution.id) ?? ""))
+    const authRequired = command.type !== "checks" && reason === SIGN_IN_REFUSED;
+    const tail = (
+      authRequired || reason === SIGN_IN_RETRY ? "" : (broker.log?.(execution.id) ?? "")
+    )
       .replace(/gh[opsu]_[A-Za-z0-9]{10,}/g, "[redacted]")
       .replace(/:\/\/[^\s/@]+@/g, "://[redacted]@");
-    returnCredentials(execution);
+    releaseCredentials(execution);
     const full = /ENOSPC/.test(`${reason}\n${tail}`)
       ? (options.daemon.filesystems?.() ?? []).flatMap((fs) => filesystemAlmostFull(fs) ?? [])
       : [];
@@ -969,18 +972,8 @@ export async function openRunnerRuntime(options: {
     await broker.resetUnit?.(execution.id);
     await deliverResult(execution);
   }
-  function returnCredentials(execution: Execution) {
-    const { id } = execution.command;
-    if (externalProvider(execution.command)) {
-      options.daemon.returnCredentials?.(id, execution.id, null);
-      return;
-    }
-    if (!options.daemon.returnCredentials || !options.daemon.carriesCredential?.(id)) return;
-    options.daemon.returnCredentials(
-      id,
-      execution.id,
-      readRunnerCredentials(options.results, execution.id),
-    );
+  function releaseCredentials(execution: Execution) {
+    options.daemon.releaseCredentials?.(execution.command.id);
   }
   function readWorkerResult(execution: Execution) {
     const worker = workerResult.parse(
@@ -997,7 +990,7 @@ export async function openRunnerRuntime(options: {
     return worker;
   }
   async function recoverInterrupted(execution: Execution, failureReason?: FailureReason) {
-    returnCredentials(execution);
+    releaseCredentials(execution);
     let worker: z.infer<typeof workerResult> | undefined;
     try {
       worker = readWorkerResult(execution);
@@ -1628,15 +1621,15 @@ export async function openRunnerRuntime(options: {
             );
           else if (!entry.abort.signal.aborted) {
             const { command, phase } = entry.execution;
-            if (phase === "running" && externalProvider(command)) {
-              void options.daemon
-                .prepareCredentials?.(command.id)
+            if (phase === "running")
+              void prepareCredentials(command)
                 .catch(async (error: unknown) => {
+                  // Why: A built-in agent can still finish with the sign-in that it has.
+                  if (!externalProvider(command)) throw error;
                   if (!entry.abort.signal.aborted && entry.execution.phase === "running")
-                    await interrupt(entry, pluginFailure(error), true);
+                    await interrupt(entry, (error as Error).message, true);
                 })
-                .catch(journalRejection("runner-runtime.pulse.provider", report, command.itemId));
-            }
+                .catch(journalRejection("runner-runtime.pulse.signIn", report, command.itemId));
             accountWork(entry);
             entry.idleMs = 0;
             entry.agreedAt = started;
@@ -1726,6 +1719,20 @@ export async function openRunnerRuntime(options: {
       if (!kept) rmSync(path, { force: true });
     }
   }
+  async function prepareCredentials(command: Execution["command"]) {
+    if (!externalProvider(command) && !runnerCommandAccount(command)) return;
+    if (!options.daemon.prepareCredentials) {
+      if (externalProvider(command)) throw new Error(SIGN_IN_RETRY);
+      return;
+    }
+    await options.daemon.prepareCredentials(command.id).catch((error: unknown) => {
+      // Security: An error from a plugin's sign-in can hold the sign-in itself.
+      throw new Error(
+        signInFailure(error),
+        externalProvider(command) ? undefined : { cause: error },
+      );
+    });
+  }
   async function launch(entry: Active) {
     let bundle: string | undefined;
     let blobs: string | undefined;
@@ -1736,13 +1743,8 @@ export async function openRunnerRuntime(options: {
       if (entry.execution.command.expiresAt <= now())
         throw new Error("Runner command expired before dispatch");
       const command = entry.execution.command;
-      if (externalProvider(command)) {
-        if (!options.daemon.prepareCredentials) throw new Error(PLUGIN_RETRY);
-        await options.daemon.prepareCredentials(command.id).catch((error: unknown) => {
-          throw new Error(pluginFailure(error));
-        });
-        check(entry);
-      }
+      await prepareCredentials(command);
+      check(entry);
       const prepared = await repositories.prepare(command, entry.abort.signal);
       bundle = prepared.bundle;
       blobs = prepared.blobs;
@@ -1763,14 +1765,16 @@ export async function openRunnerRuntime(options: {
       sessionBundle = await downloadSession(entry);
       check(entry);
       if (command.expiresAt <= now()) throw new Error("Runner command expired before dispatch");
-      options.daemon.restoreCredentials?.(entry.execution.command.id);
+      // Why: The preparation above can outlast the access that the turn got first.
+      await prepareCredentials(command);
+      check(entry);
       publishRunnerJob(
         options.spool,
         {
           executionId: entry.execution.id,
           command: entry.execution.command,
           ...(options.daemon.carriesCredential?.(entry.execution.command.id)
-            ? { returnsSignIn: true }
+            ? { managedSignIn: true }
             : {}),
         },
         {
@@ -2250,7 +2254,7 @@ export async function openRunnerRuntime(options: {
       journal.published(entry.execution.id, published.head);
     }
     await drainTranscript(entry, true);
-    returnCredentials(entry.execution);
+    releaseCredentials(entry.execution);
     journal.saveResult(entry.execution.id, result);
     await broker.resetUnit?.(entry.execution.id);
     retire(entry);

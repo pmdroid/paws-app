@@ -87,7 +87,7 @@ export function createWorkerSupervisor(options: {
     const job = readRunnerJob(options.spool, executionId);
     const named = executionAccount(job.command);
     const provider = externalProvider(job.command);
-    if (!named || (!provider && !job.returnsSignIn)) return undefined;
+    if (!named || (!provider && !job.managedSignIn)) return undefined;
     return openRunnerAccountHome(agentHome, named.account, named.agent, {
       folders: false,
       provider,

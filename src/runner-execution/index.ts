@@ -24,7 +24,6 @@ export {
 export { RUNNER_AGENT_ENV_ROOT, resetUnknownAgentUnits, type RunnerSystemctl } from "./agent-unit";
 export {
   createRunnerResultDirectory,
-  readRunnerCredentials,
   readRunnerResultFile,
   readRunnerResultRange,
   type RunnerResults,
@@ -50,8 +49,7 @@ export {
   runnerAccountHome,
   runnerSignInsLeft,
   onTmpfs,
-  writeReturnedCredentials,
-  returnRunnerAgentCredentials,
+  removeRunnerSignIn,
   runnerAgentCredentials,
   openRunnerWorkRoot,
 } from "./accounts";

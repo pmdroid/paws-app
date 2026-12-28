@@ -79,7 +79,7 @@ async function check(
   });
   if (command.type !== "probe" && command.type !== "login_check")
     throw new Error("Expected a check");
-  publishRunnerJob(spool, { executionId: EXECUTION, command, returnsSignIn: true });
+  publishRunnerJob(spool, { executionId: EXECUTION, command, managedSignIn: true });
   return runRunnerWorker({
     home,
     workRoot: join(root, "work"),

@@ -67,8 +67,7 @@ const controlBrowser403 = denied("Runner access denied or request is invalid.");
 const routes: Route[] = [
   ...[
     ["/v1/heartbeat", 73_728],
-    ["/v1/agent-credentials/current", 73_728],
-    ["/v1/agent-credentials", 1_310_720],
+    ["/v1/agent-credentials/refresh", 73_728],
     ["/v1/commands/c1/ack", 73_728],
     ["/v1/runs/r1/grant", 73_728],
   ].map(([path, limit]) => ({

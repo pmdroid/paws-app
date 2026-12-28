@@ -212,7 +212,6 @@ test("a request body over its route's limit never reaches the route", async () =
   const { p, call } = await api();
   for (const [path, limit] of [
     ["/v1/other", 1024 * 1024],
-    ["/v1/agent-credentials", 1_310_720],
     ["/v1/repository-commands/command/result", 1_200_000],
   ] as const) {
     const fits = p.routed.length + 1;

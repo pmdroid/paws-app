@@ -14,7 +14,7 @@ import { gitIn, ownersFolder } from "../../test/local-folder";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "../../test/runner-account-home";
 import { waitFor } from "../../test/wait-for";
 import { ZodError } from "zod";
-import { runnerAgentCredentials, type RunnerJob } from "../runner-execution";
+import { runnerSignInsLeft, type RunnerJob } from "../runner-execution";
 import { executeRunnerCommand } from ".";
 
 const roots: string[] = [];
@@ -115,7 +115,7 @@ if(phase!=="acp"){
       }),
     );
     return executeRunnerCommand({
-      job: { executionId, returnsSignIn: true, command },
+      job: { executionId, managedSignIn: true, command },
       repositoryBundle: command.type === "probe" ? undefined : repositoryBundle,
       outputDirectory,
       workRoot,
@@ -145,10 +145,7 @@ if(phase!=="acp"){
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
-  const returned = () =>
-    existsSync(join(outputDirectory, "credentials.json")) ||
-    !!runnerAgentCredentials(home).readReturned?.(account, executionId);
-  return { run, review, execute, calls, log, trace, outputDirectory, returned };
+  return { run, review, execute, calls, log, trace, outputDirectory, home };
 }
 
 for (const type of ["run", "review"] as const)
@@ -222,7 +219,7 @@ for (const type of ["run", "review"] as const)
       const result = await f.execute(f[type]);
       expect(result.run.stopReason).toBe("error");
       expect(result.run.errorMessage).toContain("Repository agent settings");
-      expect(f.returned()).toBe(true);
+      expect(runnerSignInsLeft(f.home)).toEqual([]);
       expect(existsSync(f.log)).toBe(false);
     },
     20_000,
@@ -243,6 +240,6 @@ test("cancelling a routed Codex turn removes its private configuration", async (
     await running;
   }
   expect((await running).run.cancelled).toBe(true);
-  expect(f.returned()).toBe(true);
+  expect(runnerSignInsLeft(f.home)).toEqual([]);
   expect(existsSync(f.calls()[0].home)).toBe(false);
 }, 20_000);

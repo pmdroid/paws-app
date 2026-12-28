@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { git } from "../src/acp";
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
 import { prepareOpenCodeExecution } from "../src/runner-worker/opencode-execution";
-import type { RunnerJob } from "../src/runner-execution";
+import { runnerSignInsLeft, type RunnerJob } from "../src/runner-execution";
 import { executeRunnerCommand, type RunnerWorkerOptions } from "../src/runner-worker";
 import { agentTarget, withoutJournalTime } from "../src/runner-protocol";
 import { declaredProgram } from "./agent-package";
@@ -132,7 +132,7 @@ async function fixture(
     stored?: Buffer | null;
     restore?: boolean;
     script?: Partial<FakeScript>;
-    returnsSignIn?: true;
+    managedSignIn?: true;
     fromPackage?: { program: string; sessionVersions?: string[]; restoresSessions?: boolean };
     plugin?: Pick<
       RunnerWorkerOptions,
@@ -160,7 +160,7 @@ async function fixture(
       ...options.plugin,
       job: {
         executionId: EXECUTION,
-        ...(options.returnsSignIn ? { returnsSignIn: true as const } : {}),
+        ...(options.managedSignIn ? { managedSignIn: true as const } : {}),
         command: command(options.bundle, options.restore ?? true),
       },
       repositoryBundle,
@@ -583,7 +583,7 @@ esac
       );
       const { result, trace, restores, events } = await f.execute({
         bundle: bundleOf([{ path: "export.json", data: content }]),
-        returnsSignIn: true,
+        managedSignIn: true,
         script: {
           loadFile: execution.env.OPENCODE_DB,
           sessionId: openId,
@@ -645,15 +645,13 @@ esac
 for (const interrupted of [false, true])
   test.skipIf(!vm)(
     interrupted
-      ? "an interrupted private handoff fails closed before cleanup"
-      : "a cancelled OpenCode turn returns its sign-in and removes the execution without exporting",
+      ? "a cleanup that fails gives no result"
+      : "a cancelled OpenCode turn removes its sign-in and the execution without exporting",
     async () => {
       const vmHome = mkdtempSync("/dev/shm/paws-cancel-");
       roots.push(vmHome);
       const f = await fixture("opencode", openId, vmHome);
       const execution = (await prepareOpenCodeExecution(vmHome, EXECUTION, true))!;
-      const returned = join(f.home, ".paws-returned", EXECUTION);
-      if (interrupted) mkdirSync(returned, { recursive: true });
       const secret = "synthetic-key-2477";
       mkdirSync(join(f.home, ".paws"), { recursive: true });
       writeFileSync(
@@ -664,20 +662,29 @@ for (const interrupted of [false, true])
         bundle: Buffer.alloc(0),
         restore: false,
         stored: null,
-        returnsSignIn: true,
+        managedSignIn: true,
         script: { sessionId: openId, steps: [{ type: "end", stopReason: "cancelled" }] },
-        plugin: { openCodeExecution: execution },
+        plugin: {
+          openCodeExecution: interrupted
+            ? {
+                ...execution,
+                finish() {
+                  throw new Error(`EACCES ${secret}`);
+                },
+              }
+            : execution,
+        },
       });
       if (interrupted) {
-        await expect(pending).rejects.toThrow("sign-in return or cleanup could not be verified");
-        expect(existsSync(execution.directory)).toBe(true);
+        await expect(pending).rejects.toThrow("OpenCode sign-in cleanup could not be verified");
         expect(existsSync(join(f.output, "result.json"))).toBe(false);
       } else {
         const { result } = await pending;
         expect(result.run.stopReason).toBe("cancelled");
         expect(existsSync(execution.directory)).toBe(false);
-        expect(readFileSync(returned, "utf8")).not.toContain(secret);
       }
+      expect(runnerSignInsLeft(vmHome)).toEqual(interrupted ? [expect.any(String)] : []);
+      expect(existsSync(join(f.home, ".paws/api-key.json"))).toBe(false);
       expect(existsSync(join(f.output, "session.json"))).toBe(false);
       expect(readFileSync(join(f.output, "events.jsonl"), "utf8")).not.toContain(secret);
     },
@@ -721,7 +728,7 @@ esac
       bundle: Buffer.alloc(0),
       restore: false,
       stored: null,
-      returnsSignIn: true,
+      managedSignIn: true,
       fromPackage: { program },
       script: { sessionId: openId },
       plugin: { openCodeExecution: execution },

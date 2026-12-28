@@ -125,7 +125,7 @@ async function fixture(
       ...acceptedBundles(),
       async prepareCredentials() {
         if (options.plugin === "network") throw new Error("private network details");
-        if (options.plugin) throw new Error("Plugin agent sign-in unavailable. Sign in again.");
+        if (options.plugin) throw new Error("Agent sign-in unavailable. Sign in again.");
       },
       status: () => paired,
       async heartbeat() {

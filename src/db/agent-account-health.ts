@@ -290,7 +290,6 @@ export function* bindingAccountHealthSteps(
   q: Q,
   source: string | Omit<Binding, "live" | "id" | "quotaScope">,
   model?: string | null,
-  now = Date.now(),
 ) {
   const binding =
     typeof source === "string"
@@ -298,7 +297,7 @@ export function* bindingAccountHealthSteps(
       : { ...source, id: "", quotaScope: "account" as const };
   if (!binding) return [];
   const found: AccountHealth[] = [];
-  const failure = yield* agentAuthFailureSteps(q, binding.accountId, now);
+  const failure = yield* agentAuthFailureSteps(q, binding.accountId);
   if (failure)
     found.push({
       kind: "auth",

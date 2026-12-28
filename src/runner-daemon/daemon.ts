@@ -3,14 +3,13 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { chmodSync, writeSync } from "node:fs";
 import { z } from "zod";
-import { openDatabase, sqliteDb, type Q } from "../runner-journal";
+import { openDatabase, sqliteDb } from "../runner-journal";
 import type { Changes } from "bun:sqlite";
 import { and, desc, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { readPackageStatus, writePackageRequests } from "./packages";
-import { providerCredentials } from "./provider-credentials";
+import { commandCredentials } from "./provider-credentials";
 import { createCommandStore } from "./commands-ddl";
-import { attachCredentialStore } from "./credential-store";
 import { createCodeHostRelay } from "./code-host-relay";
 import { createGitRelay, type GitRelay, type PawsConnection } from "./git-relay";
 import {
@@ -19,35 +18,15 @@ import {
   type IssueVmHostView,
   type IssueVmSleepRefusal,
 } from "./issue-vm-machines";
-import {
-  agentCredential,
-  credentialReturnHold,
-  commandReceipt,
-  pendingCommand,
-  pendingRetroCommand,
-  supersededReturn,
-} from "./commands-schema";
-import { openSecret, sealSecret } from "../credentials";
+import { commandReceipt, pendingCommand, pendingRetroCommand } from "./commands-schema";
 import {
   externalProvider,
   RUNNER_ACCOUNT_PROTOCOL,
   RUNNER_OPENCODE_MEMORY_PROTOCOL,
   RunnerAccountCapabilitySchema,
-  RunnerAgentCredentialSchema,
-  accessCredentialExpiry,
-  RunnerAgentCredentialFilesSchema,
-  RunnerAgentCredentialReceiptSchema,
-  RunnerCredentialRefreshReplySchema,
-  RUNNER_CREDENTIAL_REFRESH_MS,
   RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS,
-  rotatingRunnerCredential,
-  agentCredentialDigest,
-  fixedRunnerSignIn,
   runnerCommandAccount,
-  type RunnerAgentCredential,
-  type RunnerAgentCredentialFiles,
   type RunnerAgentCredentialStore,
-  type RunnerCodingAgent,
   type RunnerAccountCapability,
   RunnerCommandSchema,
   RunnerRepositoryIdSchema,
@@ -72,7 +51,6 @@ import {
   type RunnerCommand,
   type RunnerArtifactChunk,
   type RunnerCommandRejection,
-  type RunnerCommandVerification,
   type RunnerHealthResult,
   type RunnerHelperResult,
   type RunnerHostMetrics,
@@ -160,38 +138,6 @@ const JoinedSchema = z.strictObject({
   runnerToken: RunnerAccessTokenSchema,
 });
 
-class CredentialUnavailable extends Error {}
-
-function compatibleReturn(
-  held: RunnerAgentCredentialFiles,
-  files: RunnerAgentCredentialFiles,
-  paused: boolean,
-) {
-  if (fixedRunnerSignIn(files)) return false;
-  const before = rotatingRunnerCredential(held);
-  if (!before) return true;
-  const incoming = rotatingRunnerCredential(files);
-  if (!incoming) return !paused && !before.access && before.issuedAt === null;
-  if (
-    incoming.agent !== before.agent ||
-    (before.access && !incoming.access) ||
-    (before.issuedAt !== null && incoming.issuedAt === null)
-  )
-    return false;
-  if (before.deviceAccount && incoming.deviceAccount !== before.deviceAccount) return false;
-  return true;
-}
-
-function newerReturn(held: RunnerAgentCredentialFiles | null, files: RunnerAgentCredentialFiles) {
-  if (!files.length || fixedRunnerSignIn(files)) return false;
-  const current = held && rotatingRunnerCredential(held);
-  if (current?.issuedAt == null) return true;
-  const next = rotatingRunnerCredential(files);
-  return (
-    next?.agent === current.agent && next.issuedAt !== null && next.issuedAt > current.issuedAt
-  );
-}
-
 const RETIRED_RECEIPT_RETENTION_MS = 24 * 60 * 60_000;
 const RETIRED_PRUNE_INTERVAL_MS = 10 * 60_000;
 const IDENTITY_REJECTED_RETRY_MS = 60_000;
@@ -220,11 +166,6 @@ export type RunnerDaemonOptions = {
   accountBindings?: () => RunnerAccountCapability["bindings"];
   programReady?: (agent: string) => boolean;
   agentCredentials?: RunnerAgentCredentialStore;
-  refreshAgentCredential?: (
-    agent: "claude" | "codex",
-    files: RunnerAgentCredentialFiles,
-  ) => Promise<RunnerAgentCredentialFiles>;
-  credentialStore?: string;
   memorySignIns?: () => boolean;
   log?: (line: string) => void;
 };
@@ -255,20 +196,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   const dbPath = join(options.root, "commands.db");
   const db = openDatabase(dbPath);
   chmodSync(dbPath, 0o600);
-  if (options.credentialStore)
-    try {
-      attachCredentialStore(db, options.credentialStore, `${dbPath}.scrubbing`);
-    } catch (error) {
-      db.close();
-      const failure = error as NodeJS.ErrnoException;
-      if (failure.code === "ENOENT" && failure.path === options.credentialStore)
-        throw new Error("Runner credential store must be a private tmpfs folder.", {
-          cause: error,
-        });
-      throw error;
-    }
-  createCommandStore(db, options.credentialStore ? "credentials" : "main");
-  const memorySignIns = options.credentialStore ? options.memorySignIns : undefined;
+  createCommandStore(db);
   const store = sqliteDb(db);
   const q = drizzle(db);
   // Why: Question, plan and file jobs from before Paws only made code changes have no use here.
@@ -304,19 +232,12 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           .returning({ id: pendingCommand.id }),
       );
       yield* tx.exec(q.delete(pendingRetroCommand).where(inArray(pendingRetroCommand.id, expired)));
-      // Invariant: Sign-in returns can outlive acknowledged commands and still need their receipt.
-      const held = q
-        .select({ commands: agentCredential.commands })
-        .from(agentCredential)
-        .all()
-        .flatMap((row) => JSON.parse(row.commands) as string[]);
       const receipts = yield* tx.all(
         q
           .delete(commandReceipt)
           .where(
             and(
               lt(commandReceipt.expiresAt, cutoff),
-              notInArray(commandReceipt.id, held),
               notInArray(
                 commandReceipt.id,
                 q.select({ id: pendingCommand.id }).from(pendingCommand),
@@ -410,8 +331,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       .where(eq(pendingCommand.acknowledged, 0))
       .orderBy(sql`rowid`)
       .all()
-      .map((row) => StoredRunnerCommandSchema.parse(JSON.parse(row.payload)))
-      .filter((command) => !returnBlocked(command));
+      .map((row) => StoredRunnerCommandSchema.parse(JSON.parse(row.payload)));
   }
   async function acknowledgeCommand(id: string): Promise<void> {
     const identity = paired();
@@ -515,165 +435,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       return [];
     }
   }
-  const credentialFiles = (files: unknown) => RunnerAgentCredentialFilesSchema.parse(files);
-  const heldContext = (bindingId: string) => `paws-agent-credential-held:${bindingId}`;
-  const sealHeld = (bindingId: string, files: RunnerAgentCredentialFiles) =>
-    sealSecret(options.root, heldContext(bindingId), JSON.stringify(files));
-  const openHeld = (bindingId: string, sealed: string) =>
-    credentialFiles(JSON.parse(openSecret(options.root, heldContext(bindingId), sealed)));
-  const credentialFailures = new Map<string, number>();
-  // Security: A VM can lose its memory store before the worker completes a renewal.
-  const active = "in-flight";
-  function heldReturn(bindingId: string, includeActive = false) {
-    return q
-      .select()
-      .from(credentialReturnHold)
-      .where(eq(credentialReturnHold.bindingId, bindingId))
-      .all()
-      .filter((h) => includeActive || h.executionId !== active || !heldCredential(h.id));
-  }
-  function returnBlocked(command: RunnerCommand, launching = false) {
-    const binding = runnerCommandAccount(command)?.account.bindingId;
-    if (!binding) return false;
-    const row = q
-      .select()
-      .from(agentCredential)
-      .where(eq(agentCredential.bindingId, binding))
-      .get();
-    if (launching && row && !heldCredential(command.id)) return true;
-    return !!(row?.upload || row?.latest || heldReturn(binding).length);
-  }
-  function* receiveCredential(tx: Q, command: RunnerCommand, credential: RunnerAgentCredential) {
-    const named = runnerCommandAccount(command);
-    const files = options.agentCredentials;
-    if (!named || !files || !credential.files) return;
-    const { accountId, bindingId } = named.account;
-    const where = eq(agentCredential.bindingId, bindingId);
-    const stored = q.select().from(agentCredential).where(where).get();
-    if (stored && stored.accountId !== accountId) throw new Error("Agent account binding changed.");
-    const moved = stored !== undefined && credential.version > stored.version;
-    const holds = heldReturn(bindingId).filter((hold) => hold.executionId || !stored || moved);
-    if (holds.some((row) => credential.version <= Math.max(row.version, stored?.version ?? 0)))
-      throw new CredentialUnavailable();
-    if (holds.length || moved)
-      yield* tx.exec(
-        q.delete(credentialReturnHold).where(eq(credentialReturnHold.bindingId, bindingId)),
-      );
-    let held = moved ? undefined : stored;
-    let cleanNewHome = false;
-    let written: RunnerAgentCredentialFiles = [];
-    try {
-      written = credentialFiles(credential.files);
-      if (!written.length) throw new CredentialUnavailable();
-      // Security: Rotating credentials stay sealed and would otherwise skip the file store's validation.
-      files.validate?.(named.agent, written);
-      if (held?.files) {
-        const previous = openHeld(bindingId, held.files);
-        if (
-          written.length &&
-          accessCredentialExpiry(written) !== null &&
-          !held.upload &&
-          !held.latest &&
-          credential.version >= held.version &&
-          agentCredentialDigest(written) !== agentCredentialDigest(previous)
-        )
-          held = undefined;
-        else written = previous;
-      }
-      const rotating = options.refreshAgentCredential && rotatingRunnerCredential(written);
-      // Invariant: Never acknowledge a replacement while the running command still owns the old files.
-      if (!held && files.busy(named.account)) throw new CredentialUnavailable();
-      cleanNewHome = !stored && files.hasHome?.(named.account) === false;
-      if (rotating)
-        yield* tx.exec(q.insert(supersededReturn).values({ id: command.id }).onConflictDoNothing());
-      else if (options.credentialStore && rotatingRunnerCredential(written)) {
-        const version = held ? held.version + (held.upload ? 1 : 0) : credential.version;
-        const hold = { id: command.id, bindingId, version, executionId: active };
-        yield* tx.exec(q.insert(credentialReturnHold).values(hold));
-      }
-      if (!held?.upload && !held?.latest)
-        files.write(named.account, named.agent, rotating ? [] : written);
-    } catch (error) {
-      const logged = credentialFailures.get(bindingId);
-      if (logged === undefined || now() - logged >= 3_600_000) {
-        credentialFailures.set(bindingId, now());
-        journalCaught(error, "daemon.receiveCredential", null);
-      }
-      // Security: An existing home can contain a pending return even without a daemon row.
-      if (cleanNewHome) {
-        try {
-          if (!files.busy(named.account)) files.remove(named.account, named.agent);
-        } catch (cleanupError) {
-          journalCaught(cleanupError, "daemon.receiveCredential.cleanup", null);
-        }
-      }
-      throw new CredentialUnavailable();
-    }
-    if (held) {
-      const commands = JSON.stringify([...(JSON.parse(held.commands) as string[]), command.id]);
-      yield* tx.exec(q.update(agentCredential).set({ commands }).where(where));
-      return;
-    }
-    if (stored) {
-      const previous = JSON.parse(stored.commands) as string[];
-      // Security: A command keeps its cleanup hold, but cannot return a prior sign-in as the next version.
-      if (moved)
-        for (const id of previous) {
-          // Why: A prior runner could prune the receipt while its account still held the command.
-          claimCommand(id, now());
-          yield* tx.exec(q.insert(supersededReturn).values({ id }).onConflictDoNothing());
-        }
-      yield* tx.exec(
-        q
-          .update(agentCredential)
-          .set({
-            version: credential.version,
-            digest: agentCredentialDigest(written),
-            commands: JSON.stringify([...previous, command.id]),
-            files: written.length ? sealHeld(bindingId, written) : null,
-            upload: null,
-            latest: null,
-          })
-          .where(where),
-      );
-      return;
-    }
-    yield* tx.exec(
-      q.insert(agentCredential).values({
-        bindingId,
-        accountId,
-        agent: named.agent,
-        version: credential.version,
-        digest: agentCredentialDigest(written),
-        commands: JSON.stringify([command.id]),
-        ...(written.length ? { files: sealHeld(bindingId, written) } : {}),
-      }),
-    );
-  }
-  function heldCredential(commandId: string) {
-    return q
-      .select()
-      .from(agentCredential)
-      .all()
-      .find((row) => (JSON.parse(row.commands) as string[]).includes(commandId));
-  }
-  function restoreCredentials(commandId: string) {
-    if (ignoresReturn(commandId)) return;
-    const row = heldCredential(commandId);
-    const credentials = options.agentCredentials;
-    if (!row?.files || !credentials || row.upload || row.latest || heldReturn(row.bindingId).length)
-      return;
-    const account = { accountId: row.accountId, bindingId: row.bindingId };
-    try {
-      const held = openHeld(row.bindingId, row.files);
-      if (options.refreshAgentCredential && rotatingRunnerCredential(held)) return;
-      credentials.write(account, row.agent as RunnerCodingAgent, held);
-    } catch (error) {
-      journalCaught(error, "daemon.restoreCredentials", null);
-    }
-  }
-  const installedAccess = new Map<string, { version: number; expiresAt: number }>();
-  const providers = providerCredentials(options.agentCredentials, now, (input) =>
+  const credentials = commandCredentials(options.agentCredentials, now, (input) =>
     authenticated(
       "/v1/agent-credentials/refresh",
       "POST",
@@ -684,193 +446,14 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   );
   async function prepareCredentials(commandId: string) {
     const stored = storedCommand(commandId);
-    const command = stored && StoredRunnerCommandSchema.parse(JSON.parse(stored.payload));
-    if (command?.type === "run" && externalProvider(command)) return providers.prepare(command);
-    const row = heldCredential(commandId);
-    const refresh = options.refreshAgentCredential;
-    const credentials = options.agentCredentials;
-    if (command && returnBlocked(command, true)) {
-      // Invariant: A rejected launch cannot have renewed a sign-in. Its cleanup must not create a second hold.
-      if (row && !heldReturn(row.bindingId).some((hold) => hold.id === commandId))
-        q.insert(supersededReturn).values({ id: commandId }).onConflictDoNothing().run();
-      throw new CredentialUnavailable();
-    }
-    if (!refresh && ignoresReturn(commandId)) throw new CredentialUnavailable();
-    if (!row?.files || !credentials || !refresh) return;
-    if (!rotatingRunnerCredential(openHeld(row.bindingId, row.files))) return;
-    const { accountId, bindingId } = row;
-    const input = { accountId, commandId };
-    const request = async (afterVersion?: number) =>
-      RunnerCredentialRefreshReplySchema.parse(
-        await authenticated(
-          "/v1/agent-credentials/refresh",
-          "POST",
-          { ...input, afterVersion },
-          undefined,
-          5_000,
-        ),
-      );
-    const deadline = performance.now() + RUNNER_CREDENTIAL_REFRESH_MS + 5_000;
-    while (performance.now() < deadline) {
-      const requestedAt = performance.now();
-      let reply = await request();
-      if (reply.state === "wait") {
-        await Bun.sleep(250);
-        continue;
-      }
-      if (reply.state === "refresh") {
-        const version = reply.version;
-        try {
-          if (
-            RUNNER_CREDENTIAL_REFRESH_MS - (performance.now() - requestedAt) <=
-            RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS + 5_000
-          )
-            throw new Error("Agent sign-in refresh lease is too close to expiry.");
-          const leased = credentialFiles(reply.files);
-          const oauth = rotatingRunnerCredential(leased);
-          if (!oauth || oauth.agent !== row.agent) throw new Error("Invalid leased agent sign-in.");
-          const files = await refresh(oauth.agent, leased);
-          const receipt = RunnerAgentCredentialReceiptSchema.parse(
-            await authenticated(
-              "/v1/agent-credentials/refresh-result",
-              "POST",
-              { ...input, leaseId: reply.leaseId, files },
-              undefined,
-              5_000,
-            ),
-          );
-          if (receipt.result !== "written") throw new Error("Agent sign-in refresh was fenced.");
-        } catch {
-          journalCaught("Agent sign-in refresh failed.", "daemon.prepareCredentials.refresh", null);
-        }
-        reply = await request(version);
-      }
-      if (reply.state !== "ready")
-        throw new Error("Agent sign-in refresh failed. Retry or sign in again.");
-      const ready = credentialFiles(reply.files);
-      if (rotatingRunnerCredential(ready))
-        throw new Error("A refresh token cannot be used for agent work.");
-      const expiresAt = accessCredentialExpiry(ready);
-      if (expiresAt === null) throw new Error("Missing leased access token expiry.");
-      if (command && returnBlocked(command, true)) throw new CredentialUnavailable();
-      if (reply.version < (installedAccess.get(bindingId)?.version ?? row.version)) return;
-      const current = heldCredential(commandId);
-      if (!current || current.version > reply.version || current.files !== row.files)
-        throw new CredentialUnavailable();
-      q.insert(supersededReturn).values({ id: commandId }).onConflictDoNothing().run();
-      credentials.write({ accountId, bindingId }, row.agent as RunnerCodingAgent, ready, true);
-      installedAccess.set(bindingId, { version: reply.version, expiresAt });
-      return;
-    }
-    throw new Error("Timed out waiting for the agent sign-in refresh.");
+    if (!stored) throw new Error("Runner command is unknown.");
+    const command = StoredRunnerCommandSchema.parse(JSON.parse(stored.payload));
+    if (externalProvider(command) || runnerCommandAccount(command))
+      await credentials.prepare(command);
   }
-  const ignoresReturn = (id: string) =>
-    q.select().from(supersededReturn).where(eq(supersededReturn.id, id)).get();
-  function returnCredentials(commandId: string, executionId: string, written: Buffer | null) {
-    providers.release(commandId);
-    const row = heldCredential(commandId);
-    if (!row) return;
-    const account = { accountId: row.accountId, bindingId: row.bindingId };
-    const pause = heldReturn(row.bindingId).find((h) => h.id === commandId);
-    if (pause && pause.executionId !== executionId) return;
-    const confirmed = db.transaction(() => {
-      const result = recordReturned(row, commandId, executionId, written, !!pause);
-      if (result !== true) {
-        // Security: An empty execution ID keeps the pause if a reboot loses the in-memory upload.
-        const pending = result === "upload" ? "" : executionId;
-        const version = Math.max(pause?.version ?? 0, row.version + (row.upload ? 1 : 0));
-        const set = { executionId: pending, version };
-        q.insert(credentialReturnHold)
-          .values({ id: commandId, bindingId: row.bindingId, ...set })
-          .onConflictDoUpdate({ target: credentialReturnHold.id, set })
-          .run();
-        return result === "upload";
-      }
-      q.delete(credentialReturnHold).where(eq(credentialReturnHold.id, commandId)).run();
-      return true;
-    })();
-    if (!confirmed) return;
-    try {
-      options.agentCredentials?.dropReturned?.(account, executionId);
-    } catch {
-      journalCaught(
-        "Could not clear the credential return",
-        "daemon.returnCredentials.dropReturned",
-        null,
-      );
-    }
-  }
-  function recordReturned(
-    row: NonNullable<ReturnType<typeof heldCredential>>,
-    commandId: string,
-    executionId: string,
-    returned: Buffer | null,
-    paused: boolean,
-  ) {
-    const commands = JSON.stringify(
-      (JSON.parse(row.commands) as string[]).filter((id) => id !== commandId),
-    );
-    const where = eq(agentCredential.bindingId, row.bindingId);
-    const held = row.files ? openHeld(row.bindingId, row.files) : null;
-    if (
-      ignoresReturn(commandId) ||
-      (held && (fixedRunnerSignIn(held) || accessCredentialExpiry(held) !== null))
-    ) {
-      q.update(agentCredential).set({ commands }).where(where).run();
-      return true;
-    }
-    let files: RunnerAgentCredentialFiles;
-    try {
-      returned =
-        options.agentCredentials?.readReturned?.(
-          { accountId: row.accountId, bindingId: row.bindingId },
-          executionId,
-        ) ?? returned;
-      if (returned === null) throw new Error("credentials.json is missing");
-      files = credentialFiles(JSON.parse(returned.toString("utf8")));
-      if (!files.length && held?.length) throw new Error("Empty credential return");
-      if (files.length) options.agentCredentials?.validate?.(row.agent as RunnerCodingAgent, files);
-      if (!paused && options.refreshAgentCredential && accessCredentialExpiry(files) !== null) {
-        q.update(agentCredential).set({ commands }).where(where).run();
-        return true;
-      }
-      if (held && !compatibleReturn(held, files, paused)) return false;
-    } catch {
-      journal(
-        `runner.agent_credential.not_returned binding=${row.bindingId} command=${commandId} reason=unreadable`,
-      );
-      return false;
-    }
-    const newest = row.latest ?? row.upload;
-    const known = newest ? agentCredentialDigest(openHeld(row.bindingId, newest)) : row.digest;
-    const digest = agentCredentialDigest(files);
-    const changed = digest !== known && digest !== row.digest && newerReturn(held, files);
-    const updated = changed ? sealHeld(row.bindingId, files) : null;
-    q.update(agentCredential)
-      .set({
-        commands,
-        ...(updated ? { files: updated, latest: updated } : {}),
-      })
-      .where(where)
-      .run();
-    return updated ? "upload" : true;
-  }
-  let syncing: Promise<void> | undefined;
-  function syncCredentials(live: readonly { runId: string; generation: number }[]) {
-    syncing ??= uploadCredentials(live).finally(() => {
-      syncing = undefined;
-    });
-    return syncing;
-  }
-  async function uploadCredentials(live: readonly { runId: string; generation: number }[]) {
-    const files = options.agentCredentials;
-    if (!files) return;
-    for (const hold of q.select().from(credentialReturnHold).all()) {
-      if (hold.executionId && hold.executionId !== active && heldCredential(hold.id))
-        returnCredentials(hold.id, hold.executionId, null);
-    }
+  function tidyCredentials(live: readonly { runId: string; generation: number }[]) {
     const running = new Set(live.map(({ runId, generation }) => `${runId}:${generation}`));
-    const waiting = (id: string) => {
+    credentials.tidy((id) => {
       const row = q.select().from(pendingCommand).where(eq(pendingCommand.id, id)).get();
       if (!row) return false;
       if (row.acknowledged !== 2) return true;
@@ -879,146 +462,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         command.expiresAt > now() ||
         ("generation" in command && running.has(`${command.runId}:${command.generation}`))
       );
-    };
-    const renewals: Promise<void>[] = [];
-    try {
-      for (const { bindingId } of q
-        .select({ bindingId: agentCredential.bindingId })
-        .from(agentCredential)
-        .all()) {
-        const where = eq(agentCredential.bindingId, bindingId);
-        try {
-          for (;;) {
-            const row = q.select().from(agentCredential).where(where).get();
-            if (!row) break;
-            const held = row.files ? openHeld(bindingId, row.files) : [];
-            const account = { accountId: row.accountId, bindingId };
-            const paused = heldReturn(bindingId);
-            const commandId = (JSON.parse(row.commands) as string[]).find(
-              (id) => !paused.some((hold) => hold.id === id) && waiting(id),
-            );
-            // Invariant: Finish the original handoff even if this restart enabled central refresh.
-            const settling = paused.length || row.latest || row.upload;
-            if (settling && !files.busy(account))
-              files.clearSignIn?.(account, row.agent as RunnerCodingAgent);
-            const legacy = (JSON.parse(row.commands) as string[]).some((id) => !ignoresReturn(id));
-            const rotating =
-              !settling &&
-              options.refreshAgentCredential &&
-              rotatingRunnerCredential(held) &&
-              (!legacy || files.leased?.(account, row.agent as RunnerCodingAgent));
-            const expiry = accessCredentialExpiry(held);
-            if ((rotating || expiry !== null) && !commandId && !files.busy(account)) {
-              installedAccess.delete(bindingId);
-              files.remove(account, row.agent as RunnerCodingAgent);
-              q.delete(agentCredential).where(where).run();
-              break;
-            }
-            if (rotating) {
-              if (commandId && (installedAccess.get(bindingId)?.expiresAt ?? 0) <= now() + 60_000)
-                renewals.push(
-                  prepareCredentials(commandId).catch((error) =>
-                    journalCaught(error, "daemon.syncCredentials", null),
-                  ),
-                );
-              break;
-            }
-            if (expiry !== null) {
-              if (expiry > now() + 600_000) break;
-              const fresh = RunnerAgentCredentialSchema.parse(
-                await authenticated("/v1/agent-credentials/current", "POST", {
-                  accountId: row.accountId,
-                }),
-              );
-              if (!fresh.files || fresh.version < row.version) break;
-              // Invariant: A delivery can replace the binding while the current grant is in flight.
-              const current = q.select().from(agentCredential).where(where).get();
-              if (
-                !current ||
-                current.accountId !== row.accountId ||
-                current.agent !== row.agent ||
-                current.version !== row.version ||
-                current.files !== row.files ||
-                current.upload !== row.upload ||
-                current.latest !== row.latest
-              )
-                break;
-              const updated = credentialFiles(fresh.files);
-              if (accessCredentialExpiry(updated) === null)
-                throw new Error("Invalid access credential");
-              files.write(account, row.agent as RunnerCodingAgent, updated);
-              q.update(agentCredential)
-                .set({
-                  version: fresh.version,
-                  files: sealHeld(bindingId, updated),
-                  digest: agentCredentialDigest(updated),
-                  upload: null,
-                  latest: null,
-                })
-                .where(where)
-                .run();
-              break;
-            }
-            if (row.upload === null && row.latest !== null) {
-              q.update(agentCredential)
-                .set({ upload: row.latest, latest: null })
-                .where(where)
-                .run();
-              continue;
-            }
-            if (row.upload !== null) {
-              // Security: This upload cannot settle a different turn, even if the VM loses its receipt.
-              for (const hold of heldReturn(bindingId, true))
-                if (hold.executionId && hold.version <= row.version)
-                  q.update(credentialReturnHold)
-                    .set({ version: row.version + 1 })
-                    .where(eq(credentialReturnHold.id, hold.id))
-                    .run();
-              const sent = openHeld(bindingId, row.upload);
-              const { result } = RunnerAgentCredentialReceiptSchema.parse(
-                await authenticated("/v1/agent-credentials", "POST", {
-                  accountId: row.accountId,
-                  version: row.version + 1,
-                  files: sent,
-                }),
-              );
-              if (result !== "written") {
-                journal(`runner.agent_credential.kept binding=${bindingId} result=${result}`);
-                break;
-              }
-              q.update(agentCredential)
-                .set({
-                  version: row.version + 1,
-                  digest: agentCredentialDigest(sent),
-                  upload: null,
-                })
-                .where(
-                  and(
-                    where,
-                    eq(agentCredential.version, row.version),
-                    eq(agentCredential.upload, row.upload),
-                  ),
-                )
-                .run();
-              continue;
-            }
-            for (const hold of paused)
-              if (!hold.executionId)
-                q.delete(credentialReturnHold).where(eq(credentialReturnHold.id, hold.id)).run();
-            if (commandId || files.busy(account) || paused.some((hold) => hold.executionId)) break;
-            if (legacy && options.refreshAgentCredential && rotatingRunnerCredential(held)) break;
-            files.remove(account, row.agent as RunnerCodingAgent);
-            q.delete(agentCredential).where(where).run();
-            break;
-          }
-        } catch (error) {
-          journalCaught(error, "daemon.syncCredentials", null);
-        }
-      }
-    } catch (error) {
-      journalCaught(error, "daemon.uploadCredentials", null);
-    }
-    await Promise.all(renewals);
+    });
   }
   async function pollCommands(path: string) {
     const identity = paired();
@@ -1058,55 +502,36 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     const rejected: RunnerCommandRejection[] = [];
     const deniedRepositories = new Set<string>();
     for (const envelope of response.commands) {
-      const result = await store
-        .transaction(function* (tx) {
-          const verified = checkRunnerCommand(envelope, {
-            runnerId: identity.runnerId,
-            workspaceId: identity.workspaceId,
-            now: now(),
-            allowedRepositories: options.allowedRepositories,
-            accountBindings,
-            providerBindings,
-            installedPrograms: ready,
-            claimCommand,
-          });
-          if (
-            verified.ok &&
-            (verified.command.type === "helper") !== (path === "/v1/helper-commands")
-          )
-            throw new Error("Runner command arrived through the wrong queue.");
-          if (verified.ok && envelope.credential)
-            yield* receiveCredential(tx, verified.command, envelope.credential);
-          if (verified.ok)
-            yield* tx.exec(
-              q
-                .insert(pendingCommand)
-                .values({ id: verified.command.id, payload: JSON.stringify(verified.command) }),
-            );
-          return verified;
-        })
-        .catch((error: unknown): RunnerCommandVerification => {
-          if (!(error instanceof CredentialUnavailable)) throw error;
-          return { ok: false, reason: "account_unavailable" };
+      const result = await store.transaction(function* (tx) {
+        const verified = checkRunnerCommand(envelope, {
+          runnerId: identity.runnerId,
+          workspaceId: identity.workspaceId,
+          now: now(),
+          allowedRepositories: options.allowedRepositories,
+          accountBindings,
+          providerBindings,
+          installedPrograms: ready,
+          claimCommand,
         });
-      if (result.ok && externalProvider(result.command) && envelope.credential)
-        providers.receive(result.command.id, envelope.credential);
+        if (
+          verified.ok &&
+          (verified.command.type === "helper") !== (path === "/v1/helper-commands")
+        )
+          throw new Error("Runner command arrived through the wrong queue.");
+        if (verified.ok)
+          yield* tx.exec(
+            q
+              .insert(pendingCommand)
+              .values({ id: verified.command.id, payload: JSON.stringify(verified.command) }),
+          );
+        return verified;
+      });
+      if (result.ok && envelope.credential)
+        credentials.receive(result.command.id, envelope.credential);
       if (!result.ok) rejected.push(result.reason);
       if (!result.ok && result.repository) deniedRepositories.add(result.repository);
     }
     return { commands: pendingCommands(), rejected, deniedRepositories: [...deniedRepositories] };
-  }
-  function forgetCredentials() {
-    providers.forget();
-    installedAccess.clear();
-    q.delete(credentialReturnHold).run();
-    for (const row of q.select().from(agentCredential).all()) {
-      options.agentCredentials?.remove(
-        { accountId: row.accountId, bindingId: row.bindingId },
-        row.agent as RunnerCodingAgent,
-      );
-      q.delete(agentCredential).where(eq(agentCredential.bindingId, row.bindingId)).run();
-    }
   }
   async function forgetCommands() {
     await store.transaction(function* (tx) {
@@ -1128,11 +553,9 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   const api = {
     gitRelay,
     codeHostRelay,
-    credentialSync: () => syncing ?? Promise.resolve(),
-    carriesCredential: (commandId: string) =>
-      options.agentCredentials !== undefined && Boolean(heldCredential(commandId)?.files),
-    returnCredentials,
-    restoreCredentials,
+    carriesCredential: credentials.carries,
+    releaseCredentials: credentials.release,
+    restoreCredentials: credentials.restore,
     prepareCredentials,
     status,
     identityRetryIn,
@@ -1153,7 +576,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       if (state && (token === "" || !(await identityRefused()))) return status();
       const parsedName = runnerName.parse(name);
       const parsedToken = EnrollmentTokenSchema.parse(token);
-      forgetCredentials();
+      credentials.forget();
       forgetState(options.root);
       await forgetCommands();
       state = null;
@@ -1236,7 +659,9 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       attempts.unshift({
         ...(attempts[0] as object),
         accounts: RunnerAccountCapabilitySchema.parse({
-          protocol: memorySignIns?.() ? RUNNER_OPENCODE_MEMORY_PROTOCOL : RUNNER_ACCOUNT_PROTOCOL,
+          protocol: options.memorySignIns?.()
+            ? RUNNER_OPENCODE_MEMORY_PROTOCOL
+            : RUNNER_ACCOUNT_PROTOCOL,
           bindings: heldBindings(),
         }),
       });
@@ -1305,7 +730,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       if (response.observedAt !== undefined) observedAt = Math.max(observedAt, response.observedAt);
       if (options.concurrency !== undefined && response.concurrency !== undefined)
         applied = Math.min(response.concurrency, ceiling);
-      if (live) void syncCredentials(live);
+      if (live) tidyCredentials(live);
       return response;
     },
     async downloadSkill(skill: RunnerSkill): Promise<Uint8Array> {
@@ -1706,7 +1131,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     close() {
       if (closed) return;
       closed = true;
-      providers.cancel();
+      credentials.cancel();
       db.close();
     },
   };

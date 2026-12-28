@@ -410,10 +410,6 @@ test("provider commands require a dedicated current binding, frozen profile and 
     await expect(
       restart().refreshCredential("box", { ...request, afterVersion: 4 }),
     ).rejects.toThrow();
-    await expect(
-      restart().storeCredential("box", { accountId: account.id, version: 4, files: [] }),
-    ).rejects.toThrow();
-    await expect(restart().currentCredential("box", account.id)).rejects.toThrow();
     allowed = false;
     await expect(restart().refreshCredential("box", request)).rejects.toThrow();
     allowed = true;
@@ -452,7 +448,7 @@ test("provider commands require a dedicated current binding, frozen profile and 
     refused = true;
     expect(await refreshHttp()).toEqual([
       409,
-      { error: "Plugin agent sign-in unavailable. Sign in again." },
+      { error: "Agent sign-in unavailable. Sign in again." },
     ]);
     expect(await refreshHttp("other")).toEqual([
       409,

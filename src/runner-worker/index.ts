@@ -73,8 +73,6 @@ import { dirname, join, isAbsolute } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { missingToolchainQuestion } from "./toolchain";
 import {
-  refreshOpenCodeReturn,
-  collectOpenCodeCredential,
   followOpenCodeRenewals,
   googleAiPlanAllowance,
   googleAiPlanModel,
@@ -138,12 +136,9 @@ import {
   runnerAccountHome,
   ISSUE_VM_MARKER,
   RUNNER_ACCOUNT_HOMES,
-  returnRunnerAgentCredentials,
+  removeRunnerSignIn,
   runnerAccountCache,
-  runnerAgentCredentials,
   codexAccountTurn,
-  onTmpfs,
-  writeReturnedCredentials,
   readRunnerJob,
   readRunnerJobInputs,
   type RunnerJobInputs,
@@ -864,16 +859,6 @@ function replaceOutputFile(
   }
 }
 
-function returnFiles(
-  options: { outputDirectory: string },
-  home: string,
-  executionId: string,
-  files: string,
-): void {
-  if (onTmpfs(home)) writeReturnedCredentials(home, executionId, files);
-  else replaceOutputFile(options, "credentials.json", files);
-}
-
 function createJournal(options: { outputDirectory: string }): number {
   const journalName = `.events-${randomUUID()}.tmp`;
   const journalPath = join(options.outputDirectory, journalName);
@@ -1290,7 +1275,7 @@ export async function executeRunnerCommand(
   }
   const binding = executionAccount(command);
   const route = binding?.account.route;
-  if (route && (!job.returnsSignIn || options.resume || options.preserveStalled))
+  if (route && (!job.managedSignIn || options.resume || options.preserveStalled))
     throw new Error("OpenRouter requires a fresh managed credential");
   if (
     !checks &&
@@ -1315,44 +1300,33 @@ export async function executeRunnerCommand(
   let temporary = options.openCodeExecution;
   const issueVm = existsSync(ISSUE_VM_MARKER);
   const issueOpenCode = !!temporary || (issueVm && binding?.agent === "opencode");
-  let credentialsReturned = false;
+  let signInRemoved = false;
   let exitPending = false;
   let codexTurn: ReturnType<typeof codexAccountTurn> | undefined;
-  const codexFailure = new Error("Codex sign-in return or cleanup could not be verified");
-  const handoffFailure = new Error("OpenCode sign-in return or cleanup could not be verified");
-
-  let placedOpenCode: string | null = null;
+  const codexFailure = new Error("Codex sign-in cleanup could not be verified");
+  const openCodeFailure = new Error("OpenCode sign-in cleanup could not be verified");
   let stopFollowing: (() => void) | undefined;
   const googlePlan = !!binding && usesGoogleAiPlan(home, binding.agent);
-  const returnCredentials = () => {
+  const removeSignIn = () => {
     stopFollowing?.();
     stopFollowing = undefined;
-    if (exitPending || credentialsReturned || !job.returnsSignIn || !binding) return;
-    credentialsReturned = true;
+    if (exitPending || signInRemoved || !job.managedSignIn || !binding) return;
+    signInRemoved = true;
+    const codex = !!codexTurn;
     try {
-      temporary?.clean();
-      if (!temporary && placedOpenCode !== null) collectOpenCodeCredential(home, placedOpenCode);
-      returnRunnerAgentCredentials(home, binding.agent, job.executionId, (files) => {
-        codexTurn?.renew(files);
-        if (temporary && placedOpenCode !== null)
-          refreshOpenCodeReturn(files, temporary.directory, placedOpenCode);
-        const returned = JSON.stringify(files);
-        if (issueOpenCode) {
-          if (!onTmpfs(home)) throw handoffFailure;
-          writeReturnedCredentials(home, job.executionId, returned, true);
-        } else returnFiles(options, home, job.executionId, returned);
-      });
-      temporary?.finish();
-      codexTurn?.close();
-      codexTurn = undefined;
-    } catch (error) {
-      if (codexTurn) throw codexFailure;
-      if (issueOpenCode) {
-        throw handoffFailure;
+      try {
+        removeRunnerSignIn(home, binding.agent, job.executionId);
+      } finally {
+        codexTurn?.close();
+        codexTurn = undefined;
+        temporary?.finish();
       }
+    } catch (error) {
+      if (codex) throw codexFailure;
+      if (issueOpenCode) throw openCodeFailure;
       journalCaught(
         error,
-        "runner-worker.returnCredentials",
+        "runner-worker.removeSignIn",
         "itemId" in command ? command.itemId : null,
       );
     }
@@ -1400,20 +1374,12 @@ export async function executeRunnerCommand(
     }
   }
   if (!checks) replaceOutputFile(options, "agent-state.txt", "starting");
-  // Invariant: Even a failed checkout returns credentials. Recover and verify any pending rotation first.
-  if (job.returnsSignIn && binding?.agent === "codex" && !provider) {
-    // Invariant: A retry can restore the original sign-in after a newer return was already written.
-    if (
-      runnerAgentCredentials(options.home).readReturned?.(binding.account, job.executionId) ||
-      lstatSync(join(options.outputDirectory, "credentials.json"), { throwIfNoEntry: false })
-    )
-      throw codexFailure;
+  if (job.managedSignIn && binding?.agent === "codex" && !provider)
     codexTurn = codexAccountTurn(
       home,
       job.executionId,
       !!(options.preserveStalled || options.resume),
     );
-  }
   const eventJournal = resumed ? appendJournal(options.outputDirectory) : createJournal(options);
   let journalSize = fstatSync(eventJournal).size;
   let activityOmitted = false;
@@ -1562,7 +1528,7 @@ export async function executeRunnerCommand(
       }
     }
     if (issueVm && (issueOpenCode || existsSync(join(options.home, RUNNER_ACCOUNT_HOMES)))) {
-      if (issueOpenCode && !job.returnsSignIn) throw new Error("Missing OpenCode sign-in return");
+      if (issueOpenCode && !job.managedSignIn) throw new Error("Missing OpenCode sign-in");
       temporary = await prepareOpenCodeExecution(options.home, job.executionId, issueOpenCode);
       if (temporary) options = { ...options, openCodeExecution: temporary };
     }
@@ -2116,18 +2082,19 @@ export async function executeRunnerCommand(
       phase("session_restore");
     }
     if (temporary && !temporary.hasRoom()) throw new Error(FULL);
-    if (!options.preserveStalled)
-      placedOpenCode = await placeOpenCodeCredential(
+    if (!options.preserveStalled) {
+      const placed = await placeOpenCodeCredential(
         home,
         binding.agent,
         () => migrateOpenCodeDatabase(openCodeProgram(), home, agentEnv),
         () => readOpenCodeVersion(openCodeProgram(), temporary ? agentEnv : undefined),
         temporary?.directory,
       );
-    if (placedOpenCode !== null || (googlePlan && !options.preserveStalled))
-      stopFollowing = followOpenCodeRenewals(home, temporary?.directory ?? home, (error) =>
-        journalCaught(error, "runner-worker.followOpenCodeRenewals", null),
-      );
+      if (placed !== null || googlePlan)
+        stopFollowing = followOpenCodeRenewals(home, temporary?.directory ?? home, (error) =>
+          journalCaught(error, "runner-worker.followOpenCodeRenewals", null),
+        );
+    }
 
     const toolCalls = new Map<string, { askTeam: boolean }>();
     const waits = agentWaitTracker(emit);
@@ -3421,7 +3388,7 @@ export async function executeRunnerCommand(
       command.type === "run" && command.githubRead ? redactGitHubTokens(serialized) : serialized;
     if (Buffer.byteLength(redacted) > 1_048_576)
       throw new Error("Runner result exceeds size limit");
-    returnCredentials();
+    removeSignIn();
     finishResult(redacted);
     return result;
   } catch (error) {
@@ -3430,7 +3397,7 @@ export async function executeRunnerCommand(
       throw error;
     }
     if (exitPending || error === codexFailure) throw codexFailure;
-    if (error === handoffFailure) throw handoffFailure;
+    if (error === openCodeFailure) throw openCodeFailure;
     const full =
       issueOpenCode &&
       (storageFull(error) ||
@@ -3464,11 +3431,11 @@ export async function executeRunnerCommand(
         agentExited: true,
       },
     };
-    returnCredentials();
+    removeSignIn();
     finishResult(JSON.stringify(result));
     return result;
   } finally {
-    returnCredentials();
+    removeSignIn();
     githubRead?.close();
     previewStart.abort();
     await (await preview)?.stop("run_ended");
@@ -3625,7 +3592,7 @@ export async function runRunnerWorker(options: {
       !held ||
       !sameProvider(provider, held) ||
       !isAbsolute(installed.command) ||
-      job.returnsSignIn
+      job.managedSignIn
     )
       signInError = "This runner cannot receive sign-in credentials for plugin agents yet.";
     else if (
@@ -3638,8 +3605,8 @@ export async function runRunnerWorker(options: {
         }),
       )
     )
-      signInError = "Plugin agent sign-in unavailable. Sign in again.";
-  } else if (binding && !job.returnsSignIn) {
+      signInError = "Agent sign-in unavailable. Sign in again.";
+  } else if (binding && !job.managedSignIn) {
     signInError = missingSignIn;
   }
   if (signInError && job.command.type !== "checks")

@@ -9,7 +9,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentAccessProfile } from "../src/acp";
-import { runnerAccessFiles } from "../src/agent-auth";
+import { runnerSignIn } from "../src/agent-auth";
 import { fakeCodexOAuth, fakeGoogleOAuth, fakeOpencodeConsole } from "../src/agent-auth/fake";
 import { startInstalledPlugins } from "../src/plugin-packages";
 import { agentSignIn, type AgentProvider } from "../src/plugins";
@@ -83,7 +83,7 @@ test("a device sign-in made with the bundled copy renews with the package, and b
       saved = await device(provider).refresh(saved);
       seen.push(stored().refresh_token);
       const files = device(provider).runnerFiles(saved);
-      expect(files).toEqual(runnerAccessFiles([bundled], "codex", JSON.stringify(saved.files)));
+      expect(files).toEqual(runnerSignIn([bundled], "codex", JSON.stringify(saved.files)).files);
       expect(JSON.stringify(files.map(({ data }) => atob(data)))).not.toContain("refresh-secret");
     }
     expect(new Set(seen).size).toBe(4);
@@ -113,7 +113,7 @@ test("an OpenCode device sign-in made with the bundled copy renews with the pack
       saved = { files: next.files.map((file) => ({ ...file })), expiresAt: next.expiresAt };
       seen.add(JSON.parse(atob(saved.files[0]!.data)).refresh);
       expect(method.runnerFiles(saved)).toEqual(
-        runnerAccessFiles(providers.slice(1), "opencode", JSON.stringify(saved.files)),
+        runnerSignIn(providers.slice(1), "opencode", JSON.stringify(saved.files)).files,
       );
     }
     expect(seen.size).toBe(4);

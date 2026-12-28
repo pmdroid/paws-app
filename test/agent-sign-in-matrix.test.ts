@@ -20,7 +20,7 @@ import {
 import {
   openRunnerAccountHome,
   onTmpfs,
-  returnRunnerAgentCredentials,
+  removeRunnerSignIn,
   runnerAgentCredentials,
   runnerSignInsLeft,
 } from "../src/runner-execution";
@@ -59,7 +59,12 @@ const codexAuth = encode({
   tokens: { access_token: jwt, id_token: "id", refresh_token: REFRESH, account_id: "a" },
 });
 const grokAuth = encode({ key: ACCESS, refresh_token: REFRESH, user_id: "u", email: "e@x.io" });
-const opencodeAuth = encode({ type: "oauth", access: ACCESS, refresh: REFRESH, expires: NOW });
+const opencodeAuth = encode({
+  type: "oauth",
+  access: ACCESS,
+  refresh: REFRESH,
+  expires: NOW + 3_600_000,
+});
 
 const SIGN_INS: Record<
   RunnerCodingAgent,
@@ -357,11 +362,9 @@ describePglite((connect) => {
           expect(env, cell).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: `sk-ant-oat01-${ACCESS}` });
         else expect(env, cell).toEqual({});
 
-        const returned: string[] = [];
-        returnRunnerAgentCredentials(home, agent, "01J0000000000000000000EXE1", (files) =>
-          returned.push(...files.map((file) => Buffer.from(file.data, "base64").toString())),
-        );
-        if (mode === "central") expect(returned.join(), cell).not.toContain(REFRESH);
+        removeRunnerSignIn(home, agent, "01J0000000000000000000EXE1");
+        expect(runnerSignInsLeft(agentHome), cell).toEqual([]);
+        store.write(account, agent, delivered);
         store.remove(account, agent);
         expect(runnerSignInsLeft(agentHome), cell).toEqual([]);
         if (row === 0 && existsSync("/dev/shm") && onTmpfs("/dev/shm")) {

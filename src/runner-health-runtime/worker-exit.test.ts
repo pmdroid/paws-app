@@ -35,7 +35,7 @@ async function fixture(broker: RunnerBrokerClient) {
   chmodSync(root, 0o700);
   const clock = { now: Date.now() };
   const command = helper(clock.now);
-  const returned: { commandId: string; executionId: string }[] = [];
+  const released: string[] = [];
   const lease = { unreachable: false };
   const runtime = await openRunnerHealthRuntime({
     root,
@@ -70,9 +70,10 @@ async function fixture(broker: RunnerBrokerClient) {
       async heartbeat() {
         throw new Error("Helpers do not use run heartbeats");
       },
-      carriesCredential: (id) => id === command.id && returned.length === 0,
-      returnCredentials(commandId, executionId) {
-        returned.push({ commandId, executionId });
+      carriesCredential: (id) => id === command.id && released.length === 0,
+      async prepareCredentials() {},
+      releaseCredentials(commandId) {
+        released.push(commandId);
       },
     },
     spool: { root: join(root, "spool"), runnerUid: process.getuid!() },
@@ -87,7 +88,7 @@ async function fixture(broker: RunnerBrokerClient) {
     clock,
     command,
     lease,
-    returned,
+    released,
     async close() {
       await runtime.stop();
       rmSync(root, { recursive: true, force: true });
@@ -120,9 +121,7 @@ for (const reachable of [true, false])
       await harness.runtime.tick();
       expect(harness.runtime.status().conversations).toEqual([]);
       expect(stopped).toEqual([held!.executionId]);
-      expect(harness.returned).toEqual([
-        { commandId: harness.command.id, executionId: held!.executionId },
-      ]);
+      expect(harness.released).toEqual([harness.command.id]);
     } finally {
       await harness.close();
     }
@@ -148,9 +147,7 @@ test("an interrupted helper returns its credentials and retries a stop that fail
     await harness.runtime.tick().catch(() => undefined);
     expect(harness.runtime.status().conversations).toEqual([]);
     expect(stops).toEqual([held!.executionId, held!.executionId]);
-    expect(harness.returned).toEqual([
-      { commandId: harness.command.id, executionId: held!.executionId },
-    ]);
+    expect(harness.released).toEqual([harness.command.id]);
   } finally {
     await harness.close();
   }

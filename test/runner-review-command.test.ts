@@ -141,7 +141,7 @@ esac
   chmodSync(cli, 0o755);
   const job: RunnerJob = {
     executionId: "01J00000000000000000000009",
-    ...(input.managed ? { returnsSignIn: true as const } : {}),
+    ...(input.managed ? { managedSignIn: true as const } : {}),
     command: {
       type: "review",
       id: "review-cmd",

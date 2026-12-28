@@ -100,7 +100,6 @@ export async function startVm(input: {
     ...input.paws,
     sampleHost: () => ({ ...sample(), ...release }),
     agentCredentials: runnerAgentCredentials(home, true),
-    credentialStore: privateFolder(join(memory, "sign-ins")),
     memorySignIns: () => true,
   });
   const paired = await daemon.enroll(`paws-vm-${id.toLowerCase()}`, input.token);

@@ -2,16 +2,16 @@ export class RunnerWorkFencedError extends Error {
   override readonly name = "RunnerWorkFencedError";
 }
 
-export const PLUGIN_SIGN_IN = "Plugin agent sign-in unavailable. Sign in again.";
-export const PLUGIN_RETRY = "Plugin credential refresh unavailable. Retry the run.";
+export const SIGN_IN_REFUSED = "Agent sign-in unavailable. Sign in again.";
+export const SIGN_IN_RETRY = "Agent sign-in could not be renewed. Retry the run.";
 export class ProviderSignInRefused extends RunnerWorkFencedError {
   constructor() {
-    super(PLUGIN_SIGN_IN);
+    super(SIGN_IN_REFUSED);
   }
 }
 export class ProviderRefreshUnavailable extends Error {
   constructor() {
-    super(PLUGIN_RETRY);
+    super(SIGN_IN_RETRY);
   }
 }
 

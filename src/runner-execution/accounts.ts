@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import { journalCaught } from "../journal";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -21,14 +20,12 @@ import {
   statfsSync,
   symlinkSync,
   unlinkSync,
-  writeFileSync,
   writeSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import {
   externalProvider,
-  accessCredentialExpiry,
   RUNNER_AGENT_CREDENTIAL_FILES,
   PROVIDER_ACCESS_FILE,
   providerAccess,
@@ -41,10 +38,8 @@ import {
   RunnerAccountSchema,
   runnerAccountAgentUnsupported,
   runnerCommandAccount,
-  rotatingRunnerCredential,
   type RunnerCommand,
   type RunnerAccount,
-  type RunnerAgentCredentialFiles,
   type RunnerAgentCredentialStore,
   type RunnerCodingAgent,
 } from "../runner-protocol";
@@ -68,8 +63,6 @@ const DISK_FOLDERS = [
   ".codex/sessions",
   ".codex/log",
 ] as const;
-const RETURNED = ".paws-returned";
-const RETURN_LIMIT = 2_097_152;
 const TMPFS_MAGIC = 0x01021994;
 
 const HOME_FOLDERS = [
@@ -256,32 +249,6 @@ function movedToDisk(home: string, folder: string): boolean {
   );
 }
 
-export function writeReturnedCredentials(
-  home: string,
-  executionId: string,
-  files: string,
-  verify = false,
-) {
-  const folder = join(home, RETURNED);
-  const target = join(folder, ExecutionIdSchema.parse(executionId));
-  withCredentialPath(folder, (entry) => mkdirSync(entry, { recursive: true, mode: 0o700 }), false);
-  withCredentialPath(
-    target,
-    (entry) => {
-      const temporary = `${entry}.${randomUUID()}.tmp`;
-      try {
-        writeFileSync(temporary, files, { mode: 0o600, flag: "wx" });
-        renameSync(temporary, entry);
-      } finally {
-        rmSync(temporary, { force: true });
-      }
-    },
-    false,
-  );
-  if (verify && readCredentialFile(target, RETURN_LIMIT)?.toString() !== files)
-    throw new RunnerAccountHomeError("Unverified sign-in return");
-}
-
 function writerStopped(name: string, home: string): boolean {
   const pid = Number(/\.(\d+)-[0-9a-f-]{36}\.tmp$/.exec(name)?.[1]);
   if (!pid) return activeExecutions(home).length === 0;
@@ -317,8 +284,6 @@ export function runnerSignInsLeft(agentHome: string) {
         else left.push(`${entry.name}/${dirname(path)}/${staged.name}`);
       }
     }
-    for (const returned of entries(join(home, RETURNED)))
-      left.push(`${entry.name}/${RETURNED}/${returned.name}`);
   }
   return left;
 }
@@ -335,17 +300,6 @@ export function runnerAgentCredentials(
   ): void;
   removeProvider(account: RunnerAccount, provider: ProviderCapability): void;
 } {
-  const files = (account: RunnerAccount, agent: RunnerCodingAgent) =>
-    RUNNER_AGENT_CREDENTIAL_FILES[agent].map((path) => ({
-      path,
-      target: join(runnerAccountHome(agentHome, account), path),
-    }));
-  function clearSignIn(account: RunnerAccount, agent: RunnerCodingAgent) {
-    for (const { path, target } of files(account, agent))
-      if (path !== claudeCredentials.state) withCredentialPath(target, unlinkSync);
-  }
-  const returnedPath = (account: RunnerAccount, executionId: string) =>
-    join(runnerAccountHome(agentHome, account), RETURNED, ExecutionIdSchema.parse(executionId));
   return {
     writeProvider(account, policy, received, now) {
       const access = providerAccess(policy, received, now);
@@ -434,66 +388,59 @@ export function runnerAgentCredentials(
         );
       }
     },
-    validate: (agent, payload) => runnerCredentialProfile(agent).validate(payload),
-    hasHome: (account) => present(runnerAccountHome(agentHome, account)),
     busy: (account) => activeExecutions(runnerAccountHome(agentHome, account)).length > 0,
-    readReturned: (account, executionId) =>
-      readCredentialFile(returnedPath(account, executionId), RETURN_LIMIT),
-    dropReturned: (account, executionId) => {
-      withCredentialPath(returnedPath(account, executionId), unlinkSync);
-    },
-    leased(account, agent) {
-      const path = runnerCredentialProfile(agent).profile.stored;
-      const data = readCredentialFile(join(runnerAccountHome(agentHome, account), path))?.toString(
-        "base64",
-      );
-      return !!data && accessCredentialExpiry([{ path, data }]) !== null;
-    },
-    clearSignIn,
     remove(account, agent) {
       const home = runnerAccountHome(agentHome, account);
       if (agent === "codex" && !activeExecutions(home).length) retireCodexTurns(home);
-      clearSignIn(account, agent);
-      withCredentialPath(join(runnerAccountHome(agentHome, account), RETURNED), (entry) =>
-        rmSync(entry, { recursive: true, force: true }),
-      );
+      for (const path of RUNNER_AGENT_CREDENTIAL_FILES[agent])
+        if (path !== claudeCredentials.state) withCredentialPath(join(home, path), unlinkSync);
+    },
+    /* Why: A runner that restarts no longer knows which turns had a sign-in. */
+    removeIdle(keep) {
+      const root = join(agentHome, RUNNER_ACCOUNT_HOMES);
+      const names = withCredentialPath(root + "/.", (dir) => readdirSync(dir)) ?? [];
+      for (const name of names) {
+        if (keep.has(name) || !RunnerAccountSchema.shape.bindingId.safeParse(name).success)
+          continue;
+        const home = join(root, name);
+        try {
+          if (activeExecutions(home).length) continue;
+          for (const path of SIGN_IN_FILES) withCredentialPath(join(home, path), unlinkSync);
+          retireCodexTurns(home);
+        } catch (error) {
+          journalCaught(error, "accounts.removeIdle", null);
+        }
+      }
     },
   };
 }
 
-export function returnRunnerAgentCredentials(
+/* Invariant: Turns of one account share its files. The last one removes them. */
+export function removeRunnerSignIn(
   home: string,
   agent: RunnerCodingAgent,
   executionId: string,
-  publish: (files: RunnerAgentCredentialFiles) => void,
-  signingIn = false,
 ): void {
-  const { files, profile, validate } = runnerCredentialProfile(agent);
-  const claude = profile.id === claudeCredentials.id ? profile : undefined;
-  const oauth = claude && withCredentialPath(join(home, claude.oauth), present);
-  if (!signingIn && oauth) return;
-  const read: RunnerAgentCredentialFiles = [];
-  const raw = new Map<string, Buffer>();
-  for (const path of files) {
-    if (oauth && (path === claude.stored || path === claude.key)) continue;
-    let data = readCredentialFile(join(home, path));
-    if (data && path !== claude?.state) raw.set(path, data);
-    if (data && path === claude?.state) data = claude.stateForReturn(data);
-    if (data) read.push({ path, data: data.toString("base64") });
-  }
-  validate(read);
-  publish(read);
   if (activeExecutions(home, executionId).length > 0) return;
-  for (const path of raw.keys()) withCredentialPath(join(home, path), unlinkSync);
+  const removed = new Map<string, Buffer>();
+  for (const path of runnerCredentialProfile(agent).files) {
+    if (path === claudeCredentials.state) continue;
+    const target = join(home, path);
+    let data: Buffer | null = null;
+    try {
+      data = readCredentialFile(target);
+    } catch (error) {
+      journalCaught(error, "accounts.removeRunnerSignIn", null, "an unsafe file isn't kept");
+    }
+    if (withCredentialPath(target, (entry) => (unlinkSync(entry), true)) && data)
+      removed.set(path, data);
+  }
   if (activeExecutions(home, executionId).length === 0) return;
-  for (const [path, data] of raw)
+  for (const [path, data] of removed)
     withCredentialPath(
       join(home, path),
       (entry) => {
-        if (present(entry)) return;
-        const temporary = `${entry}.${randomUUID()}.tmp`;
-        writeFileSync(temporary, data, { mode: 0o600, flag: "wx" });
-        renameSync(temporary, entry);
+        if (!present(entry)) writePrivateFile(entry, data);
       },
       false,
     );
@@ -866,7 +813,6 @@ function codexTurnLocation(home: string) {
   return { parent, prefix };
 }
 
-// Invariant: Only final removal can retire turns. A paused handoff still needs its in-memory copy.
 function retireCodexTurns(home: string) {
   if (!present(home)) return;
   const { parent, prefix } = codexTurnLocation(home);
@@ -913,91 +859,22 @@ export function codexAccountTurn(home: string, executionId: string, recovery = f
       if (readlinkSync(entry) !== source) throw invalid;
       return false;
     });
-  const observed = join(root, "observed");
-  const saved = join(observed, path);
-  for (const folder of [observed, dirname(saved)]) {
-    if (!present(folder)) mkdirSync(folder, { mode: 0o700 });
-    check(folder);
-  }
-  const raw = (data: Buffer) => ({ path, data: data.toString("base64") });
-  function decoded(data: string) {
-    try {
-      return JSON.parse(Buffer.from(data, "base64").toString());
-    } catch {
-      // Security: Parsing errors can include credential bytes.
-      throw invalid;
-    }
-  }
-  function observe(files: RunnerAgentCredentialFiles, remember = false) {
-    const earlier = readCredentialFile(saved);
-    if (!replaced() && !earlier) return;
-    if (files.length !== 1) throw invalid;
-    if (files[0]?.path === ".paws/api-key.json") {
-      const value = decoded(files[0].data);
-      if (
-        earlier ||
-        value?.kind !== "api_key" ||
-        value.agent !== "codex" ||
-        typeof value.key !== "string" ||
-        !/^\S{1,512}$/.test(value.key)
-      )
-        throw invalid;
-      return;
-    }
-    const baseline = rotatingRunnerCredential(files);
-    if (!baseline) {
-      if (earlier || accessCredentialExpiry(files) === null) throw invalid;
-      if (remember)
-        withCredentialPath(
-          target,
-          (entry) => {
-            const link = entry + "." + randomUUID();
-            symlinkSync(source, link);
-            renameSync(link, entry);
-          },
-          false,
-        );
-      return;
-    }
-    if (baseline.agent !== "codex" || !baseline.access || baseline.issuedAt === null) throw invalid;
-    let latest = baseline.issuedAt;
-    let selected = files[0]!;
-    const replacement = replaced() ? readCredentialFile(target) : null;
-    for (const data of [earlier, replacement]) {
-      if (!data) continue;
-      const candidate = raw(data);
-      const next = rotatingRunnerCredential([candidate]);
-      if (
-        !next?.access ||
-        next.issuedAt === null ||
-        (baseline.deviceAccount && baseline.deviceAccount !== next.deviceAccount)
-      )
-        throw invalid;
-      if (
-        next.issuedAt === latest &&
-        !isDeepStrictEqual(decoded(selected.data), decoded(candidate.data))
-      )
-        throw invalid;
-      if (next.issuedAt <= latest) continue;
-      latest = next.issuedAt;
-      selected = candidate;
-      if (remember && data === replacement)
-        withCredentialPath(saved, (entry) => writePrivateFile(entry, data), false);
-    }
-    files.splice(0, files.length, selected);
-  }
   return {
     directory: turnDirectory,
+    /* Why: Paws renews the file in the account home. A turn whose own copy replaced the link would miss that. */
     remember(mask: (folder: string) => void) {
-      if (present(saved)) mask(observed);
       if (!replaced()) return;
       mask(root);
-      const current = readCredentialFile(source);
-      if (current) observe([raw(current)], true);
-      else if (!readCredentialFile(join(home, ".paws/api-key.json"))) throw invalid;
-    },
-    renew(files: RunnerAgentCredentialFiles) {
-      observe(files);
+      if (!present(source)) return;
+      withCredentialPath(
+        target,
+        (entry) => {
+          const link = `${entry}.${randomUUID()}`;
+          symlinkSync(source, link);
+          renameSync(link, entry);
+        },
+        false,
+      );
     },
     close: () => rmSync(root, { recursive: true, force: true }),
   };

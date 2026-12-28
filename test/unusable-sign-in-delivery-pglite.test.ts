@@ -26,6 +26,7 @@ import {
   withoutForeignKeys,
   type PgliteTestDb,
 } from "./pglite-fixtures";
+import { ownAgents } from "./plugin-sources";
 import { signInRunnerAccount } from "./runner-account-home";
 import { seedRunner } from "./runner-rows";
 
@@ -40,6 +41,10 @@ afterEach(async () => {
 const files = (data: string) => [
   { path: ".codex/auth.json", data: Buffer.from(data).toString("base64") },
 ];
+const signedIn = (access: string) =>
+  JSON.stringify({ tokens: { access_token: codexAccess(access), refresh_token: "" } });
+const codexAccess = (name: string) =>
+  `e30.${Buffer.from(JSON.stringify({ exp: NOW / 1000 + 3600 })).toString("base64url")}.${name}`;
 const sign = (command: RunnerCommand) => runnerCommandEnvelope(command);
 const common = (id: string) => ({
   id,
@@ -129,14 +134,15 @@ describePglite((connect) => {
         );
       return { accountId: id, bindingId: `binding-${label}` };
     };
-    const first = await account("first", '{"token":"first"}', false);
-    const second = await account("second", '{"token":"second"}', false);
+    const first = await account("first", signedIn("first"), false);
+    const second = await account("second", signedIn("second"), false);
     const unusable = await account("unusable", "{}", true);
 
     const work = createRunnerWork({
       store: db,
       eventKey: randomBytes(32),
       secretsDir,
+      agents: ownAgents(),
       now: () => NOW,
     });
     const credentials = (runnerId: string, envelopes: RunnerCommandEnvelope[]) =>
@@ -177,8 +183,9 @@ describePglite((connect) => {
           continue;
         }
         expect(envelope.credential?.version).toBe(1);
-        const token = owner === first ? "first" : "second";
-        expect(envelope.credential!.files).toEqual(files(`{"token":"${token}"}`));
+        expect(envelope.credential!.files).toEqual(
+          files(signedIn(owner === first ? "first" : "second")),
+        );
       }
     };
 

@@ -201,13 +201,7 @@ test("a commands.db made by the old bootstrap opens, keeps its rows and prunes",
   });
   const db = openDatabase(join(root, "commands.db"));
   try {
-    const added = definitions(db).filter((line) => !before.includes(line));
-    expect(definitions(db).filter((line) => before.includes(line))).toEqual(before);
-    expect(added).toEqual([
-      expect.stringMatching(/^CREATE TABLE agent_credential /),
-      expect.stringMatching(/^CREATE TABLE credential_return_hold /),
-      expect.stringMatching(/^CREATE TABLE superseded_return /),
-    ]);
+    expect(definitions(db)).toEqual(before);
     expect(await daemon.pruneRetired()).toBe(5);
     const q = drizzle(db);
     expect(q.select().from(commandSchema.commandReceipt).all()).toEqual([

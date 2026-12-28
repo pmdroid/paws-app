@@ -7,18 +7,16 @@ import {
 import { providerCredentialSteps } from "./provider-credential";
 import { resolveProviderLaunch, type ProviderPilot } from "./provider";
 import type { AgentProvider } from "../plugins";
-import { legacySignInMethod, runnerAccessFiles } from "../agent-auth";
-import { randomUUID } from "node:crypto";
+import { expireSignInSteps, runnerSignIn } from "../agent-auth";
+import { setTimeout as delay } from "node:timers/promises";
 import type { z } from "zod";
 import { CODE_CHANGES_ONLY, repositoryIdOf, RunnerBlockedError, RunnerCapacityWait } from "../core";
 import { RunnerWorkFencedError } from "./failure";
 import { blockingIssuesSteps } from "../intake";
 import {
-  readAgentAuthSteps,
+  agentAuthFailureSteps,
   recordPreviewSteps,
-  liveAccountBindingSteps,
   activeAccountRunnerWorkSteps,
-  setAgentCredentialRefreshLeaseSteps,
   extendStalledRunnerWorkSteps,
   acknowledgeRunnerCommandSteps,
   assignRunnerWorkSteps,
@@ -98,11 +96,7 @@ import {
   runnerSignInsOnDiskSteps,
   latestModelCatalogRowSteps,
 } from "../db";
-import {
-  agentCredentialAuth,
-  readAgentCredentialSteps,
-  writeAgentCredentialSteps,
-} from "../credentials";
+import { readAgentCredentialSteps } from "../credentials";
 import { journal, journalCaught } from "../journal";
 import {
   externalProvider,
@@ -132,22 +126,15 @@ import {
   type RunnerAgentCredential,
   type RunnerCommandEnvelope,
   withoutJournalTime,
-  rotatingRunnerCredential,
-  fixedRunnerSignIn,
   MINIMUM_RUNNER_VERSION,
   runnerReleaseAtLeast,
-  RUNNER_CREDENTIAL_REFRESH_MS,
   ProviderSignInRefused,
   ProviderRefreshUnavailable,
   RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS,
-  RunnerAgentCredentialFilesSchema,
-  RUNNER_AGENT_CREDENTIAL_FILES,
   type RunnerCredentialRefreshRequestSchema,
-  type RunnerCredentialRefreshReturnSchema,
   catalogModelId,
   RunnerHealthResultSchema,
   runnerCommandAccount,
-  type RunnerAgentCredentialFiles,
   RUNNER_CHECKPOINT_LIMIT_MS,
   RUNNER_WAKE_EVENT_TYPES,
 } from "../runner-protocol";
@@ -164,14 +151,11 @@ import {
   type StoredRunnerEvent,
 } from "./events";
 
-function assertAgentFiles(agent: string, files: RunnerAgentCredentialFiles) {
-  if (
-    !legacyAgent(agent) ||
-    !files.length ||
-    (agent === "codex" && files.length !== 1) ||
-    files.some(({ path }) => !RUNNER_AGENT_CREDENTIAL_FILES[agent].includes(path))
-  )
-    throw new RunnerWorkFencedError();
+// Why: The agents of a runner ask again this long before their access ends, the same time at which Paws renews it.
+const SIGN_IN_RENEWAL_MS = 600_000;
+
+function signInLasts(signIn: { expiresAt: number | null }, now: number, margin = 60_000) {
+  return signIn.expiresAt === null || signIn.expiresAt > now + margin;
 }
 
 export { RunnerEventSchema, type RunnerEvent } from "../runner-protocol";
@@ -190,6 +174,8 @@ export const STOP_CHECKPOINT_WINDOW_MS = RUNNER_CHECKPOINT_LIMIT_MS + 30_000;
 
 export function createRunnerWork(options: {
   providerPilot?: ProviderPilot;
+  /* Invariant: Only Paws renews a sign-in. It does so shortly before the access ends, and at most once at a time. */
+  renewSignIn?: (accountId: string) => Promise<unknown>;
   /* Why: Paws' own agents. Work on a sign-in of an agent that isn't here waits. */
   agents?: readonly AgentProvider[];
   store: Db;
@@ -459,7 +445,7 @@ export function createRunnerWork(options: {
     const envelope = runnerCommandEnvelope(command);
     if (!externalProvider(command))
       yield* q.transaction((savepoint) => recordCommandAccountSteps(savepoint, command, now()));
-    const admission = yield* workAdmissionSteps(q, command, now());
+    const admission = yield* workAdmissionSteps(q, command);
     if (admission === null)
       throw new RunnerWorkFencedError("The selected coding agent or sign-in changed.");
     yield* insertRunnerCommandSteps(q, {
@@ -676,7 +662,6 @@ export function createRunnerWork(options: {
         const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
         if (
           !stored?.blob ||
-          stored.refreshLease ||
           stored.agent !== command.provider.providerId ||
           (afterVersion !== undefined && afterVersion > stored.version)
         )
@@ -697,7 +682,7 @@ export function createRunnerWork(options: {
     if (first.state !== "renew") return first;
     // Why: Only command preparation can wait for vendor I/O. Poll also carries unrelated work.
     if (expected !== undefined) return { state: "wait" as const };
-    // Invariant: Agent auth owns the refresh lease. Recheck the command and version after network I/O.
+    // Invariant: Agent auth alone renews a sign-in. Recheck the command and version after network I/O.
     let refreshed: boolean;
     try {
       const signal = AbortSignal.timeout(RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS);
@@ -713,6 +698,58 @@ export function createRunnerWork(options: {
     if (next.state === "renew" || (next.state === "ready" && next.version <= first.version))
       throw new ProviderRefreshUnavailable();
     return next;
+  }
+  async function renewSignIn(accountId: string) {
+    try {
+      const late = delay(RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS, undefined, { ref: false });
+      await Promise.race([options.renewSignIn?.(accountId), late]);
+    } catch (error) {
+      journalCaught(error, "runner-work.renew-sign-in", null);
+    }
+  }
+  async function ownCredential(
+    runnerId: string,
+    agent: string,
+    { accountId, commandId, afterVersion }: z.infer<typeof RunnerCredentialRefreshRequestSchema>,
+  ) {
+    const { secretsDir } = options;
+    if (!secretsDir) throw new RunnerWorkFencedError();
+    const read = () =>
+      store.transaction(function* (q) {
+        yield* runnerSteps(q, runnerId);
+        const route = yield* runnerAccountRouteSteps(q, accountId);
+        const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
+        const at = now();
+        if (
+          route?.agent !== agent ||
+          !stored?.blob ||
+          stored.agent !== agent ||
+          !(yield* activeAccountRunnerWorkSteps(q, runnerId, accountId, at, commandId)) ||
+          (yield* runnerSignInsOnDiskSteps(q, runnerId))
+        )
+          throw new RunnerWorkFencedError();
+        const { version } = stored;
+        const signIn = runnerSignIn(ownAgents, agent, stored.blob, route.method);
+        const lasts = signInLasts(signIn, at);
+        if (lasts && (afterVersion === undefined || version > afterVersion))
+          return { state: "ready" as const, version, files: signIn.files };
+        if (!signIn.renewable) {
+          if (lasts) return { state: "wait" as const };
+          yield* expireSignInSteps(q, accountId, version);
+          return { state: "refused" as const };
+        }
+        if (signInLasts(signIn, at, SIGN_IN_RENEWAL_MS)) return { state: "wait" as const };
+        const refused = !lasts && (yield* agentAuthFailureSteps(q, accountId)) !== null;
+        return { state: "renew" as const, refused };
+      });
+    let answer = await read();
+    if (answer.state === "renew") {
+      await renewSignIn(accountId);
+      answer = await read();
+    }
+    if (answer.state === "refused" || (answer.state === "renew" && answer.refused))
+      throw new ProviderSignInRefused();
+    return answer.state === "renew" ? { state: "wait" as const } : answer;
   }
   const api = {
     identity(runnerId: string) {
@@ -857,12 +894,9 @@ export function createRunnerWork(options: {
         if (result?.state === "wait" && command.provider?.runnerIntegrationId !== "plugin")
           waiting.add(command.id);
       }
-      return store.transaction(function* (q) {
+      const renewing = new Set<string>();
+      const ready = await store.transaction(function* (q) {
         const onDisk = yield* runnerSignInsOnDiskSteps(q, runnerId);
-        const supportsRefresh = runnerReleaseAtLeast(
-          yield* runnerHostVersionSteps(q, runnerId),
-          MINIMUM_RUNNER_VERSION,
-        );
         const sent: RunnerCommandEnvelope[] = [];
         for (const envelope of envelopes) {
           const command = envelope.payload;
@@ -891,39 +925,29 @@ export function createRunnerWork(options: {
           const stored = named
             ? yield* readAgentCredentialSteps(q, secretsDir, named.account.accountId)
             : null;
-          if (stored?.refreshLease) continue;
-          const central =
-            named &&
-            named.agent !== "claude" &&
-            (yield* readAgentAuthSteps(q, named.account.accountId));
           if (!named || stored?.agent !== named.agent || stored.blob === null) {
             if (!q.workspaceAgents || !named || !("runId" in command)) sent.push(envelope);
             continue;
           }
+          const { accountId } = named.account;
           let credential: RunnerAgentCredential;
           try {
-            // Why: A replacement key can outlive the previous device session's auth row.
-            const files =
-              central && RunnerAgentCredentialFilesSchema.parse(JSON.parse(stored.blob));
-            const needsAccess =
-              files && !(files.length === 1 && agentCredentialAuth(files) === "api_key");
-            const blob = needsAccess
-              ? JSON.stringify(
-                  runnerAccessFiles(ownAgents, stored.agent, stored.blob, route?.method),
-                )
-              : stored.blob;
-            if (
-              !supportsRefresh &&
-              rotatingRunnerCredential(RunnerAgentCredentialFilesSchema.parse(JSON.parse(blob)))
-            )
+            const signIn = runnerSignIn(ownAgents, stored.agent, stored.blob, route?.method);
+            if (!signInLasts(signIn, now())) {
+              if (signIn.renewable) {
+                renewing.add(accountId);
+                continue;
+              }
+              yield* expireSignInSteps(q, accountId, stored.version);
+              if (!("runId" in command)) sent.push(envelope);
               continue;
+            }
             credential = RunnerAgentCredentialSchema.required().parse({
               version: stored.version,
-              files: JSON.parse(blob),
+              files: signIn.files,
             });
           } catch (error) {
             if (q.workspaceAgents && "runId" in command) continue;
-            const accountId = named.account.accountId;
             const last = undeliveredSignInAt.get(accountId);
             if (last === undefined || now() - last >= UNDELIVERED_SIGN_IN_EVERY_MS) {
               undeliveredSignInAt.set(accountId, now());
@@ -938,200 +962,22 @@ export function createRunnerWork(options: {
         }
         return sent;
       });
-    },
-    currentCredential(runnerId: string, accountId: string) {
-      const { secretsDir } = options;
-      if (!secretsDir) throw new Error("Stored agent sign-ins are unavailable");
-      return store.transaction(function* (q) {
-        const runner = yield* runnerSteps(q, runnerId);
-        const account = yield* getAgentAccountSteps(q, runner.workspaceId, accountId);
-        if (!(yield* activeAccountRunnerWorkSteps(q, runnerId, accountId, now())))
-          throw new RunnerWorkFencedError();
-        if (
-          !legacyAgent(account.agent) ||
-          account.agent === "claude" ||
-          !(yield* readAgentAuthSteps(q, accountId))
-        )
-          throw new RunnerWorkFencedError();
-        if (yield* runnerSignInsOnDiskSteps(q, runnerId)) throw new RunnerWorkFencedError();
-        const route = yield* runnerAccountRouteSteps(q, accountId);
-        if (route?.agent !== account.agent) throw new RunnerWorkFencedError();
-        const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId);
-        if (!stored?.blob || stored.agent !== route.agent || stored.refreshLease)
-          throw new RunnerWorkFencedError();
-        return {
-          version: stored.version,
-          files: runnerAccessFiles(ownAgents, stored.agent, stored.blob, route.method),
-        };
-      });
+      // Why: A poll also carries unrelated work, so it can't wait for the provider. The next one brings the held command.
+      for (const accountId of renewing) void renewSignIn(accountId);
+      return ready;
     },
     async refreshCredential(
       runnerId: string,
       input: z.infer<typeof RunnerCredentialRefreshRequestSchema>,
     ) {
-      const { secretsDir } = options;
-      if (!secretsDir) throw new RunnerWorkFencedError();
+      const { accountId, commandId, afterVersion } = input;
       const agent = await store.run(function* (q) {
         const runner = yield* runnerSteps(q, runnerId);
-        return (yield* getAgentAccountSteps(q, runner.workspaceId, input.accountId)).agent;
+        return (yield* getAgentAccountSteps(q, runner.workspaceId, accountId)).agent;
       });
-      if (!legacyAgent(agent))
-        return pluginCredential(runnerId, input.accountId, input.commandId, input.afterVersion);
-      return store.transaction(function* (q) {
-        const { accountId, commandId, afterVersion } = input;
-        yield* runnerSteps(q, runnerId);
-        const route = yield* runnerAccountRouteSteps(q, accountId);
-        if (route?.agent !== agent) throw new RunnerWorkFencedError();
-        const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
-        const at = now();
-        if (
-          !stored?.blob ||
-          !(yield* activeAccountRunnerWorkSteps(q, runnerId, accountId, at, commandId)) ||
-          (yield* runnerSignInsOnDiskSteps(q, runnerId)) ||
-          (stored.agent === "codex" && (yield* readAgentAuthSteps(q, accountId)))
-        )
-          throw new RunnerWorkFencedError();
-        if (stored.agent !== agent) throw new RunnerWorkFencedError();
-        const files = RunnerAgentCredentialFilesSchema.parse(JSON.parse(stored.blob));
-        assertAgentFiles(stored.agent, files);
-        const oauth = rotatingRunnerCredential(files);
-        const reply = (view: RunnerAgentCredentialFiles) => ({
-          version: stored.version,
-          files: view,
-        });
-        // Security: An expired lease cannot prove that the provider left the refresh token unused.
-        if (stored.refreshLease) {
-          if (stored.refreshLease.expiresAt > at) return { state: "wait" as const };
-          throw new RunnerWorkFencedError("Sign-in renewal was not confirmed. Sign in again.");
-        }
-        if (afterVersion !== undefined && stored.version <= afterVersion)
-          return { state: "wait" as const };
-        if (!oauth || (oauth.access && (oauth.expiresAt ?? 0) > at + 60_000))
-          return { state: "ready" as const, ...reply(oauth?.accessFiles() ?? files) };
-        if (afterVersion !== undefined) return { state: "wait" as const };
-        const leaseId = randomUUID();
-        yield* setAgentCredentialRefreshLeaseSteps(q, accountId, {
-          id: leaseId,
-          runnerId,
-          commandId,
-          version: stored.version,
-          expiresAt: at + RUNNER_CREDENTIAL_REFRESH_MS,
-        });
-        return { state: "refresh" as const, leaseId, ...reply(files) };
-      });
-    },
-    finishCredentialRefresh(
-      runnerId: string,
-      input: z.infer<typeof RunnerCredentialRefreshReturnSchema>,
-    ) {
-      const { secretsDir } = options;
-      if (!secretsDir) throw new RunnerWorkFencedError();
-      return store.transaction(function* (q) {
-        const { accountId, commandId, leaseId, files } = input;
-        yield* runnerSteps(q, runnerId);
-        const route = yield* runnerAccountRouteSteps(q, accountId);
-        if (!route || route.auth === "api_key") throw new RunnerWorkFencedError();
-        const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
-        const lease = stored?.refreshLease;
-        const at = now();
-        if (
-          !stored?.blob ||
-          stored.agent !== route.agent ||
-          lease?.id !== leaseId ||
-          lease.runnerId !== runnerId ||
-          lease.commandId !== commandId ||
-          lease.version !== stored.version ||
-          lease.expiresAt <= at ||
-          !(yield* activeAccountRunnerWorkSteps(q, runnerId, accountId, at, commandId))
-        )
-          throw new RunnerWorkFencedError();
-        const old = rotatingRunnerCredential(
-          RunnerAgentCredentialFilesSchema.parse(JSON.parse(stored.blob)),
-        );
-        assertAgentFiles(stored.agent, files);
-        const fresh = rotatingRunnerCredential(files);
-        if (
-          !old ||
-          fresh?.agent !== stored.agent ||
-          (old.deviceAccount !== null && old.deviceAccount !== fresh.deviceAccount) ||
-          !fresh.access ||
-          fresh.access === old.access ||
-          (fresh.expiresAt ?? 0) <= at ||
-          fresh.issuedAt === null ||
-          (old.issuedAt !== null && fresh.issuedAt <= old.issuedAt)
-        )
-          throw new RunnerWorkFencedError();
-        return yield* writeAgentCredentialSteps(q, secretsDir, {
-          accountId,
-          runnerId,
-          version: stored.version + 1,
-          blob: JSON.stringify(files),
-          signInMethod: route.method ?? legacySignInMethod(stored.agent, files),
-          now: at,
-          auth: "subscription",
-        });
-      });
-    },
-    storeCredential(
-      runnerId: string,
-      input: { accountId: string; version: number; files: RunnerAgentCredentialFiles },
-    ) {
-      const { secretsDir } = options;
-      if (!secretsDir) throw new Error("Stored agent sign-ins are unavailable.");
-      return store.transaction(function* (q) {
-        const runner = yield* runnerSteps(q, runnerId);
-        const account = yield* getAgentAccountSteps(q, runner.workspaceId, input.accountId);
-        const route = yield* runnerAccountRouteSteps(q, input.accountId);
-        if (
-          !legacyAgent(account.agent) ||
-          route?.agent !== account.agent ||
-          account.ownerUserId !== runner.userId ||
-          !(yield* liveAccountBindingSteps(q, runnerId, input.accountId)) ||
-          route.auth === "api_key" ||
-          fixedRunnerSignIn(input.files) ||
-          (account.agent !== "claude" && (yield* readAgentAuthSteps(q, input.accountId)))
-        )
-          throw new RunnerWorkFencedError();
-        assertAgentFiles(account.agent, input.files);
-        const method = legacySignInMethod(account.agent, input.files);
-        if (route.method !== null && route.method !== method) throw new RunnerWorkFencedError();
-        const current = yield* readAgentCredentialSteps(q, secretsDir, input.accountId, true);
-        if (current?.refreshLease || current?.blob === null) return "stale_version";
-        if (current) {
-          const previous = RunnerAgentCredentialFilesSchema.parse(JSON.parse(current.blob));
-          if (current.agent !== account.agent || fixedRunnerSignIn(previous))
-            throw new RunnerWorkFencedError();
-          const saved = rotatingRunnerCredential(previous);
-          const incoming = rotatingRunnerCredential(input.files);
-          if (saved?.deviceAccount && incoming?.deviceAccount !== saved.deviceAccount)
-            return "stale_version";
-          if (
-            saved?.issuedAt != null &&
-            input.version > current.version &&
-            (incoming?.agent !== saved.agent ||
-              incoming.issuedAt === null ||
-              incoming.issuedAt <= saved.issuedAt)
-          )
-            return "stale_version";
-        }
-        const blob = JSON.stringify(input.files);
-        const result = yield* writeAgentCredentialSteps(q, secretsDir, {
-          accountId: input.accountId,
-          runnerId,
-          version: input.version,
-          blob,
-          now: now(),
-          auth: "subscription",
-          signInMethod: route.method ?? method,
-        });
-        if (result !== "stale_version") return result;
-        const stored = yield* readAgentCredentialSteps(q, secretsDir, input.accountId);
-        return stored?.version === input.version &&
-          stored.runnerId === runnerId &&
-          stored.blob === blob
-          ? "written"
-          : result;
-      });
+      return legacyAgent(agent)
+        ? ownCredential(runnerId, agent, input)
+        : pluginCredential(runnerId, accountId, commandId, afterVersion);
     },
     async acknowledge(runnerId: string, commandId: string) {
       await store.run((q) => runnerSteps(q, runnerId));

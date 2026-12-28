@@ -464,7 +464,8 @@ for (const [kind, program] of [
           }
           const renewed = await work.refreshCredential("box", { accountId, commandId: command.id });
           expect(renewed).toMatchObject({ state: "ready", version: version + 1 });
-          if (!program) expect(await poll()).toEqual([]);
+          // Why: A renewal changes nothing about what Paws checked for this command.
+          if (!program) expect((await poll())[0]?.credential?.version).toBe(version + 1);
         }
         if (program) {
           provider.definition = { ...provider.definition, implementationVersion: "0.3.0" };

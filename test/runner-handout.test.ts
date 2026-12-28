@@ -31,6 +31,7 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
     command.account = { accountId, bindingId: binding.id };
     const secretsDir = join(tempHome(), "secrets");
     const now = () => f.clock.at;
+    const lasting = Buffer.from(JSON.stringify({ exp: now() / 1000 + 3600 })).toString("base64url");
     const rotate = (version: number) =>
       db.transaction((q) =>
         writeAgentCredentialSteps(q, secretsDir, {
@@ -42,7 +43,7 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
             {
               path: ".codex/auth.json",
               data: Buffer.from(
-                JSON.stringify({ tokens: { access_token: String(version) } }),
+                JSON.stringify({ tokens: { access_token: `e30.${lasting}.${version}` } }),
               ).toString("base64"),
             },
           ]),
@@ -157,8 +158,9 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
       }),
     );
     expect((await receive())[0]?.credential?.version).toBe(2);
+    // Why: Paws renews a sign-in while its work waits, and the work then gets the new one.
     await rotate(3);
-    expect(await receive()).toEqual([]);
+    expect((await receive())[0]?.credential?.version).toBe(3);
   } finally {
     await f.close();
   }

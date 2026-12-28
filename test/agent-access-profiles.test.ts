@@ -194,7 +194,7 @@ async function turn(
   const job = {
     executionId: EXECUTION,
     command,
-    ...(options.signedIn === false ? {} : { returnsSignIn: true as const }),
+    ...(options.signedIn === false ? {} : { managedSignIn: true as const }),
   };
   const shared = { home, workRoot: join(root, "work"), skills };
   let run;

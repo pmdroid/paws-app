@@ -16,7 +16,6 @@ import { seed } from "../../test/pglite-fixtures";
 import {
   agentAccountSignInMethodSteps,
   setAgentAccountSignInMethodSteps,
-  setAgentCredentialRefreshLeaseSteps,
   readAgentAuthSteps,
   writeAgentAuthSteps,
   providerUsageSteps,
@@ -122,7 +121,7 @@ test("the token method reports the renewal window without inspecting a CLI login
   expect(method.tokenHealth!({ files, expiresAt: 0 }, NOW)).toBeNull();
 });
 
-test("usage skips missing methods, methods removed mid-read and runner refresh leases", async () => {
+test("usage skips missing methods, and methods removed mid-read", async () => {
   const s = await setup(true);
   const raw = () => s.db.run((q) => readAgentAuthSteps(q, s.id));
   const before = await raw();
@@ -166,13 +165,6 @@ test("usage skips missing methods, methods removed mid-read and runner refresh l
   expect(calls).toBe(1);
   const row = await s.db.run((q) => providerUsageSteps(q, s.id));
   expect(JSON.parse(row!.limitsJson!).unavailable).toBe("Sign in again to see usage");
-  provider.signIns = base.signIns;
-  for (const expiresAt of [s.now() + 1, s.now() - 1]) {
-    const lease = { id: "l", runnerId: "r", commandId: "c", expiresAt, version: 1 };
-    await s.db.transaction((q) => setAgentCredentialRefreshLeaseSteps(q, s.id, lease));
-    await usage.tick();
-    expect(calls).toBe(1);
-  }
   expect(await raw()).toBe(before);
 });
 
@@ -196,9 +188,11 @@ test("device approval encrypts CLI credentials and refreshes once across concurr
   );
   s.advance(2_999_000);
   await s.auth.tick();
+  await s.auth.renew(s.id);
   expect(s.fake.calls.filter((p) => p === "/oauth/token")).toHaveLength(1);
   s.advance(1000);
-  await Promise.all([s.auth.tick(), s.auth.tick()]);
+  await Promise.all([s.auth.tick(), s.auth.tick(), s.auth.renew(s.id), s.auth.renew(s.id)]);
+  await s.auth.renew(s.id);
   expect(s.fake.calls.filter((p) => p === "/oauth/token")).toHaveLength(2);
 });
 test("device sign-in binds the account to every active runner its owner has", async () => {
@@ -937,4 +931,86 @@ test("a late device refresh cannot expire a replacement API key", async () => {
   expect(
     (await s.db.run((q) => agentAccountOverviewSteps(q, "workspace", s.now())))[0]!.credential,
   ).not.toBeNull();
+});
+
+async function storeSignIn(
+  s: Awaited<ReturnType<typeof setup>>,
+  path: string,
+  value: object,
+  version = 1,
+) {
+  const data = Buffer.from(JSON.stringify(value)).toString("base64");
+  const blob = JSON.stringify([{ path, data }]);
+  const written = await s.db.transaction((q) =>
+    writeAgentCredentialSteps(q, s.dir, {
+      accountId: s.id,
+      runnerId: null,
+      version,
+      now: s.now(),
+      blob,
+    }),
+  );
+  expect(written).toBe("written");
+  return blob;
+}
+const storedBlob = async (s: Awaited<ReturnType<typeof setup>>) =>
+  (await s.db.run((q) => readAgentCredentialSteps(q, s.dir, s.id)))!;
+const overview = async (s: Awaited<ReturnType<typeof setup>>) =>
+  (await s.db.run((q) => agentAccountOverviewSteps(q, "workspace", s.now())))[0]!;
+
+test("Paws renews a Codex sign-in that a runner used to renew", async () => {
+  const s = await setup();
+  const claims = Buffer.from(JSON.stringify({ exp: s.now() / 1000 + 3600 })).toString("base64url");
+  const tokens = {
+    access_token: `e30.${claims}.x`,
+    id_token: "e30.e30.x",
+    refresh_token: "refresh-secret",
+  };
+  const before = await storeSignIn(s, ".codex/auth.json", { auth_mode: "chatgpt", tokens });
+  await s.auth.tick();
+  expect(JSON.parse((await s.db.run((q) => readAgentAuthSteps(q, s.id)))!)).toMatchObject({
+    state: "signed-in",
+    health: "ok",
+    version: 1,
+    expiresAt: s.now() + 3_600_000,
+  });
+  expect(await storedBlob(s)).toMatchObject({ version: 1, blob: before });
+  s.advance(3_000_000);
+  await s.auth.tick();
+  const renewed = await storedBlob(s);
+  expect(renewed.version).toBe(2);
+  expect(renewed.blob).not.toBe(before);
+});
+
+test("an ended Claude browser sign-in needs a new one, and Paws keeps what is stored", async () => {
+  const s = await setup(false, "claude");
+  const claudeAiOauth = {
+    accessToken: "access",
+    refreshToken: "renewal",
+    expiresAt: s.now() + 3_600_000,
+  };
+  const before = await storeSignIn(s, ".claude/.credentials.json", { claudeAiOauth });
+  await s.auth.tick();
+  expect(await s.db.run((q) => readAgentAuthSteps(q, s.id))).toBeNull();
+  expect((await overview(s)).credential).toBeTruthy();
+  s.advance(3_600_000);
+  await s.auth.tick();
+  await s.auth.tick();
+  expect((await overview(s)).credential).toBeNull();
+  expect(await storedBlob(s)).toMatchObject({ version: 1, blob: before });
+  expect(s.fake.calls).toEqual([]);
+
+  const token = await claudeTokenMethod(s.now).check("sk-ant-oat01-fake");
+  await s.db.transaction((q) =>
+    writeAgentCredentialSteps(q, s.dir, {
+      accountId: s.id,
+      runnerId: null,
+      version: 2,
+      now: s.now(),
+      replaced: true,
+      blob: JSON.stringify(token!.files),
+    }),
+  );
+  await s.auth.tick();
+  expect((await overview(s)).credential).toBeTruthy();
 });

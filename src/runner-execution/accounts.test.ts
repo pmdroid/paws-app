@@ -27,9 +27,8 @@ import {
   runnerAccountBindings,
   runnerAccountHome,
   runnerAgentCredentials,
-  returnRunnerAgentCredentials,
+  removeRunnerSignIn,
   runnerSignInsLeft,
-  writeReturnedCredentials,
 } from "./accounts";
 import { ProviderCapabilitySchema } from "../runner-protocol";
 import { executionScope, executionTag, startTime } from "./processes";
@@ -59,30 +58,34 @@ function hold(home: string, id: string, root: string, worker: { pid: number; bor
   confirmRunnerAccountHold(home, id, { scope, ...worker });
 }
 
-test("clearing a leased sign-in preserves its sealed return and another account", () => {
+test("idle sign-ins go after a restart, and work, kept homes and Claude's state stay", () => {
   const root = agentHome();
   const store = runnerAgentCredentials(root);
+  const c = { accountId: "01JACCOUNTC000000000000000", bindingId: "01JBINDINGC000000000000000" };
   const path = ".claude/.credentials.json";
-  const file = (refreshToken: string | null) => {
-    const claudeAiOauth = { accessToken: "fixture", refreshToken, expiresAt: Date.now() + 60000 };
-    return { path, data: Buffer.from(JSON.stringify({ claudeAiOauth })).toString("base64") };
-  };
-  store.write(a, "claude", [file(null)]);
-  store.write(b, "claude", [file("fixture-rotation")]);
-  expect(store.leased!(a, "claude")).toBe(true);
-  expect(store.leased!(b, "claude")).toBe(false);
-  const home = runnerAccountHome(root, a);
-  writeReturnedCredentials(home, execution, "sealed-fixture");
-  store.clearSignIn!(a, "claude");
-  expect(store.leased!(a, "claude")).toBe(false);
-  expect(() => readFileSync(join(home, path))).toThrow();
-  expect(store.readReturned!(a, execution)?.toString()).toBe("sealed-fixture");
-  expect(readFileSync(join(runnerAccountHome(root, b), path)).length).toBeGreaterThan(0);
-  symlinkSync(join(runnerAccountHome(root, b), path), join(home, path));
-  expect(() => store.leased!(a, "claude")).toThrow();
-  store.remove(a, "claude");
-  expect(store.readReturned!(a, execution)).toBeNull();
-  expect(readFileSync(join(runnerAccountHome(root, b), path)).length).toBeGreaterThan(0);
+  const file = (name: string) => ({ path: name, data: Buffer.from("fixture").toString("base64") });
+  expect(() => store.removeIdle!(new Set())).not.toThrow();
+  for (const account of [a, b, c])
+    store.write(account, "claude", [file(path), file(".claude/.claude.json")]);
+  hold(runnerAccountHome(root, b), execution, root, live());
+  store.removeIdle!(new Set([c.bindingId]));
+  expect(runnerSignInsLeft(root).toSorted()).toEqual([
+    `${b.bindingId}/${path}`,
+    `${c.bindingId}/${path}`,
+  ]);
+  expect(readFileSync(join(runnerAccountHome(root, a), ".claude/.claude.json"), "utf8")).toBe(
+    "fixture",
+  );
+
+  // Why: One unsafe home must not keep the sign-in of another one here.
+  rmSync(join(runnerAccountHome(root, a), ".claude"), { recursive: true });
+  symlinkSync(
+    join(runnerAccountHome(root, b), ".claude"),
+    join(runnerAccountHome(root, a), ".claude"),
+  );
+  store.removeIdle!(new Set());
+  expect(readFileSync(join(runnerAccountHome(root, b), path), "utf8")).toBe("fixture");
+  expect(() => readFileSync(join(runnerAccountHome(root, c), path))).toThrow();
 });
 
 test("a command without an account opens no home", () => {
@@ -326,31 +329,14 @@ test("Claude setup tokens, keys and rotating state stay in their own account", (
   expect(() => readFileSync(join(ha, stored.path))).toThrow();
   expect(() => store.write(a, "claude", [stored])).toThrow("unsafe");
   expect(() => store.write(b, "claude", [key])).toThrow("unsafe");
-  writeFileSync(join(ha, stored.path), "mixed");
-  expect(() => returnRunnerAgentCredentials(ha, "claude", execution, () => {})).toThrow("unsafe");
-  rmSync(join(ha, stored.path));
-  expect(() =>
-    returnRunnerAgentCredentials(hb, "claude", execution, () => {
-      throw new Error("return failed");
-    }),
-  ).toThrow("return failed");
-  expect(runnerSignInsLeft(root)).toContain(`${b.bindingId}/${stored.path}`);
-  const published: string[] = [];
-  returnRunnerAgentCredentials(hb, "claude", execution, (files) => {
-    published.push(...files.map((entry) => Buffer.from(entry.data, "base64").toString()));
-  });
-  expect(published.map((entry) => JSON.parse(entry))).toEqual([
-    { claudeAiOauth: { accessToken: "synthetic-access" } },
-    { oauthAccount: { emailAddress: "person@example.test" } },
-  ]);
+  removeRunnerSignIn(hb, "claude", execution);
+  expect(runnerSignInsLeft(root)).toEqual([`${a.bindingId}/${key.path}`]);
+  expect(readFileSync(join(hb, state.path)).toString("base64")).toBe(state.data);
   expect(() => store.write(a, "claude", [oauth])).toThrow("unsafe");
   store.write(b, "claude", [oauth, stored]);
   for (const mode of [key, stored])
     expect(() => store.write(b, "claude", [mode])).toThrow("unsafe");
   expect(() => readFileSync(join(hb, stored.path))).toThrow();
-  returnRunnerAgentCredentials(hb, "claude", other, () => {
-    throw new Error("setup token must never be returned");
-  });
   store.remove(a, "claude");
   expect(runnerSignInsLeft(root)).toEqual([`${b.bindingId}/${oauth.path}`]);
   store.remove(b, "claude");
@@ -358,7 +344,7 @@ test("Claude setup tokens, keys and rotating state stay in their own account", (
 });
 
 test.each([".claude", ""])(
-  "a redirected account path %s cannot return or delete another binding's sign-in",
+  "a redirected account path %s cannot delete or replace another binding's sign-in",
   (subdir) => {
     const root = agentHome();
     const store = runnerAgentCredentials(root);
@@ -369,13 +355,7 @@ test.each([".claude", ""])(
     const hb = runnerAccountHome(root, b);
     rmSync(join(ha, subdir), { recursive: true });
     symlinkSync(join(hb, subdir), join(ha, subdir));
-    let published = false;
-    expect(() =>
-      returnRunnerAgentCredentials(ha, "claude", execution, () => {
-        published = true;
-      }),
-    ).toThrow();
-    expect(published).toBe(false);
+    expect(() => removeRunnerSignIn(ha, "claude", execution)).toThrow();
     expect(() => store.remove(a, "claude")).toThrow();
     expect(() =>
       store.write(a, "claude", [{ path, data: Buffer.from("wrong").toString("base64") }]),
@@ -384,20 +364,12 @@ test.each([".claude", ""])(
   },
 );
 
-test("return and sleep cleanup refuse redirected directories", () => {
+test("the sleep check refuses redirected directories", () => {
   const root = agentHome(),
     otherHome = agentHome();
   const store = runnerAgentCredentials(root);
   store.write(a, "claude", []);
   const home = runnerAccountHome(root, a);
-  const returned = join(home, ".paws-returned");
-  symlinkSync(otherHome, returned);
-  expect(() => writeReturnedCredentials(home, execution, "synthetic", true)).toThrow();
-  expect(readdirSync(otherHome)).toEqual([]);
-  expect(() => runnerSignInsLeft(root)).toThrow();
-  rmSync(returned);
-  writeReturnedCredentials(home, execution, "synthetic", true);
-  expect(store.readReturned!(a, execution)?.toString()).toBe("synthetic");
   const staged = join(otherHome, ".credentials.json.old.tmp");
   writeFileSync(staged, "other");
   rmSync(join(home, ".claude"), { recursive: true });
@@ -432,7 +404,7 @@ test("a job says nothing about a program, and Codex keeps the runner's fixed sig
   expect(readdirSync(root)).toEqual([]);
 });
 
-test("Codex device and API key accounts stay separate through rotation and interrupted return", () => {
+test("Codex device and API key accounts stay separate through a renewal and the end of a turn", () => {
   const root = agentHome();
   const store = runnerAgentCredentials(root);
   const device = (access: string) => ({
@@ -462,27 +434,9 @@ test("Codex device and API key accounts stay separate through rotation and inter
   store.write(a, "codex", [initial]);
   expect(readFileSync(join(home, initial.path)).toString("base64")).toBe(renewed.data);
   releaseRunnerAccountHome(home, other);
-  mkdirSync(join(home, ".paws"), { mode: 0o700 });
-  writeFileSync(join(home, key.path), Buffer.from(key.data, "base64"));
-  expect(() =>
-    returnRunnerAgentCredentials(home, "codex", execution, () => {
-      throw new Error("unexpected publish");
-    }),
-  ).toThrow("unsafe");
-  rmSync(join(home, key.path));
-
-  expect(() =>
-    returnRunnerAgentCredentials(home, "codex", execution, () => {
-      throw new Error("return interrupted");
-    }),
-  ).toThrow("return interrupted");
-  const restarted = runnerAgentCredentials(root);
-  expect(readFileSync(join(home, initial.path)).toString("base64")).toBe(renewed.data);
-  returnRunnerAgentCredentials(home, "codex", execution, (files) =>
-    expect(files).toEqual([renewed]),
-  );
+  removeRunnerSignIn(home, "codex", execution);
   expect(runnerSignInsLeft(root)).toEqual([`${b.bindingId}/${key.path}`]);
   expect(readFileSync(join(otherHome, key.path)).toString("base64")).toBe(key.data);
-  restarted.remove(b, "codex");
+  runnerAgentCredentials(root).remove(b, "codex");
   expect(runnerSignInsLeft(root)).toEqual([]);
 });
