@@ -217,12 +217,10 @@ export function* runnerSetupNeedSteps(
   if (runners.some((runner) => runner.eligible)) return null;
   const usable = (runner: EligibleRunner) => policy.runnerRefusal(runner) === null;
   if (runners.some((runner) => usable(runner) && runner.reason === "auth-expired")) {
-    const { expiredLabel } = yield* ownerAgentSignInSteps(q, payer, use);
-    if (expiredLabel)
+    if ((yield* ownerAgentSignInSteps(q, payer, use)).expired)
       return {
         reason: "sign-in-expired",
         ...use,
-        accountLabel: expiredLabel,
         ...(payer.workspace ? { workspaceKey: true } : {}),
       };
   }

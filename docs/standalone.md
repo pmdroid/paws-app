@@ -109,7 +109,7 @@ Keep Paws and the runner on releases that belong together. A Paws that is newer 
 
 A new Paws has no coding agent. Open **Workspace › Plugins**, select **Install** next to Claude, Codex or OpenCode under **Available**, and select **Restart Paws**. Paws [builds the plugin](plugins.md#install-our-plugins) from the repository folder that it runs from.
 
-Then open **Settings › Agent accounts** and add one account. For Claude, run `claude setup-token` and paste the token. Codex and OpenCode show a code to enter in the browser. One agent is enough: a second model of it can review its changes. Paws stores the sign-in encrypted and gives it only to the issue VMs that work for you, which keep it in memory.
+Then open **Settings › Agent accounts** and sign in to it. For Claude, run `claude setup-token` and paste the token. Codex and OpenCode show a code to enter in the browser. One agent is enough: a second model of it can review its changes. Paws stores the sign-in encrypted and gives it only to the issue VMs that work for you, which keep it in memory.
 
 ## Choose your agents
 

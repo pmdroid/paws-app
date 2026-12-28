@@ -112,6 +112,10 @@ export function createOpencodeProvider(
   const signIn: AgentDeviceSignIn = {
     kind: "device",
     id: "device",
+    label: "OpenCode Console",
+    description:
+      "Uses the plan or credits of your OpenCode Console workspace. You sign in there with a code. Paws uses it where paws.yaml names no provider for OpenCode.",
+    link: { label: "About OpenCode Console", url: "https://opencode.ai/v2/docs/console/" },
     runnerFiles({ files }) {
       if (files.length !== 1 || files[0]?.path !== PATH)
         throw new Error("Unsupported central credential");

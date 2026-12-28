@@ -20,7 +20,7 @@ type View = {
   machines: boolean;
   agents: readonly InstalledAgent[] | null;
   keys: ProviderKey[];
-  oldKeys: { id: string; agent: string; label: string }[];
+  oldKeys: { id: string; agent: string; createdAt: number }[];
 };
 
 function missingLine(view: View) {
@@ -30,11 +30,13 @@ function missingLine(view: View) {
   return missing.length ? `Still needed: ${missing.join(" and ")}.` : "";
 }
 
-const oldKeyRow = (view: View, { id, agent, label }: View["oldKeys"][number]) =>
-  settingsRow(
-    { label: `${agentName(view.agents ?? [], agent)} · ${label}`, hint: OLD_KEY_NOTE },
-    `<button type="button" class="btn compact" data-key-action="remove-old" data-account="${esc(id)}" aria-label="Remove ${esc(label)}">Remove</button>`,
+const oldKeyRow = (view: View, { id, agent, createdAt }: View["oldKeys"][number]) => {
+  const label = `${agentName(view.agents ?? [], agent)} key added ${new Date(createdAt).toLocaleDateString()}`;
+  return settingsRow(
+    { label, hint: OLD_KEY_NOTE },
+    `<button type="button" class="btn compact" data-key-action="remove-old" data-account="${esc(id)}" aria-label="Remove the ${esc(label)}">Remove</button>`,
   );
+};
 
 function markup(view: View, editing: string | null) {
   const workspace = view.payer === "workspace";

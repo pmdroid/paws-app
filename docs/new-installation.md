@@ -94,7 +94,7 @@ Open the private link, [enter the GitHub App credentials](github-app.md#configur
 Then set up the rest in the dashboard:
 
 1. In **Workspace › Integrations**, connect GitHub and choose the repositories. Before Paws changes code in one, it needs [`.agents/paws.yaml`](#choose-the-agents) and a [Closeout policy](closeout-policy.md) in `.agents/closeout.yaml` on its main branch.
-2. In **Settings › Agent accounts**, add an account for each agent that you installed.
+2. In **Settings › Agent accounts**, sign in to each agent that you installed.
 
 ## Choose the agents
 

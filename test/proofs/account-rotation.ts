@@ -62,7 +62,6 @@ items:
         ownerUserId: userId,
         workspaceId: workspace.id,
         agent: "claude",
-        label: "Rotated",
         now: NOW,
       }),
     );

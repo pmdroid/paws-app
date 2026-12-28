@@ -1,5 +1,6 @@
 import type { InferenceProtocol } from "../core";
 import type { PluginDefinition } from "./api";
+import type { OptionText } from "./option-text";
 
 export type { InferenceProtocol };
 
@@ -23,6 +24,8 @@ export type InferenceModel = Readonly<{
 export interface InferenceProvider {
   readonly definition: PluginDefinition & Readonly<{ kind: "inference-provider" }>;
   readonly label: string;
+  /* Invariant: The text that the settings page shows where a key of this provider is saved. */
+  readonly key: OptionText;
   // Why: A coding agent adds its own path to the base address, and each format has another one.
   readonly endpoints: Readonly<Partial<Record<InferenceProtocol, `https://${string}`>>>;
   /* Security: False only when the provider refuses the key. Any other failure throws, and no message holds the key. */

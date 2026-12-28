@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, max, ne, or } from "drizzle-orm";
+import { and, asc, eq, isNull, ne, or } from "drizzle-orm";
 import { ulid } from "../core";
 import { OLD_KEY_METHOD, removeAgentAccountSteps } from "./agent-accounts";
 import type { Q, Steps } from "./db";
@@ -45,7 +45,7 @@ export function* oldKeyAccountsSteps(q: Q, owner: KeyOwner) {
   const a = q.t.agentAccount;
   return yield* q.all(
     q.orm
-      .select({ id: a.id, agent: a.agent, label: a.label })
+      .select({ id: a.id, agent: a.agent, createdAt: a.createdAt })
       .from(a)
       .where(
         and(ownedKeys(q, owner), or(eq(a.signInMethod, OLD_KEY_METHOD), isNull(a.signInMethod))),
@@ -94,12 +94,6 @@ export function* addProviderKeyAccountSteps(
   const base = input.label.slice(0, 70);
   let label = base;
   for (let n = 2; taken.has(label.toLowerCase()); n++) label = `${base} ${n}`;
-  const last = yield* q.one(
-    q.orm
-      .select({ position: max(a.position) })
-      .from(a)
-      .where(and(eq(a.workspaceId, workspaceId), eq(a.agent, agent))),
-  );
   const id = ulid(now);
   yield* q.exec(
     q.orm.insert(a).values({
@@ -110,7 +104,6 @@ export function* addProviderKeyAccountSteps(
       label,
       auth: "api_key",
       signInMethod: provider,
-      position: Number(last?.position ?? 0) + 1,
       createdAt: now,
       updatedAt: now,
     }),

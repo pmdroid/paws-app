@@ -131,6 +131,9 @@ for (const [kind, program] of [
       const device: AgentDeviceSignIn = {
         kind: "device",
         id: "plan",
+        label: "Sample plan",
+        description: "Uses the sample plan.",
+        link: { label: "Sample guide", url: "https://sample.test/plan" },
         start: async () => ({
           deviceId: "device-private",
           userCode: "ABCD",
@@ -152,7 +155,9 @@ for (const [kind, program] of [
       const pasted: AgentTokenSignIn = {
         kind: "token",
         id: "plan",
-        help: "Paste the sample token.",
+        label: "Sample token",
+        description: "Paste the sample token.",
+        link: { label: "Sample guide", url: "https://sample.test/token" },
         check: async (token) =>
           token === "pasted-private"
             ? {
@@ -288,7 +293,7 @@ for (const [kind, program] of [
           await send("PUT", "/provider-keys/key", { key: "sample-key-private" });
           const owner = { workspaceId: "ws", ownerUserId: userId };
           accountId = (await db.run((q) => providerKeyAccountsSteps(q, owner)))[0]!.id;
-        } else accountId = (await send("POST", "", { agent: AGENT, label: "Mine" })).id;
+        } else accountId = (await send("POST", "", { agent: AGENT })).id;
         if (kind === "api key") {
         } else if (kind === "pasted token")
           await send("PUT", `/${accountId}/token`, { token: "pasted-private" });

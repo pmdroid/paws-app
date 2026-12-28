@@ -259,6 +259,9 @@ export function googlePlan(oauth: GoogleAiPlanProvider): AgentBrowserSignIn {
     kind: "browser",
     id: GOOGLE_AI_PLAN,
     label: "Google AI plan",
+    description:
+      "Uses your Google AI plan and its limits, for Gemini models only. Paws uses it where paws.yaml names no provider for OpenCode.",
+    link: { label: "Google's terms for this plan", url: GOOGLE_AI_PLAN_NOTICE.url },
     models: GOOGLE_AI_PLAN_MODELS,
     neededSetting: GOOGLE_AI_PLAN_SETTING,
     quotaRecheckMs: 24 * 60 * 60_000,

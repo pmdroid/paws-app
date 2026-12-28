@@ -49,6 +49,9 @@ async function setup() {
   const device: AgentDeviceSignIn = {
     kind: "device",
     id: "plan",
+    label: "Sample plan",
+    description: "Uses the sample plan.",
+    link: { label: "Sample guide", url: "https://sample.test/plan" },
     async start() {
       attempt();
       return {
@@ -121,7 +124,7 @@ async function setup() {
     return { status: response.status, body: JSON.parse(text) };
   };
   const add = async (agent = "sample-agent") =>
-    (await send("POST", "", { agent, label: agent })).body.id as string;
+    (await send("POST", "", { agent })).body.id as string;
   return {
     send,
     add,
@@ -244,7 +247,7 @@ test("a pasted plugin token is checked, and an undeclared sign-in is refused", a
     expect((await s.send("PUT", `/${id}/token`, { token: "wrong" })).status).toBe(400);
     expect(await s.saved(id)).toBeNull();
     expect((await s.send("POST", `/${id}/device`)).status).toBe(400);
-    expect((await s.send("POST", "", { agent: "key-agent", label: "Mine" })).body.error).toContain(
+    expect((await s.send("POST", "", { agent: "key-agent" })).body.error).toContain(
       "Save a key under Providers",
     );
   } finally {

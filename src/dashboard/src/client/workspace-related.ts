@@ -54,7 +54,7 @@ async function accountSummary() {
     `<div class="ws-account"><div><b>${esc(name)}</b><small>${esc(detail)}</small></div><span data-state="${state}">${esc(label)}</span></div>`;
   const lines = accounts.map((account) => {
     const [state, label] = accountState(account);
-    return line(pastAgentName(account.agent), account.label, state, label);
+    return line(pastAgentName(account.agent), "Your sign-in", state, label);
   });
   for (const key of providers)
     if (key.saved) lines.push(line(key.label, "Provider key", ...providerKeyState(key)));

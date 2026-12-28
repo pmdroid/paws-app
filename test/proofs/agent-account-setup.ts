@@ -53,7 +53,6 @@ export default {
       workspaceId: workspace.id,
       ownerUserId: userId,
       agent: "claude",
-      label: "Claude",
       now: principal.authenticatedAt,
     });
     await proof.start(ACME, { actor: { workspaceId: workspace.id, userId } });

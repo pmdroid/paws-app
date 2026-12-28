@@ -100,7 +100,6 @@ async function fixture() {
         ownerUserId: userId,
         workspaceId,
         agent: AGENT,
-        label: name,
         now: NOW,
       });
       yield* q.exec(

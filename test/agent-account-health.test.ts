@@ -93,21 +93,18 @@ async function seed(db: Db) {
     ownerUserId: "U1",
     workspaceId: "W1",
     agent: "claude",
-    label: "A",
     now: NOW,
   });
   const b = await createAgentAccount(db, {
     ownerUserId: "U1",
     workspaceId: "W1",
     agent: "claude",
-    label: "B",
     now: NOW,
   });
   const c = await createAgentAccount(db, {
     ownerUserId: "U1",
     workspaceId: "W1",
     agent: "codex",
-    label: "C",
     now: NOW,
   });
   for (const account of [a, b, c])

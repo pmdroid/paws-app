@@ -1,5 +1,6 @@
 import type { InferenceProtocol } from "../core";
 import type { PluginDefinition, JsonValue } from "./api";
+import type { OptionText } from "./option-text";
 
 export type AgentCredentialFile = Readonly<{ path: string; data: string }>;
 /* Invariant: Everything Paws stores for one sign-in. Core encrypts it and never reads inside it. */
@@ -58,6 +59,7 @@ export interface AgentProvider {
   }>;
 }
 
+/* Invariant: Each has the text that the settings page shows for it. */
 export type AgentSignIn = AgentDeviceSignIn | AgentBrowserSignIn | AgentTokenSignIn;
 
 export interface AgentRenewal {
@@ -71,7 +73,7 @@ export interface AgentRenewal {
   accountName?(credential: AgentCredential): string | null;
 }
 
-export interface AgentDeviceSignIn extends AgentRenewal {
+export interface AgentDeviceSignIn extends AgentRenewal, OptionText {
   kind: "device";
   id: string;
   start(): Promise<AgentDevicePrompt>;
@@ -89,11 +91,10 @@ export type AgentDeviceResult =
   | Readonly<{ state: "denied" | "expired" }>
   | Readonly<{ state: "signed-in"; credential: AgentCredential }>;
 
-export interface AgentBrowserSignIn extends AgentRenewal {
+export interface AgentBrowserSignIn extends AgentRenewal, OptionText {
   kind: "browser";
   quotaRecheckMs?: number;
   id: string;
-  label: string;
   /* Invariant: Accounts signed in this way run only these models, and no other account runs them. */
   models?: readonly string[];
   /* Invariant: A boolean setting of this agent. Accounts signed in this way take a run only while it is on for the run. */
@@ -113,10 +114,10 @@ export interface AgentBrowserSignIn extends AgentRenewal {
   >;
 }
 
-export interface AgentTokenSignIn {
+/* Why: Its description also says how to get the token. */
+export interface AgentTokenSignIn extends OptionText {
   kind: "token";
   id: string;
-  help: string;
   tokenHealth?(
     credential: AgentCredential,
     now: number,

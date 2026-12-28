@@ -102,7 +102,6 @@ export default {
           workspaceId,
           ownerUserId: userId,
           agent,
-          label: agent,
           now: Date.now(),
         }),
       ),

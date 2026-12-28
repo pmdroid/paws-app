@@ -88,7 +88,6 @@ async function fixture() {
     workspaceId: workspace,
     ownerUserId: userId,
     agent: "claude",
-    label: "labels",
     now,
   });
   await bindAgentAccount(db, {

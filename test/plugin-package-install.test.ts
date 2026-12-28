@@ -558,14 +558,13 @@ test("only our own package installs as Claude, and a running one stays while it 
     workspaceId: actor.workspaceId,
     ownerUserId: actor.userId,
     agent: "claude",
-    label: "Claude",
     now: NOW,
   });
   await expect(packages.remove(actor, claude)).rejects.toThrow("still has accounts");
   running = false;
   expect(await packages.remove(actor, claude)).toBe(true);
   const accounts = await db.run((q) => q.all(q.orm.select().from(q.t.agentAccount)));
-  expect(accounts).toMatchObject([{ agent: "claude", label: "Claude" }]);
+  expect(accounts).toMatchObject([{ agent: "claude" }]);
 });
 
 test("a provider's saved key doesn't keep a coding agent installed", async () => {

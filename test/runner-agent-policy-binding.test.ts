@@ -78,7 +78,6 @@ test("binding a signed-in Claude account lets the model refresh probe it and kee
     workspaceId: workspace,
     ownerUserId: userId,
     agent: "claude",
-    label: "claude",
     now,
   });
   await seedCredential(db, account.id, "claude", now);

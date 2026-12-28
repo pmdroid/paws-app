@@ -17,12 +17,10 @@ import {
   lockUsageAccountSteps,
   createAgentAccountSteps,
   ownerHasAgentAccountSteps,
-  orderAgentAccountsSteps,
   setAgentAccountEnabledSteps,
   setAgentAccountAuthSteps,
   setAgentAccountExtraUsageSteps,
   removeAgentAccountSteps,
-  renameAgentAccountSteps,
   signOutAgentAccountSteps,
   emitJobReady,
   acceptSignInNoticeSteps,
@@ -51,7 +49,7 @@ import { json, providerKeyRequest, providerKeyStatesSteps } from "./provider-key
 import { workspacePayer } from "./workspace-keys";
 
 const CENTRAL =
-  /^\/api\/runners\/agent-accounts(?:\/(order)|\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})(?:\/(extra-usage|enabled|sign-in|credential|device|token|browser-sign-in|notice))?)?$/;
+  /^\/api\/runners\/agent-accounts(?:\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})(?:\/(extra-usage|enabled|sign-in|credential|device|token|browser-sign-in|notice))?)?$/;
 
 const PROVIDER_KEY =
   /^\/api\/runners\/agent-accounts(\/workspace)?\/provider-keys\/([a-z][a-z0-9-]{0,63})$/;
@@ -63,10 +61,8 @@ const TokenHealth = z.object({
 });
 const Agent = z.union([builtins, RunnerAgentIdSchema.refine((id) => !isSupportedAgent(id))]);
 const PLUGIN_ACTIONS = new Set(["credential", "device", "enabled", "token"]);
-type PluginSignIns = { signIn?: "device" | "token"; tokenHelp?: string };
-const Rename = z.strictObject({ label: z.string().trim().min(1).max(80) });
-const Create = Rename.extend({ agent: Agent });
-const Order = z.strictObject({ agent: Agent, ids: z.array(z.string().min(1).max(128)).max(64) });
+type PluginSignIns = { signIn?: "device" | "token" };
+const Create = z.strictObject({ agent: Agent });
 const ExtraUsage = z.strictObject({ extraUsage: z.boolean() });
 const Enabled = z.strictObject({ enabled: z.boolean() });
 
@@ -141,7 +137,7 @@ export function createAccountManagement(
     if (!match || !options.store) return null;
     const { store } = options;
     const { workspaceId } = principal;
-    const [, order, accountId, action] = match;
+    const [, accountId, action] = match;
     const method = request.method;
     const userId = principal.userId;
     const belongsToMember = (account: { ownerUserId: string | null }) =>
@@ -168,8 +164,7 @@ export function createAccountManagement(
       }
       const { signIns, defaultSignIn } = provider;
       const login = signIns.find((m) => m.id === defaultSignIn.subscription);
-      if (login?.kind === "token") return { signIn: "token", tokenHelp: login.help };
-      return login?.kind === "device" ? { signIn: "device" } : {};
+      return login?.kind === "token" || login?.kind === "device" ? { signIn: login.kind } : {};
     };
     try {
       const removes = accountId !== undefined && !action && method === "DELETE";
@@ -221,7 +216,7 @@ export function createAccountManagement(
         const refused = runnerAgentSignInRefusal(resolve(account.agent), signIn);
         return refused ? json({ error: refused }, 400) : null;
       };
-      if (!order && !accountId && method === "GET") {
+      if (!accountId && method === "GET") {
         const accounts = await store.run((q) =>
           agentAccountOverviewSteps(q, workspaceId, now(), userId),
         );
@@ -353,7 +348,7 @@ export function createAccountManagement(
           ? json({ ok: true })
           : refused;
       }
-      if (!order && !accountId && method === "POST") {
+      if (!accountId && method === "POST") {
         const input = Create.parse(await request.json());
         const name = await requireInstalled(input.agent);
         if (!isSupportedAgent(input.agent)) {
@@ -377,15 +372,7 @@ export function createAccountManagement(
             now: now(),
           });
         });
-        return json({ id: account.id, agent: account.agent, label: account.label }, 201);
-      }
-      if (order && method === "PUT") {
-        const input = Order.parse(await request.json());
-        for (const id of input.ids) await requireOwner(id);
-        await store.transaction((q) =>
-          orderAgentAccountsSteps(q, { workspaceId, ownerUserId: userId, ...input, now: now() }),
-        );
-        return json({ ok: true });
+        return json({ id: account.id, agent: account.agent }, 201);
       }
       if (action === "extra-usage" && method === "PUT") {
         const { extraUsage } = ExtraUsage.parse(await request.json());
@@ -412,13 +399,6 @@ export function createAccountManagement(
         );
         return json({ ok: true });
       }
-      if (accountId && !action && method === "PATCH") {
-        const { label } = Rename.parse(await request.json());
-        const account = await store.transaction((q) =>
-          renameAgentAccountSteps(q, { workspaceId, accountId, label, now: now() }),
-        );
-        return json({ id: account.id, label: account.label });
-      }
       if (
         accountId &&
         method === "DELETE" &&
@@ -444,7 +424,7 @@ export function createAccountManagement(
           {
             error:
               signIn.kind === "token"
-                ? `${label} signs in with a pasted setup token. ${signIn.help}`
+                ? `${label} signs in with a pasted token. ${signIn.description}`
                 : `${label} signs in in the browser. Choose Sign in in Settings › Agent accounts and enter the code shown there.`,
           },
           400,

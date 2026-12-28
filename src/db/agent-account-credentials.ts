@@ -223,7 +223,7 @@ export function* centralAgentAccountsSteps(
           isNull(a.removedAt),
         ),
       )
-      .orderBy(asc(a.position), asc(a.createdAt), asc(a.id)),
+      .orderBy(asc(a.createdAt), asc(a.id)),
   );
   const eligible: CentralAgentAccount[] = [];
   for (const row of rows) {

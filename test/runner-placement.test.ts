@@ -1402,7 +1402,6 @@ test("a pinned implementer leaves a runner whose skills fault and disabled accou
       workspaceId: placed.workspaceId,
       ownerUserId: placed.owner,
       agent: "codex",
-      label: "Spare",
       now: at,
     });
     await bindAgentAccount(placed.db, {

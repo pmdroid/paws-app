@@ -204,7 +204,6 @@ async function setup() {
     ownerUserId: userId,
     workspaceId: workspace.id,
     agent: "claude",
-    label: "Shared",
     now,
   });
   await seedCredential(db, account.id, "claude", now);

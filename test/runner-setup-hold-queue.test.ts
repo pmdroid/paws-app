@@ -81,7 +81,6 @@ async function workspace(db: Db, role: "admin" | "member" = "member") {
       workspaceId: "ws",
       ownerUserId: users.me!,
       agent,
-      label: agent,
       now: START,
     });
     await seedCredential(db, id, agent, START);
@@ -301,7 +300,7 @@ test("an issue-VM item whose only sign-in expired is held before any VM is creat
       agent: "claude",
     });
     expect(await thoughts(db)).toEqual([
-      `Your Claude sign-in "claude" was rejected by the provider. Sign in again in Settings › Agent accounts: ${ORIGIN}/dashboard/settings/agent-accounts. I'll start as soon as it works.`,
+      `Your Claude sign-in was rejected by the provider. Sign in again in Settings › Agent accounts: ${ORIGIN}/dashboard/settings/agent-accounts. I'll start as soon as it works.`,
     ]);
     expect(requested.filter((create) => create !== false)).toEqual([]);
   } finally {
@@ -715,7 +714,7 @@ test("work held for the reviewer's refused login waits until that login works, a
     await work.recheck();
     expect(await work.hold()).toMatchObject({ reason: "sign-in-expired", agent: "codex" });
     expect((await work.asked()).slice(before.length)).toEqual([
-      `Your Codex sign-in "codex" was rejected by the provider. Sign in again in Settings › Agent accounts: ${ORIGIN}/dashboard/settings/agent-accounts. I'll start as soon as it works.`,
+      `Your Codex sign-in was rejected by the provider. Sign in again in Settings › Agent accounts: ${ORIGIN}/dashboard/settings/agent-accounts. I'll start as soon as it works.`,
     ]);
     await health({ health: "ok", version: 1, failures: 0 });
     await work.recheck();

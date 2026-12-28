@@ -17,13 +17,14 @@ const COMPARISON = new RegExp(
 const NOT_BILLING: Record<string, { count: number; why: string }> = {
   "account-management/http.ts": { count: 1, why: "permission: a member edits their own accounts" },
   "agent-sessions/store.ts": { count: 1, why: "permission: a runner reads its owner's sessions" },
+  "db/agent-account-name.ts": { count: 1, why: "credit: the member's name on an account" },
   "db/agent-account-overview.ts": {
-    count: 2,
-    why: "permission: a member lists and orders their own accounts",
+    count: 1,
+    why: "permission: a member lists their own accounts",
   },
   "db/agent-accounts.ts": {
-    count: 6,
-    why: "permission: labels and bindings stay within one member; signedInAgentAccounts filters by the payer it is given",
+    count: 5,
+    why: "permission: bindings stay within one member; signedInAgentAccounts filters by the payer it is given",
   },
   "db/agent-models.ts": {
     count: 3,

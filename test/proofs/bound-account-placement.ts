@@ -85,7 +85,6 @@ export default {
       ownerUserId: userId,
       ...at,
       agent: "claude",
-      label: "alternate",
     });
     await seedCredential(db, a.id, "claude", NOW);
     const alternate = await data.bindAgentAccount(db, {

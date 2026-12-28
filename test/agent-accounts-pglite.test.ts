@@ -4,6 +4,7 @@ import {
   accountSlotsInUseSteps,
   bindAgentAccountSteps,
   commandAccountSteps,
+  agentAccountNameSteps,
   createAgentAccountSteps,
   getAgentAccountSteps,
   getAgentBindingSteps,
@@ -14,7 +15,6 @@ import {
   recordRunnerAccountCapabilitySteps,
   removeAgentAccountSteps,
   removeAgentBindingSteps,
-  renameAgentAccountSteps,
   runnerAccountUnsupportedSteps,
   setAgentAccountConcurrencySteps,
   setAgentAccountEnabledSteps,
@@ -84,7 +84,6 @@ describePglite((connect) => {
         workspaceId: "acme",
         ownerUserId: "owner",
         agent: "claude",
-        label: "Mine",
         now: NOW,
       }),
     );
@@ -104,35 +103,32 @@ describePglite((connect) => {
     expect((await bind("owner", "R1")).runnerId).toBe("R1");
   });
 
-  test("accounts are created, renamed, disabled, limited, listed, admitted and removed", async () => {
+  test("accounts are created, disabled, limited, listed, admitted and removed", async () => {
     const handle = await connect();
     open.push(handle);
     const { db } = handle;
     await workspace(db);
-    const create = (label: string, now = NOW) =>
+    const create = (now = NOW) =>
       db.transaction((q) =>
         createAgentAccountSteps(q, {
           ownerUserId: "owner",
           workspaceId: "acme",
           agent: "claude",
-          label,
           now,
         }),
       );
 
-    const a = await create(" Work ");
+    const a = await create();
     expect(a).toEqual({
       id: a.id,
       ownerUserId: "owner",
       workspaceId: "acme",
       agent: "claude",
-      label: "Work",
       enabled: true,
       createdAt: NOW,
       updatedAt: NOW,
       removedAt: null,
     });
-    expect(await code(create("WORK"))).toBe("duplicate");
     expect(
       await code(
         db.transaction((q) =>
@@ -140,35 +136,12 @@ describePglite((connect) => {
             ownerUserId: "owner",
             workspaceId: "nope",
             agent: "claude",
-            label: "X",
             now: NOW,
           }),
         ),
       ),
     ).toBe("not_found");
-    const b = await create("Home", NOW + 1);
-    expect(
-      await code(
-        db.transaction((q) =>
-          renameAgentAccountSteps(q, {
-            workspaceId: "acme",
-            accountId: b.id,
-            label: "work",
-            now: NOW,
-          }),
-        ),
-      ),
-    ).toBe("duplicate");
-    expect(
-      await db.transaction((q) =>
-        renameAgentAccountSteps(q, {
-          workspaceId: "acme",
-          accountId: a.id,
-          label: "WORK",
-          now: NOW + 2,
-        }),
-      ),
-    ).toMatchObject({ label: "WORK", updatedAt: NOW + 2 });
+    const b = await create(NOW + 1);
     expect(
       await db.transaction((q) =>
         setAgentAccountEnabledSteps(q, {
@@ -205,10 +178,10 @@ describePglite((connect) => {
     expect(
       await code(
         db.transaction((q) =>
-          renameAgentAccountSteps(q, {
+          setAgentAccountEnabledSteps(q, {
             workspaceId: "acme",
             accountId: b.id,
-            label: "Z",
+            enabled: true,
             now: NOW,
           }),
         ),
@@ -216,62 +189,53 @@ describePglite((connect) => {
     ).toBe("removed");
   });
 
-  test("account names are unique per owner and agent", async () => {
+  test("an account is named after its agent and member, and an old name is never used", async () => {
     const handle = await connect();
     open.push(handle);
     const { db } = handle;
     await workspace(db);
-    const create = (ownerUserId: string, label: string, agent: "claude" | "codex" = "claude") =>
+    await seed(db, (q) =>
+      q.orm
+        .insert(q.t.workspaceUser)
+        .values({ id: "owner", linearUserId: "owner", name: "Ada", email: "ada@test.invalid" }),
+    );
+    const create = () =>
       db.transaction((q) =>
-        createAgentAccountSteps(q, { ownerUserId, workspaceId: "acme", agent, label, now: NOW }),
+        createAgentAccountSteps(q, {
+          ownerUserId: "owner",
+          workspaceId: "acme",
+          agent: "claude",
+          now: NOW,
+        }),
       );
-    const rename = (accountId: string, label: string) =>
-      db.transaction((q) =>
-        renameAgentAccountSteps(q, { workspaceId: "acme", accountId, label, now: NOW }),
-      );
-    const refusal = async (run: Promise<unknown>) => {
-      try {
-        await run;
-      } catch (error) {
-        if (error instanceof AgentAccountError) return [error.code, error.message];
-        throw error;
-      }
-      return null;
-    };
-    const shared = (id: string, label: string) =>
+    const old = (id: string, ownerUserId: string | null, key: object = {}) =>
       seed(db, (q) =>
         q.orm.insert(q.t.agentAccount).values({
           id,
           workspaceId: "acme",
-          ownerUserId: null,
-          agent: "claude",
-          label,
+          ownerUserId,
+          agent: "codex",
+          label: `Old name ${id}`,
           createdAt: NOW,
           updatedAt: NOW,
+          ...key,
         }),
       );
-
-    const mine = await create("alice", "main");
-    expect((await create("bob", "main")).label).toBe("main");
-    expect((await create("alice", "main", "codex")).label).toBe("main");
-    const taken = ["duplicate", "You already have a Claude account with that name"];
-    expect(await refusal(create("alice", "main"))).toEqual(taken);
-    expect(await refusal(create("alice", "Main"))).toEqual(taken);
-
-    await shared("W1", "main");
-    await shared("W2", "team");
-    expect(await refusal(rename("W2", "MAIN"))).toEqual([
-      "duplicate",
-      "The workspace already has a Claude account with that name",
-    ]);
-    await expect(shared("W3", "Team")).rejects.toThrow();
-
-    const other = await create("alice", "home");
-    expect(await refusal(rename(other.id, "Main"))).toEqual(taken);
-    await db.transaction((q) =>
-      removeAgentAccountSteps(q, { workspaceId: "acme", accountId: mine.id, now: NOW + 1 }),
-    );
-    expect((await rename(other.id, "Main")).label).toBe("Main");
+    const name = (id: string) => db.run((q) => agentAccountNameSteps(q, id));
+    const mine = await create();
+    // Why: Older Paws versions left more than one account of an agent, so storing a second must work.
+    const second = await create();
+    await old("OLD", "owner");
+    await old("SHARED", null);
+    await old("OLD-KEY", "owner", { auth: "api_key", signInMethod: "api-key" });
+    await old("KEY", "owner", { auth: "api_key", signInMethod: "openai", label: "OpenAI" });
+    expect(await name(mine.id)).toBe("Claude · Ada");
+    expect(await name(second.id)).toBe("Claude · Ada");
+    expect(await name("OLD")).toBe("Codex · Ada");
+    expect(await name("SHARED")).toBe("Codex · Workspace");
+    expect(await name("OLD-KEY")).toBe("Codex · Ada · API key");
+    expect(await name("KEY")).toBe("Codex · Ada · OpenAI");
+    expect(await name("unknown")).toBeNull();
   });
 
   test("bindings are made, listed, found live and removed with their account", async () => {
@@ -284,7 +248,6 @@ describePglite((connect) => {
         ownerUserId: "owner",
         workspaceId: "acme",
         agent: "codex",
-        label: "A",
         now: NOW,
       }),
     );
@@ -358,7 +321,6 @@ describePglite((connect) => {
         ownerUserId: "owner",
         workspaceId: "acme",
         agent: "claude",
-        label: "A",
         now: NOW,
       }),
     );
@@ -402,13 +364,12 @@ describePglite((connect) => {
     open.push(handle);
     const { db } = handle;
     await workspace(db);
-    const account = (label: string) =>
+    const account = () =>
       db.transaction((q) =>
         createAgentAccountSteps(q, {
           ownerUserId: "owner",
           workspaceId: "acme",
           agent: "codex",
-          label,
           now: NOW,
         }),
       );
@@ -422,8 +383,8 @@ describePglite((connect) => {
           now: NOW,
         }),
       );
-    const central = await account("Central");
-    const local = await account("Local");
+    const central = await account();
+    const local = await account();
     await db.transaction((q) =>
       writeAgentAuthSteps(q, central.id, JSON.stringify({ state: "signed-in" })),
     );
@@ -440,7 +401,7 @@ describePglite((connect) => {
     const unsupported = (bindingId: string) =>
       db.run((q) => runnerAccountUnsupportedSteps(q, "R1", bindingId, "codex"));
     expect(await unsupported(centralBinding.id)).toBeNull();
-    const pasted = await account("Pasted");
+    const pasted = await account();
     await seed(
       db,
       (q) =>

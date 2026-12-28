@@ -91,7 +91,6 @@ async function fixture(db: PgliteTestDb["db"]) {
   );
   for (const runnerId of ["one", "two"]) await seedRunner(db, runnerId, { lastSeenAt: NOW });
   let clock = NOW;
-  let accounts = 0;
   const now = () => clock;
   const fake = fakeCodexOAuth(now);
   closing.push(fake.close);
@@ -194,7 +193,6 @@ async function fixture(db: PgliteTestDb["db"]) {
           ownerUserId: "owner",
           workspaceId: "acme",
           agent,
-          label: agent + ++accounts,
           now: NOW,
         }),
       );

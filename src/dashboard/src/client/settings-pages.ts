@@ -25,14 +25,7 @@ export const USER_SETTINGS_PAGES = [
     name: "Agent accounts",
     description: "One login per agent, and one key per provider.",
 
-    sections: [
-      "Add account",
-      "Account name",
-      "Providers",
-      "API key",
-      "Setup token",
-      "Replace setup token",
-    ],
+    sections: ["Sign in", "Sign-in token", "Extra usage", "Providers", "API key"],
   },
 ] as const;
 
@@ -400,8 +393,8 @@ function directoryHeader(page: UserSettingsPage | "overview", add = "") {
  ${personal ? "" : `<label class="ws-search">${icon(Search)}<input aria-label="Search workspace settings" type="search" placeholder="Search settings…" id="workspace-query"></label>`}</div></div></div>`;
 }
 
-export function agentAccountsHeader(add = ""): string {
-  return directoryHeader("agent-accounts", add);
+export function agentAccountsHeader(): string {
+  return directoryHeader("agent-accounts");
 }
 
 const mountPoint = (id: string, className = "") =>

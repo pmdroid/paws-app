@@ -1,10 +1,13 @@
+import type { OptionText } from "../agents";
 import { esc } from "./format";
 import { settingsState, settingsStatus } from "./settings-markup";
-import { settingsRow } from "./ui/design-markup";
+import { optionRow, settingsRow } from "./ui/design-markup";
 
 export type ProviderKey = {
   name: string;
   label: string;
+  /* Why: The provider's plugin writes it. Null when that plugin is gone. */
+  key: OptionText | null;
   saved: boolean;
   state: keyof typeof STATES;
   agents: string[];
@@ -59,8 +62,9 @@ export function providerKeyRow(key: ProviderKey, editing: boolean, busy = false)
       ? `<div class="settings-buttons">${usable ? button("replace", "Replace") : ""}${button("remove", "Remove")}</div>`
       : "";
   const [tone, text] = STATES[state];
-  return settingsRow(
-    { label, hint: hint(key), ...(form ? { controlId: id } : {}) },
-    `${settingsStatus(tone, text)} ${controls}`,
-  );
+  const row = `${settingsStatus(tone, text)} ${controls}`;
+  const controlId = form ? id : undefined;
+  return key.key
+    ? optionRow(key.key, row, { controlId, note: hint(key) })
+    : settingsRow({ label, hint: hint(key), controlId }, row);
 }

@@ -1,20 +1,13 @@
 import { bundledAgents } from "../installed-agents-fixture";
+import { providerKey } from "../provider-key-fixture";
 import { statusApi, type Screen } from "./screen";
-
-const key = (name: string, label: string, state: string, agents: string[]) => ({
-  name,
-  label,
-  saved: state !== "missing",
-  state,
-  agents,
-});
 
 const payer = {
   payer: "member",
   machines: true,
   keys: [
-    key("anthropic", "Anthropic", "ready", ["Claude", "OpenCode"]),
-    key("openai", "OpenAI", "missing", ["Codex", "OpenCode"]),
+    providerKey("anthropic", "ready", ["Claude", "OpenCode"]),
+    providerKey("openai", "missing", ["Codex", "OpenCode"]),
   ],
   oldKeys: [],
 };
@@ -53,11 +46,11 @@ export default [
         ...payer,
         payer: "workspace",
         keys: [
-          key("anthropic", "Anthropic", "ready", ["Claude", "OpenCode"]),
-          key("openai", "OpenAI", "refused", ["Codex", "OpenCode"]),
-          key("openrouter", "OpenRouter", "off", ["Claude", "Codex", "OpenCode"]),
+          providerKey("anthropic", "ready", ["Claude", "OpenCode"]),
+          providerKey("openai", "refused", ["Codex", "OpenCode"]),
+          providerKey("openrouter", "off", ["Claude", "Codex", "OpenCode"]),
         ],
-        oldKeys: [{ id: "A9", agent: "codex", label: "Workspace API key" }],
+        oldKeys: [{ id: "A9", agent: "codex", createdAt: Date.parse("2026-11-02T09:00:00.000Z") }],
       },
     },
   },

@@ -718,12 +718,11 @@ test("checks rotate across an agent's enabled accounts on the runner before a di
   const f = await fixture();
   const runnerId = await f.runner("active", f.now(), ["codex"]);
   const [first] = await listAgentBindings(f.db, f.owner.workspaceId);
-  for (const label of ["second", "third"]) {
+  for (let added = 0; added < 2; added += 1) {
     const account = await createAgentAccount(f.db, {
       workspaceId: f.owner.workspaceId,
       ownerUserId: f.owner.userId,
       agent: "codex",
-      label,
       now: f.now(),
     });
     await bindAgentAccount(f.db, {

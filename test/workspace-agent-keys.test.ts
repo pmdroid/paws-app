@@ -140,6 +140,7 @@ test("workspace keys are checked by their provider and stored encrypted without 
     checked.setOffline(true);
     expect((await choose()).status).toBe(503);
     checked.setOffline(false);
+    const { key } = checked.providers[0]!;
     const agentsOf = { anthropic: ["Claude", "OpenCode"], north: ["Claude", "Codex", "OpenCode"] };
     expect(await payer("GET")).toEqual({
       status: 200,
@@ -149,6 +150,7 @@ test("workspace keys are checked by their provider and stored encrypted without 
         {
           name: "anthropic",
           label: "Anthropic",
+          key,
           saved: true,
           state: "ready",
           agents: agentsOf.anthropic,
@@ -156,14 +158,16 @@ test("workspace keys are checked by their provider and stored encrypted without 
         {
           name: "openai",
           label: "OpenAI",
+          key,
           saved: false,
           state: "missing",
           agents: ["Codex", "OpenCode"],
         },
-        { name: "north", label: "North", saved: true, state: "ready", agents: agentsOf.north },
+        { name: "north", label: "North", key, saved: true, state: "ready", agents: agentsOf.north },
         {
           name: "south",
           label: "South",
+          key,
           saved: false,
           state: "missing",
           agents: ["Codex", "OpenCode"],

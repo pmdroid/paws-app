@@ -246,14 +246,12 @@ test("capacity counts issue VMs but no personal runner, which takes no new work,
     workspaceId: "ws",
     ownerUserId: "member",
     agent: "claude",
-    label: "Member's Claude",
     now: NOW,
   });
   await createAgentAccount(db, {
     workspaceId: "ws",
     ownerUserId: "other",
     agent: "codex",
-    label: "Other's Codex",
     now: NOW,
   });
 

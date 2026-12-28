@@ -453,7 +453,6 @@ test.each(PROVIDER_CASES)(
         workspaceId,
         ownerUserId: userId,
         agent,
-        label: provider,
         now: NOW,
       });
       await seedCredential(db, id, agent, NOW);

@@ -12,6 +12,7 @@ import {
   sql,
   type SQLWrapper,
 } from "drizzle-orm";
+import { memberNameSql } from "./agent-account-name";
 import { repositoryIdSql } from "./repository-id";
 import { alias } from "drizzle-orm/pg-core";
 import {
@@ -162,7 +163,7 @@ export function* aggregateInfraCostsSteps(q: Q, query: CostQuery) {
         ? unusedKey(runnerId)
         : dimensions[query.group];
   const labels: Partial<Record<CostQuery["group"], SQLWrapper>> = {
-    member: sql`coalesce(nullif(btrim(${workspaceUser.name}), ''), ${workspaceUser.email})`,
+    member: memberNameSql(workspaceUser),
     project: cost.linearProjectName,
     runner: sql`case when not ${unused} then coalesce(${runner.name}, ${vmRunner.name}) end`,
     item: query.group === "item" ? costItemLabel(q) : noCostDimension,

@@ -76,19 +76,18 @@ async function fixture() {
           .insert(q.t.runnerHostStatus)
           .values({ runnerId: id, runnerVersion: "0.1.84", reportedAt: clock }),
     );
-  const named = async (label: string) =>
+  const added = async () =>
     (
       await createAgentAccount(db, {
         ownerUserId: owner,
         workspaceId: workspace.id,
         agent: "claude",
-        label,
         now: clock,
       })
     ).id;
   const accounts = {
-    a: await named("A"),
-    b: await named("B"),
+    a: await added(),
+    b: await added(),
   };
   const bind = async (accountId: string, runnerId: string) =>
     (

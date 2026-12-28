@@ -14,8 +14,8 @@ import type { RunnerAgentLimit } from "./runners";
 export type AgentAccountOverview = {
   id: string;
   agent: string;
-  label: string;
-  position: number;
+  /* Why: A member can still have two accounts of one agent from an older Paws. Only this tells them apart. */
+  createdAt: number;
   extraUsage: boolean;
   enabled: boolean;
   signingIn: boolean;
@@ -54,8 +54,7 @@ export function* agentAccountOverviewSteps(
       .select({
         id: a.id,
         agent: a.agent,
-        label: a.label,
-        position: a.position,
+        createdAt: a.createdAt,
         extraUsage: a.extraUsage,
         enabled: a.enabled,
         auth: a.auth,
@@ -79,7 +78,7 @@ export function* agentAccountOverviewSteps(
               : eq(a.ownerUserId, ownerUserId),
         ),
       )
-      .orderBy(asc(a.agent), asc(a.position), asc(a.createdAt), asc(a.id)),
+      .orderBy(asc(a.agent), asc(a.createdAt), asc(a.id)),
   );
   const ids = accounts.map((row) => row.id);
   if (ids.length === 0) return [];
@@ -141,8 +140,7 @@ export function* agentAccountOverviewSteps(
   return accounts.map((row) => ({
     id: row.id,
     agent: row.agent,
-    label: row.label,
-    position: row.position,
+    createdAt: row.createdAt,
     extraUsage: row.extraUsage === 1,
     enabled: row.enabled === 1,
     signingIn: signingIn.has(row.id),
@@ -171,47 +169,6 @@ function* liveCentralAccountSteps(q: Q, workspaceId: string, accountId: string) 
   );
   if (!row) throw new AgentAccountError("not_found", "Agent account is unavailable");
   return row;
-}
-
-export function* orderAgentAccountsSteps(
-  q: Q,
-  input: {
-    workspaceId: string;
-    agent: string;
-    ids: string[];
-    now: number;
-    ownerUserId?: string;
-  },
-): Steps<void> {
-  const { agentAccount: a } = q.t;
-  const current = yield* q.all(
-    q.orm
-      .select({ id: a.id })
-      .from(a)
-      .where(
-        and(
-          eq(a.workspaceId, input.workspaceId),
-          eq(a.agent, input.agent),
-          sql`${a.auth} IS DISTINCT FROM 'api_key'`,
-          isNull(a.removedAt),
-          input.ownerUserId === undefined ? undefined : eq(a.ownerUserId, input.ownerUserId),
-        ),
-      ),
-  );
-  const known = new Set(current.map((row) => row.id));
-  if (
-    input.ids.length !== known.size ||
-    new Set(input.ids).size !== known.size ||
-    input.ids.some((id) => !known.has(id))
-  )
-    throw new AgentAccountError("invalid", "The order must list each account once");
-  for (const [index, id] of input.ids.entries())
-    yield* q.exec(
-      q.orm
-        .update(a)
-        .set({ position: index + 1, updatedAt: input.now })
-        .where(eq(a.id, id)),
-    );
 }
 
 export function* setAgentAccountExtraUsageSteps(

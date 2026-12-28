@@ -96,7 +96,6 @@ test("a draft saved before an agent is signed in survives a restart and starts a
     workspaceId,
     ownerUserId: userId,
     agent: "codex",
-    label: "Codex",
     now: 1,
   });
   await seedCredential(again.store, account.id, "codex");

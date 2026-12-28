@@ -5,6 +5,7 @@ import { runnerAgentSignInRefusal, runnerAgentSignIns } from "../src/agent-auth"
 const modes = (agent: string) => [...runnerAgentSignIns(ownAgent(agent)), "api_key" as const];
 import { SUPPORTED_AGENTS, type SupportedAgent } from "../src/core";
 import { afterEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,9 +15,9 @@ import { writeAgentCredentialSteps } from "../src/credentials";
 import {
   bindAgentAccountSteps,
   createAgentAccountSteps,
-  orderAgentAccountsSteps,
   recordRunnerAccountCapabilitySteps,
   writeAgentAuthSteps,
+  type Q,
 } from "../src/db";
 import {
   openRunnerAccountHome,
@@ -208,7 +209,6 @@ describePglite((connect) => {
             ownerUserId: "owner",
             workspaceId: "acme",
             agent,
-            label: `${agent} ${mode}`,
             now: NOW,
           }),
         );
@@ -269,8 +269,15 @@ describePglite((connect) => {
     const claudeAccounts = cells.filter((cell) => cell.agent === "claude");
     const ids = claudeAccounts.map(({ accountId }) => accountId);
     for (const order of [ids, ids.toReversed()]) {
-      await db.transaction((q) =>
-        orderAgentAccountsSteps(q, { workspaceId: "acme", agent: "claude", ids: order, now: NOW }),
+      await seed(
+        db,
+        ...order.map(
+          (id, index) => (q: Q) =>
+            q.orm
+              .update(q.t.agentAccount)
+              .set({ createdAt: NOW + index })
+              .where(eq(q.t.agentAccount.id, id)),
+        ),
       );
       expect(await resolve("run", "claude")).toMatchObject({ account: { accountId: order[0] } });
     }
