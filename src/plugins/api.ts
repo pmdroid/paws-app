@@ -403,6 +403,8 @@ export interface IssueProvider {
     request: { eventId: string; occurredAtMs: number; finalAttempt: boolean },
   ): Promise<boolean>;
   load(externalId: string, options?: IssueRequestOptions): Promise<IssueProviderBrief | null>;
+  /* Invariant: Whether an issue that loads could still ask Paws for work, by the rule its own starts follow. Without it, every issue that loads could. */
+  accepts?(issue: IssueProviderBrief, options?: IssueRequestOptions): Promise<boolean>;
   canReadTeam?(teamId: string, options?: IssueRequestOptions): Promise<boolean>;
   dependencies?(
     externalId: string,
@@ -477,7 +479,11 @@ export type SessionMirrorPlanStep = Readonly<{
 
 export type SessionMirrorEvent = SessionMirrorEventBase &
   (
-    | Readonly<{ kind: "session_started" }>
+    | Readonly<{
+        kind: "session_started";
+        /* Why: Someone started this work again in Paws, so the source has no session of its own to show it in. */
+        startedInPaws?: true;
+      }>
     | Readonly<{
         kind: "thought" | "action" | "response" | "error";
         body: string;

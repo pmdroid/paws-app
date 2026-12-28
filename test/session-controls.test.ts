@@ -38,13 +38,15 @@ import {
   START_FRESH_NOT_FINISHED,
   handleSessionMessage,
   runQueuedSessionMessage,
+  type ReadFreshIssue,
   type SendSessionMessage,
 } from "../src/session-controls";
-import { dismissWork, saveAndStartWork, saveWork } from "../src/work-start";
+import { dismissWork, saveAndStartWork, saveWork, startWorkFromIssue } from "../src/work-start";
 import { openLinkAskPg, openQuestionPg } from "./questions";
 import { savedWithoutCode, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { sessionTimeline } from "./session-timeline";
+import { setState } from "./source-fresh-start";
 
 const NOW = 1_700_000_000_000;
 const PAT = { workspaceId: "ws", userId: "user-2" };
@@ -598,6 +600,68 @@ test("a queued fresh native start rechecks the repository on the worker", async 
     );
     expect(retried?.status).toBe(200);
     expect(await listWorkItems(db)).toHaveLength(2);
+  } finally {
+    await close();
+  }
+});
+
+test("a queued fresh start of an issue is refused in the web process, and read again on the worker", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await workspace(db);
+    const issue = { provider: "tracker", externalId: "issue-1", key: "WID-1" };
+    const content = {
+      ...{ instance: "tracker", issue, closingLine: "Fixes WID-1" },
+      brief: { externalId: "issue-1", key: "WID-1", title: "Sort widgets", description: null },
+    };
+    const owner = { workspaceId: "ws", userId: "user-1" };
+    const startAgain = (eventKey: string) =>
+      startWorkFromIssue(db, { ...content, eventKey, owner }, { now: () => NOW });
+    expect(await startAgain("event-1")).toEqual({ kind: "started" });
+    const [origin] = await listWorkItems(db);
+    await setState(db, origin!.id, "cancelled");
+    let accepted = false;
+    const freshIssue: ReadFreshIssue = async () =>
+      accepted ? { kind: "ready", content } : { kind: "not_accepted" };
+    const send: SendSessionMessage = async () => "rejected";
+    const queued = async (requestId: string, reader: ReadFreshIssue | undefined = freshIssue) => {
+      const response = await handleSessionMessage(
+        message({ itemId: origin!.id, message: "Go on.", requestId, startFresh: true }),
+        {
+          ...{ store: db, principal: PAT, sessionIds: [], send, queue: true, now: () => NOW + 5 },
+          ...(reader ? { freshIssue: reader } : {}),
+        },
+      );
+      return { status: response!.status, body: await response!.json() };
+    };
+    const jobs = async () =>
+      (await listJobs(db)).filter((row) => row.queue === SESSION_MESSAGE_JOB);
+    const work = async () =>
+      await runQueuedSessionMessage(db, (await jobs()).at(-1)!, send, () => NOW + 6, freshIssue);
+    expect(await queued("gone")).toEqual({
+      status: 409,
+      body: {
+        error:
+          "The issue is gone, closed or no longer set up for Paws, so this work can't start fresh.",
+      },
+    });
+    expect(await jobs()).toEqual([]);
+
+    accepted = true;
+    expect((await queued("closed-later")).status).toBe(202);
+    accepted = false;
+    expect(await work()).toBe("rejected");
+    accepted = true;
+    expect(await startAgain("event-2")).toEqual({ kind: "started" });
+    expect((await queued("already-open")).status).toBe(202);
+    expect(await work()).toBe("rejected");
+    expect(await listWorkItems(db)).toHaveLength(2);
+
+    const open = (await listWorkItems(db)).find((item) => item.id !== origin!.id)!;
+    await setState(db, open.id, "cancelled");
+    expect((await queued("now")).status).toBe(202);
+    expect(await work()).toBe("sent");
+    expect(await listWorkItems(db)).toHaveLength(3);
   } finally {
     await close();
   }

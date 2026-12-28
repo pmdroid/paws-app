@@ -839,6 +839,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         endpoints,
       })),
     },
+    new Map(
+      [
+        ...(options?.issueSources ?? []),
+        ...installedPlugins.issueSources,
+        ...(installedPlugins.repositoryTracker ? [installedPlugins.repositoryTracker] : []),
+      ].map(({ definition, label }) => [definition.name, label]),
+    ),
   );
   const store = observeDb(providersStore, (ms, site) => {
     recordDuration("db.transaction", {}, ms);
@@ -2342,6 +2349,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           principal,
           sessionIds,
           send: async (input) => (orchestrator ? orchestrator.sendFromPaws(input) : "rejected"),
+          freshIssue: issueIntake.freshIssue,
           queue: !roleRunsJobs(runtime.role),
         }),
       needsInput: (request, principal, sessionIds) =>
@@ -2810,7 +2818,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         await runQueuedAnswer(store, job, (input) => attached.answerFromPaws(input));
       });
       created.jobs.register(SESSION_MESSAGE_JOB, async (job) => {
-        await runQueuedSessionMessage(store, job, (input) => attached.sendFromPaws(input));
+        await runQueuedSessionMessage(
+          store,
+          job,
+          (input) => attached.sendFromPaws(input),
+          Date.now,
+          issueIntake.freshIssue,
+        );
       });
       await registerFindingGrouping(created.jobs, {
         groupingTime: () => loadSettings(paths.home).findingsGroupingTime ?? "06:00",

@@ -1,5 +1,7 @@
 export type IssueBrief = {
   source: string | null;
+  /* Why: What people call the source, kept for when its plugin is gone. */
+  sourceName?: string;
   issueId: string;
   identifier: string;
   title: string;

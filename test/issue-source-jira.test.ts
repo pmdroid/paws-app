@@ -6,14 +6,15 @@ import {
   JIRA_SIGNATURE_HEADER,
 } from "./plugin-sources";
 import { checkSourceFollowUps, sourceCases } from "./source-follow-ups";
+import { checkSourceFreshStart, pressStartFresh, setState } from "./source-fresh-start";
 import { createHmac } from "node:crypto";
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { startWorkFromIssue } from "../src/work-start";
-import { listItemBlockerNodesSteps } from "../src/db";
+import { refreshWorkFromIssue, startWorkFromIssue } from "../src/work-start";
+import { getWorkItem, listItemBlockerNodesSteps } from "../src/db";
 import type { Db, IssueSourceUpdate, OutboxDeliveryContext, OutboxRow, Q } from "../src/db";
 import { type IssueIntake, type IssueStartRequest } from "../src/issue-intake";
 import type { IssueSources } from "../src/issue-sources";
@@ -655,6 +656,75 @@ describe.each([
     ).toEqual([]);
     expect(jira.issues.size).toBe(1);
     expect(jira.issues.get("10001")?.status.name).toBe("In Progress");
+  });
+
+  test("Start fresh begins again on the issue while Paws still accepts it", async () => {
+    const jira = fakeJira();
+    seedIssues(jira);
+    const { intake, host, starts } = await boot(jira);
+    await connectLinked(host);
+    const { request } = delivery(jira.secret(), labelAdded({ id: "10001", key: "PAS-7" }));
+    expect((await intake.handleWebhook(INSTANCE, request)).status).toBe(200);
+    await intake.drain();
+    expect(await startWorkFromIssue(store.db, starts[0]!)).toEqual({ kind: "started" });
+    const principal = { workspaceId: "workspace", userId: "admin" };
+    const { freshIssue } = intake;
+    const { db, fresh, press } = await checkSourceFreshStart(store.db, {
+      ...{ name: "jira", label: "Jira" },
+      ...{ principal, freshIssue },
+    });
+    expect(fresh.brief?.issue.description).toBe(
+      "Widgets need a shelf.\n\n- Blue ones\n\nFollow-up instructions:\nSort them by colour too.",
+    );
+
+    const issue = jira.issues.get("10001")!;
+    // Invariant: Before the work starts, a change to the issue brings its new text and keeps what the person asked for.
+    issue.summary = "Add blue widgets";
+    const reading = await freshIssue({
+      ...{ instance: INSTANCE, issue: fresh.issue! },
+      ...{ workspaceId: "workspace", repository: null },
+    });
+    if (reading.kind !== "ready") throw new Error(`Expected the issue, not ${reading.kind}.`);
+    const { content } = reading;
+    await refreshWorkFromIssue(db, {
+      ...{ instance: INSTANCE, issue: content.issue },
+      read: async () => content,
+    });
+    const changed = (await getWorkItem(db, fresh.id))!;
+    expect(changed.title).toBe("Add blue widgets");
+    expect(changed.brief?.issue.description).toContain("Sort them by colour too.");
+
+    await setState(db, fresh.id, "cancelled");
+    const gone = {
+      status: 409,
+      error:
+        "The issue is gone from Jira, closed or no longer set up for Paws, so this work can't start fresh.",
+    };
+    issue.labels = ["backend"];
+    expect(await press(fresh.id, "label")).toEqual(gone);
+    issue.labels = ["backend", "paws"];
+    jira.issues.delete("10001");
+    expect(await press(fresh.id, "gone")).toEqual(gone);
+    jira.issues.set("10001", issue);
+    const { fetch } = jira;
+    jira.fetch = async () => new Response("", { status: 503 });
+    expect(await press(fresh.id, "down")).toEqual({
+      status: 409,
+      error: "Paws could not read the issue in Jira. Try Start fresh again.",
+    });
+    jira.fetch = fetch;
+    expect(await press(fresh.id, "again")).toEqual({ status: 200, error: null });
+
+    // Why: The plugin is gone, so only the name saved with the work is left.
+    expect(
+      await pressStartFresh(store.db, principal, undefined, {
+        itemId: fresh.id,
+        requestId: "removed",
+      }),
+    ).toEqual({
+      status: 409,
+      error: "Paws is not connected to Jira now, so this work can't start fresh.",
+    });
   });
 
   test("an older connection with changed settings cannot silently reconnect to another site", async () => {

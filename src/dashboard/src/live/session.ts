@@ -1,7 +1,11 @@
+import type { WorkBrief } from "../../../core";
 import {
+  itemMirroredSteps,
   itemQuestionRowsSteps,
   linearQuestionMirrorSteps,
   sessionActivitySteps,
+  trackerLabel,
+  trackerName,
   workspaceMemberNamesSteps,
   workStartSteps,
   type Q,
@@ -22,10 +26,11 @@ export function* sessionTimelineSteps(
     linearIssueId: string | null;
     state: string;
     issue?: { provider: string } | null;
+    brief?: WorkBrief | null;
   },
 ): Steps<StatusSessionTimeline> {
   const pawsOnly = item.linearIssueId === null && item.sessionKey === null;
-  const native = pawsOnly && (item.issue ?? null) === null;
+  const issue = item.issue ?? null;
   // Why: Sibling items can share one Linear session, so the page reads only this item's own posts. History lists the Linear posts of other work; what people did from Paws shows here too.
   const own = yield* sessionActivitySteps(q, { itemId: item.id, sessionIds: [] });
   const activities = pawsOnly
@@ -33,13 +38,18 @@ export function* sessionTimelineSteps(
     : own.filter((entry) => entry.sourceKey.startsWith(PERSON_ACTION));
   const finished = TERMINAL.has(item.state);
   // Invariant: A dismissed proposal is terminal but never started: it has no finished session to continue.
-  const start = native && finished ? yield* workStartSteps(q, item.id) : null;
-  const startable = native && (start === null || start.startedAt !== null);
+  const start = finished ? yield* workStartSteps(q, item.id) : null;
+  // Invariant: A merged change has reached its issue, so work of an issue ends there.
+  const startable =
+    finished &&
+    (start === null || start.startedAt !== null) &&
+    (item.state !== "merged" || issue === null);
   const questions = yield* itemQuestionRowsSteps(q, item.id);
   const members = questions.some((question) => question.answeredBy !== null)
     ? yield* workspaceMemberNamesSteps(q, null)
     : [];
-  const mirror = pawsOnly ? false : yield* linearQuestionMirrorSteps(q);
+  const mirror =
+    (!pawsOnly || (yield* itemMirroredSteps(q, item.id))) && (yield* linearQuestionMirrorSteps(q));
   const nameOf = (answeredBy: string | null) =>
     answeredBy === null
       ? null
@@ -50,9 +60,10 @@ export function* sessionTimelineSteps(
         )?.name ?? null);
   return {
     pawsOnly,
+    ...(issue === null ? {} : { tracker: trackerName(trackerLabel(q, { ...item, issue })) }),
     mirrorQuestions: mirror,
-    messageItemId: finished && pawsOnly && !startable ? null : item.id,
-    startFresh: finished && (!pawsOnly || startable),
+    messageItemId: finished && !startable ? null : item.id,
+    startFresh: startable,
     activities: activities.map((entry) => ({
       kind: entry.kind,
       ...(entry.sourceKey.startsWith("paws-action:message:") ||

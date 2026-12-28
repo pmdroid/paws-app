@@ -68,7 +68,7 @@ export const WORKSPACE_PAGES = [
       "Conflict-prone files",
       "Pull request checks",
       "Issues without a project",
-      "When Paws finishes the Linear session",
+      "When Paws finishes the issue's session",
     ],
   },
   {

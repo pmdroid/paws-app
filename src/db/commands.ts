@@ -33,6 +33,7 @@ import {
 } from "./stop-response";
 import { mergeCallInFlightSteps, getConfirmedRemoteMergeSteps } from "./remote-merges";
 import { type Q, type Db, type Steps } from "./db";
+import { trackerLabel, trackerName } from "./tracker-label";
 
 function* enqueueCommandSteps(
   q: Q,
@@ -141,12 +142,12 @@ export function* applyCommandRowsSteps(
       return { applied: false };
     if (
       command.type === "stop" &&
-      command.source === "linear" &&
+      command.source !== "dashboard" &&
       response === undefined &&
       options.keepPullRequest !== false &&
       (item.state === "paused" || transition(item.state, "pause").ok)
     )
-      return yield* pauseFromLinearSteps(tx0, item, now);
+      return yield* pauseFromTrackerSteps(tx0, item, now);
     if (!transition(item.state, "cancel").ok) return { applied: false };
     try {
       yield* tx0.transaction(function* (tx1) {
@@ -177,7 +178,7 @@ export function* applyCommandRowsSteps(
     );
     if (item.currentRunId !== null) yield* markRunSteps(tx0, item.currentRunId, "lost", now);
     const keepPullRequest =
-      options.keepPullRequest ?? (command.type === "stop" && command.source === "linear");
+      options.keepPullRequest ?? (command.type === "stop" && command.source !== "dashboard");
     const closing =
       item.delivery === "merge" &&
       (options.closePullRequest !== undefined ||
@@ -216,7 +217,10 @@ export function* applyCommandRowsSteps(
     const generation = !closed
       ? yield* stopOutboxSessionSteps(tx0, OUTBOX_ACTIVITY.target, sessionId, now)
       : yield* advanceOutboxSessionSteps(tx0, OUTBOX_ACTIVITY.target, sessionId, { now });
-    const origin = command.source === "dashboard" ? "Paws" : "Linear";
+    const origin =
+      command.source === "dashboard" || item.issue === null
+        ? "Paws"
+        : trackerName(trackerLabel(tx0, item));
     const lead =
       response ??
       (command.type === "cancel"
@@ -265,9 +269,9 @@ type CommandOptions = {
   closePullRequest?: { comment: string };
 };
 
-const LINEAR_PAUSED_RESPONSE = "Paused. Reply here or re-delegate to continue.";
+const PAUSED_RESPONSE = "Paused. Reply here or re-delegate to continue.";
 
-export function* pauseFromLinearSteps(
+export function* pauseFromTrackerSteps(
   q: Q,
   item: WorkItemRecord,
   now: number,
@@ -279,7 +283,7 @@ export function* pauseFromLinearSteps(
         yield* applyWorkItemEventSteps(tx2, item.id, "pause", { now });
       });
     } catch (caughtError) {
-      journalCaught(caughtError, "commands.pauseFromLinear.applyWorkItemEvent", item.id);
+      journalCaught(caughtError, "commands.pauseFromTracker.applyWorkItemEvent", item.id);
       return { applied: false };
     }
   }
@@ -292,7 +296,7 @@ export function* pauseFromLinearSteps(
     delivery: "stop",
     generation,
     idempotencyKey: `command:stop:${sessionId}:${generation}`,
-    payload: { sessionId, kind: "response", body: LINEAR_PAUSED_RESPONSE, id: crypto.randomUUID() },
+    payload: { sessionId, kind: "response", body: PAUSED_RESPONSE, id: crypto.randomUUID() },
     now,
   });
   return { applied: true };

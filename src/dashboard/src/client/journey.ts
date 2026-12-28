@@ -177,9 +177,7 @@ function journeyBase(
         step: lastFrom(item),
         tone: "failed",
         headline: "Stopped",
-        reason: sourcelessItem(item)
-          ? "Execution stopped with nothing to ask."
-          : "Execution stopped with nothing to ask. Restart it from its Linear session.",
+        reason: "Execution stopped with nothing to ask.",
       };
     case "awaiting_input":
     case "needs_human":

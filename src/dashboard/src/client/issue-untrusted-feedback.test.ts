@@ -35,7 +35,7 @@ test("each entry names its author, kind, time, reason and GitHub link", () => {
   expect(html).toContain("Review · 1h ago · Not a Paws member");
   expect(html).toContain("Comment · 1h ago · Can't push to the repository");
   expect(html).toContain('href="https://github.com/acme/one/pull/7#pullrequestreview-1"');
-  expect(html).toContain("To send it to the agent, reply in the Linear session.");
+  expect(html).toContain("To pass it on, send the agent a message on this page.");
   expect(html).not.toContain("<button");
 });
 

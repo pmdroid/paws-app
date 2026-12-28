@@ -592,7 +592,7 @@ export type ProofContext = {
   }): Promise<"answered" | "rejected">;
   sendFromPaws(
     body: string,
-    options?: { issue?: TestIssue; actorId?: string; startFresh?: boolean },
+    options?: { issue?: TestIssue; actorId?: string },
   ): Promise<"sent" | "not_running" | "rejected">;
   sendSessionMessage(input: {
     itemId: string;
@@ -1061,10 +1061,8 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       act(`Answer on the Paws session page: ${input.answer}`);
       return orchestrator.answerFromPaws(input);
     },
-    async sendFromPaws(body, { issue = ACME, actorId = TEST_STARTER, startFresh } = {}) {
-      act(
-        `${startFresh ? "Start fresh" : "Send a message"} on the ${issue.identifier} Paws session page: ${body}`,
-      );
+    async sendFromPaws(body, { issue = ACME, actorId = TEST_STARTER } = {}) {
+      act(`Send a message on the ${issue.identifier} Paws session page: ${body}`);
       const item = await itemOf(issue);
       if (!item) return "rejected";
       return await orchestrator.sendFromPaws({
@@ -1072,7 +1070,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         body,
         key: `proof-${actions.length}`,
         actorId,
-        ...(startFresh ? { startFresh: true } : {}),
         requestedAt: Date.now(),
       });
     },

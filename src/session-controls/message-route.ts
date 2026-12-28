@@ -1,4 +1,10 @@
-import { isTerminalWorkItemState, TERMINAL_WORK_ITEM_STATES, ulid, repositoryIdOf } from "../core";
+import {
+  isTerminalWorkItemState,
+  journalCaught,
+  repositoryIdOf,
+  ulid,
+  type WorkItemState,
+} from "../core";
 import {
   auditWorkspaceAccess,
   auditWorkspaceAccessSteps,
@@ -16,13 +22,18 @@ import {
   ITEM_DEPENDENCY,
   moreWorkSteps,
   itemFiledIssuesSteps,
+  lockWorkRelationsSteps,
   followUpClientIdSteps,
+  FRESH_START_KEY,
+  issueItemsCreatedBySteps,
   nextSessionMessageSteps,
   recordItemFiledIssueSteps,
   recordSessionAction,
   recordSessionActionSteps,
   releaseSessionMessageSteps,
   savedWithoutCodeSteps,
+  sourceIssueOfItemSteps,
+  trackerLabel,
   workspaceMember,
   workspaceMemberUsable,
   workspaceReachesItemSteps,
@@ -38,7 +49,17 @@ import {
   type WorkItemRecord,
 } from "../db";
 import { pawsAnswererId } from "../questions";
-import { actorRefusalSteps, retryRacedWrite, saveAndStartWorkSteps } from "../work-start";
+import {
+  actorRefusalSteps,
+  type FreshIssue,
+  IssueStartRefused,
+  type IssueStartContent,
+  retryRacedWrite,
+  saveAndStartWorkSteps,
+  startIssueWorkSteps,
+  type StartWorkResult,
+  withFollowUp,
+} from "../work-start";
 import { canAct } from "../workspace";
 
 export const SESSION_MESSAGE_PATH = "/api/session/messages";
@@ -61,14 +82,13 @@ const ELIGIBLE_MESSAGE_STATES: readonly string[] = [
 ];
 
 export const SESSION_MESSAGE_REFUSED = "You cannot send messages to this work.";
-export const SESSION_MESSAGE_NOT_RUNNING =
-  "This work has no Linear agent session, so a message reaches it only while its agent runs.";
+export const SESSION_MESSAGE_NOT_RUNNING = "A message reaches this work only while its agent runs.";
 export const START_FRESH_NOT_FINISHED =
   "Start fresh begins again on finished or stopped work. Stop this work first.";
-export const START_FRESH_NEEDS_SESSION =
-  "Start fresh needs a Linear agent session on this work for now.";
 const START_FRESH_SUPERSEDED =
   "This work already started fresh. Continue on the new session instead.";
+const START_FRESH_ISSUE_BUSY =
+  "This issue already has open work. Continue there, or stop that work first.";
 const START_FRESH_WITHOUT_CODE =
   "Paws only makes code changes now, and this was a question, a plan or a file. Start new work for the change instead.";
 const START_FRESH_NOT_STARTED = "Start fresh begins from work that has started.";
@@ -83,21 +103,24 @@ const MESSAGE_STOPPED = "This work has stopped and no longer takes messages.";
 const MESSAGE_FINISHED = "This work has finished and no longer takes messages.";
 const MESSAGE_NOT_ELIGIBLE = "This work is not taking messages now.";
 const MESSAGE_SESSION_REPLACED = "This work's session changed before the message could arrive.";
-const FRESH_START_KEY = "session.start_fresh:";
 
 const freshStartPrefix = (itemId: string) => `${FRESH_START_KEY}${itemId}:`;
 const freshStartKey = (itemId: string, requestId: string) =>
   `${freshStartPrefix(itemId)}${requestId}`;
 
-const isNativeWork = (item: Pick<WorkItemRecord, "linearIssueId" | "sessionKey" | "issue">) =>
-  item.issue === null;
+/* Why: Reads the issue of finished work from its running source, or says why the source wouldn't start work on it. */
+export type ReadFreshIssue = (work: {
+  instance: string;
+  issue: NonNullable<WorkItemRecord["issue"]>;
+  workspaceId: string;
+  repository: string | null;
+}) => Promise<FreshIssue>;
 
 export type SendSessionMessage = (input: {
   itemId: string;
   body: string;
   key: string;
   actorId: string;
-  startFresh?: boolean;
   requestedAt: number;
 }) => Promise<"sent" | "not_running" | "rejected">;
 
@@ -106,6 +129,8 @@ export type SessionMessageOptions = {
   principal: { workspaceId: string; userId: string } | undefined;
   sessionIds: readonly string[] | undefined;
   send: SendSessionMessage;
+  /* Why: Without it no issue source runs here, so only work with no issue can start fresh. */
+  freshIssue?: ReadFreshIssue;
   now?: () => number;
   /* Why: The web process queues the message for a worker instead of sending it itself. */
   queue?: boolean;
@@ -132,7 +157,6 @@ export type SessionMessagePermission =
 
 type DeliverResult =
   | { outcome: "sent" }
-  | { outcome: "not_running" }
   | { outcome: "rejected" }
   | { outcome: "conflict"; error: string }
   | { outcome: "refused"; error: string };
@@ -145,14 +169,13 @@ export async function sessionMessagePermission(
 ): Promise<SessionMessagePermission> {
   const item = await getWorkItem(store, input.itemId);
   if (item === null) return { status: "missing" };
-  const native = isNativeWork(item);
   const viewer = { workspaceId: principal.workspaceId, sessionIds };
   if (!(await store.run((q) => workspaceReachesItemSteps(q, item, viewer))))
     return { status: "missing" };
   const member = await workspaceMember(store, principal.workspaceId, principal.userId);
   if (!workspaceMemberUsable(member)) return { status: "missing" };
   const subject = `${item.key} ${input.startFresh ? "start_fresh" : "message"}`;
-  if (input.startFresh && native) {
+  if (input.startFresh) {
     const refusal = await store.run((q) =>
       actorRefusalSteps(q, { workspaceId: principal.workspaceId, userId: principal.userId }),
     );
@@ -163,29 +186,34 @@ export async function sessionMessagePermission(
   if (!actorId || !canAct({ id: actorId, member }, action).allowed)
     return { status: "refused", subject };
   if (input.startFresh) {
-    if (!native) return { status: "conflict", error: START_FRESH_NEEDS_SESSION };
-    if (!(TERMINAL_WORK_ITEM_STATES as readonly string[]).includes(item.state))
-      return { status: "conflict", error: START_FRESH_NOT_FINISHED };
-    if (native) {
-      // Invariant: A dismissed proposal is terminal, but it never started; it is not finished work.
-      const start = await store.run((q) => workStartSteps(q, item.id));
-      if (start !== null && start.startedAt === null)
-        return { status: "conflict", error: START_FRESH_NOT_STARTED };
-    }
+    const finished = freshStartRefusal(item);
+    if (finished !== null) return { status: "conflict", error: finished };
+    // Invariant: A dismissed proposal is terminal, but it never started; it is not finished work.
+    const start = await store.run((q) => workStartSteps(q, item.id));
+    if (start !== null && start.startedAt === null)
+      return { status: "conflict", error: START_FRESH_NOT_STARTED };
   }
   return { status: "allowed", item, actorId, name: member.name };
 }
 
-function* freshNativeWorkSteps(
+/* Invariant: A merged change has reached the issue, so work of an issue ends there. */
+function freshStartRefusal(item: WorkItemRecord): string | null {
+  if (!isTerminalWorkItemState(item.state)) return START_FRESH_NOT_FINISHED;
+  return item.state === "merged" && item.issue !== null ? MESSAGE_FINISHED : null;
+}
+
+function* freshWorkSteps(
   q: Q,
   message: QueuedMessage,
   permission: Extract<SessionMessagePermission, { status: "allowed" }>,
+  issue: IssueStartContent | null,
 ): Steps<DeliverResult> {
+  // Invariant: An issue's start takes this lock before any work, so both take them in one order.
+  if (issue) yield* lockWorkRelationsSteps(q, message.workspaceId);
   const current = yield* getWorkItemSteps(q, permission.item.id, true);
   if (current === null) return { outcome: "rejected" };
-  if (!isNativeWork(current)) return { outcome: "conflict", error: START_FRESH_NEEDS_SESSION };
-  if (!(TERMINAL_WORK_ITEM_STATES as readonly string[]).includes(current.state))
-    return { outcome: "conflict", error: START_FRESH_NOT_FINISHED };
+  const finished = freshStartRefusal(current);
+  if (finished !== null) return { outcome: "conflict", error: finished };
   const start = yield* workStartSteps(q, current.id);
   if (start !== null && start.startedAt === null)
     return { outcome: "conflict", error: START_FRESH_NOT_STARTED };
@@ -228,21 +256,45 @@ function* freshNativeWorkSteps(
     return { outcome: "conflict", error: START_FRESH_WITHOUT_CODE };
   const bound = yield* getWorkItemRepositorySteps(q, current.id);
   const repository = bound ? repositoryIdOf(bound) : (start?.repository ?? null);
-  const original = current.brief?.issue;
-  const title = (current.title.trim() || current.key).slice(0, 200);
-  const description = original?.description?.trim() || title;
-  const started = yield* saveAndStartWorkSteps(q, {
-    actor: { workspaceId: message.workspaceId, userId: message.userId },
-    title,
-    brief: `${description}\n\nFollow-up instructions:\n${message.message}${continued ? `\n\n${NEWEST_COMMITS}` : ""}`,
-    acceptanceCriteria: original?.acceptanceCriteria ?? null,
-    repository,
-    source: null,
-    idempotencyKey: key,
-    createOnly: true,
-    needsApproval: false,
-    now: message.requestedAt,
-  });
+  const instructions = `${message.message}${continued ? `\n\n${NEWEST_COMMITS}` : ""}`;
+  const owner = { workspaceId: message.workspaceId, userId: message.userId };
+  let started: StartWorkResult;
+  if (issue) {
+    const open = yield* issueItemsCreatedBySteps(q, issue.issue, Number.MAX_SAFE_INTEGER);
+    if (open.some(({ state }) => !isTerminalWorkItemState(state as WorkItemState)))
+      return { outcome: "conflict", error: START_FRESH_ISSUE_BUSY };
+    const { brief } = issue;
+    const text = brief.description?.trim() || brief.title.trim() || brief.key;
+    const itemId = yield* startIssueWorkSteps(
+      q,
+      {
+        ...issue,
+        ...(issue.repository || !repository ? {} : { repository }),
+        brief: { ...brief, description: withFollowUp(text, instructions) },
+        eventKey: key,
+        freshStartKey: key,
+        owner,
+      },
+      message.requestedAt,
+    );
+    const item = (yield* getWorkItemSteps(q, itemId))!;
+    started = { ok: true, started: true, item, start: (yield* workStartSteps(q, itemId))! };
+  } else {
+    const original = current.brief?.issue;
+    const title = (current.title.trim() || current.key).slice(0, 200);
+    started = yield* saveAndStartWorkSteps(q, {
+      actor: owner,
+      title,
+      brief: withFollowUp(original?.description?.trim() || title, instructions),
+      acceptanceCriteria: original?.acceptanceCriteria ?? null,
+      repository,
+      source: null,
+      idempotencyKey: key,
+      createOnly: true,
+      needsApproval: false,
+      now: message.requestedAt,
+    });
+  }
   if (!started.ok) {
     if (started.refusal.reason === "actor") {
       const subject = `${current.key} ${message.key}`;
@@ -294,12 +346,66 @@ function* freshNativeWorkSteps(
   return { outcome: "sent" };
 }
 
-async function deliverNativeFresh(
+type FreshContent = { content: IssueStartContent | null } | { error: string };
+
+/* Invariant: The issue as its source has it now, read before the write. Work with no issue has none to read. */
+async function freshContent(
+  store: Db,
+  item: WorkItemRecord,
+  workspaceId: string,
+  freshIssue: ReadFreshIssue | undefined,
+): Promise<FreshContent> {
+  const { issue } = item;
+  if (issue === null) return { content: null };
+  const { source, bound, label } = await store.run(function* (q) {
+    return {
+      source: yield* sourceIssueOfItemSteps(q, item.id),
+      bound: yield* getWorkItemRepositorySteps(q, item.id),
+      label: trackerLabel(q, item),
+    };
+  });
+  let read: FreshIssue = { kind: "not_connected" };
+  if (source && freshIssue)
+    try {
+      const repository = bound ? repositoryIdOf(bound) : null;
+      read = await freshIssue({ instance: source.instance, issue, workspaceId, repository });
+    } catch (error) {
+      journalCaught(error, "sessionControls.freshIssue", item.id);
+      const place = label === null ? "" : ` in ${label}`;
+      return { error: `Paws could not read the issue${place}. Try Start fresh again.` };
+    }
+  switch (read.kind) {
+    case "ready":
+      return { content: read.content };
+    case "refused":
+      return { error: read.reason };
+    case "not_connected":
+      return {
+        error: `Paws is not connected to ${label ?? "the tracker of this issue"} now, so this work can't start fresh.`,
+      };
+    case "not_accepted":
+      return {
+        error: `The issue is gone${label === null ? "" : ` from ${label}`}, closed or no longer set up for Paws, so this work can't start fresh.`,
+      };
+  }
+}
+
+async function deliverFresh(
   store: Db,
   message: QueuedMessage,
   permission: Extract<SessionMessagePermission, { status: "allowed" }>,
+  freshIssue: ReadFreshIssue | undefined,
 ): Promise<DeliverResult> {
-  return await retryRacedWrite(store, (q) => freshNativeWorkSteps(q, message, permission));
+  const read = await freshContent(store, permission.item, message.workspaceId, freshIssue);
+  if ("error" in read) return { outcome: "conflict", error: read.error };
+  try {
+    return await retryRacedWrite(store, (q) =>
+      freshWorkSteps(q, message, permission, read.content),
+    );
+  } catch (error) {
+    if (error instanceof IssueStartRefused) return { outcome: "conflict", error: error.message };
+    throw error;
+  }
 }
 
 /* Invariant: Why native work cannot take a message now, or null when it can keep one pending. */
@@ -363,38 +469,6 @@ async function recordRefusedMessage(
     key: `message-refused:${message.requestKey}`,
     now,
   });
-}
-
-async function deliver(
-  store: Db,
-  message: QueuedMessage,
-  permission: Extract<SessionMessagePermission, { status: "allowed" }>,
-  send: SendSessionMessage,
-): Promise<DeliverResult> {
-  if (message.startFresh && isNativeWork(permission.item))
-    return await deliverNativeFresh(store, message, permission);
-  const outcome = await send({
-    itemId: permission.item.id,
-    body: message.message,
-    key: message.key,
-    actorId: permission.actorId,
-    ...(message.startFresh ? { startFresh: true } : {}),
-    requestedAt: message.requestedAt,
-  });
-  if (outcome === "not_running") return { outcome: "not_running" };
-  if (outcome !== "sent") return { outcome: "rejected" };
-  await recordSessionAction(store, {
-    item: permission.item,
-    workspaceId: message.workspaceId,
-    userId: message.userId,
-    action: message.startFresh ? "session.start_fresh" : "session.message",
-    body: message.startFresh
-      ? `${permission.name} started fresh: ${message.message}`
-      : `${permission.name} sent a message: ${message.message}`,
-    key: `message:${message.key}`,
-    now: message.requestedAt,
-  });
-  return { outcome: "sent" };
 }
 
 type DrainOutcome = "sent" | "queued" | "rejected" | "refused" | "none";
@@ -528,10 +602,13 @@ export async function runQueuedSessionMessage(
   job: Job,
   send: SendSessionMessage,
   now: () => number = Date.now,
+  freshIssue?: ReadFreshIssue,
 ): Promise<"sent" | "queued" | "not_running" | "rejected" | "refused"> {
   const message = parseQueuedMessage(job.payload);
   const outcome =
-    message === null ? "rejected" : await applyQueuedMessage(store, message, send, now);
+    message === null
+      ? "rejected"
+      : await applyQueuedMessage(store, message, send, now, true, freshIssue);
   if (outcome !== "sent" && outcome !== "queued")
     await store.run((q) => cancelUnhandledJobSteps(q, job, `Refused: ${outcome}`, now()));
   return outcome;
@@ -567,6 +644,7 @@ async function applyQueuedMessage(
   send: SendSessionMessage,
   now: () => number = Date.now,
   hold = true,
+  freshIssue?: ReadFreshIssue,
 ): Promise<"sent" | "queued" | "not_running" | "rejected" | "refused"> {
   const body = message.message.trim();
   if (body === "") return "rejected";
@@ -610,9 +688,8 @@ async function applyQueuedMessage(
   }
   const trimmed = { ...message, message: body };
   if (message.startFresh) {
-    const delivered = await deliver(store, trimmed, permission, send);
+    const delivered = await deliverFresh(store, trimmed, permission, freshIssue);
     if (delivered.outcome === "sent") return "sent";
-    if (delivered.outcome === "not_running") return "not_running";
     if (delivered.outcome === "refused") return "refused";
     return "rejected";
   }
@@ -757,6 +834,14 @@ export async function handleSessionMessage(
   };
   if (startFresh) {
     if (options.queue) {
+      // Why: The worker reads the issue again. Only here can the person see why it is refused.
+      const read = await freshContent(
+        store,
+        permission.item,
+        principal.workspaceId,
+        options.freshIssue,
+      );
+      if ("error" in read) return Response.json({ error: read.error }, { status: 409 });
       await enqueueCommandJob(store, {
         queue: SESSION_MESSAGE_JOB,
         jobKey: `${SESSION_MESSAGE_JOB}:${queued.key}`,
@@ -766,10 +851,8 @@ export async function handleSessionMessage(
       });
       return Response.json({ ok: true, queued: true }, { status: 202 });
     }
-    const delivered = await deliver(store, queued, permission, options.send);
+    const delivered = await deliverFresh(store, queued, permission, options.freshIssue);
     if (delivered.outcome === "sent") return Response.json({ ok: true });
-    if (delivered.outcome === "not_running")
-      return Response.json({ error: SESSION_MESSAGE_NOT_RUNNING }, { status: 409 });
     if (delivered.outcome === "conflict")
       return Response.json({ error: delivered.error }, { status: 409 });
     if (delivered.outcome === "refused")

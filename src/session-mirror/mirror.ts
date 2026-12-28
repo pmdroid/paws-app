@@ -13,6 +13,7 @@ import {
   retrySessionMirrorEventSteps,
   retrySessionMirrorInboundSteps,
   settleSessionMirrorEventSteps,
+  startedFreshSteps,
   settleSessionMirrorInboundSteps,
   syncSessionMirrorProvidersSteps,
   type Db,
@@ -109,6 +110,7 @@ function eventOf(
     instances: readonly string[];
     answeredByName?: string | null;
     level?: SessionMirrorLevel;
+    startedInPaws?: boolean;
   } = { instances: [] },
 ): SessionMirrorEvent {
   const payload = record.payload;
@@ -127,7 +129,11 @@ function eventOf(
   };
   switch (record.kind) {
     case "session_started":
-      return { ...base, kind: record.kind };
+      return {
+        ...base,
+        kind: record.kind,
+        ...(context.startedInPaws ? { startedInPaws: true } : {}),
+      };
     case "thought":
     case "action":
     case "response":
@@ -290,6 +296,9 @@ export function createSessionMirror(options: SessionMirrorOptions) {
       const event = eventOf(record, {
         instances: [...instances.keys()],
         level: await db.run((q) => itemSessionDetailSteps(q, record.itemId)),
+        ...(record.kind === "session_started"
+          ? { startedInPaws: await db.run((q) => startedFreshSteps(q, record.itemId)) }
+          : {}),
         ...(record.kind === "question_answered" && typeof answeredBy === "string"
           ? { answeredByName: await db.run((q) => questionAnswererNameSteps(q, answeredBy)) }
           : {}),

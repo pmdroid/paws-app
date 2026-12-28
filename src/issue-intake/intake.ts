@@ -73,6 +73,8 @@ export type IssueStartRequest = Omit<IssueReading, "blockedBy"> & {
   })[];
 };
 
+type IssueStartContent = Omit<IssueStartRequest, "eventKey" | "owner" | "actor">;
+
 export type IssueReading = {
   issue: IssueRef;
   brief: IssueProviderBrief;
@@ -317,6 +319,127 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     timers.set(entry.instance, timer);
   }
 
+  async function readIssue(
+    entry: IssueProviderInstance,
+    issue: IssueRef,
+    event: IssueProviderEvent["event"],
+  ): Promise<IssueReading | null> {
+    const { provider, instance } = entry;
+    const brief = await provider.load(issue.externalId);
+    if (brief === null) return null;
+    const blockersReadAt = now();
+    const blockers = provider.dependencies ? await provider.dependencies(issue.externalId) : null;
+    const lead = brief.projectLead ? await provider.resolveActor({ id: brief.projectLead }) : null;
+    const authorize = hooks.get(instance)?.authorize ?? options.authorize;
+    return {
+      issue: { ...issue, key: brief.key, ...(brief.url ? { url: brief.url } : {}) },
+      brief,
+      blockedBy: blockers && issueBlockers(blockers),
+      blockersReadAt,
+      projectLead: lead ? await authorize(lead, { instance, event }) : null,
+    };
+  }
+
+  /* Invariant: Everything a start takes from its source. An event and a fresh start in Paws read it the same way. */
+  async function readStart(
+    entry: IssueProviderInstance,
+    reading: IssueReading,
+  ): Promise<{ kind: "ready"; content: IssueStartContent } | { kind: "refused"; reason: string }> {
+    const { provider } = entry;
+    const { externalId } = reading.issue;
+    const refused = (reason: string) => ({ kind: "refused", reason }) as const;
+    const repository = hooks.get(entry.instance)?.repository;
+    function closing(item: IssueReading) {
+      if (!isIssueKey(item.issue.key)) return null;
+      const line = provider.closingKeyword({
+        externalId: item.issue.externalId,
+        key: item.issue.key,
+      });
+      return isClosingLine(line) &&
+        (line.includes(item.issue.key) || line.includes(item.issue.externalId))
+        ? line
+        : null;
+    }
+    const closingLine = closing(reading);
+    if (!closingLine)
+      return refused(
+        isIssueKey(reading.issue.key)
+          ? "The source returned an invalid closing line."
+          : "The source returned an unsafe issue key.",
+      );
+    const ids = reading.brief.openChildIds ?? [];
+    if (ids.length > 25) return refused("Paws can start at most 25 open sub-issues at once.");
+    if (ids.includes(externalId) || new Set(ids).size !== ids.length)
+      return refused("The source repeated an issue in the group.");
+    const children = [];
+    for (const id of ids) {
+      const child = await readIssue(
+        entry,
+        { provider: reading.issue.provider, externalId: id, key: id },
+        "start_requested",
+      );
+      const line = child && closing(child);
+      if (!child || !line || child.brief.externalId !== id)
+        return refused("Paws could not read a valid sub-issue.");
+      const teamId = child.brief.team?.id;
+      if (
+        teamId !== reading.brief.team?.id &&
+        (!teamId || !reading.brief.team?.id || (await provider.canReadTeam?.(teamId)) !== true)
+      )
+        return refused("Paws could not verify access to the sub-issue’s team.");
+      children.push({ ...child, blockedBy: child.blockedBy ?? [], closingLine: line });
+    }
+    const pending = new Map(children.map((child) => [child.issue.externalId, child.blockedBy]));
+    while (pending.size) {
+      const ready = [...pending].find(([, deps]) =>
+        deps.every((dep) => !pending.has(dep.externalId) && dep.externalId !== externalId),
+      );
+      if (!ready) return refused("The sub-issues have circular blockers.");
+      pending.delete(ready[0]);
+    }
+    return {
+      kind: "ready",
+      content: {
+        ...(repository ? { repository } : {}),
+        ...reading,
+        closingLine,
+        ...(children.length ? { children } : {}),
+        blockedBy: reading.blockedBy ?? [],
+        instance: entry.instance,
+      },
+    };
+  }
+
+  /* Invariant: The issue of finished work, read for a fresh start in Paws. Refused where the source wouldn't start work on it either. */
+  async function freshIssue(work: {
+    instance: string;
+    issue: IssueRef;
+    workspaceId: string;
+    repository: string | null;
+  }): Promise<
+    Awaited<ReturnType<typeof readStart>> | { kind: "not_connected" } | { kind: "not_accepted" }
+  > {
+    const entry = [...instances.values()].find((candidate) => {
+      const own = hooks.get(candidate.instance);
+      if (candidate.definition.name !== work.issue.provider) return false;
+      if (own?.install && own.install.workspaceId !== work.workspaceId) return false;
+      // Why: A repository connected again gets a new instance, and its issues stay the same.
+      return (
+        candidate.instance === work.instance ||
+        (own?.repository !== undefined &&
+          own.repository.toLowerCase() === work.repository?.toLowerCase())
+      );
+    });
+    if (entry === undefined || (await hooks.get(entry.instance)?.active?.()) === false)
+      return { kind: "not_connected" };
+    const { provider } = entry;
+    if (!(await provider.connection()).connected) return { kind: "not_connected" };
+    const reading = await readIssue(entry, work.issue, "start_requested");
+    if (reading === null || (await provider.accepts?.(reading.brief)) === false)
+      return { kind: "not_accepted" };
+    return readStart(entry, reading);
+  }
+
   async function dispatch(
     entry: IssueProviderInstance,
     record: IssueProviderEventRecord,
@@ -331,24 +454,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       key: record.key ?? record.externalId,
     };
     const authorize = hooks.get(entry.instance)?.authorize ?? options.authorize;
-    const read = async (externalId = record.externalId): Promise<IssueReading | null> => {
-      const brief = await provider.load(externalId);
-      if (brief === null) return null;
-      const blockersReadAt = now();
-      const blockers = provider.dependencies ? await provider.dependencies(externalId) : null;
-      const lead = brief.projectLead
-        ? await provider.resolveActor({ id: brief.projectLead })
-        : null;
-      return {
-        issue: { ...issue, externalId, key: brief.key, ...(brief.url ? { url: brief.url } : {}) },
-        brief,
-        blockedBy: blockers && issueBlockers(blockers),
-        blockersReadAt,
-        projectLead: lead
-          ? await authorize(lead, { instance: entry.instance, event: record.event })
-          : null,
-      };
-    };
+    const read = () => readIssue(entry, issue, record.event);
     if (record.event === "issue_changed") {
       await options.handlers.changed({
         instance: entry.instance,
@@ -400,70 +506,17 @@ export function createIssueIntake(options: IssueIntakeOptions) {
         reason: url ? title : "the actor isn't an invited workspace member",
       };
     }
-    const repository = hooks.get(entry.instance)?.repository;
     const reading = await read();
     if (reading === null) return { outcome: "refused", reason: "the issue can't be read" };
-    function closing(item: IssueReading) {
-      if (!isIssueKey(item.issue.key)) return null;
-      const line = provider.closingKeyword({
-        externalId: item.issue.externalId,
-        key: item.issue.key,
-      });
-      return isClosingLine(line) &&
-        (line.includes(item.issue.key) || line.includes(item.issue.externalId))
-        ? line
-        : null;
-    }
-    const closingLine = closing(reading);
-    if (!closingLine)
-      return {
-        outcome: "refused",
-        reason: isIssueKey(reading.issue.key)
-          ? "The source returned an invalid closing line."
-          : "The source returned an unsafe issue key.",
-      };
-    const ids = reading.brief.openChildIds ?? [];
-    if (ids.length > 25)
-      return { outcome: "refused", reason: "Paws can start at most 25 open sub-issues at once." };
-    if (ids.includes(record.externalId) || new Set(ids).size !== ids.length)
-      return { outcome: "refused", reason: "The source repeated an issue in the group." };
-    const children = [];
-    for (const id of ids) {
-      const child = await read(id);
-      const line = child && closing(child);
-      if (!child || !line || child.brief.externalId !== id)
-        return { outcome: "refused", reason: "Paws could not read a valid sub-issue." };
-      const teamId = child.brief.team?.id;
-      if (
-        teamId !== reading.brief.team?.id &&
-        (!teamId || !reading.brief.team?.id || (await provider.canReadTeam?.(teamId)) !== true)
-      )
-        return {
-          outcome: "refused",
-          reason: "Paws could not verify access to the sub-issue’s team.",
-        };
-      children.push({ ...child, blockedBy: child.blockedBy ?? [], closingLine: line });
-    }
-    const pending = new Map(children.map((child) => [child.issue.externalId, child.blockedBy]));
-    while (pending.size) {
-      const ready = [...pending].find(([, deps]) =>
-        deps.every((dep) => !pending.has(dep.externalId) && dep.externalId !== record.externalId),
-      );
-      if (!ready) return { outcome: "refused", reason: "The sub-issues have circular blockers." };
-      pending.delete(ready[0]);
-    }
+    const ready = await readStart(entry, reading);
+    if (ready.kind === "refused") return { outcome: "refused", reason: ready.reason };
     if (
       provider.prepareStart &&
       !(await provider.prepareStart(record.externalId, record.eventId, record.occurredAtMs))
     )
       return { outcome: "refused", reason: "The start is no longer needed." };
     const started = await options.handlers.start({
-      ...(repository ? { repository } : {}),
-      ...reading,
-      closingLine,
-      ...(children.length ? { children } : {}),
-      blockedBy: reading.blockedBy ?? [],
-      instance: entry.instance,
+      ...ready.content,
       eventKey: record.dedupeKey,
       owner: ownerOfWork,
       actor,
@@ -600,6 +653,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       timers.delete(instance);
     },
     handleWebhook,
+    freshIssue,
     pollOnce,
     drain: wake,
     start() {

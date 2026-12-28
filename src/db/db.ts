@@ -50,6 +50,8 @@ export type Q = {
   }[];
   readonly inference?: InferenceCatalogue;
   readonly vmProviders?: readonly VmProviderCatalogue[];
+  /* Why: What people call each running issue source, by its name. */
+  readonly trackerLabels?: ReadonlyMap<string, string>;
   readonly signIns?: (agent: string) => readonly SignInFacts[] | undefined;
   readonly orm: PgOrm;
   readonly t: typeof pgSchema;
@@ -79,7 +81,7 @@ export function afterCommit(q: Q, hook: () => void): void {
 
 type ProviderContext = Pick<
   Q,
-  "workspaceAgents" | "agentProviders" | "vmProviders" | "signIns" | "inference"
+  "workspaceAgents" | "agentProviders" | "vmProviders" | "signIns" | "inference" | "trackerLabels"
 >;
 function queries(handle: unknown, hooks: (() => void)[], providers: ProviderContext): Q {
   const q: Q = {
@@ -156,8 +158,11 @@ export function postgresDb(
   signIns?: Q["signIns"],
   workspaceAgents?: Q["workspaceAgents"],
   inference?: InferenceCatalogue,
+  trackerLabels?: Q["trackerLabels"],
 ): Db {
-  const providers = { agentProviders, vmProviders, signIns, workspaceAgents, inference };
+  const providers = {
+    ...{ agentProviders, vmProviders, signIns, workspaceAgents, inference, trackerLabels },
+  };
   return {
     orm: pg,
     inference,

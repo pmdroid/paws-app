@@ -1270,20 +1270,18 @@ export class Orchestrator {
 
   agentAlive = (runId: string): boolean => this.live.has(runId);
 
-  /* Why: A message written on the Paws session page. On work with a Linear agent session it travels the path a prompt in that session takes: it reaches a running agent, answers an open question, or starts the conversation helper or a follow-up turn on idle work. Paws already checked who sent it, so the Linear actor check is not run again. Work with no Linear session takes a message only while its agent runs. */
+  /* Why: A message written on the Paws session page. On work with a Linear agent session it travels the path a prompt in that session takes: it reaches a running agent, answers an open question, or starts the conversation helper or a follow-up turn on idle work. Paws already checked who sent it, so the Linear actor check is not run again. Work with no such session takes a message only while its agent runs. */
   async sendFromPaws(input: {
     itemId: string;
     body: string;
     key: string;
     actorId: string;
-    startFresh?: boolean;
     requestedAt?: number;
   }): Promise<"sent" | "not_running" | "rejected"> {
     if (this.shuttingDown) return "rejected";
     const body = input.body.trim();
     const item = await this.store.run((q) => getWorkItemSteps(q, input.itemId));
     if (item === null || body === "") return "rejected";
-    if (input.startFresh) return "rejected";
     const stored = await this.store.run((q) => getSessionMessageByKeySteps(q, input.key));
     if (stored?.state === "delivered") return "sent";
     if (stored?.state === "refused") return "rejected";

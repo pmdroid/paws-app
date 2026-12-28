@@ -959,6 +959,8 @@ const SESSION_QUESTION_STATUSES = ["queued", "open", "answered", "cancelled"] as
 
 export interface StatusSessionTimeline {
   pawsOnly: boolean;
+  /* Why: The name of the issue's tracker for the texts. Missing for work with no issue. */
+  tracker?: string;
   mirrorQuestions: boolean;
   messageItemId?: string | null;
   startFresh?: boolean;
@@ -2344,6 +2346,7 @@ function readSessionTimeline(input: unknown, path: string): StatusSessionTimelin
   const body = object(input, path);
   return {
     pawsOnly: boolean(body, "pawsOnly", path),
+    ...(body.tracker === undefined ? {} : { tracker: text(body, "tracker", path) }),
     mirrorQuestions: boolean(body, "mirrorQuestions", path),
     messageItemId: optionalText(body, "messageItemId"),
     startFresh: optionalBoolean(body, "startFresh"),

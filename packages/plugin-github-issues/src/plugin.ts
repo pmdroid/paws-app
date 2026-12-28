@@ -316,6 +316,7 @@ function createGitHubIssuesProvider(options: RepositoryTrackerOptions): IssuePro
 
 export const githubIssuesTracker: RepositoryTracker = {
   definition: githubIssuesDefinition,
+  label: "GitHub Issues",
   codeHost: "github",
   create: createGitHubIssuesProvider,
 };

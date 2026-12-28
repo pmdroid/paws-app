@@ -9,10 +9,10 @@ export {
   SESSION_MESSAGE_PATH,
   SESSION_MESSAGE_REFUSED,
   sessionMessagePermission,
-  START_FRESH_NEEDS_SESSION,
   START_FRESH_NOT_FINISHED,
 } from "./message-route";
 export type {
+  ReadFreshIssue,
   SendSessionMessage,
   SessionMessageOptions,
   SessionMessagePermission,

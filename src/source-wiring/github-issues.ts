@@ -102,7 +102,7 @@ export function registerGitHubIssues(
   const entry = { instance, definition: tracker.definition, provider };
   intake.register(entry, {
     repository,
-    install: { workspaceId, label: "GitHub Issues" },
+    install: { workspaceId, label: tracker.label },
     async active() {
       const current = await binding();
       return (

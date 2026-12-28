@@ -54,7 +54,7 @@ export function untrustedFeedbackSection(
     const reason = entry.linked ? "Can't push to the repository" : "Not a Paws member";
     return `<li class="border-t border-[var(--g4)] py-3"><div class="flex flex-wrap items-baseline gap-x-2"><b>${esc(entry.authorLogin ?? "Unknown author")}</b><span class="issue-meta">${esc(FEEDBACK_KIND[entry.kind])} · ${esc(ago(entry.createdAt, now))} · ${reason}</span>${href ? `<a class="issue-text-action ml-auto" href="${esc(href)}">View on GitHub</a>` : ""}</div><p class="mt-1 whitespace-pre-wrap break-words" data-feedback-body>${esc(entry.body.trim() || "(no text)")}</p></li>`;
   });
-  return `<section class="issue-line-section" id="issue-untrusted-feedback" aria-labelledby="untrusted-feedback-heading"><h2 id="untrusted-feedback-heading">Feedback not sent to the agent</h2><ul class="mt-2" role="list">${rows.join("")}</ul><p class="issue-meta mt-2">To send it to the agent, reply in the Linear session.</p></section>`;
+  return `<section class="issue-line-section" id="issue-untrusted-feedback" aria-labelledby="untrusted-feedback-heading"><h2 id="untrusted-feedback-heading">Feedback not sent to the agent</h2><ul class="mt-2" role="list">${rows.join("")}</ul><p class="issue-meta mt-2">To pass it on, send the agent a message on this page.</p></section>`;
 }
 
 export function requestSection(request: StatusRequest | undefined): string {

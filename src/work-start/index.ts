@@ -1,5 +1,12 @@
-export { refreshWorkBlockers, refreshWorkFromIssue, startWorkFromIssue } from "./from-issue";
-export type { IssueStart, IssueStartResult } from "./from-issue";
+export {
+  IssueStartRefused,
+  refreshWorkBlockers,
+  refreshWorkFromIssue,
+  startIssueWorkSteps,
+  startWorkFromIssue,
+  withFollowUp,
+} from "./from-issue";
+export type { FreshIssue, IssueStart, IssueStartContent, IssueStartResult } from "./from-issue";
 export {
   actorRefusalSteps,
   approveWork,

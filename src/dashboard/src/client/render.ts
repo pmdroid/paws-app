@@ -782,7 +782,7 @@ function issuePage(
       plain: plainTask,
       full,
     });
-    const restart = linear ? "Restart it from its Linear session." : "Start it again to continue.";
+    const restart = "Start it again to continue.";
     let simple = "";
     const line = (lead: string, text: string) => {
       simple = `<p class="issue-next" data-issue-next="${layoutStatus.kind}"><strong>${esc(lead)}</strong>${text ? ` ${esc(text)}` : ""}</p>`;
@@ -1272,7 +1272,7 @@ const RESTART_REASON_LABELS: Record<string, string> = {
   ci: "failing CI",
   review: "review feedback",
   conflict: "a merge conflict",
-  follow_up: "a follow-up in Linear",
+  follow_up: "a follow-up",
   answer: "an answer",
 };
 
@@ -1481,7 +1481,7 @@ function fixRounds(
     round.next === "agent"
       ? `fix ${round.fix ?? "?"} of ${round.fixLimit} sent to the agent`
       : round.next === "asked"
-        ? "asked in Linear"
+        ? "asked what to do"
         : "stopped";
   return `<section class="fix-rounds" aria-labelledby="fix-rounds-heading"><h2 id="fix-rounds-heading">Fix rounds</h2><ol class="issue-items" role="list">${rounds
     .map((round) => {

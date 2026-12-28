@@ -663,6 +663,11 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
           };
         },
 
+        async accepts(issue) {
+          const { projects, startLabel } = settings();
+          return inProjects(issue.key, projects) && (issue.labels ?? []).includes(startLabel);
+        },
+
         recheckBlockers: true,
 
         async dependencies(externalId, requestOptions) {

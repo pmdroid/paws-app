@@ -30,7 +30,7 @@ export async function mountGitHubIssues(root: HTMLElement, csrfToken: string, lo
       settingsRow(
         {
           label: "GitHub Issues",
-          hint: `${localOwner ? WHO.owner : WHO.members} A label on the issue starts the work, paws:start by default. Set the labels in Plugins. Restart Paws there after enabling a repository or changing labels. Turning intake off takes effect immediately. Linear blocker labels and planning sessions do not apply.`,
+          hint: `${localOwner ? WHO.owner : WHO.members} A label on the issue starts the work, paws:start by default. Set the labels in Plugins. Restart Paws there after enabling a repository or changing labels. Turning intake off takes effect immediately. Blocker labels and planning sessions do not apply.`,
         },
         '<div class="settings-stack">' +
           data.repositories

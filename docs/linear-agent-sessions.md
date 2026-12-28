@@ -22,9 +22,13 @@ After opening a pull request, Paws uses the session for questions and its final 
 
 ## Send a message from Paws
 
-The Session section of an issue page has a message box. A message there does what the same prompt does in the Linear agent session: it reaches the agent while it works, answers an open question, or starts a conversation about finished work. Sending one needs the same permission as prompting the session in Linear. On work that has no Linear issue, a message reaches the agent only while it runs.
+The Session section of an issue page has a message box. A message there does what the same prompt does in the Linear agent session: it reaches the agent while it works, answers an open question, or waits until the agent is available. Sending one needs the same permission as prompting the session in Linear.
 
-**Start fresh** on finished or stopped work begins the work again on a new branch without the earlier conversation. On work with no Linear issue the box offers only **Start fresh**; it starts a new Paws work item with a new key, branch, repository binding and approval state, linked to the earlier work for its history, costs and provenance. It needs the permission to delegate. Approving a bypass or another decision is not part of either: those keep their own buttons and the rule on who may decide.
+Once the work is finished or stopped, the box offers **Start fresh**. It begins the work again without the earlier conversation, as a new Paws work item with its own repository binding and approval state, linked to the earlier work for its history, costs and provenance. It needs the permission to delegate.
+
+Work from Paws gets a new key and branch. Start fresh works the same for work from Linear, Jira and GitHub Issues, which keeps the issue's key and its branch name. Paws reads the issue again, so the new round starts from its current text, blockers and open sub-issues, plus what you write in the box. In Linear, Paws opens a new agent session on the issue for it. Paws refuses when the issue is gone, closed or no longer set up for Paws (Linear: open, and still delegated to Paws unless a person started it from Paws; Jira: the start label and a chosen project; GitHub Issues: open, with the start label), when the tracker isn't connected, when the issue already has other open work, and when the change was merged.
+
+Approving a bypass or another decision is not part of either: those keep their own buttons and the rule on who may decide.
 
 Each message, Start fresh, Stop, Pause and Resume from Paws is listed in the Session section with the name of the person who did it.
 
