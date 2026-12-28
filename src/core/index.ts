@@ -149,6 +149,7 @@ export {
   appBotCommitIdentity,
   appCommitBot,
   commitIdentityEnv,
+  type MemberGitHubIdentity,
   type AppBotIdentity,
   type GitCommitIdentity,
 } from "./commit-identity";
@@ -171,7 +172,6 @@ export {
   COAUTHOR_REJECTION,
   commitAttributionCheck,
   commitUsesAppBot,
-  type MemberGitHubIdentity,
   commitCoauthorTrailers,
   IDENTITY_REJECTION,
   commitPolicyMessage,

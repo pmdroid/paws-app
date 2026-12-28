@@ -16,6 +16,9 @@ const TYPES = [
   "vm-api",
   "network-api",
   "code-host-api",
+  "code-host-parts",
+  "repository-host",
+  "merge-api",
   "repository-tracker",
   "exporter-api",
   "key-check",
@@ -44,13 +47,30 @@ try {
   const stageTools = '  tools?: readonly import("./stage-api").StageTool[];\n';
   if (!text.includes(stageTools)) throw new Error("api.ts no longer declares stage tools.");
   writeFileSync(api, text.replace(stages, "").replace(stageTools, ""));
-  // Why: The rest of Paws' core isn't part of the package, so the code host takes these types from a copy.
-  cpSync(join(root, "src/core/repository-access.ts"), join(sources, "repository-access.ts"));
-  const hosts = join(sources, "code-host-api.ts");
-  const hostTypes = readFileSync(hosts, "utf8");
-  if (!hostTypes.includes('from "../core";'))
-    throw new Error("code-host-api.ts left the core types.");
-  writeFileSync(hosts, hostTypes.replaceAll('from "../core";', 'from "./repository-access";'));
+  // Why: Only the declarations the public plugin API references belong in the standalone SDK.
+  const coreTypes = [
+    "code-host-error",
+    "commit-identity",
+    "repository",
+    "repository-access",
+    "repository-permission",
+  ];
+  for (const name of coreTypes)
+    cpSync(join(root, `src/core/${name}.ts`), join(sources, `${name}.ts`));
+  writeFileSync(
+    join(sources, "core.ts"),
+    coreTypes.map((name) => `export * from "./${name}";`).join("\n"),
+  );
+  cpSync(join(root, "src/git/types.ts"), join(sources, "git.ts"));
+  for (const name of ["api", "code-host-api", "code-host-parts", "repository-host"]) {
+    const file = join(sources, `${name}.ts`);
+    writeFileSync(
+      file,
+      readFileSync(file, "utf8")
+        .replaceAll('"../core"', '"./core"')
+        .replaceAll('"../git"', '"./git"'),
+    );
+  }
   const emitted = Bun.spawnSync(
     [
       join(root, "node_modules/.bin/tsc"),

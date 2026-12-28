@@ -1,6 +1,6 @@
 export type GitExec = (
   args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal },
+  options: { cwd: string; env: Record<string, string | undefined>; signal?: AbortSignal },
 ) => Promise<{ stdout: string; stderr: string }>;
 
 export class GitCommandError extends Error {

@@ -117,8 +117,6 @@ export function commitUsesAppBot(
   return commitIdentityViolation(policy, metadata) === null;
 }
 
-export type MemberGitHubIdentity = { id: number; login: string };
-
 export function commitAttributionCheck(policy: GitCommitPolicy) {
   const identities: CommitIdentityViolation[] = [];
   let trailer: string | null = null;

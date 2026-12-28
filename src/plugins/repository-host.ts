@@ -1,13 +1,7 @@
 import type { MemberGitHubIdentity, RepositoryPermission } from "../core";
 import type { GitExec } from "../git";
-import type {
-  CiRerunClaims,
-  CiRerunResult,
-  LaneGit,
-  MergePublication,
-  PullCi,
-  PullMergeable,
-} from "../merge";
+import type { CiRerunClaims, CiRerunResult, LaneGit, PullCi, PullMergeable } from "./merge-api";
+export type * from "./merge-api";
 import type { CodeHost } from "./code-host-api";
 type Call = { signal?: AbortSignal };
 type OnBranch = Call & { branch: string };
@@ -48,7 +42,7 @@ export interface RepositoryHost {
   mergeGit(
     checkout: MergeCheckout,
     prNumber: number,
-    run: Parameters<MergePublication["git"]>[0],
+    run: { isCancelled(): Promise<boolean>; sleep(ms: number): Promise<void> },
   ): LaneGit;
   failedBeforeRepositoryCode(
     head: string,

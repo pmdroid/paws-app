@@ -1,1 +1,1 @@
-export default ["core", "closeout-spec", "git", "journal", "metrics", "merge"];
+export default ["core", "closeout-spec", "git", "journal", "metrics"];
