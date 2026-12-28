@@ -87,8 +87,6 @@ test("the polkit rule lets an agent start, stop and reset turns and nothing else
     "paws-runner-agents.service",
     "paws-runner-packages.service",
     "paws-issue-vm@01K00000000000000000000000-1-2-4.service",
-    "paws-issue-vm-network@1.service",
-    "paws-issue-vm-network.service",
     "paws-agent@x.service",
     "paws-agent@.service",
     "paws-agent@01K00000000000000000000000.socket",

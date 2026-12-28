@@ -28,7 +28,7 @@ function loadRunnerEnrollment(source: EnvSource, env: PawsEnv) {
       "PAWS_RUNNER_ENROLLMENT_HOST and PAWS_RUNNER_ENROLLMENT_URL must be set together.",
     );
   const url = runnerOrigin(rawUrl, "PAWS_RUNNER_ENROLLMENT_URL");
-  /* Why: An issue VM reaches the host through a relay, and Linux drops relayed packets to loopback unless route_localnet is on. */
+  /* Why: An issue VM reaches Paws through its gateway or the network. In the VM a loopback address is the VM itself, and the host drops packets routed to its loopback unless route_localnet is on. */
   if (isLoopback(bindHost(hostname, "PAWS_RUNNER_ENROLLMENT_HOST")))
     throw new Error(
       "PAWS_RUNNER_ENROLLMENT_HOST must be an address issue VMs can reach, not loopback.",
