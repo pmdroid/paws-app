@@ -330,7 +330,7 @@ beforeEach(async () => {
   await seed(store.db, (q) =>
     q.orm
       .insert(q.t.workspace)
-      .values({ id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
+      .values({ id: "workspace", linearOrganizationId: null, name: "Acme", createdAt: 1 }),
   );
   await store.db.transaction(member("admin", "admin@acme.test"));
   await store.db.transaction(member("sam", "sam@acme.test"));
@@ -346,7 +346,7 @@ function member(userId: string, email: string) {
     yield* q.exec(
       q.orm
         .insert(q.t.workspaceUser)
-        .values({ id: userId, linearUserId: `linear-${userId}`, name: userId, email }),
+        .values({ id: userId, githubId: userId === "admin" ? 1 : 2, name: userId, email }),
     );
     yield* q.exec(
       q.orm.insert(q.t.workspaceMember).values({
@@ -385,6 +385,21 @@ async function connect(host: IssueSources, settings: Record<string, unknown> = S
   expect(
     await host.connect("workspace", "jira", { userId: "admin", callbackUrl: CALLBACK }),
   ).toEqual({ ok: true, kind: "connected" });
+}
+
+async function connectLinked(host: IssueSources, settings: Record<string, unknown> = SETTINGS) {
+  await connect(host, {
+    ...settings,
+    signInClientId: "client",
+    signInClientSecret: "client-secret",
+  });
+  const args = ["workspace", "sam", "jira", CALLBACK] as const;
+  const url = await host.identity(...args, "link");
+  if (typeof url !== "string") throw new Error("Expected a Jira authorization URL");
+  const state = new URL(url).searchParams.get("state")!;
+  expect(await host.identity(...args, new URLSearchParams({ state, code: "sam-account" }))).toBe(
+    true,
+  );
 }
 
 function seedIssues(jira: FakeJira) {
@@ -461,7 +476,7 @@ test("a connection made by the copy that shipped with Paws waits, then continues
   seedIssues(jira);
   createSource = createJiraIssueSource;
   const before = await boot(jira);
-  await connect(before.host);
+  await connectLinked(before.host);
   await before.intake.stop();
   const calls = jira.webhooks.size;
 
@@ -571,7 +586,7 @@ describe.each([
     const jira = fakeJira();
     seedIssues(jira);
     const { intake, host, starts, deliverIssueUpdate } = await boot(jira);
-    await connect(host);
+    await connectLinked(host);
     const response = await intake.handleWebhook(
       INSTANCE,
       delivery(jira.secret(), labelAdded({ id: "10001", key: "PAS-7" })).request,
@@ -629,7 +644,7 @@ describe.each([
     const jira = fakeJira();
     seedIssues(jira);
     const { intake, host, starts, deliverIssueUpdate } = await boot(jira);
-    await connect(host);
+    await connectLinked(host);
     const { request } = delivery(jira.secret(), labelAdded({ id: "10001", key: "PAS-7" }));
     expect((await intake.handleWebhook(INSTANCE, request)).status).toBe(200);
     await intake.drain();
@@ -674,7 +689,7 @@ describe.each([
       },
     };
     const { intake, host, starts, deliverIssueUpdate } = await boot(sites);
-    await connect(host);
+    await connectLinked(host);
     const oldProvider = intake.provider(INSTANCE)!;
     const label = labelAdded({ id: "10001", key: "PAS-7" });
     await intake.handleWebhook(INSTANCE, delivery(first.secret(), label).request);
@@ -710,7 +725,7 @@ describe.each([
     expect(
       await host.saveSettings("workspace", "jira", { ...noToken, site: "other" }),
     ).toMatchObject({ ok: false });
-    await connect(host, { ...SETTINGS, site: "other" });
+    await connectLinked(host, { ...SETTINGS, site: "other" });
     await host.stop();
     await host.start();
     await expect(send()).rejects.toThrow("not connected");
@@ -762,7 +777,6 @@ describe.each([
   test("a GitHub sign-in member links their own Jira account once, and only that account starts work", async () => {
     const jira = fakeJira();
     seedIssues(jira);
-    await seed(store.db, (q) => q.orm.update(q.t.workspace).set({ linearOrganizationId: null }));
     const { intake, host, starts } = await boot(jira);
     await connect(host);
     const label = async (changeId: number) => {
@@ -930,7 +944,7 @@ describe.each([
     const jira = fakeJira();
     seedIssues(jira);
     const { intake, host, starts } = await boot(jira);
-    await connect(host);
+    await connectLinked(host);
     expect(await intake.pollOnce(INSTANCE)).toBe(1);
     const again = await intake.handleWebhook(
       INSTANCE,
@@ -992,7 +1006,7 @@ describe.each([
       now: () => NOW,
     });
     intakes.push(intake);
-    await connect(host);
+    await connectLinked(host);
     const { request } = delivery(jira.secret(), labelAdded({ id: "10001", key: "PAS-7" }));
     await intake.handleWebhook(INSTANCE, request);
     await intake.drain();

@@ -207,6 +207,7 @@ async function reads(extra: number) {
   const issues = stable(await provider.issues());
   const calls = store.calls();
   const overview = stable(await provider.overview());
+  expect(overview).not.toContain('"linearRequests":');
   return { calls, overviewCalls: store.calls() - calls, json: [issues, overview].map(digest) };
 }
 
@@ -215,11 +216,11 @@ const digest = (json: string) => createHash("sha256").update(json).digest("hex")
 const LIST_RESPONSE_DIGESTS = [
   [
     "be0ccd0fa8c9fa27eeb660e7a94b3a370b7307a7ec34959f4eec7c8c8673dd4b",
-    "6e48ed6d93640b4130fd7c81989f97e81b00b786f6313a9606a1a94603c72a84",
+    "7a1aecf11e859cb2a95022673b038a987c29b82986bcdc1904f6c23b34444536",
   ],
   [
     "7a62b7ea17c3375dfd708404d7f549212e25ec0771afa74f00963aa82bcce809",
-    "fc36cf3b44dd1c6637c25c720dbddafdbdba0c10d61d7678caac42fca2c7520f",
+    "b48fb718b4f84795692812deb333435d65e2bca504d092f72e60731e8478f824",
   ],
 ];
 
