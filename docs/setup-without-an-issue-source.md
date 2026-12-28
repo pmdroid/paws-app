@@ -7,7 +7,7 @@ Paws can run without Linear. People sign in with GitHub, only the people an admi
 Create the App as [GitHub App](github-app.md#create-the-app) describes, with the same permissions and webhook events. Register three callback URLs on your Paws HTTPS origin:
 
 - `https://YOUR-PAWS-HOST/auth/github/callback` for sign-in.
-- `https://YOUR-PAWS-HOST/auth/github-app/callback` for Integrations.
+- `https://YOUR-PAWS-HOST/auth/github-app/callback` for choosing repositories.
 - `https://YOUR-PAWS-HOST/auth/github-attribution/callback` for the credit link.
 
 An App you already use with Paws needs only the sign-in callback added.
@@ -57,7 +57,7 @@ Admins change roles, revoke access and restore it on Workspace › Members, as d
 
 ## Repositories
 
-[Install the GitHub plugin](plugins.md#install-our-plugins) and restart Paws. Then open **Workspace › Integrations**, select **Connect GitHub**, and choose the repositories Paws can work on. Every invited member can see and start work on every repository you choose; repositories are not split by team. Paws opens and merges pull requests with the App.
+[Install the GitHub plugin](plugins.md#install-our-plugins) and restart Paws. Then open **Workspace › Plugins › GitHub**, select **Sign in with GitHub**, and choose the repositories Paws can work on. Every invited member can see and start work on every repository you choose; repositories are not split by team. Paws opens and merges pull requests with the App.
 
 ## Set up issue VMs
 
@@ -87,7 +87,7 @@ Once an admin connects a supported issue source in **Workspace › Integrations*
 
 Select **Unlink** in the same place to remove the link. This leaves your Paws sign-in unchanged.
 
-Paws credits work to the GitHub account you sign in with unless you link another account or revoke consent in [GitHub credit](github-app.md#credit-link).
+Paws credits work to the GitHub account you sign in with unless you link another account or remove the link in [Settings › Connections](github-app.md#credit-link).
 
 ## Start work from GitHub Issues
 

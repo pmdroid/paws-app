@@ -35,7 +35,7 @@ An admin [invites a GitHub login](setup-without-an-issue-source.md#invites) as `
 
 In **Workspace › Members**, an admin can filter active or revoked members, change roles, revoke access or restore it. Before revoking access, review the runners and work that will stop. Restoring access doesn't restore runners. You can't revoke your own access or remove the last active admin. **Workspace › Audit history** records changes.
 
-Paws keeps your GitHub no-reply address and uses it for work you start unless you choose another account or revoke consent in [GitHub credit](github-app.md#credit-link). Paws never needs your private email address.
+Paws keeps your GitHub no-reply address and uses it for work you start unless you choose another account or remove the link in [Settings › Connections](github-app.md#credit-link). Paws never needs your private email address.
 
 ### When nobody can sign in
 
@@ -89,7 +89,7 @@ Earlier versions also opened on `127.0.0.1` with neither setting. After the upda
 
 ## Repository access
 
-An admin [chooses repositories in Integrations](github-app.md#integrations). If a delegation cannot use a repository, ask an admin to check that the GitHub App has access to it and that the workspace includes it, then delegate again.
+An admin [chooses repositories on the GitHub plugin's page](github-app.md#choose-repositories). If a delegation cannot use a repository, ask an admin to check that the GitHub App has access to it and that the workspace includes it, then delegate again.
 
 ## MCP connections
 
