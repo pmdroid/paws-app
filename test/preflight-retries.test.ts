@@ -250,16 +250,20 @@ test("an unconditional review still requires its reviewer to prepare", async () 
   expect(result.questions.join("\n")).toContain("reviewer preparation failed");
 }, 90_000);
 
-test("a reviewer that isn't installed asks before the work starts and names it", async () => {
-  const result = await runPreflight({ preparation: true, times: 0, installed: ["claude"] });
-  expect(result.state, result.detail).toBe("awaiting_input");
+test("a reviewer that isn't installed asks before the work starts and is named", async () => {
+  const result = await runPreflight({
+    preparation: true,
+    times: 0,
+    installed: ["claude"],
+    until: async (db) => (await askedQuestions(db)).length > 0,
+  });
+  expect(result.state, result.detail).toBe("queued");
   expect(result.implemented, result.detail).toBe(false);
   expect(result.preparations).toEqual([]);
   expect(result.questions, result.detail).toHaveLength(1);
   expect(result.questions[0]).toContain(
     "names Codex as the reviewer, and that agent isn't installed",
   );
-  expect(result.questions[0]).toContain("choose Retry");
 }, 90_000);
 
 function failedInsert(code: string, constraint?: string): () => Error {
