@@ -125,6 +125,8 @@ test("a primary rate limit without retry-after waits until GitHub's reset time",
   expect(error).toBeInstanceOf(GitHubHttpError);
   expect(isTransient(error)).toBe(true);
   const waited = (error as GitHubHttpError).retryAfterMs ?? 0;
+  expect(error).toMatchObject({ retryAtMs: resetSeconds * 1000 });
+  expect(githubRateLimitResetAt(error, before + 1000)).toBe(resetSeconds * 1000);
   expect(waited).toBeGreaterThan(1_790_000);
   expect(waited).toBeLessThanOrEqual(resetSeconds * 1000 - before);
   expect(transientRetryDelayMs(1, error)).toBe(waited);

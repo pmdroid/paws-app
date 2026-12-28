@@ -408,3 +408,19 @@ test("a hidden checkpoint is checked through the API and starts on its parent", 
   };
   await expect(storedCheckpointStart(failing, checkpoint, [MAIN], signal)).rejects.toThrow(/502/);
 });
+
+test("a matching stored CI candidate is not proof that Paws published it", async () => {
+  const branch = "paws-ci/acme-1";
+  for (const github of [
+    fakeRefs({ [branch]: CANDIDATE }),
+    fakeRefs({}, CANDIDATE),
+    fakeRefs({ [branch]: MAIN }, CANDIDATE),
+  ]) {
+    const expected = github.branches[branch] === MAIN ? MAIN : null;
+    await expect(publish(github.client, CANDIDATE, expected, branch)).rejects.toMatchObject({
+      code: "branch_moved",
+      tip: CANDIDATE,
+    });
+    expect(github.branches[branch]).toBe(CANDIDATE);
+  }
+});

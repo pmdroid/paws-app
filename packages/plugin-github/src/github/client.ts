@@ -93,15 +93,6 @@ export function createFetchGitHubClient(
   };
 }
 
-function retryAfterHeaderMs(headers: Headers): number | undefined {
-  const seconds = headers.get("retry-after")?.trim() ?? "";
-  if (/^\d+$/.test(seconds)) return Number(seconds) * 1000;
-  const reset = headers.get("x-ratelimit-reset")?.trim() ?? "";
-  if (headers.get("x-ratelimit-remaining")?.trim() !== "0" || !/^\d+$/.test(reset))
-    return undefined;
-  return Math.max(0, Number(reset) * 1000 - Date.now());
-}
-
 export function limitsOf(
   response: Response,
   body?: unknown,
@@ -112,8 +103,12 @@ export function limitsOf(
       response.status === 429 ||
       rateLimitedBody((body as { errors?: unknown } | null)?.errors)) &&
     response.headers.get("x-ratelimit-remaining")?.trim() === "0";
-  const retryAfterMs =
-    retryAfterHeaderMs(response.headers) ?? (spent ? GITHUB_WORKSPACE_RETRY_MS : undefined);
+  const after = response.headers.get("retry-after")?.trim() ?? "";
+  const retryAfterMs = /^\d+$/.test(after)
+    ? Number(after) * 1000
+    : spent && !/^\d+$/.test(reset)
+      ? GITHUB_WORKSPACE_RETRY_MS
+      : undefined;
   return {
     ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
     ...(spent && /^\d+$/.test(reset) ? { rateLimitResetAt: Number(reset) * 1000 } : {}),

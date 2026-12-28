@@ -35,6 +35,13 @@ function retryAt(response: GitHubResponse | undefined, now: number): number | un
   return Math.max(now + retryAfterMs, rateLimitResetAt ?? 0);
 }
 
+// Only compute the relative delay for consumers that need one. Re-adding it to a later
+// clock reading would incorrectly move GitHub's absolute reset time.
+function retryDelay(response?: GitHubResponse) {
+  if (response?.rateLimitResetAt === undefined) return response?.retryAfterMs;
+  return Math.max(response.retryAfterMs ?? 0, response.rateLimitResetAt - Date.now());
+}
+
 export class GitHubTokenError extends CodeHostError {
   readonly body?: { message: string };
   readonly retryAfterMs?: number;
@@ -43,7 +50,7 @@ export class GitHubTokenError extends CodeHostError {
       status: response?.status,
       retryAtMs: retryAt(response, Date.now()),
     });
-    this.retryAfterMs = response?.retryAfterMs;
+    this.retryAfterMs = retryDelay(response);
     const detail = (response?.body as { message?: unknown } | null)?.message;
     if (typeof detail === "string") this.body = { message: redact("", detail) };
   }
@@ -60,6 +67,7 @@ export class GitHubHttpError extends CodeHostError {
   readonly body: unknown;
   readonly retryAfterMs?: number;
   readonly rateLimitResetAt?: number;
+  readonly retryAfterHeaderMs?: number;
   readonly requestId?: string;
   constructor(response: GitHubResponse, message?: string) {
     const detail = (response.body as { message?: unknown } | null)?.message;
@@ -74,7 +82,8 @@ export class GitHubHttpError extends CodeHostError {
     );
     this.status = response.status;
     this.body = response.body;
-    this.retryAfterMs = response.retryAfterMs;
+    this.retryAfterMs = retryDelay(response);
+    this.retryAfterHeaderMs = response.retryAfterMs;
     this.rateLimitResetAt = response.rateLimitResetAt;
     this.requestId = response.requestId;
   }
@@ -104,7 +113,7 @@ export function githubRateLimitResetAt(error: unknown, now: number, depth = 0): 
         {
           status: error.status,
           body: error.body,
-          retryAfterMs: error.retryAfterMs,
+          retryAfterMs: error.retryAfterHeaderMs,
           rateLimitResetAt: error.rateLimitResetAt,
         },
         now,

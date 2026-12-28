@@ -63,7 +63,10 @@ async function changeBranch(
     return tip.toLowerCase();
   };
   const tip = await readTip();
-  if (tip === input.sha) return;
+  // Matching a candidate alone cannot authorize future CI replacement or cleanup.
+  const canReuse =
+    input.sha === null || !input.branch.startsWith("paws-ci/") || input.expected === input.sha;
+  if (tip === input.sha && canReuse) return;
   if (tip !== input.expected) {
     if (input.sha === null) return;
     throw new BranchMovedError(input.branch, tip);
@@ -99,7 +102,7 @@ async function changeBranch(
       return;
   }
   const current = await readTip();
-  if (current === input.sha) return;
+  if (current === input.sha && canReuse) return;
   if (input.sha === null) {
     if (current !== tip) return;
     throw new Error(`Deleting branch ${input.branch} failed`);
