@@ -74,8 +74,35 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
     host,
     hetznerEndpoints(host.publicUrl, host.runner.address, host.isPrivateAddress),
   );
-  const { config, legacy } = saved;
-  let { problem } = saved;
+  const { legacy } = saved;
+  let { config, problem } = saved;
+  if (legacy && config) {
+    const { serverType, location } = config;
+    try {
+      const prices = await readHetznerPrices(
+        { readToken: () => vm.readKey(), timeoutMs: 10_000 },
+        serverType,
+        location,
+        (currency) => ecbUsdPer(currency),
+      );
+      config = {
+        ...config,
+        quote: {
+          currency: "USD",
+          location,
+          serverType,
+          ...prices,
+          hourlyCeilingUsdMicros: prices.serverHourlyUsdMicros + prices.primaryIpv4HourlyUsdMicros,
+          // Why: Read again at the next start, like a dashboard save.
+          expiresAt: Number.MAX_SAFE_INTEGER,
+        },
+      };
+    } catch (error) {
+      // Why: Without a price Paws makes no new VM, and it still deletes the ones it made.
+      host.report(error);
+      problem = `Paws could not read Hetzner's price for ${serverType} in ${location}, so it makes no new Hetzner VMs. Restart Paws to try again.`;
+    }
+  }
   let plugin: ReturnType<typeof create> | null = null;
   try {
     plugin = config && create(config, config);
@@ -92,7 +119,10 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
     size: plugin && config ? config.size : null,
     current: saved.current,
     note() {
-      if (legacy) return host.keyReadable() ? "Token configured." : "Save the first token below.";
+      if (legacy)
+        return !host.keyReadable()
+          ? "Save the first token below."
+          : (problem ?? "Token configured. Prices come from Hetzner's price list at each start.");
       if (problem !== null) return problem;
       if (!config)
         return "Enter a Hetzner Cloud token, location and server type, then restart Paws.";

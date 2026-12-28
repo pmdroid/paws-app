@@ -19,15 +19,18 @@ const installation = z.strictObject({
   controlPlaneUrl: z.url(),
   runnerApiUrl: z.url(),
   serverCaFile: z.string().min(1).optional(),
-  quote: z.strictObject({
-    currency: z.literal("USD"),
-    location: cloudKey,
-    serverType: cloudKey,
-    serverHourlyUsdMicros: positive,
-    primaryIpv4HourlyUsdMicros: positive,
-    hourlyCeilingUsdMicros: positive,
-    expiresAt: positive,
-  }),
+  // Why: Paws builds this from Hetzner's price list. A quote in an operator's profile is read and ignored.
+  quote: z
+    .strictObject({
+      currency: z.literal("USD"),
+      location: cloudKey,
+      serverType: cloudKey,
+      serverHourlyUsdMicros: positive,
+      primaryIpv4HourlyUsdMicros: positive,
+      hourlyCeilingUsdMicros: positive,
+      expiresAt: positive,
+    })
+    .optional(),
 });
 
 export function loadHetznerIssueVmConfig(
@@ -46,7 +49,7 @@ export function loadHetznerIssueVmConfig(
   const parsed = installation.safeParse(input);
   if (!parsed.success)
     throw new Error(
-      "PAWS_HETZNER_ISSUE_VM requires an approved stock Ubuntu profile, runner release, and USD quote.",
+      "PAWS_HETZNER_ISSUE_VM requires an approved stock Ubuntu profile and runner release.",
     );
   const config = parsed.data;
   if (!accepts(config.runnerVersion))

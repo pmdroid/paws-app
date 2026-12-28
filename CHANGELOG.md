@@ -7,7 +7,7 @@ Changes that need action on upgrade come first in each entry. Settings are in th
 ### Changed
 
 - **Runner prices and model prices are no longer settings.** Paws drops the saved monthly price of each runner and the token prices typed under **Costs › Settings**, and `/api/settings/runner-prices` and `/api/settings/model-prices` are gone. Runners have no cost from now on; ledger days already written keep their runner rows. An agent's cost is what its provider reports with the turn, such as OpenRouter or Claude Code. A turn that reports none is estimated from the token prices that [models.dev](https://models.dev) lists for that exact model, read every 6 hours. A model that models.dev doesn't list shows an unknown cost.
-- **Hetzner reads its prices from Hetzner.** The server and public IPv4 price fields are gone from its page. Paws reads both from Hetzner's price list each time you save, and converts a project that bills in euros to US dollars at the European Central Bank's rate of that day. Save the Hetzner settings once after updating so the prices typed earlier are replaced. `PAWS_HETZNER_ISSUE_VM` keeps its `quote`.
+- **Hetzner reads its prices from Hetzner.** The server and public IPv4 price fields are gone from its page. Paws reads both from Hetzner's price list each time you save, and converts a project that bills in euros to US dollars at the European Central Bank's rate of that day. Save the Hetzner settings once after updating so the prices typed earlier are replaced. With `PAWS_HETZNER_ISSUE_VM`, Paws reads the prices from Hetzner each time it starts and ignores the profile's `quote`; while it can't read them, it makes no new Hetzner VMs.
 
 ## 2026-12-27: GitHub no longer ships with Paws
 

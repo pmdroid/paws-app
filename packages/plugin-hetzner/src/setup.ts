@@ -62,7 +62,7 @@ function fromProfile(raw: string): HetznerUiSetup | null {
     const { config } = JSON.parse(raw) as { config: unknown };
     const old = loadHetznerIssueVmConfig({ PAWS_HETZNER_ISSUE_VM: JSON.stringify(config) });
     const runnerSha256 = old?.runnerSha256.amd64 ?? old?.runnerSha256.arm64;
-    if (!old || !runnerSha256) return null;
+    if (!old?.quote || !runnerSha256) return null;
     return {
       installationId: old.installationId,
       serverType: old.serverType,
@@ -212,12 +212,22 @@ export function hetznerEndpoints(
   return { controlPlaneUrl, runnerApiUrl };
 }
 
+function withoutQuote<T extends { quote?: unknown }>(profile: T): T {
+  const { quote: _ignored, ...rest } = profile;
+  return rest as T;
+}
+
 export async function openHetznerSetup(
   host: VmPluginSetupHost,
   endpoints: HetznerEndpoints | string,
 ) {
   const { accepts } = host.runner;
-  const legacy = loadHetznerIssueVmConfig({ PAWS_HETZNER_ISSUE_VM: host.operatorProfile }, accepts);
+  const profile = loadHetznerIssueVmConfig(
+    { PAWS_HETZNER_ISSUE_VM: host.operatorProfile },
+    accepts,
+  );
+  // Why: An operator's profile is priced from Hetzner's price list at start, never from its own quote.
+  const legacy = profile && withoutQuote(profile);
   const stored = legacy ? null : await readStoredSetup(host);
   const setup = stored?.setup ?? null;
   const reachable = typeof endpoints === "string" ? null : endpoints;
