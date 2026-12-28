@@ -12,9 +12,6 @@ Group=paws-runner
 Environment=HOME=/var/lib/paws-runner
 StateDirectory=paws-runner
 StateDirectoryMode=0700
-RuntimeDirectory=paws-runner/credentials
-RuntimeDirectoryMode=0700
-RuntimeDirectoryPreserve=no
 WorkingDirectory=/var/lib/paws-runner
 ExecStart=/opt/paws-runner/bin/paws-runner runner daemon --config /etc/paws-runner/config.json
 SuccessExitStatus=130
@@ -37,7 +34,6 @@ ReadWritePaths=/var/lib/paws-runner-spool
 ReadWritePaths=/var/lib/paws-agent
 ReadWritePaths=/var/lib/paws-agent-results
 ReadWritePaths=-/run/paws-runner/agent
-ReadWritePaths=-/run/paws-runner/credentials
 
 [Install]
 WantedBy=multi-user.target

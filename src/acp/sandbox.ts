@@ -81,7 +81,7 @@ export function sandboxedLaunch(input: {
     "PrivateUsers=yes",
     "RestrictAddressFamilies=AF_INET AF_INET6",
     // Security: The helper runs as the runner's user, so hide the runner's token and sign-ins.
-    "InaccessiblePaths=/run/user -/run/paws-agent-docker -/run/dbus -/var/lib/paws-runner -/run/paws-runner/credentials",
+    "InaccessiblePaths=/run/user -/run/paws-agent-docker -/run/dbus -/var/lib/paws-runner",
     "RuntimeMaxSec=900",
     `ReadWritePaths=${[scratch, ...writable].join(" ")}`,
   ];

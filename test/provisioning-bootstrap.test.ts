@@ -560,15 +560,6 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
       return { exitCode: result.exitCode, stderr: result.stderr.toString() };
     });
     exe.scriptExec(VM, ISSUE_SWAP_COMMAND, () => ({ exitCode: 1, stderr: "no zram" }));
-    const setupStore =
-      /^sudo install -d -m 0700 -o paws-runner -g paws-runner \/run\/paws-runner\/credentials && /;
-    exe.scriptExec(VM, setupStore, (command) => {
-      expect(command).toContain(
-        "'RuntimeDirectory=paws-runner/credentials' 'RuntimeDirectoryMode=0700' 'RuntimeDirectoryPreserve=no'",
-      );
-      expect(command).toContain("/paws-runner.service.d/credentials.conf");
-      return {};
-    });
     const listFile = "/etc/paws-runner/agents.sha256";
     const list = join(dir, "paws-runner", "agents.sha256");
     exe.scriptExec(VM, /agents\.sha256$/, (command) => {
@@ -610,13 +601,11 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
       setupMarker,
       expect.stringMatching(setupMount),
       ISSUE_SWAP_COMMAND,
-      expect.stringMatching(setupStore),
       `printf '%s\\n' ${sha256} | sudo install -D -o root -g root -m 0644 /dev/stdin ${listFile}`,
       START_RUNNER,
       setupMarker,
       expect.stringMatching(setupMount),
       ISSUE_SWAP_COMMAND,
-      expect.stringMatching(setupStore),
       `sudo rm -f ${listFile}`,
       START_RUNNER,
       setupMarker,

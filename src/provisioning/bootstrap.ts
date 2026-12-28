@@ -16,7 +16,6 @@ export type BootstrapStep =
   | "issue-vm-marker"
   | "account-homes-tmpfs"
   | "swap-file"
-  | "credential-store"
   | "agent-list"
   | "image"
   | "start";
@@ -444,14 +443,6 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
         if (mounted.exitCode !== 0)
           throw failure(step, vm, "could not mount the agent account homes tmpfs", mounted);
         await enableIssueSwap(vm, (command) => exec("swap-file", vm, command));
-        const credentials = await exec("credential-store", vm, CREDENTIAL_STORE_COMMAND);
-        if (credentials.exitCode !== 0)
-          throw failure(
-            "credential-store",
-            vm,
-            "could not prepare the runner credential store",
-            credentials,
-          );
         const agents = await exec("agent-list", vm, agentsSha256Command(agentsSha256 ?? null));
         if (agents.exitCode !== 0)
           throw failure("agent-list", vm, `could not write ${AGENTS_SHA256_FILE}`, agents);
@@ -864,12 +855,6 @@ export const ACCOUNT_HOMES_TMPFS_COMMAND = `sudo sh -c ${shellQuote(
   ].join("\n"),
 )}`;
 const START_RUNNER_COMMAND = `sudo systemctl enable --now ${RUNNER_SERVICE}`;
-const CREDENTIAL_STORE_COMMAND = [
-  "sudo install -d -m 0700 -o paws-runner -g paws-runner /run/paws-runner/credentials",
-  `sudo install -d -m 0755 /etc/systemd/system/${RUNNER_SERVICE}.d`,
-  `printf '%s\\n' '[Service]' 'RuntimeDirectory=paws-runner/credentials' 'RuntimeDirectoryMode=0700' 'RuntimeDirectoryPreserve=no' | sudo tee /etc/systemd/system/${RUNNER_SERVICE}.d/credentials.conf >/dev/null`,
-].join(" && ");
-
 const RESET_IDENTITY_COMMAND = [
   `sudo systemctl stop ${RUNNER_SERVICE}`,
   `sudo rm -rf ${RUNNER_STATE_DIR}/identity ${RUNNER_STATE_DIR}/token ${RUNNER_STATE_DIR}/commands.db ${RUNNER_STATE_DIR}/commands.db-wal ${RUNNER_STATE_DIR}/commands.db-shm`,

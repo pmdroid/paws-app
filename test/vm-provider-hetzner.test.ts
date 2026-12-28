@@ -580,14 +580,12 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     const integrity = data.indexOf("sha256sum --strict --check --status");
     const installRunner = data.indexOf('install "$deb"');
     const checkMount = data.indexOf('findmnt -n -o FSTYPE --mountpoint "$homes"');
-    const checkRuntime = data.indexOf('findmnt -n -o FSTYPE -T "$runtime"');
     const checkDocker = data.indexOf("grep -Fq name=rootless");
     const enroll = data.indexOf("runner enroll");
     expect(integrity).toBeGreaterThan(0);
     expect(installRunner).toBeGreaterThan(integrity);
     expect(checkMount).toBeGreaterThan(installRunner);
-    expect(checkRuntime).toBeGreaterThan(checkMount);
-    expect(checkDocker).toBeGreaterThan(checkRuntime);
+    expect(checkDocker).toBeGreaterThan(checkMount);
     expect(enroll).toBeGreaterThan(checkDocker);
     expect(data.indexOf('systemctl enable --now "$unit"')).toBeGreaterThan(enroll);
     const list = data.indexOf(
@@ -762,7 +760,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
           'printf "%s\\n" "$cmd" >> "$LOG"',
           'case "$cmd" in',
           'id) case "$*" in "-u") echo 0;; "-u paws-runner") echo 900;; "-g paws-runner") [[ "$FAILURE" != root_group ]] && echo 903 || echo 0;; *) exit 7;; esac;;',
-          'findmnt) case "$*" in *FSTYPE*accounts*) [[ "$FAILURE" != mount ]] && echo tmpfs || echo ext4;; *FSTYPE*credentials*) [[ "$FAILURE" != disk_credentials ]] && echo tmpfs || echo ext4;; *FSTYPE*) echo tmpfs;; *OPTIONS*) [[ "$FAILURE" != setuid_homes ]] && echo rw,nosuid,nodev || echo rw,nodev;; *) exit 7;; esac;;',
+          'findmnt) case "$*" in *FSTYPE*accounts*) [[ "$FAILURE" != mount ]] && echo tmpfs || echo ext4;; *FSTYPE*) echo tmpfs;; *OPTIONS*) [[ "$FAILURE" != setuid_homes ]] && echo rw,nosuid,nodev || echo rw,nodev;; *) exit 7;; esac;;',
           "dpkg) echo amd64;;",
           'date) if [[ "$FAILURE" == expired ]]; then echo 1800000600; elif [[ "$FAILURE" == slow ]] && grep -q apt-get "$LOG"; then echo 1800000595; elif [[ "$FAILURE" == near ]]; then echo 1800000590; else echo 1800000000; fi;;',
           'timeout) [[ "$1" != --kill-after=5 ]] || shift; if [[ "$FAILURE" == near && "$2" != systemctl ]]; then test "$1" -le 5; fi; shift; exec "$@";;',
@@ -773,8 +771,8 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
           'dpkg-query) echo "installed 0.1.133";;',
           "install) :;;",
           "mountpoint) exit 0;;",
-          'stat) case "$*" in *accounts*) echo "900:903:700";; *credentials*) echo "900:903:700";; *) exit 7;; esac;;',
-          'systemctl) case "$*" in *" -p User "*) echo paws-runner;; *" -p RuntimeDirectory "*) echo paws-runner/credentials;; *" -p RuntimeDirectoryMode "*) echo 0700;; *" -p RuntimeDirectoryPreserve "*) echo no;; *) :;; esac;;',
+          'stat) case "$*" in *accounts*) echo "900:903:700";; *) exit 7;; esac;;',
+          'systemctl) case "$*" in *" -p User "*) echo paws-runner;; *) :;; esac;;',
           "runuser) echo '[\"name=rootless\"]';;",
           'paws-runner) [[ "$*" == *"--token-file "* ]]; test -s "${!#}"; [[ "$FAILURE" != replay ]];;',
           "*) exit 7;;",
@@ -847,7 +845,6 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
   for (const [failure, stage] of [
     ["expired", "prepare"],
     ["timeout", "packages"],
-    ["disk_credentials", "hardening"],
     ["setuid_homes", "hardening"],
     ["root_group", "hardening"],
     ["install", "packages"],
