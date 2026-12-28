@@ -216,8 +216,7 @@ export function* runnerSetupNeedSteps(
     };
   if (
     runners.some(
-      (runner) =>
-        usable(runner) && ["offline", "paused", "disk-full"].includes(runner.reason),
+      (runner) => usable(runner) && ["offline", "paused", "disk-full"].includes(runner.reason),
     )
   )
     return null;
