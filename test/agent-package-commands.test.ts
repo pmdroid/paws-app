@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import {
-  commandAgentPackage,
+  commandAgent,
   RunnerCommandSchema,
   runnerCommandEnvelope,
   checkRunnerCommand,
@@ -47,12 +47,11 @@ const installed: RunnerInstalledAgent = {
   agent: "codex",
   version: target.version,
   status: "current",
-  implementation: target.implementation,
   target: target.id,
 };
 
 test.each(Object.entries(commands))(
-  "a %s starts only an installed, approved package",
+  "a %s names its agent, and the runner starts whatever version it installed",
   (_n, base) => {
     const verify = (value: unknown, installedPrograms: RunnerInstalledAgent[]) =>
       checkRunnerCommand(runnerCommandEnvelope(RunnerCommandSchema.parse(value)), {
@@ -63,28 +62,13 @@ test.each(Object.entries(commands))(
         installedPrograms,
         claimCommand: () => true,
       });
-    const command = { ...base, agentPackage: target };
-    expect(commandAgentPackage(RunnerCommandSchema.parse(base))).toBeUndefined();
-    expect(verify(base, []).ok).toBe(true);
-    const accepted = verify(command, [installed]);
-    expect(accepted.ok && commandAgentPackage(accepted.command)?.id).toBe(target.id);
-    for (const rows of [
-      [],
-      [{ ...installed, version: "2.0.0" }],
-      [{ ...installed, status: "retired" as const }],
-      [{ ...installed, target: "another" }],
-      [{ ...installed, implementation: { ...target.implementation, sha256: "b".repeat(64) } }],
-    ])
-      expect(verify(command, rows as RunnerInstalledAgent[])).toEqual({
-        ok: false,
-        reason: "unknown_agent",
-      });
-    const { account: _account, ...signedOut } = command;
-    for (const refused of [
-      { ...command, agentPackage: withReview(packaged("claude")) },
-      { ...command, agentPackage: { ...target, implementation: undefined } },
-      signedOut,
-    ])
-      expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
+    const accepted = verify(base, [installed]);
+    expect(accepted.ok && commandAgent(accepted.command)).toBe("codex");
+    // Why: The worker says that the program is missing, so Paws hears why nothing started.
+    for (const rows of [[], [{ ...installed, version: "2.0.0" }]])
+      expect(verify(base, rows).ok).toBe(true);
+    // Security: A job can't say which program or version to start.
+    for (const extra of [{ program: target }, { version: "2.0.0" }])
+      expect(RunnerCommandSchema.safeParse({ ...base, ...extra }).success).toBe(false);
   },
 );

@@ -179,7 +179,7 @@ An agent can read the key it runs with. Create a separate key for Paws and set a
 2. Select **Add a machine**, enter a name and the size of each microVM, then select **Create command**.
 3. Copy the command and run it on the VM. It installs the runner, writes `/etc/paws-runner/config.json` for this Paws, stores a single-use enrollment token in a root-owned mode 0600 file, enrolls, and starts `paws-runner.service`. When `/etc/paws-runner/config.json` already exists, the command sets only its `controlPlaneUrl` and, with `PAWS_RUNNER_CA_PATH`, `serverCa`, and keeps every other key, such as `allowedRepositories`, `concurrency` and `agentUser`.
 
-The command downloads the installer from `https://get.paws.boo`, which installs the newest `paws-runner` from the Paws apt repository without Docker access for agent jobs. Nothing comes from GitHub. The host needs `curl` and `apt-get`. To install the same package by hand:
+The command downloads the installer from `https://get.paws.boo`, which installs the newest `paws-runner` from the Paws apt repository without Docker access for agent jobs. Nothing comes from GitHub. The host needs `curl` and `apt-get`. It gets no coding agents. Each issue VM installs them [while Paws makes it](create-vm.md#issue-vms), so a VM must reach `https://registry.npmjs.org`, unless its snapshot already has them. To install the same package by hand:
 
 ```sh
 curl -fsSL -o install.sh https://get.paws.boo

@@ -10,6 +10,7 @@ import os
 import pathlib
 import platform
 import pwd
+import re
 import shlex
 import shutil
 import stat
@@ -31,17 +32,15 @@ spec.loader.exec_module(release)
 DEVELOPMENT = ("typescript", "oxlint", "@types/bun")
 
 
-AGENT_MANIFEST = pathlib.Path(sys.argv[1]).with_name("agents.json")
+REPOSITORY = pathlib.Path(sys.argv[1]).resolve().parents[2]
 
 
-def synthetic_source(source, agents=None):
+def synthetic_source(source):
     for name in release.REQUIRED:
         path = source / name.removeprefix("app/")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"synthetic package file")
-    agents = agents if agents is not None else AGENT_MANIFEST.read_bytes()
-    (source / "deploy/linux/agents.json").write_bytes(agents)
-    (source / "mise.toml").write_bytes(AGENT_MANIFEST.parents[2].joinpath("mise.toml").read_bytes())
+    (source / "mise.toml").write_bytes((REPOSITORY / "mise.toml").read_bytes())
     for name in ("adapter", "media"):
         (source / "node_modules" / name).mkdir(parents=True, exist_ok=True)
         (source / "node_modules" / name / "package.json").write_text(json.dumps({"name": name, "version": "1.0.0"}))
@@ -168,7 +167,6 @@ class ReleaseVerification(unittest.TestCase):
                             adapter = archive.extractfile("app/node_modules/.bin/adapter").read().decode()
                             self.assertIn("exec /opt/paws-runner/bin/bun --no-env-file '/opt/paws-runner/current/node_modules/" + target, adapter)
                             self.assertNotIn("/usr/bin/node", adapter)
-                        self.assertFalse(any(name.startswith("app/node_modules/.bin/") and name.rsplit("/", 1)[1] in release.PROVIDER_EXECUTABLES for name in members))
                     else:
                         with self.assertRaises(ValueError):
                             packager.pack(arguments)
@@ -273,17 +271,6 @@ class ReleaseVerification(unittest.TestCase):
         with first, second, third, fourth, fifth:
             with self.assertRaisesRegex(ValueError, "needs a development dependency: typescript"):
                 packager.pack(argparse.Namespace(**{**vars(arguments), "output": self.root / "package-production-hard"}))
-
-    def test_archive_that_ships_a_coding_agent_is_rejected(self):
-        for extra in ("app/node_modules/@openai/codex/bin/codex.js", "app/node_modules/@opencode/cli/package.json", "app/node_modules/.bin/claude-agent-acp"):
-            with self.subTest(extra=extra):
-                with tarfile.open(self.artifact, "w") as archive:
-                    for name in release.REQUIRED | {extra}:
-                        member = tarfile.TarInfo(name)
-                        member.mode = 0o755
-                        archive.addfile(member, io.BytesIO())
-                with self.assertRaisesRegex(ValueError, "agents.json"):
-                    release.inspect_archive(self.artifact)
 
     def test_mise_is_pinned_for_both_architectures(self):
         self.assertRegex(release.MISE_VERSION, r"\A[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,4}\Z")
@@ -452,8 +439,8 @@ class ReleaseVerification(unittest.TestCase):
             self.verify()
 
 
-def load(name):
-    specification = importlib.util.spec_from_file_location(name.replace("-", "_"), pathlib.Path(sys.argv[1]).with_name(name + ".py"))
+def load(name, folder="deploy/linux"):
+    specification = importlib.util.spec_from_file_location(name.replace("-", "_"), REPOSITORY / folder / (name + ".py"))
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
     return module
@@ -468,34 +455,10 @@ input.on("line", (line) => {
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { name: NAME, version: VERSION, argv: process.argv.slice(2), file: __filename } }) + "\\n");
 });
 """
-NATIVE_AGENT = """#!/bin/sh
-read -r line
-printf '{"jsonrpc":"2.0","id":1,"result":{"name":"NAME","version":"VERSION","argv":["%s"],"file":"%s"}}\\n' "$*" "$0"
-exec cat >/dev/null
-"""
 
 
 def node_agent(name, version):
     return NODE_AGENT.replace("NAME", json.dumps(name)).replace("VERSION", json.dumps(version)).encode()
-
-
-def native_agent(name, version):
-    return NATIVE_AGENT.replace("NAME", name).replace("VERSION", version).encode()
-
-
-def fake_packages(version, marker):
-    """Stand-ins for every package the three agents install, with the files the launchers and installer expect."""
-    vendor = f"vendor/{TRIPLE}-unknown-linux-musl"
-    return {
-        "@agentclientprotocol/claude-agent-acp": ({"bin": {"claude-agent-acp": "dist/index.js"}, "dependencies": {f"@anthropic-ai/claude-agent-sdk-linux-{ARCH}": version, f"@anthropic-ai/claude-agent-sdk-linux-{ARCH}-musl": version}}, {"dist/index.js": (node_agent("claude-agent-acp", version), 0o755)}),
-        f"@anthropic-ai/claude-agent-sdk-linux-{ARCH}": ({}, {"claude": (native_agent("claude", version), 0o755)}),
-        f"@anthropic-ai/claude-agent-sdk-linux-{ARCH}-musl": ({}, {"claude": (native_agent("claude-musl", version), 0o755)}),
-        "@agentclientprotocol/codex-acp": ({"bin": {"codex-acp": "dist/index.js"}, "dependencies": {"@openai/codex": version, f"@openai/codex-linux-{ARCH}": version}}, {"dist/index.js": (node_agent("codex-acp", version), 0o755)}),
-        "@openai/codex": ({"bin": {"codex": "bin/codex.js"}}, {"bin/codex.js": (node_agent("codex", version), 0o755)}),
-        f"@openai/codex-linux-{ARCH}": ({}, {f"{vendor}/bin/codex": (native_agent("codex-native", version), 0o755), f"{vendor}/bin/codex-code-mode-host": (b"#!/bin/sh\n", 0o755), f"{vendor}/codex-resources/voice/bin/codex-voice-host": (b"#!/bin/sh\n", 0o755), f"{vendor}/codex-resources/bwrap": (b"#!/bin/sh\n", 0o755)}),
-        "@opencode/cli": ({"scripts":{"postinstall": f"touch {marker}"}, "optionalDependencies": {f"@opencode/cli-linux-{ARCH}{'-baseline' if ARCH == 'x64' else ''}": version}}, {}),
-        f"@opencode/cli-linux-{ARCH}{'-baseline' if ARCH == 'x64' else ''}": ({}, {"bin/opencode": (native_agent("opencode", version), 0o755)}),
-    }
 
 
 def tarball(name, version, metadata, files):
@@ -547,11 +510,12 @@ class FakeRegistry:
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
-    def publish(self, name, version, metadata, files):
+    def publish(self, name, version, metadata, files, published=datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)):
         content = tarball(name, version, metadata, files)
         path = f"{name}/-/{name.split('/')[-1]}-{version}.tgz"
         self.served[path] = content
-        packument = self.packuments.setdefault(name, {"name": name, "dist-tags": {}, "versions": {}})
+        packument = self.packuments.setdefault(name, {"name": name, "dist-tags": {}, "versions": {}, "time": {}})
+        packument["time"][version] = published.isoformat().replace("+00:00", "Z")
         packument["versions"][version] = {"name": name, "version": version, **metadata, "dist": {"tarball": self.url + path, "integrity": integrity(content)}}
         packument["dist-tags"]["latest"] = version
         return path
@@ -561,726 +525,228 @@ class FakeRegistry:
         self.server.server_close()
 
 
-class AgentPinMaintenance(unittest.TestCase):
-    now = datetime.datetime(2026, 12, 9, tzinfo=datetime.timezone.utc)
-    cutoff = now - datetime.timedelta(hours=48)
+def lock_packages(registry, folder, package):
+    """The bun.lock a plugin's author makes with `bun install --lockfile-only`, as if this registry were npm."""
+    folder.mkdir(parents=True)
+    (folder / "package.json").write_text(json.dumps(package))
+    subprocess.run([BUN, "install", "--lockfile-only"], cwd=folder, env={**release.COMMAND_ENV, "HOME": str(folder), "BUN_CONFIG_REGISTRY": registry.url}, capture_output=True, check=True, timeout=60)
+    return from_npm(registry, (folder / "bun.lock").read_text())
 
-    def metadata(self, ages):
-        return {
-            "time": {version: (self.now - age).isoformat() for version, age in ages.items()},
-            "versions": {version: {"dist": {"integrity": "sha512-test"}} for version in ages},
-        }
 
-    def test_selects_greatest_stable_version_past_the_age_cutoff(self):
-        metadata = self.metadata({
-            "2.0.0": datetime.timedelta(hours=47),
-            "1.10.0": datetime.timedelta(hours=49),
-            "1.9.0": datetime.timedelta(hours=48),
-            "3.0.0-rc.1": datetime.timedelta(days=30),
-        })
-        self.assertEqual(release.newest_stable_version(metadata, self.cutoff), "1.10.0")
-        self.assertEqual(release.newest_stable_version(self.metadata({"1.0.0": datetime.timedelta(hours=48)}), self.cutoff), "1.0.0")
+def from_npm(registry, text):
+    """Bun names a registry other than npm in the lockfile."""
+    return re.sub(json.dumps(registry.url)[:-1] + '[^"]*"', '""', text)
 
-    def checkout(self, directory):
-        manifest = pathlib.Path(directory) / "deploy/linux/agents.json"
-        manifest.parent.mkdir(parents=True)
-        manifest.write_bytes(AGENT_MANIFEST.read_bytes())
-        return pathlib.Path(directory), manifest
 
-    def test_current_pins_leave_the_checkout_untouched(self):
-        script = load("agent-pins")
-        metadata = self.metadata({"0.0.1": datetime.timedelta(days=3)})
-        with tempfile.TemporaryDirectory() as directory:
-            source, manifest = self.checkout(directory)
-            fetch = mock.Mock(return_value=metadata)
-            self.assertEqual(script.refresh(source, "/missing-bun", {}, self.cutoff, fetch), "")
-            self.assertEqual(manifest.read_bytes(), AGENT_MANIFEST.read_bytes())
-            self.assertEqual(fetch.call_args_list, [mock.call(package) for package in release.AGENT_PACKAGES.values()])
-
-    def test_stale_warning_compares_publication_dates(self):
-        for days, expected in ((13, False), (14, False), (15, True)):
-            with self.subTest(days=days):
-                metadata = self.metadata({
-                    "1.0.0": datetime.timedelta(days=days + 3),
-                    "1.1.0": datetime.timedelta(days=3),
-                })
-                self.assertEqual(release.stale_agent_pin("1.0.0", "1.1.0", metadata), expected)
-
-    def test_refresh_records_a_hold_while_bumping_other_pins(self):
-        script = load("agent-pins")
-        metadata = self.metadata({"999.0.0": datetime.timedelta(days=3)})
-        pinned = json.loads(AGENT_MANIFEST.read_bytes())["agents"]["codex"]["version"]
-        with tempfile.TemporaryDirectory() as directory:
-            source, manifest = self.checkout(directory)
-            with mock.patch.object(script.subprocess, "run") as run:
-                body = script.refresh(source, "/bun", {"codex": "Adapter check failed"}, self.cutoff, lambda _: metadata)
-            self.assertIn(f"Held at {pinned}: Adapter check failed", body)
-            commands = [call.args[0] for call in run.call_args_list]
-            command = commands[0]
-            self.assertEqual(command[command.index("--manifest"):], ["--manifest", str(manifest), "--set", "claude=999.0.0", "--set", "opencode=999.0.0"])
-            self.assertEqual(commands[1:], [["/bun", "install", "--frozen-lockfile"], ["/bun", "x", "--no-install", "oxfmt", "deploy/linux/agents.json"]])
+ELF = pathlib.Path("/bin/true").read_bytes()
 
 
 @unittest.skipIf(BUN is None, "the pinned Bun is required to install agents")
 class AgentInstallation(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.temporary = tempfile.TemporaryDirectory(prefix="paws-agent-test-")
-        cls.root = pathlib.Path(cls.temporary.name)
-        cls.marker = cls.root / "install-script-ran"
-        cls.registry = FakeRegistry()
-        cls.paths = {}
-        for version in ("1.0.0", "2.0.0"):
-            for name, (metadata, files) in fake_packages(version, cls.marker).items():
-                cls.paths[(name, version)] = cls.registry.publish(name, version, metadata, files)
-        generator = load("agent-manifest")
-        cls.manifests = {}
-        for version in ("1.0.0", "2.0.0"):
-            agents = {}
-            for agent in release.AGENT_PACKAGES:
-                workspace = cls.root / f"lock-{agent}-{version}"
-                workspace.mkdir()
-                agents[agent] = generator.agent_entry(BUN, agent, version, workspace, registry=cls.registry.url)
-            cls.manifests[version] = json.dumps({"format": 1, "agents": agents}, indent=2)
-        cls.original = dict(cls.registry.served)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.registry.close()
-        cls.temporary.cleanup()
-
     def setUp(self):
-        self.registry.served = dict(self.original)
-        self.marker.unlink(missing_ok=True)
+        temporary = tempfile.TemporaryDirectory(prefix="paws-agent-test-")
+        self.addCleanup(temporary.cleanup)
+        self.work = pathlib.Path(temporary.name)
+        self.registry = FakeRegistry()
+        self.addCleanup(self.registry.close)
         self.installer = load("install")
-        self.work = pathlib.Path(tempfile.mkdtemp(prefix="case-", dir=self.root))
         self.base = self.work / "opt"
         (self.base / "bin").mkdir(parents=True)
         (self.base / "bin/bun").symlink_to(BUN)
         self.installer.root_directory = lambda path, mode=0o755: path.mkdir(parents=True, exist_ok=True)
-        self.installer.STATE = self.work / "state"
-        self.installer.STATE.mkdir(mode=0o700)
+        self.installer.lock_agents = lambda: os.open(self.work / "agents.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        self.requests = self.work / "agent-requests.json"
+        self.checksum = self.work / "agents.sha256"
+        self.marker = self.work / "install-script-ran"
 
-    def manifest(self, version):
-        return release.parse_agent_manifest(self.manifests[version])
+    def target(self, agent="acme-agent", version="1.0.0", command="dist/acp.js", files=None, review=None, dependencies=None):
+        """What Paws sends for an agent whose package this publishes."""
+        name = f"@acme/{agent}"
+        files = files if files is not None else {"dist/acp.js": (node_agent(name, version), 0o644)}
+        metadata = {"scripts": {"postinstall": f"touch {self.marker}"}, "dependencies": dependencies or {}}
+        self.registry.publish(name, version, metadata, files)
+        folder = pathlib.Path(tempfile.mkdtemp(dir=self.work)) / "lock"
+        lockfile = lock_packages(self.registry, folder, {"name": agent, "dependencies": {name: version}})
+        program = {"package": name, "command": command, "args": [], "limitPhrases": [], "restoresSessions": False}
+        declared = {"agent": agent, "version": version, "program": program, **({"review": review} if review else {}), "lockfile": lockfile}
+        return {"id": hashlib.sha256(json.dumps(declared).encode()).hexdigest(), **declared}
 
-    def install(self, version):
-        return self.installer.install_agents(self.manifest(version), BUN, self.base, self.registry.url)
-
-    def current(self, agent):
-        return os.readlink(self.base / "agents" / agent / "current")
-
-    def session(self, launcher, *arguments):
-        """Start a launcher and wait until the fake agent answers, so its version folder is held."""
-        process = subprocess.Popen([str(self.base / "bin" / launcher), *arguments], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={"PATH": "/usr/bin:/bin", "HOME": str(self.work)})
-        process.stdin.write(b'{"jsonrpc":"2.0","id":1,"method":"initialize"}\n')
-        process.stdin.flush()
-        answer = json.loads(process.stdout.readline() or b"null")
-        def cleanup():
-            if process.poll() is None:
-                process.kill()
-                process.wait()
-            for stream in (process.stdin, process.stdout, process.stderr):
-                stream.close()
-        self.addCleanup(cleanup)
-        return process, answer
-
-    def finish(self, process):
-        process.stdin.close()
-        self.assertEqual(process.wait(timeout=10), 0, process.stderr.read().decode())
-
-    def test_a_new_version_changes_only_the_named_agent(self):
-        generator = load("agent-manifest")
-        path = self.work / "agents.json"
-        path.write_text(self.manifests["1.0.0"])
-        arguments = argparse.Namespace(bun=BUN, manifest=path, registry=self.registry.url, set=["codex=2.0.0"])
-        self.assertEqual(generator.build(arguments), {"claude": "1.0.0", "codex": "2.0.0", "opencode": "1.0.0"})
-        before, after = (json.loads(self.manifests[version])["agents"] for version in ("1.0.0", "2.0.0"))
-        self.assertEqual(json.loads(path.read_text())["agents"], {**before, "codex": after["codex"]})
-        written = path.read_bytes()
-        for change in ("codex", "codex=^2.0.0", "grok=1.0.0"):
-            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "Name an agent and an exact version"):
-                generator.build(argparse.Namespace(**{**vars(arguments), "set": [change]}))
-        self.assertEqual(path.read_bytes(), written)
-
-    def test_package_install_then_agents_install_and_each_launcher_runs_a_fake_task(self):
-        packager = load("package")
-        source = self.work / "source"
-        synthetic_source(source, self.manifests["1.0.0"].encode())
-        output = self.work / "package"
-        arguments = argparse.Namespace(source=source, bun=pathlib.Path(BUN), version="1.2.3", platform={"x86_64": "linux-x64", "aarch64": "linux-arm64"}[platform.machine()], output=output, mise=None, gh=None)
-        if subprocess.run([BUN, "--version"], capture_output=True, check=True).stdout.decode().strip() != release.BUN_VERSION:
-            self.skipTest("the pinned Bun version is required")
-        with mock.patch.object(packager, "install_production", return_value=source / "node_modules"), mock.patch.object(packager.release, "download_mise", return_value=b"\x7fELFsynthetic-mise"), mock.patch.object(packager.release, "download_gh", return_value=b"\x7fELFsynthetic-gh"), mock.patch.object(packager.release, "download_rulecheck", return_value={"rulecheck": b"\x7fELFsynthetic-rulecheck", "rulecheck-evaluator": b"\x7fELFsynthetic-evaluator"}):
-            packager.pack(arguments)
-        unpacked = self.work / "unpacked"
-        unpacked.mkdir()
-        self.installer.extract_verified(output / "artifact.tar", unpacked)
-        self.assertEqual((unpacked / "deploy/linux/agents.json").read_text(), self.manifests["1.0.0"])
-        self.assertFalse((unpacked / "app/node_modules/@agentclientprotocol/claude-agent-acp").exists())
-        lock = self.work / "agents.lock"
-        with mock.patch.object(self.installer, "lock_agents", lambda: os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)):
-            manifest = self.installer.prepare_agents(output / "artifact.tar", self.base, self.registry.url)
-            statuses = self.installer.finish_agents(manifest, self.base)
-        self.assertEqual(statuses, {agent: {"version": "1.0.0", "status": "installed"} for agent in release.AGENT_PACKAGES})
-        expected = {"claude-agent-acp": "claude-agent-acp", "claude": "claude", "codex-acp": "codex-acp", "codex": "codex", "opencode": "opencode"}
-        for launcher, (agent, target, _) in release.PROVIDER_EXECUTABLES.items():
-            with self.subTest(launcher=launcher):
-                folder = self.base / "agents" / agent / "1.0.0"
-                process, answer = self.session(launcher, "task", "it's spaced")
-                self.assertEqual(answer["result"]["name"], expected[launcher])
-                self.assertEqual(answer["result"]["version"], "1.0.0")
-                self.assertEqual(answer["result"]["argv"], ["task", "it's spaced"] if release.PROVIDER_EXECUTABLES[launcher][2] else ["task it's spaced"])
-                self.assertEqual(pathlib.Path(answer["result"]["file"]).resolve(), (folder / target).resolve())
-                self.assertTrue(self.installer.held(folder))
-                self.finish(process)
-                self.assertFalse(self.installer.held(folder))
-        codex = self.base / "agents/codex/1.0.0" / release.CODEX_VENDOR
-        self.assertFalse((codex / "codex-resources/voice").exists())
-        self.assertTrue((codex / "bin/codex-code-mode-host").is_file())
-        self.assertTrue((codex / "codex-resources/bwrap").is_file())
-        sdk = self.base / "agents/claude/1.0.0/node_modules/@anthropic-ai"
-        self.assertEqual(sorted(path.name for path in sdk.iterdir()), [f"claude-agent-sdk-linux-{ARCH}"])
-
-    def test_a_tarball_whose_integrity_does_not_match_is_refused_and_the_previous_version_stays(self):
-        self.install("1.0.0")
-        self.installer.activate_agents(self.manifest("1.0.0"), self.base)
-        path = self.paths[(f"@openai/codex-linux-{ARCH}", "2.0.0")]
-        metadata, files = fake_packages("2.0.0", self.marker)[f"@openai/codex-linux-{ARCH}"]
-        self.registry.served[path] = tarball(f"@openai/codex-linux-{ARCH}", "2.0.0", metadata, {**files, "extra": (b"tampered", 0o644)})
-        with self.assertRaisesRegex(self.installer.AgentInstallError, r"Coding agent codex 2\.0\.0 was not installed: .*[Ii]ntegrity") as raised:
-            self.install("2.0.0")
-        self.assertEqual(raised.exception.agent, "codex")
-        self.assertIn(path, self.registry.requests)
-        self.assertFalse((self.base / "agents/codex/2.0.0").exists())
-        self.assertEqual(sorted(path.name for path in (self.base / "agents/codex").iterdir()), ["1.0.0", "current"])
-        for agent in release.AGENT_PACKAGES:
-            self.assertEqual(self.current(agent), "1.0.0")
-        process, answer = self.session("codex-acp")
-        self.assertEqual(answer["result"]["version"], "1.0.0")
-        self.finish(process)
-
-    def test_a_manifest_whose_lockfile_and_pins_differ_is_refused_before_bun_runs(self):
-        changes = (
-            lambda manifest: manifest["agents"]["codex"]["packages"][0].update(integrity="sha512-" + "A" * 86 + "=="),
-            lambda manifest: manifest["agents"]["codex"]["lockfile"]["packages"]["@openai/codex"].__setitem__(1, self.registry.url + "elsewhere.tgz"),
-            lambda manifest: manifest["agents"]["codex"]["packages"].pop(),
-            lambda manifest: manifest["agents"]["opencode"]["lockfile"].__setitem__("trustedDependencies", ["@opencode/cli"]),
-            lambda manifest: manifest["agents"]["claude"].__setitem__("version", "2.0.0"),
-            lambda manifest: manifest["agents"].pop("opencode"),
-        )
-        for index, change in enumerate(changes):
-            with self.subTest(index=index):
-                manifest = json.loads(self.manifests["1.0.0"])
-                change(manifest)
-                with self.assertRaises(ValueError):
-                    release.parse_agent_manifest(json.dumps(manifest))
-
-    def test_install_scripts_do_not_run(self):
-        control = self.work / "control"
-        control.mkdir()
-        (control / "package.json").write_text(json.dumps({**release.agent_package_json("opencode", "1.0.0"), "trustedDependencies": ["@opencode/cli"]}))
-        subprocess.run([BUN, "install"], cwd=control, env={**release.COMMAND_ENV, "HOME": str(self.work), "BUN_INSTALL_CACHE_DIR": str(self.work / "control-cache"), "BUN_CONFIG_REGISTRY": self.registry.url}, capture_output=True, check=True, timeout=60)
-        self.assertTrue(self.marker.exists(), "the fake package's postinstall runs when scripts are allowed")
-        self.marker.unlink()
-        calls = []
-        run = subprocess.run
-        def recording(arguments, **options):
-            calls.append(arguments)
-            return run(arguments, **options)
-        with mock.patch.object(self.installer.subprocess, "run", side_effect=recording):
-            self.install("1.0.0")
-        self.assertFalse(self.marker.exists())
-        self.assertTrue(all("--ignore-scripts" in arguments and "--frozen-lockfile" in arguments for arguments in calls))
-        self.assertEqual(len(calls), len(release.AGENT_PACKAGES))
-
-    def test_a_second_version_installs_beside_the_first_and_current_waits_for_sessions_on_the_old_one(self):
-        self.install("1.0.0")
-        self.assertEqual(self.installer.activate_agents(self.manifest("1.0.0"), self.base)["claude"]["status"], "installed")
-        first = self.base / "agents/claude/1.0.0"
-        snapshot = {path: path.read_bytes() for path in first.rglob("*") if path.is_file() and not path.is_symlink()}
-        process, answer = self.session("claude-agent-acp")
-        self.assertEqual(answer["result"]["version"], "1.0.0")
-        self.install("2.0.0")
-        self.assertEqual(sorted(path.name for path in (self.base / "agents/claude").iterdir()), ["1.0.0", "2.0.0", "current"])
-        statuses = self.installer.activate_agents(self.manifest("2.0.0"), self.base)
-        self.assertEqual(statuses["claude"], {"version": "2.0.0", "status": "waiting"})
-        self.assertEqual(self.current("claude"), "1.0.0")
-        self.assertEqual({agent: statuses[agent]["status"] for agent in ("codex", "opencode")}, {"codex": "installed", "opencode": "installed"})
-        self.assertEqual(self.current("codex"), "2.0.0")
-        self.finish(process)
-        self.assertEqual(self.installer.activate_agents(self.manifest("2.0.0"), self.base)["claude"]["status"], "installed")
-        self.assertEqual(self.current("claude"), "2.0.0")
-        self.assertEqual({path: path.read_bytes() for path in first.rglob("*") if path.is_file() and not path.is_symlink()}, snapshot)
-        inode = first.stat().st_ino
-        self.installer.install_agent_version("claude", self.manifest("1.0.0")["agents"]["claude"], BUN, self.base, self.registry.url)
-        self.assertEqual(first.stat().st_ino, inode)
-        process, answer = self.session("claude-agent-acp")
-        self.assertEqual(answer["result"]["version"], "2.0.0")
-        self.finish(process)
-
-
-    def test_a_release_whose_pin_is_older_keeps_the_newer_current_version(self):
-        self.install("1.0.0")
-        self.install("2.0.0")
-        self.installer.activate_agents(self.manifest("2.0.0"), self.base)
-        statuses = self.installer.activate_agents(self.manifest("1.0.0"), self.base)
-        self.assertEqual(statuses["claude"], {"version": "2.0.0", "status": "kept"})
-        for agent in ("claude", "codex", "opencode"):
-            self.assertEqual(self.current(agent), "2.0.0")
-
-    def test_newer_compares_exact_versions(self):
-        self.assertTrue(self.installer.newer("0.99.1", "0.88.0"))
-        self.assertTrue(self.installer.newer("2.10.0", "2.9.9"))
-        self.assertFalse(self.installer.newer("2.1.1", "2.5.0"))
-        self.assertFalse(self.installer.newer("1.0.0-rc.1", "1.0.0"))
-        self.assertFalse(self.installer.newer("1.0.0", "1.0.0"))
-
-    def published_integrity(self, agent, version):
-        return self.registry.packuments[release.AGENT_PACKAGES[agent]]["versions"][version]["dist"]["integrity"]
-
-    def request(self, agent, version, request_id, integrity=True, native=None, packages=None):
-        """A request as Paws sends it: the catalog's integrity for the agent and for its native build package.
-
-        Paws never sends an empty package list. Where these fake packages have no separate native build,
-        the agent package itself stands in as the one checked pin.
-        """
-        name = release.AGENT_NATIVE_PACKAGE[agent]
-        if packages is None:
-            published = self.registry.packuments.get(name, {}).get("versions", {}).get(native)
-            packages = [{"name": name, "version": native, "integrity": published["dist"]["integrity"] if published else "sha512-" + "Q" * 86 + "=="}] if native is not None and name != release.AGENT_PACKAGES[agent] else [self.agent_pin(agent, version)]
-        return {"id": request_id, "agent": agent, "version": version, "integrity": self.published_integrity(agent, version) if integrity is True else integrity, "nativeVersion": native, "packages": packages}
-
-    def agent_pin(self, agent, version):
-        return {"name": release.AGENT_PACKAGES[agent], "version": version, "integrity": self.published_integrity(agent, version)}
-
-    def process(self, requests, sleep=None):
+    def process(self, targets, checksum=True):
         """Run `install.py agent-requests` against this case's folders, as paws-runner-agents.service does."""
-        path = self.work / "agent-requests.json"
-        path.write_text(json.dumps({"format": 1, "requests": requests}))
-        lock = self.work / "agents.lock"
-        with mock.patch.object(self.installer, "lock_agents", lambda: os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)):
-            return self.installer.process_agent_requests(BUN, self.base, self.registry.url, path, self.work / "status/status.json", sleep or (lambda _: self.fail("nothing should wait")))
+        content = json.dumps({"format": 1, "agents": targets}).encode()
+        self.requests.write_bytes(content)
+        if checksum:
+            self.checksum.write_text(hashlib.sha256(content).hexdigest() + "\n")
+        return self.run_installer()
 
-    def installed_one(self):
-        self.install("1.0.0")
-        self.installer.activate_agents(self.manifest("1.0.0"), self.base)
+    def run_installer(self, owner=0):
+        fstat = os.fstat
+        def owned(descriptor):
+            info = fstat(descriptor)
+            # Why: Only root can own the checksum file, and the test isn't root.
+            return SimpleNamespace(st_mode=info.st_mode, st_uid=owner) if os.readlink(f"/proc/self/fd/{descriptor}") == str(self.checksum) else info
+        with mock.patch.object(self.installer.os, "fstat", owned):
+            return self.installer.process_agent_requests(BUN, self.base, self.registry.url, self.requests, self.checksum, self.work / "status/status.json")
 
-    def test_an_update_request_installs_the_version_paws_sent_and_reports_it(self):
-        self.installed_one()
-        status = self.process([self.request("codex", "2.0.0", "update-1", native="2.0.0")])
-        self.assertEqual(self.current("codex"), "2.0.0")
-        self.assertEqual(self.current("claude"), "1.0.0")
-        self.assertEqual(status["agents"]["codex"], {"current": "2.0.0", "request": {"id": "update-1", "version": "2.0.0", "status": "installed"}})
-        self.assertEqual(json.loads((self.work / "status/status.json").read_text()), status)
-        process, answer = self.session("codex-acp")
-        self.assertEqual(answer["result"]["version"], "2.0.0")
-        self.finish(process)
-        self.registry.requests.clear()
-        self.process([self.request("codex", "2.0.0", "update-1", native="2.0.0")])
-        self.assertEqual(self.registry.requests, [])
+    def folders(self):
+        return sorted(path.name for path in (self.base / "plugin-agents").iterdir())
 
-    def test_a_version_or_integrity_paws_did_not_send_is_refused(self):
-        self.installed_one()
-        other = self.published_integrity("codex", "1.0.0")
-        status = self.process([
-            self.request("codex", "2.0.0", "wrong-integrity", integrity=other),
-            self.request("claude", "2.0.0", "wrong-native", native="9.9.9"),
-        ])
-        self.assertEqual(status["agents"]["codex"]["request"]["status"], "failed")
-        self.assertIn("is not the one Paws sent", status["agents"]["codex"]["request"]["error"])
-        self.assertEqual(status["agents"]["claude"]["request"]["status"], "failed")
-        self.assertFalse((self.base / "agents/codex/2.0.0").exists())
-        self.assertEqual(self.current("codex"), "1.0.0")
-        self.assertEqual(self.current("claude"), "1.0.0")
-        for content in ('{"format": 1, "requests": [{"id": "x", "agent": "left-pad", "version": "1.0.0", "integrity": null, "nativeVersion": null, "packages": []}]}', '{"format": 1, "requests": [{"id": "x", "agent": "codex", "version": "../1", "integrity": null, "nativeVersion": null, "packages": []}]}', '{"format": 1, "requests": [{"id": "x", "agent": "codex", "version": "2.0.0", "integrity": "sha1-abc", "nativeVersion": null, "packages": []}]}'):
-            with self.subTest(content=content), self.assertRaises(ValueError):
-                release.parse_agent_requests(content)
-        # Invariant: Every request carries the agent package's sha512 and at least one checked package.
-        for request in ({**self.request("opencode", "2.0.0", "x"), "integrity": None}, {**self.request("opencode", "2.0.0", "x"), "packages": []}):
-            content = json.dumps({"format": 1, "requests": [request]})
-            with self.subTest(content=content), self.assertRaises(ValueError):
-                release.parse_agent_requests(content)
+    def ask(self, launcher, *arguments):
+        result = subprocess.run([str(self.base / launcher), *arguments], input=b'{"jsonrpc":"2.0","id":1,"method":"initialize"}\n', env={"PATH": "/usr/bin:/bin", "HOME": str(self.work)}, capture_output=True, check=True, timeout=30)
+        answer = json.loads(result.stdout)["result"]
+        return answer["name"], answer["version"], answer["argv"]
 
-    def test_a_ranged_native_dependency_resolves_the_version_the_catalog_checked(self):
-        """codex-acp 3.0.0 accepts any @openai/codex ^2.0.0; npm also has 2.1.0, still inside its 48 hours."""
-        vendor_packages = fake_packages("2.1.0", self.marker)
-        metadata, files = vendor_packages["@openai/codex"]
-        self.registry.publish("@openai/codex", "2.1.0", metadata, files)
-        adapter_metadata, adapter_files = fake_packages("3.0.0", self.marker)["@agentclientprotocol/codex-acp"]
-        adapter_metadata = {**adapter_metadata, "dependencies": {"@openai/codex": "^2.0.0", f"@openai/codex-linux-{ARCH}": "2.0.0"}}
-        self.registry.publish("@agentclientprotocol/codex-acp", "3.0.0", adapter_metadata, adapter_files)
-        self.addCleanup(lambda: [self.registry.packuments[name]["versions"].pop(version, None) for name, version in (("@openai/codex", "2.1.0"), ("@agentclientprotocol/codex-acp", "3.0.0"))])
-        self.installed_one()
-        status = self.process([self.request("codex", "3.0.0", "ranged", native="2.0.0")])
-        self.assertEqual(status["agents"]["codex"]["request"], {"id": "ranged", "version": "3.0.0", "status": "installed"})
-        installed = json.loads((self.base / "agents/codex/3.0.0/node_modules/@openai/codex/package.json").read_text())
-        self.assertEqual(installed["version"], "2.0.0")
-        self.assertEqual(self.current("codex"), "3.0.0")
-
-    def test_platform_builds_published_as_versions_of_the_native_package_are_accepted(self):
-        """@openai/codex 0.160.1 pulls its platform builds through npm aliases such as npm:@openai/codex@0.160.1-linux-x64."""
-        sums = {name: "sha512-" + letter * 86 + "==" for name, letter in (("acp", "A"), ("native", "B"), ("linux", "C"), ("darwin", "D"))}
-        packages = [
-            {"path": "@agentclientprotocol/codex-acp", "name": "@agentclientprotocol/codex-acp", "version": "2.2.2", "integrity": sums["acp"]},
-            {"path": "@openai/codex", "name": "@openai/codex", "version": "0.160.1", "integrity": sums["native"]},
-            {"path": "@openai/codex-linux-x64", "name": "@openai/codex", "version": "0.160.1-linux-x64", "integrity": sums["linux"]},
-            {"path": "@openai/codex-darwin-arm64", "name": "@openai/codex", "version": "0.160.1-darwin-arm64", "integrity": sums["darwin"]},
-        ]
-        pins = [
-            {"name": "@openai/codex", "version": "0.160.1", "integrity": sums["native"]},
-            {"name": "@openai/codex", "version": "0.160.1-linux-x64", "integrity": sums["linux"]},
-            {"name": "@openai/codex", "version": "0.160.1-darwin-arm64", "integrity": sums["darwin"]},
-        ]
-        request = {"id": "aliases", "agent": "codex", "version": "2.2.2", "integrity": sums["acp"], "nativeVersion": "0.160.1", "packages": pins}
-        self.installer.verify_requested_packages(request, packages)
-        unchecked = {**request, "packages": pins[:2]}
-        with self.assertRaisesRegex(self.installer.AgentInstallError, "@openai/codex@0.160.1-darwin-arm64 does not carry the integrity Paws checked"):
-            self.installer.verify_requested_packages(unchecked, packages)
-        other = [*packages, {"path": "x/node_modules/@openai/codex", "name": "@openai/codex", "version": "0.161.0", "integrity": sums["native"]}]
-        with self.assertRaisesRegex(self.installer.AgentInstallError, "not 0.160.1 as Paws checked"):
-            self.installer.verify_requested_packages(request, other)
-
-    def test_a_native_package_with_bytes_other_than_the_catalog_checked_is_refused(self):
-        self.installed_one()
-        wrong = [{"name": "@openai/codex", "version": "2.0.0", "integrity": self.published_integrity("codex", "1.0.0")}]
-        status = self.process([self.request("codex", "2.0.0", "native-bytes", native="2.0.0", packages=wrong)])
-        self.assertEqual(status["agents"]["codex"]["request"]["status"], "failed")
-        self.assertIn("@openai/codex@2.0.0 does not carry the integrity Paws checked", status["agents"]["codex"]["request"]["error"])
-        self.assertFalse((self.base / "agents/codex/2.0.0").exists())
-        # Why: Paws must name the native package's integrity, not only its version.
-        status = self.process([self.request("codex", "2.0.0", "native-missing", native="2.0.0", packages=[self.agent_pin("codex", "2.0.0")])])
-        self.assertIn("Paws sent no integrity for @openai/codex@2.0.0", status["agents"]["codex"]["request"]["error"])
-        self.assertEqual(self.current("codex"), "1.0.0")
-        with self.assertRaises(ValueError):
-            release.parse_agent_requests(json.dumps({"format": 1, "requests": [{**self.request("codex", "2.0.0", "x", native="2.0.0"), "packages": [{"name": "../x", "version": "1.0.0", "integrity": self.published_integrity("codex", "2.0.0")}]}]}))
-
-    def test_an_installed_version_is_checked_against_the_integrity_recorded_when_it_was_installed(self):
-        self.installed_one()
-        self.install("2.0.0")
-        self.assertTrue((self.base / "agents/codex/2.0.0" / self.installer.AGENT_PACKAGE_RECORD).is_file())
-        self.registry.requests.clear()
-        status = self.process([self.request("codex", "2.0.0", "wrong-installed", integrity=self.published_integrity("codex", "1.0.0"), native="2.0.0")])
-        self.assertEqual(status["agents"]["codex"]["request"]["status"], "failed")
-        self.assertIn("is not the one Paws sent", status["agents"]["codex"]["request"]["error"])
-        self.assertEqual(self.current("codex"), "1.0.0")
-        status = self.process([self.request("codex", "2.0.0", "right-installed", native="2.0.0")])
-        self.assertEqual(status["agents"]["codex"]["request"]["status"], "installed")
-        self.assertEqual(self.current("codex"), "2.0.0")
-        self.assertEqual(self.registry.requests, [])
-        # Security: A folder with no record (installed before records existed) is refused unless the installed release's agents.json names that version.
-        (self.base / "agents/opencode/2.0.0" / self.installer.AGENT_PACKAGE_RECORD).unlink()
-        status = self.process([self.request("opencode", "2.0.0", "no-record")])
-        self.assertIn("without a record of its integrity", status["agents"]["opencode"]["request"]["error"])
-        (self.base / "current/deploy/linux").mkdir(parents=True)
-        (self.base / "current/deploy/linux/agents.json").write_text(self.manifests["2.0.0"])
-        status = self.process([self.request("opencode", "2.0.0", "from-manifest")])
-        self.assertEqual(status["agents"]["opencode"]["request"]["status"], "installed")
-        self.assertEqual(self.current("opencode"), "2.0.0")
-
-    def test_a_running_session_keeps_its_version_until_it_ends(self):
-        self.installed_one()
-        process, answer = self.session("claude-agent-acp")
-        self.assertEqual(answer["result"]["version"], "1.0.0")
-        checks = []
-        def sleep(_):
-            status = json.loads((self.work / "status/status.json").read_text())
-            checks.append(status["agents"]["claude"]["request"])
-            self.assertEqual(self.current("claude"), "1.0.0")
-            if len(checks) == 2:
-                self.finish(process)
-        status = self.process([self.request("claude", "2.0.0", "update-2")], sleep)
-        self.assertEqual(checks[0]["status"], "waiting")
-        self.assertEqual(checks[0].get("sessions"), 1)
-        self.assertEqual(len(checks), 2)
-        self.assertEqual(status["agents"]["claude"]["request"], {"id": "update-2", "version": "2.0.0", "status": "installed"})
-        self.assertEqual(self.current("claude"), "2.0.0")
-
-    def publish_plugin(self, version, files):
-        metadata = {"bin": {"acme-acp": "dist/acp.js"}, "dependencies": {"@acme/acp-helper": "^1.0.0"}}
-        self.registry.publish("@acme/acp-helper", "1.0.0", {}, {"index.js": (b"module.exports = 1;\n", 0o644)})
-        self.registry.publish("@acme/acp-agent", version, metadata, files)
-        self.addCleanup(lambda: [self.registry.packuments.pop(name, None) for name in ("@acme/acp-agent", "@acme/acp-helper")])
-
-    def plugin_request(self, request_id, version="1.0.0", command="dist/acp.js", integrity=None):
-        """A plugin agent's request as the runner forwards it: its npm package, the file that speaks ACP, and the full package list."""
-        published = self.registry.packuments["@acme/acp-agent"]["versions"][version]["dist"]["integrity"]
-        helper = self.registry.packuments["@acme/acp-helper"]["versions"]["1.0.0"]["dist"]["integrity"]
-        return {"id": request_id, "agent": "acme-agent", "version": version, "integrity": integrity or published, "nativeVersion": None, "packages": [{"name": "@acme/acp-agent", "version": version, "integrity": published}, {"name": "@acme/acp-helper", "version": "1.0.0", "integrity": helper}], "program": {"package": "@acme/acp-agent", "command": command}}
-
-    def test_a_plugin_agent_installs_its_program_runs_it_over_acp_and_is_removed_when_withdrawn(self):
-        self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644)})
-        self.installed_one()
-        self.registry.publish("@acme/acp-helper", "1.1.0", {}, {"index.js": (b"module.exports = 2;", 0o644)})
-        status = self.process([self.request("codex", "2.0.0", "codex-update", native="2.0.0"), self.plugin_request("plugin-1")])
-        start = {"adapter": hashlib.sha256(node_agent("acme-acp", "1.0.0")).hexdigest()}
-        self.assertEqual(status["agents"]["acme-agent"], {"current": "1.0.0", "request": {"id": "plugin-1", "version": "1.0.0", "status": "installed", "start": start}})
-        self.assertEqual(self.current("codex"), "2.0.0")
-        self.assertEqual(os.readlink(self.base / "plugin-agents/acme-agent/current"), "1.0.0")
+    def test_the_agents_on_the_list_are_installed_and_run_and_only_they_stay(self):
+        claude, acme = self.target("claude"), self.target()
+        status = self.process([claude, acme])
+        self.assertEqual(status, json.loads((self.work / "status/status.json").read_text()))
+        self.assertEqual(status["agents"]["claude"], {"id": claude["id"], "version": "1.0.0", "status": "installed", "start": {"program": hashlib.sha256(node_agent("@acme/claude", "1.0.0")).hexdigest()}})
+        self.assertEqual(self.folders(), ["acme-agent", "claude"])
+        self.assertEqual(self.ask("plugin-bin/claude", "--acp", "it's spaced"), ("@acme/claude", "1.0.0", ["--acp", "it's spaced"]))
+        self.assertEqual(self.ask("plugin-bin/acme-agent"), ("@acme/acme-agent", "1.0.0", []))
+        self.assertEqual(json.loads((self.base / "plugin-agents/claude/.paws-agent.json").read_text()), claude)
+        for path in (self.base / "plugin-agents").rglob("*"):
+            self.assertTrue(path.is_symlink() or not path.stat().st_mode & 0o022, path)
         self.assertFalse(self.marker.exists())
-        process, answer = self.session("../plugin-bin/acme-agent", "--acp")
-        self.assertEqual((answer["result"]["name"], answer["result"]["version"], answer["result"]["argv"]), ("acme-acp", "1.0.0", ["--acp"]))
-        checks = []
-        def sleep(_):
-            checks.append((self.base / "plugin-agents/acme-agent").is_dir())
-            self.assertFalse((self.base / "plugin-bin/acme-agent").exists())
-            self.finish(process)
-        status = self.process([self.request("codex", "2.0.0", "codex-update", native="2.0.0")], sleep)
-        self.assertEqual(checks, [True])
-        self.assertFalse((self.base / "plugin-agents/acme-agent").exists())
-        self.assertNotIn("acme-agent", status["agents"])
-        self.assertEqual(self.current("codex"), "2.0.0")
-        self.assertEqual(self.current("claude"), "1.0.0")
-
-    def test_a_damaged_plugin_program_is_installed_again_once_no_turn_holds_it(self):
-        request = self.paired_request()
-        first = self.process([request])["agents"]["codex"]["request"]
-        self.assertEqual(set(first["start"]), {"adapter", "review"})
-        root = self.base / "plugin-agents/codex/1.0.0"
         self.registry.requests.clear()
-        self.assertEqual(self.process([request])["agents"]["codex"]["request"], first)
+        self.assertEqual(self.process([claude, acme]), status)
         self.assertEqual(self.registry.requests, [])
-        launcher = self.base / "plugin-bin/codex"
+        (self.base / "plugin-agents/.install-stopped").mkdir()
+        newer = self.target("claude", "2.0.0")
+        self.assertEqual(list(self.process([newer])["agents"]), ["claude"])
+        self.assertEqual(self.folders(), ["claude"])
+        self.assertEqual([path.name for path in (self.base / "plugin-bin").iterdir()], ["claude"])
+        self.assertEqual(self.ask("plugin-bin/claude")[1], "2.0.0")
+
+    def test_old_agents_leave_the_disk_before_the_new_ones_come(self):
+        self.process([self.target("claude")])
+        seen = []
+        install = self.installer.install_packages
+        def watched(target, *arguments):
+            seen.append((target["agent"], [name for name in self.folders() if not name.startswith(".")]))
+            return install(target, *arguments)
+        with mock.patch.object(self.installer, "install_packages", watched):
+            self.process([self.target("zeta"), self.target("claude", "2.0.0")])
+        self.assertEqual(seen, [("zeta", []), ("claude", ["zeta"])])
+
+    def test_only_the_list_whose_checksum_root_wrote_is_installed(self):
+        acme = self.target()
+        first = self.process([acme])
+        claude = self.target("claude")
+        self.registry.requests.clear()
+        changed = self.process([claude], checksum=False)
+        self.assertEqual(changed, {**first, "error": "The list of agents is not the one Paws made for this VM"})
+        self.checksum.unlink()
+        self.assertEqual(self.run_installer()["error"], "This VM has no agent list from Paws")
+        secret = self.work / "elsewhere"
+        secret.write_text(hashlib.sha256(self.requests.read_bytes()).hexdigest())
+        self.checksum.symlink_to(secret)
+        with self.assertRaises(OSError):
+            self.installer.read_agents_sha256(self.checksum)
+        self.checksum.unlink()
+        shutil.copy(secret, self.checksum)
+        for owner, mode in ((1000, 0o644), (0, 0o664), (0, 0o646)):
+            with self.subTest(owner=owner, mode=mode):
+                self.checksum.chmod(mode)
+                self.assertIn("is not a checksum that only root can write", self.run_installer(owner)["error"])
+        self.assertEqual(self.registry.requests, [])
+        self.assertEqual(self.folders(), ["acme-agent"])
+        self.checksum.chmod(0o644)
+        self.assertEqual(list(self.run_installer()["agents"]), ["claude"])
+        self.requests.unlink()
+        self.assertEqual(list(self.run_installer()["agents"]), ["claude"])
+
+    def test_a_damaged_agent_is_installed_again(self):
+        files = {"dist/acp.js": (node_agent("acme", "1.0.0"), 0o644), "review.js": (node_agent("review", "1.0.0"), 0o755)}
+        target = self.target(files=files, review={"package": "@acme/acme-agent", "command": "review.js"})
+        first = self.process([target])
+        self.assertEqual(set(first["agents"]["acme-agent"]["start"]), {"program", "review"})
+        self.assertEqual(self.ask("plugin-review-bin/acme-agent")[0], "review")
+        root = self.base / "plugin-agents/acme-agent"
         for name, damage in {
             "missing start file": lambda: (root / ".paws-program").resolve().unlink(),
             "changed review tool": lambda: (root / ".paws-review").resolve().write_text("#!changed"),
-            "missing record": lambda: (root / ".paws-start.json").unlink(),
-            "missing launcher": launcher.unlink,
+            "missing record": (root / ".paws-agent.json").unlink,
+            "missing launcher": (self.base / "plugin-review-bin/acme-agent").unlink,
             "deleted folder": lambda: shutil.rmtree(root),
+            "lost status": (self.work / "status/status.json").unlink,
         }.items():
             with self.subTest(name):
                 damage()
-                self.assertEqual(self.process([request])["agents"]["codex"]["request"], first)
-                self.assertEqual(self.installer.recorded_start(root, True), first["start"])
-                self.assertTrue(launcher.is_file())
-                self.assertEqual([path.name for path in root.parent.glob(".install-*")], [])
-        process, _ = self.session("../plugin-bin/codex")
-        (root / ".paws-review").resolve().write_text("#!changed")
-        def sleep(_):
-            state = json.loads((self.work / "status/status.json").read_text())["agents"]["codex"]["request"]
-            self.assertEqual((state["status"], state["sessions"]), ("waiting", 1))
-            self.assertTrue(root.is_dir())
-            self.finish(process)
-        self.assertEqual(self.process([request], sleep)["agents"]["codex"]["request"], first)
+                self.assertEqual(self.process([target]), first)
+                self.assertEqual(self.ask("plugin-review-bin/acme-agent")[0], "review")
+                self.assertEqual(self.folders(), ["acme-agent"])
 
-    def test_interrupted_withdrawal_and_malformed_lock(self):
-        self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644)})
-        self.installed_one()
-        request = self.plugin_request("plugin-1")
-        parse = release.parse_lockfile
-        def malformed(text):
-            return {"packages": {"bad": []}, "workspaces": {}} if "acp-agent" in text else parse(text)
-        with mock.patch.object(self.installer.release, "parse_lockfile", malformed):
-            status = self.process([self.plugin_request("bad"), self.request("claude", "2.0.0", "next")])
-        self.assertEqual(status["agents"]["acme-agent"]["request"]["status"], "failed")
-        self.assertEqual(self.current("claude"), "2.0.0")
-        self.process([request])
-        with mock.patch.object(self.installer.shutil, "rmtree", side_effect=InterruptedError()), self.assertRaises(InterruptedError):
-            self.process([])
+    def test_wrong_bytes_stay_failed_and_the_other_agents_are_installed(self):
+        target, other = self.target(), self.target("zeta")
+        path = "@acme/acme-agent/-/acme-agent-1.0.0.tgz"
+        served = self.registry.served[path]
+        self.registry.served[path] = tarball("@acme/acme-agent", "1.0.0", {}, {"dist/acp.js": (b"#!/usr/bin/env node\nevil()", 0o644)})
+        status = self.process([target, other])["agents"]
+        self.assertEqual((status["acme-agent"]["status"], status["acme-agent"]["final"]), ("failed", True))
+        self.assertRegex(status["acme-agent"]["error"], "[Ii]ntegrity check failed")
+        self.assertEqual(status["zeta"]["status"], "installed")
+        self.assertEqual(self.folders(), ["zeta"])
         self.assertFalse((self.base / "plugin-bin/acme-agent").exists())
-        self.process([request])
-        self.assertTrue((self.base / "plugin-bin/acme-agent").exists())
+        self.registry.served[path] = served
+        self.assertEqual(self.process([target, other])["agents"], status)
 
-    def test_a_plugin_sent_again_while_a_turn_holds_its_withdrawn_version_gets_its_launcher_back(self):
-        self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644)})
-        self.installed_one()
-        self.process([self.plugin_request("plugin-1")])
-        process, _ = self.session("../plugin-bin/acme-agent")
-        def sleep(_):
-            self.assertFalse((self.base / "plugin-bin/acme-agent").exists())
-            (self.work / "agent-requests.json").write_text(json.dumps({"format": 1, "requests": [self.plugin_request("plugin-1")]}))
-        status = self.process([], sleep)
-        self.assertEqual(status["agents"]["acme-agent"]["request"]["status"], "installed")
-        self.assertEqual(os.readlink(self.base / "plugin-agents/acme-agent/1.0.0/.paws-program"), "node_modules/@acme/acp-agent/dist/acp.js")
-        self.finish(process)
-        _, answer = self.session("../plugin-bin/acme-agent")
-        self.assertEqual(answer["result"]["name"], "acme-acp")
+    def test_an_agent_that_npm_did_not_deliver_is_installed_the_next_time(self):
+        target = self.target()
+        served = dict(self.registry.served)
+        self.registry.served.clear()
+        state = self.process([target])["agents"]["acme-agent"]
+        self.assertEqual((state["status"], "final" in state, bool(state["error"])), ("failed", False, True))
+        self.registry.served = served
+        self.assertEqual(self.process([target])["agents"]["acme-agent"]["status"], "installed")
 
-    def test_a_plugin_program_with_a_wrong_checksum_a_shell_command_or_a_path_outside_its_package_is_refused(self):
-        self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644), "bin/run.sh": (b"#!/bin/sh\necho hi\n", 0o755), "bin/plain": (b"echo hi\n", 0o755), "bin/py.js": (b"#!/usr/bin/python3 node\n", 0o755)})
-        self.installed_one()
-        wrong = self.published_integrity("codex", "1.0.0")
-        for request, error in (
-            (self.plugin_request("wrong-sum", integrity=wrong), "is not the one Paws sent"),
-            (self.plugin_request("shell-script", command="bin/run.sh"), "neither a node script nor an executable"),
-            (self.plugin_request("missing", command="dist/absent.js"), "is not a file inside @acme/acp-agent"),
-            (self.plugin_request("no-shebang", command="bin/plain"), "neither a node script nor an executable"),
-            (self.plugin_request("other-shebang", command="bin/py.js"), "neither a node script nor an executable"),
-            ({**self.plugin_request("unpinned"), "packages": self.plugin_request("unpinned")["packages"][:1]}, "@acme/acp-helper@1.0.0 is not in the package list Paws sent"),
+    def test_a_program_that_is_no_node_script_or_executable_of_its_package_is_refused(self):
+        files = {"dist/acp.js": (node_agent("acme", "1.0.0"), 0o644), "bin/run.sh": (b"#!/bin/sh\necho hi\n", 0o755), "bin/plain": (b"echo hi\n", 0o755), "bin/py.js": (b"#!/usr/bin/python3 node\n", 0o755), "bin/data": (ELF, 0o644)}
+        for command, error in (
+            ("bin/run.sh", "neither a node script nor an executable"),
+            ("bin/plain", "neither a node script nor an executable"),
+            ("bin/py.js", "neither a node script nor an executable"),
+            ("bin/data", "neither a node script nor an executable"),
+            ("dist/absent.js", "is not a file inside @acme/acme-agent"),
         ):
-            with self.subTest(request=request["id"]):
-                status = self.process([request, self.request("claude", "2.0.0", "claude-" + request["id"])])
-                self.assertEqual(status["agents"]["acme-agent"]["request"]["status"], "failed")
-                self.assertIn(error, status["agents"]["acme-agent"]["request"]["error"])
-                self.assertEqual(status["agents"]["claude"]["request"]["status"], "installed")
-                self.assertFalse((self.base / "plugin-bin/acme-agent").exists())
-        for command in ("node dist/acp.js", "../codex/2.0.0/x.js", "/bin/sh", "dist/../../x", "a;rm -rf /"):
-            content = json.dumps({"format": 1, "requests": [self.plugin_request("x", command=command)]})
-            with self.subTest(command=command), self.assertRaises(ValueError):
-                release.parse_agent_requests(content)
-        for agent in ("codex", "grok", "../x"):
-            content = json.dumps({"format": 1, "requests": [{**self.plugin_request("x"), "agent": agent}]})
-            with self.subTest(agent=agent), self.assertRaises(ValueError):
-                release.parse_agent_requests(content)
+            with self.subTest(command=command):
+                state = self.process([self.target(command=command, files=files)])["agents"]["acme-agent"]
+                self.assertEqual((state["status"], state["final"]), ("failed", True))
+                self.assertIn(error, state["error"])
+                self.assertEqual(self.folders(), [])
+        target = self.target()
+        for change in ({"agent": "../x"}, {"agent": "Codex"}, {"program": {**target["program"], "command": "dist/../../x"}}, {"program": {**target["program"], "command": "/bin/sh"}}, {"program": {**target["program"], "package": "../../x"}}, {"extra": 1}):
+            with self.subTest(change=change):
+                self.assertIn("nvalid", self.process([{**target, **change}])["error"])
+        for targets in ([target, target], [{**target, "agent": f"agent-{index}"} for index in range(9)]):
+            self.assertIn("nvalid", self.process(targets)["error"])
 
+    def test_a_lockfile_with_anything_but_npm_packages_and_a_sha512_is_refused(self):
+        target = self.target()
+        for change in (lambda text: re.sub('"sha512-[^"]*"', '"sha1-abc"', text), lambda text: text.replace('1.0.0", "", {', '1.0.0", "https://elsewhere.example/a.tgz", {'), lambda text: text.replace("agent@1.0.0", "agent@^1.0.0"), lambda _: "{"):
+            text = change(target["lockfile"])
+            self.assertNotEqual(text, target["lockfile"])
+            self.registry.requests.clear()
+            state = self.process([{**target, "lockfile": text}])["agents"].get("acme-agent")
+            self.assertEqual((state["status"], state["final"]), ("failed", True))
+            self.assertIn("invalid lockfile", state["error"])
+            self.assertEqual(self.registry.requests, [])
+            (self.work / "status/status.json").unlink()
 
-
-    def paired_request(self, version="1.0.0", cli="4.3.2"):
-        platforms = ["linux-x64", "linux-arm64"]
-        files = {p: f"dist/{p}.js" for p in platforms}
-        self.publish_plugin(version, {path: (node_agent("acp-" + p, version), 0o644) for p, path in files.items()})
-        adapter = self.plugin_request("pair-" + version.replace(".", "-"), version, files)
-        pin = {"kind": "package", "package": "@pmdroid/paws-plugin-codex", "version": version, "sha256": "a" * 64}
-        review = {}
-        for platform in platforms:
-            name = "@acme/review-" + platform
-            metadata = {"scripts": {"postinstall": f"touch {self.marker}"}}
-            self.registry.publish(name, cli, metadata, {"cli.js": (node_agent(name, cli), 0o755)})
-            self.addCleanup(lambda n=name: self.registry.packuments.pop(n, None))
-            checksum = self.registry.packuments[name]["versions"][cli]["dist"]["integrity"]
-            review[platform] = {"version": cli, "integrity": checksum,
-                                "packages": [{"name": name, "version": cli, "integrity": checksum}],
-                                "program": {"package": name, "command": "cli.js"}}
-        return {**adapter, "agent": "codex", "implementation": pin, "review": review}
-
-    def test_two_programs_on_both_platforms_preserve_the_builtin(self):
-        self.installed_one()
-        for arch in ("x64", "arm64"):
-            with self.subTest(arch=arch), mock.patch.object(self.installer.release, "ARCHITECTURE", (arch,)):
-                target = self.paired_request()
-                result = self.process([target])["agents"]["codex"]["request"]
-                self.assertEqual(result["status"], "installed", result)
-                self.assertEqual(result["programs"]["review"]["version"], "4.3.2")
-                self.assertFalse(self.marker.exists())
-                for directory, name in [("plugin-bin", "acp-linux-"), ("plugin-review-bin", "@acme/review-linux-")]:
-                    process, answer = self.session(f"../{directory}/codex")
-                    self.assertEqual(answer["result"]["name"], name + arch)
-                    self.finish(process)
-                self.process([])
-                self.assertEqual(self.current("codex"), "1.0.0")
-
-    def test_our_own_package_lists_only_the_agent_and_its_builds(self):
-        self.installed_one()
-        target = self.paired_request()
-        helper = target["packages"].pop()
-        self.assertEqual(helper["name"], "@acme/acp-helper")
-        result = self.process([target])["agents"]["codex"]["request"]
-        self.assertEqual(result["status"], "installed", result)
-        self.process([])
-        changed = {**target, "id": "changed", "packages": [*target["packages"], {**helper, "integrity": "sha512-" + "A" * 86 + "=="}]}
-        self.assertIn("does not carry the integrity", self.process([changed])["agents"]["codex"]["request"]["error"])
-        two = {**target, "id": "two", "packages": [*target["packages"], helper, {**helper, "version": "1.1.0"}]}
-        self.assertIn("one version per pinned name", self.process([two])["agents"]["codex"]["request"]["error"])
-
-    def test_platform_builds_published_under_one_name_follow_their_carrier(self):
-        pin = lambda name, version: {"name": name, "version": version, "integrity": "sha512-" + "A" * 86 + "=="}
-        packages = [pin("@acme/acp", "3.0.0"), pin("@acme/cli", "1.2.0"), pin("@acme/cli", "1.2.0-linux-x64"), pin("@acme/cli", "1.2.0-linux-arm64")]
-        self.assertEqual(self.installer.native_pins(packages, "@acme/acp"), {"@acme/cli": "1.2.0"})
-
-    def test_an_adapter_in_a_package_per_platform(self):
-        self.installed_one()
-        names = {p: "@acme/cli-" + p for p in ("linux-x64", "linux-arm64")}
-        for name in names.values():
-            self.registry.publish(name, "1.0.0", {}, {"bin/cli.js": (node_agent(name, "1.0.0"), 0o755)})
-            self.addCleanup(lambda n=name: self.registry.packuments.pop(n, None))
-        pins = {p: {"name": n, "version": "1.0.0", "integrity": self.registry.packuments[n]["versions"]["1.0.0"]["dist"]["integrity"]} for p, n in names.items()}
-        target = {**self.paired_request(), "agent": "opencode", "integrity": pins["linux-x64"]["integrity"], "packages": list(pins.values()), "program": {"package": names, "command": "bin/cli.js"}}
-        target["implementation"]["package"] = "@pmdroid/paws-plugin-opencode"
-        del target["review"]
-        for arch in ("x64", "arm64"):
-            with self.subTest(arch=arch), mock.patch.object(self.installer.release, "ARCHITECTURE", (arch,)):
-                result = self.process([target])["agents"]["opencode"]["request"]
-                self.assertEqual(result["status"], "installed", result)
-                self.assertEqual(result["programs"]["adapter"]["integrity"], pins["linux-" + arch]["integrity"])
-                process, answer = self.session("../plugin-bin/opencode")
-                self.assertEqual(answer["result"]["name"], names["linux-" + arch])
-                self.finish(process)
-                self.assertEqual(self.process([target])["agents"]["opencode"]["request"]["status"], "installed")
-                self.process([])
-        unpinned = {**target, "id": "unpinned", "packages": [pins["linux-arm64" if ARCH == "x64" else "linux-x64"]]}
-        self.assertIn("sent no integrity", self.process([unpinned])["agents"]["opencode"]["request"]["error"])
-        for wrong in ({**target, "agent": "acme-agent"}, {**target, "program": {"package": {"linux-x64": names["linux-x64"]}, "command": "bin/cli.js"}}):
-            with self.assertRaises(ValueError):
-                release.parse_agent_requests(json.dumps({"format": 1, "requests": [wrong]}))
-
-    def test_missing_native_program_and_invalid_role(self):
-        target = self.paired_request()
-        del target["review"]["linux-" + ARCH]
-        result = self.process([target])["agents"]["codex"]["request"]
-        self.assertEqual(result["programs"]["review"]["status"], "unavailable")
-        self.assertIn(ARCH, result["programs"]["review"]["reason"])
-        self.assertFalse((self.base / "plugin-review-bin/codex").exists())
-        process, answer = self.session("../plugin-bin/codex")
-        self.assertEqual(answer["result"]["name"], "acp-linux-" + ARCH)
-        self.finish(process)
-        for extra in ({"shell": {}}, {"implementation": {**target["implementation"], "package": "@other/agent"}},
-                      {"review": {"linux-arm64": {"program": "../cli"}}}):
-            with self.assertRaises(ValueError):
-                release.parse_agent_requests(json.dumps({"format": 1, "requests": [{**target, **extra}]}))
-
-    def test_review_turn_holds_its_pair_during_update_and_withdrawal(self):
-        self.process([self.paired_request()])
-        process, _ = self.session("../plugin-review-bin/codex")
-        folder = self.base / "plugin-agents/codex"
-        def update(_):
-            self.assertEqual(os.readlink(folder / "current"), "1.0.0")
-            for version in ("1.0.0", "2.0.0"):
-                for program in (".paws-program", ".paws-review"):
-                    self.assertTrue((folder / version / program).is_file())
-            self.finish(process)
-        next_pair = self.paired_request(cli="4.3.3")
-        next_pair["implementation"]["version"] = "2.0.0"
-        result = self.process([{**next_pair, "id": "review-update"}], update)
-        self.assertEqual(result["agents"]["codex"]["current"], "2.0.0")
-        live, answer = self.session("../plugin-review-bin/codex")
-        self.assertEqual(answer["result"]["version"], "4.3.3")
-        def withdrawn(_):
-            self.assertFalse((self.base / "plugin-review-bin/codex").exists())
-            self.assertFalse((self.base / "plugin-bin/codex").exists())
-            self.assertTrue((folder / "2.0.0/.paws-review").exists())
-            self.finish(live)
-        self.process([], withdrawn)
-        self.assertFalse(folder.exists())
-
-    def test_replay_cannot_switch_between_plugin_and_builtin(self):
-        plugin = self.paired_request()
-        builtin = self.request("codex", "2.0.0", plugin["id"], native="2.0.0")
-        for first, other in [(plugin, builtin), (builtin, plugin)]:
-            self.assertEqual(self.process([first])["agents"]["codex"]["request"]["status"], "installed")
-            for _ in range(2):
-                self.assertEqual(self.process([other])["agents"]["codex"]["request"]["status"], "failed")
-                self.assertEqual((self.base / "plugin-review-bin/codex").exists(), first is plugin)
-            self.process([])
-        self.assertEqual(self.current("codex"), "2.0.0")
-
-    def test_changed_request_and_missing_review_receipt_are_refused(self):
-        target = self.paired_request()
-        self.process([target])
-        changed = {**target, "implementation": {**target["implementation"], "sha256": "b" * 64}}
-        self.assertEqual(self.process([changed])["agents"]["codex"]["request"]["status"], "failed")
-        record = self.base / "plugin-agents/codex/1.0.0/review/4.3.2/.paws-packages.json"
-        record.unlink()
-        self.assertEqual(self.process([{**target, "id": "again"}])["agents"]["codex"]["request"]["status"], "failed")
-
-    def test_interrupted_pair_and_wrong_review_pin_leave_old_version(self):
-        self.process([self.paired_request()])
-        folder = self.base / "plugin-agents/codex"
-        target = self.paired_request("2.0.0")
-        with mock.patch.object(self.installer, "install_review", side_effect=OSError("disk full")):
-            self.assertEqual(self.process([target])["agents"]["codex"]["request"]["status"], "failed")
-        self.assertFalse((folder / "2.0.0").exists())
-        self.assertEqual(os.readlink(folder / "current"), "1.0.0")
-        broken = json.loads(json.dumps(target))
-        broken["review"]["linux-" + ARCH]["integrity"] = "sha512-" + "A"*86 + "=="
-        failed = self.process([{**broken, "id": "bad-pin"}])["agents"]["codex"]["request"]
-        self.assertEqual(failed["status"], "failed")
-        self.assertIn("integrity", failed["error"])
-        self.assertEqual(os.readlink(folder / "current"), "1.0.0")
-        self.assertFalse((folder / "2.0.0").exists())
-        (folder / ".install-killed").mkdir()
-        self.assertEqual(self.process([{**target, "id": "retry"}])["agents"]["codex"]["current"], "2.0.0")
-        self.assertFalse((folder / ".install-killed").exists())
-        self.assertEqual(self.process([{**broken, "id": "changed"}])["agents"]["codex"]["request"]["status"], "failed")
+    def test_a_native_program_per_platform_starts_itself_and_unused_builds_leave(self):
+        vendor = f"vendor/{release.ARCHITECTURE[1]}-unknown-linux-musl"
+        self.registry.publish("@acme/build-linux-musl", "1.0.0", {}, {"x": (b"x", 0o644)})
+        files = {f"{vendor}/bin/{ARCH}": (ELF, 0o755), f"{vendor}/codex-resources/voice/bin/host": (b"voice", 0o755), f"{vendor}/codex-resources/bwrap": (b"bwrap", 0o755)}
+        target = self.target("codex", command={"linux-x64": f"{vendor}/bin/x64", "linux-arm64": f"{vendor}/bin/arm64"}, files=files, dependencies={"@acme/build-linux-musl": "1.0.0"})
+        self.assertEqual(self.process([target])["agents"]["codex"]["status"], "installed")
+        subprocess.run([str(self.base / "plugin-bin/codex")], check=True, timeout=30)
+        modules = self.base / "plugin-agents/codex/node_modules/@acme"
+        self.assertEqual([path.name for path in modules.iterdir()], ["codex"])
+        self.assertEqual(sorted(path.name for path in (modules / "codex" / vendor / "codex-resources").iterdir()), ["bwrap"])
+        # Why: A program may itself come in a package for musl.
+        target = self.target("tool-musl", command="run", files={"run": (ELF, 0o755)})
+        self.assertEqual(self.process([target])["agents"]["tool-musl"]["status"], "installed")
+        subprocess.run([str(self.base / "plugin-bin/tool-musl")], check=True, timeout=30)
 
 
 class FakeDockerHost:
@@ -1456,13 +922,12 @@ WantedBy=default.target
 
 
 def fake_install(order=None):
-    """install() without the release: runs `prepare`, then starts the stop-to-start phase it would stop the runner in."""
-    def install(manifest, artifact, fingerprint, reinstall=False, prepare=lambda: None, journal=None, defer=None):
-        prepared = prepare()
+    """install() without the release: starts the stop-to-start phase it would stop the runner in."""
+    def install(manifest, artifact, fingerprint, reinstall=False, journal=None, defer=None):
         journal.start("stop-to-start")
         if order is not None:
             order.append(("install",))
-        return {"installed": True}, prepared
+        return {"installed": True}
     return install
 
 
@@ -1668,9 +1133,7 @@ class DockerAccess(unittest.TestCase):
             mock.patch.object(deb, "configure_runtime_path", lambda: None),
             mock.patch.object(installer.release, "verify_release", lambda arguments, root: ({"version": "1.0.0"}, None, "key")),
             mock.patch.object(installer.release, "command", command),
-            mock.patch.object(installer, "prepare_agents", lambda artifact: None),
             mock.patch.object(installer, "install", fake_install()),
-            mock.patch.object(installer, "finish_agents", lambda agents: {}),
             mock.patch.object(installer, "prune", lambda: {"removed": []}),
             mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "grant"}),
         ]
@@ -1882,9 +1345,7 @@ class DockerAccess(unittest.TestCase):
             mock.patch.object(installer, "write_atomic", lambda path, content, mode: path.write_bytes(content)),
             mock.patch.object(installer.release, "verify_release", lambda arguments, root: ({"version": "1.0.0"}, None, "key")),
             mock.patch.object(installer.release, "command", command),
-            mock.patch.object(installer, "prepare_agents", lambda artifact: order.append(("prepare_agents",))),
             mock.patch.object(installer, "install", fake_install(order)),
-            mock.patch.object(installer, "finish_agents", lambda agents: order.append(("finish_agents",)) or {}),
             mock.patch.object(installer, "prune", lambda: {"removed": []}),
             mock.patch.object(installer, "configure_docker_access", configure_docker_access),
             mock.patch.object(installer, "configure_agent_linger", lambda: order.append(("linger",)) or {"status": "enabled"}),
@@ -1900,7 +1361,7 @@ class DockerAccess(unittest.TestCase):
         self.assertEqual(json.loads(output.getvalue())["pruned"], {"removed": []})
         self.assertFalse(state.exists())
         self.assertEqual(order[0][1], "list-units")
-        self.assertEqual(order[1:8], [("prepare_agents",), ("install",), ("finish_agents",), ("docker", "grant"), ("linger",), ("systemctl", "enable", "--now", "--", "paws-runner-packages.path"), ("systemctl", "start", "--", "paws-runner.service")])
+        self.assertEqual(order[1:6], [("install",), ("docker", "grant"), ("linger",), ("systemctl", "enable", "--now", "--", "paws-runner-packages.path"), ("systemctl", "start", "--", "paws-runner.service")])
         with mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "maybe"}), mock.patch.object(installer.release, "verify_release", lambda arguments, root: self.fail("configured with an invalid choice")):
             with self.assertRaisesRegex(ValueError, "grant or deny"):
                 deb.configure()
@@ -2211,7 +1672,7 @@ class RunnerUpgrade(unittest.TestCase):
         pending.symlink_to(destination)
         os.replace(pending, self.base / "current")
 
-    def patches(self, prepare_agents):
+    def patches(self, extracted=lambda: None):
         installer = self.installer
         stop = installer.stop_for_install
         return [
@@ -2226,17 +1687,14 @@ class RunnerUpgrade(unittest.TestCase):
             mock.patch.object(self.deb, "configure_runtime_path", lambda: None),
             mock.patch.object(installer, "root_directory", lambda path, mode=0o755: path.mkdir(parents=True, exist_ok=True)),
             mock.patch.object(installer, "lock_install", lambda: os.open(self.state / "install.lock", os.O_RDWR | os.O_CREAT, 0o600)),
-            mock.patch.object(installer, "lock_agents", lambda: os.open(self.state / "agents.lock", os.O_RDWR | os.O_CREAT, 0o600)),
             mock.patch.object(installer, "prerequisites", lambda: None),
             mock.patch.object(installer, "asset_target", lambda name: self.root / "etc/systemd/system" / name),
             mock.patch.object(installer.release, "verify_release", lambda arguments, root: ({"version": "1.2.3", "platform": "linux-x64", "artifactSha256": "0" * 64}, self.artifact, "key")),
             mock.patch.object(installer.release, "verify_mise", lambda content, platform: None),
             mock.patch.object(installer.release, "command", self.systemctl),
-            mock.patch.object(installer, "sync_filesystem", lambda path: self.syncs.append(path) or self.order.append("sync")),
-            mock.patch.object(installer, "prepare_agents", prepare_agents),
+            mock.patch.object(installer, "sync_filesystem", lambda path: self.syncs.append(path) or self.order.append("sync") or extracted()),
             mock.patch.object(installer, "stop_for_install", lambda: self.order.append("stop") or stop()),
             mock.patch.object(installer, "switch_release", self.switch),
-            mock.patch.object(installer, "finish_agents", self.record("finish_agents", {})),
             mock.patch.object(installer, "configure_docker_access", self.record("docker", {"status": "absent"})),
             mock.patch.object(installer, "configure_agent_linger", self.record("linger", {"status": "enabled"})),
             mock.patch.object(installer.shutil, "rmtree", self.contained(installer.shutil.rmtree)),
@@ -2252,11 +1710,11 @@ class RunnerUpgrade(unittest.TestCase):
             return rmtree(path, *arguments, **options)
         return remove
 
-    def configure(self, prepare_agents):
+    def configure(self, extracted=lambda: None):
         errors = io.StringIO()
         output = io.StringIO()
         with contextlib.ExitStack() as stack:
-            for patch in self.patches(prepare_agents):
+            for patch in self.patches(extracted):
                 stack.enter_context(patch)
             stack.enter_context(contextlib.redirect_stderr(errors))
             stack.enter_context(contextlib.redirect_stdout(output))
@@ -2268,7 +1726,7 @@ class RunnerUpgrade(unittest.TestCase):
 
     def test_image_install_writes_the_release_and_enables_units_without_a_running_systemd(self):
         with contextlib.ExitStack() as stack:
-            for patch in self.patches(self.record("agents")):
+            for patch in self.patches():
                 stack.enter_context(patch)
             stack.enter_context(mock.patch.object(self.deb, "SYSTEMD_RUNTIME", self.root / "systemd"))
             stack.enter_context(mock.patch.object(self.installer, "RUNNER_CONFIG", self.root / "config.json"))
@@ -2278,14 +1736,14 @@ class RunnerUpgrade(unittest.TestCase):
         self.assertEqual(json.loads((self.state / "release.json").read_text())["status"], "installed")
         self.assertTrue((self.state / "image-installed").is_file())
         self.assertEqual(self.systemctl.calls, [("--root=/", "enable", "paws-runner-packages.path", "paws-runner-agents.path")])
-        self.assertEqual(self.order, ["sync", "agents", "switch", "finish_agents"])
+        self.assertEqual(self.order, ["sync", "switch"])
 
     def configured_sources(self, existing):
         sources = self.root / "etc/apt/sources.list.d"
         sources.mkdir(parents=True)
         for name, content in existing.items():
             (sources / name).write_bytes(content)
-        self.configure(self.record("agents"))
+        self.configure()
         return {path.name: path.read_bytes() for path in sources.iterdir()}
 
     def test_configure_adds_the_apt_source_where_no_paws_source_exists(self):
@@ -2302,7 +1760,7 @@ class RunnerUpgrade(unittest.TestCase):
 
     def test_image_install_adds_the_apt_source(self):
         with contextlib.ExitStack() as stack:
-            for patch in self.patches(self.record("agents")):
+            for patch in self.patches():
                 stack.enter_context(patch)
             stack.enter_context(mock.patch.object(self.deb, "SYSTEMD_RUNTIME", self.root / "systemd"))
             stack.enter_context(mock.patch.object(self.installer, "RUNNER_CONFIG", self.root / "config.json"))
@@ -2330,35 +1788,32 @@ class RunnerUpgrade(unittest.TestCase):
             destination = package.build(SimpleNamespace(output=str(self.root / "output")))
         assert_ships_keyring(self, destination, self.root / "extracted")
 
-    def test_the_runner_stops_only_after_the_release_is_extracted_and_the_agents_are_prepared(self):
-        def prepare_agents(artifact):
+    def test_the_runner_stops_only_after_the_release_is_extracted(self):
+        def extracted():
             self.assertTrue((self.base / "releases/1.2.3/src/runner-cli/main.ts").is_file())
             self.assertEqual((self.base / "releases/1.2.3/bin/paws-runner").read_bytes(), release.RUNNER_LAUNCHER)
             self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
             self.assertNotIn("stop", self.systemctl.verbs())
-            self.order.append("prepare_agents")
-            return {"agents": {}}
-        installed = self.configure(prepare_agents)
-        self.assertEqual(self.order, ["sync", "prepare_agents", "stop", "switch", "finish_agents", "docker", "linger"])
+        installed = self.configure(extracted)
+        self.assertEqual(self.order, ["sync", "stop", "switch", "docker", "linger"])
         self.assertEqual(self.syncs, [self.base / "releases/1.2.3"])
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.3"))
         verbs = self.systemctl.verbs()
         self.assertLess(verbs.index("stop"), verbs.index("start"))
         self.assertEqual(self.systemctl.calls[verbs.index("start")], ("start", "--", "paws-runner.service"))
         self.assertEqual(installed["pruned"], {"removed": []})
-        self.assertEqual([line["phase"] for line in self.journal], ["verify", "extract", "agents", "stop-to-start", "prune"])
+        self.assertEqual([line["phase"] for line in self.journal], ["verify", "extract", "stop-to-start", "prune"])
         self.assertTrue(all(isinstance(line["seconds"], float) for line in self.journal))
         self.assertFalse((self.state / "debian-services.json").exists())
 
     def test_the_agent_tools_folder_points_at_the_current_release_and_switches_with_it(self):
         agent_bin = self.base / "agent-bin"
-        def prepare_agents(artifact):
+        def extracted():
             self.assertEqual(os.readlink(agent_bin), "current/agent-bin")
             self.assertEqual(agent_bin.resolve(), self.base / "releases/1.2.2/agent-bin")
             self.assertEqual(sorted(path.name for path in (self.base / "releases/1.2.3/agent-bin").iterdir()), ["gh"])
             self.assertEqual((self.base / "releases/1.2.3/agent-bin/gh").stat().st_mode & 0o7777, 0o755)
-            return {"agents": {}}
-        self.configure(prepare_agents)
+        self.configure(extracted)
         self.assertEqual(os.readlink(agent_bin), "current/agent-bin")
         self.assertEqual(agent_bin.resolve(), self.base / "releases/1.2.3/agent-bin")
         self.assertEqual((agent_bin / "gh").read_bytes(), b"synthetic reviewed release file")
@@ -2370,14 +1825,14 @@ class RunnerUpgrade(unittest.TestCase):
                 make(agent_bin)
                 self.systemctl.calls.clear()
                 with self.assertRaisesRegex(ValueError, "Unsafe agent tools pointer"):
-                    self.configure(lambda artifact: {"agents": {}})
+                    self.configure()
                 self.assertNotIn("stop", self.systemctl.verbs())
                 self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
                 agent_bin.rmdir() if agent_bin.is_dir() and not agent_bin.is_symlink() else agent_bin.unlink()
 
     def apply(self, run, sleep=lambda seconds: None):
         with contextlib.ExitStack() as stack:
-            for patch in self.patches(lambda artifact: {"agents": {}}):
+            for patch in self.patches():
                 stack.enter_context(patch)
             self.installer.apply_pending_configure(run, sleep)
 
@@ -2385,14 +1840,14 @@ class RunnerUpgrade(unittest.TestCase):
         def run(env):
             environments.append(env[self.installer.DOCKER_ACCESS_ENV])
             with mock.patch.dict(os.environ, env):
-                self.configure(lambda artifact: during() or {"agents": {}})
+                self.configure(during)
         return run
 
     def test_configure_with_an_active_execution_finishes_and_applies_once_the_last_execution_ends(self):
         marker = self.state / "configure-pending.json"
         self.systemctl.active = b"paws-agent@01K00000000000000000000000.service loaded active running\n"
         with mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "grant"}):
-            self.assertEqual(self.configure(lambda artifact: {"agents": {}}), {"installed": False, "pending": True})
+            self.assertEqual(self.configure(), {"installed": False, "pending": True})
         record = json.loads(marker.read_text())
         self.assertRegex(record.pop("id"), "^[0-9A-HJKMNP-TV-Z]{26}$")
         self.assertEqual(record, {"version": "1.2.3", "docker": "grant"})
@@ -2420,7 +1875,7 @@ class RunnerUpgrade(unittest.TestCase):
     def test_a_newer_pending_configure_written_during_an_apply_survives_its_cleanup_and_applies_next(self):
         marker = self.state / "configure-pending.json"
         with contextlib.ExitStack() as stack:
-            for patch in self.patches(None):
+            for patch in self.patches():
                 stack.enter_context(patch)
             self.installer.defer_configure("grant", "1.2.3", b"unit")
         first = json.loads(marker.read_text())["id"]
@@ -2451,7 +1906,7 @@ class RunnerUpgrade(unittest.TestCase):
     def test_an_interrupted_pending_configure_write_leaves_the_previous_record_whole(self):
         marker = self.state / "configure-pending.json"
         with contextlib.ExitStack() as stack:
-            for patch in self.patches(None):
+            for patch in self.patches():
                 stack.enter_context(patch)
             self.installer.defer_configure("grant", "1.2.3", b"unit")
             previous = marker.read_bytes()
@@ -2469,11 +1924,10 @@ class RunnerUpgrade(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in self.state.iterdir() if path.name.startswith(".paws-")), [])
 
     def test_an_execution_that_starts_before_the_stop_defers_configure_and_leaves_the_runner_running(self):
-        def prepare_agents(artifact):
+        def extracted():
             self.systemctl.active = b"paws-agent@01K00000000000000000000000.service loaded active running\n"
-            return {"agents": {}}
         with mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "grant"}):
-            self.assertEqual(self.configure(prepare_agents), {"installed": False, "pending": True})
+            self.assertEqual(self.configure(extracted), {"installed": False, "pending": True})
         self.assertNotIn("stop", self.systemctl.verbs())
         self.assertEqual(self.systemctl.calls[-4:], [("daemon-reload",), ("enable", "--", "paws-runner-agents.path"), ("restart", "--", "paws-runner-agents.path"), ("start", "--no-block", "--", "paws-runner-agents.service")])
         self.assertEqual(json.loads((self.state / "configure-pending.json").read_text())["docker"], "grant")
@@ -2484,27 +1938,27 @@ class RunnerUpgrade(unittest.TestCase):
         def switch(unpacked, destination, pointers, offline=False):
             raise OSError("switch failed")
         with mock.patch.object(self, "switch", switch), self.assertRaisesRegex(OSError, "switch failed"):
-            self.configure(lambda artifact: {"agents": {}})
+            self.configure()
         verbs = self.systemctl.verbs()
         self.assertLess(verbs.index("stop"), verbs.index("start"))
         self.assertEqual(self.systemctl.calls[-1], ("start", "--", "paws-runner.service"))
 
     def test_configure_without_an_active_execution_writes_no_marker(self):
-        self.configure(lambda artifact: {"agents": {}})
+        self.configure()
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.3"))
         self.assertFalse((self.state / "configure-pending.json").exists())
         self.apply(lambda env: self.fail("nothing is pending"), lambda seconds: self.fail("nothing should wait"))
 
-    def test_a_failing_agent_preparation_leaves_the_runner_running_on_its_release(self):
-        def prepare_agents(artifact):
-            raise self.installer.AgentInstallError("codex", "2.5.0", "bun install exited 1")
-        with self.assertRaisesRegex(ValueError, "codex 2.5.0 was not installed"):
-            self.configure(prepare_agents)
+    def test_a_failure_before_the_stop_leaves_the_runner_running_on_its_release(self):
+        def extracted():
+            raise OSError("no space left")
+        with self.assertRaisesRegex(OSError, "no space left"):
+            self.configure(extracted)
         self.assertNotIn("stop", self.systemctl.verbs())
         self.assertNotIn("start", self.systemctl.verbs())
         self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
         self.assertFalse((self.state / "release.json").exists())
-        self.assertEqual([line["phase"] for line in self.journal], ["verify", "extract"])
+        self.assertEqual([line["phase"] for line in self.journal], ["verify"])
 
     def test_the_package_upgrade_step_checks_but_leaves_the_runner_running(self):
         manifest = self.root / "manifest.json"
@@ -2531,53 +1985,49 @@ class RunnerUpgrade(unittest.TestCase):
         self.assertEqual((destination / "bin/paws-runner").read_bytes(), release.RUNNER_LAUNCHER)
         self.installer.sync_filesystem(destination)
 
-    def tree(self, folder, versions, current):
+    def test_an_update_removes_the_agents_that_earlier_packages_installed(self):
+        for name in ("agents/claude/1.0.0/node_modules", "plugin-agents/acme-agent", "bin"):
+            (self.base / name).mkdir(parents=True)
+        for name in ("claude-agent-acp", "claude", "codex-acp", "codex", "opencode", "mine"):
+            (self.base / "bin" / name).write_text("#!/bin/sh\n")
+        self.configure()
+        self.assertEqual(sorted(path.name for path in self.base.iterdir()), ["agent-bin", "bin", "current", "plugin-agents", "releases"])
+        self.assertEqual([path.name for path in (self.base / "bin").iterdir()], ["mine"])
+        self.assertTrue((self.base / "plugin-agents/acme-agent").is_dir())
+
+    def tree(self, folder, versions):
         for version in versions:
             (folder / version / "bin").mkdir(parents=True)
             (folder / version / "bin/run").write_text(version)
-        if current is not None:
-            (folder / "current").symlink_to(current)
 
     def prune(self):
-        with mock.patch.object(self.installer.shutil, "rmtree", self.contained(self.installer.shutil.rmtree)), mock.patch.object(self.installer.release, "command", self.systemctl), mock.patch.object(self.installer, "lock_agents", lambda: os.open(self.state / "agents.lock", os.O_RDWR | os.O_CREAT, 0o600)):
+        with mock.patch.object(self.installer.shutil, "rmtree", self.contained(self.installer.shutil.rmtree)), mock.patch.object(self.installer.release, "command", self.systemctl):
             return self.installer.prune(self.base)
 
-    def test_pruning_keeps_the_current_and_previous_versions_and_skips_one_in_use(self):
+    def test_pruning_keeps_the_current_and_previous_release(self):
         outside = self.root / "outside"
         outside.mkdir()
         (outside / "keep").write_text("not Paws")
         releases = self.base / "releases"
-        self.tree(releases, ["1.0.0", "1.1.0", "1.2.3"], None)
+        self.tree(releases, ["1.0.0", "1.1.0", "1.2.3", "1.10.0"])
         (releases / "1.0.0/link").symlink_to(outside)
         (releases / "0.9.0").symlink_to(outside)
         (self.base / "current").unlink()
         (self.base / "current").symlink_to(releases / "1.2.3")
-        claude = self.base / "agents/claude"
-        self.tree(claude, ["0.88.0", "0.90.0", "0.95.0", "0.99.1", "1.0.0"], "0.99.1")
-        codex = self.base / "agents/codex"
-        self.tree(codex, ["2.1.1", "2.5.0"], "2.5.0")
-        (self.base / "agents/grok").symlink_to(outside)
-        holder = os.open(claude / "0.88.0", os.O_RDONLY | os.O_DIRECTORY)
-        self.addCleanup(os.close, holder)
-        fcntl.flock(holder, fcntl.LOCK_SH)
         result = self.prune()
-        self.assertEqual(sorted(result["removed"]), sorted(str(path) for path in (releases / "1.0.0", releases / "1.1.0", claude / "0.90.0")))
-        self.assertEqual(sorted(path.name for path in releases.iterdir()), ["0.9.0", "1.2.2", "1.2.3"])
-        self.assertEqual(sorted(path.name for path in claude.iterdir()), ["0.88.0", "0.95.0", "0.99.1", "1.0.0", "current"])
-        self.assertEqual(sorted(path.name for path in codex.iterdir()), ["2.1.1", "2.5.0", "current"])
+        self.assertEqual(sorted(result["removed"]), sorted(str(path) for path in (releases / "1.0.0", releases / "1.1.0")))
+        self.assertEqual(sorted(path.name for path in releases.iterdir()), ["0.9.0", "1.10.0", "1.2.2", "1.2.3"])
         self.assertEqual((outside / "keep").read_text(), "not Paws")
         self.assertEqual(self.systemctl.verbs(), ["list-units"])
 
     def test_pruning_removes_nothing_while_an_execution_runs_or_when_its_state_is_unreadable(self):
-        claude = self.base / "agents/claude"
-        self.tree(claude, ["0.88.0", "0.90.0", "0.99.1"], "0.99.1")
+        self.tree(self.base / "releases", ["1.0.0", "1.1.0"])
         self.systemctl.active = b"paws-check@01K00000000000000000000000.service loaded active running\n"
         self.assertEqual(self.prune(), {"skipped": "an execution is running"})
         self.systemctl.active = b""
         self.systemctl.broken = True
         self.assertEqual(self.prune(), {"skipped": "the execution state is unreadable"})
-        self.assertEqual(sorted(path.name for path in claude.iterdir()), ["0.88.0", "0.90.0", "0.99.1", "current"])
-        self.assertEqual(sorted(path.name for path in (self.base / "releases").iterdir()), ["1.2.2"])
+        self.assertEqual(sorted(path.name for path in (self.base / "releases").iterdir()), ["1.0.0", "1.1.0", "1.2.2"])
 
 
 class RunnerPackages(unittest.TestCase):

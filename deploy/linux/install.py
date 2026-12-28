@@ -28,9 +28,9 @@ AGENT_BIN_POINTER = "current/agent-bin"
 DEFAULT_REGISTRY = "https://registry.npmjs.org/"
 AGENT_REQUESTS = pathlib.Path("/var/lib/paws-runner/agent-requests.json")
 AGENT_STATUS = pathlib.Path("/var/lib/paws-runner-agents/status.json")
-AGENT_REQUEST_LIMIT = 65_536
-AGENT_PACKAGE_RECORD = ".paws-packages.json"
-AGENT_POLL_SECONDS = 5
+AGENT_LIST_LIMIT = 1_048_576
+AGENTS_SHA256 = pathlib.Path("/etc/paws-runner/agents.sha256")
+CONFIGURE_POLL_SECONDS = 5
 CONFIGURE_OPERATION_ENV = "PAWS_RUNNER_CONFIGURE_OPERATION"
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
@@ -753,7 +753,7 @@ def run_package_configure(env):
 def apply_pending_configure(run=run_package_configure, sleep=time.sleep):
     while (pending := read_pending_configure()) is not None:
         if active_executions():
-            sleep(AGENT_POLL_SECONDS)
+            sleep(CONFIGURE_POLL_SECONDS)
             continue
         run({**release.COMMAND_ENV, DOCKER_ACCESS_ENV: pending["docker"], CONFIGURE_OPERATION_ENV: pending["id"] or ""})
         clear_pending_configure(pending["id"])
@@ -1115,11 +1115,11 @@ def cleanup_agent_tmp(roots=(pathlib.Path("/tmp"), pathlib.Path("/var/tmp")),
     print(json.dumps(totals), file=sys.stderr)
 
 
-def install(manifest, artifact, fingerprint, reinstall=False, prepare=lambda: None, journal=None, defer=None, offline=False):
-    """Put the release in place beside the running one and run `prepare`, then stop the runner and switch `current`.
+def install(manifest, artifact, fingerprint, reinstall=False, journal=None, defer=None, offline=False):
+    """Put the release in place beside the running one, then stop the runner and switch `current`.
 
-    Anything that fails before the stop leaves the runner running on the release it had. Returns what
-    was installed and what `prepare` returned; the caller starts the runner again.
+    Anything that fails before the stop leaves the runner running on the release it had. The caller
+    starts the runner again.
     """
     journal = journal or Journal()
     prerequisites()
@@ -1171,11 +1171,8 @@ def install(manifest, artifact, fingerprint, reinstall=False, prepare=lambda: No
             # Why: One flush for the whole release, before `current` can name it.
             sync_filesystem(destination)
             journal.end("extract")
-            journal.start("agents")
-            prepared = prepare()
-            journal.end("agents")
             if defer is not None and active_executions():
-                return defer(), prepared
+                return defer()
             if not offline:
                 cleanup_agent_tmp()
             journal.start("stop-to-start")
@@ -1184,22 +1181,32 @@ def install(manifest, artifact, fingerprint, reinstall=False, prepare=lambda: No
                     stop_for_install()
                 write_atomic(STATE / "release.json", json.dumps({**accepted, "status": "pending"}).encode(), 0o600)
                 switch_release(unpacked, destination, pointers, offline=offline)
+                remove_bundled_agents()
                 write_atomic(STATE / "release.json", json.dumps({**accepted, "status": "installed"}).encode(), 0o600)
             except BaseException:
                 if not offline:
                     restart_runner()
                 raise
-        login_prefix = "/usr/sbin/runuser --user paws-runner -- /usr/bin/env -i --chdir=/var/lib/paws-agent HOME=/var/lib/paws-agent PATH=/opt/paws-runner/bin:/usr/bin:/bin LANG=C "
-        login_commands = {"claude": login_prefix + "/opt/paws-runner/bin/claude auth login", "codex": login_prefix + "/opt/paws-runner/bin/codex login --device-auth"}
-        return {"installed": True, "version": manifest["version"], "releaseKeyFingerprint": fingerprint, "providerLoginCommands": login_commands}, prepared
+        return {"installed": True, "version": manifest["version"], "releaseKeyFingerprint": fingerprint}
     finally:
         os.close(lock)
 
 
+def remove_bundled_agents(base=None):
+    """Runner packages once came with their own agents, about 2 GB."""
+    base = BASE if base is None else base
+    if real_directory(base / "agents"):
+        shutil.rmtree(base / "agents")
+    for name in ("claude-agent-acp", "claude", "codex-acp", "codex", "opencode"):
+        (base / "bin" / name).unlink(missing_ok=True)
+
+
 class AgentInstallError(ValueError):
-    def __init__(self, agent, version, detail):
-        super().__init__(f"Coding agent {agent} {version} was not installed: {detail}")
-        self.agent = agent
+    """`final` when the same list would fail the same way again."""
+
+    def __init__(self, detail, final=True):
+        super().__init__(detail)
+        self.final = final
 
 
 def read_member(artifact, members, name, limit):
@@ -1239,291 +1246,9 @@ def package_root(parts):
     return len(parts) == 1 or parts[-2] == "node_modules"
 
 
-def agent_folder(base, agent, plugin=False):
-    """Where an agent's versions live. A plugin agent's are apart, so removing a plugin never touches a built-in."""
-    return base / ("agents" if agent in release.AGENT_PACKAGES and not plugin else "plugin-agents") / agent
-
-
-PROGRAM_LINK = ".paws-program"
-NODE_SHEBANG = re.compile(rb"#!(?:/usr/bin/env node|/usr/(?:local/)?bin/node)[ \t]*\r?\Z")
-
-
-START_RECORD = ".paws-start.json"
-
-
-def program_target(program):
-    return f"node_modules/{program['package']}/{program['command']}"
-
-
-def check_program(agent, version, root, program):
-    """The plugin's command is a regular file inside its own package: a node script or an ELF executable, never a shell script."""
-    package = root / "node_modules" / program["package"]
-    try:
-        path = (package / program["command"]).resolve(strict=True)
-        inside = not package.is_symlink() and path.is_relative_to(package.resolve(strict=True)) and path.is_file()
-    except OSError:
-        inside = False
-    if not inside:
-        raise AgentInstallError(agent, version, f"{program['command']} is not a file inside {program['package']}")
-    first = release.read_regular(path, 536_870_912).split(b"\n", 1)[0]
-    # Security: Without a shebang only an ELF binary may run; /bin/sh would interpret any other text after exec fails.
-    if not (NODE_SHEBANG.fullmatch(first) or first.startswith(b"\x7fELF") and path.stat().st_mode & 0o111):
-        raise AgentInstallError(agent, version, f"{program['command']} is neither a node script nor an executable")
-    link = root / PROGRAM_LINK
-    if (link.is_symlink() or link.exists()) and (not link.is_symlink() or os.readlink(link) != program_target(program)):
-        raise AgentInstallError(agent, version, f"this version is installed with another program than {program['command']}; send a new version")
-
-
-def start_checksums(root, review):
-    """The sha256 of each file a launcher starts, so a version folder that changed after its install is noticed."""
-    sums = {}
-    for role, link in (("adapter", PROGRAM_LINK), ("review", ".paws-review"))[:2 if review else 1]:
-        path = (root / link).resolve(strict=True)
-        if not path.is_relative_to(root.resolve(strict=True)):
-            raise ValueError("A start file is outside its version folder")
-        digest = hashlib.sha256()
-        with open(path, "rb") as source:
-            script = source.read(2) == b"#!"
-            source.seek(0)
-            while chunk := source.read(1_048_576):
-                digest.update(chunk)
-        if not script and not path.stat().st_mode & 0o111:
-            raise ValueError("A start file is not executable")
-        sums[role] = digest.hexdigest()
-    return sums
-
-
-def recorded_start(root, review):
-    """The start files' checksums from the install, or None when a file is missing or differs."""
-    try:
-        recorded = json.loads(release.read_regular(root / START_RECORD, 4096))
-        return recorded if recorded == start_checksums(root, review) else None
-    except (OSError, ValueError):
-        return None
-
-
-def program_in_place(base, request, state):
-    """Whether everything a finished plugin install put on disk is still there and unchanged."""
-    agent = request["agent"]
-    folder = agent_folder(base, agent, True)
-    revision = request.get("implementation", request)["version"]
-    review = "review" in (state.get("start") or {})
-    launchers = [base / "plugin-bin" / agent, *([base / "plugin-review-bin" / agent] if review else [])]
-    start = recorded_start(folder / revision, review)
-    return start is not None and start == state.get("start") and current_agent_version(folder) == revision and all(os.access(path, os.X_OK) for path in launchers)
-
-
-def check_agent_tree(agent, entry, root, plugin=False):
-    """The staged install holds exactly the pinned packages, nothing links out, and every launcher target is the expected kind."""
-    pinned = {item["path"]: item for item in entry["packages"]}
-    modules = root / "node_modules"
-    for current, directories, files in os.walk(root, followlinks=False):
-        current = pathlib.Path(current)
-        for name in [*directories, *files]:
-            path = current / name
-            if path.is_symlink():
-                target = (path.parent / os.readlink(path)).resolve(strict=False)
-                if not target.is_relative_to(root.resolve()):
-                    raise AgentInstallError(agent, entry["version"], f"{path.relative_to(root)} links outside the agent folder")
-            elif not (path.is_dir() or path.is_file()):
-                raise AgentInstallError(agent, entry["version"], f"{path.relative_to(root)} is not a regular file")
-        if current.is_relative_to(modules) and current != modules and package_root(current.relative_to(modules).parts):
-            key = installed_package_path(current.relative_to(modules).as_posix())
-            item = pinned.get(key)
-            try:
-                version = json.loads(release.read_regular(current / "package.json", 16_777_216)).get("version")
-            except (OSError, ValueError, AttributeError):
-                version = None
-            if item is None or version != item["version"]:
-                raise AgentInstallError(agent, entry["version"], f"{key} is not a pinned package")
-    if plugin:
-        return
-    for name, (owner, target, script) in release.PROVIDER_EXECUTABLES.items():
-        if owner != agent:
-            continue
-        path = root / target
-        if path.is_symlink() or not path.is_file():
-            raise AgentInstallError(agent, entry["version"], f"{target} is missing")
-        first = release.read_regular(path, 536_870_912).split(b"\n", 1)[0]
-        node = first.startswith(b"#!") and b"node" in first
-        if node != script or not script and not path.stat().st_mode & 0o111:
-            raise AgentInstallError(agent, entry["version"], f"{target} is not the expected {'node script' if script else 'executable'}")
-    for target in release.AGENT_NATIVE.get(agent, ()):
-        path = root / target
-        if path.is_symlink() or not path.is_file() or not path.stat().st_mode & 0o111:
-            raise AgentInstallError(agent, entry["version"], f"{target} is missing or not executable")
-
-
-def trim_agent_tree(agent, root):
-    """Remove what no runner session uses: Codex's voice host and the musl builds a glibc host never loads."""
-    for target in release.AGENT_DROPPED.get(agent, ()):
-        shutil.rmtree(root / target, ignore_errors=True)
-    if agent not in release.AGENT_PACKAGES:
-        return
-    modules = root / "node_modules"
-    for current, directories, _ in os.walk(modules, followlinks=False):
-        for name in list(directories):
-            path = pathlib.Path(current) / name
-            # Why: Only whole packages: Codex keeps its own native build under vendor/<triple>-linux-musl.
-            if name.endswith("-musl") and not path.is_symlink() and package_root(path.relative_to(modules).parts):
-                shutil.rmtree(pathlib.Path(current) / name)
-                directories.remove(name)
-    for link in (modules / ".bin").glob("*") if (modules / ".bin").is_dir() else ():
-        if link.is_symlink() and not link.exists():
-            link.unlink()
-
-
-def normalize_modes(root):
-    for current, directories, files in os.walk(root, followlinks=False):
-        os.chmod(current, 0o755)
-        for name in files:
-            path = pathlib.Path(current) / name
-            if not path.is_symlink():
-                os.chmod(path, 0o755 if path.stat().st_mode & 0o111 else 0o644)
-    for current, _, _ in os.walk(root, topdown=False, followlinks=False):
-        sync_directory(current)
-
-
-def install_agent_version(agent, entry, bun, base=BASE, registry=DEFAULT_REGISTRY, program=None, roles=None, folder=None):
-    """Install one agent version into base/agents/<agent>/<version>. An installed version is never changed."""
-    version = entry["version"]
-    folder = folder or agent_folder(base, agent, program is not None)
-    root_directory(folder)
-    destination = folder / (roles["adapter"]["implementation"]["version"] if roles else version)
-    if destination.is_symlink() or destination.exists() and not destination.is_dir():
-        raise AgentInstallError(agent, version, "the version folder is not a directory")
-    if destination.is_dir():
-        return destination
-    # Why: Callers hold the agent lock, so a staging folder left here is from an install that was killed.
-    for stale in [*folder.glob(".install-*"), *folder.glob(".home-*")]:
-        if stale.is_dir() and not stale.is_symlink():
-            shutil.rmtree(stale)
-    staging = pathlib.Path(tempfile.mkdtemp(prefix=f".install-{version}-", dir=folder))
-    home = pathlib.Path(tempfile.mkdtemp(prefix=".home-", dir=folder))
-    try:
-        (staging / "package.json").write_text(json.dumps(release.agent_package_json(agent, version, entry["package"])))
-        (staging / "bun.lock").write_text(json.dumps(entry["lockfile"], indent=2) + "\n")
-        completed = subprocess.run(
-            [str(bun), "install", "--frozen-lockfile", "--ignore-scripts", "--production", "--linker=hoisted", "--backend=copyfile", "--no-progress"],
-            cwd=staging,
-            env={**release.COMMAND_ENV, "HOME": str(home), "BUN_INSTALL_CACHE_DIR": str(home / "cache"), "BUN_CONFIG_REGISTRY": registry},
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=1800,
-        )
-        if completed.returncode != 0:
-            detail = " ".join(completed.stderr.decode(errors="replace").splitlines()[-6:])[:600] or f"bun install exited {completed.returncode}"
-            raise AgentInstallError(agent, version, detail)
-        check_agent_tree(agent, entry, staging, program is not None)
-        if program is not None:
-            check_program(agent, version, staging, program)
-            # Invariant: Each version names its own program, so the launcher never pairs a new command with an old folder.
-            os.symlink(program_target(program), staging / PROGRAM_LINK)
-        (staging / AGENT_PACKAGE_RECORD).write_text(json.dumps(entry["packages"], sort_keys=True))
-        if roles:
-            install_review(roles, staging, bun, base, registry)
-        if program is not None:
-            (staging / START_RECORD).write_text(json.dumps(start_checksums(staging, bool(roles and "review" in roles)), sort_keys=True))
-        if program is None or roles:
-            trim_agent_tree(agent, staging)
-        normalize_modes(staging)
-        os.rename(staging, destination)
-        sync_directory(folder)
-        return destination
-    except subprocess.TimeoutExpired as error:
-        raise AgentInstallError(agent, version, "bun install timed out") from error
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
-        shutil.rmtree(home, ignore_errors=True)
-
-
-def install_agents(manifest, bun, base=BASE, registry=DEFAULT_REGISTRY):
-    """Install every pinned agent version beside the ones already there. Nothing switches until all succeed."""
-    for agent in sorted(manifest["agents"]):
-        install_agent_version(agent, manifest["agents"][agent], bun, base, registry)
-    return manifest
-
-
-def held(path):
-    """True while a launcher's shared lock on the version folder is open."""
-    try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except FileNotFoundError:
-        return False
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return False
-    except BlockingIOError:
-        return True
-    finally:
-        os.close(descriptor)
-
-
-def switch_current(folder, version):
-    """Point folder/current at version once no session holds the version it points at now."""
-    current = folder / "current"
-    if current.exists() and not current.is_symlink():
-        raise ValueError(f"Unsafe agent pointer: {current}")
-    if current.is_symlink():
-        previous = os.readlink(current)
-        if previous == version:
-            return "installed"
-        if "/" in previous or previous in ("", ".", ".."):
-            raise ValueError(f"Unsafe agent pointer: {current}")
-        old = folder / previous
-        try:
-            descriptor = os.open(old, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        except FileNotFoundError:
-            descriptor = None
-        try:
-            if descriptor is not None:
-                try:
-                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    return "waiting"
-            replace_link(current, version)
-        finally:
-            if descriptor is not None:
-                os.close(descriptor)
-    else:
-        replace_link(current, version)
-    return "installed"
-
-
-def replace_link(path, target):
-    pending = path.with_name(".current-pending")
-    pending.unlink(missing_ok=True)
-    pending.symlink_to(target)
-    os.replace(pending, path)
-    sync_directory(path.parent)
-
-
-def activate_agents(manifest, base=BASE):
-    """Write the provider launchers and move each agent's current pointer to its pinned version, unless it already points at a newer one."""
-    statuses = {}
-    for name in sorted(release.PROVIDER_EXECUTABLES):
-        write_atomic(base / "bin" / name, release.agent_launcher(name, str(base)), 0o755)
-    for agent, entry in sorted(manifest["agents"].items()):
-        folder = base / "agents" / agent
-        if not (folder / entry["version"]).is_dir():
-            raise AgentInstallError(agent, entry["version"], "the version folder is missing")
-        active = current_agent_version(folder)
-        if active is not None and (folder / active).is_dir() and newer(active, entry["version"]):
-            statuses[agent] = {"version": active, "status": "kept"}
-            continue
-        statuses[agent] = {"version": entry["version"], "status": switch_current(folder, entry["version"])}
-    return statuses
-
-
 def version_key(value):
-    match = release.EXACT_VERSION.fullmatch(value)
-    core = tuple(int(part) for part in match.groups())
-    return core + ((0,) if "-" in value else (1,))
-
-
-def newer(version, than):
-    """Whether one exact version sorts after another; a pre-release sorts before its release."""
-    return version_key(version) > version_key(than)
+    match = release.SEMVER.fullmatch(value)
+    return tuple(int(part) for part in match.groups())
 
 
 def real_directory(path):
@@ -1533,25 +1258,8 @@ def real_directory(path):
         return False
 
 
-def prune_versions(folder, current):
-    """Remove the version folders older than the newest one before `current`, skipping any a launcher holds."""
-    if not real_directory(folder) or not real_directory(folder / current):
-        return []
-    older = sorted((path.name for path in folder.iterdir() if release.EXACT_VERSION.fullmatch(path.name) and real_directory(path) and newer(current, path.name)), key=version_key)
-    removed = []
-    for name in older[:-1]:
-        if held(folder / name):
-            continue
-        # Why: rmtree removes links, never what they point at.
-        shutil.rmtree(folder / name)
-        removed.append(str(folder / name))
-    if removed:
-        sync_directory(folder)
-    return removed
-
-
 def prune(base=None):
-    """Keep the current and previous release and agent version; remove older ones.
+    """Keep the current and previous release; remove older ones.
 
     Nothing is removed while an agent or check execution runs, or when systemctl cannot say whether one does.
     """
@@ -1561,431 +1269,283 @@ def prune(base=None):
             return {"skipped": "an execution is running"}
     except (OSError, ValueError, subprocess.SubprocessError):
         return {"skipped": "the execution state is unreadable"}
-    removed = []
     releases = base / "releases"
     try:
-        target = pathlib.Path(os.readlink(base / "current"))
+        current = pathlib.Path(os.readlink(base / "current"))
     except OSError:
-        target = None
-    if target is not None and target.parent == releases and release.SEMVER.fullmatch(target.name):
-        removed += prune_versions(releases, target.name)
-    lock = lock_agents()
+        return {"removed": []}
+    if current.parent != releases or not release.SEMVER.fullmatch(current.name) or not real_directory(current):
+        return {"removed": []}
+    older = sorted((path for path in releases.iterdir() if release.SEMVER.fullmatch(path.name) and real_directory(path) and version_key(path.name) < version_key(current.name)), key=lambda path: version_key(path.name))
+    for path in older[:-1]:
+        # Why: rmtree removes links, never what they point at.
+        shutil.rmtree(path)
+    if older[:-1]:
+        sync_directory(releases)
+    return {"removed": [str(path) for path in older[:-1]]}
+
+
+AGENT_RECORD = ".paws-agent.json"
+AGENT_LINKS = {"program": ".paws-program", "review": ".paws-review"}
+AGENT_LAUNCHERS = {"program": "plugin-bin", "review": "plugin-review-bin"}
+NODE_SHEBANG = re.compile(rb"#!(?:/usr/bin/env node|/usr/(?:local/)?bin/node)[ \t]*\r?\Z")
+
+
+def program_is_script(root, package, command):
+    """Whether an agent's program is a node script. It is a regular file inside its own package: a node script or an ELF executable, never a shell script."""
+    folder = root / "node_modules" / package
     try:
-        for agents in (base / "agents", base / "plugin-agents"):
-            for folder in sorted(agents.iterdir()) if real_directory(agents) else ():
-                active = current_agent_version(folder) if real_directory(folder) else None
-                if active is not None:
-                    removed += prune_versions(folder, active)
-    finally:
-        os.close(lock)
-    return {"removed": removed}
+        path = (folder / command).resolve(strict=True)
+        inside = not folder.is_symlink() and path.is_relative_to(folder.resolve(strict=True)) and path.is_file()
+    except OSError:
+        inside = False
+    if not inside:
+        raise AgentInstallError(f"{command} is not a file inside {package}")
+    with path.open("rb") as source:
+        first = source.readline(256).rstrip(b"\n")
+    if NODE_SHEBANG.fullmatch(first):
+        return True
+    # Security: Without a shebang only an ELF binary may run; /bin/sh would interpret any other text after exec fails.
+    if not first.startswith(b"\x7fELF") or not path.stat().st_mode & 0o111:
+        raise AgentInstallError(f"{command} is neither a node script nor an executable")
+    return False
 
 
-def prepare_agents(artifact, base=BASE, registry=DEFAULT_REGISTRY):
-    """Install the release's pinned agents with the release's own Bun, before the release is put in place."""
-    members = release.inspect_archive(artifact)
-    manifest = release.parse_agent_manifest(read_member(artifact, members, "deploy/linux/agents.json", release.AGENT_MANIFEST_LIMIT))
-    lock = lock_agents()
+def start_checksums(root, programs):
+    """The sha256 of each file a launcher starts, so an agent that changed after its install is noticed."""
+    sums = {}
+    for role in programs:
+        path = (root / AGENT_LINKS[role]).resolve(strict=True)
+        if not path.is_relative_to(root.resolve(strict=True)):
+            raise ValueError("A start file is outside its agent's folder")
+        digest = hashlib.sha256()
+        with path.open("rb") as source:
+            while chunk := source.read(1_048_576):
+                digest.update(chunk)
+        sums[role] = digest.hexdigest()
+    return sums
+
+
+def agent_in_place(base, target, state):
+    """Whether everything a finished install put on disk is still there and unchanged."""
+    root = base / "plugin-agents" / target["agent"]
+    programs = release.agent_programs(target)
     try:
-        with tempfile.TemporaryDirectory(prefix="agents-bun-", dir=STATE) as temporary:
-            bun = pathlib.Path(temporary) / "bun"
-            with bun.open("xb") as stream:
-                stream.write(read_member(artifact, members, "bin/bun", 536_870_912))
-            bun.chmod(0o700)
-            if release.command([str(bun), "--version"]).decode().strip() != release.BUN_VERSION:
-                raise ValueError("Packaged Bun does not match the pinned runtime")
-            return install_agents(manifest, bun, base, registry)
-    finally:
-        os.close(lock)
+        return (
+            state.get("status") == "installed"
+            and json.loads(release.read_regular(root / AGENT_RECORD, AGENT_LIST_LIMIT)) == target
+            and start_checksums(root, programs) == state.get("start")
+            and all(os.access(base / AGENT_LAUNCHERS[role] / target["agent"], os.X_OK) for role in programs)
+        )
+    except (OSError, ValueError):
+        return False
 
 
-def finish_agents(manifest, base=BASE):
-    lock = lock_agents()
+def check_agent_tree(root, locked):
+    """The staged install holds only packages of the lockfile, and nothing links out of its folder."""
+    modules = root / "node_modules"
+    for current, directories, files in os.walk(root, followlinks=False):
+        current = pathlib.Path(current)
+        for name in [*directories, *files]:
+            path = current / name
+            if path.is_symlink():
+                target = (path.parent / os.readlink(path)).resolve(strict=False)
+                if not target.is_relative_to(root.resolve()):
+                    raise AgentInstallError(f"{path.relative_to(root)} links outside the agent's folder")
+            elif not (path.is_dir() or path.is_file()):
+                raise AgentInstallError(f"{path.relative_to(root)} is not a regular file")
+        if current.is_relative_to(modules) and current != modules and package_root(current.relative_to(modules).parts):
+            key = installed_package_path(current.relative_to(modules).as_posix())
+            try:
+                version = json.loads(release.read_regular(current / "package.json", 16_777_216)).get("version")
+            except (OSError, ValueError, AttributeError):
+                version = None
+            if key not in locked or version != locked[key][1]:
+                raise AgentInstallError(f"{key} is not a package of the lockfile")
+
+
+def trim_agent_tree(root, programs):
+    """Remove what no runner session uses: musl builds a glibc host never loads, and Codex's voice host."""
+    modules = root / "node_modules"
+    started = {package for package, _ in programs.values()}
+    for current, directories, _ in os.walk(modules, followlinks=False):
+        current = pathlib.Path(current)
+        for name in list(directories):
+            path = current / name
+            parts = path.relative_to(modules).parts
+            # Why: Only whole packages: Codex keeps its own native build under vendor/<triple>-linux-musl.
+            musl = name.endswith("-musl") and package_root(parts) and release.package_names(parts)[-1] not in started
+            if not path.is_symlink() and (musl or parts[-2:] == ("codex-resources", "voice")):
+                shutil.rmtree(path)
+                directories.remove(name)
+    for link in (modules / ".bin").glob("*"):
+        if link.is_symlink() and not link.exists():
+            link.unlink()
+
+
+def normalize_modes(root):
+    for current, _, files in os.walk(root, followlinks=False):
+        os.chmod(current, 0o755)
+        for name in files:
+            path = pathlib.Path(current) / name
+            if not path.is_symlink():
+                os.chmod(path, 0o755 if path.stat().st_mode & 0o111 else 0o644)
+
+
+def install_packages(target, staging, home, bun, registry):
+    """Install the agent's lockfile, and nothing else, without running a script of any package."""
     try:
-        return activate_agents(manifest, base)
-    finally:
-        os.close(lock)
-
-
-def agents_from_current(base=BASE):
-    """Install and activate the agents pinned by the installed release, for example after a waiting switch."""
-    prerequisites()
-    manifest = release.parse_agent_manifest(release.read_regular(base / "current/deploy/linux/agents.json", release.AGENT_MANIFEST_LIMIT))
-    lock = lock_agents()
+        lockfile = release.parse_lockfile(target["lockfile"])
+        locked = release.locked_packages(lockfile)
+        package = lockfile["workspaces"][""]
+    except (KeyError, ValueError) as error:
+        raise AgentInstallError(f"invalid lockfile: {error}") from error
+    (staging / "package.json").write_text(json.dumps(package))
+    (staging / "bun.lock").write_text(target["lockfile"])
     try:
-        install_agents(manifest, base / "bin/bun", base)
-        return activate_agents(manifest, base)
-    finally:
-        os.close(lock)
+        completed = subprocess.run(
+            [str(bun), "install", "--frozen-lockfile", "--ignore-scripts", "--production", "--linker=hoisted", "--backend=copyfile", "--no-progress"],
+            cwd=staging,
+            env={**release.COMMAND_ENV, "HOME": str(home), "BUN_INSTALL_CACHE_DIR": str(home / "cache"), "BUN_CONFIG_REGISTRY": registry},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=1800,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise AgentInstallError("bun install timed out", final=False) from error
+    if completed.returncode != 0:
+        output = completed.stderr.decode(errors="replace")
+        detail = " ".join(output.splitlines()[-6:])[:400] or f"bun install exited {completed.returncode}"
+        raise AgentInstallError(detail, final="integrity check failed" in output.lower())
+    check_agent_tree(staging, locked)
 
 
-def current_agent_version(folder):
-    """The version folder/current points at, or None."""
-    current = folder / "current"
-    if not current.is_symlink():
+def install_agent(target, bun, base, registry):
+    """Install one agent beside the others and put its launchers in place. Returns the checksums of the files they start."""
+    agent, programs = target["agent"], release.agent_programs(target)
+    destination = base / "plugin-agents" / agent
+    with tempfile.TemporaryDirectory(prefix=".install-", dir=destination.parent) as temporary:
+        staging, home = pathlib.Path(temporary, "agent"), pathlib.Path(temporary, "home")
+        staging.mkdir()
+        home.mkdir()
+        install_packages(target, staging, home, bun, registry)
+        launchers = {}
+        for role, (package, command) in programs.items():
+            launchers[role] = release.agent_launcher(destination / AGENT_LINKS[role], program_is_script(staging, package, command), base)
+            (staging / AGENT_LINKS[role]).symlink_to(f"node_modules/{package}/{command}")
+        trim_agent_tree(staging, programs)
+        (staging / AGENT_RECORD).write_text(json.dumps(target))
+        normalize_modes(staging)
+        sync_filesystem(staging)
+        os.rename(staging, destination)
+    sync_directory(destination.parent)
+    for role, launcher in launchers.items():
+        root_directory(base / AGENT_LAUNCHERS[role])
+        write_atomic(base / AGENT_LAUNCHERS[role] / agent, launcher, 0o755)
+    return start_checksums(destination, programs)
+
+
+def remove_agent(base, agent):
+    for launchers in AGENT_LAUNCHERS.values():
+        (base / launchers / agent).unlink(missing_ok=True)
+    folder = base / "plugin-agents" / agent
+    if real_directory(folder):
+        shutil.rmtree(folder)
+    else:
+        folder.unlink(missing_ok=True)
+
+
+def installed_agent_id(folder):
+    try:
+        return json.loads(release.read_regular(folder / AGENT_RECORD, AGENT_LIST_LIMIT))["id"]
+    except (OSError, ValueError, KeyError, TypeError):
         return None
-    target = os.readlink(current)
-    return target if release.EXACT_VERSION.fullmatch(target) else None
 
 
-def holders(path, locks=pathlib.Path("/proc/locks")):
-    """How many sessions hold a shared flock on the version folder: one per launcher, inherited by what it starts."""
-    try:
-        info = os.stat(path)
-        lines = locks.read_text().splitlines()
-    except OSError:
-        return 0
-    wanted = (os.major(info.st_dev), os.minor(info.st_dev), info.st_ino)
-    count = 0
-    for line in lines:
-        # Why: "1: FLOCK  ADVISORY  READ  1234 fd:01:5678 0 EOF"; a blocked request reads "1: -> FLOCK ...".
-        fields = line.split()
-        if len(fields) < 6 or fields[1] != "FLOCK" or fields[3] != "READ":
-            continue
-        try:
-            major, minor, inode = fields[5].split(":")
-            key = (int(major, 16), int(minor, 16), int(inode))
-        except ValueError:
-            continue
-        if key == wanted:
-            count += 1
-    return count
-
-
-def read_agent_requests(path=AGENT_REQUESTS):
-    """The requests the runner forwarded from Paws, or [] when there are none."""
+def read_agents_sha256(path=AGENTS_SHA256):
+    """Security: Root writes this file while Paws makes the VM. The runner's user can write a list, but not the checksum it must have."""
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except FileNotFoundError:
-        return []
+    except FileNotFoundError as error:
+        raise ValueError("This VM has no agent list from Paws") from error
     try:
         info = os.fstat(descriptor)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > AGENT_REQUEST_LIMIT:
-            raise ValueError("Invalid agent request file")
-        content = os.read(descriptor, AGENT_REQUEST_LIMIT + 1)
+        content = os.read(descriptor, 66) if stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022 else b""
     finally:
         os.close(descriptor)
-    return release.parse_agent_requests(content)
+    if not re.fullmatch(rb"[0-9a-f]{64}\n?", content):
+        raise ValueError(f"{path} is not a checksum that only root can write")
+    return content.decode().strip()
+
+
+def read_agent_requests(requests=AGENT_REQUESTS, checksum=AGENTS_SHA256):
+    """The agents on the list the runner wrote, or None when it has written none."""
+    try:
+        content = release.read_regular(requests, AGENT_LIST_LIMIT)
+    except FileNotFoundError:
+        return None
+    if hashlib.sha256(content).hexdigest() != read_agents_sha256(checksum):
+        raise ValueError("The list of agents is not the one Paws made for this VM")
+    return release.parse_agent_list(content)
 
 
 def read_agent_status(path=AGENT_STATUS):
     try:
-        status = json.loads(release.read_regular(path, AGENT_REQUEST_LIMIT))
-    except (FileNotFoundError, ValueError):
-        return {"format": 1, "agents": {}}
-    if not isinstance(status, dict) or status.get("format") != 1 or not isinstance(status.get("agents"), dict):
-        return {"format": 1, "agents": {}}
-    return status
+        status = json.loads(release.read_regular(path, AGENT_LIST_LIMIT))
+        if status["format"] == 1 and all(isinstance(state, dict) for state in status["agents"].values()):
+            return {"format": 1, "agents": status["agents"]}
+    except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return {"format": 1, "agents": {}}
 
 
-def verify_requested_packages(request, packages):
-    """Refuse unless `packages` (path, name, version, integrity) holds exactly what Paws sent.
-
-    The agent package must carry the integrity Paws sent. The native build package and each platform
-    package Paws listed must carry the sha512 the catalog checked: any package of one of those names
-    with another version or other bytes is refused.
-    """
-    agent, version = request["agent"], request["version"]
-    package = request["program"]["package"] if "program" in request else release.AGENT_PACKAGES[agent]
-    top = [item for item in packages if item["name"] == package and item["version"] == version]
-    if not top or any(item["integrity"] != request["integrity"] for item in top):
-        raise AgentInstallError(agent, version, f"npm's integrity for {package}@{version} is not the one Paws sent")
-    native = release.AGENT_NATIVE_PACKAGE.get(agent, package)
-    if request["nativeVersion"] is not None and native != package:
-        platform_build = request["nativeVersion"] + "-"
-        found = sorted({item["version"] for item in packages if item["name"] == native and not item["version"].startswith(platform_build)})
-        if found != [request["nativeVersion"]]:
-            raise AgentInstallError(agent, version, f"it resolves {native}@{', '.join(found) or 'nothing'}, not {request['nativeVersion']} as Paws checked")
-        if not any(pin["name"] == native and pin["version"] == request["nativeVersion"] for pin in request["packages"]):
-            raise AgentInstallError(agent, version, f"Paws sent no integrity for {native}@{request['nativeVersion']}")
-    checked = {}
-    for pin in request["packages"]:
-        checked.setdefault(pin["name"], {})[pin["version"]] = pin["integrity"]
-    for item in packages:
-        expected = checked.get(item["name"])
-        # Security: A plugin's pins are its whole install; a dependency Paws did not pin is refused.
-        # Why: An approved package replaces an agent of ours, so it follows the rule for that agent above.
-        if expected is None and "program" in request and "implementation" not in request:
-            raise AgentInstallError(agent, version, f"{item['name']}@{item['version']} is not in the package list Paws sent")
-        if expected is not None and expected.get(item["version"]) != item["integrity"]:
-            raise AgentInstallError(agent, version, f"{item['name']}@{item['version']} does not carry the integrity Paws checked")
+def error_text(error):
+    return " ".join(str(error).split())[:500].rstrip(".") or "the install failed"
 
 
-def native_pins(packages, package):
-    """One version per pinned name. A platform build published as another version of its carrier follows the carrier."""
-    versions = {}
-    for pin in packages:
-        if pin["name"] != package:
-            versions.setdefault(pin["name"], set()).add(pin["version"])
-    pins = {name: {version for version in found if not any(version.startswith(other + "-") for other in found)} for name, found in versions.items()}
-    if any(len(found) != 1 for found in pins.values()):
-        raise ValueError("An agent package needs one version per pinned name")
-    return {name: found.pop() for name, found in pins.items()}
-
-
-def resolve_requested_agent(request, bun, registry):
-    """Resolve the requested version's lockfile and check it installs exactly what Paws sent."""
-    agent, version = request["agent"], request["version"]
-    package = request["program"]["package"] if "program" in request else release.AGENT_PACKAGES[agent]
-    with tempfile.TemporaryDirectory(prefix="agent-resolve-", dir=STATE) as workspace:
-        try:
-            # Security: A newer version in range may still be inside the 48-hour waiting period.
-            native = release.AGENT_NATIVE_PACKAGE.get(agent, package)
-            pins = {native: request["nativeVersion"]} if request["nativeVersion"] is not None and native != package else None
-            if "program" in request:
-                pins = {pin["name"]: pin["version"] for pin in request["packages"] if pin["name"] != package}
-                if "implementation" in request:
-                    pins = native_pins(request["packages"], package)
-                elif len(pins) != len(request["packages"]) - 1:
-                    raise ValueError("A plugin needs one exact pin per package")
-            entry = release.agent_entry(bun, agent, version, pathlib.Path(workspace), registry=registry, pins=pins, program_package=package)
-        except subprocess.TimeoutExpired as error:
-            raise AgentInstallError(agent, version, "resolving its lockfile timed out") from error
-        except ValueError as error:
-            raise AgentInstallError(agent, version, str(error)) from error
+def process_agent_requests(bun, base=BASE, registry=DEFAULT_REGISTRY, requests=AGENT_REQUESTS, checksum=AGENTS_SHA256, status_path=AGENT_STATUS):
+    """Make the installed agents match the list Paws sent. The runner writes the file again while one of them is missing or damaged."""
+    lock = lock_agents()
     try:
-        release.check_agent_entry(agent, entry, package)
-    except ValueError as error:
-        raise AgentInstallError(agent, version, str(error)) from error
-    verify_requested_packages(request, entry["packages"])
-    return entry
-
-
-def installed_agent_packages(base, agent, version, root=None):
-    """What an installed version folder holds, with sha512s: its own record, or the installed release's agents.json."""
-    folder = root or agent_folder(base, agent) / version
-    try:
-        packages = json.loads(release.read_regular(folder / AGENT_PACKAGE_RECORD, AGENT_REQUEST_LIMIT * 16))
-    except FileNotFoundError:
-        packages = None
-    except (OSError, ValueError) as error:
-        raise AgentInstallError(agent, version, "its installed package record is unreadable") from error
-    if packages is None and root is None:
+        status = read_agent_status(status_path)
+        states = status["agents"]
+        save = lambda: write_atomic(status_path, json.dumps(status, sort_keys=True).encode(), 0o644)
         try:
-            manifest = release.parse_agent_manifest(release.read_regular(base / "current/deploy/linux/agents.json", release.AGENT_MANIFEST_LIMIT))
-        except (OSError, ValueError):
-            manifest = None
-        entry = manifest["agents"].get(agent) if manifest else None
-        packages = entry["packages"] if entry and entry["version"] == version else None
-    if packages is None:
-        raise AgentInstallError(agent, version, "it is installed on this runner without a record of its integrity, so Paws cannot confirm it is the version it sent")
-    if not isinstance(packages, list) or not all(isinstance(item, dict) and {"name", "version", "integrity"} <= set(item) for item in packages):
-        raise AgentInstallError(agent, version, "its installed package record is unreadable")
-    return packages
-
-
-def selected_program(request, platform):
-    chosen = {}
-    for key, value in request["program"].items():
-        if isinstance(value, dict) and platform not in value:
-            raise ValueError(f"No adapter for {platform}")
-        chosen[key] = value[platform] if isinstance(value, dict) else value
-    return chosen
-
-
-def selected_roles(request):
-    platform = "linux-" + release.ARCHITECTURE[0]
-    adapter = selected_program(request, platform)
-    integrity = next((pin["integrity"] for pin in request["packages"] if pin["name"] == adapter["package"] and pin["version"] == request["version"]), None)
-    if integrity is None:
-        raise ValueError(f"Paws sent no integrity for {adapter['package']}@{request['version']}")
-    if isinstance(request["program"]["package"], str) and integrity != request["integrity"]:
-        raise ValueError(f"The integrity of {adapter['package']} is not the one Paws sent")
-    selected = {"adapter": {**request, "integrity": integrity, "program": adapter}}
-    if native := request.get("review", {}).get(platform):
-        selected["review"] = {**native, "agent": request["agent"], "nativeVersion": None}
-    return selected
-
-
-def install_review(roles, staging, bun, base, registry):
-    review = roles.get("review")
-    if review:
-        entry = resolve_requested_agent(review, bun, registry)
-        child = install_agent_version(review["agent"], entry, bun, base, registry, review["program"], folder=staging / "review")
-        (staging / ".paws-review").symlink_to(child.relative_to(staging) / PROGRAM_LINK)
-    (staging / ".paws-programs.json").write_text(json.dumps(program_record(roles), sort_keys=True))
-
-
-def program_record(roles):
-    adapter = roles["adapter"]
-    record = {role: {key: item[key] for key in ("version", "integrity", "program", "packages")} for role, item in roles.items()}
-    record["implementation"] = adapter["implementation"]
-    return record
-
-
-def check_roles(roles, root):
-    adapter, review = roles["adapter"], roles.get("review")
-    record = json.loads(release.read_regular(root / ".paws-programs.json", AGENT_REQUEST_LIMIT * 2))
-    if record != program_record(roles):
-        raise ValueError("The installed version has different program pins")
-    if review:
-        agent, version = adapter["agent"], review["version"]
-        child = root / "review" / version
-        verify_requested_packages(review, installed_agent_packages(None, agent, version, child))
-        check_program(agent, version, child, review["program"])
-        if not (child / PROGRAM_LINK).is_symlink() or os.readlink(root / ".paws-review") != f"review/{version}/{PROGRAM_LINK}":
-            raise ValueError("The review program is missing")
-
-
-def apply_agent_request(request, state, bun, base, registry, save):
-    """Install the requested version beside the others, then point current at it once no session holds the old one."""
-    agent, version = request["agent"], request["version"]
-    plugin = "program" in request
-    folder = agent_folder(base, agent, plugin)
-    earlier = state.get("request") or {}
-    outcome = {"id": request["id"], "version": version, "status": "waiting" if earlier.get("id") == request["id"] and earlier.get("status") == "waiting" else "installing"}
-    if earlier.get("sessions") is not None and outcome["status"] == "waiting":
-        outcome["sessions"] = earlier["sessions"]
-    if "implementation" in request:
-        outcome["implementation"] = request["implementation"]
-    state["request"] = outcome
-    if outcome["status"] == "installing":
-        save()
-    try:
-        roles = selected_roles(request) if "implementation" in request else None
-        wanted = roles["adapter"] if roles else request
-        program = roles["adapter"]["program"] if roles else request.get("program")
-        revision = request.get("implementation", request)["version"]
-        root = folder / revision
-        review = bool(roles and "review" in roles)
-        if program is not None and root.is_dir() and not root.is_symlink() and recorded_start(root, review) is None:
-            if held(root):
-                outcome.update(status="waiting", sessions=max(1, holders(root)))
-                save()
-                return "waiting"
-            # Why: An installed folder is never changed, so a damaged one is moved aside and installed again. The install removes it.
-            os.rename(root, tempfile.mkdtemp(prefix=".install-broken-", dir=folder))
-        if root.is_dir() and not root.is_symlink():
-            # Why: An installed folder is never changed, so it must already hold the bytes Paws sent.
-            verify_requested_packages(wanted, installed_agent_packages(base, agent, version, root if plugin else None))
-            if roles:
-                check_roles(roles, root)
-            if program is not None:
-                check_program(agent, version, root, program)
-                if not (root / PROGRAM_LINK).is_symlink():
-                    raise AgentInstallError(agent, version, "the installed version names no program")
-        else:
-            install_agent_version(agent, resolve_requested_agent(wanted, bun, registry), bun, base, registry, program, roles)
-        if program is not None:
-            root_directory(base / "plugin-bin")
-            write_atomic(base / "plugin-bin" / agent, release.plugin_launcher(agent, str(base)), 0o755)
-            outcome["start"] = recorded_start(root, review)
-            if roles:
-                outcome["programs"] = {key: {"status": "installed", "version": item["version"], "integrity": item["integrity"]} for key, item in roles.items()}
-                if "review" in roles:
-                    write_atomic(base / "plugin-review-bin" / agent, release.plugin_launcher(agent, str(base), "review"), 0o755)
-                elif "review" in request:
-                    outcome["programs"]["review"] = {"status": "unavailable", "reason": f"No review tool for linux-{release.ARCHITECTURE[0]}"}
-        before = current_agent_version(folder)
-        if switch_current(folder, revision) == "waiting":
-            # Why: A conflicting lock proves at least one holder even if a PID namespace hides it from /proc/locks.
-            outcome.update(status="waiting", sessions=max(1, holders(folder / before)))
-        else:
-            outcome.pop("sessions", None)
-            outcome["status"] = "installed"
-            if plugin and not (roles and "review" in roles):
-                (base / "plugin-review-bin" / agent).unlink(missing_ok=True)
-    except (ValueError, OSError) as error:
-        outcome.pop("programs", None)
-        outcome.pop("start", None)
-        outcome.update(id=request["id"], version=version, status="failed", error=" ".join(str(error).split())[:500] or "The install failed.")
-    save()
-    return outcome["status"]
-
-
-def request_digest(request):
-    return hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
-
-
-def process_agent_requests(bun, base=BASE, registry=DEFAULT_REGISTRY, requests=AGENT_REQUESTS, status_path=AGENT_STATUS, sleep=time.sleep):
-    """Apply what the runner forwarded from Paws. While a session holds an old version, check again every few seconds.
-
-    A request is applied once: a finished or failed request id is not retried until Paws sends a new one,
-    except that a plugin program whose files are gone or changed since is installed again.
-    Requests the runner withdraws stop waiting; the version folder they installed stays. A plugin agent
-    the runner no longer names loses its launcher at once and its folder once no session holds a version.
-    """
-    status = read_agent_status(status_path)
-    for agent in release.AGENT_PACKAGES:
-        current = current_agent_version(base / "agents" / agent)
-        entry = status["agents"].setdefault(agent, {"request": None})
-        entry.pop("previous", None)
-        entry["current"] = current
-    save = lambda: write_atomic(status_path, json.dumps(status, sort_keys=True).encode(), 0o644)
-    while True:
-        try:
-            pending = read_agent_requests(requests)
+            targets = read_agent_requests(requests, checksum)
         except (OSError, ValueError) as error:
-            print(json.dumps({"event": "agent_requests_invalid", "message": str(error)[:200]}), file=sys.stderr)
-            pending = None
-        waiting = False
-        lock = lock_agents()
-        try:
-            plugins = set()
-            digests = status.setdefault("digests", {})
-            for request in pending or ():
-                agent = request["agent"]
-                state = status["agents"].setdefault(agent, {"request": None})
-                done = state.get("request")
-                digest = request_digest(request)
-                if done and done.get("id") == request["id"]:
-                    if digests.get(agent, digest) != digest or ("implementation" in done) != ("implementation" in request):
-                        done.update(status="failed", error="The agent request changed identity")
-                    if done["status"] == "failed" or done["status"] == "installed" and ("program" not in request or program_in_place(base, request, done)):
-                        if "implementation" in done or agent not in release.AGENT_PACKAGES or (done["status"] == "failed" and real_directory(agent_folder(base, agent, True))):
-                            plugins.add(agent)
-                        continue
-                digests[agent] = digest
-                if "program" in request:
-                    plugins.add(agent)
-                result = apply_agent_request(request, state, bun, base, registry, save)
-                if result != "installed" and real_directory(agent_folder(base, agent, True)):
-                    plugins.add(agent)
-                if result == "waiting":
-                    waiting = True
-            # Invariant: An unreadable request file names nothing, so it must not remove any plugin.
-            if pending is not None and remove_withdrawn_plugins(base, plugins, status, save):
-                waiting = True
-            for agent in [*release.AGENT_PACKAGES, *(request["agent"] for request in pending or ())]:
-                status["agents"][agent]["current"] = current_agent_version(agent_folder(base, agent, agent in plugins))
+            # Invariant: A refused list names nothing, so it must not remove or install anything.
+            status["error"] = error_text(error)
             save()
-        finally:
-            os.close(lock)
-        if not waiting:
             return status
-        sleep(AGENT_POLL_SECONDS)
-
-
-def remove_withdrawn_plugins(base, wanted, status, save):
-    """Delete each plugin agent Paws no longer sends; True while a session still holds one of its versions."""
-    plugins = base / "plugin-agents"
-    holding = False
-    # Why: A receipt outlives withdrawal otherwise, and the same target sent again would be skipped without its launcher.
-    for name in release.AGENT_PACKAGES.keys() - wanted:
-        entry = status["agents"][name]
-        if (entry.get("request") or {}).get("implementation"):
-            entry["request"] = None
-    for name in [name for name in status["agents"] if name not in release.AGENT_PACKAGES and name not in wanted]:
-        status["digests"].pop(name, None)
-        if real_directory(plugins / name):
-            status["agents"][name]["request"] = None
-        else:
-            status["agents"].pop(name)
-    save()
-    for folder in sorted(plugins.iterdir()) if real_directory(plugins) else ():
-        if folder.name in wanted or not real_directory(folder):
-            continue
-        (base / "plugin-bin" / folder.name).unlink(missing_ok=True)
-        (base / "plugin-review-bin" / folder.name).unlink(missing_ok=True)
-        if any(held(version) for version in folder.iterdir() if real_directory(version)):
-            holding = True
-            continue
-        shutil.rmtree(folder)
-        if folder.name not in release.AGENT_PACKAGES:
-            status["agents"].pop(folder.name, None)
-    if not holding and real_directory(plugins):
-        sync_directory(plugins)
-    return holding
+        if targets is None:
+            return status
+        wanted = {target["agent"]: target for target in targets}
+        folders = base / "plugin-agents"
+        root_directory(folders)
+        # Why: Removing comes first, so the disk never holds two versions of an agent. A folder left by a stopped install goes too.
+        for name in sorted({*states, *(path.name for path in folders.iterdir())}):
+            if name not in wanted or installed_agent_id(folders / name) not in (None, wanted[name]["id"]):
+                remove_agent(base, name)
+            if name not in wanted or states.get(name, {}).get("id") != wanted[name]["id"]:
+                states.pop(name, None)
+        for agent, target in wanted.items():
+            state = states.get(agent, {})
+            if state.get("final") or agent_in_place(base, target, state):
+                continue
+            state = states[agent] = {"id": target["id"], "version": target["version"], "status": "installing"}
+            save()
+            try:
+                remove_agent(base, agent)
+                state.update(status="installed", start=install_agent(target, bun, base, registry))
+            except (OSError, ValueError) as error:
+                state.update(status="failed", error=error_text(error))
+                if getattr(error, "final", False):
+                    state["final"] = True
+            save()
+        save()
+        return status
+    finally:
+        os.close(lock)
 
 
 PACKAGE_REQUESTS = pathlib.Path("/var/lib/paws-runner/package-requests.json")
@@ -2120,9 +1680,6 @@ def main():
     if sys.argv[1:] == ["docker-check"]:
         print(json.dumps(docker_check()))
         return
-    if sys.argv[1:] == ["agents"]:
-        print(json.dumps({"agents": agents_from_current()}))
-        return
     if sys.argv[1:] == ["agent-requests"]:
         prerequisites()
         print(json.dumps(process_agent_requests(BASE / "bin/bun")))
@@ -2136,8 +1693,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="paws-release-") as temporary:
         manifest, artifact, fingerprint = release.verify_release(arguments, pathlib.Path(temporary))
         prerequisites()
-        installed, agents = install(manifest, artifact, fingerprint, prepare=lambda: prepare_agents(artifact))
-        installed["agents"] = finish_agents(agents)
+        installed = install(manifest, artifact, fingerprint)
         # Why: The installer leaves the runner service stopped, so it starts without a removed docker group.
         installed["docker"] = configure_docker_access(docker)
         installed["linger"] = configure_agent_linger()

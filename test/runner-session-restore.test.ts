@@ -20,8 +20,8 @@ import type { FakeResult, FakeScript } from "../src/acp/testing/script";
 import { prepareOpenCodeExecution } from "../src/runner-worker/opencode-execution";
 import type { RunnerJob } from "../src/runner-execution";
 import { executeRunnerCommand, type RunnerWorkerOptions } from "../src/runner-worker";
-import { RunnerCommandSchema, withoutJournalTime } from "../src/runner-protocol";
-import { launchOf, packaged } from "./agent-package";
+import { agentTarget, withoutJournalTime } from "../src/runner-protocol";
+import { declaredProgram } from "./agent-package";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
 const linux = process.platform === "linux" && process.getuid!() !== 0;
@@ -48,10 +48,9 @@ function bundleOf(entries: Entry[]): Buffer {
   );
 }
 
-function opencodePackage(options: { sessionVersions?: string[] }) {
-  const target = packaged("opencode", ["acp"]);
-  const { sessionVersions } = options;
-  return launchOf({ ...target, program: { ...target.program, sessionVersions } });
+function opencodeProgram(sessionVersions?: string[], restoresSessions = true) {
+  const { program, ...declared } = declaredProgram("opencode", "2.7.0", restoresSessions);
+  return agentTarget({ ...declared, program: { ...program, args: ["acp"], sessionVersions } });
 }
 
 /* Why: One program does everything in a package, so the scripted agent and the commands share a file. */
@@ -134,7 +133,7 @@ async function fixture(
     restore?: boolean;
     script?: Partial<FakeScript>;
     returnsSignIn?: true;
-    fromPackage?: { program: string; sessionVersions?: string[] };
+    fromPackage?: { program: string; sessionVersions?: string[]; restoresSessions?: boolean };
     plugin?: Pick<
       RunnerWorkerOptions,
       | "openCodeExecution"
@@ -162,10 +161,7 @@ async function fixture(
       job: {
         executionId: EXECUTION,
         ...(options.returnsSignIn ? { returnsSignIn: true as const } : {}),
-        command: {
-          ...command(options.bundle, options.restore ?? true),
-          ...(options.fromPackage ? { provider: opencodePackage(options.fromPackage) } : {}),
-        },
+        command: command(options.bundle, options.restore ?? true),
       },
       repositoryBundle,
       ...(stored ? { sessionBundle } : {}),
@@ -173,6 +169,14 @@ async function fixture(
       workRoot,
       home: agentHome,
       resultsGid: process.getgid!(),
+      ...(options.fromPackage
+        ? {
+            installed: opencodeProgram(
+              options.fromPackage.sessionVersions,
+              options.fromPackage.restoresSessions,
+            ),
+          }
+        : {}),
       launch: options.fromPackage
         ? { command: options.fromPackage.program, args: ["acp"] }
         : {
@@ -213,7 +217,6 @@ async function fixture(
     walk(join(home, ".claude", "projects"), ".claude/projects");
     return found.sort();
   }
-  const restoring = (provider: object) => ({ ...command(Buffer.from("saved")), provider });
   return {
     root,
     home,
@@ -224,7 +227,6 @@ async function fixture(
     execute,
     restoredFiles,
     output,
-    restoring,
   };
 }
 
@@ -738,11 +740,15 @@ esac
   },
 );
 
-test.skipIf(!linux)("only an approved package may be given a saved session", async () => {
-  const { restoring } = await fixture("opencode", openId);
-  const { implementation, ...foreign } = opencodePackage({});
-  expect(RunnerCommandSchema.safeParse(restoring({ ...foreign, implementation })).success).toBe(
-    true,
-  );
-  expect(RunnerCommandSchema.safeParse(restoring(foreign)).success).toBe(false);
+test.skipIf(!linux)("an installed program that keeps no sessions starts a new one", async () => {
+  const { root, saved, execute } = await fixture("opencode", openId);
+  const program = join(root, "opencode");
+  writeFileSync(program, `#!/bin/sh\ncase "$1" in ${agentCommand(root)} esac\n`, { mode: 0o700 });
+  const { trace, restores } = await execute({
+    bundle: bundleOf(saved),
+    fromPackage: { program, sessionVersions: ["2.6.3"], restoresSessions: false },
+  });
+  expect(trace.methods).toContain("session/new");
+  expect(trace.methods).not.toContain("session/load");
+  expect(restores).toEqual([{ type: "session_restore", restored: false, reason: "load" }]);
 });

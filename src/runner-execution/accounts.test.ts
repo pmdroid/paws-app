@@ -842,30 +842,20 @@ test("return and sleep cleanup refuse redirected directories", () => {
   expect(readFileSync(staged, "utf8")).toBe("other");
 });
 
-test("only the reserved Codex package gets the runner's fixed sign-in paths", () => {
-  const pin = {
-    kind: "package",
-    package: "@pmdroid/paws-plugin-codex",
-    sha256: "0".repeat(64),
-    version: "1.0.0",
-  };
+test("a job says nothing about a program, and Codex keeps the runner's fixed sign-in paths", () => {
   const capability = {
     providerId: "codex",
-    implementation: pin,
-    implementationVersion: pin.version,
+    implementationVersion: "1.0.0",
     runnerIntegrationId: "plugin",
   };
   expect(ProviderCapabilitySchema.safeParse(capability).success).toBe(true);
   for (const extra of [
     { package: "other" },
-    { profile: "claude" },
+    { program: { package: "other", command: "bin/other", args: [] } },
     { path: ".codex/auth.json" },
     { env: "OPENAI_API_KEY" },
   ])
-    expect(
-      ProviderCapabilitySchema.safeParse({ ...capability, implementation: { ...pin, ...extra } })
-        .success,
-    ).toBe(false);
+    expect(ProviderCapabilitySchema.safeParse({ ...capability, ...extra }).success).toBe(false);
 
   const root = agentHome();
   const store = runnerAgentCredentials(root);

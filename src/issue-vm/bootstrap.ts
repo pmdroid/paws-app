@@ -68,7 +68,7 @@ export function createIssueVmBootstrap(
         joinNetwork: (name) => guard(name, () => bootstrap.joinNetwork(name)),
         enroll: (name) => guard(name, () => bootstrap.enroll(name)),
         resetIdentity: (name) => guard(name, () => bootstrap.resetIdentity(name)),
-        startRunner: (name, mode) => guard(name, () => bootstrap.startRunner(name, mode)),
+        startRunner: (name, ...rest) => guard(name, () => bootstrap.startRunner(name, ...rest)),
         installAgents: (name, ...rest) => guard(name, () => bootstrap.installAgents(name, ...rest)),
         sealImage: (name) => guard(name, () => bootstrap.sealImage(name)),
         checkImage: (name) => guard(name, () => bootstrap.checkImage(name)),

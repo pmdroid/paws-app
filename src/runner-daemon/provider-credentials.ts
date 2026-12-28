@@ -37,7 +37,7 @@ export function providerCredentials(
       [...held.values()].some((other) => other.command.account?.bindingId === account.bindingId)
     )
       return;
-    const { program: _program, settingsSnapshotId: _, ...cap } = provider;
+    const { settingsSnapshotId: _, ...cap } = provider;
     if (entry.version >= 0) files?.removeProvider?.(account, cap);
   }
 
@@ -49,7 +49,7 @@ export function providerCredentials(
     held.set(id, entry);
     if (entry.pending) return entry.pending;
     if (entry.expiresAt > now() + 60_000) return;
-    const { program: _program, settingsSnapshotId: _, ...cap } = provider;
+    const { settingsSnapshotId: _, ...cap } = provider;
     const { accountId, bindingId } = account;
     const install = (reply: RunnerAgentCredential) => {
       if (

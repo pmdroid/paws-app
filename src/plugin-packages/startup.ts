@@ -290,7 +290,7 @@ export function takeInstalledVms<T extends Pick<InstalledPlugins, "vmProviders">
   };
 }
 
-/* Invariant: Each of Paws' own agents has one provider, from its package. Sign-ins, models and usage come from it, and a runner starts the copy that its own package installed. */
+/* Invariant: Each of Paws' own agents has one provider, from its package. Sign-ins, models, usage and the program that a runner installs come from it. */
 export function takeOwnAgents<T extends Pick<InstalledPlugins, "agentProviders">>(
   installed: T,
   others: readonly AgentProvider[] = [],
@@ -303,13 +303,7 @@ export function takeOwnAgents<T extends Pick<InstalledPlugins, "agentProviders">
   return {
     ...installed,
     agentProviders: installed.agentProviders.filter((provider) => !own.includes(provider)),
-    ownAgents: [
-      ...own.map(({ program: _program, ...provider }): AgentProvider => ({
-        ...provider,
-        runnerIntegrationId: provider.definition.name,
-      })),
-      ...others.filter(({ definition }) => !names.has(definition.name)),
-    ],
+    ownAgents: [...own, ...others.filter(({ definition }) => !names.has(definition.name))],
   };
 }
 

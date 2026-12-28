@@ -54,10 +54,16 @@ export function issueVmReconciler(
 ) {
   let at = 0;
   let held: string[] | undefined;
-  const stage = (id: string, token: string, packages: string[] = []) => {
+  // Invariant: vm.sh reads one value from each line: the token, the packages, the checksum of the agent list.
+  const stage: Parameters<typeof reconcileIssueVms>[2] = ({
+    id,
+    token,
+    packages = [],
+    agentsSha256 = "",
+  }) => {
     mkdirSync(enrollDir, { recursive: true, mode: 0o700 });
     const staged = join(enrollDir, `.${id}`);
-    writeFileSync(staged, packages.length ? `${token}\n${packages.join(" ")}` : token, {
+    writeFileSync(staged, [token, packages.join(" "), agentsSha256].join("\n").trimEnd(), {
       mode: 0o600,
     });
     renameSync(staged, join(enrollDir, id));

@@ -23,6 +23,8 @@ import {
   sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { createHash } from "node:crypto";
+import { agentListText, readAgentList } from "../runner-protocol";
 import { TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
 import { type Q, type Steps } from "./db";
 
@@ -70,6 +72,7 @@ export type IssueVm = {
   providerProgress?: IssueVmProviderProgress | null;
   releasedAt?: number | null;
   spec?: IssueVmSpec | null;
+  agentsSha256?: string | null;
   provisionedSize?: { vcpus: number; memoryGb: number; diskGb: number } | null;
 };
 
@@ -87,12 +90,46 @@ export type NewIssueVm = {
   now: number;
 };
 
+/* Invariant: The runner installs in this order: the implementer's agent, the reviewer's, then the others. */
+function* saveAgentListSteps(q: Q, { workspaceId, spec }: NewIssueVm) {
+  const programs = (q.workspaceAgents?.(workspaceId) ?? []).flatMap(({ program }) => program ?? []);
+  if (!programs.length) return null;
+  const order = [spec?.probeAgent, ...(spec?.probeProfiles ?? []).map(({ agent }) => agent)];
+  const rank = ({ agent }: { agent: string }) =>
+    order.includes(agent) ? order.indexOf(agent) : order.length;
+  const list = agentListText(programs.toSorted((a, b) => rank(a) - rank(b)));
+  const sha256 = createHash("sha256").update(list).digest("hex");
+  yield* q.exec(q.orm.insert(q.t.agentList).values({ sha256, list }).onConflictDoNothing());
+  return sha256;
+}
+
+/* Invariant: The exact text saved when making the VM started, and only while its runner is being set up. A VM that is ready never gets a list. */
+export function* creatingIssueVmAgentListSteps(q: Q, runnerId: string) {
+  const { issueVm: v, agentList: l } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ list: l.list })
+      .from(v)
+      .innerJoin(l, eq(l.sha256, v.agentsSha256))
+      .where(and(eq(v.runnerId, runnerId), eq(v.state, "creating"))),
+  );
+  return row?.list;
+}
+
+export function* agentListSteps(q: Q, sha256: string) {
+  const { agentList: l } = q.t;
+  const row = yield* q.one(q.orm.select({ list: l.list }).from(l).where(eq(l.sha256, sha256)));
+  return row ? readAgentList(row.list) : [];
+}
+
 export function* insertIssueVmSteps(q: Q, input: NewIssueVm) {
   const { now, hostRunnerId, id = ulid(now), ...row } = input;
   checkVmProviderState(input.providerState);
+  const agentsSha256 = yield* saveAgentListSteps(q, input);
   yield* q.exec(
     q.orm.insert(q.t.issueVm).values({
       ...row,
+      agentsSha256,
       id,
       hostRunnerId: hostRunnerId ?? null,
       state: "creating",
@@ -432,7 +469,14 @@ export function* liveHostIssueVmsSteps(q: Q, hostRunnerId: string) {
   const { issueVm: v } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ id: v.id, state: v.state, want: v.want, spec: v.spec, operation: v.operation })
+      .select({
+        id: v.id,
+        state: v.state,
+        want: v.want,
+        spec: v.spec,
+        operation: v.operation,
+        agentsSha256: v.agentsSha256,
+      })
       .from(v)
       .where(and(eq(v.hostRunnerId, hostRunnerId), notInArray(v.state, ENDED_STATES)))
       .orderBy(v.id),
@@ -440,6 +484,7 @@ export function* liveHostIssueVmsSteps(q: Q, hostRunnerId: string) {
   return rows.map((row) => ({
     id: row.id,
     spec: row.spec,
+    agentsSha256: row.agentsSha256,
     state: row.state as IssueVmState,
     want: (row.state === "awake" && row.operation === "sleep"
       ? "asleep"

@@ -71,7 +71,7 @@ export function createHetznerFirstBoot(
     runnerVersion,
     plan: () => ({ image, startPoweredOff: true }),
     render(context: VmFirstBootContext) {
-      const { name, generation, enrollment } = context;
+      const { name, generation, enrollment, agentsSha256 } = context;
       const ttl = enrollment.expiresAt - now();
       if (
         context.runnerVersion !== runnerVersion ||
@@ -81,7 +81,8 @@ export function createHetznerFirstBoot(
         !Number.isSafeInteger(enrollment.expiresAt) ||
         ttl <= 0 ||
         ttl > MAX_ENROLLMENT_TTL_MS ||
-        !TOKEN.test(enrollment.token)
+        !TOKEN.test(enrollment.token) ||
+        (agentsSha256 !== null && !DIGEST.test(agentsSha256))
       )
         refuse("Hetzner runner enrollment does not match the approved release or create deadline.");
 
@@ -168,6 +169,12 @@ export function createHetznerFirstBoot(
         `printf '%s\\n' ${quote(enrollment.token)} > "$work/token"`,
         `bounded 30 /opt/paws-runner/bin/paws-runner runner enroll --config /etc/paws-runner/config.json --name ${quote(name)} --token-file "$work/token"`,
         'rm -f "$work/token"',
+        ...(agentsSha256 === null
+          ? []
+          : [
+              `printf '%s\\n' ${agentsSha256} > "$work/agents.sha256"`,
+              'install -o root -g root -m 0644 "$work/agents.sha256" /etc/paws-runner/agents.sha256',
+            ]),
         "stage=start",
         'timeout --kill-after=5 30 systemctl enable --now "$unit"',
         'systemctl is-active --quiet "$unit"',

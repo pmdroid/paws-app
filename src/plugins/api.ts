@@ -283,6 +283,8 @@ export type VmFirstBootContext = Readonly<{
   runnerVersion: string;
   generation: number;
   enrollment: Readonly<{ token: string; expiresAt: number }>;
+  // Security: The plugin has root write this to /etc/paws-runner/agents.sha256 (0644) before the runner starts. Null means no file, and then the VM installs no agents.
+  agentsSha256: string | null;
 }>;
 
 export type IssueLifecycleEvent = "start_requested" | "issue_changed" | "issue_closed";
@@ -743,4 +745,4 @@ export type * from "./repository-tracker";
 export type * from "./extensions";
 export type * from "./network-api";
 
-export { CodeHostError, isCodeHostError } from "../core";
+export { CodeHostError, isCodeHostError, lockedVersion } from "../core";

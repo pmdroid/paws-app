@@ -35,11 +35,9 @@ import {
   runnerCommandAccount,
   runnerCommandEnvelope,
   checkRunnerCommand,
-  type RunnerAccountCapability,
   type RunnerAgentSignIn,
   type RunnerCodingAgent,
   type RunnerCommand,
-  type RunnerInstalledAgent,
   type RunnerCommandEnvelope,
 } from "../src/runner-protocol";
 import { createRunnerWork } from "../src/runner-work";
@@ -280,14 +278,8 @@ describePglite((connect) => {
       expect(await resolve("run", "claude")).toMatchObject({ account: { accountId: order[0] } });
     }
 
-    const verify = (
-      envelope: RunnerCommandEnvelope,
-      installedPrograms: RunnerInstalledAgent[] = [],
-      providerBindings: RunnerAccountCapability["bindings"] = [],
-    ) =>
+    const verify = (envelope: RunnerCommandEnvelope) =>
       checkRunnerCommand(envelope, {
-        installedPrograms,
-        providerBindings,
         runnerId: "runner",
         workspaceId: "acme",
         now: NOW,
@@ -337,31 +329,9 @@ describePglite((connect) => {
         if (mode === "api_key" && (agent === "claude" || agent === "codex")) pending.push(envelope);
         const delivered = RunnerAgentCredentialFilesSchema.parse(sent!.credential!.files);
         if (path === "run") {
-          const program = packaged(agent, agent === "opencode" ? ["acp"] : []);
-          const fromPackage = {
-            ...command,
-            id: `${command.id}-package`,
-            provider: launchOf(program),
-          };
-          const [packageRun] = await host.attachCredentials("runner", [sign(fromPackage)]);
-          expect(packageRun!.credential!.files, cell).toEqual(delivered);
-          const pin = { agent, version: program.version, implementation: program.implementation };
-          const current = { ...pin, status: "current" as const, target: program.id };
-          expect(verify(packageRun!, [current]).ok, cell).toBe(true);
-          expect(verify(sign(fromPackage), [current]), cell).toEqual({
-            ok: false,
-            reason: "account_unavailable",
-          });
-          const provider = {
-            ...launchOf(program),
-            program: undefined,
-            settingsSnapshotId: undefined,
-          };
-          const held = [{ bindingId, agent, provider: JSON.parse(JSON.stringify(provider)) }];
-          expect(verify(packageRun!, [current], held), cell).toEqual({
-            ok: false,
-            reason: "unknown_agent",
-          });
+          // Invariant: A job names one of Paws' own agents by its id alone. The runner starts the program that it installed.
+          const provider = launchOf(packaged(agent));
+          expect(RunnerCommandSchema.safeParse({ ...command, provider }).success, cell).toBe(false);
         }
         const text = delivered.map((file) => Buffer.from(file.data, "base64").toString()).join();
         expect(text, cell).toContain(ACCESS);

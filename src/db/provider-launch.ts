@@ -68,14 +68,13 @@ export function* providerAccountSteps(
       .where(eq(c.runnerId, runnerId)),
   );
   const capability = RunnerAccountCapabilitySchema.safeParse(report);
+  const plugin = provider.runnerIntegrationId === "plugin";
   if (
     !capability.success ||
-    (provider.program &&
+    (plugin &&
       !delivered &&
       (yield* runnerAccountUnsupportedSteps(q, runnerId, account.bindingId, agent))) ||
-    (!(
-      provider.program && !capability.data.bindings.some((b) => b.bindingId === account.bindingId)
-    ) &&
+    (!(plugin && !capability.data.bindings.some((b) => b.bindingId === account.bindingId)) &&
       !capability.data.bindings.some(
         (b) =>
           b.bindingId === account.bindingId &&

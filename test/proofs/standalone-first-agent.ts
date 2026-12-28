@@ -15,8 +15,9 @@ import { startPaws } from "../../src/index";
 import { ISSUE_VM_SWEEP_JOB } from "../../src/issue-vm";
 import { setupLink } from "../../src/onboarding";
 import { WORKSPACE_COOKIE } from "../../src/workspace";
+import { readAgentList } from "../../src/runner-protocol";
 import { openRunnerAgents } from "../../src/runner-runtime";
-import { installPackage, packaged } from "../agent-package";
+import { declaredProgram, installPackage } from "../agent-package";
 import { agentsYaml } from "../fixture-agents";
 import { migratedHome, withHomeStore } from "../helpers";
 import { installPackagedPlugin } from "../packaged-plugin";
@@ -31,14 +32,13 @@ const PRICES = ["https://models.dev", "https://openrouter.ai"];
 const PACKAGE = { package: "@acme/paws-sample-agent", version: "0.2.0" };
 const GITHUB = "@pmdroid/paws-plugin-github";
 const COUNT = `echo 12 > widgets.txt && git add -A && git commit -q -m 'Count widgets per shelf' -m '${ADMIN_TRAILER}'`;
-const { implementation: _package, ...PROGRAM } = packaged("sample-agent");
 const CODE = `
 import { createFakeAgentProvider } from "${import.meta.resolve("../../src/plugins")}";
 const agent = createFakeAgentProvider("sample-agent", "plugin");
 export default () => ({
   ...agent,
   restoresSessions: false,
-  program: ${JSON.stringify(PROGRAM)},
+  program: ${JSON.stringify(declaredProgram("sample-agent"))},
   definition: {
     ...agent.definition,
     settings: { schemaVersion: 1, scope: "workspace", schema: { type: "object", properties: {} } },
@@ -160,7 +160,6 @@ async function connectGitHub({ ask, send }: Opened, workspaceId: string) {
 
 // Why: The computer's own installer runs as root on a real VM. Here it only writes what that one leaves behind.
 function installer(root: string) {
-  mkdirSync(join(root, "opt/agents"), { recursive: true });
   const agents = openRunnerAgents({
     ...{ base: join(root, "opt"), requests: join(root, "requests.json") },
     status: join(root, "status.json"),
@@ -168,9 +167,9 @@ function installer(root: string) {
   const done = new Set<string>();
   return {
     ...agents,
-    apply(targets: Parameters<typeof agents.apply>[0]) {
-      agents.apply(targets);
-      for (const target of targets as ReturnType<typeof packaged>[]) {
+    apply(list?: string) {
+      agents.apply(list);
+      for (const target of list === undefined ? [] : readAgentList(list)) {
         if (target.agent !== "sample-agent" || done.has(target.id)) continue;
         done.add(target.id);
         installPackage(root, target);

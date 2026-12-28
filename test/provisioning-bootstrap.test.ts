@@ -569,6 +569,20 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
       expect(command).toContain("/paws-runner.service.d/credentials.conf");
       return {};
     });
+    const listFile = "/etc/paws-runner/agents.sha256";
+    const list = join(dir, "paws-runner", "agents.sha256");
+    exe.scriptExec(VM, /agents\.sha256$/, (command) => {
+      const result = Bun.spawnSync([
+        "sh",
+        "-c",
+        command
+          .replace("sudo install -D -o root -g root", "install -D")
+          .replace("sudo rm", "rm")
+          .replaceAll(listFile, q(list)),
+      ]);
+      return { exitCode: result.exitCode, stderr: result.stderr.toString() };
+    });
+    const checksums: (string | null)[] = [];
     const entry = `proc /proc proc defaults 0 0\ntmpfs ${homes} tmpfs nosuid,nodev,size=256m,mode=0770,uid=123,gid=456 0 0\n`;
     exe.scriptExec(VM, START_RUNNER, () => {
       expect(readFileSync(marker, "utf8")).toBe("");
@@ -576,11 +590,14 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
       expect(readFileSync(`${fstab}.paws-backup`, "utf8")).toContain("noexec");
       expect(readdirSync(dir).filter((name) => /^fstab\.\w{6}$/.test(name))).toEqual([]);
       expect(readFileSync(join(dir, "mounted"), "utf8")).toBe("mounted\n");
+      checksums.push(existsSync(list) ? readFileSync(list, "utf8") : null);
       return {};
     });
     const bootstrap = createRunnerBootstrap(options(exe));
-    await bootstrap.startRunner(VM, "issue-vm");
-    await bootstrap.startRunner(VM, "issue-vm");
+    const sha256 = "a".repeat(64);
+    await bootstrap.startRunner(VM, "issue-vm", sha256);
+    await bootstrap.startRunner(VM, "issue-vm", null);
+    expect(checksums).toEqual([`${sha256}\n`, null]);
     tmpfs = false;
     const error = await bootstrapError(bootstrap.startRunner(VM, "issue-vm"));
     expect(error.step).toBe("account-homes-tmpfs");
@@ -594,11 +611,13 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
       expect.stringMatching(setupMount),
       ISSUE_SWAP_COMMAND,
       expect.stringMatching(setupStore),
+      `printf '%s\\n' ${sha256} | sudo install -D -o root -g root -m 0644 /dev/stdin ${listFile}`,
       START_RUNNER,
       setupMarker,
       expect.stringMatching(setupMount),
       ISSUE_SWAP_COMMAND,
       expect.stringMatching(setupStore),
+      `sudo rm -f ${listFile}`,
       START_RUNNER,
       setupMarker,
       expect.stringMatching(setupMount),
@@ -1221,19 +1240,26 @@ test("sealing an image removes staged secrets and the tailnet identity, and refu
     });
     const token = join(root, "var/lib/paws-bootstrap/enrollment-token");
     const node = join(root, "var/lib/tailscale/tailscaled.state");
+    const requests = join(root, "var/lib/paws-runner/agent-requests.json");
+    const checksum = join(root, "etc/paws-runner/agents.sha256");
     const fill = () => {
-      for (const file of [token, node]) {
+      for (const file of [token, node, requests, checksum]) {
         mkdirSync(join(file, ".."), { recursive: true });
         writeFileSync(file, "secret");
       }
     };
     const seal = () =>
-      Bun.spawnSync(["/bin/sh", "-c", sent.at(-1)!.replaceAll("/var/lib/", `${root}/var/lib/`)], {
-        env: { PATH: `${bin}:/usr/bin:/bin` },
-      }).exitCode;
+      Bun.spawnSync(
+        [
+          "/bin/sh",
+          "-c",
+          sent.at(-1)!.replace(/\/var\/lib\/|\/etc\/paws-runner\/agents/g, (path) => root + path),
+        ],
+        { env: { PATH: `${bin}:/usr/bin:/bin` } },
+      ).exitCode;
     fill();
     expect(seal()).toBe(0);
-    expect([existsSync(token), existsSync(node)]).toEqual([false, false]);
+    expect([token, node, requests, checksum].filter((file) => existsSync(file))).toEqual([]);
     fill();
     writeFileSync(join(root, "enabled"), "");
     expect(seal()).toBe(3);
@@ -1246,7 +1272,8 @@ test("sealing an image removes staged secrets and the tailnet identity, and refu
 test("agents for an image go through the runner's installer, and one that fails stops the build", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-agents-"));
   try {
-    const at = (text: string) => text.replaceAll("/var/lib/", `${root}/`);
+    const at = (text: string) =>
+      text.replaceAll("/var/lib/", `${root}/`).replaceAll("/etc/", `${root}/etc/`);
     const bin = join(root, "bin");
     mkdirSync(bin);
     const tool = (name: string, body: string) =>
@@ -1255,7 +1282,7 @@ test("agents for an image go through the runner's installer, and one that fails 
     // Why: The test isn't root, so the fake keeps the paths and leaves out the owners.
     tool(
       "install",
-      'dir=; while [ $# -gt 0 ]; do case "$1" in -d) dir=1;; -o|-g|-m) shift;; *) set -- "$@"; break;; esac; shift; done\nif [ "$dir" ]; then mkdir -p "$@"; else cp "$1" "$2"; fi',
+      'dir= up=; while [ $# -gt 0 ]; do case "$1" in -d) dir=1;; -D) up=1;; -o|-g|-m) shift;; *) set -- "$@"; break;; esac; shift; done\nif [ "$dir" ]; then mkdir -p "$@"; else [ -z "$up" ] || mkdir -p "$(dirname "$2")"; cp "$1" "$2"; fi',
     );
     tool(
       "systemctl",
@@ -1288,15 +1315,18 @@ test("agents for an image go through the runner's installer, and one that fails 
       }),
     });
     const request = { id: "one", agent: "acme", version: "2.0.0", packages: ["x".repeat(59_000)] };
-    const requests = JSON.stringify({ format: 1, requests: [request] });
+    const requests = JSON.stringify({ format: 1, agents: [request] });
     const answer = (receipt: object) =>
       writeFileSync(
         join(root, "next-status.json"),
-        JSON.stringify({ format: 1, agents: { acme: { request: { id: "one", ...receipt } } } }),
+        JSON.stringify({ format: 1, agents: { acme: { id: "one", ...receipt } } }),
       );
     answer({ status: "installed" });
     await boot.installAgents(VM, requests, 60_000);
     expect(readFileSync(join(root, "paws-runner/agent-requests.json"), "utf8")).toBe(requests);
+    expect(readFileSync(join(root, "etc/paws-runner/agents.sha256"), "utf8")).toBe(
+      createHash("sha256").update(requests).digest("hex") + "\n",
+    );
 
     answer({ status: "failed", error: "npm did not answer" });
     const failed = await bootstrapError(boot.installAgents(VM, requests, 60_000));

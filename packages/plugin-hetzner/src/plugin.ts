@@ -225,7 +225,7 @@ export const hetznerVmDefinition = definePlugin({
   },
   name: "hetzner",
   apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.1.0",
+  implementationVersion: "0.2.0",
   needs: [],
   settings: hetznerVmSettings,
 });

@@ -93,12 +93,9 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
     agents = [];
     expect(await receive()).toEqual([]);
     expect(await restart().attachCredentials(runnerId, [envelope])).toEqual([]);
+    // Why: A job names the agent and no version, so an update of the plugin changes nothing.
     agents = [{ ...row, version: "1.1.0" }];
-    expect(await receive()).toEqual([]);
-    agents = [row];
-    await report("2.1.0");
-    expect(await receive()).toEqual([]);
-    await report("2.0.0");
+    expect(await receive()).toHaveLength(1);
     const host = (runnerVersion: string) =>
       seed(db, (q) =>
         q.orm

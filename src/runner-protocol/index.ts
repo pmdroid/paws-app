@@ -222,20 +222,20 @@ export {
 } from "./skills";
 
 export {
-  agentInventory,
+  AGENT_LIST_LIMIT,
+  agentListText,
+  agentTarget,
+  readAgentList,
   RUNNER_CODING_AGENTS,
   RunnerPluginAgentTargetSchema,
   type RunnerPluginAgentTarget,
-  RunnerAgentTargetSchema,
   CENTRAL_CREDENTIAL_AGENTS,
-  RunnerAgentTargetsSchema,
   RunnerAgentIdSchema,
   legacyAgent,
   requireRunnerAgent,
   RunnerAgentVersionSchema,
   RunnerInstalledAgentSchema,
   RunnerInstalledAgentsSchema,
-  type RunnerAgentTarget,
   type RunnerCodingAgent,
   type RunnerInstalledAgent,
 } from "./agents";
@@ -273,7 +273,7 @@ export {
   type OpenRouterRoute,
   RunnerAccountSchema,
   runnerAccountAgentUnsupported,
-  commandAgentPackage,
+  commandAgent,
   externalProvider,
   runnerCommandAccount,
   runnerAccountEchoed,

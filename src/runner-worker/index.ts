@@ -11,7 +11,7 @@ import {
 } from "./opencode-execution";
 import { exportSession, importSession } from "./session-commands";
 import { describeRunnerFailure } from "../runner-failure";
-import { agentProgramReady, RUNNER_AGENTS_BASE } from "../runner-runtime";
+import { installedAgent, RUNNER_AGENTS_BASE, type AgentHost } from "../runner-runtime";
 import { RUNTIME_FILES } from "../runtimes";
 import { journal as writeJournal, journalCaught, startPhaseClock } from "../journal";
 import {
@@ -22,7 +22,7 @@ import {
   type NetworkLoader,
 } from "../live-preview";
 import {
-  commandAgentPackage,
+  commandAgent,
   externalProvider,
   redactAgentText,
   RunnerResultSchema,
@@ -278,6 +278,8 @@ export interface RunnerWorkerOptions {
   /* Invariant: Session rules from the runner installation, never from the server. */
   sessionSupport?: (agent: string) => AgentSessionSupport | undefined;
   sessionProgram?: string;
+  // Invariant: What this runner installed for the agent. A job never supplies it.
+  installed?: RunnerPluginAgentTarget;
   sessionCommandMs?: number;
   sessionSnapshotMaxBytes?: number;
   /* Invariant: Resolves once Paws asks for the `sequence`th handover of this run, with the time
@@ -1245,11 +1247,11 @@ export async function executeRunnerCommand(
   const job = RunnerJobSchema.parse(options.job);
   const command = job.command;
   if (process.getuid?.() === 0) throw new Error("Runner agents must run as a non-root user");
-  const agentPackage = commandAgentPackage(command);
-  // Invariant: A package's own program also reads and writes its sessions and database.
-  const packageProgram = agentPackage && options.launch?.command;
-  if (packageProgram) options = { ...options, sessionProgram: packageProgram };
-  const openCodeProgram = () => packageProgram || resolveOpencodeCommand().command;
+  const declared = options.installed;
+  // Invariant: The program that runs the turn also reads and writes its sessions and database.
+  const program = declared && options.launch?.command;
+  if (program) options = { ...options, sessionProgram: program };
+  const openCodeProgram = () => program || resolveOpencodeCommand().command;
   const checks = command.type === "checks";
   if (checks) {
     const expiry = AbortSignal.timeout(
@@ -2030,10 +2032,8 @@ export async function executeRunnerCommand(
         ? remoteCloseoutPolicy(emit, options.answer, options.signal ?? new AbortController().signal)
         : undefined;
     const mise = runnerMiseDirectories(options.home);
-    // Invariant: A package never borrows the runner's own review tool.
-    const providerCli =
-      options.providerCli ??
-      (agentPackage ? undefined : (cli: "claude" | "codex") => providerCliPath(cli));
+    // Invariant: An agent without a review program of its own never borrows another one.
+    const providerCli = options.providerCli ?? (declared ? undefined : providerCliPath);
     /* Security: The runner's own bin folder (its Bun, mise, launchers) never reaches the task.
      * Paws starts those by absolute path; a repo that needs Bun declares it in mise.toml.
      */
@@ -2113,11 +2113,12 @@ export async function executeRunnerCommand(
       const support = (options.sessionSupport ?? sessionFor)(restoreRequest.agent);
       if (!support) reportRestore({ restored: false, reason: "unpack" });
       else if (
-        support.kind === "commands" &&
-        agentPackage &&
-        ![agentPackage.version, ...(agentPackage.program.sessionVersions ?? [])].includes(
-          restoreRequest.agentVersion,
-        )
+        declared &&
+        (!declared.program.restoresSessions ||
+          (support.kind === "commands" &&
+            ![declared.version, ...(declared.program.sessionVersions ?? [])].includes(
+              restoreRequest.agentVersion,
+            )))
       )
         reportRestore({ restored: false, reason: "load" });
       else if (!options.sessionBundle) reportRestore({ restored: false, reason: "download" });
@@ -2205,7 +2206,9 @@ export async function executeRunnerCommand(
           ? restored && restoreRequest.sessionId
           : temporary
             ? undefined
-            : command.resumeSessionId
+            : declared?.program.restoresSessions === false
+              ? undefined
+              : command.resumeSessionId
         : temporary
           ? undefined
           : talk?.resumeSessionId;
@@ -3160,12 +3163,7 @@ export async function executeRunnerCommand(
     ) {
       run.errorMessage = workerFailure(
         "agent",
-        new Error(
-          pluginStopMessage(
-            run.errorMessage ?? "",
-            command.type === "run" ? command.provider?.program?.program.limitPhrases : undefined,
-          ),
-        ),
+        new Error(pluginStopMessage(run.errorMessage ?? "", declared?.program.limitPhrases)),
         turnEnded(run, lifetime.signal.aborted && !options.signal?.aborted),
         agentKeys(agentEnv.HOME ?? home),
       );
@@ -3620,27 +3618,25 @@ export function pluginStopMessage(message: string, phrases: readonly string[] = 
     : message;
 }
 
-function installedProgram(
-  program: RunnerPluginAgentTarget | undefined,
-  host: { base: string; status: string } | undefined,
-) {
-  if (!program || !agentProgramReady(program, host)) return;
-  // Security: A package for a built-in agent starts with that agent's fixed arguments only.
-  const access = agentAccessProfile(program.agent);
-  if (access && !Bun.deepEquals([...access.args], program.program.args)) return;
+function installedProgram(agent: string | null, host: AgentHost | undefined) {
+  const declared = agent === null ? null : installedAgent(agent, host);
+  if (!declared) return;
+  // Security: Claude, Codex and OpenCode start with their fixed arguments only.
+  const access = agentAccessProfile(declared.agent);
+  if (access && !Bun.deepEquals([...access.args], declared.program.args)) return;
   const base = host?.base ?? RUNNER_AGENTS_BASE;
-  const review = join(base, "plugin-review-bin", program.agent);
   return {
-    command: join(base, "plugin-bin", program.agent),
-    args: program.program.args,
+    declared,
+    command: join(base, "plugin-bin", declared.agent),
+    args: declared.program.args,
     auth: undefined,
-    ...(program.review && existsSync(review) ? { review } : {}),
+    ...(declared.review ? { review: join(base, "plugin-review-bin", declared.agent) } : {}),
   };
 }
 
 export async function runRunnerWorker(options: {
   loadNetwork?: NetworkLoader;
-  pluginInstallation?: { base: string; status: string };
+  pluginInstallation?: AgentHost;
   // Security: Only the local installation can supply the executable and its sign-in mode.
   providerIntegration?: {
     provider: ProviderCapability;
@@ -3669,21 +3665,20 @@ export async function runRunnerWorker(options: {
   const outputDirectory = createRunnerResultDirectory(options.results, options.executionId);
   const binding = executionAccount(job.command);
   const provider = externalProvider(job.command);
-  const packaged =
-    commandAgentPackage(job.command) ??
-    (provider?.runnerIntegrationId === "plugin" ? provider.program : undefined);
-  const program = packaged && installedProgram(packaged, options.pluginInstallation);
-  const plugin = provider?.runnerIntegrationId === "plugin";
-  const installed = plugin || !provider ? program : options.providerIntegration;
+  const plugin = !provider || provider.runnerIntegrationId === "plugin";
+  const agent = commandAgent(job.command);
+  const program = plugin ? installedProgram(agent, options.pluginInstallation) : undefined;
+  const installed = plugin ? program : options.providerIntegration;
   const missingSignIn = `No sign-in for ${binding?.agent} account ${binding?.account.accountId}: sign in under Settings › Agent accounts in Paws`;
-  // Why: An update can replace the program between placing a turn and starting it. That is no missing sign-in, so Paws starts the turn again.
-  const programMissing = (packaged || plugin) && !program;
+  // Why: A damaged or missing program is no missing sign-in, so Paws starts the turn again.
+  const programMissing = plugin && agent !== null && agent !== "grok" && !program;
   let signInError: string | undefined;
   if (programMissing)
-    signInError = `The installed ${packaged?.agent ?? provider?.providerId} program is not ready, or asks for more than Paws allows.`;
+    signInError = `The installed ${agent} program is not ready, or asks for more than Paws allows.`;
   else if (provider) {
-    const { program: _program, settingsSnapshotId: _settings, ...identity } = provider;
-    const held = plugin ? identity : options.providerIntegration?.provider;
+    const { settingsSnapshotId: _settings, ...identity } = provider;
+    const held =
+      provider.runnerIntegrationId === "plugin" ? identity : options.providerIntegration?.provider;
     if (
       !installed ||
       !held ||
@@ -3718,9 +3713,8 @@ export async function runRunnerWorker(options: {
     job,
     loadNetwork: options.loadNetwork,
     ...(installed ? { launch: { command: installed.command, args: installed.args } } : {}),
-    ...(packaged && program && "review" in program && program.review
-      ? { providerCli: () => program.review! }
-      : {}),
+    ...(program ? { installed: program.declared } : {}),
+    ...(program?.review ? { providerCli: () => program.review! } : {}),
     inputs: readRunnerJobInputs(spool, options.executionId),
     ...(job.command.type === "run" || job.command.type === "review" || job.command.type === "checks"
       ? {

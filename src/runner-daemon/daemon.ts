@@ -89,7 +89,6 @@ import {
   type RunnerResult,
   type RunnerSkill,
   RUNNER_SKILL_BUNDLE_LIMIT,
-  agentInventory,
   RunnerInstalledAgentsSchema,
   RunnerInstalledRuntimesSchema,
   RunnerInstalledSkillsSchema,
@@ -221,7 +220,7 @@ export type RunnerDaemonOptions = {
   sampleHost?: () => RunnerHostStatus;
   sampleFilesystems?: () => RunnerFilesystem[];
   accountBindings?: () => RunnerAccountCapability["bindings"];
-  programReady?: (program: RunnerInstalledAgent) => boolean;
+  programReady?: (agent: string) => boolean;
   agentCredentials?: RunnerAgentCredentialStore;
   refreshAgentCredential?: (
     agent: "claude" | "codex",
@@ -509,7 +508,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     "runId" in owner
       ? `/v1/runs/${encodeURIComponent(identifier.parse(owner.runId))}/bundles/${action}`
       : repositoryCommandPath(identifier.parse(owner.commandId), `bundles/${action}`);
-  let agentImplementations = false;
   let installedPrograms: RunnerInstalledAgent[] = [];
   function heldBindings(): RunnerAccountCapability["bindings"] {
     try {
@@ -1057,7 +1055,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     const ready = !response.commands.length
       ? []
       : installedPrograms.filter(
-          (row) => !row.target || row.status !== "current" || options.programReady?.(row) !== false,
+          (row) => row.status !== "current" || options.programReady?.(row.agent) !== false,
         );
     const rejected: RunnerCommandRejection[] = [];
     const deniedRepositories = new Set<string>();
@@ -1198,8 +1196,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       const installed = runtimes?.length
         ? RunnerInstalledRuntimesSchema.parse(runtimes)
         : undefined;
-      const coding =
-        agents && agentInventory(RunnerInstalledAgentsSchema.parse(agents), agentImplementations);
+      const coding = agents && RunnerInstalledAgentsSchema.parse(agents);
       // Invariant: A health pulse names no agents, so it changes nothing that is known about them.
       if (coding !== undefined) installedPrograms = coding;
       const withSkills = reported === undefined ? body : { ...body, skills: reported };
@@ -1242,9 +1239,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         ...(attempts[0] as object),
         accounts: RunnerAccountCapabilitySchema.parse({
           protocol: memorySignIns?.() ? RUNNER_OPENCODE_MEMORY_PROTOCOL : RUNNER_ACCOUNT_PROTOCOL,
-          bindings: heldBindings().filter(
-            (b) => agentImplementations || !b.provider?.implementation,
-          ),
+          bindings: heldBindings(),
         }),
       });
       if (options.agentUser)
@@ -1281,13 +1276,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       let reply: unknown;
       for (const [index, attempt] of shapes.entries()) {
         try {
-          reply = await authenticated(
-            coding === undefined
-              ? "/v1/heartbeat"
-              : "/v1/heartbeat?pluginPrograms=1&agentImplementations=1",
-            "POST",
-            attempt,
-          );
+          reply = await authenticated("/v1/heartbeat", "POST", attempt);
           const accepted = heartbeatFields(attempt);
           const learned = tried
             .map((fields) => [...fields].filter((field) => !accepted.has(field)))
@@ -1309,7 +1298,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         }
       }
       const response = RunnerHeartbeatSchema.parse(reply);
-      if (coding !== undefined) agentImplementations = response.agentImplementations === true;
       if (options.manageSystemPackages && response.packages !== undefined)
         writePackageRequests(options.root, response.packages);
       const level = response.protocolLevel?.split(".").map(Number);
@@ -1694,9 +1682,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       );
     },
     pollCommands: () =>
-      pollCommands(
-        "/v1/commands?closeoutStopLimits=1&testRetries=1&providerLaunch=1&pluginPrograms=1&agentImplementations=1",
-      ),
+      pollCommands("/v1/commands?closeoutStopLimits=1&testRetries=1&providerLaunch=1"),
     pollHelperCommands: () => pollCommands("/v1/helper-commands"),
     async helperLease(id: string) {
       helperCommand(id, true);

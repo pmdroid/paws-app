@@ -1,7 +1,7 @@
 import { RUNNER_ARTIFACT_LIMITS } from "./artifacts";
 import { z } from "zod";
 import { storedCommitBot, storedCommitPolicy } from "../core";
-import { RunnerAgentIdSchema, RunnerPluginAgentTargetSchema } from "./agents";
+import { legacyAgent, RunnerAgentIdSchema } from "./agents";
 import { ProviderLaunchRefSchema, RunnerAccountSchema } from "./accounts";
 import { RUN_SECRET_MIME, RunnerInputFilesSchema, RunnerPromptContextSchema } from "./inputs";
 import { HostToolDefinitionsSchema } from "./host-tools";
@@ -239,9 +239,6 @@ const closeoutFields = {
     .optional(),
 };
 
-/* Invariant: A run names its package in `provider`. Every other command that starts an agent uses this. */
-const agentPackage = RunnerPluginAgentTargetSchema.optional();
-
 const RunnerRebaseFields = {
   type: z.literal("rebase"),
   itemId: id,
@@ -422,7 +419,6 @@ export const RunnerCommandSchema = z
       type: z.literal("review"),
       tools: HostToolDefinitionsSchema.optional(),
       ...agentWork,
-      agentPackage,
       reviewCommand: z
         .strictObject({
           base: z.string().regex(/^[a-f0-9]{40}$/),
@@ -460,7 +456,6 @@ export const RunnerCommandSchema = z
       profile: RunnerProfileSchema,
       prompt: z.string().min(1).max(393_216),
       account: agentWork.account,
-      agentPackage,
       conversation: z.strictObject({ itemId: id, runId: id, resumeSessionId: id }).optional(),
       summary: z.strictObject({ repository: ownerRepository }).optional(),
       probe: z
@@ -477,14 +472,12 @@ export const RunnerCommandSchema = z
       type: z.literal("probe"),
       profile: RunnerProfileSchema,
       account: agentWork.account,
-      agentPackage,
     }),
     z.strictObject({
       ...common,
       type: z.literal("login_check"),
       agent,
       account: agentWork.account,
-      agentPackage,
     }),
     z.strictObject({ ...common, type: z.literal("cancel"), runId: id, generation }),
     z.strictObject({ ...common, type: z.literal("storage.report") }),
@@ -521,24 +514,16 @@ export const RunnerCommandSchema = z
           !command.resumeSessionId &&
           !command.restoreSession &&
           !command.profile.effort
-      : route.agent === "codex" && !!command.reviewCommand && !command.agentPackage;
-  })
-  .refine((command) => {
-    const pin = "agentPackage" in command ? command.agentPackage : undefined;
-    if (!pin) return true;
-    const starts =
-      "agent" in command ? command.agent : "profile" in command && command.profile.agent;
-    return (
-      !!pin.implementation && pin.agent === starts && "account" in command && !!command.account
-    );
+      : route.agent === "codex" && !!command.reviewCommand;
   })
   .refine(
     (command) =>
       command.type !== "run" ||
       !command.provider ||
-      (command.profile.agent === command.provider.providerId &&
+      (!legacyAgent(command.provider.providerId) &&
+        command.profile.agent === command.provider.providerId &&
         command.account &&
-        (!command.restoreSession || !!command.provider.implementation)),
+        !command.restoreSession),
   )
   .refine(
     (command) =>

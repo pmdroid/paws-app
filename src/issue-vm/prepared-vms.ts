@@ -56,6 +56,7 @@ export type PreparedIssueVmCreate = {
   snapshot: string | null;
   size: RequestedVmSize;
   packages?: string[];
+  agentsSha256?: string | null;
   mintToken: () => Promise<string>;
   recordPackages?: () => Promise<void>;
   owned?: () => Promise<void>;
@@ -372,7 +373,7 @@ export function createPreparedIssueVms(options: PreparedIssueVmOptions): Prepare
         async () => {
           await input.owned?.();
           budget.check("starting the runner");
-          await bootstrap.startRunner(input.name, "issue-vm");
+          await bootstrap.startRunner(input.name, "issue-vm", input.agentsSha256);
           budget.check("closing inbound access");
           await input.owned?.();
         },

@@ -14,7 +14,7 @@ import {
 } from "../src/db";
 import { startInstalledPlugins, takeOwnAgents } from "../src/plugin-packages";
 import { groupPluginChecks, runningPlugins } from "../src/doctor";
-import { commandAgentPackage, checkRunnerCommand } from "../src/runner-protocol";
+import { checkRunnerCommand, RunnerCommandSchema } from "../src/runner-protocol";
 import { createRunnerWork, createRunnerWorkHttp, providerProgramPin } from "../src/runner-work";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { bindFixtureAccounts, seed } from "./pglite-fixtures";
@@ -30,7 +30,7 @@ afterEach(async () => {
 const AGENTS = ["claude", "codex", "opencode"] as const;
 type Agent = (typeof AGENTS)[number];
 
-test("an installed Claude, Codex or OpenCode plugin starts the copy its runner came with", async () => {
+test("a job for Claude, Codex or OpenCode names the agent, and its runner starts the version it has", async () => {
   const store = await tempStore();
   cleanups.push(store.close);
   const folder = mkdtempSync(join(tmpdir(), "own-agents-"));
@@ -58,11 +58,13 @@ test("an installed Claude, Codex or OpenCode plugin starts the copy its runner c
       groupPluginChecks({ rows: [], plugins: runningPlugins(installed.starts) }).map(
         ({ detail }) => detail,
       ),
-    ).toEqual(AGENTS.map(() => "Version 1.1.0 is running."));
+    ).toEqual(AGENTS.map(() => "Version 1.2.0 is running."));
     expect(started.agentProviders.map(({ program }) => program?.agent).toSorted()).toEqual([
       ...AGENTS,
     ]);
-    expect(installed.ownAgents.flatMap(({ program }) => program ?? [])).toEqual([]);
+    expect(installed.ownAgents.map(({ program }) => program?.agent).toSorted()).toEqual([
+      ...AGENTS,
+    ]);
     const db = postgresDb(
       store.db.orm,
       () => new Map(AGENTS.map((agent) => [agent, agent])),
@@ -80,7 +82,6 @@ test("an installed Claude, Codex or OpenCode plugin starts the copy its runner c
       store: db,
       eventKey: Buffer.alloc(32, 7),
       now: () => clock,
-      // Why: Even the packages as they were started, with their programs, must not reach a runner.
       providerPilot: {
         forWorkspace: () => ({
           resolve: (id: string) => started.agentProviders.find((p) => p.definition.name === id)!,
@@ -88,15 +89,15 @@ test("an installed Claude, Codex or OpenCode plugin starts the copy its runner c
       },
     });
     const own = AGENTS.map((agent) => ({ agent, version: "0.9.0", status: "current" as const }));
-    // Why: A runner that can install agent packages must not be told to install any.
+    // Invariant: Only a runner of a VM that is being made gets a list of agents.
     const answer = await work.heartbeat(
       ...([runnerId, 4, {}, undefined, undefined, undefined, own] as const),
       ...([undefined, undefined, undefined, undefined] as const),
-      ...([{ protocol: 3, bindings: [] as never[] }, undefined, true] as const),
+      ...([{ protocol: 3, bindings: [] as never[] }] as const),
     );
-    expect(answer.agents).toEqual([]);
+    expect(answer).not.toHaveProperty("agents");
     expect(
-      (await listRunnerAgents(db, runnerId)).map(({ agent, current }) => [agent, current]),
+      (await listRunnerAgents(db, runnerId)).map(({ agent, version }) => [agent, version]),
     ).toEqual(AGENTS.map((agent) => [agent, "0.9.0"]));
 
     const turn = async (agent: Agent, type: "run" | "review" | "probe") => {
@@ -124,7 +125,7 @@ test("an installed Claude, Codex or OpenCode plugin starts the copy its runner c
           repository: { id: REPOSITORY, baseSha: "a".repeat(40) },
           prompt: "Work",
         });
-      const sent = await work.commands(runnerId, { providerLaunch: true, pluginPrograms: true });
+      const sent = await work.commands(runnerId, { providerLaunch: true });
       const mine = sent
         .map((envelope) =>
           checkRunnerCommand(envelope, {
@@ -147,14 +148,17 @@ test("an installed Claude, Codex or OpenCode plugin starts the copy its runner c
           yield* endRunnerWorkSteps(q, run.id, generation, clock);
           yield* confirmRunnerWorkTeardownSteps(q, done);
         });
-      return commandAgentPackage(mine.command);
+      // Security: The job carries no program, no package and no version of the agent.
+      return Object.keys(RunnerCommandSchema.parse(mine.command)).filter((key) =>
+        ["provider", "program", "version"].includes(key),
+      );
     };
     for (const agent of AGENTS) {
       await db.transaction((q) =>
         saveRunProfileSteps(q, run.id, { profiles: { implementer: { agent, model: null } } }, NOW),
       );
       for (const type of ["run", "review", "probe"] as const)
-        expect(await turn(agent, type)).toBeUndefined();
+        expect(await turn(agent, type)).toEqual([]);
     }
   }
 });
@@ -182,11 +186,11 @@ test("a runner's list of agent versions is shown, and a malformed one is refused
   const reply = await heartbeat({
     agents: [
       { agent: "claude", version: "2.0.0", status: "current" },
-      { agent: "codex", version: "0.9.0", status: "current" },
+      { agent: "codex", version: "0.9.0", status: "failed", error: "No such package" },
     ],
   });
   expect(reply.status).toBe(200);
-  expect(await reply.json()).toMatchObject({ agents: [] });
+  expect(await reply.json()).not.toHaveProperty("agents");
   for (const agent of [
     { agent: "../claude", version: "1.0.0", status: "current" },
     { agent: "claude", version: "../1", status: "current" },
@@ -196,7 +200,13 @@ test("a runner's list of agent versions is shown, and a malformed one is refused
     expect((await heartbeat({ agents: [agent] })).status).toBe(403);
   const [runner] = await listRunnerOverview(db, workspace.id, NOW);
   expect(runner!.codingAgents).toEqual([
-    { agent: "claude", current: "2.0.0", reportedAt: NOW },
-    { agent: "codex", current: "0.9.0", reportedAt: NOW },
+    {
+      ...{ agent: "claude", name: "Claude", version: "2.0.0", status: "current" },
+      ...{ error: null, reportedAt: NOW },
+    },
+    {
+      ...{ agent: "codex", name: "Codex", version: "0.9.0", status: "failed" },
+      ...{ error: "No such package", reportedAt: NOW },
+    },
   ]);
 });

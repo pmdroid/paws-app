@@ -95,11 +95,12 @@ import {
 } from "./hand-over";
 import { openRunnerRuntimeInventory } from "./runtimes";
 export {
-  agentProgramReady,
+  installedAgent,
   openRunnerAgents,
   RUNNER_AGENT_REQUESTS,
   RUNNER_AGENT_STATUS,
   RUNNER_AGENTS_BASE,
+  type AgentHost,
   type RunnerAgents,
 } from "./agents";
 import type { RunnerAgents } from "./agents";
@@ -1332,11 +1333,9 @@ export async function openRunnerRuntime(options: {
       return;
     }
     const session = SessionMetadataSchema.parse(JSON.parse(raw.toString("utf8")));
-    const agentVersion =
-      command.provider?.program?.version ??
-      options.agents
-        ?.installed()
-        ?.find((agent) => agent.agent === session.agent && agent.status === "current")?.version;
+    const agentVersion = options.agents
+      ?.installed()
+      .find((agent) => agent.agent === session.agent && agent.status === "current")?.version;
     if (!agentVersion) throw new Error(`The runner has no current ${session.agent} version`);
     let offset = cursor.offset;
     while (offset < session.sizeBytes) {
@@ -1536,9 +1535,9 @@ export async function openRunnerRuntime(options: {
       const started = monotonic();
       try {
         for (const entry of active.values()) collectRuntimes(entry);
-        let agents: ReturnType<RunnerAgents["installed"]>;
+        let agents: ReturnType<RunnerAgents["installed"]> | undefined;
         try {
-          agents = options.agents?.installed(true);
+          agents = options.agents?.installed();
         } catch (error) {
           journalCaught(error, "runner-runtime.pulse.installed", null);
           report(error);
@@ -1578,7 +1577,7 @@ export async function openRunnerRuntime(options: {
         if (closed) return;
         for (const entry of response.terminated ?? []) journal.terminationReported(entry);
         if (response.finishedRuns) options.onFinishedRuns?.(response.finishedRuns);
-        if (response.agents && options.agents)
+        if (options.agents)
           try {
             options.agents.apply(response.agents);
           } catch (error) {

@@ -102,43 +102,20 @@ test("only fresh Claude and Codex implementation turns and native Codex reviews 
     account: { ...account, route: { ...route, agent: "claude" } },
     profile: { agent: "claude", model: route.model },
   } as const;
-  const implementation = {
-    kind: "package",
-    package: "@pmdroid/paws-plugin-codex",
-    version: "1.0.0",
-    sha256: "f".repeat(64),
-  };
-  const pin = { name: "codex", version: "1.0.0", integrity: "sha512-" + "a".repeat(86) + "==" };
-  const program = {
-    id: "installed",
-    agent: "codex",
-    version: pin.version,
-    integrity: pin.integrity,
-    packages: [pin],
-    nativeVersion: null,
-    implementation,
-    program: {
-      package: pin.name,
-      command: "codex",
-      args: [],
-      limitPhrases: [],
-      restoresSessions: false,
-    },
-  };
   const provider = {
     providerId: "codex",
     runnerIntegrationId: "plugin",
-    implementationVersion: implementation.version,
-    implementation,
-    program,
+    implementationVersion: "1.0.0",
     settingsSnapshotId: "e".repeat(64),
   };
   const native = { accountId: account.accountId, bindingId: account.bindingId };
-  for (const allowed of [
-    { ...routed, account: native, provider },
-    { ...routedReview, account: native, agentPackage: program },
-  ])
-    expect(RunnerCommandSchema.safeParse(allowed).success).toBe(true);
+  // Invariant: Only another plugin's agent names its provider. Claude, Codex and OpenCode never do.
+  const own = { ...routed, account: native };
+  expect(RunnerCommandSchema.safeParse(own).success).toBe(true);
+  expect(RunnerCommandSchema.safeParse({ ...own, provider }).success).toBe(false);
+  const sample = { ...own, profile: { agent: "sample-agent", model: null } };
+  const launch = { ...provider, providerId: "sample-agent" };
+  expect(RunnerCommandSchema.safeParse({ ...sample, provider: launch }).success).toBe(true);
   for (const command of [claude, routed, routedReview])
     expect(RunnerCommandSchema.parse(command)).toEqual(command);
   for (const command of [
@@ -163,7 +140,7 @@ test("only fresh Claude and Codex implementation turns and native Codex reviews 
     },
     { ...routed, resumeSessionId: "native" },
     { ...routed, provider },
-    { ...routedReview, agentPackage: program },
+    { ...routedReview, version: "1.0.0" },
     { ...claude, type: "review", reviewCommand: routedReview.reviewCommand },
     { ...routedReview, reviewCommand: undefined },
     { ...common, type: "probe", account, profile: routed.profile },

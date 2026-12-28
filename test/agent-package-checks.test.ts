@@ -57,7 +57,7 @@ async function check(
     mkdirSync(path);
     chmodSync(path, mode);
   }
-  const target = withReview(packaged(agent));
+  const target = reviewTool ? withReview(packaged(agent)) : packaged(agent);
   installPackage(root, target, reviewTool);
   writeFileSync(
     join(root, "script.json"),
@@ -76,7 +76,6 @@ async function check(
     issuedAt: now,
     expiresAt: now + 60_000,
     account: RUNNER_ACCOUNT,
-    agentPackage: target,
     ...(type === "probe" ? { profile: { agent, model: null } } : { agent }),
   });
   if (command.type !== "probe" && command.type !== "login_check")

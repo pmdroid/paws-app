@@ -52,9 +52,9 @@ import {
 } from "../src/runner-execution";
 import { bindingReadinessSteps, createRunnerPlacement } from "../src/runner-placement";
 import {
+  agentTarget,
   providerAccessFiles,
   checkRunnerCommand,
-  runnerCommandEnvelope,
   withoutJournalTime,
   type RunnerCommand,
   type RunnerInstalledAgent,
@@ -195,15 +195,7 @@ for (const [kind, program] of [
           ? {
               runnerIntegrationId: "plugin",
               restoresSessions: false,
-              program: {
-                ...target,
-                program: {
-                  ...target.program,
-                  args: [trace, script],
-                  limitPhrases: ["monthly allowance gone"],
-                  restoresSessions: false,
-                },
-              },
+              program: target,
             }
           : {}),
         definition: {
@@ -410,27 +402,13 @@ for (const [kind, program] of [
             undefined,
             { protocol: 3, bindings },
             undefined,
-            true,
           );
         if (program) {
-          const reply = await beat([]);
-          const current = reply.agents?.find((t) => t.agent === AGENT);
-          expect(current).toEqual({
-            ...provider.program,
-            id: expect.stringMatching(/^[a-f0-9]{64}$/),
-          });
-          const first = current!.id;
-          provider.program!.program.args.push("changed");
-          const changed = await beat([]);
-          expect(changed.agents?.find((t) => t.agent === AGENT)?.id).not.toBe(first);
-          provider.program!.program.args.pop();
+          // Why: Paws sends the list of agents only while it makes a VM, and this runner is ready.
+          expect(await beat([])).not.toHaveProperty("agents");
           await expect(work.assign(command)).rejects.toThrow("install the plugin program");
-          installedPrograms.push({
-            agent: AGENT,
-            version: current!.version,
-            status: "current",
-            target: first,
-          });
+          const { version, id } = agentTarget(target);
+          installedPrograms.push({ agent: AGENT, version, status: "current", target: id });
           await beat(installedPrograms);
           expect(
             await db.run((q) => runnerAccountUnsupportedSteps(q, "box", binding.id, AGENT)),
@@ -438,12 +416,8 @@ for (const [kind, program] of [
           command.resumeSessionId = "unsupported";
         }
         await work.assign(command);
-        if (program) expect(await work.commands("box", { providerLaunch: true })).toEqual([]);
 
-        const [delivery] = await work.commands("box", {
-          providerLaunch: true,
-          pluginPrograms: program,
-        });
+        const [delivery] = await work.commands("box", { providerLaunch: true });
         const verifier = {
           runnerId: "box",
           workspaceId: "ws",
@@ -456,37 +430,8 @@ for (const [kind, program] of [
         if (program && checked.ok && checked.command.type === "run")
           expect(checked.command.resumeSessionId).toBeUndefined();
         if (!checked.ok || checked.command.type !== "run") throw new Error("Command was refused");
-        if (program) {
-          const agent = "claude";
-          const version = capability.implementationVersion;
-          const implementation = {
-            kind: "package" as const,
-            package: "@pmdroid/paws-plugin-claude",
-            version,
-            sha256: "a".repeat(64),
-          };
-          const ref = checked.command.provider!;
-          const adapter = { ...ref.program!, agent, implementation };
-          const launch = { ...ref, providerId: agent, implementation, program: adapter };
-          const profile = { ...checked.command.profile, agent };
-          const packaged = { ...checked.command, profile, provider: launch };
-          const claims = new Set<string>();
-          const claimCommand = (id: string) => !claims.has(id) && !!claims.add(id);
-          function verify(payload: RunnerCommand, pin?: typeof implementation) {
-            const fresh = runnerCommandEnvelope(payload);
-            const envelope = { ...fresh, credential: delivery!.credential };
-            const row = { ...installedPrograms[0]!, agent, implementation: pin };
-            const context = { ...verifier, claimCommand, installedPrograms: [row] };
-            return checkRunnerCommand(envelope, context);
-          }
-          expect(verify(packaged).ok).toBe(false);
-          expect(verify(packaged, { ...implementation, sha256: "b".repeat(64) }).ok).toBe(false);
-          expect(verify(packaged, { ...implementation, version: "1.2.3" }).ok).toBe(false);
-          expect(verify(packaged, implementation).ok).toBe(true);
-          expect(verify({ ...packaged, provider: undefined })).toMatchObject({
-            reason: "replayed",
-          });
-        }
+        // Invariant: The job names the agent alone, so it runs what this runner has installed.
+        if (program) expect(JSON.stringify(delivery!.payload)).not.toContain("@acme/");
         const files = delivery!.credential!.files!;
 
         const { version } = delivery!.credential!;
@@ -508,8 +453,7 @@ for (const [kind, program] of [
               JSON.stringify({ state: "signed-in", version, expiresAt: time + 1, failures: 0 }),
             ),
           );
-          const poll = () =>
-            work.commands("box", { providerLaunch: true, pluginPrograms: program });
+          const poll = () => work.commands("box", { providerLaunch: true });
           const [waiting] = await poll();
           // Why: An installed program needs its access up front, so its command waits for the renewal.
           if (program) expect(waiting).toBeUndefined();
@@ -524,22 +468,13 @@ for (const [kind, program] of [
         }
         if (program) {
           provider.definition = { ...provider.definition, implementationVersion: "0.3.0" };
-          const next = provider.program!;
-          for (const pin of next.packages) if (pin.version === next.version) pin.version = "1.1.0";
-          next.version = "1.1.0";
-          const wanted = (await beat(installedPrograms, [held])).agents?.find(
-            (t) => t.agent === AGENT,
-          );
-          const updated = { ...installedPrograms[0]!, version: "1.1.0", target: wanted!.id };
-          expect(updated.target).not.toBe(installedPrograms[0]!.target);
+          const updated = { ...installedPrograms[0]!, version: "1.1.0", target: "b".repeat(64) };
           await beat([updated], [held]);
           // Why: The running turn finishes on the version it started with and can still renew its sign-in.
           expect(
             await work.refreshCredential("box", { accountId, commandId: command.id }),
           ).toMatchObject({ state: "ready" });
-          expect(
-            await work.commands("box", { providerLaunch: true, pluginPrograms: true }),
-          ).toEqual([]);
+          expect(await work.commands("box", { providerLaunch: true })).toEqual([]);
           // Why: A plugin from a file can change its program and settings without a new version.
           const settings = provider.definition.settings!;
           for (const change of [

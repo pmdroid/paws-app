@@ -2,7 +2,9 @@ import { stringify } from "smol-toml";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
-import { agents as pinned } from "../../../deploy/linux/agents.json";
+import claudeAgent from "../../../packages/plugin-claude/src";
+import codexAgent from "../../../packages/plugin-codex/src";
+import { agentTarget } from "../../../src/runner-protocol";
 import type { AgentPrograms } from "../../../test/proofs/fixtures/standalone-vms";
 import { relayImplementation } from "./relay-agent";
 import { model } from "./router";
@@ -10,11 +12,17 @@ import { model } from "./router";
 export const guestBubblewrap =
   "/opt/verification/codex-program/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/codex-resources/bwrap";
 
+const declared = {
+  claude: agentTarget(claudeAgent().program),
+  codex: agentTarget(codexAgent().program),
+};
+
 export function agents() {
-  const installed = (["claude", "codex"] as const).map((agent) => ({
+  const installed = Object.values(declared).map(({ agent, version, id }) => ({
     agent,
-    version: pinned[agent].version,
+    version,
     status: "current" as const,
+    target: id,
   }));
   return { installed: () => installed, apply() {} };
 }
@@ -23,10 +31,10 @@ export function agents() {
 export function installAgent(root: string, agent: "claude" | "codex", env: Record<string, string>) {
   const folder = join(root, `${agent}-program`);
   mkdirSync(folder, { mode: 0o700 });
-  const { lockfile } = pinned[agent];
-  const manifest = { ...lockfile.workspaces[""], private: true };
-  writeFileSync(join(folder, "package.json"), JSON.stringify(manifest));
-  writeFileSync(join(folder, "bun.lock"), JSON.stringify(lockfile));
+  const { lockfile } = declared[agent];
+  const { workspaces } = Bun.JSONC.parse(lockfile) as { workspaces: { "": object } };
+  writeFileSync(join(folder, "package.json"), JSON.stringify({ ...workspaces[""], private: true }));
+  writeFileSync(join(folder, "bun.lock"), lockfile);
   const { exitCode, stderr } = Bun.spawnSync(
     [process.execPath, "install", "--frozen-lockfile", "--ignore-scripts", "--linker=hoisted"],
     { cwd: folder, env },

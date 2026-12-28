@@ -316,19 +316,17 @@ def write(path, content=b"synthetic"):
     path.write_bytes(content)
 for name in release.REQUIRED:
     write(source / name.removeprefix("app/"))
-write(source / "deploy/linux/agents.json", open(sys.argv[1] + "agents.json", "rb").read())
 write(source / "mise.toml", open(sys.argv[1] + "../../mise.toml", "rb").read())
 root_manifest = json.load(open(sys.argv[3]))
 development = root_manifest["devDependencies"]
-agents = dict.fromkeys(release.AGENT_PACKAGES.values(), "1")
-write(source / "package.json", json.dumps({"dependencies": {"left-pad": "1", "shared": "1", **agents}, "devDependencies": development}).encode())
+agents = ["@agentclientprotocol/claude-agent-acp", "@agentclientprotocol/codex-acp", "@opencode/cli"]
+write(source / "package.json", json.dumps({"dependencies": {"left-pad": "1", "shared": "1"}, "devDependencies": development}).encode())
 # Agent packages and what only they need stay out; a dependency the runner also needs stays in.
 for package in agents:
     write(modules / package / "package.json", json.dumps({"dependencies": {"agent-only": "1", "shared": "1"}}).encode())
     write(modules / package / "dist/index.js")
 write(modules / "agent-only/index.js")
 write(modules / "shared/index.js")
-write(modules / ".bin/claude-agent-acp", b"#!/bin/sh\\n")
 arch = release.ARCHITECTURE[0]
 for name in development:
     write(modules / name / "package.json", b"{}")
@@ -396,9 +394,7 @@ print(json.dumps({"gh": {"mode": gh.mode, "uid": gh.uid, "content": archive.extr
     for (const name of result.required) expect(result.members).toContain(name);
     expect(result.members).toContain("app/node_modules/left-pad/index.js");
     expect(result.members).toContain("app/node_modules/shared/index.js");
-    expect(result.members).toContain("deploy/linux/agents.json");
-    expect(result.agents).toHaveLength(3);
-    for (const name of [...result.agents, "agent-only", ".bin/claude-agent-acp"])
+    for (const name of [...result.agents, "agent-only"])
       expect(
         result.members.filter(
           (member) =>

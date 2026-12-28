@@ -39,6 +39,7 @@ import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 import { workspaceSettings } from "./plugin-values";
+import { declaredProgram } from "./agent-package";
 
 const AGENT = "sample-agent";
 const LABEL = "Sample agent";
@@ -59,30 +60,11 @@ async function fixture() {
   const secretsDir = mkdtempSync(join(tmpdir(), "plugin-usage-"));
   cleanup.push(close, () => rmSync(secretsDir, { recursive: true, force: true }));
   const provider = createFakeAgentProvider(AGENT, "plugin");
-  const pin = {
-    name: "sample-program",
-    version: "2.0.0",
-    integrity: "sha512-" + "a".repeat(86) + "==",
-  };
   provider.definition = {
     ...provider.definition,
     settings: workspaceSettings(),
   };
-  provider.program = {
-    agent: AGENT,
-    id: "sample",
-    version: pin.version,
-    integrity: pin.integrity,
-    nativeVersion: null,
-    packages: [pin],
-    program: {
-      package: pin.name,
-      command: "agent",
-      args: [],
-      limitPhrases: [],
-      restoresSessions: true,
-    },
-  };
+  provider.program = declaredProgram(AGENT, "2.0.0", true);
   const { program } = providerProgramPin(provider);
   const db = postgresDb(
     plain.orm,
@@ -144,7 +126,7 @@ async function fixture() {
       yield* recordRunnerAgentsSteps(
         q,
         runnerId,
-        [{ agent: AGENT, status: "current", version: pin.version, target: program!.id }],
+        [{ agent: AGENT, status: "current", version: program!.version, target: program!.id }],
         NOW,
       );
       return { id, accountId: account.id };

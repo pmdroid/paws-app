@@ -47,35 +47,26 @@ describePglite((connect) => {
       "go",
     ]);
 
-    const agents = (sessions: number) => [
+    const agents = (error: string) => [
       { agent: "claude", version: "1.0.0", status: "current" as const },
-      { agent: "claude", version: "1.1.0", status: "waiting" as const, sessions },
-      { agent: "claude", version: "1.2.0", status: "waiting" as const, sessions: 9 },
+      { agent: "codex", version: "1.1.0", status: "failed" as const, error },
     ];
-    const stored = (q: Q) =>
-      q.all(
-        q.orm
-          .select({
-            version: q.t.runnerAgent.version,
-            sessions: q.t.runnerAgent.sessions,
-            reportedAt: q.t.runnerAgent.reportedAt,
-          })
-          .from(q.t.runnerAgent)
-          .orderBy(q.t.runnerAgent.version),
-      );
-    await db.run((q) => recordRunnerAgentsSteps(q, "box", agents(2), 10));
-    await db.run((q) => recordRunnerAgentsSteps(q, "box", agents(2), 20));
-    await db.run((q) => recordRunnerAgentsSteps(q, "box", agents(1), 30));
-    expect(await db.run(stored)).toEqual([
-      { version: "1.0.0", sessions: null, reportedAt: 10 },
-      { version: "1.1.0", sessions: 1, reportedAt: 30 },
+    await db.run((q) => recordRunnerAgentsSteps(q, "box", agents("No answer"), 10));
+    await db.run((q) => recordRunnerAgentsSteps(q, "box", agents("No answer"), 20));
+    await db.run((q) => recordRunnerAgentsSteps(q, "box", agents("No space"), 30));
+    const claude = {
+      ...{ agent: "claude", name: "Claude", version: "1.0.0", status: "current" as const },
+      ...{ error: null, reportedAt: 10 },
+    };
+    expect(await db.run((q) => listRunnerAgentsSteps(q, "box"))).toEqual([
+      claude,
+      {
+        ...{ agent: "codex", name: "Codex", version: "1.1.0", status: "failed" },
+        ...{ error: "No space", reportedAt: 30 },
+      },
     ]);
-    await db.run((q) => recordRunnerAgentsSteps(q, "box", agents(1).slice(0, 1), 40));
-    expect((await db.run((q) => listRunnerAgentsSteps(q, "box")))[0]).toMatchObject({
-      current: "1.0.0",
-      reportedAt: 10,
-    });
-    expect(await db.run(stored)).toHaveLength(1);
+    await db.run((q) => recordRunnerAgentsSteps(q, "box", agents("No space").slice(0, 1), 40));
+    expect(await db.run((q) => listRunnerAgentsSteps(q, "box"))).toEqual([claude]);
   });
 
   test("a repeated host, capacity, repository and account report leaves the stored rows", async () => {

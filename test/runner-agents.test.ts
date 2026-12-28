@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-test("the runner installer installs the coding agents from pinned, integrity-checked lockfiles", async () => {
+test("the runner installer installs the coding agents from their plugins' lockfiles", async () => {
   const child = Bun.spawn(
     [
       "python3",
@@ -9,7 +9,6 @@ test("the runner installer installs the coding agents from pinned, integrity-che
       new URL("local/linux-release-test.py", import.meta.url).pathname,
       new URL("../deploy/linux/release.py", import.meta.url).pathname,
       "AgentInstallation",
-      "AgentPinMaintenance",
     ],
     {
       env: { PATH: "/usr/bin:/bin", LANG: "C", PAWS_TEST_BUN: process.execPath },
@@ -23,30 +22,24 @@ test("the runner installer installs the coding agents from pinned, integrity-che
     child.exited,
   ]);
   expect(stdout + stderr).not.toContain("skipped");
-  expect(stderr).toMatch(/Ran 33 tests[\s\S]*\nOK\n?$/);
+  expect(stderr).toMatch(/Ran 9 tests[\s\S]*\nOK\n?$/);
   expect(code).toBe(0);
 }, 90_000);
 
-test("agents.json pins the agents instead of package.json and lists every package's sha512", async () => {
+test("the agents are pinned by their plugins' lockfiles, not by package.json", async () => {
   const pkg = await Bun.file(new URL("../package.json", import.meta.url)).json();
-  const manifest = await Bun.file(new URL("../deploy/linux/agents.json", import.meta.url)).json();
-  const packages: Record<string, string> = {
-    claude: "@agentclientprotocol/claude-agent-acp",
-    codex: "@agentclientprotocol/codex-acp",
-    opencode: "@opencode/cli",
+  const packages = {
+    claude: ["@agentclientprotocol/claude-agent-acp", "@anthropic-ai/claude-agent-sdk-linux"],
+    codex: ["@agentclientprotocol/codex-acp", "@openai/codex-linux"],
+    opencode: ["@opencode/cli-linux", "@opencode/cli-linux"],
   };
-  expect(Object.keys(manifest.agents).sort()).toEqual(Object.keys(packages));
-  for (const [agent, name] of Object.entries(packages)) {
-    const entry = manifest.agents[agent];
-    expect(entry.package).toBe(name);
-    expect({ ...pkg.dependencies, ...pkg.devDependencies }).not.toHaveProperty([name]);
-    for (const item of entry.packages)
-      expect(item.integrity).toMatch(/^sha512-[A-Za-z0-9+/]{86}==$/);
-  }
-  const paths = (agent: string) =>
-    manifest.agents[agent].packages.map((item: { path: string }) => item.path);
-  for (const arch of ["x64", "arm64"]) {
-    expect(paths("claude")).toContain(`@anthropic-ai/claude-agent-sdk-linux-${arch}`);
-    expect(paths("codex")).toContain(`@openai/codex-linux-${arch}`);
+  for (const [agent, [name, native]] of Object.entries(packages)) {
+    const lockfile = await Bun.file(
+      new URL(`../packages/plugin-${agent}/src/agent.lock`, import.meta.url),
+    ).text();
+    const locked = Object.keys((Bun.JSONC.parse(lockfile) as { packages: object }).packages);
+    expect(Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })).not.toContain(name!);
+    for (const start of [name!, `${native}-x64`, `${native}-arm64`])
+      expect(locked.some((entry) => entry.startsWith(start))).toBe(true);
   }
 });

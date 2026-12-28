@@ -372,6 +372,7 @@ test("trusted agent registrations work, also in nested database steps", async ()
         syncSteps(() => q.workspaceAgents?.(owner!.workspaceId)),
       );
       expect(agents?.filter(({ program }) => program !== null)).toMatchObject([
+        { id: "no-config", label: "Sample agent", version: "0.2.0" },
         { id: "sample-agent", label: "Sample agent", version: "0.2.0" },
       ]);
     } finally {

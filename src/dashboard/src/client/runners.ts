@@ -72,8 +72,11 @@ export type Runner = {
 };
 export type RunnerCodingAgent = {
   agent: string;
-  current: string | null;
-  reportedAt: number | null;
+  name: string;
+  version: string;
+  status: "current" | "installing" | "failed";
+  error: string | null;
+  reportedAt: number;
 };
 export type RunnerRuntime = {
   tool: string;
@@ -265,8 +268,10 @@ function runnerState(runner: Runner, now: number): RowTag[] {
 }
 
 function runnerAgentNames(runner: Runner): string {
-  const agents = runner.agents?.length ? runner.agents : (runner.codingAgents ?? []);
-  return agents.map((entry) => pastAgentName(entry.agent)).join(", ");
+  const names = runner.agents?.length
+    ? runner.agents.map((entry) => pastAgentName(entry.agent))
+    : (runner.codingAgents ?? []).map(({ name }) => name);
+  return names.join(", ");
 }
 
 function runnerAgentNotes(runner: Runner): RowTag[] {
@@ -635,8 +640,10 @@ function lineRailMarkup(
   const fact = (label: string, body: string) =>
     body ? `<div><dt>${label}</dt><dd>${body}</dd></div>` : "";
   const agents = runner
-    ? (runner.codingAgents ?? []).map(
-        (entry) => `${esc(pastAgentName(entry.agent))} ${esc(entry.current ?? "not reported")}`,
+    ? (runner.codingAgents ?? []).map((entry) =>
+        esc(
+          `${entry.name} ${entry.version}${entry.status === "current" ? "" : ` (${CODING_AGENT_STATE[entry.status][1].toLowerCase()})`}`,
+        ),
       )
     : [];
   const sessions = runner?.running ?? [];
@@ -1083,16 +1090,22 @@ function metricsGauges(metrics: NonNullable<Runner["metrics"]>) {
   return gauges;
 }
 
+const CODING_AGENT_STATE = {
+  current: ["ok", "Installed"],
+  installing: ["warn", "Installing"],
+  failed: ["bad", "Install failed"],
+} as const;
+
 export function runnerAgentsMarkup(runner: Pick<Runner, "name" | "codingAgents">): string {
   const rows = (runner.codingAgents ?? [])
     .map(
-      ({ agent, current }) =>
-        `<li class="runner-skill" data-coding-agent="${esc(agent)}"><span class="runner-skill-name"><b>${esc(pastAgentName(agent))}</b><span class="mono">${esc(current ?? "not reported")}</span></span></li>`,
+      (entry) =>
+        `<li class="runner-skill" data-coding-agent="${esc(entry.agent)}"><span class="runner-skill-name"><b>${esc(entry.name)}</b><span class="mono">${esc(entry.version)}</span></span><span class="runner-state ${CODING_AGENT_STATE[entry.status][0]}">${CODING_AGENT_STATE[entry.status][1]}</span>${entry.error ? `<p class="runner-skill-error" role="note">${esc(entry.error)}</p>` : ""}</li>`,
     )
     .join("");
   return rows
     ? `<ul class="runner-skill-list" role="list" aria-label="Agents on ${esc(runner.name)}">${rows}</ul>`
-    : '<p class="muted">This runner does not report its coding agents. Update the runner package to list them here.</p>';
+    : '<p class="muted">No coding agents are installed on this runner yet.</p>';
 }
 
 function ownerAccounts(runner: Pick<Runner, "ownerName">): string {

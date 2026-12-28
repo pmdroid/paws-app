@@ -75,10 +75,9 @@ def runtime_dependencies(content):
 
 
 def runner_packages(manifest, modules):
-    """Top-level packages the runner can load: the production dependencies other than the coding agents,
-    and everything they depend on. Packages only the agents need stay out; the installer installs the agents."""
+    """Top-level packages the runner can load: the production dependencies and everything they depend on."""
     root = json.loads(manifest)
-    pending = [name for field in ("dependencies", "optionalDependencies") for name in (root.get(field) or {}) if name not in release.AGENT_PACKAGES.values()]
+    pending = [name for field in ("dependencies", "optionalDependencies") for name in (root.get(field) or {})]
     seen = set()
     while pending:
         name = pending.pop()
@@ -140,7 +139,6 @@ def pack(arguments):
 
 
 def pack_with(arguments, source, bun, runtime, manifest, development, modules):
-    release.parse_agent_manifest(read_package_file(source / "deploy/linux/agents.json", release.AGENT_MANIFEST_LIMIT))
     runner = runner_packages(manifest, modules)
     output = pathlib.Path(arguments.output)
     output.mkdir(mode=0o700)
@@ -181,8 +179,6 @@ def pack_with(arguments, source, bun, runtime, manifest, development, modules):
                     if name.startswith(".") or directory == "node_modules" and not SAFE_NAME.fullmatch(name) and not (current / name).is_symlink():
                         continue
                     path = current / name
-                    if path.parent == bin_directory and name in release.PROVIDER_EXECUTABLES:
-                        continue
                     relative = directory + "/" + path.relative_to(base).as_posix()
                     if path.is_symlink():
                         if path.parent != bin_directory or not re.fullmatch(r"[A-Za-z0-9._+-]+", name):

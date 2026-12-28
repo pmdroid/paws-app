@@ -66,12 +66,13 @@ EOF
 }
 
 user_data() {
-  local staged=$enroll/$id token= packages=
+  local staged=$enroll/$id token= packages= agents=
   local package install=:
   if [[ -e $staged || -L $staged ]]; then
     if [[ -f $staged && ! -L $staged ]]; then
       token=$(head -n 1 "$staged" | head -c 300)
       packages=$(sed -n '2p' "$staged" | head -c 10100)
+      agents=$(sed -n '3p' "$staged" | head -c 65)
     fi
     rm -f "$staged"
   fi
@@ -82,6 +83,14 @@ user_data() {
   for package in $packages; do
     [[ $package =~ ^[a-z0-9][a-z0-9+.-]{0,99}$ ]] || die "Invalid issue VM package"
   done
+  if [[ -n $agents ]]; then
+    [[ $agents =~ ^[a-f0-9]{64}$ ]] || die "Invalid issue VM agent list checksum"
+    agents="  - path: /etc/paws-runner/agents.sha256
+    content: \"$agents\\n\"
+    owner: root:root
+    permissions: \"0644\"
+"
+  fi
   if [[ -n $packages ]]; then
     install="(apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y -- $packages) >/run/paws-apt.log 2>&1 || { (printf 'PAWS_APT_FAILURE '; tail -c 240 /run/paws-apt.log | tr '[:cntrl:]' ' '; echo) >/dev/ttyS0; exit 1; }"
   fi
@@ -100,7 +109,7 @@ write_files:
     content: $(printf '%s' "$token" | base64 -w0)
     owner: root:root
     permissions: "0600"
-  - path: /etc/hosts
+$agents  - path: /etc/hosts
     append: true
     content: |
 $hosts

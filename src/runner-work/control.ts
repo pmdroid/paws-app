@@ -5,7 +5,7 @@ import {
   runnerAccountRouteSteps,
 } from "./admission";
 import { providerCredentialSteps } from "./provider-credential";
-import { programTargets, resolveProviderLaunch, type ProviderPilot } from "./provider";
+import { resolveProviderLaunch, type ProviderPilot } from "./provider";
 import type { AgentProvider } from "../plugins";
 import { legacySignInMethod, runnerAccessFiles } from "../agent-auth";
 import { randomUUID } from "node:crypto";
@@ -65,7 +65,7 @@ import {
   recordRunnerRepositoriesSteps,
   recordRunnerRuntimesSteps,
   recordRunnerSkillsSteps,
-  heldIssueVmAgentSteps,
+  creatingIssueVmAgentListSteps,
   runnerAgentCurrentVersionSteps,
   runnerCancelPendingSteps,
   savesFinalCheckpointSteps,
@@ -123,9 +123,6 @@ import {
   runnerCommandEnvelope,
   savedRunnerCommand,
   type RunnerCommand,
-  type RunnerAgentTarget,
-  type RunnerPluginAgentTarget,
-  RunnerAgentTargetsSchema,
   type RunnerAccountCapability,
   type RunnerInstalledAgent,
   type RunnerInstalledRuntime,
@@ -436,16 +433,11 @@ export function createRunnerWork(options: {
       )
     )
       throw new Error("Upgrade the runner to use this provider.");
-    // Why: The runner may already have the next version while it finishes a turn on this one.
+    // Invariant: Any version will do, because a VM keeps the one it was made with.
     if (
       !delivered &&
-      reference.program &&
-      (yield* runnerAgentCurrentVersionSteps(
-        q,
-        command.runnerId,
-        reference.providerId,
-        reference.program.id,
-      )) !== reference.program.version
+      reference.runnerIntegrationId === "plugin" &&
+      (yield* runnerAgentCurrentVersionSteps(q, command.runnerId, reference.providerId)) === null
     )
       throw new Error("Waiting for the runner to install the plugin program.");
     yield* providerAccountSteps(q, { ...command, provider: reference }, recordAt, delivered);
@@ -751,7 +743,6 @@ export function createRunnerWork(options: {
     async commands(
       runnerId: string,
       supports: {
-        pluginPrograms?: boolean;
         providerLaunch?: boolean;
         closeoutStopLimits?: boolean;
         testRetries?: boolean;
@@ -792,11 +783,7 @@ export function createRunnerWork(options: {
             const profile = "profile" in payload ? payload.profile : undefined;
             const agent = profile?.agent ?? ("agent" in payload ? payload.agent : null);
             if (payload.type === "run" && payload.provider) {
-              if (
-                !supports.providerLaunch ||
-                (payload.provider.program && !supports.pluginPrograms)
-              )
-                continue;
+              if (!supports.providerLaunch) continue;
               try {
                 yield* providerSteps(q, payload);
               } catch (error) {
@@ -1169,7 +1156,6 @@ export function createRunnerWork(options: {
       liveAfter?: number,
       accounts?: RunnerAccountCapability,
       conversations?: number,
-      pluginPrograms = false,
     ) {
       const running =
         reported && new Set(reported.map(({ runId, generation }) => `${runId}:${generation}`));
@@ -1180,7 +1166,7 @@ export function createRunnerWork(options: {
       );
       let woke = false;
       const reply = await store.transaction(function* (q) {
-        const runner = yield* runnerSteps(q, runnerId);
+        yield* runnerSteps(q, runnerId);
         const aliveAt = yield* lastInstanceHeartbeatSteps(q);
         const offlineCredit =
           aliveAt !== null ? { offlineBudgetMs: RUNNER_OFFLINE_BUDGET_MS, aliveAt } : undefined;
@@ -1204,17 +1190,10 @@ export function createRunnerWork(options: {
         const skills: RunnerSkill[] | undefined = installed && (yield* skillManifestSteps(q));
         if (installed) yield* recordRunnerSkillsSteps(q, runnerId, installed, at);
         if (runtimes) yield* recordRunnerRuntimesSteps(q, runnerId, runtimes, at);
-        if (pluginPrograms) {
-          const known = ({ agent }: { agent: string }) =>
-            legacyAgent(agent) || q.agentProviders?.()?.has(agent);
-          agents = agents?.filter(known);
-          if (accounts) accounts = { ...accounts, bindings: accounts.bindings.filter(known) };
-        }
-        let held: RunnerInstalledAgent | null = null;
-        if (agents) {
-          held = pluginPrograms ? yield* heldIssueVmAgentSteps(q, runnerId, at) : null;
-          yield* recordRunnerAgentsSteps(q, runnerId, held ? [...agents, held] : agents, at);
-        }
+        const known = ({ agent }: { agent: string }) =>
+          legacyAgent(agent) || q.agentProviders?.()?.has(agent);
+        if (accounts) accounts = { ...accounts, bindings: accounts.bindings.filter(known) };
+        if (agents) yield* recordRunnerAgentsSteps(q, runnerId, agents.filter(known), at);
         if (
           repositories !== undefined &&
           (yield* q.transaction((savepoint) =>
@@ -1226,20 +1205,8 @@ export function createRunnerWork(options: {
         if ((reconnected || placementChanged) && (yield* wakeRunnerSlotWaitsSteps(q, runnerId, at)))
           woke = true;
         if (placementChanged) woke = true;
-        // Invariant: Only a plugin's own program is ever installed on a runner. The agents that come with it stay as its package installed them.
-        let targets: (RunnerAgentTarget | RunnerPluginAgentTarget)[] | undefined = agents && [];
-        if (agents && pluginPrograms) {
-          const names = [...(q.agentProviders?.()?.keys() ?? [])];
-          try {
-            const programs = programTargets(options.providerPilot, runner.workspaceId, names);
-            targets = RunnerAgentTargetsSchema.safeParse(
-              programs.filter((target) => target.agent !== held?.agent),
-            ).data;
-          } catch (error) {
-            journalCaught(error, "control.heartbeat.programTargets", null);
-            targets = undefined;
-          }
-        }
+        // Invariant: A VM host and a VM that is ready get no list, and an answer without one changes nothing on the runner.
+        const agentsList = agents && (yield* creatingIssueVmAgentListSteps(q, runnerId));
         /* Invariant: A receipt ACK and an expired command never confirm worker termination. Only
          * a generation/command-bound broker confirmation releases cleanup ownership.
          */
@@ -1319,7 +1286,7 @@ export function createRunnerWork(options: {
           ...(offlineCredit === undefined ? {} : offlineCredit),
           ...(ceiling === undefined || concurrency === undefined ? {} : { concurrency }),
           ...(skills === undefined ? {} : { skills }),
-          ...(targets === undefined ? {} : { agents: targets }),
+          ...(agentsList === undefined ? {} : { agents: agentsList }),
           firstHeartbeat: lastSeenAt === null,
           protocolLevel: CONTROL_PLANE_PROTOCOL_LEVEL,
         };

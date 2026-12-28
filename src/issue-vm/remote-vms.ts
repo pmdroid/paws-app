@@ -186,7 +186,7 @@ export function createRemoteIssueVms({
         async start() {
           budget.check("starting the runner");
           await input.owned?.();
-          await bootstrap.startRunner(input.name, "issue-vm");
+          await bootstrap.startRunner(input.name, "issue-vm", input.agentsSha256);
         },
       });
       journal(`issue_vm_created vm=${input.name} image=${image} ms=${clock.now() - started}`);

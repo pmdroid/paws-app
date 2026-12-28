@@ -370,6 +370,32 @@ test("vm.sh moves a staged bootstrap token into the seed once and deletes the se
   expect(existsSync(join(enroll, A))).toBe(false);
 });
 
+test("vm.sh has root write the checksum of the VM's agent list, and refuses anything else there", () => {
+  const { run, copied, enroll, config } = vmScript();
+  mkdirSync(enroll);
+  writeFileSync(config, '{"controlPlaneUrl":"https://paws.test:8787"}\n');
+  const token = "bootstrap-token-0123456789";
+  const files = (staged: string) => {
+    writeFileSync(join(enroll, A), staged);
+    expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
+    const { write_files } = Bun.YAML.parse(readFileSync(join(copied, "user-data"), "utf8")) as {
+      write_files: { path: string }[];
+    };
+    return write_files.filter(({ path }) => path.endsWith("agents.sha256"));
+  };
+  expect(files(`${token}\nmake`)).toEqual([]);
+  expect(files(`${token}\n\n${"c".repeat(64)}`)).toEqual([
+    {
+      path: "/etc/paws-runner/agents.sha256",
+      content: `${"c".repeat(64)}\n`,
+      owner: "root:root",
+      permissions: "0644",
+    } as { path: string },
+  ]);
+  writeFileSync(join(enroll, A), `${token}\n\n$(reboot)`);
+  expect(run("prepare", `${A}-7-2-4`).exitCode).not.toBe(0);
+});
+
 test("vm.sh refuses a second unit for the same VM or the same slot", () => {
   const { run, calls } = vmScript([`paws-issue-vm@${A}-3-2-4.service`]);
   expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(2);

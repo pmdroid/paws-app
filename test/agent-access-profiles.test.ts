@@ -15,7 +15,7 @@ import { publishRunnerAnswer } from "../src/runner-answers";
 import { publishRunnerJob, runnerAgentCredentials } from "../src/runner-execution";
 import { RunnerCommandSchema, RunnerPluginAgentTargetSchema } from "../src/runner-protocol";
 import { executeRunnerCommand, runRunnerWorker } from "../src/runner-worker";
-import { installPackage, launchOf, packaged, withReview } from "./agent-package";
+import { installPackage, packaged, withReview } from "./agent-package";
 import { RUNNER_ACCOUNT } from "./runner-account-home";
 import { waitFor } from "./wait-for";
 
@@ -128,7 +128,8 @@ async function turn(
     writeFileSync(join(skills, folder, "SKILL.md"), "Deploy");
   }
   const { review } = options;
-  const target = review ? withReview(packaged(agent, options.args)) : packaged(agent, options.args);
+  const plain = packaged(agent, options.args);
+  const target = review?.tool ? withReview(plain) : plain;
   installPackage(root, target, review?.tool ? reviewTool(root) : undefined);
   if (review) writeFileSync(join(root, "events.txt"), review.events);
   writeFileSync(
@@ -171,7 +172,7 @@ async function turn(
     repository: { id: "fixture/repository", baseSha },
     account: RUNNER_ACCOUNT,
     profile: { agent, model: review ? "review-model" : null },
-    ...(review ? { agentPackage: target, reviewCommand: { base } } : {}),
+    ...(review ? { reviewCommand: { base } } : {}),
     ...(review
       ? {}
       : {
@@ -188,11 +189,6 @@ async function turn(
           ],
           checkpoint: false,
         }),
-    ...(options.package && !review
-      ? {
-          provider: launchOf(target),
-        }
-      : {}),
     prompt: "Implement the issue",
   });
   if (command.type !== "run" && command.type !== "review") throw new Error("Expected agent work");

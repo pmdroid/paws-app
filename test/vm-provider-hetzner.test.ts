@@ -553,6 +553,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     runnerVersion: bootstrapConfig.runnerVersion,
     generation: 1,
     enrollment: { token: "synthetic_enrollment_not_a_secret_00001", expiresAt: now + 600_000 },
+    agentsSha256: "c".repeat(64),
   };
 
   // Why: Skill hooks run scripts from the account homes, and noexec refuses them.
@@ -589,6 +590,15 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     expect(checkDocker).toBeGreaterThan(checkRuntime);
     expect(enroll).toBeGreaterThan(checkDocker);
     expect(data.indexOf('systemctl enable --now "$unit"')).toBeGreaterThan(enroll);
+    const list = data.indexOf(
+      'install -o root -g root -m 0644 "$work/agents.sha256" /etc/paws-runner/agents.sha256',
+    );
+    expect(data).toContain(`printf '%s\\n' ${"c".repeat(64)} > "$work/agents.sha256"`);
+    expect(list).toBeGreaterThan(enroll);
+    expect(list).toBeLessThan(data.indexOf('systemctl enable --now "$unit"'));
+    expect(runnerBootstrap!.render({ ...bootContext, agentsSha256: null })).not.toContain(
+      "agents.sha256",
+    );
     expect(data).not.toMatch(/full-upgrade|fixture-only-token|vsock|ssh.service/);
     expect(data).toContain('--token-file "$work/token"');
     expect(data).toContain('rm -f "$work/token"');
@@ -629,6 +639,9 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
         enrollment: { ...bootContext.enrollment, token: "$()SYNTHETIC_NOT_IN_ERROR" },
       }),
     ).toThrow("approved release or create deadline");
+    expect(() => runnerBootstrap!.render({ ...bootContext, agentsSha256: "$(reboot)" })).toThrow(
+      "approved release or create deadline",
+    );
     expect(w.calls).toEqual([]);
   });
 
@@ -818,7 +831,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     expect(result.stderr).toBe("Paws first boot completed; waiting for runner check-in.\n");
     expect(result.leftovers).toEqual([]);
     expect(result.calls).toContain(
-      "runuser\ndate\ninstall\ndate\ntimeout\npaws-runner\ntimeout\nsystemctl",
+      "runuser\ndate\ninstall\ndate\ntimeout\npaws-runner\ninstall\ntimeout\nsystemctl",
     );
   });
 

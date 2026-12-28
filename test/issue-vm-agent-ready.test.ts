@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,11 +20,12 @@ import {
 } from "../src/db";
 import { setJournalSink } from "../src/journal";
 import { createFakeAgentProvider } from "../src/plugins";
-import type { RunnerInstalledAgent } from "../src/runner-protocol";
+import { readAgentList, type RunnerInstalledAgent } from "../src/runner-protocol";
 import { createRunnerWork, providerProgramPin } from "../src/runner-work";
 import { tempStore } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 import { workspaceSettings } from "./plugin-values";
+import { declaredProgram } from "./agent-package";
 
 const AGENT = "sample-agent";
 
@@ -43,37 +45,24 @@ async function world(agent: string = AGENT) {
     ...provider.definition,
     settings: workspaceSettings(),
   };
-  const pin = {
-    name: "sample-program",
-    version: "2.0.0",
-    integrity: "sha512-" + "a".repeat(86) + "==",
-  };
-  provider.program = {
-    agent: AGENT,
-    id: "sample",
-    version: pin.version,
-    integrity: pin.integrity,
-    nativeVersion: null,
-    packages: [pin],
-    program: {
-      package: pin.name,
-      command: "agent",
-      args: [],
-      limitPhrases: [],
-      restoresSessions: true,
-    },
-  };
-  const { program } = providerProgramPin(provider);
-  const known = [
-    { id: AGENT, label: provider.label, version: "1.0.0", program },
-    ...(agent === AGENT ? [] : [{ id: agent, label: agent, version: "1.0.0" }]),
-  ];
+  const declare = (id: string, version = "2.0.0") => ({
+    ...provider,
+    program: declaredProgram(id, version, true),
+  });
+  // Why: The VM is made for the first agent. The others follow it on the list.
+  const ids = [...new Set([agent, "another-agent", AGENT])];
+  const plugins = new Map(ids.map((id) => [id, declare(id)]));
+  const known = () =>
+    [...plugins].map(([id, plugin]) => ({
+      ...{ id, label: id, version: "1.0.0" },
+      ...providerProgramPin(plugin),
+    }));
   const db = postgresDb(
     opened.db.orm,
-    () => new Map([[AGENT, provider.label]]),
+    () => new Map([AGENT, "another-agent"].map((id) => [id, id])),
     undefined,
     undefined,
-    () => known,
+    known,
   );
   const lines: string[] = [];
   closers.push(setJournalSink((line) => lines.push(line)));
@@ -147,8 +136,7 @@ async function world(agent: string = AGENT) {
   });
   const no = undefined;
   const beat = async (agents: RunnerInstalledAgent[]) =>
-    (await work.heartbeat(runnerId, 1, {}, no, no, no, agents, no, no, no, no, no, no, true))
-      .agents ?? [];
+    (await work.heartbeat(runnerId, 1, {}, no, no, no, agents)).agents;
   return {
     ...{
       vm,
@@ -165,12 +153,13 @@ async function world(agent: string = AGENT) {
       clock,
       lines,
     },
-    target: program!.id,
+    target: providerProgramPin(plugins.get(agent)!).program!.id,
+    update: () => plugins.set(agent, declare(agent, "3.0.0")),
   };
 }
 
-const installed = (target?: string): RunnerInstalledAgent => ({
-  agent: AGENT,
+const installed = (target?: string, agent: string = AGENT): RunnerInstalledAgent => ({
+  agent,
   status: "current",
   version: target ? "2.0.0" : "1.9.0",
   ...(target && { target }),
@@ -201,32 +190,30 @@ test.each([
   ]);
 });
 
-test("a failed download is tried again on the same VM, and the VM starts after it", async () => {
+test("the runner of a VM that is being made gets the VM's own list, and none after that", async () => {
   const w = await world();
-  const sent: { on: boolean; at: number }[] = [];
+  const lists: (string | undefined)[] = [];
   const reasons = new Set<string | null | undefined>();
-  let rows: RunnerInstalledAgent[] = [];
-  await w.start(async () => {
-    const targets = await w.beat(rows);
-    const on = targets.some((target) => target.agent === AGENT);
-    if (sent.at(-1)?.on !== on) sent.push({ on, at: w.clock.t });
-    if (!on) rows = [];
-    else if (sent.length === 1) rows = [failed(w.target)];
-    else rows = [installed(w.target)];
+  await w.start(async (poll) => {
+    if (poll === 2) w.update();
+    const rows = poll === 1 ? [] : [poll < 4 ? failed(w.target) : installed(w.target)];
+    lists.push(await w.beat(rows));
     reasons.add((await w.phase())?.detail);
   });
-  expect(sent.map((one) => one.on)).toEqual([true, false, true]);
-  // Why: The installer reads the request a few seconds after it changes.
-  expect(sent[2]!.at - sent[1]!.at).toBe(30_000);
+  expect(new Set(lists).size).toBe(1);
+  expect(readAgentList(lists[0]!).map(({ agent, version }) => [agent, version])).toEqual([
+    [AGENT, "2.0.0"],
+    ["another-agent", "2.0.0"],
+  ]);
+  const { agentsSha256, state } = await w.vm();
+  expect(createHash("sha256").update(lists[0]!).digest("hex")).toBe(agentsSha256!);
   expect([...reasons]).toEqual([
     "Installing sample-agent 2.0.0",
     "Could not install sample-agent 2.0.0, trying again: the registry didn't answer",
     null,
   ]);
-  expect((await w.vm()).state).toBe("awake");
-  expect((await w.beat([failed(w.target)])).length).toBe(1);
-  w.clock.t += 130_000;
-  expect((await w.beat([failed(w.target)])).length).toBe(1);
+  expect(state).toBe("awake");
+  expect(await w.beat([installed(w.target)])).toBeUndefined();
 });
 
 test("an agent that can't be installed fails the VM at its start limit with the reason", async () => {
@@ -262,17 +249,17 @@ test.each([
 });
 
 test.each(["claude", "codex", "opencode"])(
-  "a new VM starts %s with the copy its runner came with, without installing anything",
+  "a new VM installs %s from its plugin first, before the other agents",
   async (agent) => {
     const w = await world(agent);
-    const own = { agent, version: "0.9.0", status: "current" as const };
-    let polls = 0;
-    await w.report([own]);
-    await w.start(() => polls++);
+    let list: string | undefined;
+    await w.start(async (poll) => {
+      list ??= await w.beat([]);
+      if (poll === 2) await w.report([installed(w.target, agent)]);
+    });
     expect((await w.vm()).state).toBe("awake");
-    expect(polls).toBe(0);
-    expect(w.clock.t).toBe(NOW);
-    expect((await w.beat([own])).map((target) => target.agent)).not.toContain(agent);
+    expect(readAgentList(list!).map((target) => target.agent)[0]).toBe(agent);
+    expect(readAgentList(list!)).toHaveLength(3);
   },
 );
 

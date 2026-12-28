@@ -195,8 +195,7 @@ def configure_image():
     arguments = SimpleNamespace(manifest=str(ROOT / "manifest.json"), artifact=str(ROOT / "artifact.tar"))
     with tempfile.TemporaryDirectory(prefix="paws-debian-") as temporary:
         manifest, artifact, fingerprint = installer.release.verify_release(arguments, pathlib.Path(temporary))
-        _, agents = installer.install(manifest, artifact, fingerprint, offline=True, prepare=lambda: installer.prepare_agents(artifact))
-        installer.finish_agents(agents)
+        installer.install(manifest, artifact, fingerprint, offline=True)
     installer.release.command(["/usr/bin/systemctl", "--root=/", "enable", "paws-runner-packages.path", "paws-runner-agents.path"])
     installer.write_atomic(installer.STATE / "image-installed", b"", 0o600)
 
@@ -231,12 +230,10 @@ def configure():
             return
         if not RESTART.exists():
             installer.write_atomic(RESTART, json.dumps(active_services()).encode(), 0o600)
-        # Invariant: A failed preparation must leave the running release and its agents untouched.
-        installed, agents = installer.install(manifest, artifact, fingerprint, reinstall=True, prepare=lambda: installer.prepare_agents(artifact), journal=journal, defer=defer)
+        installed = installer.install(manifest, artifact, fingerprint, reinstall=True, journal=journal, defer=defer)
         if installed.get("pending"):
             print(json.dumps(installed))
             return
-        installed["agents"] = installer.finish_agents(agents)
         # Why: Before the runner starts again, so it comes back without a docker group membership Paws removed.
         installed["docker"] = installer.configure_docker_access(docker)
         installed["linger"] = installer.configure_agent_linger()

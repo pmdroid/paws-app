@@ -11,6 +11,12 @@ export function evidenceModel(
   if (identity?.provider.trim().toLowerCase() === "openrouter") return null;
   return identity?.model ?? requested ?? null;
 }
+export {
+  AGENT_LOCKFILE_LIMIT,
+  lockedVersion,
+  readAgentLockfile,
+  type LockedPackage,
+} from "./agent-lockfile";
 export type { IssueBrief, WorkBrief } from "./brief";
 export { fixesLine, publishedPullRequestBody, pullRequestBody } from "./change-text";
 export { isIssueKey, isClosingLine, LINEAR_PROVIDER, type IssueRef } from "./identity";

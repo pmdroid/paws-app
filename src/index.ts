@@ -1498,8 +1498,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       plugin,
       bootstrap: () => issueVmBootstrap(id),
       agents: () => {
-        const names = agentPlugins?.list().map((agent) => agent.name) ?? [];
-        return agentRequestFile(agentPrograms, names);
+        return agentRequestFile(installedAgents());
       },
       readToken: () => readVmProviderToken(paths.home, id),
       enabled: () => issueVmProviders().includes(id),

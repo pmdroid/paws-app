@@ -8,13 +8,12 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agents } from "../deploy/linux/agents.json";
 import { agentAccessProfile } from "../src/acp";
 import { runnerAccessFiles } from "../src/agent-auth";
 import { fakeCodexOAuth, fakeGoogleOAuth, fakeOpencodeConsole } from "../src/agent-auth/fake";
 import { startInstalledPlugins } from "../src/plugin-packages";
 import { agentSignIn, type AgentProvider } from "../src/plugins";
-import { RunnerPluginAgentTargetSchema } from "../src/runner-protocol";
+import { agentTarget } from "../src/runner-protocol";
 import { runAgentProviderContract } from "./agent-provider-contract";
 import { installPackagedPlugin, packagedPlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
@@ -41,28 +40,16 @@ for (const [agent, load, bundled] of [
     expect(
       await runAgentProviderContract({ ...provider, runnerIntegrationId: agent }, true),
     ).toMatchObject({ restoresSessions: true });
-    const implementation = {
-      ...{ kind: "package", package: `@pmdroid/paws-plugin-${agent}` },
-      version: provider.definition.implementationVersion,
-      sha256: "a".repeat(64),
-    };
-    const target = RunnerPluginAgentTargetSchema.parse({ ...provider.program, implementation });
+    const target = agentTarget(provider.program);
     expect(target.agent).toBe(agent);
     expect(target.program.args).toEqual([...agentAccessProfile(agent)!.args]);
     // Why: OpenCode reviews over ACP and has no review tool.
-    expect(Object.keys(target.review ?? {})).toEqual(
-      agent === "opencode" ? [] : ["linux-x64", "linux-arm64"],
-    );
-    const { package: name, packages } = agents[agent];
-    const native = {
-      claude: "@anthropic-ai/claude-agent-sdk",
-      codex: "@openai/codex",
-      opencode: name,
-    };
-    // Security: The installer checks only listed packages, so every build of the agent must be listed.
-    for (const pin of packages)
-      if (pin.name === name || pin.name.startsWith(native[agent]))
-        expect(target.packages.map((listed) => listed.name)).toContain(pin.name);
+    expect(target.review === undefined).toBe(agent === "opencode");
+    const { lockfile } = target;
+    const sha512 = /sha512-([A-Za-z0-9+/])/.exec(lockfile)!;
+    const other = sha512[1] === "A" ? "B" : "A";
+    const changed = lockfile.replace(sha512[0], `sha512-${other}`);
+    expect(agentTarget({ ...provider.program, lockfile: changed }).id).not.toBe(target.id);
     expect(provider.signIns.map(({ id }) => id)).toEqual(bundled.signIns.map(({ id }) => id));
     expect(provider.defaultSignIn).toEqual(bundled.defaultSignIn);
   });
@@ -224,7 +211,7 @@ test("the three installed packages start with Paws", async () => {
     for (const agent of ["claude", "codex", "opencode"])
       expect(started.starts.get(`@pmdroid/paws-plugin-${agent}`)).toEqual([
         {
-          version: "1.1.0",
+          version: "1.2.0",
           sha256: expect.any(String),
           problem: null,
           kind: "agent-provider",

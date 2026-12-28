@@ -40,16 +40,9 @@ test("an account keeps working on its runner after its agent plugin is updated",
   expect(() => open(undefined)).toThrow("belongs to another account");
 });
 
-test("an updated plugin starts only its installed program", () => {
+test("a job for an updated plugin starts whatever version its runner installed", () => {
   const now = 1_000;
-  const { implementation: _implementation, ...base } = packaged("sample-agent");
-  const version = "2.0.0";
-  const target = {
-    ...base,
-    version,
-    packages: [{ ...base.packages[0]!, version }],
-  };
-  const { implementation: _package, ...provider } = launchOf(target as ReturnType<typeof packaged>);
+  const provider = { ...launchOf(packaged("sample-agent")), implementationVersion: "2.0.0" };
   const envelope = runnerCommandEnvelope(
     RunnerCommandSchema.parse({
       id: "command-1",
@@ -69,7 +62,7 @@ test("an updated plugin starts only its installed program", () => {
       prompt: "Work",
     }),
   );
-  const verify = (held: ProviderCapability, installed: string) =>
+  const verify = (installed?: string) =>
     checkRunnerCommand(
       {
         ...envelope,
@@ -80,16 +73,16 @@ test("an updated plugin starts only its installed program", () => {
         workspaceId: "acme",
         now,
         providerBindings: [
-          { bindingId: RUNNER_ACCOUNT.bindingId, agent: "sample-agent", provider: held },
+          { bindingId: RUNNER_ACCOUNT.bindingId, agent: "sample-agent", provider: plugin("1.0.0") },
         ],
-        installedPrograms: [
-          { agent: "sample-agent", version: installed, status: "current", target: target.id },
-        ],
+        installedPrograms: installed
+          ? [{ agent: "sample-agent", version: installed, status: "current" }]
+          : [],
         claimCommand: () => true,
       },
     );
-  expect(verify(plugin("1.0.0"), version)).toMatchObject({ ok: true });
-  expect(verify(plugin("1.0.0"), "1.0.0")).toEqual({ ok: false, reason: "unknown_agent" });
+  for (const installed of ["1.0.0", "2.0.0"]) expect(verify(installed)).toMatchObject({ ok: true });
+  expect(verify()).toEqual({ ok: false, reason: "unknown_agent" });
 });
 
 test("a built-in integration and another package stay separate", () => {

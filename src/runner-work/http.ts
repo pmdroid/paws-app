@@ -88,7 +88,6 @@ export function createRunnerWorkHttp(
       if (path === "/v1/commands" && request.method === "GET")
         return jsonResponse({
           commands: await work.commands(runnerId, {
-            pluginPrograms: searchParams.get("pluginPrograms") === "1",
             providerLaunch: searchParams.get("providerLaunch") === "1",
             closeoutStopLimits: searchParams.get("closeoutStopLimits") === "1",
             testRetries: searchParams.get("testRetries") === "1",
@@ -134,7 +133,6 @@ export function createRunnerWorkHttp(
             liveAfter,
             accounts,
             conversationConcurrency,
-            searchParams.get("pluginPrograms") === "1",
           ),
         );
       }

@@ -17,6 +17,7 @@ import {
   type RunnerJob,
 } from "../src/runner-execution";
 import { executeRunnerCommand, runRunnerWorker } from "../src/runner-worker";
+import { installPackage, packaged } from "./agent-package";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
 const roots: string[] = [];
@@ -129,6 +130,7 @@ test("the worker refuses a missing delivered login and preserves a leftover Clau
     mkdirSync(path, { mode });
     chmodSync(path, mode);
   }
+  installPackage(root, packaged("claude"));
   const accountHome = signInRunnerAccount(home, "claude");
   const leftover = join(accountHome, ".claude/.credentials.json");
   const login = '{"claudeAiOauth":{"accessToken":"fixture"}}';
@@ -153,6 +155,7 @@ test("the worker refuses a missing delivered login and preserves a leftover Clau
     results,
     home,
     workRoot: join(root, "work"),
+    pluginInstallation: { base: join(root, "opt"), status: join(root, "status.json") },
   });
   expect(result).toMatchObject({
     run: {
