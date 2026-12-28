@@ -1,5 +1,6 @@
 import { RUNNER_LEASE_GRACE_MS, RUNNER_LEASE_MS } from "./commands";
-import type { RunnerVersion } from "./versions";
+
+export type RunnerVersion = readonly [major: number, minor: number, patch: number];
 
 export const PAWS_ALIVE_INTERVAL_MS = 15_000;
 

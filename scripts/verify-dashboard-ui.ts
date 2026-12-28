@@ -1762,7 +1762,7 @@ async function verifyDashboard() {
             {
               machine: "runner-2",
               name: "old-box",
-              state: "unsupported",
+              state: "missing",
               online: true,
               reporting: false,
               ageMs: null,
@@ -1773,7 +1773,7 @@ async function verifyDashboard() {
       }),
     );
     await admin.reload();
-    await expect(admin.getByText("Update the runner to see disk use")).toBeVisible();
+    await expect(admin.getByText("Not scanned yet.")).toBeVisible();
     await expect(admin.getByText("/tmp (memory) is 88% full")).toBeVisible();
     await admin.getByRole("heading", { name: "Disk use" }).scrollIntoViewIfNeeded();
     await admin.getByText("By category", { exact: true }).click();

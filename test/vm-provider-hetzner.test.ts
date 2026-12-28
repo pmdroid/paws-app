@@ -23,19 +23,18 @@ import {
   updateSettingSteps,
   vmAllocationForUpdateSteps,
 } from "../src/db";
-import { createIssueVmSweep, recordIssueVmSteps } from "../src/issue-vm";
+import { createIssueVmSweep, createNewVmRunnerRelease, recordIssueVmSteps } from "../src/issue-vm";
 import { createCloudIssueVmDrivers } from "../src/issue-vm/cloud";
 import { vmSetupKey } from "../src/issue-vm/plugin-setup";
 import { startInstalledPlugins, takeInstalledVms } from "../src/plugin-packages";
 import type { SetupVmPlugin } from "../src/plugins";
 import { createHetznerVmPlugin as sourceHetzner } from "../packages/plugin-hetzner/src/plugin";
-import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { workspaceId, workspaceTokenHash } from "../src/workspace";
 import { hetznerHost } from "./hetzner-setup";
 import { packagedPlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 import { pluginPage } from "./plugin-page";
-import { seed } from "./pglite-fixtures";
+import { CURRENT_RUNNER_RELEASE, seed } from "./pglite-fixtures";
 import { workspaceWithRunners } from "./runner-slot-fixture";
 
 const vm = "paws-vm-hetzner-fixture";
@@ -987,7 +986,7 @@ afterEach(async () => {
 });
 
 const asBuilt = (code: string) => code;
-const runnerVersion = MINIMUM_RUNNER_VERSION.join(".");
+const runnerVersion = CURRENT_RUNNER_RELEASE;
 const savedSetup = JSON.stringify({
   installationId: "paws-0123456789abcdef",
   serverType: "cpx22",
@@ -1047,7 +1046,11 @@ async function switching(
   closers.push(() => spy.mockRestore());
 
   const source = { PAWS_HETZNER_ISSUE_VM: operatorProfile };
-  const host = hetznerHost(db, { home, runnerVersion, source });
+  const runnerRelease = createNewVmRunnerRelease({
+    installed: runnerVersion,
+    latest: async () => runnerVersion,
+  });
+  const host = hetznerHost(db, { home, runnerRelease, source });
   if (fail.token === undefined) await host("hetzner").setup!.saveKey("fixture-only-token");
   const install = async (change: (code: string) => string = asBuilt) => {
     const dist = join(import.meta.dir, "../packages/plugin-hetzner/dist");

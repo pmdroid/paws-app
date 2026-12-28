@@ -16,7 +16,7 @@ import { RunnerCommandEnvelopeSchema } from "../src/runner-protocol";
 import { tempHome } from "./helpers";
 import { inferenceModels, TEST_INFERENCE } from "./inference-catalogue";
 import { ownAgents } from "./plugin-sources";
-import { seed, signInFixtureRunner, CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
+import { seed, signInFixtureRunner } from "./pglite-fixtures";
 import { runnerWorkFixture } from "./runner-work-fixture";
 
 test("assignment and redelivery recheck the admitted program, workspace and account", async () => {
@@ -100,16 +100,6 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
     // Why: A job names the agent and no version, so an update of the plugin changes nothing.
     agents = [{ ...row, version: "1.1.0" }];
     expect(await receive()).toHaveLength(1);
-    const host = (runnerVersion: string) =>
-      seed(db, (q) =>
-        q.orm
-          .update(q.t.runnerHostStatus)
-          .set({ runnerVersion })
-          .where(eq(q.t.runnerHostStatus.runnerId, runnerId)),
-      );
-    await host("0.0.1");
-    expect(await receive()).toEqual([]);
-    await host(CURRENT_RUNNER_RELEASE);
     const enable = (enabled: number) =>
       seed(db, (q) =>
         q.orm.update(q.t.agentAccount).set({ enabled }).where(eq(q.t.agentAccount.id, accountId)),
