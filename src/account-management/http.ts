@@ -1,4 +1,4 @@
-import { isRoutedAccount, SUPPORTED_AGENTS } from "../core";
+import { SUPPORTED_AGENTS, isRoutedAccount, isSupportedAgent } from "../core";
 import { z } from "zod";
 import {
   AgentAccountError,
@@ -33,7 +33,6 @@ import {
 } from "../credentials";
 import {
   InferenceRouteSchema,
-  legacyAgent,
   RunnerAgentIdSchema,
   type RunnerAgentSignIn,
 } from "../runner-protocol";
@@ -59,7 +58,7 @@ const TokenHealth = z.object({
   health: z.enum(["healthy", "expiring"]),
   expiresAt: z.int().nonnegative(),
 });
-const Agent = z.union([builtins, RunnerAgentIdSchema.refine((id) => !legacyAgent(id))]);
+const Agent = z.union([builtins, RunnerAgentIdSchema.refine((id) => !isSupportedAgent(id))]);
 const PLUGIN_ACTIONS = new Set(["api-key", "credential", "device", "enabled", "token"]);
 type PluginSignIns = { keyVendor?: string; signIn?: "device" | "token"; tokenHelp?: string };
 const Rename = z.strictObject({ label: z.string().trim().min(1).max(80) });
@@ -118,7 +117,7 @@ export function createAccountManagement(
   const browsers = browserSignIns(providers);
   const own = (id: string) => providers.find(({ definition }) => definition.name === id);
   const resolve = (id: string) => {
-    const plugin = legacyAgent(id) ? undefined : options.plugins?.(id);
+    const plugin = isSupportedAgent(id) ? undefined : options.plugins?.(id);
     const provider = plugin ? guardedProvider(plugin) : own(id);
     if (!provider)
       throw new PluginSignInError(
@@ -154,7 +153,7 @@ export function createAccountManagement(
     const belongsToMember = (account: { ownerUserId: string | null }) =>
       account.ownerUserId === userId;
     const agentName = (id: string) =>
-      legacyAgent(id)
+      isSupportedAgent(id)
         ? Promise.resolve(resolve(id).label)
         : store.run(function* (q) {
             yield* [];
@@ -193,7 +192,7 @@ export function createAccountManagement(
             "not-your-account",
             "Agent account belongs to another member",
           );
-        if (!legacyAgent(account.agent) && (action || method !== "DELETE")) {
+        if (!isSupportedAgent(account.agent) && (action || method !== "DELETE")) {
           await requireInstalled(account.agent);
           if (action && !PLUGIN_ACTIONS.has(action))
             throw new AgentAccountError("removed", "This agent doesn't support that sign-in.");
@@ -226,7 +225,7 @@ export function createAccountManagement(
               ...account,
               usage: { limits: [], observedAt: now(), unavailable: "Agent not installed" },
             });
-            const installed = () => legacyAgent(agent) || q.agentProviders?.()?.has(agent);
+            const installed = () => isSupportedAgent(agent) || q.agentProviders?.()?.has(agent);
             if (!installed()) return unavailable();
             if (!account.credential || !options.secretsDir || !account.enabled) return account;
             const stored = yield* readAgentCredentialSteps(q, options.secretsDir, id, true);
@@ -253,7 +252,7 @@ export function createAccountManagement(
             const methods = provider.signIns.filter((m) => m.billing === auth);
             const methodId =
               live.signInMethod ??
-              (legacyAgent(agent)
+              (isSupportedAgent(agent)
                 ? legacySignInMethod(agent, files)
                 : methods.length === 1
                   ? methods[0]?.id
@@ -276,7 +275,7 @@ export function createAccountManagement(
               if (
                 signIn.kind === "browser" &&
                 account.signIn?.id === signIn.id &&
-                legacyAgent(agent)
+                isSupportedAgent(agent)
               ) {
                 const email = signIn.accountName?.(credential);
                 return email ? { ...account, email } : account;
@@ -296,7 +295,7 @@ export function createAccountManagement(
           const installed = q.agentProviders?.();
           const ids = new Set(
             [...(installed?.keys() ?? []), ...accounts.map((a) => a.agent)].filter(
-              (id) => !legacyAgent(id),
+              (id) => !isSupportedAgent(id),
             ),
           );
           const plugins = Array.from(ids, (id) => ({
@@ -347,7 +346,7 @@ export function createAccountManagement(
       if (!order && !accountId && method === "POST") {
         const input = Create.parse(await request.json());
         const name = await requireInstalled(input.agent);
-        if (!legacyAgent(input.agent)) {
+        if (!isSupportedAgent(input.agent)) {
           const { keyVendor, signIn } = pluginSignIns(input.agent);
           if (!keyVendor && !signIn)
             throw new AgentAccountError("invalid", `${name} doesn't use member accounts.`);

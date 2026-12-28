@@ -14,6 +14,10 @@ export type AgentProfiles = {
   implementer: AgentProfile;
   reviewer: AgentProfile;
 };
+export function defaultAgentProfile(role: "implementer" | "reviewer"): AgentProfile {
+  return { agent: role === "reviewer" ? "codex" : "claude", model: null };
+}
+
 export type AgentPresets = Record<string, AgentProfiles>;
 
 const modelSchema = z

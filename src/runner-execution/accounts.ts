@@ -24,31 +24,44 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
+import { agentRunner, runnerAgents, signInFiles, type AgentRunnerSide } from "../plugins";
 import {
+  API_KEY_FILE,
   externalProvider,
   PROVIDER_ACCESS_FILE,
   ROUTED_TURN_FOLDER,
   providerAccess,
   type ProviderAccessPolicy,
-  RUNNER_CODING_AGENTS,
   ProviderCapabilitySchema,
   sameProvider,
   type ProviderCapability,
   type RunnerAccountCapability,
   RunnerAccountSchema,
-  runnerAccountAgentUnsupported,
   runnerCommandAccount,
   type RunnerCommand,
   type RunnerAccount,
   type RunnerAgentCredentialStore,
-  type RunnerCodingAgent,
+  RunnerAgentIdSchema,
 } from "../runner-protocol";
-import { claudeCredentials, runnerCredentialProfile } from "./credential-profiles";
+import { runnerCredentialProfile } from "./credential-profiles";
 import { ExecutionIdSchema } from "./jobs";
 import { listExecutionProcesses, startTime } from "./processes";
 
 export const RUNNER_ACCOUNT_HOMES = ".paws-accounts";
-export const OPENCODE_EXECUTION_PREFIX = ".opencode-";
+
+const sides = new Map<string, AgentRunnerSide>(runnerAgents.map((id) => [id, agentRunner(id)]));
+const each = (folders: (side: AgentRunnerSide) => readonly string[]) => [
+  ...new Set([...sides.values()].flatMap(folders)),
+];
+
+/* Why: An agent with a database gets a folder of its own for every turn. */
+export const executionPrefix = (agent: string) => `.${agent}-`;
+const executionPrefixes = [...sides].flatMap(([id, side]) =>
+  side.database ? [executionPrefix(id)] : [],
+);
+const turnPrefix = (agent: string) => `.paws-${agent}-`;
+const turnAgents = [...sides].flatMap(([id, side]) => (side.access.turnHome ? [id] : []));
+
 const MANIFEST = "account.json";
 const ACTIVE = ".paws-active";
 const PUBLISHING = ".paws-publishing";
@@ -56,30 +69,22 @@ const ADMISSION_MS = 60_000;
 export const ISSUE_VM_MARKER = "/etc/paws-runner/issue-vm";
 const CACHES = ".paws-account-caches";
 const STATE = ".paws-account-state";
-const DISK_FOLDERS = [
-  ".claude/projects",
-  ".claude/todos",
-  ".claude/shell-snapshots",
-  ".codex/sessions",
-  ".codex/log",
-] as const;
+const DISK_FOLDERS = each((side) => side.diskFolders);
 const TMPFS_MAGIC = 0x01021994;
 
 const HOME_FOLDERS = [
-  ".claude",
-  ".codex",
-  ".codex/sessions",
+  ...each((side) => side.homeFolders),
   ".config",
   ".local",
   ".local/share",
   ".local/state",
   ".cache",
-] as const;
+];
 
 const ManifestSchema = z.strictObject({
   bindingId: RunnerAccountSchema.shape.bindingId,
   accountId: RunnerAccountSchema.shape.accountId,
-  agent: z.enum(RUNNER_CODING_AGENTS),
+  agent: RunnerAgentIdSchema,
   provider: ProviderCapabilitySchema.optional(),
 });
 const ScopeSchema = z.string().regex(/^[a-f0-9]{16}$/);
@@ -102,8 +107,12 @@ export class RunnerAccountHomeError extends Error {
 }
 
 // Security: Only the local worker resolves an integration. The credential relay must never treat a provider as its underlying agent.
-function providerHomeAgent(provider: ProviderCapability): RunnerCodingAgent {
-  return provider.providerId === claudeCredentials.id ? claudeCredentials.id : "codex";
+function providerHomeAgent(provider: ProviderCapability): string {
+  if (sides.has(provider.providerId))
+    throw new RunnerAccountHomeError("Provider integration mismatch");
+  return provider.runnerIntegrationId === "plugin"
+    ? provider.providerId
+    : provider.runnerIntegrationId;
 }
 export function executionAccount(command: RunnerCommand) {
   const provider = externalProvider(command);
@@ -119,7 +128,7 @@ export function runnerAccountHome(agentHome: string, account: RunnerAccount): st
 export function openRunnerAccountHome(
   agentHome: string,
   account: RunnerAccount,
-  agent: RunnerCodingAgent,
+  agent: string,
   options: {
     provider?: ProviderCapability;
     signIn?: boolean;
@@ -127,8 +136,8 @@ export function openRunnerAccountHome(
   } = {},
 ): string {
   const { accountId, bindingId } = RunnerAccountSchema.parse(account);
-  const unsupported = runnerAccountAgentUnsupported(agent);
-  if (unsupported) throw new RunnerAccountHomeError(unsupported);
+  if (!options.provider && !sides.has(agent))
+    throw new RunnerAccountHomeError("This agent has no isolated account support on runners");
   if (!isAbsolute(agentHome)) throw new RunnerAccountHomeError("Runner agent home is invalid");
   privateDirectory(agentHome, false);
   const root = join(agentHome, RUNNER_ACCOUNT_HOMES);
@@ -141,7 +150,7 @@ export function openRunnerAccountHome(
   } else if (
     manifest.bindingId !== bindingId ||
     manifest.accountId !== accountId ||
-    manifest.agent !== agent ||
+    (!options.provider && manifest.agent !== agent) ||
     !sameProvider(options.provider, manifest.provider)
   )
     throw new RunnerAccountHomeError("Agent account binding belongs to another account");
@@ -154,7 +163,7 @@ export function openRunnerAccountHome(
 export function markRunnerAccountSignedIn(
   home: string,
   account: RunnerAccount,
-  agent: RunnerCodingAgent,
+  agent: string,
   provider?: ProviderCapability,
 ): void {
   const { accountId, bindingId } = RunnerAccountSchema.parse(account);
@@ -166,7 +175,7 @@ export function markRunnerAccountSignedIn(
     if (
       !sameProvider(current.provider, provider) ||
       current.accountId !== manifest.accountId ||
-      current.agent !== manifest.agent
+      (!provider && current.agent !== manifest.agent)
     )
       throw new RunnerAccountHomeError("Agent account binding belongs to another account");
     return;
@@ -178,8 +187,8 @@ const CREDENTIAL_LIMIT = 196_608;
 const KEY_FOLDER = ".paws";
 const SIGN_IN_FILES = [
   PROVIDER_ACCESS_FILE,
-  ...new Set(RUNNER_CODING_AGENTS.flatMap((agent) => runnerCredentialProfile(agent).files)),
-].filter((path) => path !== claudeCredentials.state);
+  ...each((side) => signInFiles(side).filter((path) => path !== side.signIn.state)),
+];
 
 export function onTmpfs(path: string): boolean {
   return Number(statfsSync(path).type) === TMPFS_MAGIC;
@@ -243,7 +252,7 @@ function linkToDisk(home: string, folder: string, target: string, idle: boolean)
 function movedToDisk(home: string, folder: string): boolean {
   const link = join(home, folder);
   return (
-    (DISK_FOLDERS as readonly string[]).includes(folder) &&
+    DISK_FOLDERS.includes(folder) &&
     lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink() === true &&
     readlinkSync(link) === join(dirname(dirname(home)), STATE, basename(home), folder)
   );
@@ -266,13 +275,14 @@ export function runnerSignInsLeft(agentHome: string) {
     withCredentialPath(path + "/.", (dir) => readdirSync(dir, { withFileTypes: true })) ?? [];
   const left: string[] = [];
   for (const entry of entries(root)) {
-    if (entry.name.startsWith(OPENCODE_EXECUTION_PREFIX) || !entry.isDirectory()) {
+    if (executionPrefixes.some((prefix) => entry.name.startsWith(prefix)) || !entry.isDirectory()) {
       left.push(entry.name);
       continue;
     }
     const home = join(root, entry.name);
     for (const { name } of entries(home)) {
-      if (name.startsWith(".paws-codex-")) left.push(entry.name + "/" + name);
+      if (turnAgents.some((agent) => name.startsWith(turnPrefix(agent))))
+        left.push(entry.name + "/" + name);
     }
     for (const name of turnKeys(home)) left.push(`${entry.name}/${KEY_FOLDER}/${name}`);
     for (const path of SIGN_IN_FILES) {
@@ -326,14 +336,14 @@ export function runnerAgentCredentials(
     },
     write(account, agent, written, replace = false) {
       const selected = runnerCredentialProfile(agent);
-      const { profile, modes } = selected;
-      if (tmpfs && profile.id === "opencode") {
+      const { modes, setupToken, state } = selected;
+      if (tmpfs && sides.get(agent)?.database) {
         const root = join(agentHome, RUNNER_ACCOUNT_HOMES);
         if (!onTmpfs(existsSync(root) ? root : agentHome))
-          throw new RunnerAccountHomeError("OpenCode requires a tmpfs account root");
+          throw new RunnerAccountHomeError(`${selected.label} requires a tmpfs account root`);
       }
       const paths = selected.validate(written);
-      const key = written.find((file) => file.path === profile.key);
+      const key = written.find((file) => file.path === API_KEY_FILE);
       if (account.route || key) {
         const invalid = new RunnerAccountHomeError("Agent sign-in is unsafe");
         if (!key) throw invalid;
@@ -361,8 +371,7 @@ export function runnerAgentCredentials(
         throw new RunnerAccountHomeError("Agent sign-ins on an issue VM need a tmpfs account root");
       markRunnerAccountSignedIn(home, account, agent);
       const busy = activeExecutions(home).length > 0;
-      const claude = profile.id === claudeCredentials.id ? profile : undefined;
-      const oauth = claude && paths.has(claude.oauth);
+      const token = setupToken !== null && paths.has(setupToken);
       const incoming = modes.find((path) => paths.has(path));
       if (
         incoming &&
@@ -370,13 +379,13 @@ export function runnerAgentCredentials(
       )
         throw new RunnerAccountHomeError("Agent sign-in is unsafe");
       for (const file of written) {
-        if (oauth && (file.path === claude.stored || file.path === claude.key)) continue;
+        if (token && file.path !== setupToken && modes.includes(file.path)) continue;
         const target = join(home, file.path);
         let folder = home;
         for (const part of relative(home, dirname(target)).split(sep).filter(Boolean))
           privateDirectory((folder = join(folder, part)), true);
         if (
-          ((busy && !replace && file.path !== claude?.oauth) || file.path === claude?.state) &&
+          ((busy && !replace && file.path !== setupToken) || file.path === state) &&
           present(target)
         )
           continue;
@@ -390,10 +399,10 @@ export function runnerAgentCredentials(
     busy: (account) => activeExecutions(runnerAccountHome(agentHome, account)).length > 0,
     remove(account, agent) {
       const home = runnerAccountHome(agentHome, account);
-      if (agent === "codex" && !activeExecutions(home).length) retireCodexTurns(home);
-      for (const path of runnerCredentialProfile(agent).files)
-        if (path !== claudeCredentials.state) removeSignInFile(home, path);
-      if (agent === "opencode" && !activeExecutions(home).length) removeTurnKeys(home);
+      if (!activeExecutions(home).length) retireTurns(home, agent);
+      const { files, state } = runnerCredentialProfile(agent);
+      for (const path of files) if (path !== state) removeSignInFile(home, path);
+      if (!activeExecutions(home).length) removeTurnKeys(home);
     },
     /* Why: A runner that restarts no longer knows which turns had a sign-in. */
     removeIdle(keep) {
@@ -406,7 +415,7 @@ export function runnerAgentCredentials(
         try {
           if (activeExecutions(home).length) continue;
           for (const path of SIGN_IN_FILES) removeSignInFile(home, path);
-          retireCodexTurns(home);
+          for (const agent of turnAgents) retireTurns(home, agent);
           removeTurnKeys(home);
         } catch (error) {
           journalCaught(error, "accounts.removeIdle", null);
@@ -430,15 +439,12 @@ function removeTurnKeys(home: string): void {
 }
 
 /* Invariant: Turns of one account share its files. The last one removes them. */
-export function removeRunnerSignIn(
-  home: string,
-  agent: RunnerCodingAgent,
-  executionId: string,
-): void {
+export function removeRunnerSignIn(home: string, agent: string, executionId: string): void {
   if (activeExecutions(home, executionId).length > 0) return;
   const removed = new Map<string, Buffer>();
-  for (const path of runnerCredentialProfile(agent).files) {
-    if (path === claudeCredentials.state) continue;
+  const { files, state } = runnerCredentialProfile(agent);
+  for (const path of files) {
+    if (path === state) continue;
     const target = join(home, path);
     let data: Buffer | null = null;
     try {
@@ -577,7 +583,7 @@ export function runnerAccountBindings(agentHome: string): RunnerAccountCapabilit
       const home = join(root, name);
       privateDirectory(home, false);
       const manifest = readManifest(home, false);
-      if (manifest?.bindingId === name && !runnerAccountAgentUnsupported(manifest.agent))
+      if (manifest?.bindingId === name && (manifest.provider || sides.has(manifest.agent)))
         held.push(
           manifest.provider
             ? { bindingId: name, agent: manifest.provider.providerId, provider: manifest.provider }
@@ -835,15 +841,15 @@ function writePrivateFile(path: string, text: string | Buffer): void {
   if (!lstatSync(path).isFile()) throw new RunnerAccountHomeError("Agent account file is unsafe");
 }
 
-function codexTurnLocation(home: string) {
+function turnLocation(home: string, agent: string) {
   const parent = onTmpfs(home) ? home : "/dev/shm";
-  const prefix = ".paws-codex-" + createHash("sha256").update(home).digest("hex") + "-";
+  const prefix = turnPrefix(agent) + createHash("sha256").update(home).digest("hex") + "-";
   return { parent, prefix };
 }
 
-function retireCodexTurns(home: string) {
-  if (!present(home)) return;
-  const { parent, prefix } = codexTurnLocation(home);
+function retireTurns(home: string, agent: string) {
+  if (!turnAgents.includes(agent) || !present(home)) return;
+  const { parent, prefix } = turnLocation(home, agent);
   withCredentialPath(parent + "/.", (dir) => {
     for (const name of readdirSync(dir)) {
       if (
@@ -860,14 +866,22 @@ function retireCodexTurns(home: string) {
 }
 
 // Security: An atomic CLI write replaces the auth link itself. Keep replacements off the checkout and disk.
-export function codexAccountTurn(home: string, executionId: string, recovery = false) {
-  const path = ".codex/auth.json";
+export function agentAccountTurn(
+  home: string,
+  agent: string,
+  executionId: string,
+  recovery = false,
+) {
+  const side = sides.get(agent);
+  if (!side?.access.turnHome || !side.access.homeVariable)
+    throw new RunnerAccountHomeError("This agent has no home folder for one turn");
+  const path = side.signIn.stored;
   const source = join(home, path);
-  const { parent, prefix } = codexTurnLocation(home);
-  const invalid = new RunnerAccountHomeError("Cannot verify the Codex turn sign-in");
+  const { parent, prefix } = turnLocation(home, agent);
+  const invalid = new RunnerAccountHomeError(`Cannot verify the ${side.label} turn sign-in`);
   if (!onTmpfs(parent)) throw invalid;
   const root = join(parent, prefix + ExecutionIdSchema.parse(executionId));
-  const turnDirectory = join(root, ".codex");
+  const turnDirectory = join(root, side.access.homeVariable.folder);
   const target = join(root, path);
   const check = (entry: string) => {
     const info = lstatSync(entry);

@@ -1,3 +1,4 @@
+import { agentRunner } from "../plugins";
 import { journalCaught } from "../journal";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -16,7 +17,6 @@ import {
 import { dirname, join } from "node:path";
 import {
   RUNNER_SKILL_BUNDLE_LIMIT,
-  RUNNER_SKILL_FOLDERS,
   RunnerSkillManifestSchema,
   runnerSkillPath,
   tarModes,
@@ -151,11 +151,14 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
       ownedDirectory(staging, name);
       try {
         for (const skill of state.desired)
-          for (const agent of skill.agents)
-            copyTree(
-              bundlePath(skill.sha256),
-              join(ownedDirectory(staging, `${name}/${RUNNER_SKILL_FOLDERS[agent]}`), skill.name),
-            );
+          for (const agent of skill.agents) {
+            const folder = agentRunner(agent)?.skillFolder;
+            if (folder)
+              copyTree(
+                bundlePath(skill.sha256),
+                join(ownedDirectory(staging, `${name}/${folder}`), skill.name),
+              );
+          }
         renameSync(join(staging, name), target);
       } finally {
         rmSync(join(staging, name), { recursive: true, force: true });

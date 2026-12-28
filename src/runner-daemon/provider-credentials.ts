@@ -1,8 +1,8 @@
 import { journalCaught } from "../journal";
+import { accessCredentialExpiry } from "../plugins";
 import {
   SIGN_IN_REFUSED,
   SIGN_IN_RETRY,
-  accessCredentialExpiry,
   externalProvider,
   RunnerAgentCredentialFilesSchema,
   RunnerCredentialRefreshReplySchema,

@@ -70,7 +70,7 @@ test("the agent inherits the worker's local DOCKER_HOST and never a remote one",
         seen.push(env.DOCKER_HOST);
         return { exitCode: 0, stdout: "Logged in", stderr: "" };
       },
-      codexRateLimits: async () => ({ rateLimits: {} }),
+      rateLimits: async () => ({ rateLimits: {} }),
     });
   }
   expect(seen).toEqual(["unix:///run/paws-agent-docker/docker.sock", undefined]);

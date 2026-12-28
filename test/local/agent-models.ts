@@ -1,4 +1,4 @@
-import { requireRunnerAgent } from "../../src/runner-protocol";
+import { runnerAgentRules } from "../../src/plugins";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -158,6 +158,7 @@ export async function probeAgentModels(
     );
     const envelope = row!.envelope as { payload: string };
     const verified = checkRunnerCommand(envelope, {
+      agentRules: runnerAgentRules,
       allowedRepositories: [],
       accountBindings: new Set([named.bindingId]),
       claimCommand: () => true,
@@ -186,7 +187,7 @@ export async function probeAgentModels(
     );
     const result = await runAgent({
       role: "implementer",
-      profile: { ...command.profile, agent: requireRunnerAgent(command.profile.agent) },
+      profile: command.profile,
       itemId: "MODEL-1",
       runId: command.id,
       worktreePath: root,

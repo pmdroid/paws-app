@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../../src/plugins";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
@@ -249,6 +250,7 @@ export async function probeRunnerWork(
       recordedAt: now,
     });
     const verified = checkRunnerCommand(assigned.envelope, {
+      agentRules: runnerAgentRules,
       runnerId: firstRunner,
       workspaceId: workspace.id,
       now,

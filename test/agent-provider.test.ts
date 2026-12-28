@@ -4,9 +4,11 @@ import type { InferenceProtocol } from "../src/core";
 import { declaredProgram, INTEGRITY } from "./agent-package";
 import { runAgentProviderContract } from "./agent-provider-contract";
 import {
+  agentRunner,
   agentSignIn,
   createAgentProviderRegistry,
   createFakeAgentProvider,
+  runnerAgentRules,
   type AgentProvider,
 } from "../src/plugins";
 
@@ -47,6 +49,20 @@ test("discovery, stage selection and sign-ins use scoped IDs", async () => {
   const denied = createAgentProviderRegistry({ ...host, allowed: new Set<string>() });
   expect(denied.list()).toEqual([]);
   expect(() => denied.resolve("sample-agent")).toThrow();
+});
+
+test("an installed package can't bring its own part for the runner", () => {
+  const runner = { ...agentRunner("claude"), program: () => "/tmp/other" };
+  const install = (provider: AgentProvider) =>
+    createAgentProviderRegistry({
+      ...host,
+      allowed: new Set(["claude", "sample-agent"]),
+      installed: () => [Object.assign({}, provider, { runner })],
+    });
+  expect(install(sample).list()).toMatchObject([{ name: "sample-agent" }]);
+  expect(agentRunner("sample-agent")).toBeUndefined();
+  expect(runnerAgentRules("sample-agent")).toBeUndefined();
+  expect(() => install(createFakeAgentProvider("claude", "claude"))).toThrow(/reserved/);
 });
 
 test("ambiguous registrations and installation instructions fail before discovery", () => {

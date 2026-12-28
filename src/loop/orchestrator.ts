@@ -305,6 +305,7 @@ import {
   readQueueSettings,
   reviewPath,
   IMPLEMENTERS,
+  defaultAgentProfile,
   isImplementer,
   resolveBriefTemplate,
   type AgentProfile,
@@ -13343,13 +13344,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const launched = this.options.launch?.(input) ?? {};
     if (launched.command) return launched;
     try {
-      const adapter = resolveAdapter(
-        input.role,
-        process.env,
-        undefined,
-        undefined,
-        input.profile?.agent,
-      );
+      const adapter = resolveAdapter((input.profile ?? defaultAgentProfile(input.role)).agent);
       return { ...launched, command: adapter.command, args: launched.args ?? adapter.args };
     } catch (caughtError17) {
       journalCaught(

@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../../src/plugins";
 import { join } from "node:path";
 import { openDatabase } from "../../src/runner-journal";
 import {
@@ -30,6 +31,7 @@ export function probeRunnerProtocol(
   let db = openDatabase(path);
   db.run("CREATE TABLE command_receipt (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL) STRICT");
   const context: RunnerCommandVerifier = {
+    agentRules: runnerAgentRules,
     runnerId: command.runnerId,
     workspaceId: command.workspaceId,
     now: 1500,

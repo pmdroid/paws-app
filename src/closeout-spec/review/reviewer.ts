@@ -6,20 +6,17 @@ import { join } from "node:path";
 import type { Finding, ReviewProducer } from "../types";
 import {
   parseReviewEvents,
-  reaskArgv,
-  reviewArgv,
-  reviewProvider,
-  type ReviewCommandAgent,
+  type ReviewAgent,
   type ReviewCommandReply,
   type ReviewCommandRunner,
   type ReviewCommandUsage,
 } from "./command";
-import { codexFormatPrompt, findingsJsonSchema, parseFindings, reaskPrompt } from "./findings";
+import { convertPrompt, findingsJsonSchema, parseFindings, reaskPrompt } from "./findings";
 
 const SHA = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 
 export type ReviewCommandOptions = {
-  agent: ReviewCommandAgent;
+  agent: ReviewAgent;
   model: string;
   effort?: string;
   command?: string;
@@ -87,8 +84,7 @@ async function runCommand(input: CommandInput): Promise<ReviewCommandOutcome> {
   };
   const first = await invoke(
     input,
-    reviewArgv({
-      agent: options.agent,
+    options.agent.review.start({
       ...command,
       model: options.model,
       base: options.base,
@@ -99,7 +95,7 @@ async function runCommand(input: CommandInput): Promise<ReviewCommandOutcome> {
   );
   if (!first.ok) return first;
   const firstParsed = parseFindings(first.reply.text);
-  if (firstParsed.ok) return verdict(first, firstParsed.findings);
+  if (firstParsed.ok) return verdict(options, first, firstParsed.findings);
   if (!first.reply.session) {
     return {
       ok: false,
@@ -109,24 +105,27 @@ async function runCommand(input: CommandInput): Promise<ReviewCommandOutcome> {
   }
   const second = await invoke(
     input,
-    reaskArgv({
-      agent: options.agent,
+    options.agent.review.askAgain({
       ...command,
       model: options.model,
       session: first.reply.session,
       schemaPath: input.schemaPath,
       schema: input.schema,
-      prompt: options.agent === "codex" ? codexFormatPrompt() : reaskPrompt(firstParsed.reason),
+      prompt:
+        options.agent.review.secondQuestion === "convert"
+          ? convertPrompt()
+          : reaskPrompt(firstParsed.reason),
     }),
     first.reply,
   );
   if (!second.ok) return second;
   const secondParsed = parseFindings(second.reply.text);
   if (!secondParsed.ok) return { ok: false, ...second.receipt, reason: secondParsed.reason };
-  return verdict(second, secondParsed.findings);
+  return verdict(options, second, secondParsed.findings);
 }
 
 function verdict(
+  options: ReviewCommandOptions,
   result: Extract<Invocation, { ok: true }>,
   findings: Finding[],
 ): ReviewCommandOutcome {
@@ -134,7 +133,7 @@ function verdict(
     return {
       ok: false,
       ...result.receipt,
-      reason: "Codex inspection failed. No successful retry or patch was recorded.",
+      reason: `${options.agent.label} inspection failed. No successful retry or patch was recorded.`,
     };
   return { ok: true, ...result.receipt, findings };
 }
@@ -152,7 +151,7 @@ async function invoke(
   const result = await input.runner.run({ argv, cwd: input.options.cwd });
   input.options.refresh?.();
   const clean = input.options.redact ?? ((text: string) => text);
-  const parsed = parseReviewEvents(input.options.agent, result.stdout);
+  const parsed = parseReviewEvents(input.options.agent.review, result.stdout);
   if (clean(parsed.session) !== parsed.session) parsed.session = "";
   if (parsed.error) parsed.error = clean(parsed.error);
   const reply: ReviewCommandReply = {
@@ -208,17 +207,17 @@ function sumReviewUsage(
 
 function producerOf(
   reply: ReviewCommandReply,
-  options: { agent: ReviewCommandAgent; model: string },
+  options: { agent: ReviewAgent; model: string },
 ): ReviewProducer {
   return {
     session: reply.session,
     model: reply.model ?? options.model,
-    provider: reply.provider ?? reviewProvider(options.agent),
+    provider: reply.provider ?? options.agent.maker,
   };
 }
 
-function blankProducer(options: { agent: ReviewCommandAgent; model: string }): ReviewProducer {
-  return { session: "", model: options.model, provider: reviewProvider(options.agent) };
+function blankProducer(options: { agent: ReviewAgent; model: string }): ReviewProducer {
+  return { session: "", model: options.model, provider: options.agent.maker };
 }
 
 function lastLine(text: string): string | undefined {

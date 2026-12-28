@@ -1,7 +1,7 @@
 import { RUNNER_ARTIFACT_LIMITS } from "./artifacts";
 import { z } from "zod";
 import { storedCommitBot, storedCommitPolicy } from "../core";
-import { legacyAgent, RunnerAgentIdSchema } from "./agents";
+import { PLUGIN_AGENT_LIMIT, RunnerAgentIdSchema } from "./agents";
 import { ProviderLaunchRefSchema, RunnerAccountSchema } from "./accounts";
 import { RUN_SECRET_MIME, RunnerInputFilesSchema, RunnerPromptContextSchema } from "./inputs";
 import { HostToolDefinitionsSchema } from "./host-tools";
@@ -138,10 +138,7 @@ export const RunnerHookSchema = z
     matcher: oneLine(256).nullable(),
     command: oneLine(4096),
     timeoutSeconds: z.number().int().min(1).max(600),
-    agents: z
-      .array(z.enum(["claude", "codex"]))
-      .min(1)
-      .max(2),
+    agents: z.array(agent).min(1).max(PLUGIN_AGENT_LIMIT),
     skill: z
       .string()
       .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/)
@@ -512,18 +509,13 @@ export const RunnerCommandSchema = z
       command.profile.effort
     )
       return false;
-    if (command.type === "run" && command.provider) return false;
-    if (route.agent === "opencode") return command.type === "run" || !command.reviewCommand;
-    return command.type === "run"
-      ? !command.hooks?.length && !command.resumeSessionId && !command.restoreSession
-      : route.agent === "codex" && !!command.reviewCommand;
+    return command.type !== "run" || !command.provider;
   })
   .refine(
     (command) =>
       command.type !== "run" ||
       !command.provider ||
-      (!legacyAgent(command.provider.providerId) &&
-        command.profile.agent === command.provider.providerId &&
+      (command.profile.agent === command.provider.providerId &&
         command.account &&
         !command.restoreSession),
   )
@@ -577,9 +569,7 @@ export const RunnerCommandSchema = z
     (command) =>
       command.type !== "review" ||
       !command.reviewCommand ||
-      ((command.profile.agent === "codex" || command.profile.agent === "claude") &&
-        command.profile.model !== null &&
-        command.reviewCommand.base !== command.repository.baseSha),
+      (command.profile.model !== null && command.reviewCommand.base !== command.repository.baseSha),
   )
   .refine(
     (command) =>

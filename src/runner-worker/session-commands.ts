@@ -1,4 +1,3 @@
-import { requireRunnerAgent } from "../runner-protocol";
 import { once } from "node:events";
 import { closeSync, mkdtempSync, openSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -7,7 +6,7 @@ import { AGENT_SESSION_MAX_BYTES } from "../agent-sessions";
 import type { AgentCommandSession, AgentFileSession, AgentSessionRef } from "../plugins";
 import { OwnedProcess } from "../process";
 import type { RunnerWorkerOptions } from "./index";
-import { SessionStorageFull, storageFull } from "./opencode-execution";
+import { SessionStorageFull, storageFull } from "./turn-storage";
 import { sessionCallbacks } from "./session-callback";
 import { restoreFileSessionBundle } from "./session-restore";
 import { SessionTooLargeError, writeFileSessionBundle } from "./session-snapshot";
@@ -50,15 +49,7 @@ async function withCommands<T>(
   const { command, executionId } = options.job;
   if (command.type !== "run" || !sessionCallbacks()(() => support.validId(sessionId)))
     throw new Error("Invalid command session");
-  const program =
-    options.sessionProgram ??
-    resolveAdapter(
-      "implementer",
-      {},
-      undefined,
-      undefined,
-      requireRunnerAgent(command.profile.agent),
-    ).command;
+  const program = options.sessionProgram ?? resolveAdapter(command.profile.agent, {}).command;
   if (!isAbsolute(program)) throw new Error("Session program unavailable");
   const directory = mkdtempSync(
     join(options.workRoot, ".paws", "runs", executionId, "tmp", "session-"),
@@ -75,7 +66,7 @@ async function withCommands<T>(
           PATH: "/usr/local/bin:/usr/bin:/bin",
           ...accountHomeEnv(home),
           TMPDIR: directory,
-          ...options.openCodeExecution?.env,
+          ...options.turnStorage?.env,
         },
         directory,
       );
@@ -112,8 +103,7 @@ async function withCommands<T>(
           });
         await closed;
         if (failure) throw failure;
-        if (full && child.exitCode !== 0 && options.openCodeExecution)
-          throw new SessionStorageFull();
+        if (full && child.exitCode !== 0 && options.turnStorage) throw new SessionStorageFull();
         if (
           confirmation !== undefined &&
           (child.exitCode !== 0 || size > 1024 || response.trim() !== confirmation)
@@ -168,8 +158,7 @@ export async function importSession(
       for (const [index, args] of commands.entries())
         await run(args, undefined, index === commands.length - 1 ? expected : undefined);
     };
-    if (options.openCodeExecution)
-      await options.openCodeExecution.admit(statSync(path).size, execute);
+    if (options.turnStorage) await options.turnStorage.admit(statSync(path).size, execute);
     else await execute();
     return { files: [], directories: [] };
   });

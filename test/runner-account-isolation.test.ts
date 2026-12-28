@@ -124,8 +124,7 @@ async function check(
         stderr: "",
       };
     },
-    claudeRateLimits: async () => null,
-    codexRateLimits: async (env) => {
+    rateLimits: async (env) => {
       if (managed) reads.push(env);
       if (typeof managed === "function") managed(env.CODEX_HOME!, 200);
       return { rateLimits: {} };

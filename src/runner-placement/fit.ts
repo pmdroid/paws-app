@@ -1,5 +1,5 @@
 import type { RunnerAccountLimit } from "../core";
-import { repositoryIdOf } from "../core";
+import { isSupportedAgent, repositoryIdOf, type SupportedAgent } from "../core";
 import { matchingAccounts } from "./account-route";
 import { itemWorkPlacementSteps } from "./session";
 import {
@@ -37,12 +37,7 @@ import {
   type Steps,
   workAccountPolicySteps,
 } from "../db";
-import {
-  catalogModelId,
-  legacyAgent,
-  RunnerHealthResultSchema,
-  type RunnerCodingAgent,
-} from "../runner-protocol";
+import { catalogModelId, RunnerHealthResultSchema } from "../runner-protocol";
 import {
   bindingReadinessSteps,
   BINDING_REASON_TEXT,
@@ -83,7 +78,7 @@ export function accountRefusalCode(refusal: AccountRefusal): PlacementRefusalCod
 }
 type SignInRunner = Pick<EligibleRunner, "id">;
 type SignInInput = {
-  agent: RunnerCodingAgent;
+  agent: SupportedAgent;
   model: string | null | undefined;
   purpose: PlacementPurpose;
   at: number;
@@ -191,7 +186,8 @@ export function* modelRefusalSteps(
 ): Steps<AccountRefusal | null> {
   const version = yield* runnerAgentCurrentVersionSteps(q, runnerId, agent);
   // Why: Installed plugin programs have no built-in model probe. A named model still needs a catalog.
-  if (version && !model && !legacyAgent(agent) && q.agentProviders?.()?.has(agent)) return null;
+  if (version && !model && !isSupportedAgent(agent) && q.agentProviders?.()?.has(agent))
+    return null;
   const catalog = yield* runnerModelCatalogSteps(q, runnerId, agent);
   if (version && catalog && catalog.agentVersion !== version)
     return yield* notProbedSteps(q, runnerId, agent);
@@ -386,7 +382,7 @@ export function* accountLimitClearedSteps(
     q,
     runner,
     runner.workspaceId,
-    { ...limit, agent: limit.agent as RunnerCodingAgent, at: now },
+    { ...limit, agent: limit.agent as SupportedAgent, at: now },
     checks,
   );
   return !("reason" in fit) || fit.code !== "busy";
@@ -484,7 +480,7 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile, checks: SignInChec
       runner,
       scope.workspaceId,
       {
-        agent: input.agent as RunnerCodingAgent,
+        agent: input.agent as SupportedAgent,
         model: input.model,
         purpose: "work",
         role: input.role ?? "implementer",
@@ -553,7 +549,7 @@ export function* itemRunnerVerdictsOutcomeSteps(
       {
         itemId: input.itemId,
         repository: input.repository,
-        profile: { agent: input.agent as RunnerCodingAgent, model: input.model },
+        profile: { agent: input.agent as SupportedAgent, model: input.model },
         role: input.role ?? "implementer",
         purpose: "work",
         ...placement,

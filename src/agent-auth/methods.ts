@@ -1,3 +1,4 @@
+import { isSupportedAgent } from "../core";
 import { z } from "zod";
 import { agentCredentialAuth, readAgentCredentialSteps } from "../credentials";
 import {
@@ -7,8 +8,7 @@ import {
   setAgentAccountSignInMethodSteps,
   type Db,
 } from "../db";
-import type { AgentProvider } from "../plugins";
-import { legacyAgent, RUNNER_AGENT_CREDENTIAL_FILES } from "../runner-protocol";
+import { agentRunner, signInFiles, type AgentProvider } from "../plugins";
 
 const Paths = z.array(z.object({ path: z.string() })).min(1);
 
@@ -30,8 +30,8 @@ const SUBSCRIPTIONS: Readonly<Record<string, string>> = {
 
 export function legacySignInMethod(agent: string, files: { path: string }[]) {
   const path = files[0]?.path;
-  if (files.length !== 1 || !path || !legacyAgent(agent)) return undefined;
-  if (!RUNNER_AGENT_CREDENTIAL_FILES[agent].includes(path)) return undefined;
+  const side = agentRunner(agent);
+  if (files.length !== 1 || !path || !side || !signInFiles(side).includes(path)) return undefined;
   return agentCredentialAuth(files) === "api_key" ? "api-key" : SUBSCRIPTIONS[path];
 }
 
@@ -63,7 +63,7 @@ export async function backfillAgentSignIns(
       if ((row.auth && row.auth !== auth) || (!row.owner && auth !== "api_key")) return;
       // Why: A provider's current default may differ from the method that wrote an older credential.
       const candidates = provider.signIns.filter((m) => m.billing === auth);
-      const signInMethod = legacyAgent(agent)
+      const signInMethod = isSupportedAgent(agent)
         ? legacySignInMethod(agent, files)
         : candidates.length === 1
           ? candidates[0]?.id

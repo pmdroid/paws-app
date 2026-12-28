@@ -1,8 +1,9 @@
-import { legacyAgent, RunnerAgentIdSchema } from "../runner-protocol";
+import { isSupportedAgent } from "../core";
+import { RunnerAgentIdSchema } from "../runner-protocol";
 import type { Db, Q } from "./db";
 
 export function agentIdProblem(q: Q, id: string, dispatch = false) {
-  if (legacyAgent(id)) return null;
+  if (isSupportedAgent(id)) return null;
   if (!RunnerAgentIdSchema.safeParse(id).success || !q.agentProviders?.()?.has(id))
     return "Unknown or disabled agent: " + id;
   // Security: A provider registration does not prove that the runner has a compatible launch integration.
@@ -16,7 +17,7 @@ export function requireAgentId(q: Q, id: string, dispatch = false) {
 
 /* Invariant: A plugin agent's own label while its plugin is on. A built-in agent has none. */
 export function pluginAgentLabel(q: Q, id: string) {
-  return legacyAgent(id) ? undefined : q.agentProviders?.()?.get(id);
+  return isSupportedAgent(id) ? undefined : q.agentProviders?.()?.get(id);
 }
 
 /* Invariant: A built-in agent keeps its id. */

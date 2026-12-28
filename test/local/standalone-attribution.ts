@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../../src/plugins";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -134,6 +135,7 @@ export async function probeStandaloneAttribution(root: string) {
       commitPolicy: policy,
     });
     const verified = checkRunnerCommand(envelope, {
+      agentRules: runnerAgentRules,
       runnerId: "runner",
       workspaceId: "workspace",
       now: now + 1,

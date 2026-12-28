@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,15 +30,15 @@ test("an account keeps working on its runner after its agent plugin is updated",
   const home = mkdtempSync(join(tmpdir(), "paws-plugin-update-"));
   roots.push(home);
   const open = (provider: ProviderCapability | undefined, signIn = false) =>
-    openRunnerAccountHome(home, RUNNER_ACCOUNT, "codex", { provider, signIn });
+    openRunnerAccountHome(home, RUNNER_ACCOUNT, "sample-agent", { provider, signIn });
   const folder = open(plugin("1.0.0"), true);
   const mark = (provider: ProviderCapability) =>
-    markRunnerAccountSignedIn(folder, RUNNER_ACCOUNT, "codex", provider);
+    markRunnerAccountSignedIn(folder, RUNNER_ACCOUNT, "sample-agent", provider);
   mark(plugin("1.0.0"));
   expect(open(plugin("2.0.0"))).toBe(folder);
   mark(plugin("2.0.0"));
   expect(() => open(plugin("1.0.0", "other-agent"))).toThrow("belongs to another account");
-  expect(() => open(undefined)).toThrow("belongs to another account");
+  expect(() => open(undefined)).toThrow("no isolated account support");
 });
 
 test("a job for an updated plugin starts whatever version its runner installed", () => {
@@ -69,6 +70,7 @@ test("a job for an updated plugin starts whatever version its runner installed",
         credential: { version: 1, files: [{ path: ".paws/agent-credential.json", data: "e30=" }] },
       },
       {
+        agentRules: runnerAgentRules,
         runnerId: "runner",
         workspaceId: "acme",
         now,

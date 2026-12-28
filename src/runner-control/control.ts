@@ -30,10 +30,10 @@ import {
 } from "../workspace";
 import { journalCaught } from "../journal";
 import { realpathSync } from "node:fs";
-import { releaseVersionFromPath, RUNNER_CODING_AGENTS } from "../runner-protocol";
+import { releaseVersionFromPath } from "../runner-protocol";
 import { bindingReadinessSteps, type BindingUnavailableReason } from "../runner-placement";
 
-type AgentSignIn = { agent: (typeof RUNNER_CODING_AGENTS)[number] } & (
+type AgentSignIn = { agent: (typeof SUPPORTED_AGENTS)[number] } & (
   | { state: "signed-in" | "needs-sign-in" }
   | { state: "limit"; resetsAt: number | null }
   | { state: "unavailable"; reason: BindingUnavailableReason }

@@ -33,14 +33,11 @@ import {
   sql,
 } from "drizzle-orm";
 import {
-  legacyAgent,
   RUNNER_ACCOUNT_PROTOCOL,
   RUNNER_MEMORY_ACCOUNT_PROTOCOL,
   RUNNER_OPENCODE_MEMORY_PROTOCOL,
   RunnerAccountCapabilitySchema,
-  runnerAccountAgentUnsupported,
   type RunnerAccountCapability,
-  type RunnerCodingAgent,
   type RunnerCommand,
 } from "../runner-protocol";
 import { type Q, type Db, type Steps } from "./db";
@@ -48,7 +45,7 @@ import { runnerAgentCurrentVersionSteps, runnerAgentLabel } from "./runner-agent
 import { jsonText } from "./json-text";
 import { TEARDOWN_UNRESOLVED } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
-import { SUPPORTED_AGENTS, ulid } from "../core";
+import { SUPPORTED_AGENTS, isSupportedAgent, type SupportedAgent, ulid } from "../core";
 
 export type AgentAccount = {
   id: string;
@@ -77,7 +74,7 @@ type CommandAccount = {
   commandId: string;
   workspaceId: string;
   runnerId: string;
-  agent: RunnerCodingAgent;
+  agent: SupportedAgent;
   accountId: string;
   bindingId: string;
   named: boolean;
@@ -904,7 +901,7 @@ export function* runnerAccountUnsupportedSteps(
     return "The issue VM runner can't keep agent sign-ins in memory only";
   if (issueVm && agent === "opencode" && row.protocol < RUNNER_OPENCODE_MEMORY_PROTOCOL)
     return "The issue VM runner is too old for OpenCode: it can't keep OpenCode's sign-in in memory only";
-  if (!legacyAgent(agent)) {
+  if (!isSupportedAgent(agent)) {
     const reported = RunnerAccountCapabilitySchema.safeParse({
       protocol: row.protocol,
       bindings: JSON.parse(row.bindings),
@@ -923,8 +920,7 @@ export function* runnerAccountUnsupportedSteps(
       return agentIdProblem(q, agent, true);
     return null;
   }
-  const agentUnsupported = runnerAccountAgentUnsupported(agent);
-  if (agentUnsupported) return agentUnsupported;
+  if (!isSupportedAgent(agent)) return "This agent has no isolated account support on runners";
   if (typeof target !== "string")
     return (yield* accountHasControlPlaneAuthSteps(q, target.accountId, issueVm))
       ? null
@@ -997,7 +993,7 @@ export async function recordCommandAccount(
 export function* commandAccountSteps(q: Q, commandId: string) {
   const { runnerCommandAccount: c } = q.t;
   const row = yield* q.one(q.orm.select().from(c).where(eq(c.commandId, commandId)));
-  return row ? { ...row, agent: row.agent as RunnerCodingAgent, named: row.named === 1 } : null;
+  return row ? { ...row, agent: row.agent as SupportedAgent, named: row.named === 1 } : null;
 }
 
 export async function commandAccount(store: Db, commandId: string): Promise<CommandAccount | null> {
@@ -1080,7 +1076,7 @@ export function* accountSlotsInUseSteps(
 export type RunnerNamedBinding = {
   bindingId: string;
   accountId: string;
-  agent: RunnerCodingAgent;
+  agent: SupportedAgent;
   label: string;
   enabled: number;
 };
@@ -1092,7 +1088,7 @@ export function* runnerNamedBindingsSteps(q: Q, runnerId: string, workspaceId: s
       .select({
         bindingId: b.id,
         accountId: b.accountId,
-        agent: sql<RunnerCodingAgent>`${b.agent}`,
+        agent: sql<SupportedAgent>`${b.agent}`,
         label: a.label,
         enabled: a.enabled,
       })

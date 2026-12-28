@@ -1,7 +1,7 @@
 import { agentCommandDeadline } from "../process";
 import { minimalAgentEnv } from "../acp";
 import { journalCaught } from "../journal";
-export type DeveloperCli = "claude" | "codex";
+import { agentRunner, type AgentCliLogin } from "../plugins";
 
 export type LoginCommandResult = {
   exitCode: number | null;
@@ -17,7 +17,7 @@ export type LoginCommandRunner = (
 ) => Promise<LoginCommandResult>;
 
 export type LoginCheck = {
-  cli: DeveloperCli;
+  cli: string;
   command: string;
   args: string[];
   loggedIn: boolean;
@@ -27,36 +27,23 @@ export type LoginCheck = {
   credentialsRead: false;
 };
 
-const CLAUDE_AUTH_METHODS = new Set([
-  "none",
-  "claude.ai",
-  "oauth_token",
-  "api_key",
-  "api_key_helper",
-  "third_party",
-]);
-
 const DEFAULT_TIMEOUT_MS = 15_000;
 
-const OWN_CREDENTIAL_ENV: Readonly<Record<DeveloperCli, readonly string[]>> = {
-  claude: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"],
-  codex: ["OPENAI_API_KEY"],
-};
-
 export async function checkDeveloperLogin(options: {
-  cli: DeveloperCli;
+  cli: string;
   executable?: string;
   env?: NodeJS.ProcessEnv;
   run?: LoginCommandRunner;
   timeoutMs?: number;
 }): Promise<LoginCheck> {
-  const spec = developerLoginCommand(options.cli, options.executable);
+  const login = agentRunner(options.cli)?.cliLogin;
+  if (!login) throw new Error(`${options.cli} has no login check`);
+  const spec = { command: options.executable ?? options.cli, args: login.args };
   const env = options.env ?? process.env;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const run =
     options.run ??
-    ((command, args, runEnv) =>
-      spawnLogin(command, args, loginEnv(options.cli, runEnv), timeoutMs));
+    ((command, args, runEnv) => spawnLogin(command, args, loginEnv(login, runEnv), timeoutMs));
   let outcome: LoginCommandResult;
   try {
     outcome = await run(spec.command, spec.args, env);
@@ -75,36 +62,13 @@ export async function checkDeveloperLogin(options: {
     }
     throw error;
   }
-  return interpretLogin(options.cli, spec, outcome);
-}
-
-export async function checkDeveloperLogins(options?: {
-  env?: NodeJS.ProcessEnv;
-  run?: LoginCommandRunner;
-  timeoutMs?: number;
-}): Promise<{ claude: LoginCheck; codex: LoginCheck }> {
-  const [claude, codex] = await Promise.all([
-    checkDeveloperLogin({ cli: "claude", ...options }),
-    checkDeveloperLogin({ cli: "codex", ...options }),
-  ]);
-  return { claude, codex };
-}
-
-export function developerLoginCommand(
-  cli: DeveloperCli,
-  executable: string = cli,
-): { command: string; args: string[] } {
-  switch (cli) {
-    case "claude":
-      return { command: executable, args: ["auth", "status"] };
-    case "codex":
-      return { command: executable, args: ["login", "status"] };
-  }
+  return interpretLogin(options.cli, login, spec, outcome);
 }
 
 function interpretLogin(
-  cli: DeveloperCli,
-  spec: { command: string; args: string[] },
+  cli: string,
+  { methods }: AgentCliLogin,
+  spec: Readonly<{ command: string; args: readonly string[] }>,
   outcome: LoginCommandResult,
 ): LoginCheck {
   const base = {
@@ -122,7 +86,7 @@ function interpretLogin(
     };
   }
   if (outcome.exitCode === 0) {
-    const authMethod = cli === "claude" ? authMethodFrom(outcome.stdout) : undefined;
+    const authMethod = authMethodFrom(outcome.stdout, methods);
     return {
       ...base,
       loggedIn: true,
@@ -137,7 +101,8 @@ function interpretLogin(
   };
 }
 
-function authMethodFrom(stdout: string): string | undefined {
+function authMethodFrom(stdout: string, methods: AgentCliLogin["methods"]): string | undefined {
+  if (!Object.keys(methods).length) return undefined;
   const trimmed = stdout.trim();
   if (!trimmed.startsWith("{") || trimmed.length > 8_000) return undefined;
   try {
@@ -145,7 +110,7 @@ function authMethodFrom(stdout: string): string | undefined {
     if (typeof parsed !== "object" || parsed === null || !("authMethod" in parsed))
       return undefined;
     const method = parsed.authMethod;
-    if (typeof method !== "string" || !CLAUDE_AUTH_METHODS.has(method)) return undefined;
+    if (typeof method !== "string" || !Object.hasOwn(methods, method)) return undefined;
     return method;
   } catch (caughtError1) {
     journalCaught(caughtError1, "login.authMethodFrom.parse", null);
@@ -153,9 +118,9 @@ function authMethodFrom(stdout: string): string | undefined {
   }
 }
 
-function loginEnv(cli: DeveloperCli, env: NodeJS.ProcessEnv): Record<string, string> {
+function loginEnv(login: AgentCliLogin, env: NodeJS.ProcessEnv): Record<string, string> {
   const out = minimalAgentEnv(env);
-  for (const key of OWN_CREDENTIAL_ENV[cli]) {
+  for (const key of login.variables) {
     const value = env[key];
     if (value) out[key] = value;
   }

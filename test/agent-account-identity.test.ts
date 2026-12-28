@@ -16,7 +16,6 @@ import { runnerAccountHome } from "../src/runner-execution";
 import {
   RunnerAccountCapabilitySchema,
   RunnerAccountSchema,
-  runnerAccountAgentUnsupported,
   runnerAccountEchoed,
   type RunnerCommand,
 } from "../src/runner-protocol";
@@ -222,5 +221,4 @@ test("every advertised adapter isolates a binding's config, sessions and caches 
     ].sort(),
   );
   expect(Object.keys(first!)).not.toContain("XAI_API_KEY");
-  expect(runnerAccountAgentUnsupported("gemini" as never)).not.toBeNull();
 });
