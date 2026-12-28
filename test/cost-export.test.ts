@@ -1,20 +1,19 @@
 import { expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parquetMetadata, parquetReadObjects } from "hyparquet";
 import { parquetExporter } from "./plugin-sources";
-import { handleCostExportRequest, registerCostExport } from "../src/cost-export";
-import { openSecretAt, useDatabaseSecrets } from "../src/credentials";
+import { costExportButtons, registerCostExport } from "../src/cost-export";
+import { useDatabaseSecrets } from "../src/credentials";
 import { loadRunnerTranscriptS3 } from "../src/runner-transcript-config";
-import { listJobs, readSecretSteps, pgSchema, type JobContext, type JobHandler } from "../src/db";
+import { listJobs, pgSchema, type JobContext, type JobHandler } from "../src/db";
 import { type Exporter } from "../src/plugins";
 import { packagedPlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 import { withoutForeignKeys } from "./pglite-fixtures";
+import { savePluginValues } from "./plugin-values";
 
-const base = "/api/settings/cost-export";
 const from = "2026-12-01";
 const to = "2026-12-03";
 const time = Date.parse(from);
@@ -64,26 +63,23 @@ test.each(["bundled", "packaged"])(title, async (copy) => {
   };
   const previous = Object.entries(env).map(([name]) => [name, process.env[name]] as const);
   Object.assign(process.env, env);
-  const secretsDir = join(home, "secrets");
-  const secretName = `cost-export-${createHash("sha256").update("workspace").digest("hex")}.json`;
-  const secretPath = join(secretsDir, secretName);
-  const secrets = await useDatabaseSecrets(db, secretsDir);
+  const secrets = await useDatabaseSecrets(db, join(home, "secrets"));
   const storage = loadRunnerTranscriptS3(home);
-  const request = (suffix: string, method = "GET", body?: unknown, target = storage) =>
-    handleCostExportRequest(
-      new Request(`http://localhost${base}${suffix}`, {
-        method,
-        headers: { "x-paws-csrf": "test", "content-type": "application/json" },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }),
-      db,
-      home,
-      undefined,
-      "test",
-      undefined,
-      target,
-      exporter,
+  const context = (days: number) => ({
+    workspaceId: "workspace",
+    values: { enabled: false, days },
+    secrets: new Map<string, string>(),
+    signal: AbortSignal.timeout(20_000),
+  });
+  // Why: `days` counts back from yesterday, so the test sets the day of the press.
+  let presses = 0;
+  const press = (id: string, days = 1, today = "2026-12-04", target = storage) =>
+    costExportButtons(db, target, exporter, () => Date.parse(today) + presses++).runAction(
+      id,
+      context(days),
     );
+  const facts = async () =>
+    (await costExportButtons(db, storage, exporter).settingsStatus(context(1))).facts;
   const parquet = (table: string, day = from) =>
     files.get(`/shared-bucket/paws/costs/workspace/${table}/dt=${day}/part-0.parquet`)!;
   try {
@@ -121,38 +117,33 @@ test.each(["bundled", "packaged"])(title, async (copy) => {
       seconds: 20n,
     };
     await db.orm.insert(infraCost).values([cost, { ...cost, itemId: "PAS-1" }]);
-    expect(await (await request("")).json()).toEqual({
-      enabled: false,
-      available: true,
-      plugin: "exporter:parquet",
+    expect(await press("run", 3, "2026-12-04", null)).toEqual({
+      kind: "status",
+      state: "limited",
+      facts: [
+        {
+          name: "Storage",
+          text: "Cost export needs S3 storage: set PAWS_S3_* or Workspace › Storage.",
+        },
+      ],
     });
-    const refused = await request("", "PUT", { enabled: true }, null);
-    expect(refused.status).toBe(400);
-    expect(await refused.json()).toEqual({
-      error: "Cost export needs S3 storage: set PAWS_S3_* or Workspace › Storage.",
-    });
+    expect(await facts()).toEqual([{ name: "Latest runs", text: "No exports yet." }]);
     let daily: JobHandler = () => {};
     let clock = time;
     const loop = { register: (_: string, run: JobHandler) => void (daily = run) };
-    await registerCostExport(db, loop, home, storage, exporter, () => clock++);
-    const saved = await request("", "PUT", { bucket: "other-bucket", enabled: true });
-    expect(saved.status).toBe(200);
-    expect(await saved.json()).toEqual({
-      enabled: true,
-      available: true,
-      plugin: "exporter:parquet",
-    });
-    const row = await db.run((q) => readSecretSteps(q, secretName));
-    expect(JSON.parse(openSecretAt(secretPath, row!.value!))).toEqual({ enabled: true });
-    expect((await request("/check", "POST")).status).toBe(200);
+    await registerCostExport(db, loop, storage, exporter, () => clock++);
+    const [job] = await listJobs(db);
+    expect(job?.runAt).toBe(time + 3_600_000);
+    await daily(job!, {} as JobContext);
     expect(files.size).toBe(0);
-    expect((await request("/run", "POST", { from, to: "2027-03-03" })).status).toBe(400);
-    const manual = await (await request("/run", "POST", { from, to })).json();
-    expect(manual).toMatchObject({ status: "ok", files: 6, rows: 5 });
+    await savePluginValues(db, exporter.definition, "workspace", { enabled: true });
+    expect(await press("check")).toMatchObject({ state: "working" });
+    expect(files.size).toBe(0);
+    expect(await press("run", 3)).toEqual({ kind: "message", text: "Exported 5 rows in 6 files." });
     expect(files.size).toBe(6);
-    expect(await (await request("/runs")).json()).toMatchObject({
-      runs: [{ trigger: "manual" }],
-    });
+    expect(await facts()).toEqual([
+      { name: `Run now, ${from} to ${to}`, text: "Succeeded, 5 rows in 6 files" },
+    ]);
     for (const [table, count] of [
       ["agent_usage", 3],
       ["infra_cost", 2],
@@ -173,12 +164,11 @@ test.each(["bundled", "packaged"])(title, async (copy) => {
       expect(parquetMetadata(empty).schema).toEqual(metadata.schema);
       expect(await parquetReadObjects({ file: empty })).toEqual([]);
     }
-    const [job] = await listJobs(db);
-    expect(job?.runAt).toBe(time + 3_600_000);
     fail = true;
     await daily(job!, {} as JobContext);
     fail = false;
-    for (let i = 0; i < 50; i++) await request("/run", "POST", { from: to, to });
+    for (let i = 0; i < 12; i++) await press("run");
+    expect(await facts()).toHaveLength(10);
     files.clear();
     await daily({ ...job!, payload: { day: Date.parse(to) } }, {} as JobContext);
     expect(files.size).toBe(8);
@@ -187,12 +177,18 @@ test.each(["bundled", "packaged"])(title, async (copy) => {
     expect(files.size).toBe(6);
     expect(parquet("agent_usage", "2026-12-04")).toBeDefined();
     fail = true;
-    const failed = await request("/run", "POST", { from, to });
-    expect(await failed.json()).toMatchObject({
-      status: "failed",
-      error: "S3 bucket denied access for [redacted]",
+    const denied = "S3 bucket denied access for [redacted]";
+    expect(await press("check")).toEqual({
+      kind: "status",
+      state: "unreachable",
+      facts: [{ name: "Storage", text: denied }],
     });
-    expect(JSON.stringify(await (await request("/runs")).json())).not.toContain(secret);
+    expect(await press("run", 3)).toEqual({
+      kind: "message",
+      text: `The export failed: ${denied}`,
+    });
+    expect((await facts())![0]!.text).toBe(`Failed: ${denied}`);
+    expect(JSON.stringify(await facts())).not.toContain(secret);
   } finally {
     await fakeS3.stop(true);
     for (const [name, value] of previous) {

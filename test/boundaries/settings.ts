@@ -14,5 +14,4 @@ export default [
   "skills",
   "workspace",
   "runner-transcript-config",
-  "telemetry",
 ];

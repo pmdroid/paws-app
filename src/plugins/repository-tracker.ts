@@ -1,4 +1,4 @@
-import type { IssueProviderInstance, PluginDefinition } from "./api";
+import type { IssueProviderInstance, PluginActions, PluginDefinition } from "./api";
 
 /* Security: What Paws hands a tracker for one connected repository. It never holds the App key, a token or the webhook secret. */
 export type RepositoryTrackerOptions = {
@@ -21,7 +21,7 @@ export type RepositoryTrackerOptions = {
 };
 
 /* Invariant: A tracker without a connection of its own. It works through the code host's connection, and an admin switches it on for each repository. */
-export interface RepositoryTracker {
+export interface RepositoryTracker extends Partial<PluginActions> {
   readonly definition: PluginDefinition & Readonly<{ kind: "issue-provider" }>;
   readonly label: string;
   readonly codeHost: "github";

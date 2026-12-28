@@ -35,8 +35,8 @@ export type StartupSample = {
 
 function routeOf(vm: StartupVmRow | undefined): string {
   if (!vm) return "owner_runner";
-  if (vm.provider === "exe-dev" && vm.imageFallback !== null)
-    return `cold_vm/exe-dev/${vm.imageFallback ? "image_fallback" : "image"}`;
+  if (vm.imageFallback !== null)
+    return `cold_vm/${vm.provider}/${vm.imageFallback ? "image_fallback" : "image"}`;
   return `cold_vm/${vm.provider}`;
 }
 

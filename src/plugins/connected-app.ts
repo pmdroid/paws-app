@@ -1,6 +1,6 @@
-import type { JsonValue, PluginDefinition } from "./api";
+import type { JsonValue, PluginActions, PluginDefinition } from "./api";
 
-export interface ConnectedApp {
+export interface ConnectedApp extends Partial<PluginActions> {
   readonly definition: PluginDefinition & { kind: "connected-app" };
   handle(
     request: Readonly<{ method: "GET" | "POST"; path: string; body: unknown }>,

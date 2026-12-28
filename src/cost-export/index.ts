@@ -1,22 +1,18 @@
-import { z } from "zod";
 import { ulid } from "../core";
 import {
   costExportRunsSteps,
   lastScheduledCostExportSteps,
   enqueueJobOnce,
   finishCostExportSteps,
-  firstWorkspaceIdSteps,
   listWorkspaceIds,
   startCostExportSteps,
   type Db,
   type JobLoop,
 } from "../db";
-import { localRequest, readJson, sameToken } from "../settings";
-import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
-import type { Exporter } from "../plugins";
+import { journal, journalCaught } from "../journal";
+import { pluginSettingsRowSteps, readPluginSettingsSteps } from "../plugin-settings";
+import type { Exporter, PluginActionResult, PluginActions, PluginFact } from "../plugins";
 import { COST_EXPORT_TIMEOUT_MS, DAY_MS, dayString, exportCostFile } from "./rows";
-import { parseCostSettings, readCostSettings, saveCostSettings } from "./settings";
-import { journal } from "../journal";
 
 export type CostExportStorage = {
   bucket: string;
@@ -26,31 +22,12 @@ export type CostExportStorage = {
 
 const PREFIX = "paws/costs";
 const NEEDS_S3 = "Cost export needs S3 storage: set PAWS_S3_* or Workspace › Storage.";
-const NEEDS_PLUGIN = "The cost export plugin isn't running.";
 
 function safeError(error: unknown, storage: CostExportStorage) {
   return storage
     .redact(error instanceof Error ? error.message : "Cost export failed.")
     .slice(0, 2048);
 }
-
-const SETTINGS = "/api/settings/cost-export";
-const CHECK = "/api/settings/cost-export/check";
-export const COST_EXPORT_RUN_PATH = "/api/settings/cost-export/run";
-const RUNS = "/api/settings/cost-export/runs";
-const methods = {
-  [SETTINGS]: ["GET", "PUT"],
-  [CHECK]: ["POST"],
-  [COST_EXPORT_RUN_PATH]: ["POST"],
-  [RUNS]: ["GET"],
-};
-export const costExportPath = (path: string): path is keyof typeof methods =>
-  Object.hasOwn(methods, path);
-
-const utcDay = z.iso.date().transform((day) => Date.parse(day));
-const range = z
-  .strictObject({ from: utcDay, to: utcDay })
-  .refine(({ from, to }) => from <= to && to - from < 92 * DAY_MS);
 
 async function runCostExport(
   store: Db,
@@ -114,20 +91,29 @@ const JOB = "cost-export.daily";
 const HOUR_MS = 3_600_000;
 const midnight = (time: number) => Math.floor(time / DAY_MS) * DAY_MS;
 
-export async function costExportEnabled(store: Db, home: string): Promise<boolean> {
-  return (await listWorkspaceIds(store)).some((id) => {
-    try {
-      return readCostSettings(home, id).enabled;
-    } catch {
-      return false;
-    }
-  });
+/* Why: Without a running exporter, what an admin switched on in ours still says that the export has stopped. */
+export async function costExportOn(
+  store: Db,
+  exporter: Exporter | null,
+  workspaceId: string,
+): Promise<boolean> {
+  const { values } = await store.run((q) =>
+    exporter
+      ? readPluginSettingsSteps(q, { definition: exporter.definition, workspaceId })
+      : pluginSettingsRowSteps(q, "exporter:parquet", workspaceId),
+  );
+  return { ...exporter?.definition.settings?.defaults, ...values }.enabled === true;
+}
+
+export async function costExportEnabled(store: Db, exporter: Exporter | null): Promise<boolean> {
+  for (const id of await listWorkspaceIds(store))
+    if (await costExportOn(store, exporter, id)) return true;
+  return false;
 }
 
 export async function registerCostExport(
   store: Db,
   jobs: Pick<JobLoop, "register">,
-  home: string,
   storage: CostExportStorage | null,
   exporter: Exporter | null,
   now = Date.now,
@@ -145,7 +131,7 @@ export async function registerCostExport(
       runAt,
     });
   }
-  if (!exporter && (await costExportEnabled(store, home)))
+  if (!exporter && (await costExportEnabled(store, exporter)))
     journal(
       "The cost export has stopped: its plugin isn't running. Install @pmdroid/paws-plugin-cost-export under Workspace › Plugins and restart Paws.",
     );
@@ -154,8 +140,7 @@ export async function registerCostExport(
     if (!storage || !exporter) return;
     const { day } = job.payload as { day: number };
     for (const id of await listWorkspaceIds(store)) {
-      const settings = readCostSettings(home, id);
-      if (!settings.enabled) continue;
+      if (!(await costExportOn(store, exporter, id))) continue;
       const last = await store.run((q) => lastScheduledCostExportSteps(q, id));
       const resume = last?.status === "ok" ? Date.parse(last.toDay) + DAY_MS : day;
       const from = Math.min(day, last?.status === "failed" ? Date.parse(last.fromDay) : resume);
@@ -174,70 +159,91 @@ export async function registerCostExport(
   await enqueue(now());
 }
 
-export async function handleCostExportRequest(
-  request: Request,
+const STATUS = { running: "Running", ok: "Succeeded", failed: "Failed" };
+
+function runFact(run: Awaited<ReturnType<typeof runCostExport>>): PluginFact {
+  const { fromDay, toDay, trigger, status, rows, files, error } = run;
+  const days = fromDay === toDay ? fromDay : `${fromDay} to ${toDay}`;
+  const counts = status === "ok" ? `, ${rows} rows in ${files} files` : "";
+  return {
+    name: `${trigger === "manual" ? "Run now" : "Daily"}, ${days}`,
+    text: `${STATUS[status]}${counts}${error ? `: ${error}` : ""}`,
+  };
+}
+
+const message = (text: string): PluginActionResult => ({ kind: "message", text });
+
+/* Why: Core has the rows, the storage and the run history, so it answers the buttons `check` and `run` of a cost exporter and shows the latest runs. */
+export function costExportButtons(
   store: Db,
-  home: string,
-  principal: WorkspacePrincipal | undefined,
-  csrfToken: string,
-  origin: string | undefined,
   storage: CostExportStorage | null,
-  exporter: Exporter | null,
-) {
-  const local = localRequest(request, origin);
-  if (principal ? !isWorkspaceAdmin(principal.role) : !local)
-    return Response.json({ error: "Workspace administration is required." }, { status: 403 });
-  const { pathname: path } = new URL(request.url);
-  if (!costExportPath(path) || !methods[path].includes(request.method))
-    return new Response(null, { status: 405 });
-  if (
-    request.method !== "GET" &&
-    (!local || !sameToken(request.headers.get("x-paws-csrf"), csrfToken))
-  )
-    return Response.json({ error: "Request origin or CSRF token is invalid." }, { status: 403 });
-  const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-  if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
-  if (path === RUNS)
-    return Response.json({ runs: await store.run((q) => costExportRunsSteps(q, workspaceId)) });
-  if (path === SETTINGS) {
-    const runs = exporter
-      ? { available: true, plugin: `exporter:${exporter.definition.name}` }
-      : { available: false };
-    const settings = readCostSettings(home, workspaceId);
-    if (request.method === "GET") return Response.json({ ...settings, ...runs });
-    const input = parseCostSettings(await readJson(request).catch(() => null));
-    if (!input.success)
-      return Response.json({ error: "Invalid cost export settings." }, { status: 400 });
-    const enabled = input.data.enabled ?? settings.enabled;
-    if (enabled && !exporter) return Response.json({ error: NEEDS_PLUGIN }, { status: 409 });
-    if (enabled && !storage) return Response.json({ error: NEEDS_S3 }, { status: 400 });
-    const saved = await saveCostSettings(home, workspaceId, enabled);
-    return Response.json({ ...saved, ...runs });
-  }
-  if (!exporter) return Response.json({ error: NEEDS_PLUGIN }, { status: 409 });
-  if (!storage) return Response.json({ error: NEEDS_S3 }, { status: 400 });
-  if (path === CHECK) {
+  exporter: Exporter,
+  now = Date.now,
+  waitMs = 15_000,
+): Required<PluginActions> {
+  const running = new Set<string>();
+
+  async function check(target: CostExportStorage): Promise<PluginActionResult> {
+    const answer = (state: "working" | "unreachable", text: string) =>
+      ({ kind: "status", state, facts: [{ name: "Storage", text }] }) as const;
     try {
       const key = `${PREFIX}/.probe-${ulid()}`;
-      await storage.client.write(key, "Paws cost export probe");
-      await storage.client.delete(key);
-      return Response.json({ ok: true });
+      await target.client.write(key, "Paws cost export probe");
+      await target.client.delete(key);
+      return answer("working", "S3 connection successful.");
     } catch (error) {
-      return Response.json({ ok: false, error: safeError(error, storage) }, { status: 502 });
+      return answer("unreachable", safeError(error, target));
     }
   }
-  const parsed = range.safeParse(await readJson(request).catch(() => null));
-  if (!parsed.success)
-    return Response.json({ error: "Supply a UTC date range of 1 to 92 days." }, { status: 400 });
-  const run = await runCostExport(
-    store,
-    workspaceId,
-    storage,
-    "manual",
-    parsed.data,
-    Date.now,
-    exporter,
-  );
-  return Response.json(run, { status: run.status === "ok" ? 200 : 502 });
+
+  async function run(target: CostExportStorage, workspaceId: string, days: number) {
+    if (running.has(workspaceId))
+      return message("An export is still running. Its result shows under the latest runs.");
+    running.add(workspaceId);
+    const to = midnight(now()) - DAY_MS;
+    const range = { from: to - (days - 1) * DAY_MS, to };
+    const work = runCostExport(store, workspaceId, target, "manual", range, now, exporter)
+      .then(({ status, rows, files, error }) =>
+        message(
+          status === "ok"
+            ? `Exported ${rows} rows in ${files} files.`
+            : `The export failed: ${error}`,
+        ),
+      )
+      .catch((error) => {
+        journalCaught(error, "cost-export.run", null);
+        return message("The export failed. Try again.");
+      })
+      .finally(() => running.delete(workspaceId));
+    // Why: Many days take longer than a button may. The export goes on after the answer.
+    const late = Promise.withResolvers<PluginActionResult>();
+    const timer = setTimeout(
+      () => late.resolve(message("The export is running. Its result shows under the latest runs.")),
+      waitMs,
+    );
+    return Promise.race([work, late.promise]).finally(() => clearTimeout(timer));
+  }
+
+  return {
+    async runAction(id, context) {
+      if (id !== "check" && id !== "run") {
+        if (!exporter.runAction) throw new Error("Unknown cost export button.");
+        return exporter.runAction(id, context);
+      }
+      if (!storage)
+        return { kind: "status", state: "limited", facts: [{ name: "Storage", text: NEEDS_S3 }] };
+      if (id === "check") return check(storage);
+      const { days } = context.values;
+      return run(storage, context.workspaceId, typeof days === "number" ? days : 1);
+    },
+    async settingsStatus({ workspaceId }) {
+      const runs = await store.run((q) => costExportRunsSteps(q, workspaceId));
+      return {
+        facts: [
+          ...(storage ? [] : [{ name: "Storage", text: NEEDS_S3 }]),
+          ...(runs.length ? runs.map(runFact) : [{ name: "Latest runs", text: "No exports yet." }]),
+        ],
+      };
+    },
+  };
 }
-export { readCostSettings } from "./settings";

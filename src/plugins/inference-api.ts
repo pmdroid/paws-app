@@ -1,5 +1,5 @@
 import type { InferenceProtocol } from "../core";
-import type { PluginDefinition } from "./api";
+import type { PluginActions, PluginDefinition } from "./api";
 import type { OptionText } from "./option-text";
 
 export type { InferenceProtocol };
@@ -21,7 +21,7 @@ export type InferenceModel = Readonly<{
   price: InferencePrice | null;
 }>;
 
-export interface InferenceProvider {
+export interface InferenceProvider extends Partial<PluginActions> {
   readonly definition: PluginDefinition & Readonly<{ kind: "inference-provider" }>;
   readonly label: string;
   /* Invariant: The text that the settings page shows where a key of this provider is saved. */

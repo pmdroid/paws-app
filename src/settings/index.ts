@@ -1,3 +1,4 @@
+export { codeHostAccountLink, opensPullRequestsAsMember } from "./account-link";
 export { handleQueueSettingsRequest, json, localRequest, readJson, sameToken } from "./handler";
 export {
   PLUGINS_SETTINGS_PATH,
@@ -5,7 +6,15 @@ export {
   handlePluginSettings,
   bindingName,
   type PluginAdministration,
+  type PluginCheckRun,
 } from "./plugin-administration";
+export { readInstallationPlugin } from "./installation-plugin";
+export {
+  PLUGIN_ACTIONS_PATH,
+  PLUGIN_VALUES_PATH,
+  pluginButtonsOf,
+  type PluginCaller,
+} from "./plugin-parts";
 export { BRIEF_SETTINGS_PATH, handleBriefSettingsRequest } from "./brief";
 export type { BriefSettingsOptions } from "./brief";
 export type { QueueSettingsOptions } from "./handler";
@@ -24,12 +33,6 @@ export type { TimeLimitSettingsOptions } from "./time-limits";
 export { STORAGE_CHECK_PATH, STORAGE_SETTINGS_PATH, handleStorageSettingsRequest } from "./storage";
 export type { StorageSettingsOptions } from "./storage";
 export {
-  TELEMETRY_CHECK_PATH,
-  TELEMETRY_SETTINGS_PATH,
-  handleTelemetrySettingsRequest,
-} from "./telemetry";
-export type { TelemetrySettingsOptions } from "./telemetry";
-export {
   STORAGE_USAGE_PATH,
   STORAGE_USAGE_REFRESH_PATH,
   handleStorageUsageRequest,
@@ -42,17 +45,7 @@ export { REQUIRED_ACCOUNTS_PATH, handleRequiredAccountsRequest } from "./require
 export type { ExperimentalSettingsOptions } from "./experimental";
 export { LINEAR_SESSION_SETTINGS_PATH, handleLinearSessionSettingsRequest } from "./linear-session";
 export type { LinearSessionSettingsOptions } from "./linear-session";
-export {
-  keyName as vmProviderKeyName,
-  RUNNER_VM_KEYS_SETTINGS_PATH,
-  handleRunnerVmKeysSettingsRequest,
-} from "./runner-vm-keys";
-export type { RunnerVmKeysSettingsOptions, VmProviderCheckService } from "./runner-vm-keys";
-export {
-  VM_PROVIDERS_CHECK_PATH,
-  VM_PROVIDERS_SETTINGS_PATH,
-  handleVmProvidersSettingsRequest,
-} from "./vm-providers";
+export { VM_PROVIDERS_SETTINGS_PATH, handleVmProvidersSettingsRequest } from "./vm-providers";
 export type { VmPluginCatalogue } from "./vm-providers";
 export { METRICS_PATH, METRICS_STAGES_PATH, handleMetricsRequest } from "./metrics";
 export { createNetworkHost } from "./network";

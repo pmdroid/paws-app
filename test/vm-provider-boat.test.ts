@@ -1,4 +1,4 @@
-import { isBoatVm } from "../src/issue-vm";
+import { isPreparedVm } from "../src/issue-vm";
 import { vmContract } from "./vm-provider-contract";
 import { bundledKeyCheck } from "../src/vm-provider-checks";
 import { beforeAll, describe, expect, test } from "bun:test";
@@ -58,7 +58,7 @@ function fixture(respond: (request: RequestLog) => Response, kind: Kind = "bundl
           client,
           (error) => isProvisioningError(error) && error.code === "missing",
         );
-  expect(isBoatVm(plugin)).toBe(true);
+  expect(isPreparedVm(plugin)).toBe(true);
   return { ids, requests, client, plugin, vm: plugin.adapter };
 }
 

@@ -1,4 +1,4 @@
-import { isExeDevVm } from "../src/issue-vm";
+import { isImageVm } from "../src/issue-vm";
 import { vmContract } from "./vm-provider-contract";
 import {
   type createExeDevPackage,
@@ -114,7 +114,7 @@ describe("the check that a VM is private", () => {
   test("only the installed copy asks exe.dev; a copy that can't ask relies on its private default", async () => {
     for (const kind of ["package", "bundled"] as const) {
       const { api, plugin, vm } = fixture(kind);
-      expect(isExeDevVm(plugin)).toBe(true);
+      expect(isImageVm(plugin)).toBe(true);
       api.vms.set(name, "running");
       expect(await vm.verifyNetwork(name)).toEqual({ inbound: "closed", outbound: "open" });
       expect(api.commands).toEqual(kind === "package" ? [show] : []);

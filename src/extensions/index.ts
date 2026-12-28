@@ -12,12 +12,16 @@ import { journal } from "../journal";
 import { pluginIdOf, readPluginSettingsSteps } from "../plugin-settings";
 import {
   createPluginRegistry,
+  entrySlot,
+  runSettingsOf,
+  settingEntries,
   type AgentToolDefinition,
   type ExtensionContext,
   type SecretsProvider,
   type AgentToolPlugin,
   type EventSource,
   type JsonValue,
+  type SettingsEntry,
 } from "../plugins";
 import { secretsForRun, type RepositoryConfig } from "../repository-config";
 import { HostToolDefinitionsSchema, redactAgentText } from "../runner-protocol";
@@ -25,12 +29,8 @@ import { bindingName, type PluginAdministration } from "../settings";
 import { createEvents } from "./events";
 
 type Extension = AgentToolPlugin | SecretsProvider | EventSource;
-type Server = Record<string, JsonValue> & {
-  id: string;
-  enabled?: boolean;
-  roles?: string[];
-  test_repository?: string;
-};
+/* Why: One entry of the list that has a secret per entry, such as one MCP server. */
+type Server = SettingsEntry;
 type Scope = {
   repository: string;
   itemId: string;
@@ -63,13 +63,17 @@ const failure = { text: "That tool is not available.", isError: true };
 export function createExtensions(store: Db, dir: string, plugins: readonly Extension[]) {
   const registry = createPluginRegistry(plugins);
   const byId = new Map(plugins.map((p) => [String(pluginIdOf(p.definition)), p]));
+  const readerOf = (value: string) =>
+    [...byId].find(
+      ([, p]) => "references" in p && p.references?.some((start) => value.startsWith(start)),
+    )?.[0];
   async function settings(workspaceId: string, p: Extension) {
     const id = pluginIdOf(p.definition);
     return store.run(function* (q) {
       const state = yield* workspacePluginSwitchesSteps(q, workspaceId);
       if (state.off.includes(id)) return null;
       const row = yield* readPluginSettingsSteps(q, { workspaceId, definition: p.definition });
-      const values = { ...p.definition.settings?.defaults, ...row.values };
+      const values = { ...runSettingsOf(p.definition)?.defaults, ...row.values };
       return row.revision && registry.validateConfig(id, values) ? values : null;
     });
   }
@@ -91,20 +95,19 @@ export function createExtensions(store: Db, dir: string, plugins: readonly Exten
       signal,
       async secret(slot) {
         const claim = p.definition.settings?.secrets?.find((s) => s.id === slot);
-        if (!claim) return null;
+        if (!claim || (claim.per && !server)) return null;
         const name = bindingName(
           workspaceId,
           pluginIdOf(p.definition),
-          server && slot === "server-keys" ? "server-" + server.id : slot,
+          claim.per ? entrySlot(slot, server!.id) : slot,
           claim.credentialKind,
         );
         const row = await store.run((q) => readSecretSteps(q, name));
         if (!row?.value) return null;
         let value = openSecret(dir, name, row.value);
-        if (scope && p.definition.kind === "agent-tool" && value.startsWith("op://")) {
-          const resolved = await resolve(workspaceId, "secrets-provider:1password", scope, [
-            { name: "KEY", ref: value },
-          ]);
+        const reader = readerOf(value);
+        if (scope && p.definition.kind === "agent-tool" && reader) {
+          const resolved = await resolve(workspaceId, reader, scope, [{ name: "KEY", ref: value }]);
           value = resolved.KEY!;
         }
         exact.push(value);
@@ -175,7 +178,7 @@ export function createExtensions(store: Db, dir: string, plugins: readonly Exten
         };
       }
       if (!("tools" in p)) return { state: "limited", facts: [] };
-      const servers = id === "agent-tool:mcp" ? (values.servers as Server[]) : [undefined];
+      const servers = settingEntries(p.definition.settings, values) ?? [undefined];
       const facts = [];
       for (const server of servers) {
         if (server?.enabled === false) continue;
@@ -185,7 +188,7 @@ export function createExtensions(store: Db, dir: string, plugins: readonly Exten
           itemId: "test",
           runId: "test",
           role: "implementer",
-          repository: server?.test_repository ?? "",
+          repository: typeof server?.test_repository === "string" ? server.test_repository : "",
           signal,
         };
         const exact: string[] = [];
@@ -232,11 +235,11 @@ export function createExtensions(store: Db, dir: string, plugins: readonly Exten
       if (!("tools" in p)) continue;
       const values = await settings(workspaceId, p);
       if (!values) continue;
-      if (id === "agent-tool:mcp") {
-        for (const server of values.servers as Server[])
-          if (server.enabled !== false)
-            enabled.set(id + "/" + server.id, { p, config: server, server });
-      } else enabled.set(id, { p, config: values });
+      const servers = settingEntries(p.definition.settings, values);
+      if (!servers) enabled.set(id, { p, config: values });
+      for (const server of servers ?? [])
+        if (server.enabled !== false)
+          enabled.set(id + "/" + server.id, { p, config: server, server });
     }
     const selected =
       file.tools ??
@@ -327,7 +330,9 @@ export function createExtensions(store: Db, dir: string, plugins: readonly Exten
             const current = await settings(workspaceId, p);
             if (!current) throw new Error("Plugin disabled");
             const authorized = server
-              ? (current.servers as Server[]).find((candidate) => candidate.id === server.id)
+              ? settingEntries(p.definition.settings, current)?.find(
+                  (candidate) => candidate.id === server.id,
+                )
               : current;
             if (!authorized || digest(authorized) !== digest(config))
               throw new Error("Tool configuration changed");

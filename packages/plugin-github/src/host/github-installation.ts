@@ -1,4 +1,4 @@
-import { INSTALLATION_PERMISSIONS, signAppJwt, type GitHubClient } from "../github";
+import { missingPermissions, signAppJwt, type GitHubClient } from "../github";
 import { mapLimited } from "../helpers";
 
 /* Invariant: The app as one connection uses it. */
@@ -37,7 +37,7 @@ export async function discoverGitHubInstallation(
   const installationUrl = `https://github.com/apps/${registered.body.slug}/installations/new`;
   let installationId: string | null = null;
   let installed = repositories.length > 0;
-  let permissions = true;
+  const withoutAccess: { repository: string; missingPermissions: string[] }[] = [];
   const responses = await mapLimited(repositories, 8, (repository) =>
     client.request({
       method: "GET",
@@ -45,9 +45,11 @@ export async function discoverGitHubInstallation(
       token,
     }),
   );
-  for (const response of responses) {
+  for (const [index, response] of responses.entries()) {
+    const repository = repositories[index]!;
     if (response.status === 404) {
       installed = false;
+      withoutAccess.push({ repository, missingPermissions: [] });
       continue;
     }
     if (
@@ -64,16 +66,14 @@ export async function discoverGitHubInstallation(
         "Ask an owner to review repository access. These repositories use different GitHub installations.",
       );
     installationId = id;
-    if (response.body.suspended_at != null) installed = false;
-    const granted = response.body.permissions;
-    if (
-      !record(granted) ||
-      Object.entries(INSTALLATION_PERMISSIONS).some(([key, value]) => granted[key] !== value)
-    )
-      permissions = false;
+    const suspended = response.body.suspended_at != null;
+    if (suspended) installed = false;
+    const missing = missingPermissions(response.body.permissions);
+    if (suspended || missing.length)
+      withoutAccess.push({ repository, missingPermissions: missing });
   }
   signal.throwIfAborted();
-  return { installationId, installationUrl, installed, permissions };
+  return { installationId, installationUrl, installed, withoutAccess };
 }
 
 function record(value: unknown): value is Record<string, unknown> {

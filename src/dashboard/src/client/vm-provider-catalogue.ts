@@ -9,8 +9,6 @@ export type VmProviderCheck = {
 export type VmProviderEntry = {
   set: boolean;
   off?: boolean;
-  kind?: "oauth-client" | "auth-key";
-  canCheck?: boolean;
   check: VmProviderCheck | null;
 };
 
@@ -18,10 +16,10 @@ export type VmPluginStatus = {
   installed?: boolean;
   id: string;
   label: string;
-  credential?: { key: string; label: string; help: string };
-  canCheck?: boolean;
   canPlace?: boolean;
   note?: string;
+  // Why: Such a provider is turned on and off on its own page.
+  managed?: true;
   status: VmProviderEntry;
 };
 
@@ -33,9 +31,7 @@ export type VmProviderStatus = {
     settings: { network: string; direct: { private: string[]; preview_host: string | null } };
     check: { ok: boolean; detail: string };
     setup: VmProviderCheck | null;
-    canCheck: boolean;
     reach: { vm: string; at: number; ok: boolean } | null;
     preview: { url: string; at: number } | null;
   };
-  nextCheckAt: number | null;
 };

@@ -4,7 +4,7 @@ import { routeHref } from "./route";
 
 async function send(engine: string, path: string, method: string, body: unknown, failed: string) {
   const file = body instanceof ArrayBuffer;
-  const response = await fetch(new URL(path, engine), {
+  const response = await fetch(engine ? new URL(path, engine) : path, {
     method,
     cache: "no-store",
     headers: {
@@ -20,6 +20,20 @@ async function send(engine: string, path: string, method: string, body: unknown,
 
 export const pluginSettingsRequest = (engine: string, method: string, body?: unknown, query = "") =>
   send(engine, `/api/settings/plugins${query}`, method, body, "Cannot load plugins.");
+
+export const pressPluginButton = (engine: string, body: unknown) =>
+  send(engine, "/api/settings/plugins/actions", "POST", body, "The plugin couldn’t do this.");
+
+/* Security: Without a repository these are the values of the person who is signed in. */
+export const savePluginValues = (
+  engine: string,
+  body: {
+    pluginId: string;
+    repository?: string;
+    expectedRevision: number;
+    values: Record<string, unknown>;
+  },
+) => send(engine, "/api/settings/plugins/values", "PUT", body, "Paws couldn’t save this.");
 
 export const pluginPackagesRequest = (engine: string, method: string, body?: unknown, query = "") =>
   send(

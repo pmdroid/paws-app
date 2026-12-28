@@ -197,21 +197,6 @@ const openSettings: Screen["act"] = async (page) => {
     .click();
   await page.getByRole("region", { name: "Prices" }).waitFor();
 };
-const settings = (available: boolean) => ({
-  ...api,
-  "/api/settings/storage": { kind: "s3" },
-  "/api/settings/cost-export": {
-    enabled: true,
-    available,
-    ...(available ? { plugin: "exporter:ledger" } : {}),
-  },
-  "/api/settings/plugins": {
-    admin: true,
-    entries: [{ id: "exporter:ledger", label: "Ledger export" }],
-  },
-  "/api/settings/cost-export/runs": { runs: [] },
-});
-
 export default [
   { name: "costs", path: "/costs", api },
   { name: "costs-by-model", path: "/costs", api, act: press("Model") },
@@ -253,12 +238,5 @@ export default [
     path: "/costs",
     api: { ...statusApi(), "/api/costs": { total: nothing, entries: [] } },
   },
-  { name: "costs-settings-tab", path: "/costs", api: settings(true), act: openSettings },
-  {
-    name: "costs-settings-no-export",
-    path: "/costs",
-    api: settings(false),
-    widths: [1440],
-    act: openSettings,
-  },
+  { name: "costs-settings-tab", path: "/costs", api, act: openSettings },
 ] satisfies Screen[];

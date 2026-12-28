@@ -16,6 +16,10 @@ export function createFakeBoatApi(state: "ready" | "archived" = "ready") {
       const path = url.slice(BOAT_ENDPOINT.length);
       api.calls.push(`${init?.method ?? "GET"} ${path}`);
       api.keys.add(new Headers(init?.headers).get("authorization") ?? "");
+      if (init?.method === "POST" && path === "/sandboxes") {
+        api.deleted = false;
+        return Response.json({ sandbox: { id: BOAT_SANDBOX } }, { status: 202 });
+      }
       if (api.deleted || !path.startsWith(`/sandboxes/${BOAT_SANDBOX}`))
         return Response.json({}, { status: 404 });
       if (init?.method === "DELETE") api.deleted = true;

@@ -14,12 +14,19 @@ type RemoteExec = Extract<VmRunnerBootstrap, { kind: "remote-exec" }>;
 type InstallContext = Parameters<RemoteExec["install"]>[0];
 type KeyCheck = { checkKey(): Promise<{ state: "working"; inventory: string }> };
 
-export type ExeDevVm = Omit<VmProviderPlugin, "checkKey" | "adapter"> &
+/* Why: A plugin with a ready image for new VMs. Paws falls back to the provider's own image when that one can't start. */
+export type ImageVm = Omit<VmProviderPlugin, "checkKey" | "adapter"> &
   KeyCheck & {
-    adapter: RemoteVmAdapter & Pick<VmProviderPlugin["adapter"], "create">;
+    adapter: RemoteVmAdapter &
+      Pick<VmProviderPlugin["adapter"], "create"> & {
+        imageOptions(values: Readonly<Record<string, unknown>>): {
+          runnerImage: boolean;
+          standalone: boolean;
+        };
+      };
   };
 
-/* Why: More steps than a plugin has to offer. Paws needs them to prepare a Boat VM. */
+/* Why: More steps than a plugin has to offer. Paws needs them to prepare a VM from a snapshot. */
 export type PreparedVmAdapter = Required<
   Omit<VmProviderPlugin["adapter"], "createFirstBoot" | "exec">
 > & {
@@ -42,40 +49,50 @@ export type PreparedVmAdapter = Required<
   };
 };
 
-export type BoatVm = Omit<VmProviderPlugin, "checkKey" | "adapter" | "snapshots"> &
+export type PreparedVm = Omit<VmProviderPlugin, "checkKey" | "adapter" | "snapshots"> &
   KeyCheck & { adapter: PreparedVmAdapter; snapshots: VmSnapshots };
 
 const works = (...parts: unknown[]) => parts.every((part) => typeof part === "function");
 
-export function isExeDevVm(plugin: VmProviderPlugin): plugin is VmProviderPlugin & ExeDevVm {
-  const { adapter, checkKey, definition } = plugin as Partial<ExeDevVm>;
+/* Security: Only a provider that Paws knows gets these steps. Any other plugin runs through the general VM interface. */
+const own = (definition: VmProviderPlugin["definition"] | undefined, ledger = false) => {
+  const known = knownVm(definition?.name);
+  return known !== undefined && (known.allocationLedger === true) === ledger;
+};
+
+export function isImageVm(plugin: VmProviderPlugin): plugin is VmProviderPlugin & ImageVm {
+  const { adapter, checkKey, definition } = plugin as Partial<ImageVm>;
   const { bootstrap } = adapter ?? {};
   return (
-    definition?.name === "exe-dev" &&
-    works(checkKey, bootstrap?.install, bootstrap?.start) &&
+    own(definition) &&
+    works(checkKey, bootstrap?.install, bootstrap?.start, adapter?.imageOptions) &&
     works(adapter?.create, adapter?.status, adapter?.delete, adapter?.sleep, adapter?.wake) &&
     works(adapter?.exec, adapter?.inspect, adapter?.createIssueVm, adapter?.verifyNetwork)
   );
 }
 
-export function isBoatVm(plugin: VmProviderPlugin): plugin is VmProviderPlugin & BoatVm {
-  const { adapter, checkKey, definition, snapshots } = plugin as Partial<BoatVm>;
+export function isPreparedVm(plugin: VmProviderPlugin): plugin is VmProviderPlugin & PreparedVm {
+  const { adapter, checkKey, definition, runnerBootstrap, snapshots } =
+    plugin as Partial<PreparedVm>;
   const { bootstrap } = adapter ?? {};
   return (
-    definition?.name === "boat" &&
+    own(definition) &&
     works(checkKey, snapshots?.saveSnapshot, bootstrap?.prepare, bootstrap?.install) &&
     works(bootstrap?.launch, bootstrap?.withBootstrapFirewall) &&
+    runnerBootstrap?.kind === "remote-exec" &&
+    works(runnerBootstrap.withBootstrapFirewall) &&
     works(adapter?.create, adapter?.status, adapter?.delete, adapter?.sleep, adapter?.wake) &&
     works(adapter?.exec, adapter?.inspect, adapter?.createRunnerVm, adapter?.verifyNetwork)
   );
 }
 
 /* Why: Its servers cost money until they are deleted. Paws finds, books and deletes them by these parts, so a plugin without them could lose sight of one. */
-export function isHetznerVm(plugin: VmProviderPlugin): plugin is SetupVmPlugin {
+export function isSetupVm(plugin: VmProviderPlugin): plugin is SetupVmPlugin {
   const { billing, canPlace, catalogue, definition, runnerBootstrap, setup } = plugin;
   return (
-    definition.name === "hetzner" &&
-    definition.vm?.namePrefix === knownVm("hetzner")?.namePrefix &&
+    own(definition, true) &&
+    definition.vm?.onlyAdminServers === true &&
+    definition.vm.namePrefix === knownVm(definition.name)?.namePrefix &&
     works(setup?.note, setup?.values, setup?.save, canPlace) &&
     (!setup?.ready ||
       (issueVmDriverProblem(plugin) === null &&
@@ -91,30 +108,41 @@ export function isHetznerVm(plugin: VmProviderPlugin): plugin is SetupVmPlugin {
 
 /* Why: Paws runs these through steps that the general VM interface doesn't have, so a copy without them can't run here. */
 export function lacksOwnVmParts(plugin: VmProviderPlugin): boolean {
-  const { name } = plugin.definition;
   return (
-    (name === "exe-dev" && !isExeDevVm(plugin)) ||
-    (name === "boat" && !isBoatVm(plugin)) ||
-    (name === "hetzner" && !isHetznerVm(plugin))
+    knownVm(plugin.definition.name) !== undefined &&
+    !isImageVm(plugin) &&
+    !isPreparedVm(plugin) &&
+    !isSetupVm(plugin)
   );
 }
 
-type Driven<T extends ExeDevVm | BoatVm> = Pick<T, "definition" | "catalogue" | "adapter"> | null;
+type Driven<T extends ImageVm | PreparedVm> = Pick<T, "definition" | "catalogue" | "adapter">;
 
 /* Why: Their drivers use more of the adapter than an installed plugin has to offer. */
-export function ownVms({ exeDev, boat }: { exeDev: Driven<ExeDevVm>; boat: Driven<BoatVm> }) {
+export function ownVms(plugins: {
+  imageVms: readonly Driven<ImageVm>[];
+  preparedVms: readonly Driven<PreparedVm>[];
+}) {
   return {
-    remoteVms: exeDev
-      ? [
-          {
-            ...exeDev,
-            createWith: (values: Readonly<Record<string, unknown>>) => ({
-              runnerImage: values.exeDevImage === true,
-              standalone: values.exeDevStandalone === true,
-            }),
-          },
-        ]
-      : [],
-    preparedVms: boat ? [boat] : [],
+    remoteVms: plugins.imageVms.map((plugin) => ({
+      ...plugin,
+      createWith: (values: Readonly<Record<string, unknown>>) =>
+        plugin.adapter.imageOptions(values),
+    })),
+    preparedVms: plugins.preparedVms,
+  };
+}
+
+/* Security: A provider that keeps a firewall closed gets it around every step of the runner's install, also when Paws goes on with a start after its own restart. Without the plugin nothing can close it, so nothing runs. */
+export function guardVmBootstrap(
+  plugins: readonly Pick<VmProviderPlugin, "definition" | "runnerBootstrap">[],
+) {
+  return async <T>(provider: string, name: string, action: () => Promise<T>): Promise<T> => {
+    const plugin = plugins.find(({ definition }) => definition.name === provider);
+    if (!plugin) throw new Error("The plugin for this VM is missing.");
+    const { runnerBootstrap: bootstrap } = plugin;
+    return bootstrap?.kind === "remote-exec" && bootstrap.withBootstrapFirewall
+      ? bootstrap.withBootstrapFirewall(name, action)
+      : action();
   };
 }

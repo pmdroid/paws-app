@@ -24,23 +24,25 @@ export const newGitHubOAuthSecret = () => ({
 });
 export const hash = (value: string) => createHash("sha256").update(value).digest("base64url");
 
-type GitHubSetupRefusal = "installation" | "read" | "token";
+type SetupRefusal = "installation" | "read" | "token";
 
-export class GitHubSetupRefusedError extends Error {
-  constructor(
-    readonly reason: GitHubSetupRefusal,
-    readonly subject: string,
-  ) {
-    super(refusalMessage(reason, subject));
-    this.name = "GitHubSetupRefusedError";
+/* Invariant: Names the repository and the code host in words that an admin reads. */
+export class SetupRefusedError extends Error {
+  constructor(reason: SetupRefusal, repository: string, host: { label: string; app: string }) {
+    super(refusalMessage(reason, repository, host));
+    this.name = "SetupRefusedError";
   }
 }
 
-function refusalMessage(reason: GitHubSetupRefusal, subject: string): string {
+function refusalMessage(
+  reason: SetupRefusal,
+  repository: string,
+  { label, app }: { label: string; app: string },
+): string {
   if (reason === "installation")
-    return `The GitHub App is not installed on ${subject}, or the installation is suspended.`;
-  if (reason === "read") return `Your GitHub account can't read ${subject}.`;
-  return `GitHub refused the App for ${subject}.`;
+    return `The ${app} is not installed on ${repository}, or the installation is suspended.`;
+  if (reason === "read") return `Your ${label} account can't read ${repository}.`;
+  return `${label} refused the App for ${repository}.`;
 }
 
 export async function authorizeHostedGitHubUser(input: {

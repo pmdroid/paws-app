@@ -193,12 +193,16 @@ test("exporters show what their last export did", () => {
   expect(
     costExportRows("exporter:cost-export", {
       enabled: true,
+      storage: true,
       last: { status: "failed", error: "AccessDenied", finishedAt: 5 },
     })[0],
   ).toMatchObject({ ok: false, detail: "the last daily export failed: AccessDenied" });
-  expect(costExportRows("exporter:cost-export", { enabled: true, last: null })[0]).toMatchObject({
-    note: true,
-  });
+  expect(
+    costExportRows("exporter:cost-export", { enabled: true, storage: true, last: null })[0],
+  ).toMatchObject({ note: true });
+  expect(
+    costExportRows("exporter:cost-export", { enabled: true, storage: false, last: null })[0],
+  ).toMatchObject({ ok: false, detail: "the export is on, but it needs S3 storage" });
 });
 
 test("a plugin that starts work from code host events needs the code host and its webhooks", () => {

@@ -15,15 +15,15 @@ import { exportAlerts } from "../src/alerts";
 import { useDatabaseSecrets } from "../src/credentials";
 import { insertMetricMinutesSteps, type Db } from "../src/db";
 import { setJournalSink } from "../src/journal";
-import { createFakeExporter, MOVED_PLUGINS, type Exporter } from "../src/plugins";
-import { handleTelemetrySettingsRequest } from "../src/settings";
 import {
-  createTelemetry,
-  parseTelemetrySettings,
-  readTelemetrySettings,
-  telemetryHeader,
-  type TelemetryProtocol,
-} from "../src/telemetry";
+  MOVED_PLUGINS,
+  type Exporter,
+  type JsonValue,
+  type MonitoringOptions,
+  type MonitoringSettings,
+} from "../src/plugins";
+import { createTelemetry } from "../src/telemetry";
+import { monitoringSettings } from "./monitoring-settings";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 
@@ -43,7 +43,7 @@ async function fixture() {
   const secrets = await useDatabaseSecrets(db, join(home, "secrets"));
   cleanup.push(() => secrets.close());
   const start = () => startInstalledPlugins({ store: db, folder: home, off: false });
-  return { db, home, start };
+  return { db, start };
 }
 
 type Received = { path: string; auth: string; body: string };
@@ -138,17 +138,26 @@ test("the installed package sends every kind of data over gRPC and both HTTP for
   expect(costExporter(installed)).toBeNull();
   cleanup.push(setJournalSink(() => {}));
 
-  const protocols: TelemetryProtocol[] = ["grpc", "http/json", "http/protobuf"];
+  const sendTest = async (settings: MonitoringSettings) => {
+    const result = await exporter.runAction!("test", {
+      ...{ workspaceId: "workspace", userId: "admin", repository: null },
+      ...{ signal: AbortSignal.timeout(20_000), fetch: globalThis.fetch },
+      values: settings as unknown as Record<string, JsonValue>,
+      secrets: new Map([["header", HEADER]]),
+    });
+    return result.kind === "status" ? result.state : result.kind;
+  };
+
+  const protocols: MonitoringOptions["protocol"][] = ["grpc", "http/json", "http/protobuf"];
   for (const protocol of protocols) {
     collector.received.length = 0;
-    const settings = parseTelemetrySettings({
-      ...{ enabled: true, protocol, environment: "test" },
+    const settings = monitoringSettings({
+      ...{ connection: { protocol }, environment: "test" },
       endpoint: protocol === "grpc" ? collector.grpc : collector.http,
       traces: { enabled: true },
-      items: { enabled: true },
     });
     const telemetry = telemetryWith(exporter);
-    expect(await telemetry.check(settings, HEADER)).toEqual({ ok: true });
+    expect(await sendTest(settings)).toBe("working");
     await telemetry.apply(settings, HEADER);
     const log = { at: NOW, severity: "info", event: "paws.item.transition", attributes: {} };
     telemetry.exportMetricMinutes([
@@ -178,81 +187,38 @@ test("the installed package sends every kind of data over gRPC and both HTTP for
     expect(new Set(collector.received.map(({ auth }) => auth))).toEqual(new Set([HEADER]));
 
     collector.deny = true;
-    const denied = await telemetry.check(settings, HEADER);
-    expect(denied).toMatchObject({ ok: false, status: protocol === "grpc" ? 16 : 401 });
-    expect(JSON.stringify(denied)).not.toContain("s3cret");
+    expect(await sendTest(settings)).toBe("rejected");
     collector.deny = false;
   }
 }, 30_000);
 
-test("without the plugin nothing is sent, the settings, header and alerts stay, and Paws names the package", async () => {
-  const { db, home, start } = await fixture();
+test("without the plugin nothing is sent, and the plugins page offers the package", async () => {
+  const { db, start } = await fixture();
   const collector = await fakeCollector();
   const lines: string[] = [];
   cleanup.push(setJournalSink((line) => lines.push(line)));
-  const call = async (exporter: Exporter | null, method = "GET", path = "", body?: object) => {
-    const telemetry = telemetryWith(exporter);
-    await telemetry.apply(await readTelemetrySettings(db), telemetryHeader.read(home));
-    const response = (await handleTelemetrySettingsRequest(
-      new Request(`http://127.0.0.1:8787/api/settings/telemetry${path}`, {
-        method,
-        headers: { "x-paws-csrf": "csrf", "content-type": "application/json" },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      }),
-      { home, store: db, telemetry, csrfToken: "csrf", role: "admin", audit: async () => {} },
-    ))!;
-    return { status: response.status, body: await response.json() };
-  };
-  await call(createFakeExporter(), "PUT", "", {
-    ...{ enabled: true, endpoint: collector.http, headerValue: HEADER },
-  });
   const packages = createPluginPackages({
     store: db,
     registry: createFakeNpmRegistry().registry,
     moved: MOVED_PLUGINS.filter(({ id }) => id === "opentelemetry"),
-    usedExporters: async () => ((await readTelemetrySettings(db)).enabled ? ["opentelemetry"] : []),
+    usedExporters: async () => [],
   });
-  const checks = async () => movedPluginChecks(await packages.moved());
-  expect(await checks()).toMatchObject([
-    {
-      ok: false,
-      detail: expect.stringMatching(/The export has stopped\..*paws-plugin-opentelemetry/),
-    },
-  ]);
-
-  const gone = monitoringExporter(await start());
-  expect(gone).toBeNull();
-  const error = "The OpenTelemetry plugin isn't running.";
-  expect((await call(gone)).body).toMatchObject({
-    ...{ enabled: true, available: false, headerValue: "set", status: { error } },
-  });
-  expect(lines.join("\n")).toContain("Install @pmdroid/paws-plugin-opentelemetry");
-  expect(await call(gone, "PUT", "", { environment: "test" })).toEqual({
-    status: 409,
-    body: { error },
-  });
-  expect((await call(gone, "POST", "/check", {})).body).toEqual({
-    ok: false,
-    status: null,
-    error,
-  });
-  const stopped = telemetryWith(gone);
-  await stopped.apply(await readTelemetrySettings(db), telemetryHeader.read(home));
+  expect(movedPluginChecks(await packages.moved())).toEqual([]);
+  const settings = monitoringSettings({ endpoint: collector.http });
+  const without = telemetryWith(monitoringExporter(await start()));
+  await without.apply(settings, HEADER);
   await raiseAlert(db);
-  await exportAlerts(db, stopped, NOW);
+  await exportAlerts(db, without, NOW);
+  expect(await without.flush()).toBe(false);
+  expect(collector.received).toEqual([]);
+  expect(without.status().error).toBeNull();
+  expect(lines.join("\n")).not.toMatch(/telemetry/i);
 
   await installPackagedPlugin(db, "opentelemetry");
-  expect(await checks()).toEqual([]);
-  const back = telemetryWith(monitoringExporter(await start()));
-  await back.apply(await readTelemetrySettings(db), telemetryHeader.read(home));
-  await exportAlerts(db, back, NOW + MINUTE);
+  const running = telemetryWith(monitoringExporter(await start()));
+  await running.apply(settings, HEADER);
+  await exportAlerts(db, running, NOW + MINUTE);
   expect(collector.received).toMatchObject([
     { path: "/v1/logs", auth: HEADER, body: expect.stringContaining("paws.alert.raised") },
   ]);
-
-  expect((await call(gone, "PUT", "", { enabled: false })).body).toMatchObject({
-    ...{ enabled: false, available: false, headerValue: "set" },
-    endpoint: collector.http,
-  });
-  expect(telemetryHeader.read(home)).toBe(HEADER);
 });

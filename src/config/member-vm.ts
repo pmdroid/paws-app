@@ -1,11 +1,4 @@
-import { KNOWN_VMS } from "../plugins";
-
-export const MEMBER_VM_PROVIDERS = KNOWN_VMS.flatMap((p) => ("member" in p ? [p.id] : []));
-export type MemberVmProviderName = (typeof MEMBER_VM_PROVIDERS)[number];
-
-export type VmSizes = {
-  offProviders?: string[];
-};
+export type VmSizes = { offProviders?: string[] };
 
 export function assignMemberVmKey(settings: VmSizes, key: string, value: unknown): void {
   if (key === "off_providers") {

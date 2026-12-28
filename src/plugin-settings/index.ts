@@ -9,3 +9,8 @@ export {
   type StartupPluginSettings,
   type StoredPluginSettings,
 } from "./rows";
+export {
+  checkScopedPluginSettingsSteps,
+  readScopedPluginSettingsSteps,
+  saveScopedPluginSettingsSteps,
+} from "./scoped";

@@ -9,9 +9,10 @@ import { waitFor } from "./wait-for";
 
 const SECRET = "fake-webhook-secret";
 const APP = "/api/workspaces/github-app";
-const SETUP = "/api/workspaces/github-setup";
-const CREDIT = "/api/workspaces/github-attribution";
+const SETUP = "/api/workspaces/repository-setup";
 const PLUGINS = "/api/settings/plugins";
+const PRESS = `${PLUGINS}/actions`;
+const GITHUB = "code-host:github";
 const REPOSITORY = "acme/widgets";
 const OWNER = { id: 42, login: "ada", type: "User", name: "Ada" };
 const STRANGER = { id: 51, login: "bob", type: "User", name: "Bob" };
@@ -182,7 +183,7 @@ async function connectGitHub(paws: Paws) {
   const { body } = await paws.act(SETUP);
   expect(await paws.comeBack(body.authorizationUrl)).toEqual({
     status: 303,
-    location: `${paws.origin}/dashboard/workspace/integrations`,
+    location: `${paws.origin}/dashboard/workspace/plugins/code-host/github`,
   });
   const setup = (await paws.read(SETUP)).body as {
     setupId: string;
@@ -197,11 +198,11 @@ async function connectGitHub(paws: Paws) {
 }
 
 async function linkOwner(paws: Paws) {
-  const { status, body, cookies } = await paws.act(CREDIT, { consent: true });
+  const { status, body, cookies } = await paws.act(PRESS, { pluginId: GITHUB, action: "link" });
   expect(status).toBe(200);
   const cookie = cookies[0]!.split(";")[0]!;
   expect(cookies[0]).not.toContain("Secure");
-  expect(await paws.comeBack(body.authorizeUrl, cookie)).toEqual({
+  expect(await paws.comeBack((body.result as { url: string }).url, cookie)).toEqual({
     status: 303,
     location: `${paws.origin}/dashboard/settings/connections`,
   });
@@ -247,7 +248,7 @@ test("a local Paws connects GitHub without a sign-in, and only its linked owner 
 
   // Security: Whoever comes in from outside gets the signed webhook and nothing else of GitHub's setup.
   const callback = "/auth/github-app/callback?code=code&state=state";
-  for (const path of [APP, SETUP, CREDIT, PLUGINS, callback, "/dashboard"]) {
+  for (const path of [APP, SETUP, PRESS, PLUGINS, callback, "/dashboard"]) {
     expect([path, (await fetch(`${paws.webhooks}${path}`)).status]).toEqual([path, 404]);
     const headers = { "tailscale-funnel-request": "?1" };
     expect([path, (await paws.request(path, { headers })).status]).toEqual([path, 403]);
@@ -261,7 +262,16 @@ test("a local Paws connects GitHub without a sign-in, and only its linked owner 
   expect(await work(paws.store)).toEqual([]);
 
   await linkOwner(paws);
-  expect((await paws.read(CREDIT)).body).toMatchObject({ identity: { id: 42, login: "ada" } });
+  const { entries } = (await paws.read(PLUGINS)).body as {
+    entries: { id: string; member?: { status: unknown } }[];
+  };
+  expect(entries.find(({ id }) => id === GITHUB)?.member?.status).toEqual({
+    connected: true,
+    facts: [
+      { name: "Linked account", text: "@ada" },
+      { name: "Public name for credit", text: "Ada" },
+    ],
+  });
 
   expect(await deliver(3, STRANGER)).toBe(200);
   await waitFor(async () => (await outcome(paws.store, 3)) === "refused");
@@ -281,7 +291,7 @@ test("a local Paws connects GitHub without a sign-in, and only its linked owner 
   const heard = () => itemWorkspaceGitHubMembers(paws.store, item!.id);
   expect(await heard()).toEqual([{ id: OWNER.id, login: OWNER.login }]);
 
-  expect((await paws.act(CREDIT, undefined, "DELETE")).status).toBe(200);
+  expect((await paws.act(PRESS, { pluginId: GITHUB, action: "unlink" })).status).toBe(200);
   expect(await heard()).toEqual([]);
   expect(await deliver(5, OWNER)).toBe(200);
   await waitFor(async () => (await outcome(paws.store, 5)) === "refused");

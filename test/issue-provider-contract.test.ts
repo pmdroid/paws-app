@@ -216,7 +216,6 @@ describe("the issue provider contract", () => {
       expect((await first.host.list("workspace"))[0]).toMatchObject({
         state: "connected",
         account: { id: "acct-1", name: "Acme" },
-        webhookUrl: "https://paws.example.test/webhooks/issues/fake-source",
       });
 
       const remote = source.remote("fake-source");

@@ -34,6 +34,9 @@ const settingsForm = pluginSettings({
   scope: "installation",
   values,
   secrets,
+  links: [
+    { label: "Create an OAuth client", url: "https://login.tailscale.com/admin/settings/oauth" },
+  ],
 });
 
 export const tailscaleDefinition = definePlugin({
@@ -42,6 +45,7 @@ export const tailscaleDefinition = definePlugin({
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.1",
   needs: [],
+  hosts: ["login.tailscale.com"],
   settings: settingsForm,
 });
 

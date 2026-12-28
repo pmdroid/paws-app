@@ -3,7 +3,7 @@ import { manageHelpers } from "../helper-models";
 import { repositoryIdOf } from "../core";
 import type { IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
-import type { AgentProvider, Exporter } from "../plugins";
+import type { AgentProvider } from "../plugins";
 import { handleInstalledAgentsRequest } from "./installed-agents";
 import { sameToken, readJson } from "../settings";
 import { approvePreview, workspacePluginSwitchesSteps } from "../db";
@@ -18,12 +18,6 @@ import {
   WEBHOOK_SETUP_SETTINGS_PATH,
   WORKSPACE_WEBHOOKS_PATH,
 } from "../workspace-webhooks";
-import {
-  COST_EXPORT_RUN_PATH,
-  costExportPath,
-  handleCostExportRequest,
-  type CostExportStorage,
-} from "../cost-export";
 import { startHealthServer } from "./health-server";
 import { createHealthReport, type HealthOptions } from "./health";
 import type { JobLoopLiveness } from "../db";
@@ -112,12 +106,11 @@ import {
   handlePluginSettings,
   PLUGIN_PACKAGES_PATH,
   PLUGINS_SETTINGS_PATH,
+  PLUGIN_ACTIONS_PATH,
+  PLUGIN_VALUES_PATH,
   type PluginAdministration,
   EXPERIMENTAL_SETTINGS_PATH,
-  handleRunnerVmKeysSettingsRequest,
-  RUNNER_VM_KEYS_SETTINGS_PATH,
   handleVmProvidersSettingsRequest,
-  VM_PROVIDERS_CHECK_PATH,
   VM_PROVIDERS_SETTINGS_PATH,
   handleTimeLimitSettingsRequest,
   handleItemLimitSettingsRequest,
@@ -128,10 +121,6 @@ import {
   handleStorageSettingsRequest,
   STORAGE_CHECK_PATH,
   STORAGE_SETTINGS_PATH,
-  handleTelemetrySettingsRequest,
-  TELEMETRY_CHECK_PATH,
-  TELEMETRY_SETTINGS_PATH,
-  type TelemetrySettingsOptions,
   handleStorageUsageRequest,
   handleMetricsRequest,
   METRICS_STAGES_PATH,
@@ -143,7 +132,6 @@ import {
   type BriefSettingsOptions,
   type StorageUsageSettingsOptions,
   type SkillSettingsOptions,
-  type VmProviderCheckService,
   type VmPluginCatalogue,
   type OverlapHoldView,
 } from "../settings";
@@ -213,7 +201,7 @@ import {
   workFormFiles,
   type WorkFileStorage,
 } from "../work-files";
-import { dashboardPath, isDashboardPage, isDashboardPath } from "../dashboard-links";
+import { isDashboardPage, isDashboardPath } from "../dashboard-links";
 import {
   handleVmHostRequest,
   handleVmHostsListRequest,
@@ -247,14 +235,12 @@ export type ServerOptions = {
     sessionIds: readonly string[],
   ) => Promise<Response | null>;
   storageUsage?: StorageUsageSettingsOptions["usage"];
-  telemetry?: TelemetrySettingsOptions["telemetry"];
   probeCollection?: (
     request: Request,
     context: { csrfToken: string; workspaceId: string } & {
       [key in "role" | "userId" | "trustedOrigin"]?: string;
     },
   ) => Promise<Response>;
-  vmProviderChecks?: VmProviderCheckService;
   vmPluginCatalogue?: VmPluginCatalogue;
   doctor?: (scope?: {
     workspaceId: string | null;
@@ -262,8 +248,6 @@ export type ServerOptions = {
   }) => Promise<readonly DoctorCheck[]>;
   deployLag?: DeployLagCheck;
   costs?: ReturnType<typeof createCostsHandler>;
-  costExportStorage?: CostExportStorage | null;
-  costExporter?: Exporter | null;
   executionControls?: (
     request: Request,
     principal: WorkspacePrincipal,
@@ -311,10 +295,7 @@ export type ServerOptions = {
   linearMissing?: boolean;
   eventWebhook?: (workspace: string, name: string, request: Request) => Promise<Response>;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
-  issueSources?: Pick<
-    IssueSources,
-    "list" | "saveSettings" | "connect" | "callback" | "disconnect" | "identity" | "identities"
-  >;
+  issueSources?: Pick<IssueSources, "list" | "callback" | "identity" | "identities">;
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   riskSettingsChanged?: () => void;
   webhooks?: boolean | (() => boolean);
@@ -521,10 +502,10 @@ export function startServer(options: ServerOptions = {}): TlsServer {
         requests.add(answer);
         return answer.finally(() => requests.delete(answer));
       }
-      // Why: Building or downloading a plugin can take longer than the server waits for an answer.
+      // Why: Building or downloading a plugin, or its button, can take longer than the server waits for an answer.
       if (
         request.method === "POST" &&
-        [COST_EXPORT_RUN_PATH, PLUGIN_PACKAGES_PATH].includes(new URL(request.url).pathname)
+        [PLUGIN_ACTIONS_PATH, PLUGIN_PACKAGES_PATH].includes(new URL(request.url).pathname)
       )
         current?.timeout(received, 0);
       const operation = (async () =>
@@ -575,13 +556,9 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           installedAgents: options.installedAgents,
           ...(options.runnerControl ? { runnerControl: options.runnerControl } : {}),
           ...(options.storageUsage ? { storageUsage: options.storageUsage } : {}),
-          ...(options.telemetry ? { telemetry: options.telemetry } : {}),
-          ...(options.vmProviderChecks ? { vmProviderChecks: options.vmProviderChecks } : {}),
           ...(options.vmPluginCatalogue ? { vmPluginCatalogue: options.vmPluginCatalogue } : {}),
           ...(options.doctor ? { doctor: options.doctor } : {}),
           ...(options.costs ? { costs: options.costs } : {}),
-          costExportStorage: options.costExportStorage,
-          costExporter: options.costExporter,
           hootInstalled: options.hootInstalled,
           ...(options.deployLag ? { deployLag: options.deployLag } : {}),
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
@@ -713,15 +690,11 @@ type Secrets = {
   installedAgents?: ServerOptions["installedAgents"];
   runnerControl?: ServerOptions["runnerControl"];
   storageUsage?: ServerOptions["storageUsage"];
-  telemetry?: ServerOptions["telemetry"];
   probeCollection?: ServerOptions["probeCollection"];
-  vmProviderChecks?: ServerOptions["vmProviderChecks"];
   vmPluginCatalogue?: ServerOptions["vmPluginCatalogue"];
   doctor?: ServerOptions["doctor"];
   deployLag?: ServerOptions["deployLag"];
   costs?: ServerOptions["costs"];
-  costExportStorage?: ServerOptions["costExportStorage"];
-  costExporter?: ServerOptions["costExporter"];
   hootInstalled?: ServerOptions["hootInstalled"];
   executionControls?: ServerOptions["executionControls"];
   readRepositoryAccess?: ServerOptions["readRepositoryAccess"];
@@ -807,7 +780,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       (path === "/api/workspaces/github-app" ||
         path === "/api/workspaces/github-app/webhook-secret" ||
         path === "/api/workspaces/github-connect" ||
-        path === "/api/workspaces/github-setup" ||
+        path === "/api/workspaces/repository-setup" ||
         path === "/auth/github-app/callback") &&
       secrets.store
     ) {
@@ -863,10 +836,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           ) &&
           !(
             path.startsWith(ISSUE_SOURCES_PATH + "/") &&
-            /^\/[a-z][a-z0-9-]*\/(link|unlink|callback)$/.test(
-              path.slice(ISSUE_SOURCES_PATH.length),
-            )
+            /^\/[a-z][a-z0-9-]*\/callback$/.test(path.slice(ISSUE_SOURCES_PATH.length))
           ) &&
+          path !== PLUGIN_ACTIONS_PATH &&
+          path !== PLUGIN_VALUES_PATH &&
           path !== LINEAR_SESSION_SETTINGS_PATH) ||
         (path === "/api/linear/sessions" && request.method !== "GET");
       const unsafe = !["GET", "HEAD", "OPTIONS"].includes(request.method);
@@ -1251,9 +1224,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       sources: secrets.issueSources,
       workspaceId,
       userId,
-      csrfToken,
       origin: workspace.origin,
-      integrationsPath: dashboardPath("/workspace/integrations"),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {
           workspaceId,
@@ -1277,17 +1248,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(principal === undefined ? {} : { role: principal.role }),
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
-  if (costExportPath(path) && secrets.store)
-    return handleCostExportRequest(
-      request,
-      secrets.store,
-      loadRuntime(secrets.statusEnv ?? process.env).env.home,
-      principal,
-      csrfToken,
-      workspace?.origin,
-      secrets.costExportStorage ?? null,
-      secrets.costExporter ?? null,
-    );
   if (path === COST_BUDGET_PATH && secrets.store)
     return handleCostBudgetRequest(request, secrets.store, principal, csrfToken, workspace?.origin);
   if (path === ALERT_DESTINATIONS_PATH && secrets.store) {
@@ -1331,29 +1291,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       })) ?? Response.json({ error: "Not found" }, { status: 404 })
     );
   }
-  if (
-    (path === TELEMETRY_SETTINGS_PATH || path === TELEMETRY_CHECK_PATH) &&
-    secrets.store &&
-    secrets.telemetry
-  ) {
-    const store = secrets.store;
-    return (await handleTelemetrySettingsRequest(request, {
-      home: loadRuntime(secrets.statusEnv ?? process.env).env.home,
-      store,
-      telemetry: secrets.telemetry,
-      csrfToken,
-      ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
   if (path === "/api/costs" && secrets.costs) return secrets.costs(request, principal);
   if (path === ALERTS_PATH && secrets.store) {
     if (request.method !== "GET")
@@ -1384,37 +1321,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (secrets.linearMissing && path === LINEAR_SESSION_SETTINGS_PATH)
     return Response.json({ error: "This Paws has no Linear plugin." }, { status: 404 });
-  if (path === RUNNER_VM_KEYS_SETTINGS_PATH && secrets.store) {
-    const store = secrets.store;
-    return (await handleRunnerVmKeysSettingsRequest(request, {
-      ...(secrets.vmPluginCatalogue ? { pluginCatalogue: secrets.vmPluginCatalogue } : {}),
-      home: loadRuntime(secrets.statusEnv ?? process.env).env.home,
-      csrfToken,
-      store,
-      ...(secrets.vmProviderChecks ? { checks: secrets.vmProviderChecks } : {}),
-      ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
-  if (
-    (path === VM_PROVIDERS_SETTINGS_PATH || path === VM_PROVIDERS_CHECK_PATH) &&
-    secrets.agentSettings &&
-    secrets.store &&
-    secrets.vmProviderChecks
-  ) {
+  if (path === VM_PROVIDERS_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
     const store = secrets.store;
     return (await handleVmProvidersSettingsRequest(request, {
       home: secrets.agentSettings.home,
       store,
-      checks: secrets.vmProviderChecks,
       ...(secrets.vmPluginCatalogue ? { pluginCatalogue: secrets.vmPluginCatalogue } : {}),
       csrfToken,
       ...(principal === undefined
@@ -1471,7 +1382,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     });
   }
 
-  if (path === PLUGINS_SETTINGS_PATH && principal && secrets.agentSettings && secrets.store) {
+  if (
+    [PLUGINS_SETTINGS_PATH, PLUGIN_ACTIONS_PATH, PLUGIN_VALUES_PATH].includes(path) &&
+    principal &&
+    secrets.agentSettings &&
+    secrets.store
+  ) {
     const { home, plugins } = secrets.agentSettings;
     return handlePluginSettings(request, {
       store: secrets.store,

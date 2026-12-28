@@ -17,7 +17,8 @@ export type RunConfiguration = {
   preview?: RepositoryPreview;
   secrets?: RepositorySecrets;
   tools?: string[];
-  events?: { ci_main_failed?: { start?: "propose" | "start"; checks?: string[] } };
+  // Why: Each part has the name that an event plugin declares as its `repositoryEvent`.
+  events?: Record<string, { start?: "propose" | "start"; checks?: string[] } | undefined>;
 };
 
 export function livePreviewFor(config: RunConfiguration): RunnerLivePreview | undefined {

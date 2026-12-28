@@ -10,11 +10,27 @@ import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
 
 import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
-import { misplacedConfigSchema, VM_KEY_SLOT, vmKeyOf } from "./settings";
+import { isPluginHost, pluginAddress } from "./plugin-host";
+import { misplacedConfigSchema, settingsPart, VM_KEY_SLOT, vmKeyOf } from "./settings";
 import { validSettings } from "./settings-check";
 
-export { runSettingsOf, VM_KEY_SLOT, settingNames, settingScope, vmKeyOf } from "./settings";
-export { vmSettingsOf, vmSettingValues } from "./vm-settings";
+export { isPluginHost, pluginAddress } from "./plugin-host";
+export {
+  runSettingsOf,
+  VM_KEY_SLOT,
+  settingNames,
+  settingScope,
+  settingsPart,
+  TRACKER_BUTTONS,
+  vmKeyOf,
+  entrySlot,
+  movedSecret,
+  secretSlots,
+  settingEntries,
+  type EntrySecretSlot,
+  type SettingsEntry,
+} from "./settings";
+export { vmSettingsOf, vmSettingValues, wrongSetting } from "./vm-settings";
 export { isPluginSettingsError } from "./settings-schema";
 export { validSettings } from "./settings-check";
 
@@ -26,6 +42,12 @@ export {
   type PluginSecretSlot,
   type PluginSettingsDeclaration,
   type PluginSettingsField,
+  type PluginAction,
+  type PluginActionContext,
+  type PluginActionResult,
+  type PluginFact,
+  type PluginActions,
+  type PluginSettingsStatus,
   type ConnectedApp,
   type JsonValue,
   type PluginDefinition,
@@ -90,6 +112,7 @@ const metadata = z.object({
   apiVersion: z.literal(PLUGIN_API_VERSION),
   implementationVersion: z.string().trim().min(1),
   needs: z.array(z.string().trim().min(1)),
+  hosts: z.array(z.string().refine(isPluginHost)).max(16).optional(),
 });
 
 const NO_SETTINGS = { type: "object", additionalProperties: false };
@@ -114,6 +137,15 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
       );
     if (definition.settings !== undefined && !validSettings(definition.settings))
       throw new Error(`Plugin "${name}" has invalid settings.`);
+    if (definition.kind !== "agent-tool" && definition.settings?.secrets?.some(({ per }) => per))
+      throw new Error(`Plugin "${name}" isn't an agent tool, so it can't have a secret per entry.`);
+    const stray = definition.settings?.links?.find(
+      ({ url }) => !pluginAddress(url, definition.hosts),
+    );
+    if (stray)
+      throw new Error(
+        `Plugin "${name}" links "${stray.label}" to an address that isn't https on one of its hosts.`,
+      );
     if (definition.kind === "vm-provider" && !vmKeyOf(definition))
       throw new Error(`VM provider "${name}" needs a secret with the ID "${VM_KEY_SLOT}".`);
     if (
@@ -125,7 +157,8 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
       throw new Error(`Invalid VM provider identity "${name}".`);
     const key = `${definition.kind}:${name}`;
     if (plugins.has(key)) throw new Error(`Duplicate plugin "${name}" (${definition.kind}).`);
-    const schema = definition.settings?.schema ?? definition.configSchema ?? NO_SETTINGS;
+    const own = definition.settings && settingsPart(definition.settings, "workspace");
+    const schema = own?.schema ?? definition.configSchema ?? NO_SETTINGS;
     let validate;
     let validateInput;
     try {
@@ -136,15 +169,16 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
         return compiled;
       };
       validate = compile(schema);
-      // Why: Beside its settings, an issue source describes its connection and a check its input. Paws would stop later on a broken one.
+      // Why: Beside its settings, a check describes its input. Paws would stop later on a broken one.
       validateInput = definition.settings ? compile(definition.configSchema ?? schema) : validate;
     } catch (error) {
       throw new Error(`Plugin "${name}" has an invalid config schema.`, { cause: error });
     }
-    // Why: A default may leave out what an admin has to fill in, but it must fit the schema.
-    const { defaults } = definition.settings ?? {};
-    if (defaults && !ajv.validate({ ...(schema as object), required: [] }, defaults))
-      throw new Error(`Plugin "${name}" has invalid settings.`);
+    // Why: Defaults and a preset may leave out what an admin has to fill in, but they must fit the schema.
+    const { defaults, presets = [], schema: whole } = definition.settings ?? {};
+    for (const values of [defaults, ...presets.map((preset) => preset.values)])
+      if (values && !ajv.validate({ ...whole, required: [] }, values))
+        throw new Error(`Plugin "${name}" has invalid settings.`);
     if (config !== undefined && !validateInput(config)) {
       throw new Error(`Plugin "${name}" has invalid startup config.`);
     }
@@ -217,10 +251,12 @@ export { inferenceProviderProblem } from "./inference-provider";
 export { fakeInferenceProvider } from "./fake-inference-provider";
 export type * from "./code-host-api";
 export type * from "./code-host-parts";
+export { codeHostGuide, type CodeHostGuide } from "./code-host-guide";
 export { agentProgramTarget, agentSignIn, isOwnAgent } from "./agent-provider";
 export { signInFiles, signInModes } from "./agent-sign-in";
 export { createFakeAgentProvider } from "./fake-agent-provider";
 export { createFakeExporter, type FakeExporter } from "./fake-exporter";
+export { createFakeSettingsPlugin, type FakeSettingsPlugin } from "./fake-settings-plugin";
 export type * from "./exporter-api";
 
 /* Security: These parts ship with the runner. An installed package is matched to them by its reserved
@@ -313,7 +349,7 @@ export {
   type VmProviderContract,
   type VmProviderContractFixture,
 } from "./vm-provider-contract";
-export { MOVED_PLUGINS, SHIPPED_PLUGIN_IDS } from "./shipped";
+export { MOVED_PLUGINS, shippedPluginLabel, SHIPPED_PLUGIN_IDS } from "./shipped";
 export type { MovedPlugin } from "./shipped";
 export type * from "./stage-api";
 export { KNOWN_VMS, knownVm } from "./known-vms";
