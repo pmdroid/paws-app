@@ -61,7 +61,7 @@ Set Closeout log retention in Settings. The default is 14 days for finished item
 
 ### Docker access for runner work
 
-Runner work never uses the root Docker daemon at `/var/run/docker.sock`. When you opt in, the package gives agent jobs a rootless Docker daemon that runs as `paws-runner`, the user agents run as, so a container can bind-mount the worker's checkout (`docker run -v "$PWD":/workspace`, Compose volumes). Its unit is `paws-agent-docker.service`, its socket `/run/paws-agent-docker/docker.sock`, and its images and containers are in `/var/lib/paws-runner-docker`.
+This section is about issue VMs: a VM host gets no Docker for agents, no linger and no user namespace setting ([the VM host marker](../deploy/issue-vm/README.md#the-vm-host-marker)). Runner work never uses the root Docker daemon at `/var/run/docker.sock`. When you opt in, the package gives agent jobs a rootless Docker daemon that runs as `paws-runner`, the user agents run as, so a container can bind-mount the worker's checkout (`docker run -v "$PWD":/workspace`, Compose volumes). Its unit is `paws-agent-docker.service`, its socket `/run/paws-agent-docker/docker.sock`, and its images and containers are in `/var/lib/paws-runner-docker`.
 
 `paws-agent-docker.service` is a user unit in `/etc/systemd/user` (with `ConditionUser=paws-runner`) that `paws-runner`'s own systemd user manager, `user@<uid>.service`, runs. Rootless Docker gets cgroups only through the systemd cgroup driver, which talks to that manager, so the daemon runs with `native.cgroupdriver=systemd` and its containers get memory, CPU and pids limits; kind needs them.
 
