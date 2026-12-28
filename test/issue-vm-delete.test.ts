@@ -43,6 +43,7 @@ const runner = (id: string, lastSeenAt: () => number) => (q: Q) =>
     status: "active",
     createdAt: 0,
     lastSeenAt: lastSeenAt(),
+    tokenHash: `${id}-token-hash`,
   });
 
 type World = {

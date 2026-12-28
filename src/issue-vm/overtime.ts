@@ -25,17 +25,20 @@ export const ISSUE_VM_SLEEP_OVERTIME_MS = 30 * MINUTE;
 const ASK_EVERY_MS = MINUTE;
 const ANSWER_MS = 15_000;
 
-type Overtime = { rule: "turn" | "sleep"; since: number; limit: number; runId?: string };
+type Overtime = { rule: "token" | "turn" | "sleep"; since: number; limit: number; runId?: string };
 
 const MESSAGE = {
+  token: () => "This VM's runner is from before the update, so Paws deleted it.",
   turn: (minutes: number) =>
     `The VM gave no result ${minutes} minutes after its turn's time was over, so Paws deleted it.`,
   sleep: (minutes: number) =>
     `The VM stayed awake ${minutes} minutes after its work was done, so Paws deleted it.`,
 };
 
-function overtimes({ vm, turn }: OvertimeIssueVm): Overtime[] {
+function overtimes({ vm, turn, tokenless }: OvertimeIssueVm): Overtime[] {
   const found: Overtime[] = [];
+  if (tokenless)
+    found.push({ rule: "token", since: vm.answersSince ?? 0, limit: 0, runId: turn?.runId });
   if (turn)
     found.push({
       rule: "turn",
@@ -89,12 +92,11 @@ export function createIssueVmOvertime(
     const due = dueOvertime(candidate, at);
     if (due === undefined || !(yield* retireForReplacementSteps(q, vm, at))) return null;
     let armed = false;
-    if (due.runId !== undefined) {
+    if (due.runId !== undefined)
       armed = (yield* closeExpiredRunnerLeasesSteps(q, at, due.runId)).armed;
-      // Why: Work can be parked for up to an hour until this runner confirms that the turn stopped.
-      if (vm.runnerId !== null)
-        armed = (yield* wakeRunnerSlotWaitsSteps(q, vm.runnerId, at)) || armed;
-    }
+    // Why: Work can be parked for up to an hour until this runner confirms that the turn stopped.
+    if (due.rule !== "sleep" && vm.runnerId !== null)
+      armed = (yield* wakeRunnerSlotWaitsSteps(q, vm.runnerId, at)) || armed;
     const minutes = Math.floor((at - due.since) / MINUTE);
     const item = yield* getWorkItemSteps(q, vm.itemId);
     if (item)
@@ -133,11 +135,10 @@ export function createIssueVmOvertime(
       }
       return;
     }
-    if (vm.answersSince === null) {
+    if (vm.answersSince === null)
       await store.run((q) => setIssueVmAnswersSinceSteps(q, { id: vm.id, since: at }));
-      return;
-    }
-    if (found === "missing" || found === "asleep" || !dueOvertime(candidate, at)) return;
+    const answering = { ...candidate, vm: { ...vm, answersSince: vm.answersSince ?? at } };
+    if (found === "missing" || found === "asleep" || !dueOvertime(answering, at)) return;
     const ended = await store.transaction((q) => endSteps(q, vm.id, at));
     if (ended === null) return;
     if (ended.armed) emitJobReady(store);
