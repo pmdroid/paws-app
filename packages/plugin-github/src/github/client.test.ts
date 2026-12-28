@@ -165,3 +165,16 @@ test("an uploads request goes to uploads.github.com with the raw bytes", async (
     "Content-Type": "application/octet-stream",
   });
 });
+
+test.each(["diff", "zip"] as const)(
+  "failed %s downloads discard error bytes and leave valid downloads intact",
+  async (accept) => {
+    const bytes = new TextEncoder().encode("fake-token ghp_otherToken");
+    for (const status of [200, 503]) {
+      const client = createFetchGitHubClient(async () => new Response(bytes, { status }));
+      const result = await client.request({ ...request, accept }).catch((error: unknown) => error);
+      if (status === 200) expect(result).toMatchObject({ body: bytes });
+      else expect(result).toMatchObject({ status, body: null });
+    }
+  },
+);

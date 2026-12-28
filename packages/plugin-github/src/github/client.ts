@@ -85,11 +85,7 @@ export function createFetchGitHubClient(
           observeGitHubCall(metrics, call, started, error.status, error.status < 500);
         else if (!input.signal?.aborted) {
           observeGitHubCall(metrics, call, started, null, false);
-          if (isTransient(error)) throw new GitHubNetworkError(error, input.token);
-          const message = error instanceof Error ? error.message : String(error);
-          const safe = redact(input.token, message);
-          // Security: Retaining the original exception here would expose the token in the cause.
-          if (message !== safe) throw new GitHubNetworkError(error, input.token);
+          throw safeFetchFailure(error, input.token);
         }
         throw error;
       }
@@ -106,7 +102,9 @@ function retryAfterHeaderMs(headers: Headers): number | undefined {
   return Math.max(0, Number(reset) * 1000 - Date.now());
 }
 
-function limitsOf(response: Response): Pick<GitHubResponse, "retryAfterMs" | "rateLimitResetAt"> {
+export function limitsOf(
+  response: Response,
+): Pick<GitHubResponse, "retryAfterMs" | "rateLimitResetAt"> {
   const reset = response.headers.get("x-ratelimit-reset")?.trim() ?? "";
   const spent =
     (response.status === 403 || response.status === 429) &&
@@ -129,8 +127,15 @@ async function requestText(
   signal: AbortSignal | undefined,
   accept: "text" | "diff" | "zip",
 ): Promise<GitHubResponse> {
-  const read = (from: Response) =>
-    accept === "text" ? from.text() : from.arrayBuffer().then((buffer) => new Uint8Array(buffer));
+  const read = async (from: Response) => {
+    if (accept === "text") return redact(token, await from.text());
+    // Security: Only successful patches and archives are inputs. An error's bytes can contain credentials.
+    if (from.status !== 200) {
+      await from.body?.cancel();
+      return null;
+    }
+    return new Uint8Array(await from.arrayBuffer());
+  };
   const response = await fetchImpl(url, {
     method: "GET",
     headers: {
@@ -167,4 +172,16 @@ function checkedResponse(response: GitHubResponse): GitHubResponse {
   const error = new GitHubHttpError(response);
   if (isTransient(error)) throw error;
   return response;
+}
+
+// Security: A network exception can echo the credential in its message or a nested cause.
+export function safeFetchFailure(error: unknown, token: string): unknown {
+  const message = error instanceof Error ? error.message : String(error);
+  if (
+    isTransient(error) ||
+    redact(token, message) !== message ||
+    (error instanceof Error && error.cause !== undefined)
+  )
+    return new GitHubNetworkError(error, token);
+  return error;
 }

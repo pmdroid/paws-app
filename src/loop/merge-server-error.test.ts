@@ -98,9 +98,13 @@ async function fixture(mergeable: boolean | null) {
       orchestrator["sendBackAfterServerError"](
         { itemId: "DEP-661" },
         typeof failure === "number"
-          ? new CodeHostError(failure >= 500 ? "unavailable" : "refused", "request failed", {
-              status: failure,
-            })
+          ? new CodeHostError(
+              failure >= 500 ? "unavailable" : "refused",
+              `GitHub HTTP ${failure}`,
+              {
+                status: failure,
+              },
+            )
           : failure,
         context,
       ),
@@ -219,6 +223,14 @@ test("a merge call that was rate limited does not read the pull request", async 
 test.each([
   ["a read with no answer", new HostReadError("GitHub gave no answer"), 300_000],
   ["a merge call with no answer", new MergeCallError("GitHub gave no answer"), 300_000],
+  [
+    "a plugin rate limit",
+    new CodeHostError("rate_limited", "GitHub rate limited Paws", {
+      status: 403,
+      retryAtMs: 601_000,
+    }),
+    600_000,
+  ],
   ["a rate-limited read", new HostReadError("GitHub rate limited Paws", 600_000), 600_000],
   ["a rate-limited merge call", new MergeCallError("GitHub rate limited Paws", 600_000), 600_000],
 ])("%s parks the merge without spending an attempt", async (_, error, waitMs) => {

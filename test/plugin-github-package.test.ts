@@ -50,9 +50,9 @@ async function installed() {
   return codeHostEngineOf((create as () => object)())!;
 }
 
-function gitHubAnswers(answer: () => Response) {
+function gitHubAnswers(answer: () => Response, token = "ghs_example") {
   const minted = (init?: RequestInit) => ({
-    token: "ghs_example",
+    token,
     expires_at: new Date(Date.now() + 3_600_000).toISOString(),
     repository_selection: "selected",
     repositories: [{ name: "widgets", full_name: "acme/widgets" }],
@@ -270,4 +270,58 @@ test("the installed package preserves the rate deadline and strips tokens from e
   expect(isCodeHostError(fault)).toBe(true);
   expect(fault).toMatchObject({ code: "rate_limited", retryAtMs: reset * 1000, status: 403 });
   expect(String(fault) + JSON.stringify(fault)).not.toMatch(/ghs_example|ghp_otherToken/);
+});
+
+test.each([false, true])(
+  "the installed plugin strips credentials from check logs and errors, redirect %s",
+  async (redirect) => {
+    const pkg = await installed();
+    const marker = "private-synthetic-credential";
+    const lines: string[] = [];
+    const restore = setJournalSink((line) => lines.push(line));
+    try {
+      for (const status of [200, 503]) {
+        let downloads = 0;
+        gitHubAnswers(() => {
+          if (redirect && downloads++ === 0) return Response.redirect("https://logs.example/job");
+          return new Response(`build failed ${marker} ghp_otherToken`, { status });
+        }, marker);
+        const host = pkg
+          .connect({ host: codeHostRuntime, resolve: async () => app })
+          .host(widgets, "read");
+        const result = await host.checkLogs!("acme/widgets", { runId: "1", jobId: "2" });
+        expect(JSON.stringify(result)).not.toMatch(/private-synthetic-credential|ghp_otherToken/);
+        if (status === 200)
+          expect(result).toEqual({ state: "ready", value: "build failed [redacted] [redacted]" });
+        else expect(result.state).toBe("unavailable");
+      }
+      expect(lines.join("\n")).not.toMatch(/private-synthetic-credential|ghp_otherToken/);
+    } finally {
+      restore();
+    }
+  },
+);
+
+test("repository probes preserve GitHub's reset time and keep failed credentials private", async () => {
+  const pkg = await installed();
+  const marker = "private-synthetic-credential";
+  const reset = Math.ceil(Date.now() / 1000) + 120;
+  const access = pkg.connect({ host: codeHostRuntime, resolve: async () => app });
+  const probe = () =>
+    access.canReach(widgets, "read", new AbortController().signal).catch((error: unknown) => error);
+  gitHubAnswers(
+    () =>
+      new Response("Forbidden", {
+        status: 403,
+        headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) },
+      }),
+    marker,
+  );
+  expect(await probe()).toMatchObject({ code: "rate_limited", retryAtMs: reset * 1000 });
+  gitHubAnswers(() => {
+    throw new Error("connection failed: " + marker);
+  }, marker);
+  const failure = await probe();
+  expect(failure).toMatchObject({ code: "unavailable" });
+  expect(String(failure) + JSON.stringify(failure)).not.toContain(marker);
 });
