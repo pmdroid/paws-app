@@ -80,29 +80,6 @@ export function* putAgentCredentialSecretSteps(
   yield* writeSecretSteps(q, name, ciphertext, current?.version ?? null, now);
 }
 
-export function* legacyAgentCredentialsSteps(q: Q) {
-  const { agentAccountCredential: c } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({ accountId: c.accountId, ciphertext: c.ciphertext })
-      .from(c)
-      .where(ne(c.ciphertext, ""))
-      .orderBy(asc(c.accountId)),
-  );
-}
-
-export function* clearLegacyAgentCredentialSteps(q: Q, accountId: string, ciphertext: string) {
-  const { agentAccountCredential: c } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .update(c)
-      .set({ ciphertext: "" })
-      .where(and(eq(c.accountId, accountId), eq(c.ciphertext, ciphertext)))
-      .returning({ accountId: c.accountId }),
-  );
-  return rows.length > 0;
-}
-
 export type AgentCredentialWrite = "written" | "stale_version";
 
 export function* credentialSavedAfterSteps(

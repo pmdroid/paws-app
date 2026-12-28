@@ -79,13 +79,7 @@ test("a preset is found by its name in any case, and two names that match are re
     expect(problem({ [name]: opus })).toBeDefined();
 });
 
-test("agents named in environment variables are ignored and never stop Paws", () => {
-  const env = {
-    PAWS_DEFAULT_IMPLEMENTER_AGENT: "unknown agent",
-    PAWS_DEFAULT_REVIEWER_MODEL: "opus",
-    PAWS_DEFAULT_HELPER_EFFORT: "ultra",
-  };
-  expect(loadEnv(env).defaults).toEqual(loadEnv({}).defaults);
+test("an invalid number of CI fix attempts stops Paws", () => {
   expect(() => loadEnv({ PAWS_DEFAULT_CI_FIX_ATTEMPTS: "11" })).toThrow(
     "PAWS_DEFAULT_CI_FIX_ATTEMPTS",
   );

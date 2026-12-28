@@ -14,7 +14,6 @@ import {
 import { seed, signInFixtureRunner } from "../pglite-fixtures";
 import type { EnvSource } from "../../src/config";
 import { startPaws } from "../../src/index";
-import { setJournalSink } from "../../src/journal";
 import { RUNNER_TOKEN_HEADER } from "../../src/runner-protocol";
 import { createFakeRunnerTranscriptObjects } from "../../src/runner-transcripts";
 import { issueWorkspaceSession, workspaceId, WORKSPACE_COOKIE } from "../../src/workspace";
@@ -45,12 +44,10 @@ if (mode === "remote") {
   process.env.PAWS_CODEX_ACP = `${process.execPath} ${sentinel}`;
 }
 if (mode === "invalid-execution") {
-  source.PAWS_EXECUTION = "local";
-  await assert.rejects(() => startPaws(source), /remote runner/);
   source.PAWS_EXECUTION = "remtoe";
   await assert.rejects(() => startPaws(source), /PAWS_EXECUTION must be remote/);
   assert(!existsSync(join(root, "paws.db")) && !existsSync(join(root, "pglite")));
-  observe("local and unknown execution modes fail before opening production state", {
+  observe("an unknown execution mode fails before opening production state", {
     databaseOpened: false,
   });
   console.log(JSON.stringify(observations));
@@ -101,11 +98,7 @@ if (mode === "proxy") {
     PAWS_PORT: "0",
     PAWS_PUBLIC_TLS: "proxy",
     PAWS_PUBLIC_URL: "https://paws.example.invalid",
-    PAWS_RUNNER_HOST: "paws.example.invalid",
-    PAWS_RUNNER_TLS_KEY_PATH: join(root, "gone.key"),
   });
-  const lines: string[] = [];
-  const restore = setJournalSink((line) => lines.push(line));
   await migratedHome(root);
   const paws = await startPaws(source, {
     runnerRepositoryAccess: {},
@@ -121,19 +114,11 @@ if (mode === "proxy") {
       headers: { host: "paws.example.invalid", [RUNNER_TOKEN_HEADER]: "a".repeat(43) },
     });
     assert.equal(work.status, 403);
-    const ignored = lines.filter((line) => line.includes("PAWS_RUNNER_"));
-    assert.equal(ignored.length, 1);
-    assert.match(
-      ignored[0]!,
-      /PAWS_RUNNER_HOST, PAWS_RUNNER_TLS_KEY_PATH are no longer used: runners connect to/,
-    );
-    observe("proxy mode serves runners on the dashboard address and names the ignored settings", {
+    observe("proxy mode serves runners on the dashboard address", {
       health: health.status,
       runner: work.status,
-      ignored: ignored.length,
     });
   } finally {
-    restore();
     await paws.stop();
   }
   console.log(JSON.stringify(observations));

@@ -51,8 +51,6 @@ A public dashboard also needs `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH`. Paws
 
 `PAWS_PUBLIC_TLS=proxy` is for a public dashboard behind a proxy that terminates HTTPS. Paws then serves plain HTTP, takes `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH` only for a private enrollment address, and reads the client address for the sign-in limits from the last `X-Forwarded-For` entry. Any other value fails startup. See [Behind a proxy](workspace-access.md#behind-a-proxy).
 
-Paws no longer uses `PAWS_RUNNER_HOST`, `PAWS_RUNNER_PORT`, `PAWS_RUNNER_URL`, `PAWS_RUNNER_TLS_KEY_PATH` and `PAWS_RUNNER_TLS_CERT_PATH`. If one is still set, Paws starts and names it in its log. Remove them.
-
 ## Deployment defaults
 
 Set `PAWS_DEFAULT_CI_FIX_ATTEMPTS`, from 1 to 10, in the Paws service environment to change how often Paws asks an agent to fix red CI, and restart Paws to apply it. The default is `3`, and Paws reports an invalid value at startup. On Render, deploy the service after changing an environment variable. It isn't a saved setting, so the Settings API refuses to change it. [Repository settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml) override it.
@@ -97,8 +95,6 @@ Claude with `provider: anthropic` and Codex with `provider: openai` work as they
 - Claude can write code but can't review.
 - Claude and Codex start a new session for each turn, and don't run the hooks of the workspace. OpenCode continues its session.
 - The agent's maker may not support the model. Paws shows a note on the work when it knows that.
-
-Paws ignores `PAWS_DEFAULT_IMPLEMENTER_*`, `PAWS_DEFAULT_REVIEWER_*` and `PAWS_DEFAULT_HELPER_*`, and agents and presets that an earlier version saved in its settings.
 
 ## Settings
 
@@ -209,9 +205,7 @@ Each workspace spends at most one helper turn per UTC day, including **Run now**
 
 ### VM providers
 
-`[vm_sizes]` names the providers turned off for new issue VMs (`off_providers`). A `provider` saved there by an older Paws is dropped when Paws starts. Save each provider's API key on its page under Workspace › Plugins, and the Tailscale OAuth client or auth key on Workspace › Runner VMs.
-
-Paws ignores the `PAWS_MEMBER_VM_*` variables of older versions and names them in its journal at startup (`member_vm_settings_ignored`). You can remove them.
+`[vm_sizes]` names the providers turned off for new issue VMs (`off_providers`). Save each provider's API key on its page under Workspace › Plugins, and the Tailscale OAuth client or auth key on Workspace › Runner VMs.
 
 ### Telemetry
 

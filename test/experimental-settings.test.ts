@@ -157,7 +157,7 @@ test("the pull request artifacts switch is off unless stored as true, and the ro
   );
 });
 
-test("retired MCP and Connections settings are retained but unavailable through the API", async () => {
+test("a save keeps the stored keys that Paws does not know", async () => {
   const home = tempHome();
   const { db, close } = await tempStore();
   await seedSettings(

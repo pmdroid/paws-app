@@ -166,16 +166,10 @@ function amount(value: unknown, name: string): number | string {
 
 function parseSpend(body: unknown): SpendChanges | string {
   if (typeof body !== "object" || body === null) return "Expected a JSON object";
-  const { monthlyLimitUsd, snapshots } = body as Record<string, unknown>;
-  const changes: SpendChanges = {};
-  if (snapshots !== undefined) return "Change provider snapshots in Workspace › Plugins.";
-  if (monthlyLimitUsd !== undefined) {
-    const limit = amount(monthlyLimitUsd, "monthlyLimitUsd");
-    if (typeof limit === "string") return limit;
-    changes.monthlyLimitUsd = limit;
-  }
-  if (Object.keys(body).length === 0) return "Expected monthlyLimitUsd";
-  return changes;
+  const { monthlyLimitUsd } = body as Record<string, unknown>;
+  if (monthlyLimitUsd === undefined) return "Expected monthlyLimitUsd";
+  const limit = amount(monthlyLimitUsd, "monthlyLimitUsd");
+  return typeof limit === "string" ? limit : { monthlyLimitUsd: limit };
 }
 
 async function handleSpend(request: Request, options: IssueVmHttpOptions, now: number) {

@@ -53,9 +53,7 @@ export async function writeExperimentalSettings(
     applied = { before, after };
     return {
       experimental: {
-        /* Why: Preserve stored experimental keys we no longer expose, so a code rollback can read
-         * them.
-         */
+        // Why: A save changes its own keys and deletes no others.
         ...experimentalTable(stored),
         [KEYS.prLabelTool]: after.prLabelTool,
         [KEYS.pullRequestArtifacts]: after.pullRequestArtifacts,

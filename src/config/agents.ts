@@ -1,8 +1,6 @@
 import { sameModel } from "../core";
-import { journal } from "../journal";
 import { RunnerAgentIdSchema } from "../runner-protocol";
 import { z } from "zod";
-import type { EnvSource } from "./env";
 
 export type AgentProfile = {
   agent: string;
@@ -78,28 +76,6 @@ export function presetNamed(presets: AgentPresets | undefined, name: string) {
   return Object.entries(presets ?? {}).find(
     ([preset]) => presetKey(preset) === presetKey(name),
   )?.[1];
-}
-
-const RETIRED_PROFILES = {
-  helper: "Ignoring agents.helper. Helpers use the workspace key.",
-  reviewer_fallback: "Ignoring agents.reviewer_fallback. Reviews wait for the reviewer.",
-};
-const noted = new Set<string>();
-function noteOnce(key: string, message: string) {
-  if (noted.has(key)) return;
-  journal(message);
-  noted.add(key);
-}
-export function noteRetiredProfiles(agents: object) {
-  for (const [key, message] of Object.entries(RETIRED_PROFILES))
-    if (Object.hasOwn(agents, key)) noteOnce(key, message);
-}
-export function noteIgnoredAgentVariables(env: EnvSource) {
-  if (Object.keys(env).some((name) => /^PAWS_DEFAULT_(IMPLEMENTER|REVIEWER|HELPER)_/.test(name)))
-    noteOnce(
-      "variables",
-      "Ignoring PAWS_DEFAULT_IMPLEMENTER_*, PAWS_DEFAULT_REVIEWER_* and PAWS_DEFAULT_HELPER_*. Paws reads its agents from paws.yaml.",
-    );
 }
 
 export function sharesModel(a: AgentProfile, b: AgentProfile) {

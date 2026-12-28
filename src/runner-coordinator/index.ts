@@ -9,7 +9,6 @@ import {
   type RunnerApi,
   type RunnerRequestLabels,
 } from "../runner-control";
-import { revokeHandedOutTokens } from "./handed-out-tokens";
 import { startEnrollmentListener, type RunnerEnrollmentListener } from "./enrollment-listener";
 import { createRunnerResults } from "../runner-results";
 import { createRunnerHelpers } from "../runner-helpers";
@@ -45,7 +44,6 @@ import {
 export type RunnerRepositoryAccessOptions = {
   /* Invariant: Absent when the code host has no command line tool for the agent. */
   agentRead?: CodeHost["agentRead"];
-  revokeToken?: (token: string) => Promise<void>;
   granted?: (runId: string, repository: string) => Promise<{ commit: string } | null>;
   listed?: (runId: string, repository: string) => Promise<string | null>;
   source?: FindRepositorySource;
@@ -269,11 +267,6 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
       now: options.now,
     });
   const codeHostRead = createCodeHostReadHttp({ work, read: options.repositoryAccess?.agentRead });
-  const { revokeToken } = options.repositoryAccess ?? {};
-  if (revokeToken)
-    void revokeHandedOutTokens(options.root, revokeToken).catch((error: unknown) =>
-      journalCaught(error, "runner-coordinator.revoke-handed-out-tokens", null),
-    );
   const repositoryCommands = createRepositoryCommandsHttp({ store: db, now: options.now });
   const transcriptsHttp = services.transcripts
     ? createRunnerTranscriptsHttp(services.transcripts)
@@ -306,7 +299,6 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
         (await transcriptsHttp?.(request, runnerId)) ??
         (await agentSessionsHttp?.(request, runnerId)) ??
         (await runBundlesHttp?.(request, runnerId)) ??
-        retiredRetroCommands(request) ??
         (await options.storageReports?.(request, runnerId)) ??
         (await options.issueVms?.(request, runnerId)) ??
         new Response(null, { status: 404 })
@@ -369,16 +361,4 @@ export async function openRunnerCoordinator(options: RunnerServiceOptions & Runn
       await services.stop();
     },
   };
-}
-
-/* Invariant: Retros are gone from Paws, but runners released before that still poll for retro commands. They get an empty list, and a retro they still hold is released and refused, so it ends. */
-export function retiredRetroCommands(request: Request): Response | null {
-  const path = new URL(request.url).pathname;
-  const json = (value: unknown, status = 200) =>
-    Response.json(value, { status, headers: { "cache-control": "no-store" } });
-  if (path === "/v1/retro-commands" && request.method === "GET") return json({ commands: [] });
-  const match = /^\/v1\/retro-commands\/[^/]+\/(ack|input|result|released)$/.exec(path);
-  if (!match || request.method !== "POST") return null;
-  if (match[1] === "released") return json({ ok: true });
-  return json({ error: "Retro command is fenced.", code: "fenced" }, 409);
 }
