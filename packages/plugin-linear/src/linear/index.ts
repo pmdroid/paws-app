@@ -55,7 +55,6 @@ export { NOTICE_FOOTER, NOTICE_MARKER, noticeCommentId } from "./notice-comments
 export { createLinearMergeReads } from "./merge-context";
 export type { LinearMergeContext } from "./merge-context";
 export type { LinearRepositoryAdapter, RepositorySuggestionsInput } from "./repositories";
-export { isMergeConflictRequest } from "./merge-conflict-request";
 export {
   LINEAR_ACTOR,
   LINEAR_APP_SCOPES,
@@ -142,7 +141,6 @@ export type {
   LinearIssueProjectChange,
 } from "./administration";
 export { createLinearIssueLifecycle } from "./issue-lifecycle";
-export { createFakeLinearIssueLifecycle } from "./fake-issue-lifecycle";
 export type {
   LinearIssueLifecycle,
   LinearIssueOwnership,
@@ -150,7 +148,6 @@ export type {
   StartLinearCodeIssueOptions,
 } from "./issue-lifecycle";
 export { createLinearAccessReads, LinearForeignInstallationError } from "./access";
-export { createFakeLinearAccessReads } from "./fake-access";
 export type { LinearAccessReads, LinearSessionInstallation } from "./access";
 
 export { createLinearIssueContextReads, type LinearIssueContext } from "./issue-context";
