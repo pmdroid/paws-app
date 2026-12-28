@@ -31,6 +31,7 @@ import { settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
 import { SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
 import { workspaceReader } from "./workspace-identity";
+import { Button } from "./ui/button";
 
 type Entry = PluginSummary &
   FormPart & {
@@ -237,14 +238,14 @@ function CopyRow({ label, value }: { label: string; value: string | null }) {
       {value !== null && (
         <>
           <input ref={address} aria-label={label} readOnly value={value} />
-          <button
-            className="btn compact"
-            type="button"
+          <Button
+            variant="outline"
+            size="compact"
             aria-label={`Copy ${label}`}
             onClick={() => void copy()}
           >
             Copy
-          </button>
+          </Button>
         </>
       )}
       <p className="ds-hint empty:hidden" role="status">
@@ -423,14 +424,9 @@ function PluginSettings({
               <fieldset disabled={busy} className="min-w-0">
                 <Field label={label} schema={schema} value={value} set={change} />
                 {Object.hasOwn(values, key) && (
-                  <button
-                    type="button"
-                    className="btn compact"
-                    data-variant="ghost"
-                    onClick={() => change(undefined)}
-                  >
+                  <Button variant="ghost" size="compact" onClick={() => change(undefined)}>
                     Reset
-                  </button>
+                  </Button>
                 )}
               </fieldset>
             ) : (
@@ -441,12 +437,12 @@ function PluginSettings({
       })}
       {canChange && (dirty || plugin.problem) && (
         <div className="settings-panel-actions">
-          <button className="btn primary" disabled={busy} onClick={save}>
+          <Button disabled={busy} onClick={save}>
             Save settings
-          </button>
-          <button className="btn" disabled={busy || !dirty} onClick={discard}>
+          </Button>
+          <Button variant="outline" disabled={busy || !dirty} onClick={discard}>
             Discard
-          </button>
+          </Button>
         </div>
       )}
     </section>
@@ -608,14 +604,14 @@ function PluginPage({
               done={() => run(() => load("form"))}
             >
               {admin && plugin.canCheck && (
-                <button
-                  className="btn compact"
-                  type="button"
+                <Button
+                  variant="outline"
+                  size="compact"
                   disabled={busy || dirty}
                   onClick={() => void run(async () => setChecked(await request("POST", { id })))}
                 >
                   {id.startsWith("agent-tool:") ? "Test and refresh tools" : "Check now"}
-                </button>
+                </Button>
               )}
             </PluginActionBar>
           </div>,
@@ -624,9 +620,14 @@ function PluginPage({
       {error && (
         <p role="alert">
           {error}{" "}
-          <button className="btn compact" disabled={busy} onClick={() => void run(() => load())}>
+          <Button
+            variant="outline"
+            size="compact"
+            disabled={busy}
+            onClick={() => void run(() => load())}
+          >
             Reload
-          </button>
+          </Button>
         </p>
       )}
       {note && <p role="status">{note}</p>}

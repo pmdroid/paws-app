@@ -257,7 +257,11 @@
 .settings-links {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s-2);
+  gap: var(--s-2) var(--s-4);
+}
+
+.settings-links a {
+  color: var(--accent-fg);
 }
 
 .ds-controls:has(.settings-table) {

@@ -2,6 +2,7 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import { journalCaught } from "../journal";
 import { pressPluginButton } from "./plugin-requests";
 import { SettingsRow, StatusGlyph } from "./ui/design";
+import { Button } from "./ui/button";
 
 type Fact = { name: string; text: string };
 export type PluginAction = {
@@ -133,42 +134,41 @@ export function PluginActionBar({
         <>
           <p id={questionId}>{question(asking)}</p>
           <div className="settings-panel-actions">
-            <button
+            <Button
               autoFocus
-              className="btn compact"
-              type="button"
+              variant="outline"
+              size="compact"
               onClick={() => {
                 setAsking(undefined);
                 focus(asking.id);
               }}
             >
               Cancel
-            </button>
-            <button
-              className="btn compact primary"
-              type="button"
+            </Button>
+            <Button
+              size="compact"
               aria-describedby={questionId}
               disabled={disabled}
               onClick={() => void press(asking)}
             >
               {asking.label}
-            </button>
+            </Button>
           </div>
         </>
       ) : (
         <div className="settings-panel-actions">
           {children}
           {actions.map((action) => (
-            <button
+            <Button
               key={action.id}
               data-action={action.id}
-              className="btn compact"
-              type="button"
+              variant="outline"
+              size="compact"
               disabled={disabled || running !== undefined}
               onClick={() => (question(action) ? setAsking(action) : void press(action))}
             >
               {action.label}
-            </button>
+            </Button>
           ))}
         </div>
       )}

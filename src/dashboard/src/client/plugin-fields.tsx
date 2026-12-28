@@ -1,4 +1,5 @@
 import { SettingsChoice } from "./ui/design";
+import { Button } from "./ui/button";
 
 export type Values = Record<string, unknown>;
 export type Schema = {
@@ -146,19 +147,19 @@ export function Field({
               level={level + 1}
               set={(next) => set(list.map((v, j) => (i === j ? next : v)))}
             />
-            <button
-              className="btn compact"
-              type="button"
+            <Button
+              variant="outline"
+              size="compact"
               disabled={list.length <= (s.minItems ?? 0)}
               onClick={() => set(list.filter((_, j) => j !== i))}
             >
               Remove item
-            </button>
+            </Button>
           </div>
         ))}
-        <button
-          className="btn compact"
-          type="button"
+        <Button
+          variant="outline"
+          size="compact"
           disabled={list.length >= s.maxItems}
           onClick={() =>
             set([
@@ -169,7 +170,7 @@ export function Field({
           }
         >
           Add item
-        </button>
+        </Button>
       </div>
     );
   }
