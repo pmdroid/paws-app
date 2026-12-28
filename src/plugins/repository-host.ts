@@ -114,7 +114,7 @@ export interface RepositoryHost {
   } | null>;
   rerunFailedCi(input: Call & CiRerunTarget & CiRerunClaims): Promise<CiRerunResult>;
   cancelSupersededCi(
-    input: OnBranch & { sha: string },
+    input: OnBranch & { sha: string; previous: string | null },
   ): Promise<{ cancelled: number[]; refused?: string }>;
 }
 

@@ -179,6 +179,7 @@ function fixtureGitHub(input: {
   merged: Map<number, string>;
   opened: FakeGitHub["opened"];
   branchUpdates: { expected: string; rebased: string }[];
+  deletedBranches: string[];
   origin: string;
 } {
   const { pulls, repository } = input;

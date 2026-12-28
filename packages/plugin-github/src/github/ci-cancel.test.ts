@@ -21,6 +21,7 @@ function superseded(runs: FakeCiRun[], write = true, cancelStatus?: number) {
     repo: "repo",
     branch,
     sha: newer,
+    previous: "a".repeat(40),
     tokenProvider: {
       mode: "app",
       tokenFor: async (purpose) => {
@@ -37,7 +38,7 @@ function superseded(runs: FakeCiRun[], write = true, cancelStatus?: number) {
 test("before a newer candidate is pushed, the older candidates' queued and running runs on its branch are cancelled", async () => {
   const { fake, result } = superseded([
     { id: 1, head_sha: "a".repeat(40), head_branch: branch, status: "queued" },
-    { id: 2, head_sha: "b".repeat(40), head_branch: branch, status: "in_progress" },
+    { id: 2, head_sha: "a".repeat(40), head_branch: branch, status: "in_progress" },
     { id: 3, head_sha: "c".repeat(40), head_branch: branch, status: "completed" },
     { id: 4, head_sha: newer, head_branch: branch, status: "queued" },
     { id: 5, head_sha: "a".repeat(40), head_branch: "paws-ci/pas-2", status: "queued" },
@@ -46,6 +47,15 @@ test("before a newer candidate is pushed, the older candidates' queued and runni
   expect(fake.cancelled).toEqual([1, 2]);
   expect(fake.runs.find((run) => run.id === 4)?.status).toBe("queued");
   expect(fake.runs.find((run) => run.id === 5)?.status).toBe("queued");
+});
+
+test("a live run on an unrecognized head is kept", async () => {
+  const { fake, result, purposes } = superseded([
+    { id: 1, head_sha: "b".repeat(40), head_branch: branch, status: "queued" },
+  ]);
+  expect((await result).refused).toContain("no matching Paws publication");
+  expect(fake.cancelled).toEqual([]);
+  expect(purposes).toEqual(["merge"]);
 });
 
 test("with nothing live to cancel no Actions write token is minted", async () => {
@@ -87,6 +97,7 @@ test("a repository without the ci.yml workflow has nothing to cancel, and anothe
       repo: "repo",
       branch,
       sha: newer,
+      previous: "a".repeat(40),
       tokenProvider: { mode: "app", tokenFor: async () => "token" },
     });
   expect(await listing(404)).toEqual({ cancelled: [] });

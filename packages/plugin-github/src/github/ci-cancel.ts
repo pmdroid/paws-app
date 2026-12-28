@@ -6,6 +6,7 @@ import { repoApiPath } from "./client";
 
 export type SupersededCiInput = Omit<CiRerunInput, "prNumber" | "alreadyRerun"> & {
   branch: string;
+  previous: string | null;
   sha: string;
 };
 
@@ -49,6 +50,12 @@ export async function cancelSupersededCiRuns(
       run.head_branch === input.branch && run.head_sha !== input.sha && LIVE.has(run.status ?? ""),
   );
   if (live.length === 0) return { cancelled: [] };
+  const unknown = live.find((run) => run.head_sha !== input.previous);
+  if (unknown)
+    return {
+      cancelled: [],
+      refused: `run ${unknown.id} of an older candidate has no matching Paws publication`,
+    };
   const refused = `run ${live.map((run) => run.id).join(", ")} of an older candidate is still live and the GitHub App lacks Actions write permission`;
   const token = await acquireOperationToken(input, "ci_rerun").catch((error: unknown) => {
     if (error instanceof GitHubTokenError && (error.status === 403 || error.status === 422))

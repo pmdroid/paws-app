@@ -95,6 +95,7 @@ import {
   markJobAwakeWait,
   clearCiWait,
   recordLocalTestSteps,
+  recordCiPublicationSteps,
   recentRepositoryNamesSteps,
   recordAgentCloseout,
   applyRunnerCloseoutStepSteps,
@@ -1188,11 +1189,6 @@ export class Orchestrator {
   private readonly preparationFailures = new WeakSet<object>();
   private readonly pullRequestReads = new Set<string>();
   private readonly itemIdentifiers = new Map<string, string>();
-  // Security: Only a CI tip this process published can authorize its replacement or cleanup.
-  private readonly ciPublications = new Map<
-    string,
-    { repository: string; branch: string; head: string }
-  >();
   private readonly runStartHeads = new Map<string, string>();
   private releasingBlocks: Promise<void> | null = null;
   private readonly live = new Map<string, LiveOperation>();
@@ -8611,32 +8607,50 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const named = !this.storedCandidates() && at.ref !== "HEAD" && at.repo === worktree;
       if (named && (await git(["-C", worktree, "rev-parse", at.ref])).trim() !== head)
         throw new Error(`push failed: ${at.ref} no longer names ${head.slice(0, 7)}`);
-      if (!(await this.cancelSupersededCi(item, ci, head))) return deferred;
-      const previous = this.ciPublications.get(item.id);
-      const repository = repositoryIdOf(ci.repository);
-      const expected =
-        previous?.repository === repository && previous.branch === ciBranch(item)
-          ? previous.head
-          : null;
-      const published = await ci.github.pushBranch({
-        worktree,
-        ...(this.storedCandidates() ? { candidate: head } : { ref: named ? at.ref : head }),
-        expected,
-        ci: true,
-        issue: item.key,
-        branchKey: taskBranchKey(item),
-        ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
-      });
-      this.ciPublications.set(item.id, { repository, ...published });
-      return true;
+      return await this.publishCiBranch(item, ci, worktree, head, named ? at.ref : head);
     } catch (error) {
       this.options.journal?.(
         `item ${item.key} ci_candidate_push_failed at ${head.slice(0, 7)}: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );
+      if (
+        error instanceof BranchMovedError ||
+        (isCodeHostError(error) && error.code === "branch_moved")
+      )
+        return false;
       return broad && deferred;
     }
+  }
+
+  private async publishCiBranch(
+    item: WorkItemRecord,
+    ci: { repository: RepositoryBinding; github: RepositoryHost },
+    worktree: string,
+    head: string,
+    ref: string,
+  ): Promise<boolean> {
+    const previous = (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.checkpoint
+      ?.ciPublication;
+    const repository = repositoryIdOf(ci.repository);
+    const expected =
+      previous?.repository === repository && previous.branch === ciBranch(item)
+        ? previous.head
+        : null;
+    if (!(await this.cancelSupersededCi(item, ci, head, expected))) return false;
+    const published = await ci.github.pushBranch({
+      worktree,
+      ...(this.storedCandidates() ? { candidate: head } : { ref }),
+      expected,
+      ci: true,
+      issue: item.key,
+      branchKey: taskBranchKey(item),
+      ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
+    });
+    await this.store.transaction((q) =>
+      recordCiPublicationSteps(q, item.id, { repository, ...published }),
+    );
+    return true;
   }
 
   private async candidateTest(
@@ -8707,10 +8721,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     item: WorkItemRecord,
     ci: { repository: RepositoryBinding; github: RepositoryHost },
     head: string,
+    previous: string | null,
   ): Promise<boolean> {
     const short = head.slice(0, 7);
     return ci.github
       .cancelSupersededCi({
+        previous,
         branch: ciBranch(item),
         sha: head,
       })
@@ -8737,12 +8753,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async deleteCiBranch(itemId: string): Promise<void> {
-    const published = this.ciPublications.get(itemId);
-    if (!published) return;
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
     if (!item || !["merged", "completed", "cancelled", "failed"].includes(item.state)) return;
-    if (this.ciPublications.get(itemId) !== published) return;
-    this.ciPublications.delete(itemId);
+    const published = item.checkpoint?.ciPublication;
+    if (!published) return;
     const ci = await this.candidateCiRepository(item).catch(() => null);
     if (
       !ci ||

@@ -614,13 +614,25 @@ function* setItemSteps(q: Q, id: string, values: Partial<PgWorkItem>) {
 }
 
 export function* saveCheckpointSteps(q: Q, id: string, checkpoint: Checkpoint | null) {
-  const kept =
-    checkpoint && !(checkpoint.adoptedPatchIds && checkpoint.localTestHead)
-      ? (yield* getWorkItemSteps(q, id))?.checkpoint
-      : undefined;
+  const kept = checkpoint ? (yield* getWorkItemSteps(q, id))?.checkpoint : undefined;
   const { adoptedPatchIds, localTestHead } = { ...kept, ...checkpoint };
-  const saved = checkpoint && { ...checkpoint, adoptedPatchIds, localTestHead };
+  // Security: A checkpoint from a worker cannot grant permission to overwrite or delete a branch.
+  const saved = checkpoint && {
+    ...checkpoint,
+    adoptedPatchIds,
+    localTestHead,
+    ciPublication: kept?.ciPublication,
+  };
   yield* setItemSteps(q, id, { checkpoint: saved });
+}
+
+export function* recordCiPublicationSteps(
+  q: Q,
+  id: string,
+  ciPublication: NonNullable<Checkpoint["ciPublication"]>,
+) {
+  const checkpoint = (yield* getWorkItemSteps(q, id, true))?.checkpoint;
+  if (checkpoint) yield* setItemSteps(q, id, { checkpoint: { ...checkpoint, ciPublication } });
 }
 
 export function* recordLocalTestSteps(q: Q, id: string, head: string) {
