@@ -418,7 +418,7 @@ async function checkPrivacy(path: "session" | "plugin") {
   }
 }
 
-test("the private team hides saved plans, started split parts and remaining work after revocation", async () => {
+test("the private team hides started split parts and filed findings after revocation", async () => {
   const db = await workspace();
   const read = reader(db);
   const actor = { workspaceId: "ws", userId: "other" };
@@ -441,12 +441,13 @@ test("the private team hides saved plans, started split parts and remaining work
       splitId: "private",
       repository: "acme/app",
     });
-    const remaining = yield* saveFollowUpsSteps(q, {
+    const findings = yield* saveFollowUpsSteps(q, {
       ...common,
-      key: "left:private",
-      kind: "left_for_later",
+      actor,
+      key: "finding:private",
+      kind: "finding",
     });
-    return [parts, remaining];
+    return [parts, findings];
   });
   const check = async (userId: string, allowed: boolean) => {
     for (const result of saved) {

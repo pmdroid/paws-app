@@ -171,7 +171,6 @@ Check creation separately. For self-loops such as repeated questions, queued res
 | `answer_completed`      | running, awaiting_input, verifying                                                                              | `completed`      |
 | `answer_received`       | awaiting_input                                                                                                  | `running`        |
 | `answer_stopped`        | awaiting_input                                                                                                  | `failed`         |
-| `artifact_completed`    | running                                                                                                         | `completed`      |
 | `blocking_question`     | queued, running, awaiting_input, recovering, verifying, merge_queue                                             | `awaiting_input` |
 | `cancel`                | planning, proposed, queued, running, paused, awaiting_input, recovering, verifying, failed, merge_queue, manual | `cancelled`      |
 | `closeout_accepted`     | queued, running, paused, awaiting_input, recovering, verifying                                                  | `merge_queue`    |

@@ -14,6 +14,8 @@ import {
   listJobs,
   listRuns,
   applyWorkItemEvent,
+  completeMergedItem,
+  recordConfirmedRemoteMerge,
   insertRun,
   setCurrentRun,
   getWorkItem,
@@ -881,15 +883,40 @@ export async function probeRunnerOrchestration(
             job: deferred?.id,
           });
           await orchestrator.reconcileExecution();
+          const dispatched = calls.length;
           const blocker = await jobs.tick();
           assert(blocker);
           assert.equal((blocker.payload as { itemId: string }).itemId, blockerId);
-          assert.equal((await getWorkItem(db, blockerId))?.state, "completed");
+          assert(calls.length > dispatched);
           observe(
-            "The blocker shares the footprint of the waiting merge and delivers through the selected remote port",
+            "The blocker shares the footprint of the waiting merge and runs through the selected remote port",
             true,
             { job: blocker.id, state: (await getWorkItem(db, blockerId))?.state },
           );
+          // Why: The merge only needs its blocker merged. How a change merges has its own scenarios.
+          await seed(
+            db,
+            (q) =>
+              q.orm
+                .update(q.t.workItem)
+                .set({ state: "merge_queue" })
+                .where(eq(q.t.workItem.id, blockerId)),
+            (q) =>
+              q.orm
+                .update(q.t.job)
+                .set({ status: "cancelled" })
+                .where(and(eq(q.t.job.status, "pending"), eq(q.t.job.queue, JOB_KIND.resume))),
+          );
+          await recordConfirmedRemoteMerge(db, {
+            itemId: blockerId,
+            repositoryOwner: "acme",
+            repositoryName: "fixture",
+            pullNumber: 2,
+            pullUrl: null,
+            mergeSha: "abc",
+            confirmedAt: clock.now(),
+          });
+          await completeMergedItem(db, { itemId: blockerId, now: clock.now() });
           assert(clock instanceof FakeClock);
           clock.advance(30001);
         }

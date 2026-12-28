@@ -2,8 +2,6 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-/* A one-commit repository a work command can name: as a bundle for a worker, and through
- * `networkGit` for a runtime that clones it. */
 export function sourceRepository(root: string, files: Record<string, string> = {}) {
   const source = join(root, "source-repository");
   const git = (args: string[], cwd = source) =>

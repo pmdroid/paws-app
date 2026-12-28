@@ -8,6 +8,7 @@ import { openExecutionJournal } from "../src/runner-journal";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { sourceRepository } from "./local/source-repository";
+import { waitFor } from "./wait-for";
 
 test("shutdown during a cancellation acknowledgment cannot admit another pending run", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-stop-"));
@@ -295,9 +296,7 @@ for (const failure of ["hung", "rejected"] as const)
         await runtime.tick();
       }
       expect(calls).toContain("ack:second");
-      for (let i = 0; i < 100 && calls.filter((call) => call === "start").length < 2; i++)
-        await Bun.sleep(5);
-      expect(calls.filter((call) => call === "start")).toHaveLength(2);
+      await waitFor(() => calls.filter((call) => call === "start").length === 2);
       await runtime.tick();
       expect(terminations.at(-1)).toContainEqual({
         runId: "run-a",

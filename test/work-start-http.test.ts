@@ -668,7 +668,7 @@ test("templates scope to the caller, require CSRF, ignore execution fields and r
   });
   expect(created.status).toBe(201);
   const template = (await created.json()) as Record<string, unknown> & { id: string };
-  expect(Object.keys(template)).toHaveLength(7);
+  expect(Object.keys(template)).toHaveLength(6);
   expect(template).toMatchObject(templateDraft);
   expect(template.id).not.toBe("forged");
   expect(await store.run((q) => q.all(q.orm.select().from(q.t.workItem)))).toEqual([]);
