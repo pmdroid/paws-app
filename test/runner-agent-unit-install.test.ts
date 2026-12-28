@@ -41,7 +41,7 @@ test("an update takes out host settings that this release does not read", async 
 });
 
 test("an update gives the agent folders to paws-runner once and follows no link", async () => {
-  expect(await releaseTests("AgentStateTakeover")).toMatch(/Ran 6 tests[\s\S]*\nOK\n?$/);
+  expect(await releaseTests("AgentStateTakeover")).toMatch(/Ran 7 tests[\s\S]*\nOK\n?$/);
 });
 
 test("the runner can delete what the former agent account left (root only, skipped elsewhere)", async () => {

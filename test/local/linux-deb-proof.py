@@ -65,23 +65,23 @@ elif args[0] not in ("list-units","daemon-reload","enable","disable"): sys.exit(
         runner_bin = pathlib.Path("/opt/paws-runner/bin/paws-runner")
         assert runner_bin.is_symlink() and os.readlink(runner_bin) == "../current/bin/paws-runner" and runner_bin.read_bytes() == source.installer.release.RUNNER_LAUNCHER
         assert "ExecStart=/opt/paws-runner/bin/paws-runner runner daemon --config /etc/paws-runner/config.json\n" in pathlib.Path("/etc/systemd/system/paws-runner.service").read_text()
-        assert "ExecStart=/opt/paws-runner/bin/paws-runner runner worker --execution-id %i\n" in pathlib.Path("/etc/systemd/system/paws-agent@.service").read_text()
+        assert 'exec /opt/paws-runner/bin/paws-runner runner worker --execution-id "$$1"' in pathlib.Path("/etc/systemd/system/paws-agent@.service").read_text()
         assert run(["/opt/paws-runner/bin/claude", "--version"]).strip()
         assert run(["/opt/paws-runner/bin/codex", "--version"]).strip()
         runner = pwd.getpwnam("paws-runner")
-        agent = pwd.getpwnam("paws-agent")
+        assert "paws-agent" not in [account.pw_name for account in pwd.getpwall()]
         markers = []
-        for account in (runner, agent):
-            path = pathlib.Path(account.pw_dir) / "preserved-proof"
+        for directory in ("/var/lib/paws-runner", "/var/lib/paws-agent"):
+            path = pathlib.Path(directory) / "preserved-proof"
             path.write_text("preserved local identity state")
             path.chmod(0o600)
-            os.chown(path, account.pw_uid, account.pw_gid)
+            os.chown(path, runner.pw_uid, runner.pw_gid)
             markers.append(path)
         config = pathlib.Path("/etc/paws-runner/config.json")
         config.write_text("{}")
         config.chmod(0o640)
         os.chown(config, 0, runner.pw_gid)
-        observations.append({"name": "native Debian package installs real Bun and provider launchers with separate accounts", "passed": True})
+        observations.append({"name": "native Debian package installs real Bun and provider launchers with one account", "passed": True})
         inode = pathlib.Path("/opt/paws-runner/current").resolve().stat().st_ino
         install(first)
         assert pathlib.Path("/opt/paws-runner/current").resolve().stat().st_ino == inode
@@ -115,7 +115,7 @@ elif args[0] not in ("list-units","daemon-reload","enable","disable"): sys.exit(
         assert pathlib.Path("/opt/paws-runner/current").resolve().name == "0.1.2"
         assert set(json.loads(services.read_text())) == set(active)
         assert all(path.read_text() == "preserved local identity state" for path in markers)
-        assert json.loads(config.read_text()) == {"agentUser": "paws-agent"}
+        assert json.loads(config.read_text()) == {}
         assert (config.stat().st_uid, config.stat().st_gid, config.stat().st_mode & 0o7777) == (0, runner.pw_gid, 0o640)
         observations.append({"name": "upgrade restarts previously active services and preserves configuration and agent state", "passed": True})
         enabled = ROOT / "enabled-services.json"

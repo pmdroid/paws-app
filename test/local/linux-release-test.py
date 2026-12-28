@@ -2731,6 +2731,19 @@ class AgentStateTakeover(unittest.TestCase):
         self.take_over(top)
         self.assertEqual(stat.S_IMODE(outside.stat().st_mode), 0o755)
 
+    def test_only_a_folder_of_another_file_system_is_left(self):
+        real = os.fstat
+        def fstat(descriptor):
+            info = real(descriptor)
+            other = not stat.S_ISDIR(info.st_mode) or info.st_ino == mounted
+            return SimpleNamespace(st_mode=info.st_mode, st_uid=info.st_uid, st_gid=info.st_gid, st_dev=info.st_dev + other)
+        mounted = (self.home / "work").stat().st_ino
+        before = stat.S_IMODE((self.home / "work/acme-app/README.md").stat().st_mode)
+        with mock.patch.object(self.installer.os, "fstat", fstat):
+            self.assertEqual(self.take_over()[1], 1)
+        self.assertEqual(stat.S_IMODE((self.home / "work/acme-app/README.md").stat().st_mode), before)
+        self.assertEqual(stat.S_IMODE((self.home / ".codex/auth.json").stat().st_mode), 0o600)
+
     def test_an_entry_of_another_account_is_left_with_what_is_in_it(self):
         before = self.modes()
         self.assertEqual(self.take_over(owners={self.uid + 1}), (0, 1))

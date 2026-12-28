@@ -91,7 +91,9 @@ def take_over_tree(path, owners, uid, gid):
             return
         try:
             info = os.fstat(descriptor)
-            if info.st_uid not in owners or info.st_dev != (device or info.st_dev):
+            # Why: An overlay file system gives files another device number than their folder, so only folders tell where a mount begins.
+            mounted = stat.S_ISDIR(info.st_mode) and info.st_dev != (device or info.st_dev)
+            if info.st_uid not in owners or mounted:
                 counts["left"] += 1
                 return
             entry = f"/proc/self/fd/{descriptor}"
