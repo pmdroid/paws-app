@@ -10,7 +10,7 @@ Paws deletes only the VMs in its own database. A VM that is left when the earlie
 
 1. Start no new work. Finish or cancel everything on the Issues page.
 2. On GitHub, merge or close the pull requests that this Paws still has open, and delete its `paws/…` branches. A new Paws counts from `PAWS-1` again, and an issue from a tracker keeps its key, so new work can get the name of an old branch. It fails if that branch has an open pull request, and can pick up the old commits if it has none.
-3. In **Workspace › Integrations**, disconnect Jira, so that it stops sending to this Paws. Disconnect Linear too if the earlier installation allows it.
+3. In **Workspace › Plugins › Jira**, disconnect Jira, so that it stops sending to this Paws. Disconnect Linear on its page too.
 4. In **Workspace › Virtual machines**, set **Sleeping VMs** to **Deleted after 1 hour**. Wait until **Issue VMs in use** lists nothing, or only failed VMs.
 5. In the account of each provider that you used, check that no VM of this Paws is left, and delete what is. VM names start with `paws-`, and the names of Boat snapshots that Paws made start with `paws-runner-`. At Hetzner, also delete the project's firewall and IP addresses that Paws made. Every Paws uses the same names. If another Paws uses the account, delete only what you know belongs to this one. On your own VM host, `systemctl list-units 'paws-issue-vm@*'` must list nothing.
 6. Stop the earlier Paws, and make sure that it doesn't start again with the computer. For a package installation, that is `sudo systemctl disable --now paws.service`.
@@ -139,7 +139,7 @@ Once cloud VMs have cost $50 in a month, Paws starts no new ones for work. The t
 ## Add Linear later
 
 1. In **Workspace › Plugins**, select **Install** next to Linear, then **Restart Paws**.
-2. Create an OAuth app in Linear and [connect it](setup-without-an-issue-source.md#connect-linear-later) in **Workspace › Integrations**.
-3. In **Settings › Connections › Tracker accounts**, link your own Linear account. Paws starts issues only for people who did.
+2. Create an OAuth app in Linear and [connect it](setup-without-an-issue-source.md#connect-linear-later) in **Workspace › Plugins › Linear**.
+3. In **Settings › Connections**, link your own Linear account. Paws starts issues only for people who did.
 
 Everyone still signs in with GitHub, and the work that Paws already has stays as it is.

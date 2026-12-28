@@ -45,7 +45,7 @@ Install the control plane from the package ([README](../README.md#install-the-co
 
 `bun run paws install secrets` asks for nothing. It prints the public URL from `PAWS_PUBLIC_URL` and the setup link. Before the first start, it tells you to start Paws and run `paws setup-link`. For GitHub sign-in it also prints the callback URL to register on the [GitHub App](github-app.md#create-the-app), `<PAWS_PUBLIC_URL>/auth/github/callback`. It leaves existing secrets alone. [Enter the App credentials](github-app.md#configure-paws) through the private setup link or update them in **Workspace › Integrations**.
 
-Set the [Linear plugin](setup-without-an-issue-source.md#connect-linear-later) OAuth client ID, OAuth client secret and webhook signing secret in **Workspace › Integrations › Linear**. Paws reads these three values only from the saved settings.
+Set the [Linear plugin](setup-without-an-issue-source.md#connect-linear-later) OAuth client ID, OAuth client secret and webhook signing secret in **Workspace › Plugins › Linear**. Paws reads these three values only from the saved settings.
 
 A public dashboard also needs `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH`. Paws checks the pair at startup against the public URL hostname. Runners use this address too. `PAWS_RUNNER_ENROLLMENT_HOST` and `PAWS_RUNNER_ENROLLMENT_URL` give them an address of their own, so they join and work without reaching the dashboard ([A private enrollment address](runner-enrollment.md#a-private-enrollment-address)). On SIGHUP Paws checks the new pair: a valid pair is served without a restart, and a broken one keeps the current certificate and writes one journal line naming the problem.
 

@@ -75,17 +75,17 @@ Workspace › Health shows the prerequisite checks under Prerequisites. While Li
 
 ## Connect Linear later
 
-First [install the Linear plugin](plugins.md) and restart Paws. Then create an OAuth app in Linear, with the callback URL `https://<your Paws address>/api/settings/issue-sources/linear/callback`. An admin can now open **Workspace › Integrations**, save the app's client ID and secret and select **Connect** for Linear. Authorize the app in the Linear organization you want to use. Each organization can connect to only one workspace. If authorization fails, you can keep working and try again later.
+First [install the Linear plugin](plugins.md) and restart Paws. Then create an OAuth app in Linear, with the callback URL `https://<your Paws address>/api/settings/issue-sources/linear/callback`. An admin can now open **Workspace › Plugins › Linear**, save the app's client ID and secret and select **Connect**. Authorize the app in the Linear organization you want to use. Each organization can connect to only one workspace. If authorization fails, you can keep working and try again later.
 
-If you use webhooks, copy the **Webhook URL** shown for Linear in **Workspace › Integrations** into the Linear app and save the webhook secret in Paws. Without webhooks, Paws polls Linear.
+If you use webhooks, copy the **Webhook URL** from the same page into the Linear app, save the webhook signing secret in Paws and turn on **Take webhooks**. Without webhooks, Paws polls Linear.
 
 Everyone still signs in with GitHub. Connecting Linear imports no members and leaves existing work unchanged. Each member must link their own tracker account before delegating an issue. New delegations start separate work. Disconnecting Linear stops new delegations. Work already running can finish in Paws, and **New work** remains available.
 
 ## Link your tracker account later
 
-Once an admin connects a supported issue source in **Workspace › Integrations**, open **Settings › Connections › Tracker accounts**. Select **Link** for that source and sign in to your own tracker account within ten minutes. Paws uses the account ID to recognize issues you delegate and discards the sign-in token. Each tracker account can belong to only one member in the workspace.
+Once an admin connects a supported issue source on its page in **Workspace › Plugins**, open **Settings › Connections**. Select **Link your account** under that source and sign in to your own tracker account within ten minutes. Paws uses the account ID to recognize issues you delegate and discards the sign-in token. Each tracker account can belong to only one member in the workspace.
 
-Select **Unlink** in the same place to remove the link. This leaves your Paws sign-in unchanged.
+Select **Unlink your account** in the same place to remove the link. This leaves your Paws sign-in unchanged.
 
 Paws credits work to the GitHub account you sign in with unless you link another account or revoke consent in [GitHub credit](github-app.md#credit-link).
 

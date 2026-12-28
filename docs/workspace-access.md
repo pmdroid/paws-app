@@ -53,13 +53,13 @@ If you previously supplied GitHub App credentials through the environment, use t
 
 ## Link your Linear account
 
-You can [start work from the dashboard](setup-without-an-issue-source.md#start-the-first-work-item) without a tracker. To delegate issues in Linear, first ask a Paws admin to [connect Linear](setup-without-an-issue-source.md#connect-linear-later) in **Workspace › Integrations**.
+You can [start work from the dashboard](setup-without-an-issue-source.md#start-the-first-work-item) without a tracker. To delegate issues in Linear, first ask a Paws admin to [connect Linear](setup-without-an-issue-source.md#connect-linear-later) in **Workspace › Plugins › Linear**.
 
-1. Sign in to Paws with GitHub and open **Settings › Connections › Tracker accounts**.
-2. Select **Link** for Linear and authorize your own account. Paws keeps your Linear account ID and discards the sign-in token.
+1. Sign in to Paws with GitHub and open **Settings › Connections**.
+2. Select **Link your account** under Linear and authorize your own account. Paws keeps your Linear account ID and discards the sign-in token.
 3. Delegate an issue in Linear. Paws uses the link to find your Paws membership and agent accounts. If you delegated before linking, the session shows a link to **Connections** and no work starts. After linking, delegate again.
 
-Select **Unlink** under **Tracker accounts** to remove your link. An admin can disconnect or reconnect the workspace's Linear integration under **Integrations**. These changes leave GitHub sign-in and Paws roles alone.
+Select **Unlink your account** in the same place to remove your link. An admin can disconnect or reconnect the workspace's Linear in **Workspace › Plugins › Linear**. These changes leave GitHub sign-in and Paws roles alone.
 
 ## Open Paws on your own computer
 
