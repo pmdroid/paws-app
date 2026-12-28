@@ -1,3 +1,4 @@
+import { boundGitHubHost, type GitHubClient } from "../../test/github-fixture";
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -17,9 +18,7 @@ import {
   saveCheckpoint,
   type Db,
 } from "../db";
-import { boundGitHubHost } from "../../packages/plugin-github/src/host";
 import { createFakeRepositoryAccess, createRepositoryReader } from "../git";
-import type { GitHubClient } from "../../packages/plugin-github/src/github";
 import { getQuestion } from "../questions";
 import { askCloseoutHelp } from "./closeout-help";
 import { attachOrchestrator } from "./orchestrator";

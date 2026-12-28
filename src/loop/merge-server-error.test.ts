@@ -1,3 +1,4 @@
+import { type GitHubClient } from "../../test/github-fixture";
 import { CodeHostError } from "../plugins";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -20,7 +21,6 @@ import {
   recordRebaseReturn,
   syncSteps,
 } from "../db";
-import { type GitHubClient } from "../../packages/plugin-github/src/github";
 import { HostReadError, MergeCallError, REBASE_CONFLICT_INSTRUCTION } from "../merge";
 import { findOpenQuestion } from "../questions";
 import { Orchestrator } from "./orchestrator";

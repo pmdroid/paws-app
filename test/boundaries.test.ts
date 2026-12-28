@@ -352,7 +352,7 @@ describe("plugin import boundary", () => {
 const GITHUB = join(PACKAGES, "plugin-github");
 
 /* Why: These reach more of Paws than a plugin may, so each has its own checks. */
-const HOSTED_PACKAGES = ["plugin-github", "plugin-linear"];
+const HOSTED_PACKAGES = ["plugin-linear"];
 
 function pluginPackages(): string[] {
   return readdirSync(PACKAGES)
