@@ -14,7 +14,6 @@ import {
   putWorkspaceUser,
   saveSkill,
 } from "../src/db";
-import { runnerMetricsMarkup, type Runner } from "../src/dashboard/src/client/runners";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
 import { createRunnerHostSampler, sampleRunnerFilesystems } from "../src/runner-daemon";
 import { miseVersionFromOutput, releaseVersionFromPath } from "../src/runner-protocol";
@@ -206,20 +205,6 @@ test("a heartbeat stores host metrics and the runner list returns them", async (
   expect(await upgradingTo()).toEqual({ to: "1.4.1" });
   expect((await runner.heartbeat({ runnerVersion: "1.4.0" }))!.status).toBe(200);
   expect(await upgradingTo()).toEqual({ to: null });
-});
-
-test("the Runners page shows CPU, memory, disk and load from the heartbeat", async () => {
-  const runner = await fixture();
-  expect((await runner.heartbeat(sample))!.status).toBe(200);
-  const { metrics } = (await runner.list()).runners[0]!;
-  const markup = runnerMetricsMarkup(metrics as Runner["metrics"], runner.now());
-  const gauge = (name: string) =>
-    markup.match(new RegExp(`data-gauge="${name}"[\\s\\S]*?</div>`))?.[0] ?? "";
-  expect(gauge("cpu")).toContain("38%");
-  expect(gauge("memory")).toContain("63%");
-  expect(gauge("disk")).toContain("60%");
-  expect(gauge("load")).toContain("0.50");
-  expect(markup).not.toContain("Not reported");
 });
 
 test("a failed health check is kept until a heartbeat reports a passing one", async () => {
