@@ -58,9 +58,6 @@ ASSETS = {
     "paws-runner.sysusers",
     "paws-runner.tmpfiles",
     "paws-runner.polkit",
-    "paws-issue-vm-network@.service",
-    "paws-issue-vm-network.service",
-    "issue-vm-network.py",
 }
 # Why: What a VM host needs to run issue VMs and build their base disk, without a paws-app checkout.
 VM_HOST_ASSETS = {

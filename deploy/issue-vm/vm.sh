@@ -8,7 +8,6 @@ dev=${PAWS_ISSUE_VM_DEV:-/dev/paws-issue-vms}
 enroll=${PAWS_ISSUE_VM_ENROLL:-/var/lib/paws-runner/issue-vm-enroll}
 config=${PAWS_ISSUE_VM_CONFIG:-/etc/paws-runner/config.json}
 proc=${PAWS_ISSUE_VM_PROC:-/proc}
-network=${PAWS_ISSUE_VM_NETWORK:-/opt/paws-runner/deploy/linux/issue-vm-network.py}
 checks=${PAWS_ISSUE_VM_CHECKS:-/run/paws-issue-vm-sleep-check}
 check_port=7101
 user=paws-issue-vm
@@ -94,8 +93,6 @@ user_data() {
   if [[ -n $packages ]]; then
     install="(apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y -- $packages) >/run/paws-apt.log 2>&1 || { (printf 'PAWS_APT_FAILURE '; tail -c 240 /run/paws-apt.log | tr '[:cntrl:]' ' '; echo) >/dev/ttyS0; exit 1; }"
   fi
-  local hosts
-  hosts=$(python3 -I -B "$network" hosts "$config" | grep -E '^10\.199\.0\.[0-9]+ [a-z0-9.-]+$' | sed 's/^/      /') || hosts=
   cat <<EOF
 #cloud-config
 write_files:
@@ -109,11 +106,7 @@ write_files:
     content: $(printf '%s' "$token" | base64 -w0)
     owner: root:root
     permissions: "0600"
-$agents  - path: /etc/hosts
-    append: true
-    content: |
-$hosts
-runcmd:
+${agents}runcmd:
   - [sh, -c, "$install; code=1; for try in \$(seq 40); do /opt/paws-runner/bin/paws-runner runner enroll --config /etc/paws-runner/config.json --name paws-vm-${id,,} --token-file /var/lib/paws-bootstrap/enrollment-token && code=0 && break; sleep 15; done; rm -f /var/lib/paws-bootstrap/enrollment-token; [ \$code -eq 0 ] && systemctl enable --now paws-runner.service"]
 EOF
 }
@@ -130,7 +123,6 @@ prepare() {
   rm -f "$dir/api.sock" "$dir/vsock.sock"
   write_seed
   chown "$user" "$(readlink -f "$disk")"
-  systemctl start "paws-issue-vm-network@$slot.service"
 }
 
 run() {
@@ -148,7 +140,6 @@ clean() {
     rm -rf "$seed" "$seed.img"
     if [[ -e $disk ]]; then chown root "$(readlink -f "$disk")"; fi
   fi
-  if [[ -z $(others "*-$slot-*-*") ]]; then systemctl stop "paws-issue-vm-network@$slot.service"; fi
 }
 
 unseed() {
