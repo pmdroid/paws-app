@@ -50,12 +50,15 @@ Delegate an issue to the Paws app in Linear. Follow progress in the issue's agen
 - [Declare your repository's runtimes](docs/runtimes.md).
 - [Add local implementation skills](docs/local-skills.md).
 - [Write a Closeout policy](docs/closeout-policy.md).
+- [Take work from Jira](docs/jira.md).
 - [Connect an MCP client](docs/mcp.md).
 
 ## Manage your installation
 
 - [Configuration reference](docs/configuration.md).
 - [Install plugins](docs/plugins.md).
+- [Add a Linux VM host](docs/runner-enrollment.md).
+- [Set up issue VMs](docs/create-vm.md).
 - [Database setup](docs/postgres.md).
 - [Moving from an earlier SQLite installation](docs/database-reset.md).
 - [Security and runner access](docs/security-considerations.md).
