@@ -10,19 +10,12 @@ import {
   type CodeHost,
   type HostAnswer,
   type RepositoryAccess,
-  type RepositoryId,
 } from "../../../../../src/plugins/api";
 import { checkedAgentRead, createAgentRead } from "../agent-read";
 import { splitRepository } from "../token";
 import type { TokenPurpose, TokenSignIn } from "./types";
 
-export type GitHubRepositoryAccess = RepositoryAccess &
-  Required<Pick<CodeHost, "agentRead">> & {
-    agentReadToken(
-      repository: RepositoryId,
-      call?: { signal?: AbortSignal },
-    ): Promise<HostAnswer<Readonly<{ hostname: string; token: string; expiresAt: number }>>>;
-  };
+export type GitHubRepositoryAccess = RepositoryAccess & Required<Pick<CodeHost, "agentRead">>;
 
 export type GitHubAccount = {
   signIn(purpose: TokenPurpose): Promise<TokenSignIn>;
@@ -84,12 +77,6 @@ export function createGitHubRepositoryAccess(options: {
         agentRead(repository, account, read.value, signal),
       );
     },
-    // Security: The token names one repository and GitHub refuses every write with it.
-    agentReadToken: (repository, { signal } = {}) =>
-      answer(repository, "read", signal, async (account) => {
-        const { token, expiresAt } = await account.signIn("agent_read");
-        return { hostname: "github.com", token, expiresAt };
-      }),
   };
 }
 

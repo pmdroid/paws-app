@@ -43,7 +43,7 @@ const definition = definePlugin({
 const repositorySchema = z.object({ default_branch: z.string() });
 const blobSchema = z.object({ content: z.string(), encoding: z.literal("base64") });
 
-type RepositoryAccess = Pick<CodeHost, "gitAccess" | "bot" | "agentRead" | "agentReadToken">;
+type RepositoryAccess = Pick<CodeHost, "gitAccess" | "bot" | "agentRead">;
 type HostOptions = Readonly<{ now: () => number; sleep?: (ms: number) => Promise<void> }>;
 
 export function createGitHubCodeHost(

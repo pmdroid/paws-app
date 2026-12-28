@@ -13,7 +13,6 @@ export const CODE_HOST_PARTS = {
   mergedSince: "Merge history",
   attach: "Uploaded pictures",
   agentRead: "The agent's command line tool",
-  agentReadToken: "The agent's command line token",
 } as const satisfies Partial<Record<keyof CodeHost, string>>;
 export type CodeHostPart = keyof typeof CODE_HOST_PARTS;
 

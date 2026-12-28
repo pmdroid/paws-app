@@ -129,7 +129,6 @@ export interface CodeHost extends RepositoryAccess {
     request: HostReadRequest,
     call?: HostCall,
   ): Promise<HostAnswer<Response>>;
-  agentReadToken?(repository: RepositoryId, call?: HostCall): Promise<HostAnswer<AgentReadToken>>;
   health?(call?: HostCall): Promise<readonly IssueProviderHealthRow[]>;
 }
 
@@ -423,9 +422,6 @@ export type HostReadRequest = Readonly<{
   headers: Headers;
   body: Uint8Array | null;
 }>;
-
-/* Security: For the host's command line tool inside the VM. Read only, and short-lived. */
-export type AgentReadToken = Readonly<{ hostname: string; token: string; expiresAt: number }>;
 
 /* Security: A webhook only says what to read again. Its content never decides a merge. */
 export type CodeHostEvent =

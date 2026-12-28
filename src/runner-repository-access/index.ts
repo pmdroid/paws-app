@@ -1,8 +1,7 @@
-import { isLocalRepository, type CommitBot } from "../core";
-import { journal, journalCaught } from "../journal";
+import type { CommitBot } from "../core";
+import { journalCaught } from "../journal";
 import { readBoundedJson } from "../webhook-body";
 import { z } from "zod";
-import type { AgentReadToken, CodeHost } from "../plugins";
 import { RunnerWorkFencedError, type RunnerWork } from "../runner-work";
 import { RUNNER_HELPER_REPOSITORIES, RunnerRepositoryIdSchema } from "../runner-protocol";
 import { runnerGrantToken } from "./grant";
@@ -11,7 +10,6 @@ export { createCodeHostReadHttp } from "./agent-read";
 export { runnerGrantToken } from "./grant";
 
 const generationSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
-export const RunnerTurnRequestSchema = z.strictObject({ generation: generationSchema });
 export const RunnerAddedRepositoryRequestSchema = z.strictObject({
   generation: generationSchema,
   repository: RunnerRepositoryIdSchema,
@@ -28,13 +26,6 @@ function denied() {
   );
 }
 
-function unavailable() {
-  return Response.json(
-    { error: "GitHub is unavailable. Try again." },
-    { status: 503, headers: { "cache-control": "no-store" } },
-  );
-}
-
 async function credentialRequest(request: Request) {
   if (
     request.method !== "POST" ||
@@ -44,21 +35,6 @@ async function credentialRequest(request: Request) {
   const token = runnerGrantToken(request);
   if (token === null) return null;
   return { token, body: await readBoundedJson(request, 4096) };
-}
-
-const MAX_TOKEN_TTL_MS = 60 * 60_000;
-const TOKEN_TTL_SKEW_MS = 30_000;
-// Security: The runner signs in `gh` at this host and no other, so another host's token must not reach it.
-const AGENT_TOOL_HOST = "github.com";
-
-function usableCredential(credential: AgentReadToken, checkedAt: number) {
-  return (
-    credential.hostname === AGENT_TOOL_HOST &&
-    /^[\x21-\x7e]{1,4096}$/.test(credential.token) &&
-    Number.isFinite(credential.expiresAt) &&
-    credential.expiresAt > checkedAt &&
-    credential.expiresAt <= checkedAt + MAX_TOKEN_TTL_MS + TOKEN_TTL_SKEW_MS
-  );
 }
 
 function remember<V>(cache: Map<string, Promise<V>>, key: string, load: () => Promise<V>) {
@@ -86,7 +62,6 @@ export function rememberCommitBots(options: {
 }
 
 export const REMEMBERED_RUNS = 1_000;
-export const CLOSED_TURNS_KEPT = 10_000;
 
 export function createRunnerRepositoryAccess(options: {
   work: RunnerWork;
@@ -163,232 +138,6 @@ export function createRunnerRepositoryAccess(options: {
       return await addedRepository(access, repository);
     } catch (error) {
       journalCaught(error, "runner-repository-access.createRunnerRepositoryAccess", null);
-      if (error instanceof RunnerWorkFencedError)
-        return Response.json(
-          { error: "Runner work is fenced.", code: "fenced" },
-          { status: 409, headers: { "cache-control": "no-store" } },
-        );
-      return denied();
-    }
-  };
-}
-
-export const AGENT_READ_REFRESH_MS = 10 * 60_000;
-
-type AgentReadLease = {
-  itemId: string;
-  runId: string;
-  repository: string;
-  current: { token: string; expiresAt: number };
-  minted: string[];
-  refreshes: number;
-  refreshing?: Promise<{ token: string; expiresAt: number }>;
-  mintFailed?: boolean;
-};
-
-export type AgentReadTokens = ReturnType<typeof createAgentReadTokens>;
-
-export function createAgentReadTokens(options: {
-  tokenFor: NonNullable<CodeHost["agentReadToken"]>;
-  revoke(token: string): Promise<void>;
-  store?: { read(): readonly string[]; write(tokens: readonly string[]): void | Promise<void> };
-  now?: () => number;
-}) {
-  const now = options.now ?? Date.now;
-  const leases = new Map<string, AgentReadLease>();
-  const opening = new Map<string, Promise<boolean>>();
-  const closed = new Set<string>();
-  const leftover = (() => {
-    try {
-      return [...(options.store?.read() ?? [])];
-    } catch (error) {
-      journalCaught(error, "runner-repository-access.agentRead.read", null);
-      return [];
-    }
-  })();
-  let saving = Promise.resolve();
-  const save = () =>
-    (saving = saving.then(async () => {
-      try {
-        await options.store?.write([
-          ...leftover,
-          ...[...leases.values()].flatMap((lease) => lease.minted),
-        ]);
-      } catch (error) {
-        journalCaught(error, "runner-repository-access.agentRead.write", null);
-      }
-    }));
-  const label = (lease: { itemId: string; runId: string; repository: string }) =>
-    `agent-read item=${lease.itemId} run=${lease.runId} repositories=${lease.repository}`;
-  async function mint(repository: string) {
-    const answer = await options.tokenFor(repository);
-    if (answer.state !== "ready") throw new Error(answer.message);
-    const credential = answer.value;
-    const checkedAt = now();
-    if (!usableCredential(credential, checkedAt))
-      throw new Error("the code host returned an unusable read token");
-    return {
-      token: credential.token,
-      expiresAt: Math.min(credential.expiresAt, checkedAt + MAX_TOKEN_TTL_MS),
-    };
-  }
-  const api = {
-    async open(input: {
-      commandId: string;
-      itemId: string;
-      runId: string;
-      repository: string | null;
-    }): Promise<boolean> {
-      // Why: A local folder has nothing on GitHub that the agent could read.
-      if (input.repository && isLocalRepository(input.repository)) return false;
-      const lease = { ...input, repository: input.repository ?? "none" };
-      try {
-        if (!input.repository) throw new Error("the item has no repository");
-        const current = await mint(input.repository);
-        if (closed.has(input.commandId)) {
-          await options.revoke(current.token);
-          return false;
-        }
-        leases.set(input.commandId, {
-          ...lease,
-          repository: input.repository,
-          current,
-          minted: [current.token],
-          refreshes: 0,
-        });
-        await save();
-        journal(`${label(lease)} minted expires=${new Date(current.expiresAt).toISOString()}`);
-        return true;
-      } catch (error) {
-        journal(
-          `${label(lease)} mint failed: ${error instanceof Error ? error.message : String(error)}`,
-        );
-        return false;
-      }
-    },
-    async credential(commandId: string): Promise<{ token: string; expiresAt: number } | null> {
-      const lease = leases.get(commandId);
-      if (!lease) return null;
-      if (lease.current.expiresAt - now() > AGENT_READ_REFRESH_MS + 60_000) return lease.current;
-      lease.refreshing ??= mint(lease.repository)
-        .then(async (next) => {
-          if (leases.get(commandId) !== lease) {
-            void options.revoke(next.token).catch((caught) => {
-              journalCaught(caught, "runner-repository-access.agentRead.lateRevoke", lease.itemId);
-            });
-            throw new Error("The turn ended");
-          }
-          lease.current = next;
-          lease.minted.push(next.token);
-          lease.refreshes += 1;
-          await save();
-          journal(
-            `${label(lease)} refreshed refresh=${lease.refreshes} expires=${new Date(next.expiresAt).toISOString()}`,
-          );
-          return next;
-        })
-        .finally(() => {
-          lease.refreshing = undefined;
-        });
-      try {
-        return await lease.refreshing;
-      } catch (error) {
-        if (!lease.mintFailed && leases.get(commandId) === lease)
-          journal(
-            `${label(lease)} mint failed: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        lease.mintFailed = true;
-        return lease.current.expiresAt > now() ? lease.current : null;
-      }
-    },
-    async recover(): Promise<void> {
-      const tokens = leftover.splice(0);
-      if (tokens.length === 0) return;
-      const results = await Promise.allSettled(tokens.map((token) => options.revoke(token)));
-      const failed = results.filter((result) => result.status === "rejected").length;
-      journal(
-        failed
-          ? `agent-read revoke failed for ${failed} of ${tokens.length} tokens left from before a restart`
-          : `agent-read revoked ${tokens.length} tokens left from before a restart`,
-      );
-      await save();
-    },
-    tokens(commandId: string): readonly string[] {
-      return leases.get(commandId)?.minted ?? [];
-    },
-    async close(commandId: string): Promise<void> {
-      closed.add(commandId);
-      if (closed.size > CLOSED_TURNS_KEPT) closed.delete(closed.values().next().value!);
-      await opening.get(commandId);
-      const lease = leases.get(commandId);
-      if (!lease) return;
-      leases.delete(commandId);
-      const results = await Promise.allSettled(lease.minted.map((token) => options.revoke(token)));
-      await save();
-      const failed = results.find((result) => result.status === "rejected");
-      if (failed)
-        journal(
-          `${label(lease)} revoke failed: ${failed.reason instanceof Error ? failed.reason.message : String(failed.reason)}`,
-        );
-      else journal(`${label(lease)} revoked refreshes=${lease.refreshes}`);
-    },
-  };
-  return {
-    ...api,
-    async open(input: Parameters<typeof api.open>[0]) {
-      if (closed.has(input.commandId)) return false;
-      if (leases.has(input.commandId)) return true;
-      return remember(opening, input.commandId, () => api.open(input)).finally(() =>
-        opening.delete(input.commandId),
-      );
-    },
-  };
-}
-
-export function createAgentReadAccess(options: { work: RunnerWork; agentRead: AgentReadTokens }) {
-  return async (request: Request, runnerId: string): Promise<Response | null> => {
-    const path = /^\/v1\/runs\/([^/]+)\/github-read-credential$/.exec(
-      new URL(request.url).pathname,
-    );
-    if (!path) return null;
-    try {
-      const received = await credentialRequest(request);
-      if (!received) return denied();
-      const input = RunnerTurnRequestSchema.parse(received.body);
-      const { command } = await options.work.authorizeAsync({
-        runnerId,
-        runId: idSchema.parse(decodeURIComponent(path[1]!)),
-        generation: input.generation,
-        token: received.token,
-      });
-      if (command.type !== "run" || !command.githubRead) return denied();
-      let credential = await options.agentRead.credential(command.id);
-      if (!credential) {
-        await options.agentRead.open({
-          commandId: command.id,
-          itemId: command.itemId,
-          runId: command.runId,
-          repository: command.repository.id,
-        });
-        credential = await options.agentRead.credential(command.id);
-      }
-      if (!credential) return unavailable();
-      try {
-        await options.work.authorizeAsync({
-          runnerId,
-          runId: command.runId,
-          generation: input.generation,
-          token: received.token,
-        });
-      } catch (error) {
-        await options.work
-          .currentAsync(command.runId, command.generation)
-          .catch(() => options.agentRead.close(command.id));
-        throw error;
-      }
-      return Response.json(credential, { headers: { "cache-control": "no-store" } });
-    } catch (error) {
-      journalCaught(error, "runner-repository-access.createAgentReadAccess", null);
       if (error instanceof RunnerWorkFencedError)
         return Response.json(
           { error: "Runner work is fenced.", code: "fenced" },

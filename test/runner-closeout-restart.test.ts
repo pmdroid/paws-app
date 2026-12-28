@@ -2,17 +2,14 @@ import { waitFor } from "./wait-for";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
-import { createFakeGitHub } from "../packages/plugin-github/src/github";
-import { createAgentReadAccess, createAgentReadTokens } from "../src/runner-repository-access";
 import { NO_HOST_READ_PROMPT } from "../src/acp";
-import { agentReadTokenFrom } from "./agent-read-host";
 import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, spyOn, test } from "bun:test";
 import { and, count, eq, isNotNull } from "drizzle-orm";
-import { git, runDir, type AcpEvent, type RunAgentOptions } from "../src/acp";
+import { git, type AcpEvent, type RunAgentOptions } from "../src/acp";
 import { PawsShutdown, RunnerCapacityWait } from "../src/core";
 import {
   applyWorkItemEvent,
@@ -28,7 +25,6 @@ import {
   listJobs,
   listRunnerOverview,
   markRunSteps,
-  openPawsStore,
   prepareShutdown,
   PUBLISH_BUNDLE_JOB,
   putWorkspaceUser,
@@ -39,7 +35,6 @@ import {
   runnerSlotsHeldBetweenCommandsSteps,
   saveCheckpoint,
   wakeRunWatches,
-  type Db,
 } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerArtifactStore } from "../src/runner-artifacts";
@@ -63,15 +58,22 @@ import { seedCandidate } from "./helpers";
 import { createFakeRunnerAuthority, fakeRunnerCsr } from "./runner-authority-fixture";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { offerFixtureModels, seed } from "./pglite-fixtures";
-import { copyMigratedPglite, tempStore } from "./pglite";
+import { tempStore } from "./pglite";
 
-const REMOTE = "https://github.com/acme/fixture.git";
+const HOSTED = {
+  owner: "acme",
+  repo: "fixture",
+  remoteUrl: "https://github.com/acme/fixture.git",
+};
+const FOLDER = {
+  owner: "local:01MAS1AN6PFM13C1SRYKEESW02",
+  repo: "",
+  remoteUrl: "",
+};
 const REVIEW_TEXT = "[]";
 const REPORT = "Closeout report for the checks";
 
 type CloseoutCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" }>;
-
-type AgentRead = NonNullable<Parameters<typeof createRemoteAgentRunner>[0]["agentRead"]>;
 
 let repoTemplate: Promise<{ dir: string; base: string; head: string }> | null = null;
 
@@ -107,29 +109,18 @@ afterAll(async () => {
 });
 
 async function fixture(
-  agentRead?: AgentRead,
+  agentRead = false,
   withTranscripts = false,
   capacity = 1,
-  onDisk = false,
+  repository = HOSTED,
 ) {
   const root = mkdtempSync(join(tmpdir(), "paws-closeout-restart-"));
   const { dir: tplDir, base, head } = await getRepoTemplate();
   cpSync(tplDir, root, { recursive: true });
   const worktree = join(root, "worktree");
 
-  const dir = join(root, "pglite");
-  let store: { close(): Promise<void> };
-  let db: Db;
-  if (onDisk) {
-    await copyMigratedPglite(dir);
-    const opened = await openPawsStore({ url: null, pgliteDir: dir });
-    store = opened;
-    db = opened.store;
-  } else {
-    const pooled = await tempStore();
-    store = pooled;
-    db = pooled.db;
-  }
+  const store = await tempStore();
+  const { db } = store;
   const now = Date.now();
   const userId = await putWorkspaceUser(db, {
     id: workspaceId(),
@@ -146,9 +137,10 @@ async function fixture(
     now,
   });
   await seed(db, (q) =>
-    q.orm
-      .insert(q.t.workspaceRepository)
-      .values({ workspaceId: workspace.id, repository: "acme/fixture", teamId: "team" }),
+    q.orm.insert(q.t.workspaceRepository).values([
+      { workspaceId: workspace.id, repository: "acme/fixture", teamId: "team" },
+      { workspaceId: workspace.id, repository: FOLDER.owner, teamId: "team" },
+    ]),
   );
   const control = createRunnerControl({
     store: db,
@@ -176,7 +168,7 @@ async function fixture(
   );
   await offerFixtureModels(db, runnerId, "claude", ["review-model"]);
   async function addItem(id: string) {
-    if (id !== "item") seedCandidate(root, id, worktree, { owner: "acme", repo: "fixture" });
+    if (id !== "item" || repository !== HOSTED) seedCandidate(root, id, worktree, repository);
     const item = await insertQueuedItem(db, {
       id,
       now,
@@ -192,11 +184,7 @@ async function fixture(
       observedAtMs: now,
     });
     await bindLinearSessionTask(db, item.sessionKey!, item.delegationId, { actorId: "owner" });
-    await bindWorkItemRepository(db, item.id, {
-      owner: "acme",
-      repo: "fixture",
-      remoteUrl: REMOTE,
-    });
+    await bindWorkItemRepository(db, item.id, repository);
     await seed(db, (q) =>
       q.orm.update(q.t.workItem).set({ ownerUserId: userId }).where(eq(q.t.workItem.id, item.id)),
     );
@@ -233,7 +221,7 @@ async function fixture(
       health,
       placement: createRunnerPlacement({ store: db }),
       pollIntervalMs: 5,
-      ...(agentRead ? { agentRead } : {}),
+      agentRead,
       ...(withTranscripts && {
         transcripts: createRunnerTranscripts({
           store: db,
@@ -469,18 +457,9 @@ async function fixture(
       );
       return lease!.until + RUNNER_LEASE_GRACE_MS + 1_000;
     },
-    async restart(probe?: (dir: string) => Promise<void>) {
+    async restart() {
       sim.paused = true;
       while (sim.busy) await Bun.sleep(1);
-      if (onDisk) {
-        await store.close();
-        await probe?.(dir);
-        const reopened = await openPawsStore({ url: null, pgliteDir: dir });
-        store = reopened;
-        db = reopened.store;
-      } else if (probe) {
-        throw new Error("probe requires onDisk fixture");
-      }
       services = await open();
       sim.paused = false;
     },
@@ -791,7 +770,7 @@ const ROUTE = {
 };
 
 test("a checks command carries the route, and one kept with another route is cancelled and placed again", async () => {
-  const f = await fixture(undefined, true);
+  const f = await fixture(false, true);
   try {
     const checks = (signal: AbortSignal, closeoutRoute?: typeof ROUTE): RunAgentOptions => {
       const { profile: _, ...accountless } = f.checks(signal);
@@ -891,7 +870,7 @@ test("a review command carries the brief and earlier findings, and no route", as
 test.each(["shadow", "enforce"] as const)(
   "a %s checks run sends an accountless command and returns its report without a transcript",
   async (rulecheckMode) => {
-    const f = await fixture(undefined, true);
+    const f = await fixture(false, true);
     try {
       const checks = f.checks(new AbortController().signal);
       const { profile: _, ...accountless } = checks;
@@ -997,119 +976,46 @@ test("checks take the slot their item's finished turn left, and another item wai
   }
 }, 60_000);
 
-const READ_TOKEN = `ghs_${"r".repeat(36)}`;
-const READ_PROMPT = "`gh` is signed in with read-only access to this task's repositories.";
+const READ_PROMPT = "`gh` reads this task's repositories on GitHub through Paws.";
 
-function recordingAgentRead(minted = true) {
-  const opened: unknown[] = [];
-  const closed: string[] = [];
-  const agentRead: AgentRead = {
-    async open(input) {
-      opened.push(input);
-      return minted;
+for (const [turn, agentRead, repository, told] of [
+  ["a turn may read the code host", true, HOSTED, READ_PROMPT],
+  [
+    "without a command line tool for the code host a turn is told",
+    false,
+    HOSTED,
+    NO_HOST_READ_PROMPT,
+  ],
+  ["a turn on a local folder has no code host to read", true, FOLDER, null],
+] as const)
+  test(
+    turn,
+    async () => {
+      const f = await fixture(agentRead, false, 1, repository);
+      const stop = new AbortController();
+      const { networkGit: _, ...work } = f.checks(stop.signal);
+      const running = f.services.backend
+        .forItem(f.item.id)({ ...work, githubRead: { prompt: READ_PROMPT } })
+        .catch((error: unknown) => error);
+      try {
+        await f.until(() => f.placed.length === 1);
+        const command = f.placed[0]!;
+        if (command.type !== "run") throw new Error(`Expected a run, got ${command.type}.`);
+        expect(command.githubRead).toBe(told === READ_PROMPT ? true : undefined);
+        expect(
+          [READ_PROMPT, NO_HOST_READ_PROMPT].filter((line) => command.prompt.includes(line)),
+        ).toEqual(told === null ? [] : [told]);
+      } finally {
+        stop.abort();
+        await running;
+        await f.close();
+      }
     },
-    tokens: () => [READ_TOKEN],
-    async close(commandId) {
-      closed.push(commandId);
-    },
-  };
-  return { agentRead, opened, closed };
-}
+    60_000,
+  );
 
-test("a turn gets one read token and its prompt line", async () => {
-  const read = recordingAgentRead();
-  const f = await fixture(read.agentRead);
-  try {
-    const running = f.services.backend.forItem(f.item.id)({
-      ...f.checks(new AbortController().signal),
-      githubRead: { prompt: READ_PROMPT },
-    });
-    await f.until(() => f.placed.length === 1);
-    const command = f.placed[0]!;
-    expect(command.type === "run" && command.githubRead).toBe(true);
-    expect(command.type === "run" && command.prompt.endsWith(`\n\n${READ_PROMPT}`)).toBe(true);
-    await f.say(command, 1, `gh printed ${READ_TOKEN}`);
-    await f.until(async () => (await f.consumed()) === 1);
-    await f.finish(command, { candidateSha: f.head, closeoutReport: REPORT });
-    expect(await running).toMatchObject({ stopReason: "end_turn" });
-    expect(read.opened).toEqual([
-      {
-        commandId: command.id,
-        itemId: f.item.id,
-        runId: command.runId,
-        repository: "acme/fixture",
-      },
-    ]);
-    expect(read.closed).toEqual([command.id]);
-    const stored = readFileSync(
-      join(runDir(f.root, f.checks(new AbortController().signal).runId), "acp.jsonl"),
-      "utf8",
-    );
-    expect(stored.includes(READ_TOKEN)).toBe(false);
-    expect(JSON.stringify(f.events).includes(READ_TOKEN)).toBe(false);
-  } finally {
-    await f.close();
-  }
-}, 60_000);
-
-test("a turn without a token still runs, and a stopped turn revokes its token", async () => {
-  const failed = recordingAgentRead(false);
-  const f = await fixture(failed.agentRead);
-  try {
-    const running = f.services.backend.forItem(f.item.id)({
-      ...f.checks(new AbortController().signal),
-      githubRead: { prompt: READ_PROMPT },
-    });
-    await f.until(() => f.placed.length === 1);
-    const command = f.placed[0]!;
-    expect(command.type === "run" && command.githubRead).toBeUndefined();
-    expect(command.type === "run" ? command.prompt : "").not.toContain(READ_PROMPT);
-    await f.finish(command, { candidateSha: f.head, closeoutReport: REPORT });
-    expect(await running).toMatchObject({ stopReason: "end_turn" });
-    expect(failed.opened).toHaveLength(1);
-    expect(failed.closed).toEqual([]);
-  } finally {
-    await f.close();
-  }
-  const read = recordingAgentRead();
-  const g = await fixture(read.agentRead);
-  try {
-    const stop = new AbortController();
-    const running = g.services.backend
-      .forItem(g.item.id)({ ...g.checks(stop.signal), githubRead: { prompt: READ_PROMPT } })
-      .catch((error: unknown) => error);
-    await g.until(() => g.placed.length === 1);
-    stop.abort();
-    await running;
-    expect(read.closed).toEqual([g.placed[0]!.id]);
-  } finally {
-    await g.close();
-  }
-}, 60_000);
-
-test("without a read token from the code host the agent is told that gh is not signed in", async () => {
-  const f = await fixture();
-  try {
-    const running = f.services.backend.forItem(f.item.id)({
-      ...f.checks(new AbortController().signal),
-      githubRead: { prompt: READ_PROMPT },
-    });
-    await f.until(() => f.placed.length === 1);
-    const command = f.placed[0]!;
-    expect(command.type === "run" && command.githubRead).toBeUndefined();
-    const prompt = command.type === "run" ? command.prompt : "";
-    expect(prompt).toContain(NO_HOST_READ_PROMPT);
-    expect(prompt).not.toContain(READ_PROMPT);
-    await f.finish(command, { candidateSha: f.head, closeoutReport: REPORT });
-    expect(await running).toMatchObject({ stopReason: "end_turn" });
-  } finally {
-    await f.close();
-  }
-}, 60_000);
-
-test("a turn Paws reattaches after a restart gets a fresh read lease, and the old one is revoked", async () => {
-  const read = recordingAgentRead();
-  const f = await fixture(read.agentRead);
+test("a turn that Paws attaches to again after a restart keeps its command and its reads", async () => {
+  const f = await fixture(true);
   try {
     const withRead = (signal: AbortSignal) => ({
       ...f.checks(signal),
@@ -1117,96 +1023,11 @@ test("a turn Paws reattaches after a restart gets a fresh read lease, and the ol
     });
     const command = await shutDownMidCommand(f, withRead);
     expect(command.type === "run" && command.githubRead).toBe(true);
-    expect(read.closed).toEqual([command.id]);
     await restartWithRunnerHolding(f);
     const resumed = f.services.backend.forItem(f.item.id)(withRead(new AbortController().signal));
-    await f.until(() => read.opened.length === 2);
     await f.finish(command, { candidateSha: f.head, closeoutReport: REPORT });
     expect(await resumed).toMatchObject({ stopReason: "end_turn", closeoutReport: REPORT });
     expect(f.placed).toHaveLength(1);
-    expect(read.opened).toEqual([
-      expect.objectContaining({ commandId: command.id }),
-      {
-        commandId: command.id,
-        itemId: f.item.id,
-        runId: command.runId,
-        repository: "acme/fixture",
-      },
-    ]);
-    expect(read.closed).toEqual([command.id, command.id]);
-  } finally {
-    await f.close();
-  }
-}, 60_000);
-
-test("a new control-plane process rebuilds read access using a persisted overlapping grant", async () => {
-  const f = await fixture(recordingAgentRead().agentRead, false, 1, true);
-  try {
-    const command = await shutDownMidCommand(f, (signal) => ({
-      ...f.checks(signal),
-      githubRead: { prompt: READ_PROMPT },
-    }));
-    const token = await f.grant(command);
-    await f.grant(command);
-    await f.restart(async (dir) => {
-      const child = Bun.spawn(
-        [
-          process.execPath,
-          "-e",
-          `
-        import { generateKeyPairSync } from "node:crypto";
-        import { openPawsStore } from "./src/db";
-        import { createRunnerWork } from "./src/runner-work";
-        import { createAgentReadAccess, createAgentReadTokens } from "./src/runner-repository-access";
-        import { createFakeGitHub } from "./packages/plugin-github/src/github";
-        import { agentReadTokenFrom } from "./test/agent-read-host";
-        const store = await openPawsStore({ url: null, pgliteDir: process.env.PROBE_DIR });
-        try {
-          const work = createRunnerWork({ store: store.store, keyId: "fixture",
-            privateKey: generateKeyPairSync("ed25519").privateKey, eventKey: Buffer.alloc(32, 7) });
-          const github = createFakeGitHub();
-          const agentRead = createAgentReadTokens({ tokenFor: agentReadTokenFrom(github), revoke: async () => {} });
-          const route = createAgentReadAccess({ work, agentRead });
-          const request = () => new Request("https://paws/v1/runs/" + process.env.PROBE_RUN + "/github-read-credential", {
-            method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + process.env.PROBE_TOKEN },
-            body: JSON.stringify({ generation: Number(process.env.PROBE_GENERATION) })
-          });
-          for (let i = 0; i < 2; i++) {
-            const response = await route(request(), process.env.PROBE_RUNNER);
-            if (response?.status !== 200) throw new Error("credential status " + response?.status);
-            if (!(await response.json()).token) throw new Error("missing credential");
-          }
-          if (github.minted.length !== 1) throw new Error("read lease minted more than once");
-          const revoked = [];
-          const mint = github.mintInstallationToken;
-          github.mintInstallationToken = async (input) => {
-            const token = await mint(input);
-            await work.finish(process.env.PROBE_RUN, Number(process.env.PROBE_GENERATION));
-            return token;
-          };
-          const racing = createAgentReadTokens({ tokenFor: agentReadTokenFrom(github), revoke: async (token) => { revoked.push(token); } });
-          const fenced = await createAgentReadAccess({ work, agentRead: racing })(request(), process.env.PROBE_RUNNER);
-          if (fenced?.status !== 409 || revoked.length !== 1) throw new Error("fenced mint was not revoked");
-
-        } finally { await store.close(); }
-      `,
-        ],
-        {
-          env: {
-            ...process.env,
-            PROBE_DIR: dir,
-            PROBE_RUN: command.runId,
-            PROBE_RUNNER: f.runnerId,
-            PROBE_TOKEN: token,
-            PROBE_GENERATION: String(command.generation),
-          },
-          stdout: "pipe",
-          stderr: "pipe",
-        },
-      );
-      const stderr = await new Response(child.stderr).text();
-      expect(await child.exited, stderr).toBe(0);
-    });
   } finally {
     await f.close();
   }
@@ -1224,76 +1045,6 @@ test("a Closeout check fenced after restart is placed again without a setup time
     expect(placed.generation).toBe(stale.generation + 1);
     await f.finish(placed, { candidateSha: f.head, closeoutReport: REPORT });
     expect(await resumed).toMatchObject({ closeoutReport: REPORT });
-  } finally {
-    await f.close();
-  }
-}, 60_000);
-
-test("a lease recovered after reattachment mint failure is redacted and revoked", async () => {
-  const github = createFakeGitHub();
-  const mint = github.mintInstallationToken;
-  let fail = false;
-  const failed = Promise.withResolvers<void>();
-  github.mintInstallationToken = async (input) => {
-    if (fail) {
-      failed.resolve();
-      throw new Error("transient mint failure");
-    }
-    return mint(input);
-  };
-  const revoked: string[] = [];
-  const create = () =>
-    createAgentReadTokens({
-      tokenFor: agentReadTokenFrom(github),
-      revoke: async (token) => {
-        revoked.push(token);
-      },
-    });
-  let tokens = create();
-  const f = await fixture({
-    open: (input) => tokens.open(input),
-    tokens: (id) => tokens.tokens(id),
-    close: (id) => tokens.close(id),
-  });
-  try {
-    const withRead = (signal: AbortSignal) => ({
-      ...f.checks(signal),
-      githubRead: { prompt: READ_PROMPT },
-    });
-    const command = await shutDownMidCommand(f, withRead);
-    await restartWithRunnerHolding(f);
-    tokens = create();
-    fail = true;
-    const resumed = f.services.backend.forItem(f.item.id)(withRead(new AbortController().signal));
-    await failed.promise;
-    fail = false;
-    const route = createAgentReadAccess({ work: f.services.work, agentRead: tokens });
-    const response = await route(
-      new Request(`https://paws/v1/runs/${command.runId}/github-read-credential`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${await f.grant(command)}`,
-        },
-        body: JSON.stringify({ generation: command.generation }),
-      }),
-      f.runnerId,
-    );
-    expect(response?.status).toBe(200);
-    const credential = (await response!.json()) as { token: string };
-    await f.say(command, 2, credential.token);
-    await f.until(async () => (await f.consumed()) === 2);
-    await f.finish(command, { candidateSha: f.head, closeoutReport: REPORT });
-    await resumed;
-    expect(JSON.stringify(f.events)).not.toContain(credential.token);
-    expect(
-      readFileSync(
-        join(runDir(f.root, withRead(new AbortController().signal).runId), "acp.jsonl"),
-        "utf8",
-      ),
-    ).not.toContain(credential.token);
-    expect(revoked).toEqual([credential.token, credential.token]);
-    expect(tokens.tokens(command.id)).toEqual([]);
   } finally {
     await f.close();
   }

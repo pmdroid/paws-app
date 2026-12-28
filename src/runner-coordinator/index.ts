@@ -1,7 +1,6 @@
 import { journalCaught } from "../journal";
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { z } from "zod";
 import { isAbsolute, join } from "node:path";
 import { createRunnerInputStore } from "../runner-inputs";
 import { createRunnerModels, type createRunnerModelCatalog } from "../runner-models";
@@ -14,6 +13,7 @@ import {
   uncopiedSecretFile,
 } from "../credentials";
 import { createRunnerControl, createRunnerHttp } from "../runner-control";
+import { revokeHandedOutTokens } from "./handed-out-tokens";
 import { startEnrollmentListener, type RunnerEnrollmentListener } from "./enrollment-listener";
 import {
   initializeRunnerAuthority,
@@ -29,12 +29,7 @@ import { createRunnerHealth } from "../runner-health";
 import type { WorkspacePrincipal } from "../workspace";
 import { createRunnerWork, createRunnerWorkHttp, runnerFailureStatus } from "../runner-work";
 import { createGitProxyHttp, type FindRepositorySource } from "../git-proxy";
-import {
-  createAgentReadAccess,
-  createAgentReadTokens,
-  createCodeHostReadHttp,
-  createRunnerRepositoryAccess,
-} from "../runner-repository-access";
+import { createCodeHostReadHttp, createRunnerRepositoryAccess } from "../runner-repository-access";
 import { createRepositoryCommandsHttp } from "../runner-repository-commands";
 import type { CodeHost } from "../plugins";
 import { createRunnerArtifactStore } from "../runner-artifacts";
@@ -55,7 +50,6 @@ import {
 export type RunnerRepositoryAccessOptions = {
   /* Invariant: Absent when the code host has no command line tool for the agent. */
   agentRead?: CodeHost["agentRead"];
-  agentReadToken?: CodeHost["agentReadToken"];
   revokeToken?: (token: string) => Promise<void>;
   granted?: (runId: string, repository: string) => Promise<{ commit: string } | null>;
   listed?: (runId: string, repository: string) => Promise<string | null>;
@@ -343,18 +337,8 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
       now: options.now,
     });
   const codeHostRead = createCodeHostReadHttp({ work, read: options.repositoryAccess?.agentRead });
-  const { agentReadToken, revokeToken } = options.repositoryAccess ?? {};
-  const agentRead =
-    agentReadToken && revokeToken
-      ? createAgentReadTokens({
-          tokenFor: agentReadToken,
-          revoke: revokeToken,
-          store: secretList(join(options.root, AGENT_READ_FILE)),
-          now: options.now,
-        })
-      : undefined;
-  void agentRead?.recover();
-  const agentReadAccess = agentRead ? createAgentReadAccess({ work, agentRead }) : undefined;
+  const { revokeToken } = options.repositoryAccess ?? {};
+  if (revokeToken) void revokeHandedOutTokens(options.root, revokeToken);
   const repositoryCommands = createRepositoryCommandsHttp({ store: db, now: options.now });
   const transcriptsHttp = services.transcripts
     ? createRunnerTranscriptsHttp(services.transcripts)
@@ -391,7 +375,6 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
         (await helpers.fetch(request, runnerId)) ??
         (await health.fetch(request, runnerId)) ??
         (await repository?.(request, runnerId)) ??
-        (await agentReadAccess?.(request, runnerId)) ??
         (await repositoryCommands(request, runnerId)) ??
         (await artifacts.fetch(request, runnerId)) ??
         (await inputs.fetch(request, runnerId)) ??
@@ -424,7 +407,7 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
   return {
     port: listener.port,
     control,
-    agentRead,
+    agentRead: options.repositoryAccess?.agentRead !== undefined,
     async reloadTls(tls: { key: string; cert: string }) {
       await listener.reload({ ...tls, ca: authority.certificate });
       await enrollment?.reload(tls);
@@ -465,18 +448,6 @@ export async function openRunnerCoordinator(options: RunnerServiceOptions & Runn
     async stop() {
       await http.stop();
       await services.stop();
-    },
-  };
-}
-
-const AGENT_READ_FILE = "agent-read-tokens.json";
-
-function secretList(path: string) {
-  return {
-    read: () => z.array(z.string()).parse(JSON.parse(readSecretFile(path) ?? "[]")),
-    async write(tokens: readonly string[]) {
-      if (tokens.length) await saveSecret(path, JSON.stringify(tokens));
-      else await removeSecret(path);
     },
   };
 }
