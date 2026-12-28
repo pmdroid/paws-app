@@ -38,9 +38,19 @@ for (const [agent, load, bundled] of [
 ] as const)
   test(`the built ${agent} package passes the agent contract and describes programs the runner accepts`, async () => {
     const provider = (await load())();
-    expect(
-      await runAgentProviderContract({ ...provider, runnerIntegrationId: agent }, true),
-    ).toMatchObject({ restoresSessions: true });
+    const selected = { ...provider, runnerIntegrationId: agent };
+    const restored = await runAgentProviderContract(selected, true);
+    expect(restored.restoresSessions).toBe(true);
+    expect(restored.methods).toContain("session/load");
+    if (agent !== "opencode") {
+      const fresh = await runAgentProviderContract(selected, false);
+      expect(fresh.methods).toContain("session/new");
+      expect(fresh.methods).not.toContain("session/load");
+      const models = provider.models!();
+      expect(models).toEqual(bundled.models!());
+      expect(models.filter((m) => m.default)).toHaveLength(1);
+      expect(new Set(models.map((m) => m.id)).size).toBe(models.length);
+    }
     const implementation = {
       ...{ kind: "package", package: `@pmdroid/paws-plugin-${agent}` },
       version: provider.definition.implementationVersion,
@@ -174,23 +184,63 @@ test("a Google AI plan sign-in made with the bundled copy renews with the packag
   }
 });
 
-test("the package checks an API key where the bundled copy does", async () => {
-  const asked: string[] = [];
-  const request = async (url: string, init?: RequestInit) => {
-    asked.push(`${url} ${new Headers(init?.headers).get("authorization")}`);
-    return new Response(null, { status: asked.length > 2 ? 401 : 200 });
-  };
-  const options = [undefined, undefined, request] as const;
-  const results = [];
-  const packaged = (await codex())(undefined, ...options);
-  for (const provider of [createCodexProvider(...options), packaged, packaged]) {
-    const method = agentSignIn(provider, "api_key", null);
-    if (method.kind !== "api-key") throw new Error("wrong sign-in");
-    results.push(await method.check("key"));
-  }
-  expect(results).toEqual([true, true, false]);
-  expect(new Set(asked).size).toBe(1);
-});
+test.each([
+  ["claude", "Anthropic", "https://api.anthropic.com/v1/models"],
+  ["codex", "OpenAI", "https://api.openai.com/v1/models"],
+] as const)(
+  "%s checks only the selected vendor and accepts a replacement after refusal",
+  async (agent, vendor, nativeUrl) => {
+    let status = 401;
+    let calls = 0;
+    let key = "";
+    let url = "";
+    const request = async (target: string, init?: RequestInit) => {
+      calls++;
+      expect(target).toBe(url);
+      expect(init?.redirect).toBe("error");
+      const headers = new Headers(init?.headers);
+      const anthropic = target === "https://api.anthropic.com/v1/models";
+      expect(headers.get("authorization")).toBe(anthropic ? null : "Bearer " + key);
+      expect(headers.get("x-api-key")).toBe(anthropic ? key : null);
+      return Response.json({ message: key }, { status });
+    };
+    const providers =
+      agent === "claude"
+        ? [
+            createClaudeProvider(undefined, undefined, request),
+            (await claude())(undefined, undefined, undefined, request),
+          ]
+        : [
+            createCodexProvider(undefined, undefined, request),
+            (await codex())(undefined, undefined, undefined, request),
+          ];
+    for (const provider of providers) {
+      for (const id of ["api-key", "openrouter"] as const) {
+        const selected = agentSignIn(provider, "api_key", id);
+        if (selected.kind !== "api-key") throw new Error("wrong sign-in");
+        const expected = id === "openrouter" ? "OpenRouter" : vendor;
+        expect(selected.vendor).toBe(expected);
+        url = id === "openrouter" ? "https://openrouter.ai/api/v1/key" : nativeUrl;
+        key = "synthetic-" + agent + "-" + id;
+        status = 401;
+        expect(await selected.check(key)).toBe(false);
+        status = 403;
+        expect(await selected.check(key)).toBe(false);
+        status = 429;
+        await expect(selected.check(key)).rejects.toThrow(
+          new Error(expected + " key check failed with status 429"),
+        );
+        status = 200;
+        key += "-replacement";
+        expect(await selected.check(key)).toBe(true);
+      }
+      expect(() => agentSignIn(provider, "api_key", "missing")).toThrow(
+        "Unknown agent sign-in method",
+      );
+    }
+    expect(calls).toBe(16);
+  },
+);
 
 test("a Claude token stored by the bundled copy gives a runner the same access with the package", async () => {
   const token = "sk-ant-oat01-sample";
