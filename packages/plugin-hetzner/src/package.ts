@@ -68,7 +68,10 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
       },
     };
 
-  const saved = await openHetznerSetup(host, hetznerEndpoints(host.publicUrl, host.runner.address));
+  const saved = await openHetznerSetup(
+    host,
+    hetznerEndpoints(host.publicUrl, host.runner.address, host.isPrivateAddress),
+  );
   const { config, legacy } = saved;
   let { problem } = saved;
   let plugin: ReturnType<typeof create> | null = null;

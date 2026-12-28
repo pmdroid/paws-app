@@ -1,3 +1,4 @@
+import { latestPreviewSteps, previewApprovalsSteps } from "../db";
 import { askSteps, restartSteps } from "./operations";
 import { askWithLinkSteps, linkAskAvailable } from "./link-ask";
 import { questionSession } from "./item-reads";
@@ -510,14 +511,17 @@ export function* visualReviewApprovalsSteps(
   itemId: string,
   task: string,
 ): Steps<EvidenceApproval[]> {
-  return (yield* acceptedVisualReviewsSteps(q, itemId)).map((review) => ({
-    task,
-    checkId: review.checkId,
-    evidenceIds: review.evidenceIds,
-    approvedBy: review.answeredBy ?? "",
-    approvedAt: new Date(review.answeredAt ?? review.createdAt).toISOString(),
-    ...(review.headCommit ? { commit: review.headCommit } : {}),
-  }));
+  return [
+    ...(yield* previewApprovalsSteps(q, itemId, task)),
+    ...(yield* acceptedVisualReviewsSteps(q, itemId)).map((review) => ({
+      task,
+      checkId: review.checkId,
+      evidenceIds: review.evidenceIds,
+      approvedBy: review.answeredBy ?? "",
+      approvedAt: new Date(review.answeredAt ?? review.createdAt).toISOString(),
+      ...(review.headCommit ? { commit: review.headCommit } : {}),
+    })),
+  ];
 }
 
 /* Invariant: Where the visual review was answered, for the pull request note: the Linear conversation for work from Linear, else the item's Paws page, or Paws without a link when Paws has no public address. */
@@ -541,7 +545,15 @@ export async function visualReviewPullRequestNote(
   const accepted = (await store.run((q) => listVisualReviewsSteps(q, item.id))).filter(
     (review) => review.outcome === "accepted",
   );
-  if (accepted.length === 0) return "";
+  const last = await store.run((q) => latestPreviewSteps(q, item.id, now));
+  const page = last && pawsIssueUrl(publicUrl, item);
+  // Why: A recycled VM port can point to a different run. Link to the item's current preview after a run stops.
+  const preview = last?.live?.url
+    ? `[Live preview](<${last.live.url}>)`
+    : page
+      ? `[Preview in Paws](<${page}#live-preview>) (available during a live run)`
+      : "";
+  if (accepted.length === 0) return preview;
   const evidence = await store.run((q) => listEvidenceSteps(q, item.id));
   const question = await reviewPlace(store, item, publicUrl);
   const linkAsked = new Set<string>();
@@ -553,39 +565,42 @@ export async function visualReviewPullRequestNote(
       linkAsked.add(review.questionId);
   const base = publicUrl?.replace(/\/+$/, "");
   const names = new Map(evidence.map((row) => [row.id, row.displayName]));
-  return accepted
-    .map((review) => {
-      const full = carriedInFull(review);
-      const origins = [
-        ...new Map(review.carried.map((entry) => [entry.approvalId, entry])).values(),
-      ];
-      const carried = origins.map((origin) => {
-        const screens = review.carried
-          .filter((entry) => entry.approvalId === origin.approvalId)
-          .map((entry) => names.get(entry.evidenceId) ?? entry.evidenceId);
-        return `${full ? "Visual review carried over" : "Carried over"} from the approval by ${origin.approvedBy} at ${approvalTime(origin.approvedAt, now)} (approval ${origin.approvalId}), unchanged since: ${screens.join(", ")}.`;
-      });
-      return [
-        ...(full
-          ? []
-          : [
-              !linkAsked.has(review.questionId)
-                ? `Visual review accepted by ${review.answeredBy ?? "a reviewer"} in ${question}.`
-                : `Visual review accepted by ${review.answeredBy ?? "a reviewer"} in Paws for ${shortCommit(review.headCommit ?? "")}.`,
-            ]),
-        ...carried,
-        ...latestEvidence(evidence.filter((row) => review.evidenceIds.includes(row.id))).flatMap(
-          (row) => {
-            const label = row.displayName.replace(/[\\[\]]/g, "\\$&");
-            const url =
-              row.assetUrl || (base ? `${base}/evidence/${encodeURIComponent(row.id)}` : null);
-            if (!url) return [];
-            return [
-              `${row.assetUrl && row.mediaType.startsWith("image/") ? "!" : ""}[${label}](<${url}>)`,
-            ];
-          },
-        ),
-      ].join("\n\n");
-    })
-    .join("\n\n");
+  return (
+    (preview ? preview + "\n\n" : "") +
+    accepted
+      .map((review) => {
+        const full = carriedInFull(review);
+        const origins = [
+          ...new Map(review.carried.map((entry) => [entry.approvalId, entry])).values(),
+        ];
+        const carried = origins.map((origin) => {
+          const screens = review.carried
+            .filter((entry) => entry.approvalId === origin.approvalId)
+            .map((entry) => names.get(entry.evidenceId) ?? entry.evidenceId);
+          return `${full ? "Visual review carried over" : "Carried over"} from the approval by ${origin.approvedBy} at ${approvalTime(origin.approvedAt, now)} (approval ${origin.approvalId}), unchanged since: ${screens.join(", ")}.`;
+        });
+        return [
+          ...(full
+            ? []
+            : [
+                !linkAsked.has(review.questionId)
+                  ? `Visual review accepted by ${review.answeredBy ?? "a reviewer"} in ${question}.`
+                  : `Visual review accepted by ${review.answeredBy ?? "a reviewer"} in Paws for ${shortCommit(review.headCommit ?? "")}.`,
+              ]),
+          ...carried,
+          ...latestEvidence(evidence.filter((row) => review.evidenceIds.includes(row.id))).flatMap(
+            (row) => {
+              const label = row.displayName.replace(/[\\[\]]/g, "\\$&");
+              const url =
+                row.assetUrl || (base ? `${base}/evidence/${encodeURIComponent(row.id)}` : null);
+              if (!url) return [];
+              return [
+                `${row.assetUrl && row.mediaType.startsWith("image/") ? "!" : ""}[${label}](<${url}>)`,
+              ];
+            },
+          ),
+        ].join("\n\n");
+      })
+      .join("\n\n")
+  );
 }

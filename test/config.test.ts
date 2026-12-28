@@ -130,6 +130,34 @@ describe("config", () => {
     });
   });
 
+  test("a local Paws takes webhooks at a port of their own with an https address", () => {
+    const load = (port?: string, url?: string) =>
+      loadRuntime({
+        PAWS_HOME: tempHome(),
+        PAWS_PORT: "8787",
+        ...(port === undefined ? {} : { PAWS_WEBHOOK_PORT: port }),
+        ...(url === undefined ? {} : { PAWS_WEBHOOK_URL: url }),
+      }).localWebhooks;
+    const url = "https://agentbox.example.test";
+    expect(load()).toBeNull();
+    expect(load("8790", `${url}/`)).toEqual({ port: 8790, url });
+    expect(load("8790", `${url}:8443`)).toEqual({ port: 8790, url: `${url}:8443` });
+    expect(() => load("8790")).toThrow("together");
+    expect(() => load(undefined, url)).toThrow("together");
+    expect(() => load("8787", url)).toThrow("must differ from the dashboard's port");
+    for (const port of ["-1", "65536", "8790.5", "port"])
+      expect(() => load(port, url)).toThrow("PAWS_WEBHOOK_PORT must be an integer");
+    for (const address of [
+      "http://agentbox.example.test",
+      "agentbox.example.test",
+      `${url}/webhooks`,
+      `${url}/?a=1`,
+      "https://user:fixture@agentbox.example.test",
+    ])
+      expect(() => load("8790", address)).toThrow("https address without a path");
+    const off = { PAWS_WEBHOOK_PORT: "8790", PAWS_WEBHOOK_URL: url, PAWS_WEBHOOKS: "0" };
+    expect(loadRuntime({ PAWS_HOME: tempHome(), ...off }).localWebhooks).toBeNull();
+  });
   test("PAWS_WEBHOOKS turns the inbound webhook routes on and off", () => {
     const home = tempHome();
     ensureLayout(pawsPaths(home));

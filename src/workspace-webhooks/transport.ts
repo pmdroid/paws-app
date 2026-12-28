@@ -1,20 +1,18 @@
+import { isPrivateAddress } from "../network";
+import type { NetworkAddresses } from "../plugins";
 import { createHmac } from "node:crypto";
 import { lookup } from "node:dns/promises";
-import { BlockList, isIP } from "node:net";
+import { isIP } from "node:net";
 import { checkServerIdentity, type PeerCertificate } from "node:tls";
 import { publicAddress } from "../public-address";
 
-const tailscale = new BlockList();
-tailscale.addSubnet("100.64.0.0", 10, "ipv4");
-tailscale.addSubnet("fd7a:115c:a1e0::", 48, "ipv6");
-
-function tailnetAddress(ip: { address: string; family: number }) {
-  if (ip.family === 4 && isIP(ip.address) === 4) return tailscale.check(ip.address, "ipv4");
-  if (ip.family === 6 && isIP(ip.address) === 6) return tailscale.check(ip.address, "ipv6");
-  return false;
-}
-
-export function webhookUrl(raw: string, { query = false } = {}): URL {
+export function webhookUrl(
+  raw: string,
+  {
+    query = false,
+    networks = [],
+  }: { query?: boolean; networks?: readonly NetworkAddresses[] } = {},
+): URL {
   if (raw.length > (query ? 2048 : 512)) throw new Error("Use a public HTTPS endpoint.");
   const url = new URL(raw);
   const host = url.hostname;
@@ -27,7 +25,7 @@ export function webhookUrl(raw: string, { query = false } = {}): URL {
     url.hash ||
     isIP(host.replace(/^\[|\]$/g, "")) !== 0 ||
     !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host) ||
-    /\.(?:localhost|local|internal|home|onion)$/.test(host)
+    (/\.(?:localhost|local|internal|home|onion)$/.test(host) && !isPrivateAddress(host, networks))
   )
     throw new Error("Use a public HTTPS hostname on port 443, without credentials or a query.");
   return url;
@@ -35,7 +33,11 @@ export function webhookUrl(raw: string, { query = false } = {}): URL {
 
 type Resolve = (hostname: string) => Promise<{ address: string; family: number }[]>;
 type PinnedPost = (url: URL, init: RequestInit) => Promise<Response>;
-export type DeliveryTransport = { resolve?: Resolve; post?: PinnedPost };
+export type DeliveryTransport = {
+  networks?: readonly NetworkAddresses[];
+  resolve?: Resolve;
+  post?: PinnedPost;
+};
 
 export function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -70,7 +72,7 @@ export async function postWebhook(
   },
   transport: DeliveryTransport = {},
 ) {
-  const url = webhookUrl(input.url, { query: input.secret === null });
+  const url = webhookUrl(input.url, { query: input.secret === null, networks: transport.networks });
   if (Buffer.byteLength(input.body) > 8192)
     throw new Error("Webhook event exceeds its size limit.");
   if (!/^[A-Za-z0-9_-]{16,128}$/.test(input.id)) throw new Error("Invalid webhook event identity.");
@@ -79,9 +81,13 @@ export async function postWebhook(
   const resolve = transport.resolve ?? ((host) => lookup(host, { all: true }));
   const addresses = await abortable(resolve(url.hostname), signal);
   const address = addresses[0];
-  const allowed = url.hostname.endsWith(".ts.net")
-    ? (ip: { address: string; family: number }) => publicAddress(ip) || tailnetAddress(ip)
-    : publicAddress;
+  const privateNetworks =
+    transport.networks?.filter((network) => isPrivateAddress(url.hostname, [network])) ?? [];
+  const allowed = (ip: { address: string; family: number }) =>
+    publicAddress(ip) ||
+    (isIP(ip.address) === ip.family &&
+      !isPrivateAddress(ip.address) &&
+      isPrivateAddress(ip.address, privateNetworks));
   if (!address || addresses.length > 32 || !addresses.every(allowed))
     throw new Error("Webhook destination did not resolve exclusively to public addresses.");
   /* Security: Both the connection address and TLS identity are fixed from this lookup. Fetch

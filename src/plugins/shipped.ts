@@ -11,7 +11,8 @@ export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], reado
   exporter: ["opentelemetry", "parquet"],
   "issue-provider": ["github", "github-issues", "jira", "linear"],
   stage: ["checks", "implement", "review"],
-  "vm-provider": ["boat", "exe-dev", "hetzner", "host", "tailscale"],
+  "vm-provider": ["boat", "exe-dev", "hetzner", "host"],
+  network: ["direct", "tailscale"],
 };
 
 export type MovedPlugin = Readonly<{
@@ -25,6 +26,41 @@ export type MovedPlugin = Readonly<{
 
 /* Security: Paws' own plugins that have a package. Only that package may use the ID, also after Paws stops shipping its copy. */
 export const MOVED_PLUGINS: readonly MovedPlugin[] = [
+  {
+    kind: "network",
+    id: "tailscale",
+    label: "Tailscale",
+    package: "@pmdroid/paws-plugin-tailscale",
+    release: null,
+  },
+  {
+    kind: "secrets-provider",
+    id: "1password",
+    label: "1Password",
+    package: "@pmdroid/paws-plugin-1password",
+    release: null,
+  },
+  {
+    kind: "agent-tool",
+    id: "mcp",
+    label: "MCP servers",
+    package: "@pmdroid/paws-plugin-mcp",
+    release: null,
+  },
+  {
+    kind: "event-source",
+    id: "ci-main",
+    label: "Default branch CI",
+    package: "@pmdroid/paws-plugin-ci-main",
+    release: null,
+  },
+  {
+    kind: "event-source",
+    id: "sentry",
+    label: "Sentry",
+    package: "@pmdroid/paws-plugin-sentry",
+    release: null,
+  },
   {
     kind: "exporter",
     id: "parquet",

@@ -27,6 +27,15 @@ export type VmPluginStatus = {
 
 export type VmProviderStatus = {
   plugins: VmPluginStatus[];
-  tailscale: VmProviderEntry;
+  network?: {
+    active: string;
+    choices: string[];
+    settings: { network: string; direct: { private: string[]; preview_host: string | null } };
+    check: { ok: boolean; detail: string };
+    setup: VmProviderCheck | null;
+    canCheck: boolean;
+    reach: { vm: string; at: number; ok: boolean } | null;
+    preview: { url: string; at: number } | null;
+  };
   nextCheckAt: number | null;
 };

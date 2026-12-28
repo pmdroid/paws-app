@@ -27,7 +27,7 @@ export async function initializeGitHubAppSetup(
     const data = (await response.json()) as {
       configured: boolean;
       canManage: boolean;
-      webhookUrl: string;
+      webhookUrl: string | null;
       permissions: Record<string, string>;
       events: string[];
       sources?: FieldSources;
@@ -90,6 +90,19 @@ export async function initializeGitHubAppSetup(
       settingsSubmitRow(
         '<div role="alert" data-error hidden></div><div class="settings-buttons"><button class="btn primary" type="submit">Save GitHub App</button></div>',
       );
+    const webhook =
+      data.webhookUrl === null
+        ? settingsRow(
+            {
+              label: "Webhook URL",
+              hint: "To give GitHub one, set PAWS_WEBHOOK_PORT and PAWS_WEBHOOK_URL and restart Paws.",
+            },
+            "GitHub can't reach this Paws yet.",
+          )
+        : settingsRow(
+            { label: "Webhook URL" },
+            `<code class="break-all">${esc(data.webhookUrl)}</code>`,
+          );
     renderMarkup(
       section,
       `<div>${connection(
@@ -97,7 +110,7 @@ export async function initializeGitHubAppSetup(
         data.canManage
           ? "Enter the credentials from your GitHub App settings."
           : "Ask a workspace admin to configure the GitHub App.",
-      )}<div id="workspace-github-app-setup"${collapsed ? " hidden" : ""}>${settingsRow({ label: "Webhook URL" }, `<code class="break-all">${esc(data.webhookUrl)}</code>`)}${requirements}${data.canManage ? plainMarkup(`<form autocomplete="off">${fields}</form>`) : ""}</div></div>`,
+      )}<div id="workspace-github-app-setup"${collapsed ? " hidden" : ""}>${webhook}${requirements}${data.canManage ? plainMarkup(`<form autocomplete="off">${fields}</form>`) : ""}</div></div>`,
     );
     section.querySelector("[data-github-app-setup-toggle]")?.addEventListener("click", (event) => {
       const panel = section.querySelector<HTMLElement>("#workspace-github-app-setup")!;

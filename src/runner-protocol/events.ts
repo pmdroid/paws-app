@@ -6,7 +6,7 @@ import {
 } from "./commands";
 import { RunnerArtifactSchema } from "./artifacts";
 import { RunnerActivitySchema, RunnerPermissionSchema } from "./activity";
-import { RunnerPreviewEventSchema } from "./preview";
+import { RunnerPreviewEventSchema, RunnerPreviewReviewSchema } from "./preview";
 import { GITHUB_READ_FAILURES } from "./github-read";
 import { HostToolArgumentsSchema, HostToolNameSchema } from "./host-tools";
 
@@ -289,6 +289,8 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("question"),
+    // Why: Released hosts accept questions but reject unknown event types. Only a host that assigns preview checks requests this metadata.
+    previewReview: RunnerPreviewReviewSchema.optional(),
     text: z.string().min(1).max(16384),
     context: z.string().min(1).max(16384).optional(),
     options: z

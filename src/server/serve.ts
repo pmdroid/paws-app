@@ -1,10 +1,12 @@
+import { networkFor } from "../network";
 import { manageHelpers, hasHelperKeySteps } from "../helper-models";
 import { repositoryIdOf } from "../core";
-import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
+import type { IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
 import type { AgentProvider, Exporter } from "../plugins";
 import { handleInstalledAgentsRequest } from "./installed-agents";
-import { workspacePluginSwitchesSteps } from "../db";
+import { sameToken, readJson } from "../settings";
+import { approvePreview, workspacePluginSwitchesSteps } from "../db";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeApp } from "./connected-app";
 import { routeHootIntegration } from "./hoot-integration";
@@ -54,7 +56,8 @@ import {
   type McpEndpoint,
 } from "../mcp-oauth";
 import { connectCodeHost } from "./code-host-connect";
-import { handleCodeHostWebhook, type ServerCodeHost } from "./code-host-webhook";
+import type { ServerCodeHost } from "./code-host-webhook";
+import { answerWebhook } from "./webhook-server";
 import type { DoctorCheck } from "../doctor";
 import { recordDuration } from "../metrics";
 import { observeRequest, type RequestMetrics } from "./request-metrics";
@@ -331,6 +334,7 @@ export type ServerOptions = {
   codeHost?: ServerCodeHost;
   linearPath?: { route(request: Request): Promise<Response> };
   linearMissing?: boolean;
+  eventWebhook?: (workspace: string, name: string, request: Request) => Promise<Response>;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: Pick<
     IssueSources,
@@ -549,7 +553,12 @@ export function startServer(options: ServerOptions = {}): TlsServer {
         current?.timeout(received, 0);
       const operation = (async () =>
         (workspaceAccess?.mode === "local"
-          ? refuseLocalRequest(received, { peer, listening: current?.url, published })
+          ? refuseLocalRequest(received, {
+              peer,
+              listening: current?.url,
+              published,
+              networks: networkFor(options.store ?? options.db ?? options)?.addresses,
+            })
           : null) ??
         (options.closed ? closedResponse(request, options.closed) : null) ??
         (workspaceAccess && store && new URL(request.url).pathname === WEBHOOK_SETUP_REDEEM_PATH
@@ -570,6 +579,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           health,
           linearWebhookSecret,
           ...(codeHost ? { codeHost } : {}),
+          eventWebhook: options.eventWebhook,
           ...(options.issueIntake ? { issueIntake: options.issueIntake } : {}),
           ...(options.issueSources ? { issueSources: options.issueSources } : {}),
           linearUsage: options.linearUsage,
@@ -764,6 +774,7 @@ type Secrets = {
   pluginSetup?: ServerOptions["pluginSetup"];
   riskApproval?: ServerOptions["riskApproval"];
   riskSettingsChanged?: ServerOptions["riskSettingsChanged"];
+  eventWebhook?: (workspace: string, name: string, request: Request) => Promise<Response>;
   webhooks: boolean;
   csrfToken: string;
   readLinearArtifact?: ReadLinearArtifact;
@@ -1009,6 +1020,30 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       sessionIds = await store.run((q) =>
         workspaceSessionIdsSteps(q, workspaceId, userId, clientId),
       );
+      if (path === "/api/questions/preview") {
+        if (request.method !== "POST" || !sameToken(request.headers.get("x-paws-csrf"), csrfToken))
+          return new Response(null, { status: 403 });
+        const data = await readJson(request).catch(() => null);
+        if (
+          !data ||
+          typeof data !== "object" ||
+          !("itemId" in data) ||
+          typeof data.itemId !== "string" ||
+          !("runId" in data) ||
+          typeof data.runId !== "string" ||
+          !("head" in data) ||
+          typeof data.head !== "string" ||
+          !("url" in data) ||
+          typeof data.url !== "string"
+        )
+          return new Response(null, { status: 400 });
+        const ok = await approvePreview(
+          store,
+          { workspaceId, userId, sessionIds },
+          { itemId: data.itemId, runId: data.runId, url: data.url, head: data.head },
+        );
+        return Response.json({ ok }, { status: ok ? 200 : 409 });
+      }
       if (path === "/api/execution-controls" && secrets.executionControls !== undefined) {
         const response = await secrets.executionControls(request, access.principal, sessionIds);
         if (response !== null) return response;
@@ -1756,19 +1791,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     return new Response(status.body, { status: status.status, headers });
   }
   if (path === "/webhooks" || path.startsWith("/webhooks/")) {
-    if (request.method === "POST" && path === "/webhooks/github") {
-      if (!secrets.codeHost) return new Response("not found", { status: 404 });
-      return handleCodeHostWebhook(request, secrets.codeHost, { enabled: secrets.webhooks });
-    }
-    const issueInstance = issueWebhookInstance(path);
-    if (request.method === "POST" && issueInstance !== null && secrets.issueIntake) {
-      try {
-        return await secrets.issueIntake.handleWebhook(issueInstance, request);
-      } catch (error) {
-        journalCaught(error, "serve.route.issueWebhook", null);
-        return Response.json({ ok: false, reason: "unavailable" }, { status: 503 });
-      }
-    }
+    const answered = await answerWebhook(request, path, secrets);
+    if (answered !== null) return answered;
     if (!secrets.webhooks) return new Response("not found", { status: 404 });
     if (request.method === "POST" && path === "/webhooks/linear" && secrets.linearPath) {
       try {

@@ -23,7 +23,6 @@
   "src/config/index.ts": 10,
   "src/config/linear-session.ts": 21,
   "src/config/runtime.ts": 21,
-  "src/config/saved-sign-in.ts": 11,
   "src/config/settings-store.ts": 2,
   "src/core/commands.ts": 2,
   "src/core/delegation.ts": 3,

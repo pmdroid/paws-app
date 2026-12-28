@@ -1,3 +1,4 @@
+import { openSecret, sealSecret } from "../credentials";
 import { journalCaught } from "../journal";
 import { readBoundedJson } from "../webhook-body";
 import { createHash, randomUUID } from "node:crypto";
@@ -18,6 +19,7 @@ import {
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import {
+  RUN_SECRET_MIME,
   RUNNER_INPUT_CHUNK_BYTES,
   RUNNER_PROMPT_CONTEXT_MAX_BYTES,
   RunnerPromptContextSchema,
@@ -42,7 +44,7 @@ const contextRequestSchema = z.strictObject({
   offset: z.number().int().min(0).max(RUNNER_PROMPT_CONTEXT_MAX_BYTES),
 });
 const requestSchema = contextRequestSchema.extend({
-  fileId: z.number().int().min(0).max(20),
+  fileId: z.number().int().min(0).max(21),
   offset: z.number().int().min(0).max(RUNNER_INPUT_MAX_BYTES),
 });
 function privateFile(path: string, limit: number) {
@@ -82,7 +84,7 @@ function privateFile(path: string, limit: number) {
     closeSync(fd);
   }
 }
-function immutable(path: string, bytes: Buffer) {
+function immutable(path: string, bytes: Buffer, matches?: (stored: Buffer) => boolean) {
   const temporary = `${path}.${randomUUID()}`;
   const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
   try {
@@ -94,7 +96,9 @@ function immutable(path: string, bytes: Buffer) {
     } catch (error) {
       if (
         (error as NodeJS.ErrnoException).code !== "EEXIST" ||
-        !privateFile(path, bytes.length).equals(bytes)
+        !(matches
+          ? matches(privateFile(path, bytes.length))
+          : privateFile(path, bytes.length).equals(bytes))
       )
         throw new Error("Runner input is immutable", { cause: error });
       journalCaught(error, "runner-inputs.immutable.linkSync", null, "path may already exist");
@@ -121,6 +125,7 @@ export function createRunnerInputStore(options: {
   root: string;
   work: RunnerWork;
   remote?: SealedRunnerFiles;
+  secretsDir?: string;
 }) {
   if (!isAbsolute(options.root)) throw new Error("Runner input root must be absolute");
   mkdirSync(options.root, { recursive: true, mode: 0o700 });
@@ -219,7 +224,7 @@ export function createRunnerInputStore(options: {
     commandId: string,
     offset: number,
     file: { sizeBytes: number; sha256: string },
-    names: { bytes: string; metadata: string; expected: unknown; limit: number },
+    names: { bytes: string; metadata: string; expected: unknown; limit: number; sealed?: boolean },
   ) {
     range(offset, file);
     return storage(() => {
@@ -232,7 +237,19 @@ export function createRunnerInputStore(options: {
           )
         )
           throw new Error("Runner input manifest changed");
-        const contents = privateFile(`${root}/${names.bytes}`, names.limit);
+        const stored = privateFile(
+          `${root}/${names.bytes}`,
+          names.sealed ? names.limit * 2 : names.limit,
+        );
+        const contents = names.sealed
+          ? Buffer.from(
+              openSecret(
+                options.secretsDir!,
+                "runner-input:" + commandId + ":" + names.bytes,
+                stored.toString(),
+              ),
+            )
+          : stored;
         if (contents.length !== file.sizeBytes || hash(contents) !== file.sha256)
           throw new RunnerInputStorageError("Runner input storage is unavailable");
         return contents.subarray(offset, offset + RUNNER_INPUT_CHUNK_BYTES);
@@ -298,7 +315,19 @@ export function createRunnerInputStore(options: {
                   files.push({
                     name: String(file.id),
                     digest: file.sha256,
-                    bytes: privateFile(`${root}/${file.id}.bytes`, RUNNER_INPUT_MAX_BYTES),
+                    bytes:
+                      file.mimeType === RUN_SECRET_MIME
+                        ? Buffer.from(
+                            openSecret(
+                              options.secretsDir!,
+                              "runner-input:" + command.id + ":" + file.id + ".bytes",
+                              privateFile(
+                                `${root}/${file.id}.bytes`,
+                                RUNNER_INPUT_MAX_BYTES * 2,
+                              ).toString(),
+                            ),
+                          )
+                        : privateFile(`${root}/${file.id}.bytes`, RUNNER_INPUT_MAX_BYTES),
                   });
               if (names.includes("prompt.json"))
                 files.push({
@@ -371,10 +400,16 @@ export function createRunnerInputStore(options: {
       runId?: string,
     ): Promise<RunnerInputFile[]> {
       if (
-        files.length > 21 ||
+        files.length > 22 ||
         files.reduce((total, file) => total + file.bytes.byteLength, 0) > RUNNER_INPUT_MAX_BYTES
       )
         throw new Error("Runner input exceeds limit");
+      if (
+        files.some((f) => f.mimeType === RUN_SECRET_MIME) &&
+        !options.secretsDir &&
+        (!options.remote || !runId)
+      )
+        throw new Error("Run secrets require sealed runner storage.");
       const snapshots = files.map((file) => ({
         path: file.path,
         mimeType: file.mimeType,
@@ -402,8 +437,21 @@ export function createRunnerInputStore(options: {
         const fd = directory(commandId);
         try {
           const root = `/proc/self/fd/${fd}`;
-          for (const file of manifest)
-            immutable(`${root}/${file.id}.bytes`, snapshots[file.id]!.bytes);
+          for (const file of manifest) {
+            const bytes = snapshots[file.id]!.bytes;
+            const sealed = file.mimeType === RUN_SECRET_MIME;
+            const path = `${root}/${file.id}.bytes`;
+            if (!sealed) {
+              immutable(path, bytes);
+              continue;
+            }
+            // Why: A fresh envelope changes on retry. The private bytes still have to match exactly.
+            const name = "runner-input:" + commandId + ":" + file.id + ".bytes";
+            const dir = options.secretsDir!;
+            immutable(path, Buffer.from(sealSecret(dir, name, bytes.toString())), (stored) =>
+              Buffer.from(openSecret(dir, name, stored.toString())).equals(bytes),
+            );
+          }
           immutable(`${root}/manifest.json`, Buffer.from(JSON.stringify(manifest)));
           fsyncSync(fd);
           return manifest;
@@ -423,7 +471,10 @@ export function createRunnerInputStore(options: {
           generation: input.generation,
         });
         if (
-          (command.type !== "run" && command.type !== "review" && command.type !== "task") ||
+          (command.type !== "run" &&
+            command.type !== "review" &&
+            command.type !== "task" &&
+            command.type !== "checks") ||
           command.id !== input.commandId ||
           !command.inputFiles
         )
@@ -438,6 +489,7 @@ export function createRunnerInputStore(options: {
         readChunk(input.commandId, input.offset, file, {
           bytes: `${file.id}.bytes`,
           metadata: "manifest.json",
+          sealed: file.mimeType === RUN_SECRET_MIME,
           expected: manifest,
           limit: RUNNER_INPUT_MAX_BYTES,
         });

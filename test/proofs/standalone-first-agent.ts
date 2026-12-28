@@ -122,7 +122,7 @@ async function open(env: Record<string, string>) {
     },
     // Why: The scheduler looks every 30 seconds. The proof has it look now instead of waiting.
     async look() {
-      for (const queue of [JOB_KIND.schedulerTick, ISSUE_VM_SWEEP_JOB])
+      for (const queue of [JOB_KIND.schedulerTick, ISSUE_VM_SWEEP_JOB, "runner.models.refresh"])
         await paws.store.run((q) =>
           q.exec(q.orm.update(q.t.job).set({ runAt: Date.now() }).where(pending(q, queue))),
         );
@@ -351,17 +351,17 @@ export default {
         state === "merged" && items === 1,
         { state, items },
       );
-      const agents = [
-        ...new Set(
-          host.ran.flatMap(({ command }) =>
-            "profile" in command && command.type !== "probe" ? [command.profile.agent] : [],
-          ),
-        ),
-      ];
+      const commands = host.ran.flatMap(({ command }) =>
+        "profile" in command ? [{ type: command.type, agent: command.profile.agent }] : [],
+      );
       proof.expect(
-        "only the installed agent worked, apart from model probes",
-        Bun.deepEquals(agents, ["sample-agent"]),
-        agents,
+        "only the installed agent performed work",
+        commands.some(({ type }) => type === "run") &&
+          commands.every(
+            ({ type, agent }) =>
+              agent === "sample-agent" || (type === "probe" && agent === "claude"),
+          ),
+        commands,
       );
       proof.expect(
         "GitHub merged one pull request with the agent's file",

@@ -232,9 +232,10 @@ test("a missing installation offers the GitHub App install link", async () => {
 });
 
 test("signing in again uses the workspace's own sign-in", async () => {
-  for (const [linear, href] of [
-    [true, "/auth/linear"],
-    [false, "/auth/github"],
+  for (const [linear, localOwner, href] of [
+    [true, false, "/auth/linear"],
+    [false, false, "/auth/github"],
+    [false, true, "/dashboard/settings/integrations"],
   ] as const) {
     globalThis.fetch = (async () =>
       Response.json({
@@ -243,7 +244,7 @@ test("signing in again uses the workspace's own sign-in", async () => {
       })) as unknown as typeof fetch;
     const root = window.document.createElement("div");
     window.document.body.append(root as never);
-    initializeGitHubRepositorySetup(root as unknown as HTMLElement, "t", linear);
+    initializeGitHubRepositorySetup(root as unknown as HTMLElement, "t", linear, localOwner);
     settingsPageShown("integrations");
     for (let i = 0; i < 40 && !root.querySelector("[data-signin]"); i++)
       await new Promise((resolve) => setTimeout(resolve, 5));

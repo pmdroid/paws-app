@@ -181,51 +181,15 @@ test("doctor checks a VM provider's key only once one is saved", () => {
   }
 });
 
-test("doctor reports the Tailscale auth key like the exe.dev token", () => {
-  const tailscale = (status: ProbeFacts["tailscaleAuthKey"], publicUrl?: string) => {
-    const ready = probe(true);
-    if (status !== undefined) ready.facts.tailscaleAuthKey = status;
-    if (publicUrl !== undefined) ready.facts.publicUrl = publicUrl;
-    return doctorChecks(ready).find((item) => item.name === "tailscale-authkey");
-  };
-  expect(tailscale(undefined)).toBeUndefined();
-  expect(tailscale("readable")).toEqual({
-    name: "tailscale-authkey",
-    ok: true,
-    detail: "auth key present and readable",
-  });
-  expect(tailscale("absent", "https://paws.example.com")).toMatchObject({ ok: true, note: true });
-  const tailnet = tailscale("absent", "https://agentbox.taile07e4.ts.net:8787");
-  expect(tailnet?.ok).toBe(false);
-  expect(tailnet?.fix).toContain("Workspace › Runner VMs");
-  for (const status of ["empty", "unreadable"] as const) {
-    const item = tailscale(status);
-    expect(item?.ok).toBe(false);
-    expect(item?.fix).toContain("tag:paws-runner");
+test("doctor shows the active network and reports invalid settings", () => {
+  const ready = probe(true);
+  for (const ok of [true, false]) {
+    ready.facts.network = { ok, detail: ok ? "Direct" : "Invalid runner URL" };
+    expect(doctorChecks(ready).find((x) => x.name === "network")).toMatchObject(
+      ready.facts.network,
+    );
   }
 });
-
-test("doctor reports a saved Tailscale OAuth client by its setup check", () => {
-  const oauth = (
-    check: { state: "working" | "limited" | "rejected" | "unreachable"; message: string } | null,
-  ) => {
-    const ready = probe(true);
-    ready.facts.tailscaleAuthKey = "readable";
-    ready.facts.tailscaleSetup = { kind: "oauth-client", check };
-    return doctorChecks(ready).find((item) => item.name === "tailscale-authkey");
-  };
-  expect(oauth(null)).toMatchObject({ ok: true, detail: expect.stringContaining("not run yet") });
-  expect(
-    oauth({ state: "limited", message: "The OAuth client works, with 1 thing to fix." }),
-  ).toMatchObject({
-    ok: true,
-    detail: "OAuth client: The OAuth client works, with 1 thing to fix.",
-  });
-  const refused = oauth({ state: "rejected", message: "Tailscale refused the OAuth client." });
-  expect(refused?.ok).toBe(false);
-  expect(refused?.fix).toContain("Check now");
-});
-
 test("doctor fails without a Linear workspace and says how to configure one", () => {
   const unconfigured = probe(true);
   delete unconfigured.env.PAWS_PUBLIC_DASHBOARD;
@@ -385,7 +349,7 @@ test("doctor shows no Linear rows without a Linear credential, only the GitHub o
     ...ready.facts,
     webhooks: true,
     publicUrl: "https://paws.example.com",
-    linearClient: { client: "unset", webhook: "unset", error: null },
+    linearClient: { client: "unset", webhook: "unset", error: null } as const,
   };
   const checks = doctorChecks(ready);
   const names = checks.map((item) => item.name);
@@ -723,5 +687,22 @@ test("an empty local Paws passes, and a broken one still fails", () => {
   );
   expect(names({ workspace: undefined })).toEqual(["workspace"]);
   expect(names({ configError: "settings can't be read" })).not.toEqual([]);
+  const connected = {
+    linearConnected: true,
+    linearInstalled: true,
+    linearOrganizationId: null,
+    linearClient: { client: "unset", webhook: "unset", error: null } as const,
+  };
+  expect(names(connected)).toEqual([]);
+  expect(names({ ...connected, workspace: undefined })).toEqual(["workspace"]);
   expect(names({ repos: ["acme/web"] })).toEqual(["paws-config"]);
+  const github = {
+    repos: ["acme/web"],
+    githubDoctor: redFacts({}).githubDoctor,
+    githubWebhookSecret: true,
+    githubDelivery: null,
+  };
+  const withGitHub = names(github);
+  expect(withGitHub).not.toContain("github-webhook");
+  expect(names({ ...github, local: false })).toContain("github-webhook");
 });

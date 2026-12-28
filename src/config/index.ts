@@ -66,7 +66,6 @@ export {
   saveGitHubWebhookSecrets,
   savedGitHubWebhookSecrets,
 } from "./github-app";
-export { linearOrGitHubCredential } from "./saved-sign-in";
 export {
   ENV_SETTINGS,
   envSetting,
@@ -150,13 +149,7 @@ export {
   saveVmProviderToken,
   vmProviderTokenStatus,
 } from "./vm-provider-tokens";
-export {
-  isTailnetUrl,
-  readTailscaleAuthKey,
-  tailscaleAuthKeyPath,
-  tailscaleAuthKeyStatus,
-} from "./tailscale";
-export type { TailscaleAuthKeyStatus } from "./tailscale";
+export { readTailscaleAuthKey, tailscaleAuthKeyPath } from "./tailscale";
 
 export {
   parseProjectSkillRoots,

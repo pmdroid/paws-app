@@ -5,14 +5,19 @@ import { initializeGitHubRepositorySetup } from "./github-repository-setup";
 import { mountSecretRotations } from "./secret-rotation";
 import { loadWhenShown } from "./settings-loads";
 
-export function initializeWorkspaceGitHub(root: HTMLElement, csrfToken: string, linear = true) {
+export function initializeWorkspaceGitHub(
+  root: HTMLElement,
+  csrfToken: string,
+  linear = true,
+  localOwner = false,
+) {
   loadWhenShown(
     "integrations",
     () =>
       void initializeGitHubAppSetup(root, csrfToken, (sources) => {
-        initializeGitHubRepositorySetup(root, csrfToken, linear);
+        initializeGitHubRepositorySetup(root, csrfToken, linear, localOwner);
         if (root.matches("[data-setup-github]")) return;
-        if (!linear) void mountGitHubIssues(root, csrfToken);
+        if (!linear) void mountGitHubIssues(root, csrfToken, localOwner);
         const variable = envVariable(sources, "webhookSecret");
         mountSecretRotations(root.querySelector("[data-github-secrets]"), csrfToken, [
           {

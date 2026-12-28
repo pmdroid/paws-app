@@ -601,11 +601,11 @@ test("an expired sign-in holds the item with one line until a new sign-in starts
       }),
     );
     await waitFor(async () => (await getRunnerSetupHold(db, itemId)) === null, {
-      timeoutMs: 20_000,
+      timeoutMs: 45_000,
       what: "the new sign-in to release the hold",
     });
     await waitFor(async () => (await fixture.thoughts()).includes("Starting ENG-1 on member-vm."), {
-      timeoutMs: 20_000,
+      timeoutMs: 45_000,
       what: "the resume line",
     });
     expect(

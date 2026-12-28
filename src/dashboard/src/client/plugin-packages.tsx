@@ -45,6 +45,7 @@ const kinds = {
   "agent-provider": "Coding agent",
   "agent-tool": "Agent tool",
   "event-source": "Event source",
+  network: "Network",
   "secrets-provider": "Secrets provider",
   "vm-provider": "Cloud VMs",
   "code-host": "Code host",

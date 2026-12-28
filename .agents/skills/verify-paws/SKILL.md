@@ -55,6 +55,16 @@ PAWS_TEST_VM_IMAGE=/absolute/path/to/image.raw bun --no-env-file .agents/skills/
 
 Open the **Workflow** link in `matrix-results.md`. Check the guest boot ID, host and runner IDs, work item, run and command generations in `browser/accepted.json`. Implementation starts at the original head. Checks and review must see the accepted commit. The proof advances the sweep clock past the idle retention period after sleep. Require runner revocation, a stopped QEMU process, disk removal and one closed host billing interval. Compare the two screenshots with the accepted branch and its fresh checkout.
 
+### Local issue VM provider (F57)
+
+Use a disposable KVM host to check the provider itself. In addition to the KVM prerequisites above, enable nested virtualization, allow 11 GiB RAM for QEMU and reserve 40 GiB of free space on the temporary filesystem. Use a checksum-verified sealed Paws Ubuntu issue VM image with LVM, systemd, cloud-init and a runner meeting the checkout’s minimum version. Check that `/usr/bin/mcopy` and the pinned `cloud-hypervisor` and `firmware.fd` under `/usr/local/lib/paws-issue-vm` are installed. Run one proof at a time from the checkout root.
+
+```sh
+TMPDIR=/var/tmp PAWS_TEST_VM_IMAGE=/absolute/path/to/image.raw bun --no-env-file .agents/skills/verify-paws/provider.ts
+```
+
+The default guest uses 8 GiB. Set `PAWS_TEST_VM_MEMORY_GB=4` to check the smallest guest size. The launcher prints the evidence directory. Inspect `provider.json` for the host, issue VM and runner IDs. The host boots from an overlay and uses the checkout’s systemd units, thin pool, network setup and Cloud Hypervisor. Verify eligibility and a fresh heartbeat on the same guest runner after wake. Require two successful sleep checks, two closed billing intervals, disk removal and runner revocation after the retention sweep. On failure, use the last phase and any recorded failure to locate the failing step. Pair this receipt with the F57 browser proof for implementation, review and delivery evidence.
+
 ## Behavioral proofs
 
 Start with the proof scenarios covering the changed behavior:
@@ -124,9 +134,19 @@ For a complete F57 and F66 run with live clients, use the KVM prerequisites abov
 python3 -c 'import getpass, sys; sys.stdout.write(getpass.getpass("OpenRouter trial key: "))' | PAWS_TEST_VM_IMAGE=/absolute/path/to/image.raw bun --no-env-file .agents/skills/verify-paws/live.ts --live --kvm
 ```
 
-The driver uses Chromium to register a throwaway Git folder with a failing Python check, submit New work, display the completed diff and accept it as `addition`. The relay advertises Read, Edit, `list_checks` and `run_check` to the implementer for up to eight tool rounds. Later implementation requests are text only. Paws saves the edit at turn completion. Require Claude Code to implement, the arithmetic check to pass and the native Codex review to run at the accepted head. The accepted branch must pass the same test in a fresh checkout. The original branch, staged edits, working edits and untracked notes must survive.
+The driver uses Chromium to register a throwaway Git folder with a failing Python check, submit New work, display the completed diff and accept it as `addition`. The relay advertises Read, Edit, `list_checks` and `run_check` to the implementer for up to eight tool rounds. Codex can use tools for up to six review rounds. Later requests for each client are text only. Paws saves the edit at turn completion. Require Claude Code to implement, the arithmetic check to pass and the native Codex review to run at the accepted head. The accepted branch must pass the same test in a fresh checkout. The original branch, staged edits, working edits and untracked notes must survive.
 
 Inspect the printed evidence directory after cleanup. Require exit zero, both Messages and Responses calls and zero additional spend in `usage.json`. Check `diff.png`, `accepted.png` and the matching reviewed and accepted SHAs in `accepted.json`. Require `review.sawFix` to show a Codex tool read the corrected source. Record the configured model alongside the adapter's reported identity. Claude Code can advertise a family alias for a routed model. Separate sessions on one model prove session independence only. For throttling or unavailable models, preserve the failure and retry with a fresh instance after rechecking provider availability.
+
+### Boat issue VM with live clients (F57 and F66)
+
+Ask the owner to approve one private Boat sandbox on personal included time, a temporary Cloudflare Quick Tunnel and free Flint calls. Confirm the current small sandbox rate and allow for two 900-second windows, one for creation and one for resume. At $0.018 per hour the compute estimate is $0.009. Use an empty personal wallet with network controls, 1,800 seconds of included time and two starts available. Install `cloudflared`, OpenSSL, GNU tar and `setpriv` from util-linux on the Linux host. Build the dashboard and use the browser prerequisites above.
+
+```sh
+python3 -c 'import getpass; print(getpass.getpass("OpenRouter trial key: ")); print(getpass.getpass("Boat trial key: "))' | PAWS_BOAT_CONFIRM=one-personal-issue-vm bun --no-env-file .agents/skills/verify-paws/live.ts --live --boat
+```
+
+Paws places the dashboard item on Boat. The verification bootstrap installs the pinned clients and starts the proof runner in the sandbox. The authenticated bridge forwards the two runner TLS connections and the per-run model relay. Both provider keys stay on the controller. Inspect `submitted.png` and the delivery evidence above. Match the sandbox and runner in `boat.json` to `accepted.json`. Require all three commands on one runner, closed billing intervals, runner revocation, deletion by Paws and independent cleanup verification. After an interruption, check `recovery.json` for verified cleanup. If cleanup is unconfirmed, compare the recorded ID, name and `paws-proof` label to the personal inventory before removing that exact sandbox and verifying its absence.
 
 ## Agent accounts and usage limits
 

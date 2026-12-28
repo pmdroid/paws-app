@@ -1,4 +1,5 @@
 export default [
+  "network",
   "runner-placement",
   "repository-config",
   "metrics",
@@ -14,5 +15,4 @@ export default [
   "workspace",
   "runner-transcript-config",
   "telemetry",
-  "tailnet",
 ];

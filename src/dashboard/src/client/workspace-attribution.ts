@@ -3,9 +3,20 @@ import { loadWhenShown } from "./settings-loads";
 import { renderMarkup } from "./theme";
 import { settingsChoice, settingsRow, settingsSection } from "./ui/design-markup";
 
-const HINT = "Link GitHub to credit you on commits and pull requests.";
+const SET_UP_BY = {
+  operator: {
+    use: "Link GitHub to credit you on commits and pull requests.",
+    status: "The Paws operator has not configured the GitHub App on this server.",
+    hint: "Default: off until the Paws operator configures the GitHub App.",
+  },
+  owner: {
+    use: "Link GitHub to start work from your GitHub issues, and to credit you on commits and pull requests.",
+    status: "This Paws has no GitHub App yet.",
+    hint: "Set up the GitHub App in Workspace › Integrations first.",
+  },
+} as const;
 
-function attributionMarkup(): string {
+function attributionMarkup(use: string): string {
   const consent = settingsChoice({
     kind: "checkbox",
     name: "consent",
@@ -18,15 +29,20 @@ function attributionMarkup(): string {
     label: "Open pull requests as me. Paws keeps your GitHub authorization to open them for you.",
   });
   return `${settingsSection("GitHub credit")}${settingsRow(
-    { label: "Attribution", hint: HINT },
+    { label: "Attribution", hint: use },
     `<p class="ds-hint" role="status">Loading your attribution…</p><form hidden>${consent}<div class="row"><button class="btn" type="submit" disabled>Link GitHub identity</button></div></form><div data-as-member hidden>${asMember}</div><div class="row"><button class="btn" type="button" data-refresh>Refresh attribution</button><button class="btn" type="button" data-revoke hidden>Revoke attribution consent</button></div>`,
   )}`;
 }
 
-export function initializeWorkspaceAttribution(root: HTMLElement, csrfToken: string): void {
+export function initializeWorkspaceAttribution(
+  root: HTMLElement,
+  csrfToken: string,
+  setUpBy: keyof typeof SET_UP_BY = "operator",
+): void {
+  const setUp = SET_UP_BY[setUpBy];
   const section = document.createElement("section");
   section.id = "workspace-github-attribution";
-  renderMarkup(section, `<div>${attributionMarkup()}</div>`);
+  renderMarkup(section, `<div>${attributionMarkup(setUp.use)}</div>`);
   root.append(section);
   const feedback = section.querySelector<HTMLElement>('[role="status"]')!;
   const hint = section.querySelector<HTMLElement>(".ds-setting .ds-hint")!;
@@ -75,10 +91,8 @@ export function initializeWorkspaceAttribution(root: HTMLElement, csrfToken: str
         ? `Public attribution is enabled for @${data.identity.login}.`
         : canLink
           ? "Not linked."
-          : "The Paws operator has not configured the GitHub App on this server.";
-      hint.textContent = canLink
-        ? HINT
-        : `${HINT} Default: off until the Paws operator configures the GitHub App.`;
+          : setUp.status;
+      hint.textContent = canLink ? setUp.use : `${setUp.use} ${setUp.hint}`;
       form.hidden = Boolean(data.identity) || !canLink;
       revoke.hidden = !data.identity;
       refresh.hidden = !form.hidden;

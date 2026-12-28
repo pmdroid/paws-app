@@ -19,6 +19,8 @@ import {
   type StageNeed,
   type PluginHost,
   type VmPluginHost,
+  type NetworkPluginHost,
+  type NetworkPlugin,
   type VmProviderPlugin,
 } from "../plugins";
 import { PluginPackageError, type PluginManifest, type PluginPackage } from "./manifest";
@@ -37,6 +39,7 @@ export type LoadedPlugin =
   | RepositoryTracker
   | AgentProvider
   | VmProviderPlugin
+  | NetworkPlugin
   | ConnectedApp
   | CodeHostPlugin
   | StagePlugin<StageNeed>
@@ -57,6 +60,7 @@ const METHODS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "agent-tool": ["tools", "call"],
   "secrets-provider": ["resolve"],
   "event-source": [],
+  network: [],
 };
 const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "issue-provider": ["label"],
@@ -69,11 +73,13 @@ const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "agent-tool": [],
   "secrets-provider": [],
   "event-source": [],
+  network: [],
 };
 
 export async function startPlugin(
   path: string,
   vm: VmPluginHost | null = NO_VMS,
+  network: NetworkPluginHost = { readSecret: async () => null, settings: async () => ({}) },
 ): Promise<LoadedPlugin> {
   let plugin: unknown;
   try {
@@ -82,6 +88,7 @@ export async function startPlugin(
       throw new PluginPackageError("The plugin has no default export that is a function.");
     const host: PluginHost = Object.freeze({
       apiVersion: PLUGIN_API_VERSION,
+      network,
       ...(vm ? { vm } : {}),
     });
     plugin = await module.default(host);
@@ -107,6 +114,14 @@ export async function startPlugin(
     ),
     ...(tracker ? [] : FIELDS[definition.kind]).filter((name) => members[name] == null),
   ];
+  if (definition.kind === "network") {
+    for (const key of ["check", "forgetMachine", "preview", "acceptsSecret"])
+      if (members[key] !== undefined && typeof members[key] !== "function") missing.push(key);
+    const hook = members.join as Record<string, unknown> | undefined;
+    if (hook !== undefined)
+      for (const key of ["configured", "credential", "steps", "classifyFailure", "sealCommands"])
+        if (typeof hook?.[key] !== "function") missing.push("join." + key);
+  }
   if (definition.kind === "vm-provider") {
     const catalogue = members.catalogue as Record<string, unknown> | undefined;
     for (const method of ["sizes", "smallest", "price"])
@@ -163,10 +178,15 @@ export async function loadPluginPackage(
   { manifest, code }: PluginPackage,
   folder: string,
   vm: VmPluginHost = NO_VMS,
+  network?: NetworkPluginHost,
 ): Promise<LoadedPlugin> {
   const path = join(await mkdtemp(join(folder, `${manifest.id}-`)), "plugin.js");
   await writeFile(path, code, { flag: "wx", mode: 0o600 });
-  const plugin = await startPlugin(path, manifest.kind === "vm-provider" ? vm : null);
+  const plugin = await startPlugin(
+    path,
+    manifest.kind === "vm-provider" ? vm : null,
+    manifest.kind === "network" ? network : undefined,
+  );
   const problem = definitionProblem(plugin.definition, manifest);
   if (problem) throw new PluginPackageError(problem);
   return plugin;

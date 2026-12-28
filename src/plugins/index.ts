@@ -115,7 +115,7 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
     if (
       definition.kind === "vm-provider" &&
       (name.length > 64 ||
-        ["host", "tailscale", "constructor", "plugins", "nextCheckAt"].includes(name) ||
+        ["host", "constructor", "plugins", "nextCheckAt"].includes(name) ||
         (definition.vm && !definition.vm.label?.trim()))
     )
       throw new Error(`Invalid VM provider identity "${name}".`);
@@ -293,3 +293,4 @@ export {
 export type { RepositoryTracker, RepositoryTrackerOptions } from "./api";
 
 export type * from "./extensions";
+export type * from "./network-api";

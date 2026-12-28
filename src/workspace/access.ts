@@ -26,6 +26,7 @@ import { journalCaught } from "../journal";
 import { ADMIN_LINK_PATH } from "./admin-link";
 import { handleDecisions } from "./decisions";
 import { createGitHubAttributionLink } from "./github-attribution";
+import { gitHubAppMissing } from "./github-callbacks";
 import { isLinearEntityNotFound, LINEAR_GUEST_REFUSAL } from "./eligibility";
 import type { AcceptedLinearEvent } from "../linear";
 import type { IssueSourceMembers, IssueSourceSignIn } from "../plugins";
@@ -56,8 +57,7 @@ import { dashboardPath } from "../dashboard-links";
 const GITHUB_SIGN_IN_PATHS = ["/setup", "/auth/github", GITHUB_SIGN_IN_CALLBACK];
 const GITHUB_ONLY = "This Paws workspace signs in with GitHub, not Linear.";
 const SIGN_IN_UNAVAILABLE = "Linear sign-in is not available right now. Try again later.";
-const GITHUB_NOT_CONFIGURED =
-  "Ask the Paws operator to configure the GitHub App on the server, then restart Paws.";
+const GITHUB_NOT_CONFIGURED = gitHubAppMissing();
 const CLEAR_LOGIN_COOKIE = "__Host-paws-login=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0";
 
 export type WorkspaceAccessOptions = {
@@ -241,6 +241,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     store: options.store,
     origin,
     client: options.githubAttributionClient,
+    local,
     secretsDir: options.secretsDir,
     refresh: (workspaceKey, userId) => refresh(workspaceKey, userId, true, true),
     fetch: options.fetch,

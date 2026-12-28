@@ -80,7 +80,16 @@ beforeEach(() => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, path: pathname + search, body });
     if (pathname === "/api/settings/vm-providers")
-      return Response.json({ plugins: providers, tailscale: { set: false }, nextCheckAt: null });
+      return Response.json({
+        plugins: providers,
+        nextCheckAt: null,
+        network: {
+          active: "direct",
+          choices: ["direct", "example"],
+          settings: { network: "direct", direct: { private: [], preview_host: null } },
+          check: { ok: true, detail: "Direct" },
+        },
+      });
     if (pathname !== "/api/settings/plugins") return Response.json({});
     if (method === "PUT") {
       if (refusal) return Response.json({ error: refusal }, { status: 409 });
@@ -278,4 +287,23 @@ test("a member is not asked to repair settings", async () => {
   expect(text()).toContain("A workspace admin has to check these settings.");
   expect(text()).not.toContain("Check them and save.");
   expect(button("Save settings")).toBeUndefined();
+});
+
+test("Runner VMs shows Direct with no cloud plugins and saves only the listed networks and preview host", async () => {
+  setSettingsAdmin(true);
+  document.body.innerHTML = `${renderSettingsPage("runner-vms")}<div id="page-chrome"></div>`;
+  const root = document.querySelector<HTMLElement>("#runner-vm-keys")!;
+  createRunnerVmKeys().mount(root, ENGINE);
+  const form = await waitFor(() => root.querySelector<HTMLFormElement>("[data-network]")!);
+  expect(root.textContent).toContain("Direct");
+  form.querySelector<HTMLInputElement>("#network-private")!.value = "10.8.0.0/24, *.wg.internal";
+  form.querySelector<HTMLInputElement>("#network-preview")!.value = "10.8.0.12";
+  form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
+  expect(puts()).toEqual([
+    {
+      network: "direct",
+      direct: { private: ["10.8.0.0/24", "*.wg.internal"], preview_host: "10.8.0.12" },
+    },
+  ]);
+  await shows("Network saved");
 });

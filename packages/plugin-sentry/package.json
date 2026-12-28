@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-sentry",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sentry for Paws",
+  "type": "module",
+  "paws": {
+    "label": "Sentry",
+    "entry": "src/index.ts"
+  }
+}

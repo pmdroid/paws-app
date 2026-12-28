@@ -16,7 +16,7 @@ Add `PAWS_RUNNER_HOST` with the interface address Paws should listen on and `PAW
 
 ### A separate runner address and certificate
 
-By default runners connect to the `PAWS_PUBLIC_URL` host on the listener's port, and the listener serves the dashboard certificate. To give runners their own address, set `PAWS_RUNNER_URL` to the HTTPS origin they connect to, for example `https://paws.example.ts.net:8788`. It must be an `https:` origin with no path, query or credentials, and it requires `PAWS_RUNNER_HOST`. `PAWS_RUNNER_HOST` and `PAWS_RUNNER_PORT` stay the bind address and port; the port runners use comes from `PAWS_RUNNER_URL` and may differ. Leaving `PAWS_RUNNER_URL` unset keeps the derived address, so paired runners keep working.
+By default runners connect to the `PAWS_PUBLIC_URL` host on the listener's port, and the listener serves the dashboard certificate. To give runners their own address, set `PAWS_RUNNER_URL` to the HTTPS origin they connect to, for example `https://paws.example.com:8788`. It must be an `https:` origin with no path, query or credentials, and it requires `PAWS_RUNNER_HOST`. `PAWS_RUNNER_HOST` and `PAWS_RUNNER_PORT` stay the bind address and port; the port runners use comes from `PAWS_RUNNER_URL` and may differ. Leaving `PAWS_RUNNER_URL` unset keeps the derived address, so paired runners keep working.
 
 `PAWS_RUNNER_TLS_KEY_PATH` and `PAWS_RUNNER_TLS_CERT_PATH` give the listener its own certificate. They take the same checks as the public pair: absolute paths, a key with mode `0400` or `0600`, a key that matches, server purpose and a current validity period. Without them the listener serves the dashboard certificate. Either certificate must cover the `PAWS_RUNNER_URL` host, or Paws refuses to start and names the host. A `SIGHUP` reloads and checks the runner certificate too; a rejected one is journalled and Paws keeps running.
 
@@ -28,12 +28,12 @@ PAWS_PUBLIC_TLS=proxy
 PAWS_PUBLIC_URL=https://paws.onrender.com
 PAWS_RUNNER_HOST=127.0.0.1
 PAWS_RUNNER_PORT=8788
-PAWS_RUNNER_URL=https://paws.example.ts.net:8788
+PAWS_RUNNER_URL=https://paws.example.com:8788
 PAWS_RUNNER_TLS_KEY_PATH=/etc/paws/runner.key
 PAWS_RUNNER_TLS_CERT_PATH=/etc/paws/runner.crt
 ```
 
-Serve port 8788 on the tailnet name to `127.0.0.1:8788` as plain TCP, so the mTLS handshake reaches Paws, and use `tailscale cert paws.example.ts.net` for the runner certificate. A VM made by Create VM then needs the Tailscale auth key ([Create VM](create-vm.md)).
+Serve port 8788 on the tailnet name to `127.0.0.1:8788` as plain TCP, so the mTLS handshake reaches Paws, and use `tailscale cert paws.example.com` for the runner certificate. A VM made by Create VM can join using the optional Tailscale network plugin ([Create VM](create-vm.md)).
 
 ### A private enrollment address
 
@@ -133,10 +133,10 @@ With `"agentUser": "runner"`, use `sudo -u paws-runner`, `/run/paws-docker/docke
 On a VM host, each issue VM gets a slot from 1 to 254, the TAP `pawsvm<slot>` and the subnet `10.199.<slot>.0/24`: the host is `.1`, the guest `.2`. Guests use public DNS (1.1.1.1, 9.9.9.9); the host offers none. `paws-issue-vm-network@<slot>.service` starts and stops with the VM and runs `issue-vm-network.py` as root. It keeps one nftables table, `inet paws_issue_vms`, while any VM runs, and deletes it after the last one stops. The table:
 
 - drops every new connection from a VM to the host, and all IPv6 to or from a VM;
-- drops traffic from a VM to private, loopback, link-local (169.254.169.254), tailnet (100.64.0.0/10), multicast and reserved IPv4 ranges, and to the host's own addresses and their subnets;
+- drops traffic from a VM to private, loopback, link-local (169.254.169.254), shared address space (RFC 6598), multicast and reserved IPv4 ranges, and to the host's own addresses and their subnets;
 - forwards a VM's traffic only out of the devices of the IPv4 default routes, masqueraded, and lets only replies back in;
 - drops traffic a VM sends from an address other than its own;
-- relays the address runners join through and Paws's runner API, and nothing else, over the host's own tailnet connection. Each host name in the host's `controlPlaneUrl` and `runnerApiUrl` (in `/etc/paws-runner/config.json`) gets a relay address, `10.199.0.1`, `10.199.0.2` and so on, in name order. TCP from a VM to that address, on the port of a URL with that name (8787 and 8788 by default, 443 for `https` without a port), goes to the address the name resolves to; connections to those addresses and ports are also let through when they are one of the host's own addresses. With a [private enrollment address](#a-private-enrollment-address) the dashboard has no relay, so a VM can't reach it. A name that resolves only to loopback gets no relay, and the helper's log names it. Issue VMs get no Tailscale and no Tailscale key.
+- relays the address runners join through and Paws's runner API, and nothing else, over the host's connection. Each host name in the host's `controlPlaneUrl` and `runnerApiUrl` (in `/etc/paws-runner/config.json`) gets a relay address, `10.199.0.1`, `10.199.0.2` and so on, in name order. TCP from a VM to that address, on the port of a URL with that name (8787 and 8788 by default, 443 for `https` without a port), goes to the address the name resolves to; connections to those addresses and ports are also let through when they are one of the host's own addresses. With a [private enrollment address](#a-private-enrollment-address) the dashboard has no relay, so a VM can't reach it. A name that resolves only to loopback gets no relay, and the helper's log names it. Issue VMs get no Tailscale and no Tailscale key.
 
 When a `DOCKER-USER` chain exists, as on a host with rootful Docker, which sets the `FORWARD` policy to `DROP`, the helper adds two accept rules there for `pawsvm+` traffic to and from the uplink, and two for each relayed port. It also turns on IPv4 forwarding. While any VM runs, `paws-issue-vm-network.service` rewrites the rules when a host address or default route changes. To check them:
 

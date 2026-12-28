@@ -31,6 +31,8 @@ import {
   type StageNeed,
   type StagePlugin,
   type VmPluginHost,
+  type NetworkPluginHost,
+  type NetworkPlugin,
   type VmProviderPlugin,
 } from "../plugins";
 import type { MovedPluginInUse } from "./install";
@@ -63,6 +65,7 @@ export type InstalledPlugins = Readonly<{
   codeHost?: CodeHostPlugin;
   agentProviders: readonly AgentProvider[];
   vmProviders: readonly VmProviderPlugin[];
+  networks?: readonly NetworkPlugin[];
   extensions?: readonly (AgentToolPlugin | EventSource | SecretsProvider)[];
   exporters: readonly Exporter[];
   stages: readonly InstalledStage[];
@@ -86,8 +89,9 @@ export async function startInstalledPlugins(options: {
   folder: string;
   off: boolean;
   vmHost?: (provider: string) => VmPluginHost;
-  /* Why: GitHub Issues works through GitHub and people's GitHub sign-in, so without one of them the tracker says so and stays off. */
-  githubSignIn?: boolean;
+  networkHost?: (id: string) => NetworkPluginHost;
+  /* Why: GitHub Issues finds people by their GitHub sign-in, or by the account that the owner of a local Paws linked. Any other sign-in keeps it off and says so. */
+  githubPeople?: boolean;
   /* Why: True when a test brings the code host itself, so GitHub Issues needs no package for it. */
   codeHost?: boolean;
   /* Why: Says whether this Paws can deliver code with the installed GitHub package. */
@@ -100,6 +104,7 @@ export async function startInstalledPlugins(options: {
   const issueSources: IssueSource[] = [];
   const agentProviders: AgentProvider[] = [];
   const vmProviders: VmProviderPlugin[] = [];
+  const networks: NetworkPlugin[] = [];
   const extensions: (AgentToolPlugin | EventSource | SecretsProvider)[] = [];
   const exporters: Exporter[] = [];
   const stages: InstalledStage[] = [];
@@ -112,6 +117,7 @@ export async function startInstalledPlugins(options: {
     issueSources,
     agentProviders,
     vmProviders,
+    networks,
     exporters,
     stages,
     starts,
@@ -131,7 +137,12 @@ export async function startInstalledPlugins(options: {
     const scratch = await mkdtemp(join(folder, "plugins-"));
     try {
       const plugin = await within(
-        loadPluginPackage(checked, scratch, options.vmHost?.(checked.manifest.id)),
+        loadPluginPackage(
+          checked,
+          scratch,
+          options.vmHost?.(checked.manifest.id),
+          options.networkHost?.(checked.manifest.id),
+        ),
         timeoutMs,
       );
       if (plugin.definition.kind === "agent-provider") {
@@ -176,9 +187,9 @@ export async function startInstalledPlugins(options: {
           throw new PluginPackageError(
             "GitHub Issues needs the GitHub plugin, which isn't running. Install or update it, then restart Paws.",
           );
-        if (!options.githubSignIn)
+        if (!options.githubPeople)
           throw new PluginPackageError(
-            "GitHub Issues needs sign-in with GitHub. Set it up, then restart Paws.",
+            "GitHub Issues needs sign-in with GitHub or a local Paws. Set it up, then restart Paws.",
           );
         result.repositoryTracker = plugin;
       } else if (kind === "issue-provider") {
@@ -206,6 +217,7 @@ export async function startInstalledPlugins(options: {
           package: name,
         });
       else if (kind === "agent-provider") agentProviders.push(plugin as AgentProvider);
+      else if (kind === "network") networks.push(plugin as NetworkPlugin);
       else if (kind === "vm-provider") {
         if (lacksOwnVmParts(plugin as VmProviderPlugin))
           throw new PluginPackageError(

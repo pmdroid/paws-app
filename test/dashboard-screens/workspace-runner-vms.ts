@@ -63,16 +63,18 @@ export const hetzner = {
   note: "Enter a Hetzner Cloud token, location, server type and prices, then restart Paws.",
   status: { set: false, off: true, check: null },
 };
-const tailscale = {
-  set: true,
-  check: checked("working", "A new VM joined the tailnet with the key.", {
-    join: "paws-vm-1 joined at 2026-10-09 22:12 UTC",
-  }),
-};
-
 export const providers = (plugins: object[]) => ({
   plugins,
-  tailscale,
+  network: {
+    active: "direct",
+    choices: ["direct", "tailscale"],
+    settings: {
+      network: "direct",
+      direct: { private: ["10.8.0.0/24", "*.wg.internal"], preview_host: null },
+    },
+    check: { ok: true, detail: "Direct" },
+    reach: { vm: "paws-vm-1", ok: true, at: now - 180000 },
+  },
   nextCheckAt: now + 2_700_000,
 });
 const api = {

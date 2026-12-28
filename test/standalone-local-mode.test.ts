@@ -312,34 +312,19 @@ describe("a local Paws", () => {
     expect(await answer!.json()).toMatchObject({ mode: "local", role: "admin" });
   });
 
-  test("refuses to connect Linear or GitHub, in the API too", async () => {
+  test("invites nobody and has no sign-in pages", async () => {
     const paws = await started(localEnv(await migratedHome()));
     const { request } = await openLocalPaws(paws.server);
-    const post = (path: string, method = "POST") =>
-      request(path, {
-        method,
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ clientId: "client", clientSecret: "fixture" }),
-      });
-    for (const path of [
-      "/api/settings/linear-client",
-      "/api/settings/linear-client/webhook-secret",
-      "/api/settings/issue-sources/linear/connect",
-      "/api/settings/issue-sources/github/connect",
-      "/api/workspaces/github-app",
-      "/api/workspaces/github-app/webhook-secret",
-      "/api/workspaces/github-connect",
-      "/api/workspaces/github-setup",
-      "/api/workspaces/invites",
-    ]) {
-      const answer = await post(path);
-      expect([path, answer.status]).toEqual([path, 409]);
-      expect(((await answer.json()) as { error: string }).error).toContain("This Paws is local");
-    }
+    const answer = await request("/api/workspaces/invites", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(answer.status).toBe(409);
+    expect(((await answer.json()) as { error: string }).error).toContain("This Paws is local");
     for (const path of ["/auth/linear", "/auth/github", "/setup?token=x", "/onboard/x"])
       expect((await request(path, { redirect: "manual" })).status).toBe(404);
     expect(await modes(paws.store)).toEqual([{ mode: "local" }]);
-    expect(await count(paws.store, "issue_source_install")).toBe(0);
   }, 60_000);
 });
 
@@ -357,20 +342,24 @@ describe("a start that is refused", () => {
     const home = await migratedHome();
     const secrets = join(home, "secrets");
     mkdirSync(secrets, { recursive: true, mode: 0o700 });
-    writeSecretFile(join(secrets, "github-app.json"), "{}");
-    expect(await startError(localEnv(home))).toContain("github-browser-app.json is set or saved");
+    writeSecretFile(join(secrets, "linear-oauth.json"), "{}");
+    expect(await startError(localEnv(home))).toContain("linear-oauth.json is saved from one");
     await withHomeStore(home, async (db) => expect(await modes(db)).toEqual([]));
   }, 60_000);
 
-  test("a set credential refuses the local setting, also after Paws opened as local", async () => {
+  test("a GitHub App or an issue source's client opens as local, because neither is a sign-in", async () => {
     const env = localEnv(await migratedHome());
-    const credential = { LINEAR_CLIENT_ID: "client", LINEAR_CLIENT_SECRET: "fixture-secret" };
-    expect(await startError({ ...env, ...credential })).toContain(
-      "LINEAR_CLIENT_ID is set or saved",
-    );
-    await (await started(env)).stop();
-    expect(await startError({ ...env, ...credential })).toContain(
-      "LINEAR_CLIENT_ID is set or saved",
+    const linear = { LINEAR_CLIENT_ID: "client", LINEAR_CLIENT_SECRET: "fixture-secret" };
+    const github = { PAWS_GITHUB_CLIENT_ID: "client", GITHUB_WEBHOOK_SECRET: "fixture-secret" };
+    expect(await startError({ ...env, ...linear })).toBe("started");
+    expect(await startError({ ...env, ...github })).toBe("started");
+  }, 60_000);
+
+  test("a webhook port without the local setting is refused", async () => {
+    const env = { PAWS_WEBHOOK_PORT: "0", PAWS_WEBHOOK_URL: "https://paws.example" };
+    const { PAWS_SIGN_IN: _, ...open } = localEnv(await migratedHome());
+    expect(await startError({ ...open, ...env })).toContain(
+      "PAWS_WEBHOOK_PORT is only for a local Paws",
     );
   }, 60_000);
 

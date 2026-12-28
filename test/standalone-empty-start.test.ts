@@ -315,12 +315,15 @@ test("Doctor passes on an empty local Paws and names Linear and GitHub as not co
   // Why: Whether the agent programs are installed depends on the computer that runs this test.
   const failing = checks.filter((check) => !check.ok && !check.name.endsWith("-acp"));
   expect(failing).toEqual([]);
-  for (const name of ["linear", "github"])
+  for (const [name, detail] of [
+    ["linear", "not connected; connect it in Settings › Integrations if you use it"],
+    ["github", "not connected; connect it in Settings › Integrations if you use it"],
+  ])
     expect(checks.find((check) => check.name === name)).toEqual({
-      name,
+      name: name!,
       ok: true,
       note: true,
-      detail: "not connected; a local Paws can't connect it yet",
+      detail: detail!,
     });
 }, 60_000);
 

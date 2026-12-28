@@ -2,6 +2,7 @@ export const PLUGIN_API_VERSION = 1;
 export const PLUGIN_KINDS = [
   "stage",
   "vm-provider",
+  "network",
   "issue-provider",
   "agent-provider",
   "code-host",
@@ -207,6 +208,7 @@ export function isVmProviderError(value: unknown): value is VmProviderError {
 
 /* Security: Every name is kept under the plugin's own provider, so a plugin reaches no other setting or key. */
 export type VmPluginSetupHost = Readonly<{
+  isPrivateAddress?: (host: string) => boolean;
   // Why: The operator's PAWS_<PROVIDER>_ISSUE_VM, unread by Paws.
   operatorProfile: string | undefined;
   publicUrl: string | null;
@@ -247,6 +249,7 @@ export type VmPluginHost = Readonly<{
 export type PluginHost = Readonly<{
   apiVersion: typeof PLUGIN_API_VERSION;
   vm?: VmPluginHost;
+  network?: import("./network-api").NetworkPluginHost;
 }>;
 
 export type VmRemoteInstallStatus = "started" | "running" | "succeeded" | "failed";
@@ -676,3 +679,4 @@ export type * from "./exporter-api";
 export type * from "./repository-tracker";
 
 export type * from "./extensions";
+export type * from "./network-api";

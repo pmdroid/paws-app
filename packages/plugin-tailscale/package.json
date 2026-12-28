@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-tailscale",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Join runner VMs and serve previews on a tailnet",
+  "type": "module",
+  "paws": {
+    "label": "Tailscale",
+    "entry": "src/index.ts"
+  }
+}

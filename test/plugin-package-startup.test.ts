@@ -268,7 +268,7 @@ test("only GitHub Issues works through GitHub's connection, and only that way", 
   const name = "@pmdroid/paws-plugin-github-issues";
   await store(db, own, { package: name, id: "github-issues" });
   await store(db, other, { package: "other" });
-  const installed = await start({ githubSignIn: true, codeHost: true });
+  const installed = await start({ githubPeople: true, codeHost: true });
   expect(installed.repositoryTracker).toBeUndefined();
   expect(installed.issueSources).toEqual([]);
   const problem = (plugin: string) => stateOf(installed, plugin, "1.0.0").problem;
@@ -486,4 +486,43 @@ test("installed VM cards explain unsupported billing and missing inbound checks"
   } finally {
     await paws.stop();
   }
+});
+
+test("a network can supply a check alone and sees the current settings for its own ID", async () => {
+  const { db, start } = await fixture();
+  await store(
+    db,
+    `export default ({network})=>({
+definition:{kind:"network",name:"sample",apiVersion:1,implementationVersion:"1.0.0",needs:[]},
+async check(){return {state:"working",facts:[],message:(await network.settings()).name}}
+})`,
+    { kind: "network", id: "sample" },
+  );
+  let label = "alpha";
+  const { networks } = await start({
+    networkHost: (id) => ({
+      readSecret: async () => null,
+      settings: async () => ({ name: id + " " + label }),
+    }),
+  });
+  const plugin = networks?.[0];
+  expect(plugin?.join).toBeUndefined();
+  const signal = new AbortController().signal;
+  expect((await plugin?.check?.(signal))?.message).toBe("sample alpha");
+  label = "beta";
+  expect((await plugin?.check?.(signal))?.message).toBe("sample beta");
+});
+
+test("a network with an incomplete join cannot start", async () => {
+  const { db, start } = await fixture();
+  await store(
+    db,
+    `export default ()=>({
+definition:{kind:"network",name:"sample",apiVersion:1,implementationVersion:"1.0.0",needs:[]},join:{}
+})`,
+    { kind: "network", id: "sample" },
+  );
+  const installed = await start();
+  expect(installed.networks).toEqual([]);
+  expect(installed.starts.get(NAME)?.[0]?.problem).toContain("join.credential");
 });

@@ -926,6 +926,7 @@ export interface IssueDetailResponse {
   project: StatusProject;
   issue: StatusItem;
   costItemId?: string;
+  preview?: { itemId: string; runId: string; url: string; head?: string };
   issueVm?: StatusIssueVm;
   /* Invariant: Every issue VM the item had, oldest first; absent when it never had one. */
   issueVmAttempts?: StatusIssueVmAttempt[];
@@ -1188,10 +1189,21 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
       const head = readResourceHead(body, path);
       const list = <T>(key: string, read: (entry: unknown, at: string) => T) =>
         array(body, key, path).map((entry, index) => read(entry, `${path}.${key}[${index}]`));
+      const preview = body.preview === undefined ? null : object(body.preview, "issue.preview");
       const vm = body.issueVm === undefined ? null : object(body.issueVm, "issue.issueVm");
       return {
         ...head,
         issue: readItem(body.issue, 0),
+        ...(preview && /^https?:\/\//.test(string(preview, "url", path))
+          ? {
+              preview: {
+                itemId: string(preview, "itemId", path),
+                runId: string(preview, "runId", path),
+                url: string(preview, "url", path),
+                ...(preview.head ? { head: string(preview, "head", path) } : {}),
+              },
+            }
+          : {}),
         ...(body.costItemId === undefined ? {} : { costItemId: string(body, "costItemId", path) }),
         ...(vm === null
           ? {}
@@ -1324,7 +1336,7 @@ export interface SetupResponse {
   workspacePays?: boolean;
   role: "admin" | "member";
   linear: boolean;
-  /* Invariant: Set only on a local Paws, which can't connect Linear or GitHub. */
+  /* Invariant: Set only on a local Paws. */
   local?: boolean;
   workspace?: string;
   github: boolean;

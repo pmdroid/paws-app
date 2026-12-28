@@ -1,3 +1,4 @@
+import { networkFor } from "../network";
 import { and, eq, isNull } from "drizzle-orm";
 import {
   getWorkItemSteps,
@@ -139,7 +140,7 @@ export function workspaceWebhookDeliverer(options: {
           signal: context.signal,
           beforeSend: async () => !!(await select()) && (await context.isCurrent()),
         },
-        options.transport,
+        { networks: networkFor(options.store)?.addresses, ...options.transport },
       );
     } catch {
       /* Security: Never surface DNS targets, signed headers, or receiver response details through

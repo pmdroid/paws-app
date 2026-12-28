@@ -236,13 +236,21 @@ test("a local Paws offers what it can use, installs it with one request and runs
     body: { available: { label: string; source: string }[] };
   };
   expect(body.available.map(({ label }) => label)).toEqual([
+    "Tailscale",
+    "1Password",
+    "MCP servers",
+    "Default branch CI",
+    "Sentry",
     "Cost export",
     "OpenTelemetry",
+    "GitHub",
     "Hoot",
     "Boat",
     "exe.dev",
     "Hetzner",
+    "GitHub Issues",
     "Jira",
+    "Linear",
     "Claude",
     "Codex",
     "OpenCode",
@@ -255,7 +263,7 @@ test("a local Paws offers what it can use, installs it with one request and runs
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ package: wanted, source: "clone" }),
     });
-  expect((await install("@pmdroid/paws-plugin-github-issues")).status).toBe(400);
+  expect((await install("@pmdroid/paws-plugin-unknown")).status).toBe(400);
   expect(await install(name)).toMatchObject({
     status: 200,
     body: { installed: { package: name }, unchanged: false },

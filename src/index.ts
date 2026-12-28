@@ -1,3 +1,5 @@
+import { createNetworkHost } from "./settings";
+import { createExtensions } from "./extensions";
 import {
   createIssueVmBootstrap,
   canCreateIssueVmSteps,
@@ -49,13 +51,12 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import {
   createVmProviderChecks,
-  tailnetSetupKeyCheck,
   vmPluginKeyChecks,
   VM_PROVIDER_CHECK_EVERY_MS,
   VM_PROVIDER_CHECK_JOB,
 } from "./vm-provider-checks";
-import { tailscaleAuthKeyReader, latestRunnerRelease } from "./provisioning";
-import { createTailnetKeys, type TailscaleFetch } from "./tailnet";
+import { latestRunnerRelease } from "./provisioning";
+
 import {
   envelopeSubkey,
   loadSecretKey,
@@ -98,7 +99,6 @@ import {
   roleOf,
   installedPluginsOff,
   importLegacyGitHubApp,
-  linearOrGitHubCredential,
   loadRuntime,
   startupSettings,
   resolveAgentProfiles,
@@ -180,6 +180,7 @@ import {
   maintainPglite,
   jobRunAtByKeySteps,
   getPullRequestDraftSteps,
+  issueVmByIdSteps,
   getWorkItemRepositorySteps,
   getWorkspaceSteps,
   listSkillsSteps,
@@ -367,6 +368,7 @@ import {
   pluginVmId,
   VM_SNAPSHOT_EVERY_MS,
   createVmSnapshots,
+  runVmSnapshots,
   createIssueVmSweep,
   ISSUE_VM_ADVANCE_JOB,
   ISSUE_VM_SWEEP_EVERY_MS,
@@ -406,6 +408,9 @@ import {
   hootSetup,
   parseIssueVmDebugScope,
   startServer,
+  startWebhookServer,
+  type WebhookReceivers,
+  type WebhookServer,
   type TlsServer,
 } from "./server";
 import { activeRunnerReadiness, linearWebhookSecret } from "./settings";
@@ -451,13 +456,13 @@ import {
   canAct,
   createAdminLink,
   startWorkspaceAccess,
-  localRefusesPlugin,
   startLocalWorkspaceAccess,
   decideWorkspaceMode,
   delegatorCommitCredit,
   delegatorPullRequestToken,
   createWorkspaceMemberSync,
   defaultSignIn,
+  savedSignInFile,
   WORKSPACE_MEMBER_SYNC_EVERY_MS,
   WORKSPACE_MEMBER_SYNC_JOB,
   type WorkspacePrincipal,
@@ -547,6 +552,8 @@ export type PawsProcess = {
   paths: PawsPaths;
   store: Db;
   server: TlsServer;
+  /* Invariant: The local port that takes only signed webhooks. Null unless a local Paws has one. */
+  webhookServer: WebhookServer | null;
   reloadTls: (pairs: TlsRenewal) => Promise<boolean>;
   ready: Promise<void>;
   stop: () => Promise<void>;
@@ -579,7 +586,7 @@ export type StartOptions = {
   evidenceObjects?: EvidenceObjects;
   refreshRepositories?: boolean;
   issueVmDrivers?: IssueVmDrivers;
-  tailscaleFetch?: TailscaleFetch;
+
   healthStatfs?: (path: string) => { bavail: number; blocks: number; bsize: number };
   /* Why: Stops this Paws and starts it again. Without it the dashboard says how to restart by hand. */
   restart?: () => void;
@@ -663,7 +670,6 @@ const storedOrDefaultSignIn = async (store: Db, secretsDir: string) =>
 /* Security: Decided once, before anything is served. A refused setting or a database that can't be read stops the start. A Paws without its sign-in settings starts, but opens nothing. */
 async function modeAtStart(
   store: Db,
-  envSource: EnvSource,
   paths: PawsPaths,
   input: { signIn: SignInSetting | null; publicDashboard: boolean },
 ): Promise<{ local: boolean; closed: string | null }> {
@@ -673,7 +679,7 @@ async function modeAtStart(
     local: input.signIn === "local",
     publicDashboard: input.publicDashboard,
     credential: async () =>
-      linearOrGitHubCredential(envSource, secretsDir) ??
+      savedSignInFile(secretsDir) ??
       ((await linearSignInSaved(store, secretsDir)) ? "a Linear sign-in" : null),
   });
   if ("mode" in start) return { local: start.mode === "local", closed: null };
@@ -741,16 +747,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       await database.close().catch(() => undefined);
       throw error;
     });
-  const { local, closed: closedReason } = await modeAtStart(
-    database.store,
-    envSource,
-    paths,
-    startup,
-  ).catch(async (error: unknown) => {
-    await database.close().catch(() => undefined);
-    throw error;
-  });
+  const { local, closed: closedReason } = await modeAtStart(database.store, paths, startup).catch(
+    async (error: unknown) => {
+      await database.close().catch(() => undefined);
+      throw error;
+    },
+  );
   if (closedReason !== null && components.web) console.warn(closedReason);
+  const localWebhooks = runtime.localWebhooks;
+  if (localWebhooks !== null && !local) {
+    await database.close();
+    throw new Error("PAWS_WEBHOOK_PORT is only for a local Paws, which has no sign-in.");
+  }
   const githubSignIn =
     publicDashboard &&
     (startup.signIn ??
@@ -800,12 +808,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       await database.close().catch(() => undefined);
       throw error;
     }));
+  const networks = createNetworkHost(database.store, paths);
   const startedPlugins = await startInstalledPlugins({
     store: database.store,
     folder: paths.tmpDir,
     off: pluginsOff,
     vmHost,
-    githubSignIn,
+    networkHost: networks.host,
+    githubPeople: githubSignIn || local,
     codeHost: options?.gitHub !== undefined,
     runsCodeHost: (plugin) => codeHostEngineOf(plugin) !== null,
     runsLinear: (plugin) => linearEngineOf(plugin) !== null,
@@ -900,6 +910,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     console.warn(
       `Personal runners take no work and Paws no longer lists them. Turn one into a VM host under Workspace › Issue VMs, or remove it on its page: ${leftover.runners.map(({ id, name }) => `${name} (/dashboard/runners/${id})`).join(", ")}.`,
     );
+  const activeNetwork = await networks.activate(store, installedPlugins.networks ?? [], [
+    runnerAddress?.url ?? null,
+    runnerAddress?.enrollment?.url ?? runtime.publicUrl,
+  ]);
+  const network = activeNetwork.plugin;
+  const networkId = "network:" + activeNetwork.settings.network;
   const s3 = await Promise.try(() =>
     options?.runnerTranscriptObjects ? null : loadRunnerTranscriptS3(paths.home),
   ).catch(async (error: unknown) => {
@@ -1046,8 +1062,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           : [{ definition: provider.definition }];
       }) ?? []),
       ...(installedPlugins.extensions ?? []).map(({ definition }) => ({ definition })),
+      ...(installedPlugins.networks ?? []).map(({ definition }) => ({ definition })),
       ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
-      ...(githubSignIn && issueTracker ? [{ definition: issueTracker.definition }] : []),
+      ...(withoutLinear && issueTracker ? [{ definition: issueTracker.definition }] : []),
     ];
     return {
       ...registry,
@@ -1123,6 +1140,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         if (!workspace) throw new Error("Paws has no workspace to connect.");
         return workspace.access;
       },
+      localWebhookOrigin: localWebhooks?.url ?? null,
     });
   const codeHost = activeCodeHost(
     codeHostEngine ? [codeHostEngine.plugin({ setup: setupPages?.connect })] : [],
@@ -1303,7 +1321,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     registry: createNpmRegistry(),
     savedVmKeys: () => savedVmProviderKeys(paths.home),
-    ...(local ? { refused: localRefusesPlugin } : {}),
     running: (name) =>
       installedPlugins.starts.get(name)?.some(({ problem }) => problem === null) ?? false,
     usedExporters: async () => {
@@ -1440,6 +1457,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   } else if (local) {
     workspace = startLocalWorkspaceAccess({
       linearMissing: !hasLinear,
+      codeHostMissing: codeHost === null,
+      githubAttributionClient: githubAppClient,
       store,
       secretsDir: paths.secretsDir,
       interruptItem: async (itemId) => {
@@ -1696,11 +1715,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       journalCaught(caughtError1, "index.startPaws", null);
       return undefined;
     });
-  const tailnetKeys = createTailnetKeys({
-    read: tailscaleAuthKeyReader(paths.home),
-    ...(options?.tailscaleFetch ? { fetch: options.tailscaleFetch } : {}),
-  });
   const vmProviderChecks = createVmProviderChecks({
+    networkRevision: networks.revision,
     db: store,
     home: paths.home,
     checks: {
@@ -1709,7 +1725,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         [exeDevVm, boatVm].filter((plugin) => plugin !== null),
         installedPlugins.vmProviders,
       ),
-      tailscale: tailnetSetupKeyCheck(tailnetKeys),
+      ...(network?.check
+        ? {
+            [networkId]: async (signal: AbortSignal) => {
+              const result = await network.check!(signal);
+              return result ? { ...result, facts: [...result.facts] } : null;
+            },
+          }
+        : {}),
     },
   });
   const installedVms = installedPlugins.vmProviders;
@@ -1744,7 +1767,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     setupVms,
     preparedSnapshots: (id) => snapshotJobs.get(id)?.prepared,
     onPhase: reportIssueVmPhaseSteps,
-    forgetTailnetDevice: (vmId) => tailnetKeys.forgetDevice(vmId),
+    forgetTailnetDevice: network?.forgetMachine
+      ? (vmId, provider) =>
+          network.forgetMachine!({ vmId, provider, name: "paws-iv-" + vmId.toLowerCase() })
+      : undefined,
   });
   const issueVmProviders = () =>
     options?.issueVmDrivers
@@ -1754,7 +1780,19 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ...setupVms.filter((vm) => vm.canPlace()).map(({ definition }) => definition.name),
         ];
   const issueVmBootstrap = createIssueVmBootstrap({
-    tailnetKeys,
+    network,
+    direct: activeNetwork.settings.direct,
+    previewTag: async (name) => {
+      const id = /^paws-(?:iv-|vm-)?([a-z0-9]{26})$/.exec(name)?.[1];
+      if (!id) return null;
+      const repository = await store.run(function* (q) {
+        const vm = yield* issueVmByIdSteps(q, id.toUpperCase());
+        return vm ? yield* getWorkItemRepositorySteps(q, vm.itemId) : null;
+      });
+      if (!repository) return null;
+      const file = await readRepositoryConfig(repositoryIdOf(repository));
+      return file.preview ? (envSource.PAWS_PREVIEW_VM_TAG ?? "tag:paws-vm") : null;
+    },
     providers: [
       ...(exeDevVm ? [{ id: "exe-dev", execVm: exeDevVm.adapter.exec }] : []),
       ...(boatVm ? [{ id: "boat", execVm: boatVm.adapter.exec }] : []),
@@ -1902,6 +1940,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         if (!coordinator?.transcripts) throw new Error("Remote transcript storage is unavailable.");
         return {
           agents: createRemoteAgentRunner({
+            local,
             store,
             ...coordinator,
             fetchCandidate: fetchRunnerCandidate,
@@ -2081,8 +2120,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   } = await createSourceWiring({
     store,
     paths,
-    env: envSource,
+    // Why: A webhook address is of no use while the sources only poll, so it turns their webhooks on.
+    env: localWebhooks === null ? envSource : { PAWS_WEBHOOKS: "1", ...envSource },
     publicUrl: runtime.publicUrl,
+    ...(local
+      ? {
+          local: {
+            webhookUrl: localWebhooks?.url ?? null,
+            dashboardUrl: () =>
+              `${server.protocol}://127.0.0.1:${components.web ? server.port : env.port}`,
+          },
+        }
+      : {}),
     runsJobs: roleRunsJobs(runtime.role),
     activityDetail,
     acts: sessionPageActs({
@@ -2107,10 +2156,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearWebhooks: true,
     linearClient,
   });
+  const extensions = createExtensions(store, paths.secretsDir, installedPlugins.extensions ?? []);
+  if (installedPlugins.extensions?.some((p) => "poll" in p && p.poll))
+    periodic.push({ queue: "event-source.poll", everyMs: 60000, run: extensions.poll });
   const forWorkspace = (id: string) =>
     pluginSettings(store, async () => id, { installations: vmPlugins.installations });
   const githubIssues =
-    githubSignIn && codeHostEngine && issueTracker
+    withoutLinear && codeHostEngine && issueTracker
       ? createGitHubIssueRoutes(
           store,
           issueIntake,
@@ -2122,11 +2174,66 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   await githubIssues?.start((id) => forWorkspace(id).stored("issue-provider:github-issues"));
   linearSourcePlugin = linearSource;
   if (components.web) await retireHootSignIns(store, paths.secretsDir);
+  const webhookReceivers: WebhookReceivers = {
+    ...(codeHost && codeHostEngine && gitHub && setupPages
+      ? {
+          codeHost: {
+            plugin: codeHost,
+            context: hostContext,
+            check: gitHub.installed,
+            inbox: {
+              ...(githubIssues
+                ? {
+                    issues: (raw, request) =>
+                      githubIssues.receive(codeHostEngine.delivery(raw).body, request),
+                  }
+                : {}),
+              checks: async (id, event) => {
+                if (!installedPlugins.extensions?.some((p) => "codeHostEvent" in p)) return;
+                const connection = (await hostContext.connections.list()).find((c) => c.id === id);
+                if (
+                  connection &&
+                  event.kind === "checks" &&
+                  connection.repositories.includes(event.repository)
+                )
+                  await extensions.codeHostEvent(
+                    connection.workspaceId,
+                    event,
+                    codeHost.host(hostContext, connection),
+                    readRepositoryConfig,
+                  );
+              },
+              repositoriesChanged: async (id) => {
+                for (const connection of await hostContext.connections.list())
+                  if (connection.id === id) await setupPages.repositoriesChanged(connection);
+              },
+              accept: async (raw) => {
+                const delivery = codeHostEngine.delivery(raw);
+                const moved = mainCommitRepository(delivery.event, delivery.body);
+                if (moved)
+                  await store.transaction((q) => liftStartupPausesSteps(q, moved, "main moved"));
+                return acceptGitHubDelivery(
+                  store,
+                  delivery,
+                  Date.now(),
+                  commentFilter,
+                  (itemId, body) =>
+                    orchestrator ? orchestrator.followUpRunningAgent(itemId, body) : false,
+                );
+              },
+            },
+          },
+        }
+      : {}),
+    eventWebhook: extensions.webhook,
+    issueIntake: intakeWebhooks,
+    webhooks: webhooks || env.githubWebhookSecret !== null,
+  };
   let server: TlsServer;
+  let webhookServer: WebhookServer | null = null;
   try {
     server = startServer({
       ...(linearPath ? { linearPath } : {}),
-      issueIntake: intakeWebhooks,
       issueSources,
       healthOnly: !components.web,
       ...(issueVmDebugScope && linearSource
@@ -2371,42 +2478,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           }),
       port: env.port,
       linearWebhookSecret: () => linearWebhookSecret(store, paths.home, envSource),
-      ...(codeHost && codeHostEngine && gitHub && setupPages
-        ? {
-            codeHost: {
-              plugin: codeHost,
-              context: hostContext,
-              check: gitHub.installed,
-              inbox: {
-                ...(githubIssues
-                  ? {
-                      issues: (raw, request) =>
-                        githubIssues.receive(codeHostEngine.delivery(raw).body, request),
-                    }
-                  : {}),
-                repositoriesChanged: async (id) => {
-                  for (const connection of await hostContext.connections.list())
-                    if (connection.id === id) await setupPages.repositoriesChanged(connection);
-                },
-                accept: async (raw) => {
-                  const delivery = codeHostEngine.delivery(raw);
-                  const moved = mainCommitRepository(delivery.event, delivery.body);
-                  if (moved)
-                    await store.transaction((q) => liftStartupPausesSteps(q, moved, "main moved"));
-                  return acceptGitHubDelivery(
-                    store,
-                    delivery,
-                    Date.now(),
-                    commentFilter,
-                    (itemId, body) =>
-                      orchestrator ? orchestrator.followUpRunningAgent(itemId, body) : false,
-                  );
-                },
-              },
-            },
-          }
-        : {}),
-      webhooks: webhooks || env.githubWebhookSecret !== null,
+      ...webhookReceivers,
       db: store,
       store,
       jobLoop: roleRunsJobs(runtime.role) ? () => jobLoop?.liveness() ?? null : undefined,
@@ -2506,9 +2578,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           availableSources: issueSources.available,
           installations: vmPlugins.installations,
           vms: vmPlugins.vms,
+          networks: installedPlugins.networks,
           forWorkspace,
           githubIssues,
-          checks: options?.pluginChecks,
+          ...(installedPlugins.extensions?.length
+            ? {
+                inspectRepository: async (workspaceId: string, repository: string) =>
+                  extensions.inspectRepository(
+                    workspaceId,
+                    repository,
+                    await readRepositoryConfig(repository),
+                  ),
+              }
+            : {}),
+          checks: new Map([...extensions.checks, ...(options?.pluginChecks ?? [])]),
         },
         readRunValues: async (identifier, workspaceId) =>
           (await orchestrator?.readRunValues(identifier, workspaceId)) ?? null,
@@ -2534,12 +2617,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     { name: "blocker holds", stop: () => blockerHolds.stop() },
     { name: "issue intake", stop: async () => issueIntake.stop() },
     { name: "session mirror", stop: () => sessionMirror.stop() },
+    { name: "webhook server", stop: async () => await webhookServer?.stop() },
     { name: "server", stop: () => server.stop(true) },
     { name: "storage usage", stop: () => storageUsage.stop() },
     { name: "telemetry", stop: stopTelemetry },
   ];
   // Invariant: Connected installs register with intake before it starts, so their first poll runs.
   await issueSources.start().catch((error: unknown) => startFailed(error, startedServer));
+  // Why: Only a started source knows its webhook secret, so an earlier delivery would be refused.
+  if (localWebhooks !== null && components.web)
+    try {
+      webhookServer = startWebhookServer(localWebhooks.port, webhookReceivers);
+    } catch (error) {
+      return startFailed(error, startedServer);
+    }
   issueIntake.start();
   if (roleRunsJobs(runtime.role)) blockerHolds.start();
   void sessionMirror
@@ -2644,12 +2735,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       );
       created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep());
       created.jobs.register(JOB_KIND.vmSnapshots, (_job, context) =>
-        whileJobSlotReleased(async () => {
-          const jobs = [...snapshotJobs.values()].map((job) => job.run(context.signal));
-          const results = await Promise.allSettled(jobs);
-          if (results.some((result) => result.status === "rejected"))
-            throw new Error("Failed to prepare one or more VM snapshots.");
-        }),
+        whileJobSlotReleased(() => runVmSnapshots(snapshotJobs, context.signal)),
       );
       await enqueueJobOnce(store, {
         queue: JOB_KIND.vmSnapshots,
@@ -2675,11 +2761,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ),
         missingStage: async (id) =>
           missingStage(installedPlugins, await store.run(pluginPackagesSteps), id),
+        extensions,
         pluginHost: {
           installations: vmPlugins.installations.filter(
             ({ definition }) =>
               runSettingsOf(definition) &&
-              !["event-source", "agent-tool", "secrets-provider"].includes(definition.kind),
+              !["network", "event-source", "agent-tool", "secrets-provider"].includes(
+                definition.kind,
+              ),
           ),
           granted: options?.pluginGrant,
         },
@@ -3177,6 +3266,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     paths,
     store,
     server,
+    webhookServer,
     ready,
     sharedObjects,
     async reloadTls(pairs) {

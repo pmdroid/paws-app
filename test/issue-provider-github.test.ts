@@ -682,7 +682,7 @@ test("repositories connected before go on with the installed package, each on it
       store: db,
       folder,
       off: false,
-      githubSignIn: true,
+      githubPeople: true,
       codeHost: true,
     };
     const plugins = await startInstalledPlugins(options);

@@ -20,6 +20,8 @@ import {
   collectRetiredCodexTurns,
   runnerAgentCredentials,
 } from "../runner-execution";
+import { loadRunnerNetwork } from "./network";
+export { loadRunnerNetwork };
 import { runRunnerWorker } from "../runner-worker";
 import { agentProgramReady } from "../runner-runtime";
 import { heartbeatHealthFailure, helperSandboxFailure } from "../runner-health-runtime";
@@ -288,6 +290,7 @@ export async function runRunnerCli(
       if (agentUser === "paws-agent")
         collectRetiredCodexTurns("/var/lib/paws-agent", ids.runnerUid);
       await runRunnerWorker({
+        loadNetwork: loadRunnerNetwork,
         executionId,
         spool: {
           root: "/var/lib/paws-runner-spool",

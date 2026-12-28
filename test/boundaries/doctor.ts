@@ -1,4 +1,5 @@
 export default [
+  "network",
   "onboarding",
   "journal",
   "credentials",
@@ -9,5 +10,4 @@ export default [
   "plugins",
   "closeout-spec",
   "repository-config",
-  "tailnet",
 ];

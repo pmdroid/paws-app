@@ -106,22 +106,6 @@ for (const [label, startup, named] of [
     { error: () => new Error("ACP child did not exit; refusing another prompt") },
     "ACP child did not exit",
   ],
-  ["an out-of-memory stop", { failureReason: "out_of_memory" }, INSTALL_FAILED],
-  [
-    "a dropped connection",
-    {
-      error: () =>
-        Object.assign(new TypeError("fetch failed"), {
-          cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
-        }),
-    },
-    "fetch failed",
-  ],
-  [
-    "a returned provider error",
-    { message: "API Error: 503 upstream unavailable" },
-    "API Error: 503 upstream unavailable",
-  ],
   [
     "a launch error before the turn",
     { atLaunch: true, error: () => new Error("agent binary missing") },

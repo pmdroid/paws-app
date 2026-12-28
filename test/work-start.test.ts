@@ -1,6 +1,25 @@
+import { createHmac } from "node:crypto";
+import { rmSync } from "node:fs";
+import { scratchDirectory } from "./local/scratch";
+import { bindingName } from "../src/settings";
+import { sealSecret } from "../src/credentials";
+import { createProvider } from "../packages/plugin-1password/src/plugin";
+import mcp from "../packages/plugin-mcp/src/plugin";
+import sentry from "../packages/plugin-sentry/src/plugin";
+import { acceptSignal } from "../src/extensions/events";
+import { createExtensions } from "../src/extensions";
+import { pluginSettings } from "../src/loop";
+import { definePlugin, type AgentToolPlugin } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
+  replaceSecretSteps,
+  PluginSwitch,
+  setWorkspacePluginSwitchSteps,
+  recordPreviewSteps,
+  livePreviewSteps,
+  previewApprovalsSteps,
+  approvePreview,
   claimNextJob,
   acceptanceSnapshotSteps,
   getTaskModeSteps,
@@ -38,6 +57,287 @@ const openStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of openStores.splice(0)) await close();
 });
+
+test("repository access lists names without resolving them and requests secrets only for selected targets", async () => {
+  const db = await openStore();
+  const dir = scratchDirectory("paws-provider-");
+  try {
+    const calls: string[] = [];
+    const provider = createProvider(async (_, args) => {
+      calls.push(args.at(-1)!);
+      return "synthetic-value";
+    });
+    const settings = pluginSettings(db, async () => "workspace", { installations: [provider] });
+    const id = "secrets-provider:1password" as const;
+    await settings.update("admin", id, 0, {
+      vaults: [{ name: "ci", repositories: ["acme/widgets"] }],
+    });
+    const name = bindingName("workspace", id, "service-account-token", "1password-service-account");
+    await db.run((q) => replaceSecretSteps(q, name, sealSecret(dir, name, "synthetic-account"), 0));
+    const host = createExtensions(db, dir, [provider]);
+    const file = {
+      mainCommit: "a".repeat(40),
+      vm: { packages: [] },
+      secrets: {
+        provider: id,
+        values: {
+          EXAMPLE: "op://ci/demo/key",
+          OPT_IN: { ref: "op://ci/demo/user", for: ["agent" as const] },
+        },
+      },
+    };
+    const input = {
+      workspaceId: "workspace",
+      role: "implementer" as const,
+      repository: "acme/widgets",
+      itemId: "test",
+      runId: "test",
+      file,
+      checks: false,
+    };
+    const view = await host.inspectRepository(input.workspaceId, input.repository, file);
+    expect(view?.agent).toEqual(["OPT_IN"]);
+    expect(JSON.stringify(view)).not.toContain("op://");
+    expect(calls).toHaveLength(0);
+    expect((await host.forRun(input)).runSecrets?.values).toEqual({ OPT_IN: "synthetic-value" });
+    expect((await host.forRun({ ...input, checks: true })).runSecrets?.values).toEqual({
+      EXAMPLE: "synthetic-value",
+    });
+    expect((await host.forRun({ ...input, role: "reviewer" })).runSecrets).toBeUndefined();
+    expect(calls).toEqual(["op://ci/demo/user", "op://ci/demo/key"]);
+    await expect(host.forRun({ ...input, repository: "acme/gadgets" })).rejects.toThrow(
+      "Unable to resolve OPT_IN",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30000);
+
+test("signed event delivery checks the workspace binding, refuses tampering and stops when disabled", async () => {
+  const store = await openStore();
+  const dir = scratchDirectory("paws-event-");
+  try {
+    const source = sentry();
+    const settings = pluginSettings(store, async () => "workspace", { installations: [source] });
+    const id = "event-source:sentry";
+    await settings.update("admin", id, 0, {
+      organization: "acme",
+      start_as: "ada",
+      projects: { web: { repository: "acme/widgets", min_events: 2 } },
+    });
+    const name = bindingName("workspace", id, "client-secret", "sentry-client-secret");
+    const key = "synthetic-test-string";
+    await store.run((q) => replaceSecretSteps(q, name, sealSecret(dir, name, key), 0));
+    const host = createExtensions(store, dir, [source]);
+    const body = JSON.stringify({
+      action: "created",
+      data: {
+        issue: { id: "124", level: "error", title: "Broke", count: "2", project: { slug: "web" } },
+      },
+    });
+    const signature = createHmac("sha256", key).update(body).digest("hex");
+    const send = (data: string) =>
+      host.webhook(
+        "workspace",
+        "sentry",
+        new Request("https://example.test", {
+          method: "POST",
+          body: data,
+          headers: { "sentry-hook-signature": signature },
+        }),
+      );
+    expect((await send(body + " ")).status).toBe(401);
+    expect(await store.run((q) => proposedWorkSteps(q, "workspace"))).toHaveLength(0);
+    expect((await send(body)).status).toBe(200);
+    expect((await send(body)).status).toBe(200);
+    expect(await store.run((q) => proposedWorkSteps(q, "workspace"))).toHaveLength(1);
+    const disabled = PluginSwitch.parse({ id, enabled: false, expectedRevision: 0 });
+    await store.transaction((q) => setWorkspacePluginSwitchSteps(q, ADA, disabled, Date.now()));
+    expect((await send(body)).status).toBe(401);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30000);
+
+test("event intake serializes duplicate deliveries and applies the daily cap", async () => {
+  const store = await openStore();
+  const signal = {
+    source: "event-source:fake",
+    fingerprint: "failure",
+    title: "Fix",
+    repository: "acme/widgets",
+    brief: "logs",
+    links: [],
+    occurredAtMs: 1000,
+  };
+  const deliver = (fingerprint: string) =>
+    acceptSignal(
+      store,
+      "workspace",
+      { start_as: "ada", max_per_day: 1 },
+      { ...signal, fingerprint },
+      1000,
+    );
+  expect((await Promise.all([deliver("a"), deliver("a")])).sort()).toEqual(["proposed", "repeat"]);
+  expect(await deliver("b")).toBe("cap");
+  const proposals = await store.run((q) => proposedWorkSteps(q, "workspace"));
+  expect(proposals).toHaveLength(1);
+  expect((await store.run((q) => workStartSteps(q, proposals[0]!.itemId)))?.needsApproval).toBe(
+    true,
+  );
+}, 30000);
+test("MCP refresh enforces a shared six-tool budget and cancelled calls return safely", async () => {
+  const db = await openStore();
+  const tool = mcp();
+  const fake: AgentToolPlugin = {
+    ...tool,
+    async catalog(ctx) {
+      const server = (await ctx.settings()) as { tools: string[] };
+      return server.tools.map((name) => ({
+        name,
+        description: "read",
+        access: "read",
+        inputSchema: { type: "object" },
+      }));
+    },
+    async call() {
+      throw new Error("connection failed");
+    },
+  };
+  const host = createExtensions(db, "/unused", [fake]);
+  const settings = pluginSettings(db, async () => "workspace", { installations: [fake] });
+  const servers = ["one", "two"].map((id) => ({
+    id,
+    url: "https://example.test/mcp",
+    roles: ["implementer"],
+    tools: ["a", "b", "c", "d"],
+  }));
+  await settings.update("admin", "agent-tool:mcp", 0, { servers });
+  const input = {
+    workspaceId: "workspace",
+    itemId: "i",
+    role: "implementer" as const,
+    runId: "r",
+    checks: false,
+    repository: "acme/widgets",
+    file: { vm: { packages: [] }, tools: ["agent-tool:mcp/one", "agent-tool:mcp/two"] },
+  };
+  expect((await host.forRun(input)).hostTools).toBeUndefined();
+  const refresh = host.checks.get("agent-tool:mcp")!;
+  expect((await refresh("workspace", AbortSignal.abort(), new Map())).state).toBe("limited");
+  expect((await refresh("workspace", new AbortController().signal, new Map())).state).toBe(
+    "working",
+  );
+  const result = await host.forRun(input);
+  expect(result.hostTools?.definitions.map((t) => t.name)).toEqual([
+    "one__a",
+    "one__b",
+    "one__c",
+    "one__d",
+    "two__a",
+    "two__b",
+  ]);
+  expect(result.extensionNotes?.join(" ")).toContain("over budget");
+  expect((await result.hostTools?.call("one__a", {}))?.isError).toBe(true);
+  expect((await host.forRun(input)).hostTools?.definitions.map((t) => t.name)).toEqual([
+    "two__a",
+    "two__b",
+    "two__c",
+    "two__d",
+  ]);
+}, 30000);
+
+test("tools are selected by the workspace and role and limited at the host bridge", async () => {
+  const store = await openStore();
+  const definition = definePlugin({
+    kind: "agent-tool",
+    name: "docs",
+    apiVersion: 1,
+    implementationVersion: "1",
+    needs: [],
+    settings: {
+      schemaVersion: 1,
+      scope: "workspace",
+      schema: {
+        type: "object",
+        properties: { roles: { type: "array", items: { type: "string" } } },
+      },
+    },
+  });
+  const plugin: AgentToolPlugin = {
+    definition,
+    async tools() {
+      return ["search", "search", "write"].map((name) => ({
+        name,
+        description: "Search",
+        inputSchema: { type: "object" },
+        access: name === "write" ? "write" : "read",
+      }));
+    },
+    async call() {
+      return { text: "answer" };
+    },
+  };
+  const settings = pluginSettings(store, async () => "workspace", { installations: [plugin] });
+  await settings.update("admin", "agent-tool:docs", 0, { roles: ["implementer"] });
+  const extensions = createExtensions(store, "/unused", [plugin]);
+  const input = {
+    workspaceId: "workspace",
+    repository: "acme/widgets",
+    role: "implementer" as const,
+    runId: "r",
+    itemId: "i",
+    checks: false,
+    file: { vm: { packages: [] }, tools: ["agent-tool:docs", "agent-tool:unknown"] },
+  };
+  const { hostTools } = await extensions.forRun(input);
+  expect(hostTools?.definitions.map((t) => t.name)).toEqual(["docs__search"]);
+  expect((await hostTools?.call("docs__search", {}))?.text).toBe("answer");
+  expect((await hostTools?.call("docs__write", {}))?.isError).toBe(true);
+  expect((await extensions.forRun({ ...input, role: "reviewer" })).hostTools).toBeUndefined();
+  expect(
+    (await extensions.forRun({ ...input, file: { vm: { packages: [] } } })).hostTools,
+  ).toBeUndefined();
+}, 30000);
+test("preview approval needs a live URL, the current head and workspace access", async () => {
+  const db = await openStore();
+  const result = await saveAndStartWork(db, request());
+  if (!result.ok) throw new Error(result.refusal.message);
+  const itemId = result.item.id,
+    runId = "run",
+    head = "a".repeat(40),
+    url = "https://vm.example.test:20000/";
+  const viewer = { ...ADA, sessionIds: [] };
+  const approval = { itemId, runId, head, url };
+  const now = Date.now();
+  await seed(db, (q) =>
+    q.orm.update(q.t.workItem).set({ currentRunId: runId }).where(eq(q.t.workItem.id, itemId)),
+  );
+  await db.transaction(function* (q) {
+    yield* recordPreviewSteps(q, itemId, runId, { type: "preview", state: "ready", url }, 60, now);
+    yield* recordPreviewSteps(
+      q,
+      itemId,
+      runId,
+      { type: "preview_review", checks: ["look"], head },
+      60,
+      now,
+    );
+  });
+  expect(await db.run((q) => livePreviewSteps(q, itemId, runId, now + 3600000))).toBeNull();
+  expect(await approvePreview(db, { ...viewer, workspaceId: "other" }, approval)).toBe(false);
+  expect(await approvePreview(db, viewer, { ...approval, head: "b".repeat(40) })).toBe(false);
+  expect(await approvePreview(db, viewer, { ...approval, url: url + "other" })).toBe(false);
+  expect(await approvePreview(db, viewer, approval)).toBe(true);
+  expect(await approvePreview(db, viewer, approval)).toBe(false);
+  await db.transaction((q) =>
+    recordPreviewSteps(q, itemId, runId, { type: "preview", state: "stopped" }, 60, now + 1000),
+  );
+  expect(await db.run((q) => livePreviewSteps(q, itemId, runId, now))).toBeNull();
+  expect(await db.run((q) => previewApprovalsSteps(q, itemId, "task"))).toMatchObject([
+    { checkId: "look", commit: head, approvedBy: "ada", url },
+  ]);
+}, 30000);
 
 const ADA: StartActor = { workspaceId: "workspace", userId: "ada" };
 const BO: StartActor = { workspaceId: "workspace", userId: "bo" };

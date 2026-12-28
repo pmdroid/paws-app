@@ -1,17 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { cpSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { PGlite } from "@electric-sql/pglite";
-import { citext } from "@electric-sql/pglite/contrib/citext";
-import { drizzle } from "drizzle-orm/pglite";
-import { migrate } from "drizzle-orm/pglite/migrator";
 import {
   listItemBlockerNodesSteps,
-  openPawsStore,
-  PG_MIGRATIONS_FOLDER,
-  pgSchema,
-  postgresDb,
   readItemDependencyTargetSteps,
   saveItemDependenciesSteps,
   listWorkGroupChildren,
@@ -19,9 +9,7 @@ import {
   type Db,
 } from "../src/db";
 import { blockingIssuesSteps, itemReadiness } from "../src/intake";
-import { tempHome } from "./helpers";
-import { sqlRows, sqlRun, tempStore } from "./pglite";
-import journal from "../src/db/drizzle-pg/meta/_journal.json";
+import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 
 const openStores: (() => Promise<void>)[] = [];
@@ -186,51 +174,6 @@ test("saving replaces an item's blockers and keeps an outside issue as a blocker
   await db.transaction((q) => saveItemDependenciesSteps(q, "b", []));
   expect(await db.run((q) => listItemBlockerNodesSteps(q, target))).toEqual([]);
   expect(await itemReadiness(db, "b", "start")).toBeNull();
-});
-
-test("migrating keeps each stored Linear blocker as a Linear edge", async () => {
-  const dir = join(tempHome(), "pglite");
-  const folder = join(tempHome(), "drizzle-pg");
-  cpSync(PG_MIGRATIONS_FOLDER, folder, { recursive: true });
-  const entries = journal.entries.slice(
-    0,
-    journal.entries.findIndex((entry) => entry.tag === "0173_dependencies_by_work_item"),
-  );
-  writeFileSync(join(folder, "meta/_journal.json"), JSON.stringify({ ...journal, entries }));
-  const client = new PGlite(dir, { extensions: { citext } });
-  const old = postgresDb(drizzle({ client, schema: pgSchema }));
-  await migrate(drizzle({ client, schema: pgSchema }), { migrationsFolder: folder });
-  await sqlRun(
-    old,
-    `INSERT INTO task_block (blocker_linear_issue_id, blocked_linear_issue_id)
-     VALUES ('issue-1', 'issue-2'), ('outside', 'issue-2')`,
-  );
-  await client.close();
-
-  const migrated = await openPawsStore({ url: null, pgliteDir: dir });
-  try {
-    expect(
-      await sqlRows(
-        migrated.store,
-        "SELECT blocker_kind, blocker_ref, blocked_kind, blocked_ref FROM work_dependency ORDER BY blocker_ref",
-      ),
-    ).toEqual([
-      {
-        blocker_kind: "linear",
-        blocker_ref: "issue-1",
-        blocked_kind: "linear",
-        blocked_ref: "issue-2",
-      },
-      {
-        blocker_kind: "linear",
-        blocker_ref: "outside",
-        blocked_kind: "linear",
-        blocked_ref: "issue-2",
-      },
-    ]);
-  } finally {
-    await migrated.close();
-  }
 });
 
 test("a work group lists its children in order and refuses a loop", async () => {

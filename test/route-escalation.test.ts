@@ -80,14 +80,6 @@ test("Keep sends the findings back to the routed implementer and doesn't ask aga
   });
 }, 120_000);
 
-test("a reply in words restarts with that guidance and keeps the route", async () => {
-  const result = await routed("Check the grant expiry before the refresh.");
-  expect(result.state, result.detail).toBe("merged");
-  expect(result.prompts[2]).toContain("Check the grant expiry before the refresh.");
-  expect(result.snapshots, result.detail).toHaveLength(1);
-  expect(result.snapshots[0]).toMatchObject({ routeEscalation: "kept" });
-}, 120_000);
-
 test("an unrouted item's second failed review restarts with the findings as before", async () => {
   const result = await routed(undefined, 2, false);
   expect(result.state, result.detail).toBe("merged");

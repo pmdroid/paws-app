@@ -1,8 +1,8 @@
+import type { NetworkPlugin } from "../plugins";
+import { isPrivateAddress, type DirectNetworkSettings } from "../network";
 import {
   createRunnerBootstrap,
-  isTailnetUrl,
   PINNED_MISE,
-  PINNED_TAILSCALE,
   type RunnerBootstrap,
   type RunnerBootstrapOptions,
 } from "../provisioning";
@@ -15,13 +15,9 @@ export type IssueVmBootstrapSource = {
   serverCa?: string | null;
   runnerControl: () => Promise<{ port?: number; serverVersion: string | null } | null>;
   latestRelease: () => Promise<string | null>;
-  /* Why: The key saved on Workspace › Runner VMs: a pasted auth key, or an OAuth client that mints
-   * one key per VM.
-   */
-  tailnetKeys?: {
-    configured(): boolean;
-    authKey(vm: string): string | null | Promise<string | null>;
-  };
+  previewTag?: (vm: string) => Promise<string | null>;
+  network?: NetworkPlugin;
+  direct?: DirectNetworkSettings;
   providers: readonly RunnerBootstrapOptions["provider"][];
   guardBootstrap?: <T>(provider: string, name: string, action: () => Promise<T>) => Promise<T>;
   bootstrap?: RunnerBootstrap;
@@ -38,18 +34,29 @@ export function createIssueVmBootstrap(
       throw new Error(
         "Create VM needs PAWS_PUBLIC_URL or PAWS_RUNNER_ENROLLMENT_URL so the VM can reach this Paws.",
       );
-    const keys = source.tailnetKeys ?? { configured: () => false, authKey: () => null };
-    const tailnetUrl = isTailnetUrl(controlPlaneUrl)
-      ? source.enrollmentUrl
-        ? "PAWS_RUNNER_ENROLLMENT_URL"
-        : "PAWS_PUBLIC_URL"
-      : isTailnetUrl(source.runnerUrl ?? null)
-        ? "PAWS_RUNNER_URL"
-        : null;
-    if (tailnetUrl !== null && !keys.configured())
-      throw new Error(
-        `Create VM needs a Tailscale OAuth client or auth key: ${tailnetUrl} is on a tailnet (.ts.net), so the VM must join it to reach this Paws. Save one on Workspace › Runner VMs.`,
-      );
+    const network = source.network;
+    for (const [setting, value] of [
+      [source.enrollmentUrl ? "PAWS_RUNNER_ENROLLMENT_URL" : "PAWS_PUBLIC_URL", controlPlaneUrl],
+      ["PAWS_RUNNER_URL", source.runnerUrl],
+    ] as const) {
+      if (!value) continue;
+      const host = new URL(value).hostname;
+      if (id !== "host" && isPrivateAddress(host))
+        throw new Error("Create VM needs a non-loopback address for " + setting + ".");
+      if (
+        network?.join &&
+        network.addresses &&
+        isPrivateAddress(host, [network.addresses]) &&
+        !(await network.join.configured())
+      )
+        throw new Error(
+          "Create VM needs a network credential because " +
+            setting +
+            " is on " +
+            network.addresses.label +
+            ". Save one on Workspace › Plugins.",
+        );
+    }
     const control = await source.runnerControl();
     if (!control) throw new Error("Create VM needs runner control to be configured.");
     const guard = <T>(name: string, action: () => Promise<T>) =>
@@ -94,10 +101,11 @@ export function createIssueVmBootstrap(
         runnerApiUrl: runnerApi.origin,
         controlPlaneUrl: new URL(controlPlaneUrl).origin,
         serverCa: source.serverCa ?? null,
-        tailnet: {
-          authKey: (vm) => keys.authKey(vm),
-          configured: () => keys.configured(),
-          release: PINNED_TAILSCALE.amd64,
+        network: network?.join,
+        previewTag: source.previewTag,
+        previewNetwork: {
+          network: network?.preview ? network.definition.name : "direct",
+          direct: source.direct ?? { private: [], preview_host: null },
         },
       }),
     );

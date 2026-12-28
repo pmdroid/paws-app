@@ -58,6 +58,8 @@ export type IssueSourcesOptions = {
   /* Security: Without it a plugin can't keep a secret, and says so when it tries. */
   secrets?: IssueSourceSecrets;
   publicUrl?: string | null;
+  /* Why: A local Paws takes webhooks at an address of their own, and its dashboard has no public address. */
+  local?: Readonly<{ webhookUrl: string | null; dashboardUrl: () => string }>;
   /* Security: The source people sign in with. Disconnecting it would lock everyone out. */
   signIn?: { source: string; reconnectUrl: string };
   now?: () => number;
@@ -155,6 +157,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
   const { db } = options;
   const now = options.now ?? Date.now;
   const publicUrl = options.publicUrl?.replace(/\/+$/, "") || null;
+  const webhookOrigin = options.local ? options.local.webhookUrl : publicUrl;
   const sources = new Map<string, IssueSource>();
   const validators = new Map<string, ValidateFunction>();
   const ajv = new Ajv2020({ addUsedSchema: false, strictTypes: false });
@@ -185,6 +188,8 @@ export function createIssueSources(options: IssueSourcesOptions) {
   }
 
   const webhookPath = (instance: string) => `${ISSUE_WEBHOOK_PREFIX}${instance}`;
+  const webhookUrl = (instance: string) =>
+    webhookOrigin === null ? null : webhookOrigin + webhookPath(instance);
 
   function contextOf(install: IssueSourceInstallRecord): IssueSourceContext {
     return {
@@ -192,7 +197,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
         id: install.id,
         workspaceId: install.workspaceId,
         instance: install.instance,
-        webhookUrl: publicUrl === null ? null : `${publicUrl}${webhookPath(install.instance)}`,
+        webhookUrl: webhookUrl(install.instance),
       },
       config: (install.config ?? {}) as JsonValue,
       state: installState(db, install.id, {
@@ -274,10 +279,11 @@ export function createIssueSources(options: IssueSourcesOptions) {
       ...(source.pollIntervalMs === undefined ? {} : { pollIntervalMs: source.pollIntervalMs }),
     };
     const authorize = authorizerOf(install);
+    const dashboard = publicUrl ?? options.local?.dashboardUrl();
     options.intake.register(entry, {
       authorize,
-      ...(canIdentify(source, install) && publicUrl
-        ? { linkAccountUrl: dashboardUrl(publicUrl, "/settings/account") }
+      ...(canIdentify(source, install) && dashboard
+        ? { linkAccountUrl: dashboardUrl(dashboard, "/settings/account") }
         : {}),
       install: { workspaceId: install.workspaceId, label: source.label },
       // Why: The catch-up position lives in the install's storage area, so a disconnect clears it.
@@ -375,11 +381,12 @@ export function createIssueSources(options: IssueSourcesOptions) {
       problem:
         (await connectionProblem(install)) ??
         (install === null ? null : (connectFailures.get(install.id) ?? null)),
-      webhookPath: install === null ? null : webhookPath(install.instance),
-      webhookUrl:
-        install === null || publicUrl === null
+      // Why: Nothing reaches the webhooks of a local Paws without an address of their own.
+      webhookPath:
+        install === null || (options.local && webhookOrigin === null)
           ? null
-          : `${publicUrl}${webhookPath(install.instance)}`,
+          : webhookPath(install.instance),
+      webhookUrl: install === null ? null : webhookUrl(install.instance),
       settings: {
         schema,
         values: Object.fromEntries(Object.entries(saved).filter(([name]) => !hidden.has(name))),

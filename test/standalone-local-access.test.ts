@@ -1,3 +1,6 @@
+import { isPrivateAddress } from "../src/network";
+import { testTailnet, testTailnetV6 } from "../packages/plugin-tailscale/test-addresses";
+import { testNetwork, tailscalePlugin } from "./network-fixture";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { request as httpRequest } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -35,8 +38,8 @@ const read: LocalRequestFacts = {
 const own = { origin: "http://127.0.0.1:8787" };
 const TAILNET_PEER = "100.101.102.103";
 const TLS_LISTENING = new URL("https://0.0.0.0:8790");
-const PUBLISHED = new URL("https://agentbox.example.ts.net:8790");
-const tailnet = { peer: TAILNET_PEER, host: "agentbox.example.ts.net:8790" };
+const PUBLISHED = new URL(`https://agentbox.${testTailnet}:8790`);
+const tailnet = { peer: TAILNET_PEER, host: `agentbox.${testTailnet}:8790` };
 const link = { fetchSite: "cross-site", fetchMode: "navigate", fetchDest: "document" };
 const check = (change: Partial<LocalRequestFacts>, listening = LISTENING) => {
   const result = checkLocalRequest({ ...read, ...change }, listening);
@@ -94,7 +97,9 @@ describe("the check of a request from the tailnet", () => {
     listening = TLS_LISTENING,
     published: URL | null = PUBLISHED,
   ) => {
-    const result = checkLocalRequest({ ...read, ...tailnet, ...change }, listening, published);
+    const result = checkLocalRequest({ ...read, ...tailnet, ...change }, listening, published, [
+      tailscalePlugin().addresses!,
+    ]);
     return result.allowed ? "allowed" : result.reason;
   };
 
@@ -102,7 +107,7 @@ describe("the check of a request from the tailnet", () => {
     ["a read at its HTTPS address", {}],
     ["a write by its own page", { origin: PUBLISHED.origin, write: true }],
     ["a tailnet address in its IPv6 form", { peer: "::ffff:100.64.0.1" }],
-    ["the IPv6 range of the tailnet", { peer: "fd7a:115c:a1e0::1" }],
+    ["the IPv6 range of the tailnet", { peer: testTailnetV6 }],
   ])("allows %s", (_what, change) => expect(fromTailnet(change)).toBe("allowed"));
 
   test.each<[string, Partial<LocalRequestFacts>, string]>([
@@ -115,7 +120,7 @@ describe("the check of a request from the tailnet", () => {
     ["a proxy", { forwarded: true }, "forwarded"],
     [
       "a write from the HTTP origin",
-      { origin: "http://agentbox.example.ts.net:8790", write: true },
+      { origin: `http://agentbox.${testTailnet}:8790`, write: true },
       "wrong_origin",
     ],
     ["a write without an Origin", { write: true }, "missing_origin"],
@@ -124,7 +129,7 @@ describe("the check of a request from the tailnet", () => {
 
   test("refuses the tailnet without an HTTPS address to open at", () => {
     expect(fromTailnet({}, TLS_LISTENING, null)).toBe("not_this_computer");
-    expect(fromTailnet({}, TLS_LISTENING, new URL("http://agentbox.example.ts.net:8790"))).toBe(
+    expect(fromTailnet({}, TLS_LISTENING, new URL(`http://agentbox.${testTailnet}:8790`))).toBe(
       "not_this_computer",
     );
   });
@@ -221,6 +226,7 @@ describe("a local Paws", () => {
     ["a request with Forwarded", { forwarded: "for=127.0.0.1" }],
     ["a request with X-Forwarded-For", { "x-forwarded-for": "127.0.0.1" }],
     ["a request with X-Forwarded-Proto", { "x-forwarded-proto": "http" }],
+    ["a request with a Tailscale header", { "tailscale-user-login": "ada@example.com" }],
   ])("gives %s no data and no session", async (_who, headers) => {
     const before = await sessions();
     for (const path of ["/api/auth/session", "/api/issues", "/api/settings/issue-sources"]) {
@@ -327,7 +333,7 @@ test.skipIf(OTHER_ADDRESS === undefined)(
       const refused = await ask(OTHER_ADDRESS!);
       expect(refused.status).toBe(403);
       expect(await refused.json()).toEqual({
-        error: "This Paws opens only on the computer that it runs on and on its tailnet.",
+        error: "This Paws opens only on localhost or a private network you listed.",
       });
     } finally {
       await server.stop(true);
@@ -341,11 +347,12 @@ test.skipIf(TAILNET_ADDRESS === undefined)(
   async () => {
     const { db, close } = await tempStore();
     const root = mkdtempSync(join(tmpdir(), "paws-local-tailnet-"));
+    testNetwork(db, root);
     const files = createPublicTlsFixture(root);
     const tls = loadPublicTls(files)!;
     const server = await openToTheNetwork(db, {
       tls,
-      statusEnv: { PAWS_PUBLIC_URL: "https://agentbox.example.ts.net:8790" },
+      statusEnv: { PAWS_PUBLIC_URL: `https://agentbox.${testTailnet}:8790` },
     });
     const ask = (host: string) =>
       fetch(`https://${TAILNET_ADDRESS}:${server.port}/api/auth/session`, {
@@ -353,7 +360,7 @@ test.skipIf(TAILNET_ADDRESS === undefined)(
         tls: { rejectUnauthorized: false },
       });
     try {
-      const opened = await ask("agentbox.example.ts.net:8790");
+      const opened = await ask(`agentbox.${testTailnet}:8790`);
       expect(opened.status).toBe(200);
       expect(opened.headers.get("set-cookie")).toContain(`${LOCAL_WORKSPACE_COOKIE}=`);
       expect((await ask(`evil.example:${server.port}`)).status).toBe(403);
@@ -383,3 +390,26 @@ function linkHeaders(): Record<string, string> {
     "sec-fetch-dest": "document",
   };
 }
+
+test("the owner's listed WireGuard peers need the published HTTPS name", () => {
+  const published = new URL("https://paws.wg.internal:8790");
+  const request = { ...read, peer: "10.8.0.12", host: published.host };
+  const networks = [{ label: "WireGuard", hosts: ["*.wg.internal"], ranges: ["10.8.0.0/24"] }];
+  expect(checkLocalRequest(request, TLS_LISTENING, published, networks).allowed).toBe(true);
+  expect(checkLocalRequest(request, TLS_LISTENING, published).allowed).toBe(false);
+  expect(
+    checkLocalRequest(
+      { ...request, host: "foreign.wg.internal:8790" },
+      TLS_LISTENING,
+      published,
+      networks,
+    ).allowed,
+  ).toBe(false);
+});
+
+test("only the selected plugin adds a host suffix", () => {
+  const networks = [tailscalePlugin().addresses!];
+  expect(isPrivateAddress("agentbox." + testTailnet)).toBe(false);
+  expect(isPrivateAddress("AGENTBOX." + testTailnet.toUpperCase() + ".", networks)).toBe(true);
+  expect(isPrivateAddress(testTailnet + ".example.com", networks)).toBe(false);
+});

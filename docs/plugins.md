@@ -23,29 +23,31 @@ Claude, Codex and OpenCode only come from our own packages, `@pmdroid/paws-plugi
 
 These plugins have their own packages:
 
-| Plugin        | Folder                          | Package                              |
-| ------------- | ------------------------------- | ------------------------------------ |
-| GitHub        | `packages/plugin-github`        | `@pmdroid/paws-plugin-github`        |
-| Claude        | `packages/plugin-claude`        | `@pmdroid/paws-plugin-claude`        |
-| Codex         | `packages/plugin-codex`         | `@pmdroid/paws-plugin-codex`         |
-| OpenCode      | `packages/plugin-opencode`      | `@pmdroid/paws-plugin-opencode`      |
-| exe.dev       | `packages/plugin-exe-dev`       | `@pmdroid/paws-plugin-exe-dev`       |
-| Boat          | `packages/plugin-boat`          | `@pmdroid/paws-plugin-boat`          |
-| Hetzner       | `packages/plugin-hetzner`       | `@pmdroid/paws-plugin-hetzner`       |
-| Linear        | `packages/plugin-linear`        | `@pmdroid/paws-plugin-linear`        |
-| Jira          | `packages/plugin-jira`          | `@pmdroid/paws-plugin-jira`          |
-| GitHub Issues | `packages/plugin-github-issues` | `@pmdroid/paws-plugin-github-issues` |
-| Hoot          | `packages/plugin-hoot`          | `@pmdroid/paws-plugin-hoot`          |
-| Cost export   | `packages/plugin-cost-export`   | `@pmdroid/paws-plugin-cost-export`   |
-| OpenTelemetry | `packages/plugin-opentelemetry` | `@pmdroid/paws-plugin-opentelemetry` |
+| Plugin            | Folder                          | Package                              |
+| ----------------- | ------------------------------- | ------------------------------------ |
+| GitHub            | `packages/plugin-github`        | `@pmdroid/paws-plugin-github`        |
+| Claude            | `packages/plugin-claude`        | `@pmdroid/paws-plugin-claude`        |
+| Codex             | `packages/plugin-codex`         | `@pmdroid/paws-plugin-codex`         |
+| OpenCode          | `packages/plugin-opencode`      | `@pmdroid/paws-plugin-opencode`      |
+| exe.dev           | `packages/plugin-exe-dev`       | `@pmdroid/paws-plugin-exe-dev`       |
+| Boat              | `packages/plugin-boat`          | `@pmdroid/paws-plugin-boat`          |
+| Hetzner           | `packages/plugin-hetzner`       | `@pmdroid/paws-plugin-hetzner`       |
+| Linear            | `packages/plugin-linear`        | `@pmdroid/paws-plugin-linear`        |
+| Jira              | `packages/plugin-jira`          | `@pmdroid/paws-plugin-jira`          |
+| GitHub Issues     | `packages/plugin-github-issues` | `@pmdroid/paws-plugin-github-issues` |
+| 1Password         | `packages/plugin-1password`     | `@pmdroid/paws-plugin-1password`     |
+| MCP servers       | `packages/plugin-mcp`           | `@pmdroid/paws-plugin-mcp`           |
+| Default branch CI | `packages/plugin-ci-main`       | `@pmdroid/paws-plugin-ci-main`       |
+| Sentry            | `packages/plugin-sentry`        | `@pmdroid/paws-plugin-sentry`        |
+| Hoot              | `packages/plugin-hoot`          | `@pmdroid/paws-plugin-hoot`          |
+| Cost export       | `packages/plugin-cost-export`   | `@pmdroid/paws-plugin-cost-export`   |
+| OpenTelemetry     | `packages/plugin-opentelemetry` | `@pmdroid/paws-plugin-opentelemetry` |
 
 The ones that this Paws doesn't have yet are listed under **Available** in **Workspace › Plugins**. Select **Install** next to each plugin that you want, then [restart Paws](#restart-paws) once. The page says where a plugin comes from:
 
 - **A version alone:** the package comes from npm, and its checksum has to match the one that this Paws knows.
 - **Built from this Paws' source:** the plugin isn't on npm yet, and Paws runs from a clone of this repository. Paws builds the plugin from the folder in that clone, with the same code that Paws itself runs from. Building takes a few seconds. After you pull new commits or change the plugin's folder, select **Update** to build it again.
 - **Install it from a file:** the plugin isn't on npm yet, and Paws runs from a package without its source. [Build the file](#build-our-plugins-as-files) on a computer with a clone.
-
-A Paws that [opens without sign-in](workspace-access.md#open-paws-on-your-own-computer) can't connect GitHub or Linear, so it doesn't list GitHub, Linear and GitHub Issues.
 
 ### Build our plugins as files
 
@@ -131,6 +133,58 @@ Start Paws with [`PAWS_PLUGINS=off`](configuration.md#environment-variables). No
 2. Run `paws plugin build <folder>`. It writes one file of at most 10 MB, its manifest and the licenses of the libraries in it to the `dist` folder. A library without a license stops the build.
 3. Run `paws plugin check <folder>` to check the result the way Paws does, and [install it from a file](#install-a-plugin-from-a-file) to try it.
 4. Publish the `dist` folder to npm with `npm publish ./dist --access public`. Paws installs public packages only.
+
+## Give a run test credentials
+
+Install the 1Password plugin and the 1Password CLI (`op`) on the machine that runs Paws. Give a service account read access to a dedicated test vault. In **Workspace › Plugins › 1password**, add a vault by its exact name and list the repositories allowed to read it. Save the service account token in the credential field and test the connection.
+
+Use test credentials only. Code written by an agent can read values supplied to checks or the preview. Choose a short lifetime and limit what each credential can do. Paws masks known values in output, but code can copy them or change their representation.
+
+On the default branch, put references in `.agents/paws.yaml`. Each run needs an isolated issue VM.
+
+```yaml
+version: 1
+secrets:
+  provider: secrets-provider:1password
+  default_for: [checks]
+  values:
+    TEST_DATABASE_URL: op://paws-ci/database/url
+    TEST_CLIENT_ID:
+      ref: op://paws-ci/app/client-id
+      for: [checks, preview]
+    DEMO_ACCOUNT:
+      ref: op://paws-ci/demo/user
+      for: [agent]
+```
+
+The default target is `checks`. Each value the agent may read requires an explicit `agent` target. A [live preview](closeout-policy.md#review-a-live-preview) can restrict its list further with `preview.secrets`. On the plugin page, choose a repository to see names by target. A missing or unauthorized value stops the run. The service account token stays on the Paws host.
+
+## Connect a read-only MCP server
+
+In **Workspace › Plugins › mcp**, add an HTTPS Streamable HTTP endpoint. Choose an ID of 2 to 12 lowercase letters, the tools to allow in priority order, and the roles allowed to call them. Save, then set the server's API key. Paws sends a bearer token by default. For a service that expects a plain key, choose `X-Api-Key` and `plain`. You can also save an `op://` reference and set `test_repository` to a repository allowed to use its vault.
+
+Test and refresh the catalog. Paws accepts tools marked read-only. For tools without annotations, an admin can record the reviewed names in `read_only_confirmed`. A write or destructive annotation always excludes the tool. A failed connection keeps the server out of later turns until a successful refresh. Remove the key before deleting a server or changing its address.
+
+The following entry in `.agents/paws.yaml` selects only the server with ID `sentry`. An empty list turns external tools off. Without a list, only servers marked `default_for_repositories` are selected.
+
+```yaml
+tools: [agent-tool:mcp/sentry]
+```
+
+The host sends up to six MCP definitions within 12 KiB per turn. Select a repository on the plugin page to check the names and skipped entries. Tool results are untrusted. Unless you choose `data_may_leave_item`, Paws instructs the agent to keep results out of public comments and pull requests. This instruction cannot guarantee confidentiality.
+
+## Propose work from CI or Sentry
+
+An admin configures each source under **Workspace › Plugins**. Set `start_as` to a workspace member's user ID. Paws checks that person's repository access. Leave `start` at `propose` to require approval. Choosing `start` allows automatic work for a new failure. An open item suppresses duplicates. After closure Paws waits 24 hours before proposing another item for the same failure. Repeats always require approval. The daily cap resets at midnight UTC.
+
+- **ci-main** uses the connected code host's verified check events. Only failures at the current default branch head qualify. Set `checks` to the names to watch, or leave it empty for all checks. The default cap is three per day. A repository can narrow the selection using `events.ci_main_failed.checks` in `.agents/paws.yaml` and require approval with `events.ci_main_failed.start: propose`.
+- **sentry** accepts signed issue creation and regression events at `/webhooks/events/<workspace-id>/sentry` on the public Paws URL, or on `PAWS_WEBHOOK_URL` in a Paws that opens without sign-in. Enter the organization slug and the integration client secret in its credential field. An optional read token lets Paws request fresh issue details at run start. The default cap is five per day. In the Projects field, map each project slug to its repository and thresholds.
+
+```json
+{
+  "web": { "repository": "acme/web", "min_level": "error", "min_events": 5 }
+}
+```
 
 ## Security scan check
 

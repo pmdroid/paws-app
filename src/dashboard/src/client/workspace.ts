@@ -1,10 +1,11 @@
-import { initializeAccountSettings } from "./account-settings";
+import { initializeAccountSettings, initializeTrackers } from "./account-settings";
 import { clearAllTextDrafts } from "./draft-store";
 import { setWorkspaceReader } from "./workspace-identity";
 import { initializeIssueViewPreference } from "./issue-view-preference";
 import { journalCaught } from "../journal";
 import { setSettingsAdmin, type SettingsPage } from "./settings-pages";
 import { renderMarkup } from "./theme";
+import { initializeWorkspaceAttribution } from "./workspace-attribution";
 import { initializeWorkspaceGitHub } from "./workspace-github";
 import { DASHBOARD_PATH } from "../../../dashboard-links";
 import { clearSettingsLoads, settingsPageShown } from "./settings-loads";
@@ -230,9 +231,15 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   if (local) {
     renderMarkup(
       root,
-      `<div id="account-settings" data-settings-page="account"></div><section data-settings-page="integrations">${settingsSection("Service connections")}<p class="settings-empty">This Paws runs on this computer for one owner, so it can't connect Linear or GitHub yet.</p></section>`,
+      `<div id="account-settings" data-settings-page="account"></div>${session.codeHostMissing ? GITHUB_MISSING : ""}`,
     );
-    initializeIssueViewPreference(root.querySelector<HTMLElement>("#account-settings")!);
+    const account = root.querySelector<HTMLElement>("#account-settings")!;
+    initializeTrackers(account, session.csrfToken);
+    if (!session.codeHostMissing) {
+      initializeWorkspaceAttribution(account, session.csrfToken, "owner");
+      initializeWorkspaceGitHub(root, session.csrfToken, false, true);
+    }
+    initializeIssueViewPreference(account);
     showWorkspaceSettingsPage(page());
     return true;
   }

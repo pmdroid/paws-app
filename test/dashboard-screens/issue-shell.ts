@@ -7,6 +7,12 @@ for (const run of full.runs) if (run.id === "r-102") run.runner = "runner-02";
 const api = statusApi(full);
 api["/api/issues/ENG-102"] = {
   ...issueResource(full, "ENG-102"),
+  preview: {
+    itemId: "ENG-102",
+    runId: "r-102",
+    url: "https://demo.example.test:20417/",
+    head: "aaff4422".repeat(5),
+  },
   request: {
     description: "Stream the CSV and JSON formatters so large exports use bounded memory.",
     acceptanceCriteria: "Export a million rows without holding the entire result in memory.",

@@ -34,7 +34,9 @@ describe("module boundaries", () => {
     const named = ["config", "settings", "issue-vm", "dashboard"]
       .flatMap((module) => walk(join(SRC, module)))
       .filter((file) => !relative(SRC, file).startsWith(join("dashboard", "dist")))
-      .filter((file) => /boat|exe-?_?\.?dev/i.test(`${file}\n${readFileSync(file, "utf8")}`))
+      .filter((file) =>
+        /boat|exe-?_?\.?dev/i.test(`${relative(SRC, file)}\n${readFileSync(file, "utf8")}`),
+      )
       .map((file) => relative(SRC, file))
       .sort();
     expect(named).toEqual([
