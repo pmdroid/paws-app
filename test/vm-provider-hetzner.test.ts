@@ -78,6 +78,7 @@ type FixtureOptions = {
   wrongManagedClaim?: boolean;
   firewallCreateGate?: { entered(): void; proceed: Promise<void> };
   loseFirewallResponse?: "before" | "after";
+  noPricing?: boolean;
 };
 
 type Kind = "source" | "package";
@@ -157,6 +158,20 @@ function hetznerApi(fail: FixtureOptions = {}, kind: Kind = "source") {
               : fail.driftAfterCreate && server
                 ? [{ direction: "in" }]
                 : [],
+          },
+        });
+      case "GET /pricing":
+        if (fail.noPricing)
+          return Response.json({ error: { code: "unavailable" } }, { status: 503 });
+        return Response.json({
+          pricing: {
+            currency: "USD",
+            server_types: [
+              { name: "cpx22", prices: [{ location: "hel1", price_hourly: { gross: "0.040" } }] },
+            ],
+            primary_ips: [
+              { type: "ipv4", prices: [{ location: "hel1", price_hourly: { gross: "0.002" } }] },
+            ],
           },
         });
       case "GET /server_types?name=cpx22":
@@ -1241,23 +1256,51 @@ test("the operator's own settings start a server and delete it after a restart",
       currency: "USD",
       location: "hel1",
       serverType: "cpx22",
-      serverHourlyUsdMicros,
+      // Why: An old profile's own quote is ignored; Hetzner's price list sets the price.
+      serverHourlyUsdMicros: serverHourlyUsdMicros / 4,
       primaryIpv4HourlyUsdMicros,
-      hourlyCeilingUsdMicros: 50_000,
-      expiresAt: Date.now() + 300_000,
+      hourlyCeilingUsdMicros: 11_000,
+      expiresAt: Date.now() - 1,
     },
   });
   const w = await switching({}, null, profile);
   await w.install();
   await (await w.start()).sweep();
-  expect(await w.bill()).toMatchObject({ serverId: "75", endedAt: null });
+  expect(await w.bill()).toMatchObject({ serverId: "75", endedAt: null, hourlyUsdMicros: 42_000 });
+  expect(w.api.calls.some(({ path }) => path === "/pricing")).toBe(true);
   const { plugin, sweep } = await w.start();
   expect(plugin.setup).toMatchObject({ firstKeyOnly: true, ready: true });
-  expect(plugin.setup.note()).toBe("Token configured.");
+  expect(plugin.setup.note()).toBe(
+    "Token configured. Prices come from Hetzner's price list at each start.",
+  );
   expect(await w.release()).toBe(true);
   await sweep();
   await sweep();
   expect(await w.bill()).toMatchObject({ serverId: "75", cleanup: "deleted" });
+});
+
+test("an operator profile makes no new server while Hetzner's price list can't be read", async () => {
+  const { quote: _quote, ...rest } = JSON.parse(savedSetup);
+  const profile = JSON.stringify({
+    ...rest,
+    image: "ubuntu-24.04",
+    runnerSha256: { amd64: rest.runnerSha256 },
+    architecture: undefined,
+    serverHourlyUsdMicros: undefined,
+    primaryIpv4HourlyUsdMicros: undefined,
+    controlPlaneUrl: "https://paws.example.com",
+    runnerApiUrl: "https://runner.example.com",
+  });
+  const w = await switching({ noPricing: true }, null, profile);
+  await w.install();
+  const { plugin, sweep } = await w.start();
+  expect(plugin.setup).toMatchObject({ firstKeyOnly: true, ready: true });
+  expect(plugin.canPlace()).toBe(false);
+  expect(plugin.setup.note()).toBe(
+    "Paws could not read Hetzner's price for cpx22 in hel1, so it makes no new Hetzner VMs. Restart Paws to try again.",
+  );
+  await sweep();
+  expect(await w.bill()).toBeNull();
 });
 
 test("settings that a newer version extended still work, so its server can be deleted", async () => {

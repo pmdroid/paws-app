@@ -329,7 +329,7 @@ test("new Hetzner VMs need placement, a readable token and a current quote for t
     PAWS_HETZNER_ISSUE_VM: JSON.stringify({ ...input, placement: true }),
   })!;
   const places = (change: Partial<Config> = {}, quote: Partial<Config["quote"]> = {}) =>
-    hetznerPlugin({ ...config, ...change, quote: { ...config.quote, ...quote } }).canPlace();
+    hetznerPlugin({ ...config, ...change, quote: { ...config.quote!, ...quote } }).canPlace();
   expect(places()).toBe(true);
   expect(places({ placement: false })).toBe(false);
   expect(places({}, { location: "ash" })).toBe(false);
@@ -536,7 +536,7 @@ test("the default-off Hetzner runtime bills only after preflight and holds until
       });
       return { name, id: ids[0]! };
     };
-    expect(plugin(active.config!, () => active.config!.quote.expiresAt).canPlace()).toBe(false);
+    expect(plugin(active.config!, () => active.config!.quote!.expiresAt).canPlace()).toBe(false);
     const current = plugin(active.config!);
     expect(current.canPlace()).toBe(false);
     allowed = true;
