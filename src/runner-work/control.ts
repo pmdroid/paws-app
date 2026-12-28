@@ -963,7 +963,10 @@ export function createRunnerWork(options: {
         return sent;
       });
       // Why: A poll also carries unrelated work, so it can't wait for the provider. The next one brings the held command.
-      for (const accountId of renewing) void renewSignIn(accountId);
+      for (const accountId of renewing)
+        void renewSignIn(accountId).catch((error: unknown) =>
+          journalCaught(error, "runner-work.renew-sign-in", null),
+        );
       return ready;
     },
     async refreshCredential(

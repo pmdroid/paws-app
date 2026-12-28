@@ -224,7 +224,6 @@ const command = (id: string, agent: "claude" | "codex" | "opencode" = "claude"):
   agent,
   account,
 });
-/** Marks the account as used by a live worker. Returns how that worker ends. */
 function hold(accountHome: string, execution = EXECUTION) {
   const active = join(accountHome, ".paws-active");
   mkdirSync(active, { recursive: true });

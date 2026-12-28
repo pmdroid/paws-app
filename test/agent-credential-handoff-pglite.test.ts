@@ -137,7 +137,6 @@ async function fixture(db: PgliteTestDb["db"]) {
         runnerId,
       ),
     renewals: () => fake.calls.filter((path) => path === "/oauth/token").length,
-    /** An account that both runners have, each with a live command of it. */
     async account(agent: "claude" | "codex", files: Files) {
       const { id: accountId } = await db.transaction((q) =>
         createAgentAccountSteps(q, {

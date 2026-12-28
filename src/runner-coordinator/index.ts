@@ -271,7 +271,10 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
     });
   const codeHostRead = createCodeHostReadHttp({ work, read: options.repositoryAccess?.agentRead });
   const { revokeToken } = options.repositoryAccess ?? {};
-  if (revokeToken) void revokeHandedOutTokens(options.root, revokeToken);
+  if (revokeToken)
+    void revokeHandedOutTokens(options.root, revokeToken).catch((error: unknown) =>
+      journalCaught(error, "runner-coordinator.revoke-handed-out-tokens", null),
+    );
   const repositoryCommands = createRepositoryCommandsHttp({ store: db, now: options.now });
   const transcriptsHttp = services.transcripts
     ? createRunnerTranscriptsHttp(services.transcripts)

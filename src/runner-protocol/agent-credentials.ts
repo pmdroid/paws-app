@@ -157,7 +157,6 @@ export type RunnerAgentCredentialStore = {
   ): void;
   busy(account: RunnerAccount): boolean;
   remove(account: RunnerAccount, agent: RunnerCodingAgent): void;
-  /** Removes the sign-ins of accounts that no turn uses. `keep` names bindings that stay. */
   removeIdle?(keep: ReadonlySet<string>): void;
 };
 
