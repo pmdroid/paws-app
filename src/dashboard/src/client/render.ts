@@ -1266,13 +1266,7 @@ function factList(facts: ReadonlyArray<readonly [string, string]>): string {
 }
 
 function runDetails(item: StatusItem, run: StatusRun | undefined): string {
-  const parts = [
-    item.linearRequests === undefined
-      ? ""
-      : factList([["Linear requests", String(item.linearRequests)]]),
-    itemTimeline(item),
-    run?.setup ? runSetupSection(run.setup) : "",
-  ].filter(Boolean);
+  const parts = [itemTimeline(item), run?.setup ? runSetupSection(run.setup) : ""].filter(Boolean);
   return parts.length ? `<div class="run-details">${parts.join("")}</div>` : "";
 }
 

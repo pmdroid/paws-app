@@ -19,7 +19,6 @@ import {
   type Q,
 } from "../../src/db";
 import { createExecutionControls } from "../../src/execution-controls";
-import { createLinearMembershipReads } from "../../src/linear";
 import { Orchestrator, type OrchestratorOptions } from "../../src/loop";
 import { openQuestionPg } from "../questions";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
@@ -368,12 +367,6 @@ export async function probeExecutionStopStates(root: string) {
         store: db,
         publicUrl: origin,
         clientId: "client",
-        installedOrganization: { id: "org", name: "Stop states" },
-        memberships: createLinearMembershipReads({
-          async query() {
-            throw new Error("Unexpected hosted membership call");
-          },
-        }),
       });
       ready.resolve(access);
       const pending = await enqueueJob(db, {

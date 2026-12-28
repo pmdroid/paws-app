@@ -15,7 +15,6 @@ import {
   issueSourceInstallsSteps,
   linkedIdentityMemberSteps,
   linkIdentitySteps,
-  getWorkspaceSteps,
   memberSourceLinksSteps,
   unlinkMemberSourceSteps,
   takeIdentityStateSteps,
@@ -207,21 +206,16 @@ export function createIssueSources(options: IssueSourcesOptions) {
     };
   }
 
-  /* Invariant: Who may act through an install: the member the source account is linked to, or an invited member with the email the source reports, who is linked from then on. Either way the person must still be an active member of the install's own workspace. */
+  // Security: A tracker with account linking requires the link. A matching email must not override an unlink or a revoked membership.
   function authorizerOf(install: IssueSourceInstallRecord) {
     return async (
       actor: ResolvedIssueActor,
     ): Promise<{ workspaceId: string; userId: string } | null> => {
       const linked = await db.run((q) => linkedIdentityMemberSteps(q, install.id, actor.id));
-      if (linked !== null) return linked;
+      if (linked !== null || sources.get(install.source)?.identify) return linked;
       const email = actor.email?.trim() ?? "";
       if (email.length === 0) return null;
       return db.transaction(function* (q) {
-        if (
-          sources.get(install.source)?.identify &&
-          (yield* getWorkspaceSteps(q, install.workspaceId))?.organizationId === null
-        )
-          return null;
         const member = yield* activeMemberOfWorkspaceByEmailSteps(q, install.workspaceId, email);
         if (member === null) return null;
         const claimed = yield* linkIdentitySteps(q, {

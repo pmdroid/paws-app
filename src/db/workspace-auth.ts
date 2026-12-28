@@ -5,7 +5,6 @@ import {
   workspaceMemberSteps,
   workspaceMemberUsable,
   workspaceMemberUsableWhere,
-  syncWorkspaceMemberSteps,
   type WorkspaceRole,
 } from "./workspace";
 
@@ -108,19 +107,6 @@ export function* listWorkspaceMembersSteps(q: Q, workspaceId: string) {
   return rows as ((typeof rows)[number] & { role: WorkspaceRole })[];
 }
 
-export function* activeWorkspaceLinearUserIdsSteps(q: Q, workspaceId: string) {
-  const { workspaceMember: member, workspaceUser: user } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ id: user.linearUserId })
-      .from(member)
-      .innerJoin(user, eq(user.id, member.userId))
-      .where(and(eq(member.workspaceId, workspaceId), eq(member.active, 1)))
-      .orderBy(asc(user.id)),
-  );
-  return rows.flatMap(({ id }) => (id === null ? [] : [id]));
-}
-
 export async function listWorkspaceMembers(store: Db, workspaceId: string) {
   return store.run((q) => listWorkspaceMembersSteps(q, workspaceId));
 }
@@ -144,6 +130,7 @@ type RoleChange = {
 };
 
 export function* setWorkspaceRoleSteps(q: Q, input: RoleChange): Steps<void> {
+  yield* holdMembershipAdminSteps(q, input.workspaceId, input.actorId);
   const { workspaceMember: m } = q.t;
   const member = yield* workspaceMemberSteps(q, input.workspaceId, input.userId);
   if (member === null || !workspaceMemberUsable(member))
@@ -178,32 +165,17 @@ export function* setWorkspaceRoleSteps(q: Q, input: RoleChange): Steps<void> {
   });
 }
 
-type RoleChangeInput = RoleChange & {
-  verified?: { active: boolean; guest: boolean; teamIds: readonly string[] };
-};
-
-export function* changeWorkspaceRoleSteps(q: Q, input: RoleChangeInput) {
-  yield* requireWorkspaceAdminSteps(q, input.workspaceId, input.actorId);
-  if (input.verified !== undefined) {
-    if (
-      !(yield* syncWorkspaceMemberSteps(q, {
-        ...input,
-        active: input.verified.active && !input.verified.guest,
-        role: "member",
-        teamIds: input.verified.teamIds,
-      }))
-    )
-      throw new Error("Linear membership changed. Try again.");
-    if (input.verified.guest) return "Linear guests can't use Paws.";
-    if (!input.verified.active) return "Current Linear membership is required.";
-  }
-  yield* setWorkspaceRoleSteps(q, input);
-  return null;
+// Security: Serialize changes to admin access before checking the actor and the last remaining admin.
+export function* holdMembershipAdminSteps(q: Q, workspaceId: string, actorId: string) {
+  const w = q.t.workspace;
+  yield* q.one(
+    q.orm.select({ id: w.id }).from(w).where(eq(w.id, workspaceId)).for("no key update"),
+  );
+  yield* requireWorkspaceAdminSteps(q, workspaceId, actorId);
 }
 
-export async function changeWorkspaceRole(store: Db, input: RoleChangeInput): Promise<void> {
-  const error = await store.transaction((q) => changeWorkspaceRoleSteps(q, input));
-  if (error !== null) throw new Error(error);
+export async function changeWorkspaceRole(store: Db, input: RoleChange): Promise<void> {
+  await store.transaction((q) => setWorkspaceRoleSteps(q, input));
 }
 
 type RepositoriesChange = {

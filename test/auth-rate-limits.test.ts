@@ -35,7 +35,6 @@ function options(db: Db) {
     store: db,
     publicUrl: origin,
     clientId: "",
-    installedOrganization: null,
     githubAttributionClient: { clientId: "fixture-client", clientSecret: "fixture-secret" },
     log() {},
   };

@@ -14,7 +14,6 @@ import {
   getWorkItem,
   listOutbox,
   recordItemBranchState,
-  syncWorkspaceMember,
   workspaceMember,
   workspaceMemberUsable,
   listUserWorkspaces,
@@ -127,7 +126,7 @@ function revocationAudit(db: Db) {
   );
 }
 
-test("admin revoke atomically ends sessions, runners, queued and running work; sync cannot restore access", async () => {
+test("revocation ends sessions, runners and work atomically and blocks promotion until restored", async () => {
   await fixtureTest(async (f) => {
     const { db } = f;
     const now = Date.now();
@@ -195,14 +194,13 @@ test("admin revoke atomically ends sessions, runners, queued and running work; s
       new Set(["session-controlled", "session-unmapped"]),
     );
     expect(await revocationAudit(db)).toEqual([{ userId: "admin", subject: "member" }]);
-    await syncWorkspaceMember(db, {
-      workspaceId: "workspace",
-      userId: "member",
-      role: "member",
-      active: true,
-      teamIds: ["team"],
-      now: now + 1,
+    const promotion = await fetch(`${f.origin}/api/workspaces/members`, {
+      method: "PUT",
+      headers: f.headers("admin"),
+      body: JSON.stringify({ userId: "member", role: "admin" }),
     });
+    expect(promotion.status).toBe(400);
+    expect((await workspaceMember(db, "workspace", "member"))?.role).toBe("member");
     expect(workspaceMemberUsable(await workspaceMember(db, "workspace", "member"))).toBe(false);
     expect(await listUserWorkspaces(db, "member")).toEqual([]);
     await expect(
@@ -437,13 +435,12 @@ test("revoke returns after durable Stop while all interrupts are still pending",
     await fixtureTest(
       async (f) => {
         await setCreator(f.db, "session-controlled", "member");
-        const pending = fetch(`${f.origin}/api/workspaces/members`, {
+        const response = await fetch(`${f.origin}/api/workspaces/members`, {
           method: "PUT",
           headers: f.headers("admin"),
           body: JSON.stringify({ userId: "member", revoked: true }),
         });
-        const response = await Promise.race([pending, Bun.sleep(2000).then(() => null)]);
-        expect(response?.status).toBe(200);
+        expect(response.status).toBe(200);
         expect(new Set(called)).toEqual(new Set(["controlled", "other"]));
         expect((await getWorkItem(f.db, "controlled"))?.state).toBe("cancelled");
       },

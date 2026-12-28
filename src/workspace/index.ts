@@ -39,9 +39,3 @@ export { readWorkspaceJson } from "./administration";
 
 export { canAct, canStartWork, isWorkspaceAdmin } from "./eligibility";
 export type { ActionActor } from "./eligibility";
-
-export {
-  createWorkspaceMemberSync,
-  WORKSPACE_MEMBER_SYNC_JOB,
-  WORKSPACE_MEMBER_SYNC_EVERY_MS,
-} from "./member-sync";

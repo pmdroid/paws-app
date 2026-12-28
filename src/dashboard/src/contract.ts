@@ -136,7 +136,6 @@ export interface StatusItem {
   held?: StatusHeld;
   mergeQueue?: StatusMergeQueue;
   githubQueue?: StatusGitHubQueue;
-  linearRequests?: number;
   visualReviews?: StatusVisualReview[];
   riskCarryOver?: StatusRiskCarryOver;
   session?: StatusItemSession;
@@ -1473,7 +1472,6 @@ export interface OverviewResponse {
   issues: OverviewIssue[];
   questions: OverviewQuestion[];
   mergedTimes: StatusMergedTimes | null;
-  linearBudget: StatusLinearBudget | null;
   linearWebhook: StatusLinearWebhook | null;
   pushOutages: StatusPushOutage[];
   mergeQueueCount: number;
@@ -1498,7 +1496,6 @@ export function parseOverviewResponse(input: unknown): OverviewParseResult {
         issues: list("issues", readOverviewIssue),
         questions: list("questions", readOverviewQuestion),
         mergedTimes: nullable("mergedTimes", readMergedTimes),
-        linearBudget: nullable("linearBudget", readLinearBudget),
         linearWebhook: nullable("linearWebhook", readLinearWebhook),
         pushOutages: list("pushOutages", readPushOutage),
         mergeQueueCount: count(body, "mergeQueueCount", path),
@@ -2029,13 +2026,6 @@ export interface StatusLinearWebhook {
   lastVerifiedAt: string;
 }
 
-export interface StatusLinearBudget {
-  requestsRemaining: number | null;
-  requestsLimit: number | null;
-  resetAt: string | null;
-  holdUntil: string | null;
-}
-
 export const EVIDENCE_KINDS = ["video", "image"] as const;
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 
@@ -2406,16 +2396,6 @@ function readUntrustedFeedback(input: unknown, path: string): StatusUntrustedFee
   };
 }
 
-function readLinearBudget(input: unknown, path: string): StatusLinearBudget {
-  const body = object(input, path);
-  return {
-    requestsRemaining: optionalCount(body, "requestsRemaining", path),
-    requestsLimit: optionalCount(body, "requestsLimit", path),
-    resetAt: nullableDate(body, "resetAt", path),
-    holdUntil: nullableDate(body, "holdUntil", path),
-  };
-}
-
 function readCiRound(input: unknown, path: string): StatusCiRound {
   const body = object(input, path);
   return {
@@ -2539,9 +2519,6 @@ function readItem(input: unknown, index: number): StatusItem {
     ...(body.githubQueue === undefined
       ? {}
       : { githubQueue: readGitHubQueue(body.githubQueue, `${path}.githubQueue`) }),
-    ...(body.linearRequests === undefined
-      ? {}
-      : { linearRequests: count(body, "linearRequests", path) }),
     ...(body.visualReviews === undefined
       ? {}
       : {

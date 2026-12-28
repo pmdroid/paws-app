@@ -1,10 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { createHmac } from "node:crypto";
 import { eq } from "drizzle-orm";
 import {
-  applyLinearUserChangeSteps,
-  enqueueJobOnce,
-  JobLoop,
   auditWorkspaceAccessSteps,
   consumeWorkspaceBootstrapSteps,
   createWorkspaceBootstrapSteps,
@@ -16,21 +12,12 @@ import {
   readWorkspaceSessionSteps,
   saveWorkspaceSessionSteps,
   sessionRepositoriesAllowedSteps,
-  syncWorkspaceMemberSteps,
   workspaceForOrganizationSteps,
   workspaceLinearMemberSteps,
   workspaceMemberSteps,
   workspaceSessionCandidatesSteps,
-  workspaceSessionIdsSteps,
   type Db,
 } from "../src/db";
-import { FakeClock } from "../src/core";
-import { cacheLinearMemberships, createLinearWebhookRoute } from "../src/linear";
-import {
-  createWorkspaceMemberSync,
-  WORKSPACE_MEMBER_SYNC_EVERY_MS,
-  WORKSPACE_MEMBER_SYNC_JOB,
-} from "../src/workspace";
 import { describePglite, insertWorkItemSteps, seed, type PgliteTestDb } from "./pglite-fixtures";
 
 const opened: PgliteTestDb[] = [];
@@ -151,7 +138,7 @@ describePglite((open) => {
     ]);
   });
 
-  test("session scope follows teams, repositories and background membership refreshes", async () => {
+  test("historical session scope follows saved teams and repository mappings", async () => {
     const db = await connect(open);
     const session = (sessionId: string, teamId: string | null, observed: number | null = 1) => ({
       sessionId,
@@ -221,92 +208,6 @@ describePglite((open) => {
     expect(await allowed(["s2", "s5"], ["acme/app", "Acme/Cat"])).toEqual(new Set(["Acme/Cat"]));
     expect(await allowed([], ["acme/app"])).toEqual(new Set());
     expect(await allowed(["s1"], [])).toEqual(new Set());
-
-    const clock = new FakeClock(1_700_000_000_000);
-    const reads: { userId: string; at: number }[] = [];
-    let active = true;
-    let fail = false;
-    const provider = {
-      installation: async () => ({ id: "org", name: "Acme" }),
-      async member(organizationId: string, userId: string) {
-        reads.push({ userId, at: clock.now() });
-        if (fail) throw new Error("Linear unavailable");
-        return { organizationId, userId, active, guest: false, admin: false, teamIds: ["team-a"] };
-      },
-    };
-    const cache = cacheLinearMemberships(provider);
-    const now = () => clock.now();
-    const sync = createWorkspaceMemberSync(db, provider, now, async (ms) => clock.advance(ms));
-    const jobs = new JobLoop(db, clock);
-    jobs.register(WORKSPACE_MEMBER_SYNC_JOB, (job, context) =>
-      sync.run(job.payload, context.signal),
-    );
-
-    async function webhook(type: string, data: object) {
-      const body = JSON.stringify({ type, data, organizationId: "org", webhookTimestamp: now() });
-      const response = await createLinearWebhookRoute({
-        webhookSecrets: async () => ["secret"],
-        workspaceFor: async () => "w",
-        plugin: async () => new Response(null, { status: 200 }),
-        setCursor: async () => {},
-        membersChanged: async (event) => {
-          const change = cache.invalidate(event);
-          if (change) await sync.enqueue(change);
-        },
-        now,
-      })(
-        new Request("http://paws.test/webhook", {
-          method: "POST",
-          headers: {
-            "linear-delivery": type,
-            "linear-signature": createHmac("sha256", "secret").update(body).digest("hex"),
-          },
-          body,
-        }),
-      );
-      expect(response.status).toBe(200);
-    }
-    const sessions = (id: string) => db.run((q) => workspaceSessionIdsSteps(q, "w", id, "client"));
-    const member = (id: string) => db.run((q) => workspaceMemberSteps(q, "w", id));
-
-    await webhook("TeamMembership", { userId: "linear-u2" });
-    expect(reads).toEqual([]);
-    await jobs.tick();
-    expect((await member("u2"))?.teamIds).toEqual(["team-a"]);
-    expect(await sessions("u2")).toEqual(["s1"]);
-
-    const login = { ...storedSession, userId: "u2", expiresAt: clock.now() + 60_000 };
-    await db.run((q) => saveWorkspaceSessionSteps(q, login));
-    active = false;
-    await webhook("User", { id: "linear-u2" });
-    await jobs.tick();
-    expect((await member("u2"))?.active).toBe(false);
-    expect(
-      await db.run((q) => readWorkspaceSessionSteps(q, login.tokenHash, clock.now(), 60_000)),
-    ).toBeNull();
-
-    active = true;
-    await webhook("Team", {});
-    reads.length = 0;
-    while (await jobs.tick()) {}
-    expect(reads.map(({ userId }) => userId)).toEqual(["linear-u1", "linear-u3"]);
-    expect((await member("u1"))?.role).toBe("admin");
-
-    await enqueueJobOnce(db, {
-      queue: WORKSPACE_MEMBER_SYNC_JOB,
-      jobKey: WORKSPACE_MEMBER_SYNC_JOB,
-      recurringEveryMs: WORKSPACE_MEMBER_SYNC_EVERY_MS,
-      now: clock.now(),
-    });
-    reads.length = 0;
-    await jobs.tick();
-    expect(await jobs.tick()).toBeNull();
-    expect(reads.map(({ userId }) => userId)).toEqual(["linear-u1", "linear-u3"]);
-    expect(reads[1]!.at - reads[0]!.at).toBe(1_000);
-
-    fail = true;
-    await sync.resyncWorkspaceMember("w", "linear-u1");
-    expect((await member("u1"))?.teamIds).toEqual(["team-a"]);
   });
 
   test("a bootstrap is claimed once and creates the workspace with its admin", async () => {
@@ -360,136 +261,6 @@ describePglite((open) => {
         createdAt: 50,
       },
     ]);
-  });
-
-  test("a member sync sets the role only on creation, skips stale checks and revokes sessions", async () => {
-    const db = await empty(open);
-    await seedWorkspace(db);
-    const sync = { workspaceId: "w", userId: "u", role: "member" as const, active: true };
-    expect(
-      await db.transaction((q) =>
-        syncWorkspaceMemberSteps(q, { ...sync, teamIds: ["b", "a", "a"], now: 10 }),
-      ),
-    ).toBe(true);
-    expect(await db.run((q) => workspaceMemberSteps(q, "w", "u"))).toMatchObject({
-      role: "member",
-      source: "linear",
-      active: true,
-      checkedAt: 10,
-      teamIds: ["a", "b"],
-    });
-    expect(
-      await db.transaction((q) => syncWorkspaceMemberSteps(q, { ...sync, teamIds: [], now: 5 })),
-    ).toBe(false);
-    const roles = () =>
-      db.run((q) =>
-        q.one(
-          q.orm
-            .select({ role: q.t.workspaceMember.role, manualRole: q.t.workspaceMember.manualRole })
-            .from(q.t.workspaceMember)
-            .where(eq(q.t.workspaceMember.userId, "u")),
-        ),
-      );
-    await db.transaction((q) =>
-      syncWorkspaceMemberSteps(q, { ...sync, role: "admin", teamIds: ["a"], now: 11 }),
-    );
-    expect(await roles()).toEqual({ role: "member", manualRole: null });
-    await db.run((q) =>
-      q.exec(
-        q.orm
-          .update(q.t.workspaceMember)
-          .set({ role: "admin" })
-          .where(eq(q.t.workspaceMember.userId, "u")),
-      ),
-    );
-    await db.transaction((q) => syncWorkspaceMemberSteps(q, { ...sync, teamIds: ["a"], now: 12 }));
-    expect(await roles()).toEqual({ role: "admin", manualRole: null });
-    await db.run((q) =>
-      q.exec(
-        q.orm
-          .insert(q.t.workspaceUser)
-          .values({ id: "v", linearUserId: "lin-v", name: "Bo", email: "bo@example.com" }),
-      ),
-    );
-    await db.transaction((q) =>
-      syncWorkspaceMemberSteps(q, { ...sync, userId: "v", role: "admin", teamIds: [], now: 12 }),
-    );
-    expect(await db.run((q) => workspaceMemberSteps(q, "w", "v"))).toMatchObject({
-      role: "admin",
-      source: "linear",
-    });
-    await db.run((q) => saveWorkspaceSessionSteps(q, storedSession));
-    expect(
-      await db.transaction((q) =>
-        syncWorkspaceMemberSteps(q, { ...sync, active: false, teamIds: ["a"], now: 20 }),
-      ),
-    ).toBe(true);
-    expect(await db.run((q) => workspaceMemberSteps(q, "w", "u"))).toMatchObject({
-      role: "admin",
-      active: false,
-      checkedAt: 20,
-      teamIds: [],
-    });
-    expect(await db.transaction((q) => readWorkspaceSessionSteps(q, "t", 15, 50))).toBeNull();
-    const audit = await db.run((q) => listWorkspaceAuditSteps(q, "w", Number.MAX_SAFE_INTEGER));
-    expect(audit.entries.map((entry) => [entry.action, entry.createdAt])).toEqual([
-      ["membership.revoked", 20],
-      ["membership.synced", 12],
-      ["membership.synced", 11],
-      ["membership.synced", 10],
-    ]);
-  });
-
-  test("a Linear user change rechecks the member or removes a guest", async () => {
-    const db = await empty(open);
-    await seedWorkspace(db);
-    const change = { organizationId: "org", userId: "lin-u", active: true, guest: false };
-    expect(
-      await db.transaction((q) =>
-        applyLinearUserChangeSteps(q, { ...change, organizationId: "nope", now: 1 }),
-      ),
-    ).toBe(false);
-    expect(await db.transaction((q) => applyLinearUserChangeSteps(q, { ...change, now: 1 }))).toBe(
-      false,
-    );
-    await db.transaction((q) =>
-      syncWorkspaceMemberSteps(q, {
-        workspaceId: "w",
-        userId: "u",
-        role: "member",
-        active: true,
-        teamIds: ["a"],
-        now: 30,
-      }),
-    );
-    expect(await db.transaction((q) => applyLinearUserChangeSteps(q, { ...change, now: 40 }))).toBe(
-      true,
-    );
-    expect(await db.run((q) => workspaceMemberSteps(q, "w", "u"))).toMatchObject({
-      active: true,
-      checkedAt: 0,
-      teamIds: ["a"],
-    });
-    await db.transaction((q) =>
-      syncWorkspaceMemberSteps(q, {
-        workspaceId: "w",
-        userId: "u",
-        role: "member",
-        active: true,
-        teamIds: ["a"],
-        now: 50,
-      }),
-    );
-    expect(
-      await db.transaction((q) =>
-        applyLinearUserChangeSteps(q, { ...change, guest: true, now: 45 }),
-      ),
-    ).toBe(true);
-    expect(await db.run((q) => workspaceMemberSteps(q, "w", "u"))).toMatchObject({
-      active: false,
-      checkedAt: 50,
-      teamIds: [],
-    });
   });
 
   test("a session is extended at most once a minute while live and removed once expired", async () => {

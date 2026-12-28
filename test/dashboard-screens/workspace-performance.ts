@@ -172,18 +172,9 @@ const stages = {
   },
 };
 
-const budget = {
-  ...{ requestsRemaining: 4_999, requestsLimit: 5_000 },
-  ...{ resetAt: new Date(to + 25 * MINUTE).toISOString(), holdUntil: null as string | null },
-};
-
-function api(
-  metrics: Series[],
-  times: Record<string, unknown>,
-  linearBudget: typeof budget | null = budget,
-): Record<string, unknown> {
+function api(metrics: Series[], times: Record<string, unknown>): Record<string, unknown> {
   return {
-    ...statusApi({ ...fullStatusFixture(), linearBudget: linearBudget ?? undefined }),
+    ...statusApi(fullStatusFixture()),
     "/api/metrics": { step: "hour", from, to, series: metrics },
     "/api/metrics/stages": times,
   };
@@ -227,13 +218,6 @@ export default [
   },
   {
     ...{ name: "workspace-performance-empty", path, ready },
-    api: api([], { items: [], checks: [] }, null),
-  },
-  {
-    ...{ name: "workspace-performance-hold", path, ready },
-    api: api(history, stages, {
-      ...{ ...budget, requestsRemaining: 140 },
-      holdUntil: new Date(to + 12 * MINUTE).toISOString(),
-    }),
+    api: api([], { items: [], checks: [] }),
   },
 ] satisfies Screen[];

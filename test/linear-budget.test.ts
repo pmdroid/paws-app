@@ -9,8 +9,6 @@ import {
   LinearRateLimitError,
 } from "../src/linear";
 import { transientRetryDelayMs } from "../src/core";
-import { tempStore } from "./pglite";
-import { startServer } from "../src/server";
 
 const AUTH = {
   hasToken: async () => true,
@@ -42,7 +40,7 @@ function budgetHeaders(requestsRemaining: number, complexity: number, resetMs: n
   };
 }
 
-describe("shared Linear budget", () => {
+describe("Linear plugin budget", () => {
   test("counts requests and complexity per caller over a rolling hour", async () => {
     let now = START;
     const ledger = createLinearLedger({ now: () => now, log: () => {} });
@@ -305,71 +303,5 @@ describe("shared Linear budget", () => {
     expect(ledger.usage().callers["context"]?.requests).toBe(1);
     now += 30 * 60_000;
     expect(ledger.usage().items).toEqual([{ item: "PAS-2", requests: 2 }]);
-  });
-
-  test("counts each request toward its task for the run page", async () => {
-    const counted: string[][] = [];
-    const ledger = createLinearLedger({
-      log: () => {},
-      countItem: (id, caller) => {
-        counted.push([id, caller]);
-      },
-    });
-    const client = createLinearClient({
-      auth: AUTH,
-      fetch: async () => linearResponse(budgetHeaders(4000, 10, START + 3_600_000)),
-      ledger,
-    });
-    const viewer = () => client.query("query { viewer { id } }");
-    await linearItem("PAS-1", () => linearCaller("outbox", viewer), "item-1");
-    await linearCaller("context", () => linearItem("PAS-1", viewer, "item-1"));
-    await linearItem("PAS-2", viewer);
-    await viewer();
-    expect(counted).toEqual([
-      ["item-1", "outbox"],
-      ["item-1", "context"],
-    ]);
-    expect(ledger.usage().items).toEqual([
-      { item: "PAS-1", requests: 2 },
-      { item: "PAS-2", requests: 1 },
-    ]);
-  });
-
-  test("/api/overview carries the Linear budget and hold from the same ledger", async () => {
-    const ledger = createLinearLedger({ now: () => START, log: () => {} });
-    ledger.observe("tracker", {
-      requestsRemaining: 0,
-      requestsLimit: 1500,
-      requestsResetMs: START + 15 * 60_000,
-      complexityRemaining: null,
-      complexityLimit: null,
-      complexityResetMs: null,
-      complexity: null,
-    });
-    ledger.limited("tracker", new LinearRateLimitError(15 * 60_000, ledger.usage().budget!));
-    const { db, close } = await tempStore();
-    const server = startServer({
-      port: 0,
-      hostname: "127.0.0.1",
-      webhooks: false,
-      db,
-      statusEnv: {},
-      linearUsage: async () => ledger.usage(),
-    });
-    try {
-      const response = await fetch(`http://127.0.0.1:${server.port}/api/overview`);
-      expect(await response.json()).toMatchObject({
-        source: "live",
-        linearBudget: {
-          requestsRemaining: 0,
-          requestsLimit: 1500,
-          resetAt: "2026-10-22T18:15:00.000Z",
-          holdUntil: "2026-10-22T18:15:00.000Z",
-        },
-      });
-    } finally {
-      await server.stop(true);
-      await close();
-    }
   });
 });

@@ -6,6 +6,8 @@ import {
   deleteWorkspaceSessionSteps,
   readWorkspaceSessionSteps,
   saveWorkspaceSession,
+  getWorkspaceSteps,
+  standaloneWorkspaceSteps,
   storedWorkspaceModeSteps,
   workspaceMemberSteps,
   type Db,
@@ -161,6 +163,12 @@ function* memberOfCookieSteps(
   }
   if ((member.source === "local") !== local) return null;
   if (local && (yield* storedWorkspaceModeSteps(q)) !== "local") return null;
+  if (!local) {
+    // Security: Startup refuses a database with only a retired sign-in. In a mixed database its old cookies cannot open the GitHub workspace.
+    const workspace = yield* getWorkspaceSteps(q, member.workspaceId);
+    if (!workspace || (workspace.organizationId !== null && (yield* standaloneWorkspaceSteps(q))))
+      return null;
+  }
   return { member, session };
 }
 

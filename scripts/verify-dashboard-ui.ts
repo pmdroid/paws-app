@@ -2047,7 +2047,6 @@ async function verifyDashboard() {
                 metric("http.request", { route: "/api/overview", status_class: "2xx" }, () => 620),
                 metric("linear.call", { caller: "poll", status_class: "2xx" }, () => 340),
                 metric("github.call", { caller: "pulls", status_class: "5xx" }, () => 2_400),
-                metric("linear.rate_remaining", {}, () => 4_820),
                 metric("github.rate_remaining", {}, () => 4_100),
                 metric("job.depth", { queue: "merge" }, () => 3),
                 metric("job.oldest_age_ms", { queue: "merge" }, () => 42_000),

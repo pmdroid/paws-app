@@ -14,8 +14,6 @@ import {
   takeAdminLinkSteps,
   workspaceMemberSteps,
   type Db,
-  type Q,
-  type Steps,
 } from "../db";
 import { refreshStoredSecrets } from "../credentials";
 import { GITHUB_APP_RECORD, type GitHubAppFields } from "../config";
@@ -25,8 +23,6 @@ import { journalCaught } from "../journal";
 import { ADMIN_LINK_PATH } from "./admin-link";
 import { handleDecisions } from "./decisions";
 import { createGitHubAttributionLink } from "./github-attribution";
-import type { AcceptedLinearEvent } from "../linear";
-import type { IssueSourceMembers } from "../plugins";
 import {
   type FirstSetup,
   saveGitHubAppSteps,
@@ -36,7 +32,6 @@ import {
   GITHUB_SIGN_IN_CALLBACK,
 } from "./github-sign-in";
 import { handleWorkspaceInvites } from "./invites";
-import { createWorkspaceLinearActions } from "./linear-actions";
 import { createRateLimiter, ONBOARDING_RATE_LIMITS, type RateLimiter } from "./rate-limit";
 import { handleWorkspaceAdministration, readWorkspaceJson } from "./administration";
 import type { WorkspaceMode } from "./mode";
@@ -47,9 +42,7 @@ import {
   WorkspaceAccessRevoked,
   issueWorkspaceBootstrap,
   requestWorkspaceSession,
-  requestedSession,
   sameSecret,
-  signedInMemberSteps,
   validWorkspaceCsrf,
   workspaceId,
   workspaceSessionCookie,
@@ -71,8 +64,6 @@ export type WorkspaceAccessOptions = {
   clientId: string | (() => Promise<string>);
   /* Invariant: Set for a local Paws: one owner and no sign-in. Only `startLocalWorkspaceAccess` sets it. */
   local?: boolean;
-  installedOrganization: { id: string; name: string } | null;
-  memberships?: IssueSourceMembers;
   setup?: {
     token: () => Promise<string | null>;
     forget: () => Promise<void>;
@@ -86,8 +77,6 @@ export type WorkspaceAccessOptions = {
   secretsDir?: string;
   interruptItem?: (itemId: string) => Promise<void>;
   onMemberRevoked?: () => Promise<void>;
-  verifyTeam?: (id: string, signal: AbortSignal) => Promise<boolean>;
-  readTeams?: (signal: AbortSignal) => Promise<{ id: string; name: string; key: string }[]>;
   // Security: Where over-limit counters are reported. Never receives a URL, code, state or cookie.
   log?: (line: string) => void;
 };
@@ -109,10 +98,6 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
   )
     throw new Error("Paws browser sign-in requires an HTTPS origin.");
   const origin = configured.origin;
-  const installed = options.installedOrganization;
-  const memberships = options.memberships;
-  if (installed !== null && memberships === undefined)
-    throw new Error("An installed organization requires membership reads.");
   const local = options.local === true;
   const signIn = local ? null : ("github" as const);
   const now = options.now ?? Date.now;
@@ -124,25 +109,6 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
   const userWorkspaces = (userId: string) => store.run((q) => listUserWorkspacesSteps(q, userId));
   const deleteSession = (tokenHash: string) =>
     store.run((q) => deleteWorkspaceSessionSteps(q, tokenHash));
-  // Invariant: Without a Linear installation no Linear actor is allowed to do anything.
-  const linearActions =
-    installed !== null && memberships !== undefined
-      ? createWorkspaceLinearActions({
-          store: options.store,
-          organizationId: installed.id,
-          clientId: options.clientId,
-          memberships,
-          now,
-        })
-      : {
-          authorize: async (_event: AcceptedLinearEvent) => false,
-          recheck: async (_event: AcceptedLinearEvent) => false,
-          authorizeActor: async (_actor: { id: string; teamId: string | null }) => false,
-          // oxlint-disable-next-line require-yield -- no Linear installation, nothing to read
-          *recheckActorSteps(_q: Q, _actor: { id: string; teamId: string | null }): Steps<boolean> {
-            return false;
-          },
-        };
   const log = options.log ?? ((line: string) => console.warn(line));
   const limits = {
     startsPerIp: createRateLimiter(ONBOARDING_RATE_LIMITS.startsPerIp, now),
@@ -153,10 +119,6 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     const response = json({ error: "Too many sign-in attempts. Try again later." }, 429);
     response.headers.set("retry-after", String(retryAfterSeconds));
     return response;
-  }
-  function requireInstalled(workspace: { organizationId: string | null } | null): void {
-    if (workspace === null || workspace.organizationId !== (installed?.id ?? null))
-      throw new Error("This workspace is not installed.");
   }
   const githubClient = () => {
     const client =
@@ -175,7 +137,6 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     local,
     secretsDir: options.secretsDir,
     refresh: async (workspaceKey, userId) => {
-      requireInstalled(await store.run((q) => getWorkspaceSteps(q, workspaceKey)));
       if (!workspaceMemberUsable(await memberOf(workspaceKey, userId)))
         throw new Error("Current permitted workspace membership is required for attribution.");
     },
@@ -184,14 +145,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
   });
   async function authenticate(request: Request) {
     if (new URL(request.url).origin !== origin) return null;
-    const signedIn = await store.run(function* (q) {
-      const found = yield* signedInMemberSteps(q, request, now());
-      if (found === null) return null;
-      requireInstalled(yield* getWorkspaceSteps(q, found.member.workspaceId));
-      return found;
-    });
-    if (signedIn === null) return null;
-    return requestedSession(signedIn);
+    return requestWorkspaceSession(store, request, now());
   }
   async function handle(request: Request, client: WorkspaceClient = {}): Promise<Response | null> {
     const url = new URL(request.url);
@@ -260,7 +214,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     if (link === null) return null;
     const { workspaceId: workspaceKey, userId } = link;
     const workspace = await store.run((q) => getWorkspaceSteps(q, workspaceKey));
-    if (workspace?.organizationId !== (installed?.id ?? null)) return null;
+    if (workspace?.organizationId !== null) return null;
     const member = await memberOf(workspaceKey, userId);
     return workspaceMemberUsable(member) && member.role === "admin"
       ? { userId, workspaceId: workspaceKey }
@@ -523,8 +477,6 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       now: now(),
       interruptItem: options.interruptItem,
       onMemberRevoked: options.onMemberRevoked,
-      verifyTeam: options.verifyTeam,
-      ...(memberships === undefined ? {} : { memberships }),
     });
     if (administration !== null) return administration;
     const invites = await handleWorkspaceInvites(request, {
@@ -594,32 +546,19 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     return operation.finally(() => operations.delete(operation));
   }
   return {
-    authorizeLinearEvent: (event: Parameters<typeof linearActions.authorize>[0]) =>
-      track(() => linearActions.authorize(event)),
-    recheckLinearEvent: linearActions.recheck,
-    authorizeLinearCommentActor: (actor: Parameters<typeof linearActions.authorizeActor>[0]) =>
-      track(() => linearActions.authorizeActor(actor)),
-    recheckLinearCommentActorSteps: linearActions.recheckActorSteps,
     authenticate: (request: Request) => track(() => authenticate(request)),
-    repositoryTeams: (request: Request, signal: AbortSignal) =>
+    repositoryTeams: (request: Request) =>
       track(async () => {
         const access = await authenticate(request);
         if (access?.principal.role !== "admin")
           throw new Error("Workspace team access is unavailable.");
-        if (installed === null) {
-          // Invariant: Without Linear the workspace has one team, and every connected repository is in it.
-          const standaloneId = access.principal.workspaceId;
-          const workspace = await options.store.run((q) => getWorkspaceSteps(q, standaloneId));
-          if (workspace === null) throw new Error("Workspace no longer exists.");
-          return [{ id: standaloneTeamId(standaloneId), name: workspace.name, key: "" }];
-        }
-        if (!options.readTeams) throw new Error("Workspace team access is unavailable.");
-        return options.readTeams(signal);
+        const workspaceKey = access.principal.workspaceId;
+        const workspace = await store.run((q) => getWorkspaceSteps(q, workspaceKey));
+        if (workspace === null) throw new Error("Workspace no longer exists.");
+        return [{ id: standaloneTeamId(workspaceKey), name: workspace.name, key: "" }];
       }),
     handle: (request: Request, client?: WorkspaceClient) => track(() => handle(request, client)),
     origin,
-    /* Invariant: Null when Paws runs without Linear. */
-    organizationId: installed?.id ?? null,
     mode: (local ? "local" : "connected") satisfies WorkspaceMode as WorkspaceMode,
     signIn,
     clientId,

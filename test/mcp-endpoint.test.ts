@@ -534,7 +534,6 @@ describe("MCP endpoint over direct requests", () => {
         store: world.db,
         publicUrl: ORIGIN,
         clientId: "",
-        installedOrganization: null,
         now: () => world.clock.now,
         githubAttributionClient: { clientId: "app-client", clientSecret: "fixture-secret" },
         fetch: (async (input: string | URL | Request) => {
@@ -1444,7 +1443,6 @@ describe("MCP endpoint over direct requests", () => {
           store: world.db,
           publicUrl: origin,
           clientId: "fixture",
-          installedOrganization: null,
         }),
       });
       try {

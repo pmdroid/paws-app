@@ -83,7 +83,6 @@ export interface StatusServerOptions {
   evidenceRoot?: string;
   readLinearArtifact?: ReadLinearArtifact;
   startLinearSession?: StartLinearSession;
-  linearUsage?: LiveStatusOptions["linearUsage"];
   riskApproval?: LiveStatusOptions["riskApproval"];
   closeoutOutput?: LiveStatusOptions["closeoutOutput"];
   checkActivity?: LiveStatusOptions["checkActivity"];
@@ -191,7 +190,6 @@ function liveProvider(options: StatusServerOptions): StatusProvider {
       ...(options.viewer === undefined ? {} : { viewer: options.viewer }),
       ...(options.env ? { env: options.env } : {}),
       ...(options.closeoutHome ? { pawsHome: options.closeoutHome } : {}),
-      ...(options.linearUsage ? { linearUsage: options.linearUsage } : {}),
       ...(options.riskApproval ? { riskApproval: options.riskApproval } : {}),
       ...(options.checkActivity ? { checkActivity: options.checkActivity } : {}),
       ...(options.closeoutOutput ? { closeoutOutput: options.closeoutOutput } : {}),

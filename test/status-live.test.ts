@@ -5,7 +5,6 @@ import { formatEvidenceSummary } from "../src/closeout";
 import {
   applyWorkItemEvent,
   beginImplementRun,
-  countLinearRequest,
   enqueueJob,
   enqueueOutbox,
   enterMergeQueue,
@@ -249,28 +248,6 @@ test("fake e2e rows show up on the issue, question and merge queue resources as 
     );
     const demo = (await hidden?.json()) as { source: string };
     expect(demo.source).toBe("live");
-  } finally {
-    await close();
-  }
-});
-
-test("each task's detail on /api/issues/:id carries the Linear requests it made", async () => {
-  const { db, close } = await tempStore();
-  try {
-    await insertQueuedItem(db, { id: "item-1", sessionKey: "ses_1", now: NOW });
-    await insertQueuedItem(db, { id: "item-2", sessionKey: "ses_2", now: NOW });
-    for (let request = 0; request < 3; request++) await countLinearRequest(db, "item-1");
-    const requests: Record<string, number | undefined> = {};
-    for (const id of ["item-1", "item-2"]) {
-      const response = await handleStatusRequest(new Request(`http://127.0.0.1/api/issues/${id}`), {
-        store: db,
-        env: {},
-      });
-      const parsed = parseIssueDetailResponse(await response?.json());
-      if (!parsed.ok) throw new Error(parsed.error);
-      requests[id] = parsed.response.issue.linearRequests;
-    }
-    expect(requests).toEqual({ "item-1": 3, "item-2": 0 });
   } finally {
     await close();
   }

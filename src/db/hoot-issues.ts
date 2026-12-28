@@ -1,7 +1,7 @@
 import { and, desc, eq, like, lt, or } from "drizzle-orm";
 import { pluginIssueWhere } from "./linear-project-issues";
 import { type Db, type Q, type Steps } from "./db";
-import { personMergeKey, markPersonMergeSteps, hootWriteKey, MERGE_ONLY } from "./person-merge";
+import { personMergeKey, markPersonMergeSteps, hootWriteKey } from "./person-merge";
 import { readSettingSteps } from "./settings";
 import { getWorkItemSteps, type WorkItemRecord } from "./items";
 
@@ -41,25 +41,6 @@ export function* takeHootStateSteps<T>(q: Q, kind: HootStateKind, id: string): S
   return row ? (JSON.parse(row.value) as T) : null;
 }
 
-export function* takeHootSignInsSteps(q: Q) {
-  const { setting } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select()
-      .from(setting)
-      .where(or(like(setting.key, authKey("grant", "%")), like(setting.key, authKey("code", "%"))))
-      .for("update"),
-  );
-  const saved: { lineage: string; secret: string }[] = [];
-  for (const row of rows) {
-    const grant = JSON.parse(row.value) as { lineage: string; secret: string | null };
-    if (grant.secret === null) continue;
-    saved.push({ lineage: grant.lineage, secret: grant.secret });
-    yield* q.exec(q.orm.delete(setting).where(eq(setting.key, row.key)));
-  }
-  return saved;
-}
-
 export function* pruneHootStatesSteps(q: Q, now: number, grantMs: number, pendingMs: number) {
   const { setting } = q.t;
   for (const kind of ["request", "provider", "code", "grant"] as const) {
@@ -77,13 +58,6 @@ export function* pruneHootStatesSteps(q: Q, now: number, grantMs: number, pendin
 }
 
 // Invariant: Reservations also mark earlier Linear issues as review-only. Never prune them with connection grants.
-export function wasHootIssue(store: Db, id: string) {
-  return store.run(function* (q) {
-    const mark = yield* readSettingSteps(q, hootWriteKey(id));
-    return mark !== null && mark !== MERGE_ONLY;
-  });
-}
-
 export function reserveHootWrite(store: Db, id: string, digest: string) {
   const key = hootWriteKey(id);
   return store.transaction(function* (q) {
@@ -137,31 +111,22 @@ export function* markHootWorkSteps(q: Q, itemId: string, now: number): Steps<voi
 export function* hootWorkSteps(
   q: Q,
   itemId: string,
-  scope: { workspaceId: string } | { organizationId: string },
+  workspaceId: string,
   app?: string,
 ): Steps<WorkItemRecord | null> {
   if (!app && (yield* readSettingSteps(q, hootWriteKey(itemId))) !== "hoot:work") return null;
   const { workStart, workspace } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({
-        key: workStart.idempotencyKey,
-        workspaceId: workStart.workspaceId,
-        organizationId: workspace.linearOrganizationId,
-      })
+      .select({ key: workStart.idempotencyKey })
       .from(workStart)
       .innerJoin(workspace, eq(workspace.id, workStart.workspaceId))
-      .where(eq(workStart.itemId, itemId)),
+      .where(and(eq(workStart.itemId, itemId), eq(workspace.id, workspaceId))),
   );
   if (
     app &&
     (!row?.key.startsWith("app:") || (yield* readSettingSteps(q, personMergeKey(itemId))) !== app)
   )
     return null;
-  const inScope =
-    row !== undefined &&
-    ("workspaceId" in scope
-      ? row.workspaceId === scope.workspaceId
-      : row.organizationId === scope.organizationId);
-  return inScope ? yield* getWorkItemSteps(q, itemId) : null;
+  return row ? yield* getWorkItemSteps(q, itemId) : null;
 }

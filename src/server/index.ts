@@ -5,7 +5,6 @@ export { startWebhookServer, type WebhookReceivers, type WebhookServer } from ".
 export {
   createHootIntegration,
   hootChecks,
-  retireHootSignIns,
   hootSetup,
   loadHootIntegration,
 } from "./hoot-integration";

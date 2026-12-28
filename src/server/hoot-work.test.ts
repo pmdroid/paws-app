@@ -6,9 +6,9 @@ import { createHootApp } from "../../test/plugin-sources";
 import type { ConnectedApp } from "../plugins";
 import { connectedAppRoutes } from "./connected-app";
 import { packagedHoot } from "../../test/packaged-plugin";
+import { eq } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import {
-  syncWorkspaceMember,
   getWorkItemSteps,
   personMergeRequiredSteps,
   itemOwnerUserIdSteps,
@@ -25,7 +25,6 @@ import { issueWorkspaceSession, workspaceSessionCookie } from "../workspace";
 import {
   createHootIntegration,
   HOOT_CONNECTION_PATH,
-  HOOT_ISSUES_PATH,
   HOOT_LINK_CURRENT_PATH,
   loadHootIntegration,
 } from "./hoot-integration";
@@ -41,14 +40,9 @@ const sha = (v: string, encoding: "hex" | "base64url" = "hex") =>
 const env = {
   PAWS_HOOT_TOKEN_SHA256: sha(["paws-hoot-token-v3", workspaceId, callback, token].join("\0")),
   PAWS_HOOT_WORKSPACE_ID: workspaceId,
+  PAWS_HOOT_CREATES: "paws_work",
   PAWS_HOOT_CALLBACK_URL: callback,
   PAWS_PUBLIC_URL: origin,
-};
-const linearEnv = {
-  PAWS_HOOT_ORGANIZATION_ID: "10000000-0000-4000-8000-000000000001",
-  PAWS_HOOT_TEAM_ID: "10000000-0000-4000-8000-000000000002",
-  PAWS_HOOT_PROJECT_ID: "10000000-0000-4000-8000-000000000003",
-  PAWS_HOOT_LINEAR_CLIENT_ID: "fixture_issue_client",
 };
 const state = "s".repeat(43);
 const proof = "p".repeat(43);
@@ -58,8 +52,6 @@ let packaged: ConnectedApp;
 let store: Awaited<ReturnType<typeof tempStore>>;
 let ada: Awaited<ReturnType<typeof issueWorkspaceSession>>;
 let elsewhere: Awaited<ReturnType<typeof issueWorkspaceSession>>;
-let linearAda: Awaited<ReturnType<typeof issueWorkspaceSession>>;
-
 beforeAll(async () => {
   packaged = await packagedHoot();
   store = await tempStore();
@@ -67,7 +59,7 @@ beforeAll(async () => {
     workspaceId: workspace,
     userId,
     role: "member",
-    source: "linear",
+    source: "invite",
     active: 1,
     checkedAt: 1,
   });
@@ -75,34 +67,18 @@ beforeAll(async () => {
     store.db,
     (q) =>
       q.orm.insert(q.t.workspace).values([
-        { id: workspaceId, linearOrganizationId: "org", name: "Acme", createdAt: 1 },
-        { id: "other-workspace", linearOrganizationId: "org-2", name: "Other", createdAt: 1 },
-        {
-          id: "linear-workspace",
-          linearOrganizationId: linearEnv.PAWS_HOOT_ORGANIZATION_ID,
-          name: "With Linear",
-          createdAt: 1,
-        },
+        { id: workspaceId, name: "Acme", createdAt: 1 },
+        { id: "other-workspace", name: "Other", createdAt: 1 },
       ]),
     (q) =>
       q.orm.insert(q.t.workspaceUser).values([
-        { id: "ada", linearUserId: "linear-ada", name: "Ada", email: "ada@example.test" },
-        { id: "eve", linearUserId: "linear-eve", name: "Eve", email: "eve@example.test" },
+        { id: "ada", githubId: 123, name: "Ada", email: "ada@example.test" },
+        { id: "eve", githubId: 456, name: "Eve", email: "eve@example.test" },
       ]),
     (q) =>
       q.orm
         .insert(q.t.workspaceMember)
-        .values([
-          member(workspaceId, "ada"),
-          member("other-workspace", "eve"),
-          member("linear-workspace", "ada"),
-        ]),
-    (q) =>
-      q.orm.insert(q.t.workspaceUserTeam).values({
-        workspaceId: "linear-workspace",
-        userId: "ada",
-        teamId: linearEnv.PAWS_HOOT_TEAM_ID,
-      }),
+        .values([member(workspaceId, "ada"), member("other-workspace", "eve")]),
     (q) =>
       q.orm.insert(q.t.repositoryCatalog).values({
         repository: "acme/widgets",
@@ -120,11 +96,6 @@ beforeAll(async () => {
     userId: "eve",
     now,
   });
-  linearAda = await issueWorkspaceSession(store.db, {
-    workspaceId: "linear-workspace",
-    userId: "ada",
-    now,
-  });
 });
 afterAll(async () => {
   await store?.close();
@@ -138,12 +109,7 @@ function route(
   return createHootIntegration({
     config,
     app: { app, current },
-    tracker: null,
     store: store.db,
-    enabled: async () => true,
-    member: async () => {
-      throw new Error("A setup with no Linear values never asks Linear about a member.");
-    },
   });
 }
 
@@ -198,25 +164,14 @@ async function link(handle: ReturnType<typeof route>, session = ada) {
   return { status: 200, grant: user_grant };
 }
 
-test("a setup with no Linear values needs a workspace, and Linear values keep their own setup", () => {
-  const config = loadHootIntegration(env)!;
-  expect(config.linear).toBeNull();
-  expect(config.workspaceId).toBe(workspaceId);
-  expect(config.creates).toBe("paws_work");
-  expect(() => loadHootIntegration({ ...env, PAWS_HOOT_WORKSPACE_ID: undefined })).toThrow();
-  expect(() => loadHootIntegration({ ...env, PAWS_HOOT_CREATES: "linear_issue" })).toThrow();
-  expect(() => loadHootIntegration({ ...env, PAWS_HOOT_CREATES: "tasks" })).toThrow();
-  expect(() =>
-    loadHootIntegration({ ...env, PAWS_HOOT_TEAM_ID: linearEnv.PAWS_HOOT_TEAM_ID }),
-  ).toThrow();
-  const withLinear = { ...env, ...linearEnv, PAWS_HOOT_WORKSPACE_ID: undefined };
-  expect(loadHootIntegration(withLinear)!.creates).toBeNull();
-  expect(loadHootIntegration({ ...withLinear, PAWS_HOOT_CREATES: "paws_work" })!.creates).toBe(
-    "paws_work",
+test("Hoot requires a Paws workspace and only creates Paws work", () => {
+  expect(loadHootIntegration(env)!.workspaceId).toBe(workspaceId);
+  expect(loadHootIntegration({ ...env, PAWS_HOOT_CREATES: undefined })).toEqual(
+    loadHootIntegration(env),
   );
-  expect(() =>
-    loadHootIntegration({ ...withLinear, PAWS_HOOT_WORKSPACE_ID: workspaceId }),
-  ).toThrow();
+  expect(() => loadHootIntegration({ ...env, PAWS_HOOT_WORKSPACE_ID: undefined })).toThrow();
+  expect(() => loadHootIntegration({ ...env, PAWS_HOOT_WORKSPACE_ID: "../other" })).toThrow();
+  expect(() => loadHootIntegration({ ...env, PAWS_HOOT_CREATES: "tasks" })).toThrow();
 });
 
 test("with no tracker connected, a linked member starts Paws work through Hoot and gets its key and link", async () => {
@@ -274,7 +229,6 @@ test("with no tracker connected, a linked member starts Paws work through Hoot a
   const status = await handle(service(`${HOOT_WORK_PATH}/${body.item_id}`));
   expect(await status.json()).toEqual(body);
   expect((await handle(service(`${HOOT_WORK_PATH}/01JZ0000000000000000000000`))).status).toBe(404);
-  expect((await handle(service(HOOT_ISSUES_PATH, work("2".repeat(64)), grant!))).status).toBe(409);
 });
 
 test("Hoot starts work in a connected repository and refuses one the workspace has not connected", async () => {
@@ -368,10 +322,7 @@ test("only members of the configured workspace can link, and other work reads as
       ),
     })!,
     app: { app: packaged, current: async () => true },
-    tracker: null,
     store: store.db,
-    enabled: async () => true,
-    member: async () => null,
   });
   const read = await other(
     new Request(`${origin}${HOOT_WORK_PATH}/${unrelated[0]!.id}`, {
@@ -380,60 +331,6 @@ test("only members of the configured workspace can link, and other work reads as
   );
   expect(read.status).toBe(404);
   expect((await other(service(HOOT_CONNECTION_PATH))).status).toBe(401);
-});
-
-test("with Linear connected, Hoot stays off until Paws work is explicitly selected", async () => {
-  const withLinear = { ...env, ...linearEnv, PAWS_HOOT_WORKSPACE_ID: undefined };
-  const v2 = sha(
-    [
-      "paws-hoot-token-v2",
-      linearEnv.PAWS_HOOT_ORGANIZATION_ID,
-      linearEnv.PAWS_HOOT_TEAM_ID,
-      linearEnv.PAWS_HOOT_PROJECT_ID,
-      callback,
-      linearEnv.PAWS_HOOT_LINEAR_CLIENT_ID,
-      token,
-    ].join("\0"),
-  );
-  const byDefault = loadHootIntegration({ ...withLinear, PAWS_HOOT_TOKEN_SHA256: v2 })!;
-  const filing = createHootIntegration({
-    config: byDefault,
-    app: { app: packaged, current: async () => true },
-    tracker: null,
-    store: store.db,
-    enabled: async () => true,
-    member: async () => null,
-  });
-  expect((await filing(service(HOOT_CONNECTION_PATH))).status).toBe(409);
-
-  const config = { ...byDefault, creates: "paws_work" as const };
-  const checked: string[] = [];
-  const handle = createHootIntegration({
-    config,
-    app: { app: packaged, current: async () => true },
-    tracker: null,
-    store: store.db,
-    enabled: async () => true,
-    member: async (scope, principal) => {
-      checked.push(scope.teamId);
-      return principal.workspaceId === "linear-workspace" && principal.userId === "ada"
-        ? { ...principal, linearUserId: "linear-ada" }
-        : null;
-    },
-  });
-  // Security: The same bearer works, so switching the setting keeps the credential.
-  expect(await (await handle(service(HOOT_CONNECTION_PATH))).json()).toEqual({
-    ok: true,
-    creates: "paws_work",
-  });
-  const { grant } = await link(handle, linearAda);
-  expect(checked).toContain(linearEnv.PAWS_HOOT_TEAM_ID);
-  const started = await handle(service(HOOT_WORK_PATH, work("6".repeat(64)), grant!));
-  expect(started.status).toBe(200);
-  const { item_id } = (await started.json()) as { item_id: string };
-  expect((await handle(service(`${HOOT_WORK_PATH}/${item_id}`))).status).toBe(200);
-  expect((await filing(service(`${HOOT_WORK_PATH}/${item_id}`))).status).toBe(409);
-  expect((await handle(service(HOOT_ISSUES_PATH, work("7".repeat(64)), grant!))).status).toBe(409);
 });
 
 test("a connected app can start and read only its own marked work with a current grant", async () => {
@@ -528,25 +425,21 @@ test("a connected app can start and read only its own marked work with a current
         )(service("/api/integrations/sample/v1/work"))
       )?.status,
     ).toBe(404);
-    await syncWorkspaceMember(store.db, {
-      workspaceId,
-      userId: "ada",
-      role: "member",
-      active: false,
-      teamIds: [],
-      now: Date.now(),
-    });
+    await seed(store.db, (q) =>
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ active: 0 })
+        .where(eq(q.t.workspaceMember.userId, "ada")),
+    );
     expect((await start()).status).toBe(401);
     expect((await sample(read(grant))).status).toBe(401);
   } finally {
-    await syncWorkspaceMember(store.db, {
-      workspaceId,
-      userId: "ada",
-      role: "member",
-      active: true,
-      teamIds: [],
-      now: Date.now(),
-    });
+    await seed(store.db, (q) =>
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ active: 1 })
+        .where(eq(q.t.workspaceMember.userId, "ada")),
+    );
     await rm(secrets, { recursive: true, force: true });
   }
 });

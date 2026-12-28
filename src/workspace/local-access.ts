@@ -183,7 +183,6 @@ export function startLocalWorkspaceAccess(options: {
       ...options,
       publicUrl: new URL(request.url).origin,
       clientId: "",
-      installedOrganization: null,
       local: true,
     });
   async function signedIn(request: Request): Promise<{ request: Request; cookie: string | null }> {
@@ -237,7 +236,7 @@ export function startLocalWorkspaceAccess(options: {
     githubUserToken: (workspaceId, userId) =>
       track(() => base.githubUserToken(workspaceId, userId)),
     authenticate: (request) => track(() => authenticate(request)),
-    repositoryTeams: (request, signal) => track(() => at(request).repositoryTeams(request, signal)),
+    repositoryTeams: (request) => track(() => at(request).repositoryTeams(request)),
     handle: (request, client) => track(() => handle(request, client)),
   };
   return {

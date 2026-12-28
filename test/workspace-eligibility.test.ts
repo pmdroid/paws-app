@@ -7,19 +7,9 @@ import {
 import { canAnswer } from "../src/questions";
 import { canAct, isWorkspaceAdmin, type ActionActor } from "../src/workspace";
 
-const identity = {
-  userId: "human",
-  organizationId: "org",
-  active: true,
-  guest: false,
-  admin: false,
-  teamIds: ["team"],
-};
 const actor = (role: "admin" | "member", active = true): ActionActor => ({
   id: "human",
-  identity,
-  teamId: "team",
-  member: { revokedAt: null, active, role, teamIds: ["team"] },
+  member: { revokedAt: null, active, role },
 });
 
 for (const role of ["admin", "member"] as const) {
@@ -36,31 +26,9 @@ test("only admin is a workspace admin; the retired roles are not", () => {
   expect(["admin", "member", "owner", "observer"].filter(isWorkspaceAdmin)).toEqual(["admin"]);
 });
 
-test("a Linear guest is told they can't use Paws", () => {
-  expect(
-    canAct({ ...actor("member"), identity: { ...identity, guest: true } }, "delegate"),
-  ).toEqual({
-    allowed: false,
-    reason: "Linear guests can't use Paws.",
-  });
-});
-
 for (const [kind, change, allowed] of [
   ["active member", {}, true],
-  ["inactive Linear member", { identity: { ...identity, active: false } }, false],
-  ["Linear guest", { identity: { ...identity, guest: true } }, false],
-  ["other team's member", { identity: { ...identity, teamIds: ["other"] } }, false],
-  [
-    "inactive Paws member",
-    { member: { revokedAt: null, active: false, role: "member", teamIds: ["team"] } },
-    false,
-  ],
-  [
-    "Paws member outside team",
-    { member: { revokedAt: null, active: true, role: "member", teamIds: [] } },
-    false,
-  ],
-  ["different identity", { identity: { ...identity, userId: "other" } }, false],
+  ["inactive Paws member", { member: { revokedAt: null, active: false, role: "member" } }, false],
   ["unknown actor", { id: "unknown" }, false],
   ["system actor", { id: "linear" }, false],
   ["empty actor", { id: " " }, false],
@@ -72,7 +40,7 @@ for (const [kind, change, allowed] of [
   });
 }
 
-test("a verified member without Paws sign-in can reply but must sign in before delegation or GitHub", () => {
+test("an identified person without Paws membership can reply but must sign in before delegation or GitHub", () => {
   const user = { ...actor("member"), member: null };
   expect(canAct(user, "prompt")).toEqual({ allowed: true });
   expect(canAnswer({ kind: "agent" }, user)).toBe(true);

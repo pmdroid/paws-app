@@ -98,7 +98,6 @@ export default {
         store: proof.store,
         publicUrl: origin,
         clientId: "proof",
-        installedOrganization: null,
       }),
     });
     await Promise.resolve();

@@ -45,7 +45,6 @@ export async function probeWorkspaceBrowser(
     store: db,
     publicUrl: origin,
     clientId: "fixture-client",
-    installedOrganization: null,
     setup: { token: async () => "setup", forget: async () => {} },
     githubAttributionClient: { clientId: "fixture-client", clientSecret: "fixture-secret" },
     fetch: (async (input, init) => {

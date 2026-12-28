@@ -133,8 +133,6 @@ import {
 import {
   workspaceMemberUsable,
   journal,
-  countLinearRequest,
-  linearBudgetStore,
   UnknownDatabaseError,
   preserveAgentChoicesSteps,
   readSettingSteps,
@@ -163,7 +161,6 @@ import {
   workspaceMemberSteps,
   enabledRunnerIdsSteps,
   listWorkspaceIds,
-  applyLinearUserChangeSteps,
   CLOSEOUT_POLICY_REFRESH,
   enqueueCloseoutPolicyRefresh,
   githubConnectionSteps,
@@ -175,7 +172,6 @@ import {
   getPullRequestDraftSteps,
   issueVmByIdSteps,
   getWorkItemRepositorySteps,
-  getWorkspaceSteps,
   listSkillsSteps,
   openOldPathLinearItemsSteps,
   type Db,
@@ -240,7 +236,6 @@ import {
   createGitHubIssueRoutes,
   githubIssueCredentials,
   createSourceWiring,
-  createLinearSignInAuth,
 } from "./source-wiring";
 import {
   ALERTS_EXPORT_EVERY_MS,
@@ -279,24 +274,7 @@ import {
 } from "./git";
 import { startHost, createLagWatchdog, createProcessMetrics } from "./host";
 import { agentRequestFile, providerProgramPin, recoverRunnerWorkStall } from "./runner-work";
-import {
-  openLinearConnection,
-  hasLinearEngine,
-  linearEngineOf,
-  useLinearEngine,
-  createLinearLedger,
-  linearNeedsReconnect,
-  linearSignInSaved,
-  linearSignInSecrets,
-  linearSignInInstallSteps,
-  linearClientSettings,
-  linearSignInSavedAtSteps,
-  linearSignInRemovedSteps,
-  parseLinearUserChange,
-  cacheLinearMemberships,
-  type AcceptedLinearEvent,
-  type LinearProjectScope,
-} from "./linear";
+import { hasLinearEngine, linearEngineOf, useLinearEngine } from "./linear";
 import {
   activityDetail,
   acceptGitHubDelivery,
@@ -391,7 +369,6 @@ import {
   connectedAppRoutes,
   createHootIntegration,
   hootChecks,
-  retireHootSignIns,
   createIssueVmDebug,
   hootSetup,
   parseIssueVmDebugScope,
@@ -440,16 +417,12 @@ import {
 } from "./deployment";
 import {
   ADMIN_LINK_MINUTES,
-  canAct,
   createAdminLink,
   startWorkspaceAccess,
   startLocalWorkspaceAccess,
   decideWorkspaceMode,
   delegatorCommitCredit,
   delegatorPullRequestToken,
-  createWorkspaceMemberSync,
-  WORKSPACE_MEMBER_SYNC_EVERY_MS,
-  WORKSPACE_MEMBER_SYNC_JOB,
   type WorkspacePrincipal,
 } from "./workspace";
 import {
@@ -653,9 +626,7 @@ async function modeAtStart(
     store,
     local: input.signIn === "local",
     publicDashboard: input.publicDashboard,
-    credential: async () =>
-      linearOrGitHubCredential(secretsDir) ??
-      ((await linearSignInSaved(store, secretsDir)) ? "a Linear sign-in" : null),
+    credential: async () => linearOrGitHubCredential(secretsDir),
   });
   if ("mode" in start) {
     // Security: An existing workspace must never receive another first-admin link.
@@ -913,38 +884,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     journal(
       `Member ${duplicate.ownerUserId} has ${duplicate.count} ${duplicate.agent} accounts in workspace ${duplicate.workspaceId}. Remove all but one.`,
     );
-  /* Invariant: Set while Linear refuses the saved sign-in: when that sign-in was saved. */
-  let linearRefused: Promise<number | null> | null = null;
-  const needsReconnect = (error: unknown) => {
-    if (!linearNeedsReconnect(error)) return false;
-    if (linearRefused === null)
-      journalCaught(error, "index.startPaws.linear", null, "Linear needs reconnecting");
-    linearRefused ??= store.run(linearSignInSavedAtSteps).catch(() => null);
-    return true;
-  };
   const sourceEnv = integrationEnvironment(envSource);
-  const linearClient = async () => {
-    const install = await store.run(linearSignInInstallSteps);
-    return linearClientSettings(install?.config, sourceEnv);
-  };
-  const linearReconnect = async () => {
-    // Why: Another Paws process may have reconnected Linear since, and only the database shows it.
-    const refused = linearRefused;
-    if (refused !== null) {
-      const [before, now] = [await refused, await store.run(linearSignInSavedAtSteps)];
-      if (now !== null && now !== before && linearRefused === refused) linearRefused = null;
-    }
-    return linearRefused !== null;
-  };
-  const linearAuth = createLinearSignInAuth({
-    db: store,
-    secrets: linearSignInSecrets(paths.secretsDir),
-    env: sourceEnv,
-    now: Date.now,
-    isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
-    onReconnect: needsReconnect,
-  });
-  const linearRevoked = () => store.run(linearSignInRemovedSteps);
   const instance = await store.run((q) =>
     registerInstanceSteps(q, {
       role: runtime.role,
@@ -1288,34 +1228,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   });
   const webhooks = runtime.webhooks;
   let workspace: ReturnType<typeof startWorkspaceAccess> | undefined;
-  let members: ReturnType<typeof cacheLinearMemberships> | null = null;
-  let memberSync: ReturnType<typeof createWorkspaceMemberSync> | undefined;
-  const linearMembersChanged = async (event: AcceptedLinearEvent): Promise<boolean> => {
-    const membershipChange = members?.invalidate(event);
-    if (membershipChange) await memberSync?.enqueue(membershipChange);
-    const userChange = parseLinearUserChange(event);
-    if (!userChange) return false;
-    await store.transaction((q) =>
-      applyLinearUserChangeSteps(q, { ...userChange, now: Date.now() }),
-    );
-    return true;
-  };
-
-  const linearLedger = hasLinear
-    ? createLinearLedger({
-        countItem: async (itemId) => await countLinearRequest(store, itemId),
-        shared: linearBudgetStore(store, (await linearClient()).clientId ?? "linear"),
-      })
-    : null;
-  const linearConnection =
-    linearLedger &&
-    (await openLinearConnection({ auth: linearAuth, client: linearClient, ledger: linearLedger }));
-
   const vmSizeSettings = () => loadSettings(paths.home).vmSizes;
-  if (linearConnection) {
-    members = cacheLinearMemberships(linearConnection.memberships);
-    memberSync = createWorkspaceMemberSync(store, linearConnection.memberships);
-  }
   if (githubSignIn) {
     try {
       const secretsDir = paths.secretsDir;
@@ -1907,47 +1820,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           : undefined,
       );
     });
-  const verifyHootMember = async (
-    scope: LinearProjectScope,
-    principal: Pick<WorkspacePrincipal, "workspaceId" | "userId">,
-    signal: AbortSignal,
-  ) => {
-    if (!workspace || (await linearReconnect()) || (await linearRevoked())) return null;
-    const current = await workspace.access;
-    if (current.organizationId !== scope.organizationId) return null;
-    const load = () =>
-      store.run(function* (q) {
-        const row = yield* getWorkspaceSteps(q, principal.workspaceId);
-        return row?.organizationId === scope.organizationId
-          ? yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId)
-          : null;
-      });
-    const member = await load();
-    // Why: A Linear issue needs a Linear account, so a member who signed in with GitHub only is refused.
-    const linearUserId = member?.linearUserId ?? null;
-    if (
-      !member ||
-      linearUserId === null ||
-      !canAct({ id: linearUserId, teamId: scope.teamId, member }, "delegate").allowed
-    )
-      return null;
-    const identity = await linearConnection?.memberships.member(
-      scope.organizationId,
-      linearUserId,
-      signal,
-    );
-    if (identity?.organizationId !== scope.organizationId) return null;
-    const latest = await load();
-    return latest?.linearUserId === linearUserId &&
-      canAct({ id: linearUserId, teamId: scope.teamId, member: latest, identity }, "delegate")
-        .allowed
-      ? {
-          workspaceId: latest.workspaceId,
-          userId: latest.userId,
-          linearUserId,
-        }
-      : null;
-  };
   let jobLoop: JobLoop | null = null;
   const releases = gitHub?.releases(repositoryBinding) ?? (async () => null);
   const deployed = (mergeSha: string) => runningDeployIncludes(deployLag, mergeSha);
@@ -1988,16 +1860,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       stop: () => executionControls?.stopAs ?? null,
     }),
     closeIssue,
-    linearMembersChanged,
     releases,
     deployed,
     issueProviders: options?.issueProviders,
     issueSources: options?.issueSources,
     installedIssueSources: installedPlugins.issueSources,
     repositoryTracker: issueTracker,
-    githubSignIn: githubSignIn || local,
     linearMissing: !hasLinear,
-    linearPlugin: options?.linearPlugin,
+    linearPlugin: githubSignIn || local || options?.linearPlugin,
     linearWebhooks: true,
   });
   const extensions = createExtensions(store, paths.secretsDir, installedPlugins.extensions ?? []);
@@ -2016,7 +1886,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         )
       : undefined;
   await githubIssues?.start((id) => forWorkspace(id).stored("issue-provider:github-issues"));
-  if (components.web) await retireHootSignIns(store, paths.secretsDir);
   const webhookReceivers: WebhookReceivers = {
     ...(codeHost && codeHostEngine && gitHub && setupPages
       ? {
@@ -2101,15 +1970,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               config: hootConfig,
               secretsDir: paths.secretsDir,
               app: hootApp,
-              tracker: linearConnection?.hootIssues ?? null,
               store,
-              enabled: async () =>
-                hootConfig.linear === null ||
-                (hasLinear &&
-                  !!workspace &&
-                  !(await linearReconnect()) &&
-                  !(await linearRevoked())),
-              member: verifyHootMember,
             }),
           }
         : {}),
@@ -2256,7 +2117,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       probeCollection: (request, context) =>
         handleProbeCollectionRequest(request, { ...context, collection: probeCollection }),
       server: options?.server,
-      ...(linearLedger ? { linearUsage: async () => linearLedger.usage() } : {}),
       linearMissing: !hasLinear,
       riskApproval: async (itemId) => orchestrator?.riskDisplay(itemId) ?? null,
       riskSettingsChanged: () => orchestrator?.refreshRiskDisplaySettings(),
@@ -2464,7 +2324,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     await store.transaction((q) => liftCheckHoldsSteps(q, null, "Paws started", Date.now()));
   }
   let mergeParallel = { at: -Infinity, value: 1 };
-  const startedLinear = [
+  const startedOrchestrator = [
     ...startedServer,
     { name: "orchestrator", stop: () => orchestrator?.shutdown() },
   ];
@@ -2978,18 +2838,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       await maintainPglite(store, created.jobs, journal);
       await registerInfraCosts(store, created.jobs);
       await registerCostExport(store, created.jobs, paths.home, s3, exporter);
-      if (memberSync) {
-        const sync = memberSync;
-        created.jobs.register(WORKSPACE_MEMBER_SYNC_JOB, (job, context) =>
-          sync.run(job.payload, AbortSignal.any([context.signal, abort.signal])),
-        );
-        await enqueueJobOnce(store, {
-          queue: WORKSPACE_MEMBER_SYNC_JOB,
-          jobKey: WORKSPACE_MEMBER_SYNC_JOB,
-          recurringEveryMs: WORKSPACE_MEMBER_SYNC_EVERY_MS,
-          now: Date.now(),
-        });
-      }
       created.jobs.register(PROBE_COLLECT_JOB, async (job, context) => {
         await probeCollection.run(job.payload, AbortSignal.any([context.signal, abort.signal]));
       });
@@ -3016,7 +2864,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         }
       }
     },
-  }).catch((error: unknown) => startFailed(error, startedLinear));
+  }).catch((error: unknown) => startFailed(error, startedOrchestrator));
   jobLoop = loops.jobs;
 
   const hostMetrics = { recordDuration, setGauge };
@@ -3110,7 +2958,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         [
           [abortStage, issueVmStage, { name: "host", stop: () => host?.stop() }],
           [{ name: "metrics flush", stop: () => metricsFlush }],
-          startedLinear,
+          startedOrchestrator,
           [{ name: "job and outbox loops", stop: () => loops.stop() }],
         ],
         [instanceTimer, commandTimer, metricsTimer],

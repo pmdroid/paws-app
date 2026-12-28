@@ -5,9 +5,7 @@ import {
   contextTotal,
   workspaceContext,
 } from "./workspace-context";
-import { OVERVIEW_API_PATH, parseOverviewResponse, type StatusLinearBudget } from "../contract";
-import { esc, utcClock } from "./format";
-import { linearBudgetAlerts } from "./intake";
+import { esc } from "./format";
 import { routeHref } from "./route";
 import { hasLinearPlugin } from "./settings-pages";
 import {
@@ -84,7 +82,6 @@ const NAMES = [
   "http.request",
   "linear.call",
   "github.call",
-  "linear.rate_remaining",
   "github.rate_remaining",
   "github.rate_limit",
   "job.wait",
@@ -370,11 +367,10 @@ const lastGauge = (series: Series | undefined) =>
 
 function tightestBudget(
   data: Data,
-  service: string,
   stepMs: number,
 ): (RateBudget & { current: boolean; reported: number }) | null {
-  const limits = named(data, `${service}.rate_limit`);
-  const budgets = named(data, `${service}.rate_remaining`).flatMap((entry): RateBudget[] => {
+  const limits = named(data, "github.rate_limit");
+  const budgets = named(data, "github.rate_remaining").flatMap((entry): RateBudget[] => {
     const last = lastGauge(entry);
     if (!last) return [];
     const limit = limits.find(
@@ -417,45 +413,10 @@ type View = {
   error: string | null;
   repository?: string | null;
   repositories?: string[];
-  /* Invariant: Null when Paws has no Linear budget, undefined until it was read. */
-  linearBudget?: StatusLinearBudget | null;
-  budgetFailed?: boolean;
 };
 
-function linearBudgetRow(view: View, stepMs: number): string {
-  const { data, linearBudget: budget } = view;
-  const known =
-    budget?.requestsRemaining == null
-      ? ""
-      : budgetBar("This hour", budget.requestsRemaining, budget.requestsLimit);
-  const alerts = linearBudgetAlerts(budget, Date.now());
-  const state = alerts.holdUntil
-    ? settingsStatus("attention", `On hold until ${utcClock(alerts.holdUntil)} UTC`)
-    : `${alerts.low ? settingsStatus("attention", "Running low") : ""}<p class="ds-hint">No hold active</p>`;
-  const measured = !known && data ? tightestBudget(data, "linear", stepMs) : null;
-  const body =
-    known || alerts.holdUntil
-      ? known + state
-      : measured
-        ? budgetBar(seenLabel(measured, data!), measured.left, measured.limit)
-        : quiet(
-            view.budgetFailed
-              ? "The Linear budget could not be read. Reload to try again."
-              : budget === undefined
-                ? "Loading…"
-                : "Shown once Paws has called Linear.",
-          );
-  return `<div data-perf-budget="linear">${settingsRow(
-    {
-      label: "Linear request budget",
-      hint: "Requests left this hour. Overview alerts only when it is low or on hold.",
-    },
-    body,
-  )}</div>`;
-}
-
 function githubBudgetRow(data: Data, stepMs: number): string {
-  const budget = tightestBudget(data, "github", stepMs);
+  const budget = tightestBudget(data, stepMs);
   return `<div data-perf-budget="github">${settingsRow(
     { label: "GitHub rate limit" },
     budget
@@ -755,14 +716,8 @@ const page = (html: string) => `<div class="settings-perf">${html}</div>`;
 export function renderPerformance(view: View): string {
   const { data } = view;
   const stepMs = PERFORMANCE_RANGES[view.range].step === "minute" ? 60_000 : HOUR_MS;
-  const services = (rows: string) =>
-    hasLinearPlugin()
-      ? group("services", "Linear, GitHub and the dashboard", linearBudgetRow(view, stepMs) + rows)
-      : rows && group("services", "GitHub and the dashboard", rows);
   if (view.error)
-    return page(
-      `<p class="settings-message err" role="alert">${esc(view.error)}</p>${services("")}`,
-    );
+    return page(`<p class="settings-message err" role="alert">${esc(view.error)}</p>`);
   if (!data) return view.loading ? '<p class="settings-empty" role="status">Loading…</p>' : "";
 
   const missing: string[] = [];
@@ -785,7 +740,7 @@ export function renderPerformance(view: View): string {
   const unavailable = (row: string) => `<div data-perf-unavailable>${row}</div>`;
   return page(
     [
-      services(githubBudgetRow(data, stepMs)),
+      group("services", "GitHub", githubBudgetRow(data, stepMs)),
       group(
         "work",
         "Where an issue's time goes",
@@ -827,9 +782,6 @@ export function createPerformance() {
   let loading = false;
   let error: string | null = null;
   let generation = 0;
-  let budgetGeneration = 0;
-  let linearBudget: StatusLinearBudget | null | undefined;
-  let budgetFailed = false;
   let repository: string | null = null;
   const known = new Set<string>();
 
@@ -840,7 +792,7 @@ export function createPerformance() {
       const cpu = timeline(named(data, "process.cpu_percent"), (p) => p.gauge).at(-1)?.v;
       const lag = timeline(named(data, "process.event_loop_lag"), (p) => p.p95).at(-1)?.v;
       const queue = latestGauge(named(data, "job.depth"), data, step);
-      const budget = tightestBudget(data, "github", step);
+      const budget = tightestBudget(data, step);
       const system = contextFacts([
         ["Process CPU", cpu == null ? "—" : percent(cpu)],
         ["Event loop p95", lag == null ? "—" : formatMs(lag)],
@@ -864,7 +816,6 @@ export function createPerformance() {
       renderPerformance({
         ...{ range, data, loading, error, repository },
         repositories: [...known],
-        ...{ linearBudget, budgetFailed },
       }),
     );
   };
@@ -876,14 +827,6 @@ export function createPerformance() {
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error ?? `Request failed (${response.status}).`);
     return body as T;
-  };
-  const loadBudget = async (started: number) => {
-    const body = await get<unknown>(OVERVIEW_API_PATH).catch(() => null);
-    if (started !== budgetGeneration) return;
-    const parsed = body === null ? null : parseOverviewResponse(body);
-    if (parsed?.ok) linearBudget = parsed.response.linearBudget;
-    else budgetFailed = true;
-    paint();
   };
   const load = async () => {
     if (!engine) return;
@@ -956,18 +899,13 @@ export function createPerformance() {
       actions = document.querySelector("#settings-head-actions");
       engine = nextEngine;
       data = null;
-      linearBudget = undefined;
-      budgetFailed = false;
       generation++;
-      const started = ++budgetGeneration;
       repository = new URL(window.location.href).searchParams.get("repository") || null;
       root.addEventListener("click", pickRow);
       actions?.addEventListener("click", pickRange);
       root.addEventListener("change", change);
-      if (engine) {
-        void load();
-        void loadBudget(started);
-      } else paint();
+      if (engine) void load();
+      else paint();
     },
   };
 }
