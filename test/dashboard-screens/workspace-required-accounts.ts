@@ -14,7 +14,7 @@ const payer = {
 const screens = [
   {
     name: "workspace-required-accounts",
-    path: "/workspace/required-accounts",
+    path: "/workspace/agent-accounts",
     widths: [1440, 390],
     ready: "#work-payer-settings fieldset, [data-readiness] table",
     api: {

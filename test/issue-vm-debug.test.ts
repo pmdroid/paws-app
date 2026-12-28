@@ -266,6 +266,8 @@ test("debug preflight uses an authenticated, exact scoped Linear read and report
     );
     expect((await get()).status).toBe(401);
     expect((await get(fixture.cookie)).status).toBe(403);
+    const asMember = { cookie: fixture.cookie, "x-paws-csrf": fixture.csrfToken };
+    expect((await post({ identifier: "PAS-1" }, asMember)).status).toBe(403);
     workspaceId = "another-workspace";
     expect((await get(fixture.adminCookie)).status).toBe(404);
     workspaceId = "workspace";

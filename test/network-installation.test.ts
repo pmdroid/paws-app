@@ -4,16 +4,13 @@ import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { startPaws } from "../src/index";
-import { readTailscaleAuthKey, tailscaleAuthKeyPath } from "../src/config";
-import { writeSecretFile } from "../src/credentials";
 import { putVmProviderCheckSteps, vmProviderCheckSteps } from "../src/db";
 import { networkFor } from "../src/network";
 
-test("a legacy key moves once into the installed network and an explicit switch back to Direct survives restart", async () => {
+test("a saved key and network take effect after a restart and an explicit switch back to Direct survives restart", async () => {
   const home = await migratedHome();
-  const legacy = "tskey-auth-synthetic-fixture";
+  const key = "tskey-auth-synthetic-fixture";
   try {
-    writeSecretFile(tailscaleAuthKeyPath(home), legacy);
     const restart = async () => {
       const instance = await startPaws(localEnv(home));
       const { request } = await openLocalPaws(instance.server);
@@ -35,11 +32,24 @@ test("a legacy key moves once into the installed network and an explicit switch 
         body: JSON.stringify({ tailscale: "tskey-auth-synthetic" }),
       });
       expect(refused.status).toBe(400);
-      expect(readTailscaleAuthKey(home)).toBe(legacy);
     } finally {
       await plain.instance.stop();
     }
     await withHomeStore(home, (db) => installPackagedPlugin(db, "tailscale"));
+    const chosen = await restart();
+    try {
+      const send = (method: string, path: string, body: unknown) =>
+        chosen.request("/api/settings/" + path, {
+          method,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      const credential = { id: "network:tailscale", slot: "credential", version: 0, secret: key };
+      expect((await send("POST", "plugins", credential)).status).toBe(200);
+      expect((await send("PUT", "vm-providers", { network: "tailscale" })).status).toBe(200);
+    } finally {
+      await chosen.instance.stop();
+    }
     const { instance, request, status } = await restart();
     try {
       expect(status.network).toMatchObject({
@@ -47,14 +57,13 @@ test("a legacy key moves once into the installed network and an explicit switch 
         settings: { direct: { private: [], preview_host: null } },
         choices: ["direct", "tailscale"],
       });
-      expect(readTailscaleAuthKey(home)).toBeNull();
       expect(await networkFor(instance.store)?.plugin?.join?.configured()).toBe(true);
       const entries = (
         (await (await request("/api/settings/plugins")).json()) as {
           entries: { id: string; revision: number }[];
         }
       ).entries;
-      expect(JSON.stringify(entries)).not.toContain(legacy);
+      expect(JSON.stringify(entries)).not.toContain(key);
       const entry = entries.find((e: { id: string }) => e.id === "network:tailscale")!;
       expect(entry).toMatchObject({
         scope: "installation",

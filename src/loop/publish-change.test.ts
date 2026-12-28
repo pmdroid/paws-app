@@ -7,7 +7,6 @@ import {
   type HostAnswer,
   type OpenChangeResult,
 } from "../plugins";
-import { PullRequestWithheldError } from "./publication";
 import {
   ForeignPullError,
   publishChange,
@@ -323,16 +322,6 @@ describe("a host that doesn't open it", () => {
     await expect(
       failing({ outcome: "head_moved", head: MERGE }).publish({ expected: OLD }),
     ).rejects.toBeInstanceOf(BranchMovedError);
-  });
-
-  test("a withheld text names the open pull request when there is one", async () => {
-    const withheld = async (): Promise<never> => {
-      throw new PullRequestWithheldError(null);
-    };
-    const { add, publish } = fixture({}, { open: withheld });
-    expect(await publish()).toEqual({ outcome: "withheld", number: null });
-    add();
-    expect(await publish()).toEqual({ outcome: "withheld", number: 1 });
   });
 });
 

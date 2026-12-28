@@ -298,8 +298,7 @@ export function webhookEnvelopeForOrigin(event: WebhookEnvelope, origin: string)
     ...event,
     data: {
       ...event.data,
-      // Invariant: Events queued before the item fields existed name no item page.
-      ...(event.data.item_url === undefined ? {} : { item_url: full(event.data.item_url) }),
+      item_url: full(event.data.item_url),
       ...(event.data.answer_url === undefined ? {} : { answer_url: full(event.data.answer_url) }),
       url: full(event.data.url),
     },

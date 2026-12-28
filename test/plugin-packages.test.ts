@@ -74,6 +74,22 @@ describe("plugin packages", () => {
     expect(read(folder, "dist/paws-plugin.json")).toBe(first);
   });
 
+  test("a package says which settings it has, so its page needs no running plugin", async () => {
+    const folder = sample();
+    writeFileSync(
+      join(folder, "src/index.ts"),
+      `const settings = { schemaVersion: 1, scope: "workspace", schema: { type: "object", properties: { folder: { type: "string", title: "Folder" } }, additionalProperties: false }, defaults: { folder: "costs" }, repoOverrideKeys: [], secrets: [] };
+export default () => ({ costs: { extension: "csv", export() {} }, definition: { kind: "exporter", name: "files", apiVersion: 1, implementationVersion: "1.2.0", needs: [], settings } });`,
+    );
+    expect(await paws("build", folder)).toMatchObject({ code: 0 });
+    expect(JSON.parse(read(folder, "dist/paws-plugin.json"))).toMatchObject({
+      settings: {
+        defaults: { folder: "costs" },
+        schema: { properties: { folder: { title: "Folder" } } },
+      },
+    });
+  });
+
   test("a package carries the licenses of the libraries it bundles", async () => {
     const folder = sample();
     const entry = `export default () => ({ costs: { extension: "csv", export() {} }, definition: { kind: "exporter", name: "colors", apiVersion: 1, implementationVersion: "1.2.0", needs: [] } });`;

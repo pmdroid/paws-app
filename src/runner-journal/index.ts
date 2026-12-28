@@ -3,7 +3,20 @@ import { ulid } from "../core";
 import { chmodSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { Changes } from "bun:sqlite";
-import { and, eq, gt, gte, inArray, isNull, lt, ne, notExists, notInArray, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  notExists,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { z } from "zod";
@@ -16,7 +29,6 @@ import {
   RunnerActivitySchema,
   RunnerPermissionSchema,
   RunnerCommandSchema,
-  StoredRunnerCommandSchema,
   RunnerEventSchema,
   RunnerPreviewReviewSchema,
   RunnerTestPermitEventSchema,
@@ -26,7 +38,6 @@ import {
   RunnerRememberOperationsSchema,
   RunnerRepositoryNameSchema,
   RunnerResultSchema,
-  StoredRunnerResultSchema,
   type RunnerResult,
   type RunnerCommand,
   withoutJournalTime,
@@ -69,7 +80,6 @@ const question = z.strictObject({
 const policyRequest = z.strictObject({
   type: z.literal("closeout_policy"),
   requestId: z.uuid(),
-  includeRulecheckMode: z.literal(true).optional(),
   offset: z
     .number()
     .int()
@@ -195,22 +205,12 @@ export function openExecutionJournal(root: string) {
   ddl(db);
   const orm = drizzle(db);
   const store = sqliteDb(db);
-  /* Why: A question, plan or file job from before Paws only made code changes cannot go on, and its
-   * result has no reader. Paws still hears that it stopped.
-   */
-  const task = eq(sql`json_extract(${execution.payload},'$.type')`, "task");
+  // Why: Work this runner cannot read cannot go on or be delivered. Paws still hears that it stopped.
+  const unreadable = unreadableExecutions();
   orm
     .update(resultDelivery)
     .set({ accepted: 1 })
-    .where(
-      and(
-        eq(resultDelivery.accepted, 0),
-        inArray(
-          resultDelivery.executionId,
-          orm.select({ id: execution.id }).from(execution).where(task),
-        ),
-      ),
-    )
+    .where(inArray(resultDelivery.executionId, unreadable))
     .run();
   // Invariant: Recover a crash between recording Paws's decision and changing the execution phase.
   orm
@@ -234,13 +234,40 @@ export function openExecutionJournal(root: string) {
   orm
     .update(execution)
     .set({ phase: "interrupted" })
-    .where(and(notInArray(execution.phase, TERMINAL_PHASES), task))
+    .where(and(notInArray(execution.phase, TERMINAL_PHASES), inArray(execution.id, unreadable)))
     .run();
+  function unreadableExecutions(): string[] {
+    const undelivered = orm
+      .select({ id: resultDelivery.executionId, payload: resultDelivery.payload })
+      .from(resultDelivery)
+      .where(inArray(resultDelivery.accepted, [0, 3]))
+      .all();
+    const results = undelivered
+      .filter(({ payload }) => !RunnerResultSchema.safeParse(JSON.parse(payload)).success)
+      .map(({ id }) => id);
+    const open = orm
+      .select({ id: execution.id, payload: execution.payload })
+      .from(execution)
+      .where(
+        or(
+          notInArray(execution.phase, TERMINAL_PHASES),
+          inArray(
+            execution.id,
+            undelivered.map(({ id }) => id),
+          ),
+        ),
+      )
+      .all();
+    const commands = open
+      .filter(({ payload }) => !RunnerCommandSchema.safeParse(JSON.parse(payload)).success)
+      .map(({ id }) => id);
+    return [...new Set([...results, ...commands])];
+  }
   const unterminated = notExists(
     orm.select(one).from(termination).where(eq(termination.commandId, execution.commandId)),
   );
   function parseExecution(row: { id: string; payload: string; phase: string }) {
-    const command = StoredRunnerCommandSchema.parse(JSON.parse(row.payload));
+    const command = RunnerCommandSchema.parse(JSON.parse(row.payload));
     if (command.type !== "run" && command.type !== "review" && command.type !== "checks")
       throw new Error("Invalid persisted work command");
     return { id: row.id, command, phase: row.phase } satisfies Execution;
@@ -276,7 +303,7 @@ export function openExecutionJournal(root: string) {
       .get();
     return (
       row && {
-        result: StoredRunnerResultSchema.parse(JSON.parse(row.payload)),
+        result: RunnerResultSchema.parse(JSON.parse(row.payload)),
         ...(row.publishedSha === null ? {} : { publishedSha: row.publishedSha }),
         ...(row.refused === null ? {} : { refused: row.refused }),
         ...(row.handOver === null
@@ -455,7 +482,7 @@ export function openExecutionJournal(root: string) {
         .all()
         .map(({ payload, ...row }) => ({
           ...row,
-          result: StoredRunnerResultSchema.parse(JSON.parse(payload)),
+          result: RunnerResultSchema.parse(JSON.parse(payload)),
         }));
     },
     saveResult(id: string, result: RunnerResult, failure = false) {
@@ -533,7 +560,7 @@ export function openExecutionJournal(root: string) {
         .get();
       return (
         row && {
-          result: StoredRunnerResultSchema.parse(JSON.parse(row.payload)),
+          result: RunnerResultSchema.parse(JSON.parse(row.payload)),
           failure: Boolean(row.failure),
         }
       );
@@ -726,7 +753,6 @@ export function openExecutionJournal(root: string) {
           } else if (policy.success) {
             event = {
               type: "closeout_policy",
-              ...(policy.data.includeRulecheckMode ? { includeRulecheckMode: true } : {}),
               ...(policy.data.offset === undefined ? {} : { offset: policy.data.offset }),
               ...(policy.data.hash === undefined ? {} : { hash: policy.data.hash }),
             };

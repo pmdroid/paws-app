@@ -9,7 +9,6 @@ import { readIssueTimeCost } from "./time-cost-reads";
 import { issueCheckLogPath } from "../contract";
 import { journalCaught } from "../journal";
 
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
   CiRerun,
@@ -69,7 +68,6 @@ import {
   getRiskFixSteps,
   getRunSteps,
   listTaskMergeSettingsSteps,
-  savedWithoutCodeSteps,
   itemRepositoryNamesSteps,
   listWorkItemRepositoriesSteps,
   listConfirmedRemoteMergesSteps,
@@ -1312,8 +1310,7 @@ async function readIssueScope(
   const storedRuns = new Map<string, StoredRun[]>();
   for (const run of listedRuns)
     storedRuns.set(run.itemId, [...(storedRuns.get(run.itemId) ?? []), run]);
-  const pawsHome = issuesOnly ? undefined : (options.pawsHome ?? env.PAWS_HOME);
-  const runs = await runsFor(records, storedRuns, rows, generatedAt, store, pawsHome);
+  const runs = await runsFor(records, storedRuns, rows, generatedAt, store);
   const queue = new Map((await listQueuePositions(store)).map((entry) => [entry.itemId, entry]));
   const queues = await store.run((q) => listMergeQueuesSteps(q));
   const merging = mergePlaces(queues, visible);
@@ -1719,7 +1716,6 @@ function* itemReadsSteps(
     ),
     edges,
     items: itemsByRef,
-    withoutCode: yield* savedWithoutCodeSteps(q, blockers),
     merges: yield* listConfirmedMergeShasSteps(q, blockers),
     events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
     reruns: yield* listCiRerunsForItemsSteps(q, ids),
@@ -2156,7 +2152,6 @@ async function runsFor(
   rows: readonly OutboxRow[],
   generatedAt: string,
   store: Db,
-  pawsHome: string | undefined,
 ): Promise<StatusRun[]> {
   const byItem = new Map(records.map((record) => [record.id, record]));
   const activityRows = indexActivityRows(rows);
@@ -2204,7 +2199,7 @@ async function runsFor(
     const paused = record.currentRunId === current.id ? reads.pauses.get(current.id) : undefined;
     const pause = paused === undefined ? null : usagePauseOf(reads, paused, generatedAt);
     const setup = reads.setups.get(current.id) ?? null;
-    const reviewer = runReviewer(reads, pawsHome, current.id, reads.profiles.get(current.id));
+    const reviewer = runReviewer(reads, reads.profiles.get(current.id));
     const runner = reads.runners.get(current.id) ?? null;
     const route = runRoute(
       reads,
@@ -2313,27 +2308,10 @@ export function usagePauseOf(
   return { agent: reads.agentName(pause.agent), resumeAt: iso(pause.resumeAt, generatedAt) };
 }
 
-function runReviewer(
-  reads: AgentNames,
-  pawsHome: string | undefined,
-  runId: string,
-  stored: unknown,
-): string {
-  const named = (snapshot: unknown) => {
-    const reviewer = (snapshot as { profiles?: { reviewer?: { agent?: unknown } } } | null)
-      ?.profiles?.reviewer?.agent;
-    return isAgentId(reviewer) ? reads.agentName(reviewer) : "Unknown";
-  };
-  if (stored !== undefined) return named(stored);
-  if (!pawsHome || !/^[A-Za-z0-9_-]+$/.test(runId)) return "Unknown";
-  try {
-    return named(
-      JSON.parse(readFileSync(join(pawsHome, "runs", runId, "agent-profile.json"), "utf8")),
-    );
-  } catch (caughtError1) {
-    journalCaught(caughtError1, "provider.runReviewer.parse", null);
-    return "Unknown";
-  }
+function runReviewer(reads: AgentNames, stored: unknown): string {
+  const reviewer = (stored as { profiles?: { reviewer?: { agent?: unknown } } } | null | undefined)
+    ?.profiles?.reviewer?.agent;
+  return isAgentId(reviewer) ? reads.agentName(reviewer) : "Unknown";
 }
 
 async function blockedBy(
@@ -2363,26 +2341,23 @@ async function blockedBy(
 }
 
 async function blockerSatisfied(store: Db, blocker: WorkItemRecord): Promise<boolean> {
-  const saved = await store.run((q) => savedWithoutCodeSteps(q, [blocker.id]));
   const merge = await store.run((q) => getConfirmedRemoteMergeSteps(q, blocker.id));
   return isBlockerSatisfied({
     ...blocker,
-    withoutCode: saved.has(blocker.id),
     mergeSha: merge?.mergeSha ?? null,
   });
 }
 
 export function blockersFrom(
-  reads: Pick<ItemReads, "edges" | "items" | "withoutCode" | "merges">,
+  reads: Pick<ItemReads, "edges" | "items" | "merges">,
   record: WorkItemRecord,
 ): string[] {
   const ids: string[] = [];
   for (const ref of dependencyRefs(record).flatMap((own) => reads.edges.get(own) ?? [])) {
     const blocker = reads.items.get(ref);
     if (blocker === undefined) continue;
-    const withoutCode = reads.withoutCode.has(blocker.id);
     const mergeSha = reads.merges.get(blocker.id) ?? null;
-    if (isBlockerSatisfied({ ...blocker, withoutCode, mergeSha })) continue;
+    if (isBlockerSatisfied({ ...blocker, mergeSha })) continue;
     const id = publicId(blocker);
     if (!ids.includes(id)) ids.push(id);
   }
@@ -2728,7 +2703,6 @@ const PAWS_ANSWER_KINDS: ReadonlySet<string> = new Set([
   "time-limit",
   "closeout-help",
   "ci-help",
-  "plan-approval",
   "split",
   "push-outage",
   "policy-outage",

@@ -74,18 +74,18 @@ test("doctor reports the local prerequisites and skips webhook checks", () => {
 
 test("doctor reports where secrets are read from and fails when the key does not decrypt them", () => {
   const ready = probe(true);
-  ready.facts.secrets = { where: "the database secret table", count: 3, failed: [] };
+  ready.facts.secrets = { count: 3, failed: [] };
   expect(doctorChecks(ready).find((item) => item.name === "secrets")).toMatchObject({
     ok: true,
     detail: expect.stringContaining("3 read from the database secret table"),
   });
-  ready.facts.secrets.failed = ["github-app.pem"];
+  ready.facts.secrets.failed = ["github-browser-app.json"];
   expect(doctorChecks(ready).find((item) => item.name === "secrets")).toMatchObject({
     ok: false,
-    detail: expect.stringContaining("does not decrypt github-app.pem"),
+    detail: expect.stringContaining("does not decrypt github-browser-app.json"),
     fix: "Set PAWS_SECRET_KEY to the base64 of the .envelope-key these secrets were written with.",
   });
-  ready.facts.secrets.failed = ["linear-oauth.json.pre-reset-x", "github-app.pem"];
+  ready.facts.secrets.failed = ["linear-oauth.json.pre-reset-x", "github-browser-app.json"];
   expect(doctorChecks(ready).find((item) => item.name === "secrets")).not.toHaveProperty("note");
   ready.facts.secrets.failed = ["linear-oauth.json.pre-reset-x"];
   const stray = doctorChecks(ready).find((item) => item.name === "secrets");
@@ -98,22 +98,6 @@ test("doctor reports where secrets are read from and fails when the key does not
     fix: "Remove them: they aren't used.",
   });
   expect(formatDoctor([stray!])).toContain("note secrets:");
-});
-
-test("doctor warns about secret files still on disk and names the retired copies", () => {
-  const ready = probe(true);
-  ready.facts.secrets = { where: "the database secret table", count: 3, failed: [] };
-  expect(doctorChecks(ready).some((item) => item.name.startsWith("secret-files"))).toBe(false);
-  ready.facts.secrets.files = { kept: 2, retired: [".retired-20261128T101500Z"] };
-  const checks = doctorChecks(ready);
-  expect(checks.find((item) => item.name === "secret-files")).toMatchObject({
-    ok: false,
-    detail: "2 secret files still on disk besides the table",
-  });
-  expect(checks.find((item) => item.name === "secret-files-retired")).toMatchObject({
-    note: true,
-    detail: expect.stringContaining("retired copies in .retired-20261128T101500Z are still usable"),
-  });
 });
 
 test("doctor has no settings-overrides check", () => {
@@ -560,7 +544,7 @@ test("an empty local Paws passes, and a broken one still fails", () => {
   expect(names({ workspace: undefined })).toEqual(["workspace"]);
   expect(names({ configError: "settings can't be read" })).not.toEqual([]);
   expect(checks({}).find((item) => item.name === "linear")?.detail).toContain(
-    "Settings › Integrations",
+    "Workspace › Integrations",
   );
   const connected = [{ name: "linear", ok: true, detail: "connected" }];
   expect(withSourceChecks(checks({}), connected).filter((item) => item.name === "linear")).toEqual(

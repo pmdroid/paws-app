@@ -1,7 +1,8 @@
 import { journalCaught } from "../journal";
 import {
   isUserSettingsPage,
-  isWorkspacePage,
+  workspacePageAddress,
+  workspacePageAt,
   type UserSettingsPage,
   type WorkspacePage,
 } from "./settings-pages";
@@ -66,12 +67,13 @@ export function matchRoute(path: string): Route | null {
     case "notebooks":
       return { view: "notebooks" };
     case "settings":
-      if (id === "findings") return { view: "findings" };
       return isUserSettingsPage(id) ? { view: "settings", page: id } : { view: "settings" };
-    case "workspace":
+    case "workspace": {
       if (id === "plugins" && parts.length === 4)
         return { view: "workspace", page: id, plugin: `${parts[2]}:${parts[3]}` };
-      return isWorkspacePage(id) ? { view: "workspace", page: id } : { view: "workspace" };
+      const page = workspacePageAt(id);
+      return page ? { view: "workspace", page } : { view: "workspace" };
+    }
     default:
       return null;
   }
@@ -81,8 +83,9 @@ export function routePath(route: Route): string {
   if (route.view === "overview") return "/";
   if (route.view === "workspace" && route.plugin)
     return `/workspace/plugins/${route.plugin.split(":").map(encodeURIComponent).join("/")}`;
-  if (route.view === "settings" || route.view === "workspace")
-    return route.page ? `/${route.view}/${route.page}` : `/${route.view}`;
+  if (route.view === "workspace")
+    return route.page ? `/workspace/${workspacePageAddress(route.page)}` : "/workspace";
+  if (route.view === "settings") return route.page ? `/settings/${route.page}` : "/settings";
   if (route.view === "mergeQueue") return "/merge-queue";
   if (route.view === "costs") return "/costs";
   if (route.view === "findings") return "/findings";

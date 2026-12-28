@@ -1,6 +1,6 @@
 # Connect an MCP client
 
-Paws serves an MCP endpoint at `/mcp` on your configured HTTPS address. A client such as Claude Code connects with OAuth: you sign in to Paws in the browser, choose what the client may do and for how long, and Paws gives it a short-lived token. You can disconnect a client any time under Account › MCP connections.
+Paws serves an MCP endpoint at `/mcp` on your configured HTTPS address. A client such as Claude Code connects with OAuth: you sign in to Paws in the browser, choose what the client may do and for how long, and Paws gives it a short-lived token. You can disconnect a client any time under Settings › Connections › MCP connections.
 
 A connection sees only the work you can see, narrowed to the repositories you picked when you connected it. An admin's connection sees no more than the admin's own view.
 

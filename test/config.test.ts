@@ -5,7 +5,6 @@ import {
   databaseUrlOf,
   emptyConfigFile,
   ensureLayout,
-  integrationEnvironment,
   loadSettings,
   loadEnv,
   loadRuntime,
@@ -19,33 +18,6 @@ import { DEFAULT_MAX_AWAKE_MS } from "../src/core";
 import { tempHome } from "./helpers";
 
 describe("config", () => {
-  test("older plugins never receive the retired App environment settings", () => {
-    const env = {
-      LINEAR_CLIENT_ID: "old-id",
-      LINEAR_CLIENT_SECRET: "old-secret",
-      LINEAR_WEBHOOK_SECRET: "old-hook",
-      GITHUB_APP_ID: "12",
-      PAWS_GITHUB_CLIENT_ID: "app-id",
-      PAWS_GITHUB_CLIENT_SECRET: "secret",
-      GITHUB_APP_PRIVATE_KEY_PATH: "path",
-      GITHUB_WEBHOOK_SECRET: "old",
-      GITHUB_APP_INSTALLATION_ID: "45",
-      PAWS_WEBHOOKS: "1",
-      LINEAR_TEAM: "team",
-    };
-    expect(integrationEnvironment(env)).toEqual({ PAWS_WEBHOOKS: "1", LINEAR_TEAM: "team" });
-    expect(env.LINEAR_CLIENT_ID).toBe("old-id");
-  });
-  test("a saved Closeout policy root is ignored", () => {
-    const MERGE = '[merge]\nmain_moved = "closeout"\n';
-    const paths = pawsPaths(tempHome());
-    ensureLayout(paths);
-    useMemorySettings(
-      paths.home,
-      `[closeout]\nprojects = { "acme/one" = { policy_root = "policies/one" } }\n\n${MERGE}`,
-    );
-    expect(loadSettings(paths.home)).toEqual(parseConfigToml(MERGE));
-  });
   test("defaults to localhost and ~/.paws", () => {
     const env = loadEnv({});
     expect(env.host).toBe("127.0.0.1");
@@ -206,9 +178,9 @@ describe("config", () => {
   });
 
   test("an [update] section is an unknown section", () => {
-    expect(() =>
-      parseConfigToml('[agents]\nimplementer = "codex"\n\n[update]\nautomatic = false\n'),
-    ).toThrow("Saved settings have an unknown section: update");
+    expect(() => parseConfigToml("[update]\nautomatic = false\n")).toThrow(
+      "Saved settings have an unknown section: update",
+    );
   });
 
   test("an agent without settings of its own is an unknown section", () => {

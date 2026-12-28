@@ -40,7 +40,7 @@ export function initializeGitHubRepositorySetup(
   const accessHint = `Select the repositories Paws can work on.${localOwner ? "" : " Every member can start work on every repository you choose."}`;
   // Why: A local Paws has no sign-in page. Opening its dashboard again gives the owner a session.
   const [signInPath, signInLabel] = localOwner
-    ? [`${DASHBOARD_PATH}/settings/integrations`, "Open this page again"]
+    ? [`${DASHBOARD_PATH}/workspace/integrations`, "Open this page again"]
     : ["/auth/github", "Sign in again"];
   const section = document.createElement("section");
   section.id = "workspace-github-integration";
@@ -288,7 +288,7 @@ export function initializeGitHubRepositorySetup(
         `<form>${permissions}${account}${settingsRow(
           {
             label: "Repositories",
-            hint: accessHint + " A workspace helper key enables automatic repository summaries.",
+            hint: accessHint + " Background helpers write a summary of each repository.",
           },
           `${choices}<div data-unavailable role="status" hidden></div><div class="settings-buttons"><button class="btn primary" type="submit">Save repository access</button><span class="settings-unit" data-selection role="status"></span></div><div data-save-result role="status" hidden></div>`,
         )}</form>`,

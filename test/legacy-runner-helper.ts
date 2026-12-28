@@ -22,9 +22,7 @@ export async function legacyHelper(
     const expiresAt = issuedAt + runnerHelperLifetime(purpose);
     const row = { id, runnerId, workspaceId, sessionId, sessionGeneration: 0, purpose, expiresAt };
     const command = { ...row, type: "helper" as const, profile, prompt: "Old request", issuedAt };
-    const envelope = JSON.stringify({
-      payload: Buffer.from(JSON.stringify(command)).toString("base64url"),
-    });
+    const envelope = JSON.stringify({ payload: command });
     yield* insertRunnerHelperSteps(q, { ...row, runnerFence: fence, envelope });
     return command;
   });

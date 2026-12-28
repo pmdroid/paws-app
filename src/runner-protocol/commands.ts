@@ -1,6 +1,5 @@
 import { RUNNER_ARTIFACT_LIMITS } from "./artifacts";
 import { z } from "zod";
-import { storedCommitBot, storedCommitPolicy } from "../core";
 import { PLUGIN_AGENT_LIMIT, RunnerAgentIdSchema } from "./agents";
 import { ProviderLaunchRefSchema, RunnerAccountSchema } from "./accounts";
 import { RUN_SECRET_MIME, RunnerInputFilesSchema, RunnerPromptContextSchema } from "./inputs";
@@ -624,36 +623,6 @@ export const RunnerCommandSchema = z
       command.repositories === undefined,
     { path: ["repositories"], message: "only consult carries repositories" },
   );
-
-/* Why: Paws and runners keep commands from before runners read code through Paws, and reviews
- * from before the reviewer fallback was removed. */
-export const StoredRunnerCommandSchema = z.preprocess(currentCommand, RunnerCommandSchema);
-
-const StoredRepositorySchema = z.object({ owner, repo, remoteUrl: z.string() }).loose();
-const StoredBotSchema = z.strictObject({ appId: z.string(), login: z.string(), id: z.number() });
-const StoredPolicySchema = z.object({
-  bot: StoredBotSchema,
-  credit: RunnerCommitBotSchema.extend({ id: z.number() }).nullable(),
-});
-
-function currentCommand(value: unknown): unknown {
-  if (typeof value !== "object" || value === null) return value;
-  const command: Record<string, unknown> = { ...value };
-  if (command.type === "review") delete command.fallback;
-  const repository = StoredRepositorySchema.safeParse(command.repository);
-  if (repository.success) {
-    const { owner: first, repo: second, remoteUrl: _host, ...rest } = repository.data;
-    const name = `${first}/${second}`;
-    command.repository = command.type === "rebase" ? name : { id: name, ...rest };
-  }
-  for (const key of ["bot", "checkpointBot"]) {
-    const bot = StoredBotSchema.safeParse(command[key]);
-    if (bot.success) command[key] = storedCommitBot(bot.data);
-  }
-  const policy = StoredPolicySchema.safeParse(command.commitPolicy);
-  if (policy.success) command.commitPolicy = storedCommitPolicy(policy.data);
-  return command;
-}
 
 type HelperPurpose =
   | "classify"

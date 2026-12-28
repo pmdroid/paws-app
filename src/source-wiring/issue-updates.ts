@@ -20,8 +20,6 @@ export function issueUpdateDeliverer(options: {
 }) {
   return async (row: OutboxRow, context: OutboxDeliveryContext): Promise<void> => {
     const { itemId, instance, externalId, update } = row.payload as IssueSourceDelivery;
-    // Invariant: Legacy filing rows refer to items already saved in Paws. Retire them without contacting a plugin.
-    if (update.kind === "follow_ups") return;
     const provider = options.provider(instance);
     if (provider === undefined && (await options.awaitsPlugin(itemId)))
       throw new OutboxWait("The plugin of the issue's source isn't running.", PLUGIN_RETRY_MS);

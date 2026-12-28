@@ -4,6 +4,7 @@ import { pawsPaths } from "../config";
 import { openSecret, sealSecret } from "../credentials";
 import {
   auditWorkspaceAccess,
+  listPluginAuditSteps,
   releaseNetworkIssueVmHoldsSteps,
   deleteVmProviderCheckSteps,
   PluginSwitch,
@@ -33,6 +34,7 @@ import { pluginIdOf } from "../plugin-settings";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
+import { pluginHealth, pluginList, type InstalledPackages, type PluginCheck } from "./plugin-list";
 import { vmPluginForm, type VmFormPlugin } from "./vm-plugin-settings";
 
 export const PLUGINS_SETTINGS_PATH = "/api/settings/plugins";
@@ -55,7 +57,11 @@ export type PluginAdministration = {
   vms?: readonly VmFormPlugin[];
   networks?: readonly NetworkPlugin[];
   inferenceProviders?: readonly InferenceProvider[];
-  forWorkspace(workspaceId: string): {
+  packages?: () => Promise<InstalledPackages>;
+  forWorkspace(
+    workspaceId: string,
+    stopped?: readonly PluginInstallation[],
+  ): {
     current(): Promise<Record<string, { revision: number; values: Values }>>;
     update(
       role: string,
@@ -82,6 +88,7 @@ type RequestOptions = {
   csrfToken: string;
   trustedOrigin?: string;
   plugins?: PluginAdministration;
+  doctor?: (scope: { workspaceId: string; fresh: boolean }) => Promise<readonly PluginCheck[]>;
 };
 
 const revisionSchema = z.number().int().nonnegative();
@@ -112,7 +119,7 @@ const SETTINGS_PROBLEM =
 const UNREADABLE = "Paws can’t read the saved settings of this plugin. Reload and try again.";
 
 const isVmProvider = (definition: PluginDefinition): definition is VmFormPlugin["definition"] =>
-  definition.kind === "vm-provider";
+  definition.kind === "vm-provider" && definition.settings !== undefined;
 
 export function bindingName(workspace: string, id: string, slot: string, kind: string) {
   const hash = createHash("sha256")
@@ -136,7 +143,9 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     (!admin || !sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
   )
     return denied();
-  const { installations } = plugins;
+  const packages = (await plugins.packages?.()) ?? { plugins: [], removed: [] };
+  const list = pluginList(plugins.installations, plugins.vms ?? [], packages);
+  const installations = [...plugins.installations, ...list.stopped];
   const vms = new Map<string, VmFormPlugin>();
   for (const { definition } of installations)
     if (isVmProvider(definition)) vms.set(pluginIdOf(definition), { definition });
@@ -148,10 +157,11 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       isVmProvider(definition) ? [] : [[pluginIdOf(definition), definition] as const],
     ),
   ]);
+  const settings = plugins.forWorkspace(workspaceId, list.stopped);
   const settingsOf = (id: string) => definitions.get(id)?.settings ?? null;
   // Why: A VM provider's key is saved with the other VM keys or by the provider itself.
   const mcpServers = definitions.has("agent-tool:mcp")
-    ? ((await plugins.forWorkspace(workspaceId).current())["agent-tool:mcp"]?.values.servers as
+    ? ((await settings.current())["agent-tool:mcp"]?.values.servers as
         | { id: string; url: string }[]
         | undefined)
     : undefined;
@@ -166,7 +176,6 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       : (forms.get(id)?.secrets.length ? [] : (settingsOf(id)?.secrets ?? [])).filter(
           (slot) => !forms.has(id) || slot.id !== VM_KEY_SLOT,
         );
-  const settings = plugins.forWorkspace(workspaceId);
   const audit = (subject: string) =>
     auditWorkspaceAccess(store, {
       workspaceId,
@@ -181,7 +190,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     const switches = await store.run(function* (q) {
       const state = yield* workspacePluginSwitchesSteps(q, workspaceId);
       const choices = [
-        ...installations.flatMap(({ definition: d }) =>
+        ...plugins.installations.flatMap(({ definition: d }) =>
           ["agent-tool", "event-source", "secrets-provider"].includes(d.kind)
             ? [{ id: pluginIdOf(d), label: d.name }]
             : [],
@@ -195,14 +204,29 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
           id: "agent-provider:" + agent.id,
           label: agent.label,
         })),
-      ];
+      ].filter(({ id }) => !list.gone(id));
       return {
         revision: state.revision,
-        entries: choices.map((entry) => ({ ...entry, enabled: !state.off.includes(entry.id) })),
+        entries: choices.map(({ id, label }) => ({
+          id,
+          label: list.labelOf(id) ?? label,
+          enabled: !state.off.includes(id),
+        })),
       };
     });
     if (request.method === "GET") {
-      const repository = new URL(request.url).searchParams.get("repository");
+      const query = new URL(request.url).searchParams;
+      if (query.has("health")) {
+        const checks = await options.doctor?.({ workspaceId, fresh: false });
+        return json({ health: pluginHealth(checks ?? [], admin) });
+      }
+      const logOf = query.get("log");
+      if (logOf) {
+        if (!admin) return denied();
+        const plugin = { id: logOf, package: list.packageOf(logOf) };
+        return json({ log: await store.run((q) => listPluginAuditSteps(q, workspaceId, plugin)) });
+      }
+      const repository = query.get("repository");
       if (repository && plugins.inspectRepository) {
         if (
           !(await store.run((q) => memberRepositoriesSteps(q, workspaceId, userId))).includes(
@@ -244,43 +268,51 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         }
       };
       const entries = await Promise.all(
-        [...definitions].map(async ([id, d]) => {
-          const spec = settingsOf(id);
-          const form = forms.get(id);
-          const { revision, values: stored } = (await readForm(id)) ??
-            saved[id] ?? { revision: 0, values: {} };
-          const names = settingNames(spec);
-          const values = Object.fromEntries(
-            Object.entries(stored).filter(([key]) => names.includes(key)),
-          );
-          const bindings = await Promise.all(
-            slotsOf(id).map(async (slot) => {
-              const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
-              const row = await store.run((q) => readSecretSteps(q, name));
-              const { label, help } = slot;
-              return { id: slot.id, label, help, version: row?.value ? row.version : 0 };
-            }),
-          );
-          return {
-            id,
-            version: d.implementationVersion,
-            label: d.vm?.label ?? d.name,
-            schemaVersion: spec?.schemaVersion,
-            schema: spec?.schema ?? false,
-            scope: spec?.scope,
-            fields: spec?.fields,
-            restartRequired: spec?.restartRequired === true,
-            repositoryKeys: spec?.repoOverrideKeys ?? [],
-            canEdit: admin && form?.canEdit() !== false && problems.get(id) !== UNREADABLE,
-            problem: problems.get(id),
-            secrets: form?.secrets.map(({ id: slot, label, help }) => ({ id: slot, label, help })),
-            revision,
-            workspace: values,
-            defaults: spec?.defaults ?? {},
-            bindings,
-            canCheck: plugins.checks?.has(id) === true,
-          };
-        }),
+        [...definitions]
+          .filter(([id]) => !list.gone(id))
+          .map(async ([id, d]) => {
+            const spec = settingsOf(id);
+            const form = forms.get(id);
+            const { revision, values: stored } = (await readForm(id)) ??
+              saved[id] ?? { revision: 0, values: {} };
+            const names = settingNames(spec);
+            const values = Object.fromEntries(
+              Object.entries(stored).filter(([key]) => names.includes(key)),
+            );
+            const bindings = await Promise.all(
+              slotsOf(id).map(async (slot) => {
+                const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
+                const row = await store.run((q) => readSecretSteps(q, name));
+                const { label, help } = slot;
+                return { id: slot.id, label, help, version: row?.value ? row.version : 0 };
+              }),
+            );
+            return {
+              id,
+              version: d.implementationVersion,
+              label: list.labelOf(id) ?? d.vm?.label ?? d.name,
+              ...list.about(id, admin),
+              schemaVersion: spec?.schemaVersion,
+              schema: spec?.schema ?? false,
+              scope: spec?.scope,
+              fields: spec?.fields,
+              restartRequired: spec?.restartRequired === true,
+              repositoryKeys: spec?.repoOverrideKeys ?? [],
+              ownSettings: list.ownSettings(id),
+              canEdit: admin && form?.canEdit() !== false && problems.get(id) !== UNREADABLE,
+              problem: problems.get(id),
+              secrets: form?.secrets.map(({ id: slot, label, help }) => ({
+                id: slot,
+                label,
+                help,
+              })),
+              revision,
+              workspace: values,
+              defaults: spec?.defaults ?? {},
+              bindings,
+              canCheck: plugins.checks?.has(id) === true,
+            };
+          }),
       );
       const githubIssues = admin ? await plugins.githubIssues?.enabled(workspaceId) : undefined;
       const repositories =

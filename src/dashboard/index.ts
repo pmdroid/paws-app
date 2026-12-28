@@ -18,7 +18,6 @@ export type {
   StatusReview,
   StatusReviewFinding,
 } from "./src/contract";
-export type { ReadLinearArtifact } from "./src/server/linear-artifact";
 export type { StartLinearSession } from "./src/server/session-start";
 export { handleFindingsRequest } from "./src/server/findings";
 export type { FindingsOptions } from "./src/server/findings";

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { pluginCall } from "../agent-auth";
-import { API_KEY_FILE, readAgentCredentialSteps, writeAgentCredentialSteps } from "../credentials";
+import { API_KEY_FILE, savedProviderKeySteps, writeAgentCredentialSteps } from "../credentials";
 import {
   addProviderKeyAccountSteps,
   agentAuthFailureSteps,
@@ -37,7 +37,6 @@ const PastedKey = z.strictObject({
     .trim()
     .regex(/^\S{1,512}$/),
 });
-const SavedKey = z.object({ kind: z.literal("api_key"), key: z.string().min(1) });
 const CHECK_MS = 20_000;
 
 export type KeyHost = {
@@ -75,17 +74,6 @@ export async function checkProviderKey(provider: InferenceProvider, key: string)
     journal(`${provider.label} could not be reached to check a key.`);
     return "unreachable";
   }
-}
-
-export function* savedProviderKeySteps(q: Q, secretsDir: string, accountIds: readonly string[]) {
-  for (const id of accountIds) {
-    const saved = yield* readAgentCredentialSteps(q, secretsDir, id, true);
-    const files: { path: string; data: string }[] = saved?.blob ? JSON.parse(saved.blob) : [];
-    const file = files.find(({ path }) => path === API_KEY_FILE);
-    if (file)
-      return SavedKey.parse(JSON.parse(Buffer.from(file.data, "base64").toString("utf8"))).key;
-  }
-  return null;
 }
 
 type KeyWrite = KeyOwner & { provider: InferenceProvider; key: string; now: number };

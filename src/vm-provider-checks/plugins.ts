@@ -47,7 +47,7 @@ export function vmPluginKeyChecks(
     const check = plugin.checkKey.bind(plugin);
     checks[id] = async (signal) => {
       try {
-        const key = readVmProviderToken(home, id, false);
+        const key = readVmProviderToken(home, id);
         if (!key || signal.aborted) return failedKeyCheck(id, null);
         // Security: Only accept a known state. Plugin output and errors may contain the key.
         const { state } = await check(key, signal);

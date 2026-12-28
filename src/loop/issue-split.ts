@@ -1,6 +1,5 @@
 import type { SplitSettings } from "../repository-config";
 import {
-  type FiledSubIssue,
   checkSubIssueSections,
   renderSubIssue,
   ulid,
@@ -272,13 +271,7 @@ function* resolveNativeSplitActorSteps(
   return { workspaceId, userId };
 }
 
-function* startSplitSteps(
-  q: Q,
-  split: IssueSplit,
-  item: WorkItemRecord,
-  now: number,
-  earlier: (FiledSubIssue | null)[] = [],
-) {
+function* startSplitSteps(q: Q, split: IssueSplit, item: WorkItemRecord, now: number) {
   if (!nativeSplitItem(item)) throw new Error("This issue source cannot file splits.");
   if (item.state === "awaiting_input" || item.state === "running" || item.state === "verifying")
     yield* applyWorkItemEventSteps(q, item.id, "answer_completed", { now });
@@ -296,7 +289,7 @@ function* startSplitSteps(
   const actor = native
     ? yield* resolveNativeSplitActorSteps(q, item, current.decidedBy)
     : yield* followUpActorSteps(q, item, current.decidedBy);
-  const drafts = current.drafts.filter((_, i) => !earlier[i]);
+  const { drafts } = current;
   const sessionId = item.sessionId;
   const reply = (body: string) =>
     enqueueOutboxOnceSteps(q, {
@@ -307,10 +300,9 @@ function* startSplitSteps(
       payload: { sessionId, itemId: item.id, kind: "response", body },
       now,
     });
-  if (!drafts.length) return yield* recordSplitFiledSteps(q, current.id, earlier, now);
+  if (!drafts.length) return yield* recordSplitFiledSteps(q, current.id, [], now);
   if (actor === null) {
     if (native) throw new Error("Paws could not tell who may start this split's work.");
-    if (earlier.some(Boolean)) yield* recordSplitFiledSteps(q, current.id, earlier, now);
     yield* reply(
       followUpSummary(
         {
@@ -334,20 +326,18 @@ function* startSplitSteps(
   const saved = yield* saveAndStartSplitChildrenSteps(q, {
     originItemId: item.id,
     splitId: current.id,
-    drafts: current.drafts,
-    previousIssues: earlier.map((issue) => issue?.id ?? null),
+    drafts,
     actor,
     repository,
     runId: item.currentRunId,
     now,
   });
   if (!saved.ok) throw new Error(saved.refusal.message);
-  let next = 0;
-  const parts = current.drafts.map((_, i) => {
-    if (earlier[i]) return earlier[i];
-    const { id, identifier } = saved.items[next++]!;
-    return { id, identifier, url: dashboardIssuePath(identifier) };
-  });
+  const parts = saved.items.map(({ id, identifier }) => ({
+    id,
+    identifier,
+    url: dashboardIssuePath(identifier),
+  }));
   yield* recordSplitFiledSteps(q, current.id, parts, now);
   if (item.issueInstance)
     yield* reply(

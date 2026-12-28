@@ -22,7 +22,7 @@ export async function forgetSetupToken(secretsDir: string): Promise<void> {
 }
 
 export function setupLink(secretsDir: string, publicUrl: string | null): string {
-  const token = readSecretFile(tokenFile(secretsDir), false)?.trim();
+  const token = readSecretFile(tokenFile(secretsDir))?.trim();
   if (!token) return "Setup is complete.";
   return (publicUrl ?? "") + "/setup?token=" + token;
 }

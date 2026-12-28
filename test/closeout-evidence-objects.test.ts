@@ -449,13 +449,6 @@ test("a runner turn's Closeout report survives a restart that wipes the Paws hom
   expect(readTaskSessionCloseout(homeB, ITEM)).toMatchObject({ head: HEAD, report });
 });
 
-test("a session report saved before the move is still read from its old place", async () => {
-  const home = tempHome();
-  const report = JSON.stringify({ steps: [] });
-  writeSessionCloseout(join(home, "runs", ITEM, "closeout-session.json"), HEAD, report);
-  expect(readTaskSessionCloseout(home, ITEM)).toMatchObject({ head: HEAD, report });
-});
-
 function evidenceStep(id: string, state: "running" | "passed") {
   return {
     id,

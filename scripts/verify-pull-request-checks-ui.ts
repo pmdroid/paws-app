@@ -62,16 +62,13 @@ const prefix = before ? "before" : "after";
 try {
   for (const width of [1440, 390])
     for (const scheme of ["light", "dark"] as const) {
-      useMemorySettings(
-        configPath,
-        `[merge]\norder = "queue"\nmain_moved = "overlap"\nci_fix_attempts = 3\n`,
-      );
+      useMemorySettings(configPath, `[merge]\norder = "queue"\nmain_moved = "overlap"\n`);
       const page = await browser.newPage({ viewport: { width, height: 1000 } });
       page.on("pageerror", (error) => errors.push(error.message));
       await page.emulateMedia({ colorScheme: scheme });
       const checks = page.getByRole("heading", { name: "Pull request checks" });
 
-      await page.goto(`http://127.0.0.1:${server.port}/dashboard/settings/merging`);
+      await page.goto(`http://127.0.0.1:${server.port}/dashboard/workspace/merging`);
       await expect(page.locator("#default-order")).toBeVisible();
       if (!before) {
         await expect(checks).toBeVisible();

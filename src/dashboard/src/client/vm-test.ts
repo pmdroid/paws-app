@@ -1,4 +1,3 @@
-import { contextFacts, contextLink, contextSection, workspaceContext } from "./workspace-context";
 import { isIssueKey } from "../../../core";
 import { dashboardIssuePath } from "../../../dashboard-links";
 import { journalCaught } from "../journal";
@@ -116,7 +115,7 @@ function linksRow(result: DebugResult): string {
     : "";
 }
 
-export function createDebugSettings() {
+export function createVmTest() {
   let root: HTMLElement | null = null;
   let engine: string | null = null;
   let availability: "loading" | "enabled" | "disabled" | "error" = "loading";
@@ -146,7 +145,7 @@ export function createDebugSettings() {
       `<input id="issue-vm-test-identifier" name="identifier" type="text" placeholder="TEST-123" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="26" value="${esc(debugIdentifier)}" aria-describedby="issue-vm-test-identifier-hint" required><button class="btn compact" type="submit"${debugBusy ? " disabled" : ""}>${debugBusy ? "Checking…" : debugResult ? "Refresh status" : "Check test issue"}</button>${problem ? `<div role="alert">${settingsStatus("bad", problem)}</div>` : ""}`,
     )}</form>`;
   const debugSection = () => {
-    const heading = settingsSection("Test an issue VM");
+    const heading = settingsSection("Test a VM");
     if (availability !== "enabled") return `<section>${heading}${unavailable()}</section>`;
     const result = debugResult
       ? `${settingsSection(debugResult.identifier)}${vmRow(debugResult)}${sessionRow(debugResult)}${linksRow(debugResult)}`
@@ -221,16 +220,6 @@ export function createDebugSettings() {
   };
   function paint() {
     if (!root) return;
-    workspaceContext(
-      root,
-      contextSection(
-        "Environment",
-        contextFacts([
-          ["Test issues", availability],
-          ["Last check", debugResult?.identifier ?? "—"],
-        ]) + contextLink("Issue VMs", { view: "workspace", page: "issue-vms" }),
-      ),
-    );
     renderMarkup(root, debugSection());
   }
   const submit = (event: Event) => {

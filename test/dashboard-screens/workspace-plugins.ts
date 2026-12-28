@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { boatVmDefinition } from "../../packages/plugin-boat/src/plugin";
 import { hetznerVmDefinition } from "../../packages/plugin-hetzner/src/plugin";
-import { pluginEntry, statusApi, type Screen } from "./screen";
+import { pluginEntry, SCREEN_NOW, statusApi, type Screen } from "./screen";
 import { boat, hetzner, providers, rejected } from "./workspace-runner-vms";
 
 const PACKAGES = "/api/settings/plugin-packages";
@@ -122,34 +122,121 @@ const hetznerEntry = pluginEntry(
   { id: "hetzner", label: "Hetzner Cloud", settings: hetznerVmDefinition.settings! },
   { secrets: hetznerVmDefinition.settings!.secrets },
 );
+const FOLDER = {
+  schemaVersion: 1,
+  scope: "workspace",
+  schema: {
+    type: "object",
+    properties: {
+      folder: { type: "string", title: "Folder", description: "Where the notes are kept." },
+    },
+  },
+  defaults: { folder: "notes" },
+  repoOverrideKeys: [],
+} as const;
+const nothing = { ...FOLDER, schema: { type: "object", properties: {} }, defaults: {} } as const;
+/* Why: Paws lists a plugin from its package, so one that doesn't run is on the list too. */
+const listed = packages.plugins.map(({ id, kind, label, version, state, problem, ...from }) =>
+  pluginEntry(
+    { id, label, settings: id === "quill" ? FOLDER : nothing },
+    {
+      id: `${kind}:${id}`,
+      package: from.package,
+      version,
+      state,
+      reason: problem ?? undefined,
+      runningVersion: state === "running" ? version : null,
+      canCheck: false,
+    },
+  ),
+);
+const checkedAt = Date.parse(SCREEN_NOW) - 180_000;
+const health = {
+  "issue-provider:acme-tracker": { state: "working", checkedAt },
+  "agent-provider:claude": {
+    state: "attention",
+    checkedAt,
+    text: "No account yet. Work waits until a member signs in.",
+  },
+  "vm-provider:sample": { state: "working", checkedAt },
+  "vm-provider:boat": { state: "working", checkedAt },
+};
+const entry = (id: number, action: string, subject: string, hours: number) => ({
+  id,
+  actorId: "aisha",
+  actorName: "Aisha Khan",
+  subject,
+  action,
+  createdAt: Date.parse(SCREEN_NOW) - hours * 3_600_000,
+});
+const LIST = "/api/settings/plugins";
+const list = {
+  admin: true,
+  switches: {
+    revision: 4,
+    entries: [
+      { id: "issue-provider:acme-tracker", label: "Acme Tracker", enabled: false },
+      { id: "agent-provider:claude", label: "Claude", enabled: true },
+    ],
+  },
+  entries: [
+    pluginEntry(sample, {
+      workspace: { count: 3 },
+      repositoryKeys: ["count"],
+      bindings: [{ id: "access", label: "Access key", version: 1 }],
+      canCheck: true,
+    }),
+    boatEntry,
+    hetznerEntry,
+    ...listed,
+  ],
+};
 const api = {
   ...statusApi(),
   [PACKAGES]: packages,
   "/api/settings/restart": RESTART,
-  "/api/settings/plugins": {
-    admin: true,
-    switches: {
-      revision: 4,
-      entries: [
-        { id: "issue-provider:acme-tracker", label: "Acme Tracker", enabled: false },
-        { id: "issue-provider:linear", label: "Linear", enabled: true },
-        { id: "agent-provider:claude", label: "Claude", enabled: true },
-      ],
-    },
-    entries: [
-      pluginEntry(sample, {
-        workspace: { count: 3 },
-        repositoryKeys: ["count"],
-        bindings: [{ id: "access", label: "Access key", version: 1 }],
-        canCheck: true,
-      }),
-      boatEntry,
-      hetznerEntry,
+  [LIST]: list,
+  [`${LIST}?health=1`]: { health },
+  [`${LIST}?log=${encodeURIComponent("vm-provider:sample")}`]: {
+    log: [
+      entry(3, "settings.plugins", "Updated settings of vm-provider:sample", 2),
+      entry(2, "settings.plugins", "Saved credential for vm-provider:sample access", 26),
+      entry(1, "plugin.installed", "@acme/paws-sample@1.0.0", 27),
     ],
+  },
+  [`${LIST}?log=${encodeURIComponent("agent-provider:quill")}`]: {
+    log: [entry(4, "plugin.installed", "paws-quill@2.0.0", 1)],
   },
   "/api/settings/vm-providers": providers([boat, hetzner]),
 };
+const member = {
+  ...api,
+  "/api/auth/session": {
+    role: "member",
+    signIn: "github",
+    workspaceId: "workspace",
+    userId: "jonas",
+    csrfToken: "",
+    user: { name: "Jonas Weber", email: "jonas@example.com" },
+    workspaces: [{ id: "workspace", name: "Acme", role: "member" }],
+    setup: { repositories: 2, complete: true },
+  },
+  [PACKAGES]: { ...packages, canInstall: false },
+  [LIST]: {
+    ...list,
+    admin: false,
+    entries: list.entries.map((plugin) => ({ ...plugin, canEdit: false, reason: undefined })),
+  },
+};
 const pageOf = (name: string) => `${path}/vm-provider/${name}`;
+
+const manage = async (page: Page) => {
+  const fold = page.getByText("Update or remove", { exact: true });
+  await fold.click();
+  await fold.scrollIntoViewIfNeeded();
+};
+const toLog = (page: Page) =>
+  page.getByText("Remove Sample Cloud", { exact: true }).scrollIntoViewIfNeeded();
 
 async function checkUpdate(page: Page) {
   const { package: name, id, kind, label, needs } = tracker;
@@ -181,7 +268,7 @@ const own = [
 ] as const;
 const local = {
   ...api,
-  "/api/settings/plugins": { admin: true, entries: [] },
+  [LIST]: { admin: true, entries: [] },
   [PACKAGES]: {
     canInstall: true,
     needsRestart: false,
@@ -205,6 +292,28 @@ export default [
     path,
     widths: [1440, 1024, 390],
     api,
+    ready: "#plugin-package-name",
+  },
+  {
+    name: "workspace-plugin-manage",
+    path,
+    widths: [1440, 390],
+    api,
+    ready: "#plugin-package-name",
+    act: manage,
+  },
+  {
+    name: "workspace-plugin-packages-member",
+    path,
+    widths: [1440, 390],
+    api: member,
+    ready: "[data-plugin-group]",
+  },
+  {
+    name: "workspace-plugin-list-error",
+    path,
+    api: { ...api, [LIST]: { error: "The database didn’t answer." } },
+    status: { [LIST]: 503 },
     ready: "#plugin-package-name",
   },
   {
@@ -245,6 +354,27 @@ export default [
     path: pageOf("sample"),
     widths: [1440, 390],
     ready: "#plugin-page [aria-label=Count]",
+    api,
+  },
+  {
+    name: "workspace-plugin-log",
+    path: pageOf("sample"),
+    ready: "#plugin-page [aria-label=Count]",
+    api,
+    act: toLog,
+  },
+  {
+    name: "workspace-plugin-member",
+    path: pageOf("sample"),
+    widths: [1440, 390],
+    ready: "[data-plugin-value=count]",
+    api: member,
+  },
+  {
+    name: "workspace-plugin-stopped",
+    path: `${path}/agent-provider/quill`,
+    widths: [1440, 390],
+    ready: "#plugin-page [aria-label=Folder]",
     api,
   },
   {
