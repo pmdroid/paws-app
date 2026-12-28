@@ -31,12 +31,7 @@ export type GitHubDoctorFacts = {
 
 export type ProbeFacts = {
   configError: string | null;
-  secrets?: {
-    where: string;
-    count: number;
-    failed: string[];
-    files?: { kept: number; retired: string[] };
-  };
+  secrets?: { count: number; failed: string[] };
   githubDoctor: GitHubDoctorFacts;
   /* Invariant: The code host's own health rows. null when Paws has no code host. */
   codeHost: readonly DoctorCheck[] | null;

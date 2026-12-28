@@ -26,7 +26,7 @@ export type ImageVm = Omit<VmProviderPlugin, "checkKey" | "adapter"> &
       };
   };
 
-/* Why: More steps than a plugin has to offer. Paws needs them to prepare a VM from a snapshot, and to keep its firewall closed around each step. */
+/* Why: More steps than a plugin has to offer. Paws needs them to prepare a VM from a snapshot. */
 export type PreparedVmAdapter = Required<
   Omit<VmProviderPlugin["adapter"], "createFirstBoot" | "exec">
 > & {
@@ -67,7 +67,7 @@ export function isImageVm(plugin: VmProviderPlugin): plugin is VmProviderPlugin 
     own(definition) &&
     works(checkKey, bootstrap?.install, bootstrap?.start, adapter?.imageOptions) &&
     works(adapter?.create, adapter?.status, adapter?.delete, adapter?.sleep, adapter?.wake) &&
-    works(adapter?.exec, adapter?.inspect, adapter?.createIssueVm, adapter?.verifyInbound)
+    works(adapter?.exec, adapter?.inspect, adapter?.createIssueVm, adapter?.verifyNetwork)
   );
 }
 
@@ -82,8 +82,7 @@ export function isPreparedVm(plugin: VmProviderPlugin): plugin is VmProviderPlug
     runnerBootstrap?.kind === "remote-exec" &&
     works(runnerBootstrap.withBootstrapFirewall) &&
     works(adapter?.create, adapter?.status, adapter?.delete, adapter?.sleep, adapter?.wake) &&
-    works(adapter?.exec, adapter?.inspect, adapter?.createRunnerVm) &&
-    works(adapter?.closeInbound, adapter?.verifyInbound)
+    works(adapter?.exec, adapter?.inspect, adapter?.createRunnerVm, adapter?.verifyNetwork)
   );
 }
 

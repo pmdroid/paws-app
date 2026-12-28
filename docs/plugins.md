@@ -283,6 +283,10 @@ The lockfile may be 64 KB and may only list packages from npm, each with a sha51
 
 In a VM plugin, `vm.reuseSleeping` says what happens to an issue's VM while the issue waits. With `true` the VM sleeps and wakes for the next turn of the same issue. With `false` Paws deletes it, and the next turn gets a new one. A VM never works for another issue.
 
+### Firewall the VM at the provider
+
+A VM plugin keeps its VMs firewalled at the provider; Paws sets up no firewall of its own. Its `adapter.verifyNetwork(name)` applies or checks the provider's firewall for that VM and returns `{ inbound: "closed", outbound: "open" }`. Return `outbound: "internet"` only when the provider also keeps the VM away from its own network and metadata service. Throw when the provider can't confirm that inbound traffic is closed. Paws calls it before the runner gets its token and each time the VM wakes, and gives no work to a VM whose check fails. Paws doesn't load a VM plugin without it.
+
 ## Give a run test credentials
 
 Install the 1Password plugin and the 1Password CLI (`op`) on the machine that runs Paws. Give a service account read access to a dedicated test vault. In **Workspace › Plugins › 1password**, add a vault by its exact name and list the repositories allowed to read it. Save the service account token in the credential field and test the connection.

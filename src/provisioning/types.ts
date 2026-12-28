@@ -49,12 +49,10 @@ export type VmProvider = {
   deleteVm(name: string): Promise<VmDeleteResult>;
   execVm(name: string, command: string, options?: VmExecOptions): Promise<VmExecResult>;
   getVm(name: string): Promise<ProviderVm>;
-  closeInbound?(name: string): Promise<void>;
 };
 
 export type BoatProvider = VmProvider & {
   stopVm(name: string): Promise<void>;
   resumeVm(name: string): Promise<void>;
   closeInbound(name: string): Promise<void>;
-  verifyInbound?(name: string): Promise<void>;
 };

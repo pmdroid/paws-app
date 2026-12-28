@@ -60,7 +60,7 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.emulateMedia({ colorScheme: "light" });
 
-    const list = await visit(page, "/questions", "/issues");
+    const list = await visit(page, "/issues", "/issues");
     await expect(page.locator("#content h1").first()).toHaveText("Issues");
     await expect(page.locator('a[href="/dashboard/questions"]')).toHaveCount(0);
     expect(list).not.toContain("/api/questions");

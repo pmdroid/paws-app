@@ -2,6 +2,7 @@
 Description=Install the coding agents that Paws sent to this runner
 After=network-online.target
 Wants=network-online.target
+ConditionPathExists=!/etc/paws-runner/vm-host
 
 [Service]
 Type=oneshot

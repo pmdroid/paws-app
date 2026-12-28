@@ -57,7 +57,7 @@ function setupHost(provider: string, options: VmPluginHostOptions): VmPluginSetu
     report: (error) => journalCaught(error, `issueVm.setup.${provider}`, null),
     keyReadable() {
       try {
-        return readVmProviderToken(home, provider, false) !== null;
+        return readVmProviderToken(home, provider) !== null;
       } catch {
         return false;
       }

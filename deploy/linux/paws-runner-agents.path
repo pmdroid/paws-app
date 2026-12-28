@@ -1,5 +1,6 @@
 [Unit]
 Description=List of coding agents that Paws sent to this runner
+ConditionPathExists=!/etc/paws-runner/vm-host
 
 [Path]
 PathChanged=/var/lib/paws-runner/agent-requests.json

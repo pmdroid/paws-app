@@ -2354,14 +2354,6 @@ async function verifyDashboard() {
       "/dashboard/issues/PAS-1?from=linear#question",
       "PAS-1",
     );
-    await follow(page, "/dashboard/runs/{run}", "/dashboard/issues/PAS-1", "PAS-1");
-    await follow(
-      page,
-      "/dashboard/sessions/session-mine#question",
-      "/dashboard/issues/PAS-1#question",
-      "PAS-1",
-    );
-    await follow(page, "/dashboard/verdicts/PAS-1", "/dashboard/issues/PAS-1", "PAS-1");
     await follow(
       page,
       "/dashboard/questions/q-PAS-1",
@@ -2369,14 +2361,6 @@ async function verifyDashboard() {
       "Which way?",
     );
     await follow(page, "/evidence/{evidence}", "/dashboard/evidence/{evidence}", "PAS-1");
-    await follow(page, "/dashboard/epics", "/dashboard/epics");
-    await follow(page, "/dashboard/runs", "/dashboard/issues");
-    await follow(
-      page,
-      `/dashboard/runs/${f.runs["PAS-2"]}`,
-      `/dashboard/runs/${f.runs["PAS-2"]}`,
-      "Link not found",
-    );
     await follow(page, "/dashboard/issues/PAS-2", "/dashboard/issues/PAS-2", "Issue not found");
 
     current = `issue-search@${width}`;
@@ -2400,7 +2384,7 @@ async function verifyDashboard() {
 
     current = `history@${width}`;
     await page.goto(`${f.origin}/dashboard/issues/PAS-1`);
-    await page.goto(`${f.origin}/dashboard/questions`);
+    await page.goto(`${f.origin}/dashboard/issues`);
     await expect(page).toHaveURL(`${f.origin}/dashboard/issues`);
     await page.goBack();
     await expect(page).toHaveURL(`${f.origin}/dashboard/issues/PAS-1`);
@@ -2423,7 +2407,7 @@ async function verifyDashboard() {
       dispatchEvent(new PopStateEvent("popstate"));
     });
     await page.evaluate(() => {
-      history.pushState(null, "", "/dashboard/questions");
+      history.pushState(null, "", "/dashboard/issues");
       dispatchEvent(new PopStateEvent("popstate"));
     });
     await expect(page.locator("#content h1").first()).toHaveText("Issues");

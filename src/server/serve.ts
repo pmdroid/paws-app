@@ -70,7 +70,6 @@ import {
   dashboardResources,
   SETUP_API_PATH,
   type SetupResponse,
-  type ReadLinearArtifact,
   type LiveStatusOptions,
   type StartLinearSession,
   type StatusServerOptions,
@@ -139,7 +138,6 @@ import {
   auditWorkspaceAccess,
   auditWorkspaceAccessSteps,
   firstWorkspaceIdSteps,
-  getArtifactSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   hotFilesSteps,
@@ -154,7 +152,6 @@ import {
   type Db,
   type Q,
   type Steps,
-  itemVisibleWith,
 } from "../db";
 import {
   handleWorkspaceGitHubIntegration,
@@ -323,7 +320,6 @@ export type ServerOptions = {
   closeoutEvidence?: EvidenceStorage;
   workFiles?: WorkFileStorage;
   visualReviewChanges?: VisualReviewChanges;
-  readLinearArtifact?: ReadLinearArtifact;
   startLinearSession?: StartLinearSession;
   linearSessionStarterFor?: (
     workspaceId: string,
@@ -577,7 +573,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(options.sessionMessages ? { sessionMessages: options.sessionMessages } : {}),
           ...(options.needsInput ? { needsInput: options.needsInput } : {}),
           ...(options.findingIssues ? { findingIssues: options.findingIssues } : {}),
-          ...(options.readLinearArtifact ? { readLinearArtifact: options.readLinearArtifact } : {}),
           ...(options.linearSessionStarterFor
             ? { linearSessionStarterFor: options.linearSessionStarterFor }
             : {}),
@@ -723,7 +718,6 @@ type Secrets = {
   webhooks: () => boolean;
   eventWebhook?: (workspace: string, name: string, request: Request) => Promise<Response>;
   csrfToken: string;
-  readLinearArtifact?: ReadLinearArtifact;
   startLinearSession?: StartLinearSession;
   linearSessionStarterFor?: ServerOptions["linearSessionStarterFor"];
   agentSettings?: ServerOptions["agentSettings"] & { csrfToken: string };
@@ -1557,22 +1551,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ? {}
       : { viewer: { workspaceId: principal.workspaceId, userId: principal.userId } }),
     ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    ...(secrets.readLinearArtifact
-      ? {
-          readLinearArtifact: async (id: string, signal?: AbortSignal) => {
-            if (sessionIds !== undefined) {
-              const store = secrets.store!;
-              const artifact = await store.run((q) => getArtifactSteps(q, id));
-              const item =
-                artifact === null
-                  ? null
-                  : await store.run((q) => getWorkItemSteps(q, artifact.itemId));
-              if (item === null || !itemVisibleWith(item, sessionIds)) return null;
-            }
-            return secrets.readLinearArtifact!(id, signal);
-          },
-        }
-      : {}),
     ...(startLinearSession ? { startLinearSession } : {}),
     ...(secrets.store
       ? {

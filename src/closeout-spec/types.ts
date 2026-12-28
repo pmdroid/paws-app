@@ -33,6 +33,9 @@ export type Independence = {
 export type PolicyImport = {
   path: string;
   as: string;
+  paths?: PolicyPaths;
+  except?: PolicyPaths;
+  dir?: string;
 };
 
 export type PolicyPaths = string[];

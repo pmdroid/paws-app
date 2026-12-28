@@ -8,11 +8,6 @@ import type {
 /* Invariant: The slot that holds a VM provider's own key. Paws keeps that key with its other VM keys and passes it to the plugin. */
 export const VM_KEY_SLOT = "token";
 
-type OldFields = Readonly<{
-  configuration?: unknown;
-  vm?: Readonly<{ settings?: unknown; secret?: unknown }>;
-}>;
-
 /* Why: Paws keeps a tracker's connection and account links, so it answers these buttons of a tracker itself. */
 export const TRACKER_BUTTONS: readonly string[] = [
   "connect",
@@ -22,14 +17,9 @@ export const TRACKER_BUTTONS: readonly string[] = [
   "unlink",
 ];
 
-/* Why: A plugin built for an older Paws would otherwise start without the settings it declares. Only a check still uses `configSchema`, for what the Closeout policy passes to it. */
-export function oldSettingsField(definition: PluginDefinition): string | null {
-  const { configuration, vm } = definition as OldFields;
-  if (configuration !== undefined) return "configuration";
-  if (vm?.settings !== undefined) return "vm.settings";
-  if (vm?.secret !== undefined) return "vm.secret";
-  const { kind, configSchema } = definition;
-  return configSchema !== undefined && kind !== "stage" ? "configSchema" : null;
+/* Why: Only a check uses `configSchema`, for what the Closeout policy passes to it. Any other plugin would start without the settings it declares there. */
+export function misplacedConfigSchema({ kind, configSchema }: PluginDefinition): boolean {
+  return configSchema !== undefined && kind !== "stage";
 }
 
 export function vmKeyOf({ settings }: PluginDefinition): PluginSecretSlot | null {

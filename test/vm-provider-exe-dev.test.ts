@@ -111,9 +111,14 @@ describe("the check that a VM is private", () => {
   const image = { runnerVersion: undefined, onFallback() {}, beforeFallback() {} };
   const show = `share show ${name} --json`;
 
-  test("only the installed copy has it, and Paws takes no copy without it", () => {
-    expect(isImageVm(fixture("package").plugin)).toBe(true);
-    expect(isImageVm(fixture("bundled").plugin)).toBe(false);
+  test("only the installed copy asks exe.dev; a copy that can't ask relies on its private default", async () => {
+    for (const kind of ["package", "bundled"] as const) {
+      const { api, plugin, vm } = fixture(kind);
+      expect(isImageVm(plugin)).toBe(true);
+      api.vms.set(name, "running");
+      expect(await vm.verifyNetwork(name)).toEqual({ inbound: "closed", outbound: "open" });
+      expect(api.commands).toEqual(kind === "package" ? [show] : []);
+    }
   });
 
   test("a private VM passes right after it's created, and people the owner named don't matter", async () => {
@@ -130,6 +135,7 @@ describe("the check that a VM is private", () => {
       vm: { name, id: name },
       image: "no",
     });
+    expect(await vm.verifyNetwork(name)).toEqual({ inbound: "closed", outbound: "open" });
     expect(api.commands).toEqual([show, `new --name=${name}`, show]);
   });
 
@@ -145,7 +151,8 @@ describe("the check that a VM is private", () => {
   ])("%s stops a new VM", async (_what, share, message) => {
     const { api, vm } = fixture("package");
     api.share = share;
-    const error = await vm.createIssueVm(name, {}, "key", image).catch((e: unknown) => e);
+    await vm.createIssueVm(name, {}, "key", image);
+    const error = await vm.verifyNetwork(name).catch((e: unknown) => e);
     // Invariant: Another operation than createVm, so Paws knows that a VM exists and deletes it.
     expect(error).toMatchObject({ operation: "closeInbound" });
     expect(String(error)).toContain(message);
@@ -163,7 +170,7 @@ describe("the check that a VM is private", () => {
     const { api, vm } = fixture("package");
     api.vms.set(name, "running");
     api.answer("share", respond);
-    await expect(vm.verifyInbound!(name)).rejects.toMatchObject({
+    await expect(vm.verifyNetwork(name)).rejects.toMatchObject({
       operation: "closeInbound",
       code,
     });
@@ -173,7 +180,7 @@ describe("the check that a VM is private", () => {
     const { api, vm } = fixture("package");
     api.vms.set(name, "running");
     api.answer("share", () => refusal("command not allowed", 403));
-    const error = await vm.verifyInbound!(name).catch((e: unknown) => e);
+    const error = await vm.verifyNetwork(name).catch((e: unknown) => e);
     expect(error).toMatchObject({ code: "unauthorized", status: 403 });
     expect(String(error)).toContain('must also be allowed to run "share show"');
   });
@@ -196,12 +203,7 @@ describe("the check that a VM is private", () => {
     api.answer("new", () => refusal("image can't be pulled"));
     const withImage = { ...image, runnerVersion: "1.2.3" };
     await vm.createIssueVm(name, {}, "key", withImage);
-    expect(api.commands.map((command) => command.split(" ")[0])).toEqual([
-      "share",
-      "new",
-      "new",
-      "share",
-    ]);
+    expect(api.commands.map((command) => command.split(" ")[0])).toEqual(["share", "new", "new"]);
   });
 });
 

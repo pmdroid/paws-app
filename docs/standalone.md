@@ -34,13 +34,9 @@ These downloads, and Bun's own installer, are the only steps that use GitHub. Ev
 
 ## Make a certificate for the issue VMs
 
-The dashboard listens on `127.0.0.1` unless `PAWS_HOST` names another address for your tailnet. The computer and its issue VMs reach Paws through another address, which needs HTTPS. Pick a name for it, `paws.home.arpa` here, and point it at the computer's own network address in `/etc/hosts`. Don't use `127.0.0.1` or `127.0.1.1`: an issue VM can't reach those. Give the computer a fixed address, or update this line when the address changes.
+The dashboard listens on `127.0.0.1` unless `PAWS_HOST` names another address for your tailnet. The computer and its issue VMs reach Paws through another address, which needs HTTPS. Use the computer's own network address, `192.168.1.20` here. An issue VM can't read the computer's `/etc/hosts` and asks public DNS for names, so an address works where a name of your own like `paws.home.arpa` wouldn't. Don't use `127.0.0.1` or `127.0.1.1`: an issue VM can't reach those. Give the computer a fixed address, or make a new certificate when the address changes.
 
-```sh
-echo "192.168.1.20 paws.home.arpa" | sudo tee -a /etc/hosts
-```
-
-Then make a private CA and a certificate for that name:
+Make a private CA and a certificate for that address:
 
 ```sh
 mkdir -m 700 ~/paws-tls && cd ~/paws-tls
@@ -48,8 +44,8 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 
   -keyout ca.key -out ca.crt -subj "/CN=Paws private CA" \
   -addext "keyUsage=critical,keyCertSign"
 openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
-  -keyout runner.key -out runner.csr -subj "/CN=paws.home.arpa"
-printf 'subjectAltName=DNS:paws.home.arpa\nextendedKeyUsage=serverAuth\n' > runner.ext
+  -keyout runner.key -out runner.csr -subj "/CN=192.168.1.20"
+printf 'subjectAltName=IP:192.168.1.20\nextendedKeyUsage=serverAuth\n' > runner.ext
 openssl x509 -req -in runner.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
   -days 365 -extfile runner.ext -out runner.crt
 chmod 600 ca.key runner.key
@@ -65,7 +61,7 @@ Save these settings as `~/paws.env`, with your own folder in the last three line
 PAWS_SIGN_IN=local
 PAWS_RUNNER_ENROLLMENT_HOST=0.0.0.0
 PAWS_RUNNER_ENROLLMENT_PORT=8789
-PAWS_RUNNER_ENROLLMENT_URL=https://paws.home.arpa:8789
+PAWS_RUNNER_ENROLLMENT_URL=https://192.168.1.20:8789
 PAWS_TLS_KEY_PATH=/home/you/paws-tls/runner.key
 PAWS_TLS_CERT_PATH=/home/you/paws-tls/runner.crt
 PAWS_RUNNER_CA_PATH=/home/you/paws-tls/ca.crt
@@ -94,7 +90,7 @@ If the computer runs Docker, let its firewall forward `pawsimg0` first ([Build](
 
 1. In Paws, open **Runners**, select **Add a machine**, enter a name and the size of each VM, then select **Create command**.
 2. Run the command on this computer within ten minutes. It installs the newest runner from `https://get.paws.boo` and connects it.
-3. Set up the disks and the VMs as root, as [Disks](../deploy/issue-vm/README.md#disks) and [VMs](../deploy/issue-vm/README.md#vms) describe, with the base disk you built and `150` GB for the pool. The pool file only takes the space it uses.
+3. Set up the disks and the VMs as root, as [Disks](../deploy/issue-vm/README.md#disks) and [VMs](../deploy/issue-vm/README.md#vms) describe, with the base disk you built and `150` GB for the pool. The pool file only takes the space it uses. Then add the network rules of [Network for microVMs](../deploy/issue-vm/README.md#network-for-microvms), with the line that opens port `8789`, because Paws runs on this computer.
 4. Restart the runner, so that it finds the VM setup:
 
    ```sh
@@ -309,7 +305,7 @@ Use this list on a clean computer, before you rely on an installation or after a
 5. **Install and sign in one agent.** Only one account is listed in **Settings › Agent accounts**. Then run `sudo nft list table inet paws_offline` and note the three counters.
 6. **Run two changes at once.** Make a new Git folder for this check, with the two files that [Work on a folder](#work-on-a-folder-of-this-computer) asks for, and add it under **New work**. Start two small changes on it: "Add hello.txt with a greeting" and "Add countries.csv with the ten largest countries and their area". `systemctl list-units 'paws-issue-vm@*'` shows two VMs, and each work ends with its change on its page.
 7. **Look at both again after a restart.** Restart Paws. The pages show the same changes, at the same commits, and the transcript of each work still opens.
-8. **Check that a VM can't reach the dashboard.** Take the VM's slot from its unit name, `paws-issue-vm@<id>-<slot>-<cpus>-<memory>.service`. Start a change in the same folder that has the agent run `curl -sS -m 5 http://<address>:8787/` in its shell and write the output to a file, for `10.199.0.1`, `10.199.<slot>.1` and the computer's own network address. None may answer.
+8. **Check that a VM can't reach the dashboard.** Take the VM's slot from its unit name, `paws-issue-vm@<id>-<slot>-<cpus>-<memory>.service`. Start a change in the same folder that has the agent run `curl -sS -m 5 http://<address>:8787/` in its shell and write the output to a file, for `10.199.<slot>.1` and the computer's own network address. None may answer.
 9. **Look for the sign-in outside the VM.** With a Claude token, paste it at the first command, which doesn't show it. The others must print nothing, and `0` for the logs:
 
    ```sh

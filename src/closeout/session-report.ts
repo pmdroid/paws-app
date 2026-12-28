@@ -1,6 +1,6 @@
 import { journalCaught } from "../journal";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   CommandWithheldError,
@@ -20,10 +20,7 @@ export function readTaskSessionCloseout(
   root: string,
   taskId: string,
 ): { head: string; report: string; draft: string } | undefined {
-  const current = sessionCloseoutPath(root, taskId);
-  const legacy = join(root, "runs", taskId, "closeout-session.json");
-  if (!existsSync(current) && existsSync(legacy)) return readSessionCloseout(legacy);
-  return readSessionCloseout(current);
+  return readSessionCloseout(sessionCloseoutPath(root, taskId));
 }
 
 export function writeSessionCloseout(
