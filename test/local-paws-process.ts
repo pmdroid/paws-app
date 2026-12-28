@@ -11,10 +11,12 @@ export const PUBLIC = "https://agentbox.example.test";
 
 /* Why: A local Paws as its owner runs it, with only the packages that they installed. */
 export async function startLocalPaws(home: string, env: Record<string, string> = {}) {
-  const paws = await startPaws(
-    { ...localEnv(home), PAWS_WEBHOOK_PORT: "0", PAWS_WEBHOOK_URL: PUBLIC, ...env },
-    { linearPlugin: true },
-  );
+  const paws = await startPaws({
+    ...localEnv(home),
+    PAWS_WEBHOOK_PORT: "0",
+    PAWS_WEBHOOK_URL: PUBLIC,
+    ...env,
+  });
   let running = true;
   const stop = async () => {
     if (running) await paws.stop();

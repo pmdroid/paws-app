@@ -9,10 +9,10 @@ import type {
   RepositoryHints,
   DependencyEdge,
   EpicSnapshot,
-  LinearSubIssue,
+  SubIssue,
   ProgressUpdate,
   SessionUpdate,
-} from "../../../../src/plugins/bundled-host";
+} from "../../../../src/plugins/api";
 import { projectOverviewText } from "./project-scope";
 import type { LinearProject, ProjectOverview, ProjectOverviewRead } from "./project-scope";
 import type { LinearSessionAdapter } from "./sessions";
@@ -328,7 +328,7 @@ export function createFakeTracker(epics: readonly EpicSnapshot[] = []): FakeTrac
 function findBriefIssue(
   epics: Map<string, EpicSnapshot>,
   idOrIdentifier: string,
-): EpicSnapshot | LinearSubIssue | undefined {
+): EpicSnapshot | SubIssue | undefined {
   for (const epic of epics.values()) {
     if (epic.linearIssueId === idOrIdentifier || epic.identifier === idOrIdentifier) return epic;
     const child = epic.subIssues.find(
@@ -339,7 +339,7 @@ function findBriefIssue(
   return undefined;
 }
 
-function briefIssueFromSnapshot(issue: EpicSnapshot | LinearSubIssue): BriefIssueRead["issue"] {
+function briefIssueFromSnapshot(issue: EpicSnapshot | SubIssue): BriefIssueRead["issue"] {
   return {
     source: "linear",
     issueId: issue.linearIssueId,

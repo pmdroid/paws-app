@@ -121,7 +121,7 @@ test("a blocker started again follows its latest active work", async () => {
 });
 
 test("Linear blocker links require complete attachment pagination and exact issue identity", async () => {
-  const { createLinearTracker } = await import("../src/linear");
+  const { createLinearTracker } = await import("../packages/plugin-linear/src/linear");
   let page = 0;
   let wrong = false;
   const tracker = createLinearTracker({

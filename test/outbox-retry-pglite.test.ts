@@ -1,3 +1,4 @@
+import { IssueSourceRateLimit } from "../src/plugins/api";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -37,10 +38,7 @@ async function claimOne(db: Db, now: number): Promise<OutboxRow> {
 }
 
 function rateLimit(retryAfterMs: number): Error {
-  const error = new Error("slow down") as Error & { retryAfterMs: number };
-  error.name = "LinearRateLimitError";
-  error.retryAfterMs = retryAfterMs;
-  return error;
+  return new IssueSourceRateLimit(retryAfterMs, "slow down");
 }
 
 async function awaitingQuestion(db: Db, status = "open") {

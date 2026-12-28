@@ -33,7 +33,7 @@ import {
   type LinearMirrorSettings,
   type LinearSessionMirror,
   type LinearSessionMirrorOptions,
-} from "../src/linear";
+} from "../packages/plugin-linear/src/linear";
 import type { ProgressUpdate } from "../src/core";
 import type { LinearSessionDetail } from "../src/config";
 import type { PullCi } from "../packages/plugin-github/src/github";

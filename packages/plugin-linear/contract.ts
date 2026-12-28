@@ -1,11 +1,11 @@
+import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import type { LinearEngine } from "./src/linear";
-import type {
-  IssueProviderContractFixture,
-  IssueSource,
-  IssueSourceContext,
-  JsonValue,
-} from "../../src/plugins";
+import {
+  isIssueSourceRateLimit,
+  type IssueSource,
+  type IssueSourceContext,
+  type JsonValue,
+} from "../../src/plugins/api";
 
 const NOW = Date.now();
 const SECRET = "contract-webhook-secret";
@@ -47,10 +47,15 @@ const PAWS = { id: "app-user", app: true, organization: { id: "org-1", name: "Ac
 const USER = { id: "linear-user-1", name: "Sam", email: null, active: true, app: false };
 
 /* Why: The answers Linear gives, by the name of the query. A query without one fails its check. */
-function linearApi(): typeof fetch {
+function linearApi(options: { limited?: boolean; accountId?: string } = {}): typeof fetch {
   const attachments = new Map<unknown, unknown>();
   const answers: Record<string, (variables: Record<string, unknown>) => unknown> = {
-    PawsSourceInstallation: () => ({ viewer: PAWS }),
+    PawsSourceInstallation: () => ({
+      viewer: {
+        ...PAWS,
+        organization: { ...PAWS.organization, id: options.accountId ?? PAWS.organization.id },
+      },
+    }),
     PawsSourceViewer: () => ({ viewer: PAWS }),
     PawsSourceUser: ({ id }) => ({ user: id === USER.id ? USER : null }),
     IntakePoll: ({ since }) => ({
@@ -77,6 +82,11 @@ function linearApi(): typeof fetch {
   const api = async (url: string | URL | Request, init?: RequestInit) => {
     if (String(url) === "https://api.linear.app/oauth/token")
       return Response.json({ access_token: "contract-access", expires_in: 3600, scope: "read" });
+    if (options.limited)
+      return Response.json(
+        {},
+        { status: 429, headers: { "retry-after": "45", "x-ratelimit-requests-remaining": "0" } },
+      );
     const { query, variables } = JSON.parse(String(init?.body)) as {
       query: string;
       variables: Record<string, unknown>;
@@ -102,6 +112,7 @@ function context(): IssueSourceContext {
   return {
     install: { id: "install-1", workspaceId: "workspace", instance: "linear", webhookUrl: null },
     config: { clientId: "client-1", clientSecret: "client-secret", webhookSecret: SECRET },
+    host: { fetch: linearApi() },
     now: () => NOW,
     state: {
       cursor: async (name) => (values.get(`cursor:${name}`) as string | undefined) ?? null,
@@ -120,11 +131,11 @@ function context(): IssueSourceContext {
   };
 }
 
-function delivery(at: number, secret = SECRET) {
+function delivery(at: number, secret = SECRET, organizationId = "org-1") {
   const body = JSON.stringify({
     type: "AgentSessionEvent",
     action: "created",
-    organizationId: "org-1",
+    organizationId,
     createdAt: new Date(at).toISOString(),
     agentSession: {
       id: "session-1",
@@ -145,18 +156,74 @@ function delivery(at: number, secret = SECRET) {
   };
 }
 
-export default async function contract(
-  plugin: IssueSource & { engine: LinearEngine },
-): Promise<IssueProviderContractFixture> {
-  const source = plugin.engine.createLinearSource({
-    fetch: linearApi(),
-    wait: async () => {},
+async function checkLimit(source: IssueSource) {
+  const calls = new Set<string>();
+  const lines: string[] = [];
+  const limited: IssueSourceContext = {
+    ...context(),
+    host: {
+      fetch: linearApi({ limited: true }),
+      log: (line) => lines.push(line),
+      count: {
+        recordDuration: (name) => calls.add(name),
+        incrementCounter: (name) => calls.add(name),
+        setGauge: (name) => calls.add(name),
+      },
+    },
+  };
+  await source.start(limited, { callbackUrl: CALLBACK, state: "limited" });
+  await assert.rejects(
+    source.callback(limited, { query: { code: "limited" }, callbackUrl: CALLBACK }),
+    (error: unknown) =>
+      isIssueSourceRateLimit(error) && error.retryAfterMs >= 45_000 && error.retryAfterMs <= 49_500,
+  );
+  assert(
+    calls.has("linear.call") &&
+      calls.has("linear.rate_limited") &&
+      calls.has("linear.rate_remaining"),
+  );
+  assert(lines.some((line) => line.includes("RATELIMITED")));
+  assert(!lines.join(" ").includes("contract-access"));
+}
+
+async function checkDeliveries(source: IssueSource) {
+  assert(source.receive);
+  const receive = source.receive.bind(source);
+  const request = ({ body, headers }: ReturnType<typeof delivery>) =>
+    new Request("https://paws.example.test/webhooks/linear", { method: "POST", body, headers });
+  assert.deepEqual(await receive(request(delivery(NOW))), { accountId: "org-1", session: true });
+  assert.equal(await receive(request(delivery(NOW, "wrong"))), null);
+  assert.equal(await receive(request(delivery(NOW - 3_600_000))), null);
+  assert.equal((await receive(request(delivery(NOW, SECRET, "other"))))?.accountId, null);
+  const other: IssueSourceContext = {
+    ...context(),
+    install: { id: "install-2", workspaceId: "other", instance: "linear-other", webhookUrl: null },
+    config: {
+      clientId: "client-2",
+      clientSecret: "second-client-secret",
+      webhookSecret: "second-secret",
+    },
+    host: { fetch: linearApi({ accountId: "other" }) },
+  };
+  await source.start(other, { callbackUrl: CALLBACK, state: "other" });
+  await source.callback(other, { query: { code: "other" }, callbackUrl: CALLBACK });
+  source.provider(other);
+  assert.equal(await receive(request(delivery(NOW, SECRET, "other"))), null);
+  assert.deepEqual(await receive(request(delivery(NOW, "second-secret", "other"))), {
+    accountId: "other",
+    session: true,
   });
+}
+
+export default async function contract(source: IssueSource) {
+  await checkLimit(source);
   const connected = context();
   await source.start(connected, { callbackUrl: CALLBACK, state: "state-1" });
   await source.callback(connected, { query: { code: "code-1" }, callbackUrl: CALLBACK });
+  const provider = source.provider(connected);
+  await checkDeliveries(source);
   return {
-    provider: source.provider(connected),
+    provider,
     instance: "linear",
     issue: { externalId: ISSUE.id, key: ISSUE.identifier },
     missingExternalId: "issue-missing",

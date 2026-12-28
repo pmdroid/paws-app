@@ -1,4 +1,5 @@
 import { CodeHostError } from "./code-host-error";
+import { IssueSourceRateLimit } from "./issue-source-rate-limit";
 import { describe, expect, test } from "bun:test";
 import {
   AgentServiceError,
@@ -18,7 +19,7 @@ function named(name: string, message = name): Error {
 
 describe("isTransient", () => {
   test.each([
-    ["a Linear rate limit", named("LinearRateLimitError", "Linear GraphQL: RATELIMITED")],
+    ["a Linear rate limit", new IssueSourceRateLimit(5_000)],
     ["a runner that restarted or lost its lease", named("RunnerWorkFencedError")],
     ["a runner failover that ran out of runners", named("RetryableRunnerError")],
     ["an agent usage limit", named("UsageLimitPause")],

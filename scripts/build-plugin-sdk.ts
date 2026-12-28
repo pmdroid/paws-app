@@ -49,11 +49,16 @@ try {
   writeFileSync(api, text.replace(stages, "").replace(stageTools, ""));
   // Why: Only the declarations the public plugin API references belong in the standalone SDK.
   const coreTypes = [
+    "brief",
     "code-host-error",
     "commit-identity",
+    "issue-snapshot",
+    "issue-source-rate-limit",
     "repository",
     "repository-access",
     "repository-permission",
+    "session-update",
+    "source-events",
   ];
   for (const name of coreTypes)
     cpSync(join(root, `src/core/${name}.ts`), join(sources, `${name}.ts`));

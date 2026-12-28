@@ -60,8 +60,6 @@ export type InstalledPlugins = Readonly<{
   }[];
   issueSources: readonly IssueSource[];
   repositoryTracker?: RepositoryTracker;
-  /* Why: The host wires the installed tracker through its engine. */
-  linear?: IssueSource;
   codeHost?: CodeHostPlugin;
   agentProviders: readonly AgentProvider[];
   vmProviders: readonly VmProviderPlugin[];
@@ -96,8 +94,6 @@ export async function startInstalledPlugins(options: {
   codeHost?: boolean;
   /* Why: Says whether this Paws can deliver code with the installed GitHub package. */
   runsCodeHost?: (plugin: object) => boolean;
-  /* Why: Checks the installed tracker engine before starting it. */
-  runsLinear?: (plugin: object) => boolean;
   timeoutMs?: number;
 }): Promise<InstalledPlugins> {
   const { store, folder, off, timeoutMs = LOAD_TIMEOUT_MS } = options;
@@ -195,11 +191,26 @@ export async function startInstalledPlugins(options: {
       } else if (kind === "issue-provider") {
         if ("codeHost" in plugin)
           throw new PluginPackageError("Only GitHub Issues can work through GitHub's connection.");
-        if (plugin.definition.name === "linear") {
-          if (!options.runsLinear?.(plugin))
-            throw new PluginPackageError("This Paws can't use this version of Linear.");
-          result.linear = plugin as IssueSource;
-        } else issueSources.push(plugin as IssueSource);
+        const source = plugin as IssueSource;
+        // Security: An old tracker without fixed-address verification cannot receive signed deliveries.
+        if (
+          source.definition.name === "linear" &&
+          ([
+            source.receive,
+            source.startSession,
+            source.identify?.start,
+            source.identify?.callback,
+          ].some((part) => typeof part !== "function") ||
+            [
+              source.member,
+              source.testIssues,
+              source.webhookReady,
+              source.identify?.ready,
+              source.sessionMirror,
+            ].some((part) => part !== undefined && typeof part !== "function"))
+        )
+          throw new PluginPackageError("This Paws can't use this version of Linear.");
+        issueSources.push(source);
       } else if (kind === "connected-app")
         connectedApps.push({
           app: plugin as ConnectedApp,

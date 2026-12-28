@@ -14,8 +14,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { FakeGitHub } from "../packages/plugin-github/src/github";
-import { createLinearClient, type LinearClient } from "../packages/plugin-linear/src/linear";
-import type { FakeTracker } from "../src/linear";
+import {
+  createLinearClient,
+  type FakeTracker,
+  type LinearClient,
+} from "../packages/plugin-linear/src/linear";
 import type { DependencyEdge, EpicSnapshot } from "../src/core";
 
 const exec = promisify(execFile);

@@ -11,7 +11,8 @@ import {
   type JobLoopLiveness,
   type Q,
 } from "../src/db";
-import { createLinearWebhookRoute } from "../src/linear";
+import { createSourceWebhookRoute } from "../src/source-wiring";
+import { receiver } from "./source-context";
 import { RUNNER_ONLINE_MS } from "../src/runner-placement";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
 import { startServer, type HealthReport } from "../src/server";
@@ -93,7 +94,7 @@ async function probe(
     port: 0,
     hostname: "127.0.0.1",
     webhooks: options.webhooks ?? true,
-    linearWebhookSecret: "test-linear",
+    linearWebhookReady: async () => true,
     codeHost: gitHubHost("test-github"),
     healthNow: () => options.now ?? NOW,
     ...(options.disk ? { healthDisk: fakeDisk(options.disk) } : {}),
@@ -343,8 +344,9 @@ describe("server health", () => {
       webhookTimestamp: NOW,
       agentSession: { id: "session-1", issue: { id: "issue-1", identifier: "PAS-1" } },
     });
-    const route = createLinearWebhookRoute({
-      webhookSecrets: async () => ["test-linear"],
+    const route = createSourceWebhookRoute({
+      source: "linear",
+      receive: receiver("test-linear", NOW),
       workspaceFor: async () => "ws-1",
       now: () => NOW,
       plugin: async () => Response.json({ ok: true }),

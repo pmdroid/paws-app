@@ -10,7 +10,7 @@ import {
   createMemoryLinearMirrorState,
   linearSourceDefinition,
   type LinearSessionMirrorOptions,
-} from "../../../src/linear";
+} from "../../../packages/plugin-linear/src/linear";
 import { findOpenQuestion } from "../../../src/questions";
 import { wireSources } from "../../wire-sources";
 import type { Proof } from "../harness";

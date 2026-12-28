@@ -642,7 +642,7 @@ import {
   type ItemWait,
   type SchedulerOptions,
 } from "../scheduler";
-import { LinearRateLimitError, linearItem } from "../linear";
+import { isIssueSourceRateLimit } from "../core";
 import {
   ASK_TEAM_REASON,
   answerSteps,
@@ -1186,7 +1186,6 @@ export class Orchestrator {
   private readonly collaboratorPermission = cachedRepositoryPermission();
   private readonly preparationFailures = new WeakSet<object>();
   private readonly pullRequestReads = new Set<string>();
-  private readonly itemIdentifiers = new Map<string, string>();
   private readonly runStartHeads = new Map<string, string>();
   private releasingBlocks: Promise<void> | null = null;
   private readonly live = new Map<string, LiveOperation>();
@@ -1348,35 +1347,19 @@ export class Orchestrator {
     if (failure?.status === "rejected") throw failure.reason;
   }
 
-  private async forItem<T>(payload: unknown, run: () => T | Promise<T>): Promise<T> {
-    const itemId = readString(payload, "itemId");
-    const known = itemId ? this.itemIdentifiers.get(itemId) : undefined;
-    if (itemId && known !== undefined) return linearItem(known, run, itemId);
-    const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
-    if (item) {
-      if (this.itemIdentifiers.size >= 1_000) this.itemIdentifiers.clear();
-      this.itemIdentifiers.set(item.id, item.key);
-      return linearItem(item.key, run, item.id);
-    }
-    const identifier = readString(payload, "linearIdentifier");
-    return identifier ? linearItem(identifier, run) : run();
-  }
-
   private register(): void {
     const waits = this.runnerWaitState();
     const loop = this.options.jobs;
     const jobs: Pick<typeof loop, "register"> = {
       register: (queue, handler) =>
-        loop.register(queue, (job, context) =>
-          this.forItem(job.payload, async () =>
-            queue === JOB_KIND.command ||
-            queue === JOB_KIND.reverify ||
-            (await this.store.run((q) => jobVersionCurrentSteps(q, job)))
-              ? (await this.heldForCodeHost(job, context))
-                ? undefined
-                : handler(job, context)
-              : undefined,
-          ),
+        loop.register(queue, async (job, context) =>
+          queue === JOB_KIND.command ||
+          queue === JOB_KIND.reverify ||
+          (await this.store.run((q) => jobVersionCurrentSteps(q, job)))
+            ? (await this.heldForCodeHost(job, context))
+              ? undefined
+              : handler(job, context)
+            : undefined,
         ),
     };
     jobs.register("item.ask", async (job, context) => {
@@ -4441,12 +4424,12 @@ export class Orchestrator {
         const rewritten = savedWorkRewrittenIn(error);
         const notOnBranch = savedWorkNotOnBranchIn(error);
         if (
-          (error instanceof LinearRateLimitError || LINEAR_RATE_LIMITED.test(message)) &&
+          (isIssueSourceRateLimit(error) || LINEAR_RATE_LIMITED.test(message)) &&
           (current.state === "running" || current.state === "verifying")
         )
           await this.continueAfterRateLimit(
             current,
-            error instanceof LinearRateLimitError ? error.retryAfterMs : 0,
+            isIssueSourceRateLimit(error) ? error.retryAfterMs : 0,
           );
         else if (error instanceof AgentHungError) {
           if (current.state === "running") await this.askAgentHung(current, run.id, error);

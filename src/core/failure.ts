@@ -1,4 +1,5 @@
 import { isCodeHostError } from "./code-host-error";
+import { isIssueSourceRateLimit } from "./issue-source-rate-limit";
 import { retryBackoffMs } from "./backoff";
 import { isTransientDatabaseError } from "./error-summary";
 import { UserFacingError } from "./user-facing-error";
@@ -6,7 +7,6 @@ import { UserFacingError } from "./user-facing-error";
 const TRANSIENT_ERROR_NAMES = new Set([
   "ReconciliationAuthorityChangedError",
   "AgentServiceError",
-  "LinearRateLimitError",
   "RetryableRunnerError",
   "UsageLimitPause",
   "RunnerWorkFencedError",
@@ -372,6 +372,7 @@ export function isTransient(error: unknown, depth = 0): boolean {
     retryAfterMs?: unknown;
     rateLimitResetAt?: unknown;
   };
+  if (isIssueSourceRateLimit(error)) return true;
   if (typeof name === "string" && TRANSIENT_ERROR_NAMES.has(name)) return true;
   if (typeof code === "string" && TRANSIENT_CODES.has(code)) return true;
   if (isCodeHostError(error)) return code === "rate_limited" || code === "unavailable";

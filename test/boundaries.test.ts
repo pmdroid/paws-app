@@ -351,12 +351,8 @@ describe("plugin import boundary", () => {
 
 const GITHUB = join(PACKAGES, "plugin-github");
 
-/* Why: These reach more of Paws than a plugin may, so each has its own checks. */
-const HOSTED_PACKAGES = ["plugin-linear"];
-
 function pluginPackages(): string[] {
   return readdirSync(PACKAGES)
-    .filter((name) => !HOSTED_PACKAGES.includes(name))
     .map((name) => join(PACKAGES, name))
     .filter((root) => existsSync(join(root, "src")));
 }
@@ -466,9 +462,9 @@ describe("GitHub package", () => {
 describe("Linear package", () => {
   const LINEAR = join(PACKAGES, "plugin-linear");
 
-  test("only src/linear imports it", () => {
+  test("Paws imports no Linear package code", () => {
     const importers = walk(SRC)
-      .filter((file) => file.endsWith(".ts") && moduleOf(file) !== "linear")
+      .filter((file) => /\.[cm]?[jt]sx?$/.test(file))
       .filter((file) => packageReferences(LINEAR, file, readFileSync(file, "utf8")) > 0)
       .map((file) => relative(SRC, file));
     expect(importers).toEqual([]);
@@ -477,7 +473,7 @@ describe("Linear package", () => {
   });
 
   test("it imports only the plugin interface and its own files", () => {
-    const interfaces = [join(PLUGINS, "api"), join(PLUGINS, "bundled-host")];
+    const interfaces = [join(PLUGINS, "api")];
     const own = walk(join(LINEAR, "src")).filter((file) => !file.endsWith(".test.ts"));
     expect(own.length).toBeGreaterThan(0);
     expect(
@@ -485,55 +481,6 @@ describe("Linear package", () => {
         pluginImportViolations(LINEAR, file, readFileSync(file, "utf8"), interfaces),
       ),
     ).toEqual([]);
-  });
-});
-
-const LINEAR_IMPORTERS = [
-  "index.ts",
-  "loop/orchestrator.ts",
-  "loop/session-activity.ts",
-  "server/issue-vm-debug.ts",
-  "server/serve.ts",
-  "source-wiring/wiring.ts",
-];
-
-function importsLinear(file: string, source: string): boolean {
-  return imports(source).some((spec) => {
-    if (!spec.startsWith(".")) return false;
-    const target = relative(SRC, resolve(dirname(file), spec));
-    return target === "linear" || target.startsWith("linear/");
-  });
-}
-
-function linearImportViolations(importers: readonly string[], listed: readonly string[]): string[] {
-  return [
-    ...importers
-      .filter((file) => !listed.includes(file))
-      .map((file) => `${file} must not import src/linear`),
-    ...listed
-      .filter((file) => !importers.includes(file))
-      .map((file) => `${file} no longer imports src/linear; remove it from LINEAR_IMPORTERS`),
-  ];
-}
-
-describe("Linear imports", () => {
-  test("no new file outside src/linear imports it", () => {
-    const importers = walk(SRC)
-      .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
-      .filter((file) => moduleOf(file) !== "linear")
-      .filter((file) => importsLinear(file, readFileSync(file, "utf8")))
-      .map((file) => relative(SRC, file));
-    expect(linearImportViolations(importers, LINEAR_IMPORTERS)).toEqual([]);
-  });
-
-  test("names a new importer and a stale entry", () => {
-    const file = join(SRC, "merge", "example.ts");
-    expect(importsLinear(file, 'import type { Tracker } from "../linear";')).toBe(true);
-    expect(importsLinear(file, 'import { linearUrl } from "./linear";')).toBe(false);
-    expect(linearImportViolations(["merge/example.ts"], ["loop/gone.ts"])).toEqual([
-      "merge/example.ts must not import src/linear",
-      "loop/gone.ts no longer imports src/linear; remove it from LINEAR_IMPORTERS",
-    ]);
   });
 });
 

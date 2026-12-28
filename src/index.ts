@@ -275,7 +275,6 @@ import {
 } from "./git";
 import { startHost, createLagWatchdog, createProcessMetrics } from "./host";
 import { agentRequestFile, providerProgramPin, recoverRunnerWorkStall } from "./runner-work";
-import { hasLinearEngine, linearEngineOf, useLinearEngine } from "./linear";
 import {
   activityDetail,
   acceptGitHubDelivery,
@@ -532,8 +531,6 @@ export type StartOptions = {
   gitHub?: CodeHostEngine;
   issueSources?: readonly IssueSource[];
   verifyStages?: OrchestratorOptions["verifyStages"];
-  /* Invariant: Run Linear from its installed package, and without Linear when there is none. Paws always starts this way; a test without it keeps the engine that it set. */
-  linearPlugin?: boolean;
   pluginChecks?: import("./settings").PluginAdministration["checks"];
   pluginGrant?: NonNullable<OrchestratorOptions["pluginHost"]>["granted"];
   server?: Bun.Server<undefined>;
@@ -751,14 +748,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     githubPeople: githubSignIn || local,
     codeHost: options?.gitHub !== undefined,
     runsCodeHost: (plugin) => codeHostEngineOf(plugin) !== null,
-    runsLinear: (plugin) => linearEngineOf(plugin) !== null,
   }).catch(async (error: unknown) => {
     await database.close().catch(() => undefined);
     throw error;
   });
   const { knownVm } = await import("./plugins");
-  if (options?.linearPlugin) useLinearEngine(startedPlugins.linear ?? null);
-  const hasLinear = hasLinearEngine();
+  const hasLinear = [...startedPlugins.issueSources, ...(options?.issueSources ?? [])].some(
+    ({ definition }) => definition.name === "linear",
+  );
   /* Invariant: Null when Paws has no code host. Everything that needs one says so. */
   const codeHostEngine =
     options?.gitHub ?? (startedPlugins.codeHost ? codeHostEngineOf(startedPlugins.codeHost) : null);
@@ -1827,6 +1824,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearSessionStarterFor,
     sourceRepositorySuggestions,
     linearSource,
+    trackerInstall,
   } = await createSourceWiring({
     store,
     paths,
@@ -1857,8 +1855,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     issueSources: options?.issueSources,
     installedIssueSources: installedPlugins.issueSources,
     repositoryTracker: issueTracker,
-    linearMissing: !hasLinear,
-    linearPlugin: githubSignIn || local || options?.linearPlugin,
     linearWebhooks: true,
   });
   const extensions = createExtensions(store, paths.secretsDir, installedPlugins.extensions ?? []);
@@ -1943,7 +1939,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ? {
             issueVmDebug: createIssueVmDebug({
               scope: issueVmDebugScope,
-              install: (workspaceId) => linearSource.install(workspaceId),
+              install: trackerInstall,
               store,
             }),
           }
@@ -2146,7 +2142,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 : Response.json({ error: "Runner control is starting." }, { status: 503 })),
           }),
       port: env.port,
-      linearWebhookSecret: async () => (await linearSource?.webhookSecrets())?.[0] ?? null,
+      linearWebhookReady: async () => (await linearSource?.webhookReady?.()) ?? false,
       ...webhookReceivers,
       db: store,
       store,
@@ -3329,7 +3325,6 @@ if (import.meta.main || compiled()) {
   );
   const starting = startPaws(process.env, {
     refreshRepositories: true,
-    linearPlugin: true,
     restart: canStartAgain() ? () => shutdown(0, true) : undefined,
   });
   const { shutdown, stopping } = createShutdown({

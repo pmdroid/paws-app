@@ -1,4 +1,3 @@
-import { journalCaught } from "../../../../src/plugins/bundled-host";
 import { isRecord, readNumber, readString } from "./read";
 
 export type LinearEventAction = "created" | "prompted" | "other";
@@ -71,8 +70,7 @@ export function promptMetadata(
       actorId: readPromptAuthorId(activity),
       activityCreatedAtMs: Number.isFinite(parsedTime) ? parsedTime : null,
     };
-  } catch (caughtError1) {
-    journalCaught(caughtError1, "events.promptMetadata.parse", null);
+  } catch {
     return empty;
   }
 }

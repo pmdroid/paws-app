@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import * as linear from "../src/linear";
+import * as linear from "../packages/plugin-linear/src/linear";
 
 test.each([
   "createFindingIssueAdapter",

@@ -17,7 +17,7 @@ import {
   createFakeTracker,
   createLinearIssueProvider,
   createLinearRepositoryMethods,
-} from "../src/linear";
+} from "../packages/plugin-linear/src/linear";
 import { attachOrchestrator } from "../src/loop";
 import {
   createFakeIssueProvider,

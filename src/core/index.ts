@@ -68,8 +68,8 @@ export type {
 export type {
   DependencyEdge,
   EpicSnapshot,
-  LinearSchedulingMetadata,
-  LinearSubIssue,
+  IssueSchedulingMetadata,
+  SubIssue,
 } from "./issue-snapshot";
 export type {
   ActionDetails,
@@ -254,7 +254,6 @@ export {
   journalRejection,
   setJournalSink,
 } from "./journal";
-export { sharedWithPlugins } from "./shared";
 export { errorSummary, isTransientDatabaseError, withPostgresReason } from "./error-summary";
 export { startPhaseClock } from "./start-phases";
 export {
@@ -325,3 +324,4 @@ export { branchForIssue, squashCommitMessage } from "./branch-names";
 export { cachedRepositoryPermission, type RepositoryPermission } from "./repository-permission";
 export { githubHttpsUrl, parseGitHubRemote } from "./repository-url";
 export { CodeHostError, isCodeHostError } from "./code-host-error";
+export { IssueSourceRateLimit, isIssueSourceRateLimit } from "./issue-source-rate-limit";

@@ -55,7 +55,6 @@ export { NOTICE_FOOTER, NOTICE_MARKER, noticeCommentId } from "./notice-comments
 export { createLinearMergeReads } from "./merge-context";
 export type { LinearMergeContext } from "./merge-context";
 export type { LinearRepositoryAdapter, RepositorySuggestionsInput } from "./repositories";
-export { isMergeConflictRequest } from "./merge-conflict-request";
 export {
   LINEAR_ACTOR,
   LINEAR_APP_SCOPES,
@@ -142,7 +141,6 @@ export type {
   LinearIssueProjectChange,
 } from "./administration";
 export { createLinearIssueLifecycle } from "./issue-lifecycle";
-export { createFakeLinearIssueLifecycle } from "./fake-issue-lifecycle";
 export type {
   LinearIssueLifecycle,
   LinearIssueOwnership,
@@ -150,7 +148,6 @@ export type {
   StartLinearCodeIssueOptions,
 } from "./issue-lifecycle";
 export { createLinearAccessReads, LinearForeignInstallationError } from "./access";
-export { createFakeLinearAccessReads } from "./fake-access";
 export type { LinearAccessReads, LinearSessionInstallation } from "./access";
 
 export { createLinearIssueContextReads, type LinearIssueContext } from "./issue-context";
@@ -162,21 +159,12 @@ export type LinearProjectIssues = ReturnType<
 >;
 export {
   createLinearSource,
-  isLinearSource,
   LINEAR_SOURCE_ENV,
   linearSourceDefinition,
   linearSourceSettings,
-  type LinearSource,
-  type LinearSourceInstall,
   type LinearSourceOptions,
   type LinearSourceSettings,
 } from "./source";
-export {
-  linearTeamKey,
-  isHootIssueIdentifier,
-  isLinearTestIdentifier,
-  linearIssueLink,
-} from "./issue-links";
 export { promptMetadata } from "./events";
 export { callerClient, defaultCallerClient } from "./graphql";
 export type { EnvSource } from "./oauth";
@@ -184,6 +172,4 @@ export type { IssueStartReads } from "./issue-start";
 export { createLinearIssueDelegation } from "./issue-delegation";
 export { LinearReconnectError } from "./oauth";
 export type { Installation } from "./source";
-export { verifyLinearDelivery, WEBHOOK_CURSOR, WEBHOOK_SESSION_CURSOR } from "./webhook";
-export { LINEAR_ENGINE_VERSION } from "./engine-version";
-export { linearEngine, type LinearEngine } from "./engine";
+export { verifyLinearDelivery } from "./webhook";

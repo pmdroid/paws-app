@@ -1,19 +1,16 @@
 import { errorSummary, postgresReason } from "./error-summary";
-import { sharedWithPlugins } from "./shared";
 
-const sink = sharedWithPlugins("journal", () => ({
-  write: (line: string): void => console.error(line),
-}));
+let sink = (line: string): void => console.error(line);
 
 export function journal(line: string): void {
-  sink.write(redactTokens(line));
+  sink(redactTokens(line));
 }
 
 export function setJournalSink(next: (line: string) => void): () => void {
-  const previous = sink.write;
-  sink.write = next;
+  const previous = sink;
+  sink = next;
   return () => {
-    sink.write = previous;
+    sink = previous;
   };
 }
 

@@ -59,7 +59,7 @@ export async function openInstallation(
       LINEAR_CLIENT_SECRET: "fake-secret",
       ...env,
     },
-    { linearPlugin: true, ...options },
+    options,
   );
   cleanups.push(() => paws.stop());
   await paws.ready;

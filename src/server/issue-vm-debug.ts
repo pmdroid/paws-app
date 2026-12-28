@@ -11,19 +11,14 @@ import {
   type Db,
   type Q,
 } from "../db";
-import {
-  linearIssueLink,
-  isLinearTestIdentifier,
-  type LinearSourceInstall,
-  type LinearProjectScope,
-} from "../linear";
+import type { IssueProjectScope, IssueSource, IssueProvider } from "../plugins";
 import { json, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { issueVmProviderLabel, itemIssueVmStatusSteps } from "../issue-vm";
 
 export const ISSUE_VM_DEBUG_PATH = "/api/settings/issue-vm/debug";
 
-type DebugScope = LinearProjectScope & { workspaceId: string };
+type DebugScope = IssueProjectScope & { workspaceId: string };
 const SCOPE_KEYS = ["workspaceId", "organizationId", "teamId", "projectId"] as const;
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -55,10 +50,19 @@ export function parseIssueVmDebugScope(raw: string | undefined): DebugScope | nu
   return { workspaceId, organizationId, teamId, projectId };
 }
 
-type DebugInstall = Pick<
-  LinearSourceInstall,
-  "workspaceId" | "instance" | "member" | "connection" | "projectIssues"
->;
+type DebugInstall = {
+  install: { workspaceId: string; instance: string };
+  source: Pick<IssueSource, "member" | "testIssues">;
+  provider: Pick<IssueProvider, "connection">;
+};
+
+function issueLink(raw: string | null, id: string) {
+  const match = raw?.match(
+    /^https:\/\/linear\.app\/([a-zA-Z0-9_-]+)\/issue\/([A-Z0-9_-]+)(?:[/?#]|$)/,
+  );
+  return match?.[2] === id ? `https://linear.app/${match[1]}/issue/${id}` : null;
+}
+
 function* labelledPhaseSteps(q: Q, itemId: string) {
   const { phase } = yield* itemIssueVmStatusSteps(q, itemId, Date.now());
   return phase && { ...phase, ...issueVmProviderLabel(phase.provider, q.vmProviders) };
@@ -88,9 +92,15 @@ export function createIssueVmDebug(options: {
     if (!isWorkspaceAdmin(access.principal.role))
       return json({ error: "Workspace administration is required." }, 403);
     const { workspaceId, organizationId } = options.scope;
-    const install = options.install(workspaceId);
-    if (!install || install.workspaceId !== workspaceId)
+    const active = options.install(workspaceId);
+    if (
+      !active ||
+      active.install.workspaceId !== workspaceId ||
+      !active.source.member ||
+      !active.source.testIssues
+    )
       return json({ error: "Issue VM diagnostics are not configured." }, 404);
+    const { install, provider } = active;
     if (request.method === "GET") return json({ enabled: true });
     if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
     if (
@@ -109,7 +119,7 @@ export function createIssueVmDebug(options: {
       isRecord(input) && Object.keys(input).length === 1 && typeof input.identifier === "string"
         ? input.identifier.trim().toUpperCase()
         : "";
-    if (!isLinearTestIdentifier(identifier))
+    if (!/^[A-Z][A-Z0-9]{0,15}-[1-9][0-9]{0,8}$/.test(identifier))
       return json({ error: "Enter a Linear issue identifier, for example TEST-123." }, 400);
 
     /* Why: Deliberately read-only. The operator delegates in Linear, as themselves, so the
@@ -125,17 +135,17 @@ export function createIssueVmDebug(options: {
           row.revokedAt === null &&
           row.account?.id === organizationId &&
           row.instance === install.instance &&
-          options.install(workspaceId) === install
+          options.install(workspaceId) === active
           ? row
           : null;
       };
       const unavailable = () => json({ error: "Issue VM diagnostics are not configured." }, 404);
       const initial = await current();
-      if (!initial || !(await install.connection()).connected) return unavailable();
+      if (!initial || !(await provider.connection()).connected) return unavailable();
       // Security: A reconnect during verification must not authorize a different Linear installation.
       const unchanged = async () => {
-        const active = await current();
-        return active?.id === initial.id && active.connectedAt === initial.connectedAt;
+        const latest = await current();
+        return latest?.id === initial.id && latest.connectedAt === initial.connectedAt;
       };
       const linkedAdmin = () =>
         options.store.run((q) => linkedAdminSteps(q, access.principal, initial.id));
@@ -143,7 +153,7 @@ export function createIssueVmDebug(options: {
         json({ error: "Your Linear access to the test team could not be verified." }, 403);
       const externalId = await linkedAdmin();
       if (!externalId) return denied();
-      const member = await install.member(externalId, signal, { fresh: true });
+      const member = await active.source.member(workspaceId, externalId, signal, { fresh: true });
       if (
         member.userId !== externalId ||
         member.organizationId !== organizationId ||
@@ -154,8 +164,8 @@ export function createIssueVmDebug(options: {
       )
         return denied();
       if (!(await unchanged())) return unavailable();
-      const issue = await install.projectIssues.status(options.scope, identifier, signal);
-      const linearUrl = linearIssueLink(issue?.url ?? null, identifier);
+      const issue = await active.source.testIssues(workspaceId, options.scope, identifier, signal);
+      const linearUrl = issueLink(issue?.url ?? null, identifier);
       if (!issue || issue.identifier !== identifier || !linearUrl)
         return json({ error: "Issue not found in the configured Linear test project." }, 404);
       const sessionIds = await loadSessionIds();
