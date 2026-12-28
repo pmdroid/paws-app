@@ -20,6 +20,8 @@ import {
   bindingReadinessSteps,
   resolveRunnerAccountSteps,
 } from "../src/runner-placement";
+import { reviewIndependenceFailure } from "../src/closeout-spec";
+import { profilesProblem } from "../src/config";
 import { repositoryProfileSteps } from "../src/runner-models";
 import { createRunnerWork } from "../src/runner-work";
 import { dispatch } from "../src/scheduler";
@@ -455,3 +457,87 @@ test.each(["claude", "codex"] as const)(
     });
   },
 );
+
+test("the file check, the choice of runner and the final check agree on which models are the same", async () => {
+  const { db, pair, queue, userId } = await fixture();
+  const runnerId = await pair("runner", 2, null);
+  await queue("item");
+  const placement = createRunnerPlacement({ store: db, now: () => NOW });
+  const usage = {
+    itemId: "item",
+    commandId: "implementation",
+    runnerId,
+    ownerUserId: userId,
+    role: "implementer",
+    purpose: "work",
+    startedAt: NOW - 2,
+    endedAt: NOW - 1,
+    outcome: "success",
+  } as const;
+  await seed(db, (q) => q.orm.insert(q.t.runnerExecutionUsage).values(usage));
+  const independent = async (implementation: string, model: string) => {
+    await seed(db, (q) =>
+      q.orm.update(q.t.runnerExecutionUsage).set({ resolvedModel: implementation }),
+    );
+    await offer(db, runnerId, [model]);
+    const rejected: string[] = [];
+    const placed = await placement.candidates({
+      ...request,
+      role: "reviewer",
+      profile: { agent: "claude", model },
+      onRejected: ({ detail }) => rejected.push(detail),
+    });
+    if (!placed.length) expect(rejected).toEqual(["reviewer model matches implementation model"]);
+    const file = profilesProblem({
+      implementer: { agent: "opencode", model: implementation },
+      reviewer: { agent: "claude", model },
+    });
+    const final = reviewIndependenceFailure(
+      { differentSession: true, differentModel: true },
+      { session: "author", provider: "openrouter", model: implementation },
+      { session: "reviewer", provider: "anthropic", model },
+    );
+    return { file: !file, runner: placed.length === 1, final: !final };
+  };
+  const same = [
+    ["anthropic/claude-sonnet-4.6", "claude-sonnet-4-6"],
+    ["anthropic/claude-opus-4.6", "opus"],
+    ["z-ai/glm-4.6:free", "z-ai/glm-4.6"],
+    ["claude-haiku-4-5-20251001", "claude-haiku-4-5"],
+    ["claude-opus-4-6[1m]", "claude-opus-4-6"],
+    ["gpt-6.2-2026-08-06", "openai/gpt-6.2"],
+    ["openai/gpt-6.2-sol-fast", "gpt-6.2-sol"],
+    ["gpt-6.2-sol-free", "gpt-6.2-sol"],
+    ["gpt-4-0613", "gpt-4"],
+    ["claude-haiku-4-5-latest", "claude-haiku-4-5-20251001"],
+    ["google/gemini-flash-latest", "google/gemini-2.5-flash"],
+    ["mistral-large-latest", "mistral-large-2411"],
+    ["openai/gpt-mini-latest", "openai/gpt-6.2-mini"],
+    ["claude-haiku-4-5@20251001", "claude-haiku-4-5"],
+    ["gpt-6.2-sol", "gpt-6.2-sol"],
+  ] as const;
+  const different = [
+    ["anthropic/claude-sonnet-4.6", "gpt-6.2-sol"],
+    ["gpt-6.2", "gpt-6.2-sol"],
+    ["claude-sonnet-4-6", "claude-opus-4-6"],
+    ["claude-sonnet-4-6", "opus"],
+    ["google/gemini-flash-latest", "google/gemini-2.5-pro"],
+    ["gpt-oss:20b", "gpt-oss:120b"],
+  ] as const;
+  for (const [pairs, answer] of [
+    [same, false],
+    [different, true],
+  ] as const)
+    for (const [a, b] of pairs)
+      for (const [implementation, review] of [
+        [a, b],
+        [b, a],
+      ] as const)
+        expect({ implementation, review, ...(await independent(implementation, review)) }).toEqual({
+          implementation,
+          review,
+          file: answer,
+          runner: answer,
+          final: answer,
+        });
+});

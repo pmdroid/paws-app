@@ -87,6 +87,7 @@ export {
   presetNamed,
   profilesProblem,
   reviewPath,
+  sharesModel,
   versionedModel,
 } from "./agents";
 export type { AgentPresets, AgentProfile, AgentProfiles } from "./agents";

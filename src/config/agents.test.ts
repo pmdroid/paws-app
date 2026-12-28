@@ -37,8 +37,22 @@ test("the implementer and the reviewer must differ, and Paws must have a review 
     undefined,
   );
   expect(profilesProblem({ implementer: sol, reviewer: { ...sol, effort: "high" } })).toContain(
-    "must use different agents or different models",
+    "must use different models",
   );
+  expect(
+    profilesProblem({
+      implementer: { agent: "opencode", model: "openai/gpt-6.2-sol" },
+      reviewer: { agent: "codex", model: "gpt-6.2-sol" },
+    }),
+  ).toContain("must use different models");
+  const unnamed = (agent: "claude" | "codex"): AgentProfile => ({ agent, model: null });
+  expect(profilesProblem({ implementer: unnamed("codex"), reviewer: unnamed("codex") })).toContain(
+    "must use different models",
+  );
+  expect(profilesProblem({ implementer: unnamed("claude"), reviewer: unnamed("codex") })).toBe(
+    undefined,
+  );
+  expect(profilesProblem({ implementer: unnamed("codex"), reviewer: sol })).toBe(undefined);
   expect(profilesProblem({ implementer: sol, reviewer: sample })).toBe(
     "Paws has no review path for sample-agent; choose another reviewer",
   );
@@ -57,7 +71,7 @@ test("a preset is found by its name in any case, and two names that match are re
   });
   expect(problem({ Twin: { implementer: opus.reviewer, reviewer: opus.reviewer } })).toMatchObject({
     path: ["Twin"],
-    message: expect.stringContaining("different agents"),
+    message: expect.stringContaining("different models"),
   });
   expect(problem({ Half: { implementer: opus.implementer } })?.path).toEqual(["Half", "reviewer"]);
   for (const name of ["", " ", "x".repeat(41), "bad/name"])

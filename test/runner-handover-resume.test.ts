@@ -451,7 +451,7 @@ async function setup() {
     }
     for (const runnerId of Object.values(runners)) {
       await bindFixtureAccounts(db, runnerId, "claude");
-      await offerFixtureModels(db, runnerId, "claude", ["model", "reviewer-model"]);
+      await offerFixtureModels(db, runnerId, "claude", ["model", "other"]);
       accountBindings.add((await db.run((q) => boundAccountSteps(q, runnerId))).bindingId);
     }
     for (const runnerId of Object.values(runners)) await setAgentReady(db, runnerId, 1);
@@ -729,7 +729,7 @@ test("a reviewer after a moved session never carries the implementer's native se
   const stop = new AbortController();
   const reviewing = context.backend
     .forItem(record.id)({
-      profile: { agent: "claude", model: "reviewer-model" },
+      profile: { agent: "claude", model: "other" },
       role: "reviewer",
       readOnly: true,
       itemId: `display-${record.id}`,
@@ -1574,7 +1574,7 @@ function startReview(record: { id: string }, attempt: number) {
   const stop = new AbortController();
   const running = context.backend
     .forItem(record.id)({
-      profile: { agent: "claude", model: "reviewer-model" },
+      profile: { agent: "claude", model: "other" },
       role: "reviewer",
       readOnly: true,
       itemId: `display-${record.id}`,

@@ -311,6 +311,7 @@ import {
   type AgentProfiles,
   type MergeSettings,
   experimentalSettings,
+  sharesModel,
 } from "../config";
 import {
   probesError,
@@ -839,7 +840,7 @@ import {
 } from "./agents";
 import { durableConversation } from "./conversation";
 import { type LinearSessionProgress } from "./session-progress";
-import { renderWorkContext, withLeftForLater, type WorkContextInput } from "../core";
+import { renderWorkContext, sameModel, withLeftForLater, type WorkContextInput } from "../core";
 import {
   createEvidenceArtifactPublisher,
   evidenceThoughts,
@@ -5992,7 +5993,8 @@ export class Orchestrator {
     const { reviewer } = profiles;
     const found = await this.store.run(function* (q) {
       const implementation = (yield* lastSuccessfulImplementationSteps(q, item.id))?.model;
-      if (!implementation || implementation !== reviewer.model) return null;
+      if (!implementation || !reviewer.model || !sameModel(implementation, reviewer.model))
+        return null;
       const workspaceId = (yield* workStartSteps(q, item.id))?.workspaceId;
       const runners: ReviewerRunner[] = [];
       for (const runner of workspaceId ? yield* workspaceAgentRunnersSteps(q, workspaceId) : [])
@@ -6024,14 +6026,11 @@ export class Orchestrator {
       this.resolveProfileModelSteps(q, item.id, { implementer, reviewer }),
     );
     const change = createHash("sha256").update(JSON.stringify(reviewer)).digest("hex");
-    if (
-      profiles.reviewer.agent === implementer.agent &&
-      profiles.reviewer.model === implementer.model
-    ) {
+    if (sharesModel(profiles.reviewer, implementer)) {
       await this.post(
         item,
         "thought",
-        `\`.agents/paws.yaml\` now names ${profileDescription(profiles.reviewer)} as the reviewer, but that agent wrote this change. ${profileDescription(snapshot.profiles.reviewer)} stays its reviewer.`,
+        `\`.agents/paws.yaml\` now names ${profileDescription(profiles.reviewer)} as the reviewer, but the same model wrote this change. ${profileDescription(snapshot.profiles.reviewer)} stays its reviewer.`,
         `reviewer-kept:${runId}:${change}`,
       );
       return;
@@ -6165,7 +6164,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const implemented =
       role === "reviewer" ? (yield* lastSuccessfulImplementationSteps(q, item.id))?.model : null;
     const options = alternatives
-      .filter((id) => [...id].length <= 80 && ![implemented, "auto", "default"].includes(id))
+      .filter(
+        (id) =>
+          [...id].length <= 80 &&
+          !["auto", "default"].includes(id) &&
+          !(implemented && sameModel(implemented, id)),
+      )
       .slice(0, 8);
     yield* askSteps(
       q,
@@ -10190,7 +10194,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             effective(selection.profiles.reviewer),
           ] as const;
           if (sides.some(({ model }) => model === null)) route = { none: "model unknown" };
-          else if (matches(...sides))
+          else if (sharesModel(...sides))
             route = { none: "the routed implementer matches the reviewer" };
           else {
             routed = {
@@ -10209,7 +10213,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           const restored = current?.snapshot?.profiles[role];
           return restored !== undefined && matches(restored, exceeded[role]);
         })) &&
-      !matches(exceeded.implementer, exceeded.reviewer)
+      !sharesModel(exceeded.implementer, exceeded.reviewer)
     )
       for (const role of roles) {
         selection.profiles[role] = exceeded[role];
@@ -10313,11 +10317,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       return false;
     }
     const { implementer, reviewer } = saved.profiles;
-    if (
-      saved.sources?.reviewer === "override" &&
-      implementer.agent === reviewer.agent &&
-      implementer.model === reviewer.model
-    ) {
+    if (saved.sources?.reviewer === "override" && sharesModel(implementer, reviewer)) {
       await this.fail(
         item,
         "reviewer_profile_conflict",
