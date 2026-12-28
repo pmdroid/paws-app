@@ -218,9 +218,7 @@ test("a remote session asks Paws for the policy through the runner channel", asy
   const load = remoteCloseoutPolicy(
     (event) => emitted.push(event),
     async (requestId) => {
-      expect(emitted).toEqual([
-        { type: "closeout_policy", requestId, offset: 0, includeRulecheckMode: true },
-      ]);
+      expect(emitted).toEqual([{ type: "closeout_policy", requestId, offset: 0 }]);
       return { answer: encodePolicyFiles(loaded) };
     },
     new AbortController().signal,

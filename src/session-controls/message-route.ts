@@ -31,7 +31,6 @@ import {
   recordSessionAction,
   recordSessionActionSteps,
   releaseSessionMessageSteps,
-  savedWithoutCodeSteps,
   sourceIssueOfItemSteps,
   trackerLabel,
   workspaceMember,
@@ -89,8 +88,6 @@ const START_FRESH_SUPERSEDED =
   "This work already started fresh. Continue on the new session instead.";
 const START_FRESH_ISSUE_BUSY =
   "This issue already has open work. Continue there, or stop that work first.";
-const START_FRESH_WITHOUT_CODE =
-  "Paws only makes code changes now, and this was a question, a plan or a file. Start new work for the change instead.";
 const START_FRESH_NOT_STARTED = "Start fresh begins from work that has started.";
 const START_FRESH_KEY_TAKEN =
   "That request id is already used by other work. Try Start fresh again.";
@@ -252,8 +249,6 @@ function* freshWorkSteps(
     ? (yield* moreWorkSteps(q, current.id)) !== null
     : earlier.some((row) => linkedChildren.has(row.itemId));
   if (superseded) return { outcome: "conflict", error: START_FRESH_SUPERSEDED };
-  if ((yield* savedWithoutCodeSteps(q, [current.id])).size)
-    return { outcome: "conflict", error: START_FRESH_WITHOUT_CODE };
   const bound = yield* getWorkItemRepositorySteps(q, current.id);
   const repository = bound ? repositoryIdOf(bound) : (start?.repository ?? null);
   const instructions = `${message.message}${continued ? `\n\n${NEWEST_COMMITS}` : ""}`;

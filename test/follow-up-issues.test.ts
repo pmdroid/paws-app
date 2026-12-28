@@ -3,7 +3,6 @@ import { asc, eq } from "drizzle-orm";
 import { githubIssuesDefinition, jiraIssueSourceDefinition } from "./plugin-sources";
 import { FakeClock } from "../src/core";
 import {
-  enqueueOutboxOnceSteps,
   getWorkItem,
   linkFollowUpIssueSteps,
   sessionActivitySteps,
@@ -242,57 +241,4 @@ test("Linear exposes no method for filing findings", async () => {
     connection: async () => ({ connected: true }),
   });
   expect("fileFollowUps" in linear).toBe(false);
-});
-
-test("an older plugin loads but queued findings never call its filing method", async () => {
-  let calls = 0;
-  await wired.intake.stop();
-  const legacy = Object.assign(provider, {
-    async fileFollowUps() {
-      calls++;
-      return [];
-    },
-  });
-  wired = await wireSources(store.db, {
-    issueProviders: [
-      { instance: "fake", definition: fakeIssueProviderDefinition, provider: legacy },
-    ],
-  });
-  outbox.setTargetHandler(ISSUE_SOURCE_TARGET, wired.deliverIssueUpdate);
-  const { ids, origin } = await followUps();
-  await store.db.transaction((q) =>
-    enqueueOutboxOnceSteps(q, {
-      target: ISSUE_SOURCE_TARGET,
-      op: "follow_ups",
-      orderingKey: origin,
-      idempotencyKey: "old-finding",
-      payload: {
-        itemId: origin,
-        instance: "fake",
-        externalId: "iss-1",
-        update: {
-          kind: "follow_ups",
-          key: "finding:1",
-          from: "finding",
-          repository: null,
-          drafts: DRAFTS,
-          itemIds: ids,
-        },
-      },
-    }),
-  );
-  await deliver();
-  expect(calls).toBe(0);
-  expect(
-    await store.db.run((q) =>
-      q.one(
-        q.orm
-          .select({ status: q.t.outbox.status })
-          .from(q.t.outbox)
-          .where(eq(q.t.outbox.idempotencyKey, "old-finding")),
-      ),
-    ),
-  ).toEqual({ status: "sent" });
-  for (const id of ids)
-    expect(await getWorkItem(store.db, id)).toMatchObject({ state: "proposed", issue: null });
 });

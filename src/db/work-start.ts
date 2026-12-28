@@ -31,8 +31,6 @@ export type WorkStartRecord = {
   itemId: string;
   workspaceId: string;
   idempotencyKey: string;
-  /* Why: Saved before Paws made only code changes, as a question, a plan or a file. */
-  withoutCode: boolean;
   repository: string | null;
   version: number;
   needsApproval: boolean;
@@ -56,7 +54,6 @@ function startRecordOf(row: typeof workStartTable.$inferSelect): WorkStartRecord
     itemId: row.itemId,
     workspaceId: row.workspaceId,
     idempotencyKey: row.idempotencyKey,
-    withoutCode: row.mode !== CODE,
     repository: row.repository,
     version: row.version,
     needsApproval: row.needsApproval === 1,
@@ -278,19 +275,12 @@ export function* reviseProposedWorkSteps(
               ),
             ),
         );
-  /* Why: A saved question, plan or file becomes a code change only once someone rewrites what it asks for. */
-  const saved = patch.brief ? yield* getWorkItemSteps(q, itemId) : null;
-  const rewritten =
-    patch.brief?.issue.description !== saved?.brief?.issue.description ||
-    (patch.brief?.issue.acceptanceCriteria ?? null) !==
-      (saved?.brief?.issue.acceptanceCriteria ?? null);
   const changed = yield* q.all(
     q.orm
       .update(workStart)
       .set({
         version: sql`${workStart.version} + 1`,
         ...(patch.repository !== undefined ? { repository: patch.repository } : {}),
-        ...(rewritten ? { mode: CODE } : {}),
       })
       .where(
         and(

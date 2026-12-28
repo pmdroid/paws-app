@@ -20,7 +20,7 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import {
-  StoredRunnerCommandSchema,
+  RunnerCommandSchema,
   RunnerRepositoryCommandResultSchema,
   type RunnerRepositoryCommand,
   type RunnerRepositoryCommandResult,
@@ -73,7 +73,7 @@ function settle(store: Db, id: string, outcome: RepositoryCommandOutcome) {
 }
 
 function parse(payload: string): RunnerRepositoryCommand {
-  const command = StoredRunnerCommandSchema.parse(JSON.parse(payload));
+  const command = RunnerCommandSchema.parse(JSON.parse(payload));
   if (command.type !== "rebase") throw new Error("Repository command payload is invalid.");
   return command;
 }

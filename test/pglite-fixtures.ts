@@ -83,11 +83,6 @@ export function* insertWorkStartSteps(
   );
 }
 
-/* Why: Paws once did work that changed no code, and those rows stay in the database. */
-export function* savedWithoutCode(q: Q, itemId: string, mode = "answer") {
-  yield* q.exec(q.orm.insert(q.t.workItemTask).values({ itemId, mode }));
-}
-
 export function insertWorkItem(db: Db, id: string, now = 0): Promise<void> {
   return db.run((q) => insertWorkItemSteps(q, id, now));
 }

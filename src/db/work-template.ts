@@ -94,7 +94,7 @@ export function* updateWorkTemplateSteps(
   const rows = yield* q.all(
     q.orm
       .update(table)
-      .set({ ...fields, mode: CODE, updatedAt: now })
+      .set({ ...fields, updatedAt: now })
       .where(owned(table, workspaceId, userId, id))
       .returning(),
   );

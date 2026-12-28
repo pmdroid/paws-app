@@ -43,7 +43,7 @@ import {
 } from "../src/session-controls";
 import { dismissWork, saveAndStartWork, saveWork, startWorkFromIssue } from "../src/work-start";
 import { openLinkAskPg, openQuestionPg } from "./questions";
-import { savedWithoutCode, seed } from "./pglite-fixtures";
+import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { sessionTimeline } from "./session-timeline";
 import { setState } from "./source-fresh-start";
@@ -1354,35 +1354,6 @@ test("an expired guidance claim cannot settle or release its replacement", async
       updatedAt: fresh,
     });
     expect(await finishSessionMessage(db, row.id, "delivered", null, fresh + 3, fresh)).toBe(true);
-  } finally {
-    await close();
-  }
-});
-
-test("a question from before Paws only made code changes can't start fresh", async () => {
-  const { db, close } = await tempStore();
-  try {
-    await workspace(db);
-    const origin = await saveAndStartWork(db, {
-      actor: { workspaceId: "ws", userId: "user-1" },
-      title: "Sort widgets",
-      brief: "How are widgets sorted?",
-      idempotencyKey: "native-question",
-      now: NOW - 10,
-    });
-    if (!origin.ok) throw new Error(origin.refusal.message);
-    const { id } = origin.item;
-    await db.run((q) => savedWithoutCode(q, id));
-    await seed(db, (q) =>
-      q.orm.update(q.t.workItem).set({ state: "completed" }).where(eq(q.t.workItem.id, id)),
-    );
-    const answer = await handleSessionMessage(
-      message({ itemId: id, message: "Again", requestId: "fresh-old", startFresh: true }),
-      { store: db, principal: PAT, sessionIds: [], send: async () => "sent", now: () => NOW },
-    );
-    expect(answer?.status).toBe(409);
-    expect(((await answer!.json()) as { error: string }).error).toContain("code changes");
-    expect(await db.run((q) => q.all(q.orm.select().from(q.t.workItem)))).toHaveLength(1);
   } finally {
     await close();
   }
