@@ -47,7 +47,6 @@ async function setup() {
       ownerUserId: "user",
       workspaceId: "w",
       agent: "opencode",
-      label: "Plan",
       now: time,
     }),
   );

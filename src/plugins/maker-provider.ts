@@ -58,16 +58,17 @@ function modelsFromModelsDev(
 
 /* Why: Anthropic and OpenAI list their models only for a key, so their models and prices come from models.dev. */
 export function makerProvider(
-  options: Pick<InferenceProvider, "definition" | "label" | "endpoints"> & {
+  options: Pick<InferenceProvider, "definition" | "label" | "key" | "endpoints"> & {
     modelsDev: string;
     keyCheck: { url: string; headers(key: string): Record<string, string> };
   },
   request: Request = fetch,
 ): InferenceProvider {
-  const { definition, label, endpoints, modelsDev, keyCheck } = options;
+  const { definition, label, key: keyText, endpoints, modelsDev, keyCheck } = options;
   return {
     definition,
     label,
+    key: keyText,
     endpoints,
     async checkKey(key, signal) {
       const response = await request(keyCheck.url, {

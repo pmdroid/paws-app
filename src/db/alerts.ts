@@ -1,4 +1,5 @@
 import { itemKeySql } from "./item-key";
+import { agentAccountNameSql } from "./agent-account-name";
 import {
   and,
   asc,
@@ -69,7 +70,7 @@ export function* agentQuotaStopsSteps(q: Q, workspaceId: string, from: number, n
       .select({
         agent: turn.agent,
         at: turn.endedAt,
-        label: agentAccount.label,
+        label: agentAccountNameSql(q),
         resetsAt: turn.resetsAt,
       })
       .from(turn)
@@ -584,7 +585,7 @@ export function* quotaExhaustionFactsSteps(q: Q): Steps<QuotaExhaustionFacts> {
       .select({
         agent: h.agent,
         accountId: a.id,
-        label: a.label,
+        label: agentAccountNameSql(q),
         resetsAt: h.resetsAt,
         since: h.observedAt,
       })
@@ -599,6 +600,7 @@ export function* quotaExhaustionFactsSteps(q: Q): Steps<QuotaExhaustionFacts> {
     if (!accounts.has(`${row.agent}:${row.accountId}`))
       accounts.set(`${row.agent}:${row.accountId}`, {
         ...row,
+        label: row.label ?? pluginAgentLabel(q, row.agent) ?? row.agent,
         agentLabel: pluginAgentLabel(q, row.agent),
       });
   if (accounts.size === 0) return { accounts: [], paused: [], queued: [] };
@@ -792,7 +794,7 @@ export function* failureOccurrencesSteps(q: Q, since: number): Steps<FailureOccu
       .select({
         runId: runProfile.runId,
         runner: runner.name,
-        account: agentAccount.label,
+        account: agentAccountNameSql(q),
         profile: sql<
           string | null
         >`nullif(concat_ws(' ', ${profile}->>'agent', ${profile}->>'model'), '')`,

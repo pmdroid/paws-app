@@ -23,7 +23,7 @@ import {
 } from "../db";
 import { journal } from "../journal";
 import { INFERENCE_PROTOCOLS, isSupportedAgent } from "../core";
-import type { AgentProvider, InferenceProvider } from "../plugins";
+import type { AgentProvider, InferenceProvider, OptionText } from "../plugins";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
 const PastedKey = z.strictObject({
@@ -171,6 +171,8 @@ export async function shareProviderKeys(host: KeyHost & { secretsDir: string }) 
 export type ProviderKeyState = {
   name: string;
   label: string;
+  /* Why: Null when the plugin that writes it is gone. */
+  key: OptionText | null;
   saved: boolean;
   state: "ready" | "missing" | "refused" | "used-up" | "off" | "not-installed";
   agents: string[];
@@ -187,7 +189,7 @@ export function* providerKeyStatesSteps(
   const states: ProviderKeyState[] = [];
   for (const provider of inferenceProviders) {
     const { name } = provider.definition;
-    const { label } = provider;
+    const { label, key } = provider;
     const saved = accounts.filter((row) => row.provider === name);
     let state: ProviderKeyState["state"] = saved.length ? "ready" : "missing";
     if (yield* workspacePluginOffSteps(q, owner.workspaceId, "inference-provider:" + name))
@@ -203,11 +205,11 @@ export function* providerKeyStatesSteps(
         if (failed && state !== "used-up") state = failed;
       }
     const agents = agentsWith(provider, host.agents()).map((agent) => agent.label);
-    states.push({ name, label, saved: saved.length > 0, state, agents });
+    states.push({ name, label, key, saved: saved.length > 0, state, agents });
   }
   for (const { provider: name, label } of accounts)
     if (!states.some((row) => row.name === name))
-      states.push({ name, label, saved: true, state: "not-installed", agents: [] });
+      states.push({ name, label, key: null, saved: true, state: "not-installed", agents: [] });
   return states;
 }
 

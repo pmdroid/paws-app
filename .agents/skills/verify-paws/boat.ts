@@ -74,7 +74,7 @@ export async function boatFlow({
     paws: { store },
   } = app;
   const accounts = "/api/runners/agent-accounts";
-  const a = await send(accounts, { agent: "claude", label: "Claude" });
+  const a = await send(accounts, { agent: "claude" });
   await send(accounts + "/" + a.id + "/token", { token: "sk-ant-oat01-local" }, "PUT");
   await send("/api/settings/issue-vm/grants", {
     memberUserId: session.userId,

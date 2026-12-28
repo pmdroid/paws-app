@@ -85,7 +85,7 @@ test("Google sign-in needs an admin's recorded acceptance and shows the Google e
     }));
   const member = as("bea", "member");
   const admin = as("ada", "admin");
-  const { id } = (await send(member, "POST", "", { agent: "opencode", label: "Plan" })).body;
+  const { id } = (await send(member, "POST", "", { agent: "opencode" })).body;
   const refused = await send(member, "POST", `/${id}/browser-sign-in`);
   expect(refused.status).toBe(409);
   expect(JSON.stringify(refused.body)).toContain("Unpaid Services Terms");

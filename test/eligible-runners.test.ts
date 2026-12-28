@@ -127,7 +127,6 @@ async function workspace(runners: Record<string, Runner>) {
         ownerUserId: users[runner.owner]!,
         workspaceId: ws.id,
         agent: "codex",
-        label: id,
         now,
       });
       await seedCredential(db, account.id, "codex", now);

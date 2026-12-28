@@ -22,7 +22,7 @@ test("the workspace can turn an agent off without losing existing work or accoun
     const who = { workspaceId: workspace.id, userId };
     const registry = () => [{ id: "opencode", label: "OpenCode", version: "1.0.0" }];
     const store = postgresDb(db.orm, undefined, undefined, undefined, registry);
-    const input = { ...who, ownerUserId: userId, agent: "opencode", label: "Old", now: NOW };
+    const input = { ...who, ownerUserId: userId, agent: "opencode", now: NOW };
     const existing = await createAgentAccount(store, input);
     const id = "agent-provider:opencode";
     const toggle = (enabled: boolean, expectedRevision: number) =>
@@ -30,9 +30,7 @@ test("the workspace can turn an agent off without losing existing work or accoun
         setWorkspacePluginSwitchSteps(q, who, { id, enabled, expectedRevision }, NOW),
       );
     expect(await toggle(false, 0)).toMatchObject({ status: 200 });
-    await expect(createAgentAccount(store, { ...input, label: "New" })).rejects.toThrow(
-      "off for this workspace",
-    );
+    await expect(createAgentAccount(store, input)).rejects.toThrow("off for this workspace");
     const accounts = await store.run((q) => q.all(q.orm.select().from(q.t.agentAccount)));
     expect(accounts.find((row) => row.id === existing.id)).toBeDefined();
     expect(await store.run((q) => workspacePluginSwitchesSteps(q, "another"))).toEqual({

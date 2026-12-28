@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { bundledAgents, sampleAgent } from "../installed-agents-fixture";
+import { providerKey } from "../provider-key-fixture";
 import { statusApi, type Screen } from "./screen";
 
 const now = "2026-10-07T20:15:00.000Z";
@@ -9,12 +10,10 @@ const minutesAgo = (minutes: number) => at(now) - minutes * 60_000;
 const account = (
   id: string,
   agent: "claude" | "codex" | "grok" | "opencode" | "sample-agent",
-  label: string,
   change: Record<string, unknown> = {},
 ) => ({
   id,
   agent,
-  label,
   extraUsage: false,
   signingIn: false,
   credential: { refreshedAt: minutesAgo(40), runner: null },
@@ -22,7 +21,7 @@ const account = (
   ...change,
 });
 
-const claude = account("A1", "claude", "Aisha · Max", {
+const claude = account("A1", "claude", {
   usage: {
     observedAt: minutesAgo(2),
     limits: [
@@ -31,11 +30,19 @@ const claude = account("A1", "claude", "Aisha · Max", {
     ],
   },
 });
-const codex = account("A2", "codex", "Aisha · Pro", {
+const codex = account("A2", "codex", {
   usage: {
     observedAt: minutesAgo(1),
     limits: [{ window: "5-hour", usedPercent: 12, resetsAt: at("2026-10-07T23:05:00.000Z") }],
   },
+});
+
+const signIn = { id: "google-ai-plan", label: "Google AI plan" };
+const plan = account("A8", "opencode", {
+  signIn,
+  email: "aisha@example.test",
+  noticeAccepted: true,
+  allowance: { reached: true, resetsAt: at("2026-10-09T20:35:00.000Z"), recheckAt: null },
 });
 
 const states = [
@@ -48,35 +55,19 @@ const states = [
       expiresAt: at("2026-10-12T09:00:00.000Z"),
     },
   },
-  account("A3", "claude", "Old laptop", { credential: null }),
-  account("A4", "codex", "Team", {
+  account("A4", "codex", {
     usage: {
       observedAt: minutesAgo(3),
       limits: [{ window: "Weekly", usedPercent: 100, resetsAt: at("2026-10-09T20:35:00.000Z") }],
     },
   }),
-  account("A5", "codex", "Build keys", { oldKey: true }),
-  account("A6", "opencode", "Shared", { credential: null }),
+  plan,
 ];
-const signIn = { id: "google-ai-plan", label: "Google AI plan" };
-const plan = account("A8", "opencode", "Aisha · Plan", {
-  signIn,
-  email: "aisha@example.test",
-  noticeAccepted: true,
-  allowance: { reached: true, resetsAt: at("2026-10-09T20:35:00.000Z"), recheckAt: null },
-});
-const sample = account("A7", "sample-agent", "Aisha · Token");
-const provider = (name: string, label: string, state: string, agents: string[]) => ({
-  name,
-  label,
-  saved: state !== "missing",
-  state,
-  agents,
-});
+const sample = account("A7", "sample-agent");
 const providers = [
-  provider("anthropic", "Anthropic", "ready", ["Claude", "OpenCode"]),
-  provider("openai", "OpenAI", "missing", ["Codex", "OpenCode"]),
-  provider("openrouter", "OpenRouter", "refused", ["Claude", "Codex", "OpenCode"]),
+  providerKey("anthropic", "ready", ["Claude", "OpenCode"]),
+  providerKey("openai", "missing", ["Codex", "OpenCode"]),
+  providerKey("openrouter", "refused", ["Claude", "Codex", "OpenCode"]),
 ];
 const api = (
   accounts: object[],
@@ -94,8 +85,8 @@ const api = (
   },
 });
 
-const manage = (label: string) => async (page: Page) => {
-  await page.getByRole("button", { name: `Manage ${label}` }).click();
+const manage = (agent: string) => async (page: Page) => {
+  await page.getByRole("button", { name: `Manage ${agent}` }).click();
   await page.locator(".acct-item .acct-panel").waitFor();
 };
 
@@ -118,7 +109,7 @@ export default [
     ...screen,
     name: "settings-agent-accounts-plugin",
     widths: [1440, 390],
-    act: manage("Aisha · Token"),
+    act: manage("Sample agent"),
     api: api([claude, codex, sample], true, [...bundledAgents, sampleAgent]),
   },
   ...[true, false].map((admin) => ({
@@ -128,28 +119,30 @@ export default [
     ready: "[data-no-agent]",
     api: api([], true, [], admin),
   })),
-  { ...screen, name: "settings-agent-accounts-manage", act: manage("Aisha · Max") },
+  { ...screen, name: "settings-agent-accounts-manage", act: manage("Claude") },
   {
     ...screen,
-    name: "settings-agent-accounts-add",
-    act: (page) => page.locator("#agent-account-add > summary").click(),
+    name: "settings-agent-accounts-sign-in",
+    widths: [1440, 390],
+    ready: "[data-sign-in-option]",
+    api: api([]),
   },
   {
     ...screen,
     name: "settings-agent-accounts-browser",
     widths: [1440, 390],
     act: async (page) => {
-      await page.getByRole("button", { name: "Sign in with Google AI plan" }).click();
+      await page.getByRole("button", { name: "Sign in to OpenCode with Google AI plan" }).click();
       await page.getByRole("button", { name: "I accept for this account" }).waitFor();
     },
-    api: api([plan, account("A6", "opencode", "Shared", { credential: null })]),
+    api: api([account("A6", "opencode", { credential: null })]),
   },
   { ...screen, name: "settings-agent-accounts-states", api: api(states), widths: [1440, 390] },
   {
     ...screen,
     name: "settings-agent-accounts-remove",
     act: async (page) => {
-      await manage("Aisha · Pro")(page);
+      await manage("Codex")(page);
       await page.locator('.acct-panel [data-account-action="remove"]').click();
       await page.locator('.acct-panel [role="alert"]').waitFor();
     },

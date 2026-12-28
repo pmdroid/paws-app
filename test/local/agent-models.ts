@@ -88,7 +88,6 @@ export async function probeAgentModels(
     workspaceId: workspace,
     ownerUserId: userId,
     agent: "codex",
-    label: "models",
     now,
   });
   await bindAgentAccount(db, {

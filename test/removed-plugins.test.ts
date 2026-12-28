@@ -198,7 +198,6 @@ test("work and accounts of an agent without its package wait, and go on once it 
     workspaceId,
     ownerUserId: userId,
     agent: "codex",
-    label: "Codex",
     now: 1,
   });
   await seedCredential(first.paws.store, id, "codex");

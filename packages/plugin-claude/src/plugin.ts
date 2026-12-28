@@ -50,7 +50,13 @@ export function createClaudeProvider(
         kind: "token",
         id: "setup-token",
         tokenHealth,
-        help: "Run claude setup-token and paste it.",
+        label: "Claude plan",
+        description:
+          'Uses your Claude plan and its limits. Run "claude setup-token" on your computer and paste the token here. It works for a year. Paws uses it where paws.yaml names no provider for Claude.',
+        link: {
+          label: "How to make a setup token",
+          url: "https://code.claude.com/docs/en/authentication#generate-a-long-lived-token",
+        },
         async check(token) {
           if (!/^sk-ant-oat01-[A-Za-z0-9_-]+$/.test(token) || !(await check(token))) return null;
           const createdAt = now(),

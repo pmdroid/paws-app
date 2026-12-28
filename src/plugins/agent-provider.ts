@@ -2,6 +2,7 @@ import type { z } from "zod";
 import { INFERENCE_PROTOCOLS, SUPPORTED_AGENTS } from "../core";
 import { agentTarget, type RunnerPluginAgentTarget } from "../runner-protocol";
 import type { AgentProvider } from "./api";
+import { optionTextProblem } from "./option-text";
 
 const targets = new WeakMap<object, RunnerPluginAgentTarget>();
 
@@ -58,6 +59,8 @@ export function validateAgentProvider(provider: AgentProvider) {
   for (const method of signIns) {
     if (!/^[a-z][a-z0-9-]{0,63}$/.test(method.id) || ids.has(method.id))
       throw new Error(`Invalid or duplicate sign-in ID for "${name}".`);
+    const problem = optionTextProblem(method);
+    if (problem) throw new Error(`Sign-in "${method.id}" of "${name}" ${problem}.`);
     if (
       method.kind === "browser" &&
       method.quotaRecheckMs !== undefined &&
@@ -67,8 +70,8 @@ export function validateAgentProvider(provider: AgentProvider) {
     )
       throw new Error(`Invalid quota recheck interval for "${name}".`);
     if (method.kind === "browser") {
-      const { label, models, neededSetting } = method;
-      if (typeof label !== "string" || !label.trim() || models?.some((model) => !model.trim()))
+      const { models, neededSetting } = method;
+      if (models?.some((model) => !model.trim()))
         throw new Error(`Incomplete sign-in "${method.id}" of "${name}".`);
       const { properties } = provider.definition.settings?.schema ?? {};
       const setting = (properties as Record<string, { type?: unknown }> | undefined)?.[

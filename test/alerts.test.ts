@@ -537,14 +537,19 @@ test("a workspace key cannot mask an exhausted quota", async () => {
   await seed(
     db,
     (q) =>
+      q.orm
+        .insert(q.t.workspaceUser)
+        .values({ id: "owner", linearUserId: "owner", name: "Ada", email: "ada@test.invalid" }),
+    (q) =>
       q.orm.insert(q.t.agentAccount).values([
-        { ...scope, id: "member", ownerUserId: "owner", label: "Personal" },
+        { ...scope, id: "member", ownerUserId: "owner", label: "member" },
         {
           ...scope,
           id: "workspace",
           ownerUserId: null,
           auth: "api_key",
-          label: "Workspace API key",
+          signInMethod: "openai",
+          label: "OpenAI",
         },
       ]),
     (q) =>
@@ -566,14 +571,14 @@ test("a workspace key cannot mask an exhausted quota", async () => {
     );
   expect(await critical()).toMatchObject({
     severity: "critical",
-    detail: expect.stringContaining("Personal"),
+    detail: expect.stringContaining("Codex · Ada"),
   });
   await seed(db, (q) =>
     q.orm.insert(q.t.agentAccount).values({
       ...scope,
       id: "second",
       ownerUserId: "second-owner",
-      label: "Available",
+      label: "second",
     }),
   );
   expect(await critical()).toBeUndefined();
@@ -589,7 +594,7 @@ test("a workspace key cannot mask an exhausted quota", async () => {
   await seed(db, (q) => q.orm.update(q.t.agentAccountHealth).set({ scopeId: "workspace" }));
   expect(await critical()).toMatchObject({
     severity: "critical",
-    detail: expect.stringContaining("Workspace API key"),
+    detail: expect.stringContaining("Codex · Workspace · OpenAI"),
   });
 });
 
@@ -601,7 +606,7 @@ test("readAlerts raises agent_quota_exhausted until the account's quota row clea
   await db.run((q) => insertWorkItemSteps(q, "PAS-1"));
   await seed(
     db,
-    (q) => q.orm.insert(q.t.agentAccount).values({ ...scope, id: "acct-1", label: "Team" }),
+    (q) => q.orm.insert(q.t.agentAccount).values({ ...scope, id: "acct-1", label: "acct-1" }),
     (q) =>
       q.orm
         .insert(q.t.agentAccountHealth)
@@ -682,7 +687,7 @@ async function sharedCauses(db: Db, now: number) {
 test("shared_failure_cause raises one alert for three items with one preparation error", async () => {
   const db = await store();
   const runner = { id: "runner-1", ownerUserId: "u", name: "Astra", status: "active" };
-  const account = { id: "acct-1", agent: "claude", label: "Team", updatedAt: 0 };
+  const account = { id: "acct-1", agent: "claude", label: "acct-1", updatedAt: 0 };
   const at = { workspaceId: "ws-1", createdAt: 0 };
   await seed(
     db,
@@ -701,7 +706,7 @@ test("shared_failure_cause raises one alert for three items with one preparation
   expect(alerts).toMatchObject([{ severity: "warning", count: 3, since: NOW - 9 * MINUTE }]);
   expect(alerts[0]!.title).toBe("One error failed or stopped 3 items: PAS-1, PAS-2, PAS-3");
   expect(alerts[0]!.detail).toBe(
-    "Agent preparation failed after # retries. implementer preparation failed: claude (default model) did not report a concrete session model. They share agent account Team, profile claude, runner Astra.",
+    "Agent preparation failed after # retries. implementer preparation failed: claude (default model) did not report a concrete session model. They share agent account Claude · Workspace, profile claude, runner Astra.",
   );
   expect(await sharedCauses(db, NOW + 29 * MINUTE)).toEqual([]);
 });

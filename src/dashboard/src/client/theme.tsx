@@ -407,7 +407,7 @@ function replace(node: DOMNode): ReactElement | undefined {
         stateColor((...names) => names.includes(attribs["data-state"] ?? "")),
       ),
     );
-  if (has("acct-heading", "acct-lede", "acct-item", "acct-add", "ds-hint")) return styled("");
+  if (has("acct-heading", "acct-lede", "acct-item", "ds-hint")) return styled("");
   if (/^h[1-6]$/.test(name))
     return styled(
       name === "h1"
@@ -624,10 +624,6 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled("flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 break-all");
   if (has("failed-test-line")) return styled("min-w-0 truncate text-sm text-muted-foreground");
   if (has("acct-panel")) return styled("flex min-w-0 flex-col gap-3");
-  if (has("acct-add-form"))
-    return styled(
-      "grid min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-[12rem_12rem_minmax(0,1fr)_auto] [&>button]:justify-self-start",
-    );
   if (has("settings-account")) return styled("flex min-w-0 flex-col items-start gap-4");
   if (has("settings-section")) return styled(SETTINGS_SECTION_LAYOUT);
   if (has("overview-section"))

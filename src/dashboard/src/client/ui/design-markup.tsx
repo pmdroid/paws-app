@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server.browser";
+import type { OptionText } from "../../agents";
+import { httpsHref } from "../format";
 import * as design from "./design";
 
 function markup(node: ReactNode): string {
@@ -37,6 +39,28 @@ export const settingsRow = (
   props: Omit<Parameters<typeof design.SettingsRow>[0], "children">,
   controls: string,
 ) => markup(<design.SettingsRow {...props}>{slot(controls)}</design.SettingsRow>);
+/* Security: A plugin wrote this text, so it is drawn as plain text and its link only when it is https. */
+export function optionRow(
+  { label, description, link }: OptionText,
+  controls: string,
+  { controlId, note }: { controlId?: string | undefined; note?: string } = {},
+): string {
+  const href = httpsHref(link.url);
+  const hint = (
+    <>
+      {[description, note].filter(Boolean).join(" ")}
+      {href && (
+        <>
+          {" "}
+          <a href={href} target="_blank" rel="noopener noreferrer" data-option-link="">
+            {link.label}
+          </a>
+        </>
+      )}
+    </>
+  );
+  return settingsRow({ label, controlId, hint }, controls);
+}
 export const settingsFold = (
   props: Omit<Parameters<typeof design.SettingsFold>[0], "children">,
   html: string,

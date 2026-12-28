@@ -73,7 +73,6 @@ async function setup(signedIn = false, agent: "codex" | "claude" = "codex") {
       ownerUserId: "user",
       workspaceId: "workspace",
       agent,
-      label: "Codex",
       now: time,
     }),
   );
@@ -154,7 +153,9 @@ test("usage skips missing methods, and methods removed mid-read", async () => {
     {
       id: "device",
       kind: "token",
-      help: "Paste a token",
+      label: "Sample token",
+      description: "Paste a token.",
+      link: { label: "Sample guide", url: "https://sample.test/token" },
       tokenHealth: () => ({ expiresAt: s.now(), health: "expiring" }),
       check: async () => null,
       runnerFiles: () => [],
@@ -633,7 +634,6 @@ test("every scheduled poll reads later accounts despite changing latency", async
       ownerUserId: "user",
       workspaceId: "workspace",
       agent: "codex",
-      label: "Second",
       now: s.now(),
     }),
   );
@@ -673,7 +673,6 @@ test("a refused read stores the reason and the poll still reads the other accoun
       ownerUserId: "user",
       workspaceId: "workspace",
       agent: "codex",
-      label: "Second",
       now: s.now(),
     }),
   );
@@ -842,10 +841,10 @@ test("a stored grant with its device code in settings is moved to the secret sto
   expect(s.fake.calls.at(-1)).toContain("/deviceauth/token");
 });
 
-test("backfill records old member and workspace methods once without replacing credentials", async () => {
+test("backfill records old member methods once without replacing credentials", async () => {
   const s = await setup(true);
   const cases = [
-    ["workspace-key", "claude", ".paws/api-key.json", "api-key", null],
+    ["key", "claude", ".paws/api-key.json", null, "user"],
     ["oauth", "claude", ".claude/.credentials.json", null, "user"],
     ["settings", "claude", ".claude/.claude.json", null, "user"],
     ["setup", "claude", ".claude/paws-oauth.json", "setup-token", "user"],
@@ -904,7 +903,6 @@ test("backfill records old member and workspace methods once without replacing c
   const accounts = await s.db.run((q) =>
     agentAccountOverviewSteps(q, "workspace", s.now(), "user"),
   );
-  expect(accounts.some((a) => a.id === "workspace-key")).toBe(false);
   expect(accounts.find((a) => a.id === s.id)?.credential).toBeTruthy();
 });
 

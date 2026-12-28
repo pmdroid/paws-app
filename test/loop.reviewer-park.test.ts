@@ -236,7 +236,6 @@ async function verified(
           ownerUserId: TEST_STARTER,
           workspaceId: TEST_WORKSPACE,
           agent,
-          label: agent,
           now: clock.now(),
         });
         await seedCredential(db, id, agent, clock.now());

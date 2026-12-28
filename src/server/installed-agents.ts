@@ -22,8 +22,10 @@ function installedAgentView(provider: AgentProvider): InstalledAgent {
     signIns: signIns.map((method) => ({
       id: method.id,
       kind: method.kind,
-      ...(method.kind === "token" ? { help: method.help } : {}),
-      ...(method.kind === "browser" ? { label: method.label, notice: method.notice } : {}),
+      label: method.label,
+      description: method.description,
+      link: { label: method.link.label, url: method.link.url },
+      ...(method.kind === "browser" ? { notice: method.notice } : {}),
     })),
     ...(models ? { models } : {}),
     supports: {

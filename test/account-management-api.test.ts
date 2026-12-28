@@ -14,10 +14,8 @@ import {
   bindAgentAccountSteps,
   centralAgentAccountsSteps,
   createAgentAccountSteps,
-  duplicateAgentAccountsSteps,
   listAgentBindingsSteps,
   recordAccountObservationSteps,
-  oldKeyAccountsSteps,
   ownerHasSignedInAgentAccountSteps,
   providerKeyAccountsSteps,
   providerUsageSteps,
@@ -102,7 +100,6 @@ describePglite((connect) => {
           workspaceId: "acme",
           ownerUserId: "ada",
           agent: id,
-          label: "Personal",
           now: NOW,
         }),
       );
@@ -228,7 +225,6 @@ describePglite((connect) => {
           workspaceId: "acme",
           ownerUserId: "ada",
           agent: id,
-          label: "Personal",
           now: NOW,
         }),
       );
@@ -292,10 +288,10 @@ describePglite((connect) => {
         ))!;
         return { status: response.status, text: await response.text() };
       };
-      expect((await send("POST", "", { agent: "unknown-agent", label: "X" })).status).toBe(404);
-      const created = await send("POST", "", { agent: id, label: "Mine" });
+      expect((await send("POST", "", { agent: "unknown-agent" })).status).toBe(404);
+      const created = await send("POST", "", { agent: id });
       expect(created.status).toBe(201);
-      expect((await send("POST", "", { agent: id, label: "Second" })).text).toContain(
+      expect((await send("POST", "", { agent: id })).text).toContain(
         "already has a Sample agent account",
       );
       const holder = { workspaceId: "acme", ownerUserId: "ada" };
@@ -326,10 +322,11 @@ describePglite((connect) => {
       expect(key).toMatchObject({ agent: id, provider: "key", label: "Sample" });
       expect(await usable()).toBe(true);
       const listed = await send("GET");
-      const state = { name: "key", label: "Sample", agents: ["Sample agent"] };
+      const text = checked.providers[0]!.key;
+      const state = { name: "key", label: "Sample", key: text, agents: ["Sample agent"] };
       expect(JSON.parse(listed.text)).toMatchObject({
         plugins: [{ id, installed: true }],
-        accounts: [{ agent: id, label: "Mine" }],
+        accounts: [{ agent: id }],
         providers: [{ ...state, saved: true, state: "ready" }],
       });
       expect(JSON.parse(listed.text).accounts).toHaveLength(1);
@@ -349,7 +346,7 @@ describePglite((connect) => {
         status: 409,
         text: expect.stringContaining("No installed agent works with Sample."),
       });
-      expect((await send("POST", "", { agent: id, label: "Later" })).status).toBe(404);
+      expect((await send("POST", "", { agent: id })).status).toBe(404);
       expect(JSON.parse((await send("GET")).text)).toMatchObject({
         plugins: [{ id, installed: false }],
       });
@@ -380,7 +377,6 @@ describePglite((connect) => {
           workspaceId: "acme",
           ownerUserId: "ada",
           agent: "codex",
-          label: "Example",
           now: NOW,
         }),
       );
@@ -439,14 +435,16 @@ describePglite((connect) => {
           status: response!.status,
           body: (await response!.json()) as Record<string, unknown>,
         }));
-      const claude = (await send("POST", "", { agent: "claude", label: "Pasted" })).body;
+      const claude = (await send("POST", "", { agent: "claude" })).body;
       expect(await send("POST", `/${claude.id}/sign-in`)).toEqual({
         status: 400,
         body: {
-          error: "Claude signs in with a pasted setup token. Run claude setup-token and paste it.",
+          error: expect.stringMatching(
+            /^Claude signs in with a pasted token\. .*Run "claude setup-token"/,
+          ),
         },
       });
-      const codex = (await send("POST", "", { agent: "codex", label: "Codex" })).body;
+      const codex = (await send("POST", "", { agent: "codex" })).body;
       expect(await send("POST", `/${codex.id}/sign-in`)).toEqual({
         status: 400,
         body: {
@@ -454,7 +452,7 @@ describePglite((connect) => {
             "Codex signs in in the browser. Choose Sign in in Settings › Agent accounts and enter the code shown there.",
         },
       });
-      expect((await send("POST", "", { agent: "grok", label: "Grok" })).status).toBe(404);
+      expect((await send("POST", "", { agent: "grok" })).status).toBe(404);
       await seed(
         db,
         (q) =>
@@ -491,11 +489,11 @@ describePglite((connect) => {
         ((await send("GET", "")).body.accounts as { id: string }[]).find(
           (account) => account.id === "old-grok",
         );
-      expect(await old()).toMatchObject({ agent: "grok", label: "Old", enabled: true });
+      expect(await old()).toMatchObject({ agent: "grok", enabled: true });
       expect((await send("POST", "/old-grok/device")).status).toBe(404);
       expect(await send("DELETE", "/old-grok")).toMatchObject({ status: 200 });
       expect(await old()).toBeUndefined();
-      const opencode = (await send("POST", "", { agent: "opencode", label: "OpenCode" })).body;
+      const opencode = (await send("POST", "", { agent: "opencode" })).body;
       expect(await send("POST", `/${opencode.id}/sign-in`)).toEqual({
         status: 400,
         body: {
@@ -606,7 +604,7 @@ describePglite((connect) => {
         expect(files.map((file) => file.path)).toEqual([".paws/api-key.json"]);
         return JSON.parse(Buffer.from(files[0]!.data, "base64").toString());
       };
-      const plan = (await send("POST", "", { agent: "codex", label: "North" })).body;
+      const plan = (await send("POST", "", { agent: "codex" })).body;
       expect(await put("north", "sk-bad")).toEqual({
         status: 400,
         body: { error: "This key was not accepted by North." },
@@ -624,7 +622,7 @@ describePglite((connect) => {
       const first = await saved();
       expect(first.map((row) => `${row.agent} ${row.provider} ${row.label}`).sort()).toEqual([
         "claude north North",
-        "codex north North 2",
+        "codex north North",
         "codex openai OpenAI",
       ]);
       for (const { agent, id } of first) {
@@ -684,7 +682,6 @@ describePglite((connect) => {
       for (const provider of ["north", "openai"])
         expect((await put(provider, "sk-good")).status).toBe(200);
       expect(await states()).toEqual(["missing", "ready", "ready", "missing"]);
-      expect((await send("PUT", "/order", { agent: "codex", ids: [plan.id] })).status).toBe(200);
       let reads = 0;
       await createAccountUsage({
         store: db,
@@ -709,109 +706,7 @@ describePglite((connect) => {
     }
   });
 
-  test("a key from before providers is never used, stays saved and can be removed", async () => {
-    const handle = await connect();
-    const { db } = handle;
-    const secretsDir = mkdtempSync(join(tmpdir(), "old-key-"));
-    try {
-      await withoutForeignKeys(db);
-      await seed(db, (q) =>
-        q.orm.insert(q.t.workspace).values({ id: "acme", name: "acme", createdAt: NOW }),
-      );
-      await seed(db, (q) =>
-        q.orm.insert(q.t.workspaceMember).values({
-          workspaceId: "acme",
-          userId: "ada",
-          role: "admin",
-          source: "manual",
-          active: 1,
-          checkedAt: NOW,
-        }),
-      );
-      const old = async (ownerUserId: string | null, signInMethod: string | null) => {
-        const { id } = await db.transaction((q) =>
-          createAgentAccountSteps(q, {
-            workspaceId: "acme",
-            ownerUserId: "ada",
-            agent: "codex",
-            label: `Old ${ownerUserId} ${signInMethod}`,
-            now: NOW,
-          }),
-        );
-        await seed(db, (q) =>
-          q.orm
-            .update(q.t.agentAccount)
-            .set({ ownerUserId, auth: "api_key", signInMethod })
-            .where(eq(q.t.agentAccount.id, id)),
-        );
-        await seed(
-          db,
-          (q) =>
-            q.orm.insert(q.t.agentAccountCredential).values({
-              accountId: id,
-              agent: "codex",
-              ciphertext: "",
-              version: 1,
-              updatedAt: NOW,
-            }),
-          sealedCredentialSecret(id, NOW),
-        );
-        return id;
-      };
-      const mine = [await old("ada", "api-key"), await old("ada", null)];
-      const shared = await old(null, "api-key");
-      const agents = ownAgents();
-      const { providers: inferenceProviders } = testInferenceProviders([]);
-      await shareProviderKeys({ store: db, secretsDir, inferenceProviders, agents: () => agents });
-      const api = createAccountManagement({
-        store: db,
-        secretsDir,
-        now: () => NOW,
-        providers: agents,
-        inferenceProviders,
-      });
-      const send = async (method: string, path: string, who = principal) => {
-        const url = `http://localhost/api/runners/agent-accounts${path}`;
-        const response = (await api(new Request(url, { method }), who))!;
-        return {
-          status: response.status,
-          body: (await response.json()) as Record<string, unknown>,
-        };
-      };
-      for (const provider of [undefined, "openai", "north"])
-        for (const workspace of [false, true])
-          expect(
-            await db.run((q) =>
-              ownerHasSignedInAgentAccountSteps(
-                q,
-                { workspaceId: "acme", ownerUserId: "ada", types: {}, workspace },
-                { agent: "codex", ...(provider ? { provider } : {}) },
-              ),
-            ),
-          ).toBe(false);
-      const { accounts } = (await send("GET", "")).body as {
-        accounts: Record<string, unknown>[];
-      };
-      expect(accounts.map(({ id, oldKey }) => ({ id, oldKey }))).toEqual(
-        mine.map((id) => ({ id, oldKey: true })),
-      );
-      expect((await send("GET", "/payer")).body.oldKeys).toMatchObject([{ id: shared }]);
-      const member = { ...principal, userId: "bea", role: "member" as const };
-      for (const id of [...mine, shared])
-        expect((await send("DELETE", `/${id}`, member)).status).toBe(403);
-      for (const id of [...mine, shared]) expect((await send("DELETE", `/${id}`)).status).toBe(200);
-      expect((await send("GET", "")).body.accounts).toEqual([]);
-      for (const ownerUserId of ["ada", null])
-        expect(
-          await db.run((q) => oldKeyAccountsSteps(q, { workspaceId: "acme", ownerUserId })),
-        ).toEqual([]);
-    } finally {
-      rmSync(secretsDir, { recursive: true, force: true });
-      await handle.close();
-    }
-  });
-
-  test("admins add, order, sign out and toggle extra usage on workspace agent accounts", async () => {
+  test("members add, sign out and toggle extra usage on their own agent accounts", async () => {
     const handle = await connect();
     const { db } = handle;
     try {
@@ -849,8 +744,8 @@ describePglite((connect) => {
           status: response!.status,
           body: (await response!.json()) as Answer,
         }));
-      const work = (await send("POST", "", { agent: "claude", label: "Work" })).body;
-      const second = await send("POST", "", { agent: "claude", label: "Home" });
+      const work = (await send("POST", "", { agent: "claude" })).body;
+      const second = await send("POST", "", { agent: "claude" });
       expect(second).toEqual({
         status: 409,
         body: {
@@ -862,17 +757,9 @@ describePglite((connect) => {
           workspaceId: "acme",
           ownerUserId: "ada",
           agent: "claude",
-          label: "Home",
-          now: NOW,
+          now: NOW - 1,
         }),
       );
-      expect((await db.run(duplicateAgentAccountsSteps)).map((row) => row.ownerUserId)).toEqual([
-        "ada",
-      ]);
-      expect((await send("PUT", "/order", { agent: "claude", ids: [work.id] })).status).toBe(400);
-      expect(
-        (await send("PUT", "/order", { agent: "claude", ids: [home.id, work.id] })).status,
-      ).toBe(200);
       expect((await send("PUT", `/${work.id}/extra-usage`, { extraUsage: true })).status).toBe(200);
       expect((await send("POST", `/${home.id}/sign-in`)).status).toBe(400);
       await seed(
@@ -902,8 +789,6 @@ describePglite((connect) => {
         {
           id: home.id,
           agent: "claude",
-          label: "Home",
-          position: 1,
           extraUsage: false,
           enabled: true,
           signingIn: false,
@@ -913,8 +798,6 @@ describePglite((connect) => {
         {
           id: work.id,
           agent: "claude",
-          label: "Work",
-          position: 2,
           extraUsage: true,
           enabled: true,
           signingIn: false,
@@ -954,35 +837,19 @@ describePglite((connect) => {
         refreshedAt: NOW,
         runner: "R2",
       });
-      const renamed = await send("PATCH", `/${work.id}`, { label: "Studio" });
-      expect(renamed.status).toBe(200);
-      expect(renamed.body).toMatchObject({ id: work.id, label: "Studio" });
-      expect((await send("GET", "")).body.accounts.map((entry) => entry.label)).toEqual([
-        "Home",
-        "Studio",
-      ]);
-      expect((await send("PATCH", `/${work.id}`, { label: "Home" })).status).toBe(409);
       const member = { ...principal, userId: "bea", role: "member" as const };
       expect((await send("GET", "", undefined, member)).body.canManage).toBe(true);
       expect((await send("GET", "", undefined, member)).body.accounts).toEqual([]);
-      const mine = await send("POST", "", { agent: "claude", label: "Mine" }, member);
+      const mine = await send("POST", "", { agent: "claude" }, member);
       expect(mine.status).toBe(201);
       expect((await send("GET", "", undefined, member)).body.accounts.map((a) => a.id)).toEqual([
         mine.body.id,
       ]);
-      expect(
-        (await send("PUT", "/order", { agent: "claude", ids: [work.id, home.id] })).status,
-      ).toBe(200);
-      expect(
-        (await send("PUT", "/order", { agent: "claude", ids: [mine.body.id] }, member)).status,
-      ).toBe(200);
       for (const [method, path, body] of [
-        ["PUT", "/order", { agent: "claude", ids: [work.id, home.id] }],
         ["PUT", `/${work.id}/extra-usage`, { extraUsage: false }],
         ["POST", `/${work.id}/sign-in`, undefined],
         ["DELETE", `/${work.id}/credential`, undefined],
         ["PUT", `/${work.id}/enabled`, { enabled: false }],
-        ["PATCH", `/${work.id}`, { label: "Someone else" }],
         ["DELETE", `/${work.id}`, undefined],
       ] as const)
         expect((await send(method, path, body, member)).status).toBe(403);
@@ -1010,7 +877,6 @@ describePglite((connect) => {
           workspaceId: "acme",
           ownerUserId: "ada",
           agent: "claude",
-          label: "SignedIn",
           now: NOW,
         }),
       );
@@ -1019,7 +885,6 @@ describePglite((connect) => {
           workspaceId: "acme",
           ownerUserId: "ada",
           agent: "codex",
-          label: "Unsigned",
           now: NOW,
         }),
       );
@@ -1091,7 +956,6 @@ describePglite((connect) => {
           workspaceId: "acme",
           ownerUserId: "ada",
           agent: "claude",
-          label: "Work",
           now: NOW,
         }),
       );

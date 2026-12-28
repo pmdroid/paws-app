@@ -1,7 +1,7 @@
 export const AGENT_ACCOUNT_SHORTCUTS = [
   ["j k", "move"],
   ["↵", "manage"],
-  ["n", "add account"],
+  ["n", "sign in"],
 ] as const;
 
 export function agentAccountShortcut(key: string): boolean {
@@ -9,11 +9,11 @@ export function agentAccountShortcut(key: string): boolean {
   if (!root || root.closest("[hidden]") || document.querySelector("dialog[open]")) return false;
   const active = document.activeElement;
   if (key === "n") {
-    const add = root.querySelector<HTMLDetailsElement>("#agent-account-add");
-    if (!add) return false;
-    add.open = true;
-    add.querySelector("select")?.focus();
-    return true;
+    const option = root.querySelector<HTMLElement>(
+      "[data-sign-in-option] input, [data-sign-in-option] button",
+    );
+    option?.focus();
+    return option !== null;
   } else if (key === "j" || key === "k") {
     const rows = [...root.querySelectorAll<HTMLElement>(".acct-row")];
     const current = rows.findIndex((row) => row.closest("[data-account-id]")?.contains(active));

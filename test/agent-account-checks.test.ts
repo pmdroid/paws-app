@@ -40,15 +40,12 @@ describePglite((connect) => {
         now: NOW,
         agents: [{ id: "sample-agent", label: "Sample agent", provider: null }],
       });
-      expect(empty).toMatchObject([
-        { ok: false, fix: "Add an account under Settings › Agent accounts." },
-      ]);
+      expect(empty).toMatchObject([{ ok: false, fix: "Sign in under Settings › Agent accounts." }]);
       const account = await store.run((q) =>
         createAgentAccountSteps(q, {
           workspaceId: "acme",
           ownerUserId: "ada",
           agent: "sample-agent",
-          label: "Personal",
           now: NOW,
         }),
       );
@@ -86,7 +83,7 @@ describePglite((connect) => {
         detail: "1 of 1 account signed in",
       });
       expect(rows.find(({ name }) => name.startsWith("sample-agent-token-"))).toMatchObject({
-        label: "Personal",
+        label: "Account",
         ok: true,
         warn: true,
         detail: `its token expires on ${new Date(NOW + 10 * DAY).toISOString().slice(0, 10)}`,

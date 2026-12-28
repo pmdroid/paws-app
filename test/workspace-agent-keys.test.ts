@@ -105,7 +105,6 @@ test("workspace keys are checked by their provider and stored encrypted without 
         changed?: boolean;
         machines?: boolean;
         keys?: unknown;
-        oldKeys?: unknown;
       };
       return { status: response.status, ...answer };
     };
@@ -140,6 +139,7 @@ test("workspace keys are checked by their provider and stored encrypted without 
     checked.setOffline(true);
     expect((await choose()).status).toBe(503);
     checked.setOffline(false);
+    const { key } = checked.providers[0]!;
     const agentsOf = { anthropic: ["Claude", "OpenCode"], north: ["Claude", "Codex", "OpenCode"] };
     expect(await payer("GET")).toEqual({
       status: 200,
@@ -149,6 +149,7 @@ test("workspace keys are checked by their provider and stored encrypted without 
         {
           name: "anthropic",
           label: "Anthropic",
+          key,
           saved: true,
           state: "ready",
           agents: agentsOf.anthropic,
@@ -156,20 +157,21 @@ test("workspace keys are checked by their provider and stored encrypted without 
         {
           name: "openai",
           label: "OpenAI",
+          key,
           saved: false,
           state: "missing",
           agents: ["Codex", "OpenCode"],
         },
-        { name: "north", label: "North", saved: true, state: "ready", agents: agentsOf.north },
+        { name: "north", label: "North", key, saved: true, state: "ready", agents: agentsOf.north },
         {
           name: "south",
           label: "South",
+          key,
           saved: false,
           state: "missing",
           agents: ["Codex", "OpenCode"],
         },
       ],
-      oldKeys: [],
     });
     expect(await payer("PUT", { payer: "workspace", from: "workspace" })).toMatchObject({
       status: 409,
@@ -219,9 +221,9 @@ test("workspace keys are checked by their provider and stored encrypted without 
         (await db.run((q) => readAgentCredentialSteps(q, secretsDir, id)))!.blob!,
       );
       expect(stored?.ciphertext).not.toContain(files[0].data);
-      const key = JSON.parse(Buffer.from(files[0].data, "base64").toString());
-      expect(key).toMatchObject({ agent, kind: "api_key" });
-      keys.add(key.key);
+      const saved = JSON.parse(Buffer.from(files[0].data, "base64").toString());
+      expect(saved).toMatchObject({ agent, kind: "api_key" });
+      keys.add(saved.key);
     }
     expect(keys.size).toBe(1);
     expect(["sk-next", "sk-latest"]).toContain([...keys][0]!);

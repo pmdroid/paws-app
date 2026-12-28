@@ -2,11 +2,16 @@ export const AGENTS_API_PATH = "/api/agents";
 
 type AgentFeature = "accountRules" | "extraUsage" | "skills" | "hooks";
 
-type AgentSignInView = {
+/* Why: The plugin writes this text, and the page only draws it. */
+export type OptionText = {
+  label: string;
+  description: string;
+  link: { label: string; url: string };
+};
+
+export type AgentSignInView = OptionText & {
   id: string;
   kind: "device" | "browser" | "token";
-  help?: string;
-  label?: string;
   notice?: { text: string; url: string };
 };
 

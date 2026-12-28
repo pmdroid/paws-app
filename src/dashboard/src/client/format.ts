@@ -110,6 +110,11 @@ export function safeHref(href: string): string | null {
   }
 }
 
+export function httpsHref(href: string): string | null {
+  const url = URL.canParse(href) ? new URL(href) : null;
+  return url?.protocol === "https:" && !url.username && !url.password ? url.href : null;
+}
+
 const PLACES = [
   "First",
   "Second",

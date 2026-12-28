@@ -88,6 +88,10 @@ export function createCodexProvider(
   const signIn: AgentDeviceSignIn = {
     kind: "device",
     id: "device",
+    label: "ChatGPT plan",
+    description:
+      "Uses your ChatGPT plan and its Codex limits. You sign in at OpenAI with a code. Paws uses it where paws.yaml names no provider for Codex.",
+    link: { label: "Codex limits of each plan", url: "https://learn.chatgpt.com/docs/pricing" },
     runnerFiles({ files }) {
       if (files.length !== 1 || files[0]?.path !== ".codex/auth.json")
         throw new Error("Unsupported central credential");

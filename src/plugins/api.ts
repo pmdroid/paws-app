@@ -731,6 +731,7 @@ export interface IssueSource {
 }
 
 export type * from "./agent-api";
+export type { OptionText } from "./option-text";
 export type * from "./agent-runner-api";
 export { agentLimit } from "./agent-limits";
 export { mergeHooks } from "./agent-hooks";

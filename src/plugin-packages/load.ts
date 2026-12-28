@@ -78,7 +78,7 @@ const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   stage: ["phase"],
   "agent-tool": [],
   "secrets-provider": [],
-  "inference-provider": ["label", "endpoints"],
+  "inference-provider": ["label", "key", "endpoints"],
   "event-source": [],
   network: [],
 };

@@ -28,7 +28,6 @@ export default {
         ownerUserId: userId,
         workspaceId: workspace.id,
         agent: "claude",
-        label: "Usage",
         now: NOW,
       }),
     );
@@ -71,7 +70,6 @@ export default {
         ownerUserId: userId,
         workspaceId: workspace.id,
         agent: "claude",
-        label: "Extra",
         now: NOW,
       }),
     );
@@ -125,7 +123,6 @@ export default {
         ownerUserId: userId,
         workspaceId: workspace.id,
         agent: "claude",
-        label: "Spent",
         now: NOW + 60004,
       }),
     );

@@ -22,7 +22,9 @@ export function createFakeAgentProvider(
       {
         kind: "token",
         id: "plan",
-        help: "Paste the sample token.",
+        label: "Sample plan",
+        description: "Uses the sample plan. Paste the sample token.",
+        link: { label: "About the sample plan", url: "https://sample.example/plan" },
         async check(token) {
           return token === "sample"
             ? { files: [{ path: "sample.json", data: "e30=" }], expiresAt: 0 }

@@ -1,8 +1,8 @@
 import type { InstalledAgent } from "../agents";
-import { addAgentNotice, agentName, loadAgents } from "./agents";
+import { addAgentNotice, loadAgents } from "./agents";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
-import { OLD_KEY_NOTE, providerKeyInput, providerKeyRow, type ProviderKey } from "./provider-keys";
+import { providerKeyInput, providerKeyRow, type ProviderKey } from "./provider-keys";
 import { routeHref } from "./route";
 import { settingsStatus } from "./settings-markup";
 import { settingsAreEditable } from "./settings-pages";
@@ -20,7 +20,6 @@ type View = {
   machines: boolean;
   agents: readonly InstalledAgent[] | null;
   keys: ProviderKey[];
-  oldKeys: { id: string; agent: string; label: string }[];
 };
 
 function missingLine(view: View) {
@@ -29,12 +28,6 @@ function missingLine(view: View) {
   if (!view.machines) missing.push("a VM host or a cloud provider");
   return missing.length ? `Still needed: ${missing.join(" and ")}.` : "";
 }
-
-const oldKeyRow = (view: View, { id, agent, label }: View["oldKeys"][number]) =>
-  settingsRow(
-    { label: `${agentName(view.agents ?? [], agent)} · ${label}`, hint: OLD_KEY_NOTE },
-    `<button type="button" class="btn compact" data-key-action="remove-old" data-account="${esc(id)}" aria-label="Remove ${esc(label)}">Remove</button>`,
-  );
 
 function markup(view: View, editing: string | null) {
   const workspace = view.payer === "workspace";
@@ -61,7 +54,7 @@ function markup(view: View, editing: string | null) {
       : `${settingsStatus("attention", "Not set up")} <a class="btn compact" href="${routeHref({ view: "workspace", page: "issue-vms" })}">Set up VMs</a>`,
   )}
   ${settingsSection("Providers")}
-  ${view.agents?.length === 0 ? addAgentNotice(true) : ""}${view.keys.map((key) => providerKeyRow(key, key.name === editing)).join("")}${view.keys.length ? "" : NO_PROVIDER}${view.oldKeys.map((key) => oldKeyRow(view, key)).join("")}
+  ${view.agents?.length === 0 ? addAgentNotice(true) : ""}${view.keys.map((key) => providerKeyRow(key, key.name === editing)).join("")}${view.keys.length ? "" : NO_PROVIDER}
   </fieldset>`;
 }
 
@@ -154,7 +147,6 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
     const action = button?.dataset.action;
     const keyAction = button?.dataset.keyAction;
     const name = button?.dataset.provider;
-    const old = button?.dataset.account;
     if (action === "retry") void run(() => load());
     if (keyAction === "cancel") paint();
     if (keyAction === "replace" && name) {
@@ -169,11 +161,6 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
       )
     )
       void change(() => call(keyPath(name), "DELETE"), `${nameOf(name)} key removed.`);
-    if (keyAction === "remove-old" && old && confirm("Remove this old key? Nothing uses it."))
-      void change(
-        () => call(`/api/runners/agent-accounts/${encodeURIComponent(old)}`, "DELETE"),
-        "Old key removed.",
-      );
     if (action !== "workspace" && action !== "member") return;
     if (action === "workspace" && !confirm(BEFORE_SWITCHING)) return;
     void change(

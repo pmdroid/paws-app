@@ -45,25 +45,26 @@ export function* missingAgentAccountSteps(
       ...(payer.workspace ? { workspace: true } : {}),
     };
   };
-  const refused = ({ agent, provider }: AgentProfile, accountLabel: string) => ({
+  const refused = ({ agent, provider }: AgentProfile) => ({
     reason: "sign-in-expired" as const,
     agent,
     ...(provider ? { provider } : {}),
-    accountLabel,
     ...(payer.workspace ? { workspaceKey: true as const } : {}),
   });
   const signIn = yield* ownerAgentSignInSteps(q, payer, implementer);
   if (!signIn.signedIn) return missing(implementer);
-  if (signIn.expiredLabel) return refused(implementer, signIn.expiredLabel);
+  if (signIn.expired) return refused(implementer);
   if (
     (reviewer.agent !== implementer.agent || reviewer.provider !== implementer.provider) &&
     !(yield* ownerHasSignedInAgentAccountSteps(q, payer, reviewer))
   )
     return { ...missing(reviewer), forReviews: true };
   // Why: New work may start while its reviewer's sign-in is refused. Work that already waits for that sign-in says so.
-  if (heldFor?.agent === reviewer.agent && heldFor.provider === reviewer.provider) {
-    const { expiredLabel } = yield* ownerAgentSignInSteps(q, payer, reviewer);
-    if (expiredLabel) return refused(reviewer, expiredLabel);
-  }
+  if (
+    heldFor?.agent === reviewer.agent &&
+    heldFor.provider === reviewer.provider &&
+    (yield* ownerAgentSignInSteps(q, payer, reviewer)).expired
+  )
+    return refused(reviewer);
   return null;
 }

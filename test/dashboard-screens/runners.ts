@@ -193,7 +193,7 @@ const usage = (
   outcome,
   startedAt,
   endedAt: startedAt + length * 60_000,
-  accountLabel: "Work",
+  accountLabel: "Claude · Aisha Khan",
   accountNamed: true,
 });
 

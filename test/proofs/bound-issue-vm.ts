@@ -290,7 +290,6 @@ export default {
           workspaceId: workspace.id,
           ownerUserId,
           agent,
-          label: ownerUserId === userId ? agent : `member-${agent}`,
           now: now(),
         });
       await bind("missing-implementer");

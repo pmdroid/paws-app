@@ -47,7 +47,6 @@ async function seedAccount(
       workspaceId: workspaceIdValue,
       ownerUserId,
       agent,
-      label: `${agent}-${ownerUserId}`,
       now: NOW,
     }),
   );

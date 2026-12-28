@@ -211,6 +211,7 @@ export {
 export { createFakeCodeHost, fakeCodeHostContext, type FakeHostCheck } from "./fake-code-host";
 
 export type * from "./agent-api";
+export type { OptionText } from "./option-text";
 export type * from "./agent-runner-api";
 export type * from "./inference-api";
 export { inferenceProviderProblem } from "./inference-provider";

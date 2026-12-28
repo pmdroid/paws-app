@@ -85,7 +85,8 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
       (q) =>
         q.orm.insert(q.t.agentAccount).values({
           id: "account",
-          label: "Codex team",
+          label: "account",
+          ownerUserId: "member",
           agent: "codex",
           workspaceId: "workspace",
           createdAt: 0,
@@ -242,7 +243,7 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
     const accounts = (await (
       await request("group=account&account=account")
     ).json()) as CostsResponse;
-    expect(accounts.entries).toMatchObject([{ key: "account", label: "Codex team" }]);
+    expect(accounts.entries).toMatchObject([{ key: "account", label: "Codex · Ada" }]);
 
     const items = (await (
       await request("group=item&member=admin", cookie)

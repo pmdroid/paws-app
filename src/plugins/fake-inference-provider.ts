@@ -10,6 +10,11 @@ export function fakeInferenceProvider(): InferenceProvider {
       needs: [],
     }),
     label: "Example",
+    key: {
+      label: "Example API key",
+      description: "Example bills each request.",
+      link: { label: "Create an Example key", url: "https://inference.example/keys" },
+    },
     endpoints: { "openai-responses": "https://inference.example/v1" },
     checkKey: async (key) => key === "good-key",
     models: async () => [

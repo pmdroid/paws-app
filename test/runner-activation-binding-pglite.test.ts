@@ -41,7 +41,6 @@ async function account(
       workspaceId: "acme",
       ownerUserId: options.owner ?? "owner",
       agent,
-      label: options.label ?? agent,
       now: NOW,
     }),
   );

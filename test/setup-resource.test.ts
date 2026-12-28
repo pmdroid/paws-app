@@ -104,7 +104,6 @@ test("setup facts scope credentials and delegation to the viewer", async () => {
     workspaceId: "workspace",
     ownerUserId: "member",
     agent: "codex",
-    label: "Codex",
     now: 1,
   });
   expect(await readSetup(f.cookie)).toMatchObject({ agent: false });

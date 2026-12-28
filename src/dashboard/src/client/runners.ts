@@ -127,8 +127,6 @@ export type Usage = {
   endedAt: number | null;
   accountLabel?: string | null;
   accountNamed?: boolean | null;
-  accountPolicyRevision?: string | null;
-  accountFallback?: string | null;
 };
 export type HostEnrollment = {
   token: string;
@@ -749,13 +747,7 @@ const PURPOSES: Record<string, string> = {
 
 export function accountUsageMarkup(entry: Usage): string {
   if (!entry.accountLabel) return "";
-  const policy = entry.accountPolicyRevision
-    ? ` · order ${esc(entry.accountPolicyRevision.slice(0, 8))}`
-    : "";
-  const fallback = entry.accountFallback
-    ? `<p class="muted">Fell back because ${esc(entry.accountFallback)}</p>`
-    : "";
-  return `<p class="muted">Account: ${esc(entry.accountLabel)}${policy}</p>${fallback}`;
+  return `<p class="muted">Account: ${esc(entry.accountLabel)}</p>`;
 }
 
 export function runnerHistoryMarkup(usage: Usage[]): string {

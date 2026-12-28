@@ -25,14 +25,7 @@ export const USER_SETTINGS_PAGES = [
     name: "Agent accounts",
     description: "One login per agent, and one key per provider.",
 
-    sections: [
-      "Add account",
-      "Account name",
-      "Providers",
-      "API key",
-      "Setup token",
-      "Replace setup token",
-    ],
+    sections: ["Sign in", "Sign-in token", "Extra usage", "Providers", "API key"],
   },
 ] as const;
 
@@ -380,7 +373,7 @@ export function settingsRedirect(path: string): string | null {
   return head === "workspace" && !settingsAdmin && !memberPage(page) ? "/settings/account" : null;
 }
 
-function directoryHeader(page: UserSettingsPage | "overview", add = "") {
+function directoryHeader(page: UserSettingsPage | "overview") {
   const personal = page !== "overview";
   const tabs = personal
     ? USER_SETTINGS_PAGES
@@ -390,7 +383,7 @@ function directoryHeader(page: UserSettingsPage | "overview", add = "") {
   const href = (id: SettingsPage) => routeHref(settingsPageRoute(id));
   const actions = personal
     ? page === "agent-accounts"
-      ? add && `<div class="ds-markup-slot">${add}</div>`
+      ? ""
       : settingsAdmin
         ? `<a ${actionStyle("outline")} href="${href("overview")}">Workspace settings${icon(ArrowRight)}</a>`
         : ""
@@ -400,8 +393,8 @@ function directoryHeader(page: UserSettingsPage | "overview", add = "") {
  ${personal ? "" : `<label class="ws-search">${icon(Search)}<input aria-label="Search workspace settings" type="search" placeholder="Search settings…" id="workspace-query"></label>`}</div></div></div>`;
 }
 
-export function agentAccountsHeader(add = ""): string {
-  return directoryHeader("agent-accounts", add);
+export function agentAccountsHeader(): string {
+  return directoryHeader("agent-accounts");
 }
 
 const mountPoint = (id: string, className = "") =>

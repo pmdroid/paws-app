@@ -284,7 +284,6 @@ async function usageLimitScenario(
         ...common,
         ownerUserId: otherUser,
         agent: "claude",
-        label: id,
       });
       await bindAgentAccount(db, {
         ...common,

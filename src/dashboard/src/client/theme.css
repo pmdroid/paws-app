@@ -4150,31 +4150,6 @@ div:has(> #page-chrome .notebook-status) {
   font-size: var(--t-body);
   line-height: 20px;
 }
-.acct-add {
-  position: relative;
-  flex: none;
-}
-.acct-add > summary {
-  white-space: nowrap;
-}
-.acct-add .acct-add-form {
-  position: absolute;
-  z-index: 2;
-  right: 0;
-  top: calc(100% + var(--s-2));
-  gap: var(--s-3);
-  width: min(320px, calc(100vw - 2 * var(--s-6)));
-  padding: var(--s-4);
-  background: var(--g0);
-  border-radius: var(--radius-m);
-  box-shadow: var(--pop-shadow);
-}
-.acct-add-form .field {
-  gap: var(--s-1);
-  width: 100%;
-  font-size: var(--t-body);
-  font-weight: 500;
-}
 .acct-group .ds-settings-section {
   margin: var(--s-3) 0 0;
   padding: var(--s-3) var(--s-6) var(--s-1);
@@ -4323,7 +4298,8 @@ div:has(> #page-chrome .notebook-status) {
   padding-block: 0;
   font-size: var(--t-body);
 }
-.acct-panel .ds-hint a {
+.acct-panel .ds-hint a,
+.ds-hint a[data-option-link] {
   color: var(--accent-fg);
 }
 @media (max-width: 960px) {

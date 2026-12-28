@@ -26,7 +26,6 @@ import {
   inArray,
   isNotNull,
   isNull,
-  max,
   ne,
   notExists,
   or,
@@ -41,21 +40,17 @@ import {
   type RunnerCommand,
 } from "../runner-protocol";
 import { type Q, type Db, type Steps } from "./db";
-import { runnerAgentCurrentVersionSteps, runnerAgentLabel } from "./runner-agents";
+import { runnerAgentCurrentVersionSteps } from "./runner-agents";
 import { jsonText } from "./json-text";
 import { TEARDOWN_UNRESOLVED } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { SUPPORTED_AGENTS, isSupportedAgent, type SupportedAgent, ulid } from "../core";
-
-/* Why: Paws once saved a key per agent under this method. Nothing uses such a key any more. */
-export const OLD_KEY_METHOD = "api-key";
 
 export type AgentAccount = {
   id: string;
   workspaceId: string;
   ownerUserId: string | null;
   agent: string;
-  label: string;
   enabled: boolean;
   createdAt: number;
   updatedAt: number;
@@ -113,7 +108,6 @@ const accountColumns = (q: Q) => {
     workspaceId: a.workspaceId,
     ownerUserId: a.ownerUserId,
     agent: a.agent,
-    label: a.label,
     enabled: a.enabled,
     createdAt: a.createdAt,
     updatedAt: a.updatedAt,
@@ -210,7 +204,7 @@ export function* listAgentBindingsSteps(q: Q, workspaceId: string, accountId?: s
           accountId === undefined ? undefined : eq(b.accountId, accountId),
         ),
       )
-      .orderBy(asc(a.position), asc(b.accountId), asc(b.createdAt), added(q, b.id)),
+      .orderBy(asc(a.createdAt), asc(b.accountId), asc(b.createdAt), added(q, b.id)),
   );
   return rows.map((row) => binding(row.binding));
 }
@@ -239,7 +233,7 @@ export function* runnerAgentBindingsSteps(
           isNull(b.removedAt),
         ),
       )
-      .orderBy(asc(a.position), asc(b.accountId), asc(b.createdAt), added(q, b.id)),
+      .orderBy(asc(a.createdAt), asc(b.accountId), asc(b.createdAt), added(q, b.id)),
   );
   return rows.map(({ binding: row, ...owner }) => ({
     binding: binding(row),
@@ -256,58 +250,12 @@ export async function listAgentBindings(
   return store.run((q) => listAgentBindingsSteps(q, workspaceId, accountId));
 }
 
-function parseLabel(value: string): string {
-  const label = value.trim();
-  if (
-    label.length < 1 ||
-    label.length > 80 ||
-    [...label].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
-  )
-    throw new AgentAccountError("invalid", "Agent account label must be 1 to 80 characters");
-  return label;
-}
-
-function* labelTakenSteps(
-  q: Q,
-  workspaceId: string,
-  ownerUserId: string | null,
-  agent: string,
-  label: string,
-  except: string | null,
-) {
-  const { agentAccount: a } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(a)
-      .where(
-        and(
-          eq(a.workspaceId, workspaceId),
-          ownerUserId === null ? isNull(a.ownerUserId) : eq(a.ownerUserId, ownerUserId),
-          eq(a.agent, agent),
-          sql`lower(${a.label})=lower(${label})`,
-          isNull(a.removedAt),
-          except === null ? undefined : ne(a.id, except),
-        ),
-      ),
-  );
-  if (row === undefined) return;
-  const name = runnerAgentLabel(q, agent);
-  throw new AgentAccountError(
-    "duplicate",
-    ownerUserId === null
-      ? `The workspace already has a ${name} account with that name`
-      : `You already have a ${name} account with that name`,
-  );
-}
-
 export function* createAgentAccountSteps(
   q: Q,
   input: {
     workspaceId: string;
     ownerUserId: string;
     agent: string;
-    label: string;
     now: number;
   },
 ) {
@@ -315,7 +263,6 @@ export function* createAgentAccountSteps(
   yield* lockWorkspacePluginSwitchesSteps(q, input.workspaceId);
   if (yield* workspacePluginOffSteps(q, input.workspaceId, "agent-provider:" + input.agent))
     throw new AgentAccountError("invalid", "This agent is off for this workspace.");
-  const label = parseLabel(input.label);
   requireAgentId(q, input.agent);
   const found = yield* q.one(
     q.orm
@@ -324,25 +271,16 @@ export function* createAgentAccountSteps(
       .where(eq(workspace.id, input.workspaceId)),
   );
   if (!found) throw new AgentAccountError("not_found", "Workspace is unavailable");
-  yield* labelTakenSteps(q, input.workspaceId, input.ownerUserId, input.agent, label, null);
   const id = ulid(input.now);
-  const last = yield* q.one(
-    q.orm
-      .select({ position: max(agentAccount.position) })
-      .from(agentAccount)
-      .where(
-        and(eq(agentAccount.workspaceId, input.workspaceId), eq(agentAccount.agent, input.agent)),
-      ),
-  );
   yield* q.exec(
     q.orm.insert(agentAccount).values({
       id,
       workspaceId: input.workspaceId,
       ownerUserId: input.ownerUserId,
       agent: input.agent,
-      label,
+      // Why: Accounts have no names. The column needs a value that no other account of the member has.
+      label: id,
       enabled: 1,
-      position: Number(last?.position ?? 0) + 1,
       createdAt: input.now,
       updatedAt: input.now,
     }),
@@ -356,7 +294,6 @@ export async function createAgentAccount(
     workspaceId: string;
     ownerUserId: string;
     agent: string;
-    label: string;
     now: number;
   },
 ): Promise<AgentAccount> {
@@ -392,62 +329,10 @@ export function* ownerHasAgentAccountSteps(
   return found !== undefined;
 }
 
-export function* duplicateAgentAccountsSteps(q: Q) {
-  const { agentAccount: a } = q.t;
-  const keyProvider = sql<
-    string | null
-  >`CASE WHEN ${a.auth} = 'api_key' THEN ${a.signInMethod} END`;
-  return yield* q.all(
-    q.orm
-      .select({
-        workspaceId: a.workspaceId,
-        ownerUserId: a.ownerUserId,
-        agent: a.agent,
-        // Invariant: One key per provider is saved beside the agent's own sign-in.
-        provider: keyProvider,
-        count: count(),
-      })
-      .from(a)
-      .where(
-        and(
-          isNotNull(a.ownerUserId),
-          isNull(a.removedAt),
-          sql`(${a.auth}, ${a.signInMethod}) IS DISTINCT FROM ('api_key', ${OLD_KEY_METHOD}::text)`,
-        ),
-      )
-      .groupBy(a.workspaceId, a.ownerUserId, a.agent, keyProvider)
-      .having(gt(count(), 1)),
-  );
-}
-
 function* liveAccountSteps(q: Q, workspaceId: string, id: string) {
   const row = yield* getAgentAccountSteps(q, workspaceId, id);
   if (row.removedAt !== null) throw new AgentAccountError("removed", "Agent account was removed");
   return row;
-}
-
-export function* renameAgentAccountSteps(
-  q: Q,
-  input: { workspaceId: string; accountId: string; label: string; now: number },
-) {
-  const { agentAccount } = q.t;
-  const label = parseLabel(input.label);
-  const row = yield* liveAccountSteps(q, input.workspaceId, input.accountId);
-  yield* labelTakenSteps(q, row.workspaceId, row.ownerUserId, row.agent, label, row.id);
-  yield* q.exec(
-    q.orm
-      .update(agentAccount)
-      .set({ label, updatedAt: input.now })
-      .where(eq(agentAccount.id, row.id)),
-  );
-  return (yield* accountRowSteps(q, row.id))!;
-}
-
-export async function renameAgentAccount(
-  store: Db,
-  input: { workspaceId: string; accountId: string; label: string; now: number },
-): Promise<AgentAccount> {
-  return store.transaction((q) => renameAgentAccountSteps(q, input));
 }
 
 export function* setAgentAccountEnabledSteps(
@@ -677,9 +562,7 @@ function signedInAccounts(
       agent: a.agent,
       type: a.auth,
       signInMethod: a.signInMethod,
-      position: a.position,
       concurrency: a.concurrency,
-      label: a.label,
       version: c.version,
       auth: setting.value,
     })
@@ -695,8 +578,6 @@ function signedInAccounts(
         agent === undefined ? undefined : eq(a.agent, agent),
         eq(a.enabled, 1),
         isNull(a.removedAt),
-        // Invariant: A key from before providers belongs to none, so it never counts as signed in.
-        or(isNull(a.auth), ne(a.auth, "api_key"), ne(a.signInMethod, OLD_KEY_METHOD)),
         or(and(isNotNull(s.ciphertext), ne(s.ciphertext, "")), ne(c.ciphertext, "")),
         unboundRunnerId === undefined
           ? undefined
@@ -795,10 +676,10 @@ export function* ownerAgentSignInSteps(
   q: Q,
   owner: AccountHolder,
   use: AgentUse,
-): Steps<{ signedIn: boolean; expiredLabel: string | null }> {
+): Steps<{ signedIn: boolean; expired: boolean }> {
   const accounts = yield* servingSignInsSteps(q, owner, use);
-  if (accounts.some((row) => !signInExpired(row))) return { signedIn: true, expiredLabel: null };
-  return { signedIn: accounts.length > 0, expiredLabel: accounts[0]?.label ?? null };
+  if (accounts.some((row) => !signInExpired(row))) return { signedIn: true, expired: false };
+  return { signedIn: accounts.length > 0, expired: accounts.length > 0 };
 }
 
 export async function bindAgentAccount(
@@ -1110,7 +991,6 @@ export type RunnerNamedBinding = {
   bindingId: string;
   accountId: string;
   agent: SupportedAgent;
-  label: string;
   enabled: number;
   auth: string | null;
   method: string | null;
@@ -1124,7 +1004,6 @@ export function* runnerNamedBindingsSteps(q: Q, runnerId: string, workspaceId: s
         bindingId: b.id,
         accountId: b.accountId,
         agent: sql<SupportedAgent>`${b.agent}`,
-        label: a.label,
         enabled: a.enabled,
         auth: a.auth,
         method: a.signInMethod,

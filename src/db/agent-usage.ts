@@ -13,6 +13,7 @@ import {
   sql,
   type SQLWrapper,
 } from "drizzle-orm";
+import { agentAccountNameSql, memberNameSql } from "./agent-account-name";
 import { evidenceModel, ulid } from "../core";
 import { providerUsageSteps } from "./account-provider-usage";
 import {
@@ -352,9 +353,9 @@ export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
       ? systemKey(costItemKey(workItem.linearIdentifier, u.itemId))
       : dimensions[query.group];
   const labels: Partial<Record<CostQuery["group"], SQLWrapper>> = {
-    member: sql`coalesce(nullif(btrim(${workspaceUser.name}), ''), ${workspaceUser.email})`,
+    member: memberNameSql(workspaceUser),
     project: u.linearProjectName,
-    account: agentAccount.label,
+    account: agentAccountNameSql(q),
     runner: runner.name,
     item: query.group === "item" ? costItemLabel(q) : noCostDimension,
   };

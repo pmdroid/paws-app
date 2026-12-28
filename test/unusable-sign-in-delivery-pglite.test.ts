@@ -115,7 +115,6 @@ describePglite((connect) => {
           ownerUserId: "owner",
           workspaceId: "acme",
           agent: "codex",
-          label,
           now: NOW,
         }),
       );

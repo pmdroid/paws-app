@@ -132,7 +132,6 @@ if (mode === "prepare") {
         workspaceId: workspace.id,
         ownerUserId: userId,
         agent: "claude",
-        label: "Fixture",
         now,
       });
       const { id: bindingId } = await bindAgentAccount(db, {

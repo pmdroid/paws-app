@@ -57,7 +57,6 @@ async function account(extraUsage: boolean) {
       ownerUserId: "user",
       workspaceId: "workspace",
       agent: "claude",
-      label: "Main",
       now: NOW,
     }),
   );
@@ -99,7 +98,6 @@ test("placement holds a spent account until the reset, then offers it again", as
       ownerUserId: userId,
       workspaceId: workspace.id,
       agent: "codex",
-      label: "Spent",
       now: NOW,
     }),
   );
@@ -141,7 +139,6 @@ async function spentAccount() {
       ownerUserId: userId,
       workspaceId: workspace.id,
       agent: "claude",
-      label: "Spent",
       now: NOW,
     }),
   );

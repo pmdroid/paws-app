@@ -321,7 +321,6 @@ describeSharedPglite((store) => {
         agent: "codex",
         auth: null,
         method: null,
-        label: "first",
         enabled: 1,
       },
       {
@@ -330,7 +329,6 @@ describeSharedPglite((store) => {
         agent: "codex",
         auth: null,
         method: null,
-        label: "second",
         enabled: 0,
       },
     ]);

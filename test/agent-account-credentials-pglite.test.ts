@@ -47,19 +47,18 @@ async function setup(connect: () => Promise<PgliteTestDb>) {
   );
   await seedRunner(db, "R1");
   await seedRunner(db, "R2");
-  const account = (label: string) =>
+  const account = () =>
     db.transaction((q) =>
       createAgentAccountSteps(q, {
         ownerUserId: "owner",
         workspaceId: "acme",
         agent: "claude",
-        label,
         now: NOW,
       }),
     );
   const secrets = mkdtempSync(join(tmpdir(), "paws-agent-credential-"));
   dirs.push(secrets);
-  return { db, secrets, first: (await account("First")).id, second: (await account("Second")).id };
+  return { db, secrets, first: (await account()).id, second: (await account()).id };
 }
 
 const signIn = (db: Db, accountId: string, ciphertext = "sealed") =>

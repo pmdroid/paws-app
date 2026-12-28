@@ -20,7 +20,6 @@ import {
   recordRunnerAccountCapability,
   removeAgentAccount,
   removeAgentBinding,
-  renameAgentAccount,
   setAgentAccountEnabled,
   type Db,
   type Q,
@@ -141,28 +140,14 @@ test("one account has several bindings and rejects duplicates and foreign worksp
     ownerUserId: "user-W1",
     workspaceId: "W1",
     agent: "claude",
-    label: "Team",
     now: NOW,
   });
-  expect(
-    await code(
-      async () =>
-        await createAgentAccount(db, {
-          ownerUserId: "user-W1",
-          workspaceId: "W1",
-          agent: "claude",
-          label: " team ",
-          now: NOW,
-        }),
-    ),
-  ).toBe("duplicate");
   expect(
     (
       await createAgentAccount(db, {
         ownerUserId: "user-W1",
         workspaceId: "W1",
         agent: "codex",
-        label: "Team",
         now: NOW,
       })
     ).agent,
@@ -172,21 +157,8 @@ test("one account has several bindings and rejects duplicates and foreign worksp
       async () =>
         await createAgentAccount(db, {
           ownerUserId: "user-W1",
-          workspaceId: "W1",
-          agent: "claude",
-          label: "",
-          now: NOW,
-        }),
-    ),
-  ).toBe("invalid");
-  expect(
-    await code(
-      async () =>
-        await createAgentAccount(db, {
-          ownerUserId: "user-W1",
           workspaceId: "nope",
           agent: "claude",
-          label: "X",
           now: NOW,
         }),
     ),
@@ -248,17 +220,6 @@ test("one account has several bindings and rejects duplicates and foreign worksp
     ),
   ).toBe("foreign_workspace");
   expect(await code(async () => await listAgentBindings(db, "W2", a.id))).toBe("foreign_workspace");
-  expect(
-    await code(
-      async () =>
-        await renameAgentAccount(db, {
-          workspaceId: "W2",
-          accountId: a.id,
-          label: "X",
-          now: NOW,
-        }),
-    ),
-  ).toBe("foreign_workspace");
 
   await removeAgentBinding(db, { workspaceId: "W1", bindingId: first.id, now: NOW + 1 });
   expect(
@@ -280,7 +241,6 @@ test("the schema keeps each binding to one workspace, account and agent", async 
     ownerUserId: "user-W1",
     workspaceId: "W1",
     agent: "claude",
-    label: "A",
     now: NOW,
   });
   const bind = (workspace: string, agent: string, runner: string, quotaScope = "account") =>
@@ -335,7 +295,6 @@ test("a named account is refused unless the runner reports the binding", async (
     ownerUserId: "user-W1",
     workspaceId: "W1",
     agent: "claude",
-    label: "A",
     now: NOW,
   });
   const bound = await bindAgentAccount(db, {
@@ -388,7 +347,6 @@ test("identity stays attached after an account is disabled or removed", async ()
     ownerUserId: "user-W1",
     workspaceId: "W1",
     agent: "claude",
-    label: "A",
     now: NOW,
   });
   const bound = await bindAgentAccount(db, {
@@ -447,11 +405,10 @@ test("identity stays attached after an account is disabled or removed", async ()
         ownerUserId: "user-W1",
         workspaceId: "W1",
         agent: "claude",
-        label: "A",
         now: NOW + 2,
       })
-    ).label,
-  ).toBe("A");
+    ).removedAt,
+  ).toBeNull();
 });
 
 test("provider accounts survive disabling the registry without enabling dispatch", async () => {
@@ -461,7 +418,7 @@ test("provider accounts survive disabling the registry without enabling dispatch
   const active = postgresDb(db.orm, () =>
     enabled ? new Map([[agent, "Sample agent"]]) : undefined,
   );
-  const entry = { workspaceId: "W1", ownerUserId: "user-W1", agent, label: "Sample", now: NOW };
+  const entry = { workspaceId: "W1", ownerUserId: "user-W1", agent, now: NOW };
   const saved = await createAgentAccount(active, entry);
   expect(saved.agent).toBe(agent);
   const binding = await bindAgentAccount(active, {

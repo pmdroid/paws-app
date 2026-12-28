@@ -2702,7 +2702,7 @@ export class Orchestrator {
       itemId: hold.itemId,
     });
     if (!(yield* ownerHasSignedInAgentAccountSteps(q, payer, use))) return false;
-    return !(yield* ownerAgentSignInSteps(q, payer, use)).expiredLabel;
+    return !(yield* ownerAgentSignInSteps(q, payer, use)).expired;
   }
 
   private *resumeRunnerSetupSteps(
@@ -2943,13 +2943,13 @@ export class Orchestrator {
       const role = need.forReviews ? " for reviews" : "";
       return key
         ? `${runnerAgentName(need.agent)} needs your ${key} API key${role}, and Paws has none yet. Add it in ${accounts}. I'll start as soon as it's saved.`
-        : `You haven't signed in a ${runnerAgentName(need.agent)} account with a subscription${role} in Paws yet. Add one in ${accounts}. I'll start as soon as it's signed in.`;
+        : `You haven't signed in to ${runnerAgentName(need.agent)}${role} in Paws yet. Sign in under ${accounts}. I'll start as soon as it's signed in.`;
     }
     if (need.reason === "sign-in-expired") {
       if (need.workspaceKey) return workspaceKeyWaitLine(key ?? runnerAgentName(need.agent));
       return key
-        ? `Your ${key} API key "${need.accountLabel}" was rejected by ${key}. Save a new one in ${accounts}. I'll start as soon as it works.`
-        : `Your ${runnerAgentName(need.agent)} sign-in "${need.accountLabel}" was rejected by the provider. Sign in again in ${accounts}. I'll start as soon as it works.`;
+        ? `Your ${key} API key was rejected by ${key}. Save a new one in ${accounts}. I'll start as soon as it works.`
+        : `Your ${runnerAgentName(need.agent)} sign-in was rejected by the provider. Sign in again in ${accounts}. I'll start as soon as it works.`;
     }
     if (need.reason === "agent-not-signed-in")
       return `Your runner ${need.runnerName} needs a healthy bound ${runnerAgentName(need.agent)} account${key ? ` with a ${key} API key` : ""}. Add or bind an account in Settings › Agent accounts; I'll start right after.`;

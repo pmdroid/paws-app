@@ -758,10 +758,6 @@ a.adm-row:hover {
 .personal-settings .acct-group .ds-settings-section {
   padding-inline: 0;
 }
-.personal-settings .acct-add > summary {
-  background: var(--accent);
-  color: var(--g0);
-}
 #app div.extra-page:has(> #content .evidence-list) {
   padding-inline: var(--workspace-pad);
 }

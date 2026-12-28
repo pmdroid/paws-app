@@ -114,7 +114,6 @@ test("a named account goes to the runner only once it reports the binding", asyn
     ownerUserId: userId,
     workspaceId: workspace,
     agent: "claude",
-    label: "B",
     now,
   });
   const binding = await bindAgentAccount(db, {

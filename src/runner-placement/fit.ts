@@ -9,7 +9,7 @@ import {
 import {
   agentAccountSignInMethodSteps,
   bindingAccountHealthSteps,
-  getAgentAccountSteps,
+  agentAccountNameSteps,
   getRunnerSteps,
   runnerAgentCurrentVersionSteps,
   getWorkItemRepositorySteps,
@@ -344,7 +344,7 @@ export function* resolveRunnerAccountSteps(
       ...(readiness.until !== null ? { until: readiness.until } : {}),
       ...(readiness.reason === "exhausted"
         ? {
-            account: (yield* getAgentAccountSteps(q, workspaceId, binding.accountId)).label,
+            account: (yield* agentAccountNameSteps(q, binding.accountId)) ?? undefined,
             resetsAt:
               (yield* bindingAccountHealthSteps(q, binding.id, input.model)).find(
                 (row) => row.state === "exhausted",

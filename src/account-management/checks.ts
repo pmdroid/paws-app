@@ -1,7 +1,7 @@
 import {
+  agentAccountHoldersSteps,
   agentAccountOverviewSteps,
   agentAccountProblemsSteps,
-  OLD_KEY_METHOD,
   usageAccountsSteps,
   type Db,
 } from "../db";
@@ -40,10 +40,9 @@ export async function agentAccountChecks(options: {
   agents: readonly { id: string; label: string; provider: AgentProvider | null }[];
 }): Promise<AgentAccountCheck[]> {
   const { store, workspaceId, now } = options;
-  const accounts = (await store.run((q) => agentAccountOverviewSteps(q, workspaceId, now))).filter(
-    ({ keyMethod }) => keyMethod !== OLD_KEY_METHOD,
-  );
+  const accounts = await store.run((q) => agentAccountOverviewSteps(q, workspaceId, now));
   const problems = await store.run((q) => agentAccountProblemsSteps(q, workspaceId, now));
+  const holders = await store.run((q) => agentAccountHoldersSteps(q, workspaceId));
   const usage = new Map(
     (await store.run((q) => usageAccountsSteps(q))).map((row) => [row.id, row] as const),
   );
@@ -61,9 +60,9 @@ export async function agentAccountChecks(options: {
         label: "Accounts",
         owner,
         ...(none
-          ? { ok: false, fix: `Add an account under ${ACCOUNTS_PAGE}.` }
+          ? { ok: false, fix: `Sign in under ${ACCOUNTS_PAGE}.` }
           : { ok: true, note: true }),
-        detail: `no ${label} account yet; work that names ${label} waits until one is added`,
+        detail: `no ${label} account yet; work that names ${label} waits until a member signs in`,
       });
     else
       rows.push({
@@ -78,15 +77,15 @@ export async function agentAccountChecks(options: {
       if (account.credential === null && !account.signingIn && signedIn.length > 0)
         rows.push({
           name: `${agent}-sign-in-${account.id}`,
-          label: account.label,
+          label: holders.get(account.id) || "Account",
           owner,
           ok: false,
-          ...(account.keyMethod === undefined
-            ? {
+          ...(account.apiKey
+            ? { detail: "its API key was refused", fix: "Save a new key." }
+            : {
                 detail: "needs signing in again",
                 fix: `Sign in again under ${ACCOUNTS_PAGE}.`,
-              }
-            : { detail: "its API key was refused", fix: "Save a new key." }),
+              }),
         });
       const quota = problems.quota
         .filter((row) => row.accountId === account.id)
@@ -94,7 +93,7 @@ export async function agentAccountChecks(options: {
       if (quota)
         rows.push({
           name: `${agent}-quota-${account.id}`,
-          label: account.label,
+          label: holders.get(account.id) || "Account",
           owner,
           ok: true,
           warn: true,
@@ -109,7 +108,7 @@ export async function agentAccountChecks(options: {
         if (expiry)
           rows.push({
             name: `${agent}-token-${account.id}`,
-            label: account.label,
+            label: holders.get(account.id) || "Account",
             owner,
             ok: expiry.expiresAt > now,
             ...(expiry.expiresAt > now ? { warn: true } : {}),

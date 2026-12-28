@@ -256,7 +256,6 @@ export async function bindFixtureAccounts(db: Db, runnerId?: string, agent?: str
         ownerUserId: row.ownerUserId,
         workspaceId: row.workspaceId,
         agent: row.agent as SupportedAgent,
-        label: row.runnerId + "-" + row.agent,
         now: row.now,
       });
       await seedCredential(db, account.id, row.agent, row.now);

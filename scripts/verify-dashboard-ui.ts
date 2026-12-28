@@ -10,6 +10,7 @@ import {
   mergeQueueOf,
   overviewOf,
 } from "../src/dashboard/test/fixtures";
+import { createProvider as createAnthropicProvider } from "../packages/plugin-anthropic/src/plugin";
 import { startDashboardFixture } from "../test/dashboard-fixture";
 import { seed } from "../test/pglite-fixtures";
 import {
@@ -54,11 +55,11 @@ const PAGE_RESOURCE =
   /^\/api\/(overview|issues|questions|merge-queue|evidence(\/[^/]+\/metadata)?$|status)/;
 
 const AGENT_ACCOUNTS = [
-  ["A1", "claude", "Work", true, { refreshedAt: Date.now() - 600_000, runner: null }],
-  ["A2", "claude", "Personal", false, null],
-  ["A3", "codex", "Team", false, { refreshedAt: Date.now() - 60_000, runner: null }],
-].map(([id, agent, label, extraUsage, credential], index) => ({
-  ...{ id, agent, label, extraUsage, credential, signingIn: false },
+  ["A1", "claude", true, { refreshedAt: Date.now() - 600_000, runner: null }],
+  ["A2", "opencode", false, null],
+  ["A3", "codex", false, { refreshedAt: Date.now() - 60_000, runner: null }],
+].map(([id, agent, extraUsage, credential], index) => ({
+  ...{ id, agent, extraUsage, credential, signingIn: false },
   usage:
     index === 0
       ? {
@@ -66,11 +67,17 @@ const AGENT_ACCOUNTS = [
           limits: [{ window: "5h", usedPercent: 100, resetsAt: Date.now() + 7_200_000 }],
         }
       : null,
-  ...(index === 2 ? { oldKey: true } : {}),
 }));
 
 const PROVIDER_KEYS = [
-  { name: "anthropic", label: "Anthropic", saved: false, state: "missing", agents: ["Claude"] },
+  {
+    name: "anthropic",
+    label: "Anthropic",
+    key: createAnthropicProvider().key,
+    saved: false,
+    state: "missing",
+    agents: ["Claude"],
+  },
 ];
 
 const mergingFixture = {
@@ -1141,7 +1148,6 @@ async function captureDesignScreens() {
     const accounts = [
       {
         ...AGENT_ACCOUNTS[0],
-        label: "Pascal · Max",
         credential: { refreshedAt: now - 120_000, runner: "agentbox" },
         usage: {
           observedAt: now - 120_000,
@@ -1161,8 +1167,6 @@ async function captureDesignScreens() {
       },
       {
         ...AGENT_ACCOUNTS[2],
-        auth: undefined,
-        label: "Pascal · Pro",
         usage: {
           observedAt: now - 60_000,
           limits: [
@@ -1192,10 +1196,9 @@ async function captureDesignScreens() {
       if (name === "settings-agent-accounts") {
         await expect(page.locator('[data-account-id] [aria-label="Runners"]')).toHaveCount(0);
         await expect(page.getByText("Sign-in not reported")).toHaveCount(0);
-        await expect(page.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0);
-        await expect(page.locator('#agent-account-add option[value="claude"]')).toHaveCount(0);
+        await expect(page.locator('[data-sign-in-options="claude"]')).toHaveCount(0);
         await expect(page.getByRole("progressbar")).toHaveCount(3);
-        await expect(page.getByRole("button", { name: "Manage Pascal · Max" })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Manage Claude" })).toBeVisible();
       }
       if (name === "settings-merging") await expect(page.locator("#default-order")).toBeVisible();
       const fontsReady = await page.evaluate(async () => {
@@ -1222,16 +1225,17 @@ async function captureDesignScreens() {
         await page.keyboard.press("k");
         await expect(page.locator("#account-row-A1")).toBeFocused();
         await page.keyboard.press("Enter");
-        await expect(page.getByRole("button", { name: "Close Pascal · Max" })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Close Claude" })).toBeVisible();
         await expect(
           page.locator('[data-account-id="A1"] .acct-panel [data-account-status]'),
         ).toHaveText(/^Refreshed .+ by agentbox$/);
         await page.keyboard.press("n");
-        await expect(page.locator("#agent-account-add select[name=agent]")).toBeFocused();
-        await page.locator("[data-account-add-cancel]").click();
+        await expect(
+          page.locator('[data-sign-in-options="opencode"] button').first(),
+        ).toBeFocused();
         await page.keyboard.press("?");
         const help = page.getByRole("dialog", { name: "Keyboard shortcuts" });
-        await expect(help).toContainText("add account");
+        await expect(help).toContainText("sign in");
         await page.keyboard.press("Escape");
         await expect(help).toBeHidden();
         if (width === 1440) {
@@ -2316,7 +2320,7 @@ async function verifyDashboard() {
                 limits: [{ window: "5h", usedPercent: 100, resetsAt: Date.now() + 3_600_000 }],
               },
             },
-          ].map((account) => ({ ...account, id: account.agent, label: account.agent })),
+          ].map((account) => ({ ...account, id: account.agent })),
         },
       }),
     );
@@ -2458,12 +2462,9 @@ async function verifyDashboard() {
       );
       await visit(reader, width, name, "/dashboard/settings/agent-accounts", "Settings");
       await expect(reader.locator("#agent-account-settings li")).toHaveCount(3);
-      await expect(reader.locator("[data-account-manage]")).toHaveCount(canManage ? 2 : 0);
+      await expect(reader.locator("[data-account-manage]")).toHaveCount(canManage ? 3 : 0);
       const last = await reader.locator("#agent-account-settings li").last().boundingBox();
       expect(last!.y + last!.height).toBeLessThanOrEqual(900);
-      await expect(reader.locator("#agent-account-settings")).toContainText(
-        "Not used any more. Save the key under Providers.",
-      );
       if (canManage) {
         await reader.route("**/api/runners/agent-accounts/provider-keys/anthropic", (route) =>
           route.fulfill({
@@ -2481,19 +2482,19 @@ async function verifyDashboard() {
         expect(usageStatus.height).toBe(28);
         const manage = card.locator("[data-account-manage]");
         const actionColumn = (await manage.boundingBox())!;
-        await card.getByRole("button", { name: "Manage Personal" }).click();
+        await manage.click();
         await expect(card.locator(".acct-detail")).toBeEmpty();
         expect((await status.boundingBox())!.x).toBe(signedOutColumn);
         expect((await manage.boundingBox())!.x + (await manage.boundingBox())!.width).toBeCloseTo(
           actionColumn.x + actionColumn.width,
         );
         const key = reader.locator("[data-providers]");
-        await key.getByLabel("Anthropic", { exact: true }).fill("sk-ant-api03-rejected");
+        await key.getByLabel("Anthropic API key").fill("sk-ant-api03-rejected");
         await key.getByRole("button", { name: "Save key" }).click();
         await expect(key.locator("[data-key-error]")).toHaveText(
           "This key was not accepted by Anthropic.",
         );
-        await expect(key.getByLabel("Anthropic", { exact: true })).toHaveValue("");
+        await expect(key.getByLabel("Anthropic API key")).toHaveValue("");
         await expect(reader.locator("#agent-account-settings .acct-list .acct-panel")).toHaveCount(
           1,
         );
@@ -2536,7 +2537,9 @@ async function verifyDashboard() {
         "/dashboard/settings/agent-accounts",
         "Settings",
       );
-      await admin.getByRole("button", { name: "Sign in", exact: true }).click();
+      await admin
+        .getByRole("button", { name: `Sign in to ${provider} with OpenCode Console` })
+        .click();
       const dialog = admin.getByRole("dialog");
       await expect(dialog.locator("[data-device-code]")).toHaveText("WXYZ-2468");
       await expect(dialog.getByRole("link", { name: `Open ${provider} sign-in` })).toHaveAttribute(

@@ -64,7 +64,6 @@ async function modelRunner(agent: "codex" | "opencode" = "codex", initial = ["gp
     workspaceId: workspace,
     ownerUserId: userId,
     agent,
-    label: agent,
     now,
   });
   await seedCredential(db, account.id, agent, now);

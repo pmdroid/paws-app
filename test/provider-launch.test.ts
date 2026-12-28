@@ -146,7 +146,6 @@ test("provider commands require a dedicated current binding, frozen profile and 
       ownerUserId: userId,
       workspaceId: "ws",
       agent,
-      label: "Pilot",
       now,
     });
     const binding = await bindAgentAccount(db, {
@@ -365,6 +364,9 @@ test("provider commands require a dedicated current binding, frozen profile and 
       {
         id: "device",
         kind: "device",
+        label: "Sample plan",
+        description: "Uses the sample plan.",
+        link: { label: "Sample guide", url: "https://sample.test/plan" },
         async start() {
           throw Error();
         },

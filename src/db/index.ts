@@ -166,6 +166,7 @@ export * from "./required-accounts";
 export * from "./agent-account-credentials";
 export * from "./agent-account-health";
 export * from "./agent-account-overview";
+export * from "./agent-account-name";
 export * from "./run-fallback";
 export * from "./intake";
 export * from "./paws-keys";

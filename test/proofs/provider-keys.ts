@@ -45,6 +45,8 @@ const address = "https://inference.example/v1";
 const CODE = `const digest = (text) => new Bun.CryptoHasher("sha256").update(text).digest("hex");
 export default () => ({
   label: "Example",
+  key: { label: "Example API key", description: "Example bills what the work uses.",
+    link: { label: "Get a key", url: "https://inference.example/keys" } },
   endpoints: ${JSON.stringify(Object.fromEntries(model.protocols.map((format) => [format, address])))},
   checkKey: async (key) => digest(key) === "${createHash("sha256").update(KEYS.example).digest("hex")}",
   models: async () => ${JSON.stringify([model])},

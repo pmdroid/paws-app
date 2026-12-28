@@ -330,7 +330,6 @@ export type RunnerSetupNeed =
       reason: "sign-in-expired";
       agent: string;
       provider?: string;
-      accountLabel: string;
       // Why: The workspace's own key failed, so an admin replaces it and not the requester.
       workspaceKey?: true;
     };
@@ -342,7 +341,7 @@ export class RunnerSetupRequired extends Error {
       need.reason === "no-runner"
         ? "No issue VM is set up for this work"
         : need.reason === "sign-in-expired"
-          ? `${need.agent} sign-in "${need.accountLabel}" was rejected by the provider`
+          ? `${need.agent} sign-in was rejected by the provider`
           : `${need.agent} isn't signed in${need.reason === "agent-not-signed-in" ? ` on runner ${need.runnerName}` : ""}`,
     );
   }

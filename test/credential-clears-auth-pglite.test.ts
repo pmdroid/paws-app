@@ -30,7 +30,6 @@ test("a new credential clears the account's stale sign-in failures on every bind
       ownerUserId: userId,
       workspaceId: workspace.id,
       agent: "claude",
-      label: "Ultra",
       now: NOW,
     }),
   );
