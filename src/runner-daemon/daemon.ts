@@ -11,7 +11,8 @@ import { readPackageStatus, writePackageRequests } from "./packages";
 import { providerCredentials } from "./provider-credentials";
 import { createCommandStore } from "./commands-ddl";
 import { attachCredentialStore } from "./credential-store";
-import { createGitRelay, type GitRelay } from "./git-relay";
+import { createCodeHostRelay } from "./code-host-relay";
+import { createGitRelay, type GitRelay, type PawsConnection } from "./git-relay";
 import {
   ISSUE_VM_DISKS_QUERY,
   IssueVmHostViewSchema,
@@ -147,7 +148,6 @@ import {
   RunnerGrantSchema,
   RunnerGrantTokenSchema,
   RunnerHeartbeatSchema,
-  RunnerGitHubReadCredentialSchema,
   RunnerResultDeliverySchema,
   type RunnerEventDelivery,
   type RunnerGrantRequest,
@@ -516,18 +516,25 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     if (!isLeasedRunnerCommand(command)) throw new Error("Runner work command is invalid.");
     return command;
   }
-  const gitRelay: GitRelay = createGitRelay({
+  const connection: PawsConnection = {
     origin: origins.runnerApiUrl,
     ...(options.serverCa ? { serverCa: options.serverCa } : {}),
     identity: () => ({ certificate: paired().certificate, key: localKey(options.root) }),
+  };
+  const turnGrant = async ({ runId, generation }: { runId: string; generation: number }) => {
+    const commandId = workCommand(runId, generation).id;
+    const { token } = await api.issueRunGrant(runId, { commandId, generation });
+    return token;
+  };
+  const codeHostRelay = createCodeHostRelay({ ...connection, grant: turnGrant });
+  const gitRelay: GitRelay = createGitRelay({
+    ...connection,
     async grant(target) {
       // Why: Paws knows a helper by the runner's certificate, so a helper has no grant.
       if (target.kind === "helper") return null;
       if (target.kind === "repository_command")
         return (await api.repositoryCommandGrant(target.commandId)).token;
-      const { runId, generation } = target;
-      const commandId = workCommand(runId, generation).id;
-      return (await api.issueRunGrant(runId, { commandId, generation })).token;
+      return turnGrant(target);
     },
   });
   const repositoryCommandPath = (id: string, action: string) =>
@@ -1187,6 +1194,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   }
   const api = {
     gitRelay,
+    codeHostRelay,
     credentialRecipient: () => paired().certificate,
     credentialSync: () => syncing ?? Promise.resolve(),
     carriesCredential: (commandId: string) =>
@@ -1747,24 +1755,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           ),
         );
     },
-    async githubReadCredential(runId: string, generation: number, grantToken: string) {
-      ensureOpen();
-      identifier.parse(runId);
-      const body = z
-        .strictObject({ generation: z.number().int().positive() })
-        .parse({ generation });
-      RunnerGrantTokenSchema.parse(grantToken);
-      const credential = RunnerGitHubReadCredentialSchema.parse(
-        await authenticated(
-          `/v1/runs/${encodeURIComponent(runId)}/github-read-credential`,
-          "POST",
-          body,
-          grantToken,
-        ),
-      );
-      if (!githubReadExpiryAllowed(credential.expiresAt, now())) throw new GitHubReadExpiryError();
-      return credential;
-    },
     async repositoryCommandGrant(id: string) {
       const command = repositoryCommand(id);
       const grant = RunnerGrantSchema.parse(
@@ -1836,16 +1826,3 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
 
 export type RunnerDaemon = ReturnType<typeof openRunnerDaemon>;
 export type RunBundleOwner = Readonly<{ runId: string } | { commandId: string }>;
-
-export class GitHubReadExpiryError extends Error {
-  constructor() {
-    super("Runner GitHub read token has an invalid expiry.");
-  }
-}
-
-const GITHUB_READ_TTL_MS = 60 * 60_000;
-const GITHUB_READ_CLOCK_SKEW_MS = 30_000;
-
-export function githubReadExpiryAllowed(expiresAt: number, now: number): boolean {
-  return expiresAt > now && expiresAt <= now + GITHUB_READ_TTL_MS + GITHUB_READ_CLOCK_SKEW_MS;
-}

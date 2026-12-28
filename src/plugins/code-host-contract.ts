@@ -49,7 +49,7 @@ const OPTIONAL_PARTS = {
   memberAccess: [],
   mergedSince: [],
   attach: [],
-  agentReadToken: [],
+  agentRead: [],
   health: [],
 } as const satisfies Partial<Record<keyof CodeHost, readonly string[]>>;
 

@@ -1,123 +1,36 @@
-import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
-import { journalCaught } from "../journal";
-import type { GitHubReadFailure } from "../runner-protocol";
 
-export type GitHubReadSource = (sequence: number) => { token: string; expiresAt: number } | null;
+/* Why: `gh` moves an older config to its newest form on first use. That costs a question to the
+ * code host, so both files are written in that form.
+ */
+const CONFIG = (socketPath: string) => `version: "1"
+git_protocol: https
+prompt: disabled
+http_unix_socket: ${JSON.stringify(socketPath)}
+`;
 
-export type GitHubReadFailures = {
-  read(): readonly GitHubReadFailure[];
-  report(reason: GitHubReadFailure): void;
-};
+// Security: `gh` refuses to run without a token. This one is a word that opens nothing.
+const HOSTS = `github.com:
+    git_protocol: https
+    user: paws
+    oauth_token: paws
+    users:
+        paws:
+            oauth_token: paws
+`;
 
-export type GitHubReadConfig = {
-  directory: string;
-  tokens(): readonly string[];
-  delivered(ms: number, signal?: AbortSignal): Promise<boolean>;
-  close(): void;
-};
+export type GitHubReadConfig = { directory: string; close(): void };
 
-export function openGitHubReadConfig(
-  directory: string,
-  read: GitHubReadSource,
-  intervalMs = 5_000,
-  maxTokens = 64,
-  failures?: GitHubReadFailures,
-): GitHubReadConfig {
-  const reported = new Set<GitHubReadFailure>();
-  const fail = (reason: GitHubReadFailure) => {
-    if (reported.has(reason)) return;
-    reported.add(reason);
-    failures?.report(reason);
-  };
-  const poll = () => {
-    try {
-      for (const reason of failures?.read() ?? []) fail(reason);
-    } catch (error) {
-      journalCaught(error, "runner-worker.githubRead.failures", null);
-    }
-  };
-  const take = (sequence: number) => {
-    try {
-      return read(sequence);
-    } catch {
-      fail("format");
-      throw new Error("Could not read the GitHub credential");
-    }
-  };
-  const store = (token: string) => {
-    try {
-      writeHosts(directory, token);
-    } catch (error) {
-      fail("write");
-      throw error;
-    }
-  };
-  let sequence = 0;
-  rmSync(directory, { recursive: true, force: true });
+export function openGitHubReadConfig(directory: string, socketPath: string): GitHubReadConfig {
+  const close = () => rmSync(directory, { recursive: true, force: true });
+  close();
   mkdirSync(directory, { mode: 0o700 });
   chmodSync(directory, 0o700);
-  const tokens: string[] = [];
-  const refresh = () => {
-    try {
-      for (let candidate = maxTokens; candidate > sequence; candidate--) {
-        const next = take(candidate);
-        if (!next) continue;
-        store(next.token);
-        tokens.push(next.token);
-        sequence = candidate;
-        break;
-      }
-    } catch (error) {
-      journalCaught(error, "runner-worker.githubRead.refresh", null);
-    }
-    poll();
-  };
-  refresh();
-  const timer = setInterval(refresh, intervalMs);
-  timer.unref();
-  return {
-    directory,
-    tokens: () => tokens,
-    async delivered(ms, signal) {
-      const until = Date.now() + ms;
-      for (;;) {
-        if (tokens.length > 0 || Date.now() >= until || signal?.aborted) break;
-        await delay(Math.min(250, Math.max(0, until - Date.now())));
-        refresh();
-      }
-      return tokens.length > 0;
-    },
-    close() {
-      clearInterval(timer);
-      rmSync(directory, { recursive: true, force: true });
-    },
-  };
-}
-
-function writeHosts(directory: string, token: string): void {
-  const temporary = join(directory, `.hosts-${randomUUID()}.yml`);
-  const quoted = JSON.stringify(token);
-  try {
-    writeFileSync(
-      temporary,
-      [
-        "github.com:",
-        "    git_protocol: https",
-        "    user: paws",
-        `    oauth_token: ${quoted}`,
-        "    users:",
-        "        paws:",
-        `            oauth_token: ${quoted}`,
-        "",
-      ].join("\n"),
-      { mode: 0o600, flag: "wx" },
-    );
-    chmodSync(temporary, 0o600);
-    renameSync(temporary, join(directory, "hosts.yml"));
-  } finally {
-    rmSync(temporary, { force: true });
+  const files = { "config.yml": CONFIG(socketPath), "hosts.yml": HOSTS };
+  for (const [name, text] of Object.entries(files)) {
+    writeFileSync(join(directory, name), text, { mode: 0o600, flag: "wx" });
+    chmodSync(join(directory, name), 0o600);
   }
+  return { directory, close };
 }

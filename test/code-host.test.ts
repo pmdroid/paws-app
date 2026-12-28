@@ -62,6 +62,25 @@ test("the contract finds an incomplete part and a merge of an old head", async (
   ]);
 });
 
+test("a code host that still offers the agent a token loads, and nothing asks it for one", async () => {
+  const fake = createFakeCodeHost();
+  const asked: string[] = [];
+  const plugin: CodeHostPlugin = {
+    ...fake.plugin,
+    host: (context, connection) =>
+      Object.assign(fake.plugin.host(context, connection), {
+        async agentReadToken(repository: string) {
+          asked.push(repository);
+          throw new Error("No runner gets a token.");
+        },
+      }),
+  };
+  expect(activeCodeHost([plugin])).toBe(plugin);
+  const checks = await runCodeHostContract({ ...fake, plugin });
+  expect(checks.filter(({ ok }) => !ok)).toEqual([]);
+  expect(asked).toEqual([]);
+});
+
 test("Paws has one code host or none", () => {
   const { plugin } = createFakeCodeHost();
   expect(activeCodeHost([])).toBeNull();

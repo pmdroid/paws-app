@@ -175,7 +175,7 @@ Workspace › Agent instructions.
 
 ### GitHub access
 
-Paws reads repositories through the GitHub API and keeps no local repository mirrors. Every implementation and fix turn gets a read-only GitHub token for its repository; see [the agent's token](runner-enrollment.md#the-agents-read-only-github-token). There is no setting for either; a saved `[github_access]` section is dropped at startup.
+Paws reads repositories through the GitHub API and keeps no local repository mirrors. In every implementation and fix turn the agent can read its repository's pull requests, issues and logs with `gh`; see [What the agent can read on GitHub](runner-enrollment.md#what-the-agent-can-read-on-github). There is no setting for either; a saved `[github_access]` section is dropped at startup.
 
 ### Findings
 

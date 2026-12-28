@@ -1,7 +1,5 @@
 export {
   EnrollmentTokenSchema,
-  GitHubReadExpiryError,
-  githubReadExpiryAllowed,
   openRunnerDaemon,
   type RunnerDaemon,
   type RunnerDaemonOptions,
@@ -33,6 +31,7 @@ export {
   type IssueVmStopReason,
   type IssueVmUnits,
 } from "./issue-vm-machines";
+export { createCodeHostRelay, type CodeHostRelay } from "./code-host-relay";
 export { createGitRelay, type GitRelay } from "./git-relay";
 export { heldCredentialsLeft } from "./credential-store";
 export { createRunnerHostSampler, type RunnerHostSamplerOptions } from "./host";

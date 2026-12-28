@@ -7,7 +7,6 @@ import {
 import { RunnerArtifactSchema } from "./artifacts";
 import { RunnerActivitySchema, RunnerPermissionSchema } from "./activity";
 import { RunnerPreviewEventSchema, RunnerPreviewReviewSchema } from "./preview";
-import { GITHUB_READ_FAILURES } from "./github-read";
 import { HostToolArgumentsSchema, HostToolNameSchema } from "./host-tools";
 
 export const RunnerPlanStepSchema = z.object({
@@ -281,7 +280,6 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
     command: z.string().min(1).max(512),
     reason: z.string().min(1).max(1024),
   }),
-  z.object({ type: z.literal("github_read_failed"), reason: z.enum(GITHUB_READ_FAILURES) }),
   z.object({ type: z.literal("permission"), permission: RunnerPermissionSchema }),
   z.object({
     type: z.literal("plan"),
