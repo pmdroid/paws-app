@@ -1,10 +1,5 @@
-import {
-  GitHubTokenError,
-  type GitHubResponse,
-  isTransient,
-  defaultRecorder,
-  type MetricsRecorder,
-} from "../../../../src/plugins/bundled-host";
+import { GitHubTokenError, type GitHubResponse } from "../host-fault";
+import { defaultRecorder, type MetricsRecorder } from "../runtime";
 import type { GitHubApp, InstallationToken, MintTokenInput } from "./app";
 import { rememberInstallationToken } from "./call-metrics";
 import { signAppJwt } from "./jwt";
@@ -110,7 +105,7 @@ function mintFailure(response: GitHubResponse): GitHubTokenError {
     `installation token request failed with status ${response.status}`,
     response,
   );
-  if (response.status < 500 && isTransient(error))
+  if (error.code === "rate_limited")
     error.message = `installation token request was rate limited by GitHub (status ${response.status})`;
   return error;
 }

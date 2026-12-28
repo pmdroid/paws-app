@@ -1,3 +1,4 @@
+import "./github-runtime";
 import { gitHubRepository } from "../packages/plugin-github/src/host";
 import type { RepositoryBinding } from "../src/core";
 import type { GitExec } from "../src/git";

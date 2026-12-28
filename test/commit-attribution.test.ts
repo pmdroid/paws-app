@@ -1,6 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { memberGitHubCommit } from "../src/core";
+import { memberGitHubCommit } from "../packages/plugin-github/src/helpers";
 import {
   beginGitHubAttribution,
   consumeGitHubAttributionRequest,

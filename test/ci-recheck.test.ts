@@ -28,7 +28,8 @@ import {
   runnerSlotFree,
   type Db,
 } from "../src/db";
-import { defaultGitExec, type GitHubResponse } from "../src/git";
+import { defaultGitExec } from "../src/git";
+import { type GitHubResponse } from "../packages/plugin-github/src/host-fault";
 import {
   createFakeCiRuns,
   createFakeGitHub,
@@ -176,12 +177,11 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
             ciAtRead.push([await ciTip(layout.bare), head]);
             return ci(head);
           }
-          if (req.method === "DELETE" && req.path.includes("/git/refs/heads/paws-ci/")) {
+          if (
+            req.method === "DELETE" ||
+            (req.path === "/graphql" && JSON.stringify(req.body).includes("updateRefs("))
+          )
             deleted.push(req.path);
-            const ref = decodeURIComponent(req.path.slice(req.path.indexOf("refs/heads/")));
-            await git(layout.bare, ["update-ref", "-d", ref]);
-            return { status: 204, body: null };
-          }
           const number = Number(/\/pulls\/(\d+)$/.exec(req.path)?.[1]);
           if (number) return pull(await client.request({ ...req, method: "GET" }), number);
           return client.request(req);
@@ -264,7 +264,7 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
     expect(new Set(ciAtRead.map(([, head]) => head)), detail).toEqual(
       new Set([first, second, conflicted!, third]),
     );
-    expect(deleted.length, detail).toBeGreaterThan(0);
+    expect(deleted, detail).toEqual([]);
     expect(await ciTip(layout.bare), detail).toBe("");
     const message = await git(layout.bare, ["log", "-1", "--format=%B", "main"]);
     expect(message, detail).toContain(

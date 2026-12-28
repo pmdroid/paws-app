@@ -23,7 +23,7 @@ import {
   writeAgentAuthSteps,
   type Db,
 } from "../src/db";
-import type { FakeTracker } from "../src/linear";
+import type { FakeTracker } from "../packages/plugin-linear/src/linear";
 import { Orchestrator } from "../src/loop";
 import {
   itemOwnerEligibleRunnerSteps,

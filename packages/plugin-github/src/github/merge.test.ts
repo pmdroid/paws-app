@@ -1,18 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { rm } from "node:fs/promises";
-import {
-  fixesLine,
-  pullRequestBody,
-  squashCommitMessage,
-  branchForIssue,
-} from "../../../../src/core";
-import {
-  PushOutageError,
-  isPushOutage,
-  pushOutageCause,
-  GitCommandError,
-  type GitExec,
-} from "../../../../src/git";
+import { fixesLine, pullRequestBody, squashCommitMessage } from "../../../../src/core";
+import { GitCommandError, type GitExec } from "../../../../src/git";
+import { isPushOutage, pushOutageCause } from "../git";
+import { branchForIssue, publishedPullRequestBody } from "../helpers";
 import { rebaseOntoMain } from "./merge";
 import {
   cloneOf,
@@ -41,7 +32,9 @@ describe("pull requests", () => {
     expect(squashCommitMessage("42.tools_v2", "Ok", "Closes acme/web#412")).toBe(
       "Closes acme/web#412\n\nOk\n",
     );
-    expect(() => pullRequestBody("web-412", "", "Closes web-412\nCloses web-413")).toThrow();
+    const closes = "Closes web-412\nCloses web-413";
+    expect(() => pullRequestBody("web-412", "", closes)).toThrow();
+    expect(() => publishedPullRequestBody({ issue: "web-412", evidence: "", closes })).toThrow();
   });
 
   test("a pull request body for work with no issue has no closing line", () => {
@@ -50,6 +43,17 @@ describe("pull requests", () => {
     );
     expect(pullRequestBody("PAWS-1", "Closeout: accepted", false)).toBe("Closeout: accepted\n");
     expect(pullRequestBody("PAWS-1", "", false)).toBe("");
+  });
+
+  test("the GitHub package and Paws agree on which issue the pull request closes", () => {
+    for (const closes of [true, false, "Closes acme/web#412"]) {
+      const description = "What changed";
+      const evidence = "Tests passed";
+      const issue = "ENG-123";
+      expect(publishedPullRequestBody({ issue, description, evidence, closes })).toBe(
+        pullRequestBody(issue, `${description}\n\n${evidence}`, closes),
+      );
+    }
   });
 
   test("push uses a one-shot helper and does not put the token on the command line", async () => {
@@ -211,6 +215,26 @@ describe("merge lane: rebase", () => {
 });
 
 describe("Git transport failures and rejected pushes", () => {
+  test("a clone failure keeps the Git message and redacts the credential from its cause", async () => {
+    const token = "opaque-clone-token";
+    const failure = await rebaseOntoMain({
+      ...lane(
+        { work: "/unused", bare: "https://github.com/pmdroid/paws-demo.git" },
+        tokenClient(() => token),
+        8,
+      ),
+      storedCandidate: true,
+      gitExec: async (args) => {
+        if (args.includes("var")) return { stdout: "", stderr: "" };
+        throw new GitCommandError(args, `failed to clone with ${token}`);
+      },
+    }).catch((error: unknown) => error);
+    expect(failure).toMatchObject({
+      message: "fetch failed: failed to clone with [redacted]",
+      cause: { stderr: "failed to clone with [redacted]" },
+    });
+  });
+
   test("a rejected push reports Git's reason without the token", async () => {
     const repo = await oneClone();
     try {
@@ -261,11 +285,11 @@ describe("Git transport failures and rejected pushes", () => {
         (failure: unknown) => failure,
       );
       const outage = pushOutageCause(error);
-      expect(outage).toBeInstanceOf(PushOutageError);
+      expect(outage?.code).toBe("push_outage");
+      expect(outage?.message).not.toContain("ghs_abcdefghijklmnopqrstuvwxyz");
       expect(error instanceof Error ? error.message : "").toBe(
         'push rejected: GitHub denied the GitHub App push token for pmdroid/paws-demo (installation 22) acting as paws-helper[bot] with HTTP 403: it lacks "contents: write" on pmdroid/paws-demo',
       );
-      expect(outage?.held).toBe(false);
       expect(await revParse(repo.work, "HEAD")).toBe(accepted);
     } finally {
       await repo.cleanup();

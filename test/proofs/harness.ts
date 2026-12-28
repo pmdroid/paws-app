@@ -173,6 +173,7 @@ function fixtureGitHub(input: {
   merged: Map<number, string>;
   opened: FakeGitHub["opened"];
   branchUpdates: { expected: string; rebased: string }[];
+  deletedBranches: string[];
   origin: string;
 } {
   const { pulls, repository } = input;
@@ -248,6 +249,7 @@ function fixtureGitHub(input: {
       body: { data: { updatePullRequestBranch: { pullRequest: { headRefOid } } } },
     };
   }
+  const deletedBranches: string[] = [];
   const branchUpdates: { expected: string; rebased: string }[] = [];
   const branchTip = (branch: string, prefix = "refs/heads/") =>
     git("-C", input.origin, "rev-parse", "--verify", "--quiet", `${prefix}${branch}`).catch(
@@ -261,6 +263,29 @@ function fixtureGitHub(input: {
     : null;
   async function respond(request: GitHubRequest) {
     const { method, path } = request;
+    if (method === "GET" && /^\/repos\/[^/]+\/[^/]+$/.test(path))
+      return { status: 200, body: { node_id: "proof-repository", default_branch: "main" } };
+    if (path === "/graphql" && (request.body as { query: string }).query.includes("updateRefs(")) {
+      const { input: mutation } = (
+        request.body as {
+          variables: {
+            input: {
+              refUpdates: { name: string; beforeOid: string; afterOid: string }[];
+              clientMutationId: string;
+            };
+          };
+        }
+      ).variables;
+      const { name, beforeOid, afterOid } = mutation.refUpdates[0]!;
+      if ((await branchTip(name, "")) !== beforeOid)
+        return { status: 200, body: { errors: [{ message: "branch moved" }] } };
+      await git("-C", input.origin, "update-ref", name, afterOid, beforeOid);
+      if (afterOid === "0".repeat(40)) deletedBranches.push(name);
+      return {
+        status: 200,
+        body: { data: { updateRefs: { clientMutationId: mutation.clientMutationId } } },
+      };
+    }
     const queued = await queue?.respond(request);
     if (queued) return queued;
     if (method === "GET" && /\/collaborators\/[^/]+\/permission$/.test(path))
@@ -440,17 +465,6 @@ function fixtureGitHub(input: {
         body: { sha, merged: true, message: "Pull Request successfully merged" },
       };
     }
-    const deletedBranch = /\/git\/refs\/heads\/(.+)$/.exec(path)?.[1];
-    if (method === "DELETE" && deletedBranch) {
-      await git(
-        "-C",
-        input.origin,
-        "update-ref",
-        "-d",
-        `refs/heads/${decodeURIComponent(deletedBranch)}`,
-      );
-      return { status: 204, body: null };
-    }
     if (method === "POST" && path.endsWith("/labels"))
       return { status: 201, body: { name: "paws" } };
     throw new Error(`Unexpected fake GitHub request: ${method} ${path}`);
@@ -485,6 +499,7 @@ function fixtureGitHub(input: {
     merged,
     opened: pulls.opened,
     branchUpdates,
+    deletedBranches,
     origin: input.origin,
   };
 }

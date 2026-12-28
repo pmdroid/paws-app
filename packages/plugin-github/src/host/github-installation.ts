@@ -1,5 +1,5 @@
 import { INSTALLATION_PERMISSIONS, signAppJwt, type GitHubClient } from "../github";
-import { mapLimited } from "../../../../src/plugins/bundled-host";
+import { mapLimited } from "../helpers";
 
 /* Invariant: The app as one connection uses it. */
 export type InstalledApp = {

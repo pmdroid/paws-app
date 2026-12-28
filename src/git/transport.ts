@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { sharedInstance, isTransientGitError } from "../core";
+import { isTransientGitError } from "../core";
 import { GitCommandError, type GitExec } from "./types";
 
 export const GIT_TRANSPORT_RETRY_MS = [5_000, 20_000] as const;
@@ -48,7 +48,6 @@ export function pushOutageProbeDelayMs(failedProbes: number): number {
 }
 
 export class PushOutageError extends GitCommandError {
-  static override [Symbol.hasInstance] = sharedInstance("PushOutageError");
   constructor(
     args: string[],
     stderr: string,
@@ -57,14 +56,6 @@ export class PushOutageError extends GitCommandError {
     super(args, stderr);
     this.name = "PushOutageError";
   }
-}
-
-export function pushOutageCause(error: unknown): PushOutageError | null {
-  for (let current = error, depth = 0; current instanceof Error && depth < 4; depth++) {
-    if (current instanceof PushOutageError) return current;
-    current = current.cause;
-  }
-  return null;
 }
 
 export function retryGitTransport(

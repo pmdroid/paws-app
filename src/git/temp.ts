@@ -1,10 +1,9 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { sharedWithPlugins } from "../core";
 import { hostOperationOwner } from "../host-operation";
 
-const temp = sharedWithPlugins("git.temp", () => ({ root: null as string | null }));
+const temp = { root: null as string | null };
 
 export function useGitTempDirectory(root: string | null): void {
   temp.root = root;

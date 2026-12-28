@@ -117,19 +117,6 @@ export function commitUsesAppBot(
   return commitIdentityViolation(policy, metadata) === null;
 }
 
-export type MemberGitHubIdentity = { id: number; login: string };
-
-export function memberGitHubCommit(
-  members: readonly MemberGitHubIdentity[],
-  author: { id?: unknown } | null | undefined,
-  committer: { id?: unknown; login?: unknown } | null | undefined,
-  verified: boolean,
-): boolean {
-  const id = author?.id;
-  if (typeof id !== "number" || !members.some((member) => member.id === id)) return false;
-  return committer?.id === id || (committer?.login === "web-flow" && verified);
-}
-
 export function commitAttributionCheck(policy: GitCommitPolicy) {
   const identities: CommitIdentityViolation[] = [];
   let trailer: string | null = null;

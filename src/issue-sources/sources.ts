@@ -37,6 +37,7 @@ import type {
   IssueSourceAccount,
   IssueSourceConnected,
   IssueSourceContext,
+  IssueSourceHost,
   JsonValue,
   ResolvedIssueActor,
 } from "../plugins";
@@ -52,6 +53,7 @@ const SOURCE_NAME = /^[a-z][a-z0-9-]*$/;
 export type IssueSourcesOptions = {
   db: Db;
   sources: readonly IssueSource[];
+  host?: (source: string) => IssueSourceHost | undefined;
   intake: Pick<IssueIntake, "register" | "unregister">;
   mirror: Pick<ReturnType<typeof createSessionMirror>, "register" | "unregister">;
   /* Security: Without it a plugin can't keep a secret, and says so when it tries. */
@@ -189,7 +191,9 @@ export function createIssueSources(options: IssueSourcesOptions) {
     webhookOrigin === null ? null : webhookOrigin + webhookPath(instance);
 
   function contextOf(install: IssueSourceInstallRecord): IssueSourceContext {
+    const host = options.host?.(install.source);
     return {
+      ...(host ? { host } : {}),
       install: {
         id: install.id,
         workspaceId: install.workspaceId,
@@ -486,6 +490,10 @@ export function createIssueSources(options: IssueSourcesOptions) {
       for (const instance of [...active.keys()]) deactivate(instance);
     },
 
+    activeFor: (workspaceId: string, name: string) =>
+      [...active.values()].find(
+        ({ install }) => install.workspaceId === workspaceId && install.source === name,
+      ) ?? null,
     available: () =>
       [...sources.values()].map((source) => ({
         id: "issue-provider:" + source.definition.name,

@@ -1,8 +1,8 @@
-import type { LinearSchedulingMetadata } from "../../../../src/plugins/bundled-host";
+import type { IssueSchedulingMetadata } from "../../../../src/plugins/api";
 import { isRecord, readString } from "./read";
 
-export function schedulingMetadata(issue: Record<string, unknown>): LinearSchedulingMetadata {
-  const result: LinearSchedulingMetadata = {};
+export function schedulingMetadata(issue: Record<string, unknown>): IssueSchedulingMetadata {
+  const result: IssueSchedulingMetadata = {};
   for (const [field, target] of [
     ["team", "teamId"],
     ["project", "projectId"],

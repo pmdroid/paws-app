@@ -1,9 +1,5 @@
-import {
-  GitHubHttpError,
-  githubRateLimitResetAt,
-  type GitHubResponse,
-  journal,
-} from "../../../../src/plugins/bundled-host";
+import { GitHubHttpError, githubRateLimitResetAt, type GitHubResponse } from "../host-fault";
+import { journal } from "../runtime";
 import {
   headContains,
   capCommitMessage,

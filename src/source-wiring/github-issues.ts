@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { githubConnectionSteps, githubIssueMemberSteps, type Db } from "../db";
 import type { IssueIntake } from "../issue-intake";
 import type { RepositoryTracker, RepositoryTrackerOptions } from "../plugins";
-import type { GitHubIssueApp, GitHubIssueCalls } from "./github-issue-calls";
+import type { GitHubIssueApp, GitHubIssueCalls } from "../plugins";
 
 type RepositoryInstall = Pick<
   RepositoryTrackerOptions,

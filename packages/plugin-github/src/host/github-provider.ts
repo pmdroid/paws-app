@@ -1,4 +1,4 @@
-import { type AppBotIdentity } from "../../../../src/plugins/bundled-host";
+import { type AppBotIdentity } from "../../../../src/plugins/api";
 import { createAppTokenProvider, createFetchGitHubClient, gitHubAppBot } from "../github";
 import type { GitHubClient, TokenPurpose, TokenSignIn } from "../github";
 

@@ -1,3 +1,4 @@
+import { isCodeHostError } from "../plugins";
 import {
   releasePushOutageJobsSteps,
   endPushOutageSteps,
@@ -178,4 +179,14 @@ function scrubTokens(text: string): string {
 function* jobLiveSteps(q: Q, jobId: number): Steps<boolean> {
   const job = yield* getJobSteps(q, jobId);
   return job?.status === "pending" || job?.status === "running";
+}
+
+export function pushOutageCause(error: unknown): PushOutageError | null {
+  for (let current = error, depth = 0; current instanceof Error && depth < 4; depth++) {
+    if (current instanceof PushOutageError) return current;
+    if (isCodeHostError(current) && current.code === "push_outage")
+      return new PushOutageError(["push"], current.message);
+    current = current.cause;
+  }
+  return null;
 }

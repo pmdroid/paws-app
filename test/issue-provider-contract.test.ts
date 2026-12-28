@@ -8,9 +8,8 @@ import {
   type PolledIssue,
   type PolledSession,
   createLinearIssueProvider,
-} from "../src/linear";
+} from "../packages/plugin-linear/src/linear";
 import type { EpicSnapshot } from "../src/core";
-// Invariant: Temporary deep import until src/linear/index.ts exports the Linear issue provider.
 import {
   createFakeIssueProvider,
   createFakeIssueSource,

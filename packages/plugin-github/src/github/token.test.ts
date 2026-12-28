@@ -1,4 +1,4 @@
-import { GitHubTokenError } from "../../../../src/git";
+import { GitHubTokenError } from "../host-fault";
 import { createVerify, generateKeyPairSync } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import { signAppJwt } from "./jwt";

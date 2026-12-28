@@ -1,4 +1,4 @@
-import type { GitHubResponse } from "../../src/git";
+import type { GitHubResponse } from "../../packages/plugin-github/src/host-fault";
 import type { FakeCheckContext, GitHubClient } from "../../packages/plugin-github/src/github";
 import { fakeMergeReadiness } from "../../packages/plugin-github/src/github";
 import { gitHubRepository } from "../../packages/plugin-github/src/host";

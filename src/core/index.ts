@@ -68,8 +68,8 @@ export type {
 export type {
   DependencyEdge,
   EpicSnapshot,
-  LinearSchedulingMetadata,
-  LinearSubIssue,
+  IssueSchedulingMetadata,
+  SubIssue,
 } from "./issue-snapshot";
 export type {
   ActionDetails,
@@ -149,6 +149,7 @@ export {
   appBotCommitIdentity,
   appCommitBot,
   commitIdentityEnv,
+  type MemberGitHubIdentity,
   type AppBotIdentity,
   type GitCommitIdentity,
 } from "./commit-identity";
@@ -170,8 +171,6 @@ export {
   COAUTHOR_REJECTION,
   commitAttributionCheck,
   commitUsesAppBot,
-  memberGitHubCommit,
-  type MemberGitHubIdentity,
   commitCoauthorTrailers,
   IDENTITY_REJECTION,
   commitPolicyMessage,
@@ -254,7 +253,6 @@ export {
   journalRejection,
   setJournalSink,
 } from "./journal";
-export { sharedInstance, sharedWithPlugins } from "./shared";
 export { errorSummary, isTransientDatabaseError, withPostgresReason } from "./error-summary";
 export { startPhaseClock } from "./start-phases";
 export {
@@ -321,3 +319,5 @@ export type { VmCapacity, VmRate, VmSize, VmCatalogue, VmProviderCatalogue } fro
 export { branchForIssue, squashCommitMessage } from "./branch-names";
 export { cachedRepositoryPermission, type RepositoryPermission } from "./repository-permission";
 export { githubHttpsUrl, parseGitHubRemote } from "./repository-url";
+export { CodeHostError, isCodeHostError } from "./code-host-error";
+export { IssueSourceRateLimit, isIssueSourceRateLimit } from "./issue-source-rate-limit";

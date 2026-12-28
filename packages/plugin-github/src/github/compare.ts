@@ -1,4 +1,4 @@
-import { GitHubHttpError } from "../../../../src/plugins/bundled-host";
+import { GitHubHttpError } from "../host-fault";
 import type { GitHubTokenProvider } from "./auth/types";
 import { repoApiPath } from "./client";
 import { type GitHubClient } from "./types";

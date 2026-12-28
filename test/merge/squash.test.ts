@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { GitCommandError, GitHubHttpError } from "../../src/git";
+import { GitCommandError } from "../../src/git";
+import { GitHubHttpError } from "../../packages/plugin-github/src/host-fault";
 import {
   fakeMergeReadiness,
   rebaseOntoMain,

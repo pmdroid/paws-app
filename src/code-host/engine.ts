@@ -1,9 +1,7 @@
-import type { gitHub } from "../../packages/plugin-github/src";
-import { GITHUB_ENGINE_VERSION } from "../../packages/plugin-github/src/engine-version";
+import { PLUGIN_API_VERSION, type CodeHostParts } from "../plugins";
+export type CodeHostEngine = CodeHostParts;
 
-export type CodeHostEngine = typeof gitHub;
-
-const PARTS: Readonly<Record<keyof CodeHostEngine, true>> = {
+const PARTS: Readonly<Record<keyof CodeHostParts, true>> = {
   plugin: true,
   connect: true,
   setup: true,
@@ -11,14 +9,14 @@ const PARTS: Readonly<Record<keyof CodeHostEngine, true>> = {
   delivery: true,
 };
 
-/* Security: Paws ships no code host, so what it uses comes from the installed package. One that lacks a part or was made for another Paws never runs, so a merge can't fail halfway. */
+/* Security: Reject old engines before they run anything. Their connect call lacks the host's publication lock. */
 export function codeHostEngineOf(plugin: object): CodeHostEngine | null {
-  const { engine, engineVersion } = plugin as {
-    engine?: Record<string, unknown>;
-    engineVersion?: unknown;
+  const { parts, definition } = plugin as {
+    parts?: Record<string, unknown>;
+    definition?: { apiVersion?: unknown; kind?: unknown };
   };
-  if (engineVersion !== GITHUB_ENGINE_VERSION) return null;
-  return Object.keys(PARTS).every((name) => typeof engine?.[name] === "function")
-    ? (engine as CodeHostEngine)
+  if (definition?.apiVersion !== PLUGIN_API_VERSION || definition.kind !== "code-host") return null;
+  return Object.keys(PARTS).every((name) => typeof parts?.[name] === "function")
+    ? (parts as unknown as CodeHostParts)
     : null;
 }

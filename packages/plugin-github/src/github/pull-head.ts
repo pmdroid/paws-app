@@ -1,8 +1,6 @@
-import {
-  GitHubHttpError,
-  memberGitHubCommit,
-  type MemberGitHubIdentity,
-} from "../../../../src/plugins/bundled-host";
+import { GitHubHttpError } from "../host-fault";
+import { memberGitHubCommit } from "../helpers";
+import { type MemberGitHubIdentity } from "../../../../src/plugins/api";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
 import { repoApiPath } from "./client";

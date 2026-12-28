@@ -1,11 +1,7 @@
-import {
-  githubRateLimitResetAt,
-  GitHubHttpError,
-  logTail,
-  journalCaught,
-  githubCaller,
-  countReadinessRead,
-} from "../../../../src/plugins/bundled-host";
+import { githubRateLimitResetAt, GitHubHttpError } from "../host-fault";
+import { logTail } from "../helpers";
+import { journalCaught, githubCaller, countReadinessRead } from "../runtime";
+import { gitFailureReason, redact } from "../git";
 import { parse } from "yaml";
 import { z } from "zod";
 import {
@@ -349,7 +345,7 @@ async function readPullPages(
       const keys =
         body !== null && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [];
       console.error(
-        `GitHub readiness read failed: status 200, unexpected response shape at ${JSON.stringify(path)}, top-level keys ${JSON.stringify(keys)}`,
+        `GitHub readiness read failed: status 200, unexpected response shape at ${JSON.stringify(path)}, top-level keys ${redact(token, JSON.stringify(keys))}`,
       );
       return { stopped: unreadable() };
     }
@@ -357,7 +353,7 @@ async function readPullPages(
       console.error(
         `GitHub readiness read failed: status ${response.status}${
           parsed.success && errors?.length
-            ? `, ${JSON.stringify(errors).slice(0, 500)}`
+            ? `, ${redact(token, JSON.stringify(errors)).slice(0, 500)}`
             : parsed.success
               ? ""
               : ", unexpected response shape"
@@ -409,8 +405,9 @@ async function readPullPages(
 }
 
 async function readReadiness(input: ReadinessInput): Promise<Readiness> {
+  let token = "";
   try {
-    const token = await input.token();
+    token = await input.token();
     const pages = await readPullPages(input, token);
     if ("stopped" in pages) return pages.stopped;
     const { allChecks, baseChecks, baseBranch, baseSha, pullCreatedAt } = pages;
@@ -478,7 +475,7 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
     };
   } catch (error) {
     if (input.propagateError?.(error)) throw error;
-    journalCaught(error, "readiness.readMergeReadiness.token", null);
+    journalCaught(gitFailureReason(token, error), "readiness.readMergeReadiness.token", null);
     if (error instanceof Error && LINEAR_WAIT.test(error.message))
       return {
         outcome: "pending",
@@ -513,7 +510,7 @@ function cachedUpToDateRule(
   return upToDateCache(client, cacheKey, () =>
     readUpToDateRule({ client, token, owner, repo, branch, rulesPage }),
   ).catch((error: unknown) => {
-    journalCaught(error, "readiness.cachedUpToDateRule", null);
+    journalCaught(gitFailureReason(token, error), "readiness.cachedUpToDateRule", null);
     return null;
   });
 }
@@ -736,7 +733,7 @@ async function pullRequestTrigger(
       (event) => Object.hasOwn(on, event) && matchesBase(on[event], base),
     );
   } catch (error) {
-    journalCaught(error, "readiness.pullRequestTrigger", null);
+    journalCaught(gitFailureReason(token, error), "readiness.pullRequestTrigger", null);
     return null;
   }
 }
@@ -1000,14 +997,18 @@ async function readLogTail(
         signal: AbortSignal.timeout(30_000),
       });
       const tail =
-        response.status === 200 && typeof response.body === "string" ? logTail(response.body) : "";
+        response.status === 200 && typeof response.body === "string"
+          ? logTail(redact(token, response.body))
+          : "";
       if (tail !== "") return { tail, source: "actions" };
-      console.error(`GitHub Actions log read for ${check.name} failed: status ${response.status}`);
+      console.error(
+        `GitHub Actions log read for ${redact(token, check.name)} failed: status ${response.status}`,
+      );
     } catch (error) {
-      journalCaught(error, "readiness.readLogTail.request", null);
+      journalCaught(gitFailureReason(token, error), "readiness.readLogTail.request", null);
     }
   }
-  const summary = logTail(check.summary ?? "");
+  const summary = logTail(redact(token, check.summary ?? ""));
   return summary === "" ? null : { tail: summary, source: "summary" };
 }
 
@@ -1184,8 +1185,9 @@ export async function readHeadCheckRuns(
     signal?: AbortSignal;
   } & GitHubCredentialInput,
 ): Promise<HeadChecks | null> {
+  let token = "";
   try {
-    const token = await acquireOperationToken(input, "merge");
+    token = await acquireOperationToken(input, "merge");
     const get = (suffix: string) =>
       input.client.request({
         method: "GET",
@@ -1210,7 +1212,7 @@ export async function readHeadCheckRuns(
       .filter((time) => Number.isFinite(time));
     return { runs, pushedAt: created.length > 0 ? Math.min(...created) : null };
   } catch (error) {
-    journalCaught(error, "readiness.readHeadCheckRuns", null);
+    journalCaught(gitFailureReason(token, error), "readiness.readHeadCheckRuns", null);
     return null;
   }
 }

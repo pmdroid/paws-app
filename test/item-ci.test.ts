@@ -1,4 +1,4 @@
-import type { GitHubResponse } from "../src/git";
+import type { GitHubResponse } from "../packages/plugin-github/src/host-fault";
 import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { expect, test } from "bun:test";

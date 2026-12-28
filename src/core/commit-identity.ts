@@ -5,6 +5,8 @@ export type GitCommitIdentity = {
   email: string;
 };
 
+export type MemberGitHubIdentity = { id: number; login: string };
+
 export type AppBotIdentity = {
   appId: string;
   login: string;

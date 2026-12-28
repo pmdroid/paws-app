@@ -1,1 +1,1 @@
-export default ["core", "git", "journal", "plugins"];
+export default ["core", "git", "journal", "plugins", "metrics"];

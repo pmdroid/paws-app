@@ -1,77 +1,27 @@
-import type { ChangeState, CheckRun, HostCheck, OpenThread } from "../plugins";
-
-export type CiCheckState = "passed" | "failed" | "running" | "skipped";
-
-export type CiCheck = {
-  name: string;
-  state: CiCheckState;
-  url: string | null;
-  startedAt: string | null;
-  completedAt: string | null;
-  logTail: string | null;
-  logSource: "actions" | "summary" | null;
-};
-
-export type WaitingCiCheck = Omit<CiCheck, "state"> & {
-  state: CiCheckState | "queued";
-  required: boolean;
-};
-
-export type FailedCheck = {
-  name: string;
-  url: string | null;
-  logTail?: string | null;
-  failsOnBase?: boolean;
-};
-
-export type PassedCheck = { name: string; conclusion: string; url: string | null };
-
-export type MainCi = "green" | "pending" | "failed";
-
-export type PullReview = "approved" | "none" | "required" | "changes_requested" | "unreadable";
-
-export type PullMergeable = {
-  open: boolean;
-  head: string;
-  merges: "clean" | "conflict" | "unknown";
-  behind?: boolean;
-};
-
-export type OwnComment = (comment: { author: string | null; body: string }) => boolean;
-
-export type Readiness = (
-  | { outcome: "pending"; checks?: WaitingCiCheck[] }
-  | {
-      outcome: "ready" | "blocked" | "sha_moved" | "ci_failed";
-      checks?: CiCheck[];
-      checksForWait?: WaitingCiCheck[];
-    }
-) & {
-  message: string;
-  failedChecks?: FailedCheck[];
-  failedRuns?: ReadonlyMap<string, CheckRun>;
-  waitingChecks?: { name: string; url: string | null }[];
-  onlyCancelled?: true;
-  unresolvedThreads?: number;
-  passed?: PassedCheck[];
-  main?: MainCi;
-  pullRunMissing?: true;
-  pullRunDueAt?: number;
-  recheckAt?: number;
-};
-
-export type PullCi =
-  | { state: "green"; checks: PassedCheck[]; main?: MainCi }
-  | { state: "pending"; message: string }
-  | {
-      state: "failed";
-      failedChecks: FailedCheck[];
-      checks: CiCheck[];
-      waitingChecks?: Readiness["waitingChecks"];
-      message?: string;
-    }
-  | { state: "unknown"; message: string; moved?: true; rateLimitResetAt?: number };
-
+import type {
+  ChangeState,
+  HostCheck,
+  OpenThread,
+  CiCheckState,
+  CiCheck,
+  WaitingCiCheck,
+  MainCi,
+  OwnComment,
+  Readiness,
+} from "../plugins";
+export type {
+  CiCheckState,
+  CiCheck,
+  WaitingCiCheck,
+  FailedCheck,
+  PassedCheck,
+  MainCi,
+  PullReview,
+  PullMergeable,
+  OwnComment,
+  Readiness,
+  PullCi,
+} from "../plugins";
 /* Why: `publishedAt` is when Paws published this head. */
 export type CiQuestion = Readonly<{ state: ChangeState; publishedAt: number | null; now: number }>;
 

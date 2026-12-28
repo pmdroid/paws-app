@@ -5,7 +5,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { defaultGitExec, type GitExec, type GitHubResponse } from "../../src/git";
+import { defaultGitExec, type GitExec } from "../../src/git";
+import { type GitHubResponse } from "../../packages/plugin-github/src/host-fault";
 import {
   fakeMergeReadiness,
   fakeRequiredChecks,

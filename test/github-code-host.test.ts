@@ -1,8 +1,16 @@
-import { type GitHubResponse, GitHubHttpError } from "../src/git";
+import { type GitHubResponse, GitHubHttpError } from "../packages/plugin-github/src/host-fault";
 import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { createGitHubCodeHost } from "../packages/plugin-github/src/host";
-import { activeCodeHost, CODE_HOST_PARTS, hostPart, type CodeHostPart } from "../src/code-host";
+import { packagedPlugin } from "./packaged-plugin";
+import {
+  activeCodeHost,
+  codeHostEngineOf,
+  codeHostRuntime,
+  CODE_HOST_PARTS,
+  hostPart,
+  type CodeHostPart,
+} from "../src/code-host";
 import {
   createFakeCheckRuns,
   createFakeMergeQueue,
@@ -19,6 +27,7 @@ import {
 import { publishChange, type PublishChangeInput } from "../src/loop/publish-change";
 import {
   createFakeCodeHost,
+  runCodeHostContract,
   fakeCodeHostContext,
   type ChangeRef,
   type CodeHostFixture,
@@ -1079,4 +1088,38 @@ describe("GitHub's optional parts", () => {
     expect(await read("70")).toEqual({ state: "ready", value: "1 failed" });
     expect(await read()).toMatchObject({ state: "refused" });
   });
+});
+
+test("the installed GitHub package opens a pull request, reads its checks and reviews and merges", async () => {
+  const fixture = gitHubFixture();
+  const { default: create } = await packagedPlugin("github");
+  const parts = codeHostEngineOf((create as () => object)())!;
+  parts.connect({
+    host: codeHostRuntime,
+    resolve: async () => ({
+      appId: "7",
+      clientId: "client",
+      installationId: "5",
+      privateKeyPem: privateKey,
+    }),
+  });
+  const previous = globalThis.fetch;
+  try {
+    globalThis.fetch = (async (url, init) => {
+      const parsed = new URL(String(url));
+      const reply = await fixture.remote.client.request({
+        method: init?.method as Request["method"],
+        path: parsed.pathname + parsed.search,
+        token: new Headers(init?.headers).get("Authorization")?.slice(7) ?? "",
+        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      });
+      return Response.json(reply.body, { status: reply.status });
+    }) as typeof fetch;
+    const checks = await runCodeHostContract({ ...fixture, plugin: parts.plugin({}) });
+    expect(checks.filter((check) => !check.ok)).toEqual([]);
+    expect(checks).toHaveLength(12);
+    expect(fixture.remote.pulls.some((pull) => pull.merged_at !== null)).toBe(true);
+  } finally {
+    globalThis.fetch = previous;
+  }
 });

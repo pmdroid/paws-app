@@ -1,4 +1,4 @@
-import type { GitHubResponse } from "../src/git";
+import type { GitHubResponse } from "../packages/plugin-github/src/host-fault";
 import { askedQuestions, attachTestWork, postedTexts, testIssue, testWorkItem } from "./start-work";
 import { generateKeyPairSync } from "node:crypto";
 
@@ -35,7 +35,7 @@ import { HostSupervisor } from "../src/host/supervisor";
 import { WakeDetector } from "../src/host/wake";
 
 import { expect } from "bun:test";
-import { LinearRateLimitError } from "../src/linear";
+import { LinearRateLimitError } from "../packages/plugin-linear/src/linear";
 
 import { createFakeGitHub, type GitHubClient } from "../packages/plugin-github/src/github";
 

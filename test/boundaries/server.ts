@@ -14,7 +14,6 @@ export default [
   "evidence",
   "config",
   "plugins",
-  "linear",
   "git",
   "dashboard",
   "auth",

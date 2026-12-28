@@ -76,9 +76,19 @@ export default function contract(plugin: VmProviderPlugin): VmProviderContract {
 }
 `;
 
-const CODE_HOST = `
-import { CONTRACT_BRANCH, runCodeHostContract, type CodeHostFixture, type HostAnswer, type GitAccess } from "@pmdroid/paws-plugin";
+const ISSUE_SOURCE = `
+import { IssueSourceRateLimit, isIssueSourceRateLimit, type IssueSource, type SessionUpdate, type SourceIssue } from "@pmdroid/paws-plugin";
+export const receive: IssueSource["receive"] = async () => ({accountId:"workspace", session:true});
+export const retry = (err:unknown) => isIssueSourceRateLimit(err) ? err.retryAfterMs : 0;
+export const delay = retry(new IssueSourceRateLimit(1234));
+export type Update = {issue:SourceIssue, update:SessionUpdate};
+`;
 
+const CODE_HOST = `
+import { CodeHostError, isCodeHostError, type CodeHostParts, type RepositoryHost, CONTRACT_BRANCH, runCodeHostContract, type CodeHostFixture, type HostAnswer, type GitAccess } from "@pmdroid/paws-plugin";
+
+export const moved = isCodeHostError(new CodeHostError("branch_moved", "Branch moved"));
+export type Publication = {connect:CodeHostParts["connect"], push:RepositoryHost["pushBranch"]};
 export const branch: "paws/contract" = CONTRACT_BRANCH;
 export const access: HostAnswer<GitAccess> = {
   state: "ready",
@@ -101,6 +111,7 @@ test("an author outside this repository writes, builds and checks a VM plugin wi
   writeFileSync(join(folder, "index.ts"), PLUGIN);
   writeFileSync(join(folder, "contract.ts"), CONTRACT);
   writeFileSync(join(folder, "code-host.ts"), CODE_HOST);
+  writeFileSync(join(folder, "issue-source.ts"), ISSUE_SOURCE);
   writeFileSync(
     join(folder, "package.json"),
     JSON.stringify({

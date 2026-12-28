@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { pushBranch } from "./pulls";
-import { BranchMovedError, GitCommandError, type GitExec } from "../../../../src/git";
+import { isCodeHostError } from "../../../../src/plugins/api";
+import { GitCommandError, type GitExec } from "../../../../src/git";
 
 const HEAD = "a".repeat(40);
 const OLDER = "b".repeat(40);
@@ -62,8 +63,8 @@ test("a remote branch at another head than expected fails without pushing", asyn
   const theirs = "c".repeat(40);
   const { calls, gitExec } = recordingGit([theirs]);
   const error = await publish(gitExec).catch((caught: unknown) => caught);
-  expect(error).toBeInstanceOf(BranchMovedError);
-  expect((error as BranchMovedError).tip).toBe(theirs);
+  expect(isCodeHostError(error)).toBe(true);
+  expect(error).toMatchObject({ code: "branch_moved", tip: theirs });
   expect(ran(calls, "push")).toBe(false);
 });
 
@@ -97,7 +98,19 @@ test("a lease Git refuses as stale reads the tip and fails without a second push
     return { stdout: "", stderr: "" };
   };
   const error = await publish(gitExec).catch((caught: unknown) => caught);
-  expect(error).toBeInstanceOf(BranchMovedError);
-  expect((error as BranchMovedError).tip).toBe(theirs);
+  expect(isCodeHostError(error)).toBe(true);
+  expect(error).toMatchObject({ code: "branch_moved", tip: theirs });
   expect(calls.filter((args) => args.includes("push"))).toHaveLength(1);
+});
+
+test("the publication error and its cause omit an opaque token echoed by Git", async () => {
+  const { gitExec } = recordingGit([OLDER]);
+  const error = await publish(async (args, options) => {
+    if (args.includes("push")) throw new Error(`Git denied ${options.env.PAWS_GITHUB_TOKEN}`);
+    return gitExec(args, options);
+  }).catch((caught: unknown) => caught);
+  expect(error).toMatchObject({
+    message: "push failed: Git denied [redacted]",
+    cause: { message: "Git denied [redacted]" },
+  });
 });

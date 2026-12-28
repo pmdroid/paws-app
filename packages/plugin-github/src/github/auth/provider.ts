@@ -1,4 +1,4 @@
-import { GitHubTokenError } from "../../../../../src/plugins/bundled-host";
+import { GitHubTokenError } from "../../host-fault";
 import { createGitHubApp, mintInstallationToken, type TokenAccess } from "../token";
 import { type GitHubClient } from "../types";
 import type { GitHubTokenProvider, TokenPurpose, TokenSignIn } from "./types";

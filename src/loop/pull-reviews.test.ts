@@ -1,7 +1,16 @@
+import {
+  memberGitHubCommit,
+  createFakeMergeQueue,
+  createFakeReviewThreads,
+  leaveGitHubMergeQueue,
+  readReviewThreads,
+  type FakeReviewThread,
+  type GitHubClient,
+} from "../../test/github-fixture";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { StoredReviewFinding } from "../closeout";
-import { JOB_KIND, memberGitHubCommit, type RepositoryPermission } from "../core";
+import { JOB_KIND, type RepositoryPermission } from "../core";
 import {
   applyWorkItemEvent,
   beginImplementRun,
@@ -20,14 +29,6 @@ import {
   listOutbox,
   syncSteps,
 } from "../db";
-import {
-  createFakeMergeQueue,
-  createFakeReviewThreads,
-  leaveGitHubMergeQueue,
-  readReviewThreads,
-  type FakeReviewThread,
-  type GitHubClient,
-} from "../../packages/plugin-github/src/github";
 import { advanceMerge, type MergeCapabilities } from "../merge";
 import { findOpenQuestion } from "../questions";
 import { acceptGitHubDelivery } from "./merge-jobs";

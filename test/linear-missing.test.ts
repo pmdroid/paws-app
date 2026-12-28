@@ -1,13 +1,9 @@
-import { afterAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { useLinearEngine } from "../src/linear";
 import { githubSignIn } from "./github-sign-in";
-import { linearFromSource } from "./linear-engine";
 import { migratedHome, withHomeStore } from "./helpers";
 import { installLinear, linearInstallation, openInstallation, ORIGIN } from "./linear-installation";
 import { issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
-
-afterAll(() => useLinearEngine(linearFromSource));
 
 const PLUGIN = "@pmdroid/paws-plugin-linear";
 type Opened = Awaited<ReturnType<typeof openInstallation>>;
@@ -43,6 +39,18 @@ test("when the installed Linear can't start, Paws opens without it", async () =>
   const { home, cookies } = await linearInstallation(linear);
   const paws = await openInstallation(home);
   expect(await paws.session(cookies.member)).toMatchObject({ role: "member" });
+  const { plugins } = await read(paws, "/api/settings/plugin-packages", cookies.admin);
+  expect(plugins).toMatchObject([{ package: PLUGIN, state: "failed" }]);
+});
+
+test("an invalid webhook handler disables the package and leaves the workspace accessible", async () => {
+  const { home, cookies } = await linearInstallation((code) => {
+    const broken = code.replace(/async receive\(/, "receive:true,async invalid(");
+    expect(broken).not.toBe(code);
+    return broken;
+  });
+  const paws = await openInstallation(home);
+  expect(await paws.session(cookies.admin)).toMatchObject({ role: "admin", linearMissing: true });
   const { plugins } = await read(paws, "/api/settings/plugin-packages", cookies.admin);
   expect(plugins).toMatchObject([{ package: PLUGIN, state: "failed" }]);
 });

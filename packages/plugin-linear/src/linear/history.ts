@@ -1,7 +1,7 @@
 import type { TrackerRequestOptions } from "./adapter";
 import type { LinearClient } from "./graphql";
 import { isRecord, readString } from "./read";
-import type { ActionDetails, SessionUrl } from "../../../../src/plugins/bundled-host";
+import type { ActionDetails, SessionUrl } from "../../../../src/plugins/api";
 
 export type LinearSessionStatus =
   | "pending"

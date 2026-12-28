@@ -1,13 +1,11 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { createHmac, generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { openPawsStore } from "../src/db";
-import { startPaws, type PawsProcess, type StartOptions } from "../src/index";
-import { useLinearEngine } from "../src/linear";
+import { startPaws, type PawsProcess } from "../src/index";
 import { setupLink } from "../src/onboarding";
 import { runPluginCli } from "../src/plugin-packages";
 import { createAdminLink, WORKSPACE_COOKIE } from "../src/workspace";
-import { linearFromSource } from "./linear-engine";
 import { tempHome } from "./helpers";
 import { packagedPlugin } from "./packaged-plugin";
 
@@ -19,7 +17,6 @@ afterEach(async () => {
   for (const paws of running.splice(0)) await paws.stop();
   globalThis.fetch = realFetch;
 });
-afterAll(() => useLinearEngine(linearFromSource));
 
 type Answer = Readonly<{
   csrfToken: string;
@@ -66,19 +63,15 @@ const { privateKey } = generateKeyPairSync("rsa", {
 });
 
 async function start(home: string, env: Record<string, string> = {}) {
-  const options: StartOptions = { linearPlugin: true };
-  const paws = await startPaws(
-    {
-      PAWS_HOME: home,
-      PAWS_HOST: "127.0.0.1",
-      PAWS_PORT: "0",
-      PAWS_PUBLIC_DASHBOARD: "1",
-      PAWS_PUBLIC_TLS: "proxy",
-      PAWS_PUBLIC_URL: ORIGIN,
-      ...env,
-    },
-    options,
-  );
+  const paws = await startPaws({
+    PAWS_HOME: home,
+    PAWS_HOST: "127.0.0.1",
+    PAWS_PORT: "0",
+    PAWS_PUBLIC_DASHBOARD: "1",
+    PAWS_PUBLIC_TLS: "proxy",
+    PAWS_PUBLIC_URL: ORIGIN,
+    ...env,
+  });
   running.push(paws);
   await paws.ready;
   const send = (path: string, cookie = "", init: RequestInit = {}) =>

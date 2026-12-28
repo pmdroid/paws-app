@@ -1,4 +1,3 @@
-import "../linear-engine";
 import { agentsYaml, writeInstallationAgents } from "../fixture-agents";
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
