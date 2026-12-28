@@ -151,9 +151,19 @@ export async function verifyBoat(
         if (
           current === null ||
           !path.startsWith(`/sandboxes/${sandbox}`) ||
-          !new RegExp(`^/sandboxes/${sandbox}(?:/(?:resume|stop|commands))?$`).test(path)
+          !new RegExp(`^/sandboxes/${sandbox}(?:/(?:resume|stop|commands|network))?$`).test(path)
         )
           throw new Error("Cannot mutate an unverified sandbox.");
+        if (path.endsWith("/network")) {
+          const policy = row(JSON.parse(String(init.body)));
+          if (
+            init.method !== "PUT" ||
+            policy.inbound !== "boat-only" ||
+            !Array.isArray(policy.inboundAllow) ||
+            policy.inboundAllow.length !== 0
+          )
+            throw new Error("Unexpected Boat network policy.");
+        }
         if (path.endsWith("/resume"))
           return send(url, { ...init, body: JSON.stringify({ type: "small", ttlSeconds: TTL }) });
       }
@@ -206,7 +216,7 @@ export async function verifyBoat(
       throw new Error("Sandbox create identity not confirmed.");
     phase("ready");
     await until(async () => (await plugin.adapter.status(name)) === "running");
-    await plugin.adapter.verifyInbound(name);
+    await plugin.adapter.verifyNetwork(name);
     const command = await plugin.adapter.exec(name, `printf %s ${PROBE}`, { timeoutMs: 10_000 });
     if (command.exitCode !== 0 || command.stdout !== PROBE) throw new Error("Guest probe failed.");
     phase("stop");
@@ -215,7 +225,7 @@ export async function verifyBoat(
     phase("resume");
     await plugin.adapter.wake(name);
     await until(async () => (await plugin.adapter.status(name)) === "running");
-    await plugin.adapter.verifyInbound(name);
+    await plugin.adapter.verifyNetwork(name);
   } catch {
     failed = stage;
   } finally {

@@ -10,7 +10,6 @@ import {
   putWorkspaceUser,
   recordLinearInstallation,
   replaceWorkspaceRepositories,
-  saveArtifact,
   syncWorkspaceMember,
   workspaceMember,
 } from "../../src/db";
@@ -152,26 +151,7 @@ export async function probeWorkspaceAuthorization(
     repositories: [{ repository: "fixture/allowed", teamId: "team-a" }],
     now,
   });
-  const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
-  for (const [index, itemId] of ["own", "foreign"].entries())
-    await saveArtifact(
-      db,
-      {
-        id: ids[index]!,
-        itemId,
-        runId: "fixture-run",
-        path: "fixture.txt",
-        displayName: `${itemId}.txt`,
-        mimeType: "text/plain",
-        sizeBytes: 5,
-        sha256: "a".repeat(64),
-        state: "pending",
-        assetUrl: null,
-      },
-      now,
-    );
   const ready = Promise.withResolvers<WorkspaceAccess>();
-  const reads: string[] = [];
   const runnerCalls: { userId: string; workspaceId: string }[] = [];
   let enrollments = 0;
   const server = startServer({
@@ -193,14 +173,6 @@ export async function probeWorkspaceAuthorization(
       home: root,
     },
     skillSettings: { root: join(root, "skills"), resolver: fakeSkillResolver() },
-    readLinearArtifact: async (id) => {
-      reads.push(id);
-      return {
-        bytes: new TextEncoder().encode("proof"),
-        mimeType: "text/plain",
-        displayName: "fixture.txt",
-      };
-    },
   });
   const origin = `http://127.0.0.1:${server.port}`;
   const access = createWorkspaceAccess({
@@ -332,17 +304,6 @@ export async function probeWorkspaceAuthorization(
       "a caller cannot switch workspace through request parameters",
       crossWorkspace.status === 403 && crossWorkspaceMembers.status === 403,
       { dashboard: crossWorkspace.status, members: crossWorkspaceMembers.status },
-    );
-    const ownArtifact = await fetch(`${origin}/api/linear/artifacts/${ids[0]}`, {
-      headers: headers(member),
-    });
-    const foreignArtifact = await fetch(`${origin}/api/linear/artifacts/${ids[1]}`, {
-      headers: headers(member),
-    });
-    observe(
-      "foreign artifact IDs are denied before their bytes are read",
-      ownArtifact.status === 200 && foreignArtifact.status === 404 && reads.join() === ids[0],
-      { own: ownArtifact.status, foreign: foreignArtifact.status, reads },
     );
     const settings = await fetch(`${origin}/api/settings/queue`, { headers: headers(member) });
     observe("members cannot read queue settings", settings.status === 403, {

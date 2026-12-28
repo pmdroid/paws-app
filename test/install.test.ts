@@ -92,7 +92,8 @@ async function install(args: string[], env: Record<string, string>) {
     readFileSync(script, "utf8")
       .replaceAll("/usr/share/keyrings", join(env.HOME!, "keyrings"))
       .replaceAll("/etc/apt/sources.list.d", join(env.HOME!, "sources"))
-      .replaceAll("/etc/yum.repos.d", join(env.HOME!, "yum.repos.d")),
+      .replaceAll("/etc/yum.repos.d", join(env.HOME!, "yum.repos.d"))
+      .replaceAll("/etc/paws-runner", join(env.HOME!, "paws-runner")),
   );
   const child = Bun.spawn(["/bin/sh", copy, ...args], {
     env,
@@ -398,6 +399,44 @@ test("installer adds the rootless Docker tools before the package when Docker ac
         expect((await install(["--runner", "--docker-access", "1.2.3"], env)).code).toBe(0);
         expect(installs()).toHaveLength(1);
       }
+    },
+  );
+});
+
+test("installer gives a VM host no Docker access for agents and refuses a machine with both markers", async () => {
+  const name = "paws-runner_1.2.3_amd64.deb";
+  const body = "package";
+  await withRelease(
+    {
+      [`/download/v1.2.3/${name}`]: body,
+      [`/download/v1.2.3/${name}.sha256`]: checksum(name, body),
+    },
+    "/tag/v1.2.3",
+    async (origin, directory, aptLog, installed) => {
+      const env = envFor(origin, directory, aptLog, installed);
+      const installs = () =>
+        readFileSync(aptLog, "utf8")
+          .split("\n")
+          .filter((line) => line.startsWith("install "));
+      const markers = join(directory, "paws-runner");
+      mkdirSync(markers);
+      writeFileSync(join(markers, "vm-host"), "");
+      writeExecutable(join(directory, "bin"), "dockerd", "#!/bin/sh\nexit 0\n");
+      const granted = await install(["--runner", "--docker-access", "1.2.3"], env);
+      expect(granted.code).not.toBe(0);
+      expect(granted.stderr).toContain("A VM host runs no agents");
+      expect(existsSync(aptLog)).toBe(false);
+      expect((await install(["--runner", "1.2.3"], env)).code).toBe(0);
+      expect(installs()).toEqual([`install -y ${conffileOptions} paws-runner=1.2.3`]);
+      expect(readFileSync(`${aptLog}.docker`, "utf8").trim()).toBe("unset");
+      rmSync(aptLog);
+      writeFileSync(join(markers, "issue-vm"), "");
+      const both = await install(["--runner", "1.2.3"], env);
+      expect(both.code).not.toBe(0);
+      expect(both.stderr).toContain("A machine is a VM host or an issue VM");
+      expect(existsSync(aptLog)).toBe(false);
+      rmSync(join(markers, "vm-host"));
+      expect((await install(["--runner", "--docker-access", "1.2.3"], env)).code).toBe(0);
     },
   );
 });

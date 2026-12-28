@@ -52,7 +52,7 @@ export function createGitHubUserGrants(options: {
   async function usable(workspaceId: string, userId: string) {
     let grant: StoredGrant | null;
     try {
-      const text = readSecretFile(file(workspaceId, userId), false);
+      const text = readSecretFile(file(workspaceId, userId));
       if (text === null) return null;
       grant = storedGrant(JSON.parse(text) as StoredGrant);
     } catch (caught) {

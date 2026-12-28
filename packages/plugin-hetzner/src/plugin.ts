@@ -11,6 +11,7 @@ import {
   type VmProviderPlugin,
   type VmCreateSpec,
   type VmLifecycleReporter,
+  type VmNetwork,
 } from "../../../src/plugins/api";
 import {
   createHetznerTransport,
@@ -28,6 +29,8 @@ import { createHetznerFirewall, type HetznerFirewallClaims } from "./firewall";
 import { createHetznerFirstBoot, type HetznerFirstBootConfig } from "./first-boot";
 
 const OWNER = "paws-installation";
+// Why: A Cloud Firewall with no rules drops new inbound traffic and lets all outbound traffic through.
+const HETZNER_NETWORK: VmNetwork = { inbound: "closed", outbound: "open" };
 const OPERATION = "paws-create";
 const FIRST_BOOT_ISSUANCE = "paws-first-boot";
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -232,7 +235,7 @@ export const hetznerVmDefinition = definePlugin({
   },
   name: "hetzner",
   apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.2.0",
+  implementationVersion: "0.3.0",
   needs: [],
   hosts: ["docs.hetzner.com"],
   settings: hetznerVmSettings,
@@ -756,7 +759,7 @@ export function createHetznerVmPlugin(
     });
   }
 
-  function verifyInbound(name: string) {
+  function verifyNetwork(name: string): Promise<VmNetwork> {
     return within("firewall", async (http) => {
       const server = await byName(http, name, "firewall");
       if (server === null)
@@ -766,6 +769,7 @@ export function createHetznerVmPlugin(
         throw new HetznerVmError("firewall", "firewall", "Hetzner firewall is not applied.");
       }
       if (config.firewallId !== undefined) await firewall(http);
+      return HETZNER_NETWORK;
     });
   }
 
@@ -853,13 +857,10 @@ export function createHetznerVmPlugin(
         await powerOn(http, server, "wake");
       });
     },
-    closeInbound: verifyInbound,
-    verifyInbound,
+    verifyNetwork,
   } satisfies VmAdapter & {
     inventoryOwnedAllocation: typeof inventoryOwnedAllocation;
     deleteOwnedAllocation: typeof deleteOwnedAllocation;
-    closeInbound(name: string): Promise<void>;
-    verifyInbound(name: string): Promise<void>;
     createFirstBoot(
       name: string,
       spec: HetznerVmCreateSpec,
@@ -957,8 +958,6 @@ export function createHetznerVmPlugin(
       sleep: true,
       exec: false,
       snapshot: false,
-      closeInbound: true,
-      inbound: "deny-public",
       startupData: true,
     } as const,
     adapter,

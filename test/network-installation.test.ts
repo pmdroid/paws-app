@@ -4,18 +4,13 @@ import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { startPaws } from "../src/index";
-import { join } from "node:path";
-import { pawsPaths } from "../src/config";
-import { readSecretFile, writeSecretFile } from "../src/credentials";
 import { putVmProviderCheckSteps, vmProviderCheckSteps } from "../src/db";
 import { networkFor } from "../src/network";
 
-test("a key saved on Tailscale's page joins new VMs, an older key file is left alone, and a switch back to Direct survives restart", async () => {
+test("a key saved on Tailscale's page and the chosen network take effect after a restart and an explicit switch back to Direct survives restart", async () => {
   const home = await migratedHome();
-  const legacy = "tskey-auth-synthetic-fixture";
+  const key = "tskey-auth-synthetic-fixture";
   try {
-    const oldFile = join(pawsPaths(home).secretsDir, "tailscale-authkey");
-    writeSecretFile(oldFile, legacy);
     const restart = async () => {
       const instance = await startPaws(localEnv(home));
       const { request } = await openLocalPaws(instance.server);
@@ -38,16 +33,15 @@ test("a key saved on Tailscale's page joins new VMs, an older key file is left a
     await withHomeStore(home, (db) => installPackagedPlugin(db, "tailscale"));
     const chosen = await restart();
     try {
-      expect(chosen.status.network).toMatchObject({
-        active: "direct",
-        choices: ["direct", "tailscale"],
-      });
-      const selected = await chosen.request("/api/settings/vm-providers", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ network: "tailscale", direct: { private: [], preview_host: null } }),
-      });
-      expect(selected.status).toBe(200);
+      const send = (method: string, path: string, body: unknown) =>
+        chosen.request("/api/settings/" + path, {
+          method,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      const credential = { id: "network:tailscale", slot: "credential", version: 0, secret: key };
+      expect((await send("POST", "plugins", credential)).status).toBe(200);
+      expect((await send("PUT", "vm-providers", { network: "tailscale" })).status).toBe(200);
     } finally {
       await chosen.instance.stop();
     }
@@ -58,14 +52,13 @@ test("a key saved on Tailscale's page joins new VMs, an older key file is left a
         settings: { direct: { private: [], preview_host: null } },
         choices: ["direct", "tailscale"],
       });
-      expect(readSecretFile(oldFile)).toBe(legacy);
-      expect(await networkFor(instance.store)?.plugin?.join?.configured()).toBe(false);
+      expect(await networkFor(instance.store)?.plugin?.join?.configured()).toBe(true);
       const entries = (
         (await (await request("/api/settings/plugins")).json()) as {
           entries: { id: string; revision: number }[];
         }
       ).entries;
-      expect(JSON.stringify(entries)).not.toContain(legacy);
+      expect(JSON.stringify(entries)).not.toContain(key);
       const entry = entries.find((e: { id: string }) => e.id === "network:tailscale")!;
       expect(entry).toMatchObject({
         scope: "installation",

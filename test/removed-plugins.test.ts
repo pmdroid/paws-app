@@ -18,7 +18,7 @@ import {
 import { ISSUE_VM_SWEEP_JOB, issueVmName } from "../src/issue-vm";
 import { setJournalSink } from "../src/journal";
 import { vmProviderTokenPath } from "../src/config";
-import { sealSecret, writeSecretFile } from "../src/credentials";
+import { sealSecret } from "../src/credentials";
 import { startPaws } from "../src/index";
 import { itemProfilesSteps } from "../src/loop/workspace-agent";
 import { runPluginCli } from "../src/plugin-packages";
@@ -27,7 +27,7 @@ import { BOAT_ENDPOINT } from "../packages/plugin-boat/src/plugin";
 import { BOAT_SANDBOX, createFakeBoatApi } from "./fake-boat-api";
 import { createFakeExeDevApi } from "./fake-exe-dev-api";
 import { agentsYaml } from "./fixture-agents";
-import { migratedHome, withHomeStore } from "./helpers";
+import { migratedHome, saveHomeSecret, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { insertWorkItem, seed, seedCredential } from "./pglite-fixtures";
@@ -183,7 +183,7 @@ test("Paws starts without the packages of plugins in use, names each one, and go
       .map(({ name, detail }) => `${name}: ${detail}`),
   ).toEqual([expect.stringMatching(/github-issues: .*needs the GitHub plugin/)]);
   expect((await installed.failing()).map(({ detail }) => detail).join("\n")).not.toContain(
-    "no longer ships",
+    "isn't installed, but this Paws uses it",
   );
   // Why: Paws looks up the person who set the label before it starts work.
   await waitFor(() => jiraCalls.includes("/rest/api/3/user"));
@@ -294,7 +294,7 @@ test.each<keyof typeof sleepingVms>(["exe-dev", "boat"])(
     const vm = sleepingVms[provider](name);
     const home = await migratedHome();
     closers.push(() => rmSync(home, { recursive: true, force: true }));
-    writeSecretFile(vmProviderTokenPath(home, provider), "saved-key");
+    await saveHomeSecret(vmProviderTokenPath(home, provider), "saved-key", home);
     const first = await running(localEnv(home));
     const { workspaceId, userId } = first.session;
     await insertWorkItem(first.paws.store, "PAS-7");

@@ -20,6 +20,7 @@ import { ISSUE_VM_REFUSED_STATUSES, PluginVmRefusal } from "./admission";
 import type { PreparedSnapshots } from "./prepared-vms";
 import type { pluginBilling } from "./plugin-billing";
 import { WakeCheckError } from "./wake-error";
+import { verifyVmNetwork } from "./network";
 
 export type InstalledVmDrivers = {
   providers: readonly VmProviderPlugin[];
@@ -30,8 +31,8 @@ export type InstalledVmDrivers = {
 
 export function issueVmDriverProblem(plugin: VmProviderPlugin): string | null {
   const { adapter, runnerBootstrap: boot, definition } = plugin;
-  if (typeof adapter.verifyInbound !== "function")
-    return "The plugin cannot verify inbound access.";
+  if (typeof adapter.verifyNetwork !== "function")
+    return "The plugin cannot check its VMs' firewall.";
   if (typeof adapter.status !== "function" || typeof adapter.delete !== "function")
     return "The plugin cannot inspect and remove VMs.";
   if (!/^[a-z][a-z0-9-]{0,35}-$/.test(definition.vm?.namePrefix ?? "paws-"))
@@ -64,11 +65,10 @@ export function issueVmDriverProblem(plugin: VmProviderPlugin): string | null {
   return null;
 }
 
-export function verifyRemoteWake(adapter: Pick<RemoteVmAdapter, "verifyInbound" | "exec">) {
+export function verifyRemoteWake(adapter: Pick<RemoteVmAdapter, "verifyNetwork" | "exec">) {
   return async (name: string) => {
     try {
-      // Security: Only a built-in client may have no check: its VMs' web proxy is private by default, and Paws never makes it public. issueVmDriverProblem refuses an installed plugin without one.
-      await adapter.verifyInbound?.(name);
+      await verifyVmNetwork(adapter, name);
       const result = await adapter.exec(name, ACCOUNT_HOMES_TMPFS_COMMAND, { timeoutMs: 60_000 });
       if (result.exitCode !== 0) throw new Error("Account homes are not in memory.");
     } catch (cause) {
@@ -167,7 +167,7 @@ export function installedVmDriver(
           );
         },
       },
-      verifyInbound: (name) => adapter.verifyInbound!(name),
+      verifyNetwork: (name) => adapter.verifyNetwork(name),
       size: catalogue,
       namePrefix: definition.vm?.namePrefix,
       canCreate: () => plugin.canPlace?.() ?? true,
@@ -211,8 +211,6 @@ export function installedVmDriver(
       });
       if (vm.name !== name || !vm.id) throw new Error("The provider returned the wrong VM.");
       await confirm?.(vm);
-      await adapter.closeInbound?.(name);
-      await adapter.verifyInbound!(name);
       const from = prepared;
       if (!from) return { vm, image: "no" };
       return {
@@ -235,7 +233,7 @@ export function installedVmDriver(
     sleep: (name, reporter) => adapter.sleep!(name, reporter),
     wake: (name, reporter) => adapter.wake!(name, reporter),
     delete: (name, reporter) => adapter.delete(name, reporter),
-    verifyInbound: (name) => adapter.verifyInbound!(name),
+    verifyNetwork: (name) => adapter.verifyNetwork(name),
     bootstrap: {
       ...boot,
       async start(runner) {

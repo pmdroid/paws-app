@@ -18,7 +18,7 @@ import { RUNNER_TOKEN_HEADER } from "../../src/runner-protocol";
 import { createFakeRunnerTranscriptObjects } from "../../src/runner-transcripts";
 import { issueWorkspaceSession, workspaceId, WORKSPACE_COOKIE } from "../../src/workspace";
 import { seedGitHubWorkspace, mockGitHubSignInFetch } from "./github-sign-in";
-import { migratedHome, withHomeStore } from "../helpers";
+import { migratedHome, saveHomeSecret, withHomeStore } from "../helpers";
 import { installPackagedPlugin } from "../packaged-plugin";
 
 const nativeFetch = fetch;
@@ -138,7 +138,7 @@ if (mode === "invalid") {
 if (mode === "remote") {
   mkdirSync(join(root, "secrets"), { recursive: true, mode: 0o700 });
   const config = join(root, "secrets", "runner-transcript-storage.json");
-  writeFileSync(config, "invalid", { mode: 0o600 });
+  await saveHomeSecret(config, "invalid", root);
   await assert.rejects(
     () =>
       startPaws(source, {
@@ -146,7 +146,6 @@ if (mode === "remote") {
       }),
     /configuration is missing or invalid/,
   );
-  rmSync(config, { force: true });
   rmSync(join(root, "pglite"), { recursive: true, force: true });
 }
 if (enabled) await withHomeStore(root, (db) => installPackagedPlugin(db, "codex"));

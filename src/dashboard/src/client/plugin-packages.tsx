@@ -56,7 +56,7 @@ function detail(plugin: Installed): string {
 }
 
 function movedHint(plugin: PluginListing["moved"][number], canInstall: boolean): string {
-  const state = "This plugin no longer ships with Paws, so its work waits.";
+  const state = "This plugin isn’t installed, so its work waits.";
   if (!canInstall) return `${state} An admin has to install its package.`;
   if (plugin.version === null)
     return `${state} Install ${plugin.package} from a file, then restart Paws.`;

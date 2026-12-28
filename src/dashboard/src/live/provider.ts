@@ -9,7 +9,6 @@ import { readIssueTimeCost } from "./time-cost-reads";
 import { issueCheckLogPath } from "../contract";
 import { journalCaught } from "../journal";
 
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
   CiRerun,
@@ -110,7 +109,6 @@ import {
   listDependencyBlockerItemsSteps,
   managedRelationsSteps,
   openQuestionKindsSteps,
-  resolveDashboardAliasSteps,
   runnerCapacityWait,
   sessionRepositoriesAllowedSteps,
   type Db,
@@ -206,7 +204,6 @@ import {
   type StatusWorkRelations,
   type VerdictDecision,
 } from "../contract";
-import type { AliasKind } from "../aliases";
 
 export const WORK_ITEM_STATES = [
   "planning",
@@ -277,7 +274,6 @@ export function createLiveStatusProvider(
   mergeQueue(): Promise<MergeQueueResponse>;
   questions(): Promise<QuestionListResponse>;
   question(id: string): Promise<QuestionDetailResponse | null>;
-  alias(kind: AliasKind, id: string): Promise<string | null>;
   evidence(): Promise<EvidenceListResponse>;
   evidenceMetadata(id: string): Promise<EvidenceMetadataResponse | null>;
 } {
@@ -310,9 +306,6 @@ export function createLiveStatusProvider(
     async issue(id) {
       const detail = await readItemDetail(store, id, options);
       return detail === null ? null : toIssueDetail(detail);
-    },
-    alias(kind, id) {
-      return store.run((q) => resolveDashboardAliasSteps(q, kind, id, options.sessionIds));
     },
     checkLog(request) {
       return readCheckLog(store, request, options);
@@ -1311,8 +1304,7 @@ async function readIssueScope(
   const storedRuns = new Map<string, StoredRun[]>();
   for (const run of listedRuns)
     storedRuns.set(run.itemId, [...(storedRuns.get(run.itemId) ?? []), run]);
-  const pawsHome = issuesOnly ? undefined : (options.pawsHome ?? env.PAWS_HOME);
-  const runs = await runsFor(records, storedRuns, rows, generatedAt, store, pawsHome);
+  const runs = await runsFor(records, storedRuns, rows, generatedAt, store);
   const queue = new Map((await listQueuePositions(store)).map((entry) => [entry.itemId, entry]));
   const queues = await store.run((q) => listMergeQueuesSteps(q));
   const merging = mergePlaces(queues, visible);
@@ -2154,7 +2146,6 @@ async function runsFor(
   rows: readonly OutboxRow[],
   generatedAt: string,
   store: Db,
-  pawsHome: string | undefined,
 ): Promise<StatusRun[]> {
   const byItem = new Map(records.map((record) => [record.id, record]));
   const activityRows = indexActivityRows(rows);
@@ -2202,7 +2193,7 @@ async function runsFor(
     const paused = record.currentRunId === current.id ? reads.pauses.get(current.id) : undefined;
     const pause = paused === undefined ? null : usagePauseOf(reads, paused, generatedAt);
     const setup = reads.setups.get(current.id) ?? null;
-    const reviewer = runReviewer(reads, pawsHome, current.id, reads.profiles.get(current.id));
+    const reviewer = runReviewer(reads, reads.profiles.get(current.id));
     const runner = reads.runners.get(current.id) ?? null;
     const route = runRoute(
       reads,
@@ -2311,27 +2302,10 @@ export function usagePauseOf(
   return { agent: reads.agentName(pause.agent), resumeAt: iso(pause.resumeAt, generatedAt) };
 }
 
-function runReviewer(
-  reads: AgentNames,
-  pawsHome: string | undefined,
-  runId: string,
-  stored: unknown,
-): string {
-  const named = (snapshot: unknown) => {
-    const reviewer = (snapshot as { profiles?: { reviewer?: { agent?: unknown } } } | null)
-      ?.profiles?.reviewer?.agent;
-    return isAgentId(reviewer) ? reads.agentName(reviewer) : "Unknown";
-  };
-  if (stored !== undefined) return named(stored);
-  if (!pawsHome || !/^[A-Za-z0-9_-]+$/.test(runId)) return "Unknown";
-  try {
-    return named(
-      JSON.parse(readFileSync(join(pawsHome, "runs", runId, "agent-profile.json"), "utf8")),
-    );
-  } catch (caughtError1) {
-    journalCaught(caughtError1, "provider.runReviewer.parse", null);
-    return "Unknown";
-  }
+function runReviewer(reads: AgentNames, stored: unknown): string {
+  const reviewer = (stored as { profiles?: { reviewer?: { agent?: unknown } } } | null | undefined)
+    ?.profiles?.reviewer?.agent;
+  return isAgentId(reviewer) ? reads.agentName(reviewer) : "Unknown";
 }
 
 async function blockedBy(

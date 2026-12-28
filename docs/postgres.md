@@ -24,7 +24,7 @@ The Prerequisites checks on Workspace › Health read the workspace, its GitHub 
 
 ## Secrets
 
-Paws keeps encrypted secrets in the database, with PGlite or an external Postgres server. On first start, Paws copies existing secret files from `~/.paws/secrets` into the database and reads them from there afterwards. At each start, Paws moves every secret file whose value matches its database row into `~/.paws/secrets/.retired-<UTC time>/`, and keeps a file that differs or whose row was deleted. The startup log names each file it kept. Retired copies are still usable secrets. At startup Paws deletes a retired folder once it is 24 hours old, every file in it decrypts from its database row and the previous start completed; Prerequisites names each folder it kept and why. With PGlite, the browser setup token stays in `~/.paws/secrets/setup-token` until setup completes. The master key stays in `PAWS_SECRET_KEY` or `~/.paws/secrets/.envelope-key`. Keep it separate from database backups.
+Paws keeps encrypted secrets in the database, with PGlite or an external Postgres server. With PGlite, the browser setup token stays in `~/.paws/secrets/setup-token` until setup completes. The master key stays in `PAWS_SECRET_KEY` or `~/.paws/secrets/.envelope-key`. Keep it separate from database backups.
 
 For a persistent master key across hosts, set `PAWS_SECRET_KEY` to the existing key's base64 value:
 
@@ -32,7 +32,7 @@ For a persistent master key across hosts, set `PAWS_SECRET_KEY` to the existing 
 base64 < ~/.paws/secrets/.envelope-key
 ```
 
-Keep that value secret and available to every Paws instance using the database. Paws copies existing encrypted secret files into the external database when it first opens them, then moves the matching files aside as described above. Check secret storage and decryption under Prerequisites on Workspace › Health before moving the service.
+Keep that value secret and available to every Paws instance using the database. Check secret storage and decryption under Prerequisites on Workspace › Health before moving the service.
 
 ## Shared storage
 
@@ -56,59 +56,12 @@ You can save the S3 settings in Workspace › Storage instead, from an instance 
 
 If a check fails, Paws prints what to set and exits with status 1. The message never contains the key, the database password or the S3 credentials. Files that several hosts read go under `paws/shared/` in the bucket, each encrypted with a key derived from `PAWS_SECRET_KEY`.
 
-Files an agent publishes to Linear are stored under `paws/shared/linear-artifacts/` before Paws links them, so any web host on the deployment can serve them from the dashboard. Paws keeps Linear upload progress in the database, including the signed upload URL, which is encrypted. If a worker stops during an upload, the next worker to publish the file checks whether the upload finished before it uploads again. If an object goes missing from the bucket, the dashboard logs which artifact and object key it was. Publishing the same file again restores it. In local mode these files stay under `~/.paws/secrets/linear-artifacts/`. Files that were published before the change stay on the host that wrote them until you copy them with [`paws storage backfill`](#copying-files-from-the-original-host).
-
 ### Moving a single-host install to shared storage
 
 1. On the host that wrote the secrets, read the existing key with `base64 < ~/.paws/secrets/.envelope-key` and keep the value. A new key cannot decrypt the secrets already in the database, and Paws refuses to start with one.
-2. Move the database to a Postgres server, set `PAWS_DATABASE_URL`, and start that host once so it copies its secret files into the database.
+2. Move the database to a Postgres server, and set `PAWS_DATABASE_URL`.
 3. On every instance, set `PAWS_SECRET_KEY` to the value from step 1, along with the `PAWS_S3_*` settings, in the service environment file at mode `0600`.
 4. Start one instance and wait for it to report ready, then start the others.
-5. On the original host, before you remove its disk, copy its files to the bucket as described next.
-
-### Copying files from the original host
-
-A single-host install keeps Linear artifact snapshots in `~/.paws/secrets/linear-artifacts/`. A shared instance on another host can't read them there. Run the backfill on the host that wrote them, while its disk is still attached, with the same shared settings as every other instance:
-
-```sh
-PAWS_DATABASE_URL=postgres://paws:password@db.example.com:5432/paws \
-PAWS_SECRET_KEY=<base64 of the 32-byte envelope key> \
-PAWS_S3_BUCKET=paws-acme PAWS_S3_ENDPOINT=https://s3.example.com PAWS_S3_REGION=us-east-1 \
-PAWS_S3_ACCESS_KEY_ID=<access key id> PAWS_S3_SECRET_ACCESS_KEY=<secret access key> \
-paws storage backfill
-```
-
-It runs the same checks as a shared start, then:
-
-- moves any Linear upload still recorded in a legacy `.upload` file into the database, so another instance can finish it;
-- copies each Linear snapshot that the database records and the bucket lacks, reads it back and checks its size and SHA-256 against the database before a shared instance is pointed at it;
-- leaves every local file where it is, and never writes a replacement for a file that is missing or doesn't match its recorded digest.
-
-Paws can keep running on Postgres while it runs. You can stop it at any point and run it again: it skips objects that already match, and copies the rest. It prints counts and the ids of what it could not copy, never file contents, URLs or credentials:
-
-```text
-Linear snapshots: 41 copied, 3 already shared, 1 missing, 1 corrupt, 0 unreadable, 0 failed
-  missing 0f6c2c1e-8e0b-4d6b-9a37-2f8d8a7f1c42
-  corrupt 5b1e9a07-3a0c-4c55-8f0e-4c1b7e2d9a10
-Linear pending uploads: 2 imported, 0 unresolved
-Some files have no verified copy in shared storage. Keep this host's disk until you have inspected them.
-```
-
-It exits with status 0 when every recorded file has a verified copy in the bucket, and 1 otherwise.
-
-- **missing**: neither this host nor the bucket has the file. Look on other disks or backups of `PAWS_HOME`, put the file back under the same name, and run the backfill again.
-- **corrupt**: the file exists but its size or digest differs from the database. Paws keeps it in place and doesn't copy it.
-- **unreadable**: the snapshot file is not a private regular file (mode `0600` in a `0700` directory). Fix its permissions and run the backfill again.
-- **failed**: writing the file to the bucket or recording it in the database failed, the copy did not read back with the recorded size and digest, or the bucket copy could not be read while this host has no original. The local file is unchanged. Check the bucket and database settings and run the backfill again.
-- **unresolved** pending uploads: the legacy `.upload` file under `~/.paws/secrets/linear-artifacts/` has no asset URL or can't be parsed. The next publication of that file asks Linear for a new upload.
-
-To inspect the rows behind the reported ids before you decide anything, query the database:
-
-```sql
-SELECT id, item_id, display_name, state, asset_url, object_key FROM linear_artifact WHERE id IN ('<id>', …);
-```
-
-A Linear snapshot that is still missing can be restored by publishing the same file again; the dashboard reports it as missing until then. Paws never deletes these rows. Remove the original disk only after the backfill exits with status 0, or after you have accepted each reported id as lost.
 
 ### Restarting or replacing an instance
 

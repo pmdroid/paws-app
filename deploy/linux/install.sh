@@ -131,6 +131,12 @@ if [ "$target" = runner ] && [ -z "$docker_access" ] && [ -n "${PAWS_RUNNER_DOCK
     *) die "PAWS_RUNNER_DOCKER_ACCESS must be grant or deny" ;;
   esac
 fi
+vm_host=""
+if [ "$target" = runner ] && [ -e /etc/paws-runner/vm-host ]; then
+  [ ! -e /etc/paws-runner/issue-vm ] || die "Both /etc/paws-runner/vm-host and /etc/paws-runner/issue-vm exist. A machine is a VM host or an issue VM: remove the marker that is wrong, then install again."
+  [ "$docker_access" != grant ] || die "A VM host runs no agents, so it gets no Docker access for them"
+  vm_host=1
+fi
 if [ -z "$requested" ] && [ -n "${PAWS_RUNNER_VERSION:-}" ]; then
   requested=$PAWS_RUNNER_VERSION
 fi
@@ -210,7 +216,7 @@ docker_engine=""
 if command -v dockerd >/dev/null 2>&1; then
   docker_engine=1
 fi
-if [ -z "$docker_access" ] && [ -n "$docker_engine" ] \
+if [ -z "$docker_access" ] && [ -z "$vm_host" ] && [ -n "$docker_engine" ] \
   && [ ! -e /etc/systemd/user/paws-agent-docker.service ] \
   && ( : < /dev/tty ) 2>/dev/null; then
   printf '%s\n' \
