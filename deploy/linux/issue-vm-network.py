@@ -14,6 +14,7 @@ import urllib.parse
 TABLE = "paws_issue_vms"
 TAP_PREFIX = "pawsvm"
 VM_NETWORK = ipaddress.IPv4Network("10.199.0.0/16")
+RELAY = str(VM_NETWORK.network_address + 1)
 STATE = pathlib.Path("/run/paws-issue-vms/network")
 LOCK = pathlib.Path("/run/paws-issue-vms/network.lock")
 FORWARD_SWITCH = pathlib.Path("/proc/sys/net/ipv4/ip_forward")
@@ -42,42 +43,36 @@ DEFAULT_PORTS = {"https": 443, "http": 80}
 HOSTNAME = re.compile(r"[a-z0-9][a-z0-9.-]{0,252}\Z")
 
 
-def paws_endpoints(config=None):
+def paws_endpoint(config=None):
     try:
         loaded = json.loads((config or CONFIG).read_text())
     except (OSError, ValueError):
-        return []
+        return None
     value = loaded.get("controlPlaneUrl") if isinstance(loaded, dict) else None
     try:
         url = urllib.parse.urlsplit(value) if isinstance(value, str) else None
         port = (url.port or DEFAULT_PORTS.get(url.scheme)) if url else None
     except ValueError:
-        return []
-    if port and url.hostname and HOSTNAME.match(url.hostname):
-        return [(url.hostname, port)]
-    return []
-
-
-def relay_hosts(endpoints):
-    return {host: str(VM_NETWORK.network_address + index + 1) for index, host in enumerate(sorted({host for host, _ in endpoints}))}
+        return None
+    return (url.hostname, port) if port and url.hostname and HOSTNAME.match(url.hostname) else None
 
 
 def paws_relay(config=None, resolve=socket.getaddrinfo):
-    endpoints = paws_endpoints(config)
-    hosts = relay_hosts(endpoints)
-    relay = []
-    for host, port in endpoints:
-        try:
-            entries = resolve(host, port, socket.AF_INET, socket.SOCK_STREAM)
-        except OSError:
-            continue
-        # Why: Linux drops packets forwarded to a loopback address unless route_localnet is on, so such a relay would only time out inside the VM.
-        reachable = [entry[4][0] for entry in entries if not ipaddress.IPv4Address(entry[4][0]).is_loopback]
-        if reachable:
-            relay.append((hosts[host], reachable[0], port))
-        elif entries:
-            print(f"Issue VMs cannot reach {host}:{port}: it resolves to {entries[0][4][0]} on this host. Point it at an address other than loopback.", file=sys.stderr, flush=True)
-    return relay
+    endpoint = paws_endpoint(config)
+    if not endpoint:
+        return None
+    host, port = endpoint
+    try:
+        entries = resolve(host, port, socket.AF_INET, socket.SOCK_STREAM)
+    except OSError:
+        return None
+    # Why: Linux drops packets forwarded to a loopback address unless route_localnet is on, so such a relay would only time out inside the VM.
+    reachable = [entry[4][0] for entry in entries if not ipaddress.IPv4Address(entry[4][0]).is_loopback]
+    if reachable:
+        return reachable[0], port
+    if entries:
+        print(f"Issue VMs cannot reach {host}:{port}: it resolves to {entries[0][4][0]} on this host. Point it at an address other than loopback.", file=sys.stderr, flush=True)
+    return None
 
 
 def slot_number(value):
@@ -130,9 +125,9 @@ def interfaces(names):
     return json.dumps(names[0]) if len(names) == 1 else "{ " + ", ".join(json.dumps(name) for name in names) + " }"
 
 
-def render(slots, links, routes, relay=()):
+def render(slots, links, routes, relay=None):
     vms = sorted(set(slots))
-    targets = sorted({(address, port) for _, address, port in relay})
+    targets = [relay] if relay else []
     outward = uplinks(routes)
     denied = [str(network) for network in ipaddress.collapse_addresses([*map(ipaddress.IPv4Network, DENIED4), *host_prefixes(links)])]
     forward = [
@@ -155,7 +150,7 @@ def render(slots, links, routes, relay=()):
         forward += [f'iifname "{TAP_PREFIX}*" drop', f'oifname "{TAP_PREFIX}*" drop']
     postrouting = [f"ip saddr {VM_NETWORK} oifname {interfaces(outward)} masquerade"] if outward else []
     postrouting += [f"ip saddr {VM_NETWORK} ip daddr {address} tcp dport {port} masquerade" for address, port in targets]
-    prerouting = [f'iifname "{TAP_PREFIX}*" ip daddr {local} tcp dport {port} dnat ip to {address}' for local, address, port in relay]
+    prerouting = [f'iifname "{TAP_PREFIX}*" ip daddr {RELAY} tcp dport {port} dnat ip to {address}' for address, port in targets]
     lines = [
         f"table inet {TABLE}",
         f"delete table inet {TABLE}",
@@ -187,9 +182,10 @@ def render(slots, links, routes, relay=()):
     return "\n".join(lines) + "\n", outward
 
 
-def docker_rules(outward, relay=()):
+def docker_rules(outward, relay=None):
     rules = []
-    for address, port in sorted({(address, port) for _, address, port in relay}):
+    if relay:
+        address, port = relay
         rules.append(["-d", f"{address}/32", "-i", f"{TAP_PREFIX}+", "-p", "tcp", "-m", "tcp", "--dport", str(port), "-j", "ACCEPT"])
         rules.append(["-s", f"{address}/32", "-o", f"{TAP_PREFIX}+", "-p", "tcp", "-m", "tcp", "--sport", str(port), "-m", "conntrack", "--ctstate", "ESTABLISHED", "-j", "ACCEPT"])
     for uplink in outward:
@@ -207,7 +203,7 @@ def existing_docker_rules(listing):
     return found
 
 
-def sync_docker(outward, relay=()):
+def sync_docker(outward, relay=None):
     try:
         listing = tool(["iptables", "-w", "5", "-S", DOCKER_CHAIN], check=False)
     except FileNotFoundError:
@@ -243,7 +239,7 @@ def apply(state=None):
     slots = active_slots(state)
     if not slots:
         tool(["nft", "delete", "table", "inet", TABLE], check=False)
-        return {"vms": [], "uplinks": [], "docker": sync_docker([]), "relay": []}
+        return {"vms": [], "uplinks": [], "docker": sync_docker([]), "relay": None}
     links, routes = host_state()
     relay = paws_relay()
     ruleset, outward = render(slots, links, routes, relay)
@@ -251,7 +247,7 @@ def apply(state=None):
     if outward or relay:
         FORWARD_SWITCH.write_text("1\n")
     docker = sync_docker(outward, relay)
-    return {"vms": slots, "uplinks": outward, "docker": docker, "relay": [f"{local}:{port}>{address}" for local, address, port in relay]}
+    return {"vms": slots, "uplinks": outward, "docker": docker, "relay": f"{RELAY}:{relay[1]}>{relay[0]}" if relay else None}
 
 
 def locked(action):
@@ -305,8 +301,9 @@ def main(arguments):
         watch()
         return 0
     if len(arguments) == 2 and arguments[0] == "hosts":
-        for host, local in relay_hosts(paws_endpoints(pathlib.Path(arguments[1]))).items():
-            print(f"{local} {host}")
+        endpoint = paws_endpoint(pathlib.Path(arguments[1]))
+        if endpoint:
+            print(f"{RELAY} {endpoint[0]}")
         return 0
     print("usage: issue-vm-network.py up|down <slot> | apply | watch | hosts <config>", file=sys.stderr)
     return 2

@@ -116,13 +116,13 @@ class Rules(unittest.TestCase):
 
     def test_the_relay_forwards_only_the_paws_address_over_the_tailnet(self):
         config = pathlib.Path(tempfile.mkdtemp()) / "config.json"
-        config.write_text(json.dumps({"controlPlaneUrl": "https://paws.example.test:8787/", "runnerApiUrl": "https://old.example.test:9000", "agentUser": "paws-agent"}))
+        config.write_text(json.dumps({"controlPlaneUrl": "https://paws.example.test:8787/"}))
         resolve = lambda host, port, *rest: [(2, 1, 6, "", ({"paws.example.test": "100.90.1.2"}[host], port))] if host.endswith(".example.test") else []
         relay = self.network.paws_relay(config, resolve)
-        self.assertEqual(relay, [("10.199.0.1", "100.90.1.2", 8787)])
+        self.assertEqual(relay, ("100.90.1.2", 8787))
         config.write_text(json.dumps({"controlPlaneUrl": "ftp://paws.example.test"}))
-        self.assertEqual(self.network.paws_relay(config, resolve), [])
-        self.assertEqual(self.network.paws_relay(config.parent / "missing.json", resolve), [])
+        self.assertEqual(self.network.paws_relay(config, resolve), None)
+        self.assertEqual(self.network.paws_relay(config.parent / "missing.json", resolve), None)
         ruleset, _ = self.network.render([1], LINKS, ROUTES, relay)
         lines = [line.strip() for line in ruleset.splitlines()]
         accept = lines.index('iifname "pawsvm*" ip daddr 100.90.1.2 tcp dport 8787 accept')
@@ -138,7 +138,7 @@ class Rules(unittest.TestCase):
         config = pathlib.Path(tempfile.mkdtemp()) / "config.json"
         config.write_text(json.dumps({"controlPlaneUrl": "https://join.example.lan:8789"}))
         relay = self.network.paws_relay(config, lambda host, port, *rest: [(2, 1, 6, "", ("198.51.200.7", port))])
-        self.assertEqual(relay, [("10.199.0.1", "198.51.200.7", 8789)])
+        self.assertEqual(relay, ("198.51.200.7", 8789))
         ruleset, _ = self.network.render([1], LINKS, ROUTES, relay)
         self.assertNotIn("8787", ruleset)
         reached = [line.strip() for line in ruleset.split("chain input {")[1].split("}")[0].splitlines() if "accept" in line and "policy" not in line]
@@ -154,10 +154,10 @@ class Rules(unittest.TestCase):
         output = io.StringIO()
         with contextlib.redirect_stderr(output):
             config.write_text(json.dumps({"controlPlaneUrl": "https://both.example.lan:8789"}))
-            self.assertEqual(self.network.paws_relay(config, resolve), [("10.199.0.1", "198.51.200.7", 8789)])
+            self.assertEqual(self.network.paws_relay(config, resolve), ("198.51.200.7", 8789))
             self.assertEqual(output.getvalue(), "")
             config.write_text(json.dumps({"controlPlaneUrl": "https://box.example.lan:8789"}))
-            self.assertEqual(self.network.paws_relay(config, resolve), [])
+            self.assertEqual(self.network.paws_relay(config, resolve), None)
         self.assertIn("box.example.lan:8789", output.getvalue())
 
     def test_every_default_route_device_is_an_uplink(self):
@@ -189,7 +189,7 @@ class Lifecycle(unittest.TestCase):
     def test_rules_come_with_the_first_vm_and_go_with_the_last(self):
         fake = self.host()
         result = self.network.up(2, self.state)
-        self.assertEqual(result, {"vms": [2], "uplinks": ["eth0"], "docker": True, "relay": []})
+        self.assertEqual(result, {"vms": [2], "uplinks": ["eth0"], "docker": True, "relay": None})
         self.assertIn('iifname "pawsvm2" ip saddr != 10.199.2.2 drop', fake.applied[-1])
         self.assertEqual(self.network.FORWARD_SWITCH.read_text(), "1\n")
         self.assertEqual(sorted(map(tuple, fake.docker_rules)), sorted(map(tuple, self.network.docker_rules(["eth0"]))))
@@ -198,7 +198,7 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(len(fake.docker_rules), 2)
         self.assertEqual(self.network.down(2, self.state)["vms"], [5])
         self.assertNotIn("pawsvm2", fake.applied[-1])
-        self.assertEqual(self.network.down(5, self.state), {"vms": [], "uplinks": [], "docker": True, "relay": []})
+        self.assertEqual(self.network.down(5, self.state), {"vms": [], "uplinks": [], "docker": True, "relay": None})
         self.assertIsNone(fake.applied[-1])
         self.assertEqual(fake.docker_rules, [])
         self.assertEqual(self.network.down(5, self.state)["vms"], [])
@@ -217,7 +217,7 @@ class Lifecycle(unittest.TestCase):
     def test_the_relay_follows_the_runner_config(self):
         fake = self.host()
         self.network.CONFIG.write_text(json.dumps({"controlPlaneUrl": "https://100.90.1.2:8787"}))
-        self.assertEqual(self.network.up(1, self.state)["relay"], ["10.199.0.1:8787>100.90.1.2"])
+        self.assertEqual(self.network.up(1, self.state)["relay"], "10.199.0.1:8787>100.90.1.2")
         self.assertIn("dnat ip to 100.90.1.2", fake.applied[-1])
         self.assertEqual(len(fake.docker_rules), 4)
 
@@ -236,6 +236,15 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(self.network.active_slots(self.state), [4])
         self.assertEqual(self.network.main(["down", "4"]), 0)
         self.assertEqual(self.network.active_slots(self.state), [])
+
+    def test_the_guest_hosts_file_names_paws_at_the_relay_address(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(self.network.main(["hosts", str(self.network.CONFIG)]), 0)
+            self.assertEqual(output.getvalue(), "")
+            self.network.CONFIG.write_text(json.dumps({"controlPlaneUrl": "https://paws.example.test:8787"}))
+            self.assertEqual(self.network.main(["hosts", str(self.network.CONFIG)]), 0)
+        self.assertEqual(output.getvalue(), "10.199.0.1 paws.example.test\n")
 
 
 class Packaging(unittest.TestCase):
