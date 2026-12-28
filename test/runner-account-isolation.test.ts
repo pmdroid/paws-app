@@ -101,7 +101,6 @@ async function check(
     outputDirectory,
     workRoot: work,
     home: root,
-    resultsGid: process.getgid!(),
     launch: {
       command: process.execPath,
       args: [fake, join(outputDirectory, "..", `${Date.now()}-trace.json`), script],

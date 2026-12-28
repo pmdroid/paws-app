@@ -78,7 +78,6 @@ import {
   type RunnerHostMetrics,
   type RunnerStorageCleanupResult,
   type RunnerStorageReport,
-  type RunnerAgentUser,
   type RunnerHostStatus,
   type RunnerFilesystem,
   type RunnerRepositoryCommand,
@@ -213,7 +212,6 @@ export type RunnerDaemonOptions = {
   allowedRepositories?: readonly string[];
   concurrency?: number;
   conversationConcurrency?: number;
-  agentUser?: RunnerAgentUser;
   packageManifest?: string;
   manageSystemPackages?: boolean;
   now?: () => number;
@@ -1242,8 +1240,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           bindings: heldBindings(),
         }),
       });
-      if (options.agentUser)
-        attempts.unshift({ ...(attempts[0] as object), agentUser: options.agentUser });
       if (conversations !== undefined)
         attempts.unshift({ ...(attempts[0] as object), conversationConcurrency: conversations });
       if (body.healthFailure !== undefined)

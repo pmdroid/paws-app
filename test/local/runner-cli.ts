@@ -105,7 +105,7 @@ const child = Bun.spawn(
       [join(repository, "src/closeout-spec/schema"), "/schema"],
       [join(root, "paws.js"), "/proof/paws.js"],
       [join(root, "instance.js"), "/proof/instance.js"],
-      [join(repository, "src/db/drizzle-pg"), "/proof/drizzle-pg"],
+      [join(repository, "src/db/drizzle-pg"), "/src/db/drizzle-pg"],
       ...["pglite.wasm", "initdb.wasm", "pglite.data"].map((file) => [
         join(pglite, file),
         `/proof/${file}`,

@@ -111,7 +111,6 @@ async function fixture(agent: "claude" | "codex" | "opencode" = "claude") {
       outputDirectory: join(root, "output", executionId),
       workRoot,
       home,
-      resultsGid: process.getgid!(),
       answer,
       launch: {
         command: process.execPath,

@@ -292,16 +292,14 @@ mkdirSync(runnerRoot, { mode: 0o700 });
 const spool = {
   root: join(runnerRoot, "spool"),
   runnerUid: process.getuid!(),
-  agentGid: process.getgid!(),
 };
 const resultFiles = {
   root: join(runnerRoot, "results"),
-  agentUid: process.getuid!(),
-  resultsGid: process.getgid!(),
+  runnerUid: process.getuid!(),
 };
 for (const directory of [spool.root, resultFiles.root]) {
   mkdirSync(directory);
-  chmodSync(directory, directory === resultFiles.root ? 0o770 : 0o750);
+  chmodSync(directory, 0o700);
 }
 const paired = {
   phase: "paired" as const,
@@ -347,9 +345,9 @@ const runtime = await openRunnerRuntime({
       executions.set(command.id, id);
       const directory = join(resultFiles.root, id);
       mkdirSync(directory);
-      chmodSync(directory, 0o750);
-      writeFileSync(join(directory, "events.jsonl"), "", { mode: 0o640 });
-      chmodSync(join(directory, "events.jsonl"), 0o640);
+      chmodSync(directory, 0o700);
+      writeFileSync(join(directory, "events.jsonl"), "", { mode: 0o600 });
+      chmodSync(join(directory, "events.jsonl"), 0o600);
       return { alreadyAdmitted: false };
     },
     async stop(id) {
@@ -459,7 +457,7 @@ function finish(command: RunnerCommand) {
     writeFileSync(
       join(resultFiles.root, id, "candidate.bundle"),
       readFileSync(join(root, "candidate.bundle")),
-      { mode: 0o640 },
+      { mode: 0o600 },
     );
   writeFileSync(
     join(resultFiles.root, id, "result.json"),
@@ -470,10 +468,10 @@ function finish(command: RunnerCommand) {
       ...(candidate ? { candidateSha: head } : {}),
       ...(command.type === "review" ? { reviewText: "[]" } : {}),
     }),
-    { mode: 0o640 },
+    { mode: 0o600 },
   );
   for (const file of candidate ? ["result.json", "candidate.bundle"] : ["result.json"])
-    chmodSync(join(resultFiles.root, id, file), 0o640);
+    chmodSync(join(resultFiles.root, id, file), 0o600);
   finished.add(id);
 }
 try {

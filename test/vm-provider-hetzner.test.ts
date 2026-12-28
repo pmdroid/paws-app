@@ -564,7 +564,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
       readFileSync(join(import.meta.dir, "../deploy/issue-vm/provision.sh"), "utf8"),
       readFileSync(join(import.meta.dir, "../src/provisioning/bootstrap.ts"), "utf8"),
     ]) {
-      expect(script).toContain("tmpfs $homes tmpfs nosuid,nodev,size=256m,mode=0770");
+      expect(script).toContain("tmpfs $homes tmpfs nosuid,nodev,size=256m,mode=0700");
       expect(script).not.toContain("noexec");
     }
   });
@@ -761,7 +761,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
           "cmd=${0##*/}",
           'printf "%s\\n" "$cmd" >> "$LOG"',
           'case "$cmd" in',
-          'id) case "$*" in "-u") echo 0;; "-u paws-runner") echo 900;; "-u paws-agent") [[ "$FAILURE" != shared_uid ]] && echo 901 || echo 900;; "-g paws-agent") echo 902;; "-g paws-runner") echo 903;; *) exit 7;; esac;;',
+          'id) case "$*" in "-u") echo 0;; "-u paws-runner") echo 900;; "-g paws-runner") [[ "$FAILURE" != root_group ]] && echo 903 || echo 0;; *) exit 7;; esac;;',
           'findmnt) case "$*" in *FSTYPE*accounts*) [[ "$FAILURE" != mount ]] && echo tmpfs || echo ext4;; *FSTYPE*credentials*) [[ "$FAILURE" != disk_credentials ]] && echo tmpfs || echo ext4;; *FSTYPE*) echo tmpfs;; *OPTIONS*) [[ "$FAILURE" != setuid_homes ]] && echo rw,nosuid,nodev || echo rw,nodev;; *) exit 7;; esac;;',
           "dpkg) echo amd64;;",
           'date) if [[ "$FAILURE" == expired ]]; then echo 1800000600; elif [[ "$FAILURE" == slow ]] && grep -q apt-get "$LOG"; then echo 1800000595; elif [[ "$FAILURE" == near ]]; then echo 1800000590; else echo 1800000000; fi;;',
@@ -773,7 +773,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
           'dpkg-query) echo "installed 0.1.133";;',
           "install) :;;",
           "mountpoint) exit 0;;",
-          'stat) case "$*" in *accounts*) echo "900:902:770";; *credentials*) echo "900:903:700";; *) exit 7;; esac;;',
+          'stat) case "$*" in *accounts*) echo "900:903:700";; *credentials*) echo "900:903:700";; *) exit 7;; esac;;',
           'systemctl) case "$*" in *" -p User "*) echo paws-runner;; *" -p RuntimeDirectory "*) echo paws-runner/credentials;; *" -p RuntimeDirectoryMode "*) echo 0700;; *" -p RuntimeDirectoryPreserve "*) echo no;; *) :;; esac;;',
           "runuser) echo '[\"name=rootless\"]';;",
           'paws-runner) [[ "$*" == *"--token-file "* ]]; test -s "${!#}"; [[ "$FAILURE" != replay ]];;',
@@ -849,7 +849,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     ["timeout", "packages"],
     ["disk_credentials", "hardening"],
     ["setuid_homes", "hardening"],
-    ["shared_uid", "hardening"],
+    ["root_group", "hardening"],
     ["install", "packages"],
     ["checksum", "runner"],
     ["version", "runner"],

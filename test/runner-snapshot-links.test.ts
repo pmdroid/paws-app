@@ -29,12 +29,11 @@ function fixture() {
   mkdirSync(join(source, "nested"), { mode: 0o700 });
   writeFileSync(join(source, "nested", "schema.yaml"), "openapi: 3.1.0\n", { mode: 0o600 });
   const spoolRoot = join(root, "spool");
-  mkdirSync(spoolRoot, { mode: 0o750 });
-  chmodSync(spoolRoot, 0o750);
+  mkdirSync(spoolRoot, { mode: 0o700 });
+  chmodSync(spoolRoot, 0o700);
   const spool: RunnerSpool = {
     root: spoolRoot,
     runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
   };
   const job: RunnerJob = {
     executionId: "01K00000000000000000000000",
@@ -144,19 +143,22 @@ function owner() {
   return `${process.getuid!()}:${process.getgid!()}`;
 }
 
-test.skipIf(!supported)("a snapshot extracted under the runner's umask publishes", () => {
-  const f = fixture();
-  try {
-    chmodSync(f.source, 0o770);
-    chmodSync(join(f.source, "nested"), 0o770);
-    chmodSync(join(f.source, "nested", "schema.yaml"), 0o660);
-    const stored = f.publish();
-    expect(statSync(join(stored, "nested")).mode & 0o7777).toBe(0o750);
-    expect(statSync(join(stored, "nested", "schema.yaml")).mode & 0o7777).toBe(0o640);
-  } finally {
-    rmSync(f.root, { recursive: true, force: true });
-  }
-});
+test.skipIf(!supported)(
+  "a snapshot is published with private modes, whatever its files could be read by",
+  () => {
+    const f = fixture();
+    try {
+      chmodSync(f.source, 0o755);
+      chmodSync(join(f.source, "nested"), 0o755);
+      chmodSync(join(f.source, "nested", "schema.yaml"), 0o755);
+      const stored = f.publish();
+      expect(statSync(join(stored, "nested")).mode & 0o7777).toBe(0o700);
+      expect(statSync(join(stored, "nested", "schema.yaml")).mode & 0o7777).toBe(0o600);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  },
+);
 
 function setIdBitRefused(mode: number): boolean {
   if (!supported || (mode & 0o6000) === 0) return false;
@@ -172,7 +174,7 @@ function setIdBitRefused(mode: number): boolean {
   }
 }
 
-for (const mode of [0o777, 0o2750, 0o4750, 0o1750]) {
+for (const mode of [0o777, 0o770, 0o2750, 0o4750, 0o1750]) {
   test.skipIf(!supported || setIdBitRefused(mode))(
     `a source directory with mode ${mode.toString(8)} is rejected`,
     () => {
@@ -194,22 +196,6 @@ test.skipIf(!supported)("the repository root is named as . in the error", () => 
   try {
     chmodSync(f.source, 0o777);
     expect(() => f.publish()).toThrow(`Unsafe task repository directory: . (${owner()} 777)`);
-  } finally {
-    rmSync(f.root, { recursive: true, force: true });
-  }
-});
-
-test.skipIf(!supported)("group write needs the runner's own group", () => {
-  const f = fixture();
-  try {
-    f.spool.runnerGid = process.getgid!() + 1;
-    chmodSync(join(f.source, "nested"), 0o770);
-    expect(() => f.publish()).toThrow(`Unsafe task repository directory: nested (${owner()} 770)`);
-    chmodSync(join(f.source, "nested"), 0o750);
-    chmodSync(join(f.source, "nested", "schema.yaml"), 0o660);
-    expect(() => f.publish()).toThrow("Unsafe task repository file");
-    chmodSync(join(f.source, "nested", "schema.yaml"), 0o640);
-    f.publish();
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

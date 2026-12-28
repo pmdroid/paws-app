@@ -4,7 +4,6 @@ import {
   existsSync,
   constants,
   fchmodSync,
-  fchownSync,
   fsyncSync,
   openSync,
   unlinkSync,
@@ -14,8 +13,6 @@ import { join } from "node:path";
 import { journalCaught } from "../journal";
 import { ExecutionIdSchema } from "./jobs";
 import type { RunnerSpool } from "./spool";
-
-export const RUNNER_AGENT_USER_ENV = "PAWS_AGENT_USER";
 
 export const RUNNER_AGENT_ENV_ROOT = "/run/paws-runner/agent";
 
@@ -86,9 +83,7 @@ export async function resetUnknownAgentUnits(
 
 export function agentUnitFailure(executionId: string, verb: "start" | "stop", output: string) {
   const reason = output.trim().split("\n")[0]?.slice(0, 200) || "systemctl failed";
-  return new Error(
-    `Runner worker could not ${verb} ${agentUnit(executionId)}: ${reason}. agentUser is "paws-agent" in /etc/paws-runner/config.json; set it to "runner" to run agents as paws-runner.`,
-  );
+  return new Error(`Runner worker could not ${verb} ${agentUnit(executionId)}: ${reason}`);
 }
 
 export function agentEnvPath(root: string, executionId: string): string {
@@ -99,7 +94,6 @@ export function writeAgentEnv(
   root: string,
   executionId: string,
   values: Record<string, string>,
-  agentGid?: number,
 ): void {
   const lines = Object.entries(values).map(([key, value]) => {
     if (!/^[A-Z_][A-Z0-9_]*$/.test(key) || !/^[A-Za-z0-9._/:=+@-]*$/.test(value))
@@ -109,11 +103,10 @@ export function writeAgentEnv(
   const fd = openSync(
     agentEnvPath(root, executionId),
     constants.O_CREAT | constants.O_TRUNC | constants.O_WRONLY | constants.O_NOFOLLOW,
-    0o640,
+    0o600,
   );
   try {
-    if (agentGid !== undefined) fchownSync(fd, process.getuid?.() ?? -1, agentGid);
-    fchmodSync(fd, 0o640);
+    fchmodSync(fd, 0o600);
     writeSync(fd, lines.join(""));
     fsyncSync(fd);
   } finally {

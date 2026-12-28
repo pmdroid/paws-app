@@ -129,9 +129,8 @@ def main():
         if not first["installed"]:
             raise RuntimeError("Valid release did not install")
         runner = pwd.getpwnam("paws-runner")
-        agent = pwd.getpwnam("paws-agent")
-        if runner.pw_uid == agent.pw_uid or runner.pw_uid == 0 or agent.pw_uid == 0:
-            raise RuntimeError("Dedicated service identities are missing")
+        if runner.pw_uid == 0 or "paws-agent" in [account.pw_name for account in pwd.getpwall()]:
+            raise RuntimeError("The host needs one service account")
         if pathlib.Path("/opt/paws-runner/current").resolve() != pathlib.Path("/opt/paws-runner/releases/0.1.1"):
             raise RuntimeError("Fixed release pointer is incorrect")
         if run(["/opt/paws-runner/bin/bun", "--version"]).strip() != "1.4.4":
@@ -178,21 +177,10 @@ def main():
         artifact, source = original_artifact, original_source
         group_path = pathlib.Path("/etc/group")
         original_groups = group_path.read_text()
-        input_gid = grp.getgrnam("paws-runner").gr_gid
-        group_path.write_text(original_groups + "paws-proof-input-alias:x:" + str(input_gid) + ":paws-agent\n")
-        try:
-            if input_gid not in os.getgrouplist("paws-agent", agent.pw_gid):
-                raise RuntimeError("Group alias fixture did not grant private input membership")
-            sign("0.1.2")
-            install(False)
-            if state_path.read_bytes() != installed:
-                raise RuntimeError("Rejected private-group alias changed installed trust state")
-        finally:
-            group_path.write_text(original_groups)
         unrelated_gid = max(group.gr_gid for group in grp.getgrall()) + 1
-        group_path.write_text(original_groups + "paws-proof-privileged:x:" + str(unrelated_gid) + ":paws-agent\n")
+        group_path.write_text(original_groups + "proof-privileged:x:" + str(unrelated_gid) + ":paws-runner\n")
         try:
-            if unrelated_gid not in os.getgrouplist("paws-agent", agent.pw_gid):
+            if unrelated_gid not in os.getgrouplist("paws-runner", runner.pw_gid):
                 raise RuntimeError("Unrelated supplemental-group fixture did not take effect")
             install(False)
             if state_path.read_bytes() != installed:
@@ -205,17 +193,16 @@ def main():
             if state_path.read_bytes() != installed:
                 raise RuntimeError("Rejected replay changed monotonic state")
         sign("0.1.2")
-        for template in ("paws-agent", "paws-check", "paws-check-witness"):
-            (ROOT / "active-worker").write_text(template + "@01K00000000000000000000000.service")
-            commands_path = ROOT / "systemctl-commands.jsonl"
-            previous_commands = len(commands_path.read_text().splitlines())
-            install(False)
-            new_commands = [json.loads(line) for line in commands_path.read_text().splitlines()[previous_commands:]]
-            if any(command[0] == "stop" for command in new_commands):
-                raise RuntimeError("Refused active execution update stopped its broker")
-            (ROOT / "active-worker").unlink()
-            if state_path.read_bytes() != installed:
-                raise RuntimeError("Active execution update changed monotonic state")
+        (ROOT / "active-worker").write_text("paws-agent@01K00000000000000000000000.service")
+        commands_path = ROOT / "systemctl-commands.jsonl"
+        previous_commands = len(commands_path.read_text().splitlines())
+        install(False)
+        new_commands = [json.loads(line) for line in commands_path.read_text().splitlines()[previous_commands:]]
+        if any(command[0] == "stop" for command in new_commands):
+            raise RuntimeError("Refused active execution update stopped the runner")
+        (ROOT / "active-worker").unlink()
+        if state_path.read_bytes() != installed:
+            raise RuntimeError("Active execution update changed monotonic state")
         previous = json.loads(installed)
         state_path.write_text(json.dumps({**previous, "version": "0.1.2", "status": "pending", "artifactSha256": "0" * 64}))
         install(False)
@@ -321,11 +308,11 @@ module.main()
                 if pointer.is_symlink() or pointer.read_bytes() != installer.release.agent_launcher(launcher):
                     raise RuntimeError("Interrupted installation did not recover the agent launchers")
             interrupted.append(stage)
-        def agent_identity():
-            os.setgroups(os.getgrouplist(agent.pw_name, agent.pw_gid))
-            os.setgid(agent.pw_gid)
-            os.setuid(agent.pw_uid)
-        accessible = subprocess.run(["/usr/bin/python3", "-I", "-c", "from pathlib import Path;assert Path('/opt/paws-runner/current/src/index.ts').read_bytes();assert Path('/opt/paws-runner/bin/claude-agent-acp').read_bytes();assert Path('/opt/paws-runner/agents/claude/current/package.json').read_bytes()"], preexec_fn=agent_identity, capture_output=True, check=False)
+        def runner_identity():
+            os.setgroups(os.getgrouplist(runner.pw_name, runner.pw_gid))
+            os.setgid(runner.pw_gid)
+            os.setuid(runner.pw_uid)
+        accessible = subprocess.run(["/usr/bin/python3", "-I", "-c", "from pathlib import Path;assert Path('/opt/paws-runner/current/src/index.ts').read_bytes();assert Path('/opt/paws-runner/bin/claude-agent-acp').read_bytes();assert Path('/opt/paws-runner/agents/claude/current/package.json').read_bytes()"], preexec_fn=runner_identity, capture_output=True, check=False)
         if accessible.returncode != 0:
             raise RuntimeError("Private installer umask prevented service UID package access")
         final = json.loads(state_path.read_bytes())
@@ -364,7 +351,7 @@ module.main()
         commands = [json.loads(line) for line in (ROOT / "systemctl-commands.jsonl").read_text().splitlines()]
         if any(command[0] == "start" for command in commands):
             raise RuntimeError("Installer started an unconfigured daemon")
-        observations = {"verified": True, "artifactSha256": source["artifactSha256"], "signedWrongRuntimeRejected": True, "wrongRuntimeTrustUnchanged": True, "wrongRuntimeCurrentInodesPreserved": True, "wrongRuntimeServicesNotStopped": True, "missingFlockRejected": True, "olderAndEqualVersionsRejected": True, "activeWorkerUpdateRejected": True, "activeCheckAndWitnessUpdatesRejected": True, "privateGroupAliasRejected": True, "unrelatedPrivilegedGroupRejected": True, "exactInterruptedRecovery": True, "newerReleaseDuringPendingRejected": True, "selectedPendingTreePreserved": True, "changedSelectedTreeRejected": True, "actualSigkillRecoveryCheckpoints": interrupted, "selectedRuntimePreservedBeforePointer": True, "sameVersionDifferentRuntimeBytes": True, "runtimeSelectedThroughCurrent": True, "danglingCurrentInitialized": True, "changedRuntimePointerRejected": True, "agentLaunchersRecovered": True, "originalArtifactSha256": json.loads((ROOT / "package/manifest.json").read_bytes())["artifactSha256"], "originalRuntimeSha256": previous_runtime_sha, "candidateRuntimeSha256": candidate_runtime_sha, "privateUmaskServicePackageReadable": True, "changedPendingDigestRejected": True, "actualSysusersAndTmpfiles": True, "runnerUid": runner.pw_uid, "agentUid": agent.pw_uid, "resultsGid": grp.getgrnam("paws-results").gr_gid, "fixedUnitsInstalled": True, "adapterLaunchersRegular": True, "systemctlBackend": "recording fixture", "daemonStarted": False, "trustStateMode": oct(state_path.stat().st_mode & 0o7777), "dockerAccess": docker}
+        observations = {"verified": True, "artifactSha256": source["artifactSha256"], "signedWrongRuntimeRejected": True, "wrongRuntimeTrustUnchanged": True, "wrongRuntimeCurrentInodesPreserved": True, "wrongRuntimeServicesNotStopped": True, "missingFlockRejected": True, "olderAndEqualVersionsRejected": True, "activeWorkerUpdateRejected": True, "unrelatedPrivilegedGroupRejected": True, "exactInterruptedRecovery": True, "newerReleaseDuringPendingRejected": True, "selectedPendingTreePreserved": True, "changedSelectedTreeRejected": True, "actualSigkillRecoveryCheckpoints": interrupted, "selectedRuntimePreservedBeforePointer": True, "sameVersionDifferentRuntimeBytes": True, "runtimeSelectedThroughCurrent": True, "danglingCurrentInitialized": True, "changedRuntimePointerRejected": True, "agentLaunchersRecovered": True, "originalArtifactSha256": json.loads((ROOT / "package/manifest.json").read_bytes())["artifactSha256"], "originalRuntimeSha256": previous_runtime_sha, "candidateRuntimeSha256": candidate_runtime_sha, "privateUmaskServicePackageReadable": True, "changedPendingDigestRejected": True, "actualSysusersAndTmpfiles": True, "runnerUid": runner.pw_uid, "fixedUnitsInstalled": True, "adapterLaunchersRegular": True, "systemctlBackend": "recording fixture", "daemonStarted": False, "trustStateMode": oct(state_path.stat().st_mode & 0o7777), "dockerAccess": docker}
         print(json.dumps(observations))
 
 

@@ -184,8 +184,6 @@ export {
 export {
   RunnerHostStatusSchema,
   RunnerReleaseVersionSchema,
-  RUNNER_AGENT_USERS,
-  type RunnerAgentUser,
   RunnerStrayProcessSchema,
   RunnerFilesystemSchema,
   RunnerFilesystemsSchema,

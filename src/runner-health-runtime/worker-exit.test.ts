@@ -28,10 +28,10 @@ function helper(now: number): Helper {
 
 async function fixture(broker: RunnerBrokerClient) {
   const root = mkdtempSync(join(tmpdir(), "paws-health-worker-exit-"));
-  mkdirSync(join(root, "spool"), { mode: 0o750 });
-  chmodSync(join(root, "spool"), 0o750);
-  mkdirSync(join(root, "results"), { mode: 0o770 });
-  chmodSync(join(root, "results"), 0o770);
+  mkdirSync(join(root, "spool"), { mode: 0o700 });
+  chmodSync(join(root, "spool"), 0o700);
+  mkdirSync(join(root, "results"), { mode: 0o700 });
+  chmodSync(join(root, "results"), 0o700);
   chmodSync(root, 0o700);
   const clock = { now: Date.now() };
   const command = helper(clock.now);
@@ -75,11 +75,10 @@ async function fixture(broker: RunnerBrokerClient) {
         returned.push({ commandId, executionId });
       },
     },
-    spool: { root: join(root, "spool"), runnerUid: process.getuid!(), agentGid: process.getgid!() },
+    spool: { root: join(root, "spool"), runnerUid: process.getuid!() },
     results: {
       root: join(root, "results"),
-      agentUid: process.getuid!(),
-      resultsGid: process.getgid!(),
+      runnerUid: process.getuid!(),
     },
     broker,
   });

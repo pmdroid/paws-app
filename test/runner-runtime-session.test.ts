@@ -88,16 +88,14 @@ async function fixture(options: { claudeVersion?: string; codexVersion?: string 
   const spool = {
     root: join(root, "spool"),
     runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
   };
   const results = {
     root: join(root, "results"),
-    agentUid: process.getuid!(),
-    resultsGid: process.getgid!(),
+    runnerUid: process.getuid!(),
   };
   for (const directory of [spool.root, results.root]) {
     mkdirSync(directory);
-    chmodSync(directory, directory === results.root ? 0o770 : 0o750);
+    chmodSync(directory, 0o700);
   }
   const command: Extract<RunnerCommand, { type: "run" }> = {
     id: "command",
@@ -255,12 +253,12 @@ async function fixture(options: { claudeVersion?: string; codexVersion?: string 
   function outputDirectory(id: string) {
     const directory = join(results.root, id);
     mkdirSync(directory, { recursive: true });
-    chmodSync(directory, 0o750);
+    chmodSync(directory, 0o700);
     return directory;
   }
   function write(directory: string, name: string, body: string | Buffer) {
     writeFileSync(join(directory, name), body);
-    chmodSync(join(directory, name), 0o640);
+    chmodSync(join(directory, name), 0o600);
   }
   function finishWorker(
     id: string,

@@ -87,16 +87,14 @@ async function fixture(input: {
   const spool = {
     root: join(root, "spool"),
     runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
   };
   const results = {
     root: join(root, "results"),
-    agentUid: process.getuid!(),
-    resultsGid: process.getgid!(),
+    runnerUid: process.getuid!(),
   };
   for (const directory of [spool.root, results.root]) {
     mkdirSync(directory);
-    chmodSync(directory, directory === results.root ? 0o770 : 0o750);
+    chmodSync(directory, 0o700);
   }
   const command: RunnerCommand = {
     id: "command",
@@ -185,9 +183,9 @@ async function fixture(input: {
         socketAtStart = socketPath();
         const directory = join(results.root, id);
         mkdirSync(directory);
-        chmodSync(directory, 0o750);
+        chmodSync(directory, 0o700);
         writeFileSync(join(directory, "events.jsonl"), "");
-        chmodSync(join(directory, "events.jsonl"), 0o640);
+        chmodSync(join(directory, "events.jsonl"), 0o600);
         return { alreadyAdmitted: false };
       },
       async stop(id) {
@@ -297,11 +295,11 @@ async function fixture(input: {
       offline = value;
     },
     agentExited: () =>
-      writeFileSync(join(directory, "agent-state.txt"), "exited:1", { mode: 0o640 }),
+      writeFileSync(join(directory, "agent-state.txt"), "exited:1", { mode: 0o600 }),
     finish() {
       const bundle = join(directory, "candidate.bundle");
       copyFileSync(join(root, "checkpoint.bundle"), bundle);
-      chmodSync(bundle, 0o640);
+      chmodSync(bundle, 0o600);
       const file = join(directory, "result.json");
       writeFileSync(
         file,
@@ -319,13 +317,13 @@ async function fixture(input: {
           candidateSha: checkpointSha,
         }),
       );
-      chmodSync(file, 0o640);
+      chmodSync(file, 0o600);
     },
     issuedCount: () => issued,
     checkpoint() {
       const bundle = join(directory, `checkpoint-${checkpointSha}.bundle`);
       copyFileSync(join(root, "checkpoint.bundle"), bundle);
-      chmodSync(bundle, 0o640);
+      chmodSync(bundle, 0o600);
       event({ type: "checkpoint", reason: "interval", sha: checkpointSha });
     },
     dropCheckpointBundle() {
@@ -337,7 +335,7 @@ async function fixture(input: {
       const bytes = Buffer.alloc(524_288 * chunkCount - 7, 1);
       const file = join(directory, `artifact-${id}.bytes`);
       writeFileSync(file, bytes);
-      chmodSync(file, 0o640);
+      chmodSync(file, 0o600);
       event({
         type: "artifact",
         requestId: id,

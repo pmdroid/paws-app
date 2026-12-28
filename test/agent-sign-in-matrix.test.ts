@@ -5,7 +5,7 @@ const modes = (agent: string) =>
 import { SUPPORTED_AGENTS } from "../src/core";
 import { afterEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { accountAgentEnv } from "../src/acp";
@@ -340,14 +340,10 @@ describePglite((connect) => {
         const agentHome = join(root, "agents", `${row}-${agent}-${mode}`);
         expect(() => runnerAgentCredentials(agentHome).write(account, agent, delivered)).toThrow();
         expect(existsSync(agentHome), cell).toBe(false);
-        mkdirSync(join(agentHome, ".paws-accounts", account.bindingId), {
-          recursive: true,
-          mode: 0o770,
-        });
-        chmodSync(agentHome, 0o770);
-        chmodSync(join(agentHome, ".paws-accounts", account.bindingId), 0o777);
+        mkdirSync(join(agentHome, ".paws-accounts"), { recursive: true, mode: 0o700 });
+        symlinkSync(root, join(agentHome, ".paws-accounts", account.bindingId));
         expect(() => runnerAgentCredentials(agentHome).write(account, agent, delivered)).toThrow(
-          "open to other users",
+          "private directory",
         );
         rmSync(join(agentHome, ".paws-accounts"), { recursive: true });
         const store = runnerAgentCredentials(agentHome);
@@ -371,8 +367,8 @@ describePglite((connect) => {
         if (row === 0 && existsSync("/dev/shm") && onTmpfs("/dev/shm")) {
           const vmHome = mkdtempSync("/dev/shm/paws-sign-in-matrix-");
           dirs.push(vmHome);
-          chmodSync(vmHome, 0o770);
-          const vmStore = runnerAgentCredentials(vmHome, undefined, true);
+          chmodSync(vmHome, 0o700);
+          const vmStore = runnerAgentCredentials(vmHome, true);
           {
             vmStore.write(account, agent, delivered);
             const bindingHome = openRunnerAccountHome(vmHome, account, agent);

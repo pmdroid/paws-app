@@ -32,7 +32,7 @@ import {
   type RunnerGrant,
 } from "../runner-daemon";
 import {
-  createDirectWorkerSupervisor,
+  createWorkerSupervisor,
   RUNNER_AGENT_ENV_ROOT,
   publishRunnerHelperRepository,
   publishRunnerJob,
@@ -46,7 +46,6 @@ import {
   type RunnerSpool,
   type RunnerResults,
 } from "../runner-execution";
-import type { RunnerAgentUser } from "../runner-protocol";
 import {
   publishRunnerAnswer,
   runnerFollowUpRequestId,
@@ -274,7 +273,6 @@ export async function openRunnerRuntime(options: {
     >;
   spool: RunnerSpool;
   results: RunnerResults;
-  agentUser?: RunnerAgentUser;
   repositoryRoot: string;
   home: string;
   broker?: RunnerBrokerClient;
@@ -303,11 +301,10 @@ export async function openRunnerRuntime(options: {
   const resultRetries = new Map<string, { tries: number; at: number; message: string }>();
   const broker =
     options.broker ??
-    createDirectWorkerSupervisor({
+    createWorkerSupervisor({
       stateRoot: join(options.root, "workers"),
       spool: options.spool,
       results: options.results,
-      agentUser: options.agentUser,
       skills: options.skills,
       restoreCredentials: (id) => options.daemon.restoreCredentials?.(id),
       prepareCredentials: async (id) => options.daemon.prepareCredentials?.(id),
@@ -744,7 +741,7 @@ export async function openRunnerRuntime(options: {
     if (command.type !== "run" || !command.githubRead || !relay) return null;
     const { runId, generation, itemId } = command;
     return (entry.hostRead ??= relay
-      .open({ runId, generation }, { directory: hostReadFolder(id), gid: options.spool.agentGid })
+      .open({ runId, generation }, { directory: hostReadFolder(id) })
       .catch((error: unknown) => {
         journalCaught(error, "runner-runtime.openHostRead", itemId);
         return null;
@@ -2259,7 +2256,7 @@ export async function openRunnerRuntime(options: {
     retire(entry);
     await deliverResult(entry.execution);
   }
-  async function step(admit: boolean) {
+  async function step() {
     await pulse().catch(journalRejection("runner-runtime.step.pulse", report, null));
     if (closed) return;
     for (const pending of journal.pendingResults()) {
@@ -2366,7 +2363,7 @@ export async function openRunnerRuntime(options: {
         if (!entry.task) prepare(entry);
       }
     }
-    if (admit && !unreachable && !options.daemon.belowMinimum?.() && active.size < concurrency()) {
+    if (!unreachable && !options.daemon.belowMinimum?.() && active.size < concurrency()) {
       for (const command of commands) {
         if (!isLeasedRunnerCommand(command)) continue;
         if (active.has(key(command))) continue;
@@ -2665,9 +2662,9 @@ export async function openRunnerRuntime(options: {
           .map((cleanup) => ({ ...cleanup, degraded: cleanup.failures > 0 })),
       };
     },
-    tick(admit = true) {
+    tick() {
       if (closed) return Promise.reject(new Error("Runner runtime is closed"));
-      ticking ??= step(admit).finally(() => {
+      ticking ??= step().finally(() => {
         ticking = undefined;
       });
       return ticking;

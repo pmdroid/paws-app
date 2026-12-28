@@ -57,7 +57,6 @@ export type Runner = {
   } | null;
   os: { id: string | null; version: string | null } | null;
   version: string | null;
-  agentUser?: "runner" | "paws-agent" | null;
   idle: boolean;
   helpersUndelivered?: boolean;
   unhealthy?: string | null;
@@ -1187,9 +1186,6 @@ export function runnerDetailMarkup(
     runner.version ? `Runner ${runner.version}` : "Version not reported",
     os || "OS not reported",
     metrics ? `Seen ${updatedLabel(metrics.reportedAt, view.now)}` : "Never seen",
-    runner.agentUser
-      ? `Agents run as: ${runner.agentUser === "paws-agent" ? "paws-agent" : "paws-runner"}`
-      : "",
   ]
     .filter(Boolean)
     .map((part) => `<span>${esc(part)}</span>`)

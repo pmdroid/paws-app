@@ -32,7 +32,7 @@ test("an account keeps working on its runner after its agent plugin is updated",
     openRunnerAccountHome(home, RUNNER_ACCOUNT, "codex", { provider, signIn });
   const folder = open(plugin("1.0.0"), true);
   const mark = (provider: ProviderCapability) =>
-    markRunnerAccountSignedIn(folder, RUNNER_ACCOUNT, "codex", undefined, provider);
+    markRunnerAccountSignedIn(folder, RUNNER_ACCOUNT, "codex", provider);
   mark(plugin("1.0.0"));
   expect(open(plugin("2.0.0"))).toBe(folder);
   mark(plugin("2.0.0"));

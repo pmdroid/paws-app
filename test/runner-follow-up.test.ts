@@ -193,7 +193,7 @@ test("a run command receives a follow-up while it is running", async () => {
     for (const directory of [worktree, outputDirectory, home])
       mkdirSync(directory, { recursive: true, mode: 0o700 });
     signInRunnerAccount(home, "claude");
-    chmodSync(worktree, 0o770);
+    chmodSync(worktree, 0o700);
     const { repository, bundle } = sourceRepository(root);
     const command: Extract<RunnerCommand, { type: "run" }> = {
       id: "command",
@@ -221,7 +221,6 @@ test("a run command receives a follow-up while it is running", async () => {
       outputDirectory,
       workRoot,
       home,
-      resultsGid: process.getgid!(),
       followUp: async (sequence, signal) => {
         if (sequence === 1) {
           await running;

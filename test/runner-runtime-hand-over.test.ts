@@ -66,16 +66,14 @@ async function fixture({
   const spool = {
     root: join(root, "spool"),
     runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
   };
   const results = {
     root: join(root, "results"),
-    agentUid: process.getuid!(),
-    resultsGid: process.getgid!(),
+    runnerUid: process.getuid!(),
   };
   for (const directory of [spool.root, results.root]) {
     mkdirSync(directory);
-    chmodSync(directory, directory === results.root ? 0o770 : 0o750);
+    chmodSync(directory, 0o700);
   }
   const command: RunnerCommand = {
     id: "command",
@@ -132,9 +130,9 @@ async function fixture({
         execution = id;
         const directory = join(results.root, id);
         mkdirSync(directory);
-        chmodSync(directory, 0o750);
+        chmodSync(directory, 0o700);
         writeFileSync(join(directory, "events.jsonl"), "");
-        chmodSync(join(directory, "events.jsonl"), 0o640);
+        chmodSync(join(directory, "events.jsonl"), 0o600);
         return { alreadyAdmitted: false };
       },
       async stop() {},
@@ -201,7 +199,7 @@ async function fixture({
   );
   const directory = join(results.root, execution);
   copyFileSync(join(root, "candidate.bundle"), join(directory, "candidate.bundle"));
-  chmodSync(join(directory, "candidate.bundle"), 0o640);
+  chmodSync(join(directory, "candidate.bundle"), 0o600);
   writeFileSync(
     join(directory, "result.json"),
     JSON.stringify({
@@ -218,7 +216,7 @@ async function fixture({
       candidateSha,
     }),
   );
-  chmodSync(join(directory, "result.json"), 0o640);
+  chmodSync(join(directory, "result.json"), 0o600);
   return {
     posted,
     handedOver,

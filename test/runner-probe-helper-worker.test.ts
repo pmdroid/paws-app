@@ -70,7 +70,6 @@ test.skipIf(!sandbox)(
       outputDirectory: join(root, "output"),
       workRoot: join(root, "work"),
       home: agentHome,
-      resultsGid: process.getgid!(),
       launch: {
         command: process.execPath,
         args: [

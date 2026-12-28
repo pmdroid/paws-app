@@ -28,7 +28,6 @@ await executeRunnerCommand({
   outputDirectory: join(root, "output"),
   workRoot: join(root, "work"),
   home: join(root, "home"),
-  resultsGid: process.getgid!(),
   launch: {
     command: process.execPath,
     args: [

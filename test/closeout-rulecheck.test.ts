@@ -485,7 +485,6 @@ test('a runner work turn with closeoutChecks "full" keeps the Stop hook and tool
     outputDirectory,
     workRoot,
     home,
-    resultsGid: process.getgid!(),
     launch: {
       command: process.execPath,
       args: [
@@ -607,7 +606,6 @@ test.each([
     outputDirectory,
     workRoot,
     home,
-    resultsGid: process.getgid!(),
     mise: { path: mise },
     async runAgent() {
       throw new Error("Checks started an agent");

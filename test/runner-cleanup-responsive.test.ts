@@ -59,10 +59,9 @@ for (const failure of ["hung", "rejected"] as const)
     const spool = {
       root: join(root, "spool"),
       runnerUid: process.getuid!(),
-      agentGid: process.getgid!(),
     };
     mkdirSync(spool.root);
-    chmodSync(spool.root, 0o750);
+    chmodSync(spool.root, 0o700);
     const options: Parameters<typeof openRunnerRuntime>[0] = {
       root,
       repositoryRoot: join(root, "repositories"),
@@ -73,7 +72,7 @@ for (const failure of ["hung", "rejected"] as const)
       cleanupAttemptMs: 40,
       cleanupRetryMs: 10,
       spool,
-      results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
+      results: { root: join(root, "results"), runnerUid: 1002 },
       broker: {
         async start() {
           calls.push("start");

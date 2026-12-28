@@ -98,12 +98,11 @@ async function turn(
 ) {
   const root = directory();
   const uid = process.getuid!();
-  const gid = process.getgid!();
-  const spool = { root: join(root, "spool"), runnerUid: uid, agentGid: gid };
-  const results = { root: join(root, "results"), agentUid: uid, resultsGid: gid };
+  const spool = { root: join(root, "spool"), runnerUid: uid };
+  const results = { root: join(root, "results"), runnerUid: uid };
   for (const [path, mode] of [
-    [spool.root, 0o750],
-    [results.root, 0o770],
+    [spool.root, 0o700],
+    [results.root, 0o700],
     [join(root, "home"), 0o700],
   ] as const) {
     mkdirSync(path);
@@ -229,13 +228,12 @@ async function turn(
     run = await running;
   } else {
     const outputDirectory = join(results.root, EXECUTION);
-    mkdirSync(outputDirectory, { mode: 0o770 });
+    mkdirSync(outputDirectory, { mode: 0o700 });
     run = await executeRunnerCommand({
       ...shared,
       job,
       outputDirectory,
       repositoryBundle,
-      resultsGid: gid,
       launch: { command: join(root, "opt/plugin-bin", agent), args: [...options.args] },
     });
   }

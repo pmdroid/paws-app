@@ -33,16 +33,14 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
     const spool = {
       root: join(root, "spool"),
       runnerUid: process.getuid!(),
-      agentGid: process.getgid!(),
     };
     const results = {
       root: join(root, "results"),
-      agentUid: process.getuid!(),
-      resultsGid: process.getgid!(),
+      runnerUid: process.getuid!(),
     };
     for (const directory of [spool.root, results.root]) {
       mkdirSync(directory);
-      chmodSync(directory, directory === results.root ? 0o770 : 0o750);
+      chmodSync(directory, 0o700);
     }
     const paired = {
       phase: "paired" as const,
@@ -121,7 +119,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
             writeFileSync(join(spool.root, id, "repository-blobs.pack"), "blobs");
           const directory = join(results.root, id);
           mkdirSync(directory);
-          chmodSync(directory, 0o750);
+          chmodSync(directory, 0o700);
           for (const [name, body] of [
             [
               "events.jsonl",
@@ -147,7 +145,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
             ],
           ] as const) {
             writeFileSync(join(directory, name), body);
-            chmodSync(join(directory, name), 0o640);
+            chmodSync(join(directory, name), 0o600);
           }
           return { alreadyAdmitted: false };
         },
@@ -291,16 +289,14 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
     const spool = {
       root: join(root, "spool"),
       runnerUid: process.getuid!(),
-      agentGid: process.getgid!(),
     };
     const results = {
       root: join(root, "results"),
-      agentUid: process.getuid!(),
-      resultsGid: process.getgid!(),
+      runnerUid: process.getuid!(),
     };
     for (const directory of [spool.root, results.root]) {
       mkdirSync(directory);
-      chmodSync(directory, directory === results.root ? 0o770 : 0o750);
+      chmodSync(directory, 0o700);
     }
     const source = sourceRepository(root);
     const command: Extract<RunnerCommand, { type: "run" }> = {
@@ -339,9 +335,9 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
         async start(id) {
           const directory = join(results.root, id);
           mkdirSync(directory);
-          chmodSync(directory, 0o750);
+          chmodSync(directory, 0o700);
           writeFileSync(join(directory, "events.jsonl"), "");
-          chmodSync(join(directory, "events.jsonl"), 0o640);
+          chmodSync(join(directory, "events.jsonl"), 0o600);
           return { alreadyAdmitted: false };
         },
         async stop() {},

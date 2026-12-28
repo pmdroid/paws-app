@@ -24,7 +24,7 @@ async function releaseTests(name: string, skips = false) {
 }
 
 test("the installer ships the agent unit, its polkit rule and its environment directory", async () => {
-  expect(await releaseTests("AgentUnit")).toMatch(/Ran 4 tests[\s\S]*\nOK\n?$/);
+  expect(await releaseTests("AgentUnit")).toMatch(/Ran 7 tests[\s\S]*\nOK\n?$/);
 });
 
 test("the agent execution service has private temporary directories", () => {
@@ -36,31 +36,21 @@ test("the agent execution service has private temporary directories", () => {
   expect(service).toMatch(/^PrivateTmp=yes$/m);
 });
 
-test("the agent sweep uses the worker sandbox and agent identity", () => {
-  const read = (name: string) =>
-    readFileSync(new URL(`../deploy/linux/${name}@.service`, import.meta.url), "utf8").split("\n");
-  const sweep = read("paws-agent-sweep");
-  expect(sweep).toContain("User=paws-agent");
-  const sandbox =
-    /^(Group|UMask|PrivateTmp|NoNewPrivileges|CapabilityBoundingSet|KillMode|KillSignal|SendSIGKILL)=/;
-  for (const line of read("paws-agent")) if (sandbox.test(line)) expect(sweep).toContain(line);
+test("an update takes out host settings that this release does not read", async () => {
+  expect(await releaseTests("RunnerSettings")).toMatch(/Ran 3 tests[\s\S]*\nOK\n?$/);
 });
 
-test("an install names paws-agent only where the host config has no agent user", async () => {
-  expect(await releaseTests("AgentUserDefault")).toMatch(/Ran 4 tests[\s\S]*\nOK\n?$/);
+test("an update gives the agent folders to paws-runner once and follows no link", async () => {
+  expect(await releaseTests("AgentStateTakeover")).toMatch(/Ran 7 tests[\s\S]*\nOK\n?$/);
 });
 
-test("with agents as paws-agent an install hands their state to paws-agent once, and with runner leaves it", async () => {
-  expect(await releaseTests("AgentStateHandover")).toMatch(/Ran 3 tests[\s\S]*\nOK\n?$/);
-});
-
-test("the agent user can chmod its handed-over state (root only, skipped elsewhere)", async () => {
-  expect(await releaseTests("AgentStateHandoverAsAgent", true)).toMatch(
+test("the runner can delete what the former agent account left (root only, skipped elsewhere)", async () => {
+  expect(await releaseTests("AgentStateTakeoverAsRoot", true)).toMatch(
     /Ran 1 test[\s\S]*\nOK( \(skipped=1\))?\n?$/,
   );
 });
 
-test("the polkit rule lets paws-runner start, stop and reset agent units and nothing else", () => {
+test("the polkit rule lets an agent start, stop and reset turns and nothing else", () => {
   const rules: ((
     action: { id: string; lookup(name: string): string | undefined },
     subject: { user: string },
@@ -73,30 +63,42 @@ test("the polkit rule lets paws-runner start, stop and reset agent units and not
     "polkit",
     readFileSync(new URL("../deploy/linux/paws-runner.polkit", import.meta.url), "utf8"),
   )(polkit);
+  expect(rules).toHaveLength(1);
   const decide = (
-    user: string,
-    verb: string,
-    unit: string,
+    verb: string | undefined,
+    unit: string | undefined,
+    user = "paws-runner",
     id = "org.freedesktop.systemd1.manage-units",
   ) => rules[0]!({ id, lookup: (name) => ({ verb, unit })[name] }, { user });
-  expect(decide("paws-runner", "start", "paws-agent-sweep@docker.service")).toBe("yes");
-  expect(decide("paws-runner", "start", "paws-agent-sweep@go-build.service")).toBe("yes");
-  expect(decide("paws-runner", "start", "paws-agent-sweep@mise.service")).toBeUndefined();
-  expect(decide("paws-runner", "start", "paws-agent-sweep@..service")).toBeUndefined();
   const execution = "paws-agent@01K00000000000000000000000.service";
-  expect(decide("paws-runner", "start", execution)).toBe("yes");
-  expect(decide("paws-runner", "stop", execution)).toBe("yes");
-  expect(decide("paws-runner", "reset-failed", execution)).toBe("yes");
-  expect(decide("paws-agent", "reset-failed", execution)).toBeUndefined();
-  expect(decide("paws-runner", "reset-failed", "paws-runner.service")).toBeUndefined();
-  expect(decide("paws-runner", "restart", execution)).toBeUndefined();
-  expect(decide("paws-runner", "start", "paws-runner.service")).toBeUndefined();
-  expect(decide("paws-runner", "start", "paws-agent@x.service")).toBeUndefined();
-  expect(decide("paws-runner", "start", "paws-docker.service")).toBeUndefined();
-  expect(decide("paws-agent", "start", execution)).toBeUndefined();
-  expect(
-    decide("paws-runner", "start", execution, "org.freedesktop.systemd1.manage-unit-files"),
-  ).toBeUndefined();
+  for (const verb of ["start", "stop", "reset-failed"]) expect(decide(verb, execution)).toBe("yes");
+  for (const verb of ["restart", "reload", "kill", "set-property", "enable", "", undefined])
+    expect(decide(verb, execution)).toBeUndefined();
+  for (const user of ["paws-agent", "nobody"])
+    expect(decide("start", execution, user)).toBeUndefined();
+  for (const id of ["manage-unit-files", "reload-daemon", "set-environment"])
+    expect(
+      decide("start", execution, "paws-runner", `org.freedesktop.systemd1.${id}`),
+    ).toBeUndefined();
+  for (const id of ["org.freedesktop.policykit.exec", "org.freedesktop.login1.set-self-linger"])
+    expect(decide("start", execution, "paws-runner", id)).toBeUndefined();
+  for (const unit of [
+    "paws-runner.service",
+    "paws-runner-agents.service",
+    "paws-runner-packages.service",
+    "paws-issue-vm@01K00000000000000000000000-1-2-4.service",
+    "paws-issue-vm-network@1.service",
+    "paws-issue-vm-network.service",
+    "paws-agent@x.service",
+    "paws-agent@.service",
+    "paws-agent@01K00000000000000000000000.socket",
+    `${execution}\n`,
+    `x${execution}`,
+    "run-r01K00000000000000000000000.service",
+    "docker.service",
+    undefined,
+  ])
+    expect(decide("start", unit)).toBeUndefined();
 });
 
 test("personal runner packages reconcile through the installer with fake apt and dpkg", async () => {

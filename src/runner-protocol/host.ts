@@ -38,9 +38,6 @@ export const RunnerStrayProcessSchema = z.object({
 
 export type RunnerStrayProcess = z.infer<typeof RunnerStrayProcessSchema>;
 
-export const RUNNER_AGENT_USERS = ["runner", "paws-agent"] as const;
-export type RunnerAgentUser = (typeof RUNNER_AGENT_USERS)[number];
-
 /* Security: Host sample a runner sends with its heartbeat. The runner leaves out each field it
  * cannot read.
  */
@@ -59,7 +56,6 @@ export const RunnerHostStatusSchema = z.object({
   runnerVersion: releaseVersion.optional(),
   miseVersion: miseVersion.optional(),
   strayProcesses: z.array(RunnerStrayProcessSchema).max(20).optional(),
-  agentUser: z.enum(RUNNER_AGENT_USERS).optional(),
   healthFailure: z.string().min(1).max(500).nullable().optional(),
 });
 

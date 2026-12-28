@@ -93,9 +93,9 @@ const RUN_SCRIPT = [
   'rm -f "$installer_log"',
   "fi",
   "tries=0",
-  "until detail=$(runuser -u paws-agent -- docker --host unix:///run/paws-agent-docker/docker.sock info 2>&1 >/dev/null); do",
+  "until detail=$(runuser -u paws-runner -- docker --host unix:///run/paws-agent-docker/docker.sock info 2>&1 >/dev/null); do",
   "  tries=$((tries + 1))",
-  `  [ "$tries" -lt 30 ] || fail "Docker for agent jobs is not working: paws-agent could not reach its rootless Docker daemon at /run/paws-agent-docker/docker.sock ($(printf '%s' "$detail" | tail -c 200)). Check journalctl _SYSTEMD_USER_UNIT=paws-agent-docker.service on the VM."`,
+  `  [ "$tries" -lt 30 ] || fail "Docker for agent jobs is not working: paws-runner could not reach its rootless Docker daemon at /run/paws-agent-docker/docker.sock ($(printf '%s' "$detail" | tail -c 200)). Check journalctl _SYSTEMD_USER_UNIT=paws-agent-docker.service on the VM."`,
   "  sleep 1",
   "done",
   `if [ ! -x /usr/local/bin/mise ] || ! printf '%s  %s\\n' '${MISE_SHA}' /usr/local/bin/mise | sha256sum --strict --check --status; then`,
@@ -518,7 +518,7 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
     const marker = join(dir, "paws-runner", "issue-vm");
     writeFileSync(
       fstab,
-      `proc /proc proc defaults 0 0\ntmpfs ${homes} tmpfs nosuid,nodev,noexec,size=256m,mode=0770,uid=123,gid=456 0 0\n`,
+      `proc /proc proc defaults 0 0\ntmpfs ${homes} tmpfs nosuid,nodev,noexec,size=256m,mode=0700,uid=123,gid=456 0 0\n`,
     );
     const exe = setup();
     const setupMount = /^sudo sh -c 'set -eu\nhomes=/;
@@ -539,11 +539,11 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
     exe.scriptExec(VM, setupMount, (command) => {
       const body = command.slice("sudo sh -c '".length, -1).replaceAll(`'\\''`, "'");
       const mocks = [
-        'id() { if [ "$*" = "-u paws-runner" ]; then echo 123; else [ "$*" = "-g paws-agent" ] && echo 456; fi; }',
+        'id() { if [ "$*" = "-u paws-runner" ]; then echo 123; else [ "$*" = "-g paws-runner" ] && echo 456; fi; }',
         "mountpoint() { test -f mounted; }",
         'mount() { if [ "$1" = -o ]; then echo "$2" >> mounted; else [ -d "$2" ] && echo mounted >> mounted; fi; }',
         `findmnt() { [ "$*" = "-rn --mountpoint $homes --types tmpfs" ] && ${tmpfs} && test -f mounted; }`,
-        "stat() { echo 123:456:770; }",
+        "stat() { echo 123:456:700; }",
       ].join("\n");
       const result = Bun.spawnSync(
         [
@@ -583,7 +583,7 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
       return { exitCode: result.exitCode, stderr: result.stderr.toString() };
     });
     const checksums: (string | null)[] = [];
-    const entry = `proc /proc proc defaults 0 0\ntmpfs ${homes} tmpfs nosuid,nodev,size=256m,mode=0770,uid=123,gid=456 0 0\n`;
+    const entry = `proc /proc proc defaults 0 0\ntmpfs ${homes} tmpfs nosuid,nodev,size=256m,mode=0700,uid=123,gid=456 0 0\n`;
     exe.scriptExec(VM, START_RUNNER, () => {
       expect(readFileSync(marker, "utf8")).toBe("");
       expect(readFileSync(fstab, "utf8")).toBe(entry);
@@ -941,7 +941,7 @@ test("the run script installs docker.io when the image has no Docker Engine and 
     `${APT_INSTALL} docker.io`,
     "docker compose version",
     "sh access=grant <stage>/install.sh --runner 1.4.0",
-    "runuser -u paws-agent -- docker --host unix:///run/paws-agent-docker/docker.sock info",
+    "runuser -u paws-runner -- docker --host unix:///run/paws-agent-docker/docker.sock info",
   ]);
   expect(run.calls[6]).toStartWith("curl ");
   expect(run.error).toBe("");
@@ -960,7 +960,7 @@ test("the run script keeps an installed Docker Engine and fails clearly when the
     false,
   );
   expect(run.error).toStartWith(
-    "Docker for agent jobs is not working: paws-agent could not reach its rootless Docker daemon at /run/paws-agent-docker/docker.sock",
+    "Docker for agent jobs is not working: paws-runner could not reach its rootless Docker daemon at /run/paws-agent-docker/docker.sock",
   );
 
   const apt = runInstall({ dockerd: false, aptGet: 100, runuser: 0 });

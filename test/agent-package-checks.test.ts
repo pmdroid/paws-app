@@ -45,13 +45,12 @@ async function check(
   const root = mkdtempSync(join(tmpdir(), "paws-package-check-"));
   roots.push(root);
   const uid = process.getuid!();
-  const gid = process.getgid!();
-  const spool = { root: join(root, "spool"), runnerUid: uid, agentGid: gid };
-  const results = { root: join(root, "results"), agentUid: uid, resultsGid: gid };
+  const spool = { root: join(root, "spool"), runnerUid: uid };
+  const results = { root: join(root, "results"), runnerUid: uid };
   const home = join(root, "home");
   for (const [path, mode] of [
-    [spool.root, 0o750],
-    [results.root, 0o770],
+    [spool.root, 0o700],
+    [results.root, 0o700],
     [home, 0o700],
   ] as const) {
     mkdirSync(path);

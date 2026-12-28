@@ -10,7 +10,7 @@ const root = "/state/server";
 if (process.argv[2] === "job") {
   const now = Date.now();
   publishRunnerJob(
-    { root: "/var/lib/paws-runner-spool", runnerUid: 17001, agentGid: 17002 },
+    { root: "/var/lib/paws-runner-spool", runnerUid: 17001 },
     {
       executionId: process.argv[3] ?? "01J00000000000000000000001",
       command: {

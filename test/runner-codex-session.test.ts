@@ -100,7 +100,7 @@ async function fixture(pilot = false) {
   const accountHome = pilot
     ? openRunnerAccountHome(home, RUNNER_ACCOUNT, "codex", { signIn: true, provider })
     : signInRunnerAccount(home, "codex");
-  if (pilot) markRunnerAccountSignedIn(accountHome, RUNNER_ACCOUNT, "codex", undefined, provider);
+  if (pilot) markRunnerAccountSignedIn(accountHome, RUNNER_ACCOUNT, "codex", provider);
   const codex = join(accountHome, ".codex");
   mkdirSync(codex, { recursive: true, mode: 0o700 });
   const rollout = join(accountHome, ROLLOUT_PATH);
@@ -175,7 +175,6 @@ async function fixture(pilot = false) {
       outputDirectory: output,
       workRoot,
       home,
-      resultsGid: process.getgid!(),
       launch: {
         command: process.execPath,
         args: [fakeAgent, join(root, "trace.json"), join(root, "script.json")],
@@ -466,13 +465,12 @@ test.skipIf(!linux)(
 
 async function spooledProvider() {
   const { root, home, command, codex } = await fixture(true);
-  const uid = process.getuid!(),
-    gid = process.getgid!();
-  const spool = { root: join(root, "spool"), runnerUid: uid, agentGid: gid };
-  const results = { root: join(root, "results"), agentUid: uid, resultsGid: gid };
+  const uid = process.getuid!();
+  const spool = { root: join(root, "spool"), runnerUid: uid };
+  const results = { root: join(root, "results"), runnerUid: uid };
   for (const [path, mode] of [
-    [spool.root, 0o750],
-    [results.root, 0o770],
+    [spool.root, 0o700],
+    [results.root, 0o700],
   ] as const) {
     mkdirSync(path, { mode });
     chmodSync(path, mode);

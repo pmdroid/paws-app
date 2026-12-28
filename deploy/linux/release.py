@@ -50,7 +50,6 @@ EXACT_VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?
 SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
 ASSETS = {
     "paws-agent@.service",
-    "paws-agent-sweep@.service",
     "paws-runner.service",
     "paws-runner-agents.path",
     "paws-runner-agents.service",

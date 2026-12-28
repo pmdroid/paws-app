@@ -204,7 +204,7 @@ def prepare_vm():
     configure_user_namespaces()
     configure_runtime_path()
     installer.configure_docker_access("grant")
-    installer.configure_agent_linger()
+    installer.configure_runner_linger()
 
 
 def configure():
@@ -236,7 +236,7 @@ def configure():
             return
         # Why: Before the runner starts again, so it comes back without a docker group membership Paws removed.
         installed["docker"] = installer.configure_docker_access(docker)
-        installed["linger"] = installer.configure_agent_linger()
+        installed["linger"] = installer.configure_runner_linger()
         configure_user_namespaces()
     try:
         installer.release.command(["/usr/bin/systemctl", "enable", "--now", "--", "paws-runner-packages.path"])

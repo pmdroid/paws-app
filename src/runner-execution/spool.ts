@@ -3,7 +3,6 @@ import {
   closeSync,
   constants,
   fchmodSync,
-  fchownSync,
   fstatSync,
   statfsSync,
   fsyncSync,
@@ -16,7 +15,6 @@ import {
   rmSync,
   writeFileSync,
   writeSync,
-  type Stats,
 } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -26,8 +24,6 @@ import { ExecutionIdSchema, RunnerJobSchema, type RunnerJob } from "./jobs";
 export interface RunnerSpool {
   root: string;
   runnerUid: number;
-  agentGid: number;
-  runnerGid?: number;
 }
 
 function openDirectory(path: string): number {
@@ -57,14 +53,12 @@ export function openRoot(spool: RunnerSpool): number {
     !isAbsolute(spool.root) ||
     spool.root.split("/").some((part) => part === "." || part === "..") ||
     !Number.isSafeInteger(spool.runnerUid) ||
-    !Number.isSafeInteger(spool.agentGid) ||
-    spool.runnerUid <= 0 ||
-    spool.agentGid <= 0
+    spool.runnerUid <= 0
   )
     throw new Error("Invalid runner spool configuration");
   const fd = openAbsoluteDirectory(spool.root);
   try {
-    validateDirectory(fd, spool, true);
+    validateDirectory(fd, spool);
     return fd;
   } catch (error) {
     closeSync(fd);
@@ -72,14 +66,9 @@ export function openRoot(spool: RunnerSpool): number {
   }
 }
 
-function validateDirectory(fd: number, spool: RunnerSpool, root = false): void {
+function validateDirectory(fd: number, spool: RunnerSpool): void {
   const stat = fstatSync(fd);
-  if (
-    !stat.isDirectory() ||
-    stat.uid !== spool.runnerUid ||
-    stat.gid !== spool.agentGid ||
-    !((stat.mode & 0o7777) === 0o750 || (root && (stat.mode & 0o7777) === 0o2750))
-  )
+  if (!stat.isDirectory() || stat.uid !== spool.runnerUid || (stat.mode & 0o7777) !== 0o700)
     throw new Error("Unsafe runner spool directory");
 }
 
@@ -137,7 +126,7 @@ function openBundleSource(path: string, spool: RunnerSpool, limit = 536_870_912)
     !info.isFile() ||
     info.uid !== spool.runnerUid ||
     info.nlink !== 1 ||
-    (info.mode & 0o7027) !== 0 ||
+    (info.mode & 0o7022) !== 0 ||
     info.size === 0 ||
     info.size > limit
   ) {
@@ -147,14 +136,9 @@ function openBundleSource(path: string, spool: RunnerSpool, limit = 536_870_912)
   return source;
 }
 
-function freshSourceModeSafe(info: Stats, runnerGid: number): boolean {
-  return (info.mode & 0o7002) === 0 && ((info.mode & 0o020) === 0 || info.gid === runnerGid);
-}
-
 function snapshotTree(directory: number, spool: RunnerSpool, destination: number): void {
   const repositoryRoot = realpathSync(`/proc/self/fd/${directory}`);
   const ancestors = new Set<string>();
-  const runnerGid = spool.runnerGid ?? process.getgid?.() ?? -1;
   let total = 0;
   function openSource(fd: number, name: string): number {
     const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
@@ -190,11 +174,7 @@ function snapshotTree(directory: number, spool: RunnerSpool, destination: number
   }
   function visit(fd: number, target: number, prefix: string) {
     const info = fstatSync(fd);
-    if (
-      !info.isDirectory() ||
-      info.uid !== spool.runnerUid ||
-      !freshSourceModeSafe(info, runnerGid)
-    )
+    if (!info.isDirectory() || info.uid !== spool.runnerUid || (info.mode & 0o7022) !== 0)
       throw new Error(
         `Unsafe task repository directory: ${prefix.slice(0, -1) || "."} (${info.uid}:${info.gid} ${(info.mode & 0o7777).toString(8)})`,
       );
@@ -213,17 +193,16 @@ function snapshotTree(directory: number, spool: RunnerSpool, destination: number
         const stat = fstatSync(source);
         if (stat.isDirectory()) {
           const path = `/proc/self/fd/${target}/${name}`;
-          mkdirSync(path, { mode: 0o750 });
+          mkdirSync(path, { mode: 0o700 });
           output = openDirectory(path);
-          fchownSync(output, spool.runnerUid, spool.agentGid);
-          fchmodSync(output, 0o750);
+          fchmodSync(output, 0o700);
           visit(source, output, `${relative}/`);
         } else {
           if (
             !stat.isFile() ||
             stat.nlink !== 1 ||
             stat.uid !== spool.runnerUid ||
-            !freshSourceModeSafe(stat, runnerGid)
+            (stat.mode & 0o7022) !== 0
           )
             throw new Error("Unsafe task repository file");
           total += stat.size;
@@ -233,8 +212,7 @@ function snapshotTree(directory: number, spool: RunnerSpool, destination: number
             constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
             0o600,
           );
-          fchownSync(output, spool.runnerUid, spool.agentGid);
-          fchmodSync(output, 0o640);
+          fchmodSync(output, 0o600);
           const chunk = Buffer.alloc(65_536);
           let offset = 0;
           while (offset < stat.size) {
@@ -308,8 +286,7 @@ function readInputContents(
         !info.isFile() ||
         info.nlink !== 1 ||
         info.uid !== spool.runnerUid ||
-        info.gid !== spool.agentGid ||
-        (info.mode & 0o7777) !== 0o640 ||
+        (info.mode & 0o7777) !== 0o600 ||
         info.size !== descriptor.sizeBytes
       )
         throw new Error("Unsafe runner input contents");
@@ -348,8 +325,7 @@ function readJob(fd: number, spool: RunnerSpool, executionId: string): RunnerJob
       !stat.isFile() ||
       stat.nlink !== 1 ||
       stat.uid !== spool.runnerUid ||
-      stat.gid !== spool.agentGid ||
-      (stat.mode & 0o7777) !== 0o640 ||
+      (stat.mode & 0o7777) !== 0o600 ||
       stat.size > 524_288
     )
       throw new Error("Unsafe runner job file");
@@ -420,8 +396,7 @@ function validateBundle(file: number, spool: RunnerSpool): void {
     !info.isFile() ||
     info.nlink !== 1 ||
     info.uid !== spool.runnerUid ||
-    info.gid !== spool.agentGid ||
-    (info.mode & 0o7777) !== 0o640 ||
+    (info.mode & 0o7777) !== 0o600 ||
     info.size === 0 ||
     info.size > 536_870_912
   )
@@ -514,7 +489,7 @@ export function publishRunnerHelperRepository(
       const child = `/proc/self/fd/${opened.at(-1)}/${name}`;
       let created = false;
       try {
-        mkdirSync(child, { mode: 0o750 });
+        mkdirSync(child, { mode: 0o700 });
         created = true;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
@@ -522,8 +497,7 @@ export function publishRunnerHelperRepository(
       const fd = openDirectory(child);
       opened.push(fd);
       if (created) {
-        fchownSync(fd, spool.runnerUid, spool.agentGid);
-        fchmodSync(fd, 0o750);
+        fchmodSync(fd, 0o700);
       }
       validateDirectory(fd, spool);
     }
@@ -534,10 +508,9 @@ export function publishRunnerHelperRepository(
     const source = openAbsoluteDirectory(input.snapshot);
     let target: number | undefined;
     try {
-      mkdirSync(`/proc/self/fd/${parent}/${staging}`, { mode: 0o750 });
+      mkdirSync(`/proc/self/fd/${parent}/${staging}`, { mode: 0o700 });
       target = openDirectory(`/proc/self/fd/${parent}/${staging}`);
-      fchownSync(target, spool.runnerUid, spool.agentGid);
-      fchmodSync(target, 0o750);
+      fchmodSync(target, 0o700);
       snapshotTree(source, spool, target);
       fsyncSync(target);
       renameSync(`/proc/self/fd/${parent}/${staging}`, `/proc/self/fd/${parent}/${input.commit}`);
@@ -574,8 +547,7 @@ export function runnerSessionBundlePath(
       !info.isFile() ||
       info.nlink !== 1 ||
       info.uid !== spool.runnerUid ||
-      info.gid !== spool.agentGid ||
-      (info.mode & 0o7777) !== 0o640 ||
+      (info.mode & 0o7777) !== 0o600 ||
       info.size > SESSION_BUNDLE_MAX_BYTES
     )
       throw new Error("Unsafe runner session bundle");
@@ -696,7 +668,6 @@ export function publishRunnerJob(
     staging = `/proc/self/fd/${root}/.${job.executionId}.${randomUUID()}`;
     mkdirSync(staging, { mode: 0o700 });
     directory = openDirectory(staging);
-    fchownSync(directory, spool.runnerUid, spool.agentGid);
     fchmodSync(directory, 0o700);
     const copy = (from: string, name: string, limit: number, validate: (fd: number) => void) => {
       const source = openBundleSource(from, spool, limit);
@@ -708,8 +679,7 @@ export function publishRunnerJob(
           0o600,
         );
         try {
-          fchownSync(bundle, spool.runnerUid, spool.agentGid);
-          fchmodSync(bundle, 0o640);
+          fchmodSync(bundle, 0o600);
           const chunk = Buffer.alloc(65_536);
           let total = 0;
           while (true) {
@@ -754,18 +724,8 @@ export function publishRunnerJob(
         0o600,
       );
       try {
-        fchownSync(fd, spool.runnerUid, spool.agentGid);
-        fchmodSync(fd, 0o640);
+        fchmodSync(fd, 0o600);
         writeFileSync(fd, blob.bytes);
-        if (secret) {
-          const folder = openDirectory(dirname(secretPath(job.executionId)));
-          try {
-            fchownSync(folder, spool.runnerUid, spool.agentGid);
-            fchmodSync(folder, 0o730);
-          } finally {
-            closeSync(folder);
-          }
-        }
         fsyncSync(fd);
       } finally {
         closeSync(fd);
@@ -774,18 +734,17 @@ export function publishRunnerJob(
     const file = openSync(
       `/proc/self/fd/${directory}/job.json`,
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-      0o640,
+      0o600,
     );
     try {
-      fchownSync(file, spool.runnerUid, spool.agentGid);
-      fchmodSync(file, 0o640);
+      fchmodSync(file, 0o600);
       writeFileSync(file, JSON.stringify(job));
       fsyncSync(file);
     } finally {
       closeSync(file);
     }
     fsyncSync(directory);
-    fchmodSync(directory, 0o750);
+    fchmodSync(directory, 0o700);
     validateDirectory(directory, spool);
     fsyncSync(directory);
     renameSync(staging, path);

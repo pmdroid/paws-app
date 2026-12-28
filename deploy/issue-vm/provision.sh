@@ -49,9 +49,9 @@ PAWS_RUNNER_DOCKER_ACCESS=grant apt-get -y -o Dpkg::Options::=--force-confdef -o
 
 homes=/var/lib/paws-agent/.paws-accounts
 uid=$(id -u paws-runner)
-gid=$(id -g paws-agent)
+gid=$(id -g paws-runner)
 mkdir -p "$homes"
-entry="tmpfs $homes tmpfs nosuid,nodev,size=256m,mode=0770,uid=$uid,gid=$gid 0 0"
+entry="tmpfs $homes tmpfs nosuid,nodev,size=256m,mode=0700,uid=$uid,gid=$gid 0 0"
 if ! grep -Fxq -- "$entry" /etc/fstab; then
   printf '%s\n' "$entry" >> /etc/fstab
 fi
@@ -103,8 +103,8 @@ install -m 0644 "$1" /etc/paws-issue-vm/image.env
 docker version >/dev/null
 kind version >/dev/null
 tries=0
-until runuser -u paws-agent -- docker --host unix:///run/paws-agent-docker/docker.sock info >/dev/null 2>&1; do
+until runuser -u paws-runner -- docker --host unix:///run/paws-agent-docker/docker.sock info >/dev/null 2>&1; do
   tries=$((tries + 1))
-  [ "$tries" -lt 30 ] || die "paws-agent could not reach its rootless Docker daemon"
+  [ "$tries" -lt 30 ] || die "paws-runner could not reach its rootless Docker daemon"
   sleep 1
 done

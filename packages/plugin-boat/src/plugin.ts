@@ -47,7 +47,7 @@ export const BOAT_PREPARE_COMMAND = [
   "printf '%s\\n' 'vm.overcommit_memory = 1' | sudo tee /etc/sysctl.d/90-paws-overcommit.conf >/dev/null",
   "sudo chmod 0644 /etc/sysctl.d/90-paws-overcommit.conf",
   "sudo sysctl -q -p /etc/sysctl.d/90-paws-overcommit.conf",
-  "if getent passwd paws-agent >/dev/null; then sudo mkdir -p /var/lib/paws-agent/.local/share && sudo chown paws-agent:paws-agent /var/lib/paws-agent/.local /var/lib/paws-agent/.local/share && sudo chmod 2770 /var/lib/paws-agent/.local /var/lib/paws-agent/.local/share; fi",
+  "if getent passwd paws-runner >/dev/null; then sudo install -d -m 0700 -o paws-runner -g paws-runner /var/lib/paws-agent/.local /var/lib/paws-agent/.local/share; fi",
 ].join(" && ");
 
 export type BoatVmBootstrap = Omit<
@@ -109,7 +109,7 @@ export const boatVmDefinition = definePlugin({
   },
   name: "boat",
   apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.1.0",
+  implementationVersion: "0.1.1",
   needs: [],
   settings: boatSettings,
 });

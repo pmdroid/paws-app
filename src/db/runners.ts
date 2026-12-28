@@ -42,7 +42,7 @@ import {
   undeliveredHelperStreakSteps,
   wakeRunnerSlotWaitsSteps,
 } from "./runner-capacity";
-import type { RunnerAgentUser, RunnerFilesystem } from "../runner-protocol";
+import type { RunnerFilesystem } from "../runner-protocol";
 import type { VmHostSettings } from "./vm-hosts";
 import { listSkillsSteps, runnerSkillStatesSteps, type RunnerSkillView } from "./skills";
 import { listRunnerRuntimesSteps, type RunnerRuntimeStatus } from "./runner-runtimes";
@@ -116,7 +116,6 @@ export type RunnerHostSample = {
   miseVersion?: string;
   strayProcesses?: RunnerStrayProcess[];
   filesystems?: RunnerFilesystem[];
-  agentUser?: RunnerAgentUser;
   healthFailure?: string | null;
 };
 
@@ -146,7 +145,6 @@ type RunnerOverview = RunnerRecord & {
   } | null;
   os: { id: string | null; version: string | null } | null;
   version: string | null;
-  agentUser: RunnerAgentUser | null;
   unhealthy: string | null;
   idle: boolean;
   helpersUndelivered: boolean;
@@ -261,7 +259,6 @@ export function* recordRunnerHostStatusSteps(
     miseVersion: sample.miseVersion ?? null,
     strayProcesses: sample.strayProcesses ? JSON.stringify(sample.strayProcesses) : null,
     filesystems: sample.filesystems ? JSON.stringify(sample.filesystems) : null,
-    agentUser: sample.agentUser ?? null,
     healthFailure: sample.healthFailure,
   };
   const {
@@ -409,7 +406,6 @@ export function* listRunnerOverviewSteps(
         osVersion: host.osVersion,
         runnerVersion: host.runnerVersion,
         strayProcesses: host.strayProcesses,
-        agentUser: sql<RunnerAgentUser | null>`${host.agentUser}`,
         healthFailure: host.healthFailure,
         reportedAt: host.reportedAt,
         lastSeenAt: runner.lastSeenAt,
@@ -482,7 +478,6 @@ export function* listRunnerOverviewSteps(
           ? null
           : { id: row.osId, version: row.osVersion },
       version: row.runnerVersion,
-      agentUser: row.agentUser,
       unhealthy: row.healthFailure,
       idle: row.busy === 0,
       helpersUndelivered: yield* undeliveredHelperStreakSteps(q, row.id, now, 3),

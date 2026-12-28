@@ -91,17 +91,15 @@ export async function startVm(input: {
 }) {
   const { id, root, failed } = input;
   const uid = process.getuid!();
-  const gid = process.getgid!();
   // Invariant: An issue VM keeps sign-ins in memory only, and the runner checks that.
   const memory = mkdtempSync("/dev/shm/paws-standalone-");
   const home = privateFolder(join(memory, "agent"));
-  const owners = { runnerUid: uid, agentGid: gid, agentUid: uid };
   const sample = createRunnerHostSampler({ workRoot: root });
   const daemon = openRunnerDaemon({
     root: privateFolder(join(root, "runner")),
     ...input.paws,
     sampleHost: () => ({ ...sample(), ...release }),
-    agentCredentials: runnerAgentCredentials(home, owners, true),
+    agentCredentials: runnerAgentCredentials(home, true),
     credentialStore: privateFolder(join(memory, "sign-ins")),
     memorySignIns: () => true,
   });
@@ -110,14 +108,12 @@ export async function startVm(input: {
   input.enrolled?.(paired.runnerId);
 
   const spool = {
-    root: privateFolder(join(root, "spool"), 0o750),
+    root: privateFolder(join(root, "spool"), 0o700),
     runnerUid: uid,
-    agentGid: gid,
   };
   const results = {
-    root: privateFolder(join(root, "results"), 0o770),
-    agentUid: uid,
-    resultsGid: gid,
+    root: privateFolder(join(root, "results"), 0o700),
+    runnerUid: uid,
   };
   const scripts = privateFolder(join(root, "scripts"));
   const workRoot = privateFolder(join(root, "work"));
@@ -158,8 +154,6 @@ export async function startVm(input: {
         outputDirectory: createRunnerResultDirectory(results, executionId),
         workRoot,
         home,
-        resultsGid: gid,
-        owners,
         checkpointIntervalMs: CHECKPOINT_EVERY_MS,
         signal: abort.signal,
         checkpointPublished(sequence) {

@@ -58,7 +58,6 @@ const runners = [
     hasRunWork: true,
     os,
     version,
-    agentUser: "paws-agent",
     idle: false,
     slots: { used: 1, total: 1 },
     metrics: metrics(12, [31, 8], [32, 19], [480, 312], 2.41),
