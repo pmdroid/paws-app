@@ -1,7 +1,7 @@
 import { requireAgentId } from "./agent-id";
 import { updateSettingSteps } from "./settings";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
-import { agentAuthFailureSteps } from "./agent-auth";
+import { agentAuthProblemSteps } from "./agent-auth";
 import { isWorkspaceKeySteps, recordWorkspaceKeyFailureSteps } from "./workspace-key-health";
 import { and, count, eq, gt, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
@@ -297,26 +297,28 @@ export function* bindingAccountHealthSteps(
       : { ...source, id: "", quotaScope: "account" as const };
   if (!binding) return [];
   const found: AccountHealth[] = [];
-  const failure = yield* agentAuthFailureSteps(q, binding.accountId);
-  if (failure)
+  const problem = yield* agentAuthProblemSteps(q, binding.accountId);
+  if (problem) {
+    const refused = problem.kind === "failure";
     found.push({
-      kind: "auth",
+      kind: refused ? "auth" : "provider",
       scope: "account",
       scopeId: binding.accountId,
       model: "",
       workspaceId: binding.workspaceId,
       agent: binding.agent,
-      state: "auth_required",
+      state: refused ? "auth_required" : "restricted",
       source: "login_check",
       sourceId: "control-plane-refresh",
       bindingId: binding.id,
       runnerId: binding.runnerId,
-      observedAt: failure.updatedAt,
-      updatedAt: failure.updatedAt,
+      observedAt: problem.updatedAt,
+      updatedAt: problem.updatedAt,
       resetsAt: null,
-      nextCheckAt: policy(q, binding)?.renewable ? (failure.retryAt ?? null) : null,
-      failures: failure.failures,
+      nextCheckAt: policy(q, binding)?.renewable ? problem.nextTryAt : null,
+      failures: problem.failures,
     });
+  }
   for (const kind of ["provider", "auth", "runner", "model", "quota"] as const) {
     if ((kind === "auth" || kind === "runner") && !binding.id) continue;
     if (kind === "model" && !model) continue;

@@ -317,6 +317,52 @@ test("refresh persists rotated tokens from a bound runner and health gates every
   await s.auth.tick();
   expect(await s.db.run((q) => centralAgentAccountsSteps(q, "workspace", "codex"))).toHaveLength(1);
 });
+test("an outage of the provider keeps the sign-in, and work waits only once its access ends", async () => {
+  const s = await setup();
+  const runner = {
+    id: "runner",
+    workspaceId: "workspace",
+    ownerUserId: "user",
+    name: "Runner",
+    status: "active" as const,
+    createdAt: s.now(),
+  };
+  await seed(s.db, (q) => q.orm.insert(q.t.runner).values(runner));
+  const holder = { workspaceId: "workspace", accountId: s.id, runnerId: "runner", now: s.now() };
+  const binding = await s.db.transaction((q) =>
+    bindAgentAccountSteps(q, { userId: "user", ...holder }),
+  );
+  await s.auth.device("workspace", s.id, true);
+  s.fake.approve();
+  s.advance(5000);
+  await s.auth.device("workspace", s.id, false);
+  const signedIn = await storedBlob(s);
+  const health = () => s.db.run((q) => bindingAccountHealthSteps(q, binding.id));
+  const state = async () => JSON.parse((await s.db.run((q) => readAgentAuthSteps(q, s.id)))!);
+
+  s.fake.failRefresh(503);
+  s.advance(3_000_000);
+  await s.auth.tick();
+  expect(await state()).toMatchObject({ health: "ok", failures: 1, retryAt: s.now() + 60_000 });
+  expect(await health()).toEqual([]);
+
+  s.advance(600_000);
+  await s.auth.tick();
+  const { retryAt } = await state();
+  const [waiting, ...others] = await health();
+  expect(others).toEqual([]);
+  expect(waiting).toMatchObject({ kind: "provider", state: "restricted" });
+  expect(waiting!.nextCheckAt).toBeGreaterThan(retryAt);
+  expect((await overview(s)).credential).not.toBeNull();
+  expect(await s.db.run((q) => centralAgentAccountsSteps(q, "workspace", "codex"))).toHaveLength(1);
+  expect(await storedBlob(s)).toMatchObject({ version: 1, blob: signedIn.blob });
+
+  s.fake.failRefresh(false);
+  s.advance(retryAt - s.now());
+  await s.auth.tick();
+  expect(await health()).toEqual([]);
+  expect(await state()).toMatchObject({ health: "ok", failures: 0, version: 2 });
+});
 test("a replaced in-flight device poll cannot report sign-in success", async () => {
   const s = await setup();
   const provider = createCodexProvider(s.fake.issuer, s.now);

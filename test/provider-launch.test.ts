@@ -315,7 +315,13 @@ test("provider commands require a dedicated current binding, frozen profile and 
                     expect(signal.aborted).toBe(false);
                     expect(id).toBe(account.id);
                     refreshes++;
-                    if (refused) return false;
+                    if (refused) {
+                      const state = { state: "signed-in", health: "auth-expired", version: 4 };
+                      await db.transaction((q) =>
+                        writeAgentAuthSteps(q, id, JSON.stringify({ ...state, failures: 1 })),
+                      );
+                      return false;
+                    }
                     if (failRefresh) throw Error("never-send");
                     await credential(3, now + 600_000);
                     return true;

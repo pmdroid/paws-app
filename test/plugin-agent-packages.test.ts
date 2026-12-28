@@ -3,6 +3,7 @@ import {
   createCodexProvider,
   createGoogleAiPlanProvider,
   createOpencodeProvider,
+  renewed,
 } from "./plugin-sources";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -12,7 +13,7 @@ import { agentAccessProfile } from "../src/acp";
 import { runnerSignIn } from "../src/agent-auth";
 import { fakeCodexOAuth, fakeGoogleOAuth, fakeOpencodeConsole } from "../src/agent-auth/fake";
 import { startInstalledPlugins } from "../src/plugin-packages";
-import { agentSignIn, type AgentProvider } from "../src/plugins";
+import { agentSignIn, type AgentCredential, type AgentProvider } from "../src/plugins";
 import { agentTarget } from "../src/runner-protocol";
 import { runAgentProviderContract } from "./agent-provider-contract";
 import { installPackagedPlugin, packagedPlugin } from "./packaged-plugin";
@@ -76,11 +77,11 @@ test("a device sign-in made with the bundled copy renews with the package, and b
         },
       ],
       expiresAt: 0,
-    } as Awaited<ReturnType<ReturnType<typeof device>["refresh"]>>;
+    } as AgentCredential;
     const stored = () => JSON.parse(Buffer.from(saved.files[0]!.data, "base64").toString()).tokens;
     const seen = [stored().refresh_token];
     for (const provider of [packaged, bundled, packaged]) {
-      saved = await device(provider).refresh(saved);
+      saved = await renewed(device(provider).refresh(saved));
       seen.push(stored().refresh_token);
       const files = device(provider).runnerFiles(saved);
       expect(files).toEqual(runnerSignIn([bundled], "codex", JSON.stringify(saved.files)).files);
@@ -109,7 +110,7 @@ test("an OpenCode device sign-in made with the bundled copy renews with the pack
     for (const provider of [...providers, providers[0]!]) {
       const method = agentSignIn(provider, "subscription", "device");
       if (method.kind !== "device") throw new Error("wrong sign-in");
-      const next = await method.refresh(saved);
+      const next = await renewed(method.refresh(saved));
       saved = { files: next.files.map((file) => ({ ...file })), expiresAt: next.expiresAt };
       seen.add(JSON.parse(atob(saved.files[0]!.data)).refresh);
       expect(method.runnerFiles(saved)).toEqual(
@@ -151,7 +152,7 @@ test("a Google AI plan sign-in made with the bundled copy renews with the packag
     if (result.state !== "signed-in") throw new Error(result.state);
     let saved = result.credential;
     for (const method of [installed!, bundled!, installed!]) {
-      saved = await method.refresh(saved);
+      saved = await renewed(method.refresh(saved));
       const files = installed!.runnerFiles(saved);
       expect(files).toEqual(bundled!.runnerFiles(saved));
       expect(JSON.stringify(files.map(({ data }) => atob(data)))).not.toContain("refresh-");

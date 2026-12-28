@@ -5,6 +5,7 @@ import {
   bindAgentAccount,
   bindWorkItemRepository,
   createAgentAccount,
+  insertIssueVmSteps,
   listAgentBindings,
   latestModelCatalogSteps,
   postgresDb,
@@ -272,6 +273,45 @@ export async function bindFixtureAccounts(db: Db, runnerId?: string, agent?: str
     }
     await reportFixtureBindings(db, row.workspaceId, row.runnerId, row.now);
   }
+}
+
+/* Why: Some tests share an issue VM's runner between items, which Paws never does. The runner gets the
+ * sign-ins that its VM's row names, so each such runner needs a row that names every agent.
+ */
+export async function shareIssueVmRunners(db: Db) {
+  await db.transaction(function* (q) {
+    const { runner, issueVm, workItem } = q.t;
+    const runners = yield* q.all(
+      q.orm.select().from(runner).where(eq(runner.isolation, "issue_vm")),
+    );
+    for (const { id: runnerId, workspaceId, ownerUserId } of runners) {
+      const own = q.orm.select().from(issueVm).where(eq(issueVm.runnerId, runnerId));
+      if ((yield* q.all(own)).length) continue;
+      const itemId = `vm-of-${runnerId}`;
+      // Why: Tests take the first item as their own, so this one is the newest.
+      yield* insertWorkItemSteps(q, itemId, 9_000_000_000_000);
+      yield* q.exec(
+        q.orm.update(workItem).set({ state: "cancelled" }).where(eq(workItem.id, itemId)),
+      );
+      const id = yield* insertIssueVmSteps(q, {
+        workspaceId,
+        itemId,
+        memberUserId: ownerUserId,
+        provider: "host",
+        spec: {
+          vcpus: 1,
+          memoryGb: 1,
+          diskGb: null,
+          packages: [],
+          probeProfiles: ["claude", "codex", "opencode"].map((agent) => ({ agent, model: null })),
+        },
+        now: 0,
+      });
+      yield* q.exec(
+        q.orm.update(issueVm).set({ runnerId, state: "deleted" }).where(eq(issueVm.id, id)),
+      );
+    }
+  });
 }
 
 export async function reportFixtureBindings(

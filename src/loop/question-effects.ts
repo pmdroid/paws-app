@@ -28,6 +28,7 @@ import {
   listCloseoutRecoveriesSteps,
   listWorkItemEventRowsSteps,
   markHandoffsCarriedSteps,
+  REVIEWER_MODEL_REASON,
   pendingAnswerHandoffsSteps,
   recordReviewRepliesSteps,
   saveCheckpointSteps,
@@ -65,12 +66,7 @@ import {
   RESET_FOREIGN_COMMITS,
 } from "./attribution-return";
 import { RECOVERY_BUDGET_REASON, recoveryRetryAgent } from "./recovery-budget";
-import {
-  AGENT_HUNG_REASON,
-  AGENT_HUNG_STOP,
-  MISSING_MODEL_REASON,
-  REVIEWER_MODEL_REASON,
-} from "./runner-wait";
+import { AGENT_HUNG_REASON, AGENT_HUNG_STOP, MISSING_MODEL_REASON } from "./runner-wait";
 import { recordVisualReviewOutcomeSteps, visualReviewHandoffSteps } from "./visual-review";
 import { replyListSection } from "./review-replies";
 import {

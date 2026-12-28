@@ -58,7 +58,10 @@ export type AgentSignIn =
   | AgentApiKeySignIn;
 
 export interface AgentRenewal {
-  refresh(credential: AgentCredential): Promise<AgentCredential>;
+  /* Invariant: "refused" only when the vendor says that this refresh token no longer works, because
+   * the person then has to sign in again. Any other failure throws, and Paws tries again later.
+   */
+  refresh(credential: AgentCredential): Promise<AgentCredential | Readonly<{ state: "refused" }>>;
   /* Invariant: The files a runner may have. They never contain the refresh token. */
   runnerFiles(credential: AgentCredential): readonly AgentCredentialFile[];
   revoke?(credential: AgentCredential): Promise<void>;

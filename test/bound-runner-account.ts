@@ -6,11 +6,13 @@ import {
   CURRENT_RUNNER_RELEASE,
   offerFixtureModels,
   seed,
+  shareIssueVmRunners,
 } from "./pglite-fixtures";
 import { answeredCandidate } from "./published-candidate";
-/* Why: Paws gives work only to issue VM runners, and enrollment marks a runner as one only through its VM row. */
+/* Why: Paws gives work only to issue VM runners. */
 export async function boundPlacementAccounts(db: database.Db) {
   await seed(db, (q) => q.orm.update(q.t.runner).set({ isolation: "issue_vm" }));
+  await shareIssueVmRunners(db);
   await bindFixtureAccounts(db);
   const rows = await db.run((q) => q.all(q.orm.select().from(q.t.runner)));
   for (const row of rows)

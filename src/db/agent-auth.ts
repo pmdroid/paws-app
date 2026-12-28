@@ -98,21 +98,35 @@ export function* listDeviceAgentAuthSteps(q: Q) {
   );
   return rows.map((row) => ({ id: row.key.slice(key("device:").length), value: row.value }));
 }
-export function* agentAuthFailureSteps(q: Q, id: string) {
+// Why: Paws looks for sign-ins to renew every minute. The next try is over by then.
+const RENEWAL_TRY_MS = 90_000;
+/* Invariant: "failure" is a sign-in that the provider refused, so a person signs in again. "outage"
+ * is one that the provider didn't renew and whose access ends before the next try. New work waits
+ * for that try, and nobody has to sign in again.
+ */
+export function* agentAuthProblemSteps(q: Q, id: string) {
   const credential = yield* agentCredentialCiphertextSteps(q, id);
   const raw = yield* readAgentAuthSteps(q, id);
-  if (!raw) return null;
+  if (!raw || !credential?.ciphertext) return null;
   const state = JSON.parse(raw) as {
+    state?: string;
     health?: string;
     version?: number;
+    expiresAt?: number;
     retryAt?: number;
     failures: number;
   };
-  return state.health === "auth-expired" &&
-    credential?.ciphertext &&
-    credential.version === state.version
-    ? { ...state, updatedAt: credential.updatedAt }
-    : null;
+  if (credential.version !== state.version) return null;
+  const { retryAt, failures, expiresAt = Infinity } = state;
+  const { updatedAt } = credential;
+  if (state.health === "auth-expired")
+    return { kind: "failure" as const, failures, updatedAt, nextTryAt: retryAt ?? null };
+  if (state.state !== "signed-in" || !failures || !retryAt || expiresAt > retryAt) return null;
+  return { kind: "outage" as const, failures, updatedAt, nextTryAt: retryAt + RENEWAL_TRY_MS };
+}
+export function* agentAuthFailureSteps(q: Q, id: string) {
+  const problem = yield* agentAuthProblemSteps(q, id);
+  return problem?.kind === "failure" ? problem : null;
 }
 export function* googleSignInAccountSteps(
   q: Q,

@@ -227,6 +227,7 @@ import {
   type FixRound,
   type RestartHandoff,
   answeredItemQuestionSteps,
+  REVIEWER_MODEL_REASON,
   itemQuestionStatusSteps,
   missingModelOptions,
   runnerRejectionsLine,
@@ -759,6 +760,7 @@ import {
   ownerHasRunnerSteps,
   placeAndReportIssueVmSteps,
   prepareIssueVm,
+  type AdmissionProfiles,
   type IssueVmPlacementState,
 } from "./issue-vm-placement";
 import { mergePublication, mergePull } from "./merge-host";
@@ -891,7 +893,6 @@ import {
   AGENT_HUNG_STOP,
   KEEP_WAITING,
   MOVE_TO_ANOTHER_RUNNER,
-  REVIEWER_MODEL_REASON,
   missingModelReason,
   applyModelAnswersSteps,
   reviewerModelAlternatives,
@@ -9755,7 +9756,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private tickProfilesSteps(): IssueVmPlacementState["admissionProfilesSteps"] {
-    const read = new Map<string, AgentProfiles>();
+    const read = new Map<string, AdmissionProfiles>();
     const admissionProfilesSteps = this.admissionProfilesSteps.bind(this);
     return function* (q, item, onBlocked) {
       const key = `${item.id}:${item.version}`;
@@ -9771,7 +9772,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     q: Q,
     item: WorkItemRecord,
     onBlocked?: (reason: string) => void,
-  ): Steps<AgentProfiles | undefined> {
+  ): Steps<AdmissionProfiles | undefined> {
     if (yield* itemAgentWaitSteps(q, item.id)) return undefined;
     const { recoveryAgent } = yield* pendingRestartHandoffSteps(q, item.id);
     const current = item.currentRunId ? yield* getRunSteps(q, item.currentRunId) : null;
@@ -9785,11 +9786,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         : this.repositoryAdmissions.get(item.id);
     if (item.state === "queued" && entry === undefined) return undefined;
     let profiles = saved && { ...saved.profiles };
+    let refusedRoute: AgentProfile | undefined;
     if (!profiles || saved?.routeExceeded?.runId === current?.id) {
       const selection = yield* this.selectRunProfileSteps(q, item.id, entry?.file, {
         previous: saved ?? undefined,
         binding: entry?.repository ?? undefined,
         placing: true,
+        onRouteRefused: (implementer) => (refusedRoute = implementer),
       });
       if (typeof selection === "string") {
         onBlocked?.(selection);
@@ -9805,7 +9808,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       onBlocked?.(blocked);
       return undefined;
     }
-    return resolved;
+    return refusedRoute ? { ...resolved, refusedRoute } : resolved;
   }
 
   private async noteRunnerSetup(
@@ -10113,7 +10116,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     q: Q,
     itemId: string,
     repository: RepositoryConfig | undefined,
-    { previous, binding, placing, refusals }: ProfileChoice,
+    { previous, binding, placing, refusals, onRouteRefused }: ProfileChoice,
   ): Steps<ProfileSnapshot | string> {
     refusals?.splice(0);
     const agent = yield* itemAgentSteps(q, itemId);
@@ -10161,6 +10164,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           : "no usable agent account";
         if (typeof checked === "string") {
           route = { none: checked };
+          onRouteRefused?.(profile);
           thoughts.push(
             `\`.agents/paws.yaml\` routing rule ${rule.name} asks for implementer ${profileDescription(profile)}; ${checked}. Using ${profileDescription(unrouted)}.`,
           );
@@ -13647,6 +13651,7 @@ type ProfileChoice = {
   binding?: RepositoryBinding;
   placing?: boolean;
   refusals?: string[];
+  onRouteRefused?: (implementer: AgentProfile) => void;
 };
 
 function feedbackWaitOf(wait: CommentWait): PullFeedbackWait {

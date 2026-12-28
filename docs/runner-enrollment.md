@@ -12,9 +12,12 @@ Paws uses a VM host to run microVMs for individual issues. Without KVM, use [clo
 
 Each issue has a VM of its own, and that VM is what separates one agent from another. Inside it, no second user account protects the runner from the agent:
 
-- An agent can read what its runner holds during that turn: the VM's token, the sign-in of the account it works with, and the reviewer's sign-in when both work on that VM.
-- It can also change its own results, which it can already do through the checks.
-- It can't reach another issue, write to a repository or keep access after the VM is deleted.
+- An agent can read the VM's token. With it, it can ask Paws at any time during the issue for the sign-ins that Paws gives this VM: those of the agents that implement and review the issue. When whoever pays for the issue has several accounts for such an agent, that is each of them. If a routing rule names an agent that isn't ready, Paws also checks that agent on the VM, with its sign-ins.
+- Paws doesn't give the VM sign-ins of other agents.
+- A Codex, OpenCode or Google sign-in is on the VM only as an access token that ends by itself, usually within hours. Paws keeps the part that renews it. An API key and a Claude setup token are on the VM as they are.
+- An agent can also change its own results, which it can already do through the checks.
+- It can't reach another issue or write to a repository.
+- When Paws deletes the VM, the VM's token stops working. A sign-in that an agent copied doesn't: an access token works until it ends, and an API key or a Claude setup token works until you revoke it at the provider.
 
 An agent isn't root. It can start and stop turns on its own VM, and no other system service. A VM host runs no agents, so its token and its KVM access stay out of their reach.
 

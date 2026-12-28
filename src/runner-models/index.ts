@@ -8,6 +8,7 @@ import {
   workAccountPolicySteps,
   agentModelSourcesSteps,
   availableRunnerIdentitySteps,
+  issueVmItemAgentsSteps,
   issueVmModelTargetsSteps,
   queuedModelWaitsSteps,
   runnerCapacityWait,
@@ -258,8 +259,12 @@ export function createRunnerModels(
         if (probe) for (const id of probe.runnerIds) add(id, [{ agent: probe.agent, model: null }]);
       }
     const ranked: Array<{ source: Source; lastAt: number; priority: number }> = [];
+    const itemAgents = new Map<string, ReadonlySet<string> | null>();
     for (const source of yield* agentModelSourcesSteps(q, now(), undefined, runnerId)) {
       if (!isImplementer(source.agent)) continue;
+      if (!itemAgents.has(source.runnerId))
+        itemAgents.set(source.runnerId, yield* issueVmItemAgentsSteps(q, source.runnerId));
+      if (!(itemAgents.get(source.runnerId)?.has(source.agent) ?? true)) continue;
       const priority = Number(
         needs.get(source.runnerId)?.some(({ agent }) => agent === source.agent) ?? false,
       );
