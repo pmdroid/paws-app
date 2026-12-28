@@ -9776,33 +9776,36 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (this.shuttingDown || this.repositoryReads.has(item.id) || this.repositoryReads.size >= 4)
         return;
       this.repositoryReads.add(item.id);
-      const pass = this.readRepositoryAdmission(item).then(
-        () => {
-          this.repositoryReads.delete(item.id);
-          if (!this.shuttingDown)
-            return this.dispatch().catch((error: unknown) =>
-              journalCaught(
-                error,
-                "orchestrator.repositoryAdmission.dispatch",
-                item.id,
-                undefined,
-                this.options.journal,
-              ),
+      const pass: Promise<void> = this.readRepositoryAdmission(item)
+        .then(
+          () => {
+            this.repositoryReads.delete(item.id);
+            if (!this.shuttingDown)
+              return this.dispatch().catch((error: unknown) =>
+                journalCaught(
+                  error,
+                  "orchestrator.repositoryAdmission.dispatch",
+                  item.id,
+                  undefined,
+                  this.options.journal,
+                ),
+              );
+          },
+          (error: unknown) => {
+            this.repositoryReads.delete(item.id);
+            journalCaught(
+              error,
+              "orchestrator.readRepositoryAdmission",
+              item.id,
+              undefined,
+              this.options.journal,
             );
-        },
-        (error: unknown) => {
-          this.repositoryReads.delete(item.id);
-          journalCaught(
-            error,
-            "orchestrator.readRepositoryAdmission",
-            item.id,
-            undefined,
-            this.options.journal,
-          );
-        },
-      );
+          },
+        )
+        .finally(() => {
+          this.repositoryPasses.delete(pass);
+        });
       this.repositoryPasses.add(pass);
-      void pass.finally(() => this.repositoryPasses.delete(pass));
     });
     return current;
   }
