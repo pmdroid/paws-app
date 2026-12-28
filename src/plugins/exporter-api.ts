@@ -1,4 +1,4 @@
-import type { PluginDefinition } from "./api";
+import type { PluginActions, PluginDefinition } from "./api";
 
 export type CostTable = "agent_usage" | "infra_cost";
 export type CostColumn = Readonly<{
@@ -99,4 +99,5 @@ export type Exporter = Readonly<{
     open(options: MonitoringOptions): Promise<MonitoringHandle>;
     check(connection: MonitoringConnection): Promise<MonitoringResult>;
   }>;
-}>;
+}> &
+  Partial<PluginActions>;

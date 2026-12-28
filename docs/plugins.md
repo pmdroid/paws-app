@@ -187,15 +187,46 @@ export type Settings = z.output<typeof values>;
 ```
 
 - Every setting, choice and secret needs a `title`. A `description` is shown as help.
-- `scope` is `installation` or `workspace`. A single setting can have its own `scope` in `.meta()`. `repoOverride: true` lets a repository set a workspace setting in `.agents/paws.yaml`.
+- `scope` is `installation` or `workspace`. A single setting can have its own `scope` in `.meta()`, also `member` or `repository`: each person or each repository then has a value of its own. With `workspaceDefault: true` an admin sets a value that counts for everyone without one. `repoOverride: true` lets a repository set a workspace setting in `.agents/paws.yaml`.
 - `.default()` counts for a setting itself. Inside a list or a group, your plugin gets only what was saved.
 - For a list without doubles, add `uniqueItems: true` to its `.meta()`.
-- A secret is a plain `z.string()`. Paws saves it under its name and `credentialKind`, so keep both when you update the plugin.
+- A secret is a plain `z.string()`. Paws saves it under its name and `credentialKind`, so keep both when you update the plugin. For a key with several lines add `input: "text"` to its `.meta()`, for a file `input: "file"`.
 - A check uses `configSchema: optionsSchema(z.strictObject({ … }))` instead, for the options that it gets from the Closeout policy.
 
 `paws plugin build` writes the settings into the package's manifest, so the page also shows them while the plugin doesn't run. Build the plugin again after you change them.
 
 Paws can't use the parts of Zod that run code or change a value, such as `.refine()`, `.transform()`, `.trim()`, `.catch()` and `z.coerce`, nor formats like `z.url()`. `paws plugin build` and `paws plugin check` stop at one and name the setting. Use `.regex()`, or check the value in your plugin.
+
+### Add buttons, presets and links
+
+`pluginSettings()` also takes these parts of the page. Name each site that they open in the definition's `hosts`:
+
+```ts
+export const definition = definePlugin({
+  // …
+  hosts: ["app.acme.example"],
+  settings: pluginSettings({
+    schemaVersion: 1,
+    scope: "workspace",
+    values,
+    secrets,
+    actions: [
+      { id: "test", label: "Test connection", kind: "check" },
+      { id: "link", label: "Link your account", kind: "connect", scope: "member" },
+    ],
+    presets: [{ id: "quiet", label: "Quiet", values: { onDone: "close" } }],
+    links: [{ label: "Open Acme", url: "https://app.acme.example/settings" }],
+    copy: [{ id: "webhook-url", label: "Webhook address" }],
+  }),
+});
+```
+
+- Your plugin's `runAction(id, context)` answers a button with `{ kind: "status", state, facts }`, `{ kind: "message", text }` or, for a `connect` button, `{ kind: "open", url }`. The context has the values and secrets of the form, also those that aren't saved yet, so don't keep them.
+- Paws stops waiting after 20 seconds. End your work when `context.signal` does.
+- A button is for admins. `adminOnly: false` shows it to members too. A button with `scope: "member"` acts for the person who presses it, whose ID is `context.memberId`. `confirm` is a question to answer first.
+- With `when: "connected"` or `when: "disconnected"` a button shows only in that state. Your plugin says which one it is in `settingsStatus(context)`, and may add facts to show. The page waits for it, so read only what is saved.
+- A preset fills the form. Nothing is saved until an admin selects **Save**.
+- `hosts` has exact names, without `*`. A link needs `https`, and so does the page that a `connect` button opens.
 
 ### Name the program of a coding agent
 

@@ -9,7 +9,7 @@ import {
 } from "../db";
 import { networkSchema, addressesOf, registerNetwork } from "../network";
 import { readPluginSettingsSteps } from "../plugin-settings";
-import type { NetworkPlugin, NetworkPluginHost } from "../plugins";
+import { runSettingsOf, type NetworkPlugin, type NetworkPluginHost } from "../plugins";
 import { bindingName } from "./plugin-administration";
 
 export function createNetworkHost(store: Db, paths: { home: string; secretsDir: string }) {
@@ -32,7 +32,7 @@ export function createNetworkHost(store: Db, paths: { home: string; secretsDir: 
       const { values } = await store.run((q) =>
         readPluginSettingsSteps(q, { definition: plugin, workspaceId: null }),
       );
-      return { ...plugin.settings?.defaults, ...values };
+      return { ...runSettingsOf(plugin)?.defaults, ...values };
     },
   });
   async function activate(

@@ -4,6 +4,7 @@ import type {
   IssueWebhookRequest,
   IssueWebhookResult,
   JsonValue,
+  PluginActions,
   PluginDefinition,
 } from "./api";
 
@@ -55,7 +56,7 @@ export type CodeHostContext = Readonly<{
 /* Security: Paws checked the sign-in, the admin role and the origin before it calls the plugin. */
 export type HostAdmin = Readonly<{ userId: string; workspaceId: string }>;
 
-export interface CodeHostPlugin {
+export interface CodeHostPlugin extends Partial<PluginActions> {
   definition: PluginDefinition & Readonly<{ kind: "code-host" }>;
   label: string;
   /* Invariant: Null means that the address isn't one of the host's own setup pages or callbacks. */

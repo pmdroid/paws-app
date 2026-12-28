@@ -1,4 +1,5 @@
 import type {
+  PluginActions,
   PluginDefinition,
   PluginSettingsDeclaration,
   VmAdapter,
@@ -43,7 +44,7 @@ export type VmPluginSetup = Readonly<{
   ): Promise<string | null>;
 }>;
 
-export interface VmProviderPlugin {
+export interface VmProviderPlugin extends Partial<PluginActions> {
   setup?: VmPluginSetup;
   snapshots?: VmSnapshots;
   // Invariant: Only first-boot plugins may set this. Read before a create, its paid request and its power-on. False stops new VMs, never the cleanup of existing ones.

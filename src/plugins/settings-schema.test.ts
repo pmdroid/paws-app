@@ -104,12 +104,33 @@ test("a Zod form becomes the plain declaration that Paws reads", () => {
     expect(accepts(wrong), JSON.stringify(wrong)).toBe(false);
 });
 
-test("a scope that Paws has no page for yet reaches Paws, which refuses it as before", () => {
+test("a member scope with a default of the workspace reaches Paws, which takes it", () => {
   const settings = one(z.string().meta({ ...named, scope: "member", workspaceDefault: true }));
   expect(settings.fields as unknown).toEqual([
     { id: "sample", label: "Named", scope: "member", workspaceDefault: true },
   ]);
-  expect(() => registry(settings)).toThrow("has invalid settings");
+  expect(() => registry(settings)).not.toThrow();
+});
+
+test("a secret says how it is entered, and the other parts of the page stay as given", () => {
+  const parts = {
+    actions: [{ id: "test", label: "Test", kind: "check" }],
+    presets: [{ id: "one", label: "One", values: {} }],
+    links: [{ label: "Open", url: "https://sample.example/" }],
+    copy: [{ id: "webhook-url", label: "Webhook address" }],
+  } as const;
+  const page = (input: string) =>
+    pluginSettings({
+      schemaVersion: 1,
+      scope: "workspace",
+      values: z.strictObject({}),
+      secrets: z.strictObject({
+        key: z.string().meta({ ...named, credentialKind: "pem", input }),
+      }),
+      ...parts,
+    });
+  expect(page("text")).toMatchObject({ ...parts, secrets: [{ id: "key", input: "text" }] });
+  expect(() => page("voice")).toThrow('a secret has no input "voice"');
 });
 
 test("the options of a check keep their defaults in the schema", () => {

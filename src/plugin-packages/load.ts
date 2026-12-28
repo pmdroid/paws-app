@@ -50,7 +50,10 @@ export type LoadedPlugin =
   | StagePlugin<StageNeed>
   | Exporter;
 
-type PluginSummary = Pick<PluginDefinition, "kind" | "name" | "apiVersion" | "needs" | "tools"> & {
+type PluginSummary = Pick<
+  PluginDefinition,
+  "kind" | "name" | "apiVersion" | "needs" | "tools" | "hosts"
+> & {
   implementationVersion: string;
 };
 
@@ -123,6 +126,13 @@ export async function startPlugin(
     ),
     ...(tracker ? [] : FIELDS[definition.kind]).filter((name) => members[name] == null),
   ];
+  if (
+    (definition.settings?.actions?.length || members.runAction !== undefined) &&
+    typeof members.runAction !== "function"
+  )
+    missing.push("runAction");
+  if (members.settingsStatus !== undefined && typeof members.settingsStatus !== "function")
+    missing.push("settingsStatus");
   if (definition.kind === "network") {
     for (const key of ["check", "forgetMachine", "preview", "acceptsSecret"])
       if (members[key] !== undefined && typeof members[key] !== "function") missing.push(key);
@@ -172,7 +182,7 @@ export async function startPlugin(
   return plugin as LoadedPlugin;
 }
 
-function sameNeeds(left: readonly string[], right: readonly string[]) {
+function sameNames(left: readonly string[], right: readonly string[]) {
   return JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
 }
 
@@ -186,8 +196,9 @@ export function definitionProblem(
     definition.name !== manifest.id && "ID",
     definition.apiVersion !== manifest.apiVersion && "API version",
     definition.implementationVersion !== manifest.version && "version",
-    !sameNeeds(definition.needs, manifest.needs) && "needs",
+    !sameNames(definition.needs, manifest.needs) && "needs",
     !Bun.deepEquals(definition.tools ?? [], manifest.tools ?? []) && "tools",
+    !sameNames(definition.hosts ?? [], manifest.hosts ?? []) && "hosts",
   ].filter((name) => name !== false);
   return wrong.length ? `The plugin's code and its manifest differ in: ${wrong.join(", ")}.` : null;
 }

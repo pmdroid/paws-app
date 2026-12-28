@@ -35,9 +35,48 @@ export function settingNames(
   return Object.keys((settings?.schema.properties ?? {}) as Readonly<Record<string, JsonValue>>);
 }
 
-/* Why: A setting without a field of its own has the scope of the whole declaration. */
+/* Why: Values are saved for the whole installation or for a workspace. A default that a workspace sets for its people or repositories is a value of the workspace. */
 export function settingScope(settings: PluginSettingsDeclaration, key: string) {
-  return settings.fields?.find(({ id }) => id === key)?.scope ?? settings.scope;
+  const own = settings.fields?.find(({ id }) => id === key)?.scope ?? settings.scope;
+  return own === "installation" ? own : "workspace";
+}
+
+export type SettingsPart = "workspace" | "member" | "repository";
+
+/* Invariant: What one form holds: the workspace's own settings with the defaults it sets for others, or what one person or one repository sets. Runs get only the workspace's part. */
+export function settingsPart(
+  settings: PluginSettingsDeclaration,
+  part: SettingsPart,
+): PluginSettingsDeclaration {
+  const fields = new Map(settings.fields?.map((field) => [field.id, field]));
+  const others = (key: string) => {
+    const scope = fields.get(key)?.scope;
+    return scope === "member" || scope === "repository" ? scope : null;
+  };
+  const names = settingNames(settings);
+  const kept = names.filter((key) => {
+    const other = others(key);
+    return part === "workspace"
+      ? !other || fields.get(key)?.workspaceDefault === true
+      : other === part;
+  });
+  if (part === "workspace" && !names.some(others)) return settings;
+  const pick = (values: Readonly<Record<string, JsonValue>> = {}) =>
+    Object.fromEntries(Object.entries(values).filter(([key]) => kept.includes(key)));
+  // Why: A workspace may leave out the default for its people.
+  const needed = (key: string) => kept.includes(key) && !(part === "workspace" && others(key));
+  const { properties, required, ...schema } = settings.schema;
+  return {
+    ...settings,
+    schema: {
+      ...schema,
+      properties: pick(properties as Readonly<Record<string, JsonValue>>),
+      ...(required ? { required: (required as readonly string[]).filter(needed) } : {}),
+    },
+    defaults: pick(settings.defaults),
+    repoOverrideKeys: settings.repoOverrideKeys?.filter((key) => kept.includes(key)),
+    fields: settings.fields?.filter(({ id }) => kept.includes(id)),
+  };
 }
 
 /* Why: Every run freezes these settings. A VM provider reads its own when Paws makes a VM, so freezing them too would only stop running work when the provider is updated. */
@@ -47,7 +86,8 @@ export function runSettingsOf({
 }: PluginDefinition): PluginSettingsDeclaration | null {
   if (!settings) return null;
 
-  if (kind !== "vm-provider") return settings;
+  const own = settingsPart(settings, "workspace");
+  if (kind !== "vm-provider") return own;
   if (!settings.repoOverrideKeys?.length) return null;
-  return { ...settings, secrets: settings.secrets?.filter(({ id }) => id !== VM_KEY_SLOT) };
+  return { ...own, secrets: settings.secrets?.filter(({ id }) => id !== VM_KEY_SLOT) };
 }

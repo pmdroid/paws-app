@@ -206,6 +206,27 @@ export default () => ({ costs: { extension: "csv", export() {} }, definition: { 
     });
   });
 
+  test("the manifest names the sites that a plugin may open, and hides none", async () => {
+    const folder = sample();
+    const source = (hosts: string[], rest = "") =>
+      writeFileSync(
+        join(folder, "src/index.ts"),
+        `export default () => ({ costs: { extension: "csv", export() {} }${rest}, definition: { kind: "exporter", name: "colors", apiVersion: 1, implementationVersion: "1.2.0", needs: [], hosts: ${JSON.stringify(hosts)}, settings: { schemaVersion: 1, scope: "workspace", schema: { type: "object", properties: {} }, actions: [{ id: "test", label: "Test", kind: "check" }] } } });`,
+      );
+    source(["app.sample.example"]);
+    expect((await paws("build", folder)).text).toContain("runAction");
+    source(["app.sample.example"], ", async runAction() {}");
+    expect(await paws("build", folder)).toMatchObject({ code: 0 });
+    expect(JSON.parse(read(folder, "dist/paws-plugin.json"))).toMatchObject({
+      hosts: ["app.sample.example"],
+    });
+    edit(folder, "dist/paws-plugin.json", (manifest) => delete manifest.hosts);
+    expect(await paws("check", folder)).toEqual({
+      code: 1,
+      text: "The plugin's code and its manifest differ in: hosts.",
+    });
+  });
+
   test("the build refuses a wrong version, a reserved ID and an incomplete plugin", async () => {
     const version = sample();
     edit(version, "package.json", (value) => (value.version = "2.0.0"));

@@ -12,6 +12,7 @@ import { journal } from "../journal";
 import { pluginIdOf, readPluginSettingsSteps } from "../plugin-settings";
 import {
   createPluginRegistry,
+  runSettingsOf,
   type AgentToolDefinition,
   type ExtensionContext,
   type SecretsProvider,
@@ -69,7 +70,7 @@ export function createExtensions(store: Db, dir: string, plugins: readonly Exten
       const state = yield* workspacePluginSwitchesSteps(q, workspaceId);
       if (state.off.includes(id)) return null;
       const row = yield* readPluginSettingsSteps(q, { workspaceId, definition: p.definition });
-      const values = { ...p.definition.settings?.defaults, ...row.values };
+      const values = { ...runSettingsOf(p.definition)?.defaults, ...row.values };
       return row.revision && registry.validateConfig(id, values) ? values : null;
     });
   }

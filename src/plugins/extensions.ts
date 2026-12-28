@@ -1,4 +1,5 @@
 import type {
+  PluginActions,
   PluginDefinition,
   JsonValue,
   IssueWebhookRequest,
@@ -32,7 +33,7 @@ export type ExtensionCheck = Readonly<{
   detail?: string;
   warn?: boolean;
 }>;
-export interface SecretsProvider {
+export interface SecretsProvider extends Partial<PluginActions> {
   readonly definition: PluginDefinition & { kind: "secrets-provider" };
   resolve(context: ExtensionContext, request: SecretRequest): Promise<SecretResolution>;
   check?(context: ExtensionContext): Promise<readonly ExtensionCheck[]>;
@@ -50,7 +51,7 @@ export type AgentToolCall = Readonly<{
   repository: string;
   role: "implementer" | "reviewer";
 }>;
-export interface AgentToolPlugin {
+export interface AgentToolPlugin extends Partial<PluginActions> {
   readonly definition: PluginDefinition & { kind: "agent-tool" };
   tools(
     context: ExtensionContext,
@@ -75,7 +76,7 @@ export type WorkSignal = Readonly<{
 export type EventWebhookResult =
   | Extract<IssueWebhookResult, { verified: false }>
   | { verified: true; deliveryId: string | null; signals: readonly WorkSignal[] };
-export interface EventSource {
+export interface EventSource extends Partial<PluginActions> {
   readonly definition: PluginDefinition & { kind: "event-source" };
   webhook?(context: ExtensionContext, request: IssueWebhookRequest): Promise<EventWebhookResult>;
   poll?(
