@@ -223,7 +223,14 @@ test("the three installed packages start with Paws", async () => {
     });
     for (const agent of ["claude", "codex", "opencode"])
       expect(started.starts.get(`@pmdroid/paws-plugin-${agent}`)).toEqual([
-        { version: "1.1.0", sha256: expect.any(String), problem: null },
+        {
+          version: "1.1.0",
+          sha256: expect.any(String),
+          problem: null,
+          kind: "agent-provider",
+          pluginId: agent,
+          label: expect.any(String),
+        },
       ]);
     expect(started.agentProviders.map(({ definition }) => definition.name).sort()).toEqual([
       "claude",

@@ -59,6 +59,8 @@ export type PluginAdministration = {
       values: Values,
     ): Promise<{ revision: number }>;
   };
+  // Why: The Prerequisites page keeps check results for a while; a save makes them old.
+  saved?: (pluginId: string) => void;
   checks?: ReadonlyMap<
     string,
     (
@@ -349,6 +351,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       if (id === "agent-tool:mcp")
         await plugins.checks?.get(id)?.(workspaceId, AbortSignal.timeout(20000), new Map());
       if (id.startsWith("network:")) await store.run((q) => deleteVmProviderCheckSteps(q, id));
+      plugins.saved?.(id);
       await audit("Updated settings of " + id);
       return json({ saved: true, revision });
     }

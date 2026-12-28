@@ -178,6 +178,8 @@ const USER_QUERY = `query PawsSourceUser($id: String!) { user(id: $id) { id name
 const FIX = {
   client: "Save the Linear OAuth client ID and secret in Integrations.",
   linear: "Disconnect Linear on the Integrations page and connect it again.",
+  scopes:
+    "Disconnect Linear on the Integrations page and connect it again, and accept every permission Linear asks for.",
   team: "Check the Linear team setting, LINEAR_TEAM or LINEAR_TEAM_ID, or clear them to poll every team.",
   webhook: "Save the Linear webhook signing secret in Integrations.",
   delivery:
@@ -213,6 +215,33 @@ function tokenOf(text: string | null): StoredToken | null {
   } catch {
     return null;
   }
+}
+
+/* Why: Paws asks for these scopes when it connects. A token without one of them fails later, on
+ * the first issue that needs it, so the check names the missing scope now.
+ */
+function scopeRow(token: Pick<StoredLinearToken, "scope"> | null): IssueProviderHealthRow | null {
+  if (token === null) return null;
+  const wanted = LINEAR_APP_SCOPES.split(",");
+  if (token.scope === null)
+    return {
+      id: "linear-scopes",
+      label: "linear-scopes",
+      ok: true,
+      level: "note",
+      detail: "Linear didn't say which scopes it granted",
+    };
+  const granted = new Set(token.scope.split(/[\s,]+/).filter(Boolean));
+  const missing = wanted.filter((scope) => !granted.has(scope));
+  return missing.length === 0
+    ? { id: "linear-scopes", label: "linear-scopes", ok: true, detail: wanted.join(", ") }
+    : {
+        id: "linear-scopes",
+        label: "linear-scopes",
+        ok: false,
+        detail: `the token lacks ${missing.join(", ")}`,
+        fix: FIX.scopes,
+      };
 }
 
 function installationOf(value: JsonValue | null): Installation | null {
@@ -516,6 +545,10 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
       } catch (error) {
         rows.push(row("linear", false, messageOf(error), FIX.linear));
       }
+    if (link.connected) {
+      const scopes = scopeRow(tokenOf(await context.state.secret(TOKEN)));
+      if (scopes) rows.push(scopes);
+    }
     const installation = installationOf(await context.state.get(INSTALLATION));
     rows.push(
       installation === null

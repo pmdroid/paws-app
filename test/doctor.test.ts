@@ -370,7 +370,7 @@ test("missing App credentials are one actionable line that names the GitHub App 
   expect(text).not.toContain("login github");
 });
 
-test("Doctor shows the code host's own rows, and names the plugin that is missing without one", () => {
+test("Doctor shows the code host's own rows, and without one only says that chosen repositories wait", () => {
   const ready = probe(true);
   const broken = { name: "github-app-push", ok: false, detail: "no push access", fix: "Allow it." };
   ready.facts = { ...ready.facts, codeHost: [broken] };
@@ -382,16 +382,19 @@ test("Doctor shows the code host's own rows, and names the plugin that is missin
     githubDoctor: { appId: null, privateKeyReadable: false },
   };
   const checks = doctorChecks(ready);
-  expect(checks.every((item) => item.ok)).toBe(true);
-  expect(checks.filter((item) => item.name.startsWith("github"))).toEqual([
+  expect(checks.filter((item) => item.name.startsWith("github"))).toEqual([]);
+  expect(checks.filter((item) => !item.ok)).toEqual([
     {
-      name: "github",
-      ok: true,
-      note: true,
+      name: "code-host",
+      ok: false,
       detail:
-        "the GitHub plugin (@pmdroid/paws-plugin-github) isn't running, so work on repositories waits; install or update it and restart Paws",
+        "no code host plugin is running, so work on these repositories waits; install or update the GitHub plugin (@pmdroid/paws-plugin-github) and restart Paws",
+      fix: "Install the GitHub plugin under Workspace › Plugins, then restart Paws.",
     },
   ]);
+
+  ready.facts = { ...ready.facts, repos: [] };
+  expect(doctorChecks(ready).map((item) => item.name)).not.toContain("code-host");
 });
 
 test("doctor notes when deploy lag can't be checked", () => {
@@ -401,7 +404,7 @@ test("doctor notes when deploy lag can't be checked", () => {
     doctorChecks(probe(true), { deployLagUnavailable: unavailable }).filter(
       (check) => check.name === "deploy-lag",
     ),
-  ).toEqual([{ name: "deploy-lag", ok: true, detail, note: true }]);
+  ).toEqual([{ name: "deploy-lag", ok: true, detail, note: true, owner: "code-host" }]);
   expect(doctorChecks(probe(true)).some((check) => check.name === "deploy-lag")).toBe(false);
 });
 

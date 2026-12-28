@@ -119,7 +119,7 @@ test("malformed Hetzner operator config stops only the Hetzner plugin", async ()
     await installHetzner(env.PAWS_HOME);
     const paws = await startPaws({ ...env, PAWS_HETZNER_ISSUE_VM: "not JSON" });
     try {
-      const check = await doctor(paws.server, "Plugin @pmdroid/paws-plugin-hetzner");
+      const check = await doctor(paws.server, "plugin:vm-provider:hetzner");
       expect(check).toMatchObject({ ok: false });
       expect(check?.detail).toContain("failed to start");
       expect(await vmCatalogue(paws.server)).toMatchObject({ plugins: [] });

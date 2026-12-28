@@ -41,7 +41,7 @@ Paws keeps App credentials and temporary authorization tokens on the server. Int
 
 ## Check the setup
 
-Workspace › Integrations shows the prerequisite checks under Prerequisites. These are the GitHub checks:
+Workspace › Integrations shows the prerequisite checks under Prerequisites. These are the GitHub checks, in the GitHub plugin's section. Without the GitHub plugin they don't show, and a chosen repository fails `code-host` instead:
 
 | Check                     | Passes when                                                                 |
 | ------------------------- | --------------------------------------------------------------------------- |
@@ -51,6 +51,7 @@ Workspace › Integrations shows the prerequisite checks under Prerequisites. Th
 | `github-rate`             | The installation has at least 100 core REST calls left.                     |
 | `github-app-events`       | The App subscribes to every webhook event Paws acts on, including comments. |
 | `github-webhook`          | A signed GitHub webhook delivery has arrived. Shown once one is expected.   |
+| `deploy-lag`              | A note when Paws can't compare the running version with `main`.             |
 
 Each failing check prints one fix.
 

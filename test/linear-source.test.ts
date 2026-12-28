@@ -60,6 +60,7 @@ type FakeLinear = {
   issueSessions: Record<string, unknown>[];
   refused: Set<string>;
   refreshStatus: number;
+  grantedScope: string;
 };
 
 function fakeLinear(childTeamAccess?: string): FakeLinear {
@@ -74,6 +75,7 @@ function fakeLinear(childTeamAccess?: string): FakeLinear {
     revoked: [],
     refused: new Set(),
     refreshStatus: 200,
+    grantedScope: "read write app:assignable app:mentionable",
     fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       const headers = new Headers(init?.headers);
@@ -88,7 +90,7 @@ function fakeLinear(childTeamAccess?: string): FakeLinear {
           access_token: `access-${issued}`,
           refresh_token: `refresh-${issued}`,
           expires_in: 3600,
-          scope: "read write",
+          scope: linear.grantedScope,
         });
       }
       if (url === "https://api.linear.app/oauth/revoke") {
@@ -599,12 +601,28 @@ describe("Linear source Doctor rows", () => {
     expect(rows.map(({ id, ok, detail }) => [id, ok, detail])).toEqual([
       ["linear-client", true, "OAuth client from settings"],
       ["linear", true, "viewer app-user"],
+      ["linear-scopes", true, "read, write, app:assignable, app:mentionable"],
       ["linear-workspace", true, "Acme"],
       ["linear-team", true, "ENG"],
       ["linear-webhook", true, "secret configured (settings)"],
       ["linear-webhook-delivery", true, "no sign Linear disabled the webhook"],
     ]);
     expect(rows.every((row) => row.label === row.id && row.fix === undefined)).toBe(true);
+  });
+
+  test("a token without a scope Paws asks for names the scope and how to get it", async () => {
+    const linear = fakeLinear();
+    linear.grantedScope = "read,write";
+    const source = sourceWith(linear);
+    const context = contextOf(CONFIG);
+    await source.start(context, { callbackUrl: CALLBACK, state: "state" });
+    await source.callback(context, { query: { code: "code" }, callbackUrl: CALLBACK });
+    const row = (await source.provider(context).health!()).find(({ id }) => id === "linear-scopes");
+    expect(row).toMatchObject({
+      ok: false,
+      detail: "the token lacks app:assignable, app:mentionable",
+      fix: expect.stringContaining("accept every permission"),
+    });
   });
 
   test("failing rows carry what to do", async () => {
@@ -670,6 +688,7 @@ describe("Linear source in the source host", () => {
       expect(rows.map((row) => [row.label, row.ok, row.detail])).toEqual([
         ["linear-client", true, "OAuth client from settings"],
         ["linear", true, "viewer app-user"],
+        ["linear-scopes", true, "read, write, app:assignable, app:mentionable"],
         ["linear-workspace", true, "Acme"],
         ["linear-team", true, "all teams Paws is delegated in"],
       ]);

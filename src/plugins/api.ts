@@ -377,12 +377,16 @@ export type IssueProviderConnection =
   | Readonly<{ connected: true }>
   | Readonly<{ connected: false; reason: string }>;
 
+/* Invariant: How a plugin reports its own setup checks. A row that passes may say "note" (worth
+ * knowing) or "warn" (works, but needs a look); a row that fails says what to do in fix.
+ */
 export type IssueProviderHealthRow = Readonly<{
   id: string;
   label: string;
   ok: boolean;
   detail?: string;
   fix?: string;
+  level?: "note" | "warn";
 }>;
 
 export type IssueRequestOptions = Readonly<{ signal?: AbortSignal }>;
