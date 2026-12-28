@@ -315,7 +315,7 @@ async function verified(
 }
 
 const cases =
-  "model_not_offered model_not_offered:changed model_not_offered:unnamed model_not_offered:implementer no_free_capacity no_free_capacity:held upgrading";
+  "model_not_offered model_not_offered:changed model_not_offered:unnamed model_not_offered:implementer no_free_capacity no_free_capacity:held";
 for (const name of [...cases.split(" "), "empty", "not_signed_in"])
   test(`a recheck no runner can review (${name}) parks without a run, then starts`, async () => {
     const [refusal, variant] = name.split(":") as [Refusal, string?];
@@ -374,23 +374,6 @@ for (const name of [...cases.split(" "), "empty", "not_signed_in"])
       "`.agents/paws.yaml` now names codex gpt-alt as the reviewer, so it reviews from here on.",
     );
   });
-
-test("a reviewer asks when its runner has been upgrading for 30 minutes", async () => {
-  await using f = await verified();
-  f.offered.refusal = "upgrading";
-  await f.reattach();
-  await f.enqueueReverify();
-  await f.drainReverify();
-  f.advance(29 * 60_000);
-  await f.drainReverify();
-  expect(await listOpenQuestions(f.db)).toEqual([]);
-  f.advance(5 * 60_000);
-  await f.drainReverify();
-  const questions = await listOpenQuestions(f.db);
-  expect(questions).toHaveLength(1);
-  expect(questions[0]).toMatchObject({ options: ["Retry Closeout"] });
-  expect(JSON.stringify(questions)).toContain("box: no: upgrading");
-});
 
 test("a recheck with no runner and no issue VM asks for the item's issue VM", async () => {
   await using f = await verified();

@@ -1597,6 +1597,13 @@
       "when": 1798477026800,
       "tag": "0227_policy_outage_reason",
       "breakpoints": true
+    },
+    {
+      "idx": 228,
+      "version": "7",
+      "when": 1798492033847,
+      "tag": "0228_drop_runner_upgrading_to",
+      "breakpoints": true
     }
   ]
 }

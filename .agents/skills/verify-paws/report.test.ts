@@ -10,7 +10,7 @@ test("all workflows include the new journeys and every proof", () => {
   expect(ids).toContain("F66");
   const selected = checksFor(ids);
   expect(selected.proofs).toContain("standalone-local-folder");
-  expect(checksFor(["F59"]).proofs).toContain("reviewer-upgrade");
+  expect(checksFor(["F59"]).tests).toContain("test/loop.reviewer-park.test.ts");
   expect(checksFor(["F63"]).proofs).toHaveLength(6);
 });
 

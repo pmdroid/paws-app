@@ -10,7 +10,6 @@ export type PlacementRefusalCode =
   | "auth_expired"
   | "offline"
   | "paused"
-  | "upgrading"
   | "runner_fault"
   | "other";
 

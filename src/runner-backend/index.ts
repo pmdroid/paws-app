@@ -206,7 +206,6 @@ import {
   RunnerUnavailableError,
   RunnerRepositoryRefused,
   RunnerSlotsBusyError,
-  RunnerUpgradeWait,
   repositoryIdOf,
   SavedWorkNotOnBranch,
   SavedWorkRewritten,
@@ -416,15 +415,10 @@ export function createRemoteAgentRunner(options: {
       return { ...selected, offered };
     }
     const details: string[] = [];
-    const upgrades: { runner: string; detail: string }[] = [];
-    const others: string[] = [];
     for (const runnerId of new Set(rejected.map((refusal) => refusal.runnerId))) {
       const reasons = rejected.filter((refusal) => refusal.runnerId === runnerId);
       const line = `${await runnerName(runnerId)}: ${reasons.map(({ detail }) => detail).join(", ")}`;
       details.push(line);
-      const upgrade = reasons.find(({ eligibilityReason }) => eligibilityReason === "upgrading");
-      if (upgrade) upgrades.push({ runner: await runnerName(runnerId), detail: upgrade.detail });
-      else others.push(line);
     }
     if (!details.length) details.push("no paired runners in the task workspace");
     console.warn("Runner placement failed", {
@@ -456,15 +450,8 @@ export function createRemoteAgentRunner(options: {
       )
         throw noRunnerError(agent, [`${await runnerName(vm.runnerId)}: agent not signed in`]);
     }
-    if (
-      !busy.length &&
-      (offered.length
-        ? !limit && waitsOutRefusals(rejected)
-        : rejected.some(({ code }) => code === "upgrading"))
-    )
-      throw !offered.length && upgrades.length
-        ? new RunnerUpgradeWait(upgrades, others)
-        : new RunnerCapacityWait([], undefined, placementReasons);
+    if (!busy.length && offered.length && !limit && waitsOutRefusals(rejected))
+      throw new RunnerCapacityWait([], undefined, placementReasons);
     if (!busy.length && !offered.length && rejected.some(({ code }) => code === "runner_fault"))
       throw new RunnerCapacityWait([], undefined, placementReasons, false, [], undefined, true);
     const refused =

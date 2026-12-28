@@ -367,7 +367,6 @@ export const runnerHostStatus = pgTable(
     // Why: No longer written. Existing databases keep the column.
     unusedAgentAccount: text("agent_user"),
     healthFailure: text("health_failure"),
-    upgradingTo: text("upgrading_to"),
     filesystems: text("filesystems"),
   },
   () => [
