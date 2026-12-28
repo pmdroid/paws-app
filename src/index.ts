@@ -256,6 +256,7 @@ import {
 import {
   activeCodeHost,
   codeHostEngineOf,
+  codeHostRuntime,
   NO_CODE_HOST,
   noRepositoryAccess,
   type CodeHostEngine,
@@ -985,6 +986,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     db: store,
     home: runtime.env.home,
   });
+  const resolveApp = (repository: string) => appActivation.resolve(repository);
+  const gitHub = codeHostEngine?.connect({ resolve: resolveApp, host: codeHostRuntime }) ?? null;
   const setupPages =
     codeHostEngine &&
     createGitHubSetupPages({
@@ -1012,8 +1015,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     );
     repositorySweep.unref();
   }
-  const resolveApp = (repository: string) => appActivation.resolve(repository);
-  const gitHub = codeHostEngine?.connect(resolveApp) ?? null;
   const connected = () => {
     if (!gitHub) throw new Error(NO_CODE_HOST);
     return gitHub;

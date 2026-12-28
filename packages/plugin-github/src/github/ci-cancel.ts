@@ -1,4 +1,4 @@
-import { GitHubTokenError } from "../../../../src/plugins/bundled-host";
+import { GitHubTokenError } from "../host-fault";
 import { z } from "zod";
 import { acquireOperationToken } from "./auth";
 import type { CiRerunInput } from "./ci-rerun";

@@ -1,4 +1,4 @@
-import { BranchMovedError } from "../../../../src/plugins/bundled-host";
+import { BranchMovedError } from "../host-fault";
 import { repoApiPath } from "./client";
 import type { GitHubClient } from "./types";
 

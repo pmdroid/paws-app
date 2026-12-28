@@ -1,14 +1,14 @@
+import { CodeHostError } from "../../../../src/plugins/api";
+import { journalCaught } from "../runtime";
 import {
-  journalCaught,
   gitFailureReason,
   withCredential,
   remoteRefSha,
   isPushOutage,
-  PushOutageError,
-  BranchMovedError,
-  GitCommandError,
+  isGitCommandError,
   type GitExec,
-} from "../../../../src/plugins/bundled-host";
+} from "../git";
+import { BranchMovedError } from "../host-fault";
 
 type PushInput = {
   worktree: string;
@@ -40,14 +40,14 @@ export async function pushWithLease(
       { sleep: input.sleep },
     );
   } catch (error) {
-    if (error instanceof GitCommandError && /\(stale info\)/.test(error.stderr)) {
+    if (isGitCommandError(error) && /\(stale info\)/.test(error.stderr)) {
       const tip = await currentRemote(input);
       if (input.head !== undefined && tip === input.head) return;
       throw new BranchMovedError(input.branch, tip ?? null);
     }
-    if (error instanceof PushOutageError) throw error;
-    if (error instanceof GitCommandError && isPushOutage(error.stderr))
-      throw new PushOutageError(error.args, error.stderr);
+
+    if (isGitCommandError(error) && isPushOutage(error.stderr))
+      throw new CodeHostError("push_outage", gitFailureReason(input.token, error));
     throw error;
   }
 }

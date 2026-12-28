@@ -1,3 +1,4 @@
+import { CodeHostError } from "./code-host-error";
 import { describe, expect, test } from "bun:test";
 import {
   AgentServiceError,
@@ -28,6 +29,8 @@ describe("isTransient", () => {
     ],
     ["Paws restarting", new PawsShutdown()],
     ["a request timeout", new DOMException("The operation timed out.", "TimeoutError")],
+    ["a host outage", new CodeHostError("unavailable", "temporary")],
+    ["a host rate limit", new CodeHostError("rate_limited", "temporary")],
     ["a reset connection", Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })],
     [
       "a failed fetch with a network cause",
@@ -89,7 +92,7 @@ describe("HTTP statuses and rate-limit bodies", () => {
     [403, { message: "Forbidden", documentation_url: "https://docs/rate-limits" }, false],
   ])("status %d, body %j is transient: %s", (status, body, expected) => {
     const error = Object.assign(new Error("GitHub request failed"), {
-      name: "GitHubHttpError",
+      name: "LinearHttpError",
       status,
       body,
     });

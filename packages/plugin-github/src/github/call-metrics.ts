@@ -1,8 +1,4 @@
-import {
-  githubCallerName,
-  statusClass,
-  type MetricsRecorder,
-} from "../../../../src/plugins/bundled-host";
+import { githubCallerName, statusClass, type MetricsRecorder } from "../runtime";
 
 const installations = new Map<bigint | number, { installation: string; expiresAt: number }>();
 const RATE_HEADERS = [

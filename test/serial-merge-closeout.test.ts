@@ -1,4 +1,4 @@
-import type { GitHubResponse } from "../src/git";
+import type { GitHubResponse } from "../packages/plugin-github/src/host-fault";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";

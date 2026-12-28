@@ -4,15 +4,18 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { gitHub } from "../packages/plugin-github/src";
-import { codeHostEngineOf } from "../src/code-host";
+import { isCodeHostError, PLUGIN_API_VERSION, type CodeHostParts } from "../src/plugins";
+import { codeHostEngineOf, codeHostRuntime } from "../src/code-host";
 import {
   BranchMovedError,
   GitCommandError,
-  GitHubHttpError,
-  GitHubNetworkError,
   PushOutageError,
   useGitTempDirectory,
+  usePublicationRepositories,
+  gitEnv,
+  defaultGitExec,
+  type GitExec,
+  withCredential,
 } from "../src/git";
 import { journalCaught, setJournalSink } from "../src/journal";
 import { defaultRecorder, githubCaller } from "../src/metrics";
@@ -22,6 +25,8 @@ const realFetch = globalThis.fetch;
 const root = mkdtempSync(join(tmpdir(), "paws-github-package-"));
 afterEach(() => {
   globalThis.fetch = realFetch;
+  useGitTempDirectory(null);
+  usePublicationRepositories(null);
 });
 afterAll(() => {
   useGitTempDirectory(null);
@@ -42,7 +47,7 @@ const widgets = { owner: "acme", repo: "widgets", remoteUrl: join(root, "remote.
 
 async function installed() {
   const { default: create } = await packagedPlugin("github");
-  return (create as () => { engine: typeof gitHub })().engine;
+  return codeHostEngineOf((create as () => object)())!;
 }
 
 function gitHubAnswers(answer: () => Response) {
@@ -59,9 +64,9 @@ function gitHubAnswers(answer: () => Response) {
       : answer()) as typeof fetch;
 }
 
-async function repository() {
-  const worktree = join(root, "work");
-  mkdirSync(worktree);
+async function repository(remote = widgets.remoteUrl) {
+  const worktree = mkdtempSync(join(root, "work-"));
+  mkdirSync(worktree, { recursive: true });
   const git = new $.Shell().cwd(worktree).env({
     ...process.env,
     GIT_CONFIG_GLOBAL: "/dev/null",
@@ -70,30 +75,33 @@ async function repository() {
     GIT_COMMITTER_NAME: "Ada",
     GIT_COMMITTER_EMAIL: "ada@example.com",
   });
-  await git`git init -q --bare ${widgets.remoteUrl} && git init -q -b main`;
-  await git`git commit -q --allow-empty -m first && git push -q ${widgets.remoteUrl} main main:paws/one`;
+  await git`git init -q --bare ${remote} && git init -q -b main`;
+  await git`git commit -q --allow-empty -m first && git push -q ${remote} main main:paws/one`;
   return { worktree, head: (await git`git rev-parse HEAD`.text()).trim() };
 }
 
 test("Paws knows the errors of the installed package and counts its calls and catches", async () => {
   const gitHubPackage = await installed();
-  const connection = gitHubPackage.connect(async () => app);
+  const connection = gitHubPackage.connect({ resolve: async () => app, host: codeHostRuntime });
   const signal = new AbortController().signal;
   const readCommit = () => connection.commits(widgets).commit("a".repeat(40), signal);
   defaultRecorder.drain(Number.MAX_SAFE_INTEGER);
 
   gitHubAnswers(() => Response.json({ message: "Server Error" }, { status: 500 }));
   const refused = await githubCaller("package-test", readCommit).catch((error) => error);
-  expect(refused).toBeInstanceOf(GitHubHttpError);
-  expect(refused).not.toBeInstanceOf(GitHubNetworkError);
+  expect(isCodeHostError(refused)).toBe(true);
+  expect(refused).toMatchObject({ code: "unavailable", status: 500 });
   const callers = defaultRecorder.drain(Number.MAX_SAFE_INTEGER).map(({ labels }) => labels);
   expect(JSON.stringify(callers)).toContain("package-test");
 
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
   try {
-    const broken = gitHubPackage.connect(async () => {
-      throw new Error("no app is connected");
+    const broken = gitHubPackage.connect({
+      host: codeHostRuntime,
+      resolve: async () => {
+        throw new Error("no app is connected");
+      },
     });
     expect(await broken.installationForRepository("acme/widgets")).toBeNull();
     journalCaught(new Error("said by Paws"), "test", null);
@@ -107,20 +115,23 @@ test("Paws knows the errors of the installed package and counts its calls and ca
 test("the installed package runs Git that can be cancelled, in the folder that Paws gives it", async () => {
   const { worktree, head } = await repository();
   gitHubAnswers(() => Response.json({}, { status: 404 }));
-  const calls = (await installed()).connect(async () => app).repository(widgets);
+  const calls = (await installed())
+    .connect({ resolve: async () => app, host: codeHostRuntime })
+    .repository(widgets);
   const checkout = { worktree, issue: "ENG-1", branch: "paws/one", fromGitHub: false } as const;
-  const lane = calls.mergeGit(checkout as never, 1, {});
+  const run = { isCancelled: async () => false, sleep: async () => {} };
+  const lane = calls.mergeGit(checkout, 1, run);
   const heads = { head, base: head, rebased: "b".repeat(40) };
   expect(await lane.adopt(heads, new AbortController().signal)).toEqual({
     refused: `the branch is at ${head.slice(0, 7)}`,
   });
 
   useGitTempDirectory(join(root, "missing"));
-  const stored = calls.mergeGit({ ...checkout, storedCandidate: true, ref: head } as never, 1, {});
+  const stored = calls.mergeGit({ ...checkout, storedCandidate: true, ref: head }, 1, run);
   expect(String(await stored.rebase().catch((error) => error))).toContain(join(root, "missing"));
 });
 
-test("a class counts the errors of the package's copy, but not those of its own subclasses", () => {
+test("local Git errors keep their class hierarchy", () => {
   class Unnamed extends GitCommandError {}
   const outage = new PushOutageError(["push"], "timed out");
   expect(outage).toBeInstanceOf(GitCommandError);
@@ -133,12 +144,18 @@ test("a class counts the errors of the package's copy, but not those of its own 
 
 test("Paws refuses a package that lacks a part or was made for another Paws", async () => {
   const { default: create } = (await packagedPlugin("github")) as { default: () => object };
-  const plugin = create() as { engine: object; engineVersion: number };
+  const plugin = create() as { parts: CodeHostParts; definition: { apiVersion: number } };
   const engine = codeHostEngineOf(plugin);
   expect(engine).not.toBeNull();
   for (const part of Object.keys(engine!))
-    expect(codeHostEngineOf({ ...plugin, engine: { ...engine, [part]: undefined } })).toBeNull();
-  expect(codeHostEngineOf({ ...plugin, engineVersion: plugin.engineVersion + 1 })).toBeNull();
+    expect(codeHostEngineOf({ ...plugin, parts: { ...engine, [part]: undefined } })).toBeNull();
+  expect(
+    codeHostEngineOf({
+      ...plugin,
+      definition: { ...plugin.definition, apiVersion: PLUGIN_API_VERSION + 1 },
+    }),
+  ).toBeNull();
+  expect(codeHostEngineOf({ definition: plugin.definition, engineVersion: 1, engine })).toBeNull();
   expect(codeHostEngineOf({})).toBeNull();
 });
 
@@ -149,5 +166,108 @@ test("Paws ships no GitHub delivery code of its own", async () => {
   const files = [...code.matchAll(/^\/\/ (packages\/plugin-github\/\S+)$/gm)].map(
     ([, file]) => file,
   );
-  expect(files).toEqual(["packages/plugin-github/src/engine-version.ts"]);
+  expect(files).toEqual([]);
+});
+
+test("the installed plugin and Paws serialize pushes to one repository and preserve a foreign head", async () => {
+  const local = join(root, "push.git");
+  const { worktree, head } = await repository(local);
+  const remoteUrl = "https://github.com/acme/widgets.git";
+  const branch = "paws/two";
+  gitHubAnswers(() => Response.json({ object: { sha: head } }));
+  const calls = (await installed())
+    .connect({ host: codeHostRuntime, resolve: async () => app })
+    .repository({ ...widgets, remoteUrl });
+  usePublicationRepositories(join(root, "publications"));
+  const real = defaultGitExec();
+  const order: string[] = [];
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const execute: GitExec = async (args, options) => {
+    if (args.includes("push")) {
+      const who = options.env.PAWS_GITHUB_TOKEN === "ghs_example" ? "plugin" : "Paws";
+      order.push("start " + who);
+      if (who === "plugin") {
+        entered.resolve();
+        await release.promise;
+      }
+      const result = await real(
+        args.map((arg) => (arg === remoteUrl ? local : arg)),
+        options,
+      );
+      order.push("end " + who);
+      return result;
+    }
+    return real(
+      args.map((arg) => (arg === remoteUrl ? local : arg)),
+      options,
+    );
+  };
+  const push = () =>
+    calls.pushBranch({ worktree, branch, expected: null, issue: "ENG-2", gitExec: execute });
+  const first = push();
+  await Promise.race([
+    entered.promise,
+    first.then(() => {
+      throw new Error("no push");
+    }),
+  ]);
+  const started = Promise.withResolvers<void>();
+  const second = withCredential("synthetic-paws", execute, async (helper) => {
+    const result = helper.exec(
+      [...helper.argsPrefix, "push", remoteUrl, `HEAD:refs/heads/${branch}`],
+      { cwd: worktree, env: helper.env },
+    );
+    started.resolve();
+    return result;
+  });
+  try {
+    await Promise.race([started.promise, second]);
+  } finally {
+    release.resolve();
+  }
+  await Promise.all([first, second]);
+  expect(order).toEqual(["start plugin", "end plugin", "start Paws", "end Paws"]);
+  const other = (
+    await real(["rev-parse", "refs/heads/" + branch], { cwd: local, env: gitEnv() })
+  ).stdout.trim();
+  expect(other).toBe(head);
+  const moved = await calls
+    .pushBranch({
+      worktree,
+      branch,
+      expected: null,
+      issue: "ENG-2",
+      candidate: "a".repeat(40),
+      gitExec: execute,
+    })
+    .catch((error: unknown) => error);
+  expect(moved).toMatchObject({ code: "branch_moved", tip: head });
+});
+
+test("the installed package preserves the rate deadline and strips tokens from errors", async () => {
+  const pkg = await installed();
+  const now = Date.now();
+  const reset = Math.ceil(now / 1000) + 120;
+  gitHubAnswers(() =>
+    Response.json(
+      { message: "token ghs_example should stay hidden", echo: "ghp_otherToken" },
+      {
+        status: 403,
+        headers: {
+          "retry-after": "2",
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": String(reset),
+        },
+      },
+    ),
+  );
+  const connection = pkg.connect({ host: codeHostRuntime, resolve: async () => app });
+  const fault = await connection
+    .commits(widgets)
+    .commit("a".repeat(40), new AbortController().signal)
+    .catch((error: unknown) => error);
+  expect(isCodeHostError(fault)).toBe(true);
+  expect(fault).toMatchObject({ code: "rate_limited", retryAtMs: reset * 1000, status: 403 });
+  expect(String(fault) + JSON.stringify(fault)).not.toMatch(/ghs_example|ghp_otherToken/);
 });

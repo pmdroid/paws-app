@@ -1,4 +1,4 @@
-import type { GitHubResponse } from "../../../../src/git";
+import type { GitHubResponse } from "../host-fault";
 import { describe, expect, test } from "bun:test";
 import {
   overlappingPaths,

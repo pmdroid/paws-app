@@ -8,11 +8,7 @@ import type {
   PullCi,
   PullMergeable,
 } from "../merge";
-import type { CodeHost } from "../plugins";
-import type { PublicationGuard } from "./publication";
-import type { FeedbackBatch } from "./pull-comments";
-import type { ReviewThread } from "./review-threads";
-
+import type { CodeHost } from "./code-host-api";
 type Call = { signal?: AbortSignal };
 type OnBranch = Call & { branch: string };
 type OnPull = Call & { number: number };
@@ -127,3 +123,37 @@ export interface RepositoryHost {
     input: OnBranch & { sha: string },
   ): Promise<{ cancelled: number[]; refused?: string }>;
 }
+
+export type ReviewThreadComment = {
+  author: string | null;
+  /* Security: Paws trusts a person by this ID, because a login can change hands. */
+  authorId?: number;
+  bot?: boolean;
+  body: string;
+  reviewId: number | null;
+  databaseId?: number;
+};
+
+export type ReviewThread = {
+  id?: string;
+  path: string | null;
+  line: number | null;
+  outdated: boolean;
+  comments: ReviewThreadComment[];
+  openerBot?: boolean;
+};
+
+export type PublicationPurpose = "push" | "pr" | "merge" | "ci_rerun" | "ci_read";
+
+export type PublicationGuard = Readonly<{
+  current(fresh?: boolean): Promise<void>;
+  check(purpose?: PublicationPurpose, merging?: boolean, fresh?: boolean): Promise<void>;
+  assertPublishable(pullNumber: number | null): Promise<void>;
+  within(signal?: AbortSignal): AbortSignal;
+  gitExec: GitExec;
+}>;
+
+export type FeedbackBatch = {
+  source: "review" | "inline" | "conversation";
+  entries: readonly unknown[];
+};

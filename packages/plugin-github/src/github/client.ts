@@ -1,13 +1,12 @@
+import { redact } from "../git";
 import {
   GITHUB_WORKSPACE_RETRY_MS,
   GitHubHttpError,
   GitHubNetworkError,
   type GitHubResponse,
-  isTransient,
-  journalCaught,
-  defaultRecorder,
-  type MetricsRecorder,
-} from "../../../../src/plugins/bundled-host";
+} from "../host-fault";
+import { isTransient } from "../helpers";
+import { journalCaught, defaultRecorder, type MetricsRecorder } from "../runtime";
 import { type GitHubClient } from "./types";
 import { githubCallerFor, observeGitHubCall, observeGitHubRemaining } from "./call-metrics";
 
@@ -50,13 +49,14 @@ export function createFetchGitHubClient(
         signal,
         ...(uploads ? { redirect: "manual" as const } : {}),
       });
-      const text = await response.text();
+      const received = await response.text();
+      const text = response.ok && path !== "/graphql" ? received : redact(token, received);
       let parsed: unknown = {};
       if (text !== "") {
         try {
           parsed = JSON.parse(text);
-        } catch (caughtError1) {
-          journalCaught(caughtError1, "client.request.parse", null);
+        } catch {
+          journalCaught(new SyntaxError("Invalid JSON from GitHub"), "client.request.parse", null);
           parsed = text;
         }
       }
@@ -85,7 +85,11 @@ export function createFetchGitHubClient(
           observeGitHubCall(metrics, call, started, error.status, error.status < 500);
         else if (!input.signal?.aborted) {
           observeGitHubCall(metrics, call, started, null, false);
-          if (isTransient(error)) throw new GitHubNetworkError(error);
+          if (isTransient(error)) throw new GitHubNetworkError(error, input.token);
+          const message = error instanceof Error ? error.message : String(error);
+          const safe = redact(input.token, message);
+          // Security: Retaining the original exception here would expose the token in the cause.
+          if (message !== safe) throw new GitHubNetworkError(error, input.token);
         }
         throw error;
       }

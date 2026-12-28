@@ -38,7 +38,7 @@ import {
   type WorkspaceMode,
 } from "../workspace";
 import type { GitHubStatusCache } from "./github-status-cache";
-import type { GitHubSetupCalls } from "./github-setup-calls";
+import type { GitHubSetupCalls } from "../plugins";
 import { gitHubSetupOrigin } from "./github-setup-origin";
 import type { InstallationRepositoryCache } from "./github-installation-cache";
 import { dashboardUrl } from "../dashboard-links";

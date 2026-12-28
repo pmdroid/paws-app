@@ -1,8 +1,6 @@
-import {
-  GitHubHttpError,
-  defaultRecorder,
-  type MetricsRecorder,
-} from "../../../../src/plugins/bundled-host";
+import { redact } from "../git";
+import { GitHubHttpError } from "../host-fault";
+import { defaultRecorder, type MetricsRecorder } from "../runtime";
 import type { FetchLike } from "./client";
 import { githubCallerFor, observeGitHubCall, observeGitHubRemaining } from "./call-metrics";
 
@@ -62,7 +60,7 @@ async function checkRepositoryAccess(
     throw new GitHubHttpError(
       {
         status: response.status,
-        body: await response.text(),
+        body: redact(options.token, await response.text()),
         retryAfterMs: /^\d+$/.test(response.headers.get("retry-after") ?? "")
           ? Number(response.headers.get("retry-after")) * 1000
           : undefined,

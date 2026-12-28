@@ -636,6 +636,7 @@ export interface IssueSource {
 
 export type * from "./agent-api";
 export type * from "./code-host-api";
+export type * from "./code-host-parts";
 export type * from "./connected-app";
 export { defineApiKeySignIn, openRouterSignIn } from "./key-check";
 export { credentialJson, usageHttpError, usageTokenExpired } from "./usage-response";
@@ -648,3 +649,5 @@ export type * from "./repository-tracker";
 
 export type * from "./extensions";
 export type * from "./network-api";
+
+export { CodeHostError, isCodeHostError } from "../core";

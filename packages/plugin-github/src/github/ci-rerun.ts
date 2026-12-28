@@ -1,4 +1,5 @@
-import { GitHubTokenError, journalCaught } from "../../../../src/plugins/bundled-host";
+import { GitHubTokenError } from "../host-fault";
+import { journalCaught } from "../runtime";
 import { z } from "zod";
 import { acquireOperationToken, type GitHubTokenProvider } from "./auth";
 import { repoApiPath } from "./client";

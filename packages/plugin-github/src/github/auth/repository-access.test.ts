@@ -1,13 +1,9 @@
 import { generateKeyPairSync } from "node:crypto";
 import { expect, test } from "bun:test";
 import { isTransient, retryAfterMs, type HostAnswer } from "../../../../../src/core";
-import {
-  readyValue,
-  GitHubHttpError,
-  GitHubNetworkError,
-  GitHubTokenError,
-  isGitHubWorkspaceFault,
-} from "../../../../../src/git";
+import { readyValue } from "../../../../../src/git";
+import { isGitHubWorkspaceFault } from "../../../../../src/loop/host-fault";
+import { GitHubHttpError, GitHubNetworkError, GitHubTokenError } from "../../host-fault";
 import { AGENT_READ_PERMISSIONS } from "../types";
 import { createAppTokenProvider } from "./provider";
 import { createGitHubRepositoryAccess } from "./repository-access";

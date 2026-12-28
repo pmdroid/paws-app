@@ -1,4 +1,4 @@
-import { githubRateLimitResetAt, GitHubHttpError } from "../../../../src/git";
+import { githubRateLimitResetAt, GitHubHttpError } from "../host-fault";
 import { expect, test } from "bun:test";
 import { isTransient, transientRetryDelayMs } from "../../../../src/core";
 import { createFetchGitHubClient } from "./client";

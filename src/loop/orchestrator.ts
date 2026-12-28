@@ -38,6 +38,8 @@ import { pluginSettings, type PluginHost } from "./plugin-inputs";
 import { hostPart, NO_CODE_HOST } from "../code-host";
 import {
   PluginConfigError,
+  CodeHostError,
+  isCodeHostError,
   reviewStage,
   type CodeHost,
   type ImplementTask,
@@ -616,21 +618,20 @@ import {
   BranchMovedError,
   createRepositoryReader,
   gitEnv,
-  pushOutageCause,
   readyValue,
   type GitExec,
   type RepositorySource,
   isMissingWorkingFolder,
+} from "../git";
+import { pushOutageCause } from "./push-outage";
+import {
   GITHUB_WORKSPACE_RETRY_MS,
   gitHubReadFault,
   isGitHubWorkspaceFault,
   UPSTREAM_MAIN_REF,
-  GitHubHttpError,
-  GitHubNetworkError,
-  GitHubTokenError,
-  githubRateLimitResetAt,
-} from "../git";
-import type { CiRerunTarget, RepositoryHost } from "./repository-host";
+  hostRetryAt,
+} from "./host-fault";
+import type { CiRerunTarget, RepositoryHost } from "../plugins";
 import { checkHoldParkedSteps, holdForCheckSteps } from "./check-hold";
 import { openStageReview } from "./stage-review";
 import { blockingIssuesSteps, startupFailedSteps, startupPausedSteps } from "../intake";
@@ -1986,7 +1987,7 @@ export class Orchestrator {
   ): Promise<boolean> {
     const serverError =
       (error instanceof MergeCallError && error.retryAfterMs === undefined) ||
-      (error instanceof GitHubHttpError && error.status >= 500);
+      (isCodeHostError(error) && error.code === "unavailable" && (error.status ?? 0) >= 500);
     if (!serverError || !(await context.isCurrent())) return false;
     const itemId = readString(payload, "itemId");
     const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
@@ -2954,7 +2955,8 @@ export class Orchestrator {
   }
 
   private async holdForMissingInstallation(job: Job, error: unknown): Promise<boolean> {
-    if (!(error instanceof GitHubTokenError) || error.status !== 404) return false;
+    if (!isCodeHostError(error) || error.code !== "unavailable" || error.status !== 404)
+      return false;
     const itemId = readString(job.payload, "itemId");
     const firstHold = !readBoolean(job.payload, "missingInstallationLogged");
     const heldJob = {
@@ -3109,7 +3111,12 @@ export class Orchestrator {
         if (github) {
           await github.checkAccess().catch((error: unknown) => {
             if (isGitHubWorkspaceFault(error)) throw error;
-            if (isGitHubWorkspaceFault(error, true)) throw new GitHubNetworkError(error);
+            if (isGitHubWorkspaceFault(error, true))
+              throw new CodeHostError(
+                "unavailable",
+                error instanceof Error ? error.message : String(error),
+                { cause: error },
+              );
             journalCaught(
               error,
               "orchestrator.executeQueued.github",
@@ -7896,7 +7903,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private rateLimitResetAt(error: unknown): number | null {
     if (error instanceof MergeCallError || error instanceof HostReadError)
       return error.retryAfterMs === undefined ? null : this.now() + error.retryAfterMs;
-    return githubRateLimitResetAt(error, this.now());
+    return hostRetryAt(error);
   }
 
   private async openPullForMerge(item: WorkItemRecord, run: MergeRun): Promise<MergePull | null> {
@@ -8608,7 +8615,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
         });
       await push(null).catch((error: unknown) => {
-        if (error instanceof BranchMovedError) return push(error.tip);
+        if (
+          error instanceof BranchMovedError ||
+          (isCodeHostError(error) && error.code === "branch_moved")
+        )
+          return push(error.tip);
         throw error;
       });
       return true;
@@ -13463,12 +13474,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async branchMoved(item: WorkItemRecord, error: unknown): Promise<null> {
-    if (!(error instanceof BranchMovedError)) throw error;
+    if (
+      !(error instanceof BranchMovedError) &&
+      !(isCodeHostError(error) && error.code === "branch_moved")
+    )
+      throw error;
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (current)
       await restart(this.store, current, {
         reason: "follow_up",
-        body: branchMovedHandoff(error.branch),
+        body: branchMovedHandoff(error.branch ?? "the branch"),
         now: this.now(),
       });
     return null;

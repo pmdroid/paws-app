@@ -1,4 +1,4 @@
-import { type GitHubResponse } from "../../../../src/plugins/bundled-host";
+import { type GitHubResponse } from "../host-fault";
 
 export const MAX_TOKEN_TTL_MS = 60 * 60 * 1000;
 export const TOKEN_TTL_SKEW_MS = 30 * 1000;

@@ -1,3 +1,4 @@
+import { isCodeHostError } from "./code-host-error";
 import { retryBackoffMs } from "./backoff";
 import { isTransientDatabaseError } from "./error-summary";
 import { UserFacingError } from "./user-facing-error";
@@ -17,7 +18,6 @@ const TRANSIENT_ERROR_NAMES = new Set([
   "PawsShutdown",
   "TimeoutError",
   "GitTransportError",
-  "GitHubWorkspaceFault",
   "RepositoryUnavailableError",
   "PolicyFetchError",
   "RemoteStartUnverified",
@@ -374,13 +374,14 @@ export function isTransient(error: unknown, depth = 0): boolean {
   };
   if (typeof name === "string" && TRANSIENT_ERROR_NAMES.has(name)) return true;
   if (typeof code === "string" && TRANSIENT_CODES.has(code)) return true;
+  if (isCodeHostError(error)) return code === "rate_limited" || code === "unavailable";
   if (typeof status === "number" && (status === 429 || (status >= 500 && status < 600)))
     return true;
   if (typeof stderr === "string" && isTransientGitError(stderr)) return true;
   if (depth === 0 && isHostDiskFull(error)) return true;
   if (depth === 0 && isTransientDatabaseError(error)) return true;
   if (
-    (name === "GitHubHttpError" || name === "GitHubTokenError" || name === "LinearHttpError") &&
+    name === "LinearHttpError" &&
     ((status === 403 &&
       (rateLimitedBody(body) ||
         typeof retryAfter === "number" ||

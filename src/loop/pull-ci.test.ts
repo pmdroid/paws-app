@@ -1,4 +1,4 @@
-import type { GitHubResponse } from "../git";
+import type { GitHubResponse } from "../../packages/plugin-github/src/host-fault";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../core";

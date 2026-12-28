@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { StoredReviewFinding } from "../closeout";
-import { JOB_KIND, memberGitHubCommit, type RepositoryPermission } from "../core";
+import { memberGitHubCommit } from "../../packages/plugin-github/src/helpers";
+import { JOB_KIND, type RepositoryPermission } from "../core";
 import {
   applyWorkItemEvent,
   beginImplementRun,

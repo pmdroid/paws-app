@@ -28,7 +28,8 @@ import {
   runnerSlotFree,
   type Db,
 } from "../src/db";
-import { defaultGitExec, type GitHubResponse } from "../src/git";
+import { defaultGitExec } from "../src/git";
+import { type GitHubResponse } from "../packages/plugin-github/src/host-fault";
 import {
   createFakeCiRuns,
   createFakeGitHub,

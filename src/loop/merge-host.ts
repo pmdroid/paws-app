@@ -1,7 +1,7 @@
 import { branchForIssue, squashCommitMessage } from "../core";
 import type { MergePublication, MergePull } from "../merge";
 import type { CodeHost } from "../plugins";
-import type { MergeCheckout, RepositoryHost } from "./repository-host";
+import type { MergeCheckout, RepositoryHost } from "../plugins";
 
 export type PublishedCheckout = Omit<MergeCheckout, "branch" | "commitEnv"> & {
   branchKey: string;

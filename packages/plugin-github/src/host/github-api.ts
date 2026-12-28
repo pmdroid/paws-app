@@ -3,8 +3,8 @@ import {
   GitHubTokenError,
   githubRateLimitResetAt,
   type GitHubResponse,
-  journalCaught,
-} from "../../../../src/plugins/bundled-host";
+} from "../host-fault";
+import { journalCaught } from "../runtime";
 import { z } from "zod";
 import {
   createAppTokenProvider,

@@ -1,4 +1,4 @@
-import { GitHubTokenError } from "../../../../src/git";
+import { GitHubTokenError } from "../host-fault";
 import { expect, test } from "bun:test";
 import { CI_ALREADY_RERUN, CI_RERUN_PERMISSION_MISSING, rerunFailedCi } from "./ci-rerun";
 import type { TokenPurpose } from "./auth";

@@ -6,7 +6,7 @@ import {
   splitRepository,
   type GitHubClient,
 } from "../github";
-import { journalCaught } from "../../../../src/plugins/bundled-host";
+import { journalCaught } from "../runtime";
 import type { HostCall, IssueProviderHealthRow } from "../../../../src/plugins/api";
 import type { GitHubAccount } from "./github-api";
 

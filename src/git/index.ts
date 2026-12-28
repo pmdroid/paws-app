@@ -1,6 +1,7 @@
 export { BranchMovedError, GitCommandError, type GitExec } from "./types";
 export {
   defaultGitExec,
+  publicationGitExec,
   git,
   gitEnv,
   gitFailureReason,
@@ -15,7 +16,6 @@ export {
   PushOutageError,
   isPermanentGitFailure,
   isPushOutage,
-  pushOutageCause,
   pushOutageProbeDelayMs,
 } from "./transport";
 export {
@@ -38,15 +38,3 @@ export {
   type RepositoryReader,
 } from "./repository-reader";
 export { createFakeRepositoryAccess } from "./fake";
-export {
-  GITHUB_WORKSPACE_RETRY_MS,
-  GitHubHttpError,
-  GitHubNetworkError,
-  GitHubTokenError,
-  GitHubWorkspaceFault,
-  gitHubReadFault,
-  githubRateLimitResetAt,
-  isGitHubWorkspaceFault,
-  UPSTREAM_MAIN_REF,
-  type GitHubResponse,
-} from "./host-fault";

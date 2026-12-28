@@ -1,4 +1,4 @@
-import type { GitHubResponse } from "../../src/git";
+import type { GitHubResponse } from "../../packages/plugin-github/src/host-fault";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { FakeClock } from "../../src/core";

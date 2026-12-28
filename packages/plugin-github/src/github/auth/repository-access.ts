@@ -3,14 +3,14 @@ import {
   GitHubHttpError,
   GitHubTokenError,
   gitHubReadFault,
-  appCommitBot,
-  retryAfterMs,
+} from "../../host-fault";
+import { appCommitBot, retryAfterMs, githubHttpsUrl } from "../../helpers";
+import {
   type AppBotIdentity,
   type HostAnswer,
   type RepositoryAccess,
   type RepositoryId,
-  githubHttpsUrl,
-} from "../../../../../src/plugins/bundled-host";
+} from "../../../../../src/plugins/api";
 import { splitRepository } from "../token";
 import type { TokenPurpose, TokenSignIn } from "./types";
 

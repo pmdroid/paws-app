@@ -1,4 +1,4 @@
-import { GitHubHttpError } from "../git";
+import { CodeHostError } from "../plugins";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -97,7 +97,11 @@ async function fixture(mergeable: boolean | null) {
     failed: (failure: number | Error) =>
       orchestrator["sendBackAfterServerError"](
         { itemId: "DEP-661" },
-        typeof failure === "number" ? new GitHubHttpError({ status: failure, body: {} }) : failure,
+        typeof failure === "number"
+          ? new CodeHostError(failure >= 500 ? "unavailable" : "refused", "request failed", {
+              status: failure,
+            })
+          : failure,
         context,
       ),
     mergePass: async (error: Error) => {

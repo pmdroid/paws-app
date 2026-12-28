@@ -367,13 +367,6 @@ function coreSources({ tests = false } = {}) {
     .map((file) => ({ file, source: readFileSync(file, "utf8") }));
 }
 
-const GITHUB_ENGINE = "code-host/engine.ts";
-/* Why: Paws knows the package's types and the version it can run, but takes the code from the installed package. */
-const ENGINE_IMPORTS = [
-  'import type { gitHub } from "../../packages/plugin-github/src";\n',
-  'import { GITHUB_ENGINE_VERSION } from "../../packages/plugin-github/src/engine-version";\n',
-];
-
 /* Why: Every relative path in the file counts, so a dynamic import and a require are found too. */
 function packageReferences(root: string, file: string, source: string): number {
   const paths = [...source.matchAll(/["'`](\.[^"'`\n]+)["'`]/g)].filter(([, path]) =>
@@ -392,12 +385,6 @@ function gitHubReferences(file: string, source: string): number {
 function gitHubImportViolations(sources: readonly { file: string; source: string }[]): string[] {
   return sources.flatMap(({ file, source }) => {
     const name = relative(SRC, file);
-    if (name === GITHUB_ENGINE) {
-      const other = ENGINE_IMPORTS.reduce((rest, line) => rest.replace(line, ""), source);
-      return gitHubReferences(file, other)
-        ? [`${name} may take only types and the engine version from packages/plugin-github`]
-        : [];
-    }
     return gitHubReferences(file, source)
       ? [`${name} must not import packages/plugin-github; ask the active code host`]
       : [];
@@ -405,7 +392,7 @@ function gitHubImportViolations(sources: readonly { file: string; source: string
 }
 
 describe("GitHub package", () => {
-  test("only the engine check knows it", () => {
+  test("nothing in Paws imports it", () => {
     expect(gitHubImportViolations(coreSources())).toEqual([]);
   });
 
@@ -424,17 +411,6 @@ describe("GitHub package", () => {
         "merge/example.ts must not import packages/plugin-github; ask the active code host",
       ]);
     expect(gitHubReferences(file, 'import { gitHub } from "../code-host/github";')).toBe(0);
-  });
-
-  test("the engine check can't bring its code into Paws", () => {
-    const line = 'import { gitHub } from "../../packages/plugin-github/src";\n';
-    expect(
-      gitHubImportViolations([
-        { file: join(SRC, GITHUB_ENGINE), source: ENGINE_IMPORTS.join("") + line },
-      ]),
-    ).toEqual([
-      "code-host/engine.ts may take only types and the engine version from packages/plugin-github",
-    ]);
   });
 
   // Why: deploy/linux/package.py leaves this package out of the runner's archive, so an import would stop the runner from starting.
@@ -471,7 +447,7 @@ describe("GitHub package", () => {
   });
 
   test("it imports only the plugin interface and its own files", () => {
-    const interfaces = [join(PLUGINS, "api"), join(PLUGINS, "bundled-host")];
+    const interfaces = [join(PLUGINS, "api")];
     const own = walk(join(GITHUB, "src")).filter((file) => !file.endsWith(".test.ts"));
     expect(own.length).toBeGreaterThan(0);
     expect(
@@ -480,7 +456,7 @@ describe("GitHub package", () => {
       ),
     ).toEqual([]);
     const file = join(GITHUB, "src", "example.ts");
-    for (const target of ["core", "journal", "git", "plugins", "db"])
+    for (const target of ["core", "journal", "git", "plugins", "db", "plugins/bundled-host"])
       expect(
         pluginImportViolations(GITHUB, file, `import "../../../src/${target}";`, interfaces),
       ).toHaveLength(1);

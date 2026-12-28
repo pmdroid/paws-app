@@ -1,8 +1,6 @@
 import { git, GitError } from "../acp";
 import { GitCommandError, type GitExec } from "../git";
-import type { CodeHost, HostCall } from "../plugins";
-
-export type PublicationPurpose = "push" | "pr" | "merge" | "ci_rerun" | "ci_read";
+import type { CodeHost, HostCall, PublicationGuard, PublicationPurpose } from "../plugins";
 
 export class PullRequestWithheldError extends Error {
   override readonly name = "PullRequestWithheldError";
@@ -10,14 +8,6 @@ export class PullRequestWithheldError extends Error {
     super("Paws withheld the pull request text because access to a Connections read changed");
   }
 }
-
-export type PublicationGuard = Readonly<{
-  current(fresh?: boolean): Promise<void>;
-  check(purpose?: PublicationPurpose, merging?: boolean, fresh?: boolean): Promise<void>;
-  assertPublishable(pullNumber: number | null): Promise<void>;
-  within(signal?: AbortSignal): AbortSignal;
-  gitExec: GitExec;
-}>;
 
 export function publicationGuard(input: {
   signal: AbortSignal;
