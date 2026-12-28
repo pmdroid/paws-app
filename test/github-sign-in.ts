@@ -12,7 +12,6 @@ export async function githubSignIn(db: Db, root: string) {
     store: db,
     publicUrl: ORIGIN,
     clientId: "",
-    installedOrganization: null,
     secretsDir: join(root, "secrets"),
     githubAttributionClient: { clientId: "app-client", clientSecret: "fixture-secret" },
     setup: {

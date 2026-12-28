@@ -4,18 +4,15 @@ import {
   auditWorkspaceAccessSteps,
   changeWorkspaceRole,
   changeWorkspaceRevocation,
-  getWorkspaceSteps,
   listWorkspaceMemberSummariesSteps,
   listWorkspaceAuditSteps,
   listWorkspaceRepositoriesSteps,
   replaceWorkspaceRepositoriesSteps,
   standaloneTeamId,
-  workspaceMemberSteps,
   type WorkspaceRole,
   type WorkspaceSession,
   type Db,
 } from "../db";
-import type { IssueSourceMembers } from "../plugins";
 import { validWorkspaceCsrf, type WorkspacePrincipal } from "./session";
 
 export async function handleWorkspaceAdministration(
@@ -26,11 +23,8 @@ export async function handleWorkspaceAdministration(
     session: WorkspaceSession;
     origin: string;
     now: number;
-    /* Invariant: Absent when Paws runs without Linear and people sign in with GitHub. */
-    memberships?: IssueSourceMembers;
     interruptItem?: (itemId: string) => Promise<void>;
     onMemberRevoked?: () => Promise<void>;
-    verifyTeam?: (id: string, signal: AbortSignal) => Promise<boolean>;
   },
 ): Promise<Response | null> {
   const path = new URL(request.url).pathname;
@@ -116,14 +110,11 @@ export async function handleWorkspaceAdministration(
             : "Choose a workspace member and role.",
         );
       const userId = body["userId"];
-      const member = await store.run((q) => workspaceMemberSteps(q, workspaceId, userId));
-      const workspace = await store.run((q) => getWorkspaceSteps(q, workspaceId));
-      if (member === null || workspace === null) throw new Error("Choose a workspace member.");
       if (typeof body["revoked"] === "boolean") {
         const stopped = await changeWorkspaceRevocation(store, {
           workspaceId: principal.workspaceId,
           actorId: principal.userId,
-          userId: member.userId,
+          userId,
           revoked: body["revoked"],
           now: options.now,
         });
@@ -137,28 +128,12 @@ export async function handleWorkspaceAdministration(
             .catch((error) => journalCaught(error, "administration.revoke.interruptItem", itemId));
         return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
       }
-      let verified;
-      if (member.linearUserId !== null) {
-        if (workspace.organizationId === null || options.memberships === undefined)
-          throw new Error("Linear membership could not be verified.");
-        verified = await options.memberships.member(
-          workspace.organizationId,
-          member.linearUserId,
-          AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]),
-        );
-        if (
-          verified.organizationId !== workspace.organizationId ||
-          verified.userId !== member.linearUserId
-        )
-          throw new Error("Linear membership could not be verified.");
-      }
       await changeWorkspaceRole(options.store, {
         workspaceId: principal.workspaceId,
         actorId: principal.userId,
-        userId: body["userId"],
+        userId,
         role: body["role"] as WorkspaceRole,
         now: options.now,
-        verified,
       });
     } else {
       if (
@@ -166,49 +141,21 @@ export async function handleWorkspaceAdministration(
         !Array.isArray(body["repositories"]) ||
         body["repositories"].length > 100
       )
-        throw new Error("Choose repositories and their Linear teams.");
+        throw new Error("Choose repositories.");
       const repositories: { repository: string; teamId: string }[] = [];
-      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
-      const workspace = await store.run((q) => getWorkspaceSteps(q, workspaceId));
-      if (workspace === null) throw new Error("Workspace no longer exists.");
       for (const entry of body["repositories"]) {
-        if (workspace.organizationId === null) {
-          // Invariant: Without Linear every invited member works on every connected repository, so each repository belongs to the workspace's one team.
-          if (
-            !record(entry) ||
-            Object.keys(entry).some((key) => key !== "repository" && key !== "teamId") ||
-            typeof entry["repository"] !== "string" ||
-            !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(entry["repository"])
-          )
-            throw new Error("Choose a repository.");
-          repositories.push({
-            repository: entry["repository"].toLowerCase(),
-            teamId: standaloneTeamId(workspaceId),
-          });
-          continue;
-        }
         if (
           !record(entry) ||
-          Object.keys(entry).length !== 2 ||
+          Object.keys(entry).some((key) => key !== "repository" && key !== "teamId") ||
           typeof entry["repository"] !== "string" ||
-          !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(entry["repository"]) ||
-          typeof entry["teamId"] !== "string" ||
-          entry["teamId"].trim() === "" ||
-          entry["teamId"].length > 200
+          !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(entry["repository"])
         )
-          throw new Error("Choose a repository and its Linear team.");
-        if (
-          options.verifyTeam === undefined ||
-          !(await options.verifyTeam(entry["teamId"], signal))
-        )
-          throw new Error("The Linear team could not be verified.");
+          throw new Error("Choose a repository.");
         repositories.push({
           repository: entry["repository"].toLowerCase(),
-          teamId: entry["teamId"],
+          teamId: standaloneTeamId(workspaceId),
         });
       }
-      const current = await store.run((q) => getWorkspaceSteps(q, workspaceId));
-      if (current === null) throw new Error("Workspace no longer exists.");
       const replacement = {
         workspaceId,
         actorId: principal.userId,

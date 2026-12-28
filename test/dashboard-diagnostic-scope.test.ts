@@ -129,18 +129,6 @@ test("a member's overview, merge queue and issue list hold only their teams' dia
     store: db,
     publicUrl: `http://127.0.0.1:${port}`,
     clientId: "fixture",
-    installedOrganization: { id: "org", name: "Workspace" },
-    memberships: {
-      installation: async () => ({ id: "org", name: "Workspace" }),
-      member: async (organizationId, userId) => ({
-        organizationId,
-        userId,
-        active: true,
-        guest: false,
-        admin: userId === "admin",
-        teamIds: userId === "admin" ? [] : ["team-a"],
-      }),
-    },
   });
   const server = startServer({ port, hostname: "127.0.0.1", db, workspaceAccess: access });
   const cookie = async (userId: string) => ({

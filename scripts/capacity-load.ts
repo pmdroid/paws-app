@@ -181,14 +181,13 @@ async function worker(name: string, origin: string, url: string) {
       });
     },
   });
-  const unused = () => Promise.reject(new Error("The capacity test reads no Linear membership"));
   const http = startServer({
     ...{ port: Number(new URL(origin).port), hostname: "127.0.0.1", db: opened.store },
     evidenceDir: join(home, "evidence"),
     workspaceAccess: createWorkspaceAccess({
-      ...{ store: opened.store, publicUrl: origin, clientId: "capacity" },
-      installedOrganization: { id: ORG, name: "Capacity" },
-      memberships: { installation: unused, member: unused },
+      store: opened.store,
+      publicUrl: origin,
+      clientId: "capacity",
     }),
   });
   const reporting = setInterval(() => {

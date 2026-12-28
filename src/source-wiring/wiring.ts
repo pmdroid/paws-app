@@ -16,7 +16,6 @@ import {
   connectedIssueSourceSteps,
   pluginInUseSteps,
   sourceIssueOfItemSteps,
-  workspaceForOrganizationSteps,
   type Db,
   type Q,
 } from "../db";
@@ -37,15 +36,9 @@ import {
   isLinearSource,
   isLinearSourceInstance,
   type LinearActivityDetail,
-  type AcceptedLinearEvent,
 } from "../linear";
 import { dashboardUrl } from "../dashboard-links";
-import type {
-  IssueProviderInstance,
-  IssueSource,
-  IssueSourceSignIn,
-  RepositoryTracker,
-} from "../plugins";
+import type { IssueProviderInstance, IssueSource, RepositoryTracker } from "../plugins";
 import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
 import { createBlockerHolds } from "./blocker-holds";
 import { issueUpdateDeliverer } from "./issue-updates";
@@ -68,16 +61,13 @@ export type SourceWiringOptions = {
   runsJobs: boolean;
   acts: SessionMirrorActs;
   closeIssue: (closed: IssueClosedEvent) => Promise<void>;
-  linearMembersChanged?: (event: AcceptedLinearEvent) => Promise<unknown>;
   issueProviders?: readonly IssueProviderInstance[];
   issueSources?: readonly IssueSource[];
   repositoryTracker?: RepositoryTracker | undefined;
   installedIssueSources?: readonly IssueSource[];
-  githubSignIn?: boolean;
   /* Why: This Paws has no installed Linear plugin, or it couldn't start. */
   linearMissing?: boolean;
   linearPlugin?: boolean;
-  linearSignIn?: IssueSourceSignIn;
   linearWebhooks: boolean;
   linearFetch?: typeof fetch;
   activityDetail: LinearActivityDetail;
@@ -106,11 +96,10 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     open: (name, text) => openSecret(paths.secretsDir, name, text),
   };
   const linearSource =
-    !options.linearMissing && (options.githubSignIn || options.linearPlugin)
+    !options.linearMissing && options.linearPlugin
       ? createLinearSource({
           env,
           fetch: options.linearFetch,
-          ...(options.linearSignIn ? { signIn: options.linearSignIn } : {}),
           handledStart: async (instance, issueId, eventId) => {
             const event = await store.run((q) =>
               issueProviderEventSteps(q, issueProviderEventKey(instance, eventId)),
@@ -288,20 +277,12 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     options.linearWebhooks && !options.linearMissing
       ? {
           route: createLinearWebhookRoute({
-            ...(options.linearMembersChanged
-              ? { membersChanged: options.linearMembersChanged }
-              : {}),
             webhookSecrets: async () => (await linearSource?.webhookSecrets()) ?? [],
             workspaceFor: async (organizationId) =>
               organizationId === null
                 ? null
-                : ((
-                    await store.run((q) =>
-                      options.githubSignIn
-                        ? linearTrackerWorkspaceSteps(q, organizationId)
-                        : workspaceForOrganizationSteps(q, organizationId),
-                    )
-                  )?.id ?? null),
+                : ((await store.run((q) => linearTrackerWorkspaceSteps(q, organizationId)))?.id ??
+                  null),
             plugin: async (request, workspaceId) => {
               const linearInstance = await linearInstanceFor(workspaceId);
               if (linearInstance === null) return null;
@@ -314,7 +295,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
   const intakeWebhooks = {
     handleWebhook: (target: string, request: Request) =>
       linearSource && isLinearSourceInstance(target)
-        ? options.githubSignIn && linearPath
+        ? linearPath
           ? linearPath.route(request)
           : Promise.resolve(new Response("not found", { status: 404 }))
         : issueIntake.handleWebhook(target, request),

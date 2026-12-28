@@ -24,7 +24,6 @@ import {
   type Db,
 } from "../../src/db";
 import { createExecutionControls, type ExecutionControlPort } from "../../src/execution-controls";
-import { createLinearMembershipReads } from "../../src/linear";
 import { Orchestrator } from "../../src/loop";
 import { startServer } from "../../src/server";
 import {
@@ -215,12 +214,6 @@ async function executionControlsFixture(
     store: db,
     publicUrl: origin,
     clientId: "client",
-    installedOrganization: { id: "org", name: "Controls verification" },
-    memberships: createLinearMembershipReads({
-      async query() {
-        throw new Error("Unexpected hosted membership call");
-      },
-    }),
   });
   ready.resolve(access);
   function headers(identity = "member") {

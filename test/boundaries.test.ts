@@ -516,16 +516,9 @@ const LINEAR_IMPORTERS = [
   "index.ts",
   "loop/orchestrator.ts",
   "loop/session-activity.ts",
-  "server/hoot-integration.ts",
-  "server/hoot-links.ts",
   "server/issue-vm-debug.ts",
   "server/serve.ts",
-  "source-wiring/linear-sign-in-auth.ts",
   "source-wiring/wiring.ts",
-  "workspace/access.ts",
-  "workspace/eligibility.ts",
-  "workspace/linear-actions.ts",
-  "workspace/member-sync.ts",
 ];
 
 function importsLinear(file: string, source: string): boolean {

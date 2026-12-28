@@ -172,7 +172,7 @@ export function createGitHubRepositorySetup(options: {
         !Array.isArray(body.mappings) ||
         body.mappings.length > 100
       )
-        return reply({ error: "Choose repositories and their Linear teams." }, 400);
+        return reply({ error: "Choose repositories for this workspace." }, 400);
       const mappings: { repository: string; teamId: string }[] = [];
       const seen = new Set<string>();
       for (const entry of body.mappings) {
@@ -183,15 +183,14 @@ export function createGitHubRepositorySetup(options: {
           typeof entry.teamId !== "string" ||
           !teams.some((team) => team.id === entry.teamId)
         )
-          return reply({ error: "Choose an available repository and Linear team." }, 400);
+          return reply({ error: "Choose an available repository for this workspace." }, 400);
         if (!available.some((repo) => repo.repository === entry.repository))
           return reply(
             { error: new GitHubSetupRefusedError("installation", entry.repository).message },
             409,
           );
         const key = `${entry.repository}:${entry.teamId}`;
-        if (seen.has(key))
-          return reply({ error: "Choose each repository and team only once." }, 400);
+        if (seen.has(key)) return reply({ error: "Choose each repository only once." }, 400);
         seen.add(key);
         mappings.push({ repository: entry.repository, teamId: entry.teamId });
       }
@@ -218,7 +217,7 @@ export function createGitHubRepositorySetup(options: {
       if (refused) throw new GitHubSetupRefusedError(refused.reason, refused.repository);
       const currentTeams = await options.teams(request, signal);
       if (mappings.some((entry) => !currentTeams.some((team) => team.id === entry.teamId)))
-        return reply({ error: "Linear team access changed. Refresh and try again." }, 409);
+        return reply({ error: "Workspace access changed. Refresh and try again." }, 409);
       signal.throwIfAborted();
       const activeId = randomUUID();
       await activation.save(activeId, { ...input.app, installationId });
@@ -392,7 +391,7 @@ export function createGitHubRepositorySetup(options: {
           });
         const body = await readWorkspaceJson(request);
         if (!record(body) || (body.installationId ?? installationId) !== installationId)
-          return reply({ error: "Choose repositories and their Linear teams." }, 400);
+          return reply({ error: "Choose repositories for this workspace." }, 400);
         const mappings = chosen(body, listing.repositories, teams);
         if (mappings instanceof Response) return mappings;
         return await activate({
@@ -455,7 +454,7 @@ export function createGitHubRepositorySetup(options: {
           409,
         );
       if (!record(body) || body.setupId !== pending.state_hash || !choices.installationId)
-        return reply({ error: "Choose repositories and their Linear teams." }, 400);
+        return reply({ error: "Choose repositories for this workspace." }, 400);
       const mappings = chosen(body, choices.repositories, teams);
       if (mappings instanceof Response) return mappings;
       return await activate({

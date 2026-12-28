@@ -1,2 +1,2 @@
-/* Invariant: Raise this whenever a function of the engine takes or returns something else. A Paws that expects another number leaves the package off, so one made for another Paws can't break sign-in. */
-export const LINEAR_ENGINE_VERSION = 1;
+/* Invariant: Raise this when the engine contract changes. A mismatched package stays off. */
+export const LINEAR_ENGINE_VERSION = 2;

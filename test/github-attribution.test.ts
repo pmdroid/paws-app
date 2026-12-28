@@ -125,7 +125,6 @@ async function fixture(configured = true) {
       store: db,
       publicUrl: origin,
       clientId: "",
-      installedOrganization: null,
       now: () => now + clock,
       secretsDir: join(root, "secrets"),
       githubAttributionClient: () =>

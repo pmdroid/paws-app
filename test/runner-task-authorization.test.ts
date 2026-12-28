@@ -13,7 +13,6 @@ import {
   replaceWorkspaceRepositories,
   syncWorkspaceMember,
 } from "../src/db";
-import { createLinearMembershipReads } from "../src/linear";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
 import { initializeRunnerAuthority } from "../src/runner-identity";
 import { startServer } from "../src/server";
@@ -160,27 +159,6 @@ test("GET /api/runners lists only tasks in the caller's authorized sessions", as
       store: db,
       publicUrl: origin,
       clientId: "client",
-      installedOrganization: { id: "org", name: "Workspace" },
-      verifyTeam: async (id) => id === "team-a" || id === "team-b",
-      memberships: createLinearMembershipReads({
-        async query(_query, variables) {
-          const id = String(variables?.["id"]);
-          return {
-            viewer: { app: true, organization: { id: "org" } },
-            user: {
-              id,
-              active: true,
-              guest: false,
-              admin: false,
-              organization: { id: "org" },
-              teams: {
-                nodes: (teams[id] ?? []).map((team) => ({ id: team })),
-                pageInfo: { hasNextPage: false, endCursor: null },
-              },
-            },
-          };
-        },
-      }),
     }),
   );
   const cookie = async (name: string) => ({

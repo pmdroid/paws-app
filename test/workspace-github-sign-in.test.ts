@@ -54,7 +54,6 @@ async function fixture() {
     store: db,
     publicUrl: ORIGIN,
     clientId: "",
-    installedOrganization: null,
     secretsDir: join(root, "secrets"),
     githubAttributionClient: { clientId: "app-client", clientSecret: "fixture-secret" },
     setup: {
@@ -244,7 +243,7 @@ test("every connected repository belongs to the one team every invited member is
   const f = await fixture();
   const { cookie, workspaceId } = await claim(f);
   const saved = await f.api(cookie, "PUT", "/api/workspaces/repositories", {
-    repositories: [{ repository: "Acme/App" }, { repository: "acme/api" }],
+    repositories: [{ repository: "Acme/App", teamId: "foreign" }, { repository: "acme/api" }],
   });
   expect(saved.status).toBe(200);
   const listed = (await f.api(cookie, "GET", "/api/workspaces/repositories")).body as {
@@ -259,21 +258,17 @@ test("every connected repository belongs to the one team every invited member is
   expect((await memberOf(f.db, workspaceId, 7))?.teamIds).toEqual([standaloneTeamId(workspaceId)]);
 });
 
-test("an admin without Linear chooses repositories for the workspace's one team", async () => {
+test("repository setup only offers admins the workspace team", async () => {
   const f = await fixture();
   const { cookie, workspaceId } = await claim(f);
   const teams = await f.access.repositoryTeams(
     new Request(`${ORIGIN}/api/workspaces/github-repositories`, { headers: { cookie } }),
-    AbortSignal.timeout(5_000),
   );
   expect(teams).toEqual([
     { id: standaloneTeamId(workspaceId), name: expect.any(String) as unknown as string, key: "" },
   ]);
   await expect(
-    f.access.repositoryTeams(
-      new Request(`${ORIGIN}/api/workspaces/github-repositories`),
-      AbortSignal.timeout(5_000),
-    ),
+    f.access.repositoryTeams(new Request(`${ORIGIN}/api/workspaces/github-repositories`)),
   ).rejects.toThrow("Workspace team access is unavailable.");
 });
 
@@ -306,7 +301,6 @@ async function setupFixture(verify?: () => Promise<boolean>) {
       store: db,
       publicUrl: ORIGIN,
       clientId: "",
-      installedOrganization: null,
       secretsDir,
       githubAttributionClient: () => app() ?? undefined,
       setup: {

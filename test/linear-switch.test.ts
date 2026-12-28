@@ -58,20 +58,15 @@ function route(
   plugin: (request: Request, workspaceId: string) => Promise<Response | null>,
   db?: Db,
 ) {
-  const changed: string[] = [];
-  return {
-    changed,
-    route: createLinearWebhookRoute({
-      membersChanged: async (event) => changed.push(event.deliveryId ?? ""),
-      webhookSecrets: async () => [null, SECRET],
-      workspaceFor: async (organizationId) => (organizationId === "org-1" ? "ws-1" : null),
-      plugin,
-      setCursor: async (name, cursorMs) => {
-        if (db) await setSyncCursor(db, name, cursorMs);
-      },
-      now: () => NOW,
-    }),
-  };
+  return createLinearWebhookRoute({
+    webhookSecrets: async () => [null, SECRET],
+    workspaceFor: async (organizationId) => (organizationId === "org-1" ? "ws-1" : null),
+    plugin,
+    setCursor: async (name, cursorMs) => {
+      if (db) await setSyncCursor(db, name, cursorMs);
+    },
+    now: () => NOW,
+  });
 }
 
 async function cursors(db: Db) {
@@ -90,20 +85,17 @@ const session = {
 
 test("/webhooks/linear hands a signed delivery to the workspace's Linear plugin", async () => {
   const seen: string[] = [];
-  const { route: handle, changed } = route(async (request, workspaceId) => {
+  const handle = route(async (request, workspaceId) => {
     seen.push(`${workspaceId} ${JSON.parse(await request.text()).agentSession.id}`);
     return new Response(null, { status: 200 });
   });
   expect((await handle(delivery(session))).status).toBe(200);
   expect(seen).toEqual(["ws-1 session-1"]);
-  expect(changed).toEqual(["delivery-1"]);
 });
 
 test("/webhooks/linear refuses an unsigned delivery and waits while the plugin can't take it", async () => {
   let ready = false;
-  const { route: handle, changed } = route(async () =>
-    ready ? new Response(null, { status: 200 }) : null,
-  );
+  const handle = route(async () => (ready ? new Response(null, { status: 200 }) : null));
   expect((await handle(delivery(session, "other-secret"))).status).toBe(401);
   const unsigned = delivery(session);
   unsigned.headers.delete("linear-signature");
@@ -112,7 +104,6 @@ test("/webhooks/linear refuses an unsigned delivery and waits while the plugin c
   expect((await handle(delivery(session))).status).toBe(503);
   ready = true;
   expect((await handle(delivery(session))).status).toBe(200);
-  expect(changed).toEqual(["delivery-1", "delivery-1"]);
 });
 
 test("open work that the old Linear path started is named, and finished or plugin work is not", async () => {
@@ -159,14 +150,14 @@ test("a start request becomes started work with the issue as its source, once pe
 
 test("a verified session delivery records both webhook cursors", async () => {
   const db = await store();
-  const { route: handle } = route(async () => new Response(null, { status: 200 }), db);
+  const handle = route(async () => new Response(null, { status: 200 }), db);
   expect((await handle(delivery(session))).status).toBe(200);
   expect(await cursors(db)).toEqual({ webhook: NOW, session: NOW });
 });
 
 test("a verified delivery with no session action records only the webhook cursor", async () => {
   const db = await store();
-  const { route: handle } = route(async () => new Response(null, { status: 200 }), db);
+  const handle = route(async () => new Response(null, { status: 200 }), db);
   await handle(
     delivery({
       type: "Issue",
@@ -181,14 +172,14 @@ test("a verified delivery with no session action records only the webhook cursor
 
 test("a delivery with a bad signature records no webhook cursor", async () => {
   const db = await store();
-  const { route: handle } = route(async () => new Response(null, { status: 200 }), db);
+  const handle = route(async () => new Response(null, { status: 200 }), db);
   expect((await handle(delivery(session, "wrong-secret"))).status).toBe(401);
   expect(await cursors(db)).toEqual({ webhook: null, session: null });
 });
 
 test("a delivery for an unknown workspace records no webhook cursor", async () => {
   const db = await store();
-  const { route: handle } = route(async () => new Response(null, { status: 200 }), db);
+  const handle = route(async () => new Response(null, { status: 200 }), db);
   expect((await handle(delivery({ ...session, organizationId: "org-9" }))).status).toBe(503);
   expect(await cursors(db)).toEqual({ webhook: null, session: null });
 });

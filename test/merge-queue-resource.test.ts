@@ -71,18 +71,6 @@ test("the merge queue needs a Paws session, shows only the member's sessions and
     store: db,
     publicUrl: `http://127.0.0.1:${port}`,
     clientId: "fixture",
-    installedOrganization: { id: "org", name: "Workspace" },
-    memberships: {
-      installation: async () => ({ id: "org", name: "Workspace" }),
-      member: async (organizationId, userId) => ({
-        organizationId,
-        userId,
-        active: true,
-        guest: false,
-        admin: false,
-        teamIds,
-      }),
-    },
   });
   const server = startServer({ port, hostname: "127.0.0.1", db, workspaceAccess: access });
   const session = await issueWorkspaceSession(db, {

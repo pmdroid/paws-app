@@ -17,7 +17,7 @@ import {
   syncWorkspaceMember,
 } from "../src/db";
 import { createEvidenceStore } from "../src/evidence";
-import { createLinearSource, type LinearUsage } from "../src/linear";
+import { createLinearSource } from "../src/linear";
 import { wireSourceHost } from "./wire-sources";
 
 import { handleQuestionAnswer, type QuestionAnswer } from "../src/questions";
@@ -42,7 +42,6 @@ export async function startDashboardFixture(
     issueVmDebug?: (db: Db) => ServerOptions["issueVmDebug"];
     issueVmProviders?: ServerOptions["issueVmProviders"];
     runnerControl?: ServerOptions["runnerControl"];
-    linearUsage?: () => Promise<LinearUsage>;
     readRepositoryConfig?: NonNullable<ServerOptions["agentSettings"]>["readRepositoryConfig"];
   } = {},
 ) {
@@ -168,18 +167,6 @@ export async function startDashboardFixture(
     publicUrl: origin,
     clientId: "fixture",
     githubAttributionClient: { clientId: "fixture", clientSecret: "synthetic" },
-    installedOrganization: { id: "org", name: "Workspace" },
-    memberships: {
-      installation: async () => ({ id: "org", name: "Workspace" }),
-      member: async (organizationId, userId) => ({
-        organizationId,
-        userId,
-        active: true,
-        guest: false,
-        admin: false,
-        teamIds,
-      }),
-    },
   });
   const tracker = options.trackerSettings
     ? await wireSourceHost(db, {
@@ -224,7 +211,6 @@ export async function startDashboardFixture(
         sessionIds,
         submit: async (input) => (answers.push(input), "answered"),
       }),
-    ...(options.linearUsage ? { linearUsage: options.linearUsage } : {}),
     ...(options.agentSettings || options.readRepositoryConfig
       ? {
           agentSettings: {

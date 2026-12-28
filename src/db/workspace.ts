@@ -219,13 +219,6 @@ type WorkspaceMemberSync = {
 
 export function* syncWorkspaceMemberSteps(q: Q, input: WorkspaceMemberSync) {
   const { workspaceMember: member, workspaceSession, workspaceUserTeam } = q.t;
-  const previous = yield* workspaceMemberSteps(q, input.workspaceId, input.userId);
-  if (
-    previous !== null &&
-    (previous.checkedAt > input.now ||
-      (previous.checkedAt === input.now && input.active && !previous.active))
-  )
-    return false;
   yield* q.exec(
     q.orm
       .insert(member)
@@ -269,56 +262,10 @@ export function* syncWorkspaceMemberSteps(q: Q, input: WorkspaceMemberSync) {
           ),
         ),
     );
-  const current = (yield* workspaceMemberSteps(q, input.workspaceId, input.userId))!;
-  if (
-    previous === null ||
-    previous.active !== input.active ||
-    previous.role !== current.role ||
-    previous.teamIds.join() !== current.teamIds.join()
-  )
-    yield* auditWorkspaceAccessSteps(q, {
-      workspaceId: input.workspaceId,
-      userId: input.userId,
-      action: input.active ? "membership.synced" : "membership.revoked",
-      subject: input.userId,
-      now: input.now,
-    });
-  return true;
 }
 
-export async function syncWorkspaceMember(store: Db, input: WorkspaceMemberSync): Promise<boolean> {
+export async function syncWorkspaceMember(store: Db, input: WorkspaceMemberSync): Promise<void> {
   return store.transaction((q) => syncWorkspaceMemberSteps(q, input));
-}
-
-type LinearUserChange = {
-  organizationId: string;
-  userId: string;
-  active: boolean | null;
-  guest: boolean | null;
-  now: number;
-};
-
-export function* applyLinearUserChangeSteps(q: Q, input: LinearUserChange) {
-  const workspace = yield* workspaceForOrganizationSteps(q, input.organizationId);
-  const member = workspace && (yield* workspaceLinearMemberSteps(q, workspace.id, input.userId));
-  if (!member) return false;
-  if (input.active === false || input.guest === true)
-    return yield* syncWorkspaceMemberSteps(q, {
-      workspaceId: member.workspaceId,
-      userId: member.userId,
-      active: false,
-      role: "member",
-      teamIds: member.teamIds,
-      now: Math.max(input.now, member.checkedAt),
-    });
-  const { workspaceMember: row } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(row)
-      .set({ checkedAt: 0 })
-      .where(and(eq(row.workspaceId, member.workspaceId), eq(row.userId, member.userId))),
-  );
-  return true;
 }
 
 type WorkspaceBootstrapInput = {

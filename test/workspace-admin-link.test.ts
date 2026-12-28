@@ -54,7 +54,6 @@ async function fixture() {
     store: db,
     publicUrl: ORIGIN,
     clientId: "client",
-    installedOrganization: null,
     now: () => time,
   });
   const link = async (person: string | null = "ada@example.com") => {
@@ -161,7 +160,6 @@ test("paws admin-link prints the link, and says to stop a running Paws on its bu
       store,
       publicUrl: ORIGIN,
       clientId: "",
-      installedOrganization: null,
     });
     expect((await access.handle(new Request(printed[0]!)))?.status).toBe(303);
   });

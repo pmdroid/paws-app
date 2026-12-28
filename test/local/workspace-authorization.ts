@@ -16,7 +16,6 @@ import {
   workspaceMember,
 } from "../../src/db";
 import { useMemorySettings } from "../../src/config";
-import { createLinearMembershipReads } from "../../src/linear";
 import { startServer } from "../../src/server";
 import { fakeSkillResolver } from "../../src/skills";
 import {
@@ -101,7 +100,7 @@ export async function probeWorkspaceAuthorization(
     userId: ownerId,
     now,
   });
-  let member = await issueWorkspaceSession(db, {
+  const member = await issueWorkspaceSession(db, {
     workspaceId: workspace.id,
     userId: memberId,
     now,
@@ -174,12 +173,8 @@ export async function probeWorkspaceAuthorization(
     );
   const ready = Promise.withResolvers<WorkspaceAccess>();
   const reads: string[] = [];
-  let membershipFailure = false;
   const runnerCalls: { userId: string; workspaceId: string }[] = [];
   let enrollments = 0;
-  let memberTeams = ["team-a"];
-  let guest = false;
-  let memberReadBarrier: { entered: () => void; wait: Promise<void> } | undefined;
   const server = startServer({
     hostname: "127.0.0.1",
     port: 0,
@@ -213,36 +208,6 @@ export async function probeWorkspaceAuthorization(
     store: db,
     publicUrl: origin,
     clientId: "client",
-    installedOrganization: { id: "org", name: "Workspace" },
-    verifyTeam: async (id) => id === "team-a" || id === "team-b",
-    memberships: createLinearMembershipReads({
-      async query(_query, variables) {
-        if (membershipFailure) throw new Error("Linear unavailable");
-        const result = {
-          viewer: { app: true, organization: { id: "org" } },
-          user: {
-            id: variables?.["id"],
-            active: true,
-            guest: variables?.["id"] === "member" && guest,
-            admin: false,
-            organization: { id: "org" },
-            teams: {
-              nodes: (variables?.["id"] === "member" ? memberTeams : ["team-a"]).map((id) => ({
-                id,
-              })),
-              pageInfo: { hasNextPage: false, endCursor: null },
-            },
-          },
-        };
-        if (variables?.["id"] === "member" && memberReadBarrier !== undefined) {
-          const barrier = memberReadBarrier;
-          memberReadBarrier = undefined;
-          barrier.entered();
-          await barrier.wait;
-        }
-        return result;
-      },
-    }),
   });
   ready.resolve(access);
   const headers = (session: typeof owner) => ({
@@ -565,34 +530,26 @@ export async function probeWorkspaceAuthorization(
       },
     );
     await updateMember(adminId, { role: "admin", manualRole: "admin" });
-    const unmapped = await fetch(`${origin}/api/workspaces/repositories`, {
+    const mapped = await fetch(`${origin}/api/workspaces/repositories`, {
       method: "PUT",
       headers: headers(owner),
       body: JSON.stringify({
         repositories: [{ repository: "fixture/private", teamId: "foreign" }],
       }),
     });
-    const mapped = await fetch(`${origin}/api/workspaces/repositories`, {
-      method: "PUT",
+    const current = await fetch(`${origin}/api/workspaces/repositories`, {
       headers: headers(owner),
-      body: JSON.stringify({ repositories: [{ repository: "fixture/private", teamId: "team-a" }] }),
     });
-    const remapped = (await (
-      await fetch(`${origin}/api/issues`, { headers: headers(owner) })
-    ).json()) as typeof ownerIssues;
+    const { repositories } = (await current.json()) as {
+      repositories: { repository: string; teamId: string }[];
+    };
     observe(
-      "repository scope changes only after an admin maps a verified Linear team",
-      unmapped.status === 400 &&
-        mapped.status === 200 &&
-        remapped.issues
-          .map((item) => item.id)
-          .sort()
-          .join() === "other-team,unmapped-repo",
-      {
-        rejected: unmapped.status,
-        saved: mapped.status,
-        items: remapped.issues.map((item) => item.id),
-      },
+      "an admin assigns repositories to the workspace regardless of tracker teams",
+      mapped.status === 200 &&
+        repositories.length === 1 &&
+        repositories[0]?.repository === "fixture/private" &&
+        repositories[0].teamId === workspace.id,
+      { saved: mapped.status, repositories },
     );
     const ownerPage = await fetch(`${origin}/dashboard/`, { headers: headers(owner) });
     const pageCsrf = (await ownerPage.text()).match(/name="paws-csrf" content="([^"]+)"/)?.[1];
@@ -624,7 +581,6 @@ export async function probeWorkspaceAuthorization(
       now,
     });
     await updateMember(ownerId, { checkedAt: now - 7 * 60 * 60_000 });
-    membershipFailure = true;
     const outagePage = await fetch(`${origin}/dashboard/`, { headers: headers(outageSession) });
     const outageCsrf = (await outagePage.text()).match(/name="paws-csrf" content="([^"]+)"/)?.[1];
     const outageData = await fetch(`${origin}/api/issues`, { headers: headers(outageSession) });
@@ -632,10 +588,9 @@ export async function probeWorkspaceAuthorization(
       method: "POST",
       headers: { ...headers(outageSession), "x-paws-csrf": outageCsrf ?? "" },
     });
-    membershipFailure = false;
     await updateMember(ownerId, { checkedAt: now });
     observe(
-      "a tracker outage does not block Paws access or sign-out",
+      "a Paws session stays usable without tracker membership checks",
       outagePage.status === 200 && outageData.status === 200 && outageLogout.status === 200,
       { page: outagePage.status, data: outageData.status, logout: outageLogout.status },
     );
@@ -664,50 +619,6 @@ export async function probeWorkspaceAuthorization(
         runnerCalls,
       },
     );
-    guest = true;
-    const guestPromotion = await fetch(`${origin}/api/workspaces/members`, {
-      method: "PUT",
-      headers: headers(owner),
-      body: JSON.stringify({ userId: memberId, role: "admin" }),
-    });
-    const guestError = ((await guestPromotion.json()) as { error: string }).error;
-    const guestSession = await fetch(`${origin}/api/issues`, { headers: headers(member) });
-    observe(
-      "an admin cannot give a verified Linear guest a role, and the guest loses access",
-      guestPromotion.status === 400 &&
-        guestError === "Linear guests can't use Paws." &&
-        (await workspaceMember(db, workspace.id, memberId))?.active === false &&
-        guestSession.status === 401,
-      { status: guestPromotion.status, error: guestError, session: guestSession.status },
-    );
-    guest = false;
-    memberTeams = [];
-    await syncWorkspaceMember(db, {
-      workspaceId: workspace.id,
-      userId: memberId,
-      role: "member",
-      active: true,
-      teamIds: memberTeams,
-      now: Date.now() + 1,
-    });
-    member = await issueWorkspaceSession(db, {
-      workspaceId: workspace.id,
-      userId: memberId,
-      now,
-    });
-    const refreshed = (await (
-      await fetch(`${origin}/api/issues`, { headers: headers(member) })
-    ).json()) as typeof ownerIssues;
-    const refreshedSession = (await (
-      await fetch(`${origin}/api/auth/session`, { headers: headers(member) })
-    ).json()) as { role: string; teamIds: string[] };
-    observe(
-      "forced membership sync removes team visibility immediately while retaining manual roles",
-      refreshed.issues.length === 0 &&
-        refreshedSession.teamIds.length === 0 &&
-        refreshedSession.role === "member",
-      { items: refreshed.issues, teamIds: refreshedSession.teamIds, role: refreshedSession.role },
-    );
     const invalidRole = await fetch(`${origin}/api/workspaces/members`, {
       method: "PUT",
       headers: headers(owner),
@@ -719,7 +630,6 @@ export async function probeWorkspaceAuthorization(
       invalidRole.status === 400 && invalidRoleBody.error === "Choose a workspace member and role.",
       { status: invalidRole.status, error: invalidRoleBody.error },
     );
-    await Bun.sleep(2);
     const restoredOverride = await fetch(`${origin}/api/workspaces/members`, {
       method: "PUT",
       headers: headers(owner),
@@ -733,71 +643,18 @@ export async function probeWorkspaceAuthorization(
       restoredOverride.status === 200 && restoredOverrideSession.role === "admin",
       { status: restoredOverride.status, role: restoredOverrideSession.role },
     );
-    const pendingMembership = Promise.withResolvers<void>();
-    const releaseMembership = Promise.withResolvers<void>();
-    memberReadBarrier = {
-      entered: pendingMembership.resolve,
-      wait: releaseMembership.promise,
-    };
-    const delayedPromotion = fetch(`${origin}/api/workspaces/members`, {
-      method: "PUT",
-      headers: headers(owner),
-      body: JSON.stringify({ userId: memberId, role: "admin" }),
-    });
-    await pendingMembership.promise;
-    guest = true;
-    await syncWorkspaceMember(db, {
-      workspaceId: workspace.id,
-      userId: memberId,
-      role: "member",
-      active: false,
-      teamIds: [],
-      now: Date.now(),
-    });
-    releaseMembership.resolve();
-    const stalePromotion = await delayedPromotion;
-    const cappedMember = (await workspaceMember(db, workspace.id, memberId))!;
-    observe(
-      "a delayed promotion cannot restore a member a newer sync found to be a guest",
-      stalePromotion.status === 400 && !cappedMember.active,
-      { status: stalePromotion.status, active: cappedMember.active },
-    );
-    const ownerReadStarted = Promise.withResolvers<void>();
-    const ownerReadRelease = Promise.withResolvers<void>();
-    memberReadBarrier = { entered: ownerReadStarted.resolve, wait: ownerReadRelease.promise };
-    guest = false;
-    const beforeDemotion = (await workspaceMember(db, workspace.id, memberId))!;
-    await Bun.sleep(2);
-    const demotedWrite = fetch(`${origin}/api/workspaces/members`, {
-      method: "PUT",
-      headers: headers(owner),
-      body: JSON.stringify({ userId: memberId, role: "admin" }),
-    });
-    await ownerReadStarted.promise;
     await updateMember(ownerId, { role: "member" });
-    ownerReadRelease.resolve();
-    const deniedOwner = await demotedWrite;
-    const afterDemotion = (await workspaceMember(db, workspace.id, memberId))!;
-    observe(
-      "an admin demoted during membership lookup cannot mutate the target membership",
-      deniedOwner.status === 400 &&
-        afterDemotion.checkedAt === beforeDemotion.checkedAt &&
-        afterDemotion.role === beforeDemotion.role &&
-        afterDemotion.teamIds.join() === beforeDemotion.teamIds.join(),
-      {
-        status: deniedOwner.status,
-        before: beforeDemotion.checkedAt,
-        after: afterDemotion.checkedAt,
-      },
-    );
-    await syncWorkspaceMember(db, {
-      workspaceId: workspace.id,
-      userId: ownerId,
-      active: true,
-      role: "member",
-      teamIds: ["team-a"],
-      now: Date.now() + 2,
+    const demotedWrite = await fetch(`${origin}/api/workspaces/members`, {
+      method: "PUT",
+      headers: headers(owner),
+      body: JSON.stringify({ userId: memberId, role: "member" }),
     });
+    observe(
+      "a demoted admin cannot mutate a member's role",
+      demotedWrite.status === 403 &&
+        (await workspaceMember(db, workspace.id, memberId))?.role === "admin",
+      { status: demotedWrite.status },
+    );
     await updateMember(ownerId, { role: "admin" });
     await changeLinearTeamAccess(db, {
       eventKey: "fixture-team-removal",

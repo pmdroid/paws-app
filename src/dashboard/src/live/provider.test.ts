@@ -2391,30 +2391,6 @@ describe("live status provider", () => {
     expect(statusIntegrity(await listRecords(provider))).toEqual([]);
   });
 
-  test("the Linear budget comes from the ledger and stays out of a scoped view", async () => {
-    const db = await database();
-    const usage = async () => ({
-      budget: { requestsRemaining: 0, requestsLimit: 1500, requestsResetMs: 3_600_000 },
-      holdUntilMs: 300_000,
-    });
-    const response = await handleStatusRequest(new Request("http://127.0.0.1/api/overview"), {
-      store: db,
-      env: {},
-      linearUsage: usage,
-    });
-    const parsed = parseOverviewResponse(await response!.json());
-    if (!parsed.ok) throw new Error(parsed.error);
-    expect(parsed.response.issues).toEqual([]);
-    expect(parsed.response.linearBudget).toEqual({
-      requestsRemaining: 0,
-      requestsLimit: 1500,
-      resetAt: new Date(3_600_000).toISOString(),
-      holdUntil: new Date(300_000).toISOString(),
-    });
-    const scoped = await createLiveStatusProvider(db, { sessionIds: ["s2"] }).overview();
-    expect(scoped.linearBudget).toBeNull();
-  });
-
   test("the overview carries the warning when Linear may have disabled the webhook", async () => {
     const db = await database();
     const overview = async (atMs: number) =>

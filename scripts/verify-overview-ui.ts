@@ -22,12 +22,6 @@ const full = fullStatusFixture();
 full.source = "live";
 full.mergeQueue[0]!.detail = "CI 4 of 6 checks";
 const minute = 60_000;
-full.linearBudget = {
-  requestsRemaining: 4999,
-  requestsLimit: 5000,
-  resetAt: null,
-  holdUntil: null,
-};
 full.mergedTimes = {
   since: new Date(Date.parse(full.generatedAt) - 24 * 60 * minute).toISOString(),
   merged: 63,
@@ -336,7 +330,6 @@ try {
         fix: "Check webhook settings in Linear.",
         lastVerifiedAt: at(40),
       };
-      full.linearBudget!.holdUntil = at(-15);
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
       const alerts = page.getByRole("alert", { name: "Issue tracker alerts" });
       const webhook = alerts.locator("#overview-webhook");
@@ -346,7 +339,6 @@ try {
       await webhook.locator("summary").click();
       await expect(integrations).toHaveAttribute("href", "/dashboard/workspace/integrations");
       await expect(alerts).toContainText("Linear has missed webhook deliveries.");
-      await expect(alerts).toContainText("Linear rate limit: waiting until");
       await expect(alerts).not.toContainText("requests left this hour");
       await expect(integrations).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -388,8 +380,9 @@ try {
           ),
       ).toBe(true);
       await page.goto(`${origin()}/workspace/performance`);
-      const services = page.getByRole("region", { name: "Linear, GitHub and the dashboard" });
-      await expect(services).toContainText("4,999 of 5,000 left");
+      const services = page.getByRole("region", { name: "GitHub", exact: true });
+      await expect(services).toContainText("GitHub rate limit");
+      await expect(page.locator('[data-perf-budget="linear"]')).toHaveCount(0);
       await page.screenshot({ path: join(directory, `after-performance-${width}.png`) });
     }
     await page.close();

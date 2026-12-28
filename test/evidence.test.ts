@@ -285,18 +285,6 @@ test("the server refuses evidence without a session and hides it from members wi
     store: f.db,
     publicUrl: origin,
     clientId: "fixture",
-    installedOrganization: { id: "org", name: "Workspace" },
-    memberships: {
-      installation: async () => ({ id: "org", name: "Workspace" }),
-      member: async (organizationId, userId) => ({
-        organizationId,
-        userId,
-        active: true,
-        guest: false,
-        admin: false,
-        teamIds: ["team"],
-      }),
-    },
   });
   const server = startServer({
     port,

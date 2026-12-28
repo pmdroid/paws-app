@@ -83,7 +83,7 @@ function sessionCandidatesQuery(
 
 function nativeItemsQuery(q: Q, workspaceId: string, userId: string) {
   const { workStart: ws, workItem: i, workspaceMember: m, itemFiledIssue: f } = q.t;
-  const t = q.t.workspaceUserTeam;
+  const { workspaceUserTeam: t, workspace: w } = q.t;
   const parent = alias(i, "origin_item");
   return q.orm
     .select({
@@ -95,6 +95,7 @@ function nativeItemsQuery(q: Q, workspaceId: string, userId: string) {
     })
     .from(ws)
     .innerJoin(i, eq(i.id, ws.itemId))
+    .innerJoin(w, eq(w.id, ws.workspaceId))
     .leftJoin(f, and(eq(f.sourceKind, ITEM_DEPENDENCY), eq(f.sourceRef, ws.itemId)))
     .leftJoin(parent, eq(parent.id, f.itemId))
     .leftJoin(
@@ -107,8 +108,13 @@ function nativeItemsQuery(q: Q, workspaceId: string, userId: string) {
         eq(ws.workspaceId, workspaceId),
         isNull(i.sessionKey),
         isNull(i.linearIssueId),
-        // Security: Linear plugin work has no Linear session. Its team limits all descendants.
-        or(isNull(i.issueProvider), not(eq(i.issueProvider, LINEAR_PROVIDER)), isNotNull(t.teamId)),
+        // Security: Keep team restrictions on historical work and its descendants. In GitHub and local workspaces the tracker team is metadata.
+        or(
+          isNull(w.linearOrganizationId),
+          isNull(i.issueProvider),
+          not(eq(i.issueProvider, LINEAR_PROVIDER)),
+          isNotNull(t.teamId),
+        ),
         workspaceMemberUsableWhere(m),
       ),
     );

@@ -1569,7 +1569,6 @@ test("a rejected webhook update can be retried after an admin verifies a replace
       store: f.db,
       publicUrl: origin,
       clientId: "",
-      installedOrganization: null,
       githubAttributionClient: () => loadGitHubAppCredentials(f.home) ?? undefined,
       secretsDir: join(f.home, "secrets"),
       fetch: mockGitHubSignInFetch,
