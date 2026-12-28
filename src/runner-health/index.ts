@@ -42,7 +42,7 @@ import type { RunnerWork } from "../runner-work";
 import {
   AGENT_SIGNED_OUT,
   runnerFailureStatus,
-  StoredRunnerCommandSchema,
+  RunnerCommandSchema,
   RUNNER_RESULT_BODY_LIMIT,
   RunnerHealthResultSchema,
   RunnerAgentIdSchema,
@@ -135,7 +135,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
   function* commandSteps(q: Q, commandId: string, runnerId: string) {
     const envelopeJson = yield* healthCommandEnvelopeSteps(q, commandId, runnerId);
     if (envelopeJson === null) throw new Error("Runner health command is unavailable");
-    const value = StoredRunnerCommandSchema.parse(savedRunnerCommand(envelopeJson));
+    const value = RunnerCommandSchema.parse(savedRunnerCommand(envelopeJson));
     if (
       (value.type !== "probe" && value.type !== "login_check") ||
       value.id !== commandId ||

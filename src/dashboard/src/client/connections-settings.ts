@@ -2,6 +2,7 @@ import { journalCaught } from "../journal";
 import { esc } from "./format";
 import { initializeLinearSettings, type UpdateScope } from "./linear-settings";
 import { initializeMcpConnections } from "./mcp-connections-settings";
+import { mountPersonalPlugins } from "./plugin-personal";
 import { loadWhenShown } from "./settings-loads";
 import { renderMarkup } from "./theme";
 import { settingsRow, settingsSection } from "./ui/design-markup";
@@ -41,6 +42,9 @@ export function initializeConnections(root: HTMLElement, options: ConnectionsOpt
     updates: !local,
     empty: credit ? "" : "Nothing to connect yet. Add a tracker or GitHub plugin first.",
   });
+  const plugins = document.createElement("div");
+  root.append(plugins);
+  loadWhenShown("connections", () => mountPersonalPlugins(plugins));
   if (credit) initializeWorkspaceAttribution(root, csrfToken, local ? "owner" : "operator");
   if (!local) initializeMcpConnections(root, csrfToken);
 }
@@ -75,7 +79,7 @@ function initializeTrackers(
     if (updates) showUpdates(updatesHost, csrf, "personal", sources);
     section.hidden = !sources.length && !message && !empty;
     if (!sources.length && !message) {
-      renderMarkup(section, `<p class="settings-empty">${esc(empty)}</p>`);
+      renderMarkup(section, `<p class="settings-empty" data-connections-empty>${esc(empty)}</p>`);
       return;
     }
     let rows = settingsSection("Tracker accounts");

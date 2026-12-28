@@ -8,9 +8,6 @@ import {
   RunnerHelperResultSchema,
   runnerHelperLifetime,
   runnerCommandEnvelope,
-  savedRunnerCommand,
-  StoredRunnerCommandSchema,
-  StoredRunnerResultSchema,
   checkRunnerCommand,
   type RunnerCommand,
   type RunnerAgentRules,
@@ -489,13 +486,6 @@ test("noncanonical commands, unsupported payloads and unknown envelope keys are 
     });
 });
 
-test("a saved envelope is read in the signed form of older releases and in today's", () => {
-  const payload = Buffer.from(JSON.stringify(run)).toString("base64url");
-  const signedBefore = JSON.stringify({ keyId: "k", payload, signature: "s" });
-  expect(savedRunnerCommand(signedBefore)).toEqual(run);
-  expect(savedRunnerCommand(JSON.stringify(runnerCommandEnvelope(run)))).toEqual(run);
-});
-
 test("a command that is too large is never put in an envelope", () => {
   const prompt = "x".repeat(393_216);
   expect(() => runnerCommandEnvelope({ ...run, prompt })).toThrow();
@@ -876,27 +866,4 @@ test("a consult helper reads up to five repositories and carries no tools, conve
     { ...helper, repositories: ["acme/web", "acme/web"] },
   ])
     expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
-});
-
-test("a stored review and its result from before the reviewer fallback was removed still load", () => {
-  const { prompt, ...rest } = run as Extract<RunnerCommand, { type: "run" }>;
-  const review = { ...rest, type: "review", prompt };
-  expect(RunnerCommandSchema.safeParse({ ...review, fallback: true }).success).toBe(false);
-  expect(StoredRunnerCommandSchema.parse({ ...review, fallback: true })).toEqual(
-    RunnerCommandSchema.parse(review),
-  );
-  const result = {
-    executionId: "01J00000000000000000000009",
-    commandId: "command-1",
-    role: "reviewer",
-    stopReason: "end_turn",
-    cancelled: false,
-    timedOut: false,
-    authRequired: false,
-    agentExited: true,
-    identity: { session: "s", model: "m", provider: "p" },
-  };
-  expect(
-    StoredRunnerResultSchema.parse({ ...result, identity: { ...result.identity, fallback: true } }),
-  ).toEqual(StoredRunnerResultSchema.parse(result));
 });

@@ -71,8 +71,6 @@ export function isTerminalWorkItemState(state: WorkItemState): state is Terminal
 
 export type Blocker = Readonly<{
   state: WorkItemState;
-  /* Why: A question, a plan or a file finished before Paws made only code changes. */
-  withoutCode?: boolean;
   mergeSha: string | null;
   delivery: Delivery;
   deliveredHead: string | null;
@@ -83,7 +81,6 @@ export type Blocker = Readonly<{
 export function isBlockerSatisfied(blocker: Blocker): boolean {
   return (
     (blocker.state === "merged" && !!blocker.mergeSha) ||
-    (blocker.state === "completed" && blocker.withoutCode === true) ||
     (blocker.state === "completed" &&
       blocker.delivery === "local_branch" &&
       (!!blocker.deliveredHead || blocker.completedWithoutChange === true))

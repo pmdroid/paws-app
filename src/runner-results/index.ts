@@ -40,7 +40,6 @@ import {
   RUNNER_QUESTION_EVENT_TYPES,
   runnerAccountEchoed,
   withRejectedFields,
-  StoredRunnerResultSchema,
   type RunnerCommand,
   type RunnerResult,
 } from "../runner-protocol";
@@ -238,7 +237,7 @@ export function createRunnerResults(options: {
         yield* currentSteps(q, runId, generation, commandId);
         return yield* runnerResultForCommandSteps(q, { runId, generation }, commandId);
       });
-      return payload === null ? null : StoredRunnerResultSchema.parse(JSON.parse(payload));
+      return payload === null ? null : RunnerResultSchema.parse(JSON.parse(payload));
     },
     events(runId: string, generation: number, after: number) {
       integer.parse(generation);

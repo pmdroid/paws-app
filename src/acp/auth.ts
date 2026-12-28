@@ -48,3 +48,6 @@ export function isAuthRequired(error: unknown): boolean {
 
 export const AUTH_REQUIRED_MESSAGE =
   "The agent requires authentication. Paws does not call authenticate and does not read credential files. Sign the agent account in under Settings › Agent accounts, then retry.";
+
+export const KEY_REFUSED_MESSAGE =
+  "The provider refused the API key. Save a new key under Settings › Agent accounts, then retry.";

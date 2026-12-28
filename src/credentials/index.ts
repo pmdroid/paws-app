@@ -24,7 +24,6 @@ export { loadSecretKey, storeSecretKeys } from "./key";
 export {
   API_KEY_FILE,
   agentCredentialAuth,
-  migrateAgentCredentials,
   readAgentCredentialSteps,
   savedProviderKeySteps,
   writeAgentCredentialSteps,

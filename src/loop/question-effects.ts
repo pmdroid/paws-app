@@ -420,8 +420,6 @@ export function questionEffects(
     );
   }
   return {
-    // Why: Paws no longer proposes plans. An older one goes back to the queue, which says so.
-    "plan-approval": resume,
     split: function* (q, question) {
       yield* answerSplitSteps(q, question, input.now);
     },
