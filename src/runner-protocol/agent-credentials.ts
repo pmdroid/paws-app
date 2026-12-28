@@ -353,14 +353,3 @@ function jwtTimes(value: unknown): { iat?: unknown; exp?: unknown } {
   if (!payload) return {};
   return parseCredentialJson(Buffer.from(payload, "base64url").toString()) ?? {};
 }
-
-export const ClaudeOAuthTokenSchema = z.strictObject({
-  kind: z.literal("oauth_token"),
-  token: z.string().regex(/^sk-ant-oat01-[A-Za-z0-9_-]+$/),
-  createdAt: z.number(),
-  expiresAt: z.number(),
-});
-
-export function claudeTokenHealth(expiresAt: number, now: number): "healthy" | "expiring" {
-  return expiresAt - now <= 14 * 86400000 ? "expiring" : "healthy";
-}

@@ -101,12 +101,6 @@ export function createRunnerResultDirectory(options: RunnerResults, executionId:
   return join(options.root, executionId);
 }
 
-export function runnerResultDirectory(options: RunnerResults, executionId: string): string {
-  const fd = openResults(options, executionId);
-  closeSync(fd);
-  return join(options.root, executionId);
-}
-
 export function readRunnerResultFile(
   options: RunnerResults,
   executionId: string,

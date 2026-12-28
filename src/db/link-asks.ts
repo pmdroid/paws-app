@@ -258,14 +258,6 @@ export function* closeLinkAskSteps(q: Q, questionId: string, input: LinkAskClose
   return rows.length > 0;
 }
 
-export async function closeLinkAsk(
-  store: Db,
-  questionId: string,
-  input: LinkAskCloseInput,
-): Promise<boolean> {
-  return store.run((q) => closeLinkAskSteps(q, questionId, input));
-}
-
 type LinkAskRow = Omit<typeof linkAskTable.$inferSelect, "answerers" | "rounds" | "spend"> & {
   answerers: string;
   rounds: string | null;

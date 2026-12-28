@@ -1,10 +1,5 @@
 import { and, eq, isNotNull } from "drizzle-orm";
-import {
-  listAgentAccountsSteps,
-  listAgentBindingsSteps,
-  holderSignInsSteps,
-} from "./agent-accounts";
-import { bindingAccountHealthSteps } from "./agent-account-health";
+import { holderSignInsSteps } from "./agent-accounts";
 import type { Q, Steps } from "./db";
 import { workAccountPolicySteps } from "./work-account-policy";
 
@@ -42,9 +37,9 @@ export function* hasRunWorkSteps(q: Q): Steps<boolean> {
   return (yield* q.one(q.orm.select({ id: q.t.run.id }).from(q.t.run).limit(1))) !== undefined;
 }
 
-function* payerSignedInSteps(q: Q, workspaceId: string, requesterId: string, agent?: string) {
+function* payerSignedInSteps(q: Q, workspaceId: string, requesterId: string) {
   const { payer } = yield* workAccountPolicySteps(q, { workspaceId, requesterId });
-  return (yield* holderSignInsSteps(q, payer, agent)).length > 0;
+  return (yield* holderSignInsSteps(q, payer)).length > 0;
 }
 
 export function* viewerSetupFactsSteps(q: Q, workspaceId: string, userId: string, admin: boolean) {
@@ -71,43 +66,4 @@ function listsRepository(repositories: string): boolean {
   } catch {
     return false;
   }
-}
-
-export function* signedInAgentsSteps(
-  q: Q,
-  workspaceId: string,
-  requesterId: string,
-  agents: readonly string[],
-) {
-  const signedIn = new Set<string>();
-  for (const agent of agents)
-    if (yield* payerSignedInSteps(q, workspaceId, requesterId, agent)) signedIn.add(agent);
-  return signedIn;
-}
-
-export function* onboardingAccountStatesSteps(q: Q, workspaceId: string, requesterId: string) {
-  const { payer } = yield* workAccountPolicySteps(q, { workspaceId, requesterId });
-  const accounts = (yield* listAgentAccountsSteps(q, workspaceId)).filter(
-    (row) =>
-      row.enabled &&
-      row.removedAt === null &&
-      row.ownerUserId === payer.ownerUserId &&
-      (row.ownerUserId !== null || payer.workspace),
-  );
-  const bindings = yield* listAgentBindingsSteps(q, workspaceId);
-  const states = new Map<string, Record<string, "connected" | "expired" | "waiting">>();
-  for (const binding of bindings) {
-    if (binding.removedAt !== null || !accounts.some((row) => row.id === binding.accountId))
-      continue;
-    const health = yield* bindingAccountHealthSteps(q, binding.id);
-    const auth = health.find((row) => row.kind === "auth");
-    const state =
-      auth?.state === "ok" ? "connected" : auth?.state === "auth_required" ? "expired" : "waiting";
-    const runner = states.get(binding.runnerId) ?? {};
-    const previous = runner[binding.agent];
-    if (previous !== "connected" && (previous !== "expired" || state === "connected"))
-      runner[binding.agent] = state;
-    states.set(binding.runnerId, runner);
-  }
-  return states;
 }

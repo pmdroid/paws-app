@@ -67,8 +67,6 @@ export type WorkItemEvent = (typeof WORK_ITEM_EVENTS)[number];
 
 export const DELEGATION_STATES = ["planning", "running", "stalled", "done", "cancelled"] as const;
 
-export type DelegationState = (typeof DELEGATION_STATES)[number];
-
 export function isTerminalWorkItemState(state: WorkItemState): state is TerminalWorkItemState {
   return state === "completed" || state === "merged" || state === "cancelled";
 }

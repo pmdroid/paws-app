@@ -85,10 +85,3 @@ export function* listTaskMergeSettingsSteps(q: Q, itemIds: readonly string[]) {
 function storedOrder(order: string): TaskMergeSettings["order"] {
   return order === "ci-green" || order === "github-queue" ? "ci-green" : "queue";
 }
-
-export async function getTaskMergeSettings(
-  store: Db,
-  itemId: string,
-): Promise<TaskMergeSettings | null> {
-  return store.run((q) => getTaskMergeSettingsSteps(q, itemId));
-}

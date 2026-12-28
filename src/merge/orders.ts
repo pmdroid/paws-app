@@ -15,7 +15,7 @@ import {
   mergeQueuePositionSteps,
   mergeStopRequestedSteps,
   pendingChangeRequestsSteps,
-  pendingLinearCommentsSteps,
+  hasQueuedLinearCommentSteps,
   pendingPullCiFailuresSteps,
   pendingPullCommentsSteps,
   pullReviewCheckWaitSteps,
@@ -241,8 +241,7 @@ export async function mergeHeld({ store, item, caps }: MergeContext): Promise<bo
 
 export function* feedbackPendingSteps(q: Q, itemId: string): Steps<boolean> {
   return (
-    (yield* pullFeedbackPendingSteps(q, itemId)) ||
-    (yield* pendingLinearCommentsSteps(q, itemId)).length > 0
+    (yield* pullFeedbackPendingSteps(q, itemId)) || (yield* hasQueuedLinearCommentSteps(q, itemId))
   );
 }
 

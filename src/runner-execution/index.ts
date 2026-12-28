@@ -36,7 +36,6 @@ export {
 export { RUNNER_AGENT_USERS, type RunnerAgentUser } from "../runner-protocol";
 export {
   createRunnerResultDirectory,
-  runnerResultDirectory,
   runnerResultDirectoryRule,
   runnerResultsRootRule,
   readRunnerCredentials,
