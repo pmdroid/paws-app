@@ -1,12 +1,7 @@
 export type { HostTools } from "./types";
-export { installCodexRunHome } from "./closeout-hook";
+export { prepareAgentTurn } from "./closeout-hook";
 export { AccountRedaction } from "./account-redaction";
-export {
-  providerCliPath,
-  resolveAdapter,
-  resolveOpencodeCommand,
-  type AgentRole,
-} from "./adapters";
+export { providerCliPath, resolveAdapter, type AgentRole } from "./adapters";
 export { turnNeeds, type TurnNeeds, type TurnStage } from "./turn-needs";
 export {
   createUpdateLimiter,

@@ -1,3 +1,4 @@
+import { isSupportedAgent } from "../core";
 import {
   agentProgramTarget,
   createPluginRegistry,
@@ -12,7 +13,6 @@ import {
   ProviderLaunchRefSchema,
   type RunnerCommand,
   type RunnerPluginAgentTarget,
-  legacyAgent,
 } from "../runner-protocol";
 
 export type ProviderPilot = {
@@ -61,7 +61,7 @@ export function resolveProviderLaunch(
     provider.definition.name !== providerId ||
     (provider.runnerIntegrationId === "plugin"
       ? provider.program?.agent !== providerId
-      : !legacyAgent(provider.runnerIntegrationId)) ||
+      : !isSupportedAgent(provider.runnerIntegrationId)) ||
     saved?.profiles?.implementer?.agent !== providerId ||
     (provider.definition.settings ? inputs?.length !== 1 : settings) ||
     provider.definition.settings?.secrets?.length

@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -130,6 +131,7 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
       const mine = sent
         .map((envelope) =>
           checkRunnerCommand(envelope, {
+            agentRules: runnerAgentRules,
             runnerId,
             workspaceId: workspace.id,
             now: clock,

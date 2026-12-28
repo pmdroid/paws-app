@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../src/plugins";
 import { expect, test } from "bun:test";
 import {
   beginImplementRun,
@@ -167,6 +168,7 @@ test.each(["closeoutStopLimits", "testRetries"] as const)(
         expect(commands).toHaveLength(1);
         expect(
           checkRunnerCommand(commands[0], {
+            agentRules: runnerAgentRules,
             runnerId: "box",
             workspaceId: command.workspaceId,
             now: f.clock.now,

@@ -119,7 +119,6 @@ import {
   type RunAgentOptions,
   type RunAgentResult,
 } from "../acp";
-import type { AgentProfile } from "../config";
 import { answerPolicyRequest } from "./closeout-policy";
 import {
   RunnerTeardownPending,
@@ -326,7 +325,7 @@ function commandAccount(account: PlacementAccount | undefined, profile: RunnerPr
 }
 
 /* Why: The signed route names the provider, so a command's profile stays as every runner reads it. */
-function commandProfile({ agent, model, effort }: AgentProfile): RunnerProfile {
+function commandProfile({ agent, model, effort }: RunnerProfile): RunnerProfile {
   return { agent, model: model ?? null, ...(effort !== undefined ? { effort } : {}) };
 }
 

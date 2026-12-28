@@ -1,5 +1,4 @@
-import { type InferenceProtocol } from "../core";
-import { legacyAgent } from "../runner-protocol";
+import { isSupportedAgent, type InferenceProtocol } from "../core";
 import type { Q, Steps } from "./db";
 import { codingModelsSteps, hasInferenceModelsSteps, inferenceModelSteps } from "./model-prices";
 import { runnerAgentName } from "./runner-agents";
@@ -71,7 +70,7 @@ export function* providerRouteSteps(
   const shared = (inference?.protocols ?? []).filter((protocol) => provider.endpoints[protocol]);
   const routed = needsProviderRoute(q, use);
   // Why: Runners know routes only for the three agents that Paws ships.
-  if (!shared.length || (routed && !legacyAgent(use.agent)))
+  if (!shared.length || (routed && !isSupportedAgent(use.agent)))
     return {
       problem: `${agent} can't use it, because they share no format. Name another provider or agent in the file.`,
     };

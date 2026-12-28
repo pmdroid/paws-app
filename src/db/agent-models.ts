@@ -1,3 +1,4 @@
+import { type SupportedAgent } from "../core";
 import { requireAgentId } from "./agent-id";
 import {
   and,
@@ -22,14 +23,13 @@ import { boundAgentAccountWhere } from "./agent-accounts";
 import { needsProviderRoute } from "./inference-route";
 import { wakeReviewerWaitsSteps } from "./runner-capacity";
 import { runnerAgentCurrentVersionSteps } from "./runner-agents";
-import type { RunnerCodingAgent } from "../runner-protocol";
 import { answeredItemQuestionSteps, REVIEWER_MODEL_REASON } from "./question-rows";
 
 export type AgentModelSource = {
   runnerId: string;
   workspaceId: string;
   userId: string;
-  agent: RunnerCodingAgent;
+  agent: SupportedAgent;
 };
 
 type CatalogPrincipal = Pick<AgentModelSource, "workspaceId" | "userId">;
@@ -71,7 +71,7 @@ export function* agentModelSourcesSteps(
         runnerId: r.id,
         workspaceId: r.workspaceId,
         userId: r.ownerUserId,
-        agent: sql<RunnerCodingAgent>`${p.agent}`,
+        agent: sql<SupportedAgent>`${p.agent}`,
       })
       .from(r)
       .innerJoin(p, eq(p.runnerId, r.id))
@@ -229,7 +229,7 @@ export function* newestAgentModelsSteps(q: Q, sources: readonly ProbeOwner[]) {
   return yield* q.all(
     q.orm
       .selectDistinctOn([m.agent, m.model], {
-        agent: sql<RunnerCodingAgent>`${m.agent}`,
+        agent: sql<SupportedAgent>`${m.agent}`,
         model: m.model,
         resultJson: sql<string>`(case when ${m.model} = '' then ${m.resultJson} else jsonb_strip_nulls(jsonb_build_object('efforts', ${m.resultJson}->'efforts', 'effort', ${m.resultJson}->'effort', 'fast', ${m.resultJson}->'fast')) end)::text`,
         updatedAt: m.updatedAt,
@@ -258,7 +258,7 @@ export function* pendingAgentModelProbesSteps(q: Q) {
         commandId: p.commandId,
         runnerId: p.runnerId,
         userId: p.userId,
-        agent: sql<RunnerCodingAgent>`${p.agent}`,
+        agent: sql<SupportedAgent>`${p.agent}`,
         model: p.model,
         resultJson: h.resultJson,
         expiresAt: c.expiresAt,

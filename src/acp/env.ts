@@ -1,16 +1,17 @@
-import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
 import { journal, journalCaught } from "../journal";
 import { isAbsolute, join, sep } from "node:path";
 import { InferenceRouteSchema, ROUTED_TURN_FOLDER, type InferenceRoute } from "../runner-protocol";
-import { openCodeModel } from "./model";
+import { agentRunner } from "../plugins";
 import {
   ACCOUNT_SECRET_VARIABLES,
+  AGENT_HOME_VARIABLES,
   agentAccessProfile,
-  type AgentCredentialPath,
 } from "./access-profiles";
 
 export const ALLOWED_AGENT_ENV: readonly string[] = [
+  ...AGENT_HOME_VARIABLES.map(({ name }) => name),
   "HOME",
   "PATH",
   "USER",
@@ -39,8 +40,6 @@ export const ALLOWED_AGENT_ENV: readonly string[] = [
   "XDG_STATE_HOME",
   "XDG_RUNTIME_DIR",
   "DBUS_SESSION_BUS_ADDRESS",
-  "CODEX_HOME",
-  "CLAUDE_CONFIG_DIR",
   "BUN_INSTALL",
   "BUN_INSTALL_CACHE_DIR",
   "npm_config_cache",
@@ -134,8 +133,9 @@ export function accountHomeEnv(
   const cache = disk?.cache;
   return {
     HOME: home,
-    CODEX_HOME: join(home, ".codex"),
-    CLAUDE_CONFIG_DIR: join(home, ".claude"),
+    ...Object.fromEntries(
+      AGENT_HOME_VARIABLES.map(({ name, folder }) => [name, join(home, folder)]),
+    ),
     XDG_CONFIG_HOME: join(home, ".config"),
     XDG_DATA_HOME: join(home, ".local", "share"),
     XDG_STATE_HOME: disk?.state ?? join(home, ".local", "state"),
@@ -150,12 +150,10 @@ export function accountHomeEnv(
   };
 }
 
-const setup = ".claude/paws-oauth.json";
 const keyFile = ".paws/api-key.json";
-type CredentialPath = typeof setup | typeof keyFile | AgentCredentialPath;
 const directoryFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY;
 
-function unreadable(path: CredentialPath) {
+function unreadable(path: string) {
   return new Error(`The account's ${path} is unreadable`);
 }
 
@@ -179,7 +177,7 @@ function openHome(home: string): number | null {
   }
 }
 
-function readCredential(home: number, path: CredentialPath): Record<string, unknown> | null {
+function readCredential(home: number, path: string): Record<string, unknown> | null {
   const folders = path.split("/");
   const name = folders.pop()!;
   let parent: number | undefined;
@@ -223,18 +221,24 @@ export function accountSecretValues(env: Record<string, string>): string[] {
   return ACCOUNT_SECRET_VARIABLES.flatMap((name) => (env[name] ? [env[name]] : []));
 }
 
+/* Security: A route is for one agent, and only in a protocol that this agent speaks. */
+export function routeFits(agent: string, route: InferenceRoute): boolean {
+  return (
+    InferenceRouteSchema.safeParse(route).success &&
+    route.agent === agent &&
+    !!agentRunner(agent)?.route.protocols.includes(route.protocol)
+  );
+}
+
 export function accountAgentEnv(
   agent: string,
   home: string,
   route?: InferenceRoute,
 ): Record<string, string> {
-  if (
-    route !== undefined &&
-    (!InferenceRouteSchema.safeParse(route).success || route.agent !== agent)
-  )
-    throw unreadable(keyFile);
-  const profile = agentAccessProfile(agent);
-  if (!profile) return {};
+  const side = agentRunner(agent);
+  if (route !== undefined && !routeFits(agent, route)) throw unreadable(keyFile);
+  if (!side) return {};
+  const profile = side.access;
   const directory = openHome(home);
   if (directory === null) {
     if (route) throw unreadable(keyFile);
@@ -244,16 +248,17 @@ export function accountAgentEnv(
     const credential = readCredential(directory, keyFile);
     // Security: The file names the provider of a key that isn't its agent's own, so no turn sends it to the agent's maker or to another provider.
     if (credential?.provider !== route?.provider) throw unreadable(keyFile);
-    if (!route && profile.oauthVariable) {
+    if (!route && profile.setupToken) {
+      const { file: setup, variable, pattern } = profile.setupToken;
       const oauth = readCredential(directory, setup);
       if (oauth) {
         if (
           oauth.kind !== "oauth_token" ||
           typeof oauth.token !== "string" ||
-          !/^sk-ant-oat01-[A-Za-z0-9_-]+$/.test(oauth.token)
+          !pattern.test(oauth.token)
         )
           throw unreadable(setup);
-        return { [profile.oauthVariable]: oauth.token };
+        return { [variable]: oauth.token };
       }
     }
     if (credential?.kind !== "api_key" || credential.agent !== agent) {
@@ -269,78 +274,25 @@ export function accountAgentEnv(
       journal(`agent account API key in ${join(home, keyFile)} is malformed; no key set`);
       return {};
     }
-    if (route && "routeKeyVariable" in profile)
-      return {
-        [profile.routeKeyVariable]: credential.key,
-        [profile.keyVariable]: "",
-        ANTHROPIC_BASE_URL: route.baseUrl,
-        ANTHROPIC_MODEL: route.model,
-        ANTHROPIC_DEFAULT_MODEL: route.model,
-        ANTHROPIC_DEFAULT_FABLE_MODEL: route.model,
-        ANTHROPIC_DEFAULT_OPUS_MODEL: route.model,
-        ANTHROPIC_DEFAULT_SONNET_MODEL: route.model,
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: route.model,
-        CLAUDE_CODE_SUBAGENT_MODEL: route.model,
-        CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
-        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-        CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",
-      };
+    if (route) return side.route.env(route, credential.key);
     return { [profile.keyVariable]: credential.key };
   } finally {
     closeSync(directory);
   }
 }
 
-const OPENCODE_PACKAGES = {
-  "anthropic-messages": "anthropic",
-  "openai-responses": "openai/responses",
-  "openai-chat": "openai-compatible",
-} as const;
-
-/* Security: OpenCode hands its whole environment to each command it runs, so the key goes in a
- * private file that only its configuration names. The repository's own OpenCode settings and
- * plugins stay unread, because either could send the key somewhere else. That also turns off the
- * search for the repository's instructions, so the configuration names that file itself.
- */
-export async function openCodeRouteEnv(
+/* Security: For an agent that hands its environment to each command, the key stays out of it. */
+export async function privateRouteEnv(
   route: InferenceRoute,
   account: Record<string, string>,
   { parent, worktree }: { parent: string; worktree: string },
-): Promise<{ folder: string; env: Record<string, string> }> {
-  const key = account[agentAccessProfile("opencode")!.keyVariable];
+): Promise<{ folder: string; env: Record<string, string> } | undefined> {
+  const side = agentRunner(route.agent);
+  if (!side?.route.privateEnv) return undefined;
+  const key = account[side.access.keyVariable];
   if (!key) throw unreadable(keyFile);
-  const turn = await mkdtemp(join(parent, ROUTED_TURN_FOLDER));
-  const file = join(turn, "key");
-  await writeFile(file, key, { mode: 0o600, flag: "wx" });
-  const config = join(turn, "config");
-  await mkdir(config, { mode: 0o700 });
-  const instructions = ["AGENTS.md", "CLAUDE.md"]
-    .map((name) => join(worktree, name))
-    .filter((path) => existsSync(path))
-    .slice(0, 1);
-  const env = {
-    OPENCODE_CONFIG_DIR: config,
-    OPENCODE_DISABLE_PROJECT_CONFIG: "1",
-    OPENCODE_DISABLE_MODELS_FETCH: "1",
-    OPENCODE_CONFIG_CONTENT: JSON.stringify({
-      model: openCodeModel(route),
-      instructions,
-      providers: {
-        paws: {
-          package: `@opencode/ai/providers/${OPENCODE_PACKAGES[route.protocol]}`,
-          name: route.provider,
-          settings: {
-            // Why: Claude adds `/v1` to an Anthropic address by itself, and OpenCode doesn't.
-            baseURL:
-              route.protocol === "anthropic-messages" ? `${route.baseUrl}/v1` : route.baseUrl,
-            apiKey: `{file:${file}}`,
-          },
-          models: { [route.model]: {} },
-        },
-      },
-    }),
-  };
-  return { folder: turn, env };
+  const folder = await mkdtemp(join(parent, ROUTED_TURN_FOLDER));
+  return { folder, env: await side.route.privateEnv(route, key, { folder, worktree }) };
 }
 
 // Security: Read only the active profile's fixed files for masking. Never add these values to the environment.

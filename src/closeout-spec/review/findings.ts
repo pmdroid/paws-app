@@ -60,7 +60,7 @@ export function reaskPrompt(reason: string): string {
   ].join("\n\n");
 }
 
-export function codexFormatPrompt(): string {
+export function convertPrompt(): string {
   return [
     "Convert only the findings from your review above into the required JSON format.",
     "Do not run commands, inspect files, re-review the change, or add findings that were not already reported above.",

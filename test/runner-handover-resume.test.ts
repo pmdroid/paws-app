@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../src/plugins";
 import { boundHeartbeat, boundAccountSteps } from "./bound-runner-account";
 import { answeredCandidate } from "./published-candidate";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
@@ -288,6 +289,7 @@ async function setup() {
     for (let index = 0; index < attempts; index++) {
       for (const envelope of await work.commands(runnerId)) {
         const verified = checkRunnerCommand(credential ? { ...envelope, credential } : envelope, {
+          agentRules: runnerAgentRules,
           accountBindings,
           runnerId,
           workspaceId: workspace.id,

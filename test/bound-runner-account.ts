@@ -1,6 +1,7 @@
+import { type SupportedAgent } from "../src/core";
 import * as database from "../src/db";
 import { runnerHostVersionSteps } from "../src/db";
-import { RUNNER_OPENCODE_MEMORY_PROTOCOL, type RunnerCodingAgent } from "../src/runner-protocol";
+import { RUNNER_OPENCODE_MEMORY_PROTOCOL } from "../src/runner-protocol";
 import {
   bindFixtureAccounts,
   CURRENT_RUNNER_RELEASE,
@@ -48,7 +49,7 @@ export function boundHeartbeat(
       protocol: RUNNER_OPENCODE_MEMORY_PROTOCOL,
       bindings: bindings
         .filter((b) => b.runnerId === args[0])
-        .map((b) => ({ bindingId: b.id, agent: b.agent as RunnerCodingAgent })),
+        .map((b) => ({ bindingId: b.id, agent: b.agent as SupportedAgent })),
     };
     return heartbeat(...args);
   };

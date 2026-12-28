@@ -1,4 +1,4 @@
-import { sessionFor, type AgentSessionSupport } from "../src/plugins";
+import { agentRunner, type AgentSessionSupport } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import {
   closeSync,
@@ -195,7 +195,7 @@ for (const failure of ["throws", "hangs"] as const)
     let called = false;
     const result = await execute([...writeSession(), { type: "end" }], {
       sessionSupport: () => ({
-        ...sessionFor("claude")!,
+        ...agentRunner("claude").session,
         find() {
           called = true;
           if (failure === "throws") throw new Error("plugin exception");
@@ -280,7 +280,7 @@ test.skipIf(!linux)(
     const output = openSync(join(root, "bundle.gz"), "r");
     try {
       await expect(
-        writeFileSessionBundle(sessionFor("claude")!, {
+        writeFileSessionBundle(agentRunner("claude").session, {
           home,
           cwd: checkout,
           sessionId: SESSION,

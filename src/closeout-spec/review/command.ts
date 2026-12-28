@@ -3,8 +3,6 @@ import { journalCaught } from "../../journal";
 import type { EarlierFinding } from "../types";
 import { renderEarlierFindings } from "./earlier";
 
-export type ReviewCommandAgent = "codex" | "claude";
-
 export type ReviewCommandRequest = {
   argv: string[];
   cwd: string;
@@ -42,34 +40,52 @@ export type ReviewCommandReply = {
   provider?: string;
   text: string;
   error?: string;
-  // Why: Codex sends messages before its turn is over, so only this event proves the last one is the answer.
+  // Why: An agent can send messages before its turn is over, so only this event proves the last one is the answer.
   finished?: true;
   inspectionFailed?: true;
   usage?: ReviewCommandUsage;
 };
 
-const PROVIDERS: Record<ReviewCommandAgent, string> = { codex: "openai", claude: "anthropic" };
+type ReviewLaunch = Readonly<{
+  /* Why: The program on this computer, or its name on the PATH. */
+  command?: string;
+  model: string;
+  effort?: string;
+  schemaPath: string;
+  schema: string;
+  instructions?: string;
+}>;
 
-export function reviewProvider(agent: ReviewCommandAgent): string {
-  return PROVIDERS[agent];
-}
+/* Invariant: A value that isn't a whole number counts as not reported. */
+export type ReviewSpent = Readonly<{
+  input?: unknown;
+  output?: unknown;
+  cachedRead?: unknown;
+  cachedWrite?: unknown;
+  thought?: unknown;
+  /* Why: Some agents count the tokens they read from the cache as input too. */
+  inputHasCache: boolean;
+  dollars?: unknown;
+}>;
 
-const CLAUDE_REVIEW_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
+/* Why: How one agent reviews a range of commits with a command of its own. */
+export type ReviewProgram = Readonly<{
+  /* Why: The command as people know it. The run says what it starts. */
+  name: string;
+  /* Security: Whether this environment sends the review to the chosen inference provider. `null` when it can't use one. */
+  routed: ((env: Readonly<Record<string, string | undefined>>) => boolean) | null;
+  start(input: ReviewLaunch & Readonly<{ base: string; head: string }>): string[];
+  /* Why: Asks again in the same session when the answer wasn't in the format. */
+  askAgain(input: ReviewLaunch & Readonly<{ session: string; prompt: string }>): string[];
+  /* Why: `convert` when the review itself can't answer in the format, so the second question only converts it. */
+  secondQuestion: "convert" | "repeat";
+  endEvent: string;
+  spent(event: Record<string, unknown>): ReviewSpent;
+  /* Why: One reader for each run, since it can remember earlier events. */
+  reader(): (event: Record<string, unknown>, reply: ReviewCommandReply) => void;
+}>;
 
-const CLAUDE_REVIEW_MAX_FINDINGS = 5;
-
-function claudeReviewLevel(effort: string | undefined): string {
-  if (effort === undefined) return "medium";
-  if (!CLAUDE_REVIEW_LEVELS.has(effort))
-    throw new Error(
-      `Claude's review does not offer the effort ${effort}. Choose ${[...CLAUDE_REVIEW_LEVELS].join(", ")}.`,
-    );
-  return effort;
-}
-
-function codexEffortArgs(effort: string | undefined): string[] {
-  return effort ? ["-c", `model_reasoning_effort=${effort}`] : [];
-}
+export type ReviewAgent = Readonly<{ label: string; maker: string; review: ReviewProgram }>;
 
 export const REVIEW_COMMAND_RULE =
   "Behaviour the issue asks for is not a defect. Do not raise again a finding the author declined in an earlier round unless the new code changes it.";
@@ -184,105 +200,9 @@ function clipBytes(text: string, limit: number, suffix = ""): string {
   return `${text.slice(0, end)}${suffix}`;
 }
 
-export function reviewArgv(input: {
-  agent: ReviewCommandAgent;
-  command?: string;
-  model: string;
-  effort?: string;
-  base: string;
-  head: string;
-  schemaPath: string;
-  schema: string;
-  instructions?: string;
-}): string[] {
-  const instructions = input.instructions?.trim() || undefined;
-  if (input.agent === "codex") {
-    return [
-      input.command ?? "codex",
-      "exec",
-      "review",
-      ...(instructions ? [] : ["--base", input.base]),
-      "--model",
-      input.model,
-      ...codexEffortArgs(input.effort),
-      "--json",
-      ...(instructions ? [codexReviewPrompt(input.base, input.head, instructions)] : []),
-    ];
-  }
-  return [
-    input.command ?? "claude",
-    "-p",
-    "--permission-mode",
-    "plan",
-    "--model",
-    input.model,
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--json-schema",
-    input.schema,
-    ...(instructions ? ["--append-system-prompt", instructions] : []),
-    `/code-review ${claudeReviewLevel(input.effort)} --max-findings ${CLAUDE_REVIEW_MAX_FINDINGS} ${input.base}..${input.head}`,
-  ];
-}
-
-function codexReviewPrompt(base: string, head: string, instructions: string): string {
-  return [
-    `Review the code changes from base commit ${base} to head commit ${head}. Run \`git diff ${base}..${head}\` to inspect them. Provide prioritized, actionable findings.`,
-    "",
-    instructions,
-  ].join("\n");
-}
-
-export function reaskArgv(input: {
-  agent: ReviewCommandAgent;
-  command?: string;
-  model: string;
-  effort?: string;
-  session: string;
-  schemaPath: string;
-  schema: string;
-  prompt: string;
-  instructions?: string;
-}): string[] {
-  const instructions = input.instructions?.trim() || undefined;
-  if (input.agent === "codex") {
-    return [
-      input.command ?? "codex",
-      "exec",
-      "resume",
-      input.session,
-      "--model",
-      input.model,
-      ...codexEffortArgs(input.effort),
-      "--json",
-      "--output-schema",
-      input.schemaPath,
-      input.prompt,
-    ];
-  }
-  return [
-    input.command ?? "claude",
-    "-p",
-    "--resume",
-    input.session,
-    "--permission-mode",
-    "plan",
-    "--model",
-    input.model,
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--json-schema",
-    input.schema,
-    ...(instructions ? ["--append-system-prompt", instructions] : []),
-    input.prompt,
-  ];
-}
-
-export function parseReviewEvents(agent: ReviewCommandAgent, stdout: string): ReviewCommandReply {
+export function parseReviewEvents(program: ReviewProgram, stdout: string): ReviewCommandReply {
   const reply: ReviewCommandReply = { session: "", text: "" };
-  const failedCommands = new Set<string>();
+  const read = program.reader();
   for (const line of stdout.split("\n")) {
     const event = eventOf(line);
     if (!event) continue;
@@ -290,35 +210,26 @@ export function parseReviewEvents(agent: ReviewCommandAgent, stdout: string): Re
     if (model) reply.model = model;
     const provider = stringField(event, "model_provider") ?? stringField(event, "provider");
     if (provider) reply.provider = provider;
-    if (event.type === (agent === "codex" ? "turn.completed" : "result")) {
+    if (event.type === program.endEvent) {
       reply.finished = true;
-      const usage = readReviewUsage(agent, event);
+      const usage = reviewUsage(program.spent(event));
       if (usage) reply.usage = usage;
     }
-    if (agent === "codex") readCodexEvent(event, reply, failedCommands);
-    else readClaudeEvent(event, reply);
+    read(event, reply);
   }
-  if (failedCommands.size) reply.inspectionFailed = true;
   return reply;
 }
 
-function readReviewUsage(
-  agent: ReviewCommandAgent,
-  event: Record<string, unknown>,
-): ReviewCommandUsage | undefined {
-  const codex = agent === "codex";
-  const raw = isRecord(event.usage) ? event.usage : {};
-  const input = tokenCount(raw.input_tokens);
-  const output = tokenCount(raw.output_tokens);
-  const cachedRead = tokenCount(codex ? raw.cached_input_tokens : raw.cache_read_input_tokens);
-  const cachedWrite = codex ? undefined : tokenCount(raw.cache_creation_input_tokens);
-  const thought = codex ? tokenCount(raw.reasoning_output_tokens) : undefined;
+function reviewUsage(spent: ReviewSpent): ReviewCommandUsage | undefined {
+  const input = tokenCount(spent.input);
+  const output = tokenCount(spent.output);
+  const cachedRead = tokenCount(spent.cachedRead);
+  const cachedWrite = tokenCount(spent.cachedWrite);
   let uncachedInput = input;
-  if (codex)
+  if (spent.inputHasCache)
     uncachedInput =
       input !== undefined && cachedRead !== undefined ? tokenCount(input - cachedRead) : undefined;
-
-  const total = codex
+  const total = spent.inputHasCache
     ? sumTokenCounts(input, output)
     : sumTokenCounts(input, cachedRead, cachedWrite, output);
   const tokens: ReviewTokenUsage = Object.fromEntries(
@@ -326,14 +237,14 @@ function readReviewUsage(
       inputTokens: uncachedInput,
       outputTokens: output,
       totalTokens: total,
-      thoughtTokens: thought,
+      thoughtTokens: tokenCount(spent.thought),
       cachedReadTokens: cachedRead,
       cachedWriteTokens: cachedWrite,
     }).filter(([, value]) => value !== undefined),
   );
-  const amount = event.total_cost_usd;
+  const amount = spent.dollars;
   const cost =
-    !codex && typeof amount === "number" && Number.isFinite(amount) && amount >= 0
+    typeof amount === "number" && Number.isFinite(amount) && amount >= 0
       ? { amount, currency: "USD" as const }
       : undefined;
   const hasTokens = Object.keys(tokens).length > 0;
@@ -352,53 +263,6 @@ function sumTokenCounts(...counts: (number | undefined)[]): number | undefined {
     total += count;
   }
   return tokenCount(total);
-}
-
-function readCodexEvent(
-  event: Record<string, unknown>,
-  reply: ReviewCommandReply,
-  failedCommands: Set<string>,
-): void {
-  const type = event.type;
-  if (type === "thread.started") {
-    reply.session = stringField(event, "thread_id") ?? reply.session;
-    return;
-  }
-  if (type === "item.completed" && isRecord(event.item)) {
-    const item = event.item;
-    if (item.type === "command_execution") {
-      const command = stringField(item, "command") ?? "";
-      const output = stringField(item, "aggregated_output") ?? "";
-      if (item.status === "failed" || (typeof item.exit_code === "number" && item.exit_code !== 0))
-        failedCommands.add(command);
-      else if (item.exit_code === 0 && failedCommands.size && output.trim()) {
-        if (/^diff --git /m.test(output) && /^@@ -\d+.* \+\d+.* @@/m.test(output))
-          failedCommands.clear();
-        else if (command) failedCommands.delete(command);
-      }
-    }
-    if (item.type === "agent_message" && typeof item.text === "string") reply.text = item.text;
-    return;
-  }
-  if (type === "turn.failed" || type === "error") {
-    const error = isRecord(event.error) ? stringField(event.error, "message") : undefined;
-    reply.error = error ?? stringField(event, "message") ?? "the review turn failed";
-  }
-}
-
-function readClaudeEvent(event: Record<string, unknown>, reply: ReviewCommandReply): void {
-  const session = stringField(event, "session_id");
-  if (session) reply.session = session;
-  if (event.type !== "result") return;
-  if (event.is_error === true) {
-    reply.error = stringField(event, "result") ?? stringField(event, "subtype") ?? "review failed";
-    return;
-  }
-  if (event.structured_output !== undefined && event.structured_output !== null) {
-    reply.text = JSON.stringify(event.structured_output);
-    return;
-  }
-  reply.text = stringField(event, "result") ?? "";
 }
 
 function eventOf(line: string): Record<string, unknown> | undefined {

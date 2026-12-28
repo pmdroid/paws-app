@@ -1,18 +1,7 @@
 import { z } from "zod";
 import { ProviderCapabilitySchema, type RunnerAccount, type ProviderCapability } from "./accounts";
-import { legacyAgent, type RunnerCodingAgent } from "./agents";
 
-const API_KEY_FILE = ".paws/api-key.json";
-const CLAUDE_BROWSER = ".claude/.credentials.json";
-const OPENCODE_AUTH = ".paws/opencode-credential.json";
-const OPENCODE_OWN = ".local/share/opencode/auth.json";
-
-export const RUNNER_AGENT_CREDENTIAL_FILES: Record<RunnerCodingAgent, readonly string[]> = {
-  claude: [CLAUDE_BROWSER, ".claude/.claude.json", ".claude/paws-oauth.json", API_KEY_FILE],
-  codex: [".codex/auth.json", API_KEY_FILE],
-  opencode: [OPENCODE_OWN, OPENCODE_AUTH, API_KEY_FILE],
-};
-
+export const API_KEY_FILE = ".paws/api-key.json";
 export const PROVIDER_ACCESS_FILE = ".paws/agent-credential.json";
 
 /* Security: Only the shape of a path inside the account's own folder. The runner writes a file only when it knows that the agent has it. */
@@ -42,7 +31,7 @@ const ProviderFiles = z.tuple([
 ]);
 
 const ProviderKey = z.strictObject({
-  agent: ProviderCapabilitySchema.shape.providerId.refine((agent) => !legacyAgent(agent)),
+  agent: ProviderCapabilitySchema.shape.providerId,
   kind: z.literal("api_key"),
   key: z
     .string()
@@ -52,7 +41,7 @@ const ProviderKey = z.strictObject({
 });
 
 const ProviderAccess = z.strictObject({
-  agent: ProviderCapabilitySchema.shape.providerId.refine((agent) => !legacyAgent(agent)),
+  agent: ProviderCapabilitySchema.shape.providerId,
   accessToken: z
     .string()
     .min(1)
@@ -159,63 +148,18 @@ export type RunnerAgentCredentialStore = {
   removeProvider?(account: RunnerAccount, provider: ProviderCapability): void;
   write(
     account: RunnerAccount,
-    agent: RunnerCodingAgent,
+    agent: string,
     files: RunnerAgentCredentialFiles,
     replace?: boolean,
   ): void;
   busy(account: RunnerAccount): boolean;
-  remove(account: RunnerAccount, agent: RunnerCodingAgent): void;
+  remove(account: RunnerAccount, agent: string): void;
   removeIdle?(keep: ReadonlySet<string>): void;
 };
 
-export function accessCredentialExpiry(files: RunnerAgentCredentialFiles): number | null {
-  if (files.some((file) => file.path === PROVIDER_ACCESS_FILE)) {
-    const access = parseProviderAccess(files);
-    return "key" in access ? null : access.expiresAt;
-  }
-  const unrenewable = unrenewableAccess(files);
-  if (unrenewable) return unrenewable.expiresAt;
-  const opencode = files.find((entry) => entry.path.startsWith(".paws/opencode-"));
-  if (opencode) {
-    const auth = JSON.parse(Buffer.from(opencode.data, "base64").toString());
-    if (auth.type !== "oauth" || auth.refresh !== "") return null;
-    if (!Number.isFinite(auth.expires)) throw new Error("Missing access token expiry");
-    return auth.expires;
-  }
-  const file = files.find((entry) => entry.path === ".codex/auth.json");
-  if (!file) return null;
-  const auth = parseCredentialJson(Buffer.from(file.data, "base64").toString());
-  if (!auth) throw new Error("Invalid Codex sign-in");
-  if (auth.tokens?.refresh_token !== "") return null;
-  const expires = time(jwtTimes(auth.tokens.access_token).exp, 1000);
-  if (expires === null) throw new Error("Missing access token expiry");
-  return expires;
-}
-
-/* Security: Paws can't renew the sign-in that Claude Code or OpenCode saved itself. A runner can use its access until it ends, without the token that renews it. */
-export function unrenewableAccess(
-  files: RunnerAgentCredentialFiles,
-): { files: RunnerAgentCredentialFiles; expiresAt: number | null } | null {
-  const file = files.find(({ path }) => path === CLAUDE_BROWSER || path === OPENCODE_OWN);
-  if (!file) return null;
-  const auth = parseCredentialJson(Buffer.from(file.data, "base64").toString());
-  if (!auth || typeof auth !== "object") throw new Error("Invalid stored sign-in");
-  let expiresAt: number | null = null;
-  if (file.path === CLAUDE_BROWSER) {
-    if (auth.claudeAiOauth) auth.claudeAiOauth.refreshToken = null;
-    expiresAt = time(auth.claudeAiOauth?.expiresAt) ?? 0;
-  } else
-    for (const entry of Object.values<Record<string, unknown> | null>(auth))
-      if (entry?.type === "oauth") {
-        entry.refresh = "";
-        expiresAt = Math.min(expiresAt ?? Infinity, time(entry.expires) ?? 0);
-      }
-  const data = Buffer.from(JSON.stringify(auth)).toString("base64");
-  return { files: files.map((entry) => (entry === file ? { ...file, data } : entry)), expiresAt };
-}
-
-function time(value: unknown, scale = 1): number | null {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value * scale : null;
+export function providerAccessEnd(files: unknown): number | null {
+  const access = parseProviderAccess(files);
+  return "key" in access ? null : access.expiresAt;
 }
 
 function parseCredentialJson(value: string) {
@@ -225,11 +169,4 @@ function parseCredentialJson(value: string) {
     if (error instanceof SyntaxError) return null;
     throw error;
   }
-}
-
-function jwtTimes(value: unknown): { iat?: unknown; exp?: unknown } {
-  if (typeof value !== "string") return {};
-  const payload = value.split(".")[1];
-  if (!payload) return {};
-  return parseCredentialJson(Buffer.from(payload, "base64url").toString()) ?? {};
 }

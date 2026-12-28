@@ -11,13 +11,12 @@ import {
   type Steps,
 } from "../db";
 import {
-  CENTRAL_CREDENTIAL_AGENTS,
   RUNNER_MEMORY_ACCOUNT_PROTOCOL,
   type RunnerHelperResult,
   type RunnerResult,
 } from "../runner-protocol";
 import { RUNNER_ONLINE_MS } from "./eligible";
-import { quotaSignal, type QuotaSignal } from "../core";
+import { CENTRAL_SIGN_IN_AGENTS, quotaSignal, type QuotaSignal } from "../core";
 
 export type AgentFailureKind =
   | "ok"
@@ -138,7 +137,7 @@ export function* bindingReadinessSteps(
   if (!workspaceAgent(q, binding.workspaceId, binding.agent) || binding.enabled !== 1)
     return unavailable("disabled");
   if ((binding.lastSeenAt ?? 0) <= input.now - RUNNER_ONLINE_MS) return unavailable("offline");
-  if (CENTRAL_CREDENTIAL_AGENTS.includes(binding.agent) && !binding.credential)
+  if (CENTRAL_SIGN_IN_AGENTS.includes(binding.agent) && !binding.credential)
     return unavailable("auth-required");
   if (
     binding.isolation === "issue_vm" &&

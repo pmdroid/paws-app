@@ -1,10 +1,9 @@
-import { legacyAgent } from "./agents";
 import { journalCaught } from "../journal";
 import {
   commandAgent,
+  externalProvider,
   sameProvider,
   type RunnerAccountCapability,
-  runnerAccountAgentUnsupported,
   runnerCommandAccount,
 } from "./accounts";
 import { canonicalJson, RunnerCommandEnvelopeSchema } from "./command-envelope";
@@ -28,7 +27,20 @@ export type RunnerCommandVerification =
   | { ok: true; command: RunnerCommand }
   | { ok: false; reason: RunnerCommandRejection; repository?: string };
 
+/* Security: What the runner's own part for an agent can do. Paws can't change it. */
+export type RunnerAgentRules = Readonly<{
+  /* Why: The inference protocols that the agent speaks. */
+  protocols: readonly string[];
+  /* Why: Whether a turn at another inference provider can also run hooks, resume a session and review. */
+  fullRoute: boolean;
+  /* Why: Whether the agent has a review command, and whether that can use another inference provider. */
+  reviews: boolean;
+  routedReviews: boolean;
+}>;
+
 export type RunnerCommandVerifier = {
+  /* Why: `undefined` for an agent that doesn't ship with the runner. */
+  agentRules: (agent: string) => RunnerAgentRules | undefined;
   runnerId: string;
   workspaceId: string;
   now: number;
@@ -38,6 +50,23 @@ export type RunnerCommandVerifier = {
   providerBindings?: RunnerAccountCapability["bindings"];
   claimCommand: (id: string, expiresAt: number) => boolean;
 };
+
+function agentCan(rules: RunnerAgentRules, command: RunnerCommand): boolean {
+  if (command.type !== "run" && command.type !== "review") return true;
+  const review = command.type === "review" ? command.reviewCommand : undefined;
+  if (review && !rules.reviews) return false;
+  const route = command.account?.route;
+  if (!route) return true;
+  if (!rules.protocols.includes(route.protocol)) return false;
+  if (review) return rules.routedReviews;
+  return (
+    rules.fullRoute ||
+    (command.type === "run" &&
+      !command.hooks?.length &&
+      !command.resumeSessionId &&
+      !command.restoreSession)
+  );
+}
 
 /* Security: The answer of Paws arrives over TLS. These checks refuse a command that isn't for this runner, is too old, or came before. */
 export function checkRunnerCommand(
@@ -84,7 +113,10 @@ export function checkRunnerCommand(
   )
     return { ok: false, reason: "repository_denied", repository };
   const agent = commandAgent(command);
-  if (agent && !legacyAgent(agent)) {
+  const rules = agent ? context.agentRules(agent) : undefined;
+  if (rules && externalProvider(command)) return { ok: false, reason: "unknown_agent" };
+  if (rules && !agentCan(rules, command)) return { ok: false, reason: "invalid_payload" };
+  if (agent && !rules) {
     const installed = context.installedPrograms?.some(
       (row) => row.agent === agent && row.status === "current",
     );
@@ -106,11 +138,7 @@ export function checkRunnerCommand(
   const named = runnerCommandAccount(command);
   if (named?.account.route && (!credential?.files || !credential.version))
     return { ok: false, reason: "account_unavailable" };
-  if (
-    named &&
-    (runnerAccountAgentUnsupported(named.agent) ||
-      (!credential?.files && !context.accountBindings?.has(named.account.bindingId)))
-  )
+  if (named && !credential?.files && !context.accountBindings?.has(named.account.bindingId))
     return { ok: false, reason: "account_unavailable" };
   try {
     if (!context.claimCommand(command.id, command.expiresAt)) {

@@ -313,6 +313,7 @@ import {
   readQueueSettings,
   reviewPath,
   IMPLEMENTERS,
+  defaultAgentProfile,
   isImplementer,
   resolveBriefTemplate,
   type AgentProfile,
@@ -1331,6 +1332,7 @@ export class Orchestrator {
     const joined = await Promise.allSettled([...owned.map((live) => live.done)]);
     for (const held of this.heldFlushes) clearTimeout(held);
     this.heldFlushes.clear();
+    await this.flushPosts();
     await Promise.allSettled([
       ...(this.executionPass === null ? [] : [this.executionPass]),
       ...this.repositoryPasses,
@@ -9808,7 +9810,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   // Why: The first look at new work brings the folder's settings up to date with its commits.
   private async refreshFolder(itemId: string, repository: RepositoryBinding): Promise<void> {
     await this.options.localRepositories
-      ?.refresh(repositoryIdOf(repository), AbortSignal.timeout(FOLDER_LOOK_MS))
+      ?.refresh(
+        repositoryIdOf(repository),
+        AbortSignal.any([this.closing.signal, AbortSignal.timeout(FOLDER_LOOK_MS)]),
+      )
       // Why: The run reads the folder again when it starts, and then says what is wrong.
       .catch((error: unknown) =>
         journalCaught(
@@ -13480,13 +13485,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const launched = this.options.launch?.(input) ?? {};
     if (launched.command) return launched;
     try {
-      const adapter = resolveAdapter(
-        input.role,
-        process.env,
-        undefined,
-        undefined,
-        input.profile?.agent,
-      );
+      const adapter = resolveAdapter((input.profile ?? defaultAgentProfile(input.role)).agent);
       return { ...launched, command: adapter.command, args: launched.args ?? adapter.args };
     } catch (caughtError17) {
       journalCaught(

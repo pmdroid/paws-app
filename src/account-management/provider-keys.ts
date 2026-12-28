@@ -22,9 +22,8 @@ import {
   type Steps,
 } from "../db";
 import { journal } from "../journal";
-import { INFERENCE_PROTOCOLS } from "../core";
+import { INFERENCE_PROTOCOLS, isSupportedAgent } from "../core";
 import type { AgentProvider, InferenceProvider } from "../plugins";
-import { legacyAgent } from "../runner-protocol";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
 const PastedKey = z.strictObject({
@@ -54,7 +53,7 @@ function agentsWith(provider: InferenceProvider, agents: readonly AgentProvider[
       INFERENCE_PROTOCOLS.some(
         (format) => inference?.protocols.includes(format) && provider.endpoints[format],
       ) &&
-      (legacyAgent(name) || inference?.ownProvider === provider.definition.name),
+      (isSupportedAgent(name) || inference?.ownProvider === provider.definition.name),
   );
 }
 

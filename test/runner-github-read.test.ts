@@ -1,4 +1,4 @@
-import { sessionFor } from "../src/plugins";
+import { agentRunner } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -221,7 +221,7 @@ test("a session snapshot leaves the token out, even where it straddles a read ch
   const output = join(root, "session.ndjson.gz");
   const fd = openSync(output, "w", 0o600);
   try {
-    await writeFileSessionBundle(sessionFor("codex")!, {
+    await writeFileSessionBundle(agentRunner("codex").session, {
       cwd: root,
       home,
       sessionId: thread,

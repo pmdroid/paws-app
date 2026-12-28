@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../../src/plugins";
 import assert from "node:assert/strict";
 import { and, eq, sql } from "drizzle-orm";
 import { mkdirSync } from "node:fs";
@@ -153,6 +154,7 @@ export async function probeRunnerSessionHelpers(
     assert(Array.isArray(queued.body.commands));
     assert.equal(queued.body.commands.length, 1);
     const verified = checkRunnerCommand(queued.body.commands[0], {
+      agentRules: runnerAgentRules,
       runnerId: runnerId,
       workspaceId: workspace.id,
       now,

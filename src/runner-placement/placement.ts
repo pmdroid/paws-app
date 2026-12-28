@@ -50,8 +50,7 @@ import {
   type Steps,
   lockAgentAccountSteps,
 } from "../db";
-import { apiKeyUsedUp, repositoryIdOf, sameModel } from "../core";
-import type { RunnerCodingAgent } from "../runner-protocol";
+import { apiKeyUsedUp, repositoryIdOf, sameModel, type SupportedAgent } from "../core";
 import type {
   EligibleRunner,
   PlacementAccount,
@@ -450,7 +449,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     workspaceId: string,
     requesterId: string,
   ) {
-    const agent = input.profile!.agent as RunnerCodingAgent;
+    const agent = input.profile!.agent as SupportedAgent;
     const recorded = yield* commandAccountSteps(q, input.commandId);
     if (
       recorded &&
@@ -502,7 +501,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     const at = now();
     // Invariant: A task runs only on a runner that gives each issue its own VM. Preparation probes identities without moving a checkout or resuming an agent session.
     const owner = yield* eligibilitySteps(q, current);
-    const agent = input.profile?.agent as RunnerCodingAgent | undefined;
+    const agent = input.profile?.agent as SupportedAgent | undefined;
     const vmRunners = yield* issueVmRunnersSteps(q);
     const ownVm = input.itemId ? yield* latestItemIssueVmSteps(q, input.itemId) : null;
     const vmReason = (runnerId: string): Omit<PlacementRefusal, "runnerId"> | null =>

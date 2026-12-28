@@ -2550,7 +2550,7 @@ for (const readOnly of [false, true])
       env: agentEnv(),
       checkpoint: false,
       readOnly,
-      agentSkills: skills,
+      agentSkills: skills.claude,
       updatePlan: { update: async () => undefined },
     });
     const trace = await readResult(files.resultPath);
@@ -2589,7 +2589,7 @@ for (const readOnly of [false, true])
       env: { ...agentEnv(), CODEX_HOME: source },
       checkpoint: false,
       readOnly,
-      agentSkills: skills,
+      agentSkills: skills.claude,
       updatePlan: { update: async () => undefined },
     });
     const trace = await readResult(files.resultPath);

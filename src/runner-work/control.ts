@@ -10,7 +10,13 @@ import type { AgentProvider } from "../plugins";
 import { expireSignInSteps, runnerSignIn } from "../agent-auth";
 import { setTimeout as delay } from "node:timers/promises";
 import type { z } from "zod";
-import { CODE_CHANGES_ONLY, repositoryIdOf, RunnerBlockedError, RunnerCapacityWait } from "../core";
+import {
+  CODE_CHANGES_ONLY,
+  RunnerBlockedError,
+  RunnerCapacityWait,
+  isSupportedAgent,
+  repositoryIdOf,
+} from "../core";
 import { RunnerWorkFencedError } from "./failure";
 import { blockingIssuesSteps } from "../intake";
 import {
@@ -115,7 +121,6 @@ import {
   StoredRunnerCommandSchema,
   RunnerEventSchema,
   type RunnerEvent,
-  legacyAgent,
   canonicalJson,
   runnerCommandEnvelope,
   savedRunnerCommand,
@@ -465,14 +470,14 @@ export function createRunnerWork(options: {
     if (!(yield* itemUsesAgentSteps(q, command.runnerId, command.type, agent)))
       throw new RunnerWorkFencedError("The issue of this VM doesn't use this agent.");
     if (command.type === "run") {
-      if (!legacyAgent(command.profile.agent))
+      if (!isSupportedAgent(command.profile.agent))
         command.provider = yield* providerSteps(q, command, now());
       else if (options.providerPilot || q.agentProviders || command.resumeSessionId) {
         const snapshot = (yield* getRunProfileSteps(q, command.runId)) as {
           profiles?: { implementer?: { agent?: string } };
         } | null;
         const saved = snapshot?.profiles?.implementer?.agent;
-        if (saved && !legacyAgent(saved))
+        if (saved && !isSupportedAgent(saved))
           throw new Error("Cannot convert a provider attempt to a legacy agent.");
       }
     }
@@ -879,7 +884,7 @@ export function createRunnerWork(options: {
                 journalCaught(error, "runner-work.provider-unavailable", payload.itemId);
                 continue;
               }
-            } else if (agent && !legacyAgent(agent)) continue;
+            } else if (agent && !isSupportedAgent(agent)) continue;
             let alias: string | undefined;
             const signedRoute = "account" in payload && payload.account?.route;
             if (profile?.agent === "claude" && profile.model && !signedRoute) {
@@ -1038,7 +1043,7 @@ export function createRunnerWork(options: {
         const runner = yield* runnerSteps(q, runnerId);
         return (yield* getAgentAccountSteps(q, runner.workspaceId, accountId)).agent;
       });
-      return legacyAgent(agent)
+      return isSupportedAgent(agent)
         ? ownCredential(runnerId, agent, input)
         : pluginCredential(runnerId, accountId, commandId, afterVersion);
     },
@@ -1100,7 +1105,7 @@ export function createRunnerWork(options: {
         if (installed) yield* recordRunnerSkillsSteps(q, runnerId, installed, at);
         if (runtimes) yield* recordRunnerRuntimesSteps(q, runnerId, runtimes, at);
         const known = ({ agent }: { agent: string }) =>
-          legacyAgent(agent) || q.agentProviders?.()?.has(agent);
+          isSupportedAgent(agent) || q.agentProviders?.()?.has(agent);
         if (accounts) accounts = { ...accounts, bindings: accounts.bindings.filter(known) };
         if (agents) yield* recordRunnerAgentsSteps(q, runnerId, agents.filter(known), at);
         if (

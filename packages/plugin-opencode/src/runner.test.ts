@@ -82,7 +82,7 @@ function insert(root: string, id: string, integration: string, value: string) {
 test("creates the database through the CLI and upserts the credential before a turn", async () => {
   const root = home();
   const calls: string[] = [];
-  expect(await placeOpenCodeCredential(root, "opencode", migrate(root, calls))).toBe(true);
+  expect(await placeOpenCodeCredential(root, migrate(root, calls))).toBe(true);
   expect(calls).toEqual([root]);
   const [row] = rows(root);
   expect(rows(root)).toHaveLength(1);
@@ -98,7 +98,7 @@ test("replaces an existing OpenCode row and leaves other integrations alone", as
   insert(root, "cred_older", "opencode", '{"type":"oauth","access":"older"}');
   insert(root, "cred_xai", "xai", '{"type":"key","key":"k"}');
   const calls: string[] = [];
-  await placeOpenCodeCredential(root, "opencode", migrate(root, calls));
+  await placeOpenCodeCredential(root, migrate(root, calls));
   expect(calls).toEqual([]);
   const opencode = rows(root).filter((row) => row.integration_id === "opencode");
   expect(opencode).toHaveLength(1);
@@ -108,22 +108,15 @@ test("replaces an existing OpenCode row and leaves other integrations alone", as
   );
 });
 
-test("writes nothing for other agents or without a delivered credential", async () => {
-  for (const agent of ["claude", "codex"] as const) {
-    const root = home();
-    const calls: string[] = [];
-    expect(await placeOpenCodeCredential(root, agent, migrate(root, calls))).toBe(false);
-    expect(calls).toEqual([]);
-    expect(existsSync(join(root, OPENCODE_DATABASE))).toBe(false);
-  }
+test("writes nothing without a delivered credential", async () => {
   const root = home(null);
-  expect(await placeOpenCodeCredential(root, "opencode", migrate(root))).toBe(false);
+  expect(await placeOpenCodeCredential(root, migrate(root))).toBe(false);
   expect(existsSync(join(root, OPENCODE_DATABASE))).toBe(false);
 });
 
 test("stops when the CLI does not create its database", async () => {
   const root = home();
-  await expect(placeOpenCodeCredential(root, "opencode", async () => {})).rejects.toThrow(
+  await expect(placeOpenCodeCredential(root, async () => {})).rejects.toThrow(
     "OpenCode did not create its database",
   );
 });
@@ -148,9 +141,7 @@ test("writes a Google AI plan credential as its own integration and drops the Op
   const root = googleHome();
   await migrate(root)();
   insert(root, "cred_zen", "opencode", credential);
-  expect(await placeOpenCodeCredential(root, "opencode", migrate(root), async () => "2.5.1")).toBe(
-    true,
-  );
+  expect(await placeOpenCodeCredential(root, migrate(root), async () => "2.5.1")).toBe(true);
   const stored = rows(root);
   expect(stored.map((row) => row.integration_id)).toEqual(["google-ai-plan"]);
   expect(stored[0]?.active).toBe(1);
@@ -161,9 +152,9 @@ test("refuses a Google AI plan turn on OpenCode older than v2.5.0", async () => 
   for (const version of [async () => "2.4.5", async () => null]) {
     const root = googleHome();
     const calls: string[] = [];
-    await expect(
-      placeOpenCodeCredential(root, "opencode", migrate(root, calls), version),
-    ).rejects.toThrow(GOOGLE_AI_PLAN_TOO_OLD);
+    await expect(placeOpenCodeCredential(root, migrate(root, calls), version)).rejects.toThrow(
+      GOOGLE_AI_PLAN_TOO_OLD,
+    );
     expect(calls).toEqual([]);
   }
 });
@@ -202,9 +193,9 @@ test("reports the monthly allowance with its reset time and ignores a burst", ()
 test("a turn places its sign-in in the execution database only", async () => {
   const account = home();
   const directory = home(null);
-  expect(
-    await placeOpenCodeCredential(account, "opencode", migrate(directory), undefined, directory),
-  ).toBe(true);
+  expect(await placeOpenCodeCredential(account, migrate(directory), undefined, directory)).toBe(
+    true,
+  );
   expect(existsSync(join(account, OPENCODE_DATABASE))).toBe(false);
   expect(rows(directory).map((row) => row.value)).toEqual([credential]);
   expect(readFileSync(join(account, OPENCODE_CREDENTIAL_FILE), "utf8")).toBe(credential);
@@ -213,13 +204,7 @@ test("a turn places its sign-in in the execution database only", async () => {
 test("the Google AI plan uses the execution database only", async () => {
   const account = googleHome();
   const directory = home(null);
-  await placeOpenCodeCredential(
-    account,
-    "opencode",
-    migrate(directory),
-    async () => "2.6.4",
-    directory,
-  );
+  await placeOpenCodeCredential(account, migrate(directory), async () => "2.6.4", directory);
   expect(existsSync(join(account, OPENCODE_DATABASE))).toBe(false);
   expect(rows(directory).map((row) => row.integration_id)).toEqual(["google-ai-plan"]);
 });
@@ -236,13 +221,7 @@ test.each(["opencode", "google-ai-plan"] as const)(
     const deliver = (value: string) => writeFileSync(join(account, path), value);
     deliver(signIn("first", 1_000));
     const directory = home(null);
-    await placeOpenCodeCredential(
-      account,
-      "opencode",
-      migrate(directory),
-      async () => "2.6.4",
-      directory,
-    );
+    await placeOpenCodeCredential(account, migrate(directory), async () => "2.6.4", directory);
     const id = rows(directory)[0]!.id;
     const errors: unknown[] = [];
     let check = () => {};
@@ -287,7 +266,7 @@ test.each(["opencode", "google-ai-plan"] as const)(
 test("a renewed sign-in never brings back one OpenCode removed", async () => {
   const account = home(credential.replace("refresh-1", ""));
   const directory = home(null);
-  await placeOpenCodeCredential(account, "opencode", migrate(directory), undefined, directory);
+  await placeOpenCodeCredential(account, migrate(directory), undefined, directory);
   const db = new Database(join(directory, OPENCODE_DATABASE));
   db.run("DELETE FROM credential");
   db.close();

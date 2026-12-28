@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createProvider as anthropic } from "../packages/plugin-anthropic/src/plugin";
 import { createProvider as openai } from "../packages/plugin-openai/src/plugin";
 import { createProvider as openrouter } from "../packages/plugin-openrouter/src/plugin";
-import { inferenceProviderProblem, sessionAgents } from "../src/plugins";
+import { inferenceProviderProblem, runnerAgents } from "../src/plugins";
 import { ownAgents } from "./plugin-sources";
 
 const KEY = "sk-private-marker";
@@ -205,7 +205,7 @@ test("OpenRouter's prices are per million tokens, and entries that pick a model 
 
 test("each coding agent names its formats and its own maker", () => {
   const agents = ownAgents();
-  expect(agents.map(({ definition }) => definition.name)).toEqual(sessionAgents);
+  expect(agents.map(({ definition }) => definition.name)).toEqual(runnerAgents);
   expect(agents.map(({ inference }) => [inference?.ownProvider, inference?.protocols])).toEqual([
     ["anthropic", ["anthropic-messages"]],
     ["openai", ["openai-responses"]],

@@ -1,16 +1,6 @@
 import { setJournalSink } from "../journal";
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
-import {
-  lstatSync,
-  linkSync,
-  symlinkSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readlinkSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,12 +23,8 @@ import {
   CLOSEOUT_FINISH_UNAVAILABLE,
   CLOSEOUT_STOP_TIMEOUT_SECONDS,
   closeoutFinishLine,
-  closeoutStopCommand,
   closeoutStopScript,
-  codexConfigWithTrustedHooks,
-  codexStopHookTrustHash,
   installCloseoutStopHook,
-  installCodexRunHome,
 } from "./closeout-hook";
 
 const roots: string[] = [];
@@ -105,34 +91,6 @@ test("finish is allowed when nothing is pending and only exhausted checks block 
   expect(closeoutFinishLine("[]")).toBe(CLOSEOUT_FINISH_UNAVAILABLE);
   expect(closeoutFinishLine('{"pending":[1],"blocked":null}')).toBe(CLOSEOUT_FINISH_UNAVAILABLE);
   expect(closeoutFinishLine('{"blocked":null}')).toBe(CLOSEOUT_FINISH_UNAVAILABLE);
-});
-
-test("codex stop trust hash matches the 0.159.3 command fingerprint", () => {
-  expect(codexStopHookTrustHash("/tmp/tmp.jNUmUbOf7c/stop-hook", 30)).toBe(
-    "sha256:27857bd86af697f8f80138f6067bb060ed077bd92458046d9981925feb488f1f",
-  );
-  expect(codexStopHookTrustHash("/tmp/tmp.jNUmUbOf7c/stop-hook", 31)).not.toBe(
-    "sha256:27857bd86af697f8f80138f6067bb060ed077bd92458046d9981925feb488f1f",
-  );
-});
-
-test("codex overlay config forces hooks on and records only the stop hook trust", () => {
-  const key = "/tmp/run/codex-home/hooks.json:stop:0:0";
-  const hash = "sha256:abc";
-  const config = (source: string) => codexConfigWithTrustedHooks(source, [{ key, hash }]);
-  const patched = config('model = "gpt"\n[features]\nhooks = false\n\n[sandbox]\nhooks = false\n');
-  expect(patched).toContain('model = "gpt"');
-  expect(patched).toContain("hooks = true");
-  expect(patched).toContain("[sandbox]\nhooks = false");
-  expect(patched).toContain(`[hooks.state."${key}"]`);
-  expect(patched).toContain(`trusted_hash = "${hash}"`);
-  expect(patched).toContain("enabled = true");
-  expect(config("features.hooks = false\n")).toContain("features.hooks = true");
-  expect(config('features = { sandbox = "workspace-write" }\n')).toContain(
-    'features = { sandbox = "workspace-write", hooks = true }',
-  );
-  expect(config("features = { hooks = false }\n")).toContain("features = { hooks = true }");
-  expect(config("")).toContain("[features]\nhooks = true");
 });
 
 test("OpenCode skips file-based stop hook installation", async () => {
@@ -462,46 +420,6 @@ test("a dead closeout socket still refuses finish", async () => {
   const ran = spawnSync(installed?.scriptPath ?? "", { encoding: "utf8" });
   expect(ran.status).toBe(0);
   expect(ran.stdout.trim()).toBe(CLOSEOUT_FINISH_UNAVAILABLE);
-});
-
-test("codex home overlay keeps login links and does not edit the source home", async () => {
-  const root = temp();
-  const source = join(root, "source-codex");
-  mkdirSync(source, { recursive: true });
-  writeFileSync(join(source, "auth.json"), '{"token":"keep"}\n');
-  writeFileSync(
-    join(source, "config.toml"),
-    '[features]\nhooks = false\nmodel_provider = "openai"\n',
-  );
-  const runDirectory = join(root, "run");
-  const installed = await installCloseoutStopHook({
-    agent: "codex",
-    runDirectory,
-    socketPath: join(runDirectory, "ask-team.sock"),
-    sourceEnv: { CODEX_HOME: source },
-  });
-  const overlay = installed?.env.CODEX_HOME ?? "";
-  expect(overlay).toBe(join(runDirectory, "codex-home"));
-  expect(lstatSync(join(overlay, "auth.json")).isSymbolicLink()).toBe(true);
-  expect(readlinkSync(join(overlay, "auth.json"))).toBe(join(source, "auth.json"));
-  expect(readFileSync(join(source, "config.toml"), "utf8")).toContain("hooks = false");
-  const config = readFileSync(join(overlay, "config.toml"), "utf8");
-  expect(config).toContain("hooks = true");
-  expect(config).toContain('model_provider = "openai"');
-  const command = closeoutStopCommand(process.execPath, installed?.scriptPath ?? "");
-  expect(command).toBe(`'${process.execPath}' '${join(runDirectory, "closeout-stop.ts")}'`);
-  const hash = codexStopHookTrustHash(command, CLOSEOUT_STOP_TIMEOUT_SECONDS);
-  expect(config).toContain(`trusted_hash = "${hash}"`);
-  expect(config).toContain(`[hooks.state."${join(overlay, "hooks.json")}:stop:0:0"]`);
-  const hooks = JSON.parse(readFileSync(join(overlay, "hooks.json"), "utf8")) as {
-    hooks: { Stop: Array<{ hooks: Array<{ type: string; command: string; timeout: number }> }> };
-  };
-  expect(hooks.hooks.Stop[0]?.hooks[0]).toEqual({
-    type: "command",
-    command,
-    timeout: CLOSEOUT_STOP_TIMEOUT_SECONDS,
-  });
-  expect(readFileSync(join(source, "auth.json"), "utf8")).toBe('{"token":"keep"}\n');
 });
 
 test("the Claude stop hook runs the script with this process's Bun", async () => {
@@ -1229,45 +1147,6 @@ function callTool(
   });
 }
 
-test("a later turn keeps a file Codex wrote over a linked entry in the run's home", async () => {
-  const root = temp();
-  const source = join(root, "source-codex");
-  mkdirSync(source, { recursive: true });
-  writeFileSync(join(source, "turn_metadata_1.sqlite"), "shared");
-  const runDirectory = join(root, "run");
-  const install = () => installCodexRunHome({ runDirectory, sourceEnv: { CODEX_HOME: source } });
-  const overlay = (await install()).CODEX_HOME ?? "";
-  const entry = join(overlay, "turn_metadata_1.sqlite");
-  rmSync(entry);
-  writeFileSync(entry, "this run");
-  await install();
-  expect(lstatSync(entry).isSymbolicLink()).toBe(false);
-  expect(readFileSync(entry, "utf8")).toBe("this run");
-  expect(readFileSync(join(source, "turn_metadata_1.sqlite"), "utf8")).toBe("shared");
-});
-
-test("overlay propagates unexpected source errors without logging them twice", async () => {
-  const root = temp();
-  const source = join(root, "source");
-  const skills = join(root, "skills");
-  mkdirSync(skills);
-  writeFileSync(source, "not a directory");
-  const lines: string[] = [];
-  const restore = setJournalSink((line) => lines.push(line));
-  try {
-    await expect(
-      installCodexRunHome({
-        runDirectory: join(root, "run"),
-        sourceEnv: { CODEX_HOME: source },
-        codexSkills: skills,
-      }),
-    ).rejects.toThrow();
-    expect(lines).toEqual([]);
-  } finally {
-    restore();
-  }
-});
-
 test("with review_first the turn waits only for fast commands", async () => {
   const root = temp();
   const repo = join(root, "repo");
@@ -1381,24 +1260,3 @@ test("with review_first an exhausted fast check ends the turn while a slow one i
     );
   expect(await finish()).toBe("{}");
 });
-
-test.each([linkSync, symlinkSync])(
-  "a recovered hook file never overwrites its previous target (%p)",
-  async (link) => {
-    const root = temp();
-    const overlay = join(root, "codex");
-    mkdirSync(overlay);
-    const sentinel = join(root, "sentinel");
-    writeFileSync(sentinel, "original");
-    link(sentinel, join(overlay, "hooks.json"));
-    await installCloseoutStopHook({
-      agent: "codex",
-      codexTurnHome: overlay,
-      runDirectory: join(root, "run"),
-      socketPath: join(root, "ask.sock"),
-      sourceEnv: { HOME: root },
-    });
-    expect(readFileSync(sentinel, "utf8")).toBe("original");
-    expect(lstatSync(join(overlay, "hooks.json")).nlink).toBe(1);
-  },
-);

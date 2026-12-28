@@ -35,7 +35,7 @@ export {
 } from "./skills";
 export {
   RUNNER_ACCOUNT_HOMES,
-  OPENCODE_EXECUTION_PREFIX,
+  executionPrefix,
   ISSUE_VM_MARKER,
   RunnerAccountHomeError,
   markRunnerAccountSignedIn,
@@ -45,7 +45,7 @@ export {
   publishRunnerAccountHome,
   runnerAccountBindings,
   runnerAccountCache,
-  codexAccountTurn,
+  agentAccountTurn,
   runnerAccountHome,
   runnerSignInsLeft,
   onTmpfs,

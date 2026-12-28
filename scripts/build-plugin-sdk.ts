@@ -48,7 +48,18 @@ try {
   if (!text.includes(stages)) throw new Error("api.ts no longer exports the stage types.");
   const stageTools = '  tools?: readonly import("./stage-api").StageTool[];\n';
   if (!text.includes(stageTools)) throw new Error("api.ts no longer declares stage tools.");
-  writeFileSync(api, text.replace(stages, "").replace(stageTools, ""));
+  // Why: What the runner knows of an agent comes only from the plugins that ship with it.
+  const runner = [
+    'export type * from "./agent-runner-api";\n',
+    'export { agentLimit } from "./agent-limits";\n',
+    'export { mergeHooks } from "./agent-hooks";\n',
+  ];
+  if (!runner.every((line) => text.includes(line)))
+    throw new Error("api.ts no longer exports the runner's side of an agent.");
+  writeFileSync(
+    api,
+    [stages, stageTools, ...runner].reduce((left, line) => left.replace(line, ""), text),
+  );
   // Why: Only the declarations the public plugin API references belong in the standalone SDK.
   const coreTypes = [
     "agent-lockfile",

@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../../src/plugins";
 import { createCloseoutSession, workspacePolicyFiles } from "../../src/closeout-spec";
 import { openExecutionJournal } from "../../src/runner-journal";
 import { remoteTestPermit, type RunnerWorkerEvent } from "../../src/runner-worker";
@@ -350,6 +351,7 @@ export async function probeRunnerBackend(
     while (performance.now() < until) {
       for (const envelope of await work.commands(selectedRunnerId)) {
         const v = checkRunnerCommand(envelope, {
+          agentRules: runnerAgentRules,
           runnerId: selectedRunnerId,
           workspaceId: workspace.id,
           now,

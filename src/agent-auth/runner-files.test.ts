@@ -1,6 +1,6 @@
 import { ownAgents } from "../../test/plugin-sources";
 import { expect, test } from "bun:test";
-import { accessCredentialExpiry } from "../runner-protocol";
+import { accessCredentialExpiry } from "../plugins";
 import { runnerSignIn } from "./devices";
 
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64");

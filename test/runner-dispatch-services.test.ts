@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import {
@@ -262,6 +263,7 @@ test("a worker dispatches through web without a listener", async () => {
   );
   expect(delivered.commands).toHaveLength(1);
   const verified = checkRunnerCommand(delivered.commands[0], {
+    agentRules: runnerAgentRules,
     runnerId: identity.runnerId,
     workspaceId: workspace.id,
     now: Date.now(),

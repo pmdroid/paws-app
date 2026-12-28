@@ -2,7 +2,9 @@ import { journalCaught } from "../journal";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { chmod, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type HookAgent, type HookEvent, type WorkspaceHook } from "../core";
+import type { HookEvent } from "../core";
+import type { TurnHook } from "./types";
+import type { AgentHookEvent, AgentHookSupport, InstalledAgentHook } from "../plugins";
 import { ALLOWED_AGENT_ENV } from "./env";
 
 /* Why: Extra seconds the agent waits past the hook's own timeout, so the wrapper records the
@@ -20,24 +22,17 @@ const HOOK_EXTRA_ENV = [
 
 export const HOOK_FAILURES_FILE = "hook-failures.jsonl";
 
-type AgentEvent = {
-  name: "PreToolUse" | "PostToolUse" | "Stop" | "SessionStart";
-  key: string;
-  matcher?: string;
-};
-
 export function agentHookEvent(
-  agent: HookAgent,
+  side: AgentHookSupport,
   event: HookEvent,
   matcher: string | null,
-): AgentEvent {
+): AgentHookEvent {
   switch (event) {
     case "after_edit":
       return {
         name: "PostToolUse",
         key: "post_tool_use",
-        matcher:
-          agent === "claude" ? "Edit|Write|MultiEdit|NotebookEdit" : "apply_patch|Edit|Write",
+        matcher: side.editMatcher,
       };
     case "before_shell":
       return { name: "PreToolUse", key: "pre_tool_use", matcher: "Bash" };
@@ -50,28 +45,18 @@ export function agentHookEvent(
   }
 }
 
-export type InstalledWorkspaceHook = {
-  hook: WorkspaceHook;
-  event: AgentEvent;
-  scriptPath: string;
-  interpreter: string;
-  timeout: number;
-};
-
-export function hooksForAgent(
-  hooks: readonly WorkspaceHook[] | undefined,
-  agent: string,
-): WorkspaceHook[] {
-  return (hooks ?? []).filter((hook) => (hook.agents as readonly string[]).includes(agent));
+export function hooksForAgent(hooks: readonly TurnHook[] | undefined, agent: string): TurnHook[] {
+  return (hooks ?? []).filter((hook) => hook.agents.includes(agent));
 }
 
 export async function installWorkspaceHooks(input: {
-  agent: HookAgent;
-  hooks: readonly WorkspaceHook[];
+  agent: string;
+  side: AgentHookSupport;
+  hooks: readonly TurnHook[];
   runDirectory: string;
-  skillRoot?: string;
-}): Promise<InstalledWorkspaceHook[]> {
-  const installed: InstalledWorkspaceHook[] = [];
+  skills?: string;
+}): Promise<InstalledAgentHook[]> {
+  const installed: InstalledAgentHook[] = [];
   const hooks = hooksForAgent(input.hooks, input.agent);
   if (hooks.length === 0) return installed;
   const pythonPath = Bun.which("python3");
@@ -81,73 +66,23 @@ export async function installWorkspaceHooks(input: {
     await writeFile(
       scriptPath,
       workspaceHookScript({
-        agent: input.agent,
+        side: input.side,
         hook,
         pythonPath,
         failuresPath: join(input.runDirectory, HOOK_FAILURES_FILE),
-        skillRoot: input.skillRoot,
+        skills: input.skills,
       }),
       { mode: 0o700 },
     );
     await chmod(scriptPath, 0o700);
     installed.push({
-      hook,
-      event: agentHookEvent(input.agent, hook.event, hook.matcher),
+      event: agentHookEvent(input.side, hook.event, hook.matcher),
       scriptPath,
       interpreter: pythonPath,
       timeout: hook.timeoutSeconds + AGENT_TIMEOUT_GRACE_SECONDS,
     });
   }
   return installed;
-}
-
-type HookGroup = { matcher?: string; hooks: Record<string, unknown>[] };
-export type AgentHooks = Partial<Record<AgentEvent["name"], HookGroup[]>>;
-
-/* Why: Closeout's Stop hook first, then each workspace hook in its own group. A workspace hook
- * only ever adds a group, so it cannot remove or take the place of Closeout's.
- */
-export function mergeHooks(
-  closeout: HookGroup,
-  workspace: readonly InstalledWorkspaceHook[],
-  command: (hook: InstalledWorkspaceHook) => Record<string, unknown>,
-): AgentHooks {
-  const merged: AgentHooks = { Stop: [closeout] };
-  for (const hook of workspace) {
-    const groups = (merged[hook.event.name] ??= []);
-    groups.push({
-      ...(hook.event.matcher ? { matcher: hook.event.matcher } : {}),
-      hooks: [{ type: "command", ...command(hook), timeout: hook.timeout }],
-    });
-  }
-  return merged;
-}
-
-export function codexHookTrust(
-  hooksPath: string,
-  document: AgentHooks,
-  hash: (body: Record<string, unknown>) => string,
-): { key: string; hash: string }[] {
-  const entries: { key: string; hash: string }[] = [];
-  const keys = {
-    PreToolUse: "pre_tool_use",
-    PostToolUse: "post_tool_use",
-    Stop: "stop",
-    SessionStart: "session_start",
-  } as const;
-  for (const [name, groups] of Object.entries(document) as [keyof typeof keys, HookGroup[]][]) {
-    for (const [group, entry] of groups.entries())
-      for (const [index, handler] of entry.hooks.entries())
-        entries.push({
-          key: `${hooksPath}:${keys[name]}:${group}:${index}`,
-          hash: hash({
-            event_name: keys[name],
-            ...(entry.matcher ? { matcher: entry.matcher } : {}),
-            hooks: [{ async: false, ...handler }],
-          }),
-        });
-  }
-  return entries;
 }
 
 export type HookFailure = { id: string; event: HookEvent; command: string; reason: string };
@@ -221,27 +156,19 @@ export function watchHookFailures(
  * so a hook cannot end the session past Closeout, and records failures for the run page.
  */
 export function workspaceHookScript(input: {
-  agent: HookAgent;
-  hook: WorkspaceHook;
+  side: AgentHookSupport;
+  hook: TurnHook;
   pythonPath: string;
   failuresPath: string;
-  skillRoot?: string;
+  skills?: string;
 }): string {
   const { hook } = input;
-  const skillRoot =
-    input.skillRoot === undefined
-      ? undefined
-      : input.agent === "claude"
-        ? join(input.skillRoot, ".claude", "skills")
-        : input.skillRoot;
   const skillDir =
     hook.skill === null
       ? null
-      : skillRoot !== undefined
-        ? join(skillRoot, hook.skill)
-        : input.agent === "claude"
-          ? { base: "CLAUDE_CONFIG_DIR", fallback: ".claude", path: `skills/${hook.skill}` }
-          : { base: null, fallback: ".agents", path: `skills/${hook.skill}` };
+      : input.skills !== undefined
+        ? join(input.skills, hook.skill)
+        : { ...input.side.skillHome, path: `skills/${hook.skill}` };
   return `#!${input.pythonPath}
 import json, os, signal, subprocess, sys, time
 HOOK = json.loads(${python({ id: hook.id, event: hook.event, command: hook.command, timeout: hook.timeoutSeconds })})

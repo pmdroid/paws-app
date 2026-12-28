@@ -2,19 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { AGENT_LOCKFILE_LIMIT, readAgentLockfile, type LockedPackage } from "../core";
 
-export const RUNNER_CODING_AGENTS = ["claude", "codex", "opencode"] as const;
-export type RunnerCodingAgent = (typeof RUNNER_CODING_AGENTS)[number];
-export const CENTRAL_CREDENTIAL_AGENTS: readonly string[] = ["claude", "codex"];
-
 export const RunnerAgentIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
-export function legacyAgent(id: string): id is RunnerCodingAgent {
-  return RUNNER_CODING_AGENTS.some((agent) => agent === id);
-}
-
-export function requireRunnerAgent(id: string) {
-  if (!legacyAgent(id)) throw new Error("Unknown agent on this runner: " + id);
-  return id;
-}
 export const RunnerAgentVersionSchema = z
   .string()
   .max(64)

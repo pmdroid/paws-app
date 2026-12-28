@@ -44,6 +44,7 @@ import {
   type AgentCredential,
   type AgentDeviceSignIn,
   type AgentTokenSignIn,
+  runnerAgentRules,
 } from "../src/plugins";
 import { publishRunnerAnswer } from "../src/runner-answers";
 import {
@@ -425,6 +426,7 @@ for (const [kind, program] of [
 
         const [delivery] = await work.commands("box", { providerLaunch: true });
         const verifier = {
+          agentRules: runnerAgentRules,
           runnerId: "box",
           workspaceId: "ws",
           now: time,

@@ -13,6 +13,7 @@ import {
   StoredRunnerResultSchema,
   checkRunnerCommand,
   type RunnerCommand,
+  type RunnerAgentRules,
   type RunnerCommandVerifier,
 } from "./index";
 
@@ -36,9 +37,30 @@ const run: RunnerCommand = {
   prompt: "Preserve rows. 雪",
 };
 
+const RULES = new Map<string, RunnerAgentRules>([
+  [
+    "claude",
+    { protocols: ["anthropic-messages"], fullRoute: false, reviews: true, routedReviews: false },
+  ],
+  [
+    "codex",
+    { protocols: ["openai-responses"], fullRoute: false, reviews: true, routedReviews: true },
+  ],
+  [
+    "opencode",
+    {
+      protocols: ["anthropic-messages", "openai-responses", "openai-chat"],
+      fullRoute: true,
+      reviews: false,
+      routedReviews: false,
+    },
+  ],
+]);
+
 function context(overrides: Partial<RunnerCommandVerifier> = {}): RunnerCommandVerifier {
   const claimed = new Set<string>();
   return {
+    agentRules: (agent) => RULES.get(agent),
     runnerId: common.runnerId,
     workspaceId: common.workspaceId,
     now: 1500,
@@ -54,6 +76,14 @@ function context(overrides: Partial<RunnerCommandVerifier> = {}): RunnerCommandV
 
 function sent(command: RunnerCommand = run) {
   return runnerCommandEnvelope(command);
+}
+
+/* Why: The message itself can carry any agent. What an agent can't do, the runner refuses. */
+function taken(input: unknown): boolean {
+  const parsed = RunnerCommandSchema.safeParse(input);
+  if (!parsed.success) return false;
+  const envelope = { ...sent(parsed.data), credential: { version: 1, files: [] } };
+  return checkRunnerCommand(envelope, context()).ok;
 }
 
 const route = {
@@ -116,8 +146,8 @@ test("Claude and Codex take a route only for fresh turns, and OpenCode for any r
   const native = { accountId: account.accountId, bindingId: account.bindingId };
   // Invariant: Only another plugin's agent names its provider. Claude, Codex and OpenCode never do.
   const own = { ...routed, account: native };
-  expect(RunnerCommandSchema.safeParse(own).success).toBe(true);
-  expect(RunnerCommandSchema.safeParse({ ...own, provider }).success).toBe(false);
+  expect(taken(own)).toBe(true);
+  expect(taken({ ...own, provider })).toBe(false);
   const sample = { ...own, profile: { agent: "sample-agent", model: null } };
   const launch = { ...provider, providerId: "sample-agent" };
   expect(RunnerCommandSchema.safeParse({ ...sample, provider: launch }).success).toBe(true);
@@ -142,8 +172,10 @@ test("Claude and Codex take a route only for fresh turns, and OpenCode for any r
     openCode,
     { ...openCode, hooks: [hook], resumeSessionId: "native" },
     { ...openCode, type: "review" },
-  ])
+  ]) {
     expect(RunnerCommandSchema.parse(command) as unknown).toEqual(command);
+    expect(taken(command)).toBe(true);
+  }
   for (const command of [
     { ...routed, profile: { ...routed.profile, effort: "high" } },
     { ...routed, profile: { ...routed.profile, model: null } },
@@ -161,10 +193,11 @@ test("Claude and Codex take a route only for fresh turns, and OpenCode for any r
     { ...common, type: "probe", account, profile: routed.profile },
     { ...common, type: "login_check", account, agent: route.agent },
   ])
-    expect(RunnerCommandSchema.safeParse(command).success).toBe(false);
+    expect(taken(command)).toBe(false);
 });
 
 test("a route names one model and one plain https address", () => {
+  expect(taken(routed)).toBe(true);
   for (const patch of [
     { method: "api-key" },
     { provider: "Acme" },
@@ -187,11 +220,11 @@ test("a route names one model and one plain https address", () => {
   ]) {
     const invalid = { ...route, ...patch };
     expect(
-      RunnerCommandSchema.safeParse({
+      taken({
         ...routed,
         profile: { ...routed.profile, model: invalid.model },
         account: { ...account, route: invalid },
-      }).success,
+      }),
     ).toBe(false);
   }
 });
@@ -522,7 +555,7 @@ test("a review command names a Claude or Codex model and a base other than the c
     profile: { agent: "claude", model: "opus" },
     reviewCommand: { base: "b".repeat(40) },
   };
-  expect(RunnerCommandSchema.safeParse(review).success).toBe(true);
+  expect(taken(review)).toBe(true);
   for (const refused of [
     { ...review, profile: { agent: "opencode", model: "opencode/model" } },
     { ...review, profile: { agent: "claude", model: null } },
@@ -531,7 +564,7 @@ test("a review command names a Claude or Codex model and a base other than the c
     { ...review, reviewCommand: { base: "b".repeat(40), prompt: "Also check docs" } },
     { ...review, type: "run" },
   ])
-    expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
+    expect(taken(refused)).toBe(false);
 });
 
 test("a review command may carry the issue brief and earlier findings", () => {

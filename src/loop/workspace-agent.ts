@@ -1,5 +1,5 @@
+import { isSupportedAgent } from "../core";
 import { isImplementer, type AgentProfile, type AgentProfiles } from "../config";
-import { legacyAgent } from "../runner-protocol";
 import * as db from "../db";
 import { itemOwnerScopeSteps } from "../runner-placement";
 import { REPOSITORY_CONFIG_PATH, type RepositoryConfig } from "../repository-config";
@@ -244,7 +244,7 @@ export function* agentUseSteps(
 }
 
 export function unverifiableModel(agent: string) {
-  return legacyAgent(agent)
+  return isSupportedAgent(agent)
     ? null
     : `The runner cannot verify the model for ${agent} during independent review preparation.`;
 }

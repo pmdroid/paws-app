@@ -362,7 +362,7 @@ test("a Codex helper writes only its verified turn directory, never the account 
   const turn = join(turnRoot, ".codex");
   for (const folder of [account, local, turn, scratch])
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const launch = (codexTurnHome: string, agent: "claude" | "codex" = "codex") =>
+  const launch = (turnHome: string, agent: "claude" | "codex" = "codex") =>
     sandboxedLaunch({
       agent,
       command: "adapter",
@@ -370,8 +370,8 @@ test("a Codex helper writes only its verified turn directory, never the account 
       home,
       cwd: root,
       scratch,
-      env: { CODEX_HOME: codexTurnHome },
-      codexTurnHome,
+      env: { CODEX_HOME: turnHome },
+      turnHome,
     });
   const helper = launch(turn);
   const args = helper.args;
