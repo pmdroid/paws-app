@@ -172,27 +172,38 @@ describe("restart recovery", () => {
     expect(await listOutbox(db)).toHaveLength(0);
   });
 
-  test("a restart long after the earlier resume resumes the task again", async () => {
-    const { db, clock } = await harness();
-    const item = await insertQueuedItem(db, {
-      id: "eng-later",
-      sessionKey: "ses",
-      now: clock.now(),
-    });
-    await beginImplementRun(db, item.id, clock.now(), checkpoint);
-    await recoverOnStartup(db, clock.now());
-    clock.advance(45 * 60_000);
+  test.each([30, 45])(
+    "a restart after %i minutes refreshes the retry window and keeps one resume",
+    async (minutes) => {
+      const { db, clock } = await harness();
+      const item = await insertQueuedItem(db, {
+        id: "eng-later",
+        sessionKey: "ses",
+        now: clock.now(),
+      });
+      await beginImplementRun(db, item.id, clock.now(), checkpoint);
+      await recoverOnStartup(db, clock.now());
+      const pending = async () =>
+        (await listJobs(db)).filter(
+          (job) => job.queue === JOB_KIND.resume && job.status === "pending",
+        );
+      const original = await pending();
+      expect(original).toHaveLength(1);
+      clock.advance(minutes * 60_000);
 
-    expect(await recoverOnStartup(db, clock.now())).toEqual([
-      { type: "resume", freshSession: true, checkpoint },
-    ]);
-    expect(await getWorkItem(db, item.id)).toMatchObject({
-      state: "recovering",
-      recoveryAttempts: 1,
-    });
-    expect(await listOutbox(db)).toHaveLength(0);
-    expect(await recoverOnStartup(db, clock.now())).toEqual([{ type: "ask_restart" }]);
-  });
+      expect(await recoverOnStartup(db, clock.now())).toEqual([
+        { type: "resume", freshSession: true, checkpoint },
+      ]);
+      expect(await getWorkItem(db, item.id)).toMatchObject({
+        state: "recovering",
+        recoveryAttempts: 1,
+        resumedAt: clock.now(),
+      });
+      expect(await pending()).toEqual(original);
+      expect(await listOutbox(db)).toHaveLength(0);
+      expect(await recoverOnStartup(db, clock.now())).toEqual([{ type: "ask_restart" }]);
+    },
+  );
 
   for (const queue of [JOB_KIND.start, JOB_KIND.resume, JOB_KIND.reverify]) {
     for (const graceful of [true, false]) {
