@@ -251,7 +251,7 @@ export { inferenceProviderProblem } from "./inference-provider";
 export { fakeInferenceProvider } from "./fake-inference-provider";
 export type * from "./code-host-api";
 export type * from "./code-host-parts";
-export { codeHostGuide, type CodeHostGuide } from "./code-host-guide";
+export { codeHostGuide, type CodeHostGuide, type CodeHostSetupGuide } from "./code-host-guide";
 export { agentProgramTarget, agentSignIn, isOwnAgent } from "./agent-provider";
 export { signInFiles, signInModes } from "./agent-sign-in";
 export { createFakeAgentProvider } from "./fake-agent-provider";

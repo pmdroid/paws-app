@@ -1,11 +1,10 @@
-import type { CodeHostGuide } from "../../../plugins";
+import type { CodeHostGuide, CodeHostSetupGuide } from "../../../plugins";
 import { errorBanner, setupStep } from "./page-states";
-import { settingsPageShown } from "./settings-loads";
 import { esc } from "./format";
 import { renderMarkup } from "./theme";
 import { initializeWorkspaceGitHub } from "./workspace-github";
 
-function setupSteps({ steps: text }: CodeHostGuide, connected: boolean): string {
+function setupSteps({ steps: text }: CodeHostSetupGuide, connected: boolean): string {
   const steps = [
     setupStep({
       state: "done",
@@ -37,8 +36,8 @@ export function renderSetupScreen(
   const signOut =
     '<div data-setup-feedback ></div><button class="btn self-start" type="button" data-setup-signout>Sign out</button>';
   const { host } = options;
-  const label = esc(host?.label ?? "GitHub");
-  if (!options.admin || !host) {
+  const label = esc(host?.label ?? "a code host");
+  if (!options.admin || host?.app === undefined) {
     renderMarkup(
       content,
       `<section class="login-panel" data-setup-screen="member"><h1>Paws is being set up</h1><p class="setup-lede">An admin is still setting up Paws. You'll be able to use it once ${label} is connected.</p>${signOut}</section>`,
@@ -58,7 +57,6 @@ export function renderSetupScreen(
     document.addEventListener("paws:repositories-changed", () => location.reload(), {
       once: true,
     });
-    settingsPageShown("integrations");
   }
   const feedback = content.querySelector<HTMLElement>("[data-setup-feedback]")!;
   content.querySelector("[data-setup-signout]")!.addEventListener("click", () => {

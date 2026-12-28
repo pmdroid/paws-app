@@ -1,3 +1,4 @@
+import { createGitHubCodeHost } from "../../packages/plugin-github/src/host";
 import { SCREEN_NOW, statusApi, type Screen } from "./screen";
 
 const ago = (minutes: number) => Date.parse(SCREEN_NOW) - minutes * 60_000;
@@ -20,6 +21,24 @@ const alerts = [
     detail: "Could not reach runner build-box: connection refused (192.0.2.14:22).",
     since: ago(42),
     count: 5,
+  },
+  {
+    id: "code_host_budget_low:7:core",
+    severity: "warning",
+    ...createGitHubCodeHost().texts.callsLow({
+      connection: "7",
+      resource: "core",
+      left: 212,
+      limit: 5_000,
+      until: "Oct 9, 22:40 UTC",
+      callers: [
+        { name: "checks", calls: 940 },
+        { name: "merge", calls: 310 },
+      ],
+    }),
+    since: ago(12),
+    count: 212,
+    plugin: "code-host:github",
   },
   {
     id: "test_timeouts",

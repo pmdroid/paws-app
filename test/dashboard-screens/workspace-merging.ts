@@ -1,7 +1,8 @@
 import type { Page } from "@playwright/test";
 import type { MergeSettingsView } from "../../src/dashboard/src/merge-settings";
 import { fullStatusFixture, mergeQueueOf } from "../../src/dashboard/test/fixtures";
-import { statusApi, type Screen } from "./screen";
+import { gitHubSession } from "./code-host";
+import { standaloneSession, statusApi, type Screen } from "./screen";
 
 const settings: MergeSettingsView = {
   default: { order: "queue", mainMoved: "ci" },
@@ -48,6 +49,7 @@ const lanes = [
 ] as const;
 const api = {
   ...statusApi(),
+  "/api/auth/session": gitHubSession,
   "/api/settings/merging": settings,
   "/api/merge-queue": {
     ...queue,
@@ -93,5 +95,12 @@ export default [
     api,
     ready,
     act: open("#merge-hot-files-group", "merge-hot-files"),
+  },
+  {
+    name: "workspace-merging-no-code-host",
+    path,
+    widths: [1440, 390],
+    api: { ...api, "/api/auth/session": { ...standaloneSession, codeHostMissing: true } },
+    ready,
   },
 ] satisfies Screen[];

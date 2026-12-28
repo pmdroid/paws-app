@@ -1,6 +1,8 @@
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
-import { routeHref } from "./route";
+import { pluginHref, routeHref } from "./route";
+import { settingsStatus } from "./settings-markup";
+import { settingsRow } from "./ui/design-markup";
 
 async function send(engine: string, path: string, method: string, body: unknown, failed: string) {
   const file = body instanceof ArrayBuffer;
@@ -44,9 +46,6 @@ export const pluginPackagesRequest = (engine: string, method: string, body?: unk
     "Paws could not load the plugins.",
   );
 
-export const pluginHref = (id: string) =>
-  routeHref({ view: "workspace", page: "plugins", plugin: id });
-
 export const pluginLink = ({ id, label }: { id: string; label: string }) =>
   `<a href="${esc(pluginHref(id))}">${esc(label)}</a>`;
 
@@ -55,6 +54,12 @@ export const pluginLinks = (plugins: readonly { id: string; label: string }[]) =
   plugins.length
     ? `<p class="ds-hint" data-plugin-links>${plugins.length === 1 ? "Plugin" : "Plugins"}: ${plugins.map(pluginLink).join(", ")}</p>`
     : "";
+
+export const codeHostMissingRow = (hint: string) =>
+  `<div data-code-host-missing>${settingsRow(
+    { label: "Code host", hint },
+    `${settingsStatus("attention", "No code host is connected")}<div><a href="${routeHref({ view: "workspace", page: "plugins" })}">Open Plugins</a></div>`,
+  )}</div>`;
 
 let waiting = "";
 /* Why: A removed plugin has no page of its own, so the Plugins page that opens instead says why. */

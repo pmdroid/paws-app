@@ -6,7 +6,10 @@ import {
   readAlerts,
   sharedCheckFailures,
 } from "../src/alerts";
+import { codeHostCallsLow } from "../src/alerts/alerts";
 import { insertMetricMinutesSteps, setWorkspacePayerSteps, type Db, type Q } from "../src/db";
+import { createGitHubCodeHost } from "../packages/plugin-github/src/host/github";
+import { createFakeCodeHost, type CodeHostPlugin } from "../src/plugins";
 import { insertWorkItemSteps, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -62,8 +65,8 @@ test("installation token 404s raise one critical alert per installation until th
       q,
       rows.map(({ installation, age, count }) => ({
         minute: NOW - age * MINUTE,
-        name: "github.installation_missing",
-        labels: { installation },
+        name: "code_host.connection_missing",
+        labels: { connection: installation },
         count,
         sum: count,
         max: 1,
@@ -72,13 +75,17 @@ test("installation token 404s raise one critical alert per installation until th
       })),
     ),
   );
-  const missing = async (now: number) =>
-    (await readAlerts(db, now)).filter(({ id }) => id.startsWith("github_installation_missing:"));
+  const missing = async (now: number, host?: CodeHostPlugin) =>
+    (await readAlerts(db, now, undefined, undefined, host)).filter(({ id }) =>
+      id.startsWith("code_host_connection_missing:"),
+    );
+  const gitHub = createGitHubCodeHost();
   const detail =
-    "Every GitHub call for this workspace fails with 404. Reinstall the GitHub App or reconnect it under Workspace › Integrations › GitHub.";
-  expect(await missing(NOW)).toEqual([
+    "Every GitHub call for this workspace fails with 404. Install the GitHub App again, or connect it again on the plugin's page.";
+  expect(await missing(NOW, gitHub)).toEqual([
     {
-      id: "github_installation_missing:202",
+      plugin: "code-host:github",
+      id: "code_host_connection_missing:202",
       severity: "critical",
       title: "The GitHub App installation 202 no longer exists",
       detail,
@@ -86,7 +93,8 @@ test("installation token 404s raise one critical alert per installation until th
       count: 1,
     },
     {
-      id: "github_installation_missing:101",
+      plugin: "code-host:github",
+      id: "code_host_connection_missing:101",
       severity: "critical",
       title: "The GitHub App installation 101 no longer exists",
       detail,
@@ -94,7 +102,13 @@ test("installation token 404s raise one critical alert per installation until th
       count: 5,
     },
   ]);
-  expect(await missing(NOW + 8 * MINUTE + 1)).toEqual([]);
+  expect(await missing(NOW + 8 * MINUTE + 1, gitHub)).toEqual([]);
+  expect((await missing(NOW, createFakeCodeHost().plugin))[0]).toMatchObject({
+    title: "Example Host doesn't know the account 202 any more",
+    detail: "Connect Example Host again.",
+    plugin: "code-host:fake-host",
+  });
+  expect(await missing(NOW)).toEqual([]);
 });
 
 function failedJob(db: Db, itemId: string, attempts: number, lastError: string) {
@@ -735,4 +749,44 @@ test("shared_failure_cause stays while the error recurs for more than a day", as
     });
   await seed(db, ...Array.from({ length: 60 }, (_, i) => ask(i)));
   expect(await sharedCauses(db, NOW)).toMatchObject([{ count: 2, since: NOW - 25 * 60 * MINUTE }]);
+});
+
+test("code_host_budget_low names the top three callers of the last hour", () => {
+  const minute = Date.UTC(2026, 10, 29, 6, 40);
+  const row = (name: string, labels: Record<string, string>, count: number, gauge?: number) => ({
+    ...{ minute, name, count, sum: count, max: count, buckets: null, gauge: gauge ?? null },
+    labels: { connection: "171413222", resource: "core", ...labels },
+  });
+  const calls = { checks: 2100, merge: 600, "ci-recheck": 400, release: 20 };
+  const budget = (remaining: number, reset = Date.UTC(2026, 10, 29, 7, 0)) => [
+    ...Object.entries({ remaining, limit: 5000, reset }).map(([name, gauge]) =>
+      row(`code_host.rate_${name}`, {}, 1, gauge),
+    ),
+    ...Object.entries(calls).map(([caller, count]) => row("code_host.call", { caller }, count)),
+    row("code_host.call", { caller: "merge", status_class: "4xx" }, 300),
+    row("code_host.call", { caller: "pulls", resource: "graphql" }, 9000),
+  ];
+  const host = createGitHubCodeHost();
+  expect(codeHostCallsLow(host, budget(312), minute)).toEqual([
+    {
+      id: "code_host_budget_low:171413222:core",
+      plugin: "code-host:github",
+      severity: "warning",
+      title:
+        "GitHub core budget for installation 171413222 is at 312 of 5000 until Sun 29 Nov 07:00 UTC",
+      detail: "Top GitHub callers in the last hour: checks (2100), merge (900), ci-recheck (400).",
+      since: minute,
+      count: 312,
+    },
+  ]);
+  expect(codeHostCallsLow(host, budget(0), minute)[0]?.severity).toBe("critical");
+  expect(codeHostCallsLow(createFakeCodeHost().plugin, budget(312), minute)).toMatchObject([
+    {
+      title: "Example Host allows 312 of 5000 more core calls for 171413222",
+      detail: "Work goes on more slowly.",
+      plugin: "code-host:fake-host",
+    },
+  ]);
+  expect(codeHostCallsLow(host, budget(500), minute)).toEqual([]);
+  expect(codeHostCallsLow(host, budget(312, minute), minute)).toEqual([]);
 });

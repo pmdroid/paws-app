@@ -2,9 +2,8 @@ import { workspaceGroups } from "./workspace-groups";
 import { journalCaught } from "../journal";
 import { latestDoctorChecks } from "./doctor-checks";
 import { esc } from "./format";
-import { pluginHref } from "./plugin-requests";
 import { loadPlugins, searchPlugins, type PluginMatch } from "./plugin-search";
-import { routeHref } from "./route";
+import { pluginHref, routeHref } from "./route";
 import {
   onSettingsRoleChange,
   openableSettingsPages,

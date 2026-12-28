@@ -112,12 +112,39 @@ export interface HostRepositorySetup {
   }>;
 }
 
+export type CodeHostAlertText = Readonly<{ title: string; detail: string }>;
+
+/* Invariant: What Health and the alerts say about this host. Paws checks and counts, the host only puts it in words. */
+export type CodeHostTexts = Readonly<{
+  health: Readonly<{
+    /* Why: What an admin does when the app's credentials are missing or refused. */
+    app: string;
+    /* Why: What an admin does when no signed event arrives. */
+    webhook: string;
+    /* Why: What a local Paws, which works without a public address, misses without events. */
+    withoutWebhook: string;
+  }>;
+  /* Invariant: The plugin counts `code_host.connection_missing` for an account that the host doesn't know any more. */
+  connectionMissing(connection: string): CodeHostAlertText;
+  /* Invariant: From the plugin's `code_host.rate_*` gauges and `code_host.call`. The callers come with the most calls first. */
+  callsLow(budget: CodeHostCallsLeft): CodeHostAlertText;
+}>;
+export type CodeHostCallsLeft = Readonly<{
+  connection: string;
+  resource: string;
+  left: number;
+  limit: number;
+  until: string | null;
+  callers: readonly Readonly<{ name: string; calls: number }>[];
+}>;
+
 /* Invariant: A host where people link their own account declares a "connect" and a "run" button with the scope "member", and the member's value `pullRequestsAsMember`. Paws answers them itself, because it keeps the authorization, so the plugin never sees one. */
 export interface CodeHostPlugin extends Partial<PluginActions> {
   definition: PluginDefinition & Readonly<{ kind: "code-host" }>;
   label: string;
   /* Security: Each address is on one of the plugin's `hosts`. Paws keeps them, so its links also work while the plugin is off. */
   addresses: HostAddresses;
+  texts: CodeHostTexts;
   /* Why: Left out by a host whose repositories an admin can't choose in Paws. */
   repositorySetup?: HostRepositorySetup;
   /* Invariant: Null means that the address isn't one of the host's own setup pages or callbacks. */

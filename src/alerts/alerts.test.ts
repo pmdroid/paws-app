@@ -14,7 +14,7 @@ import { NOW as RUNNER_NOW, workspaceWithRunners } from "../../test/runner-slot-
 import { readAlerts } from "./alerts";
 import { normalizeFailure } from "../core";
 import { agentQuotaExhausted, mergeStalled, sharedCheckFailures } from "./alerts";
-import { githubBudgetLow } from "./alerts";
+import { createFakeCodeHost } from "../plugins";
 
 test.each([
   { count: 0, pausedCount: 0 },
@@ -157,37 +157,6 @@ test("a merge that changed the test after its last failure clears the alert unti
   expect(alerts([merged(2)], [failed("PAS-2900", 1)])).toBe(1);
 });
 
-test("github_budget_low names the top three callers of the last hour", () => {
-  const minute = Date.UTC(2026, 10, 29, 6, 40);
-  const row = (name: string, labels: Record<string, string>, count: number, gauge?: number) => ({
-    ...{ minute, name, count, sum: count, max: count, buckets: null, gauge: gauge ?? null },
-    labels: { installation: "171413222", resource: "core", ...labels },
-  });
-  const calls = { checks: 2100, merge: 600, "ci-recheck": 400, release: 20 };
-  const budget = (remaining: number, reset = Date.UTC(2026, 10, 29, 7, 0)) => [
-    ...Object.entries({ remaining, limit: 5000, reset }).map(([name, gauge]) =>
-      row(`github.rate_${name}`, {}, 1, gauge),
-    ),
-    ...Object.entries(calls).map(([caller, count]) => row("github.call", { caller }, count)),
-    row("github.call", { caller: "merge", status_class: "4xx" }, 300),
-    row("github.call", { caller: "pulls", resource: "graphql" }, 9000),
-  ];
-  expect(githubBudgetLow(budget(312), minute)).toEqual([
-    {
-      id: "github_budget_low:171413222:core",
-      severity: "warning",
-      title:
-        "GitHub core budget for installation 171413222 is at 312 of 5000 until Sun 29 Nov 07:00 UTC",
-      detail: "Top GitHub callers in the last hour: checks (2100), merge (900), ci-recheck (400).",
-      since: minute,
-      count: 312,
-    },
-  ]);
-  expect(githubBudgetLow(budget(0), minute)[0]?.severity).toBe("critical");
-  expect(githubBudgetLow(budget(500), minute)).toEqual([]);
-  expect(githubBudgetLow(budget(312, minute), minute)).toEqual([]);
-});
-
 describePglite((open) => {
   test("runner disk alerts follow the latest active runner filesystem report", async () => {
     const { db } = await open();
@@ -282,7 +251,7 @@ describeSharedPglite((db) => {
         ...{ main: "", changedBy: null, now: NOW },
       }),
     );
-    const alerts = await readAlerts(db(), NOW, undefined, undefined, "Example Host");
+    const alerts = await readAlerts(db(), NOW, undefined, undefined, createFakeCodeHost().plugin);
     expect(alerts.find(({ id }) => id === "closeout_policy_missing:paws/app")).toMatchObject({
       title,
       detail,

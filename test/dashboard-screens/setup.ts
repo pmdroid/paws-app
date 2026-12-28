@@ -1,7 +1,7 @@
 import { emptyOverview } from "../../src/dashboard/src/live/overview";
 import type { SetupResponse } from "../../src/dashboard/src/contract";
 import { fullStatusFixture, mergeQueueOf } from "../../src/dashboard/test/fixtures";
-import { codeHost } from "./code-host";
+import { codeHost, gitHubConnected } from "./code-host";
 import { SCREEN_NOW, statusApi, type Screen } from "./screen";
 
 const api = statusApi();
@@ -122,6 +122,23 @@ export default [
     path: "/",
     api: { "/api/auth/session": session("admin"), "/api/workspaces/github-app": githubApp },
     ready: "#workspace-github-integration form",
+  },
+  {
+    name: "setup-github",
+    path: "/",
+    ready: "[data-setup-screen]",
+    api: {
+      ...api,
+      ...gitHubConnected,
+      "/api/auth/session": session("admin"),
+      "/api/workspaces/github-app": { ...githubApp, configured: true },
+      "/api/workspaces/repository-setup": {
+        ...gitHubConnected["/api/workspaces/repository-setup"],
+        cached: false,
+        login: "aisha-khan",
+        mappings: [],
+      },
+    },
   },
   {
     name: "setup-github-repositories",

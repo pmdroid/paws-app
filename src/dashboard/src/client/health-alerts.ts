@@ -1,3 +1,4 @@
+import { pluginHref } from "./route";
 import { journalCaught } from "../journal";
 import { ago, esc } from "./format";
 import { settingsStatus } from "./settings-markup";
@@ -16,6 +17,8 @@ export interface HealthAlert {
   detail: string;
   since: number;
   count?: number;
+  /* Invariant: The plugin whose page helps with this alert. */
+  plugin?: string;
 }
 
 function readAlert(input: unknown): HealthAlert | null {
@@ -38,6 +41,7 @@ function readAlert(input: unknown): HealthAlert | null {
     detail: entry.detail,
     since: entry.since,
     ...(typeof entry.count === "number" ? { count: entry.count } : {}),
+    ...(typeof entry.plugin === "string" ? { plugin: entry.plugin } : {}),
   };
 }
 
@@ -81,7 +85,7 @@ function row(alert: HealthAlert, now: string): string {
   const [state, label] = SEVERITY[alert.severity];
   return `<div role="listitem" data-severity="${alert.severity}" data-alert="${esc(alert.id)}">${settingsRow(
     { label: alert.title, hint: facts },
-    `${settingsStatus(state, label)}<div class="whitespace-pre-wrap">${esc(alert.detail)}</div>`,
+    `${settingsStatus(state, label)}<div class="whitespace-pre-wrap">${esc(alert.detail)}</div>${alert.plugin ? `<div><a href="${esc(pluginHref(alert.plugin))}">Open the plugin</a></div>` : ""}`,
   )}</div>`;
 }
 

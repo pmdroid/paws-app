@@ -207,14 +207,19 @@ test("exporters show what their last export did", () => {
 
 test("a plugin that starts work from code host events needs the code host and its webhooks", () => {
   const owner = "event-source:ci-main";
-  expect(codeHostEventRows(owner, { codeHost: false, delivery: null })[0]).toMatchObject({
+  expect(codeHostEventRows(owner, { codeHost: null, delivery: null })[0]).toMatchObject({
     name: "ci-main-code-host",
     ok: false,
+    detail: "no code host plugin is running, so no check results arrive",
+    fix: "Install a code host plugin under Workspace › Plugins, then restart Paws.",
   });
-  expect(codeHostEventRows(owner, { codeHost: true, delivery: null })[0]).toMatchObject({
+  expect(codeHostEventRows(owner, { codeHost: "Example Host", delivery: null })[0]).toMatchObject({
     warn: true,
   });
   expect(
-    codeHostEventRows(owner, { codeHost: true, delivery: { receivedAt: 0 } })[0],
-  ).toMatchObject({ ok: true, detail: "GitHub webhooks arrive; last at 1970-01-01T00:00:00.000Z" });
+    codeHostEventRows(owner, { codeHost: "Example Host", delivery: { receivedAt: 0 } })[0],
+  ).toMatchObject({
+    ok: true,
+    detail: "Example Host webhooks arrive; last at 1970-01-01T00:00:00.000Z",
+  });
 });

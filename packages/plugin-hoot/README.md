@@ -30,7 +30,7 @@ Then unset it. Restart Paws and test the connection in Hoot.
 If your previous setup used a Linear project, keep the settings bound to
 its bearer and set `PAWS_HOOT_CREATES=paws_work` before restarting. This
 keeps the team access check. Ask people to link their Paws accounts in Hoot.
-Check Workspace › Integrations for any sign-ins that need manual revocation.
+Check Workspace › Plugins for any sign-ins that need manual revocation.
 
 For service bearer rotation, replace the verifier in Paws, restart every
 web instance, then replace the bearer in Hoot and have users relink. To

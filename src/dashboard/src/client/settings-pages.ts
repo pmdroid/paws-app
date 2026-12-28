@@ -26,7 +26,7 @@ export const USER_SETTINGS_PAGES = [
     name: "Connections",
     description: "Your own accounts in other services, and the clients you let into Paws.",
 
-    sections: ["Linear updates", "GitHub", "MCP connections"],
+    sections: ["Linear updates", "Code host", "MCP connections"],
   },
 ] as const;
 
@@ -140,13 +140,6 @@ export const WORKSPACE_PAGES = [
     ],
   },
   {
-    id: "integrations",
-    name: "Integrations",
-    description: "Connections to trackers and GitHub.",
-
-    sections: ["Trackers", "Linear updates", "GitHub", "GitHub App"],
-  },
-  {
     id: "webhooks",
     name: "Webhooks",
     description: "Connect a receiver and manage existing webhook subscriptions.",
@@ -156,11 +149,11 @@ export const WORKSPACE_PAGES = [
     id: "health",
     name: "Health",
     description:
-      "What Paws needs to run, and why it is slow: event-loop lag, queues, calls to trackers and GitHub, and where an issue's time goes.",
+      "What Paws needs to run, and why it is slow: event-loop lag, queues, calls to trackers and the code host, and where an issue's time goes.",
 
     sections: [
       "Prerequisites",
-      "GitHub rate limit",
+      "Code host rate limit",
       "Slowest issues",
       "Delegation to merge",
       "Event loop, queues, CPU",
@@ -352,7 +345,7 @@ function directoryHeader(page: UserSettingsPage | "overview") {
   const personal = page !== "overview";
   const tabs = personal
     ? USER_SETTINGS_PAGES
-    : ["overview", "integrations", "members", "audit"].map((id) =>
+    : ["overview", "plugins", "members", "audit"].map((id) =>
         WORKSPACE_PAGES.find((entry) => entry.id === id)!,
       );
   const href = (id: SettingsPage) => routeHref(settingsPageRoute(id));
@@ -403,7 +396,6 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, UserSettingsPage>, () => str
   plugins: () => mountPoint("plugin-packages", "agent-settings"),
   experimental: () => mountPoint("experimental-settings"),
   health: () => mountPoint("doctor-checks") + mountPoint("performance-settings"),
-  integrations: () => mountPoint("issue-sources"),
   webhooks: () => mountPoint("webhook-settings"),
   "required-accounts": () =>
     mountPoint("work-payer-settings") + mountPoint("required-accounts-settings"),

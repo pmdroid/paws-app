@@ -49,7 +49,7 @@ paws admin-link 12345+ada@users.noreply.github.com
 
 The link signs in an active admin once, within 15 minutes. **Workspace › Audit history** records its use.
 
-If you previously supplied GitHub App credentials through the environment, use this link to open **Workspace › Integrations**. Install the GitHub plugin if it is missing. Enter the existing App ID, client ID, client secret, private key and webhook secret, then confirm with the same admin’s GitHub account. Paws uses only the credentials saved in the UI. Existing credentials saved in the UI continue to work.
+If you previously supplied GitHub App credentials through the environment, use this link to open **Workspace › Plugins › GitHub**. Install the GitHub plugin if it is missing. Enter the existing App ID, client ID, client secret, private key and webhook secret, then confirm with the same admin’s GitHub account. Paws uses only the credentials saved in the UI. Existing credentials saved in the UI continue to work.
 
 ## Link your Linear account
 

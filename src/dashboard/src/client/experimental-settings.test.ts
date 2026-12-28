@@ -144,6 +144,5 @@ test("Connections is absent from Experimental settings", async () => {
   expect(toggle(root, "connections")).toBeNull();
   expect(searchSettings("connections")).toEqual([
     { id: "connections", name: "Connections", section: null },
-    { id: "integrations", name: "Integrations", section: null },
   ]);
 });

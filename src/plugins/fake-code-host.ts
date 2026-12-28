@@ -7,6 +7,7 @@ import {
   type CodeHost,
   type CodeHostContext,
   type CodeHostPlugin,
+  type CodeHostTexts,
   type HostAddresses,
   type HostAnswer,
   type HostCheck,
@@ -66,6 +67,22 @@ const ADDRESSES: HostAddresses = {
   file: "https://example-host.test/{repository}/-/files/{commit}/{path}",
   account: "https://example-host.test/people/{login}",
   connection: "https://example-host.test/apps/{id}",
+};
+
+const TEXTS: CodeHostTexts = {
+  health: {
+    app: "Save the Example Host app on its page.",
+    webhook: "Turn on the webhook on Example Host.",
+    withoutWebhook: "no signed Example Host webhook has arrived",
+  },
+  connectionMissing: (connection) => ({
+    title: `Example Host doesn't know the account ${connection} any more`,
+    detail: "Connect Example Host again.",
+  }),
+  callsLow: ({ connection, resource, left, limit }) => ({
+    title: `Example Host allows ${left} of ${limit} more ${resource} calls for ${connection}`,
+    detail: "Work goes on more slowly.",
+  }),
 };
 
 const answer = <T>(value: T): HostAnswer<T> => ({ state: "ready", value });
@@ -311,6 +328,7 @@ export function createFakeCodeHost(
     definition,
     label: "Example Host",
     addresses: ADDRESSES,
+    texts: TEXTS,
     async connect() {
       return null;
     },

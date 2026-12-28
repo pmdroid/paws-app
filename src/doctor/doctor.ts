@@ -6,6 +6,7 @@ import { loadEnv, pawsPaths, type EnvSource, type VmProviderTokenStatus } from "
 import type { Db } from "../db";
 import {
   realProbeFacts,
+  type CodeHostFacts,
   type CodeHostHealth,
   type GitHubDoctorFacts,
   type ProbeFacts,
@@ -59,20 +60,12 @@ const FIX = {
     "Restart Paws with PAWS_SIGN_IN=local, then read its log if the owner is still missing.",
   closeout: "Fix .agents/closeout.yaml on origin/main.",
   pawsConfig: "Add a valid .agents/paws.yaml on origin/main (at least `version: 1`)",
-  repo: "Connect GitHub and choose repositories in workspace settings.",
-  codeHost: "Install the GitHub plugin under Workspace › Plugins, then restart Paws.",
+  repo: "Install a code host plugin under Workspace › Plugins, then choose repositories on its page.",
+  codeHost: "Install a code host plugin under Workspace › Plugins, then restart Paws.",
   publicUrl: "Set PAWS_PUBLIC_URL to the public https origin.",
-  githubApp:
-    "Save the GitHub App through the setup link or in Workspace > Integrations (docs/github-app.md).",
-  githubWebhook:
-    "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with the secret saved in Paws and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
 } as const;
 
-const LOCAL_WITHOUT_WEBHOOK =
-  "no signed GitHub webhook has arrived; without webhooks no work starts from GitHub issues, and comments on pull requests don't reach the agent (docs/standalone.md)";
-const TRACKER_NOT_CONNECTED =
-  "not connected; connect it on its page in Workspace › Plugins if you use it";
-const SOURCE_NOT_CONNECTED = "not connected; connect it in Workspace › Integrations if you use it";
+const NOT_CONNECTED = "not connected; connect it on its page in Workspace › Plugins if you use it";
 
 export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): DoctorCheck[] {
   const env = loadEnv(probe.env);
@@ -97,7 +90,7 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
     checks.push(check("config", false, facts.configError, FIX.config));
   if (facts.local)
     checks.push(localWorkspaceCheck(facts), {
-      ...note("linear", TRACKER_NOT_CONNECTED),
+      ...note("linear", NOT_CONNECTED),
       owned: true,
     });
   else checks.push(workspaceCheck(facts));
@@ -140,20 +133,22 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
     facts.codeHost !== null &&
     (facts.webhooks || facts.githubWebhookSecret || facts.githubDelivery)
   ) {
+    const { name, label, texts } = facts.codeHost;
     const delivery = facts.githubDelivery ?? null;
-    if (facts.local && delivery === null)
-      checks.push(note("github-webhook", LOCAL_WITHOUT_WEBHOOK));
-    else
-      checks.push(
-        check(
-          "github-webhook",
-          delivery !== null,
-          delivery === null
-            ? "no signed GitHub webhook delivery has arrived"
-            : `last ${delivery.event} delivery at ${new Date(delivery.receivedAt).toISOString()}`,
-          FIX.githubWebhook,
-        ),
-      );
+    const row = `${name}-webhook`;
+    checks.push({
+      ...(facts.local && delivery === null
+        ? note(row, texts.withoutWebhook)
+        : check(
+            row,
+            delivery !== null,
+            delivery === null
+              ? `no signed ${label} webhook delivery has arrived`
+              : `last ${delivery.event} delivery at ${new Date(delivery.receivedAt).toISOString()}`,
+            texts.webhook,
+          )),
+      label: `${label} webhook`,
+    });
   }
   return checks;
 }
@@ -224,16 +219,18 @@ export async function realProbe(
 }
 
 const NO_CODE_HOST =
-  "no code host plugin is running, so work on these repositories waits; install or update the GitHub plugin (@pmdroid/paws-plugin-github) and restart Paws";
+  "no code host plugin is running, so work on these repositories waits; install or update one and restart Paws";
 
-// Invariant: Without a code host plugin the GitHub rows don't show. A chosen repository still needs one, so Paws says so.
+// Invariant: Without a code host plugin its rows don't show. A chosen repository still needs one, so Paws says so.
 function codeHostRows(facts: ProbeFacts): readonly DoctorCheck[] {
-  if (facts.codeHost === null)
+  const host = facts.codeHost;
+  if (host === null)
     return facts.repos.length > 0 ? [check("code-host", false, NO_CODE_HOST, FIX.codeHost)] : [];
+  if (host.app === null) return host.rows;
   if (facts.local && facts.githubDoctor.appId === null)
-    return [note("github", SOURCE_NOT_CONNECTED)];
-  const credentials = githubAppCheck(facts.githubDoctor);
-  return credentials.ok ? [credentials, ...facts.codeHost] : [credentials];
+    return [{ ...note(host.name, NOT_CONNECTED), label: host.label }];
+  const credentials = appCheck(facts.githubDoctor, host, host.app);
+  return credentials.ok ? [credentials, ...host.rows] : [credentials];
 }
 
 function workspaceCheck(facts: ProbeFacts): DoctorCheck {
@@ -250,7 +247,7 @@ function localWorkspaceCheck(facts: ProbeFacts): DoctorCheck {
 
 function repositoryChecks({ repos, pawsConfig, codeHost }: ProbeFacts): DoctorCheck[] {
   const repoOk = repos.length > 0 && repos.every((repo) => /^[^/\s]+\/[^/\s]+$/.test(repo));
-  // Why: Without a code host nobody can read the file, and the GitHub row says so.
+  // Why: Without a code host nobody can read the file, and the code host row says so.
   const unread = codeHost === null && repos.length > 0;
   const config = check(
     "paws-config",
@@ -268,7 +265,9 @@ function repositoryChecks({ repos, pawsConfig, codeHost }: ProbeFacts): DoctorCh
         : repos.length === 0
           ? "no repository is chosen"
           : "repository must be owner/name",
-      FIX.repo,
+      codeHost === null
+        ? FIX.repo
+        : `Connect ${codeHost.label} and choose repositories on its page in Workspace › Plugins.`,
     ),
   ];
 }
@@ -278,11 +277,16 @@ function closeoutCheck(facts: ProbeFacts): DoctorCheck {
   return check("closeout", false, facts.closeout.detail, facts.closeout.fix ?? FIX.closeout);
 }
 
-function githubAppCheck({ appId, privateKeyReadable }: GitHubDoctorFacts): DoctorCheck {
-  if (appId === null) return check("github-app", false, "GitHub App id is required", FIX.githubApp);
+function appCheck(
+  { appId, privateKeyReadable }: GitHubDoctorFacts,
+  { name, texts }: CodeHostFacts,
+  app: string,
+): DoctorCheck {
+  const row = { name: `${name}-app`, label: app };
+  if (appId === null) return { ...row, ok: false, detail: `${app} id is required`, fix: texts.app };
   return privateKeyReadable
-    ? check("github-app", true, `app ${appId} configured (key saved in Settings)`)
-    : check("github-app", false, "GitHub App private key is not a usable key", FIX.githubApp);
+    ? { ...row, ok: true, detail: `app ${appId} configured (key saved in Settings)` }
+    : { ...row, ok: false, detail: `${app} private key is not a usable key`, fix: texts.app };
 }
 
 function providerKeyCheck(

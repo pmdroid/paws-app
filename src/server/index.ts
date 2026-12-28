@@ -9,6 +9,7 @@ export {
   loadHootIntegration,
 } from "./hoot-integration";
 export { codeHostChecks } from "./code-host-health";
+export { startHostAddresses } from "./host-addresses";
 export { createGitHubSetupPages, gitHubUserSignIn } from "./github-setup-pages";
 export { createHostedGitHubConnect } from "./github-connect";
 export { createGitHubStatusCache, type GitHubStatusCache } from "./github-status-cache";

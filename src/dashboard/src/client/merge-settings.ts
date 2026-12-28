@@ -16,6 +16,8 @@ import { esc } from "./format";
 import { environmentHint } from "./env-source";
 import { readCsrfToken } from "./csrf";
 import { routeHref } from "./route";
+import { codeHostMissingRow } from "./plugin-requests";
+import { codeHostLabel } from "./running-code-host";
 import { settingsChoice, settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
 
 const ORDERS: Record<MergeOrder, string> = {
@@ -32,12 +34,15 @@ const ORDER_HELP: Record<MergeOrder, string> = {
   queue: "Pull requests in the same repository merge in the order they became ready.",
   "ci-green": "Each pull request merges on its own once its CI is green.",
 };
-const MAIN_MOVED_HELP: Record<MainMoved, string> = {
-  overlap: "Needs GitHub's “Require branches to be up to date” rule off for this repository.",
-  green:
-    "Main's new commits are not tested with this change before it merges. Needs GitHub's “Require branches to be up to date” rule off.",
-  ci: "Closeout does not run again after the branch update.",
-  closeout: "A Closeout re-check starts with a fresh retry budget.",
+/* Why: Without a running code host the text names none. */
+const branchRule = () =>
+  `Needs ${codeHostLabel() ?? "the code host"}'s “Require branches to be up to date” rule off`;
+const MAIN_MOVED_HELP: Record<MainMoved, () => string> = {
+  overlap: () => `${branchRule()} for this repository.`,
+  green: () =>
+    `Main's new commits are not tested with this change before it merges. ${branchRule()}.`,
+  ci: () => "Closeout does not run again after the branch update.",
+  closeout: () => "A Closeout re-check starts with a fresh retry budget.",
 };
 
 type View = {
@@ -104,12 +109,13 @@ function options<T extends string>(names: Partial<Record<T, string>>, selected: 
 }
 
 function orderHelp(order: MergeOrder): string {
-  return `${ORDER_HELP[order]} A base branch with a GitHub merge queue always merges through it.`;
+  const host = codeHostLabel();
+  return `${ORDER_HELP[order]} A base branch with a merge queue${host === null ? "" : ` on ${host}`} always merges through it.`;
 }
 
 function mainMovedHelp(choice: MainMoved, upToDate: readonly string[]): string {
-  if (choice !== "overlap" || upToDate.length === 0) return MAIN_MOVED_HELP[choice];
-  return `GitHub requires branches to be up to date in ${upToDate.join(", ")}, so merges there always update the branch and wait for CI. Turn that rule off to merge without an update.`;
+  if (choice !== "overlap" || upToDate.length === 0) return MAIN_MOVED_HELP[choice]();
+  return `${codeHostLabel() ?? "The code host"} requires branches to be up to date in ${upToDate.join(", ")}, so merges there always update the branch and wait for CI. Turn that rule off to merge without an update.`;
 }
 
 function choiceFields(
@@ -168,6 +174,7 @@ export function renderMergeSettings(view: View): string {
   ].join("\n      ");
   return `<form id="merge-settings-form">
     <fieldset class="settings-merging" ${view.busy ? "disabled" : ""}>
+      ${codeHostLabel() === null ? codeHostMissingRow("Paws merges nothing until one runs.") : ""}
       ${settingsSection("Merge order")}${choiceFields("default", data.default, repos)}
       ${data.parallel === undefined ? "" : lanesSection(data, view.queue)}
       ${riskApprovalSection(data)}

@@ -9,9 +9,10 @@ const api = {
   "/api/settings/doctor": {
     checks: [
       { name: "database", ok: true, detail: "reachable" },
-      { name: "github-app", ok: true, detail: "installed on acme" },
+      { name: "github-app", label: "GitHub App", ok: true, detail: "installed on acme" },
       {
         name: "github-webhook",
+        label: "GitHub webhook",
         ok: false,
         detail: "no signed GitHub webhook delivery has arrived",
         fix: "Enable the GitHub App webhook.",

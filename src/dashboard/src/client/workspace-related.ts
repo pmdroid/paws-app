@@ -144,36 +144,11 @@ export function createWorkspaceRelated() {
         show(contextSection("Available capacity", summary + link));
       }).refresh();
     }
-    if (page === "integrations") {
-      const providers = contextSection(
-        "Providers",
-        contextLink("Plugins", { view: "workspace", page: "plugins" }),
-      );
-      show(providers);
-      void read<{ status: string; repositoryCount?: number } | null>(
-        "/api/workspaces/github-connect",
-      )
-        .then((data) => {
-          if (!data?.status) return;
-          const count = data.repositoryCount;
-          show(
-            contextSection(
-              "GitHub App",
-              `<p>${esc(data.status.replaceAll("_", " "))}</p>` +
-                (count == null ? "" : contextFacts([["Repositories", count]])),
-            ) + providers,
-          );
-        })
-        .catch((error) => journalCaught(error, "workspace-related.github", null));
-    }
     if (page === "plugins")
       show(
         contextSection(
           "Plugin access",
-          "<p>Review package permissions before installing a plugin in this workspace.</p>" +
-            (editable
-              ? contextLink("Integrations", { view: "workspace", page: "integrations" })
-              : ""),
+          "<p>Review package permissions before installing a plugin in this workspace.</p>",
         ),
       );
     if (page === "brief" || page === "item-limits") {

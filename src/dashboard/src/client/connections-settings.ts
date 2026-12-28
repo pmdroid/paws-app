@@ -39,27 +39,13 @@ export function initializeConnections(root: HTMLElement, options: ConnectionsOpt
     updates: !local,
     empty:
       local && options.codeHostMissing
-        ? "Nothing to connect yet. Add a tracker or GitHub plugin first."
+        ? "Nothing to connect yet. Add a tracker or code host plugin first."
         : "",
   });
   const plugins = document.createElement("div");
   root.append(plugins);
   loadWhenShown("connections", () => mountPersonalPlugins(plugins));
   if (!local) initializeMcpConnections(root, csrfToken);
-}
-
-/* Why: The workspace default is not personal, so admins change it on Integrations. */
-export function initializeWorkspaceUpdates(root: HTMLElement, csrfToken: string): void {
-  const host = document.createElement("div");
-  host.dataset.settingsPage = "integrations";
-  root.append(host);
-  loadWhenShown("integrations", () => {
-    void readTrackers()
-      .then((trackers) => showUpdates(host, csrfToken, "workspace", trackers))
-      .catch((error: unknown) => {
-        journalCaught(error, "connections-settings.workspace-updates", null);
-      });
-  });
 }
 
 function initializeTrackers(

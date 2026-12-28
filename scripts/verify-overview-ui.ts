@@ -331,14 +331,14 @@ try {
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
       const alerts = page.getByRole("alert", { name: "Issue tracker alerts" });
       const webhook = alerts.locator("#overview-webhook");
-      const integrations = webhook.getByRole("link", { name: "Open integrations" });
+      const plugin = webhook.getByRole("link", { name: "Open the plugin" });
       await expect(webhook.locator("summary")).toHaveText("Linear webhooks are delayed.");
-      await expect(integrations).toBeHidden();
+      await expect(plugin).toBeHidden();
       await webhook.locator("summary").click();
-      await expect(integrations).toHaveAttribute("href", "/dashboard/workspace/integrations");
+      await expect(plugin).toHaveAttribute("href", /\/workspace\/plugins\/issue-provider\//);
       await expect(alerts).toContainText("Linear has missed webhook deliveries.");
       await expect(alerts).not.toContainText("requests left this hour");
-      await expect(integrations).toBeVisible();
+      await expect(plugin).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       );

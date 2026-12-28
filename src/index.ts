@@ -280,7 +280,6 @@ import {
 } from "./auth";
 import {
   activeCodeHost,
-  startHostAddresses,
   codeHostEngineOf,
   codeHostRuntime,
   NO_CODE_HOST,
@@ -403,6 +402,7 @@ import {
   type WebhookReceivers,
   type WebhookServer,
   type TlsServer,
+  startHostAddresses,
 } from "./server";
 import { createStorageUsage } from "./storage-usage";
 import {
@@ -2127,7 +2127,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   ...storedRows,
                   ...codeHostEvents.flatMap((owner) =>
                     codeHostEventRows(owner, {
-                      codeHost: probe.facts.codeHost !== null,
+                      codeHost: probe.facts.codeHost?.label ?? null,
                       delivery: probe.facts.githubDelivery ?? null,
                     }),
                   ),
@@ -2865,7 +2865,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const workspaceId = await readAlertExportWorkspaceId(store);
         await exportAlerts(store, telemetry, Date.now(), {
           workspaceId,
-          codeHost: codeHost?.label,
+          codeHost: codeHost ?? undefined,
         });
       });
       await enqueueJobOnce(store, {

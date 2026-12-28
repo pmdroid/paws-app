@@ -1309,7 +1309,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         Date.now(),
         secrets.deployLag,
         principal?.workspaceId,
-        secrets.codeHost?.plugin.label,
+        secrets.codeHost?.plugin,
       )),
     ]);
   }

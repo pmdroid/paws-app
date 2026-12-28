@@ -433,7 +433,6 @@ describe("status views", () => {
       agents: { implementer: { agent: "claude" }, reviewer: { agent: "codex" } },
     });
     expect(html).toContain('href="/workspace/virtual-machines"');
-    expect(html).not.toContain('href="/settings/integrations"');
     const standalone = render({ ...first, setup: { ...first.setup, linear: false } }).content;
     expect(standalone).toContain("Use New work to start a task or save it for later.");
     expect(standalone).not.toContain("Delegate an issue to Paws in Linear.");

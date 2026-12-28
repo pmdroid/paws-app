@@ -10,7 +10,7 @@ import {
   type ExportedAlertRow,
 } from "../db";
 import type { Telemetry } from "../telemetry";
-import { readAlerts, type AlertSeverity } from "./alerts";
+import { readAlerts, type AlertCodeHost, type AlertSeverity } from "./alerts";
 
 export const ALERTS_EXPORT_JOB = "alerts.export";
 export const ALERTS_EXPORT_EVERY_MS = 60_000;
@@ -56,7 +56,7 @@ export async function exportAlerts(
   db: Db,
   telemetry: Telemetry,
   now = Date.now(),
-  options?: { workspaceId?: string; codeHost?: string },
+  options?: { workspaceId?: string; codeHost?: AlertCodeHost },
 ): Promise<void> {
   const open = new Map<string, ExportedAlertRow>();
   const workspaceId = options?.workspaceId;

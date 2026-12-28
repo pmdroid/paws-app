@@ -134,3 +134,6 @@ function decodePart(part: string): string {
     return part;
   }
 }
+
+export const pluginHref = (id: string) =>
+  routeHref({ view: "workspace", page: "plugins", plugin: id });

@@ -2,8 +2,8 @@ import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
 import { ago, esc } from "./format";
 import { dashboardPath } from "../../../dashboard-links";
-import type { CodeHostGuide } from "../../../plugins";
-import { routeHref, routePath } from "./route";
+import type { CodeHostSetupGuide } from "../../../plugins";
+import { routePath } from "./route";
 import { githubDeliveryLine, type GitHubDelivery } from "./github-delivery";
 import { plainMarkup, settingsCheckbox } from "./settings-forms";
 import { settingsStatus, settingsTable } from "./settings-markup";
@@ -34,7 +34,10 @@ type Catalog = {
   refreshedAt?: number;
 };
 
-export type SetupHost = Pick<CodeHostGuide, "id" | "label" | "app" | "hosts" | "permissionsUrl">;
+export type SetupHost = Pick<
+  CodeHostSetupGuide,
+  "id" | "label" | "app" | "hosts" | "permissionsUrl"
+>;
 
 /* Security: The browser only goes to the code host's own sites. */
 function hostUrl({ hosts, label }: SetupHost, value = ""): string {
@@ -377,12 +380,9 @@ export function initializeCodeHostRepositories(
         );
       if (health.status === "setup_required") {
         catalog = null;
-        fill(
-          actions,
-          `<a class="btn primary" href="${esc(routeHref({ view: "workspace", page: "integrations" }))}">Open Integrations</a>`,
-        );
+        fill(actions, "");
         renderMarkup(editor, "");
-        showStatus("attention", "Setup needed", `Set up the ${app} under Integrations first.`);
+        showStatus("attention", "Setup needed", `Set up the ${app} first, then reload this page.`);
         return;
       }
       installRequired = false;

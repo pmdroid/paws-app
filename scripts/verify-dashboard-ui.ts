@@ -327,14 +327,14 @@ try {
     await prepareDashboard();
     for (const width of [1440, 390]) {
       const admin = await open(width, f.adminCookie);
-      await verifyIntegrations(admin, width);
+      await verifyCodeHostPage(admin, width);
       await verifyTrackerSettings(admin, width);
       await verifyGitHubAppSettings(admin, width);
       await admin.context().close();
     }
     expect(errors).toEqual([]);
     console.log(
-      `Verified workspace sign-in, setup and Integrations at 1440px and 390px. Screenshots in ${out}`,
+      `Verified workspace sign-in, setup and the code host page at 1440px and 390px. Screenshots in ${out}`,
     );
   } else if (args.includes("--costs")) await verifyCosts();
   else if (args.includes("--costs-settings")) await verifyCostsSettings();
@@ -1235,7 +1235,7 @@ async function verifyTrackerSettings(admin: Page, width: number) {
   await admin.goBack();
 }
 
-async function verifyIntegrations(admin: Page, width: number) {
+async function verifyCodeHostPage(admin: Page, width: number) {
   await admin.route("**/api/workspaces/github-connect", (route) =>
     route.fulfill({
       json: {
@@ -1273,11 +1273,10 @@ async function verifyIntegrations(admin: Page, width: number) {
   await visit(
     admin,
     width,
-    "integrations-admin",
-    "/dashboard/workspace/integrations",
-    "Integrations",
+    "code-host-admin",
+    "/dashboard/workspace/plugins/code-host/github",
+    "GitHub",
   );
-  await admin.getByRole("link", { name: "Choose repositories" }).click();
   const repositories = admin.locator("#code-host-repositories");
   await expect(repositories.locator("[data-status] .ds-status")).toHaveText("Connected · acme");
   await expect(repositories.getByRole("button", { name: /Sign in|Refresh/ })).toHaveCount(0);
@@ -1285,7 +1284,6 @@ async function verifyIntegrations(admin: Page, width: number) {
   await expect(repositories.getByLabel("Match acme/site to Team")).not.toBeChecked();
   await expect(repositories.getByRole("button", { name: "Save repository access" })).toBeVisible();
   await admin.screenshot({ path: join(out, `plugin-github-${width}.png`), fullPage: true });
-  await admin.goBack();
   await admin.unroute("**/api/settings/plugins*");
   await admin.unroute("**/api/workspaces/github-connect");
   await admin.unroute("**/api/workspaces/repository-setup*");
@@ -1863,8 +1861,8 @@ async function verifyDashboard() {
                 metric("http.request", { route: "/api/issues", status_class: "2xx" }, () => 180),
                 metric("http.request", { route: "/api/overview", status_class: "2xx" }, () => 620),
                 metric("linear.call", { caller: "poll", status_class: "2xx" }, () => 340),
-                metric("github.call", { caller: "pulls", status_class: "5xx" }, () => 2_400),
-                metric("github.rate_remaining", {}, () => 4_100),
+                metric("code_host.call", { caller: "pulls", status_class: "5xx" }, () => 2_400),
+                metric("code_host.rate_remaining", {}, () => 4_100),
                 metric("job.depth", { queue: "merge" }, () => 3),
                 metric("job.oldest_age_ms", { queue: "merge" }, () => 42_000),
                 metric("job.wait", { queue: "merge" }, () => 1_800),
@@ -2159,7 +2157,6 @@ async function verifyDashboard() {
     await page.unroute("**/api/runners/agent-accounts");
     for (const [name, path, heading] of [
       ["settings-brief", "/dashboard/workspace/brief", "Agent instructions"],
-      ["settings-workspace", "/dashboard/workspace/integrations", "Integrations"],
     ] as const)
       await visit(admin, width, name, path, heading);
     await admin.route("**/api/settings/skills", (route) =>
@@ -2268,7 +2265,7 @@ async function verifyDashboard() {
     );
     await expect(page.locator("#settings-head-actions")).toHaveText("View only");
     await expect(page.locator("#issue-vm-settings :is(input, select, button)")).toHaveCount(0);
-    await verifyIntegrations(admin, width);
+    await verifyCodeHostPage(admin, width);
     for (const [reader, name, canManage] of [
       [admin, "settings-agent-accounts", true],
       [page, "settings-agent-accounts-member", false],

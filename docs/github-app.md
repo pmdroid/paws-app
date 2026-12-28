@@ -22,7 +22,7 @@ Generate a client secret and a private key. Install the App on the repositories 
 
 Start Paws and run `paws setup-link` on the server. Keep the link private. Open it in your browser and enter the App ID, OAuth client ID, OAuth client secret, private key (the PEM contents) and webhook secret. Sign in with GitHub to become the first admin. Paws stores the settings encrypted after sign-in succeeds.
 
-For an existing workspace, use **Workspace › Integrations › GitHub** to update the App. Paws keeps previously saved App settings and finds the installation when you connect repositories. Environment variables, private key paths and legacy App files cannot configure the App. If your workspace relied on those and you cannot sign in, [make an admin link](workspace-access.md#when-nobody-can-sign-in) and configure the App in Integrations.
+For an existing workspace, use **Workspace › Plugins › GitHub** to update the App. Paws keeps previously saved App settings and finds the installation when you connect repositories. Environment variables, private key paths and legacy App files cannot configure the App. If your workspace relied on those and you cannot sign in, [make an admin link](workspace-access.md#when-nobody-can-sign-in) and configure the App on that page.
 
 ## Choose repositories
 
@@ -39,7 +39,7 @@ Once the workspace maps a repository, a Paws admin changes repositories without 
 
 If the App lacks a permission for a chosen repository, the page names both and links to GitHub, where you change it. If GitHub doesn't answer, the page still shows the repositories you saved, and Paws keeps them.
 
-Paws keeps App credentials and temporary authorization tokens on the server. **Workspace › Integrations** links to this page.
+Paws keeps App credentials and temporary authorization tokens on the server.
 
 ## Check the setup
 
@@ -64,7 +64,7 @@ The App bot authors and commits the agent's changes. Paws credits the person who
 1. Select **Link GitHub account** and confirm that Paws may name you in public.
 2. Approve the App on GitHub.
 
-The section then shows your account and the public name that Paws uses for credit. Until an admin sets up the GitHub App in Integrations, it says that instead.
+The section then shows your account and the public name that Paws uses for credit. Until an admin sets up the GitHub App, it says that instead.
 
 Your linked GitHub account takes precedence over the one you signed in with. Paws reads the account at run start and adds one `Co-authored-by: <name> <id+login@users.noreply.github.com>` trailer per commit and a credit line in the pull request body. If you have neither account or select **Unlink GitHub account**, work continues without credit. The runner checks the App bot identity and the credit trailers on the agent's new commits.
 

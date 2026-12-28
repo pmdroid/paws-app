@@ -42,6 +42,7 @@ import {
   workAccountPolicySteps,
   costBudgetTitle,
 } from "../db";
+import type { CodeHostPlugin, PluginId } from "../plugins";
 import { formatBytes, JOB_KIND, normalizeFailure, policyOutageCause } from "../core";
 import { filesystemAlmostFull } from "../runner-protocol";
 import { deployLagAlerts, type DeployLagCheck } from "./deploy-lag";
@@ -54,7 +55,7 @@ const QUESTION_BURST_WINDOW_MS = 15 * MINUTE_MS;
 const QUESTION_INFRA_REASONS = ["out_of_memory", "setup_fault", "closeout_stalled"];
 export const RUNNER_4XX_THRESHOLD = 30;
 export const RUNNER_4XX_WINDOW_MS = 10 * MINUTE_MS;
-const GITHUB_INSTALLATION_MISSING_WINDOW_MS = 10 * MINUTE_MS;
+const CONNECTION_MISSING_WINDOW_MS = 10 * MINUTE_MS;
 export const REPEATED_FAILURE_ATTEMPTS = 5;
 export const REPEATED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
 export const TEST_TIMEOUT_THRESHOLD = 3;
@@ -70,7 +71,7 @@ export const MERGE_STALL_CRITICAL_MS = 2 * 60 * MINUTE_MS;
 export const SHARED_CAUSE_WINDOW_MS = 10 * MINUTE_MS;
 export const SHARED_CAUSE_QUIET_MS = 30 * MINUTE_MS;
 const QUOTA_CRITICAL_MS = 24 * 60 * MINUTE_MS;
-export const GITHUB_BUDGET_LOW_FRACTION = 0.1;
+export const CALLS_LOW_FRACTION = 0.1;
 
 export type AlertSeverity = "critical" | "warning" | "info";
 
@@ -81,7 +82,15 @@ export type Alert = {
   detail: string;
   since: number;
   count?: number;
+  /* Invariant: The plugin whose page helps with this alert. */
+  plugin?: PluginId;
 };
+
+/* Invariant: The running code host, which puts its own alerts in words. */
+export type AlertCodeHost = Pick<CodeHostPlugin, "definition" | "label" | "texts">;
+
+const pluginOf = ({ definition }: AlertCodeHost): PluginId =>
+  `${definition.kind}:${definition.name}`;
 
 function runnerHttp4xx(
   rows: readonly { minute: number; labels: Record<string, string>; count: number }[],
@@ -105,30 +114,33 @@ function runnerHttp4xx(
     }));
 }
 
-function githubInstallationMissing(rows: readonly MetricMinuteRow[], now: number): Alert[] {
-  const installations = new Map<string, { count: number; since: number }>();
+function connectionMissing(
+  host: AlertCodeHost,
+  rows: readonly MetricMinuteRow[],
+  now: number,
+): Alert[] {
+  const connections = new Map<string, { count: number; since: number }>();
   for (const { name, labels, minute, count } of rows) {
-    const installation = labels.installation;
+    const connection = labels.connection;
     if (
-      name !== "github.installation_missing" ||
-      !installation ||
-      minute < now - GITHUB_INSTALLATION_MISSING_WINDOW_MS
+      name !== "code_host.connection_missing" ||
+      !connection ||
+      minute < now - CONNECTION_MISSING_WINDOW_MS
     )
       continue;
-    const found = installations.get(installation) ?? { count: 0, since: minute };
-    installations.set(installation, {
+    const found = connections.get(connection) ?? { count: 0, since: minute };
+    connections.set(connection, {
       count: found.count + count,
       since: Math.min(found.since, minute),
     });
   }
-  return [...installations].map(([installation, { count, since }]) => ({
-    id: `github_installation_missing:${installation}`,
+  return [...connections].map(([connection, { count, since }]) => ({
+    ...host.texts.connectionMissing(connection),
+    id: `code_host_connection_missing:${connection}`,
     severity: "critical",
-    title: `The GitHub App installation ${installation} no longer exists`,
-    detail:
-      "Every GitHub call for this workspace fails with 404. Reinstall the GitHub App or reconnect it under Workspace › Integrations › GitHub.",
     since,
     count,
+    plugin: pluginOf(host),
   }));
 }
 
@@ -290,12 +302,16 @@ function utcWhen(at: number): string {
   return `${day!.slice(0, 3)} ${Number(date)} ${month} ${time!.slice(0, 5)} UTC`;
 }
 
-export function githubBudgetLow(rows: readonly MetricMinuteRow[], now: number): Alert[] {
+export function codeHostCallsLow(
+  host: AlertCodeHost,
+  rows: readonly MetricMinuteRow[],
+  now: number,
+): Alert[] {
   const budgets = new Map<string, Record<string, number> & { labels: Record<string, string> }>();
   const callers = new Map<string, Map<string, number>>();
   for (const row of rows) {
-    const key = JSON.stringify([row.labels.installation ?? "app", row.labels.resource ?? "core"]);
-    if (row.name === "github.call") {
+    const key = JSON.stringify([row.labels.connection ?? "app", row.labels.resource ?? "core"]);
+    if (row.name === "code_host.call") {
       const counts = callers.get(key) ?? new Map<string, number>();
       const caller = row.labels.caller ?? "other";
       callers.set(key, counts.set(caller, (counts.get(caller) ?? 0) + row.count));
@@ -305,26 +321,30 @@ export function githubBudgetLow(rows: readonly MetricMinuteRow[], now: number): 
     }
   }
   return [...budgets.values()].flatMap((budget) => {
-    const remaining = budget["github.rate_remaining"];
-    const limit = budget["github.rate_limit"];
-    const reset = budget["github.rate_reset"];
-    if (remaining === undefined || !limit || remaining >= limit * GITHUB_BUDGET_LOW_FRACTION)
-      return [];
+    const left = budget["code_host.rate_remaining"];
+    const limit = budget["code_host.rate_limit"];
+    const reset = budget["code_host.rate_reset"];
+    if (left === undefined || !limit || left >= limit * CALLS_LOW_FRACTION) return [];
     if (reset !== undefined && reset <= now) return [];
-    const installation = budget.labels.installation ?? "app";
+    const connection = budget.labels.connection ?? "app";
     const resource = budget.labels.resource ?? "core";
-    const top = [...(callers.get(JSON.stringify([installation, resource])) ?? [])]
-      .sort(([a, left], [b, right]) => right - left || a.localeCompare(b))
-      .slice(0, 3)
-      .map(([caller, count]) => `${caller} (${count})`);
     return [
       {
-        id: `github_budget_low:${installation}:${resource}`,
-        severity: remaining === 0 ? "critical" : "warning",
-        title: `GitHub ${resource} budget for installation ${installation} is at ${remaining} of ${limit}${reset === undefined ? "" : ` until ${utcWhen(reset)}`}`,
-        detail: `Top GitHub callers in the last hour: ${top.length > 0 ? top.join(", ") : "none recorded"}.`,
+        ...host.texts.callsLow({
+          connection,
+          resource,
+          left,
+          limit,
+          until: reset === undefined ? null : utcWhen(reset),
+          callers: [...(callers.get(JSON.stringify([connection, resource])) ?? [])]
+            .map(([name, calls]) => ({ name, calls }))
+            .sort((a, b) => b.calls - a.calls || a.name.localeCompare(b.name)),
+        }),
+        id: `code_host_budget_low:${connection}:${resource}`,
+        severity: left === 0 ? "critical" : "warning",
         since: budget.minute ?? now,
-        count: remaining,
+        count: left,
+        plugin: pluginOf(host),
       },
     ];
   });
@@ -832,19 +852,24 @@ export async function readAlerts(
   now = Date.now(),
   deployLag?: DeployLagCheck,
   workspaceId?: string,
-  codeHost?: string,
+  codeHost?: AlertCodeHost,
 ): Promise<Alert[]> {
   const from = Math.floor((now - RUNNER_4XX_WINDOW_MS) / MINUTE_MS) * MINUTE_MS;
   const metrics = await db.run((q) =>
     metricMinutesSteps(q, {
-      names: ["http.request", "github.installation_missing"],
+      names: ["http.request", "code_host.connection_missing"],
       from,
       to: now + MINUTE_MS,
     }),
   );
-  const github = await db.run((q) =>
+  const hostCalls = await db.run((q) =>
     metricMinutesSteps(q, {
-      names: ["github.call", "github.rate_remaining", "github.rate_limit", "github.rate_reset"],
+      names: [
+        "code_host.call",
+        "code_host.rate_remaining",
+        "code_host.rate_limit",
+        "code_host.rate_reset",
+      ],
       from: Math.floor((now - 60 * MINUTE_MS) / MINUTE_MS) * MINUTE_MS,
       to: now + MINUTE_MS,
     }),
@@ -914,13 +939,17 @@ export async function readAlerts(
       since: raisedAt,
     })),
     ...setup,
-    ...outages.map((outage) => policyOutageAlert(outage, codeHost)),
+    ...outages.map((outage) => policyOutageAlert(outage, codeHost?.label)),
     ...questionAlerts(questions),
     ...metricLoadAlerts(load),
     ...runningAlerts(running, facts.capacity, now),
     ...runnerHttp4xx(metrics),
-    ...githubInstallationMissing(metrics, now),
-    ...githubBudgetLow(github, now),
+    ...(codeHost
+      ? [
+          ...connectionMissing(codeHost, metrics, now),
+          ...codeHostCallsLow(codeHost, hostCalls, now),
+        ]
+      : []),
     ...repeatedFailures(facts.jobs),
     ...testTimeouts(facts.testTimeouts),
     ...deadOutbox(facts.deadOutbox),

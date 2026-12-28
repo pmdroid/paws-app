@@ -4,26 +4,22 @@ import { pluginAddress } from "./plugin-host";
 
 type SetupText = HostRepositorySetup["text"];
 
-/* Invariant: What the dashboard's setup pages say about the running code host, and the only sites that they may open for it. */
-export type CodeHostGuide = Readonly<{
-  id: PluginId;
-  label: string;
-  hosts: readonly string[];
-  permissionsUrl: string | null;
-}> &
+type RunningHost = Readonly<{ id: PluginId; label: string; hosts: readonly string[] }>;
+
+/* Invariant: What the dashboard's setup pages say about the code host, and the only sites that they may open for it. */
+export type CodeHostSetupGuide = RunningHost &
+  Readonly<{ permissionsUrl: string | null }> &
   Pick<SetupText, "app" | "steps">;
 
+/* Invariant: The running code host, for every page that names it. Without `app`, an admin can't choose its repositories in Paws. */
+export type CodeHostGuide = CodeHostSetupGuide | (RunningHost & Readonly<{ app?: undefined }>);
+
 export function codeHostGuide(host: CodeHostPlugin | null): CodeHostGuide | undefined {
-  if (!host?.repositorySetup) return undefined;
+  if (!host) return undefined;
   const { definition, label, repositorySetup } = host;
-  const { app, steps, permissionsUrl } = repositorySetup.text;
   const hosts = definition.hosts ?? [];
-  return {
-    id: `${definition.kind}:${definition.name}`,
-    label,
-    hosts,
-    app,
-    steps,
-    permissionsUrl: pluginAddress(permissionsUrl, hosts),
-  };
+  const running: RunningHost = { id: `${definition.kind}:${definition.name}`, label, hosts };
+  if (!repositorySetup) return running;
+  const { app, steps, permissionsUrl } = repositorySetup.text;
+  return { ...running, app, steps, permissionsUrl: pluginAddress(permissionsUrl, hosts) };
 }

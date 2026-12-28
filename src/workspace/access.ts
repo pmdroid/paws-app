@@ -347,7 +347,9 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         return new Response(null, {
           status: 303,
           headers: {
-            location: dashboardPath("/workspace/integrations"),
+            location: dashboardPath(
+              `/workspace/plugins/${options.codeHost?.id.replace(":", "/") ?? ""}`,
+            ),
             "set-cookie": CLEAR_LOGIN_COOKIE,
             "cache-control": "no-store",
             "referrer-policy": "no-referrer",
@@ -515,7 +517,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           complete:
             local ||
             repositories > 0 ||
-            (options.codeHost === undefined && access.principal.role === "admin"),
+            (options.codeHost?.app === undefined && access.principal.role === "admin"),
         },
         mode: (local ? "local" : "connected") satisfies WorkspaceMode,
         signIn,

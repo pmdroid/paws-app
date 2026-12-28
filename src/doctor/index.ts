@@ -12,5 +12,5 @@ export {
   telemetryRows,
 } from "./plugins";
 export type { InstalledPlugin, PluginCheckCache, StoredPluginCheck } from "./plugins";
-export type { GitHubDoctorFacts, ProbeFacts } from "./probe";
+export type { CodeHostFacts, GitHubDoctorFacts, ProbeFacts } from "./probe";
 export { vmProviderKeyFacts } from "./probe";

@@ -250,6 +250,14 @@ export const definition = definePlugin({
 - A secrets plugin names how the addresses that it reads begin, such as `references: ["vault://"]`, beside `resolve`. An admin can then save such an address as the secret of an agent tool. If two plugins name the same start, the second doesn't start and its page says why.
 - An event plugin with `codeHostEvent` can name its part under `events` in a repository's `.agents/paws.yaml`, such as `repositoryEvent: "ci_main_failed"`. A repository sets `start` and `checks` there, and can only narrow what the workspace allows.
 
+### Name your code host
+
+A code host plugin says how Paws names it and how its addresses look. The names and texts show in Health, alerts, Merging and the setup.
+
+- `label` is the name, such as `Acme Git`.
+- `addresses` has the parts of the addresses of repositories, commits, branches and pull requests. Paws saves them, so links also work while the plugin is off.
+- `texts` has the advice for the Health checks and the words of two alerts: a connection that no longer exists, and few calls left.
+
 ### Name the program of a coding agent
 
 In a coding agent plugin, `program` says what a VM installs and starts:

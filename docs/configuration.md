@@ -43,7 +43,7 @@ The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.
 
 Install the control plane from the package ([README](../README.md#install-the-control-plane-from-the-package)).
 
-`bun run paws install secrets` asks for nothing. It prints the public URL from `PAWS_PUBLIC_URL` and the setup link. Before the first start, it tells you to start Paws and run `paws setup-link`. For GitHub sign-in it also prints the callback URL to register on the [GitHub App](github-app.md#create-the-app), `<PAWS_PUBLIC_URL>/auth/github/callback`. It leaves existing secrets alone. [Enter the App credentials](github-app.md#configure-paws) through the private setup link or update them in **Workspace › Integrations**.
+`bun run paws install secrets` asks for nothing. It prints the public URL from `PAWS_PUBLIC_URL` and the setup link. Before the first start, it tells you to start Paws and run `paws setup-link`. For GitHub sign-in it also prints the callback URL to register on the [GitHub App](github-app.md#create-the-app), `<PAWS_PUBLIC_URL>/auth/github/callback`. It leaves existing secrets alone. [Enter the App credentials](github-app.md#configure-paws) through the private setup link or update them in **Workspace › Plugins › GitHub**.
 
 Set the [Linear plugin](setup-without-an-issue-source.md#connect-linear-later) OAuth client ID, OAuth client secret and webhook signing secret in **Workspace › Plugins › Linear**. Paws reads these three values only from the saved settings.
 

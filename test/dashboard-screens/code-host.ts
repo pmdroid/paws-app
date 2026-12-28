@@ -1,6 +1,13 @@
 import { createGitHubCodeHost } from "../../packages/plugin-github/src/host";
 import { codeHostGuide, settingsPart } from "../../src/plugins";
-import { pluginEntry, SCREEN_NOW, standaloneSession, statusApi, type Screen } from "./screen";
+import {
+  localSession,
+  pluginEntry,
+  SCREEN_NOW,
+  standaloneSession,
+  statusApi,
+  type Screen,
+} from "./screen";
 
 const now = Date.parse(SCREEN_NOW);
 const github = createGitHubCodeHost();
@@ -60,10 +67,22 @@ export const gitHubConnected = {
   },
 };
 
+const githubApp = {
+  configured: true,
+  canManage: true,
+  appId: "123456",
+  clientId: "Iv1.fixture",
+  webhookUrl: "https://paws.example.com/webhooks/github",
+  permissions: { contents: "write", pull_requests: "write", checks: "write", issues: "write" },
+  events: ["check_run", "check_suite", "status", "pull_request", "merge_group"],
+};
+const appMissing = { ...githubApp, configured: false, appId: undefined, clientId: undefined };
+
 const api = {
   ...statusApi(),
   "/api/auth/session": gitHubSession,
   ...gitHubConnected,
+  "/api/workspaces/github-app": githubApp,
   "/api/settings/plugins": { admin: true, entries: [gitHubEntry()] },
   "/api/settings/plugin-packages": { canInstall: true, available: [], plugins: [] },
 };
@@ -117,6 +136,64 @@ export default [
     status: { "/api/workspaces/github-connect": 503 },
     async act(page) {
       await page.locator("[data-saved-repositories]").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "workspace-plugin-code-host-app",
+    path,
+    widths: [1440, 390],
+    ready: "[data-github-app-setup-toggle]",
+    api: { ...api, "/api/workspaces/github-app": appMissing },
+    async act(page) {
+      await page.locator("[data-github-app-setup-toggle]").click();
+      await page.locator('#workspace-github-app-setup [type="submit"]').scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "workspace-plugin-code-host-app-local",
+    path,
+    ready: "[data-github-app-setup-toggle]",
+    api: {
+      ...api,
+      "/api/auth/session": { ...localSession, codeHost },
+      "/api/workspaces/github-app": {
+        ...appMissing,
+        webhookUrl: "https://agentbox.example.test/webhooks/github",
+      },
+    },
+    async act(page) {
+      await page.locator("[data-github-app-setup-toggle]").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "workspace-plugin-code-host-rotate",
+    path,
+    widths: [1440, 390],
+    ready: '[data-rotation="github-webhook"] [data-rotate]',
+    api,
+    async act(page) {
+      await page.locator('[data-rotation="github-webhook"] [data-rotate]').click();
+      await page
+        .locator('[data-rotation="github-webhook"] [data-rotation-cancel]')
+        .scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "workspace-github-issues",
+    path,
+    widths: [1440, 390],
+    ready: "[data-issue-repository]",
+    api: {
+      ...api,
+      "/api/settings/plugins": {
+        admin: true,
+        entries: [gitHubEntry()],
+        repositories: ["acme/platform", "acme/web"],
+        githubIssues: ["acme/web"],
+      },
+    },
+    async act(page) {
+      await page.locator("[data-issue-repository]").last().scrollIntoViewIfNeeded();
     },
   },
 ] satisfies Screen[];

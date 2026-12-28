@@ -30,7 +30,7 @@ export function issueSourceCallbackPath(source: string): string {
   return `${ISSUE_SOURCES_PATH}/${source}/callback`;
 }
 
-/* Invariant: `GET /api/settings/issue-sources` lists each tracker with its state for the Integrations page. `GET /api/settings/issue-sources/<source>/callback` finishes the sign-in a browser came back from: a workspace's connection for an admin, or a member's own account. The buttons that begin them are on the plugin pages. */
+/* Invariant: `GET /api/settings/issue-sources` lists each tracker with its state. `GET /api/settings/issue-sources/<source>/callback` finishes the sign-in a browser came back from: a workspace's connection for an admin, or a member's own account. The buttons that begin them are on the plugin pages. */
 export async function handleIssueSourceRequest(
   request: Request,
   options: IssueSourceRoutesOptions,

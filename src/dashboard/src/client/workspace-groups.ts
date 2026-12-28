@@ -4,7 +4,7 @@ type Destination = Exclude<WorkspacePage, "overview">;
 
 export const workspaceGroups: readonly (readonly [string, readonly Destination[]])[] = [
   ["People", ["members", "required-accounts", "audit"]],
-  ["Plugins", ["plugins", "integrations"]],
+  ["Plugins", ["plugins"]],
   ["Work", ["brief", "merging", "limits", "item-limits", "helpers"]],
   ["Machines", ["virtual-machines"]],
   ["System", ["health", "storage", "alerts", "webhooks", "experimental"]],

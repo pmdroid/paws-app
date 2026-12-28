@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { journalCaught } from "../journal";
-import { CodeHostRepositories } from "./code-host-page";
+import { CodeHostSetupPart } from "./code-host-page";
 import { PluginLog, PluginRemoval } from "./plugin-log";
 import {
   PluginActionBar,
@@ -345,8 +345,6 @@ function PluginSettings({
   const presets = plugin.presets ?? [];
   const values = changes ?? plugin.workspace;
   const canChange = admin && plugin.canEdit;
-  const [kind] = plugin.id.split(":");
-  const connects = kind === "issue-provider";
   return (
     <section aria-label="Settings">
       <SettingsSection>Settings</SettingsSection>
@@ -380,18 +378,7 @@ function PluginSettings({
         fields.length === 0 &&
         !plugin.secrets?.length &&
         !plugin.bindings.length &&
-        !plugin.repository && (
-          <p className="settings-empty">
-            This plugin has no settings.
-            {connects && admin && !plugin.actions?.length && (
-              <>
-                {" "}
-                Connect it under{" "}
-                <a href={routeHref({ view: "workspace", page: "integrations" })}>Integrations</a>.
-              </>
-            )}
-          </p>
-        )
+        !plugin.repository && <p className="settings-empty">This plugin has no settings.</p>
       )}
       {canChange && fields.length > 0 && presets.length > 0 && (
         <PluginPresets
@@ -671,7 +658,7 @@ function PluginPage({
               setSecrets(keys);
             }}
           />
-          {admin && <CodeHostRepositories id={id} />}
+          {admin && <CodeHostSetupPart id={id} />}
           {plugin.repository && (
             <RepositoryValues
               engine={engine}

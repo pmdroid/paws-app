@@ -2,7 +2,8 @@ import type { SetupResponse } from "../contract";
 import { agentsExample, pastAgentName } from "./agents";
 import { esc } from "./format";
 import { setupStep } from "./page-states";
-import { routeHref } from "./route";
+import { pluginHref, routeHref } from "./route";
+import { runningCodeHost } from "./running-code-host";
 
 type Step = {
   title: string;
@@ -29,16 +30,22 @@ const STANDALONE_AGENT_STEP: Step = {
   hint: "A login for your agent, or a provider key. Your work runs on it.",
 };
 
-const GITHUB_STEP: Step = {
-  title: "Connect the GitHub App",
-  hint: "Needed to read repositories and open pull requests.",
-  done: (setup) => setup.github,
-  result: () => "Connected",
-  action: {
-    label: "Connect GitHub",
-    href: routeHref({ view: "workspace", page: "integrations" }),
-  },
-};
+/* Why: The step reads as the running code host calls its app, and leads to its page. */
+function codeHostStep(standalone: boolean): Step {
+  const guide = runningCodeHost()?.guide;
+  const connect = `Connect ${guide?.app ? `the ${guide.app}` : (guide?.label ?? "the code host")}`;
+  return {
+    title: standalone ? `${connect} and choose repositories` : connect,
+    hint: standalone
+      ? "Every member works on every repository you choose."
+      : "Needed to read repositories and open pull requests.",
+    done: (setup) => setup.github,
+    result: () => "Connected",
+    action: guide
+      ? { label: `Connect ${guide.label}`, href: pluginHref(guide.id) }
+      : { label: "Open Plugins", href: PLUGINS_ACTION.href },
+  };
+}
 
 const NO_ALLOWANCE = "You have no issue VM allowance. Set one in Workspace › Virtual machines.";
 
@@ -78,13 +85,13 @@ const RESTART = "It's installed. Restart Paws to start it.";
 const pluginAction = (state: "restart" | "missing") =>
   state === "missing" ? PLUGINS_ACTION : { ...PLUGINS_ACTION, label: "Restart Paws" };
 
-function gitHubPluginStep(state: "restart" | "missing"): Step {
+function codeHostPluginStep(state: "restart" | "missing"): Step {
   return {
-    title: "Install the GitHub plugin",
+    title: "Install a code host plugin",
     hint:
       state === "restart"
         ? RESTART
-        : "Needed to read repositories and open pull requests. Then connect the GitHub App.",
+        : "Needed to read repositories and open pull requests. Then connect it on its page.",
     done: () => false,
     result: () => "",
     action: pluginAction(state),
@@ -123,14 +130,14 @@ const FIRST_WORK_DONE = {
   result: () => "Started",
 };
 
-const STEPS: readonly Step[] = [
+const trackerSteps = (codeHost: Step): readonly Step[] => [
   {
     title: "Connect Linear",
     hint: "",
     done: () => true,
     result: (setup) => (setup.workspace ? `Connected as ${setup.workspace}` : "Connected"),
   },
-  GITHUB_STEP,
+  codeHost,
   ISSUE_VM_STEP,
   AGENT_STEP,
   {
@@ -141,18 +148,14 @@ const STEPS: readonly Step[] = [
   },
 ];
 
-const STANDALONE_STEPS: readonly Step[] = [
+const standaloneSteps = (codeHost: Step): readonly Step[] => [
   {
     title: "Sign in with GitHub",
     hint: "",
     done: () => true,
     result: () => "Only people you invite get in",
   },
-  {
-    ...GITHUB_STEP,
-    title: "Connect the GitHub App and choose repositories",
-    hint: "Every member works on every repository you choose.",
-  },
+  codeHost,
   {
     ...ISSUE_VM_STEP,
     hint: (setup) =>
@@ -197,10 +200,12 @@ const COUNTS = ["", "One thing is", "Two things are", "Three things are", "Four 
 export function renderSetupChecklist(setup: SetupResponse | null | undefined): string {
   if (!setup) return "";
   const admin = setup.role === "admin";
-  const [all, own] = setup.linear
-    ? [STEPS, AGENT_STEP]
-    : [setup.local ? LOCAL_STEPS : STANDALONE_STEPS, STANDALONE_AGENT_STEP];
   const { codeHost = "ready", agent: agentPlugin = "ready", place = "ready" } = setup.plugins ?? {};
+  const tracker = setup.linear;
+  const hostStep = codeHost === "ready" ? codeHostStep(!tracker) : codeHostPluginStep(codeHost);
+  const [all, own] = tracker
+    ? [trackerSteps(hostStep), AGENT_STEP]
+    : [setup.local ? LOCAL_STEPS : standaloneSteps(hostStep), STANDALONE_AGENT_STEP];
   const needs = setup.accountNeeds?.map(({ agent, type, state }): Step => {
     const refusedKey = type === "api_key" && state === "expired";
     const label = refusedKey ? "Save a new key" : "Sign in again";
@@ -223,7 +228,6 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
       if (agentPlugin !== "ready") return [agentPluginStep(agentPlugin, admin)];
       return setup.workspacePays ? [] : (needs ?? [step]);
     }
-    if (step.done === GITHUB_STEP.done && codeHost !== "ready") return [gitHubPluginStep(codeHost)];
     if (step.title === ISSUE_VM_STEP.title && place !== "ready" && !setup.issueVms)
       return [placePluginStep(place)];
     return [step];

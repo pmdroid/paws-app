@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { loadWhenShown, onSettingsVisit } from "./settings-loads";
+import { onSettingsVisit } from "./settings-loads";
 import { paintSaveBar, type SaveBarState } from "./settings-save-bar";
 import { settingsSubmitRow } from "./settings-forms";
 import { renderMarkup } from "./theme";
@@ -200,8 +200,8 @@ export function initializeLinearSettings(root: HTMLElement, csrfToken: string, s
       visible = shown;
       if (bar?.saved) bar = null;
       paintSaveBar(PREFIX, shown ? bar : null);
-      // Why: An admin may have changed the workspace default on Integrations since the last visit.
+      // Why: An admin may have changed the workspace default since the last visit.
       if (shown && bar === null) void load();
     });
-  else loadWhenShown("integrations", () => void load());
+  else void load();
 }

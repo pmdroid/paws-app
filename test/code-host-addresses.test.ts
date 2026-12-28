@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { Glob } from "bun";
 import { createGitHubCodeHost } from "../packages/plugin-github/src/host";
-import { startHostAddresses } from "../src/code-host";
+import { startHostAddresses } from "../src/server";
 import {
   hostAddress,
   hostAddressesOf,
@@ -97,9 +97,9 @@ test("a Paws that never had a code host has no links", async () => {
 
 test("an address that isn't on the plugin's own site is refused", () => {
   const hosts = ["github.com"];
-  const with_ = (change: Partial<Record<keyof HostAddresses, unknown>>) =>
+  const changed = (change: Partial<Record<keyof HostAddresses, unknown>>) =>
     hostAddressesOf({ ...github.addresses, ...change }, hosts);
-  expect(with_({})).toEqual(github.addresses);
+  expect(changed({})).toEqual(github.addresses);
   for (const clone of [
     "https://elsewhere.test/{repository}",
     "http://github.com/{repository}",
@@ -109,7 +109,7 @@ test("an address that isn't on the plugin's own site is refused", () => {
     "https://{repository}.github.com/",
     undefined,
   ])
-    expect(with_({ clone })).toBeNull();
+    expect(changed({ clone })).toBeNull();
 });
 
 /* Why: These mean github.com itself: sign-in, skills, and the repositories of Paws' own releases, documents and policy schema. */
@@ -131,6 +131,16 @@ test("no other file in src writes an address of GitHub", async () => {
     if (/\.test\.tsx?$|^dashboard\/test\//.test(file)) continue;
     if (GITHUB_ITSELF.some((start) => file.startsWith(start))) continue;
     if ((await Bun.file(`src/${file}`).text()).includes("https://github.com")) found.push(file);
+  }
+  expect(found).toEqual([]);
+});
+
+test("nothing in src or docs names or links to the Integrations page", async () => {
+  const found: string[] = [];
+  for await (const file of new Glob("{src,docs,packages/*/src}/**/*.{ts,tsx,md,css}").scan(".")) {
+    if (/\.test\.tsx?$/.test(file)) continue;
+    const text = await Bun.file(file).text();
+    if (/workspace\/integrations|"integrations"|\bIntegrations\b/.test(text)) found.push(file);
   }
   expect(found).toEqual([]);
 });

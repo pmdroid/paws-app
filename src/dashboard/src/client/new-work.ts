@@ -322,7 +322,7 @@ function renderMissing(local: LocalWork | undefined): string {
 
 function repositoryHint({ local, repositories }: NewWorkOptions): string {
   if (local && local.refusal !== null)
-    return "Paws changes code, so it needs a repository. Add a folder of this computer below, or connect GitHub in Workspace › Integrations.";
+    return "Paws changes code, so it needs a repository. Add a folder of this computer below, or connect a code host in Workspace › Plugins.";
   const later = "Leave it on Choose later and Paws asks which one to use.";
   if (!local?.folders.length) return later;
   return repositories.length

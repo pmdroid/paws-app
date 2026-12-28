@@ -64,7 +64,7 @@ export async function checkGitHubRead(
         ok: false,
         reason: "github_unreadable",
         status: 409,
-        message: `The GitHub App can no longer read ${repository}. Check Workspace › Integrations.`,
+        message: `The GitHub App can no longer read ${repository}. Check its page in Workspace › Plugins.`,
       };
 }
 

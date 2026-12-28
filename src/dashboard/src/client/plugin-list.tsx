@@ -1,5 +1,5 @@
+import { pluginHref } from "./route";
 import { groupPlugins, pluginKindLabel } from "./plugin-groups";
-import { pluginHref } from "./plugin-requests";
 import {
   healthDetail,
   PluginHealthState,

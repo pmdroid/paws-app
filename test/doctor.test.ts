@@ -10,11 +10,16 @@ import {
   formatDoctor,
   realProbe,
   withSourceChecks,
+  type CodeHostFacts,
+  type DoctorCheck,
   type DoctorProbe,
   type GitHubDoctorFacts,
   type ProbeFacts,
   vmProviderKeyFacts,
 } from "../src/doctor";
+import { codeHostChecks } from "../src/server";
+import { createGitHubCodeHost } from "../packages/plugin-github/src/host/github";
+import { createFakeCodeHost } from "../src/plugins";
 import type { Db } from "../src/db";
 import { tempStore } from "./pglite";
 import { sectionSettings } from "./saved-settings";
@@ -242,7 +247,7 @@ test("doctor checks Paws config on origin/main and leaves the Closeout prerequis
     await seedWorkspace(db);
     const env = { HOME: home, PAWS_HOME: home, PATH: process.env.PATH ?? "" };
     const git = createFakeGitReader();
-    const running = async () => [];
+    const running = async () => gitHubFacts([]);
     const ready = await realProbe(env, db, git, running);
     expect(ready.facts.repos).toEqual(["acme/api", "acme/widgets"]);
     expect(ready.facts.workspace).toBe("Workspace");
@@ -373,7 +378,7 @@ test("missing App credentials are one actionable line that names the GitHub App 
 test("Doctor shows the code host's own rows, and without one only says that chosen repositories wait", () => {
   const ready = probe(true);
   const broken = { name: "github-app-push", ok: false, detail: "no push access", fix: "Allow it." };
-  ready.facts = { ...ready.facts, codeHost: [broken] };
+  ready.facts = { ...ready.facts, codeHost: gitHubFacts([broken]) };
   expect(doctorChecks(ready)).toContainEqual(broken);
 
   ready.facts = {
@@ -388,13 +393,56 @@ test("Doctor shows the code host's own rows, and without one only says that chos
       name: "code-host",
       ok: false,
       detail:
-        "no code host plugin is running, so work on these repositories waits; install or update the GitHub plugin (@pmdroid/paws-plugin-github) and restart Paws",
-      fix: "Install the GitHub plugin under Workspace › Plugins, then restart Paws.",
+        "no code host plugin is running, so work on these repositories waits; install or update one and restart Paws",
+      fix: "Install a code host plugin under Workspace › Plugins, then restart Paws.",
     },
   ]);
 
+  expect(JSON.stringify(checks)).not.toContain("GitHub");
+
   ready.facts = { ...ready.facts, repos: [] };
-  expect(doctorChecks(ready).map((item) => item.name)).not.toContain("code-host");
+  const empty = doctorChecks(ready);
+  expect(empty.map((item) => item.name)).not.toContain("code-host");
+  expect(empty.find((item) => item.name === "repository")?.fix).toContain("Workspace › Plugins");
+  expect(JSON.stringify(empty)).not.toContain("GitHub");
+});
+
+test("Doctor names another code host in its own words", async () => {
+  const { plugin, context } = createFakeCodeHost();
+  const setup = createGitHubCodeHost().repositorySetup!;
+  const text = { ...setup.text, app: "Example Host app" };
+  const scope = { workspaceId: null, repositories: ["acme/widgets"] };
+  const rows = async (host: typeof plugin, facts: Partial<ProbeFacts>) => {
+    const ready = probe(true);
+    const codeHost = await codeHostChecks({ plugin: host, context }, scope);
+    ready.facts = { ...ready.facts, codeHost, webhooks: true, ...facts };
+    return doctorChecks(ready);
+  };
+  const noApp = { githubDoctor: { appId: null, privateKeyReadable: false }, repos: [] };
+  const withApp = { ...plugin, repositorySetup: { ...setup, text } };
+  const checks = [
+    ...(await rows(plugin, noApp)),
+    ...(await rows(withApp, noApp)),
+    ...(await rows(withApp, { ...noApp, local: true })),
+  ];
+  expect(checks).toContainEqual({
+    name: "fake-host-app",
+    label: "Example Host app",
+    ok: false,
+    detail: "Example Host app id is required",
+    fix: "Save the Example Host app on its page.",
+  });
+  expect(checks).toContainEqual({
+    name: "fake-host-webhook",
+    label: "Example Host webhook",
+    ok: false,
+    detail: "no signed Example Host webhook delivery has arrived",
+    fix: "Turn on the webhook on Example Host.",
+  });
+  expect(checks.find((row) => row.name === "repository")?.fix).toBe(
+    "Connect Example Host and choose repositories on its page in Workspace › Plugins.",
+  );
+  expect(JSON.stringify(checks)).not.toContain("GitHub");
 });
 
 test("doctor notes when deploy lag can't be checked", () => {
@@ -494,6 +542,14 @@ function githubReady(): GitHubDoctorFacts {
   };
 }
 
+const gitHubFacts = (rows: readonly DoctorCheck[]): CodeHostFacts => ({
+  name: "github",
+  label: "GitHub",
+  app: "GitHub App",
+  texts: createGitHubCodeHost().texts.health,
+  rows,
+});
+
 const HOST_ROWS = [
   { name: "github-app-installation", ok: true, detail: "installation 22 on pmdroid/paws-demo" },
   { name: "github-app-push", ok: true, detail: "push access to pmdroid/paws-demo" },
@@ -505,7 +561,7 @@ function greenFacts(): ProbeFacts {
   return {
     configError: null,
     githubDoctor: githubReady(),
-    codeHost: HOST_ROWS,
+    codeHost: gitHubFacts(HOST_ROWS),
     webhooks: false,
     workspace: "Paws Demo",
     publicUrl: null,
@@ -522,7 +578,7 @@ function redFacts(override: Partial<ProbeFacts>): ProbeFacts {
       appId: null,
       privateKeyReadable: false,
     },
-    codeHost: [],
+    codeHost: gitHubFacts([]),
     webhooks: false,
     publicUrl: null,
     repos: [],

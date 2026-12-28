@@ -33,6 +33,7 @@ import { gitHubParts } from "./github-parts";
 import { createGitHubRepositorySetup } from "./github-repository-setup";
 import { gitHubRuns } from "./github-runs";
 import { gitHubState, hostChecks } from "./github-state";
+import { GITHUB_TEXTS } from "./github-texts";
 import { gitHubWebhook } from "./github-webhook";
 
 const LINK = { kind: "connect", scope: "member" } as const;
@@ -93,6 +94,7 @@ export function createGitHubCodeHost(
     definition,
     label: "GitHub",
     addresses: GITHUB_ADDRESSES,
+    texts: GITHUB_TEXTS,
     repositorySetup: createGitHubRepositorySetup(),
     // Security: Paws answers the buttons for a person's account, so their authorization never gets here.
     runAction: async () => ({ kind: "message", text: "Paws links GitHub accounts itself." }),

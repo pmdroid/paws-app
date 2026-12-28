@@ -11,7 +11,7 @@ const escape = (text: string) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 
-type HostNames = Readonly<{ label: string; app: string }>;
+type HostNames = Readonly<{ label: string; app?: string }>;
 /* Why: A new Paws shows this page before any plugin is installed. */
 const NOT_INSTALLED: HostNames = { label: "GitHub", app: "GitHub App" };
 
@@ -23,7 +23,7 @@ export function githubSetupPage(
 ): Response {
   const host = escape(origin);
   const label = escape(names.label);
-  const app = escape(names.app);
+  const app = escape(names.app ?? `${names.label} app`);
   const body = `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
