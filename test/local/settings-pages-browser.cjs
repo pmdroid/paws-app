@@ -247,7 +247,7 @@ const errors = [];
       selectionAcrossPagesAndSearch: true,
       realConnectionPersistence: true,
     });
-    await settings(page, "Your account");
+    await settings(page, "Connections");
     await page.getByText("1234+owner@users.noreply.github.com", { exact: true }).waitFor();
     const attribution = page.locator("#workspace-github-attribution");
     await control(context, { expire: true });
@@ -269,7 +269,7 @@ const errors = [];
       explicitConsentRequired: true,
     });
     await attribution.getByRole("button", { name: "Link GitHub identity" }).click();
-    await page.waitForURL((url) => url.pathname === "/dashboard/settings/account");
+    await page.waitForURL((url) => url.pathname === "/dashboard/settings/connections");
     await attribution.getByText("Public attribution is enabled for @owner.").waitFor();
     assert.equal(
       await page.getByRole("button", { name: "Sign in with GitHub", exact: true }).isVisible(),
@@ -312,7 +312,7 @@ const errors = [];
         const theme = appearance.toLowerCase();
         if (!(await page.evaluate((t) => document.documentElement.classList.contains(t), theme)))
           await page.getByRole("button", { name: `Switch to ${theme} theme` }).click();
-        for (const name of ["Agents", "Integrations", "Members", "Your account", "Audit history"]) {
+        for (const name of ["Agents", "Integrations", "Members", "Connections", "Audit history"]) {
           await settings(page, name);
           assert.equal(
             await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
@@ -415,7 +415,7 @@ const errors = [];
     await adminGitHub.getByText("Connected", { exact: true }).waitFor();
     assert.equal((await page.content()).includes("synthetic-client-secret"), false);
     assert.equal((await page.content()).includes("PRIVATE KEY"), false);
-    await settings(page, "Your account");
+    await settings(page, "Connections");
     await attribution.getByRole("button", { name: "Refresh attribution" }).click();
     await attribution.getByRole("button", { name: "Revoke attribution consent" }).click();
     await attribution.getByText("No verified GitHub attribution.", { exact: false }).waitFor();

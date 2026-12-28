@@ -318,7 +318,6 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("candidate"), sha: z.string().regex(/^[a-f0-9]{40}$/) }),
   z.object({
     type: z.literal("closeout_policy"),
-    includeRulecheckMode: z.literal(true).optional(),
     offset: z
       .number()
       .int()

@@ -54,6 +54,46 @@ Changing the policy or its review instructions requires fresh verification. Pair
 
 Checks, rules and setup steps can use `paths` to limit which changed files trigger them. The optional `except` list requires `paths` and excludes matching files from that scope. Both lists use repository-relative patterns: `*` and `?` match within a segment, `**` matches across segments, and a trailing `/` matches a prefix. For example, `paths: ["src/dashboard/**"]` with `except: ["**/*.test.ts"]` requires visual proof for dashboard source changes but skips test-only changes.
 
+In a repository with several apps, each app can keep its own checks file. Give the import `paths`, `except` and `dir`, and they apply to every check in that file:
+
+```yaml
+specVersion: "0.1"
+imports:
+  - as: web
+    path: apps/web/.agents/checks.yaml
+    paths: ["apps/web/**", "packages/ui/**"]
+    dir: apps/web
+  - as: engine
+    path: apps/engine/.agents/checks.yaml
+    paths: ["apps/engine/**"]
+    except: ["**/*.md"]
+    dir: apps/engine
+```
+
+With this policy, `test` in `apps/web/.agents/checks.yaml` becomes `web/test`:
+
+```yaml
+specVersion: "0.1"
+items:
+  - id: test
+    kind: command
+    gate: beforePR
+    exec: ["bun", "test"]
+    timeoutSeconds: 120
+  - id: e2e
+    kind: command
+    gate: beforePR
+    exec: ["bun", "run", "e2e"]
+    timeoutSeconds: 600
+    paths: ["apps/web/src/pages/**"]
+```
+
+A change in `apps/web` or `packages/ui` runs `web/test`, and only a change to a page also runs `web/e2e`. A change in `apps/engine` runs only the engine's checks. A change outside every listed path, such as the root `package.json`, runs none of them, so keep the checks that every change needs in the entry policy.
+
+A check's own `paths` must lie inside one of the import's `paths`, or the policy is invalid and the message names both. A check without `paths` uses the import's. The two `except` lists add up, and a check that sets `except` still needs its own `paths`. `dir` sets the folder that command checks run in, and a check's own `dir` starts from there: `dir: e2e` in the web file runs in `apps/web/e2e`. All `paths` stay relative to the repository root. An import inside an imported file narrows its scope in the same way.
+
+A `go` or `pytest` check with `select` only looks at changed files inside its `dir`. When such an app depends on a shared folder outside it, also add that folder to `select.full_on`, or a change there selects no tests.
+
 The entry policy can say what a restart runs again with an optional `rerun` key. An imported file that contains `rerun` does not load.
 
 ```yaml

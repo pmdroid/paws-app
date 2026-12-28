@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 
 export function* saveRunProfileSteps(q: Q, runId: string, snapshot: object, now: number) {
@@ -26,24 +26,6 @@ export function* insertRunProfileIfMissingSteps(
       .values({ runId, snapshot, updatedAt: now })
       .onConflictDoNothing({ target: runProfile.runId }),
   );
-}
-
-export function* currentRunsWithoutProfileSteps(q: Q): Steps<string[]> {
-  const { workItem, runProfile } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ runId: workItem.currentRunId })
-      .from(workItem)
-      .leftJoin(runProfile, eq(runProfile.runId, workItem.currentRunId))
-      .where(
-        and(
-          isNotNull(workItem.currentRunId),
-          isNull(runProfile.runId),
-          notInArray(workItem.state, ["merged", "completed", "cancelled"]),
-        ),
-      ),
-  );
-  return rows.flatMap((row) => (row.runId ? [row.runId] : []));
 }
 
 export function* runProfilesSteps(q: Q, runIds: readonly string[]): Steps<Map<string, unknown>> {

@@ -1,5 +1,5 @@
 import { fullStatusFixture } from "../../src/dashboard/test/fixtures";
-import { SCREEN_NOW, statusApi, type Screen } from "./screen";
+import { localSession, SCREEN_NOW, statusApi, type Screen } from "./screen";
 
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
@@ -172,15 +172,73 @@ const stages = {
   },
 };
 
+const LINEAR = {
+  id: "issue-provider:linear",
+  label: "Linear",
+  version: "0.1.0",
+  checkedAt: to - 120_000,
+};
+const GITHUB = {
+  id: "code-host:github",
+  label: "GitHub",
+  version: "0.1.0",
+  checkedAt: to - 120_000,
+};
+const TAILSCALE = {
+  id: "network:tailscale",
+  label: "Tailscale",
+  version: "0.1.0",
+  checkedAt: to - 3_600_000,
+};
+const PASSING = [
+  { name: "git", ok: true, detail: "/usr/bin/git" },
+  { name: "bun", ok: true, detail: "1.4.4" },
+  { name: "home", ok: true, detail: "/home/paws/.paws" },
+  { name: "repository", ok: true, detail: "acme/platform, acme/web" },
+  { name: "public-url", ok: true, detail: "https://paws.example.com" },
+  { name: "linear-client", ok: true, detail: "OAuth client from settings", plugin: LINEAR },
+  {
+    name: "linear-scopes",
+    ok: true,
+    detail: "read, write, app:assignable, app:mentionable",
+    plugin: LINEAR,
+  },
+  { name: "linear-webhook", ok: true, detail: "secret configured (settings)", plugin: LINEAR },
+  { name: "github-app", ok: true, detail: "app 123456", plugin: GITHUB },
+  {
+    name: "tailscale-check",
+    label: "Setup check",
+    ok: true,
+    detail: "The OAuth client works.",
+    plugin: TAILSCALE,
+  },
+  {
+    name: "tailscale-tag_owners",
+    label: "Tag owners",
+    ok: true,
+    warn: true,
+    detail: "tag:paws-runner has no owner in the tailnet policy.",
+    plugin: TAILSCALE,
+  },
+];
+const WEBHOOK_MISSING = {
+  name: "github-webhook",
+  ok: false,
+  detail: "no signed GitHub webhook delivery has arrived",
+  fix: "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with the webhook secret saved in Integrations and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
+  plugin: GITHUB,
+};
+
 function api(metrics: Series[], times: Record<string, unknown>): Record<string, unknown> {
   return {
     ...statusApi(fullStatusFixture()),
     "/api/metrics": { step: "hour", from, to, series: metrics },
     "/api/metrics/stages": times,
+    "/api/settings/doctor": { checks: PASSING },
   };
 }
 
-const path = "/workspace/performance";
+const path = "/workspace/health";
 const ready = "[data-perf-section]";
 const full = api(history, stages);
 const show =
@@ -190,7 +248,34 @@ const show =
   };
 
 export default [
-  { name: "workspace-performance", path, ready, api: full },
+  { name: "workspace-performance", path, ready, api: full, widths: [1440, 1024, 390] },
+  {
+    ...{ name: "workspace-performance-prerequisites", path, ready },
+    widths: [1440, 390],
+    api: { ...full, "/api/settings/doctor": { checks: [...PASSING, WEBHOOK_MISSING] } },
+    act: async (page) => await page.locator("#doctor-checks summary").click(),
+  },
+  {
+    ...{ name: "workspace-performance-local", path, ready },
+    api: {
+      ...full,
+      "/api/auth/session": localSession,
+      "/api/settings/doctor": {
+        checks: [
+          ...PASSING.slice(0, 3),
+          { name: "workspace", ok: true, detail: "Paws" },
+          ...PASSING.filter((passing) => passing.plugin === LINEAR),
+          {
+            name: "github",
+            ok: true,
+            note: true,
+            detail: "not connected; connect it in Workspace › Integrations if you use it",
+            plugin: GITHUB,
+          },
+        ],
+      },
+    },
+  },
   {
     ...{ name: "workspace-performance-checks", path, ready, api: full },
     act: show("[data-perf-reading]"),

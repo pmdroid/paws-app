@@ -94,11 +94,6 @@ test("one Linear session shows as one run with every attempt in its timeline", a
     );
     expect(parsed.response.issue.runId).toBe(first.id);
 
-    const alias = await handleStatusRequest(
-      new Request(`http://127.0.0.1/api/aliases/runs/${review.id}`),
-      { store: db, env: {} },
-    );
-    expect(await alias?.json()).toEqual({ issueId: "ENG-7" });
     const route = parseRoute("/issues/ENG-7");
     const itemResponse = await handleStatusRequest(
       new Request("http://127.0.0.1/api/issues/ENG-7"),

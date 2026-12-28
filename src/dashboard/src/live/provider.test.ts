@@ -41,12 +41,7 @@ import {
   saveRunProfileSteps,
 } from "../../../db";
 import { seedCommand, seedRunner, seedWork } from "../../../../test/runner-rows";
-import {
-  blockIssues,
-  savedWithoutCode,
-  seed,
-  withoutForeignKeys,
-} from "../../../../test/pglite-fixtures";
+import { blockIssues, seed, withoutForeignKeys } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
 import {
   type IssueCheckLogResponse,
@@ -270,7 +265,6 @@ describe("live status provider", () => {
 
   test.each([
     ["agent", true],
-    ["plan-approval", true],
     ["push-outage", true],
     ["policy-outage", true],
     ["link", false],
@@ -513,8 +507,6 @@ describe("live status provider", () => {
 
   test("HTTP status reads each run's pinned reviewer independently of current settings", async () => {
     const db = await database();
-    const home = mkdtempSync(join(tmpdir(), "paws-status-reviewer-"));
-    homes.push(home);
     const profiles = ["grok", "claude", "codex"] as const;
     for (const [index, reviewer] of profiles.entries()) {
       const item = await insertQueuedItem(db, { id: `ENG-${index + 1}`, title: "Review", now: 1 });
@@ -522,19 +514,15 @@ describe("live status provider", () => {
       await seed(db, (q) =>
         q.orm.update(q.t.run).set({ agent: "codex" }).where(eq(q.t.run.id, run.id)),
       );
-      const dir = join(home, "runs", run.id);
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(
-        join(dir, "agent-profile.json"),
-        JSON.stringify({
-          profiles: {
-            implementer: { agent: "codex", model: "model-a" },
-            reviewer: { agent: reviewer, model: "model-b" },
-          },
-        }),
-      );
+      const snapshot = {
+        profiles: {
+          implementer: { agent: "codex", model: "model-a" },
+          reviewer: { agent: reviewer, model: "model-b" },
+        },
+      };
+      await db.run((q) => saveRunProfileSteps(q, run.id, snapshot, 3));
     }
-    const options = { store: db, closeoutHome: home, env: { PAWS_HOME: join(home, "wrong") } };
+    const options = { store: db, env: {} };
     const response = await handleStatusRequest(new Request("http://127.0.0.1/api/issues"), options);
     expect(response?.status).toBe(200);
     const detail = async (id: string) => {
@@ -549,36 +537,6 @@ describe("live status provider", () => {
     const runs = [await detail("ENG-1"), await detail("ENG-2"), await detail("ENG-3")];
     expect(runs.map((run) => run.reviewer)).toEqual(["grok", "Claude", "Codex"]);
     expect(runs.every((run) => run.agent === "Codex")).toBe(true);
-    const fromEnv = await createLiveStatusProvider(db, { env: { PAWS_HOME: home } }).issue("ENG-1");
-    expect(fromEnv?.runs[0]?.reviewer).toBe("grok");
-  });
-
-  test("a run's stored profile names its reviewer over a stale or missing local file", async () => {
-    const db = await database();
-    const home = mkdtempSync(join(tmpdir(), "paws-status-reviewer-"));
-    homes.push(home);
-    const profile = (reviewer: string) => ({
-      profiles: {
-        implementer: { agent: "codex", model: "model-a" },
-        reviewer: { agent: reviewer, model: "model-b" },
-      },
-    });
-    for (const [index, reviewer] of ["grok", "claude"].entries()) {
-      const item = await insertQueuedItem(db, { id: `ENG-${index + 1}`, title: "Review", now: 1 });
-      const { run } = await beginImplementRun(db, item.id, 2);
-      await db.run((q) => saveRunProfileSteps(q, run.id, profile(reviewer), 3));
-      if (index === 0) {
-        mkdirSync(join(home, "runs", run.id), { recursive: true });
-        writeFileSync(
-          join(home, "runs", run.id, "agent-profile.json"),
-          JSON.stringify(profile("codex")),
-        );
-      }
-    }
-    const reviewer = async (id: string) =>
-      (await createLiveStatusProvider(db, { env: { PAWS_HOME: home } }).issue(id))?.runs[0]
-        ?.reviewer;
-    expect([await reviewer("ENG-1"), await reviewer("ENG-2")]).toEqual(["grok", "Claude"]);
   });
 
   test("a run's stored route becomes the route fields, and partial snapshots show none", async () => {
@@ -650,23 +608,17 @@ describe("live status provider", () => {
 
   test("missing or invalid saved reviewers do not invent a Codex reviewer or break status", async () => {
     const db = await database();
-    const home = mkdtempSync(join(tmpdir(), "paws-status-reviewer-"));
-    homes.push(home);
     const item = await insertQueuedItem(db, { id: "ENG-1", title: "Review", now: 1 });
     const { run } = await beginImplementRun(db, item.id, 2);
-    const dir = join(home, "runs", run.id);
-    mkdirSync(dir, { recursive: true });
     for (const snapshot of [
       undefined,
-      "{",
-      "null",
-      "{}",
-      JSON.stringify({ profiles: { reviewer: { agent: "unexpected secret" } } }),
+      {},
+      { profiles: null },
+      { profiles: { reviewer: { agent: "unexpected secret" } } },
     ]) {
-      if (snapshot !== undefined) writeFileSync(join(dir, "agent-profile.json"), snapshot);
+      if (snapshot !== undefined) await db.run((q) => saveRunProfileSteps(q, run.id, snapshot, 3));
       const response = await handleStatusRequest(new Request("http://127.0.0.1/api/issues/ENG-1"), {
         store: db,
-        closeoutHome: home,
         env: {},
       });
       expect(response?.status).toBe(200);
@@ -2340,36 +2292,31 @@ describe("live status provider", () => {
   });
 
   test.each([
-    ["merged", false, null, true],
-    ["merged", false, "merged-head", false],
-    ["completed", false, null, true],
-    ["completed", true, null, false],
-    ["cancelled", false, null, true],
-  ] as const)(
-    "blocker %s that was saved without code: %s, with merge SHA %s is named: %s",
-    async (state, withoutCode, mergeSha, named) => {
-      const db = await database();
-      const blocker = await insertQueuedItem(db, { id: "PAS-709", now: 10 });
-      const blocked = await insertQueuedItem(db, { id: "PAS-710", now: 20 });
-      await updateItem(db, blocker.id, { state });
-      if (withoutCode) await db.run((q) => savedWithoutCode(q, blocker.id));
-      if (mergeSha)
-        await recordConfirmedRemoteMerge(db, {
-          itemId: blocker.id,
-          repositoryOwner: "pmdroid",
-          repositoryName: "paws-app",
-          pullNumber: 1,
-          pullUrl: null,
-          mergeSha,
-          confirmedAt: 30,
-        });
-      await blockIssues(db, [blocker.linearIssueId!, blocked.linearIssueId!]);
-      const list = await createLiveStatusProvider(db).issues();
-      const item = list.issues.find((entry) => entry.id === "PAS-710")!;
-      expect(item.blockers).toEqual(named ? ["PAS-709"] : []);
-      expect(waitReason(item)).toBe(named ? "Blocked by PAS-709" : "Waiting to start");
-    },
-  );
+    ["merged", null, true],
+    ["merged", "merged-head", false],
+    ["completed", null, true],
+    ["cancelled", null, true],
+  ] as const)("blocker %s with merge SHA %s is named: %s", async (state, mergeSha, named) => {
+    const db = await database();
+    const blocker = await insertQueuedItem(db, { id: "PAS-709", now: 10 });
+    const blocked = await insertQueuedItem(db, { id: "PAS-710", now: 20 });
+    await updateItem(db, blocker.id, { state });
+    if (mergeSha)
+      await recordConfirmedRemoteMerge(db, {
+        itemId: blocker.id,
+        repositoryOwner: "pmdroid",
+        repositoryName: "paws-app",
+        pullNumber: 1,
+        pullUrl: null,
+        mergeSha,
+        confirmedAt: 30,
+      });
+    await blockIssues(db, [blocker.linearIssueId!, blocked.linearIssueId!]);
+    const list = await createLiveStatusProvider(db).issues();
+    const item = list.issues.find((entry) => entry.id === "PAS-710")!;
+    expect(item.blockers).toEqual(named ? ["PAS-709"] : []);
+    expect(waitReason(item)).toBe(named ? "Blocked by PAS-709" : "Waiting to start");
+  });
 
   test("task blocks use the latest item on a Linear issue and skip issues with no item", async () => {
     const db = await database();

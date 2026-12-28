@@ -20,8 +20,6 @@ const tomlSchema = z.object({
   time_limits: z
     .object({
       implementation_minutes: minutes.optional(),
-      fixes_minutes: z.unknown().optional(),
-      closeout_minutes: z.unknown().optional(),
     })
     .strict()
     .optional(),

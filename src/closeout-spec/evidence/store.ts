@@ -232,14 +232,6 @@ async function readStored(
   return parseRecord(path, text);
 }
 
-/* Why: Reviews stored before the reviewer fallback was removed carry its mark, and their model may
- * be the implementer's own. Counting them as missing makes the reviewer review that head. */
-function fromFallbackReviewer(value: unknown): boolean {
-  if (typeof value !== "object" || value === null || !("producer" in value)) return false;
-  const { producer } = value;
-  return typeof producer === "object" && producer !== null && "fallback" in producer;
-}
-
 function parseRecord(path: string, text: string | null): ReadRecord {
   if (text === null) return { ok: false, path, message: `evidence file ${path} is invalid` };
   let parsed: unknown;
@@ -249,7 +241,6 @@ function parseRecord(path: string, text: string | null): ReadRecord {
     journalCaught(caughtError3, "store.readRecord.parse", null);
     return { ok: false, path, message: `evidence file ${path} is invalid` };
   }
-  if (fromFallbackReviewer(parsed)) return { ok: true, record: null };
   const checked = checkEvidence(parsed);
   if (!checked.ok)
     return { ok: false, path, message: `evidence file ${path} is invalid: ${checked.message}` };

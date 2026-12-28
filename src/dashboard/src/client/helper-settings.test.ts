@@ -26,45 +26,108 @@ afterEach(async () => {
   await page.happyDOM.close();
 });
 
-test("a saved key never shows, and reloading a conflict clears the replacement key", async () => {
+const base = {
+  revision: 1,
+  enabled: true,
+  status: "ready",
+  model: "small-1",
+  provider: "south",
+  label: "South",
+  limit: 3000,
+  used: 12,
+  providers: [
+    { name: "north", label: "North", models: ["large-2", "small-2"] },
+    { name: "south", label: "South", models: [] },
+  ],
+  withoutKey: ["East"],
+};
+
+async function mounted(stored: object, answer = () => Response.json(stored)) {
+  const puts: unknown[] = [];
+  globalThis.fetch = (async (_url, init) => {
+    if (init?.method !== "PUT") return Response.json(stored);
+    puts.push(JSON.parse(String(init.body)));
+    return answer();
+  }) as typeof fetch;
   const root = document.createElement("div");
   document.body.append(root);
-  const stored = {
-    revision: 1,
-    enabled: true,
-    configured: false,
-    status: "no-key",
-    model: "test",
-    provider: "openai",
-    limit: 3000,
-    used: 12,
-  };
-  const calls: unknown[] = [];
-  globalThis.fetch = (async (_url, init) => {
-    if (init?.method === "PUT") {
-      calls.push(JSON.parse(String(init.body)));
-      if (calls.length === 2) {
-        stored.model = "another-admin";
-        return Response.json({ error: "conflict" }, { status: 409 });
-      }
-      Object.assign(stored, { revision: 2, configured: true, status: "ready" });
-    }
-    return Response.json(stored);
-  }) as typeof fetch;
   mountHelpers(root, ENGINE);
-  const submit = async (token: string) => {
-    const field = await waitFor(() => root.querySelector<HTMLInputElement>("input#helper-key"));
-    field!.value = token;
-    root.querySelector<HTMLButtonElement>("button[type=submit]")!.click();
-    expect(field!.value).toBe("");
+  await waitFor(() => root.querySelector("#helper-form"));
+  const field = (id: string) => root.querySelector<HTMLInputElement>("#helper-" + id)!;
+  const pick = (provider: string) => {
+    field("provider").value = provider;
+    field("provider").dispatchEvent(new Event("change", { bubbles: true }));
   };
-  await submit("fake-token");
-  await waitFor(() => root.querySelector('[data-action="replace"]'));
-  expect(calls[0]).toMatchObject({ revision: 1, key: "fake-token", limit: 3000 });
-  expect(root.innerHTML).not.toContain("fake-token");
-  root.querySelector<HTMLButtonElement>('[data-action="replace"]')!.click();
-  await submit("second-token");
+  const save = () => root.querySelector<HTMLButtonElement>("button[type=submit]")!.click();
+  return { root, puts, field, pick, save };
+}
+const models = (root: HTMLElement) =>
+  [...root.querySelectorAll("datalist option")].map((option) => option.getAttribute("value"));
+
+test("the page offers each provider with a key, its models, and no field for a key", async () => {
+  const { root, puts, field, pick, save } = await mounted({ ...base });
+  expect(root.querySelector("input[type=password]")).toBeNull();
+  expect([...root.querySelectorAll("option")].map((option) => option.textContent)).toEqual([
+    "North",
+    "South",
+  ]);
+  expect(root.textContent).toContain("The workspace's provider key pays for them");
+  expect(field("model").value).toBe("small-1");
+  expect(models(root)).toEqual([]);
+  pick("north");
+  expect(field("model").value).toBe("");
+  expect(models(root)).toEqual(["large-2", "small-2"]);
+  field("model").value = "small-2";
+  save();
+  await waitFor(() => root.textContent?.includes("Helper settings saved."));
+  expect(puts).toEqual([
+    { revision: 1, provider: "north", model: "small-2", limit: 3000, enabled: true },
+  ]);
+  expect(models(root)).toEqual([]);
+});
+
+test("a refused choice keeps what was typed, and a conflict shows the latest values", async () => {
+  const stored = { ...base };
+  let status = 400;
+  const { root, field, save } = await mounted(stored, () =>
+    Response.json({ error: status === 400 ? "model" : "conflict" }, { status }),
+  );
+  field("model").value = "unknown";
+  save();
+  await waitFor(() => root.textContent?.includes("Choose one of the provider's models."));
+  expect(field("model").value).toBe("unknown");
+  expect(root.querySelector("fieldset")!.disabled).toBe(false);
+  status = 409;
+  stored.model = "another-admin";
+  save();
   await waitFor(() => root.textContent?.includes("Another admin"));
-  expect(root.querySelector<HTMLInputElement>("#helper-model")?.value).toBe("another-admin");
-  expect(root.querySelector("input#helper-key")).toBeNull();
+  expect(field("model").value).toBe("another-admin");
+});
+
+test("the page names the missing key and links to where it is fixed", async () => {
+  const none = await mounted({
+    ...base,
+    ...{ status: "no-provider", provider: null, label: null, model: "", providers: [] },
+    withoutKey: ["North", "South"],
+  });
+  expect(none.root.textContent).toContain("The workspace has no key for North or South.");
+  const target = (root: HTMLElement) =>
+    root.querySelector("p[role=status] a")?.getAttribute("href") ?? "";
+  expect(target(none.root)).toEndWith("/workspace/agent-accounts");
+  expect(none.root.querySelector("select")).toBeNull();
+
+  const providers = base.providers.slice(0, 1);
+  const missing = { ...base, providers, withoutKey: ["South"] };
+  const removed = await mounted({ ...missing, status: "no-key" });
+  expect(removed.root.textContent).toContain("The workspace has no South key.");
+  expect(target(removed.root)).toEndWith("/workspace/agent-accounts");
+  expect(removed.field("provider").value).toBe("south");
+
+  const refused = await mounted({ ...base, status: "refused" });
+  expect(refused.root.textContent).toContain("South refused the workspace's key.");
+  expect(target(refused.root)).toEndWith("/workspace/agent-accounts");
+
+  const off = await mounted({ ...missing, status: "provider-off", label: "<b>South</b>" });
+  expect(off.root.textContent).toContain("<b>South</b> is off in this workspace.");
+  expect(target(off.root)).toEndWith("/workspace/plugins");
 });

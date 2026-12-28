@@ -24,6 +24,7 @@ try {
     });
     await page.goto(site.origin + "/dashboard/workspace/plugins/vm-provider/fake");
     const form = page.locator("#plugin-page");
+    const status = page.locator("#plugin-status");
     const button = (name: string) => form.getByRole("button", { name, exact: true });
     const count = form.getByLabel("Count", { exact: true });
     const toggle = form.locator("input[type=checkbox]");
@@ -40,13 +41,14 @@ try {
     await expect(page.locator("#plugin-repository")).toHaveCount(0);
     await expect(form.getByText(/A repository can set its own value/)).toHaveCount(1);
     for (const label of ["Connect", "Replace"]) {
-      await form.getByLabel("access", { exact: true }).fill("private-marker");
+      await form.getByLabel("Access key", { exact: true }).fill("private-marker");
       await button(label).click();
       await expect(form.getByText("Credential saved.")).toBeVisible();
-      await expect(form.getByLabel("access", { exact: true })).toHaveValue("");
+      await expect(form.getByLabel("Access key", { exact: true })).toHaveValue("");
     }
-    await button("Check now").click();
-    await expect(form.getByText(/echo · \[redacted\]/)).toBeVisible();
+    await status.getByRole("button", { name: "Check now", exact: true }).click();
+    await expect(status.getByText(/echo · \[redacted\]/)).toBeVisible();
+    await expect(status).not.toContainText("private-marker");
     await expect(form).not.toContainText("private-marker");
     await button("Remove").click();
     await expect(button("Connect")).toBeVisible();
@@ -77,7 +79,8 @@ try {
     await expect(form.getByText(/Settings changed/)).toBeVisible();
     await context.setExtraHTTPHeaders({ cookie: site.cookie });
     await page.reload();
-    await expect(count).toBeDisabled();
+    await expect(form.locator('[data-plugin-value="count"]')).toHaveText("7");
+    await expect(count).toHaveCount(0);
     await expect(form.locator('input[type="password"]')).toHaveCount(0);
     expect(errors).toEqual([]);
     await context.close();

@@ -182,7 +182,7 @@ async function connectGitHub(paws: Paws) {
   const { body } = await paws.act(SETUP);
   expect(await paws.comeBack(body.authorizationUrl)).toEqual({
     status: 303,
-    location: `${paws.origin}/dashboard/settings/integrations`,
+    location: `${paws.origin}/dashboard/workspace/integrations`,
   });
   const setup = (await paws.read(SETUP)).body as {
     setupId: string;
@@ -203,7 +203,7 @@ async function linkOwner(paws: Paws) {
   expect(cookies[0]).not.toContain("Secure");
   expect(await paws.comeBack(body.authorizeUrl, cookie)).toEqual({
     status: 303,
-    location: `${paws.origin}/dashboard/settings/account`,
+    location: `${paws.origin}/dashboard/settings/connections`,
   });
 }
 

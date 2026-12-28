@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { definePlugin } from "../src/plugins";
+import { pluginHealth } from "../src/settings/plugin-list";
 import { pluginFixture } from "./plugin-admin-fixture";
 
 const id = "vm-provider:fake";
@@ -200,3 +201,67 @@ test("unconfigured agent forms remain editable and removed settings survive unre
     await site.close();
   }
 }, 30000);
+
+test("a plugin that can't start is listed with its reason and log for admins only", async () => {
+  const exporter = definePlugin({
+    kind: "exporter",
+    name: "files",
+    apiVersion: 1,
+    implementationVersion: "1.2.0",
+    needs: [],
+  });
+  const stopped = {
+    id: "exporter:files",
+    package: "@acme/paws-files",
+    label: "Files",
+    version: "1.2.0",
+    state: "failed" as const,
+    problem: "The plugin failed to start.",
+    runningVersion: null,
+    definition: exporter,
+    ownSettings: false,
+  };
+  const site = await pluginFixture(async () => ({ plugins: [stopped], removed: [id] }));
+  const read = async (query: string, member = false) => {
+    const response = await fetch(site.origin + "/api/settings/plugins" + query, {
+      headers: { cookie: member ? site.cookie : site.adminCookie },
+    });
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+  };
+  try {
+    // Why: The fake VM provider is gone from the packages, so it no longer has a page.
+    const { entries } = (await read("")).body as { entries: object[] };
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      id: "exporter:files",
+      label: "Files",
+      package: "@acme/paws-files",
+      state: "failed",
+      reason: "The plugin failed to start.",
+    });
+    const seen = ((await read("", true)).body as { entries: object[] }).entries[0];
+    expect(seen).toMatchObject({ label: "Files", state: "failed", canEdit: false });
+    expect(seen).not.toHaveProperty("reason");
+    expect(await read("?log=exporter:files")).toEqual({ status: 200, body: { log: [] } });
+    expect((await read("?log=exporter:files", true)).status).toBe(403);
+    expect((await read("?health=1", true)).body).toEqual({ health: {} });
+  } finally {
+    await site.close();
+  }
+}, 30000);
+
+test("a plugin's health is its worst check, and only admins get the details", () => {
+  const about = { id: "vm-provider:harbor", checkedAt: 5 };
+  const checks = [
+    { ok: true, detail: "Version 1.0.0 is running.", plugin: about },
+    { ok: false, detail: "The key was refused.", plugin: about },
+    { ok: true, warn: true, detail: "Little space.", plugin: about },
+    { ok: false, detail: "No plugin." },
+  ];
+  expect(pluginHealth(checks, true)).toEqual({
+    "vm-provider:harbor": { state: "failing", checkedAt: 5, text: "The key was refused." },
+  });
+  expect(pluginHealth(checks, false)).toEqual({
+    "vm-provider:harbor": { state: "failing", checkedAt: 5 },
+  });
+});

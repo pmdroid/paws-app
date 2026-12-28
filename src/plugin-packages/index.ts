@@ -9,6 +9,7 @@ export {
   type NpmRegistry,
   type RegistryFetch,
 } from "./registry";
+export { shownPlugins } from "./shown";
 export {
   takeOwnAgents,
   missingStage,

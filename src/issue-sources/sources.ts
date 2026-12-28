@@ -279,7 +279,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
     options.intake.register(entry, {
       authorize,
       ...(canIdentify(source, install) && dashboard
-        ? { linkAccountUrl: dashboardUrl(dashboard, "/settings/account") }
+        ? { linkAccountUrl: dashboardUrl(dashboard, "/settings/connections") }
         : {}),
       install: { workspaceId: install.workspaceId, label: source.label },
       // Why: The catch-up position lives in the install's storage area, so a disconnect clears it.

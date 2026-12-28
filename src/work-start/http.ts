@@ -14,10 +14,6 @@ import {
   viewerSetupFactsSteps,
   workspaceMemberSteps,
   workspaceMemberNamesSteps,
-  workStartForKeySteps,
-  filedIssueOriginsSteps,
-  FRESH_START_KEY,
-  ITEM_DEPENDENCY,
   workTemplateExistsSteps,
   workTemplatesForUserSteps,
   type Db,
@@ -156,7 +152,7 @@ export async function handleWorkRequest(
   const result = await saveAndStartWork(store, {
     actor: { workspaceId: principal.workspaceId, userId: principal.userId },
     ...input,
-    idempotencyKey: await immediateKeyFor(store, principal.workspaceId, input.idempotencyKey),
+    idempotencyKey: immediateKey(input.idempotencyKey),
     ...(options.now ? { now: options.now() } : {}),
   });
   return startedResponse(result);
@@ -164,30 +160,6 @@ export async function handleWorkRequest(
 
 function immediateKey(clientToken: string): string {
   return `form-files:${clientToken}`;
-}
-
-/* Invariant: Internal key prefixes that are never a legacy raw client token. A raw fallback must not start a saved proposal, an MCP item or another keyed start whose key the caller happens to name. */
-function internalStartKey(key: string): boolean {
-  return (
-    key.startsWith("form-files:") ||
-    key.startsWith("proposal:") ||
-    key.startsWith("schedule:") ||
-    key.startsWith("mcp:") ||
-    key.startsWith(FRESH_START_KEY)
-  );
-}
-
-/* Why: The key of an immediate start, falling back to a legacy raw client token stored before the prefixed key existed, so a retry across deployment still starts the same item once. */
-async function immediateKeyFor(store: Db, workspaceId: string, clientToken: string) {
-  const key = immediateKey(clientToken);
-  if (await store.run((q) => workStartForKeySteps(q, workspaceId, key))) return key;
-  if (internalStartKey(clientToken)) return key;
-  return store.run(function* (q) {
-    const existing = yield* workStartForKeySteps(q, workspaceId, clientToken);
-    if (!existing || (yield* filedIssueOriginsSteps(q, ITEM_DEPENDENCY, existing.itemId)).length)
-      return key;
-    return clientToken;
-  });
 }
 
 function proposalKey(clientToken: string): string {
@@ -631,11 +603,7 @@ async function startFromForm(
   const saved = await saveWork(options.store, {
     actor,
     ...input,
-    idempotencyKey: await immediateKeyFor(
-      options.store,
-      principal.workspaceId,
-      input.idempotencyKey,
-    ),
+    idempotencyKey: immediateKey(input.idempotencyKey),
     needsApproval: false,
     ...(now !== undefined ? { now } : {}),
   });

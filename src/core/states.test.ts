@@ -24,17 +24,16 @@ describe("isBlockerSatisfied", () => {
     expect(isBlockerSatisfied({ ...blocker, state: "cancelled" })).toBe(false);
   });
   for (const state of WORK_ITEM_STATES)
-    for (const withoutCode of [false, true])
-      for (const mergeSha of [null, "", "merge-sha"]) {
-        test(`${state} blocker ${withoutCode ? "without code " : ""}with merge SHA ${mergeSha}`, () => {
-          const blocker = { state, withoutCode, mergeSha, deliveredHead: null };
-          const done = (state === "merged" && !!mergeSha) || (state === "completed" && withoutCode);
-          expect(isBlockerSatisfied({ ...blocker, delivery: "merge" })).toBe(done);
-          expect(
-            isBlockerSatisfied({ ...blocker, delivery: "local_branch", deliveredHead: "head" }),
-          ).toBe(done || state === "completed");
-        });
-      }
+    for (const mergeSha of [null, "", "merge-sha"]) {
+      test(`${state} blocker with merge SHA ${mergeSha}`, () => {
+        const blocker = { state, mergeSha, deliveredHead: null };
+        const done = state === "merged" && !!mergeSha;
+        expect(isBlockerSatisfied({ ...blocker, delivery: "merge" })).toBe(done);
+        expect(
+          isBlockerSatisfied({ ...blocker, delivery: "local_branch", deliveredHead: "head" }),
+        ).toBe(done || state === "completed");
+      });
+    }
 });
 
 describe("holdsExecution", () => {

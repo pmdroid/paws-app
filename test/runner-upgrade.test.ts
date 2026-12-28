@@ -18,6 +18,6 @@ test("a runner upgrade switches the agent tools folder, removes bundled agents a
     child.exited,
   ]);
   expect(stdout + stderr).not.toContain("skipped");
-  expect(stderr).toMatch(/Ran 30 tests[\s\S]*\nOK\n?$/);
+  expect(stderr).toMatch(/Ran 33 tests[\s\S]*\nOK\n?$/);
   expect(code).toBe(0);
 });

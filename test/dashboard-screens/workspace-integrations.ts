@@ -1,63 +1,6 @@
-import { SCREEN_NOW, statusApi, type Screen } from "./screen";
+import { localSession, SCREEN_NOW, statusApi, type Screen } from "./screen";
 
 const now = Date.parse(SCREEN_NOW);
-
-const LINEAR = {
-  id: "issue-provider:linear",
-  label: "Linear",
-  version: "0.1.0",
-  checkedAt: now - 120_000,
-};
-const GITHUB = {
-  id: "code-host:github",
-  label: "GitHub",
-  version: "0.1.0",
-  checkedAt: now - 120_000,
-};
-const TAILSCALE = {
-  id: "network:tailscale",
-  label: "Tailscale",
-  version: "0.1.0",
-  checkedAt: now - 3_600_000,
-};
-const PASSING = [
-  { name: "git", ok: true, detail: "/usr/bin/git" },
-  { name: "bun", ok: true, detail: "1.4.4" },
-  { name: "home", ok: true, detail: "/home/paws/.paws" },
-  { name: "repository", ok: true, detail: "acme/platform, acme/web" },
-  { name: "public-url", ok: true, detail: "https://paws.example.com" },
-  { name: "linear-client", ok: true, detail: "OAuth client from settings", plugin: LINEAR },
-  {
-    name: "linear-scopes",
-    ok: true,
-    detail: "read, write, app:assignable, app:mentionable",
-    plugin: LINEAR,
-  },
-  { name: "linear-webhook", ok: true, detail: "secret configured (settings)", plugin: LINEAR },
-  { name: "github-app", ok: true, detail: "app 123456", plugin: GITHUB },
-  {
-    name: "tailscale-check",
-    label: "Setup check",
-    ok: true,
-    detail: "The OAuth client works.",
-    plugin: TAILSCALE,
-  },
-  {
-    name: "tailscale-tag_owners",
-    label: "Tag owners",
-    ok: true,
-    warn: true,
-    detail: "tag:paws-runner has no owner in the tailnet policy.",
-    plugin: TAILSCALE,
-  },
-];
-const WEBHOOK_MISSING = {
-  name: "github-webhook",
-  ok: false,
-  detail: "no signed GitHub webhook delivery has arrived",
-  fix: "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with the webhook secret saved in Integrations and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
-  plugin: GITHUB,
-};
 
 const jira = {
   source: "jira",
@@ -110,7 +53,6 @@ const jira = {
 
 const api = {
   ...statusApi(),
-  "/api/settings/doctor": { checks: [...PASSING, WEBHOOK_MISSING] },
   "/api/settings/issue-sources": { sources: [] },
   "/api/workspaces/github-app": {
     configured: true,
@@ -122,11 +64,18 @@ const api = {
     events: [],
   },
   "/api/workspaces/github-connect": null,
+  "/api/settings/issue-sources/identities": {
+    sources: [{ source: "linear", label: "Linear", linked: true }],
+  },
+  "/api/settings/linear-session": {
+    detail: null,
+    workspaceDefault: "standard",
+    mirrorQuestions: true,
+  },
 };
 
 const connected = {
   ...api,
-  "/api/settings/doctor": { checks: PASSING },
   "/api/workspaces/github-connect": {
     status: "connected",
     canManage: true,
@@ -155,37 +104,7 @@ const connected = {
 };
 
 const local = {
-  "/api/auth/session": {
-    mode: "local",
-    signIn: null,
-    role: "admin",
-    userId: "owner",
-    csrfToken: "",
-    user: { name: "Owner", email: "owner@paws.invalid" },
-    workspaceId: "workspace",
-    workspaces: [{ id: "workspace", name: "Paws", role: "admin" }],
-    setup: { repositories: 1, complete: true, local: true },
-  },
-  "/api/settings/doctor": {
-    checks: [
-      ...PASSING.slice(0, 3),
-      { name: "workspace", ok: true, detail: "Paws" },
-      {
-        name: "linear-client",
-        ok: true,
-        detail: "OAuth client configured (settings)",
-        plugin: LINEAR,
-      },
-      { name: "linear-webhook", ok: true, detail: "secret configured (settings)", plugin: LINEAR },
-      {
-        name: "github",
-        ok: true,
-        note: true,
-        detail: "not connected; connect it in Settings › Integrations if you use it",
-        plugin: GITHUB,
-      },
-    ],
-  },
+  "/api/auth/session": localSession,
   "/api/settings/issue-sources": {
     sources: [
       {
@@ -243,7 +162,6 @@ export default [
     api: {
       ...connected,
       ...local,
-      "/api/settings/doctor": connected["/api/settings/doctor"],
       "/api/settings/issue-sources": { sources: [] },
       "/api/settings/plugins": {
         admin: true,
@@ -253,18 +171,6 @@ export default [
     },
     async act(page) {
       await page.locator("[data-issue-repository]").last().scrollIntoViewIfNeeded();
-    },
-  },
-  {
-    name: "settings-account-local",
-    path: "/settings/account",
-    api: {
-      ...statusApi(),
-      ...local,
-      "/api/settings/issue-sources/identities": {
-        sources: [{ source: "linear", label: "Linear", linked: false }],
-      },
-      "/api/workspaces/github-attribution": { configured: true, identity: null, version: 0 },
     },
   },
   {
@@ -324,7 +230,6 @@ export default [
     path: "/workspace/integrations",
     api,
     async act(page) {
-      await page.locator("#doctor-checks summary").click();
       await page.locator('[data-rotation="github-webhook"] [data-rotate]').click();
       await page
         .locator('[data-rotation="github-webhook"] [data-rotation-cancel]')
@@ -361,6 +266,15 @@ export default [
     widths: [390],
     async act(page) {
       await page.locator("[data-selection]").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "workspace-integrations-updates",
+    path: "/workspace/integrations",
+    api: connected,
+    widths: [1440, 390],
+    async act(page) {
+      await page.locator("#linear-updates-workspace").scrollIntoViewIfNeeded();
     },
   },
   {

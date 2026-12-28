@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, isNull, lt, notExists, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, notExists, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { anyWorkspaceSteps } from "./github-activation-reads";
 import { endRevokedRunnerAuthoritySteps } from "./runner-lease";
@@ -479,6 +479,42 @@ export function* listWorkspaceAuditSteps(q: Q, workspaceId: string, before: numb
   );
   const entries = rows.slice(0, 50);
   return { entries, nextBefore: rows.length > 50 ? entries.at(-1)!.id : null };
+}
+
+/* Why: An entry names a plugin by its ID between other words, or by its package with a version. */
+export function* listPluginAuditSteps(
+  q: Q,
+  workspaceId: string,
+  plugin: { id: string; package: string | null },
+) {
+  const { workspaceAccessAudit: audit, workspaceUser: user } = q.t;
+  const actions = ["settings.plugins", "plugin.installed", "plugin.removed"];
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        id: audit.id,
+        actorId: audit.userId,
+        actorName: user.name,
+        subject: audit.subject,
+        action: audit.action,
+        createdAt: audit.createdAt,
+      })
+      .from(audit)
+      .leftJoin(user, eq(user.id, audit.userId))
+      .where(and(eq(audit.workspaceId, workspaceId), inArray(audit.action, actions)))
+      .orderBy(desc(audit.id))
+      .limit(500),
+  );
+  const { package: name } = plugin;
+  return rows
+    .filter(({ subject }) => {
+      const words = subject.split(" ");
+      return (
+        words.includes(plugin.id) ||
+        (name !== null && (words[0] === name || words[0]!.startsWith(`${name}@`)))
+      );
+    })
+    .slice(0, 20);
 }
 
 export async function listWorkspaceAudit(store: Db, workspaceId: string, before: number) {

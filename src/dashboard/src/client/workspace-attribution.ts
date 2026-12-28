@@ -167,5 +167,5 @@ export function initializeWorkspaceAttribution(
   refresh.addEventListener("click", () => {
     void load();
   });
-  loadWhenShown("account", () => void load());
+  loadWhenShown("connections", () => void load());
 }
