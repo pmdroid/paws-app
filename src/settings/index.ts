@@ -14,6 +14,7 @@ export {
   PLUGIN_VALUES_PATH,
   pluginButtonsOf,
   type PluginCaller,
+  type RepositoryRows,
 } from "./plugin-parts";
 export { BRIEF_SETTINGS_PATH, handleBriefSettingsRequest } from "./brief";
 export type { BriefSettingsOptions } from "./brief";

@@ -5,6 +5,7 @@ import {
   createPluginRegistry,
   definePlugin,
   PLUGIN_API_VERSION,
+  settingsPart,
   type PluginDefinition,
 } from "../src/plugins";
 
@@ -38,8 +39,8 @@ function accepts(id: string, { settings, hosts, configSchema }: PluginDefinition
   } as PluginDefinition);
   const registry = createPluginRegistry([{ definition }]);
   // Why: Paws fills in the defaults of settings before it checks them, and passes the options of a check as they are.
-  return (values: object) =>
-    registry.validateConfig(`${kind}:${name}`, { ...settings?.defaults, ...values });
+  const defaults = settings && settingsPart(settings, "workspace").defaults;
+  return (values: object) => registry.validateConfig(`${kind}:${name}`, { ...defaults, ...values });
 }
 
 const vault = { name: "ci tests", repositories: ["acme/web"] };
@@ -140,6 +141,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { startLabel: "a".repeat(51) },
       { startLabel: 1 },
       { label: "go" },
+      { takeIssues: true },
     ],
   },
   "issue-provider:jira": {

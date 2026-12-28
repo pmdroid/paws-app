@@ -255,6 +255,7 @@ import {
 import {
   createGitHubIssueRoutes,
   githubIssueCredentials,
+  stoppedGitHubIssues,
   createSourceWiring,
 } from "./source-wiring";
 import {
@@ -1813,7 +1814,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           issueTracker,
         )
       : undefined;
-  await githubIssues?.start((id) => forWorkspace(id).stored("issue-provider:github-issues"));
+  await githubIssues?.start();
   const webhookReceivers: WebhookReceivers = {
     ...(codeHost && codeHostEngine && gitHub && setupPages
       ? {
@@ -2309,7 +2310,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           networks: installedPlugins.networks,
           inferenceProviders: installedPlugins.inferenceProviders,
           forWorkspace,
-          githubIssues,
+          repositoryRows: new Map([
+            ["issue-provider:github-issues", githubIssues?.rows ?? stoppedGitHubIssues],
+          ]),
           ...(installedPlugins.extensions?.length
             ? {
                 inspectRepository: async (workspaceId: string, repository: string) =>

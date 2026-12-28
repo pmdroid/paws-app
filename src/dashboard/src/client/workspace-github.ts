@@ -1,4 +1,3 @@
-import { mountGitHubIssues } from "./github-issue-settings";
 import { initializeGitHubAppSetup } from "./github-app-setup";
 import { initializeCodeHostRepositories } from "./code-host-repositories";
 import { mountSecretRotations } from "./secret-rotation";
@@ -26,9 +25,7 @@ export function initializeWorkspaceGitHub(
     (hasWebhookSecret) => {
       appSection(root, host);
       initializeCodeHostRepositories(root, csrfToken, host, localOwner);
-      if (root.matches("[data-setup-github]")) return;
-      void mountGitHubIssues(root, csrfToken, localOwner);
-      if (!hasWebhookSecret) return;
+      if (root.matches("[data-setup-github]") || !hasWebhookSecret) return;
       mountSecretRotations(root.querySelector("[data-github-secrets]"), csrfToken, [
         {
           id: "github-webhook",

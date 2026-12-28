@@ -72,10 +72,6 @@ type Values = Record<string, unknown>;
 export type PluginAdministration = PluginButtons & {
   inspectRepository?: (workspaceId: string, repository: string) => Promise<unknown>;
   availableSources?: () => readonly { id: string; label: string }[];
-  githubIssues?: {
-    enabled(workspaceId: string): Promise<string[]>;
-    toggle(workspaceId: string, repository: string, enabled: boolean): Promise<boolean>;
-  };
   installations: readonly PluginInstallation[];
   /* Why: Our own VM plugins start through their own wiring, so they aren't in `installations`. */
   vms?: readonly VmFormPlugin[];
@@ -392,12 +388,10 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
             };
           }),
       );
-      const githubIssues = admin ? await plugins.githubIssues?.enabled(workspaceId) : undefined;
-      const repositories =
-        githubIssues || plugins.inspectRepository
-          ? await store.run((q) => memberRepositoriesSteps(q, workspaceId, userId))
-          : undefined;
-      return json({ admin, entries, githubIssues, repositories, switches });
+      const repositories = plugins.inspectRepository
+        ? await store.run((q) => memberRepositoriesSteps(q, workspaceId, userId))
+        : undefined;
+      return json({ admin, entries, repositories, switches });
     }
     const body = await readJson(request).catch(() => null);
     if (request.method === "PUT") {
@@ -408,30 +402,6 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
           setWorkspacePluginSwitchSteps(q, principal, toggle.data, Date.now()),
         );
         return json(result, result.status);
-      }
-    }
-    if (request.method === "POST" && plugins.githubIssues) {
-      const toggle = z
-        .strictObject({ repository: z.string(), githubIssues: z.boolean() })
-        .safeParse(body);
-      if (toggle.success) {
-        const { repository, githubIssues } = toggle.data;
-        if (
-          !(await store.run((q) => memberRepositoriesSteps(q, workspaceId, userId))).includes(
-            repository,
-          )
-        )
-          return denied();
-        if (!(await plugins.githubIssues.toggle(workspaceId, repository, githubIssues)))
-          return json(
-            {
-              error:
-                "Check the GitHub App installation, Issues write access and Issues events. Refresh and try again.",
-            },
-            409,
-          );
-        await audit((githubIssues ? "Enabled" : "Disabled") + " GitHub Issues for " + repository);
-        return json({ saved: true });
       }
     }
     if (request.method === "PUT") {

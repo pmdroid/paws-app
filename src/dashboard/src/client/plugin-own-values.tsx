@@ -5,7 +5,9 @@ import { savePluginValues } from "./plugin-requests";
 import { SettingsRow, SettingsSection } from "./ui/design";
 
 export type OwnValues = { revision: number; values: Values };
-export type RepositoryPart = FormPart & { rows: (OwnValues & { repository: string })[] };
+/* Invariant: The server's words on one repository. With `checkAgain`, saving its values once more checks it. */
+export type SavedValues = OwnValues & { note?: string; checkAgain?: boolean };
+export type RepositoryPart = FormPart & { rows: (SavedValues & { repository: string })[] };
 type Shown = ReturnType<typeof shownFields>[number];
 
 /* Invariant: What counts without a value of one's own. The server puts the workspace's values among the defaults. */
@@ -15,6 +17,17 @@ function withoutOwn({ schema, workspaceDefault, key }: Shown, { defaults }: Form
   return Object.hasOwn(defaults, key) ? `default (${value})` : null;
 }
 
+/* Why: Without a workspace's value a yes or no is a plain switch. "Use default" would be a third choice that means "off". */
+const isSwitch = ({ schema, workspaceDefault }: Shown) =>
+  schema.type === "boolean" && !workspaceDefault;
+
+const savedValues = ({ revision, values, note, checkAgain }: SavedValues): SavedValues => ({
+  revision,
+  values,
+  note,
+  checkAgain,
+});
+
 /* Why: One person's settings and one repository's are the same form. Only the server decides who may save it. */
 export function OwnValuesForm({
   engine,
@@ -23,6 +36,7 @@ export function OwnValuesForm({
   part,
   own,
   onSaved,
+  onRefused,
   reload,
   close,
 }: {
@@ -31,7 +45,8 @@ export function OwnValuesForm({
   repository?: string;
   part: FormPart;
   own: OwnValues;
-  onSaved: (next: OwnValues) => void;
+  onSaved: (next: SavedValues) => void;
+  onRefused?: (reason: string) => void;
   reload: () => Promise<void>;
   close?: () => void;
 }) {
@@ -62,8 +77,11 @@ export function OwnValuesForm({
   const save = () =>
     run(async () => {
       const body = { pluginId, repository, expectedRevision: revision, values };
-      const next = await savePluginValues(engine, body);
-      onSaved({ revision: next.revision, values: next.values });
+      const next = await savePluginValues(engine, body).catch((refused: unknown) => {
+        if (refused instanceof Error) onRefused?.(refused.message);
+        throw refused;
+      });
+      onSaved(savedValues(next));
       setDraft(undefined);
       setNote("Saved.");
     });
@@ -81,7 +99,8 @@ export function OwnValuesForm({
         const isSet = Object.hasOwn(values, key);
         const fallback = withoutOwn(field, part);
         const typed = ["string", "integer", "number"].includes(schema.type ?? "");
-        const choice = !!(schema.oneOf ?? schema.enum) || schema.type === "boolean";
+        const choice =
+          !!(schema.oneOf ?? schema.enum) || (schema.type === "boolean" && !isSwitch(field));
         const change = (next: unknown) => {
           const { [key]: _old, ...rest } = values;
           setNote("");
@@ -104,9 +123,9 @@ export function OwnValuesForm({
                 schema={schema}
                 value={isSet || choice || typed ? values[key] : part.defaults[key]}
                 set={change}
-                unset={fallback ? `Use ${fallback}` : "Not set"}
+                unset={isSwitch(field) ? undefined : fallback ? `Use ${fallback}` : "Not set"}
               />
-              {isSet && !typed && !choice && (
+              {isSet && !typed && !choice && !isSwitch(field) && (
                 <button
                   type="button"
                   className="btn compact"
@@ -172,11 +191,15 @@ export function RepositoryValues({
   pluginId: string;
   part: RepositoryPart;
   admin: boolean;
-  onSaved: (repository: string, next: OwnValues) => void;
+  onSaved: (repository: string, next: SavedValues) => void;
   reload: () => Promise<void>;
 }) {
   const [editing, setEditing] = useState("");
   const [note, setNote] = useState("");
+  const [checking, setChecking] = useState("");
+  const [refused, setRefused] = useState<Record<string, string>>({});
+  const refuse = (repository: string, reason = "") =>
+    setRefused((current) => ({ ...current, [repository]: reason }));
   const table = useRef<HTMLDivElement>(null);
   const fields = shownFields(part);
   const row = part.rows.find(({ repository }) => repository === editing);
@@ -185,6 +208,28 @@ export function RepositoryValues({
     const buttons = table.current?.querySelectorAll<HTMLButtonElement>("button") ?? [];
     [...buttons].find(({ dataset }) => dataset.repository === editing)?.focus();
     setEditing("");
+  };
+  const saved = (repository: string, next: SavedValues, done: string) => {
+    onSaved(repository, next);
+    refuse(repository);
+    setNote(done);
+  };
+  const checkAgain = async ({ repository, revision, values }: RepositoryPart["rows"][number]) => {
+    setNote("");
+    setChecking(repository);
+    try {
+      const body = { pluginId, repository, expectedRevision: revision, values };
+      saved(
+        repository,
+        savedValues(await savePluginValues(engine, body)),
+        `Checked ${repository}.`,
+      );
+    } catch (caught) {
+      journalCaught(caught, "plugin-own-values.checkAgain", null);
+      refuse(repository, caught instanceof Error ? caught.message : "Try again.");
+    } finally {
+      setChecking("");
+    }
   };
   return (
     <section aria-label="Repositories">
@@ -216,14 +261,23 @@ export function RepositoryValues({
               </tr>
             </thead>
             <tbody>
-              {part.rows.map(({ repository, values }) => (
+              {part.rows.map(({ repository, values, ...rest }) => (
                 <tr key={repository}>
-                  <th scope="row">{repository}</th>
+                  <th scope="row">
+                    {repository}
+                    {rest.note && <p>{rest.note}</p>}
+                    {refused[repository] && editing !== repository && (
+                      <p role="alert">{refused[repository]}</p>
+                    )}
+                  </th>
                   {fields.map((field) => {
                     const { key, schema } = field;
                     const own = Object.hasOwn(values, key);
                     const fallback = withoutOwn(field, part);
-                    const text = own ? valueText(schema, values[key]) : (fallback ?? "Not set");
+                    const text =
+                      own || isSwitch(field)
+                        ? valueText(schema, values[key] ?? part.defaults[key])
+                        : (fallback ?? "Not set");
                     return (
                       <td key={key} data-repository-value={key}>
                         {own ? text : text.replace(/^./, (first) => first.toUpperCase())}
@@ -232,6 +286,17 @@ export function RepositoryValues({
                   })}
                   {admin && (
                     <td className="settings-cell-end">
+                      {rest.checkAgain && (
+                        <button
+                          className="btn compact"
+                          type="button"
+                          aria-label={`Check ${repository} again`}
+                          disabled={checking !== ""}
+                          onClick={() => void checkAgain({ repository, values, ...rest })}
+                        >
+                          Check again
+                        </button>
+                      )}{" "}
                       <button
                         className="btn compact"
                         type="button"
@@ -267,11 +332,14 @@ export function RepositoryValues({
             part={part}
             own={row}
             onSaved={(next) => {
-              onSaved(row.repository, next);
-              setNote(`Saved the settings for ${row.repository}.`);
+              saved(row.repository, next, `Saved the settings for ${row.repository}.`);
               close();
             }}
-            reload={reload}
+            onRefused={(reason) => refuse(row.repository, reason)}
+            reload={async () => {
+              await reload();
+              refuse(row.repository);
+            }}
             close={close}
           />
         </>

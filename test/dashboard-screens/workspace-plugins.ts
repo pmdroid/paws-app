@@ -4,6 +4,7 @@ import { exeDevVmDefinition } from "../../packages/plugin-exe-dev/src/plugin";
 import { hetznerVmDefinition } from "../../packages/plugin-hetzner/src/plugin";
 import { tailscaleDefinition } from "../../packages/plugin-tailscale/src/plugin";
 import { parquetExporter } from "../../packages/plugin-cost-export/src/plugin";
+import { githubIssuesDefinition } from "../../packages/plugin-github-issues/src/plugin";
 import { jiraIssueSourceDefinition } from "../../packages/plugin-jira/src/plugin";
 import { linearSourceDefinition } from "../../packages/plugin-linear/src/linear/source";
 import mcp from "../../packages/plugin-mcp/src/plugin";
@@ -300,6 +301,44 @@ export const beacon = pluginEntry(
     },
   },
 );
+const githubIssues = githubIssuesDefinition.settings!;
+const githubIssuesEntry = pluginEntry(
+  {
+    id: "github-issues",
+    label: "GitHub Issues",
+    settings: settingsPart(githubIssues, "workspace"),
+  },
+  {
+    id: "issue-provider:github-issues",
+    restartRequired: true,
+    workspace: { startLabel: "paws" },
+    repository: {
+      ...settingsPart(githubIssues, "repository"),
+      defaults: { ...githubIssues.defaults, startLabel: "paws" },
+      rows: [
+        {
+          repository: "acme/platform",
+          revision: 3,
+          values: { takeIssues: true, startLabel: "ready", reviewLabel: "needs review" },
+        },
+        {
+          repository: "acme/web",
+          revision: 1,
+          values: { takeIssues: true },
+          note: "The connection to GitHub has changed. Paws takes no issues here until you check it again.",
+          checkAgain: true,
+        },
+        {
+          repository: "acme/docs",
+          revision: 1,
+          values: { takeIssues: true },
+          note: "Starts after a restart.",
+        },
+        { repository: "acme/site", revision: 0, values: {} },
+      ],
+    },
+  },
+);
 const FOLDER = {
   schemaVersion: 1,
   scope: "workspace",
@@ -371,6 +410,7 @@ const list = {
     tailscaleEntry,
     linearEntry,
     jiraEntry,
+    githubIssuesEntry,
     exportEntry,
     mcpEntry,
     openTelemetryEntry,
@@ -669,6 +709,24 @@ export default [
     widths: [1440, 390],
     ready: "#plugin-page [aria-label='Jira site']",
     api,
+  },
+  {
+    name: "workspace-plugin-github-issues",
+    path: trackerPageOf("github-issues"),
+    widths: [1440, 390],
+    ready: "#plugin-page [data-repository-value=takeIssues]",
+    api,
+    act: (tab) => tab.getByRole("button", { name: "Edit acme/site" }).scrollIntoViewIfNeeded(),
+  },
+  {
+    name: "workspace-plugin-github-issues-edit",
+    path: trackerPageOf("github-issues"),
+    ready: "#plugin-page [data-repository-value=takeIssues]",
+    api,
+    async act(tab) {
+      await tab.getByRole("button", { name: "Edit acme/site" }).click();
+      await tab.getByRole("button", { name: "Cancel" }).scrollIntoViewIfNeeded();
+    },
   },
   {
     name: "workspace-plugin-linear-member",

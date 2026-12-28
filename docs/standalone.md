@@ -232,7 +232,7 @@ Paws can also work on your GitHub repositories and open pull requests there. It 
 4. Open **Workspace › Plugins › GitHub** and select **Set up GitHub App**. Enter the App ID, client ID, client secret, private key and webhook secret, and save.
 5. On the same page, select **Sign in with GitHub**, install the App on your repositories, choose the ones Paws can work on, and save. Each needs `.agents/paws.yaml` and a [Closeout policy](closeout-policy.md) on its main branch before Paws changes code.
 6. Open **Settings › Connections** and select **Link GitHub account** under **GitHub**. Paws knows you on GitHub only through this link.
-7. For GitHub Issues, turn on each repository in **Workspace › Plugins › GitHub** and restart Paws.
+7. For GitHub Issues, select **Edit** next to each repository under **Workspace › Plugins › GitHub Issues**, turn on **Take issues**, save and restart Paws.
 
 Now choose a repository in **New work**, or add the label `paws:start` to one of its open issues.
 

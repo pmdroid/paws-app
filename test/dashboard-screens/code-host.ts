@@ -178,22 +178,4 @@ export default [
         .scrollIntoViewIfNeeded();
     },
   },
-  {
-    name: "workspace-github-issues",
-    path,
-    widths: [1440, 390],
-    ready: "[data-issue-repository]",
-    api: {
-      ...api,
-      "/api/settings/plugins": {
-        admin: true,
-        entries: [gitHubEntry()],
-        repositories: ["acme/platform", "acme/web"],
-        githubIssues: ["acme/web"],
-      },
-    },
-    async act(page) {
-      await page.locator("[data-issue-repository]").last().scrollIntoViewIfNeeded();
-    },
-  },
 ] satisfies Screen[];

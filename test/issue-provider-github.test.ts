@@ -28,6 +28,11 @@ import {
   type Db,
 } from "../src/db";
 import { type IssueStartRequest } from "../src/issue-intake";
+import {
+  readScopedPluginSettingsSteps,
+  saveScopedPluginSettingsSteps,
+} from "../src/plugin-settings";
+import type { RepositoryRows } from "../src/settings";
 import { startInstalledPlugins } from "../src/plugin-packages";
 import { createGitHubIssueRoutes, registerGitHubIssues } from "../src/source-wiring";
 import { startWorkFromIssue } from "../src/work-start";
@@ -160,7 +165,7 @@ test("workspace label names have defaults and cannot be overridden in a reposito
     resolvePluginInputs(registry, {}, { source: "trusted-main", commit: "abcd", values }),
   ).toThrow();
   expect(() =>
-    tracker.create({ ...fake().options, labels: { startLabel: "PAWS:started" } }),
+    tracker.create({ ...fake().options, values: { startLabel: "PAWS:started" } }),
   ).toThrow();
 });
 test("rejects wrong installations, app events, pull requests and unrelated labels as starts", async () => {
@@ -490,6 +495,31 @@ test("a replay with a new delivery header starts once, with the bound repository
   }
 }, 30000);
 
+/* Why: Saves like the plugin's page. Answers why Paws refused it, or "saved". */
+async function takeIssues(
+  db: Db,
+  rows: RepositoryRows,
+  workspaceId: string,
+  name: string,
+  on: boolean,
+) {
+  const target = { definition: tracker.definition, workspaceId, scope: "repository" } as const;
+  const values = { takeIssues: on };
+  let alsoSave: Awaited<ReturnType<RepositoryRows["saving"]>>;
+  try {
+    alsoSave = await rows.saving({ workspaceId, repository: name, values });
+  } catch (error) {
+    return (error as Error).message;
+  }
+  await db.transaction(function* (q) {
+    const read = yield* readScopedPluginSettingsSteps(q, target, [name]);
+    const expectedRevision = read!.rows[0]!.revision;
+    yield* saveScopedPluginSettingsSteps(q, { ...target, id: name, expectedRevision }, values);
+    yield* alsoSave(q);
+  });
+  return "saved";
+}
+
 test("routing pins the signing App, rejects changed installations and rechecks queued events", async () => {
   const { db, close } = await tempStore();
   const { intake } = await wireSources(db, {
@@ -547,22 +577,26 @@ test("routing pins the signing App, rejects changed installations and rechecks q
       },
     });
     const routes = createGitHubIssueRoutes(db, intake, account, github, tracker);
-    expect(await routes.enabled(workspaceId)).toEqual([]);
-    expect(await routes.toggle("other", repository, true)).toBe(false);
-    expect(await routes.toggle(workspaceId, "demo/other", true)).toBe(false);
+    const turn = (ws: string, name: string, on: boolean) =>
+      takeIssues(db, routes.rows, ws, name, on);
+    const unconnected = expect.stringContaining("can't use this repository's connection");
+    expect(await turn("other", repository, true)).toEqual(unconnected);
+    expect(await turn(workspaceId, "demo/other", true)).toEqual(unconnected);
     installation.app_id = 12;
-    expect(await routes.toggle(workspaceId, repository, true)).toBe(false);
+    expect(await turn(workspaceId, repository, true)).toEqual(unconnected);
     installation.app_id = 9;
     installation.id = 7;
-    expect(await routes.toggle(workspaceId, repository, true)).toBe(false);
+    expect(await turn(workspaceId, repository, true)).toEqual(unconnected);
     installation.id = 8;
     installation.events = [];
-    expect(await routes.toggle(workspaceId, repository, true)).toBe(false);
+    expect(await turn(workspaceId, repository, true)).toBe(
+      "The GitHub App has to be subscribed to Issues events.",
+    );
     installation.events = ["issues"];
-    expect(await routes.toggle(workspaceId, repository, true)).toBe(true);
-    expect(await routes.toggle(workspaceId, "demo/api", true)).toBe(true);
-    expect(await replaceSetting(db, "github-issues.v1:damaged", null, "{")).toBe(true);
-    await routes.start(async () => ({}));
+    expect(await turn(workspaceId, repository, true)).toBe("saved");
+    expect(await turn(workspaceId, "demo/api", true)).toBe("saved");
+    expect(await replaceSetting(db, "github-issues.v2:damaged", null, "{")).toBe(true);
+    await routes.start();
     expect(intake.instances()).toHaveLength(2);
     const send = async (key: string, body: unknown) => {
       const eventRequest = delivery(body, key);
@@ -606,13 +640,13 @@ test("routing pins the signing App, rejects changed installations and rechecks q
         .map((row) => row.externalId)
         .sort(),
     ).toEqual(["demo/api#7", "demo/tools#7"]);
-    expect(await routes.toggle(workspaceId, repository, false)).toBe(true);
+    expect(await turn(workspaceId, repository, false)).toBe("saved");
     expect((await send(secret, current)).status).toBe(503);
     second = true;
     await seed(db, (q) =>
       q.orm.insert(q.t.workspace).values({ id: "other", name: "Other", createdAt: 1 }),
     );
-    expect(await routes.toggle("other", "demo/api", true)).toBe(true);
+    expect(await turn("other", "demo/api", true)).toBe("saved");
     const another = await wireSources(db, { issueSources: [createFakeIssueSource()] });
     try {
       const silent = createGitHubIssueCalls({
@@ -633,7 +667,7 @@ test("routing pins the signing App, rejects changed installations and rechecks q
         silent,
         tracker,
       );
-      await ambiguous.start(async () => ({}));
+      await ambiguous.start();
       expect(another.intake.instances()).toHaveLength(0);
       const result = await ambiguous.receive(
         { installation: { id: 8 }, repository: { id: 56 } },
@@ -737,9 +771,10 @@ test("repositories connected before go on with the installed package, each on it
   const folder = tempHome();
   try {
     const before = await boot(githubIssuesTracker);
-    for (const name of names) expect(await before.routes.toggle("w", name, true)).toBe(true);
+    for (const name of names)
+      expect(await takeIssues(db, before.routes.rows, "w", name, true)).toBe("saved");
     expect(await db.run((q) => pluginInUseSteps(q, "issue-provider", "github-issues"))).toBe(true);
-    await before.routes.start(async () => ({}));
+    await before.routes.start();
     expect(await before.send(repository)).toBe(200);
     expect(before.starts).toHaveLength(1);
     await before.intake.stop();
@@ -757,9 +792,11 @@ test("repositories connected before go on with the installed package, each on it
     expect(plugins.repositoryTracker!.create).not.toBe(githubIssuesTracker.create);
     const after = await boot(plugins.repositoryTracker!);
     try {
-      await after.routes.start(async () => ({}));
+      await after.routes.start();
       expect(after.intake.instances()).toEqual(before.intake.instances());
-      expect(await after.routes.enabled("w")).toEqual(names);
+      expect(await after.routes.rows.list("w", names)).toEqual(
+        names.map((name) => ({ repository: name })),
+      );
       expect(await after.send(repository)).toBe(200);
       const { instance, owner } = before.starts[0]!;
       expect(owner).toEqual({ workspaceId: "w", userId: "u" });

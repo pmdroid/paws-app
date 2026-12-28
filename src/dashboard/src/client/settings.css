@@ -299,6 +299,11 @@
   background: none;
   color: var(--g9);
 }
+.settings-table th[scope="row"] p {
+  max-width: 44ch;
+  color: var(--g7);
+  white-space: normal;
+}
 .settings-table .settings-cell-end {
   text-align: end;
 }
