@@ -1,8 +1,7 @@
 import { TEST_AGENTS } from "./agent-facts";
 import { fixtureRepositoryConfig, useFixtureAgents } from "./fixture-agents";
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import { tempHome } from "./helpers";
 import { FakeClock } from "../src/core";
 import {
@@ -20,7 +19,7 @@ import {
   type WorkItemRecord,
 } from "../src/db";
 import { eq } from "drizzle-orm";
-import { runDir, type RunAgentOptions, type RunAgentResult } from "../src/acp";
+import type { RunAgentOptions, RunAgentResult } from "../src/acp";
 import { useMemorySettings } from "../src/config";
 import { createFakeTracker } from "../packages/plugin-linear/src/linear";
 import { Orchestrator, questionEffects } from "../src/loop";
@@ -57,12 +56,8 @@ type StoredProfile = {
   candidate?: unknown;
 };
 
-const storedProfile = async (db: Db, root: string, runId: string) => {
-  const row = await db.run((q) => getRunProfileSteps(q, runId));
-  if (row) return row as StoredProfile;
-  const file = join(runDir(root, runId), "agent-profile.json");
-  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as StoredProfile) : null;
-};
+const storedProfile = async (db: Db, runId: string) =>
+  (await db.run((q) => getRunProfileSteps(q, runId))) as StoredProfile | null;
 
 const setRun = (db: Db, id: string, status: string) =>
   seedRows(db, (q) => q.orm.update(q.t.run).set({ status }).where(eq(q.t.run.id, id)));
@@ -118,11 +113,12 @@ async function fixture(agents?: readonly string[]) {
     await bindFixtureRepository(db, queued.id);
     const { item, run } = await beginImplementRun(db, queued.id, 1000);
     await setItem(db, item.id, { state });
-    const file = join(runDir(root, run.id), "agent-profile.json");
-    mkdirSync(runDir(root, run.id), { recursive: true });
     const candidate = { session: "prior", model: "old", provider: "anthropic" };
-    if (snapshot) writeFileSync(file, JSON.stringify({ profiles: oldProfiles, candidate }));
-    return { item, run, file, candidate, stored: () => storedProfile(db, root, run.id) };
+    if (snapshot)
+      await db.run((q) =>
+        saveRunProfileSteps(q, run.id, { profiles: oldProfiles, candidate }, 1000),
+      );
+    return { item, run, candidate, stored: () => storedProfile(db, run.id) };
   };
   return { db, root, orchestrator, seed, calls, tracker, journal };
 }
@@ -162,7 +158,7 @@ test("a new run saves the named agents and asks nothing", async () => {
   };
   const run = await gate.ensureRun(await item());
   expect(await gate.checkRunProfiles(await item(), run.id)).toBe(true);
-  expect((await storedProfile(f.db, f.root, run.id))!.profiles).toEqual(oldProfiles);
+  expect((await storedProfile(f.db, run.id))!.profiles).toEqual(oldProfiles);
   expect(await findOpenQuestion(f.db, "acme-session")).toBeNull();
 });
 

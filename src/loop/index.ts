@@ -31,16 +31,7 @@ export { closeClosedIssueTasks, issueClosedResponse } from "./issue-closed";
 export { createRepositoryGit } from "./repository-git";
 export { listedRepository, repositoryGrant } from "./repositories";
 export { createLinearSessionProgress } from "./session-progress";
-export {
-  createEvidenceArtifactPublisher,
-  evidenceSectionUrl,
-  evidenceThoughts,
-  createLinearArtifactReader,
-  backfillLinearSnapshots,
-  importLinearUploadManifests,
-  unimportedLinearUploadManifests,
-  type LinearSnapshotBackfill,
-} from "./artifacts";
+export { createEvidenceArtifactPublisher, evidenceSectionUrl, evidenceThoughts } from "./artifacts";
 
 export { acceptCloseout, acceptGitHubDelivery, enqueueVerifiedMerge } from "./merge-jobs";
 export { itemCiJob } from "./item-ci";
@@ -77,7 +68,6 @@ export { HOST_DISK_FULL_THOUGHT } from "./disk-full";
 export { publishingCloseoutProgress } from "./closeout-progress";
 
 export { repositoryAtPath } from "./repository-location";
-export { backfillRunProfiles } from "./run-profile-backfill";
 export { reportIssueVmPhaseSteps } from "./issue-vm-progress";
 export { refreshCloseoutPolicySummary } from "./closeout-policy-summary";
 

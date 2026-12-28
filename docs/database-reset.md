@@ -21,4 +21,4 @@ Nothing in the old database is copied. Work items, questions, evidence, settings
 
 4. Delegate again any Linear issue that was in progress. Its open pull request stays on GitHub; close it or let the new run open its own.
 
-Secrets under `~/.paws/secrets` and the environment file are not in the database and stay as they were.
+The environment file is not in the database and stays as it was. Paws does not read the secret files that an earlier release left in `~/.paws/secrets`, except `.envelope-key`.

@@ -137,7 +137,6 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/skills`                     | Skill discovery, sources, bundles, hooks and updates                  |
 | `src/source-wiring`              | Issue source wiring: session mirror, intake, installs, Linear paths   |
 | `src/storage-cleanup`            | Startup sweep of old temporary files; the runner's legacy cleaner     |
-| `src/storage-backfill`           | Copying a host's Linear files into shared storage                     |
 | `src/storage-usage`              | Disk use per category under the Paws home, and stored snapshots       |
 | `src/network`                    | Direct networking, private addresses and preview URLs                 |
 | `src/telemetry`                  | OTLP export: settings, header secret and export status                |

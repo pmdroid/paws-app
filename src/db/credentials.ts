@@ -72,19 +72,6 @@ export function* writeSecretSteps(
   return written.version;
 }
 
-export function* copySecretRowsSteps(q: Q, rows: readonly SecretRow[], now: number) {
-  const { secret } = q.t;
-  if (rows.length === 0) return 0;
-  const copied = yield* q.all(
-    q.orm
-      .insert(secret)
-      .values(rows.map((row) => ({ ...row, updatedAt: now })))
-      .onConflictDoNothing()
-      .returning({ name: secret.name }),
-  );
-  return copied.length;
-}
-
 export function* replaceSecretSteps(
   q: Q,
   name: string,

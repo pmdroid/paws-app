@@ -10,7 +10,7 @@ function settingsPath(home: string, workspaceId: string) {
 }
 
 export function readCostSettings(home: string, workspaceId: string) {
-  const text = readSecretFile(settingsPath(home, workspaceId), false);
+  const text = readSecretFile(settingsPath(home, workspaceId));
   return settingsSchema.parse(text === null ? { enabled: false } : JSON.parse(text));
 }
 

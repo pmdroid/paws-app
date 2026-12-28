@@ -36,13 +36,14 @@ test("each credential has a data key and plaintext never reaches its file", () =
   }
 });
 
-test("legacy credentials migrate atomically and missing keys and tampering fail closed", () => {
+test("plain text, missing keys and tampering fail closed", () => {
   const dir = directory();
   const path = join(dir, "linear-oauth.json");
-  writeFileSync(path, "synthetic-legacy-credential");
-  expect(readSecretFile(path)).toBe("synthetic-legacy-credential");
+  writeSecretFile(path, "synthetic-credential");
   const original = readFileSync(path, "utf8");
-  expect(original).not.toContain("synthetic-legacy-credential");
+  const plain = join(dir, "slack-oauth.json");
+  writeFileSync(plain, "synthetic-plain-credential");
+  expect(() => readSecretFile(plain)).toThrow("Could not decrypt Paws credentials");
   const key = join(dir, ".envelope-key");
   renameSync(key, `${key}.saved`);
   expect(() => readSecretFile(path)).toThrow("Could not decrypt Paws credentials");
