@@ -1,4 +1,4 @@
-import { type SupportedAgent } from "../src/core";
+import { TEST_AGENTS } from "./agent-facts";
 import { afterAll, beforeAll, beforeEach, describe } from "bun:test";
 import { and, asc, eq, is, sql } from "drizzle-orm";
 import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
@@ -11,13 +11,12 @@ import {
   latestModelCatalogSteps,
   postgresDb,
   recordRunnerAccountCapability,
-  runnerAgentName,
   saveAgentModelCatalog,
   pgSchema,
   type Db,
   type Q,
 } from "../src/db";
-import { MINIMUM_RUNNER_VERSION, RUNNER_OPENCODE_MEMORY_PROTOCOL } from "../src/runner-protocol";
+import { MINIMUM_RUNNER_VERSION, RUNNER_MEMORY_ACCOUNT_PROTOCOL } from "../src/runner-protocol";
 import { rows, tempStore } from "./pglite";
 import { TEST_VMS } from "./vm-providers";
 
@@ -255,7 +254,7 @@ export async function bindFixtureAccounts(db: Db, runnerId?: string, agent?: str
       const account = await createAgentAccount(db, {
         ownerUserId: row.ownerUserId,
         workspaceId: row.workspaceId,
-        agent: row.agent as SupportedAgent,
+        agent: row.agent,
         now: row.now,
       });
       await seedCredential(db, account.id, row.agent, row.now);
@@ -320,7 +319,7 @@ export async function reportFixtureBindings(
     db,
     runnerId,
     {
-      protocol: RUNNER_OPENCODE_MEMORY_PROTOCOL,
+      protocol: RUNNER_MEMORY_ACCOUNT_PROTOCOL,
       bindings: (await listAgentBindings(db, workspaceId))
         .filter((b) => b.runnerId === runnerId && b.removedAt === null)
         .map((b) => ({ bindingId: b.id, agent: b.agent })),
@@ -391,8 +390,8 @@ export function blockIssues(db: Db, ...edges: (readonly [blocker: string, blocke
 
 /* Why: Work whose repository isn't known yet is placed with any installed agent. */
 export function withInstalledAgents(db: Db, ids = ["claude", "codex"]): Db {
-  return postgresDb(db.orm, undefined, TEST_VMS, undefined, () =>
-    ids.map((id) => ({ id, label: runnerAgentName(id), version: "1.0.0" })),
+  return postgresDb(db.orm, TEST_AGENTS, TEST_VMS, undefined, () =>
+    ids.map((id) => ({ id, label: TEST_AGENTS().get(id)?.label ?? id, version: "1.0.0" })),
   );
 }
 

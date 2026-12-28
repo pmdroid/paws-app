@@ -43,6 +43,7 @@ test("a connected issue VM shows the scheduler's wait and announces the agent on
           syncSteps(() => ({
             repository: REPOSITORY,
             agent: "claude",
+            agentLabel: "Claude",
             runners: runners[itemId]!(),
           })),
       });
@@ -160,6 +161,7 @@ for (const result of [null, "model unavailable"])
               (_, __, profile) =>
                 syncSteps(() => ({
                   agent: profile.agent,
+                  agentLabel: profile.agent,
                   repository: REPOSITORY,
                   runners: [
                     {

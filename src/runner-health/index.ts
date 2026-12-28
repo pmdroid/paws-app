@@ -1,4 +1,3 @@
-import { SUPPORTED_AGENTS, type SupportedAgent } from "../core";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import {
   emitJobReady,
@@ -15,6 +14,8 @@ import {
   insertHealthResultSteps,
   issueVmItemAgentsSteps,
   lockAgentAccountSteps,
+  ownAgent,
+  ownAgents,
   LOGIN_CHECK_KINDS,
   pendingHealthChecksSteps,
   recordAccountObservationSteps,
@@ -44,6 +45,7 @@ import {
   StoredRunnerCommandSchema,
   RUNNER_RESULT_BODY_LIMIT,
   RunnerHealthResultSchema,
+  RunnerAgentIdSchema,
   RunnerProfileSchema,
   runnerAccountEchoed,
   type RunnerHealthResult,
@@ -54,7 +56,7 @@ const requestSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("probe"), profile: RunnerProfileSchema }),
   z.strictObject({
     type: z.literal("login_check"),
-    agent: z.enum(SUPPORTED_AGENTS),
+    agent: RunnerAgentIdSchema,
   }),
 ]);
 type HealthRequest = z.infer<typeof requestSchema>;
@@ -65,7 +67,7 @@ type History = {
 };
 const RUNTIME_UNAVAILABLE = "The agent runtime is unavailable on this runner.";
 const STARTUP_FAILURE =
-  /error while loading shared libraries: [\w.+-]+\.so[\w.-]*: cannot open shared object file|Claude Code could not start: bubblewrap is required/i;
+  /error while loading shared libraries: [\w.+-]+\.so[\w.-]*: cannot open shared object file|\bcould not start: bubblewrap is required/i;
 
 function runtimeUnavailable(result: RunnerHealthResult) {
   const message = result.errorMessage ?? "";
@@ -81,7 +83,6 @@ const SIGN_IN_INTERVAL_MS = 5 * 60_000;
 const PASSED_CHECK_INTERVAL_MS = 30 * 60_000;
 const RECENT_USE_MS = 24 * 60 * 60_000;
 const RECENTLY_SEEN_MS = 60_000;
-const runnerAgents: readonly string[] = SUPPORTED_AGENTS;
 
 class NoSignedInAccountError extends Error {
   override readonly name = "NoSignedInAccountError";
@@ -147,7 +148,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
     q: Q,
     runnerId: string,
     at: number,
-  ): Steps<(agent: SupportedAgent) => History | undefined> {
+  ): Steps<(agent: string) => History | undefined> {
     const latest = new Map<string, History>();
     const rows = yield* healthCheckHistorySteps(q, runnerId, LOGIN_CHECK_KINDS, 256);
     for (const row of rows) {
@@ -155,7 +156,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
         id: string;
         type: string;
         runnerId: string;
-        agent: SupportedAgent;
+        agent: string;
         issuedAt: number;
       };
       if (value.type !== "login_check" || value.id !== row.id || value.runnerId !== runnerId)
@@ -178,7 +179,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
           };
       }
     }
-    return (agent: SupportedAgent) => latest.get(agent);
+    return (agent: string) => latest.get(agent);
   }
   function* accountSteps(
     q: Q,
@@ -186,7 +187,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
     agent: string,
     enabled: boolean,
   ) {
-    if (!runnerAgents.includes(agent)) return null;
+    if (!ownAgent(store, agent)) return null;
     const ranked: { accountId: string; bindingId: string; enabled: number; checkedAt: number }[] =
       [];
     for (const row of yield* runnerNamedBindingsSteps(q, runner.id, runner.workspaceId))
@@ -214,7 +215,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
   function* queueCheckSteps(
     q: Q,
     runner: { id: string; workspaceId: string },
-    agent: SupportedAgent,
+    agent: string,
     at: number,
   ) {
     if (!((yield* issueVmItemAgentsSteps(q, runner.id))?.has(agent) ?? true)) return false;
@@ -284,7 +285,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
               ]),
             );
             let pending = yield* pendingHealthChecksSteps(q, runner.id, at);
-            for (const agent of SUPPORTED_AGENTS) {
+            for (const agent of ownAgents(q)) {
               if (pending >= 4) return;
               if (!checkDue(last(agent), states.get(agent), at)) continue;
               if (yield* queueCheckSteps(q, runner, agent, at)) pending += 1;
@@ -297,7 +298,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
       }
       if (errors.length) throw errors[0];
     },
-    afterSignIn(runnerId: string, agent: SupportedAgent) {
+    afterSignIn(runnerId: string, agent: string) {
       return store.transaction(function* (q) {
         const at = now();
         const runner = yield* getRunnerSteps(q, runnerId);
@@ -320,13 +321,13 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
       signal: AbortSignal,
       pollMs = 1_000,
     ): Promise<boolean> {
-      if (!runnerAgents.includes(agent as SupportedAgent)) return false;
+      if (!ownAgent(store, agent)) return false;
       const since = now();
-      await api.afterSignIn(runnerId, agent as SupportedAgent);
+      await api.afterSignIn(runnerId, agent);
       for (let polls = 0; polls * pollMs <= 130_000; polls += 1) {
         signal.throwIfAborted();
         const entry = await store.run(function* (q) {
-          return (yield* historySteps(q, runnerId, now()))(agent as SupportedAgent);
+          return (yield* historySteps(q, runnerId, now()))(agent);
         });
         if (entry?.result && entry.result.receivedAt >= since) return entry.result.authenticated;
         if (!entry?.inFlight) return false;

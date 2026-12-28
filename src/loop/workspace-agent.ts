@@ -1,13 +1,18 @@
-import { isSupportedAgent } from "../core";
-import { isImplementer, type AgentProfile, type AgentProfiles } from "../config";
+import type { AgentProfile, AgentProfiles } from "../config";
+import { isOwnAgent } from "../plugins";
 import * as db from "../db";
 import { itemOwnerScopeSteps } from "../runner-placement";
 import { REPOSITORY_CONFIG_PATH, type RepositoryConfig } from "../repository-config";
 import { missingAgentAccountSteps } from "./item-reads";
 
 // Why: One line, so that it reads the same inside a sentence, a question and a note.
-const AGENTS_EXAMPLE =
-  "`{version: 1, agents: {implementer: {agent: claude}, reviewer: {agent: codex}}}`";
+function agentsExample(q: Pick<db.Q, "agentProviders">) {
+  const agents = [...(q.agentProviders?.() ?? [])];
+  const implementer = agents[0]?.[0] ?? "<agent>";
+  const reviewers = agents.flatMap(([id, { review }]) => (review ? [id] : []));
+  const reviewer = reviewers.find((id) => id !== implementer) ?? reviewers[0] ?? "<agent>";
+  return `\`{version: 1, agents: {implementer: {agent: ${implementer}}, reviewer: {agent: ${reviewer}}}}\``;
+}
 
 /* Why: The agent of the run is no longer installed, and these can continue in its place. */
 export type GoneAgent = { agent: string; installed: string[] };
@@ -32,7 +37,7 @@ export function* itemAgentSteps(q: db.Q, itemId: string): db.Steps<ItemAgent | n
       } | null)
     : null;
   const override =
-    recoveryAgent && isImplementer(recoveryAgent)
+    recoveryAgent && db.agentFacts(q, recoveryAgent)
       ? { agent: recoveryAgent, model: null }
       : snapshot?.sources?.implementer === "override"
         ? snapshot.profiles?.implementer
@@ -40,9 +45,7 @@ export function* itemAgentSteps(q: db.Q, itemId: string): db.Steps<ItemAgent | n
   const agent = override?.agent ?? snapshot?.profiles?.implementer?.agent;
   if (agent && !db.workspaceAgent(q, workspaceId, agent)) {
     const agents = q.workspaceAgents(workspaceId);
-    const installed = agents.flatMap(({ id, program }) =>
-      program !== null && isImplementer(id) ? id : [],
-    );
+    const installed = agents.flatMap(({ id, program }) => (program !== null ? id : []));
     return {
       reason: db.workspaceAgentProblem(q, workspaceId, agent),
       ...(installed.length && !agents.some(({ id }) => id === agent)
@@ -68,14 +71,17 @@ export function* itemAgentSteps(q: db.Q, itemId: string): db.Steps<ItemAgent | n
 }
 
 // Why: What a person has to add before code work can start, or the agents that the file names.
-export function repositoryAgents(file: RepositoryConfig): AgentProfiles | string {
+export function repositoryAgents(
+  q: Pick<db.Q, "agentProviders">,
+  file: RepositoryConfig,
+): AgentProfiles | string {
   if (file.missing)
-    return `\`${REPOSITORY_CONFIG_PATH}\` is not committed on the branch that work starts from. Paws takes its agents from this file. Add it, for example with ${AGENTS_EXAMPLE}.`;
+    return `\`${REPOSITORY_CONFIG_PATH}\` is not committed on the branch that work starts from. Paws takes its agents from this file. Add it, for example with ${agentsExample(q)}.`;
   if (file.error) return file.error;
   const { implementer, reviewer } = file.agents ?? {};
   if (implementer && reviewer) return { implementer, reviewer };
   const missing = implementer ? "reviewer" : reviewer ? "implementer" : "agents";
-  return `\`${REPOSITORY_CONFIG_PATH}\` names no ${missing}. Name an implementer and a reviewer, for example ${AGENTS_EXAMPLE}.`;
+  return `\`${REPOSITORY_CONFIG_PATH}\` names no ${missing}. Name an implementer and a reviewer, for example ${agentsExample(q)}.`;
 }
 
 type FileUse = { profile: AgentProfile; role: keyof AgentProfiles; preset?: string };
@@ -99,13 +105,15 @@ function* agentUsesProblemSteps(
   for (const { profile, role, preset } of uses) {
     const { agent, provider } = profile;
     const use = `the ${role}${preset === undefined ? "" : ` of preset ${preset}`}`;
-    const name = db.runnerAgentName(agent);
+    const name = db.agentLabel(q, agent);
     if (!db.workspaceAgent(q, workspaceId, agent)) {
       const problem = q.workspaceAgents(workspaceId).some(({ id }) => id === agent)
         ? "can't start with its current plugin settings"
         : "isn't installed";
       return `${file} names ${name} as ${use}, and that agent ${problem}. Add it under Plugins, or name another agent in the file.`;
     }
+    if (role === "reviewer" && db.agentFacts(q, agent)?.review === null)
+      return `${file} names ${name} as ${use}, and that agent can't review. Name another agent in the file.`;
     const required = payer.types[agent];
     if (provider === undefined && (payer.workspace || required === "api_key")) {
       const rule = payer.workspace
@@ -137,7 +145,7 @@ export function* repositoryAgentsProblemSteps(
   itemId: string,
   file: RepositoryConfig,
 ): db.Steps<string | null> {
-  const agents = repositoryAgents(file);
+  const agents = repositoryAgents(q, file);
   if (typeof agents === "string") return agents;
   const workspaceId = (yield* db.itemOwnerScopeRowSteps(q, itemId))?.workspaceId;
   if (!workspaceId) return null;
@@ -164,7 +172,7 @@ export function* itemProfilesSteps(
   options: { placing?: boolean } = {},
 ): db.Steps<ItemProfiles | string> {
   if (file) {
-    const profiles = repositoryAgents(file);
+    const profiles = repositoryAgents(q, file);
     if (typeof profiles === "string") return profiles;
     return (
       (yield* repositoryAgentsProblemSteps(q, itemId, file)) ?? { profiles, source: "repository" }
@@ -244,7 +252,7 @@ export function* agentUseSteps(
 }
 
 export function unverifiableModel(agent: string) {
-  return isSupportedAgent(agent)
+  return isOwnAgent(agent)
     ? null
     : `The runner cannot verify the model for ${agent} during independent review preparation.`;
 }

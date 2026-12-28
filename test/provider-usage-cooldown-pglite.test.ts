@@ -149,6 +149,7 @@ async function spentAccount() {
       version: 1,
       blob: JSON.stringify([{ path: ".claude/.credentials.json", data: "e30=" }]),
       now: NOW,
+      signInMethod: "setup-token",
     }),
   );
   const binding = await db.transaction((q) =>

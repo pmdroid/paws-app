@@ -3,15 +3,13 @@ export type { EnvSource, PawsEnv } from "./env";
 export {
   SETTINGS_CONVERSION,
   emptyConfigFile,
-  IMPLEMENTERS,
-  isImplementer,
   loadSettings,
   parseConfigToml,
   configFromSections,
   writeFindingsGroupingTime,
   writeMemberVmProviderOff,
 } from "./file";
-export type { ImplementerName, PawsConfigFile } from "./file";
+export type { PawsConfigFile } from "./file";
 export {
   readSettingSections,
   readSettingsDefaults,
@@ -83,13 +81,10 @@ export type { SettingSource } from "./env-settings";
 export {
   agentPresetsSchema,
   agentProfileSchema,
-  defaultAgentProfile,
   noteRetiredProfiles,
   presetNamed,
   profilesProblem,
-  reviewPath,
   sharesModel,
-  versionedModel,
 } from "./agents";
 export type { AgentPresets, AgentProfile, AgentProfiles } from "./agents";
 

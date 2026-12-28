@@ -1,5 +1,5 @@
 import type { RunnerAccountLimit } from "../core";
-import { isSupportedAgent, repositoryIdOf, type SupportedAgent } from "../core";
+import { repositoryIdOf } from "../core";
 import { itemWorkPlacementSteps } from "./session";
 import {
   previewRunnerPlacementSteps,
@@ -7,6 +7,8 @@ import {
   type PlacementPrecomputed,
 } from "./placement";
 import {
+  agentFacts,
+  agentLabel,
   agentAccountSignInMethodSteps,
   bindingAccountHealthSteps,
   agentAccountNameSteps,
@@ -79,7 +81,7 @@ export function accountRefusalCode(refusal: AccountRefusal): PlacementRefusalCod
 }
 type SignInRunner = Pick<EligibleRunner, "id">;
 type SignInInput = {
-  agent: SupportedAgent;
+  agent: string;
   provider: string | undefined;
   model: string | null | undefined;
   purpose: PlacementPurpose;
@@ -184,14 +186,17 @@ export function* modelRefusalSteps(
 ): Steps<AccountRefusal | null> {
   const version = yield* runnerAgentCurrentVersionSteps(q, runnerId, agent);
   // Why: Installed plugin programs have no built-in model probe. A named model still needs a catalog.
-  if (version && !model && !isSupportedAgent(agent) && q.agentProviders?.()?.has(agent))
-    return null;
+  if (version && !model && agentFacts(q, agent)?.own === false) return null;
   const catalog = yield* runnerModelCatalogSteps(q, runnerId, agent);
   if (version && catalog && catalog.agentVersion !== version)
     return yield* notProbedSteps(q, runnerId, agent);
   if (signInsForModel(q, agent, model).length) return null;
   if (!catalog && (model || version)) return yield* notProbedSteps(q, runnerId, agent);
-  if (model && catalog && !catalogModelId(model, catalog.entries))
+  if (
+    model &&
+    catalog &&
+    !catalogModelId(model, catalog.entries, agentFacts(q, agent)?.modelFamily)
+  )
     return { reason: modelUnofferedReason(agent, model), code: "model", models: catalog.models };
   return null;
 }
@@ -370,7 +375,7 @@ export function* accountLimitClearedSteps(
   if (!runner) return true;
   const fit = yield* resolveRunnerAccountSteps(q, runner, runner.workspaceId, {
     ...limit,
-    agent: limit.agent as SupportedAgent,
+    agent: limit.agent,
     provider: limit.provider,
     at: now,
   });
@@ -466,7 +471,7 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile) {
       continue;
     }
     const fit = yield* resolveRunnerAccountSteps(q, runner, scope.workspaceId, {
-      agent: input.agent as SupportedAgent,
+      agent: input.agent,
       provider: input.provider,
       model: input.model,
       purpose: "work",
@@ -535,7 +540,7 @@ export function* itemRunnerVerdictsOutcomeSteps(
         itemId: input.itemId,
         repository: input.repository,
         profile: {
-          agent: input.agent as SupportedAgent,
+          agent: input.agent,
           provider: input.provider,
           model: input.model,
         },
@@ -575,6 +580,7 @@ export function* itemRunnerVerdictsOutcomeSteps(
       repository &&
       ((yield* localRepositoryNamesSteps(q, [repository])).get(repository) ?? repository),
     agent: input.agent,
+    agentLabel: agentLabel(q, input.agent),
     model: input.model ?? null,
     runners,
     ...(sessionWaitRunnerId ? { sessionWaitRunnerId } : {}),

@@ -1,5 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { TEST_VMS } from "./vm-providers";
+import { TEST_AGENTS } from "./agent-facts";
 import { TEST_INFERENCE } from "./inference-catalogue";
 import { citext } from "@electric-sql/pglite/contrib/citext";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
@@ -431,7 +432,7 @@ export async function tempStore(
   const store = await acquirePglite();
   let released = false;
   return {
-    db: postgresDb(store, undefined, TEST_VMS, undefined, undefined, TEST_INFERENCE),
+    db: postgresDb(store, TEST_AGENTS, TEST_VMS, undefined, undefined, TEST_INFERENCE),
     async close() {
       if (released) return;
       released = true;
@@ -566,7 +567,7 @@ function openPool(base: string, name: string, max?: number): PooledPostgres {
     name,
     url: url.toString(),
     pg,
-    store: postgresDb(pg, undefined, TEST_VMS, undefined, undefined, TEST_INFERENCE),
+    store: postgresDb(pg, TEST_AGENTS, TEST_VMS, undefined, undefined, TEST_INFERENCE),
     max,
   };
 }
@@ -586,7 +587,7 @@ async function resetPooled(
   if (result.ok)
     return {
       ...pooled,
-      store: postgresDb(pooled.pg, undefined, TEST_VMS, undefined, undefined, TEST_INFERENCE),
+      store: postgresDb(pooled.pg, TEST_AGENTS, TEST_VMS, undefined, undefined, TEST_INFERENCE),
     };
   const name = pooled.name;
   await pooled.pg.$client.close().catch(() => {});
@@ -651,7 +652,7 @@ export async function pgliteServer(
   let released = false;
   return {
     url,
-    store: postgresDb(database, undefined, TEST_VMS, undefined, undefined, TEST_INFERENCE),
+    store: postgresDb(database, TEST_AGENTS, TEST_VMS, undefined, undefined, TEST_INFERENCE),
     async close() {
       if (released) return;
       released = true;

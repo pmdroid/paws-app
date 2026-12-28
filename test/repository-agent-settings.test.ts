@@ -7,17 +7,6 @@ test("a repository without an agents section has no repository reviewer", () => 
   expect(resolveRepositorySettings(file).agents).toEqual({ reviewer: null });
 });
 
-test("the removed agents.google_ai_plan names its new place, whatever its value", () => {
-  for (const value of ["true", "false", "no"])
-    expect(parseRepositoryConfig(`version: 1\nagents: { google_ai_plan: ${value} }`).error).toBe(
-      "`.agents/paws.yaml` is invalid: replace agents.google_ai_plan with plugins.agent-provider:opencode.googleAiPlan.",
-    );
-  const moved = parseRepositoryConfig(
-    "version: 1\nplugins: { agent-provider:opencode: { googleAiPlan: false } }",
-  );
-  expect(moved).toEqual({ vm: { packages: [] } });
-});
-
 const rule = (extra = "") =>
   `    - { name: config-only, preset: small, paths: ["**/*.yaml"], max_files: 3, max_lines: 40${extra} }`;
 

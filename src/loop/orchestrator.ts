@@ -311,10 +311,6 @@ import {
   mergeLaneKey,
   readMergeSettings,
   readQueueSettings,
-  reviewPath,
-  IMPLEMENTERS,
-  defaultAgentProfile,
-  isImplementer,
   resolveBriefTemplate,
   type AgentProfile,
   type AgentProfiles,
@@ -559,8 +555,7 @@ import {
   type RunnerSetupHold,
   holdForRunnerSetupSteps as storeRunnerSetupHoldSteps,
   markRunnerSetupNotifiedSteps,
-  pluginAgentLabel,
-  runnerAgentName,
+  agentFacts,
   runnerCapacityWait,
   type TaskMergeSettings,
   releaseStrandedQueuedRunsSteps,
@@ -1889,7 +1884,7 @@ export class Orchestrator {
     if (!item || count === 0) return false;
     const message = error instanceof Error ? error.message : String(error);
     const body =
-      unchangingErrorQuestion(error, item.key) ??
+      unchangingErrorQuestion(this.store, error, item.key) ??
       (count >= MERGE_FAILURE_ASK_AFTER
         ? `${item.key} can't merge: the merge attempt failed ${count} times in a row with the same error: ${message} Waiting won't change this. Fix it and choose ${RETRY_MERGE}, or reply with guidance to send the task back to its agent.`
         : null);
@@ -2193,7 +2188,7 @@ export class Orchestrator {
           message:
             readString(job.payload, "usageLimitAgent") === agent
               ? null
-              : usageLimitNotice(await agentLabel(this.store, agent), resetAt),
+              : usageLimitNotice(agentLabel(this.store, agent), resetAt),
           now: this.now(),
           usageLimitAgent: agent,
         });
@@ -2767,13 +2762,16 @@ export class Orchestrator {
   }
 
   private async askAboutUnchangingError(item: WorkItemRecord, error: unknown): Promise<boolean> {
-    if (!unchangingErrorQuestion(error, item.key)) return false;
+    if (!unchangingErrorQuestion(this.store, error, item.key)) return false;
     const owner = await this.store.run(function* (q) {
       const scope = yield* itemOwnerScopeSteps(q, item.id);
       if (scope)
         return (yield* workspaceMemberSteps(q, scope.workspaceId, scope.ownerUserId))?.name;
     });
-    return this.askUnchangingError(item, unchangingErrorQuestion(error, item.key, owner)!);
+    return this.askUnchangingError(
+      item,
+      unchangingErrorQuestion(this.store, error, item.key, owner)!,
+    );
   }
 
   private async askUnchangingError(
@@ -2806,7 +2804,7 @@ export class Orchestrator {
         return false;
       let alternate: string | undefined;
       if (profile && itemRunners) {
-        for (const agent of IMPLEMENTERS) {
+        for (const agent of q.agentProviders?.().keys() ?? []) {
           if (agent === profile.agent) continue;
           const use = yield* pickedAgentSteps(q, agent);
           const verdicts = runnerVerdictsOnly(yield* itemRunners(q, item.id, use, now));
@@ -2936,21 +2934,21 @@ export class Orchestrator {
         ? null
         : providerLabel(q, need.provider);
     if (need.reason === "no-agent-account" && need.workspace)
-      return `The workspace pays for this work and has no ${key ?? runnerAgentName(need.agent)} API key yet. Ask a workspace admin to add one. I'll start as soon as it's saved.`;
+      return `The workspace pays for this work and has no ${key ?? agentLabel(q, need.agent)} API key yet. Ask a workspace admin to add one. I'll start as soon as it's saved.`;
     if (need.reason === "no-agent-account") {
       const role = need.forReviews ? " for reviews" : "";
       return key
-        ? `${runnerAgentName(need.agent)} needs your ${key} API key${role}, and Paws has none yet. Add it in ${accounts}. I'll start as soon as it's saved.`
-        : `You haven't signed in to ${runnerAgentName(need.agent)}${role} in Paws yet. Sign in under ${accounts}. I'll start as soon as it's signed in.`;
+        ? `${agentLabel(q, need.agent)} needs your ${key} API key${role}, and Paws has none yet. Add it in ${accounts}. I'll start as soon as it's saved.`
+        : `You haven't signed in to ${agentLabel(q, need.agent)}${role} in Paws yet. Sign in under ${accounts}. I'll start as soon as it's signed in.`;
     }
     if (need.reason === "sign-in-expired") {
-      if (need.workspaceKey) return workspaceKeyWaitLine(key ?? runnerAgentName(need.agent));
+      if (need.workspaceKey) return workspaceKeyWaitLine(key ?? agentLabel(q, need.agent));
       return key
         ? `Your ${key} API key was rejected by ${key}. Save a new one in ${accounts}. I'll start as soon as it works.`
-        : `Your ${runnerAgentName(need.agent)} sign-in was rejected by the provider. Sign in again in ${accounts}. I'll start as soon as it works.`;
+        : `Your ${agentLabel(q, need.agent)} sign-in was rejected by the provider. Sign in again in ${accounts}. I'll start as soon as it works.`;
     }
     if (need.reason === "agent-not-signed-in")
-      return `Your runner ${need.runnerName} needs a healthy bound ${runnerAgentName(need.agent)} account${key ? ` with a ${key} API key` : ""}. Add or bind an account in Settings › Agent accounts; I'll start right after.`;
+      return `Your runner ${need.runnerName} needs a healthy bound ${agentLabel(q, need.agent)} account${key ? ` with a ${key} API key` : ""}. Add or bind an account in Settings › Agent accounts; I'll start right after.`;
     const scope = yield* itemOwnerScopeSteps(q, hold.itemId);
     const member = scope
       ? yield* workspaceMemberSteps(q, scope.workspaceId, scope.ownerUserId)
@@ -3234,7 +3232,10 @@ export class Orchestrator {
         fallback = await placeIssueVm(item);
       }
       if (fallback === false) return;
-      if (!fallback || ("runnerId" in fallback && unchangingErrorQuestion(error, item.key)))
+      if (
+        !fallback ||
+        ("runnerId" in fallback && unchangingErrorQuestion(this.store, error, item.key))
+      )
         throw error;
       await settleItemAwake(this.runnerWaitState(), itemId);
       if (!(await this.requeueForModel(item, job, issueVmWait))) throw error;
@@ -3883,7 +3884,8 @@ export class Orchestrator {
           await this.fail(item, FOREIGN_PULL_REASON, error.message);
           return;
         }
-        if (isGitHubWorkspaceFault(error) || unchangingErrorQuestion(error, item.key)) throw error;
+        if (isGitHubWorkspaceFault(error) || unchangingErrorQuestion(this.store, error, item.key))
+          throw error;
         if (
           repositoryRefusedIn(error) ||
           usageResetAt(error) !== null ||
@@ -4001,14 +4003,14 @@ export class Orchestrator {
       const finished = await this.store.run((q) => getWorkItemSteps(q, item.id));
       if (finished === null || finished.state === "cancelled" || finished.cancelRequested) return;
       if (executed.run.authRequired) {
-        const message = executed.run.errorMessage ?? "Claude login is missing.";
+        const message = executed.run.errorMessage ?? "The agent's sign-in is missing.";
         if (
           await this.retryAuthError(finished, run.id, profiles.implementer.agent, controller.signal)
         )
           throw new AgentServiceError(message);
         const body = signedOutQuestion(
           finished.key,
-          runnerAgentName(profiles.implementer.agent),
+          agentLabel(this.store, profiles.implementer.agent),
           message,
         );
         if (!(await this.askUnchangingError(finished, body)))
@@ -4304,7 +4306,7 @@ export class Orchestrator {
           await this.askPreparationHelp(current, rewrittenSummary(rewritten));
         } else if (
           this.preparationFailures.has(error as object) &&
-          !unchangingErrorQuestion(error, current.key)
+          !unchangingErrorQuestion(this.store, error, current.key)
         ) {
           deferred = true;
           capacityWaiting = capacityWaitIn(error) !== null;
@@ -5379,9 +5381,14 @@ export class Orchestrator {
     };
 
     const reviewerAgent = (await deps.profiles?.())?.reviewer?.agent;
+    const review = reviewerAgent ? agentFacts(this.store, reviewerAgent) : undefined;
     const reviewer =
-      reviewerAgent && reviewPath(reviewerAgent) === "ACP reviewer"
-        ? createAcpReviewer({ ...deps, postUpdate: this.updateHook(item) })
+      review?.review === "session"
+        ? createAcpReviewer({
+            ...deps,
+            reviewCommand: review.reviewCommand,
+            postUpdate: this.updateHook(item),
+          })
         : createReviewCommandReviewer({ ...deps, postUpdate: this.updateHook(item) });
     const recorded = createDbCloseoutProgress(
       this.store,
@@ -9474,7 +9481,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Promise<string | null> {
     const agents =
       itemId === null
-        ? repositoryAgents(file)
+        ? repositoryAgents(this.store, file)
         : await this.store.run((q) => repositoryAgentsProblemSteps(q, itemId, file));
     if (typeof agents === "string") return agents;
     try {
@@ -9937,7 +9944,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       }
       profiles = selection.profiles;
     }
-    if (recoveryAgent && isImplementer(recoveryAgent))
+    if (recoveryAgent && agentFacts(q, recoveryAgent))
       profiles.implementer = yield* this.pickedAgentSteps(q, item.id, recoveryAgent, entry?.file);
     const resolved = yield* applyModelAnswersSteps(q, item.id, profiles);
     const blocked = yield* itemPluginProfilesWaitSteps(q, item.id, resolved);
@@ -10109,7 +10116,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           }
         : selected;
     const recoveryAgent = readString(payload, "recoveryAgent");
-    const switched = recoveryAgent !== null && isImplementer(recoveryAgent);
+    const switched = recoveryAgent !== null && !!agentFacts(this.store, recoveryAgent);
     if (switched) {
       selection.profiles = {
         ...selection.profiles,
@@ -10319,7 +10326,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             [];
           const effective = (entry: AgentProfile) => {
             if (needsProviderRoute(q, entry)) return entry;
-            const known = resolveProfileModel(entry, catalogs, "reviewer");
+            const known = resolveProfileModel(q, entry, catalogs, "reviewer");
             return { ...known, model: known.model ?? catalogDefaultModel(entry.agent, catalogs) };
           };
           const sides = [
@@ -10400,7 +10407,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private askGoneAgent(item: WorkItemRecord, { agent, installed }: GoneAgent) {
     return this.askUnchangingError(
       item,
-      `${runnerAgentName(agent)} is no longer installed. Which agent should continue in a fresh session?`,
+      `${agentLabel(this.store, agent)} is no longer installed. Which agent should continue in a fresh session?`,
       GONE_AGENT_REASON,
       [...installed, UNCHANGING_ERROR_RETRY, UNCHANGING_ERROR_STOP],
     );
@@ -12145,7 +12152,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       // Why: A provider's model is named exactly in the file. The catalogs list the agent's own models.
       const resolved = needsProviderRoute(q, profile)
         ? profile
-        : resolveProfileModel(profile, catalogs, role, saved);
+        : resolveProfileModel(q, profile, catalogs, role, saved);
       profiles[role] = resolved;
       if (profile.model !== null && resolved.model !== profile.model)
         requestedModels[role] = profile.model;
@@ -12239,7 +12246,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         snapshot?.reviewerNamedAt,
       );
       const [agent, model] = (answer ?? "").split(" ") as [AgentProfile["agent"], string?];
-      if (model && isImplementer(agent)) {
+      if (model && agentFacts(q, agent)) {
         const same = agent === profiles.reviewer.agent ? profiles.reviewer : {};
         profiles.reviewer = { ...same, agent, model };
       }
@@ -12275,7 +12282,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const itemId = (yield* getRunSteps(q, runId))?.itemId;
       return (itemId && modelCatalogs ? yield* modelCatalogs(q, itemId) : null) ?? [];
     });
-    const reviewer = resolveProfileModel(saved.profiles.reviewer, catalogs, "reviewer");
+    const reviewer = resolveProfileModel(this.store, saved.profiles.reviewer, catalogs, "reviewer");
     const profiles = { ...saved.profiles, reviewer };
     if (Bun.deepEquals(profiles, saved.profiles)) return saved.profiles;
     await this.saveProfileSnapshot(runId, { ...saved, profiles });
@@ -13500,7 +13507,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const launched = this.options.launch?.(input) ?? {};
     if (launched.command) return launched;
     try {
-      const adapter = resolveAdapter((input.profile ?? defaultAgentProfile(input.role)).agent);
+      if (!input.profile) throw new Error("This turn names no agent.");
+      const adapter = resolveAdapter(input.profile.agent);
       return { ...launched, command: adapter.command, args: launched.args ?? adapter.args };
     } catch (caughtError17) {
       journalCaught(
@@ -13721,6 +13729,7 @@ type ProfileSelection = {
 };
 
 function resolveProfileModel(
+  q: Pick<Q, "agentProviders">,
   profile: AgentProfile,
   catalogs: readonly ProfileModelCatalog[],
   role: keyof AgentProfiles,
@@ -13728,7 +13737,7 @@ function resolveProfileModel(
 ): AgentProfile {
   if (profile.model === null) {
     if (role !== "reviewer") return profile;
-    const model = defaultModel(profile.agent, catalogs);
+    const model = defaultModel(q, profile.agent, catalogs);
     return model ? { ...profile, model } : profile;
   }
   const saved = snapshot?.profiles[role];
@@ -13739,14 +13748,17 @@ function resolveProfileModel(
   )
     return { ...profile, model: saved.model };
   const ids = catalogs.find(({ agent }) => agent === profile.agent)?.models.map(({ id }) => id);
-  return ids ? { ...profile, model: resolveModelFamily(profile.model, ids) } : profile;
+  if (!ids) return profile;
+  const modelFamily = agentFacts(q, profile.agent)?.modelFamily;
+  return { ...profile, model: resolveModelFamily(profile.model, ids, modelFamily) };
 }
 
 function defaultModel(
+  q: Pick<Q, "agentProviders">,
   agent: AgentProfile["agent"],
   catalogs: readonly ProfileModelCatalog[],
 ): string | null {
-  if (reviewPath(agent) !== "review command") return null;
+  if (agentFacts(q, agent)?.review !== "command") return null;
   return catalogDefaultModel(agent, catalogs);
 }
 
@@ -13899,9 +13911,7 @@ function* usageLimitSwitchSteps(
   now: number,
 ): Steps<void> {
   if (!sessionId) return;
-  const name =
-    pluginAgentLabel(q, next.agent) ??
-    `${next.agent.charAt(0).toUpperCase()}${next.agent.slice(1)}`;
+  const name = agentLabel(q, next.agent);
   yield* enqueueOutboxOnceSteps(q, {
     target: OUTBOX_ACTIVITY.target,
     op: OUTBOX_ACTIVITY.op,
@@ -13911,7 +13921,7 @@ function* usageLimitSwitchSteps(
       sessionId,
       itemId,
       kind: "thought",
-      body: `${usageLimitLine(cooled.agent, cooled.until, pluginAgentLabel(q, cooled.agent))}; continuing with ${name}${next.model ? ` ${next.model}` : ""}.`,
+      body: `${usageLimitLine(agentLabel(q, cooled.agent), cooled.until)}; continuing with ${name}${next.model ? ` ${next.model}` : ""}.`,
     },
     now,
   });

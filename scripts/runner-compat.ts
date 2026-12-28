@@ -356,6 +356,7 @@ export async function checkRunnerCompatibility(options: {
           version,
           blob: JSON.stringify(files),
           now,
+          signInMethod: "device",
         }),
       );
     assert.equal(written, "written", "The fixture sign-in was not stored.");

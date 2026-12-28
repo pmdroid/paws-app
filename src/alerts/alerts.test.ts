@@ -27,6 +27,7 @@ test.each([
       accounts: [
         {
           agent: "claude",
+          agentLabel: "Claude",
           accountId: "account",
           label: "Team",
           resetsAt: Date.UTC(2026, 10, 29, 3, 30),

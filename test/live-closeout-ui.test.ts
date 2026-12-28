@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,7 +20,6 @@ import {
   upsertCloseoutStep,
   type CloseoutProgressIdentity,
   type CloseoutStepWrite,
-  openPawsStore,
   type Db,
 } from "../src/db";
 import { eq } from "drizzle-orm";
@@ -60,7 +60,7 @@ async function database(): Promise<Db> {
 }
 
 async function persisted(dir: string): Promise<{ db: Db; close(): Promise<void> }> {
-  const opened = await openPawsStore({ url: null, pgliteDir: dir });
+  const opened = await openStoreWithAgents({ url: null, pgliteDir: dir });
   return { db: opened.store, close: () => opened.close() };
 }
 

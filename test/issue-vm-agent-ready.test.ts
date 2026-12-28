@@ -1,3 +1,4 @@
+import { factsOf } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -67,7 +68,7 @@ async function world(agent: string = AGENT) {
     }));
   const db = postgresDb(
     opened.db.orm,
-    () => new Map([AGENT, "another-agent"].map((id) => [id, id])),
+    () => factsOf(...ids.map((id) => createFakeAgentProvider(id))),
     undefined,
     undefined,
     known,
@@ -229,7 +230,7 @@ test.each([
     seen.push([(await w.vm()).state, (await w.phase())?.detail]);
     if (poll === 3) await w.report([installed(w.target)]);
   });
-  expect(seen).toEqual(Array(3).fill(["creating", "Installing sample-agent 2.0.0"]));
+  expect(seen).toEqual(Array(3).fill(["creating", "Installing Sample agent 2.0.0"]));
   expect((await w.vm()).state).toBe("awake");
   expect(w.lines.filter((line) => line.startsWith("issue_vm_agent_ready"))).toEqual([
     expect.stringContaining("ms=6000"),
@@ -254,8 +255,8 @@ test("the runner of a VM that is being made gets the VM's own list, and none aft
   const { agentsSha256, state } = await w.vm();
   expect(createHash("sha256").update(lists[0]!).digest("hex")).toBe(agentsSha256!);
   expect([...reasons]).toEqual([
-    "Installing sample-agent 2.0.0",
-    "Could not install sample-agent 2.0.0, trying again: the registry didn't answer",
+    "Installing Sample agent 2.0.0",
+    "Could not install Sample agent 2.0.0, trying again: the registry didn't answer",
     null,
   ]);
   expect(state).toBe("awake");
@@ -270,7 +271,7 @@ test("an agent that can't be installed fails the VM at its start limit with the 
     seen.add((await w.phase())?.detail);
     seen.add(await w.place());
   });
-  const reason = "ould not install sample-agent 2.0.0, trying again: the registry didn't answer";
+  const reason = "ould not install Sample agent 2.0.0, trying again: the registry didn't answer";
   expect([...seen]).toEqual([`C${reason}`, `Waiting for its issue VM: c${reason}`]);
   expect(w.clock.t - NOW).toBeLessThanOrEqual(15 * 60_000);
   expect(await w.vm()).toMatchObject({

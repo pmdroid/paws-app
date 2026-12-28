@@ -78,7 +78,9 @@ test("an empty local Paws says that work needs a repository, and what is missing
 }, 60_000);
 
 test("a draft saved before an agent is signed in survives a restart and starts afterwards", async () => {
-  const env = localEnv(await migratedHome());
+  const home = await migratedHome();
+  await withHomeStore(home, (db) => installPackagedPlugin(db, "codex"));
+  const env = localEnv(home);
   const first = await started(env);
   await connectRepository(first.store, first.session.workspaceId);
   const saved = await first.send("/api/work/proposals", work);

@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import type { HookAgent, HookEvent, WorkspaceHook } from "../core";
+import type { HookEvent, WorkspaceHook } from "../core";
 import { type Q, type Db } from "./db";
 
 export function* listHooksSteps(q: Q) {
@@ -13,7 +13,7 @@ export function* listHooksSteps(q: Q) {
     matcher: row.matcher,
     command: row.command,
     timeoutSeconds: row.timeoutSeconds,
-    agents: row.agents as HookAgent[],
+    agents: row.agents as string[],
     skill: row.skill,
   }));
 }

@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { cpSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,7 +9,6 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import {
   bindAgentAccount,
   createAgentAccount,
-  openPawsStore,
   PG_MIGRATIONS_FOLDER,
   pgSchema,
   postgresDb,
@@ -170,7 +170,7 @@ test("the backfill adds policy rows for live bindings and keeps existing rows", 
     await sqlRun(old, statement);
   await client.close();
 
-  const migrated = await openPawsStore({ url: null, pgliteDir: dir });
+  const migrated = await openStoreWithAgents({ url: null, pgliteDir: dir });
   try {
     expect(await policies(migrated.store)).toEqual([
       { runner_id: "live", agent: "claude", virtual_finish: 0 },

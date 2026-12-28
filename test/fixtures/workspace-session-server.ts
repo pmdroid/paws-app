@@ -1,7 +1,7 @@
-import { openPawsStore } from "../../src/db";
+import { openStoreWithAgents } from "../agent-facts";
 import { requestWorkspaceSession } from "../../src/workspace";
 
-const opened = await openPawsStore({ url: null, pgliteDir: process.argv[2]! });
+const opened = await openStoreWithAgents({ url: null, pgliteDir: process.argv[2]! });
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,

@@ -1,3 +1,4 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { createSignInFacts } from "../src/agent-auth";
 import { createFakeAgentProvider } from "../src/plugins";
@@ -90,14 +91,14 @@ describePglite((connect) => {
     const { db } = handle;
     await accounts(db);
     await db.transaction((q) => resumeAccountCredentialSteps(q, "A", NOW));
-    expect(await db.run((q) => readSettingSteps(q, "opencode-sign-in:A"))).toBe(String(NOW));
+    expect(await db.run((q) => readSettingSteps(q, "agent-sign-in:A"))).toBe(String(NOW));
   });
   test("a saved token refuses a retry date left by an older refresh", async () => {
     const handle = await connect();
     open.push(handle);
     const db = postgresDb(
       handle.db.orm,
-      undefined,
+      TEST_AGENTS,
       undefined,
       createSignInFacts(() => undefined),
     );

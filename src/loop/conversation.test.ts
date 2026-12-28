@@ -97,6 +97,7 @@ test("executor and a later turn share the durable ACP conversation through real 
       env: { PATH: process.env.PATH!, HOME: root },
     });
     const implemented = await executeItem({
+      profile: { agent: "claude", model: null },
       owner: "acme",
       repo: "widgets",
       remoteUrl: source,
@@ -111,6 +112,7 @@ test("executor and a later turn share the durable ACP conversation through real 
     expect(implemented.run.stopReason).toBe("end_turn");
     const head = git("-C", implemented.worktreePath, "rev-parse", "HEAD");
     const fixed = await runner({
+      profile: { agent: "claude", model: null },
       role: "implementer",
       itemId: "ENG-1",
       runId: "fix",
@@ -145,6 +147,7 @@ test("a failed pending snapshot cannot start an ACP process", async () => {
     const runner = await durableConversation(db, "missing-item");
     await expect(
       runner({
+        profile: { agent: "claude", model: null },
         role: "implementer",
         itemId: "missing-item",
         runId: "missing-run",
@@ -200,6 +203,7 @@ test("a concurrent prompt rejects without replacing the active transcript snapsh
       worktreePath: root,
       pawsRoot: root,
       home: root,
+      profile: { agent: "claude", model: null },
       prompt: "FIRST_REQUEST",
       command: process.execPath,
       args: [
@@ -220,9 +224,13 @@ test("a concurrent prompt rejects without replacing the active transcript snapsh
     await started;
     const active = await getConversation(db, "item");
     expect(active.transcript).toContain("/first/acp.jsonl");
-    await expect(runner({ ...options, runId: "second", prompt: "SECOND_REQUEST" })).rejects.toThrow(
-      "ACP prompt already running",
-    );
+    await expect(
+      runner({
+        ...options,
+        runId: "second",
+        prompt: "SECOND_REQUEST",
+      }),
+    ).rejects.toThrow("ACP prompt already running");
     expect(await getConversation(db, "item")).toEqual(active);
     controller.abort(FOLLOW_UP_INTERRUPTION);
     await running;

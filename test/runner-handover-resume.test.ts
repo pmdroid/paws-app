@@ -993,6 +993,7 @@ test("a checks command after a handover waits for a busy runner's slot and recor
   const checks = (signal: AbortSignal) =>
     context.backend
       .forItem(record.id)({
+        profile: { agent: "claude", model: null },
         role: "implementer",
         itemId: `display-${record.id}`,
         runId: checksRunId,
@@ -1048,6 +1049,7 @@ async function sizedChecks(
   const checks = () =>
     context.backend
       .forItem(record.id)({
+        profile: { agent: "claude", model: null },
         role: "implementer",
         itemId: `display-${record.id}`,
         runId: `checks-command-${record.id}-sized`,

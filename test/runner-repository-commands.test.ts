@@ -1,10 +1,10 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { runnerAgentRules } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   bindWorkItemRepository,
   insertQueuedItem,
-  openPawsStore,
   putWorkspaceUser,
   syncWorkspaceMember,
   type Db,
@@ -370,7 +370,7 @@ test("a runner rebase resolves with the runner's result, and as failed on a time
 
 test("a rebase whose result arrives on another instance resolves within a second", async () => {
   const server = await pgliteServer();
-  const other = await openPawsStore({ url: server.url, pgliteDir: "" });
+  const other = await openStoreWithAgents({ url: server.url, pgliteDir: "" });
   const stop = new AbortController();
   let rebased: Promise<unknown> = Promise.resolve();
   try {

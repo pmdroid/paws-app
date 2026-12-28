@@ -1,10 +1,11 @@
+import { openStoreWithAgents } from "../agent-facts";
 import assert from "node:assert/strict";
 import { S3Client } from "bun";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { pawsPaths } from "../../src/config";
 import { migratedHome } from "../helpers";
-import { openPawsStore, secretRowsSteps } from "../../src/db";
+import { secretRowsSteps } from "../../src/db";
 import { startPaws } from "../../src/index";
 import { createFakeRunnerTranscriptObjects } from "../../src/runner-transcripts";
 import { probeRunnerTranscripts } from "./runner-transcripts";
@@ -68,7 +69,7 @@ export async function probeRunnerTranscriptStorage(root: string, observe: Observ
   assert.equal(created.output.trim(), "Runner transcript storage configured.");
   const path = join(home, "secrets", "runner-transcript-storage.json");
   assert(!existsSync(path));
-  const database = await openPawsStore({ url: null, pgliteDir: pawsPaths(home).pgliteDir });
+  const database = await openStoreWithAgents({ url: null, pgliteDir: pawsPaths(home).pgliteDir });
   const rows = await database.store.run(secretRowsSteps).finally(() => database.close());
   const row = rows.find((entry) => entry.name === "runner-transcript-storage.json");
   assert(row?.ciphertext.startsWith("paws-envelope-v1\n"));

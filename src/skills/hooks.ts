@@ -111,7 +111,8 @@ function offer(
           ...mapped,
           command,
           timeoutSeconds,
-          agents: ["claude"],
+          // Why: The agents are chosen later, and this checks only the hook itself.
+          agents: ["any"],
           skill: null,
         });
   if (reason !== null || typeof mapped === "string")

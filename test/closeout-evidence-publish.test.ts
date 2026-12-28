@@ -76,6 +76,7 @@ async function setup() {
       const trace = join(home, `trace-${sequence}.json`);
       writeFileSync(script, JSON.stringify({ steps: [...steps, { type: "end" }] }));
       await runAgent({
+        profile: { agent: "claude", model: null },
         role: "implementer",
         itemId: "item",
         runId: `run-${sequence}`,

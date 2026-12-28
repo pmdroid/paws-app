@@ -1,9 +1,11 @@
+/* Why: Says that "opus" is a family and this model is its version 4.6, written [4, 6]. */
+export type ModelFamily = Readonly<{ family: string; version: readonly number[] }>;
+
 const plainName = (model: string) =>
   model
     .trim()
     .toLowerCase()
     .replace(/^.*\//, "")
-    .replace(/^claude-/, "")
     .replace(/\[1m\]$/, "")
     .replace(/:[a-z][a-z0-9-]*$/, "")
     .replaceAll(/[.:]/g, "-")
@@ -13,9 +15,10 @@ const plainName = (model: string) =>
 /* Invariant: When it can't tell, it says "same", so a review never counts as independent by mistake. */
 export function sameModel(a: string, b: string) {
   const [first, second] = [plainName(a), plainName(b)];
-  // Why: "opus" and "gemini-flash-latest" name no version, so they may be claude-opus-4.6 and gemini-2.5-flash.
+  // Why: A name without a version may be any version of that family, and one agent may leave out the maker's name.
   const covers = (short: string, long: string) => {
     const parts = long.split("-");
+    if (long.endsWith(`-${short}`)) return true;
     return !/\d/.test(short) && short.split("-").every((part) => parts.includes(part));
   };
   return first === second || covers(first, second) || covers(second, first);

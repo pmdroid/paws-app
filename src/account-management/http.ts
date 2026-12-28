@@ -1,9 +1,9 @@
-import { isSupportedAgent, SUPPORTED_AGENTS } from "../core";
 import { z } from "zod";
 import {
   AgentAccountError,
   workspacePluginSwitchesSteps,
-  runnerAgentName,
+  agentFacts,
+  agentLabel,
   type AgentAccountOverview,
   agentAccountRouteSteps,
   agentCredentialCiphertextSteps,
@@ -25,10 +25,9 @@ import {
 import { journal, journalCaught } from "../journal";
 import { readAgentCredentialSteps, writeAgentCredentialSteps } from "../credentials";
 import { RunnerAgentIdSchema, type RunnerAgentSignIn } from "../runner-protocol";
-import { agentSignIn, type AgentProvider, type InferenceProvider } from "../plugins";
+import { agentSignIn, isOwnAgent, type AgentProvider, type InferenceProvider } from "../plugins";
 import {
   browserSignIns,
-  legacySignInMethod,
   guardedProvider,
   runnerAgentSignInRefusal,
   BrowserSignInError,
@@ -46,15 +45,13 @@ const CENTRAL =
 const PROVIDER_KEY =
   /^\/api\/runners\/agent-accounts(\/workspace)?\/provider-keys\/([a-z][a-z0-9-]{0,63})$/;
 
-const builtins = z.enum(SUPPORTED_AGENTS);
 const TokenHealth = z.object({
   health: z.enum(["healthy", "expiring"]),
   expiresAt: z.int().nonnegative(),
 });
-const Agent = z.union([builtins, RunnerAgentIdSchema.refine((id) => !isSupportedAgent(id))]);
 const PLUGIN_ACTIONS = new Set(["credential", "device", "enabled", "token"]);
 type PluginSignIns = { signIn?: "device" | "token" };
-const Create = z.strictObject({ agent: Agent });
+const Create = z.strictObject({ agent: RunnerAgentIdSchema });
 const ExtraUsage = z.strictObject({ extraUsage: z.boolean() });
 const Enabled = z.strictObject({ enabled: z.boolean() });
 
@@ -96,11 +93,11 @@ export function createAccountManagement(
   const keyHost = { ...options, agents: options.agents ?? (() => providers) };
   const own = (id: string) => providers.find(({ definition }) => definition.name === id);
   const resolve = (id: string) => {
-    const plugin = isSupportedAgent(id) ? undefined : options.plugins?.(id);
+    const plugin = isOwnAgent(id) ? undefined : options.plugins?.(id);
     const provider = plugin ? guardedProvider(plugin) : own(id);
     if (!provider)
       throw new PluginSignInError(
-        `The plugin for ${runnerAgentName(id)} isn't running. An admin can install it under Workspace › Plugins.`,
+        `The plugin for ${options.store ? agentLabel(options.store, id) : id} isn't running. An admin can install it under Workspace › Plugins.`,
       );
     return provider;
   };
@@ -134,15 +131,8 @@ export function createAccountManagement(
     const userId = principal.userId;
     const belongsToMember = (account: { ownerUserId: string | null }) =>
       account.ownerUserId === userId;
-    const agentName = (id: string) =>
-      isSupportedAgent(id)
-        ? Promise.resolve(resolve(id).label)
-        : store.run(function* (q) {
-            yield* [];
-            return q.agentProviders?.()?.get(id);
-          });
-    const requireInstalled = async (id: string) => {
-      const name = await agentName(id);
+    const requireInstalled = (id: string) => {
+      const name = agentFacts(store, id)?.label;
       if (name === undefined)
         throw new AgentAccountError("removed", "This agent's plugin is not installed.");
       return name;
@@ -172,8 +162,8 @@ export function createAccountManagement(
             "invalid",
             "This is an API key. Save or remove keys under Providers.",
           );
-        if (!isSupportedAgent(account.agent) && (action || method !== "DELETE")) {
-          await requireInstalled(account.agent);
+        if (!isOwnAgent(account.agent) && (action || method !== "DELETE")) {
+          requireInstalled(account.agent);
           if (action && !PLUGIN_ACTIONS.has(action))
             throw new AgentAccountError("removed", "This agent doesn't support that sign-in.");
         }
@@ -205,7 +195,7 @@ export function createAccountManagement(
               ...account,
               usage: { limits: [], observedAt: now(), unavailable: "Agent not installed" },
             });
-            const installed = () => isSupportedAgent(agent) || q.agentProviders?.()?.has(agent);
+            const installed = () => agentFacts(q, agent) !== undefined;
             if (!installed()) return unavailable();
             if (!account.credential || !options.secretsDir || !account.enabled) return account;
             const stored = yield* readAgentCredentialSteps(q, options.secretsDir, id, true);
@@ -228,16 +218,8 @@ export function createAccountManagement(
             } catch {
               return unavailable();
             }
-            const methods = provider.signIns;
-            const methodId =
-              live.signInMethod ??
-              (isSupportedAgent(agent)
-                ? legacySignInMethod(agent, files)
-                : methods.length === 1
-                  ? methods[0]?.id
-                  : undefined);
-            const signIn = methods.find((m) => m.id === methodId);
-            if (!signIn) return live.signInMethod ? unavailable() : account;
+            const signIn = provider.signIns.find((m) => m.id === live.signInMethod);
+            if (!signIn) return unavailable();
             if (live.auth !== "subscription") {
               yield* setAgentAccountAuthSteps(q, id, "subscription");
               if (!installed()) return unavailable();
@@ -247,7 +229,7 @@ export function createAccountManagement(
               if (
                 signIn.kind === "browser" &&
                 account.signIn?.id === signIn.id &&
-                isSupportedAgent(agent)
+                isOwnAgent(agent)
               ) {
                 const email = signIn.accountName?.(credential);
                 return email ? { ...account, email } : account;
@@ -267,12 +249,12 @@ export function createAccountManagement(
           const installed = q.agentProviders?.();
           const ids = new Set(
             [...(installed?.keys() ?? []), ...result.map((a) => a.agent)].filter(
-              (id) => !isSupportedAgent(id),
+              (id) => !isOwnAgent(id),
             ),
           );
           const plugins = Array.from(ids, (id) => ({
             id,
-            label: installed?.get(id) ?? runnerAgentName(id),
+            label: agentLabel(q, id),
             installed: installed?.has(id) ?? false,
             ...(installed?.has(id) ? pluginSignIns(id) : {}),
           }));
@@ -324,8 +306,8 @@ export function createAccountManagement(
       }
       if (!accountId && method === "POST") {
         const input = Create.parse(await request.json());
-        const name = await requireInstalled(input.agent);
-        if (!isSupportedAgent(input.agent)) {
+        const name = requireInstalled(input.agent);
+        if (!isOwnAgent(input.agent)) {
           const { signIn } = pluginSignIns(input.agent);
           if (!signIn)
             throw new AgentAccountError(

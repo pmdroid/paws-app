@@ -125,6 +125,7 @@ describePglite((connect) => {
           version: 1,
           blob: JSON.stringify(files(blob)),
           now: NOW,
+          signInMethod: "device",
         }),
       );
       if (central)

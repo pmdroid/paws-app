@@ -584,6 +584,7 @@ test("an older waiter whose last runner slot goes to earlier work does not hold 
     const runners = (itemId: string): ItemRunnerVerdicts => ({
       repository: "owner/repo",
       agent: "claude",
+      agentLabel: "Claude",
       runners: [
         itemId === "b"
           ? { id: open, name: "open", rejection: null, hostConfig: null }
@@ -649,6 +650,7 @@ test("a waiter whose runner fills during admission does not hold a newer item th
     const runners = (itemId: string): ItemRunnerVerdicts => ({
       repository: "owner/repo",
       agent: "claude",
+      agentLabel: "Claude",
       runners: [{ id: runnerOf[itemId] ?? third, name: itemId, rejection: null, hostConfig: null }],
     });
     expect(

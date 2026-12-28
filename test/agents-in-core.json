@@ -1,0 +1,11 @@
+{
+  "src/acp/artifacts.ts": 4,
+  "src/dashboard/src/client/mcp-connections-settings.ts": 2,
+  "src/helper-models/index.ts": 1,
+  "src/loop/automatic-risk-approval.ts": 3,
+  "src/plugins/index.ts": 14,
+  "src/plugins/shipped.ts": 13,
+  "src/runner-protocol/preview.ts": 4,
+  "src/runner-worker/secrets.ts": 3,
+  "src/storage-usage/scan.ts": 1
+}

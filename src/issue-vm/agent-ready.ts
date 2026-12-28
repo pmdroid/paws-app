@@ -1,9 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  agentLabel,
   agentListSteps,
   issueVmByIdSteps,
   lockIssueVmSteps,
-  runnerAgentLabel,
   runnerAgentReportSteps,
   type Db,
   type IssueVm,
@@ -27,7 +27,7 @@ export function* issueVmAgentSteps(
   const report = vm.runnerId
     ? yield* runnerAgentReportSteps(q, vm.runnerId, agent, program.id)
     : null;
-  const name = `${runnerAgentLabel(q, agent)} ${program.version}`;
+  const name = `${agentLabel(q, agent)} ${program.version}`;
   const error = report?.error ?? null;
   return {
     name,

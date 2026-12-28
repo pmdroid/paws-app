@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { cpSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,7 +9,6 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import {
   getWorkItemSteps,
   linearSessionForQuestionSteps,
-  openPawsStore,
   PG_MIGRATIONS_FOLDER,
   pgSchema,
   postgresDb,
@@ -176,7 +176,7 @@ test("migrating keeps Linear links, open questions and in-flight runs, and gives
   );
   await old.close();
 
-  const migrated = await openPawsStore({ url: null, pgliteDir: dir });
+  const migrated = await openStoreWithAgents({ url: null, pgliteDir: dir });
   try {
     const store = migrated.store;
     const running = (await store.run((q) => getWorkItemSteps(q, "running-item")))!;

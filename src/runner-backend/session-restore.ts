@@ -12,7 +12,8 @@ import {
   type Db,
   type Q,
   type Steps,
-  runnerAgentName,
+  agentFacts,
+  agentLabel,
 } from "../db";
 import type { RunnerCommand } from "../runner-protocol";
 
@@ -74,7 +75,7 @@ export function* planSessionRestoreSteps(
   )
     return { eligible: false, failure: "other_account" };
   if (
-    input.agent === "opencode" &&
+    agentFacts(q, input.agent)?.turnDatabase === true &&
     (yield* isIssueVmTargetSteps(q, input.targetRunnerId)) &&
     !(yield* currentVmSessionSteps(
       q,
@@ -142,10 +143,11 @@ export async function sessionMoveNotice(input: {
         ? `Moved from ${from} to ${to}.`
         : `Moved this run to ${to} because ${from} ${input.gone}.`;
   const { outcome } = input;
-  const session = input.agent === "opencode" ? "OpenCode session" : "session";
+  const agent = agentLabel(input.store, input.agent);
+  const database = agentFacts(input.store, input.agent)?.turnDatabase === true;
+  const session = database ? `${agent} session` : "session";
   if (outcome.restored)
-    return `${moved} Continuing the ${input.agent === "opencode" ? session : "agent's session"} from turn ${outcome.turn}.\n`;
-  const agent = runnerAgentName(input.agent);
+    return `${moved} Continuing the ${database ? session : "agent's session"} from turn ${outcome.turn}.\n`;
   const savedOn =
     outcome.versions && outcome.versions.saved !== outcome.versions.target
       ? await name(outcome.versions.savedOn)
@@ -156,10 +158,9 @@ export async function sessionMoveNotice(input: {
     not_installed: `${agent} isn't installed on ${to}`,
     download: "the saved session couldn't be downloaded",
     integrity: "the saved session didn't match its checksum",
-    unpack:
-      input.agent === "opencode"
-        ? "the runner could not safely import the session and preserved any existing child sessions"
-        : "the saved session held a file outside its session folder",
+    unpack: database
+      ? "the runner could not safely import the session and preserved any existing child sessions"
+      : "the saved session held a file outside its session folder",
     load: !outcome.versions
       ? "the saved session didn't load"
       : outcome.versions.saved !== outcome.versions.target

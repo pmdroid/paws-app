@@ -1,10 +1,8 @@
 import { and, asc, eq, inArray, isNotNull, isNull, ne, notInArray, sql } from "drizzle-orm";
-import type { HookEvent } from "../core";
+import { type HookEvent } from "../core";
+import { agentFacts } from "./agent-id";
 import { type Q, type Steps, type Db } from "./db";
 import { jsonText } from "./json-text";
-
-export const SKILL_AGENTS = ["claude", "codex"] as const;
-export type SkillAgent = (typeof SKILL_AGENTS)[number];
 
 export type SkillSource =
   | { kind: "npm"; package: string; subfolder?: string }
@@ -17,7 +15,7 @@ export type SkillPin = {
   version: string;
   sha256: string;
   sizeBytes: number;
-  agents: SkillAgent[];
+  agents: string[];
   createdAt: number;
   updatedAt: number;
   removedAt: number | null;
@@ -45,10 +43,10 @@ function* pinsSteps(q: Q, name?: string) {
   return rows.map((row): SkillPin => ({
     ...row,
     source: JSON.parse(row.source) as SkillSource,
-    // Why: Older skills can still name an agent that Paws no longer supports.
-    agents: (JSON.parse(row.agents) as string[]).filter((agent) =>
-      SKILL_AGENTS.some((id) => id === agent),
-    ) as SkillAgent[],
+    // Why: A skill keeps an agent whose plugin isn't installed now, but not one that no longer takes skills.
+    agents: (JSON.parse(row.agents) as string[]).filter(
+      (agent) => agentFacts(q, agent)?.skills !== false,
+    ),
   }));
 }
 
@@ -127,17 +125,12 @@ export function* repairSkillBundleSteps(
   );
 }
 
-export function* setSkillAgentsSteps(
-  q: Q,
-  name: string,
-  agents: readonly SkillAgent[],
-  now: number,
-) {
+export function* setSkillAgentsSteps(q: Q, name: string, agents: readonly string[], now: number) {
   const { agentSkill } = q.t;
   yield* q.exec(
     q.orm
       .update(agentSkill)
-      .set({ agents: agents, updatedAt: now })
+      .set({ agents, updatedAt: now })
       .where(and(eq(agentSkill.name, name), isNull(agentSkill.removedAt))),
   );
 }
@@ -385,9 +378,7 @@ export function* recordRunAgentSetupSteps(q: Q, input: AgentSetupInput) {
   const work = q.t.runnerWork;
   const pins = new Map(
     (yield* listSkillsSteps(q))
-      .filter(
-        (entry) => entry.removedAt === null && entry.agents.includes(input.agent as SkillAgent),
-      )
+      .filter((entry) => entry.removedAt === null && entry.agents.includes(input.agent))
       .map((entry) => [entry.name, entry]),
   );
   const skills = (yield* listRunnerSkillsSteps(q, input.runnerId))

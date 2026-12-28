@@ -1,3 +1,4 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { runnerAgentRules } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -67,18 +68,13 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
     expect(installed.ownAgents.map(({ program }) => program?.agent).toSorted()).toEqual([
       ...AGENTS,
     ]);
-    const db = postgresDb(
-      store.db.orm,
-      () => new Map(AGENTS.map((agent) => [agent, agent])),
-      undefined,
-      undefined,
-      () =>
-        installed.ownAgents.map((provider) => ({
-          id: provider.definition.name,
-          label: provider.label,
-          version: provider.definition.implementationVersion,
-          ...providerProgramPin(provider),
-        })),
+    const db = postgresDb(store.db.orm, TEST_AGENTS, undefined, undefined, () =>
+      installed.ownAgents.map((provider) => ({
+        id: provider.definition.name,
+        label: provider.label,
+        version: provider.definition.implementationVersion,
+        ...providerProgramPin(provider),
+      })),
     );
     const work = createRunnerWork({
       store: db,

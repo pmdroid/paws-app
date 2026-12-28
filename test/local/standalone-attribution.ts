@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "../agent-facts";
 import { runnerAgentRules } from "../../src/plugins";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -17,7 +18,6 @@ import {
   getItemRunCommitPolicy,
   getWorkItem,
   listJobs,
-  openPawsStore,
   revokeGitHubAttribution,
   saveGitHubAttribution,
   saveRunCommitPolicy,
@@ -33,7 +33,7 @@ export async function probeStandaloneAttribution(root: string) {
   const now = Date.now();
   const pgliteDir = join(root, "pglite");
   await copyMigratedPglite(pgliteDir);
-  let opened = await openPawsStore({ url: null, pgliteDir });
+  let opened = await openStoreWithAgents({ url: null, pgliteDir });
   const db = opened.store;
   const item = await startTestWork(db, testIssue("ENG-1"), [
     { owner: "acme", repo: "app", remoteUrl: "https://github.com/acme/app" },
@@ -117,7 +117,7 @@ export async function probeStandaloneAttribution(root: string) {
     );
     await saveRunCommitPolicy(db, run.id, policy);
     await opened.close();
-    opened = await openPawsStore({ url: null, pgliteDir });
+    opened = await openStoreWithAgents({ url: null, pgliteDir });
     assert.deepEqual(await getItemRunCommitPolicy(opened.store, item.id), policy);
     const envelope = runnerCommandEnvelope({
       id: "command",

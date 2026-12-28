@@ -1,3 +1,4 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { createSignInFacts } from "../src/agent-auth";
 import {
@@ -14,7 +15,7 @@ import {
 } from "../src/db";
 import { createRunnerPlacement } from "../src/runner-placement";
 import { createRunnerModelCatalog } from "../src/runner-models";
-import { RUNNER_OPENCODE_MEMORY_PROTOCOL } from "../src/runner-protocol";
+import { RUNNER_MEMORY_ACCOUNT_PROTOCOL } from "../src/runner-protocol";
 import type { AgentProvider } from "../src/plugins";
 import { GOOGLE_AI_PLAN_MODELS, ownAgent } from "./plugin-sources";
 import { tempStore } from "./pglite";
@@ -42,7 +43,7 @@ async function fixture({
 }: Fixture = {}) {
   const store = await tempStore();
   close = store.close;
-  const db = postgresDb(store.db.orm, undefined, undefined, createSignInFacts(agents));
+  const db = postgresDb(store.db.orm, TEST_AGENTS, undefined, createSignInFacts(agents));
   const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
   const runnerId = await pair("plan", 2, null);
   await signInFixtureRunner(db, runnerId, "opencode");
@@ -212,13 +213,11 @@ test("an issue VM runs OpenCode only when its runner keeps the OpenCode home in 
       { protocol, bindings: [{ bindingId: binding.id, agent: "opencode" }] },
       NOW,
     );
-  await report(RUNNER_OPENCODE_MEMORY_PROTOCOL - 1);
+  await report(RUNNER_MEMORY_ACCOUNT_PROTOCOL - 1);
   expect(await candidates(NOW)).toEqual({
     ids: [],
-    rejected: [
-      "other: The issue VM runner is too old for OpenCode: it can't keep OpenCode's sign-in in memory only",
-    ],
+    rejected: ["other: the issue VM keeps sign-ins on disk; its account homes are not on a tmpfs"],
   });
-  await report(RUNNER_OPENCODE_MEMORY_PROTOCOL);
+  await report(RUNNER_MEMORY_ACCOUNT_PROTOCOL);
   expect((await candidates(NOW)).ids).toEqual([runnerId]);
 });

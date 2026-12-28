@@ -1,10 +1,10 @@
+import { openStoreWithAgents } from "../agent-facts";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import { openPawsStore } from "../../src/db";
 import { createRunnerWork } from "../../src/runner-work";
 
 const [url, commandPath, barrier, at] = process.argv.slice(2);
-const { store, close } = await openPawsStore({ url: url!, pgliteDir: "" });
+const { store, close } = await openStoreWithAgents({ url: url!, pgliteDir: "" });
 try {
   const work = createRunnerWork({
     store,

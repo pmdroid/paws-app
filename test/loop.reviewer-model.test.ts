@@ -1,3 +1,4 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { askedQuestions, attachTestWork, type TestIssue } from "./start-work";
 import { useFixtureAgents } from "./fixture-agents";
 import { writeFileSync } from "node:fs";
@@ -78,7 +79,7 @@ for (const [name, setup] of cases)
     let installed = ["claude", "codex"];
     const agent = (id: string) => ({ id, label: id, version: "1.0.0", program: undefined });
     const db = setup.removed
-      ? postgresDb(stored.orm, undefined, undefined, undefined, () => installed.map(agent))
+      ? postgresDb(stored.orm, TEST_AGENTS, undefined, undefined, () => installed.map(agent))
       : stored;
     await withoutForeignKeys(db);
     const [jobs, outbox] = [new JobLoop(db, systemClock), new OutboxDispatcher(db, systemClock)];

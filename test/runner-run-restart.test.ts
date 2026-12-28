@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
@@ -18,7 +19,6 @@ import {
   insertQueuedItem,
   insertRun,
   listJobs,
-  openPawsStore,
   prepareShutdown,
   putWorkspaceUser,
   recordLinearInstallation,
@@ -64,7 +64,7 @@ async function fixture(
   const root = mkdtempSync(join(tmpdir(), "paws-run-restart-"));
   const path = join(root, "pglite");
   await copyMigratedPglite(path);
-  let store = await openPawsStore({ url: null, pgliteDir: path });
+  let store = await openStoreWithAgents({ url: null, pgliteDir: path });
   let db = store.store;
   const now = Date.now();
   const userId = await putWorkspaceUser(db, {
@@ -322,7 +322,7 @@ async function fixture(
       sim.paused = true;
       await beating;
       await store.close();
-      store = await openPawsStore({ url: null, pgliteDir: path });
+      store = await openStoreWithAgents({ url: null, pgliteDir: path });
       db = store.store;
       services = await open();
       sim.paused = false;

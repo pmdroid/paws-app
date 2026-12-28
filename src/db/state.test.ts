@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "../../test/agent-facts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,7 +28,6 @@ import {
   listJobs,
   listOutbox,
   markRun,
-  openPawsStore,
   prepareShutdown,
   recordItemBranchState,
   recordItemPullRequest,
@@ -618,13 +618,13 @@ describe("restart recovery", () => {
     const pgliteDir = join(mkdtempSync(join(tmpdir(), "paws-runtime-")), "pglite");
     await copyMigratedPglite(pgliteDir);
     const clock = new FakeClock(0);
-    const first = await openPawsStore({ url: null, pgliteDir });
+    const first = await openStoreWithAgents({ url: null, pgliteDir });
     await insertQueuedItem(first.store, { id: "eng-1", sessionKey: "ses", now: clock.now() });
     const { run } = await beginImplementRun(first.store, "eng-1", clock.now(), checkpoint);
     await saveRunResult(first.store, run.id, "Implemented and checked locally.", clock.now());
     await first.close();
 
-    const { store: second, close } = await openPawsStore({ url: null, pgliteDir });
+    const { store: second, close } = await openStoreWithAgents({ url: null, pgliteDir });
     closes.push(close);
     const recovery = await recoverOnStartup(second, clock.now());
     expect(await getWorkItem(second, "eng-1")).toMatchObject({

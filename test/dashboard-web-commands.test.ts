@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +16,6 @@ import {
   failJob,
   getWorkItem,
   insertQueuedItem,
-  openPawsStore,
   registerInstance,
   replaceWorkspaceRepositories,
   syncWorkspaceMember,
@@ -77,7 +77,7 @@ function setActive(db: Db, userId: string, active: number) {
 test("controls accepted on a web replica reach the owning worker once, even when the applying worker is replaced", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-web-controls-"));
   const server = await pgliteServer();
-  const opened = await openPawsStore({ url: server.url, pgliteDir: "" });
+  const opened = await openStoreWithAgents({ url: server.url, pgliteDir: "" });
   const fixture = await createExecutionControlsFixturePg(root, {
     queue: true,
     database: {

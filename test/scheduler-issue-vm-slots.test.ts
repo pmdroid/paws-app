@@ -33,6 +33,7 @@ test("an item admitted on its issue VM counts as a busy runner slot", async () =
         : {
             repository: "pmdroid/paws-app",
             agent: "claude",
+            agentLabel: "Claude",
             runners: [{ id: shared, name: "shared", rejection: null, hostConfig: null }],
           };
     const admitted = await dispatch(db, {
@@ -92,6 +93,7 @@ test.each(placements)("placement with $name", async ({ name, runner, items, admi
               ? {
                   repository: "pmdroid/paws-app",
                   agent: "claude",
+                  agentLabel: "Claude",
                   runners: [{ id: runnerId, name: "owner", rejection: null, hostConfig: null }],
                 }
               : null,
@@ -174,6 +176,7 @@ test("session grace and account limits do not overflow to issue VMs", async () =
               return {
                 repository: "pmdroid/paws-app",
                 agent: "claude",
+                agentLabel: "Claude",
                 sessionWaitRunnerId: runnerId,
                 runners: [{ id: runnerId, name: "owner", rejection: null, hostConfig: null }],
               };
@@ -181,6 +184,7 @@ test("session grace and account limits do not overflow to issue VMs", async () =
               return {
                 repository: "pmdroid/paws-app",
                 agent: "claude",
+                agentLabel: "Claude",
                 runners: [
                   {
                     id: runnerId,
@@ -194,6 +198,7 @@ test("session grace and account limits do not overflow to issue VMs", async () =
             return {
               repository: "pmdroid/paws-app",
               agent: "claude",
+              agentLabel: "Claude",
               runners: [{ id: runnerId, name: "owner", rejection: null, hostConfig: null }],
             };
           }),
@@ -253,11 +258,17 @@ test("read-only setup pre-pass and overlap holds do not eagerly create issue VMs
             ? {
                 repository: "pmdroid/paws-app",
                 agent: "claude",
+                agentLabel: "Claude",
                 runners: [
                   { id: runnerId, name: "other-runner", rejection: null, hostConfig: null },
                 ],
               }
-            : { repository: "pmdroid/paws-app", agent: "claude", runners: [] },
+            : {
+                repository: "pmdroid/paws-app",
+                agent: "claude",
+                agentLabel: "Claude",
+                runners: [],
+              },
         ),
       issueVm: (q, itemId, opts) =>
         issueVmPlacementSteps(q, {
@@ -366,6 +377,7 @@ test.each(refusals)("issue VM overflow with $name", async (input) => {
         syncSteps(() => ({
           repository: "pmdroid/paws-app",
           agent: "claude",
+          agentLabel: "Claude",
           runners,
           ...(input.grace ? { sessionWaitRunnerId: owner } : {}),
         })),

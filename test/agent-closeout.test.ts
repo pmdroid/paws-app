@@ -95,6 +95,7 @@ if (!text.includes("fixed")) {
   writeFileSync(script, JSON.stringify({ steps }));
   let clock = 1_000;
   await runAgent({
+    profile: { agent: "claude", model: null },
     role: "implementer",
     itemId: "ENG-7",
     runId: run.id,

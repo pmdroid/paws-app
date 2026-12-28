@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "../agent-facts";
 import { RUNNER_OFFLINE_BUDGET_MS } from "../../src/runner-protocol";
 import { encodePolicyChunk } from "../../src/closeout-spec";
 import assert from "node:assert/strict";
@@ -11,7 +12,6 @@ import {
   bindWorkItemRepository,
   consumeWorkspaceBootstrap,
   insertQueuedItem,
-  openPawsStore,
   putWorkspaceUser,
   recordLinearInstallation,
 } from "../../src/db";
@@ -137,7 +137,7 @@ if (mode === "prepare") {
   chmodSync(join(server, "server.key"), 0o600);
   writeFileSync(join(root, "server.pem"), tls().cert);
   await copyMigratedPglite(pgliteDir);
-  const { store: db, close } = await openPawsStore({ url: null, pgliteDir });
+  const { store: db, close } = await openStoreWithAgents({ url: null, pgliteDir });
   const now = Date.now();
   const userId = await putWorkspaceUser(db, {
     id: workspaceId(),
@@ -250,7 +250,7 @@ if (mode === "prepare") {
   }
 } else if (mode === "coordinator") {
   const config = configuration();
-  const { store: db, close } = await openPawsStore({ url: null, pgliteDir });
+  const { store: db, close } = await openStoreWithAgents({ url: null, pgliteDir });
   const host = serveGitHost(join(root, "host"), server);
   const coordinator = await openRunnerCoordinator({
     eventKey: Buffer.alloc(32, 7),

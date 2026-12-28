@@ -1,3 +1,4 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { postedTexts, askedQuestions, attachTestWork, type TestIssue } from "./start-work";
 import { readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -396,7 +397,7 @@ async function runPreflight(fault: {
     program: undefined,
   }));
   const db = installed
-    ? postgresDb(stored.orm, undefined, undefined, undefined, () => installed)
+    ? postgresDb(stored.orm, TEST_AGENTS, undefined, undefined, () => installed)
     : stored;
   const issues: TestIssue[] = [
     {

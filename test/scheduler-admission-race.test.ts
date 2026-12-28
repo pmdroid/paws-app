@@ -35,6 +35,7 @@ test.skipIf(!base).each([{ items: ["first", "second"] }, { items: ["first"] }])(
       const verdicts: ItemRunnerVerdicts = {
         repository: REPOSITORY,
         agent: "claude",
+        agentLabel: "Claude",
         runners: [{ id: runnerId, name: "owner", rejection: null, hostConfig: null }],
       };
       const run = (db: Db, itemRunners: SchedulerOptions["itemRunners"]) => {

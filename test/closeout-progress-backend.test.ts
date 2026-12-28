@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { describe, expect, test } from "bun:test";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -20,7 +21,6 @@ import {
   getWorkItem,
   insertQueuedItem,
   listCloseoutProgress,
-  openPawsStore,
   saveCheckpoint,
   type CloseoutProgressRecord,
   type Db,
@@ -320,7 +320,7 @@ describe("closeout progress backend", () => {
       expect(await readFile(secondLog, "utf8")).not.toContain("OUT:one");
 
       await open.close();
-      open = await openPawsStore({ url: null, pgliteDir: dbPath });
+      open = await openStoreWithAgents({ url: null, pgliteDir: dbPath });
       const again = (await listCloseoutProgress(open.store))[0];
       expect(again?.decision).toBe("rejected");
       expect(again?.steps[0]?.stdout).toContain("OUT:two");
@@ -713,7 +713,7 @@ describe("closeout progress backend", () => {
       expect(await readFile(oldLog, "utf8")).toContain("STILL-OLD");
       expect(await readFile(newLog, "utf8")).toContain("NOW-NEW");
       await open.close();
-      open = await openPawsStore({ url: null, pgliteDir: dbPath });
+      open = await openStoreWithAgents({ url: null, pgliteDir: dbPath });
       const again = await listCloseoutProgress(open.store);
       expect(again.find((row) => row.head === repo.head)?.decision).toBe("exhausted");
       expect(again.find((row) => row.head === liveHead)?.decision).toBe("accepted");
@@ -842,7 +842,7 @@ function progressStep(patch: Partial<CloseoutProgressStep>): CloseoutProgressSte
 
 async function storeAt(dir: string): Promise<PawsStore> {
   await copyMigratedPglite(dir);
-  return await openPawsStore({ url: null, pgliteDir: dir });
+  return await openStoreWithAgents({ url: null, pgliteDir: dir });
 }
 
 async function only(db: Db, identity: CloseoutProgressIdentity): Promise<CloseoutProgressRecord> {

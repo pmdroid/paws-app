@@ -154,6 +154,7 @@ test("host credentials reach real host clone and fetch without reaching reposito
       `import {writeFileSync} from "node:fs";writeFileSync(${JSON.stringify(leaked)},JSON.stringify({leaked:JSON.stringify(process.env).includes(${JSON.stringify(token)})||JSON.stringify(process.argv).includes(${JSON.stringify(token)})}));await import(${JSON.stringify(resolve(import.meta.dir, "../src/acp/testing/fake-agent.ts"))});`,
     );
     const result = await runAgent({
+      profile: { agent: "claude", model: null },
       role: "implementer",
       itemId: "task",
       runId: "run",
@@ -169,6 +170,7 @@ test("host credentials reach real host clone and fetch without reaching reposito
     });
     expect(result.stopReason).toBe("end_turn");
     const executed = await executeItem({
+      profile: { agent: "claude", model: null },
       owner: "acme",
       repo: "private",
       remoteUrl,

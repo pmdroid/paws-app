@@ -165,7 +165,7 @@ describe("hook settings", () => {
       [{ action: "add", event: "stop", command: "true", timeoutSeconds: 0 }, "Set a timeout"],
       [
         { action: "add", event: "stop", command: "true", agents: ["opencode"] },
-        "Choose the agents",
+        "Hooks do not run for OpenCode.",
       ],
       [{ action: "add", event: "stop", command: "a\nb" }, "Put the command on one line."],
       [{ action: "add", event: "stop", command: "x", skill: "missing" }, "No registered skill"],

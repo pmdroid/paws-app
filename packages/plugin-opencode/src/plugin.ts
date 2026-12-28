@@ -206,6 +206,10 @@ export function createOpencodeProvider(
     label: "OpenCode",
     runnerIntegrationId: "opencode",
     restoresSessions: true,
+    skills: false,
+    hooks: false,
+    review: "session",
+    reviewCommand: "/review",
     usage: (saved) => opencodeUsage(saved, now, usageOrigin),
     // Why: OpenCode names a model "provider/model" with models.dev's own provider IDs.
     modelsDevModel(model) {

@@ -1,4 +1,5 @@
 import {
+  agentFacts,
   currentVmSessionSteps,
   isIssueVmTargetSteps,
   agentSessionSnapshotSteps,
@@ -140,9 +141,9 @@ export function createAgentSessions(options: {
         !row ||
         row.status !== "sealed" ||
         generation > access.generation ||
-        (row.agent === "opencode" &&
+        ((row.agent === null || agentFacts(q, row.agent)?.turnDatabase !== false) &&
           (yield* isIssueVmTargetSteps(q, access.runnerId)) &&
-          (command.profile.agent !== "opencode" ||
+          (command.profile.agent !== row.agent ||
             command.restoreSession?.generation !== generation ||
             !(yield* currentVmSessionSteps(
               q,

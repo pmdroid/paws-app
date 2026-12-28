@@ -1,8 +1,7 @@
-import { CENTRAL_SIGN_IN_AGENTS, isSupportedAgent, type SupportedAgent } from "../core";
 import { providerUsageSteps } from "./account-provider-usage";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { agentAccountRouteSteps, agentAuthFailureSteps } from "./agent-auth";
-import { and, asc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, ne, sql } from "drizzle-orm";
 import { AgentAccountError, listAgentBindingsSteps } from "./agent-accounts";
 import { requireAgentId } from "./agent-id";
 import { readSecretSteps, writeSecretSteps } from "./credentials";
@@ -10,7 +9,7 @@ import { type Q, type Steps } from "./db";
 import type { RunnerAgentLimit } from "./runners";
 
 export type AgentCredentialCiphertext = {
-  agent: SupportedAgent;
+  agent: string;
   ciphertext: string;
   version: number;
   updatedAt: number;
@@ -52,9 +51,7 @@ export function* agentCredentialCiphertextSteps(
       .leftJoin(s, agentCredentialSecretJoin(q))
       .where(eq(c.accountId, accountId)),
   );
-  return row
-    ? { ...row, ciphertext: row.ciphertext ?? "", agent: row.agent as SupportedAgent }
-    : null;
+  return row ? { ...row, ciphertext: row.ciphertext ?? "" } : null;
 }
 
 export function* setAgentAccountAuthSteps(
@@ -146,7 +143,7 @@ export function* writeAgentCredentialCiphertextSteps(
       .for("update"),
   );
   if (!account) throw new AgentAccountError("not_found", "Agent account is unavailable");
-  if (!isSupportedAgent(account.agent)) requireAgentId(q, account.agent);
+  requireAgentId(q, account.agent);
   const stored = yield* agentCredentialCiphertextSteps(q, input.accountId);
   if ((stored?.version ?? 0) + 1 !== input.version) return "stale_version";
   const written = {
@@ -199,7 +196,7 @@ export type CentralAgentAccount = {
 export function* centralAgentAccountsSteps(
   q: Q,
   workspaceId: string,
-  agent: SupportedAgent,
+  agent: string,
 ): Steps<CentralAgentAccount[]> {
   const { agentAccount: a, agentAccountCredential: c, secret: s } = q.t;
   const rows = yield* q.all(
@@ -210,13 +207,11 @@ export function* centralAgentAccountsSteps(
         extraUsage: a.extraUsage,
       })
       .from(a)
-      .leftJoin(c, eq(c.accountId, a.id))
-      .leftJoin(s, agentCredentialSecretJoin(q))
+      .innerJoin(c, eq(c.accountId, a.id))
+      .innerJoin(s, agentCredentialSecretJoin(q))
       .where(
         and(
-          CENTRAL_SIGN_IN_AGENTS.includes(agent)
-            ? and(isNotNull(c.accountId), ne(s.ciphertext, ""))
-            : or(isNull(c.accountId), ne(s.ciphertext, "")),
+          ne(s.ciphertext, ""),
           eq(a.workspaceId, workspaceId),
           eq(a.agent, agent),
           eq(a.enabled, 1),

@@ -358,7 +358,7 @@ test("trusted agent registrations work, also in nested database steps", async ()
         paws.store.transaction((q) =>
           q.transaction(function* (nested) {
             yield* [];
-            return [...(nested.agentProviders?.() ?? [])];
+            return [...(nested.agentProviders?.() ?? [])].map(([id, { label }]) => [id, label]);
           }),
         );
       const owner = await paws.store.run(localOwnerSteps);

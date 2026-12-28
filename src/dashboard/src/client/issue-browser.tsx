@@ -501,7 +501,7 @@ export function IssueBrowser(props: Props) {
   const { list, newWork, open, local, updateSearch, reload } = props;
   const work = workRows(props);
   const [filters, set] = useState(() => initialFilters(props));
-  // Why: A link can hold an agent's ID or older name, and its label may arrive after the first paint.
+  // Why: A link can hold an agent's ID, and its label may arrive after the first paint.
   const f = { ...filters, agent: pastAgentName(filters.agent) };
   const [selected, select] = useState(() => new URLSearchParams(props.search).get("preview") ?? "");
   const [preview, show] = useState(true);

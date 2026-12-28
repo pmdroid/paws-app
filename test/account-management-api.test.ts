@@ -1,3 +1,4 @@
+import { SAMPLE_AGENTS, TEST_AGENTS } from "./agent-facts";
 import { ownAgent, ownAgents } from "./plugin-sources";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -21,7 +22,6 @@ import {
   providerUsageSteps,
   saveProviderUsageSteps,
   setAgentAccountEnabled,
-  setAgentAccountSignInMethodSteps,
   readAgentAuthSteps,
   updateRunnerStatusSteps,
   writeAgentCredentialCiphertextSteps,
@@ -92,9 +92,7 @@ describePglite((connect) => {
       let time = NOW;
       let usedPercent = 100;
       const seen: unknown[] = [];
-      const store = postgresDb(db.orm, () =>
-        enabled ? new Map([[id, "Sample agent"]]) : undefined,
-      );
+      const store = postgresDb(db.orm, () => (enabled ? SAMPLE_AGENTS() : TEST_AGENTS()));
       const account = await store.run((q) =>
         createAgentAccountSteps(q, {
           workspaceId: "acme",
@@ -110,6 +108,7 @@ describePglite((connect) => {
           runnerId: null,
           version: 1,
           now: NOW,
+          signInMethod: "plan",
           blob: JSON.stringify(files),
         }),
       );
@@ -217,9 +216,7 @@ describePglite((connect) => {
       );
       const id = "sample-agent";
       let enabled = true;
-      const store = postgresDb(db.orm, () =>
-        enabled ? new Map([[id, "Sample agent"]]) : undefined,
-      );
+      const store = postgresDb(db.orm, () => (enabled ? SAMPLE_AGENTS() : TEST_AGENTS()));
       const account = await store.run((q) =>
         createAgentAccountSteps(q, {
           workspaceId: "acme",
@@ -265,9 +262,7 @@ describePglite((connect) => {
       );
       const id = "sample-agent";
       let enabled = true;
-      const store = postgresDb(db.orm, () =>
-        enabled ? new Map([[id, "Sample agent"]]) : undefined,
-      );
+      const store = postgresDb(db.orm, () => (enabled ? SAMPLE_AGENTS() : TEST_AGENTS()));
       const provider = { ...createFakeAgentProvider(), inference: OWN_KEY_INFERENCE.agent(id)! };
       const checked = testInferenceProviders(["sample"], OWN_KEY_INFERENCE);
       const api = createAccountManagement({
@@ -452,47 +447,47 @@ describePglite((connect) => {
             "Codex signs in in the browser. Choose Sign in in Settings › Agent accounts and enter the code shown there.",
         },
       });
-      expect((await send("POST", "", { agent: "grok" })).status).toBe(404);
+      expect((await send("POST", "", { agent: "gone" })).status).toBe(404);
       await seed(
         db,
         (q) =>
           q.orm.insert(q.t.agentAccount).values({
-            id: "old-grok",
+            id: "gone-1",
             workspaceId: "acme",
             ownerUserId: "ada",
-            agent: "grok",
+            agent: "gone",
             label: "Old",
             createdAt: NOW,
             updatedAt: NOW,
           }),
         (q) =>
           q.orm.insert(q.t.agentAccountCredential).values({
-            accountId: "old-grok",
-            agent: "grok",
+            accountId: "gone-1",
+            agent: "gone",
             ciphertext: "",
             version: 1,
             updatedAt: NOW,
           }),
         (q) =>
           q.orm.insert(q.t.agentAccountBinding).values({
-            id: "old-grok-R1",
+            id: "gone-1-R1",
             workspaceId: "acme",
-            accountId: "old-grok",
-            agent: "grok",
+            accountId: "gone-1",
+            agent: "gone",
             runnerId: "R1",
             quotaScope: "account",
             createdAt: NOW,
           }),
-        sealedCredentialSecret("old-grok", NOW),
+        sealedCredentialSecret("gone-1", NOW),
       );
-      const old = async () =>
+      const gone = async () =>
         ((await send("GET", "")).body.accounts as { id: string }[]).find(
-          (account) => account.id === "old-grok",
+          (account) => account.id === "gone-1",
         );
-      expect(await old()).toMatchObject({ agent: "grok", enabled: true });
-      expect((await send("POST", "/old-grok/device")).status).toBe(404);
-      expect(await send("DELETE", "/old-grok")).toMatchObject({ status: 200 });
-      expect(await old()).toBeUndefined();
+      expect(await gone()).toMatchObject({ agent: "gone", enabled: true });
+      expect((await send("POST", "/gone-1/device")).status).toBe(404);
+      expect(await send("DELETE", "/gone-1")).toMatchObject({ status: 200 });
+      expect(await gone()).toBeUndefined();
       const opencode = (await send("POST", "", { agent: "opencode" })).body;
       expect(await send("POST", `/${opencode.id}/sign-in`)).toEqual({
         status: 400,
@@ -543,8 +538,6 @@ describePglite((connect) => {
         health: "healthy",
         credential: expect.objectContaining({ expiresAt: token.expiresAt }),
       });
-      expect((await send("GET", "")).body.accounts).toContainEqual(setup);
-      await db.run((q) => setAgentAccountSignInMethodSteps(q, String(claude.id), null));
       expect((await send("GET", "")).body.accounts).toContainEqual(setup);
       const bindings = await db.run((q) => listAgentBindingsSteps(q, "acme", String(claude.id)));
       expect(bindings.map((binding) => binding.runnerId)).toEqual(["R1"]);

@@ -1,9 +1,9 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
   changeWorkspaceRevocation,
   changeWorkspaceRole,
   deleteWorkspaceSession,
-  openPawsStore,
   type Db,
 } from "../src/db";
 import { startServer } from "../src/server";
@@ -24,7 +24,7 @@ const HOUR = 60 * 60_000;
 
 async function twoWebs() {
   const database = await pgliteServer();
-  const other = await openPawsStore({ url: database.url, pgliteDir: "" });
+  const other = await openStoreWithAgents({ url: database.url, pgliteDir: "" });
   const db = database.store;
   const start = Date.now();
   let now = start;

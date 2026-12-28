@@ -1,9 +1,4 @@
-import {
-  ownAgent,
-  ownAgents,
-  createClaudeProvider,
-  createCodexProvider,
-} from "../../test/plugin-sources";
+import { ownAgent, createClaudeProvider, createCodexProvider } from "../../test/plugin-sources";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -285,6 +280,7 @@ test("refresh persists rotated tokens from a bound runner and health gates every
   s.advance(5000);
   await s.auth.device("workspace", s.id, false);
   const uploaded = await s.db.run((q) => readAgentCredentialSteps(q, s.dir, s.id));
+  const uploadedWith = await s.db.run((q) => agentAccountSignInMethodSteps(q, s.id));
   expect(
     await s.db.transaction((q) =>
       writeAgentCredentialSteps(q, s.dir, {
@@ -292,6 +288,7 @@ test("refresh persists rotated tokens from a bound runner and health gates every
         runnerId: "runner",
         version: 2,
         blob: uploaded!.blob!,
+        signInMethod: uploadedWith!,
         now: s.now(),
       }),
     ),
@@ -513,6 +510,7 @@ test.each(["claude", "codex"] as const)(
           now: clock.now(),
           replaced: true,
           blob: JSON.stringify(token!.files),
+          signInMethod: "setup-token",
         }),
       );
     if (agent === "claude") await saveToken(1);
@@ -638,12 +636,14 @@ test("every scheduled poll reads later accounts despite changing latency", async
     }),
   );
   const credential = (await s.db.run((q) => readAgentCredentialSteps(q, s.dir, s.id)))!;
+  const method = (await s.db.run((q) => agentAccountSignInMethodSteps(q, s.id)))!;
   await s.db.transaction((q) =>
     writeAgentCredentialSteps(q, s.dir, {
       accountId: other.id,
       runnerId: null,
       version: 1,
       blob: credential.blob!,
+      signInMethod: method,
       now: s.now(),
     }),
   );
@@ -677,12 +677,14 @@ test("a refused read stores the reason and the poll still reads the other accoun
     }),
   );
   const credential = (await s.db.run((q) => readAgentCredentialSteps(q, s.dir, s.id)))!;
+  const method = (await s.db.run((q) => agentAccountSignInMethodSteps(q, s.id)))!;
   await s.db.transaction((q) =>
     writeAgentCredentialSteps(q, s.dir, {
       accountId: other.id,
       runnerId: null,
       version: 1,
       blob: credential.blob!,
+      signInMethod: method,
       now: s.now(),
     }),
   );
@@ -841,71 +843,6 @@ test("a stored grant with its device code in settings is moved to the secret sto
   expect(s.fake.calls.at(-1)).toContain("/deviceauth/token");
 });
 
-test("backfill records old member methods once without replacing credentials", async () => {
-  const s = await setup(true);
-  const cases = [
-    ["key", "claude", ".paws/api-key.json", null, "user"],
-    ["oauth", "claude", ".claude/.credentials.json", null, "user"],
-    ["settings", "claude", ".claude/.claude.json", null, "user"],
-    ["setup", "claude", ".claude/paws-oauth.json", "setup-token", "user"],
-    ["device", "opencode", ".paws/opencode-credential.json", "device", "user"],
-    ["unknown", "codex", "unknown.json", null, "user"],
-  ] as const;
-  for (const [id, agent, path, , ownerUserId] of cases) {
-    await seed(s.db, (q) =>
-      q.orm.insert(q.t.agentAccount).values({
-        id,
-        agent,
-        ownerUserId,
-        workspaceId: "workspace",
-        label: id,
-        createdAt: s.now(),
-        updatedAt: s.now(),
-      }),
-    );
-    await s.db.transaction((q) =>
-      writeAgentCredentialSteps(q, s.dir, {
-        accountId: id,
-        runnerId: null,
-        version: 1,
-        blob: JSON.stringify([{ path, data: "e30=" }]),
-        now: s.now(),
-      }),
-    );
-  }
-  const ids = [s.id, ...cases.map(([id]) => id)];
-  const saved = () =>
-    Promise.all(ids.map((id) => s.db.run((q) => agentCredentialCiphertextSteps(q, id))));
-  const method = (id: string) => s.db.run((q) => agentAccountSignInMethodSteps(q, id));
-  const before = await saved();
-  for (const id of ids)
-    await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, id, null));
-  const usage = createAccountUsage({
-    store: s.db,
-    secretsDir: s.dir,
-    provider: (name) => ({
-      ...ownAgent(name),
-      usage: async () => ({ state: "ok", limits: [] }),
-    }),
-  });
-  await usage.tick("device");
-  expect(await s.db.run((q) => providerUsageSteps(q, "device"))).toMatchObject({ state: "ok" });
-  expect(await method("device")).toBeNull();
-  const auth = createAgentAuth({ store: s.db, secretsDir: s.dir, providers: ownAgents() });
-  await auth.backfillMethods();
-  expect(await method(s.id)).toBe("device");
-  for (const [id, , , expected] of cases) expect(await method(id)).toBe(expected);
-  await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, s.id, "new-method"));
-  await auth.backfillMethods();
-  expect(await method(s.id)).toBe("new-method");
-  expect(await saved()).toEqual(before);
-  expect(await s.auth.refresh(s.id)).toBe(false);
-  const accounts = await s.db.run((q) =>
-    agentAccountOverviewSteps(q, "workspace", s.now(), "user"),
-  );
-  expect(accounts.find((a) => a.id === s.id)?.credential).toBeTruthy();
-});
-
 test("a missing provider leaves a signed-in account intact until it returns", async () => {
   const s = await setup(true);
   const auth = createAgentAuth({ store: s.db, secretsDir: s.dir, providers: [], now: s.now });
@@ -979,84 +916,7 @@ test("a late device refresh cannot expire a replacement API key", async () => {
   ).not.toBeNull();
 });
 
-async function storeSignIn(
-  s: Awaited<ReturnType<typeof setup>>,
-  path: string,
-  value: object,
-  version = 1,
-) {
-  const data = Buffer.from(JSON.stringify(value)).toString("base64");
-  const blob = JSON.stringify([{ path, data }]);
-  const written = await s.db.transaction((q) =>
-    writeAgentCredentialSteps(q, s.dir, {
-      accountId: s.id,
-      runnerId: null,
-      version,
-      now: s.now(),
-      blob,
-    }),
-  );
-  expect(written).toBe("written");
-  return blob;
-}
 const storedBlob = async (s: Awaited<ReturnType<typeof setup>>) =>
   (await s.db.run((q) => readAgentCredentialSteps(q, s.dir, s.id)))!;
 const overview = async (s: Awaited<ReturnType<typeof setup>>) =>
   (await s.db.run((q) => agentAccountOverviewSteps(q, "workspace", s.now())))[0]!;
-
-test("Paws renews a Codex sign-in that a runner used to renew", async () => {
-  const s = await setup();
-  const claims = Buffer.from(JSON.stringify({ exp: s.now() / 1000 + 3600 })).toString("base64url");
-  const tokens = {
-    access_token: `e30.${claims}.x`,
-    id_token: "e30.e30.x",
-    refresh_token: "refresh-secret",
-  };
-  const before = await storeSignIn(s, ".codex/auth.json", { auth_mode: "chatgpt", tokens });
-  await s.auth.tick();
-  expect(JSON.parse((await s.db.run((q) => readAgentAuthSteps(q, s.id)))!)).toMatchObject({
-    state: "signed-in",
-    health: "ok",
-    version: 1,
-    expiresAt: s.now() + 3_600_000,
-  });
-  expect(await storedBlob(s)).toMatchObject({ version: 1, blob: before });
-  s.advance(3_000_000);
-  await s.auth.tick();
-  const renewed = await storedBlob(s);
-  expect(renewed.version).toBe(2);
-  expect(renewed.blob).not.toBe(before);
-});
-
-test("an ended Claude browser sign-in needs a new one, and Paws keeps what is stored", async () => {
-  const s = await setup(false, "claude");
-  const claudeAiOauth = {
-    accessToken: "access",
-    refreshToken: "renewal",
-    expiresAt: s.now() + 3_600_000,
-  };
-  const before = await storeSignIn(s, ".claude/.credentials.json", { claudeAiOauth });
-  await s.auth.tick();
-  expect(await s.db.run((q) => readAgentAuthSteps(q, s.id))).toBeNull();
-  expect((await overview(s)).credential).toBeTruthy();
-  s.advance(3_600_000);
-  await s.auth.tick();
-  await s.auth.tick();
-  expect((await overview(s)).credential).toBeNull();
-  expect(await storedBlob(s)).toMatchObject({ version: 1, blob: before });
-  expect(s.fake.calls).toEqual([]);
-
-  const token = await claudeTokenMethod(s.now).check("sk-ant-oat01-fake");
-  await s.db.transaction((q) =>
-    writeAgentCredentialSteps(q, s.dir, {
-      accountId: s.id,
-      runnerId: null,
-      version: 2,
-      now: s.now(),
-      replaced: true,
-      blob: JSON.stringify(token!.files),
-    }),
-  );
-  await s.auth.tick();
-  expect((await overview(s)).credential).toBeTruthy();
-});
