@@ -104,13 +104,11 @@ test("a page opened without the plugin shows no settings, only where to install 
 test("an export left on without its plugin can be turned off, and then the page goes", async () => {
   view = { available: false, enabled: true };
   const root = mounted();
-  const off = await waitFor(
-    () => root.querySelector<HTMLButtonElement>('[data-telemetry="off"]'),
-    { what: "Turn off" },
-  );
+  const off = () => root.querySelector<HTMLButtonElement>('[data-telemetry="off"]');
+  await waitFor(off, { what: "Turn off" });
   expect(root.textContent).toContain("It has stopped because its plugin isn't running.");
   expect(listed()).toBe(true);
-  off!.click();
+  off()!.click();
   await waitFor(() => root.querySelector("[data-telemetry-missing]"), { what: "missing notice" });
   expect(requests.at(-1)).toMatchObject({ method: "PUT", body: { enabled: false } });
   expect(listed()).toBe(false);
