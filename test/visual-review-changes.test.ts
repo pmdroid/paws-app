@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -744,6 +745,7 @@ test("native marks resolve one review on the Paws session and deliver once", asy
     });
     const clock = new FakeClock(NOW + 1_000);
     const orchestrator = attachOrchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
       store: db,
       jobs: new JobLoop(db, clock),
       outbox: new OutboxDispatcher(db, clock),

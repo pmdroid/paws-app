@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../src/core";
@@ -86,6 +87,7 @@ describe("restart and ask", () => {
       const { db, item } = await fixture();
       const clock = new FakeClock(2);
       const paws = attachOrchestrator({
+        readRepositoryConfig: fixtureRepositoryConfig,
         store: db,
         jobs: new JobLoop(db, clock),
         outbox: new OutboxDispatcher(db, clock),
@@ -302,6 +304,7 @@ describe("restart and ask", () => {
     const clock = new FakeClock(300);
     const jobs = new JobLoop(db, clock);
     attachOrchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
       store: db,
       jobs,
       outbox: new OutboxDispatcher(db, clock),
@@ -421,6 +424,7 @@ describe("restart and ask", () => {
     const clock = new FakeClock(3);
     const jobs = new JobLoop(db, clock);
     attachOrchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
       store: db,
       jobs,
       outbox: new OutboxDispatcher(db, clock),
@@ -496,6 +500,7 @@ describe("restart and ask", () => {
     const clock = new FakeClock(4);
     const jobs = new JobLoop(db, clock);
     attachOrchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
       store: db,
       jobs,
       outbox: new OutboxDispatcher(db, clock),

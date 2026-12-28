@@ -59,13 +59,7 @@ import { COST_BUDGET_PATH, handleCostBudgetRequest, type createCostsHandler } fr
 import { ALERTS_PATH, readAlerts, type DeployLagCheck } from "../alerts";
 import { ALERT_DESTINATIONS_PATH, handleAlertDestinationsRequest } from "../alert-destinations";
 import type { PublicTls } from "../deployment";
-import {
-  DEFAULT_HOST,
-  DEFAULT_PORT,
-  loadRuntime,
-  readInstallationAgents,
-  pawsPaths,
-} from "../config";
+import { DEFAULT_HOST, DEFAULT_PORT, loadRuntime, pawsPaths } from "../config";
 import { createFollowUpRoute, saveFindingGroupSteps } from "../follow-ups";
 import { webhookChecksNeeded } from "../config";
 import {
@@ -690,15 +684,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
   return withReloadTls(server, reloadTls);
 }
 
-function setupAgentsFile(home: string): NonNullable<SetupResponse["agentsFile"]> {
-  const { path, error, example } = readInstallationAgents(pawsPaths(home).home);
-  return {
-    path,
-    ...(error === undefined ? {} : { problem: error }),
-    ...(example === undefined ? {} : { example }),
-  };
-}
-
 function closedResponse(request: Request, reason: string): Response | null {
   const { pathname } = new URL(request.url);
   if (pathname === "/health" && request.method === "GET") return null;
@@ -966,13 +951,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
               : yield* viewerAccountNeedsSteps(q, workspaceId, userId)),
             issueVms: yield* canCreateIssueVmSteps(q, { ...viewer, providers }),
             issueVmAllowance: (yield* issueVmAllowanceSteps(q, viewer)) > 0,
-            ...(admin
-              ? {
-                  agentsFile: setupAgentsFile(
-                    loadRuntime(secrets.statusEnv ?? process.env).env.home,
-                  ),
-                }
-              : {}),
           };
         });
         return Response.json(setup, { headers: setupHeaders });
@@ -1381,16 +1359,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       return Response.json({ error: "Method not allowed" }, { status: 405 });
     if (principal !== undefined && !isWorkspaceAdmin(principal.role))
       return Response.json({ error: "Workspace admin required." }, { status: 403 });
-    const home = secrets.agentSettings?.home;
-    const agents = home === undefined ? undefined : readInstallationAgents(home).profiles;
     return Response.json([
-      ...(await readAlerts(
-        secrets.store,
-        Date.now(),
-        secrets.deployLag,
-        agents,
-        principal?.workspaceId,
-      )),
+      ...(await readAlerts(secrets.store, Date.now(), secrets.deployLag, principal?.workspaceId)),
     ]);
   }
   if (path === "/api/settings/doctor" && secrets.doctor) {
@@ -1483,7 +1453,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === REQUIRED_ACCOUNTS_PATH && principal && secrets.agentSettings && secrets.store) {
     return handleRequiredAccountsRequest(request, {
       store: secrets.store,
-      home: secrets.agentSettings.home,
       ...(secrets.installedAgents
         ? {
             installed: () => secrets.installedAgents!().map(({ definition }) => definition.name),

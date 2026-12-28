@@ -59,7 +59,7 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
             label: "Team",
             resetsAt: now + minute,
           })),
-    accounts: count === 2 ? [{ id: "ac" }] : [],
+    accounts: count === 2 ? [{ id: "ac", agent: "codex" }] : [],
   };
   const facts = [
     [{ minute: recent, labels: { route: "/v1/heartbeat", status_class: "4xx" }, count: 30 }],
@@ -166,9 +166,7 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     latestRelease: async () => ({ version: "2.0.0", publishedAt: old }),
   };
   const deployLag = createDeployLagCheck(db, source, () => now);
-  const alerts = await readAlerts(db, now, deployLag, {
-    implementer: { agent: "codex" },
-  });
+  const alerts = await readAlerts(db, now, deployLag);
   expect(alerts.find(({ id }) => id === "issue_vm_setup_failing:boat")).toMatchObject({
     severity: critical ? "critical" : "warning",
     count: critical ? 2 : 1,

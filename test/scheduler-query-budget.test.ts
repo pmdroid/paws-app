@@ -1,4 +1,4 @@
-import { useFixtureAgents } from "./fixture-agents";
+import { fixtureRepositoryConfig, useFixtureAgents } from "./fixture-agents";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { useMemorySettings } from "../src/config";
@@ -14,6 +14,7 @@ import { JobLoop, OutboxDispatcher, listItemHolds, postgresDb, syncSteps } from 
 import { issueVmPlacementSteps } from "../src/issue-vm";
 import { registerScheduler } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
+import { waitFor } from "./wait-for";
 import { offerFixtureModels, seed } from "./pglite-fixtures";
 import { pgliteDb } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
@@ -66,6 +67,7 @@ test("a steady-state scheduler tick over 20 queued items stays within its query 
     });
     const runtimeClock = new FakeClock(NOW);
     const orchestrator = new Orchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
       store: db,
       jobs,
       clock: runtimeClock,
@@ -97,6 +99,15 @@ test("a steady-state scheduler tick over 20 queued items stays within its query 
             })
           : null;
       },
+    });
+    // Why: Paws reads each repository's paws.yaml once ahead of a start, and each read looks at the queue again.
+    const reads = orchestrator as unknown as {
+      repositoryAdmissions: Map<string, unknown>;
+      repositoryReads: Set<string>;
+    };
+    await waitFor(async () => {
+      await orchestrator.reconcileExecution();
+      return reads.repositoryAdmissions.size === 20 && reads.repositoryReads.size === 0;
     });
     await registerScheduler(jobs, () => orchestrator.reconcileExecution(), NOW);
     try {

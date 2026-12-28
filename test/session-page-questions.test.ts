@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../src/core";
@@ -75,6 +76,7 @@ async function pawsOnlyItem(db: Db, id: string, ownerUserId: string | null = nul
 function orchestratorFor(db: Db) {
   const clock = new FakeClock(NOW + 1_000);
   return attachOrchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     store: db,
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),

@@ -17,7 +17,7 @@ import { setupLink } from "../../src/onboarding";
 import { WORKSPACE_COOKIE } from "../../src/workspace";
 import { openRunnerAgents } from "../../src/runner-runtime";
 import { installPackage, packaged } from "../agent-package";
-import { agentsYaml, writeInstallationAgents } from "../fixture-agents";
+import { agentsYaml } from "../fixture-agents";
 import { migratedHome, withHomeStore } from "../helpers";
 import { installPackagedPlugin } from "../packaged-plugin";
 import { runPluginCli } from "../../src/plugin-packages";
@@ -249,7 +249,6 @@ export default {
     const closers: Closers = [];
     try {
       const home = await migratedHome(join(root, "paws"));
-      writeInstallationAgents(home, AGENTS);
       const env: Record<string, string> = {
         ...machineEnv(root, home, process.env.PATH!),
         PAWS_SIGN_IN: "github",

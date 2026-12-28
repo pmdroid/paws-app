@@ -42,7 +42,7 @@ describePglite((connect) => {
           now: NOW,
         }),
       );
-      const run = (provider: AgentProvider | null, chosen: string[] = []) =>
+      const run = (provider: AgentProvider | null) =>
         agentAccountChecks({
           store,
           secretsDir,
@@ -52,19 +52,14 @@ describePglite((connect) => {
             { id: "sample-agent", label: "Sample agent", provider },
             { id: "other", label: "Other", provider: null },
           ],
-          chosen: new Set(chosen),
         });
       const brief = (rows: Awaited<ReturnType<typeof run>>) =>
         rows.map(({ name, ok, warn, note, owner }) => [name, ok, warn ?? note ?? false, owner]);
 
-      expect(brief(await run(null, ["other"]))).toEqual([
+      expect(brief(await run(null))).toEqual([
         ["sample-agent-accounts", false, false, "agent-provider:sample-agent"],
-        ["other-accounts", false, false, "agent-provider:other"],
+        ["other-accounts", true, true, "agent-provider:other"],
       ]);
-      expect((await run(null)).find(({ name }) => name === "other-accounts")).toMatchObject({
-        ok: true,
-        note: true,
-      });
 
       await store.transaction((q) =>
         writeAgentCredentialSteps(q, secretsDir, {

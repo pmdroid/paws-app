@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "../../test/fixture-agents";
 import { boundGitHubHost, type GitHubClient } from "../../test/github-fixture";
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
@@ -114,6 +115,7 @@ async function mirrorsOff() {
   };
   const start = () => {
     const orchestrator = attachOrchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
       store: db,
       admission: workspaceAdmission(db),
       jobs: new JobLoop(db, systemClock),

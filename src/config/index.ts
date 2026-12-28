@@ -90,7 +90,6 @@ export {
   versionedModel,
 } from "./agents";
 export type { AgentPresets, AgentProfile, AgentProfiles } from "./agents";
-export { AGENTS_EXAMPLE_LINE, readInstallationAgents } from "./installation-agents";
 
 export {
   DEFAULT_CONFLICT_PRONE_AFTER,

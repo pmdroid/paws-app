@@ -102,7 +102,6 @@ import {
   startupSettings,
   loadEnv,
   loadSettings,
-  readInstallationAgents,
   isImplementer,
   savedVmProviderKeys,
   readVmProviderToken,
@@ -1414,7 +1413,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     agents: ownAgents,
     discoverModels: false,
     modelCatalog: runnerModels,
-    defaultProfiles: () => readInstallationAgents(paths.home).profiles,
     checkSignIn: false,
     root,
     repositoryAccess: runnerAccess,
@@ -1656,14 +1654,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           at: Date.now(),
         }),
       ),
-    requiredAgents: () => {
-      const { profiles } = readInstallationAgents(paths.home);
-      return profiles
-        ? [profiles.implementer.agent, profiles.reviewer.agent]
-        : installedAgents()
-            .map(({ definition }) => definition.name)
-            .filter(isImplementer);
-    },
+    requiredAgents: () =>
+      installedAgents()
+        .map(({ definition }) => definition.name)
+        .filter(isImplementer),
   });
   const onlyAt = (expected: string | null): AllowedPositions => ({
     absent: expected === null,
@@ -2078,11 +2072,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               }),
             );
           }
-          const chosen = new Set(
-            Object.values(readInstallationAgents(paths.home).profiles ?? {}).map(
-              (profile) => profile.agent,
-            ),
-          );
           try {
             rows.push(
               ...(await agentAccountChecks({
@@ -2103,7 +2092,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                       provider,
                     };
                   }),
-                chosen,
               })),
             );
           } catch (error) {
@@ -2864,10 +2852,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       created.jobs.register(ALERTS_EXPORT_JOB, async () => {
         const workspaceId = await readAlertExportWorkspaceId(store);
-        await exportAlerts(store, telemetry, Date.now(), {
-          workspaceId,
-          agents: readInstallationAgents(paths.home).profiles,
-        });
+        await exportAlerts(store, telemetry, Date.now(), { workspaceId });
       });
       await enqueueJobOnce(store, {
         queue: ALERTS_EXPORT_JOB,

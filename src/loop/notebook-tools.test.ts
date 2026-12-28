@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "../../test/fixture-agents";
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -242,6 +243,7 @@ async function orchestratorFor(
   journal: string[] = [],
 ) {
   const orchestrator = new Orchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     store: db,
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),

@@ -18,7 +18,6 @@ The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.
 | `PAWS_PORT`                                   | Their port, a whole number from 0 to 65535; anything else stops startup.                                                                                                                                                                                                                                                                                                                                                                                            | `8787`                       |
 | `PAWS_PUBLIC_URL`                             | The public HTTPS origin people and webhooks reach Paws on, used in setup links, sign-in callbacks and links Paws posts.                                                                                                                                                                                                                                                                                                                                             | None                         |
 | `PAWS_SIGN_IN`                                | `github` opens the [public dashboard](workspace-access.md) for invited GitHub accounts and requires `PAWS_PUBLIC_DASHBOARD=1`. `local` opens a new Paws [for one owner on this computer](workspace-access.md#open-paws-on-your-own-computer) without sign-in or the public dashboard. Any other value stops startup.                                                                                                                                                | `github`                     |
-| `PAWS_YAML_PATH`                              | The full path of the [file with the agents](#choose-the-agents-in-pawsyaml) for work without a repository.                                                                                                                                                                                                                                                                                                                                                          | `PAWS_HOME/paws.yaml`        |
 | `PAWS_DATABASE_URL`                           | A Postgres server ([Database](postgres.md)).                                                                                                                                                                                                                                                                                                                                                                                                                        | PGlite in `PAWS_HOME/pglite` |
 | `PAWS_ROLE`                                   | What this process starts when several share a database ([role](postgres.md#web-and-worker-processes)): `web` serves the HTTP, webhooks and runners; `worker` runs intake, admission, runs, recovery and delivery, with only a loopback `/health`; `all` does both. A `worker` opens no runner listener and signs runner commands with the key `web` or `all` created, read from the shared database. Any other value stops startup.                                 | `all`                        |
 | `PAWS_STORAGE`                                | `shared` makes Paws check for a Postgres server, `PAWS_SECRET_KEY` and an S3-compatible bucket before it starts, and never falls back to PGlite or a key file in `PAWS_HOME` ([Shared storage](postgres.md#shared-storage)). `local` keeps the key and files in `PAWS_HOME`. Any other value stops startup.                                                                                                                                                         | `local`                      |
@@ -58,14 +57,9 @@ Set `PAWS_DEFAULT_CI_FIX_ATTEMPTS`, from 1 to 10, in the Paws service environmen
 
 ## Choose the agents in paws.yaml
 
-Paws takes every agent from a `paws.yaml` file. There is no setting for it in the dashboard, and **New work** has no agent to choose. Two agents have a part in each piece of work: the implementer does it, and the reviewer reviews changes to code.
+Paws takes every agent from the repository that it changes, or from the folder on this computer: from [`.agents/paws.yaml`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) in it, as committed on the repository's main branch or on the folder's branch. There is no setting for it in the dashboard, and **New work** has no agent to choose. Two agents have a part in each piece of work: the implementer does it, and the reviewer reviews its changes.
 
-| Work                                             | File                                                                                                                                                |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| In a repository, or in a folder on this computer | [`.agents/paws.yaml`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) in it, as committed on its main branch or on the folder's branch |
-| No repository yet                                | `paws.yaml` in `PAWS_HOME`, so `~/.paws/paws.yaml` by default. `PAWS_YAML_PATH` names another file                                                  |
-
-The file of the installation holds the agents and nothing else:
+The smallest file names the two agents:
 
 ```yaml
 version: 1
@@ -78,10 +72,9 @@ agents:
 
 - `agent` is the ID of an [installed](plugins.md) coding agent: `claude`, `codex` or `opencode`. `model` and `effort` are optional; without them the agent uses its own default.
 - The implementer and the reviewer must differ in agent or model. With only Claude, give the reviewer another model, such as `claude-sonnet-5-6`.
-- Paws reads the installation's file each time it needs it, so an edit applies to new work without a restart. A change to a repository's file applies once it is on the main branch.
-- Paws doesn't pick another agent when something is wrong. If the file is missing or invalid, names no agents or names one that isn't installed, work that needs it waits and says what to change.
+- A change to the file applies to new work once it is on the main branch or, for a folder, on the folder's branch. Paws needs no restart.
+- Paws doesn't pick another agent for a run when something is wrong. If the file is missing or invalid, names no agents or names one that isn't installed, work that needs it waits and says what to change.
 - When the reviewer reaches its usage limit, reviews wait until it is available again.
-- When several servers run one Paws, put the same file on each.
 
 Paws ignores `PAWS_DEFAULT_IMPLEMENTER_*`, `PAWS_DEFAULT_REVIEWER_*` and `PAWS_DEFAULT_HELPER_*`, and agents and presets that an earlier version saved in its settings.
 

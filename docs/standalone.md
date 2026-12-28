@@ -116,7 +116,7 @@ Then open **Settings › Agent accounts** and add one account. For Claude, run `
 
 ## Choose your agents
 
-Paws takes its agents from a file. Save this as `~/.paws/paws.yaml`. It is for Claude alone, with a second Claude model as the reviewer:
+Paws takes its agents from the folder that it changes, from a file named `.agents/paws.yaml`. This one is for Claude alone, with a second Claude model as the reviewer:
 
 ```yaml
 version: 1
@@ -128,13 +128,13 @@ agents:
     model: claude-sonnet-5-6
 ```
 
-Work on a folder uses the file [in that folder](#work-on-a-folder-of-this-computer). Paws reads the file again each time, so no restart is needed. [Choose the agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml) lists what you can set.
+You commit the file in [the next step](#work-on-a-folder-of-this-computer). A change to it applies to new work once it is committed, without a restart. [Choose the agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml) lists what you can set.
 
 ## Work on a folder of this computer
 
 Paws can work on a Git repository that is on the same computer. It makes its own copy of one branch and works there. It writes to your folder only when you accept a change, and then it adds one new branch.
 
-1. Commit two files to the branch: `.agents/paws.yaml`, which [names the agents](#choose-your-agents) and can hold the same text as `~/.paws/paws.yaml`, and a [Closeout policy](closeout-policy.md) in `.agents/closeout.yaml`. Work on code waits until the branch has both.
+1. Commit two files to the branch: `.agents/paws.yaml`, which [names the agents](#choose-your-agents), and a [Closeout policy](closeout-policy.md) in `.agents/closeout.yaml`. Work on code waits until the branch has both.
 2. Open **New work**. Under **Folders on this computer**, select **Choose a folder**. The list starts in the home folder of the user that Paws runs as. Select a name to open that folder, or **Up** to leave it.
 3. Folders marked **Git folder** hold a repository. Select **Use** next to one, and Paws adds it and chooses it as the repository of the new work. If Paws can already see that it can't use a Git folder, the list says why.
 
@@ -309,7 +309,7 @@ Use this list on a clean computer, before you rely on an installation or after a
 2. **Open Paws without an account.** [Make the certificate](#make-a-certificate-for-the-issue-vms) and [start Paws](#start-paws) with a new `~/.paws`, adding `2>&1 | tee ~/paws.log` to the start command. The dashboard opens on **New work** and never asks who you are.
 3. **Build the base disk.** Both commands in [Build the base disk](#build-the-base-disk) finish without an error.
 4. **Add the machine.** After [Add this computer as the machine](#add-this-computer-as-the-machine), **Runners** shows it online and turned on.
-5. **Install and sign in one agent.** Only one account is listed in **Settings › Agent accounts**. Save `~/.paws/paws.yaml` as [Choose your agents](#choose-your-agents) says. Then run `sudo nft list table inet paws_offline` and note the three counters.
+5. **Install and sign in one agent.** Only one account is listed in **Settings › Agent accounts**. Then run `sudo nft list table inet paws_offline` and note the three counters.
 6. **Run two changes at once.** Make a new Git folder for this check, with the two files that [Work on a folder](#work-on-a-folder-of-this-computer) asks for, and add it under **New work**. Start two small changes on it: "Add hello.txt with a greeting" and "Add countries.csv with the ten largest countries and their area". `systemctl list-units 'paws-issue-vm@*'` shows two VMs, and each work ends with its change on its page.
 7. **Look at both again after a restart.** Restart Paws. The pages show the same changes, at the same commits, and the transcript of each work still opens.
 8. **Check that a VM can't reach the dashboard.** Take the VM's slot from its unit name, `paws-issue-vm@<id>-<slot>-<cpus>-<memory>.service`. Start a change in the same folder that has the agent run `curl -sS -m 5 http://<address>:8787/` in its shell and write the output to a file, for `10.199.0.1`, `10.199.<slot>.1` and the computer's own network address. None may answer.

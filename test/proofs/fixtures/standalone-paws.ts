@@ -5,7 +5,6 @@ import { and, eq } from "drizzle-orm";
 import { JOB_KIND } from "../../../src/core";
 import { startPaws } from "../../../src/index";
 import { MINIMUM_RUNNER_VERSION } from "../../../src/runner-protocol";
-import { CLAUDE_ONLY, writeInstallationAgents } from "../../fixture-agents";
 import { migratedHome, withHomeStore } from "../../helpers";
 import { localEnv, openLocalPaws } from "../../local-paws";
 import { createRunnerCaFixture } from "../../local/runner-ca";
@@ -91,7 +90,6 @@ export function spaced(act: () => Promise<unknown>) {
 export async function homeWithClaude(root: string): Promise<string> {
   const home = await migratedHome(join(root, "paws"));
   await withHomeStore(home, (db) => installPackagedPlugin(db, "claude"));
-  writeInstallationAgents(home, CLAUDE_ONLY);
   return home;
 }
 

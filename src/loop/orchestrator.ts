@@ -312,7 +312,6 @@ import {
 } from "../config";
 import {
   probesError,
-  readMirrorRepositoryConfig,
   REPOSITORY_CONFIG_PATH,
   resolveRepositoryMergeSettings,
   resolveRepositorySplitSettings,
@@ -1067,7 +1066,7 @@ export type OrchestratorOptions = {
     agent: string,
     now: number,
   ) => Steps<boolean | "no-agent-account" | null>;
-  readRepositoryConfig?: RepositoryConfigReader;
+  readRepositoryConfig: RepositoryConfigReader;
   readDescriptionConfig?: RepositoryConfigReader;
   repositoryProfile?: (
     q: Q,
@@ -3381,7 +3380,7 @@ export class Orchestrator {
   }
 
   private async queuedRepositoryConfigReady(item: WorkItemRecord): Promise<boolean> {
-    if (item.state !== "queued" || !this.options.readRepositoryConfig) return true;
+    if (item.state !== "queued") return true;
     const repository = await this.repositoryForItem(item);
     if (!repository) return true;
     if (this.admissionExpired(item.id)) await this.refreshFolder(item.id, repository);
@@ -5304,10 +5303,7 @@ export class Orchestrator {
     const reportDir = `${this.options.pawsRoot}/runs/${itemPathId(item)}`;
     const browserConfig =
       stageBrowserEnabled() && deps.agentRunner && mirror
-        ? await (
-            this.options.readRepositoryConfig ??
-            ((path, commit) => readMirrorRepositoryConfig(path, undefined, commit))
-          )(mirror.path, base)
+        ? await this.options.readRepositoryConfig(mirror.path, base)
         : undefined;
     const preview =
       browserConfig?.mainCommit === base && !browserConfig.error
@@ -6012,7 +6008,7 @@ export class Orchestrator {
   private async takeNamedReviewer(item: WorkItemRecord, runId: string): Promise<void> {
     const snapshot = await this.readProfileSnapshot(runId);
     if (!snapshot || snapshot.sources?.reviewer === "override") return;
-    const repository = this.options.readRepositoryConfig && (await this.repositoryForItem(item));
+    const repository = await this.repositoryForItem(item);
     if (!repository) return;
     if (isLocalRepository(repository.owner)) await this.refreshFolder(item.id, repository);
     // Why: No item, so a folder's newest commit names the reviewer and not the one its work started from.
@@ -9657,7 +9653,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private repositoryAdmission(q: Q, item: WorkItemRecord) {
-    if (!this.options.readRepositoryConfig || !this.options.itemRunners) return null;
+    if (!this.options.itemRunners) return null;
     const entry = this.repositoryAdmissions.get(item.id);
     const current = entry?.version === item.version ? entry : undefined;
     if (current && current.expires > this.now()) return current;
@@ -10038,7 +10034,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async readRunRepositoryConfig(
     item: WorkItemRecord,
   ): Promise<RepositoryConfig | undefined> {
-    if (!this.options.readRepositoryConfig) return undefined;
     const repository = await this.repositoryForItem(item);
     const admission = this.repositoryAdmissions.get(item.id);
     this.repositoryAdmissions.delete(item.id);
@@ -10081,10 +10076,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     try {
       const readAt = this.now();
       const path = mirrorPath(this.options.pawsRoot, repository.owner, repository.repo);
-      const read =
-        this.options.readRepositoryConfig ??
-        ((mirror: string, at?: string) => readMirrorRepositoryConfig(mirror, undefined, at));
-      const file = await read(path, commit);
+      const file = await this.options.readRepositoryConfig(path, commit);
       const main = commit === undefined ? file.mainCommit : undefined;
       if (itemId && main) {
         const record = () => this.recordMirrorPolicy(itemId, repository, path, main, readAt, false);
@@ -10126,11 +10118,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     refusals?.splice(0);
     const agent = yield* itemAgentSteps(q, itemId);
     if (agent && agent.reason !== null) return agent.reason;
-    const named = yield* itemProfilesSteps(q, itemId, repository, {
-      home: this.options.pawsRoot,
-      readsRepositories: this.options.readRepositoryConfig !== undefined,
-      placing,
-    });
+    const named = yield* itemProfilesSteps(q, itemId, repository, { placing });
     if (typeof named === "string") return named;
     let route: ProfileSnapshot["route"];
     const sources = { implementer: named.source, reviewer: named.source } as NonNullable<
@@ -10245,7 +10233,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...(current?.snapshot?.reviewerNamedAt
         ? { reviewerNamedAt: current.snapshot.reviewerNamedAt }
         : {}),
-      mainCommit: this.options.readRepositoryConfig ? (repository?.mainCommit ?? null) : undefined,
+      mainCommit: repository?.mainCommit ?? null,
       profileThoughts: thoughts.length ? thoughts : undefined,
       repositoryConfig: repository,
     };
@@ -12337,10 +12325,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (input.role !== "implementer") return runtimes;
     const working =
       !input.readOnly && input.checksCommand === undefined && input.closeoutChecks === undefined;
-    const file =
-      !input.readOnly && this.options.readRepositoryConfig
-        ? await this.readRepositoryFile(item.id, repository)
-        : undefined;
+    const file = input.readOnly ? undefined : await this.readRepositoryFile(item.id, repository);
     const refusals = file?.limits?.stop_hook_refusals;
     const unavailable = file?.limits?.closeout_unavailable;
     const repositories = working

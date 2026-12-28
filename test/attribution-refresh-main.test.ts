@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -58,6 +59,7 @@ async function fixture(client?: GitHubClient) {
   const clock = new FakeClock(1_000);
   const repository = { owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare };
   const orchestrator = new Orchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     store: db,
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
@@ -245,6 +247,7 @@ async function storedFixture(
     gitAccess: (_repository, mode, call) => remote.gitAccess("acme/widgets", mode, call),
   };
   const orchestrator = new Orchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     store: db,
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),

@@ -145,7 +145,7 @@ test("the budget alert, which only admins may see, isn't exported", async () => 
     recordCostBudgetLevelsSteps(q, { ...plan, month, reached: [50], detail: "" }),
   );
   await runnerErrors(db, "/v1/heartbeat");
-  const open = await readAlerts(db, NOW, undefined, undefined, "workspace");
+  const open = await readAlerts(db, NOW, undefined, "workspace");
   expect(open.map((alert) => alert.id)).toContain("cost_budget:2026-11:50");
   await exportAlerts(db, handle, NOW, { workspaceId: "workspace" });
   expect(sent()).toEqual([`paws.alert.raised ${HEARTBEAT} ERROR`]);

@@ -5,7 +5,6 @@ import { z } from "zod";
 import { isAbsolute, join } from "node:path";
 import { createRunnerInputStore } from "../runner-inputs";
 import { createRunnerModels, type createRunnerModelCatalog } from "../runner-models";
-import type { AgentProfiles } from "../config";
 import {
   readSecretFile,
   removeSecret,
@@ -124,7 +123,6 @@ export type RunnerServiceOptions = {
   eventKey: Buffer;
   secretsDir?: string;
   discoverModels?: boolean;
-  defaultProfiles?: () => AgentProfiles | undefined;
   modelCatalog?: ReturnType<typeof createRunnerModelCatalog>;
   checkSignIn?: boolean;
   providerPilot?: Parameters<typeof createRunnerWork>[0]["providerPilot"];
@@ -191,7 +189,6 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
     store: options.db,
     work,
     now: options.now,
-    defaultProfiles: options.defaultProfiles,
     secretsDir: options.secretsDir,
     catalog: options.modelCatalog,
   });

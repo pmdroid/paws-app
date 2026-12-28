@@ -208,11 +208,10 @@ test("a plugin agent's own reader feeds meters, metrics, alerts and placement, a
     [AGENT, accountId, "Weekly", 40],
   ]);
 
-  const roles = { implementer: { agent: AGENT }, reviewer: { agent: "claude" } };
-  const alerts = await readAlerts(s.db, NOW + 1, undefined, roles, s.workspaceId);
+  const alerts = await readAlerts(s.db, NOW + 1, undefined, s.workspaceId);
   const titles = alerts.filter(({ id }) => id.startsWith("agent_quota_")).map(({ title }) => title);
   expect(titles.toSorted()).toEqual([
-    `All ${LABEL} implementer accounts are paused by quota`,
+    `All ${LABEL} accounts are paused by quota`,
     `${LABEL} usage limit reached until Fri 15 Jan 09:00 UTC`,
   ]);
 
@@ -409,7 +408,7 @@ test("the alert about repeated limits names a plugin agent, also after its plugi
     ),
   );
   const title = async (db: Db) =>
-    (await readAlerts(db, NOW + 1, undefined, undefined, s.workspaceId)).find(
+    (await readAlerts(db, NOW + 1, undefined, s.workspaceId)).find(
       ({ id }) => id === `agent_quota_stops:${AGENT}`,
     )?.title;
   expect(await title(s.db)).toStartWith(LABEL);

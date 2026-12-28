@@ -1,4 +1,4 @@
-import { useFixtureAgents } from "./fixture-agents";
+import { fixtureRepositoryConfig, useFixtureAgents } from "./fixture-agents";
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { eq } from "drizzle-orm";
@@ -26,7 +26,7 @@ import { Orchestrator } from "../src/loop";
 import { UsageLimitPause } from "../src/runner-backend";
 import { quotaOnlyRefusal } from "../src/runner-placement";
 import { dispatch } from "../src/scheduler";
-import { seed as seedRows } from "./pglite-fixtures";
+import { bindFixtureRepository, seed as seedRows } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { workspaceAdmission } from "./fake-workspace";
 
@@ -70,6 +70,7 @@ async function fixture(frozen: object = codex, agent = "codex", labels?: Map<str
     rmSync(root, { recursive: true, force: true });
   });
   const orchestrator = new Orchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     store: db,
     pawsRoot: root,
     jobs: new JobLoop(db, clock),
@@ -77,6 +78,7 @@ async function fixture(frozen: object = codex, agent = "codex", labels?: Map<str
     clock,
   });
   const queued = await insertQueuedItem(db, { id: "item-1", now: clock.now() });
+  await bindFixtureRepository(db, queued.id);
   const { run } = await beginImplementRun(db, queued.id, clock.now());
   await db.transaction((q) =>
     saveRunProfileSteps(

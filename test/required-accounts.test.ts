@@ -1,12 +1,9 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { rmSync } from "node:fs";
 import { agentCredentialAuth } from "../src/credentials";
 import { accountRequirementState, readRequiredAccountsSteps, updateSetting } from "../src/db";
 import { handleRequiredAccountsRequest, REQUIRED_ACCOUNTS_PATH } from "../src/settings";
 import { startDashboardFixture } from "./dashboard-fixture";
-import { useFixtureAgents } from "./fixture-agents";
-import { tempHome } from "./helpers";
 import { seed, seedCredential } from "./pglite-fixtures";
 
 for (const [agent, path, type] of [
@@ -66,7 +63,7 @@ test("workspace admins can set requirements and see only active members and thei
       expect((await send({ requirements })).status).toBe(400);
     expect(await (await send()).json()).toMatchObject({
       requirements: {},
-      suggested: ["claude", "codex"],
+      suggested: ["claude", "codex", "opencode"],
     });
     const profiles = [
       { id: "subscription", agent: "codex", auth: "subscription" },
@@ -100,7 +97,7 @@ test("workspace admins can set requirements and see only active members and thei
     expect(saved.headers.get("cache-control")).toBe("no-store");
     expect(await saved.json()).toEqual({
       ...change,
-      suggested: ["claude", "codex"],
+      suggested: ["claude", "codex", "opencode"],
       members: [
         {
           id: "admin",
@@ -133,26 +130,13 @@ test("workspace admins can set requirements and see only active members and thei
     const refreshed = (await (await send()).json()) as { members: { states: { codex: string } }[] };
     expect(refreshed.members[1]?.states.codex).toBe("ready");
 
-    const home = tempHome();
-    const settings = useFixtureAgents(home, {
-      implementer: { agent: "codex", model: "writing" },
-      reviewer: { agent: "codex", model: "review" },
+    const next = await handleRequiredAccountsRequest(new Request(origin + REQUIRED_ACCOUNTS_PATH), {
+      installed: () => ["codex"],
+      store: db,
+      csrfToken: fixture.adminCsrfToken,
+      principal: { workspaceId: "workspace", userId: "admin", role: "admin" },
     });
-    try {
-      const next = await handleRequiredAccountsRequest(
-        new Request(origin + REQUIRED_ACCOUNTS_PATH),
-        {
-          home,
-          store: db,
-          csrfToken: fixture.adminCsrfToken,
-          principal: { workspaceId: "workspace", userId: "admin", role: "admin" },
-        },
-      );
-      expect(await next.json()).toMatchObject({ ...change, suggested: ["codex"] });
-    } finally {
-      settings.release();
-      rmSync(home, { recursive: true, force: true });
-    }
+    expect(await next.json()).toMatchObject({ ...change, suggested: ["codex"] });
     for (const update of [
       { role: "observer" },
       { role: "member", active: 0 },

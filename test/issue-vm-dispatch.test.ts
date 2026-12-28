@@ -565,7 +565,7 @@ test("exe.dev plugin refusal holds the provider", async () => {
   await tick(db, drivers);
   await createIssueVmSweep(db, { drivers })();
   expect((await vms(db))[0]?.state).toBe("failed");
-  expect(await readAlerts(db, Date.now(), undefined, undefined, "ws")).toContainEqual(
+  expect(await readAlerts(db, Date.now(), undefined, "ws")).toContainEqual(
     expect.objectContaining({
       id: "issue_vm_provider_refused:exe-dev",
       title: "exe-dev refused to create issue VMs with HTTP 401",
@@ -939,7 +939,7 @@ test.each([402, 500])(
       });
     const created = { wait: "Waiting for its issue VM to be created" };
     const refused = async (at: number) =>
-      (await readAlerts(db, at, undefined, undefined, "ws")).filter(
+      (await readAlerts(db, at, undefined, "ws")).filter(
         ({ id }) => alertKind(id) === "issue_vm_provider_refused",
       );
 
@@ -1040,7 +1040,7 @@ test("a boat network refusal fails only the VM, not the provider", async () => {
   expect(await vms(db)).toEqual([expect.objectContaining({ state: "failed" })]);
   expect(options.boat.calls.map(({ operation }) => operation)).toContain("closeInbound");
   expect(
-    (await readAlerts(db, Date.now(), undefined, undefined, "ws")).filter(
+    (await readAlerts(db, Date.now(), undefined, "ws")).filter(
       ({ id }) => alertKind(id) === "issue_vm_provider_refused",
     ),
   ).toEqual([]);
@@ -1488,7 +1488,7 @@ test("a packaged provider quota refusal holds only that provider", async () => {
   expect((await orderRequest(db, ["fake", ...defaultOrder]))?.status).toBe(200);
   await tick(db, { fake: drivers.fake, boat: drivers.boat });
   await createIssueVmSweep(db, { drivers })();
-  expect(await readAlerts(db, Date.now(), undefined, undefined, "ws")).toContainEqual(
+  expect(await readAlerts(db, Date.now(), undefined, "ws")).toContainEqual(
     expect.objectContaining({ id: "issue_vm_provider_refused:fake" }),
   );
   await tick(db, { fake: drivers.fake, boat: drivers.boat });
