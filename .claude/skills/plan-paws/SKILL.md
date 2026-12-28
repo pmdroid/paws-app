@@ -21,7 +21,7 @@ Specs that look solid still miss hard cases, agents misread existing code, and p
 - **One behaviour change, one module.** A dashboard change in an area owned separately is its own issue.
 - **Aim for under about 500 changed lines.** Past about 800, split. Issues of 700 to 900 lines ran out of review rounds every time. Bigger work splits into issues that each merge on their own and leave main green.
 - **Split by file.** Issues with disjoint file sets run in parallel and merge without rebasing onto each other. Issues that edit the same file must be chained with a blocks relation, or they conflict in the merge queue.
-- **Runner first, then Paws.** Runner code reaches hosts only with a release, and Paws must never rely on a runner command no release has. Put the runner side in its own issue, release it, then file the Paws side that uses it and raises `MINIMUM_RUNNER_VERSION`.
+- **Runner first, then Paws.** Runner code reaches hosts only with a release, and Paws must never rely on a runner command no release has. Put the runner side in its own issue, release it, then file the Paws side that uses it.
 - **Give every slice a stop rule.** "If an area has nothing to convert, change nothing, list the blockers and end" keeps an agent from inventing work. "Stop at a file boundary near the budget and list the rest under Left for later" keeps a PR small.
 
 ## The issue

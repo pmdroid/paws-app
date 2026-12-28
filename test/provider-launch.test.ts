@@ -356,9 +356,6 @@ test("provider commands require a dedicated current binding, frozen profile and 
       providerAccess({ provider: cap, auth: "access-only", publicFields: {} }, keyFiles, now),
     ).toThrow();
     expect(JSON.stringify(delivery)).not.toContain(apiKey.key);
-    await version("0.1.10");
-    await expect(restart().refreshCredential("box", request)).rejects.toThrow(/newer runner/);
-    await version("1.0.0");
     const policy = { provider: cap, auth: "access-only" as const, publicFields: {} };
     provider.signIns = [
       ...provider.signIns,

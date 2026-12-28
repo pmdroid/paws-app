@@ -27,9 +27,10 @@ import {
   runnerCheckpointRequestId,
 } from "../../../src/runner-answers";
 import { openRunnerHealthRuntime } from "../../../src/runner-health-runtime";
-import { MINIMUM_RUNNER_VERSION, type RunnerCommand } from "../../../src/runner-protocol";
+import type { RunnerCommand } from "../../../src/runner-protocol";
 import { openRunnerRuntime, type RunnerAgents } from "../../../src/runner-runtime";
 import { executeRunnerCommand, type RunnerWorkerOptions } from "../../../src/runner-worker";
+import { CURRENT_RUNNER_RELEASE } from "../../pglite-fixtures";
 
 export type PawsAddresses = { controlPlaneUrl: string; serverCa?: string };
 export type AgentSteps = (command: RunnerCommand) => FakeStep[];
@@ -70,7 +71,7 @@ const size = {
   memoryTotalBytes: 64 * 1024 ** 3,
   memoryAvailableBytes: 60 * 1024 ** 3,
 };
-const release = { runnerVersion: MINIMUM_RUNNER_VERSION.join(".") };
+const release = { runnerVersion: CURRENT_RUNNER_RELEASE };
 
 /* Why: One issue VM without the VM. It is the real runner an issue VM starts, joined with the token
  * its host was given; only the coding agent inside it is fake.

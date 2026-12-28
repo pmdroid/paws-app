@@ -10,13 +10,9 @@ import {
   recordLinearInstallation,
 } from "../src/db";
 import { createRunnerWork, createRunnerWorkHttp, RUNNER_LIVE_GRACE_MS } from "../src/runner-work";
-import {
-  MINIMUM_RUNNER_VERSION,
-  checkRunnerCommand,
-  type RunnerCommand,
-} from "../src/runner-protocol";
+import { checkRunnerCommand, type RunnerCommand } from "../src/runner-protocol";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
-import { seed } from "./pglite-fixtures";
+import { CURRENT_RUNNER_RELEASE, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { repositoryBinding } from "./repository-binding";
 
@@ -73,7 +69,7 @@ async function fixture() {
     eventKey: Buffer.alloc(32, 7),
     now: () => clock.now,
   });
-  const host = { runnerVersion: MINIMUM_RUNNER_VERSION.join(".") };
+  const host = { runnerVersion: CURRENT_RUNNER_RELEASE };
   const command = (generation: number): Extract<RunnerCommand, { type: "run" }> => ({
     id: `work-${generation}`,
     type: "run",

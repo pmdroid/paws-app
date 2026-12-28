@@ -3,6 +3,7 @@ import {
   agentListSteps,
   closeIssueVmAwakeSteps,
   moveIssueVmSteps,
+  runnerHostVersionSteps,
   runnerWorkSettledSteps,
   runPlacementCommandSteps,
   runnerOccupancySteps,
@@ -26,6 +27,7 @@ import { journal } from "../journal";
 import { issueVmAdmissionSteps, type IssueVmAdmission } from "./admission";
 import { issueVmStopFailure, scheduleIssueVmAdvanceSteps, type IssueVmDriver } from "./lifecycle";
 import { recordIssueVmSteps, revokeIssueVmRunnerSteps } from "./records";
+import type { NewVmRunner } from "./runner-release";
 
 export const ENDED_ITEM_STATES = ["completed", "merged", "cancelled", "failed"];
 
@@ -79,25 +81,42 @@ export function* requestIssueVmReplacementSteps(
     throw new Error("The VM changed while answering. Please try again.");
 }
 
-/* Invariant: A VM keeps the agents it was made with. When its issue's next turn needs another one, the VM is deleted as soon as nothing runs on it, and placement makes a new VM with the agents installed now. */
-export function* replaceIssueVmWithoutAgentSteps(
+/* Invariant: A VM keeps the agents and the runner it was made with. When its issue's next turn needs another agent, or its runner is not the release Paws puts on new VMs, the VM is deleted as soon as nothing runs on it, and placement makes a new VM with the agents and runner of now. */
+export function* replaceOldIssueVmSteps(
   q: Q,
-  input: { itemId: string; runId: string | null; agents: readonly string[]; now: number },
+  input: {
+    itemId: string;
+    runId: string | null;
+    agents: readonly string[];
+    runner: NewVmRunner | null;
+    now: number;
+  },
 ) {
-  const { itemId, runId, agents, now } = input;
+  const { itemId, runId, agents, runner, now } = input;
   const vm = yield* latestItemIssueVmSteps(q, itemId);
   if (!vm?.runnerId || vm.operation || !["awake", "asleep"].includes(vm.state)) return false;
   const needed = agents.filter((agent) => workspaceAgent(q, vm.workspaceId, agent)?.program);
-  if (!needed.length) return false;
-  const list = vm.agentsSha256 ? yield* agentListSteps(q, vm.agentsSha256) : [];
+  const list = needed.length && vm.agentsSha256 ? yield* agentListSteps(q, vm.agentsSha256) : [];
   const missing = needed.find((agent) => !list.some((program) => program.agent === agent));
-  if (missing === undefined) return false;
+  const had = yield* runnerHostVersionSteps(q, vm.runnerId);
+  /* Why: A VM this Paws made after it moved to its runner got the newest runner its backend has,
+   * so a new one would get the same, and the issue would get a new VM at every turn. */
+  const current =
+    runner !== null && had !== null && had !== runner.version && vm.createdAt < runner.since
+      ? runner.version
+      : null;
+  if (missing === undefined && current === null) return false;
   if (runId !== null && !(yield* runnerWorkSettledSteps(q, runId, now))) return false;
   if ((yield* runnerOccupancySteps(q, vm.runnerId, now, runId ?? "")).occupied > 0) return false;
   if (!(yield* retireForReplacementSteps(q, vm, now))) return false;
-  afterCommit(q, () =>
-    journal(`issue_vm_deleting vm=${vm.id} item=${itemId} from=${vm.state} missing=${missing}`),
-  );
+  afterCommit(q, () => {
+    const reason = missing === undefined ? `runner=${had}` : `missing=${missing}`;
+    journal(`issue_vm_deleting vm=${vm.id} item=${itemId} from=${vm.state} ${reason}`);
+    if (current !== null)
+      journal(
+        `issue_vm_recycled vm=${vm.id} item=${itemId} reason=runner had=${had} current=${current}`,
+      );
+  });
   return true;
 }
 

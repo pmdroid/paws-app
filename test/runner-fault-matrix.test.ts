@@ -27,13 +27,11 @@ import {
   listJobs,
   listRuns,
   listWorkItems,
-  recordRunnerHostStatus,
   releaseRunnerReservationSteps,
   reserveRunnerSlot,
   resumeUsagePauseNow,
   runnerReservationHolder,
   saveRunProfileSteps,
-  standaloneTeamId,
   runnerTurnWaitSteps,
   takeOverGoneRuns,
   wakeRunnerTurnWaitSteps,
@@ -51,7 +49,7 @@ import { createRunBundles, PUBLISH_BUNDLE_JOB } from "../src/runner-bundles";
 import { createFakeRunFileObjects } from "../src/run-files";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
-import { createRunnerPlacement, eligibleRunnersSteps } from "../src/runner-placement";
+import { createRunnerPlacement } from "../src/runner-placement";
 import { RUNNER_LEASE_GRACE_MS, type RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork, RUNNER_LIVE_GRACE_MS, runnerTurnWaitHandler } from "../src/runner-work";
@@ -61,7 +59,7 @@ import { workspaceId } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { unownedGitExec } from "./e2e-harness";
 import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "./runner-instance-fixture";
-import { CURRENT_RUNNER_RELEASE, offerFixtureModels } from "./pglite-fixtures";
+import { offerFixtureModels } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
 import { seedRun } from "./runner-rows";
 import { forGitHub } from "./github-repository";
@@ -82,12 +80,9 @@ type Fault =
   | "silent-hung"
   | "silent-hung-checkpoint"
   | "silent-hung-always"
-  | "below-minimum-finish"
-  | "below-minimum-expired"
   | "deadline"
   | "sealed"
   | "sealed-deadline"
-  | "sealed-below-minimum"
   | "sealed-refused"
   | "sealed-restart"
   | "sealed-ack-lost"
@@ -99,7 +94,6 @@ const RUN_LOST = "The runner lost this run after it restarted; continuing from t
 const SILENT_RUN_MS = 300;
 const HUNG_RUN_MS = 900;
 const RUN_HUNG = "The agent sent nothing for ";
-const BELOW_MINIMUM = "Runner below minimum version ";
 const GITHUB_URL = "https://github.com/acme/fixture.git";
 const REPOSITORY = { owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL };
 test.each([
@@ -232,19 +226,6 @@ test("a usage limit is waited out inside failover and the task reaches Closeout 
   ).toBe(true);
 }, 60_000);
 
-test("a runner that falls below the minimum version mid-run still finishes and reports it, and gets no new run", async () => {
-  const result = await runRemoteFault("below-minimum-finish");
-  expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.errors, result.detail).toEqual([]);
-  expect(result.faultedAttempts, result.detail).toBe(1);
-  expect(
-    result.thoughts.some((body) => body.startsWith(BELOW_MINIMUM)),
-    result.detail,
-  ).toBe(false);
-  expect(result.runs, result.detail).toEqual(["implement:ended"]);
-  expect(result.outdated, result.detail).toBe(true);
-}, 60_000);
-
 async function runRemoteFault(fault: Fault) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-faults-"));
   const source = join(root, "source");
@@ -367,7 +348,6 @@ async function runRemoteFault(fault: Fault) {
     deferredState: null as string | null,
     heldSlots: null as number | null,
     lostBeforeLease: null as boolean | null,
-    outdated: null as boolean | null,
     hungStopped: null as boolean | null,
     checkpointSha: null as string | null,
     stopCheckpoint: null as boolean | null,
@@ -385,7 +365,6 @@ async function runRemoteFault(fault: Fault) {
     fault === "restarted" ||
     fault === "restarted-again" ||
     fault === "silent-live" ||
-    fault === "below-minimum-expired" ||
     fault === "deadline" ||
     fault === "checkpoint-bundle" ||
     sealed ||
@@ -599,10 +578,7 @@ async function runRemoteFault(fault: Fault) {
                 async networkGit() {
                   throw new Error("Runner faults use the fixture GitHub API");
                 },
-                ...((fault === "below-minimum-expired" ||
-                  fault === "deadline" ||
-                  fault === "sealed-deadline" ||
-                  fault === "sealed-below-minimum") &&
+                ...((fault === "deadline" || fault === "sealed-deadline") &&
                 runner.faultedAttempts === 0
                   ? { timeoutMs: 1_500 }
                   : {}),
@@ -650,18 +626,6 @@ async function runRemoteFault(fault: Fault) {
   }
   async function recoverOnce() {
     if (!runner.faulty) return;
-    if (fault === "below-minimum-expired") {
-      if (!(await postedTexts(db)).some((update) => update.body.startsWith(BELOW_MINIMUM))) return;
-      runner.faulty = false;
-      live.clear();
-      await recordRunnerHostStatus(
-        db,
-        runnerId,
-        { runnerVersion: CURRENT_RUNNER_RELEASE },
-        Date.now(),
-      );
-      return;
-    }
     const paused = await db.run((q) =>
       q.one(q.orm.select({ runId: q.t.usagePause.runId }).from(q.t.usagePause)),
     );
@@ -990,11 +954,6 @@ async function runRemoteFault(fault: Fault) {
                 );
           const { branchName } = (await getWorkItem(db, command.itemId))!;
           if (fault === "sealed-deadline") holdRecoveryUntil = Date.now() + 3_000;
-          if (fault === "sealed-below-minimum") {
-            await recordRunnerHostStatus(db, runnerId, { runnerVersion: "0.1.0" }, Date.now());
-            live.set(command.id, { command, at: Date.now(), stuck: true });
-            continue;
-          }
           if (fault === "sealed-refused") {
             const elsewhere = ["commit-tree", `${main}^{tree}`, "-p", main, "-m", "Moved"];
             const moved = await git(["--git-dir", origin, ...elsewhere]);
@@ -1139,26 +1098,6 @@ async function runRemoteFault(fault: Fault) {
           live.set(command.id, { command, at: Date.now(), stuck: true });
           continue;
         }
-        if (fault.startsWith("below-minimum") && runner.faulty) {
-          runner.faultedAttempts++;
-          await recordRunnerHostStatus(db, runnerId, { runnerVersion: "0.1.0" }, Date.now());
-          if (fault === "below-minimum-expired") {
-            live.set(command.id, { command, at: Date.now(), stuck: true });
-            continue;
-          }
-          runner.faulty = false;
-          runner.outdated = (
-            await db.run((q) =>
-              eligibleRunnersSteps(q, {
-                workspaceId: TEST_WORKSPACE,
-                teamId: standaloneTeamId(TEST_WORKSPACE),
-                ownerUserId: TEST_STARTER,
-                agent: "claude",
-                purpose: "work",
-              }),
-            )
-          ).some((candidate) => candidate.id === runnerId && candidate.reason === "outdated");
-        }
         if (
           (fault === "silent-hung-checkpoint" || fault === "checkpoint-bundle") &&
           runner.checkpointSha
@@ -1208,7 +1147,6 @@ async function runRemoteFault(fault: Fault) {
       deferredState: runner.deferredState,
       heldSlots: runner.heldSlots,
       lostBeforeLease: runner.lostBeforeLease,
-      outdated: runner.outdated,
       hungStopped: runner.hungStopped,
       checkpointSha: runner.checkpointSha,
       stopCheckpoint: runner.stopCheckpoint,

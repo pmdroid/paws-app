@@ -3,11 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import {
-  MINIMUM_RUNNER_VERSION,
-  RUNNER_TOKEN_HEADER,
-  type RunnerEvent,
-} from "../src/runner-protocol";
+import { RUNNER_TOKEN_HEADER, type RunnerEvent } from "../src/runner-protocol";
 
 type Paws = {
   coordinator: typeof import("../src/runner-coordinator");
@@ -512,9 +508,6 @@ export async function compatibilityPairs(
       throw new Error(
         `Paws ${pawsRef} is from before runner tokens, so no runner of this release can connect to it. Deploy a Paws with runner tokens first, or name the commit that is about to be deployed.`,
       );
-    const minimum = `v${MINIMUM_RUNNER_VERSION.join(".")}`;
-    if (await hasToken(minimum)) pairs.push({ paws: ".", runner: minimum });
-    else skipped.push(`runner ${minimum} against this Paws: this runner has no token yet`);
   }
   if (!pawsRef || pawsFirst) pairs.push({ paws: ".", runner: runnerRef });
   return { pairs, skipped };
