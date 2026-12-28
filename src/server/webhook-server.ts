@@ -9,7 +9,7 @@ export type WebhookReceivers = Readonly<{
   codeHost?: ServerCodeHost;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   eventWebhook?: (workspace: string, name: string, request: Request) => Promise<Response>;
-  webhooks: boolean;
+  webhooks: () => boolean;
 }>;
 
 export type WebhookServer = Readonly<{ port: number; stop: () => Promise<void> }>;
@@ -23,7 +23,7 @@ export async function answerWebhook(
   if (request.method !== "POST") return null;
   if (path === "/webhooks/github") {
     if (!receivers.codeHost) return notFound();
-    return handleCodeHostWebhook(request, receivers.codeHost, { enabled: receivers.webhooks });
+    return handleCodeHostWebhook(request, receivers.codeHost, { enabled: receivers.webhooks() });
   }
   const event = /^\/webhooks\/events\/([a-zA-Z0-9_-]+)\/([a-z0-9-]+)$/.exec(path);
   if (event && receivers.eventWebhook)

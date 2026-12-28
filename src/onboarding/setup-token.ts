@@ -26,23 +26,3 @@ export function setupLink(secretsDir: string, publicUrl: string | null): string 
   if (!token) return "Setup is complete.";
   return (publicUrl ?? "") + "/setup?token=" + token;
 }
-
-export function setupNeededPage(): Response {
-  return new Response(
-    `<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Set up Paws</title></head>
-<body>
-<main>
-<h1>Paws needs setup</h1>
-<p>Finish setup in this browser with the setup link.</p>
-<p>To get the link, run <code>paws setup-link</code> on the server.</p>
-</main>
-</body>
-</html>`,
-    {
-      status: 503,
-      headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
-    },
-  );
-}

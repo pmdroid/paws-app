@@ -29,9 +29,8 @@ const INSTALLATION = {
  */
 export function gitHubOverFetch(proof: Pick<ProofContext, "github" | "origin">, root: string) {
   const host = serveGitHost(dirname(proof.origin), root);
-  const keyPath = join(root, "github-app.pem");
   const key = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
-  writeFileSync(keyPath, key.export({ type: "pkcs1", format: "pem" }), { mode: 0o600 });
+  const privateKeyPem = key.export({ type: "pkcs1", format: "pem" }).toString();
   const repository = {
     ...{ id: 9, name: "widgets", full_name: REPOSITORY, private: false, default_branch: "main" },
     ...{ archived: false, disabled: false, owner: { login: "acme", type: "Organization" } },
@@ -62,12 +61,12 @@ export function gitHubOverFetch(proof: Pick<ProofContext, "github" | "origin">, 
   return {
     unknown,
     stop: host.stop,
-    env: {
-      GITHUB_APP_ID: String(APP.id),
-      GITHUB_APP_PRIVATE_KEY_PATH: keyPath,
-      PAWS_GITHUB_CLIENT_ID: APP.client_id,
-      PAWS_GITHUB_CLIENT_SECRET: "fixture-secret",
-      GITHUB_WEBHOOK_SECRET: "fixture-webhook",
+    fields: {
+      appId: String(APP.id),
+      clientId: APP.client_id,
+      clientSecret: "fixture-secret",
+      privateKeyPem,
+      webhookSecret: "fixture-webhook",
     },
     async answer(url: URL, init: RequestInit = {}): Promise<Response | null> {
       if (url.href === "https://github.com/login/oauth/access_token")

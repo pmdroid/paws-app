@@ -170,8 +170,8 @@ test("app installations come from the workspace GitHub connections", async () =>
   const home = tempHome();
   try {
     mkdirSync(join(home, "secrets"), { recursive: true, mode: 0o700 });
-    const activation = createWorkspaceGitHubActivation(db, home, {});
-    const { connections } = createCodeHostContext({ db, home, env: {} });
+    const activation = createWorkspaceGitHubActivation(db, home);
+    const { connections } = createCodeHostContext({ db, home });
     await seed(db, (q) =>
       q.orm
         .insert(q.t.workspace)

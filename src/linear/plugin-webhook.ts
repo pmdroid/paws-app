@@ -10,7 +10,7 @@ import { createBodyReader } from "../webhook-body";
 
 type LinearWebhookRouteOptions = {
   membersChanged?: (event: AcceptedLinearEvent) => Promise<unknown>;
-  /* Security: The old webhook secret and the secrets of the plugin's installs. A delivery signed with any of them is passed on, and the plugin checks it again with its own secret. */
+  /* Security: Secrets from connected plugin installs. A delivery signed with any of them is passed on, and the plugin checks it again with its own secret. */
   webhookSecrets: () => Promise<readonly (string | null)[]>;
   workspaceFor: (organizationId: string | null) => Promise<string | null>;
   /* Invariant: The plugin's handler for the workspace's Linear install, or null while that install isn't connected. */

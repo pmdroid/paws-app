@@ -15,11 +15,11 @@ A workspace admin opens **Workspace › Integrations**, fills in the Jira settin
 
 Connecting registers a signed webhook on the site. Jira may let only an account with Jira admin rights register one. Without them, or when Paws has no public address, Paws still connects and searches for new start labels, edits and closed issues every 2 minutes instead, and Workspace › Integrations says why. Changing the start label or the projects takes a reconnect, so the webhook watches the new label.
 
-The person who connects Jira is linked to the token's account. Anyone else who adds the start label must be an active workspace member who has linked their Jira account. In a workspace with Linear sign-in, a member whose Jira profile shares the same email with Paws needs no link. A label added by an app or an automation starts nothing.
+The person who connects Jira is linked to the token's account. Anyone else who adds the start label must be an active workspace member who has linked their Jira account. A label added by an app or an automation starts nothing.
 
 ## Link Jira accounts
 
-Workspaces with GitHub sign-in need this, because Paws doesn't know their members' email addresses.
+Paws uses Jira account IDs to recognize members because GitHub sign-in supplies no private email addresses.
 
 1. In the [Atlassian developer console](https://developer.atlassian.com/console/myapps/), create an OAuth 2.0 (3LO) app. Add the **User identity API** with the `read:me` scope.
 2. Set its callback URL to `https://<your Paws address>/api/settings/issue-sources/jira/callback`.

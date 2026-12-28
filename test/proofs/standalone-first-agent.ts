@@ -99,8 +99,17 @@ async function open(env: Record<string, string>) {
     ...paws,
     ask,
     session,
-    async signIn(path: string) {
-      const begun = await ask(path);
+    async signIn(path: string, fields?: Record<string, string>) {
+      const begun = fields
+        ? await ask("/setup", {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              ...fields,
+              token: new URL(path, PUBLIC).searchParams.get("token")!,
+            }).toString(),
+          })
+        : await ask(path);
       const state = new URL(begun.headers.get("location")!).searchParams.get("state");
       cookie = begun.headers.get("set-cookie")!.split(";")[0]!;
       const done = await ask(`/auth/github/callback?state=${state}&code=fixture`);
@@ -236,7 +245,6 @@ export default {
       const home = await migratedHome(join(root, "paws"));
       const env: Record<string, string> = {
         ...machineEnv(root, home, process.env.PATH!),
-        ...github.env,
         // Why: The default reviewer is Codex. The proof's fake model provider signs in only Claude.
         PAWS_DEFAULT_REVIEWER_AGENT: "claude",
         PAWS_DEFAULT_REVIEWER_MODEL: "claude-sonnet-5-6",
@@ -250,7 +258,7 @@ export default {
       const empty = await open(env);
       closers.push(empty.stop);
       const link = new URL(setupLink(join(home, "secrets"), PUBLIC));
-      const admin = await empty.signIn(link.pathname + link.search);
+      const admin = await empty.signIn(link.pathname + link.search, github.fields);
       const entered = await empty.send("/api/auth/session");
       const { codeHost } = (await empty.send("/api/setup")).plugins;
       const listed = (await empty.send("/api/settings/plugin-packages")).available;

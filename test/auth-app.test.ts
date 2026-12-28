@@ -1,27 +1,20 @@
 import { GitHubTokenError } from "../src/git";
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   createGitHubTokenProvider,
   createGitHubInstallationCheck,
   MISSING_GITHUB_APP_MESSAGE,
-  environmentApp,
+  scriptedApp,
 } from "./github-host";
 import { isTransient } from "../src/core";
 import { INSTALLATION_PERMISSIONS } from "../packages/plugin-github/src/github";
 
-const roots: string[] = [];
 const key = generateKeyPairSync("rsa", {
   modulusLength: 2048,
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
   publicKeyEncoding: { type: "spki", format: "pem" },
 }).privateKey;
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
 
 test("repository work uses App installation tokens and the App bot identity", async () => {
   const scene = fixture();
@@ -70,7 +63,7 @@ test("missing App credentials fail with a message that names the GitHub App doc"
 test("installation checks use App authority without reading a saved human token", async () => {
   const scene = fixture();
   const check = createGitHubInstallationCheck({
-    resolve: environmentApp(scene.home, { ...scene.options.env, GITHUB_APP_INSTALLATION_ID: "22" }),
+    resolve: scriptedApp(key, "22"),
     fetch: scene.options.fetch,
   });
   expect(await check("acme/widgets", "write", new AbortController().signal)).toBe(true);
@@ -81,17 +74,14 @@ test("installation checks reject revoked, foreign and permission-reduced install
   for (const failure of ["installation", "permissions"] as const) {
     const scene = fixture(failure);
     const check = createGitHubInstallationCheck({
-      resolve: environmentApp(scene.home, {
-        ...scene.options.env,
-        GITHUB_APP_INSTALLATION_ID: "22",
-      }),
+      resolve: scriptedApp(key, "22"),
       fetch: scene.options.fetch,
     });
     expect(await check("acme/widgets", "write", new AbortController().signal)).toBe(false);
   }
   const scene = fixture();
   const check = createGitHubInstallationCheck({
-    resolve: environmentApp(scene.home, { ...scene.options.env, GITHUB_APP_INSTALLATION_ID: "23" }),
+    resolve: scriptedApp(key, "23"),
     fetch: scene.options.fetch,
   });
   expect(await check("acme/widgets", "write", new AbortController().signal)).toBe(false);
@@ -100,7 +90,7 @@ test("installation checks reject revoked, foreign and permission-reduced install
 test("a rejected App key fails the installation check instead of reporting a missing installation", async () => {
   const scene = fixture("key");
   const check = createGitHubInstallationCheck({
-    resolve: environmentApp(scene.home, { ...scene.options.env, GITHUB_APP_INSTALLATION_ID: "22" }),
+    resolve: scriptedApp(key, "22"),
     fetch: scene.options.fetch,
   });
   const error = await check("acme/widgets", "write", new AbortController().signal).catch(
@@ -115,19 +105,8 @@ test("a rejected App key fails the installation check instead of reporting a mis
 });
 
 function fixture(failure?: "client" | "installation" | "permissions" | "key") {
-  const home = mkdtempSync(join(tmpdir(), "paws-auth-app-"));
-  roots.push(home);
-  const privateKeyPath = join(home, "source.pem");
-  writeFileSync(privateKeyPath, key, { mode: 0o600 });
   const calls: { path: string; token: string | null }[] = [];
   const options = {
-    env: {
-      PAWS_HOME: home,
-      GITHUB_APP_ID: "99",
-      PAWS_GITHUB_CLIENT_ID: "Iv1.fake-app",
-      PAWS_GITHUB_CLIENT_SECRET: "fake-app-client-secret",
-      GITHUB_APP_PRIVATE_KEY_PATH: privateKeyPath,
-    },
     async fetch(input: string, init?: RequestInit): Promise<Response> {
       const url = new URL(input);
       const token = new Headers(init?.headers).get("authorization");
@@ -175,5 +154,5 @@ function fixture(failure?: "client" | "installation" | "permissions" | "key") {
       throw new Error(`Unexpected fake GitHub request ${input}`);
     },
   };
-  return { home, options, calls };
+  return { options, calls };
 }

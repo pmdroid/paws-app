@@ -1,3 +1,4 @@
+const signInRoute = require("./github-sign-in.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -28,30 +29,17 @@ const errors = [];
         if (url.pathname === "/login/oauth/authorize") {
           const callback = new URL(url.searchParams.get("redirect_uri"));
           callback.searchParams.set("state", url.searchParams.get("state"));
-          callback.searchParams.set("code", "synthetic-human-code");
+          callback.searchParams.set("code", identity);
           return route.fulfill({ status: 302, headers: { location: callback.href } });
         }
       }
       if (url.origin !== fixture.origin) return route.abort();
-      if (url.pathname !== "/auth/linear") return route.continue();
-      const response = await route.fetch({ maxRedirects: 0 });
-      const provider = new URL(response.headers().location);
-      const callback = new URL(provider.searchParams.get("redirect_uri"));
-      callback.searchParams.set("state", provider.searchParams.get("state"));
-      callback.searchParams.set("code", identity);
-      return route.fulfill({
-        response,
-        headers: { ...response.headers(), location: callback.href },
-      });
+      return url.pathname === "/auth/github" ? signInRoute(route, identity) : route.continue();
     });
     const page = await context.newPage();
     page.on("pageerror", (error) => errors.push(String(error)));
     await page.goto(`${fixture.origin}/dashboard/`);
-    if (identity === "owner") {
-      await page.getByText("Set up your first workspace", { exact: true }).click();
-      await page.locator("input[name=bootstrap]").fill(fixture.bootstrap);
-      await page.getByRole("button", { name: "Connect workspace" }).click();
-    } else await page.getByRole("link", { name: "Sign in with Linear", exact: true }).click();
+    await page.getByRole("link", { name: "Sign in with GitHub", exact: true }).click();
     await page.getByRole("navigation", { name: "Main navigation" }).waitFor();
     return { page, context };
   }
@@ -109,13 +97,14 @@ const errors = [];
     await page.setViewportSize({ width: 1440, height: 1000 });
     await github.getByRole("button", { name: "Sign in with GitHub", exact: true }).click();
     await github.getByText("@fixture-human", { exact: true }).waitFor();
-    assert.deepEqual(
-      await page.evaluate(
-        async () => (await (await fetch("/api/workspaces/repositories")).json()).repositories,
-      ),
-      [],
+    const before = await page.evaluate(
+      async () => (await (await fetch("/api/workspaces/repositories")).json()).repositories,
     );
-    observations.push({ githubSignInBeforeRepositoryConfiguration: true });
+    assert.deepEqual(
+      before.map((entry) => entry.repository),
+      ["acme/widgets"],
+    );
+    observations.push({ githubSignInPreservesRepositoryConfiguration: true });
     const popupPromise = page.waitForEvent("popup");
     await github.getByRole("link", { name: "Choose repositories on GitHub" }).click();
     const popup = await popupPromise;
@@ -125,10 +114,10 @@ const errors = [];
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await github.getByRole("combobox", { name: "GitHub account" }).selectOption({ label: "acme" });
     await github
-      .getByRole("checkbox", { name: "Match acme/widgets to Engineering", exact: true })
+      .getByRole("checkbox", { name: "Match acme/widgets to Paws verification", exact: true })
       .waitFor();
     await github
-      .getByRole("checkbox", { name: "Match acme/widgets to Engineering", exact: true })
+      .getByRole("checkbox", { name: "Match acme/widgets to Paws verification", exact: true })
       .check();
     const permissions = github.getByRole("alert").filter({ hasText: "Read and write access" });
     await permissions.waitFor();
@@ -161,7 +150,7 @@ const errors = [];
     await github.getByRole("button", { name: "Refresh repositories", exact: true }).click();
     await permissions.waitFor({ state: "hidden" });
     await github
-      .getByRole("checkbox", { name: "Match acme/widgets to Engineering", exact: true })
+      .getByRole("checkbox", { name: "Match acme/widgets to Paws verification", exact: true })
       .check();
     assert.equal(
       await github.getByRole("button", { name: "Save repository access", exact: true }).isEnabled(),
@@ -171,23 +160,20 @@ const errors = [];
       repositoriesVisibleWithMissingPermissions: true,
       permissionRecovery: true,
     });
-    await github
-      .getByRole("checkbox", { name: "Match acme/widgets to Quality", exact: true })
-      .check();
     await github.getByRole("button", { name: "Next", exact: true }).click();
     await github
-      .getByRole("checkbox", { name: "Match acme/service-25 to Engineering", exact: true })
+      .getByRole("checkbox", { name: "Match acme/service-25 to Paws verification", exact: true })
       .check();
     await github.getByRole("button", { name: "Previous", exact: true }).click();
     assert.equal(
       await github
-        .getByRole("checkbox", { name: "Match acme/widgets to Quality", exact: true })
+        .getByRole("checkbox", { name: "Match acme/widgets to Paws verification", exact: true })
         .isChecked(),
       true,
     );
     await github.getByRole("searchbox", { name: "Find a repository" }).fill("widgets");
     assert.equal(
-      await github.getByRole("table", { name: "GitHub repositories" }).locator("tbody tr").count(),
+      await github.getByRole("table", { name: "Repository choices" }).locator("tbody tr").count(),
       1,
     );
     await github.getByRole("button", { name: "Save repository access", exact: true }).click();
@@ -195,8 +181,8 @@ const errors = [];
     const mappings = await page.evaluate(
       async () => (await (await fetch("/api/workspaces/repositories")).json()).repositories,
     );
-    assert.equal(mappings.length, 3);
-    assert.equal(mappings.filter((entry) => entry.repository === "acme/widgets").length, 2);
+    assert.equal(mappings.length, 2);
+    assert.equal(mappings.filter((entry) => entry.repository === "acme/widgets").length, 1);
     await github
       .getByText("Connected · 2 repositories available to Paws.", { exact: true })
       .waitFor();
@@ -209,21 +195,12 @@ const errors = [];
         .isDisabled(),
       true,
     );
-    await github
-      .getByRole("checkbox", { name: "Match acme/widgets to Quality", exact: true })
-      .uncheck();
-    assert.equal(
-      await github
-        .getByRole("button", { name: "Save repository access", exact: true })
-        .isDisabled(),
-      true,
-    );
     assert.equal(
       await page.evaluate(
         async () =>
           (await (await fetch("/api/workspaces/repositories")).json()).repositories.length,
       ),
-      3,
+      2,
     );
     await github.getByRole("button", { name: "Remove unavailable repository access" }).click();
     await github.getByRole("button", { name: "Save repository access", exact: true }).click();
@@ -237,51 +214,41 @@ const errors = [];
     );
     await control(context, { hiddenRepository: null });
     await github.getByRole("button", { name: "Refresh repositories", exact: true }).click();
-    await github
-      .getByRole("checkbox", { name: "Match acme/widgets to Quality", exact: true })
-      .check();
     await github.getByRole("searchbox", { name: "Find a repository" }).fill("service-25");
     await github
-      .getByRole("checkbox", { name: "Match acme/service-25 to Engineering", exact: true })
+      .getByRole("checkbox", { name: "Match acme/service-25 to Paws verification", exact: true })
       .check();
     await github.getByRole("button", { name: "Save repository access", exact: true }).click();
     await github.getByText("Repository access saved.", { exact: true }).waitFor();
     observations.push({ unavailableMappingsPreservedUntilExplicitRemoval: true });
     await github.getByRole("searchbox", { name: "Find a repository" }).fill("widgets");
     await github
-      .getByRole("checkbox", { name: "Match acme/widgets to Engineering", exact: true })
-      .uncheck();
-    await github
-      .getByRole("checkbox", { name: "Match acme/widgets to Quality", exact: true })
+      .getByRole("checkbox", { name: "Match acme/widgets to Paws verification", exact: true })
       .uncheck();
     await github.getByRole("searchbox", { name: "Find a repository" }).fill("service-25");
     await github
-      .getByRole("checkbox", { name: "Match acme/service-25 to Engineering", exact: true })
+      .getByRole("checkbox", { name: "Match acme/service-25 to Paws verification", exact: true })
       .uncheck();
     await github
       .getByRole("button", { name: "Remove all repository access", exact: true })
       .waitFor();
     await github
-      .getByRole("checkbox", { name: "Match acme/service-25 to Engineering", exact: true })
+      .getByRole("checkbox", { name: "Match acme/service-25 to Paws verification", exact: true })
       .check();
     await github.getByRole("searchbox", { name: "Find a repository" }).fill("widgets");
     await github
-      .getByRole("checkbox", { name: "Match acme/widgets to Engineering", exact: true })
-      .check();
-    await github
-      .getByRole("checkbox", { name: "Match acme/widgets to Quality", exact: true })
+      .getByRole("checkbox", { name: "Match acme/widgets to Paws verification", exact: true })
       .check();
     observations.push({
       explicitRemoveAllAction: true,
       repositoryPicker: true,
-      namedLinearTeams: true,
+      workspaceRepositoryAccess: true,
       githubAccountChoice: true,
-      multipleTeamsPerRepository: true,
       selectionAcrossPagesAndSearch: true,
       realConnectionPersistence: true,
     });
     await settings(page, "Your account");
-    await page.getByText("owner@example.invalid", { exact: true }).waitFor();
+    await page.getByText("1234+owner@users.noreply.github.com", { exact: true }).waitFor();
     const attribution = page.locator("#workspace-github-attribution");
     await control(context, { expire: true });
     await page.reload();
@@ -303,7 +270,7 @@ const errors = [];
     });
     await attribution.getByRole("button", { name: "Link GitHub identity" }).click();
     await page.waitForURL((url) => url.pathname === "/dashboard/settings/account");
-    await attribution.getByText("Public attribution is enabled for @fixture-human.").waitFor();
+    await attribution.getByText("Public attribution is enabled for @owner.").waitFor();
     assert.equal(
       await page.getByRole("button", { name: "Sign in with GitHub", exact: true }).isVisible(),
       false,
@@ -337,7 +304,7 @@ const errors = [];
     });
     await settings(page, "Integrations");
     await github.getByRole("button", { name: "Switch GitHub account", exact: true }).waitFor();
-    await github.getByRole("table", { name: "GitHub repositories" }).waitFor();
+    await github.getByRole("table", { name: "Repository choices" }).waitFor();
     assert.equal(await github.getByRole("combobox", { name: "GitHub account" }).inputValue(), "22");
     for (const width of [1440, 768, 390]) {
       for (const appearance of ["Light", "Dark"]) {
@@ -456,7 +423,7 @@ const errors = [];
     await control(context, { expire: true });
     await attribution.getByRole("checkbox").check();
     await attribution.getByRole("button", { name: "Link GitHub identity" }).click();
-    await attribution.getByText("Public attribution is enabled for @fixture-human.").waitFor();
+    await attribution.getByText("Public attribution is enabled for @owner.").waitFor();
     observations.push({ olderSignInLinksAttribution: true });
     assert.deepEqual(errors, []);
     observations.push({

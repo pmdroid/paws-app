@@ -10,7 +10,7 @@ Paws uses a VM host to run microVMs for individual issues. Without KVM, use [clo
 
 ## Prepare Paws and the host
 
-Set up [HTTPS workspace access](workspace-access.md) on the Paws machine and sign in as a workspace admin. The first workspace is created when a Linear workspace administrator authorizes Paws, or, with GitHub sign-in, when the first admin signs in through the setup link ([Set up Paws with no issue source](setup-without-an-issue-source.md)).
+Set up [HTTPS workspace access](workspace-access.md) on the Paws machine and sign in as a workspace admin. The first admin creates the workspace by signing in with GitHub through the setup link ([Set up Paws with no issue source](setup-without-an-issue-source.md)).
 
 Add `PAWS_RUNNER_HOST` with the interface address Paws should listen on and `PAWS_RUNNER_PORT=8788` to the HTTPS service's environment, then restart Paws. Paws creates the runner identity, including the runner command key, on its first start with `PAWS_RUNNER_HOST` set, and never overwrites an existing one. On Tailscale, use the Paws machine's Tailscale IP as the listener address and its Tailscale DNS hostname in the HTTPS URLs below.
 

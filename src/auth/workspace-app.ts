@@ -13,15 +13,11 @@ export type ActiveGitHubApp = {
   generation: number;
 };
 
-export function createWorkspaceGitHubActivation(
-  db: Db,
-  home: string,
-  env: Record<string, string | undefined>,
-) {
+export function createWorkspaceGitHubActivation(db: Db, home: string) {
   const path = (id: string) => join(home, "secrets", `github-connect-${id}`);
   function template(): ActiveGitHubApp {
-    const app = loadGitHubAppCredentials(home, env);
-    if (!app) throw new Error("Configure the GitHub App on the Paws control plane first.");
+    const app = loadGitHubAppCredentials(home);
+    if (!app) throw new Error("Save the GitHub App in Workspace > Integrations first.");
     const { privateKeyPem, webhookSecret: _, ...rest } = app;
     if (!privateKeyPem) throw new Error("GitHub App key unavailable.");
     return { ...rest, privateKeyPem, generation: 0 };
@@ -33,7 +29,7 @@ export function createWorkspaceGitHubActivation(
   }
   function connection(id: string, generation: number): ActiveGitHubApp {
     const stored = read<ActiveGitHubApp>(id);
-    const server = loadGitHubAppCredentials(home, env);
+    const server = loadGitHubAppCredentials(home);
     const current =
       server?.privateKeyPem && server.appId === stored.appId && server.clientId === stored.clientId
         ? { privateKeyPem: server.privateKeyPem, clientSecret: server.clientSecret }

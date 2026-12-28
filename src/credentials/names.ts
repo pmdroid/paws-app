@@ -1,10 +1,12 @@
+export const GITHUB_APP_RECORD = "github-browser-app.json";
+
 const OWNED_SECRET_NAMES = new Set([
   "agent-session.key",
   "boat-token",
   "exe-dev-token",
   "github-app.json",
   "github-app.pem",
-  "github-browser-app.json",
+  GITHUB_APP_RECORD,
   "github-webhook",
   "hetzner-token",
   "linear-browser-client.json",

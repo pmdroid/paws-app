@@ -65,7 +65,7 @@ export function canAct(actor: ActionActor, action: ActorAction): ActorEligibilit
     return {
       allowed: false,
       signIn: true,
-      reason: "It waits until you sign in to Paws with your Linear account.",
+      reason: "Sign in to Paws with GitHub and link your tracker account.",
     };
   if (typeof action === "object" && action.allowedIds && !action.allowedIds.includes(actor.id))
     return deny("Only the people named in this question may answer it.");

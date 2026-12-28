@@ -81,7 +81,7 @@ test("a verified member without Paws sign-in can reply but must sign in before d
   expect(intake).toEqual({
     allowed: false,
     signIn: true,
-    reason: "It waits until you sign in to Paws with your Linear account.",
+    reason: "Sign in to Paws with GitHub and link your tracker account.",
   });
   expect(canAct(user, "github")).toEqual(intake);
 });

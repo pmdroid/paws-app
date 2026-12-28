@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { importLegacyGitHubApp, loadGitHubAppCredentials } from "../src/config";
+import { saveGitHubAppFields, loadGitHubAppCredentials } from "../src/config";
 import {
   completeSecretStart,
   readSecretFile,
@@ -163,6 +163,24 @@ describePglite((connect) => {
     expect(await db.run(secretRowsSteps)).toEqual([]);
   });
 
+  test("loose plaintext cannot supply GitHub App settings before or after startup", async () => {
+    const { db, home, dir } = await setup(connect);
+    mkdirSync(dir, { mode: 0o700 });
+    const path = join(dir, "github-browser-app.json");
+    const text = JSON.stringify({
+      appId: "1",
+      clientId: "client",
+      clientSecret: "secret",
+      privateKeyPem: "bad",
+    });
+    writeFileSync(path, text);
+    expect(loadGitHubAppCredentials(home)).toBeNull();
+    await install(db, dir);
+    expect(loadGitHubAppCredentials(home)).toBeNull();
+    expect(await db.run(secretRowsSteps)).toEqual([]);
+    expect(readFileSync(path, "utf8")).toBe(text);
+  });
+
   test("with PAWS_SECRET_KEY and no .envelope-key file the control plane reads its secrets", async () => {
     const { db, home, dir } = await setup(connect);
     withSecretKey(randomBytes(32).toString("base64"));
@@ -182,9 +200,14 @@ describePglite((connect) => {
       }),
     );
     expect(existsSync(join(dir, ".envelope-key"))).toBe(false);
-    expect(loadGitHubAppCredentials(home, {})).toBeNull();
-    await importLegacyGitHubApp(home, {});
-    const app = loadGitHubAppCredentials(home, {});
+    expect(loadGitHubAppCredentials(home)).toBeNull();
+    await saveGitHubAppFields(home, {
+      appId: "1",
+      clientId: "client",
+      clientSecret: "secret",
+      privateKeyPem: key,
+    });
+    const app = loadGitHubAppCredentials(home);
     expect(app?.appId).toBe("1");
     expect(app?.privateKeyPem).toBe(key);
     withSecretKey(randomBytes(32).toString("base64"));

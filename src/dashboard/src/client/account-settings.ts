@@ -22,17 +22,14 @@ export type SignedInAccount = {
   role: string;
   workspace: string;
   csrfToken: string;
-  linear: boolean;
-  linearMissing?: boolean;
 };
 
 function signedInMarkup(account: SignedInAccount): string {
-  const source = account.linear ? "Linear" : "GitHub";
   const role = account.role.charAt(0).toUpperCase() + account.role.slice(1);
-  const name = account.user?.name || account.user?.email || source + " account";
+  const name = account.user?.name || account.user?.email || "GitHub account";
   const link = (page: SettingsPage, title: string, sub = "") =>
     `<a class="adm-row" href="${routeHref(settingsPageRoute(page))}">${icon(page === "agent-accounts" ? Bot : SlidersHorizontal)}<div class="adm-copy"><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</div>${icon(ChevronRight)}</a>`;
-  return `<div data-design-primitive><div><section><h2>Signed in with ${source}</h2><div class="adm-person"><span class="adm-avatar">${esc(
+  return `<div data-design-primitive><div><section><h2>Signed in with GitHub</h2><div class="adm-person"><span class="adm-avatar">${esc(
     name
       .split(/\s+/)
       .slice(0, 2)
@@ -70,16 +67,15 @@ export function initializeAccountSettings(
       feedback.textContent = error instanceof Error ? error.message : "Sign-out failed. Try again.";
     });
   });
-  initializeTrackers(root, account.csrfToken);
+  initializeTrackers(root, account.csrfToken, account.role === "admin");
   initializeWorkspaceAttribution(root, account.csrfToken);
-  if (account.linear && !account.linearMissing)
-    initializeLinearSettings(root, account.csrfToken, account.role === "admin");
   initializeIssueViewPreference(root);
   initializeMcpConnections(root, account.csrfToken);
 }
 
 type Tracker = { source: string; label: string; linked: boolean };
-export function initializeTrackers(root: HTMLElement, csrf: string) {
+export function initializeTrackers(root: HTMLElement, csrf: string, admin?: boolean) {
+  let updatesShown = false;
   const section = document.createElement("section");
   section.hidden = true;
   root.append(section);
@@ -90,6 +86,14 @@ export function initializeTrackers(root: HTMLElement, csrf: string) {
     const response = await fetch(path + "/identities", { cache: "no-store" });
     if (!response.ok) throw new Error();
     const { sources }: { sources: Tracker[] } = await response.json();
+    if (
+      admin !== undefined &&
+      !updatesShown &&
+      sources.some((tracker) => tracker.source === "linear")
+    ) {
+      initializeLinearSettings(root, csrf, admin);
+      updatesShown = true;
+    }
     section.hidden = !sources.length && !message;
     let rows = settingsSection("Tracker accounts");
     for (const { source, label, linked } of sources) {
