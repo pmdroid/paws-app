@@ -4,7 +4,6 @@ import { itemKeySql } from "./item-key";
 import { itemStateSinceSql } from "./item-state-since";
 import type { IssueVmProviderProgress, IssueVmSpec } from "./schema-pg/issue-vms";
 import {
-  type AnyColumn,
   and,
   count,
   desc,
@@ -26,8 +25,6 @@ import {
 import { alias } from "drizzle-orm/pg-core";
 import { TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
 import { type Q, type Steps } from "./db";
-import type { WorkPayer } from "./work-payer";
-import { auditWorkspaceAccessSteps } from "./workspace";
 
 import { checkVmProviderState, type VmProviderState } from "./vm-provider";
 export type IssueVmProvider = string;
@@ -47,7 +44,6 @@ const ENDED_STATES: IssueVmState[] = ["deleted", "failed"];
 export const ISSUE_VM_KEEP_ITEM_STATES = ["running", "verifying", "recovering", "queued"];
 // Why: A quick answer then costs no sleep and wake.
 export const ISSUE_VM_ANSWER_GRACE_MS = 5 * 60_000;
-const REUSED_ACTION = "issue_vm_reused";
 
 export type { IssueVmProviderProgress, IssueVmSpec, ProbeProfile } from "./schema-pg/issue-vms";
 
@@ -257,130 +253,6 @@ export function issueVmBuild({ vcpus, memoryGb, diskGb, packages }: IssueVmSpec)
   return { vcpus, memoryGb, diskGb, packages };
 }
 
-function issueVmSpecObject(spec: AnyColumn) {
-  return sql`(CASE jsonb_typeof(${spec})
-    WHEN 'object' THEN ${spec}
-    WHEN 'string' THEN (${spec} #>> '{}')::jsonb
-  END)`;
-}
-
-export function* reusableIssueVmSteps(
-  q: Q,
-  input: NewIssueVm & {
-    spec: IssueVmSpec;
-    asleepAfter: number;
-    claim: boolean;
-    paidBy: WorkPayer;
-  },
-) {
-  const { issueVm: v, workItem: i, runner: r } = q.t;
-  const query = q.orm
-    .select({
-      id: v.id,
-      itemId: v.itemId,
-      generation: v.generation,
-      provisionedSize: v.provisionedSize,
-    })
-    .from(v)
-    .innerJoin(i, eq(i.id, v.itemId))
-    .innerJoin(r, eq(r.id, v.runnerId))
-    .where(
-      and(
-        eq(v.workspaceId, input.workspaceId),
-        eq(v.memberUserId, input.memberUserId),
-        eq(v.provider, input.provider),
-        sql`(${issueVmSpecObject(v.spec)} - 'probeAgent' - 'probeProfiles') = ${JSON.stringify(issueVmBuild(input.spec))}::text::jsonb`,
-        eq(v.state, "asleep"),
-        eq(v.want, "asleep"),
-        gt(v.stateAt, input.asleepAfter),
-        isNull(v.operation),
-        isNull(v.deletedAt),
-        isNull(r.revokedAt),
-        ne(r.status, "revoked"),
-        ne(v.itemId, input.itemId),
-        // Security: A VM keeps the accounts it was given, so it passes only to work with the same payer.
-        sql`coalesce(${i.paidBy}, 'member') = ${input.paidBy}`,
-        or(notInArray(i.state, ISSUE_VM_KEEP_ITEM_STATES), isNotNull(v.releasedAt)),
-      ),
-    )
-    .orderBy(desc(inArray(i.state, TERMINAL_WORK_ITEM_STATES)!), desc(v.stateAt), v.id)
-    .limit(1);
-  return yield* q.one(
-    input.claim ? query.for("update", { of: [v, i, r], skipLocked: true }) : query,
-  );
-}
-
-export function* reuseIssueVmSteps(
-  q: Q,
-  input: NewIssueVm & { spec: IssueVmSpec } & Pick<IssueVmSpec, "probeAgent" | "probeProfiles">,
-  candidate: { id: string; itemId: string; generation: number },
-) {
-  const { issueVm: v } = q.t;
-  const live = alias(v, "destination_vm");
-  const row = yield* q.one(
-    q.orm
-      .update(v)
-      .set({
-        itemId: input.itemId,
-        spec: {
-          ...issueVmBuild(input.spec),
-          ...(input.probeAgent ? { probeAgent: input.probeAgent } : {}),
-          ...(input.probeProfiles ? { probeProfiles: input.probeProfiles } : {}),
-        },
-        want: "awake",
-        stateAt: input.now,
-        releasedAt: null,
-        generation: candidate.generation + 1,
-      })
-      .where(
-        and(
-          eq(v.id, candidate.id),
-          eq(v.generation, candidate.generation),
-          notExists(
-            q.orm
-              .select({ id: live.id })
-              .from(live)
-              .where(
-                and(
-                  eq(live.itemId, input.itemId),
-                  notInArray(live.state, ENDED_STATES),
-                  isNull(live.releasedAt),
-                ),
-              ),
-          ),
-        ),
-      )
-      .returning({ id: v.id }),
-  );
-  if (!row) return false;
-  yield* auditWorkspaceAccessSteps(q, {
-    workspaceId: input.workspaceId,
-    userId: input.memberUserId,
-    action: REUSED_ACTION,
-    subject: `${row.id}:${input.itemId}`,
-    now: input.now,
-  });
-  return true;
-}
-
-export function* issueVmWasReusedSteps(q: Q, vm: IssueVm) {
-  const { workspaceAccessAudit: audit } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ id: audit.id })
-      .from(audit)
-      .where(
-        and(
-          eq(audit.workspaceId, vm.workspaceId),
-          eq(audit.action, REUSED_ACTION),
-          eq(audit.subject, `${vm.id}:${vm.itemId}`),
-        ),
-      )
-      .limit(1),
-  );
-  return row !== undefined;
-}
-
 export type IssueVmMove = Partial<
   Pick<IssueVm, "state" | "operation" | "deadlineAt" | "failure" | "providerState">
 >;
@@ -413,7 +285,7 @@ export function* moveIssueVmSteps(
   return rows.length > 0;
 }
 
-const CREATE_UNNEEDED_ITEM_STATES: string[] = [...TERMINAL_WORK_ITEM_STATES, "failed"];
+const FINISHED_ITEM_STATES: string[] = [...TERMINAL_WORK_ITEM_STATES, "failed"];
 
 export type IssueVmCreateClaim =
   | { outcome: "claimed" }
@@ -444,7 +316,7 @@ export function* claimIssueVmCreateSteps(
   const reason =
     vm.releasedAt !== null
       ? ("released" as const)
-      : found!.itemState !== null && CREATE_UNNEEDED_ITEM_STATES.includes(found!.itemState)
+      : found!.itemState !== null && FINISHED_ITEM_STATES.includes(found!.itemState)
         ? ("item_ended" as const)
         : vm.want === "asleep"
           ? ("unwanted" as const)
@@ -681,11 +553,7 @@ export function* issueVmsInUseSteps(q: Q, input: { workspaceId: string; memberUs
         and(
           eq(v.workspaceId, input.workspaceId),
           notInArray(v.state, ENDED_STATES),
-          or(
-            ne(v.state, "asleep"),
-            isNull(i.state),
-            notInArray(i.state, CREATE_UNNEEDED_ITEM_STATES),
-          ),
+          or(ne(v.state, "asleep"), isNull(i.state), notInArray(i.state, FINISHED_ITEM_STATES)),
           input.memberUserId === undefined ? undefined : eq(v.memberUserId, input.memberUserId),
         ),
       ),
@@ -1052,21 +920,26 @@ export function* issueVmRunnersSteps(q: Q) {
 }
 
 export function* issueVmsToDeleteSteps(q: Q, input: { asleepBefore: number }) {
-  const { issueVm: v } = q.t;
+  const { issueVm: v, workItem: i } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({ vm: v })
       .from(v)
+      .leftJoin(i, eq(i.id, v.itemId))
       .where(
         and(
           eq(v.state, "asleep"),
           eq(v.want, "asleep"),
           isNull(v.operation),
-          lte(v.stateAt, input.asleepBefore),
+          or(
+            lte(v.stateAt, input.asleepBefore),
+            isNotNull(v.releasedAt),
+            inArray(i.state, FINISHED_ITEM_STATES),
+          ),
         ),
       )
       .orderBy(v.id)
-      .for("update", { skipLocked: true }),
+      .for("update", { of: [v], skipLocked: true }),
   );
   return rows.map((row) => row.vm as IssueVm);
 }
@@ -1101,7 +974,7 @@ export function* itemIssueVmAttemptRowsSteps(
   itemId: string,
   limit = 10,
 ): Steps<IssueVmAttemptRow[]> {
-  const { issueVm: v, runner: r, workspaceAccessAudit: audit } = q.t;
+  const { issueVm: v, runner: r } = q.t;
   const host = alias(r, "host_runner");
   const total =
     (yield* q.one(q.orm.select({ n: count() }).from(v).where(eq(v.itemId, itemId))))?.n ?? 0;
@@ -1131,24 +1004,12 @@ export function* itemIssueVmAttemptRowsSteps(
       .orderBy(desc(v.createdAt), desc(v.id))
       .limit(limit),
   );
-  const subjects = rows.map((row) => `${row.id}:${itemId}`);
-  const reused = subjects.length
-    ? yield* q.all(
-        q.orm
-          .select({ subject: audit.subject, at: max(audit.createdAt) })
-          .from(audit)
-          .where(and(eq(audit.action, REUSED_ACTION), inArray(audit.subject, subjects)))
-          .groupBy(audit.subject),
-      )
-    : [];
-  const reusedAt = new Map(reused.map((row) => [row.subject, row.at]));
   return rows.reverse().map((row, index, all): IssueVmAttemptRow => ({
     ...row,
     provider: row.provider as IssueVmProvider,
     state: row.state as IssueVmState,
     operation: row.operation as IssueVmOperation | null,
     attempt: Number(total) - all.length + index + 1,
-    reusedAt: reusedAt.get(`${row.id}:${itemId}`) ?? null,
   }));
 }
 
@@ -1169,7 +1030,6 @@ export type IssueVmAttemptRow = {
   runnerName: string | null;
   runnerEnrolledAt: number | null;
   hostName: string | null;
-  reusedAt: number | null;
 };
 
 export type ItemIssueVmRuntime = {

@@ -138,7 +138,7 @@ Select **New work** and choose **Ask a question**, **Write a plan** or **Make a 
 - **Files** are listed there too, and stay after a restart. Paws keeps files up to 10 MiB each.
 - **Transcripts** are stored encrypted in `~/.paws/runner-transcripts`. Open one from the work's page.
 
-You can have 2 issue VMs at once, so a third piece of work waits until one is free. To change that, open **Workspace › Issue VMs** and set **Each member**. New work can also start in a VM that finished earlier work of yours and is asleep.
+You can have 2 issue VMs at once, so a third piece of work waits until one is free. To change that, open **Workspace › Issue VMs** and set **Each member**. Work that is finished gives its VM up.
 
 ## Work on a folder of this computer
 

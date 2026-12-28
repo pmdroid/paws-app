@@ -183,7 +183,6 @@ const setup = issueApi(
         packagesAt: iso(ago(6)),
         runnerInstallAt: iso(ago(3)),
         runnerOnlineAt: iso(ago(1)),
-        reusedAt: null,
         endedAt: null,
         failure: null,
       },

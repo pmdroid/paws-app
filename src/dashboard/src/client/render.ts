@@ -894,7 +894,6 @@ function issuePage(
         run,
         linear,
         family: splitRail(snapshot),
-        vmSetup,
         limits: issueLimits(asked),
         checks: checks.rail,
         mode,
@@ -1192,7 +1191,6 @@ function issueRail(
     run: StatusRun | undefined;
     linear: string | null;
     family: string;
-    vmSetup: ReturnType<typeof issueVmSetupView>;
     limits: string;
     checks: string;
     mode: IssueView;
@@ -1221,7 +1219,6 @@ function issueRail(
     run,
     run?.route ? runRouteValue(run.route) : "",
     linear ? "Linear" : item.origin ? "MCP" : "Paws",
-    options.vmSetup,
   );
   const relations: [string, string][] = [];
   if (snapshot.blocks.length) relations.push(["Blocks", issueLinks(snapshot.blocks, ", ")]);

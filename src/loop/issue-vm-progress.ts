@@ -66,7 +66,7 @@ export function* reportIssueVmPhaseSteps(
   yield* enqueueOutboxOnceSteps(q, {
     ...OUTBOX_ACTIVITY,
     orderingKey: sessionId,
-    idempotencyKey: `issue-vm:${vm && (phase.phase === "online" || phase.detail === "Reused issue VM") ? `${vm.id}:${itemId}` : (vm?.id ?? itemId)}:${phase.phase}${phase.phase === "online" ? `:${createHash("sha256").update(body).digest("hex").slice(0, 16)}` : ""}`,
+    idempotencyKey: `issue-vm:${vm && phase.phase === "online" ? `${vm.id}:${itemId}` : (vm?.id ?? itemId)}:${phase.phase}${phase.phase === "online" ? `:${createHash("sha256").update(body).digest("hex").slice(0, 16)}` : ""}`,
     payload: { sessionId, itemId, issueId: null, kind: "thought", body },
     now,
   });

@@ -9,7 +9,6 @@ export const STARTUP_PHASES = [
   "packages",
   "runnerInstall",
   "connection",
-  "wake",
   "dispatchQueue",
   "placement",
   "agentStart",
@@ -34,13 +33,8 @@ export type StartupSample = {
   dispatchRetries: number;
 };
 
-function attemptStart(vm: StartupVmRow): number {
-  return vm.reusedAt ?? vm.createdAt;
-}
-
 function routeOf(vm: StartupVmRow | undefined): string {
   if (!vm) return "owner_runner";
-  if (vm.reusedAt !== null) return `reused_vm/${vm.provider}`;
   if (vm.provider === "exe-dev" && vm.imageFallback !== null)
     return `cold_vm/exe-dev/${vm.imageFallback ? "image_fallback" : "image"}`;
   return `cold_vm/${vm.provider}`;
@@ -70,8 +64,8 @@ export function reconstructStartup(record: StartupRecord): StartupSample {
   const firstTurnAt = turn?.firstEventAt ?? null;
   const before = (at: number) => firstTurnAt === null || at < firstTurnAt;
   const attempts = record.vms
-    .filter((vm) => before(attemptStart(vm)))
-    .toSorted((a, b) => attemptStart(a) - attemptStart(b));
+    .filter((vm) => before(vm.createdAt))
+    .toSorted((a, b) => a.createdAt - b.createdAt);
   const serving = attempts.at(-1);
   const dispatches = record.events.filter(
     (event) => event.event === "dispatched" && before(event.at),
@@ -103,19 +97,16 @@ export function reconstructStartup(record: StartupRecord): StartupSample {
     ["admission", record.createdAt],
   ];
   if (serving) {
-    if (attempts.length > 1) marks.push(["retries", attemptStart(attempts[0]!)]);
-    const servingStart = attemptStart(serving);
-    const awake = serving.awakeAt.find((at) => at >= servingStart) ?? null;
-    if (serving.reusedAt !== null) marks.push(["wake", serving.reusedAt]);
-    else
-      marks.push(
-        ["create", serving.createdAt],
-        ["boot", serving.providerVmAt],
-        ["packages", serving.packagesAt],
-        ["runnerInstall", serving.tokenMintedAt],
-        ["connection", serving.enrolledAt],
-      );
-    marks.push(["dispatchQueue", awake]);
+    if (attempts.length > 1) marks.push(["retries", attempts[0]!.createdAt]);
+    const awake = serving.awakeAt.find((at) => at >= serving.createdAt) ?? null;
+    marks.push(
+      ["create", serving.createdAt],
+      ["boot", serving.providerVmAt],
+      ["packages", serving.packagesAt],
+      ["runnerInstall", serving.tokenMintedAt],
+      ["connection", serving.enrolledAt],
+      ["dispatchQueue", awake],
+    );
   }
   marks.push(["placement", dispatches.at(-1)?.at ?? null], ["agentStart", turn.commandAt]);
 

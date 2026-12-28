@@ -18,10 +18,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { IssueDetailResponse, StatusRun } from "../contract";
-import { durationLabel, esc, safeHref } from "./format";
+import { esc, safeHref } from "./format";
 import { issueIcon } from "./issue-icons";
 import { issueVmProperty, issueVmStatus } from "./issue-vms";
-import type { IssueVmSetupView } from "./issue-vm-setup";
 import type { IssueView } from "./issue-layout";
 import { sectionOpen, type CloseoutView } from "./closeout";
 import { agentCost, timeCostToggleKey } from "./issue-time-cost";
@@ -91,7 +90,6 @@ export function issueRunList(
   run: StatusRun | undefined,
   route: string,
   source: string,
-  setup: IssueVmSetupView | null,
 ): string {
   const rows = [
     fact(Folder, "Project", esc(item.project?.name ?? "No project")),
@@ -118,10 +116,6 @@ export function issueRunList(
   const caption = [item.project?.name, attempt > 0 ? `Attempt ${attempt}` : "", run?.runner]
     .filter(Boolean)
     .join(" · ");
-  const reused = setup?.attempts.at(-1)?.steps.find((step) => step.id === "reused");
-  const vmNote = reused
-    ? `<p>The runner reused a VM.${reused.ms === null ? "" : ` Setup took ${durationLabel(reused.ms)}.`}</p>`
-    : "";
   const rounds = questions.find((q) => q.itemId === item.id && q.linkAsk?.rounds)?.linkAsk?.rounds;
   const high = rounds?.open.filter((finding) => finding.severity === "P1").length;
   const review = high
@@ -129,7 +123,7 @@ export function issueRunList(
     : "";
   return `<section class="issue-run-meta"><h2>Run details</h2>
     <details id="issue-run-properties"><summary>${esc(caption || "Runner and source")}${issueIcon(ChevronDown)}</summary><dl>${rows.join("")}</dl></details>
-    ${vmNote}${review}</section>`;
+    ${review}</section>`;
 }
 
 export function issueUsage(

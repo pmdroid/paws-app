@@ -169,7 +169,6 @@ function vmRowOf(step: IssueVmStep, phase: StatusIssueVm["phase"] | null): VmRow
       return "Waiting for VM";
     case "requested":
     case "created":
-    case "reused":
     case "waking":
       return "Provisioning";
     case "packages":
