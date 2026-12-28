@@ -12,7 +12,7 @@ import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account"
 import assert from "node:assert/strict";
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { createAcpActivityReporter } from "../../src/loop";
-import { createHash, randomBytes, randomUUID, generateKeyPairSync } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -49,7 +49,6 @@ import {
 } from "../../src/db";
 import { workspaceId, issueWorkspaceBootstrap, workspaceTokenHash } from "../../src/workspace";
 import { createRunnerControl } from "../../src/runner-control";
-import { initializeRunnerAuthority, createRunnerKey } from "../../src/runner-identity";
 import { createRunnerWork, createRunnerWorkHttp } from "../../src/runner-work";
 import { createRunnerHealth } from "../../src/runner-health";
 import { createRunnerResults } from "../../src/runner-results";
@@ -58,7 +57,7 @@ import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { createRunnerInputStore } from "../../src/runner-inputs";
 import {
   RUNNER_LEASE_GRACE_MS,
-  verifyRunnerCommand,
+  checkRunnerCommand,
   type RunnerCommand,
   type RunnerInputFile,
 } from "../../src/runner-protocol";
@@ -205,16 +204,12 @@ export async function probeRunnerBackend(
     authenticatedAt: now,
     teamIds: [],
   };
-  const issuer = join(root, "issuer");
-  const authority = await initializeRunnerAuthority(issuer);
   const control = createRunnerControl({
     store: db,
-    authority,
     disconnect() {},
     now: () => now,
   });
-  const key = await createRunnerKey(join(root, "client"));
-  const pending = { name: "VM", csr: key.csr };
+  const pending = { name: "VM" };
   const runnerId = (
     await control.enroll({
       ...pending,
@@ -222,11 +217,8 @@ export async function probeRunnerBackend(
     })
   ).runnerId;
   await setRunner(runnerId, { status: "active" });
-  const signing = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: signing.privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
@@ -348,9 +340,7 @@ export async function probeRunnerBackend(
   }
   async function drainCancels(selectedRunnerId: string) {
     for (const envelope of await work.commands(selectedRunnerId)) {
-      const command = JSON.parse(
-        Buffer.from(envelope.payload, "base64url").toString(),
-      ) as RunnerCommand;
+      const command = envelope.payload as RunnerCommand;
       if (command.type !== "cancel") continue;
       seen.add(command.id);
       await work.acknowledge(selectedRunnerId, command.id);
@@ -361,8 +351,7 @@ export async function probeRunnerBackend(
     const until = performance.now() + 10_000;
     while (performance.now() < until) {
       for (const envelope of await work.commands(selectedRunnerId)) {
-        const v = verifyRunnerCommand(envelope, {
-          trustedKeys: new Map([["fixture", signing.publicKey]]),
+        const v = checkRunnerCommand(envelope, {
           runnerId: selectedRunnerId,
           workspaceId: workspace.id,
           now,
@@ -2810,9 +2799,7 @@ items:
       { leaseMs: 60000 },
     );
     for (const envelope of await work.commands(runnerId)) {
-      const command = JSON.parse(
-        Buffer.from(envelope.payload, "base64url").toString(),
-      ) as RunnerCommand;
+      const command = envelope.payload as RunnerCommand;
       if (command.type === "cancel") {
         await work.acknowledge(runnerId, command.id);
         await terminated(runnerId, command);
@@ -2820,8 +2807,7 @@ items:
     }
     const hostIds = [runnerId];
     for (const name of ["second", "third"]) {
-      const hostKey = await createRunnerKey(join(root, `client-${name}`));
-      const enrollment = { name, csr: hostKey.csr };
+      const enrollment = { name };
       const enrolled = await control.enroll({
         ...enrollment,
         token: (await control.createEnrollment(principal, enrollment)).token,
@@ -3177,9 +3163,7 @@ items:
     assert.equal((await work.commands(hostIds[1]!)).length, 0);
     assert.equal(fetched, beforeFailoverImports);
     for (const envelope of await work.commands(hostIds[0]!)) {
-      const command = JSON.parse(
-        Buffer.from(envelope.payload, "base64url").toString(),
-      ) as RunnerCommand;
+      const command = envelope.payload as RunnerCommand;
       if (command.type === "cancel") {
         await work.acknowledge(hostIds[0]!, command.id);
         await terminated(hostIds[0]!, command);
@@ -3222,9 +3206,7 @@ items:
     await delay(10);
     assert.equal((await work.commands(hostIds[2]!)).length, 0);
     for (const envelope of await work.commands(hostIds[1]!)) {
-      const command = JSON.parse(
-        Buffer.from(envelope.payload, "base64url").toString(),
-      ) as RunnerCommand;
+      const command = envelope.payload as RunnerCommand;
       if (command.type === "cancel") {
         await work.acknowledge(hostIds[1]!, command.id);
         await terminated(hostIds[1]!, command);
@@ -3401,9 +3383,7 @@ items:
     const artifactStop = await next(hostIds[0]!, false);
     assert.equal(artifactStop.type, "cancel");
     for (const envelope of await work.commands(hostIds[0]!)) {
-      const command = JSON.parse(
-        Buffer.from(envelope.payload, "base64url").toString(),
-      ) as RunnerCommand;
+      const command = envelope.payload as RunnerCommand;
       if (command.type === "cancel") {
         await work.acknowledge(hostIds[0]!, command.id);
         await terminated(hostIds[0]!, command);
@@ -3503,9 +3483,7 @@ items:
       });
       assert.equal((await next(continuationHost, false)).type, "cancel");
       for (const envelope of await work.commands(continuationHost)) {
-        const command = JSON.parse(
-          Buffer.from(envelope.payload, "base64url").toString(),
-        ) as RunnerCommand;
+        const command = envelope.payload as RunnerCommand;
         if (command.type === "cancel") {
           await work.acknowledge(continuationHost, command.id);
           await terminated(continuationHost, command);
@@ -3612,9 +3590,7 @@ items:
         });
         assert.equal((await next(reviewHost, false)).type, "cancel");
         for (const envelope of await work.commands(reviewHost)) {
-          const cancelCommand = JSON.parse(
-            Buffer.from(envelope.payload, "base64url").toString(),
-          ) as RunnerCommand;
+          const cancelCommand = envelope.payload as RunnerCommand;
           if (cancelCommand.type === "cancel") await work.acknowledge(reviewHost, cancelCommand.id);
         }
       }

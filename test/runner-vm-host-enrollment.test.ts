@@ -11,7 +11,6 @@ import {
   type Db,
 } from "../src/db";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import {
   issueWorkspaceBootstrap,
   workspaceId,
@@ -32,7 +31,6 @@ async function fixture() {
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const { db, close } = await tempStore();
   cleanups.push(close);
-  const authority = await initializeRunnerAuthority(join(root, "issuer"));
   const adminId = await putWorkspaceUser(db, {
     id: workspaceId(),
     linearUserId: "admin",
@@ -92,7 +90,6 @@ async function fixture() {
   });
   const control = createRunnerControl({
     store: db,
-    authority,
     disconnect: () => {},
     now: () => NOW,
   });
@@ -108,8 +105,7 @@ async function fixture() {
       [],
     );
   const enroll = async (token: string, name: string) => {
-    const key = await createRunnerKey(join(root, name));
-    const { runnerId } = await control.enroll({ token, name, csr: key.csr });
+    const { runnerId } = await control.enroll({ token, name });
     await control.setStatus(principal(adminId), runnerId, "active");
     return runnerId;
   };

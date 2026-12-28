@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { createHash } from "node:crypto";
 import { openPawsStore } from "../../src/db";
 import { createRunnerInputStore } from "../../src/runner-inputs";
 import { RUNNER_INPUT_CHUNK_BYTES } from "../../src/runner-protocol";
@@ -9,8 +9,6 @@ const { store: db, close } = await openPawsStore({ url: input.url, pgliteDir: ""
 try {
   const work = createRunnerWork({
     store: db,
-    keyId: "restart",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => input.now,
   });

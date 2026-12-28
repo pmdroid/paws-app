@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { git, runAgent, validateCandidateAttribution } from "../../src/acp";
@@ -21,7 +21,7 @@ import {
   saveGitHubAttribution,
   saveRunCommitPolicy,
 } from "../../src/db";
-import { signRunnerCommand, verifyRunnerCommand } from "../../src/runner-protocol";
+import { runnerCommandEnvelope, checkRunnerCommand } from "../../src/runner-protocol";
 import { delegatorCommitCredit, issueWorkspaceSession } from "../../src/workspace";
 import { copyMigratedPglite } from "../pglite";
 import { startTestWork, TEST_STARTER, TEST_WORKSPACE, testIssue } from "../start-work";
@@ -118,31 +118,25 @@ export async function probeStandaloneAttribution(root: string) {
     await opened.close();
     opened = await openPawsStore({ url: null, pgliteDir });
     assert.deepEqual(await getItemRunCommitPolicy(opened.store, item.id), policy);
-    const keys = generateKeyPairSync("ed25519");
-    const envelope = signRunnerCommand({
-      keyId: "proof",
-      privateKey: keys.privateKey,
-      command: {
-        id: "command",
-        runnerId: "runner",
-        workspaceId: "workspace",
-        issuedAt: now,
-        expiresAt: now + 60_000,
-        type: "run",
-        runId: run.id,
-        itemId: item.id,
-        generation: 1,
-        repository: { id: "fixture/repository", baseSha: "a".repeat(40) },
-        profile: { agent: "claude", model: null },
-        prompt: "Implement",
-        commitPolicy: policy,
-      },
+    const envelope = runnerCommandEnvelope({
+      id: "command",
+      runnerId: "runner",
+      workspaceId: "workspace",
+      issuedAt: now,
+      expiresAt: now + 60_000,
+      type: "run",
+      runId: run.id,
+      itemId: item.id,
+      generation: 1,
+      repository: { id: "fixture/repository", baseSha: "a".repeat(40) },
+      profile: { agent: "claude", model: null },
+      prompt: "Implement",
+      commitPolicy: policy,
     });
-    const verified = verifyRunnerCommand(envelope, {
+    const verified = checkRunnerCommand(envelope, {
       runnerId: "runner",
       workspaceId: "workspace",
       now: now + 1,
-      trustedKeys: new Map([["proof", keys.publicKey]]),
       allowedRepositories: ["fixture/repository"],
       claimCommand: () => true,
     });

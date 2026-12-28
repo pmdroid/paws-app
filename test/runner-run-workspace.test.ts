@@ -17,7 +17,6 @@ import { parseFindings } from "../src/loop";
 import { runnerAgentCredentials, type RunnerJob } from "../src/runner-execution";
 import { executeRunnerCommand } from "../src/runner-worker";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
-import { serverIdentity } from "./local/runner-daemon";
 import { waitFor } from "./wait-for";
 
 const roots: string[] = [];
@@ -114,7 +113,7 @@ async function fixture(agent: "claude" | "codex" | "opencode" = "claude") {
         executionId,
         command,
         ...(command.type === "run" && command.account?.route
-          ? { credentials: { certificate: (await serverIdentity(join(root, "keys"))).cert } }
+          ? { returnsSignIn: true as const }
           : {}),
       },
       ...("repository" in command && command.repository ? { repositoryBundle } : {}),

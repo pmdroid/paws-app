@@ -293,7 +293,6 @@ async function addRunner(page: Page) {
         name: "build-02",
         config: {
           controlPlaneUrl: "https://paws.example.com",
-          runnerApiUrl: "https://paws.example.com:8788",
         },
       },
     }),

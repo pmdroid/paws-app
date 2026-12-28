@@ -1,4 +1,3 @@
-import { generateKeyPairSync } from "node:crypto";
 import { expect, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
 import { updateRunnerStatusSteps, type Db } from "../src/db";
@@ -39,8 +38,6 @@ function harness(db: Db) {
   const results = createRunnerResults({ store: db, work: fake, now: () => 1_000 });
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => 2_000,
   });

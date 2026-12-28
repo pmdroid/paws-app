@@ -1,7 +1,6 @@
 import { boundAccountSteps } from "./bound-runner-account";
 import { bindFixtureAccounts, offerFixtureModels } from "./pglite-fixtures";
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -1720,8 +1719,6 @@ test("a runner in the starter's workspace may work on started work, and no other
     );
     const work = createRunnerWork({
       store: started.db,
-      keyId: "test",
-      privateKey: generateKeyPairSync("ed25519").privateKey,
       eventKey: Buffer.alloc(32, 7),
     });
     const scoped = await work.scope("run", started.workspace);

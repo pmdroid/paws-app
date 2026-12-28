@@ -17,7 +17,6 @@ export function hetznerHost(
     source: {},
     publicUrl: "https://paws.example.com",
     serverCa: null,
-    runnerAddress: { url: "https://runner.example.com", port: 8788 },
     runnerVersion: null,
     vmId: async () => null,
     ...options,

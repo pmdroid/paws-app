@@ -23,7 +23,7 @@ import {
 
 const TOKEN = "Q2xvc2VvdXRUb2tlbl9mb3JfdGVzdHNfMDEyMzQ1Njc4OQ";
 const CONTROL = new URL("https://paws.example.com/api/runner-enrollments");
-const RUNNER_API = new URL("https://runners.example.com:8788/api/runner/heartbeat");
+const RUNNER_API = new URL("https://runners.example.com:8443/api/runner/heartbeat");
 
 function systemError(code: string, extra: Record<string, unknown> = {}): Error {
   return Object.assign(new Error(`${code} while sending token=${TOKEN}`), { code, ...extra });
@@ -77,7 +77,7 @@ describe("runner failure causes", () => {
       "Connection refused by paws.example.com:443.",
     );
     expect(describeRunnerFailure(transport(RUNNER_API, "ECONNREFUSED"))).toBe(
-      "Connection refused by runners.example.com:8788.",
+      "Connection refused by runners.example.com:8443.",
     );
     const timedOut = transportFailure(
       new Error("Runner request timed out."),
@@ -88,7 +88,7 @@ describe("runner failure causes", () => {
       true,
     );
     expect(describeRunnerFailure(timedOut)).toBe(
-      "Connection to runners.example.com:8788 timed out.",
+      "Connection to runners.example.com:8443 timed out.",
     );
     expect(describeRunnerFailure(transport(CONTROL, "ETIMEDOUT"))).toBe(
       "Connection to paws.example.com:443 timed out.",
@@ -109,7 +109,7 @@ describe("runner failure causes", () => {
       "ERR_SSL_WRONG_VERSION_NUMBER",
     ])
       expect(describeRunnerFailure(transport(RUNNER_API, code))).toBe(
-        `TLS or certificate verification failed for runners.example.com:8788 (${code}).`,
+        `TLS or certificate verification failed for runners.example.com:8443 (${code}).`,
       );
   });
 
@@ -232,7 +232,7 @@ describe("runner failure causes", () => {
   test("transport failures keep the cause and endpoint for callers", () => {
     const error = transport(RUNNER_API, "ECONNREFUSED");
     expect(error).toBeInstanceOf(RunnerTransportError);
-    expect(error.host).toBe("runners.example.com:8788");
+    expect(error.host).toBe("runners.example.com:8443");
     expect(error.code).toBe("ECONNREFUSED");
     expect((error.cause as Error).message).toContain("ECONNREFUSED");
   });
@@ -258,7 +258,6 @@ test("the runner CLI journal names the missing private credential store", () => 
     openRunnerDaemon({
       root,
       controlPlaneUrl: CONTROL.origin,
-      runnerApiUrl: RUNNER_API.origin,
       credentialStore: join(root, "missing"),
     }).close();
   } catch (error) {

@@ -208,7 +208,6 @@ test("a month boundary does not reset an open VM's billing reservation", async (
 
 const dashboard = {
   controlPlaneUrl: "https://paws.example.com",
-  runnerApiUrl: "https://runner.example.com",
 };
 const settings = {
   token: "old-project",

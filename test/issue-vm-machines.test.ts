@@ -330,17 +330,14 @@ test("vm.sh moves a staged bootstrap token into the seed once and deletes the se
   const { run, copied, enroll, config, state, proc } = vmScript();
   mkdirSync(enroll);
   writeFileSync(join(enroll, A), "bootstrap-token-0123456789\nbinutils libc6-dev");
-  writeFileSync(
-    config,
-    '{"controlPlaneUrl":"https://paws.test:8787","runnerApiUrl":"https://public.test"}\n',
-  );
+  writeFileSync(config, '{"controlPlaneUrl":"https://paws.test:8787"}\n');
   expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
   const userData = readFileSync(join(copied, "user-data"), "utf8");
   expect(userData).toContain(
     `content: ${Buffer.from("bootstrap-token-0123456789").toString("base64")}`,
   );
   expect(userData).toContain(
-    `content: ${Buffer.from('{"controlPlaneUrl":"https://paws.test:8787","runnerApiUrl":"https://public.test"}\n').toString("base64")}`,
+    `content: ${Buffer.from('{"controlPlaneUrl":"https://paws.test:8787"}\n').toString("base64")}`,
   );
   expect(userData).toContain(
     `paws-runner runner enroll --config /etc/paws-runner/config.json --name paws-vm-${A.toLowerCase()} --token-file /var/lib/paws-bootstrap/enrollment-token`,
@@ -349,9 +346,7 @@ test("vm.sh moves a staged bootstrap token into the seed once and deletes the se
     /apt-get install -y -- binutils libc6-dev.*PAWS_APT_FAILURE.*exit 1.*runner enroll/,
   );
   expect(userData).toContain("for try in $(seq 40)");
-  expect(userData).toContain(
-    "    content: |\n      10.199.0.1 paws.test\n      10.199.0.2 public.test\n",
-  );
+  expect(userData).toContain("    content: |\n      10.199.0.1 paws.test\n");
   expect(userData).toContain(
     "  - path: /etc/systemd/system/paws-runner.service.d/credentials.conf\n    content: |\n      [Service]\n      RuntimeDirectory=paws-runner/credentials\n      RuntimeDirectoryMode=0700\n      RuntimeDirectoryPreserve=no\nruncmd:",
   );
@@ -980,7 +975,7 @@ test("Paws mints one live bootstrap token for a creating host VM whose unit isn'
       tokenHash: workspaceTokenHash(again!),
       runnerId: OTHER,
       name: `paws-vm-${A.toLowerCase()}`,
-      certificate: { fingerprint: "guest", serial: "1", pem: "pem", notBefore: 0, notAfter: 1 },
+      runnerTokenHash: "guest",
       now: 60,
     }),
   );
@@ -1093,13 +1088,7 @@ test("host create waits for enrollment only for a VM Paws gave a token, so older
             tokenHash: workspaceTokenHash(token!),
             runnerId: OTHER,
             name: `paws-vm-${B.toLowerCase()}`,
-            certificate: {
-              fingerprint: "guest",
-              serial: "1",
-              pem: "pem",
-              notBefore: 0,
-              notAfter: 1,
-            },
+            runnerTokenHash: "guest",
             now: clock,
           }),
         );

@@ -18,7 +18,7 @@ import {
   type Q,
 } from "../../src/db";
 import { RUNNER_ARTIFACT_CHUNK_BYTES } from "../../src/runner-artifacts";
-import { initializeRunnerCoordinator, openRunnerCoordinator } from "../../src/runner-coordinator";
+import { openRunnerCoordinator } from "../../src/runner-coordinator";
 import { openRunnerDaemon, RunnerRequestError } from "../../src/runner-daemon";
 import {
   RunnerCommandSchema,
@@ -74,7 +74,6 @@ export async function probeRunnerTaskAuthority(
     now,
   });
   const identity = join(root, "identity");
-  await initializeRunnerCoordinator(identity);
   const key = join(root, "server.key");
   const cert = join(root, "server.pem");
   const certificate = Bun.spawnSync([
@@ -117,9 +116,10 @@ export async function probeRunnerTaskAuthority(
     eventKey: Buffer.alloc(32, 7),
     root: identity,
     db,
-    tls,
-    hostname: "127.0.0.1",
-    port: 0,
+    enrollment: {
+      url: "https://localhost",
+      listener: { tls, hostname: "127.0.0.1", port: 0 },
+    },
     now: () => now,
     transcripts: { objects, key: randomBytes(32) },
     repositoryAccess: {
@@ -137,17 +137,10 @@ export async function probeRunnerTaskAuthority(
     },
   });
   now = Date.now();
-  const enrollment = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    tls,
-    fetch: (request) => coordinator.hostEnrollment(request),
-  });
   const openDaemon = (name: string) =>
     openRunnerDaemon({
       root: join(root, name),
-      controlPlaneUrl: `https://localhost:${enrollment.port}`,
-      runnerApiUrl: `https://localhost:${coordinator.port}`,
+      controlPlaneUrl: `https://localhost:${coordinator.enrollmentPort!}`,
       serverCa: tls.cert,
       allowedRepositories: ["fixture/repository"],
       now: () => now,
@@ -890,20 +883,15 @@ export async function probeRunnerTaskAuthority(
       heartbeatDenied: true,
     });
     if (downloadInputs)
-      observe(
-        "daemon downloads complete signed input and prompt bytes over current mTLS grants",
-        true,
-        {
-          largestPromptBytes: Buffer.byteLength("Full prepared task prompt 日本語") + 20_972_002,
-          repositoryVariants: 6,
-          forgedCommandDenied: true,
-          chunkAndFullDigestDenied: true,
-          cancellationDenied: true,
-        },
-      );
+      observe("daemon downloads complete signed input and prompt bytes over current grants", true, {
+        largestPromptBytes: Buffer.byteLength("Full prepared task prompt 日本語") + 20_972_002,
+        repositoryVariants: 6,
+        forgedCommandDenied: true,
+        chunkAndFullDigestDenied: true,
+        cancellationDenied: true,
+      });
   } finally {
     daemon.close();
-    await enrollment.stop(true);
     await gitHost.stop(true);
     await coordinator.stop();
     await close();

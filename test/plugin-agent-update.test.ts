@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,8 +6,8 @@ import { markRunnerAccountSignedIn, openRunnerAccountHome } from "../src/runner-
 import {
   RunnerCommandSchema,
   sameProvider,
-  signRunnerCommand,
-  verifyRunnerCommand,
+  runnerCommandEnvelope,
+  checkRunnerCommand,
   type ProviderCapability,
 } from "../src/runner-protocol";
 import { launchOf, packaged } from "./agent-package";
@@ -43,7 +42,6 @@ test("an account keeps working on its runner after its agent plugin is updated",
 
 test("an updated plugin starts only its installed program", () => {
   const now = 1_000;
-  const keys = generateKeyPairSync("ed25519");
   const { implementation: _implementation, ...base } = packaged("sample-agent");
   const version = "2.0.0";
   const target = {
@@ -52,10 +50,8 @@ test("an updated plugin starts only its installed program", () => {
     packages: [{ ...base.packages[0]!, version }],
   };
   const { implementation: _package, ...provider } = launchOf(target as ReturnType<typeof packaged>);
-  const envelope = signRunnerCommand({
-    keyId: "key",
-    privateKey: keys.privateKey,
-    command: RunnerCommandSchema.parse({
+  const envelope = runnerCommandEnvelope(
+    RunnerCommandSchema.parse({
       id: "command-1",
       type: "run",
       runnerId: "runner",
@@ -72,12 +68,14 @@ test("an updated plugin starts only its installed program", () => {
       provider,
       prompt: "Work",
     }),
-  });
+  );
   const verify = (held: ProviderCapability, installed: string) =>
-    verifyRunnerCommand(
-      { ...envelope, credential: { version: 1, sealed: "sealed" } },
+    checkRunnerCommand(
       {
-        trustedKeys: new Map([["key", keys.publicKey]]),
+        ...envelope,
+        credential: { version: 1, files: [{ path: ".paws/agent-credential.json", data: "e30=" }] },
+      },
+      {
         runnerId: "runner",
         workspaceId: "acme",
         now,

@@ -21,7 +21,7 @@ import { createExecutionControls } from "../../src/execution-controls";
 import { Orchestrator, type OrchestratorOptions } from "../../src/loop";
 import { openQuestionPg } from "../questions";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
-import { initializeRunnerCoordinator, openRunnerCoordinator } from "../../src/runner-coordinator";
+import { openRunnerCoordinator } from "../../src/runner-coordinator";
 import { openRunnerDaemon } from "../../src/runner-daemon";
 import { startServer } from "../../src/server";
 import { createWorkspaceAccess, type WorkspaceAccess } from "../../src/workspace";
@@ -76,27 +76,21 @@ async function remoteFixture(
   assert.equal(generated.exitCode, 0, generated.stderr.toString());
   const tls = { key: readFileSync(key, "utf8"), cert: readFileSync(cert, "utf8") };
   const issuer = join(root, "issuer");
-  await initializeRunnerCoordinator(issuer);
   const coordinator = await openRunnerCoordinator({
     eventKey: Buffer.alloc(32, 7),
     db,
     root: issuer,
-    tls,
-    port: 0,
+    enrollment: {
+      url: "https://localhost",
+      listener: { tls, hostname: "127.0.0.1", port: 0 },
+    },
     onError(error) {
       throw error;
     },
   });
-  const enrollment = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    tls,
-    fetch: (request) => coordinator.hostEnrollment(request),
-  });
   const daemon = openRunnerDaemon({
     root: join(root, "daemon"),
-    controlPlaneUrl: `https://localhost:${enrollment.port}`,
-    runnerApiUrl: `https://localhost:${coordinator.port}`,
+    controlPlaneUrl: `https://localhost:${coordinator.enrollmentPort!}`,
     serverCa: tls.cert,
     allowedRepositories: ["fixture/allowed"],
   });
@@ -281,7 +275,6 @@ async function remoteFixture(
         await execution?.catch(() => undefined);
         await loop;
         daemon.close();
-        await enrollment.stop(true);
         await coordinator.stop();
       },
     };
@@ -291,7 +284,6 @@ async function remoteFixture(
     await execution?.catch(() => undefined);
     await loop?.catch(() => undefined);
     daemon.close();
-    await enrollment.stop(true);
     await coordinator.stop();
     throw error;
   }

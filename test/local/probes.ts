@@ -1,4 +1,4 @@
-import { probeRunnerInputsClock } from "./runner-inputs-clock";
+import { probeRunnerInputs } from "./runner-inputs";
 import { tempStore } from "../pglite";
 import { probeSchedulerRuntime } from "./scheduler-runtime";
 import { probeScheduler } from "./scheduler";
@@ -43,7 +43,6 @@ import { enqueueVerifiedMerge } from "../../src/loop";
 import { probeHostAcp } from "./host-acp";
 import { probePublicTls } from "./public-tls";
 import { probeDaemonEnrollment, probeRunnerEnrollment } from "./runner-enrollment";
-import { probeRunnerTls } from "./runner-tls";
 import { probeRunnerCoordinatorData } from "./runner-coordinator-data";
 import { probeRunnerEvidenceRelays } from "./runner-evidence-relays";
 import { probePublicTlsRenewal } from "./public-tls-renewal";
@@ -54,9 +53,7 @@ export async function probeBoundaries(
 ) {
   await probeScheduler(join(root, "scheduler"), observe);
   await probeSchedulerRuntime(join(root, "scheduler-runtime"), observe);
-  for (const result of (await probeRunnerInputsClock(join(root, "runner-inputs-clock")))
-    .observations)
-    observe(result.name, result.passed, result.observed);
+  await probeRunnerInputs(join(root, "runner-inputs"), observe);
   await probeExecutionLifecycle(join(root, "execution-lifecycle"), observe);
   await probeExecutionChanges(join(root, "execution-changes"), observe);
   await probePublicationStop(join(root, "publication-stop"), observe);
@@ -82,7 +79,6 @@ export async function probeBoundaries(
   await probeRunnerTranscripts(join(root, "runner-transcripts"), observe);
   await probeRunnerArtifacts(join(root, "runner-artifacts"), observe);
   await probeRunnerWork(join(root, "runner-work"), observe);
-  await probeRunnerTls(join(root, "runner-tls"), observe);
   await probeRunnerCoordinatorData(join(root, "runner-coordinator-data"), observe);
   await probeRunnerEvidenceRelays(join(root, "runner-evidence-relays"), observe);
   const release = Bun.spawn(

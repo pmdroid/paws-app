@@ -1,4 +1,3 @@
-import { serverIdentity } from "./local/runner-daemon";
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -142,9 +141,7 @@ esac
   chmodSync(cli, 0o755);
   const job: RunnerJob = {
     executionId: "01J00000000000000000000009",
-    ...(input.managed
-      ? { credentials: { certificate: (await serverIdentity(join(root, "keys"))).cert } }
-      : {}),
+    ...(input.managed ? { returnsSignIn: true as const } : {}),
     command: {
       type: "review",
       id: "review-cmd",

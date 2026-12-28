@@ -246,7 +246,7 @@ test("a node preview uses only its own HTTPS port and removes it on stop", async
 });
 
 test("a runner refuses public preview exposure and an admin can select a listed IPv6 interface", async () => {
-  const runnerApiUrl = "https://paws.example.com:8788";
+  const controlPlaneUrl = "https://paws.example.com:8788";
   const route = async () => "203.0.113.2";
   const system = createFakeLivePreviewSystem({ slots: 2 });
   const seen: RunnerPreviewEvent[] = [];
@@ -258,7 +258,7 @@ test("a runner refuses public preview exposure and an admin can select a listed 
     preview,
     emit: (event: RunnerPreviewEvent) => seen.push(event),
   };
-  const network = await previewNetworkFrom({ network: "direct", runnerApiUrl }, route);
+  const network = await previewNetworkFrom({ network: "direct", controlPlaneUrl }, route);
   expect(await startLivePreview({ ...input, network })).toBeNull();
   expect(system.spawned).toHaveLength(0);
   expect(seen.at(-1)).toMatchObject({
@@ -268,7 +268,7 @@ test("a runner refuses public preview exposure and an admin can select a listed 
   const direct = { private: ["fd00:8::/64"], preview_host: "fd00:8::1" };
   const opened = await startLivePreview({
     ...input,
-    network: await previewNetworkFrom({ network: "direct", direct, runnerApiUrl }, route),
+    network: await previewNetworkFrom({ network: "direct", direct, controlPlaneUrl }, route),
   });
   expect(opened?.url).toBe("http://[fd00:8::1]:5173/items");
   expect(system.spawned[0]?.env.HOST).toBe("fd00:8::1");
@@ -279,7 +279,7 @@ test("a runner loads the selected network package with no host credential", asyn
   const network = await previewNetworkFrom(
     {
       network: "tailscale",
-      runnerApiUrl: "https://paws.example.com",
+      controlPlaneUrl: "https://paws.example.com",
     },
     undefined,
     loadRunnerNetwork,

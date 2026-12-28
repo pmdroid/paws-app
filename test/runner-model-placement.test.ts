@@ -1,5 +1,5 @@
+import type { RunnerCommand } from "../src/runner-protocol";
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { eq, ne } from "drizzle-orm";
 import {
   bindAgentAccount,
@@ -375,8 +375,6 @@ test("full Claude ids select and place against a catalog of aliases", async () =
   expect(await place("claude-opus-4-8")).toEqual([]);
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => NOW,
   });
@@ -392,7 +390,7 @@ test("full Claude ids select and place against a catalog of aliases", async () =
     });
     await seed(db, (q) => q.orm.delete(q.t.runnerCommand).where(ne(q.t.runnerCommand.id, id)));
     const [envelope] = await work.commands(runnerId);
-    return JSON.parse(Buffer.from(envelope!.payload, "base64url").toString()).profile.model;
+    return (envelope!.payload as Extract<RunnerCommand, { type: "probe" }>).profile.model;
   };
   expect(await delivered("probe-full", "claude-opus-5-5")).toBe("opus");
   expect(await delivered("probe-alias", "sonnet")).toBe("sonnet");

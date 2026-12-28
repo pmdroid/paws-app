@@ -3,7 +3,6 @@ export default [
   "journal",
   "db",
   "workspace",
-  "runner-identity",
   "runner-protocol",
   "runner-placement",
   "vm-hosts",

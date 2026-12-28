@@ -8,7 +8,7 @@ import {
   seedCredential,
 } from "./pglite-fixtures";
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,13 +43,12 @@ import { askSteps } from "../src/loop";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerPlacement, runRunnerSteps } from "../src/runner-placement";
-import { verifyRunnerCommand, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
+import { checkRunnerCommand, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
-import { createFakeRunnerAuthority, fakeRunnerCsr } from "./runner-authority-fixture";
 
 setDefaultTimeout(120_000);
 
@@ -190,7 +189,6 @@ async function setup() {
   };
   const control = createRunnerControl({
     store: db,
-    authority: createFakeRunnerAuthority(),
     disconnect() {},
     now: () => now,
   });
@@ -204,7 +202,7 @@ async function setup() {
   await seedCredential(db, account.id, "claude", now);
   const runners: Record<"a" | "b", string> = { a: "", b: "" };
   for (const name of ["a", "b"] as const) {
-    const pending = { name: name.toUpperCase(), csr: fakeRunnerCsr(`client-${name}`) };
+    const pending = { name: name.toUpperCase() };
     runners[name] = (
       await control.enroll({
         ...pending,
@@ -221,11 +219,8 @@ async function setup() {
       accountId: account.id,
       now,
     });
-  const signing = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: signing.privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
@@ -285,9 +280,8 @@ async function setup() {
   async function next(runnerId: string, attempts = Infinity) {
     for (let index = 0; index < attempts; index++) {
       for (const envelope of await work.commands(runnerId)) {
-        const verified = verifyRunnerCommand(envelope, {
+        const verified = checkRunnerCommand(envelope, {
           accountBindings,
-          trustedKeys: new Map([["fixture", signing.publicKey]]),
           runnerId,
           workspaceId: workspace.id,
           now,

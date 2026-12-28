@@ -2,7 +2,6 @@ import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,7 +29,6 @@ import {
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { createRunnerPlacement } from "../src/runner-placement";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
@@ -81,10 +79,8 @@ async function replicas() {
       .insert(q.t.workspaceRepository)
       .values({ workspaceId: workspace.id, repository: "acme/fixture", teamId: "acme-team" }),
   );
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
   });
   const owner = {
@@ -94,7 +90,7 @@ async function replicas() {
     authenticatedAt: clock,
     teamIds: [],
   };
-  const enrollment = { name: "acme-box", csr: (await createRunnerKey(join(root, "box"))).csr };
+  const enrollment = { name: "acme-box" };
   const { runnerId } = await control.enroll({
     ...enrollment,
     token: (await control.createEnrollment(owner, enrollment)).token,
@@ -106,14 +102,11 @@ async function replicas() {
     (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId, capacity: 1 }),
   );
 
-  const privateKey = generateKeyPairSync("ed25519").privateKey;
   await boundPlacementAccounts(db);
   const instance = async (store: Db) => {
     const instanceId = await runnerFixtureInstance(store, clock);
     const work = createRunnerWork({
       store,
-      keyId: "acme",
-      privateKey,
       eventKey: Buffer.alloc(32, 7),
       now: () => clock,
     });
@@ -191,10 +184,7 @@ async function replicas() {
   };
   const probes = async () =>
     (await first.work.commands(runnerId))
-      .map(
-        (envelope) =>
-          JSON.parse(Buffer.from(envelope.payload, "base64url").toString()) as RunnerCommand,
-      )
+      .map((envelope) => envelope.payload as RunnerCommand)
       .filter((command) => command.type === "probe");
   return {
     db,

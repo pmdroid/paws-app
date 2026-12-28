@@ -6,7 +6,6 @@ import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account"
 import { migratedHome } from "../helpers";
 import assert from "node:assert/strict";
 import { eq, isNotNull } from "drizzle-orm";
-import { generateKeyPairSync } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spyOn } from "bun:test";
@@ -26,7 +25,6 @@ import { createFakeGitHub } from "../../packages/plugin-github/src/github";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { createRunnerControl } from "../../src/runner-control";
 import { createRunnerHealth } from "../../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../../src/runner-identity";
 import { createRunnerPlacement } from "../../src/runner-placement";
 import { readRunnerJob } from "../../src/runner-execution";
 import type { RunnerCommand } from "../../src/runner-protocol";
@@ -113,7 +111,6 @@ await migratedHome(home);
 writeInstallationAgents(home, PINNED_AGENTS);
 
 const github = createFakeGitHub();
-const signing = generateKeyPairSync("ed25519");
 let services!: {
   work: ReturnType<typeof createRunnerWork>;
   results: ReturnType<typeof createRunnerResults>;
@@ -125,8 +122,6 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
   const { store, jobs, outbox } = options;
   const work = createRunnerWork({
     store,
-    keyId: "fixture",
-    privateKey: signing.privateKey,
     eventKey: Buffer.alloc(32, 7),
   });
   const results = createRunnerResults({ store, work });
@@ -246,7 +241,6 @@ await seed(
 readUpstreamFrom(remoteUrl, origin);
 const control = createRunnerControl({
   store: paws.store,
-  authority: await initializeRunnerAuthority(join(root, "issuer")),
   disconnect() {},
 });
 async function enroll(
@@ -255,7 +249,7 @@ async function enroll(
   role: "admin" | "member",
   isolation: "issue_vm" | "none",
 ) {
-  const enrollment = { name, csr: (await createRunnerKey(join(root, `client-${name}`))).csr };
+  const enrollment = { name };
   const { runnerId } = await control.enroll({
     ...enrollment,
     token: (
@@ -390,9 +384,7 @@ const runtime = await openRunnerRuntime({
     },
     async pollCommands() {
       for (const envelope of await services.work.commands(runnerId)) {
-        const command = JSON.parse(
-          Buffer.from(envelope.payload, "base64url").toString(),
-        ) as RunnerCommand;
+        const command = envelope.payload as RunnerCommand;
         commands.set(command.id, command);
         if (command.type === "probe") {
           await services.work.acknowledge(runnerId, command.id);
@@ -417,9 +409,6 @@ const runtime = await openRunnerRuntime({
     },
     async postResult(runId, generation, value, token) {
       return await services.results.submit({ runnerId, runId, generation, result: value, token });
-    },
-    async renewCertificate() {
-      return paired;
     },
     async uploadArtifact() {
       throw new Error("Unexpected artifact");

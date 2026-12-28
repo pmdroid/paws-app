@@ -1,5 +1,4 @@
 import { attachTestWork, type TestIssue } from "./start-work";
-import { generateKeyPairSync } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -233,8 +232,6 @@ test("queued assignment commits placement.startedSteps before dispatched without
   const placement = createRunnerPlacement({ store: db, now: () => NOW });
   const work = createRunnerWork({
     store: db,
-    keyId: "k1",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32),
     now: () => NOW,
   });
@@ -316,8 +313,6 @@ test("a placement race during queued assignment rolls back runner work and leave
   const placement = createRunnerPlacement({ store: db, now: () => NOW });
   const work = createRunnerWork({
     store: db,
-    keyId: "k1",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32),
     now: () => NOW,
   });

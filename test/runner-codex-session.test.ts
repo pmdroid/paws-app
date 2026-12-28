@@ -29,7 +29,6 @@ import {
   type RunnerJob,
 } from "../src/runner-execution";
 import { executeRunnerCommand, runRunnerWorker } from "../src/runner-worker";
-import { serverIdentity } from "./local/runner-daemon";
 import {
   withoutJournalTime,
   providerAccessFiles,
@@ -37,10 +36,6 @@ import {
   PROVIDER_ACCESS_FILE,
   accessCredentialExpiry,
   RunnerAgentCredentialFilesSchema,
-  openForRunner,
-  sealForRunner,
-  agentCredentialContext,
-  agentCredentialReturnContext,
   type RunnerAgentCredentialFiles,
 } from "../src/runner-protocol";
 import { RUNNER_ACCOUNT, signInRunnerAccount, codexSignIn as signIn } from "./runner-account-home";
@@ -146,7 +141,7 @@ async function fixture(pilot = false) {
   async function execute(options: {
     restore?: Buffer;
     script?: Partial<FakeScript>;
-    certificate?: string;
+    returnsSignIn?: true;
     preserveStalled?: boolean;
     workerResume?: boolean;
     runAgent?: Parameters<typeof executeRunnerCommand>[0]["runAgent"];
@@ -169,7 +164,7 @@ async function fixture(pilot = false) {
       job: {
         executionId: EXECUTION,
         command: command(options.restore, options.resume),
-        ...(options.certificate ? { credentials: { certificate: options.certificate } } : {}),
+        ...(options.returnsSignIn ? { returnsSignIn: true as const } : {}),
       },
       signal: options.signal,
       preserveStalled: options.preserveStalled,
@@ -661,14 +656,13 @@ const subscription = {
 };
 
 test.skipIf(!linux)(
-  "fifth agent reads fresh sealed access in the same ACP turn and leaves no token",
+  "fifth agent reads fresh access in the same ACP turn and leaves no token",
   async () => {
     const { root, home, execute, codex, output } = await fixture(true);
     const store = runnerAgentCredentials(home);
-    const { key, cert } = await serverIdentity(join(root, "keys"));
     const marker = join(root, "ready");
     const path = join(codex, "..", PROVIDER_ACCESS_FILE);
-    function issue(version: number, at: number, accessToken: string) {
+    function issue(at: number, accessToken: string) {
       const files = providerAccessFiles(
         policy,
         { ...subscription, accessToken, expiresAt: at + 1000 },
@@ -676,19 +670,16 @@ test.skipIf(!linux)(
       );
       const file = Buffer.from(files[0]!.data, "base64");
       expect(file.toString()).not.toContain(subscription.refreshToken);
-      const context = agentCredentialContext("cmd", RUNNER_ACCOUNT.accountId, version);
-      const sealed = sealForRunner(cert, JSON.stringify(files), context);
       return {
         digest: createHash("sha256").update(file).digest("hex"),
         install() {
-          const opened = JSON.parse(openForRunner(key, sealed, context));
-          expect(accessCredentialExpiry(opened)).toBe(at + 1000);
-          store.writeProvider(RUNNER_ACCOUNT, policy, opened, at);
+          expect(accessCredentialExpiry(files)).toBe(at + 1000);
+          store.writeProvider(RUNNER_ACCOUNT, policy, files, at);
         },
       };
     }
-    const first = issue(1, now, subscription.accessToken);
-    const second = issue(2, subscription.expiresAt, "second-private-access");
+    const first = issue(now, subscription.accessToken);
+    const second = issue(subscription.expiresAt, "second-private-access");
     first.install();
     expect(runnerSignInsLeft(home)).toContain(
       RUNNER_ACCOUNT.bindingId + "/" + PROVIDER_ACCESS_FILE,
@@ -777,11 +768,10 @@ test.skipIf(!linux)(
 test.each([50, 150])(
   "an atomic Codex renewal at %i stays private and only the newest sign-in returns",
   async (time) => {
-    const { root, home, codex, output, execute } = await fixture();
-    const { key, cert } = await serverIdentity(join(root, "keys"));
+    const { home, codex, output, execute } = await fixture();
     writeFileSync(join(codex, "auth.json"), signIn(100), { mode: 0o600 });
     const { result, trace, events } = await execute({
-      certificate: cert,
+      returnsSignIn: true,
       script: {
         steps: [
           { type: "codex_rotation", content: signIn(time) },
@@ -804,9 +794,7 @@ test.each([50, 150])(
     const returned =
       runnerAgentCredentials(home).readReturned?.(RUNNER_ACCOUNT, EXECUTION) ??
       readFileSync(join(output, "credentials.json"));
-    const files = RunnerAgentCredentialFilesSchema.parse(
-      JSON.parse(openForRunner(key, returned.toString(), agentCredentialReturnContext(EXECUTION))),
-    );
+    const files = RunnerAgentCredentialFilesSchema.parse(JSON.parse(returned.toString()));
     expect(files.length).toBe(1);
     expect(files[0]!.data === Buffer.from(signIn(Math.max(time, 100))).toString("base64")).toBe(
       true,
@@ -816,13 +804,12 @@ test.each([50, 150])(
 );
 
 test("an unverifiable Codex return survives worker restart and cannot change accounts", async () => {
-  const { root, codex, execute } = await fixture();
-  const { cert } = await serverIdentity(join(root, "keys"));
+  const { codex, execute } = await fixture();
   const original = join(codex, "auth.json");
   writeFileSync(original, signIn(100), { mode: 0o600 });
   await expect(
     execute({
-      certificate: cert,
+      returnsSignIn: true,
       script: {
         steps: [{ type: "codex_rotation", content: signIn(200, "other") }, { type: "end" }],
       },
@@ -843,8 +830,7 @@ test("an unverifiable Codex return survives worker restart and cannot change acc
 }, 30000);
 
 test("managed Codex key mode masks a new CLI file and keeps the key sign-in", async () => {
-  const { root, home, codex, execute, output } = await fixture();
-  const { cert, key } = await serverIdentity(join(root, "keys"));
+  const { home, codex, execute, output } = await fixture();
   const path = join(codex, "..", ".paws");
   mkdirSync(path, { recursive: true });
   writeFileSync(
@@ -852,7 +838,7 @@ test("managed Codex key mode masks a new CLI file and keeps the key sign-in", as
     JSON.stringify({ agent: "codex", kind: "api_key", key: "example-key" }),
   );
   const { trace, events, result } = await execute({
-    certificate: cert,
+    returnsSignIn: true,
     script: {
       steps: [
         {
@@ -876,9 +862,7 @@ test("managed Codex key mode masks a new CLI file and keeps the key sign-in", as
   const returned =
     runnerAgentCredentials(home).readReturned?.(RUNNER_ACCOUNT, EXECUTION) ??
     readFileSync(join(output, "credentials.json"));
-  const files = RunnerAgentCredentialFilesSchema.parse(
-    JSON.parse(openForRunner(key, returned.toString(), agentCredentialReturnContext(EXECUTION))),
-  );
+  const files = RunnerAgentCredentialFilesSchema.parse(JSON.parse(returned.toString()));
   expect(files.map((file) => file.path)).toEqual([".paws/api-key.json"]);
 }, 30000);
 
@@ -891,7 +875,6 @@ test.each([
   "checkout failure only returns a verified overlay (trusted %s, resumed %s)",
   async (trusted, resumed) => {
     const { root, codex, home, output, execute } = await fixture();
-    const { key, cert } = await serverIdentity(join(root, "keys"));
     const turn = codexAccountTurn(join(codex, ".."), EXECUTION);
     try {
       mkdirSync(turn.directory, { mode: trusted ? 0o700 : 0o755 });
@@ -901,13 +884,13 @@ test.each([
       writeFileSync(join(root, "source.bundle"), "");
       if (resumed) writeFileSync(join(output, "events.jsonl"), "");
       await expect(
-        execute({ certificate: cert, preserveStalled: !resumed, workerResume: resumed }),
+        execute({ returnsSignIn: true, preserveStalled: !resumed, workerResume: resumed }),
       ).rejects.toThrow(
         !trusted ? "Codex turn sign-in" : resumed ? "ENOENT" : "Invalid runner repository bundle",
       );
       if (trusted) {
         writeFileSync(join(codex, "auth.json"), signIn(100));
-        await expect(execute({ certificate: cert, workerResume: true })).rejects.toThrow(
+        await expect(execute({ returnsSignIn: true, workerResume: true })).rejects.toThrow(
           "Codex sign-in return",
         );
       }
@@ -921,11 +904,7 @@ test.each([
         expect(existsSync(turn.directory)).toBe(true);
         return;
       }
-      const files = RunnerAgentCredentialFilesSchema.parse(
-        JSON.parse(
-          openForRunner(key, returned!.toString(), agentCredentialReturnContext(EXECUTION)),
-        ),
-      );
+      const files = RunnerAgentCredentialFilesSchema.parse(JSON.parse(returned!.toString()));
       expect(files[0]!.data === Buffer.from(signIn(200)).toString("base64")).toBe(true);
       expect(existsSync(turn.directory)).toBe(false);
     } finally {
@@ -938,13 +917,12 @@ test.each([
 test.each(["throw", "no exit"])(
   "an unconfirmed Codex exit (%s) retains the turn without publishing a return",
   async (mode) => {
-    const { root, codex, home, output, execute } = await fixture();
-    const { cert } = await serverIdentity(join(root, "keys"));
+    const { codex, home, output, execute } = await fixture();
     let directory = "";
     try {
       await expect(
         execute({
-          certificate: cert,
+          returnsSignIn: true,
           runAgent: async (input) => {
             directory = input.codexTurnHome!;
             mkdirSync(directory, { mode: 0o700, recursive: true });

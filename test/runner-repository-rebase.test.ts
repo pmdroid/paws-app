@@ -392,7 +392,6 @@ test("the runtime runs a delivered rebase command with its grant, posts the resu
       sendEvent: async () => ({ duplicate: false }),
       answers: async () => ({ answers: [] }),
       postResult: async () => ({ duplicate: false }),
-      renewCertificate: async () => paired,
       uploadArtifact: async () => ({ ok: true }),
       uploadTranscript: async (_runId, chunk) => ({ offset: chunk.offset, duplicate: false }),
       finishTranscript: async () => ({ uri: "transcript" }),

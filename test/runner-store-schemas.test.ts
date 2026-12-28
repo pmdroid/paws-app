@@ -169,7 +169,6 @@ test("a commands.db made by the old bootstrap opens, keeps its rows and prunes",
   const daemon = openRunnerDaemon({
     root,
     controlPlaneUrl: "https://paws.invalid/",
-    runnerApiUrl: "https://runner.paws.invalid/",
     now: () => now,
   });
   const db = openDatabase(join(root, "commands.db"));

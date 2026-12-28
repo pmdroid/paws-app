@@ -220,5 +220,5 @@ writeFileSync(
   ),
 );
 console.log(
-  `VERIFIED task runtime, pinned readonly repositories, mTLS delivery and PID1 workers; evidence ${root}`,
+  `VERIFIED task runtime, pinned readonly repositories, HTTPS delivery and PID1 workers; evidence ${root}`,
 );

@@ -1,6 +1,5 @@
 import { acceptedBundles } from "./run-bundle-fake";
 import { describe, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -86,11 +85,8 @@ async function tornDownRun(state: string) {
       profile: { agent: "claude", model: null },
       prompt: "Implement the issue",
     };
-    const keys = generateKeyPairSync("ed25519");
     const work = createRunnerWork({
       store: db,
-      keyId: "fixture",
-      privateKey: keys.privateKey,
       eventKey: Buffer.alloc(32, 7),
       now: () => now,
     });
@@ -170,9 +166,6 @@ test("the runtime passes the runs Paws names on a heartbeat to its cleaner", asy
       sendEvent: async () => ({ duplicate: false }),
       answers: async () => ({ answers: [] }),
       postResult: async () => ({ duplicate: false }),
-      renewCertificate: async () => {
-        throw new Error("Unexpected renewal");
-      },
       uploadTranscript: async () => {
         throw new Error("Unexpected transcript");
       },

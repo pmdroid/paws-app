@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +12,6 @@ import {
   syncWorkspaceMember,
 } from "../src/db";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { createRunnerWork, createRunnerWorkHttp } from "../src/runner-work";
 import {
   issueWorkspaceBootstrap,
@@ -74,16 +72,13 @@ async function fixture() {
     teamIds: [],
     now,
   });
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
     now: () => now,
     serverVersion: "2.3.4",
   });
-  const client = await createRunnerKey(join(root, "client"));
-  const pending = { name: "Host VM", csr: client.csr };
+  const pending = { name: "Host VM" };
   const { runnerId } = await control.enroll({
     ...pending,
     token: (await control.createEnrollment(admin, pending)).token,
@@ -91,8 +86,6 @@ async function fixture() {
   const work = createRunnerWorkHttp(
     createRunnerWork({
       store: db,
-      keyId: "fixture",
-      privateKey: generateKeyPairSync("ed25519").privateKey,
       eventKey: Buffer.alloc(32, 7),
       now: () => now,
     }),

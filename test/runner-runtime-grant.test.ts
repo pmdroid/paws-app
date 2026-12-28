@@ -250,9 +250,6 @@ async function fixture(input: {
         wall += input.publishMs ?? 0;
         return bundles.bundlePublication(owner, id);
       },
-      async renewCertificate() {
-        return paired;
-      },
       async githubReadCredential() {
         readAttempts++;
         if (readAttempts <= (input.githubRead?.failures ?? 0))

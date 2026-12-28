@@ -1,4 +1,3 @@
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +14,6 @@ import {
   type Db,
 } from "../src/db";
 import { createRunnerControl } from "../src/runner-control";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import type { RunnerCommand, RunnerResult } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
@@ -54,16 +52,13 @@ export async function runnerWorkFixture() {
       .insert(q.t.workspaceRepository)
       .values({ workspaceId: workspace.id, repository: "fixture/repository", teamId: "team" }),
   );
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
     now,
   });
   const pending = {
     name: "Runner",
-    csr: (await createRunnerKey(join(root, "client"))).csr,
   };
   const { runnerId } = await control.enroll({
     ...pending,
@@ -89,12 +84,9 @@ export async function runnerWorkFixture() {
   });
   await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
   await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
-  const keys = generateKeyPairSync("ed25519");
   const open = () => {
     const work = createRunnerWork({
       store: db,
-      keyId: "fixture",
-      privateKey: keys.privateKey,
       eventKey: Buffer.alloc(32, 7),
       now,
     });

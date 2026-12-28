@@ -180,14 +180,14 @@ try:
         assert result["agentExited"] and result["stopReason"] == "end_turn"
         assert not (root / "agent" / "forbidden-helper-write").exists()
         assert not list((root / "spool").glob("**/*.bundle"))
-        print(json.dumps({"passed": True, "network": "none", "uids": {"coordinator": 1004, "daemon": 1001, "agent": 1002}, "signedHelperCommands": 3, "generationChangeStopsActualWorker": True, "mTlsReceipts": 1, "actualPromptReadOnly": True, "persistedBeforeNetwork": True, "normalPollRetriesStoredHelperAck": True, "terminalHelperAckCannotBlockNextAssignment": True, "lostResultReceiptAfterSigkillDrainsWithoutRelaunch": True, "repositoryBundles": 0, "crashedDaemonLeavesWorkerAlive": True, "reopenStopsInterruptedWorker": True, "executionsStarted": len(started), "relaunches": 0, "serviceBackend": "recording process-group backend"}))
+        print(json.dumps({"passed": True, "network": "none", "uids": {"coordinator": 1004, "daemon": 1001, "agent": 1002}, "helperCommands": 3, "generationChangeStopsActualWorker": True, "httpsReceipts": 1, "actualPromptReadOnly": True, "persistedBeforeNetwork": True, "normalPollRetriesStoredHelperAck": True, "terminalHelperAckCannotBlockNextAssignment": True, "lostResultReceiptAfterSigkillDrainsWithoutRelaunch": True, "repositoryBundles": 0, "crashedDaemonLeavesWorkerAlive": True, "reopenStopsInterruptedWorker": True, "executionsStarted": len(started), "relaunches": 0, "serviceBackend": "recording process-group backend"}))
     else:
         results = facts["healthResults"]
         assert len(results) == 2
         assert results[0]["models"][0]["id"] == "fixture-model"
         assert results[1]["login"] == {"agent": "claude", "authenticated": False, "method": "none"}, results[1]["login"]
         assert all(result["agentExited"] and result["stopReason"] == "end_turn" for result in results)
-        print(json.dumps({"passed": True, "network": "none", "uids": {"coordinator": 1004, "daemon": 1001, "agent": 1002}, "signedHealthCommands": 3, "mTlsReceipts": len(results), "initializationWithoutPrompt": True, "crashedDaemonLeavesWorkerAlive": True, "reopenStopsInterruptedWorker": True, "executionsStarted": len(started), "relaunches": 0}))
+        print(json.dumps({"passed": True, "network": "none", "uids": {"coordinator": 1004, "daemon": 1001, "agent": 1002}, "healthCommands": 3, "httpsReceipts": len(results), "initializationWithoutPrompt": True, "crashedDaemonLeavesWorkerAlive": True, "reopenStopsInterruptedWorker": True, "executionsStarted": len(started), "relaunches": 0}))
 finally:
     for process in actors:
         if process.poll() is None:

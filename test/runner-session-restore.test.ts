@@ -17,7 +17,6 @@ import { gzipSync, gunzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { git } from "../src/acp";
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
-import { initializeRunnerAuthority } from "../src/runner-identity";
 import { prepareOpenCodeExecution } from "../src/runner-worker/opencode-execution";
 import type { RunnerJob } from "../src/runner-execution";
 import { executeRunnerCommand, type RunnerWorkerOptions } from "../src/runner-worker";
@@ -134,7 +133,7 @@ async function fixture(
     stored?: Buffer | null;
     restore?: boolean;
     script?: Partial<FakeScript>;
-    certificate?: string;
+    returnsSignIn?: true;
     fromPackage?: { program: string; sessionVersions?: string[] };
     plugin?: Pick<
       RunnerWorkerOptions,
@@ -162,7 +161,7 @@ async function fixture(
       ...options.plugin,
       job: {
         executionId: EXECUTION,
-        ...(options.certificate ? { credentials: { certificate: options.certificate } } : {}),
+        ...(options.returnsSignIn ? { returnsSignIn: true as const } : {}),
         command: {
           ...command(options.bundle, options.restore ?? true),
           ...(options.fromPackage ? { provider: opencodePackage(options.fromPackage) } : {}),
@@ -554,7 +553,6 @@ for (const [mode, fromPackage] of [
       const vmHome = mkdtempSync("/dev/shm/paws-open-");
       roots.push(vmHome);
       const f = await fixture("opencode", openId, vmHome);
-      const { certificate } = await initializeRunnerAuthority(join(f.root, "issuer"));
       const sessionProgram = join(f.root, "opencode");
       const otherId = "01J00000000000000000000003";
       const other = (await prepareOpenCodeExecution(vmHome, owners, otherId, true))!;
@@ -589,7 +587,7 @@ esac
       );
       const { result, trace, restores, events } = await f.execute({
         bundle: bundleOf([{ path: "export.json", data: content }]),
-        certificate,
+        returnsSignIn: true,
         script: {
           loadFile: execution.env.OPENCODE_DB,
           sessionId: openId,
@@ -658,7 +656,6 @@ for (const interrupted of [false, true])
       roots.push(vmHome);
       const f = await fixture("opencode", openId, vmHome);
       const execution = (await prepareOpenCodeExecution(vmHome, owners, EXECUTION, true))!;
-      const { certificate } = await initializeRunnerAuthority(join(f.root, "issuer"));
       const returned = join(f.home, ".paws-returned", EXECUTION);
       if (interrupted) mkdirSync(returned, { recursive: true });
       const secret = "synthetic-key-2477";
@@ -671,7 +668,7 @@ for (const interrupted of [false, true])
         bundle: Buffer.alloc(0),
         restore: false,
         stored: null,
-        certificate,
+        returnsSignIn: true,
         script: { sessionId: openId, steps: [{ type: "end", stopReason: "cancelled" }] },
         plugin: { openCodeExecution: execution },
       });
@@ -697,7 +694,6 @@ test.skipIf(!vm)(
     roots.push(vmHome);
     const f = await fixture("opencode", openId, vmHome);
     const execution = (await prepareOpenCodeExecution(vmHome, owners, EXECUTION, true))!;
-    const { certificate } = await initializeRunnerAuthority(join(f.root, "issuer"));
     mkdirSync(join(f.home, ".paws"), { recursive: true });
     const access = "synthetic-access-4678";
     writeFileSync(
@@ -729,7 +725,7 @@ esac
       bundle: Buffer.alloc(0),
       restore: false,
       stored: null,
-      certificate,
+      returnsSignIn: true,
       fromPackage: { program },
       script: { sessionId: openId },
       plugin: { openCodeExecution: execution },

@@ -1,5 +1,4 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,8 +37,6 @@ const artifacts = createRunnerArtifactStore({ root: join(root, "artifacts"), wor
 const health = createRunnerHealth({ store: unusedStore, work });
 const helpers = createRunnerHelpers({
   store: unusedStore,
-  keyId: "paws",
-  privateKey: generateKeyPairSync("ed25519").privateKey,
 });
 const inputs = createRunnerInputStore({ root: join(root, "inputs"), work });
 const repositoryCommands = createRepositoryCommandsHttp({ store: unusedStore });
@@ -107,13 +104,6 @@ const routes: Route[] = [
     handle: (request: Request) => control.browser(request, principal, []),
     ...controlBrowser403,
   })),
-  {
-    name: "runner-control /v1/certificate",
-    path: "/v1/certificate",
-    limit: 24_576,
-    handle: (request) => control.runner(request, { fingerprint: "f", serial: "s", notAfter: 0 }),
-    ...denied("Runner certificate renewal denied."),
-  },
   ...["result", "answers", "follow-ups"].map((kind) => ({
     name: `runner-results /v1/runs/r1/${kind}`,
     path: `/v1/runs/r1/${kind}`,

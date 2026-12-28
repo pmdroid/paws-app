@@ -323,15 +323,12 @@ test("a runner joins a local Paws that has no GitHub App and no public address",
   const host = "0.0.0.0";
   const fixture = createRunnerCaFixture(join(root, "tls"), `DNS:localhost,IP:${host}`);
   const { keyPath, certPath } = fixture.issue("server");
-  const [runnerPort, enrollmentPort] = freePorts(2);
+  const enrollmentPort = freePort();
   const { send, read } = await started({
     ...localEnv(await migratedHome()),
     PAWS_EXECUTION: "remote",
-    PAWS_RUNNER_HOST: "127.0.0.1",
-    PAWS_RUNNER_PORT: String(runnerPort),
-    PAWS_RUNNER_URL: `https://localhost:${runnerPort}`,
-    PAWS_RUNNER_TLS_KEY_PATH: keyPath,
-    PAWS_RUNNER_TLS_CERT_PATH: certPath,
+    PAWS_TLS_KEY_PATH: keyPath,
+    PAWS_TLS_CERT_PATH: certPath,
     PAWS_RUNNER_CA_PATH: fixture.caPath,
     PAWS_RUNNER_ENROLLMENT_HOST: host,
     PAWS_RUNNER_ENROLLMENT_PORT: String(enrollmentPort),
@@ -341,7 +338,7 @@ test("a runner joins a local Paws that has no GitHub App and no public address",
   expect(offered.status).toBe(200);
   const { token, config } = offered.body as {
     token: string;
-    config: { controlPlaneUrl: string; runnerApiUrl: string; serverCa?: string };
+    config: { controlPlaneUrl: string; serverCa?: string };
   };
   const runner = openRunnerDaemon({
     root: join(root, "runner"),
@@ -357,11 +354,9 @@ test("a runner joins a local Paws that has no GitHub App and no public address",
   }
 }, 90_000);
 
-function freePorts(count: number): number[] {
-  const servers = Array.from({ length: count }, () =>
-    Bun.serve({ hostname: "0.0.0.0", port: 0, fetch: () => new Response() }),
-  );
-  const ports = servers.map((server) => server.port!);
-  for (const server of servers) server.stop(true);
-  return ports;
+function freePort(): number {
+  const server = Bun.serve({ hostname: "0.0.0.0", port: 0, fetch: () => new Response() });
+  const port = server.port!;
+  server.stop(true);
+  return port;
 }

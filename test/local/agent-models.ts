@@ -1,6 +1,5 @@
 import { requireRunnerAgent } from "../../src/runner-protocol";
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -20,7 +19,7 @@ import { runAgent } from "../../src/acp";
 import { createRunnerWork } from "../../src/runner-work";
 import { createRunnerHealth } from "../../src/runner-health";
 import { createRunnerModels } from "../../src/runner-models";
-import { RunnerCommandSchema, verifyRunnerCommand } from "../../src/runner-protocol";
+import { RunnerCommandSchema, checkRunnerCommand } from "../../src/runner-protocol";
 import { workspaceId } from "../../src/workspace";
 import { copyMigratedPglite } from "../pglite";
 import { ownAgents } from "../plugin-sources";
@@ -114,12 +113,9 @@ export async function probeAgentModels(
     );
   const seen = (lastSeenAt: number) =>
     exec((q) => q.orm.update(q.t.runner).set({ lastSeenAt }).where(eq(q.t.runner.id, runnerId)));
-  const key = generateKeyPairSync("ed25519");
   const work = () =>
     createRunnerWork({
       store: db,
-      keyId: "models-proof",
-      privateKey: key.privateKey,
       eventKey: Buffer.alloc(32, 7),
       now: () => now,
     });
@@ -152,8 +148,7 @@ export async function probeAgentModels(
       ),
     );
     const envelope = row!.envelope as { payload: string };
-    const verified = verifyRunnerCommand(envelope, {
-      trustedKeys: new Map([["models-proof", key.publicKey]]),
+    const verified = checkRunnerCommand(envelope, {
       allowedRepositories: [],
       accountBindings: new Set([named.bindingId]),
       claimCommand: () => true,
@@ -162,9 +157,7 @@ export async function probeAgentModels(
       now,
     });
     assert.equal(verified.ok, true);
-    return RunnerCommandSchema.parse(
-      JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")),
-    );
+    return RunnerCommandSchema.parse(envelope.payload);
   };
   async function complete(fail = false) {
     const command = await latest();

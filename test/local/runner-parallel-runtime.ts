@@ -102,9 +102,6 @@ export async function probeParallelRuntime(root: string) {
         async postResult() {
           throw new Error("A held worker cannot complete");
         },
-        async renewCertificate() {
-          return paired;
-        },
         async uploadTranscript() {
           throw new Error("A held worker has no transcript");
         },

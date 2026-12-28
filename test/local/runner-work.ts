@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { dirname, join } from "node:path";
@@ -22,10 +21,9 @@ import {
   type Db,
 } from "../../src/db";
 import { createRunnerControl } from "../../src/runner-control";
-import { createRunnerKey, initializeRunnerAuthority } from "../../src/runner-identity";
 import {
   RUNNER_LEASE_GRACE_MS,
-  verifyRunnerCommand,
+  checkRunnerCommand,
   type RunnerCommand,
 } from "../../src/runner-protocol";
 import {
@@ -91,17 +89,13 @@ export async function probeRunnerWork(
     authenticatedAt: now,
     teamIds: [],
   };
-  const issuer = join(root, "issuer");
-  const authority = await initializeRunnerAuthority(issuer);
   const control = createRunnerControl({
     store: db,
-    authority,
     disconnect() {},
     now: () => now,
   });
-  const client = await createRunnerKey(join(root, "client"));
   async function paired(name: string) {
-    const pending = { name, csr: client.csr };
+    const pending = { name };
     const { runnerId } = await control.enroll({
       ...pending,
       token: (await control.createEnrollment(principal, pending)).token,
@@ -111,13 +105,8 @@ export async function probeRunnerWork(
   }
   const firstRunner = await paired("First VM");
   const secondRunner = await paired("Second VM");
-  const keys = generateKeyPairSync("ed25519");
-  const keyPath = join(root, "fixture-signing.pem");
-  writeFileSync(keyPath, keys.privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600 });
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: keys.privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
@@ -255,8 +244,7 @@ export async function probeRunnerWork(
       ],
       recordedAt: now,
     });
-    const verified = verifyRunnerCommand(assigned.envelope, {
-      trustedKeys: new Map([["fixture", keys.publicKey]]),
+    const verified = checkRunnerCommand(assigned.envelope, {
       runnerId: firstRunner,
       workspaceId: workspace.id,
       now,
@@ -273,12 +261,12 @@ export async function probeRunnerWork(
       leaseMs: 60_000,
       unmappedAndChangedRepositoryDenied: true,
     });
-    const before = await restartSnapshot(root, postgres.url, keyPath, firstRunner, now);
+    const before = await restartSnapshot(root, postgres.url, firstRunner, now);
     assert.deepEqual(before.commands, [command.id]);
     await work.acknowledge(firstRunner, command.id);
     await work.acknowledge(firstRunner, command.id);
     await assert.rejects(work.acknowledge(secondRunner, command.id), /unknown/);
-    const after = await restartSnapshot(root, postgres.url, keyPath, firstRunner, now);
+    const after = await restartSnapshot(root, postgres.url, firstRunner, now);
     assert.deepEqual(after.commands, []);
     observe(
       "command delivery survives process restart and acknowledgments are durable and idempotent",
@@ -556,10 +544,7 @@ export async function probeRunnerWork(
     );
     const cancel = await work.commands(secondRunner);
     assert.equal(cancel.length, 1);
-    assert.equal(
-      JSON.parse(Buffer.from(cancel[0]!.payload, "base64url").toString("utf8")).type,
-      "cancel",
-    );
+    assert.equal(cancel[0]!.payload.type, "cancel");
     observe("durable cancellation revokes grants before delivering the stop command", true, {
       lateCandidateDenied: true,
       cancelCommandPersisted: true,
@@ -619,12 +604,7 @@ export async function probeRunnerWork(
       type: "probe",
       profile: command.profile,
     });
-    assert(
-      (await work.commands(firstRunner)).some(
-        (envelope) =>
-          JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")).id === probeId,
-      ),
-    );
+    assert((await work.commands(firstRunner)).some((envelope) => envelope.payload.id === probeId));
     observe(
       "runner revocation fences current work independently of an otherwise valid run grant",
       true,
@@ -657,7 +637,6 @@ export async function probeRunnerWork(
           "--no-env-file",
           join(import.meta.dir, "../fixtures/runner-capacity-claim.ts"),
           postgres.url,
-          keyPath,
           commandPath,
           barrier,
           String(now),
@@ -759,8 +738,6 @@ export async function probeRunnerWork(
       try {
         const reconstructed = createRunnerWork({
           store: waitingForTeardown.store,
-          keyId: "fixture",
-          privateKey: keys.privateKey,
           eventKey: Buffer.alloc(32, 7),
           now: () => now,
         });
@@ -966,7 +943,6 @@ export async function probeRunnerWork(
 async function restartSnapshot(
   root: string,
   url: string,
-  keyPath: string,
   runnerId: string,
   now: number,
 ): Promise<{ commands: string[] }> {
@@ -976,7 +952,6 @@ async function restartSnapshot(
       "--no-env-file",
       join(import.meta.dir, "../fixtures/runner-work-restart.ts"),
       url,
-      keyPath,
       runnerId,
       String(now),
     ],

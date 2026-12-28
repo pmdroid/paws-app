@@ -241,9 +241,6 @@ async function fixture(
           posted.push(result);
           return { duplicate: false };
         },
-        async renewCertificate() {
-          return paired;
-        },
         async uploadArtifact() {
           await gate();
           return { ok: true };

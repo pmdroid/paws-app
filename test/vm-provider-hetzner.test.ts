@@ -544,7 +544,6 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     runnerVersion: "0.1.133",
     runnerSha256: { amd64: "b".repeat(64) },
     controlPlaneUrl: "https://paws.example.com",
-    runnerApiUrl: "https://runner.example.com:443",
     serverCa: null,
     now: () => now,
   };
@@ -1011,13 +1010,7 @@ async function switching(
         runnerId,
         name: `paws-vm-${vmId.toLowerCase()}`,
         now: at,
-        certificate: {
-          fingerprint: "fixture",
-          serial: "1",
-          pem: "fixture",
-          notBefore: at,
-          notAfter: at + 300_000,
-        },
+        runnerTokenHash: "fixture",
       });
       yield* noteRunnerSeenSteps(q, runnerId, at);
       yield* recordRunnerHostStatusSteps(q, runnerId, { runnerVersion }, at);
@@ -1251,7 +1244,6 @@ test("the operator's own settings start a server and delete it after a restart",
     runnerSha256: { amd64: rest.runnerSha256 },
     architecture: undefined,
     controlPlaneUrl: "https://paws.example.com",
-    runnerApiUrl: "https://runner.example.com",
     quote: {
       currency: "USD",
       location: "hel1",
@@ -1289,7 +1281,6 @@ test("an operator profile makes no new server while Hetzner's price list can't b
     serverHourlyUsdMicros: undefined,
     primaryIpv4HourlyUsdMicros: undefined,
     controlPlaneUrl: "https://paws.example.com",
-    runnerApiUrl: "https://runner.example.com",
   });
   const w = await switching({ noPricing: true }, null, profile);
   await w.install();

@@ -1,5 +1,4 @@
 import { useFixtureAgents } from "./fixture-agents";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { useMemorySettings } from "../src/config";
 import { Orchestrator } from "../src/loop";
@@ -59,8 +58,6 @@ test("a steady-state scheduler tick over 20 queued items stays within its query 
       store: db,
       work: createRunnerWork({
         store: db,
-        keyId: "fixture",
-        privateKey: generateKeyPairSync("ed25519").privateKey,
         eventKey: Buffer.alloc(32),
       }),
     });

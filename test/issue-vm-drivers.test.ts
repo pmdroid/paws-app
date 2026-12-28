@@ -147,7 +147,7 @@ async function hostSubject(store: Db): Promise<Subject> {
           tokenHash: workspaceTokenHash(token!),
           runnerId: GUEST,
           name: `paws-vm-${id.toLowerCase()}`,
-          certificate: { fingerprint: "guest", serial: "1", pem: "pem", notBefore: 0, notAfter: 1 },
+          runnerTokenHash: "guest",
           now: 1,
         }),
       );

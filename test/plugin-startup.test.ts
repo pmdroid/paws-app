@@ -150,7 +150,6 @@ test.each([4, undefined])(
         runnerVersion: MINIMUM_RUNNER_VERSION.join("."),
         runnerSha256: { amd64: "a".repeat(64) },
         controlPlaneUrl: "https://paws.example.com",
-        runnerApiUrl: "https://runner.example.com",
         serverCaFile,
         quote: {
           currency: "USD",

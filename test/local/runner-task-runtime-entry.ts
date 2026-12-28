@@ -15,7 +15,7 @@ import {
 import { openDatabase } from "../../src/runner-journal";
 import { runGitHubGit } from "../../src/git";
 import { createLocalRunnerTranscriptObjects } from "../../src/runner-transcripts";
-import { initializeRunnerCoordinator, openRunnerCoordinator } from "../../src/runner-coordinator";
+import { openRunnerCoordinator } from "../../src/runner-coordinator";
 import { openRunnerDaemon, RunnerRequestError } from "../../src/runner-daemon";
 import { createDirectWorkerSupervisor, readRunnerJob } from "../../src/runner-execution";
 import { openExecutionJournal } from "../../src/runner-journal";
@@ -42,7 +42,7 @@ const spool = {
   agentGid: Number(args[1]),
 };
 type Task = Extract<RunnerCommand, { type: "task" }>;
-type Configuration = { browserPort: number; runnerPort: number; commands: Task[] };
+type Configuration = { runnerPort: number; commands: Task[] };
 const config = () => JSON.parse(readFileSync(join(root, "config.json"), "utf8")) as Configuration;
 const tls = () => ({
   key: readFileSync(join(server, "server.key"), "utf8"),
@@ -50,8 +50,7 @@ const tls = () => ({
 });
 const daemonOptions = (configuration: Configuration) => ({
   root: home,
-  controlPlaneUrl: "https://127.0.0.1:" + configuration.browserPort,
-  runnerApiUrl: "https://127.0.0.1:" + configuration.runnerPort,
+  controlPlaneUrl: "https://127.0.0.1:" + configuration.runnerPort,
   serverCa: readFileSync(join(root, "server.pem"), "utf8"),
   allowedRepositories: ["fixture/repository"],
 });
@@ -81,9 +80,10 @@ async function coordinator(port: number) {
     eventKey: Buffer.alloc(32, 7),
     db,
     root: join(server, "identity"),
-    tls: tls(),
-    hostname: "127.0.0.1",
-    port,
+    enrollment: {
+      url: "https://localhost",
+      listener: { tls: tls(), hostname: "127.0.0.1", port },
+    },
     transcripts: { objects, key: Buffer.alloc(32, 7) },
     repositoryAccess: {
       source: repositorySourceFor(host.access),
@@ -142,7 +142,6 @@ if (mode === "agent") {
   );
   assert.equal(certificate.exitCode, 0, certificate.stderr.toString());
   writeFileSync(join(root, "server.pem"), tls().cert);
-  await initializeRunnerCoordinator(join(server, "identity"));
   git(["init", "-b", "main", "origin"]);
   writeFileSync(join(root, "origin", "tracked"), "authorized source");
   git(["add", "."], join(root, "origin"));
@@ -199,15 +198,8 @@ if (mode === "agent") {
     authenticatedAt: now,
     teamIds: [],
   };
-  const browser = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    tls: tls(),
-    fetch: (request) => service.hostEnrollment(request),
-  });
   const configuration: Configuration = {
-    browserPort: browser.port!,
-    runnerPort: service.port,
+    runnerPort: service.enrollmentPort!,
     commands: [],
   };
   const daemon = openRunnerDaemon(daemonOptions(configuration));
@@ -275,7 +267,6 @@ if (mode === "agent") {
     }
   writeFileSync(join(root, "config.json"), JSON.stringify(configuration));
   daemon.close();
-  await browser.stop(true);
   await service.stop();
   await close();
 } else if (mode === "coordinator") {

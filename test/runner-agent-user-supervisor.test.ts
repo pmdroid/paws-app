@@ -108,7 +108,7 @@ function prepared(
   if (type === "checks") writeFileSync(repositoryBundle, "fixture", { mode: 0o600 });
   const job: RunnerJob = {
     executionId: id,
-    ...(account ? { credentials: { certificate: "fixture" } } : {}),
+    ...(account ? { returnsSignIn: true } : {}),
     command: {
       id: "cmd",
       runnerId: "runner",

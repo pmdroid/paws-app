@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { and, count, eq, isNull, sql } from "drizzle-orm";
 import type { Q } from "../src/db";
 import {
@@ -28,8 +28,6 @@ async function setup() {
   const key = randomBytes(32);
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: key,
   });
   const insert = (sequence: number, payload: object) =>
@@ -131,8 +129,6 @@ test("a sealed payload moved to another sequence fails to open", async () => {
   await expect(work.openEvent(await row(2))).rejects.toThrow();
   const other = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: randomBytes(32),
   });
   await expect(other.openEvent(await row(1))).rejects.toThrow(/another key/);

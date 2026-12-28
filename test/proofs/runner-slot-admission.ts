@@ -1,4 +1,3 @@
-import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { seed } from "../pglite-fixtures";
 import {
@@ -61,8 +60,6 @@ export default {
     const checkbox = await pair("checkbox", 1, [REPOSITORY]);
     const work = createRunnerWork({
       store: db,
-      keyId: "fixture",
-      privateKey: generateKeyPairSync("ed25519").privateKey,
       eventKey: Buffer.alloc(32),
       now: () => NOW,
     });

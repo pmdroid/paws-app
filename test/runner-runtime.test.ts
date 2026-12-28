@@ -106,9 +106,6 @@ test("shutdown during a cancellation acknowledgment cannot admit another pending
       async postResult() {
         return { duplicate: false };
       },
-      async renewCertificate() {
-        return paired;
-      },
       async uploadTranscript() {
         throw new Error("Transcript upload must not begin after shutdown");
       },
@@ -240,9 +237,6 @@ for (const failure of ["hung", "rejected"] as const)
         },
         async postResult() {
           return { duplicate: false };
-        },
-        async renewCertificate() {
-          return paired;
         },
         async uploadTranscript() {
           throw new Error("unused");
@@ -377,9 +371,6 @@ test("command rejections are reported once", async () => {
       async postResult() {
         return { duplicate: false };
       },
-      async renewCertificate() {
-        return paired;
-      },
       async uploadTranscript() {
         throw new Error("unused");
       },
@@ -480,9 +471,6 @@ test("lowering concurrency or falling below the minimum version holds back new w
       },
       async postResult() {
         return { duplicate: false };
-      },
-      async renewCertificate() {
-        return paired;
       },
       async uploadTranscript() {
         throw new Error("unused");
@@ -606,9 +594,6 @@ test("an execution an older release ended is confirmed only after the broker sto
       },
       async postResult() {
         throw new Error("A historical execution must not report a new result");
-      },
-      async renewCertificate() {
-        return paired;
       },
       async uploadTranscript() {
         throw new Error("unused");
@@ -774,9 +759,6 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
         },
         async postResult() {
           return { duplicate: false };
-        },
-        async renewCertificate() {
-          return paired;
         },
         async uploadTranscript() {
           throw new Error("unused");

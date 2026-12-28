@@ -125,9 +125,6 @@ for (const failure of ["hung", "rejected"] as const)
         async postResult() {
           return { duplicate: false };
         },
-        async renewCertificate() {
-          return paired;
-        },
         async uploadTranscript() {
           throw new Error("unused");
         },

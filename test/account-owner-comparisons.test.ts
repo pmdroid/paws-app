@@ -35,7 +35,6 @@ const NOT_BILLING: Record<string, { count: number; why: string }> = {
   "db/needs-input.ts": { count: 2, why: "credit: the requester's questions and results" },
   "db/reads.ts": { count: 1, why: "credit: the requester's name in lists" },
   "db/runner-backend-reads.ts": { count: 1, why: "permission: the runner owner is still a member" },
-  "db/runner-control-reads.ts": { count: 1, why: "permission: the runner owner is still a member" },
   "db/runner-eligibility.ts": { count: 1, why: "credit: a member's own usage" },
   "db/runner-health-reads.ts": { count: 1, why: "permission: the runner owner is still a member" },
   "db/runner-setup-hold.ts": { count: 1, why: "credit: whose waiting work to check" },
