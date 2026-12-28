@@ -221,7 +221,7 @@ export * from "./sync-cursor";
 export * from "./runner-backend-reads";
 export * from "./github-activation-reads";
 export * from "./agent-session-rows";
-export * from "./runner-control-reads";
+
 export * from "./runner-eligibility";
 export * from "./work-account-policy";
 export * from "./visual-review-rows";

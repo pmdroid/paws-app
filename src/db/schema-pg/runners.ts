@@ -37,8 +37,11 @@ export const runner = pgTable(
     testCpus: doublePrecision("test_cpus"),
     testMemoryGb: doublePrecision("test_memory_gb"),
     isolation: text().default("none").notNull(),
+    /* Security: Only the hash of the runner's token. A runner without one can't connect. */
+    tokenHash: text("token_hash"),
   },
   (table) => [
+    unique().on(table.tokenHash),
     foreignKey({
       columns: [table.workspaceId, table.ownerUserId],
       foreignColumns: [workspaceMember.workspaceId, workspaceMember.userId],
