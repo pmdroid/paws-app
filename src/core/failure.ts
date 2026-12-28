@@ -156,6 +156,7 @@ export function resumeRetrySpreadMs(delayMs: number, random: () => number = Math
 export type RunnerAccountLimit = {
   runnerId: string;
   agent: string;
+  provider?: string;
   model: string | null;
   role: "implementer" | "reviewer";
   purpose: "prepare" | "work" | "helper";
@@ -311,15 +312,24 @@ export type RunnerSetupNeed =
   | {
       reason: "no-agent-account";
       agent: string;
+      // Invariant: Named when paws.yaml asks for this provider's key and not for the agent's own sign-in.
+      provider?: string;
       forReviews?: boolean;
       type?: "subscription" | "api_key";
       // Why: When the workspace pays, an admin adds its key and the requester can't.
       workspace?: boolean;
     }
-  | { reason: "agent-not-signed-in"; runnerId: string; runnerName: string; agent: string }
+  | {
+      reason: "agent-not-signed-in";
+      runnerId: string;
+      runnerName: string;
+      agent: string;
+      provider?: string;
+    }
   | {
       reason: "sign-in-expired";
       agent: string;
+      provider?: string;
       accountLabel: string;
       // Why: The workspace's own key failed, so an admin replaces it and not the requester.
       workspaceKey?: true;

@@ -1,3 +1,4 @@
+import { agentRunner } from "../plugins";
 import { journalCaught } from "../journal";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -16,25 +17,20 @@ import {
 import { dirname, join } from "node:path";
 import {
   RUNNER_SKILL_BUNDLE_LIMIT,
-  RUNNER_SKILL_FOLDERS,
   RunnerSkillManifestSchema,
   runnerSkillPath,
   tarModes,
   type RunnerInstalledSkill,
   type RunnerSkill,
-  type RunnerSkillAgent,
 } from "../runner-protocol";
 
-type Installed = { version: string; sha256: string; agents: RunnerSkillAgent[]; modes?: true };
 type Refused = { name: string; version: string; sha256: string; at: number; error?: string };
 type State = {
   desired: RunnerSkill[];
   refused: Refused[];
-  homes: Record<string, Record<string, Installed>>;
-  folders?: Record<string, string>;
+  folders: Record<string, string>;
 };
 
-const VERSIONED: readonly RunnerSkillAgent[] = ["claude", "codex"];
 const VERSIONS = ".paws-skills/versions";
 
 const REFUSED_RETRY_MS = 10 * 60_000;
@@ -62,11 +58,12 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
   }
   function readState(): State {
     try {
-      return JSON.parse(readFileSync(statePath, "utf8")) as State;
+      const saved = JSON.parse(readFileSync(statePath, "utf8")) as State;
+      return { ...saved, folders: saved.folders ?? {} };
     } catch (error) {
       journalCaught(error, "skills.readState.parse", null, "optional file may be absent");
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") report(error);
-      return { desired: [], refused: [], homes: {} };
+      return { desired: [], refused: [], folders: {} };
     }
   }
   function saveState() {
@@ -140,42 +137,9 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
       }
     }
   }
-  /* Why: Stage the full skill inside the home, then rename it into place, so the skill folder is
-   * never partly written. Homes with a run in progress are not touched at all.
-   */
-  function installFolder(home: string, agent: RunnerSkillAgent, skill: RunnerSkill) {
-    const staging = ownedDirectory(home, ".paws-skills");
-    const folder = ownedDirectory(home, RUNNER_SKILL_FOLDERS[agent]);
-    const staged = join(staging, `${skill.name}.${randomUUID()}`);
-    try {
-      copyTree(bundlePath(skill.sha256), staged);
-      removeFolder(home, agent, skill.name);
-      renameSync(staged, join(folder, skill.name));
-    } finally {
-      rmSync(staged, { recursive: true, force: true });
-    }
-  }
-  function removeFolder(home: string, agent: RunnerSkillAgent, name: string) {
-    const target = join(home, RUNNER_SKILL_FOLDERS[agent], name);
-    try {
-      lstatSync(target);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        journalCaught(error, "skills.removeFolder.lstatSync", null, "optional file may be absent");
-        return;
-      }
-      throw error;
-    }
-    const retired = join(ownedDirectory(home, ".paws-skills"), `${name}.${randomUUID()}.old`);
-    renameSync(target, retired);
-    rmSync(retired, { recursive: true, force: true });
-  }
-
   function folderId(): string {
-    const versioned = state.desired
-      .map((skill) => [skill.name, skill.sha256, versionedAgents(skill)] as const)
-      .filter(([, , agents]) => agents.length);
-    return createHash("sha256").update(JSON.stringify(versioned)).digest("hex").slice(0, 32);
+    const skills = state.desired.map((skill) => [skill.name, skill.sha256, skill.agents]);
+    return createHash("sha256").update(JSON.stringify(skills)).digest("hex").slice(0, 32);
   }
   const foldersOf = (home: string) => join(home, VERSIONS);
   function buildFolder(home: string): void {
@@ -187,23 +151,26 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
       ownedDirectory(staging, name);
       try {
         for (const skill of state.desired)
-          for (const agent of versionedAgents(skill))
-            copyTree(
-              bundlePath(skill.sha256),
-              join(ownedDirectory(staging, `${name}/${RUNNER_SKILL_FOLDERS[agent]}`), skill.name),
-            );
+          for (const agent of skill.agents) {
+            const folder = agentRunner(agent)?.skillFolder;
+            if (folder)
+              copyTree(
+                bundlePath(skill.sha256),
+                join(ownedDirectory(staging, `${name}/${folder}`), skill.name),
+              );
+          }
         renameSync(join(staging, name), target);
       } finally {
         rmSync(join(staging, name), { recursive: true, force: true });
       }
     }
-    (state.folders ??= {})[home] = id;
+    state.folders[home] = id;
   }
   function pruneFolders(home: string): void {
     const keep = new Set(
       [...holds.values()].filter((hold) => hold.home === home).map((hold) => hold.folder),
     );
-    const current = state.folders?.[home];
+    const current = state.folders[home];
     if (current) keep.add(join(foldersOf(home), current));
     for (const entry of readdirSync(foldersOf(home), { withFileTypes: true }))
       if (!keep.has(join(foldersOf(home), entry.name)))
@@ -219,42 +186,6 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
       journalCaught(error, "skills.applyHome.buildFolder", null);
       report(error);
     }
-    saveState();
-    if ([...holds.values()].some((hold) => hold.home === home)) return;
-    const current = state.homes[home] ?? {};
-    const next: Record<string, Installed> = {};
-    for (const skill of state.desired) {
-      const have = current[skill.name];
-      const agents = skill.agents.filter((agent) => !VERSIONED.includes(agent));
-      try {
-        for (const agent of have?.agents ?? [])
-          if (!agents.includes(agent)) removeFolder(home, agent, skill.name);
-        for (const agent of agents)
-          if (have?.sha256 !== skill.sha256 || !have.modes || !have.agents.includes(agent))
-            installFolder(home, agent, skill);
-        next[skill.name] = {
-          version: skill.version,
-          sha256: skill.sha256,
-          agents,
-          modes: true,
-        };
-      } catch (error) {
-        journalCaught(error, "skills.applyHome.includes", null);
-        report(error);
-        if (have) next[skill.name] = have;
-      }
-    }
-    for (const [name, have] of Object.entries(current)) {
-      if (state.desired.some((skill) => skill.name === name)) continue;
-      try {
-        for (const agent of have.agents) removeFolder(home, agent, name);
-      } catch (error) {
-        journalCaught(error, "skills.applyHome.removeFolder", null);
-        report(error);
-        next[name] = have;
-      }
-    }
-    state.homes[home] = next;
     saveState();
   }
   function homes(): string[] {
@@ -296,9 +227,8 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
     state.desired = desired;
     state.refused = refused;
     saveState();
-    for (const home of Object.keys(state.homes)) if (!existsSync(home)) delete state.homes[home];
-    for (const home of Object.keys(state.folders ?? {}))
-      if (!existsSync(home)) delete state.folders![home];
+    for (const home of Object.keys(state.folders))
+      if (!existsSync(home)) delete state.folders[home];
     for (const home of homes()) applyHome(home);
     const keep = new Set(desired.map((skill) => unpackedName(skill.sha256)));
     for (const entry of readdirSync(bundles))
@@ -338,7 +268,7 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
     hold(home: string, executionId: string): string | undefined {
       const held = holds.get(executionId);
       if (held?.home === home) return held.folder;
-      const id = state.folders?.[home];
+      const id = state.folders[home];
       const folder = id ? join(foldersOf(home), id) : undefined;
       holds.set(executionId, { home, ...(folder ? { folder } : {}) });
       return folder;
@@ -358,30 +288,19 @@ export function createRunnerSkillInstaller(options: RunnerSkillInstallerOptions)
       );
       for (const skill of state.desired) {
         if (reported.some((entry) => entry.name === skill.name)) continue;
-        const shared = skill.agents.some((agent) => !VERSIONED.includes(agent));
-        const behind = (home: string) => {
-          const entry = state.homes[home]?.[skill.name];
-          return (
-            (shared && (entry?.sha256 !== skill.sha256 || !entry?.modes)) ||
-            (versionedAgents(skill).length > 0 && state.folders?.[home] !== folderId())
-          );
-        };
+        const behind = (home: string) => state.folders[home] !== folderId();
         const waiting = [...holds.values()].filter((hold) => behind(hold.home)).length;
         reported.push({
           name: skill.name,
           version: skill.version,
           sha256: skill.sha256,
-          status: Object.keys(state.homes).some(behind) ? "pending" : "installed",
+          status: homes().some(behind) ? "pending" : "installed",
           ...(waiting ? { waiting } : {}),
         });
       }
       return reported;
     },
   };
-}
-
-function versionedAgents(skill: RunnerSkill): RunnerSkillAgent[] {
-  return skill.agents.filter((agent) => VERSIONED.includes(agent));
 }
 
 function privateMode(mode: number): number {

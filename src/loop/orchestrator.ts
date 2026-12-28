@@ -2,7 +2,9 @@ import { livePreviewFor } from "../repository-config";
 import type { RunExtensions } from "../extensions";
 import { assertReviewerInstalledSteps, ReviewerNotInstalled } from "./missing-reviewer";
 import {
+  agentUseSteps,
   itemAgentSteps,
+  type GoneAgent,
   itemAgentWaitSteps,
   itemPluginProfilesWaitSteps,
   itemProfilesSteps,
@@ -11,7 +13,12 @@ import {
   unverifiableModel,
 } from "./workspace-agent";
 import { vmRetryQuestionSteps } from "./vm-retry";
-import { questionSession, type MissingAgentAccount, type ProfileRole } from "./item-reads";
+import {
+  missingAgentAccountSteps,
+  questionSession,
+  type MissingAgentAccount,
+  type ProfileRole,
+} from "./item-reads";
 import { itemOwnerScopeSteps, type RunnerPlacement } from "../runner-placement";
 import {
   pendingRestartHandoffSteps,
@@ -137,6 +144,7 @@ import {
   loseActiveItemRunsSteps,
   getRunSteps,
   markRunSteps,
+  runnerSetupKeepsRunSteps,
   takeRunnerSetupResumeSteps,
   insertRunSteps,
   carryConnectionReadsSteps,
@@ -232,6 +240,7 @@ import {
   missingModelOptions,
   runnerRejectionsLine,
   lastSuccessfulImplementationSteps,
+  needsProviderRoute,
   workspaceAgentRunnersSteps,
   latestModelCatalogSteps,
   unsupportedModelsSteps,
@@ -304,12 +313,14 @@ import {
   readQueueSettings,
   reviewPath,
   IMPLEMENTERS,
+  defaultAgentProfile,
   isImplementer,
   resolveBriefTemplate,
   type AgentProfile,
   type AgentProfiles,
   type MergeSettings,
   experimentalSettings,
+  sharesModel,
 } from "../config";
 import {
   probesError,
@@ -554,7 +565,9 @@ import {
   type TaskMergeSettings,
   releaseStrandedQueuedRunsSteps,
   itemOwnerUserIdSteps,
+  type AgentUse,
   ownerAgentSignInSteps,
+  providerLabel,
   ownerHasSignedInAgentAccountSteps,
   workAccountPolicySteps,
   hasLiveIssueVm,
@@ -838,7 +851,7 @@ import {
 } from "./agents";
 import { durableConversation } from "./conversation";
 import { type LinearSessionProgress } from "./session-progress";
-import { renderWorkContext, withLeftForLater, type WorkContextInput } from "../core";
+import { renderWorkContext, sameModel, withLeftForLater, type WorkContextInput } from "../core";
 import {
   createEvidenceArtifactPublisher,
   evidenceThoughts,
@@ -923,6 +936,7 @@ import { questionEffects } from "./question-effects";
 import { keepLeftForLaterSteps } from "./left-for-later";
 import {
   CONTINUE_FROM_TIP,
+  GONE_AGENT_REASON,
   SAVED_WORK_REASON,
   UNCHANGING_ERROR_REASON,
   UNCHANGING_ERROR_RETRY,
@@ -949,7 +963,6 @@ import {
 export type { RepositoryBinding } from "../core";
 
 export type OrchestratorOptions = {
-  accountChecks?: SchedulerOptions["accountChecks"];
   store: Db;
   instanceId?: string;
   jobs: JobLoop;
@@ -1064,7 +1077,7 @@ export type OrchestratorOptions = {
   ownerHasRunner?: (
     q: Q,
     itemId: string,
-    agent: string,
+    use: AgentUse,
     now: number,
   ) => Steps<boolean | "no-agent-account" | null>;
   readRepositoryConfig: RepositoryConfigReader;
@@ -1080,7 +1093,7 @@ export type OrchestratorOptions = {
   itemRunners?: (
     q: Q,
     itemId: string,
-    profile: { agent: string; model?: string | null; role?: ProfileRole },
+    profile: AgentUse & { model?: string | null; role?: ProfileRole },
     now: number,
     repository?: RepositoryBinding,
   ) => Steps<ItemRunnerVerdictsOutcome | null>;
@@ -1098,7 +1111,7 @@ export type OrchestratorOptions = {
       probeProfiles?: ProbeProfile[];
     },
   ) => Steps<IssueVmPlacement | null>;
-  runnerSetupNeed?: (itemId: string, agent: string, now: number) => Promise<RunnerSetupNeed | null>;
+  runnerSetupNeed?: (itemId: string, use: AgentUse, now: number) => Promise<RunnerSetupNeed | null>;
   repositoryRefusals?: (
     itemId: string,
     now: number,
@@ -1111,7 +1124,7 @@ export type OrchestratorOptions = {
   ) => Promise<{ runner: string; signedIn: boolean } | null>;
   eligibleRunner?: (
     itemId: string,
-    agent: string,
+    use: AgentUse,
     now: number,
   ) => Promise<{ id: string; name: string } | null>;
   runnerRebase?: (
@@ -1208,6 +1221,7 @@ export class Orchestrator {
     }
   >();
   private readonly repositoryReads = new Set<string>();
+  private readonly repositoryPasses = new Set<Promise<void>>();
   private readonly notedRunnerTests = new Set<string>();
   private readonly activitySeqs = new Map<string, Map<string, number>>();
   private readonly posts: (() => Promise<void>)[] = [];
@@ -1318,8 +1332,10 @@ export class Orchestrator {
     const joined = await Promise.allSettled([...owned.map((live) => live.done)]);
     for (const held of this.heldFlushes) clearTimeout(held);
     this.heldFlushes.clear();
+    await this.flushPosts();
     await Promise.allSettled([
       ...(this.executionPass === null ? [] : [this.executionPass]),
+      ...this.repositoryPasses,
       ...this.sessionEvents.values(),
       ...this.stopEvents.values(),
     ]);
@@ -2539,7 +2555,9 @@ export class Orchestrator {
         (yield* itemOwnerScopeSteps(q, current.id))?.ownerUserId ??
         null,
       reason: need.reason,
-      ...(need.reason === "no-runner" ? {} : { agent: need.agent }),
+      ...(need.reason === "no-runner"
+        ? {}
+        : { agent: need.agent, provider: need.provider, workspacePays: workspacePays(need) }),
       ...(need.reason === "agent-not-signed-in" ? { runnerId: need.runnerId } : {}),
       runId,
       now,
@@ -2555,7 +2573,7 @@ export class Orchestrator {
       target: OUTBOX_ACTIVITY.target,
       op: OUTBOX_ACTIVITY.op,
       orderingKey: sessionId,
-      idempotencyKey: `runner-setup:${current.id}:${need.reason}:${hold.runnerId ? `${hold.runnerId}:` : ""}${hold.agent ?? ""}:${hold.since}`,
+      idempotencyKey: `runner-setup:${current.id}:${need.reason}:${hold.runnerId ? `${hold.runnerId}:` : ""}${hold.agent ?? ""}:${hold.provider ? `${hold.provider}:` : ""}${now}`,
       payload: {
         sessionId,
         itemId: current.id,
@@ -2567,7 +2585,12 @@ export class Orchestrator {
     yield* markRunnerSetupNotifiedSteps(q, current.id, now);
   }
 
-  private async checkRunnerSetup(ownerUserId: string): Promise<void> {
+  // Why: Nothing tells Paws that a paws.yaml changed, so held work looks at its own again.
+  async recheckRunnerSetup(): Promise<void> {
+    await this.checkRunnerSetup();
+  }
+
+  private async checkRunnerSetup(ownerUserId?: string): Promise<void> {
     const eligibleRunner = this.options.eligibleRunner;
     if (!eligibleRunner) return;
     const holds = await this.store.run((q) => listRunnerSetupHoldsSteps(q, ownerUserId));
@@ -2575,23 +2598,100 @@ export class Orchestrator {
     const now = this.now();
     let resumed = false;
     for (const hold of holds) {
-      const item = await this.store.run((q) => getWorkItemSteps(q, hold.itemId));
-      if (!item || item.state !== "queued" || item.cancelRequested) continue;
-      const agent = hold.agent ?? (await this.implementerAgent(item));
-      if (agent === undefined) continue;
-      // Why: Read before the runner: a sign-in that arrives between the two would resume the item without a runner to name.
-      if (!(await this.store.run((q) => this.holdSignedInSteps(q, hold, agent)))) continue;
-      const runner = await eligibleRunner(item.id, agent, now);
-      if (!runner && !waitsForSignIn(hold)) continue;
-      const released = await this.store.transaction((q) =>
-        this.resumeRunnerSetupSteps(q, hold, agent, runner?.name, now),
-      );
-      resumed = released || resumed;
+      try {
+        resumed = (await this.checkRunnerSetupHold(hold, eligibleRunner, now)) || resumed;
+      } catch (error) {
+        // Why: One item that can't be checked must not keep the others waiting.
+        journalCaught(
+          error,
+          "orchestrator.checkRunnerSetup",
+          hold.itemId,
+          undefined,
+          this.options.journal,
+        );
+      }
     }
     if (resumed) await this.dispatch();
   }
 
-  private *holdSignedInSteps(q: Q, hold: RunnerSetupHold, agent: string): Steps<boolean> {
+  private async checkRunnerSetupHold(
+    hold: RunnerSetupHold,
+    eligibleRunner: NonNullable<OrchestratorOptions["eligibleRunner"]>,
+    now: number,
+  ): Promise<boolean> {
+    const item = await this.store.run((q) => getWorkItemSteps(q, hold.itemId));
+    if (!item || item.state !== "queued" || item.cancelRequested) return false;
+    let use: AgentUse | undefined = hold.agent
+      ? { agent: hold.agent, provider: hold.provider ?? undefined }
+      : await this.implementerUse(item);
+    if (use === undefined) return false;
+    const usable = async (candidate: AgentUse) => {
+      // Why: Read before the runner: a sign-in that arrives between the two would resume the item without a runner to name.
+      if (!(await this.store.run((q) => this.holdSignedInSteps(q, hold, candidate)))) return null;
+      const runner = await eligibleRunner(item.id, candidate, now);
+      return runner || waitsForSignIn(hold) ? { runnerName: runner?.name } : null;
+    };
+    let ready = await usable(use);
+    if (!ready && hold.agent) {
+      const current = await this.heldUse(item, use);
+      if (current?.need && !sameSetupNeed(hold, current.need)) {
+        const { need } = current;
+        await this.store.transaction((q) => this.queuedRunnerSetupHoldSteps(q, item.id, need, now));
+        emitJobReady(this.store);
+      }
+      if (!current || current.need || current.stillHeld) return false;
+      use = current.use;
+      ready = await usable(use);
+    }
+    if (!ready) return false;
+    const { runnerName } = ready;
+    const resumeUse = use;
+    return this.store.transaction((q) =>
+      this.resumeRunnerSetupSteps(q, hold, resumeUse, runnerName, now),
+    );
+  }
+
+  /* Why: The account that held work waits for changes with its paws.yaml and with the rule on who
+   * pays. Undefined while the file can't be read or names no agent that can work. */
+  private async heldUse(
+    item: WorkItemRecord,
+    heldFor: AgentUse,
+  ): Promise<
+    { use: AgentProfile; need: MissingAgentAccount | null; stillHeld: boolean } | undefined
+  > {
+    if (!this.options.itemRunners) return undefined;
+    if (this.admissionExpired(item.id)) {
+      this.repositoryAdmissions.delete(item.id);
+      try {
+        await this.readRepositoryAdmission(item);
+      } catch (error) {
+        journalCaught(error, "orchestrator.heldUse", item.id, undefined, this.options.journal);
+        return undefined;
+      }
+    }
+    const entry = this.repositoryAdmissions.get(item.id);
+    if (
+      entry?.repository &&
+      !this.lacksCodeHost(entry.repository) &&
+      (!entry.file || entry.file.kind === "unavailable")
+    )
+      return undefined;
+    const profilesOf = (q: Q) => this.admissionProfilesSteps(q, item);
+    return this.store.run(function* (q) {
+      const profiles = yield* profilesOf(q);
+      if (!profiles) return undefined;
+      return {
+        use: profiles.implementer,
+        // Why: Work that waits for its reviewer would only be held again if it started because the implementer can work.
+        stillHeld: [profiles.implementer, profiles.reviewer].some(
+          ({ agent, provider }) => agent === heldFor.agent && provider === heldFor.provider,
+        ),
+        need: yield* missingAgentAccountSteps(q, item.id, profiles, heldFor),
+      };
+    });
+  }
+
+  private *holdSignedInSteps(q: Q, hold: RunnerSetupHold, use: AgentUse): Steps<boolean> {
     if (!waitsForSignIn(hold)) return true;
     const scope = yield* itemOwnerScopeRowSteps(q, hold.itemId);
     if (!scope?.workspaceId || !hold.ownerUserId) return false;
@@ -2600,22 +2700,24 @@ export class Orchestrator {
       requesterId: hold.ownerUserId,
       itemId: hold.itemId,
     });
-    if (!(yield* ownerHasSignedInAgentAccountSteps(q, payer, agent))) return false;
-    return !(yield* ownerAgentSignInSteps(q, payer, agent)).expiredLabel;
+    if (!(yield* ownerHasSignedInAgentAccountSteps(q, payer, use))) return false;
+    return !(yield* ownerAgentSignInSteps(q, payer, use)).expiredLabel;
   }
 
   private *resumeRunnerSetupSteps(
     q: Q,
     hold: RunnerSetupHold,
-    agent: string,
+    use: AgentUse,
     runnerName: string | undefined,
     now: number,
   ): Steps<boolean> {
     const current = yield* getWorkItemSteps(q, hold.itemId);
     if (!current || current.state !== "queued" || current.cancelRequested) return false;
-    if (!(yield* this.holdSignedInSteps(q, hold, agent))) return false;
+    if (!(yield* this.holdSignedInSteps(q, hold, use))) return false;
     if (!(yield* releaseRunnerSetupHoldSteps(q, current.id, now))) return false;
-    this.options.journal?.(`item ${current.key} resumed: runner setup (${runnerName ?? agent})`);
+    this.options.journal?.(
+      `item ${current.key} resumed: runner setup (${runnerName ?? use.agent})`,
+    );
     const sessionId = this.questionSession(current);
     if (runnerName !== undefined)
       yield* enqueueOutboxOnceSteps(q, {
@@ -2689,6 +2791,9 @@ export class Orchestrator {
     await settleItemAwake(this.runnerWaitState(), item.id);
     const { itemRunners } = this.options;
     const sessionFor = this.questionSession.bind(this);
+    const file = this.repositoryAdmissions.get(item.id)?.file;
+    const pickedAgentSteps = (q: Q, agent: AgentProfile["agent"]) =>
+      this.pickedAgentSteps(q, item.id, agent, file);
     const asked = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
       const sessionId = current && sessionFor(current);
@@ -2704,7 +2809,8 @@ export class Orchestrator {
       if (profile && itemRunners) {
         for (const agent of IMPLEMENTERS) {
           if (agent === profile.agent) continue;
-          const verdicts = runnerVerdictsOnly(yield* itemRunners(q, item.id, { agent }, now));
+          const use = yield* pickedAgentSteps(q, agent);
+          const verdicts = runnerVerdictsOnly(yield* itemRunners(q, item.id, use, now));
           if (
             verdicts?.runners.some(
               (runner) =>
@@ -2825,25 +2931,27 @@ export class Orchestrator {
 
   private *runnerSetupLineSteps(q: Q, hold: RunnerSetupHold, need: RunnerSetupNeed): Steps<string> {
     const origin = this.options.publicUrl ?? "http://127.0.0.1:8787";
+    const accounts = `Settings › Agent accounts: ${dashboardUrl(origin, "/settings/agent-accounts")}`;
+    const key =
+      need.reason === "no-runner" || need.provider === undefined
+        ? null
+        : providerLabel(q, need.provider);
     if (need.reason === "no-agent-account" && need.workspace)
-      return `The workspace pays for this work and has no ${runnerAgentName(need.agent)} API key yet. Ask a workspace admin to add one. I'll start as soon as it's saved.`;
+      return `The workspace pays for this work and has no ${key ?? runnerAgentName(need.agent)} API key yet. Ask a workspace admin to add one. I'll start as soon as it's saved.`;
     if (need.reason === "no-agent-account") {
-      const url = dashboardUrl(origin, "/settings/agent-accounts");
       const role = need.forReviews ? " for reviews" : "";
-      const type = need.type
-        ? need.type === "api_key"
-          ? " with an API key"
-          : " with a subscription"
-        : "";
-      return `You haven't signed in a ${runnerAgentName(need.agent)} account${type}${role} in Paws yet. Add one in Settings › Agent accounts: ${url}. I'll start as soon as it's signed in.`;
+      return key
+        ? `${runnerAgentName(need.agent)} needs your ${key} API key${role}, and Paws has none yet. Add it in ${accounts}. I'll start as soon as it's saved.`
+        : `You haven't signed in a ${runnerAgentName(need.agent)} account with a subscription${role} in Paws yet. Add one in ${accounts}. I'll start as soon as it's signed in.`;
     }
     if (need.reason === "sign-in-expired") {
-      if (need.workspaceKey) return workspaceKeyWaitLine(need.agent);
-      const url = dashboardUrl(origin, "/settings/agent-accounts");
-      return `Your ${runnerAgentName(need.agent)} sign-in "${need.accountLabel}" was rejected by the provider. Sign in again in Settings › Agent accounts: ${url}. I'll start as soon as it works.`;
+      if (need.workspaceKey) return workspaceKeyWaitLine(key ?? runnerAgentName(need.agent));
+      return key
+        ? `Your ${key} API key "${need.accountLabel}" was rejected by ${key}. Save a new one in ${accounts}. I'll start as soon as it works.`
+        : `Your ${runnerAgentName(need.agent)} sign-in "${need.accountLabel}" was rejected by the provider. Sign in again in ${accounts}. I'll start as soon as it works.`;
     }
     if (need.reason === "agent-not-signed-in")
-      return `Your runner ${need.runnerName} needs a healthy bound ${runnerAgentName(need.agent)} account. Add or bind an account in Settings › Agent accounts; I'll start right after.`;
+      return `Your runner ${need.runnerName} needs a healthy bound ${runnerAgentName(need.agent)} account${key ? ` with a ${key} API key` : ""}. Add or bind an account in Settings › Agent accounts; I'll start right after.`;
     const scope = yield* itemOwnerScopeSteps(q, hold.itemId);
     const member = scope
       ? yield* workspaceMemberSteps(q, scope.workspaceId, scope.ownerUserId)
@@ -3020,8 +3128,8 @@ export class Orchestrator {
     if (loaded.state === "recovering" && loaded.currentRunId) {
       const choice = await this.store.run((q) => itemAgentSteps(q, loaded.id));
       if (choice && choice.reason !== null) {
-        const held = choice.retired
-          ? await this.askRetiredAgent(loaded)
+        const held = choice.gone
+          ? await this.askGoneAgent(loaded, choice.gone)
           : await this.askUnchangingError(loaded, choice.reason);
         if (held) return;
       }
@@ -5990,14 +6098,19 @@ export class Orchestrator {
     const { reviewer } = profiles;
     const found = await this.store.run(function* (q) {
       const implementation = (yield* lastSuccessfulImplementationSteps(q, item.id))?.model;
-      if (!implementation || implementation !== reviewer.model) return null;
+      if (!implementation || !reviewer.model || !sameModel(implementation, reviewer.model))
+        return null;
       const workspaceId = (yield* workStartSteps(q, item.id))?.workspaceId;
       const runners: ReviewerRunner[] = [];
+      // Why: The answer keeps the payment that the file names, and catalogs list only an agent's own models.
+      const offers = (agent: string) =>
+        !reviewer.provider || (agent === reviewer.agent && !needsProviderRoute(q, reviewer));
       for (const runner of workspaceId ? yield* workspaceAgentRunnersSteps(q, workspaceId) : [])
-        runners.push({
-          ...runner,
-          catalog: yield* latestModelCatalogSteps(q, runner.runnerId, runner.agent),
-        });
+        if (offers(runner.agent))
+          runners.push({
+            ...runner,
+            catalog: yield* latestModelCatalogSteps(q, runner.runnerId, runner.agent),
+          });
       const unsupported = workspaceId ? yield* unsupportedModelsSteps(q, workspaceId) : [];
       const alternatives = reviewerModelAlternatives(implementation, runners, unsupported);
       return { implementation, alternatives };
@@ -6022,14 +6135,11 @@ export class Orchestrator {
       this.resolveProfileModelSteps(q, item.id, { implementer, reviewer }),
     );
     const change = createHash("sha256").update(JSON.stringify(reviewer)).digest("hex");
-    if (
-      profiles.reviewer.agent === implementer.agent &&
-      profiles.reviewer.model === implementer.model
-    ) {
+    if (sharesModel(profiles.reviewer, implementer)) {
       await this.post(
         item,
         "thought",
-        `\`.agents/paws.yaml\` now names ${profileDescription(profiles.reviewer)} as the reviewer, but that agent wrote this change. ${profileDescription(snapshot.profiles.reviewer)} stays its reviewer.`,
+        `\`.agents/paws.yaml\` now names ${profileDescription(profiles.reviewer)} as the reviewer, but the same model wrote this change. ${profileDescription(snapshot.profiles.reviewer)} stays its reviewer.`,
         `reviewer-kept:${runId}:${change}`,
       );
       return;
@@ -6163,7 +6273,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const implemented =
       role === "reviewer" ? (yield* lastSuccessfulImplementationSteps(q, item.id))?.model : null;
     const options = alternatives
-      .filter((id) => [...id].length <= 80 && ![implemented, "auto", "default"].includes(id))
+      .filter(
+        (id) =>
+          [...id].length <= 80 &&
+          !["auto", "default"].includes(id) &&
+          !(implemented && sameModel(implemented, id)),
+      )
       .slice(0, 8);
     yield* askSteps(
       q,
@@ -9582,7 +9697,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const missingAccounts = new Map<string, MissingAgentAccount>();
     const modelVerdicts = new Map<string, ItemRunnerVerdicts>();
     await dispatch(this.store, {
-      ...(this.options.accountChecks ? { accountChecks: this.options.accountChecks } : {}),
       now: this.now(),
       admission: this.admission,
       ...(this.options.journal ? { log: this.options.journal } : {}),
@@ -9662,31 +9776,36 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (this.shuttingDown || this.repositoryReads.has(item.id) || this.repositoryReads.size >= 4)
         return;
       this.repositoryReads.add(item.id);
-      this.readRepositoryAdmission(item).then(
-        () => {
-          this.repositoryReads.delete(item.id);
-          if (!this.shuttingDown)
-            return this.dispatch().catch((error: unknown) =>
-              journalCaught(
-                error,
-                "orchestrator.repositoryAdmission.dispatch",
-                item.id,
-                undefined,
-                this.options.journal,
-              ),
+      const pass: Promise<void> = this.readRepositoryAdmission(item)
+        .then(
+          () => {
+            this.repositoryReads.delete(item.id);
+            if (!this.shuttingDown)
+              return this.dispatch().catch((error: unknown) =>
+                journalCaught(
+                  error,
+                  "orchestrator.repositoryAdmission.dispatch",
+                  item.id,
+                  undefined,
+                  this.options.journal,
+                ),
+              );
+          },
+          (error: unknown) => {
+            this.repositoryReads.delete(item.id);
+            journalCaught(
+              error,
+              "orchestrator.readRepositoryAdmission",
+              item.id,
+              undefined,
+              this.options.journal,
             );
-        },
-        (error: unknown) => {
-          this.repositoryReads.delete(item.id);
-          journalCaught(
-            error,
-            "orchestrator.readRepositoryAdmission",
-            item.id,
-            undefined,
-            this.options.journal,
-          );
-        },
-      );
+          },
+        )
+        .finally(() => {
+          this.repositoryPasses.delete(pass);
+        });
+      this.repositoryPasses.add(pass);
     });
     return current;
   }
@@ -9694,7 +9813,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   // Why: The first look at new work brings the folder's settings up to date with its commits.
   private async refreshFolder(itemId: string, repository: RepositoryBinding): Promise<void> {
     await this.options.localRepositories
-      ?.refresh(repositoryIdOf(repository), AbortSignal.timeout(FOLDER_LOOK_MS))
+      ?.refresh(
+        repositoryIdOf(repository),
+        AbortSignal.any([this.closing.signal, AbortSignal.timeout(FOLDER_LOOK_MS)]),
+      )
       // Why: The run reads the folder again when it starts, and then says what is wrong.
       .catch((error: unknown) =>
         journalCaught(
@@ -9751,8 +9873,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
   }
 
-  private async implementerAgent(item: WorkItemRecord) {
-    return (await this.store.run((q) => this.admissionProfilesSteps(q, item)))?.implementer.agent;
+  private async implementerUse(item: WorkItemRecord) {
+    return (await this.store.run((q) => this.admissionProfilesSteps(q, item)))?.implementer;
   }
 
   private tickProfilesSteps(): IssueVmPlacementState["admissionProfilesSteps"] {
@@ -9777,7 +9899,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const { recoveryAgent } = yield* pendingRestartHandoffSteps(q, item.id);
     const current = item.currentRunId ? yield* getRunSteps(q, item.currentRunId) : null;
     const saved =
-      current && (current.status === "active" || current.status === "ended")
+      current &&
+      (current.status === "active" ||
+        current.status === "ended" ||
+        (current.status === "lost" && (yield* runnerSetupKeepsRunSteps(q, item.id, current.id))))
         ? yield* this.profileSnapshotSteps(q, current.id)
         : null;
     const entry =
@@ -9801,7 +9926,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       profiles = selection.profiles;
     }
     if (recoveryAgent && isImplementer(recoveryAgent))
-      profiles.implementer = { agent: recoveryAgent, model: null };
+      profiles.implementer = yield* this.pickedAgentSteps(q, item.id, recoveryAgent, entry?.file);
     const resolved = yield* applyModelAnswersSteps(q, item.id, profiles);
     const blocked = yield* itemPluginProfilesWaitSteps(q, item.id, resolved);
     if (blocked) {
@@ -9821,11 +9946,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const item = await this.store.run((q) => getWorkItemSteps(q, id));
       if (!item || item.cancelRequested) continue;
       const missing = missingAccounts.get(id);
-      if (
-        (missing?.agent === "grok" && !("forReviews" in missing && missing.forReviews)) ||
-        (item.currentRunId && (await this.implementerAgent(item)) === "grok")
-      ) {
-        await this.askRetiredAgent(item);
+      const gone = await this.goneAgent(item);
+      if (gone) {
+        await this.askGoneAgent(item, gone);
         continue;
       }
       if (missing && item.state === "running") {
@@ -9834,9 +9957,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       }
       if (item.state !== "queued") continue;
       await clearQueueWait(this.store, item.id);
-      const agent = missing ? undefined : await this.implementerAgent(item);
-      const need =
-        missing ?? (agent && (await this.options.runnerSetupNeed?.(item.id, agent, now)));
+      const use = missing ? undefined : await this.implementerUse(item);
+      const need = missing ?? (use && (await this.options.runnerSetupNeed?.(item.id, use, now)));
       if (need) {
         await this.store.transaction((q) => this.queuedRunnerSetupHoldSteps(q, item.id, need, now));
         emitJobReady(this.store);
@@ -9979,7 +10101,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (switched) {
       selection.profiles = {
         ...selection.profiles,
-        implementer: { agent: recoveryAgent, model: null },
+        implementer: await this.store.run((q) =>
+          this.pickedAgentSteps(q, item.id, recoveryAgent, selection.repositoryConfig),
+        ),
       };
       selection.sources = {
         reviewer: "workspace",
@@ -10130,7 +10254,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const thoughts: string[] = [];
     const roles = ["implementer", "reviewer"] as const;
     const matches = (a: AgentProfile, b: AgentProfile) =>
-      a.agent === b.agent && a.model === b.model;
+      a.agent === b.agent && a.provider === b.provider && a.model === b.model;
     const current = yield* this.currentSnapshotSteps(q, itemId);
     const exceeded = current?.snapshot?.routeExceeded ?? previous?.routeExceeded;
     const disabled =
@@ -10182,6 +10306,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             (this.options.modelCatalogs ? yield* this.options.modelCatalogs(q, itemId) : null) ??
             [];
           const effective = (entry: AgentProfile) => {
+            if (needsProviderRoute(q, entry)) return entry;
             const known = resolveProfileModel(entry, catalogs, "reviewer");
             return { ...known, model: known.model ?? catalogDefaultModel(entry.agent, catalogs) };
           };
@@ -10190,7 +10315,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             effective(selection.profiles.reviewer),
           ] as const;
           if (sides.some(({ model }) => model === null)) route = { none: "model unknown" };
-          else if (matches(...sides))
+          else if (sharesModel(...sides))
             route = { none: "the routed implementer matches the reviewer" };
           else {
             routed = {
@@ -10209,7 +10334,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           const restored = current?.snapshot?.profiles[role];
           return restored !== undefined && matches(restored, exceeded[role]);
         })) &&
-      !matches(exceeded.implementer, exceeded.reviewer)
+      !sharesModel(exceeded.implementer, exceeded.reviewer)
     )
       for (const role of roles) {
         selection.profiles[role] = exceeded[role];
@@ -10243,12 +10368,29 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     };
   }
 
-  private askRetiredAgent(item: WorkItemRecord) {
+  private *pickedAgentSteps(
+    q: Q,
+    itemId: string,
+    agent: AgentProfile["agent"],
+    file: RepositoryConfig | undefined,
+  ): Steps<AgentProfile> {
+    const workspaceId = (yield* itemOwnerScopeRowSteps(q, itemId))?.workspaceId;
+    const use = workspaceId ? yield* agentUseSteps(q, itemId, workspaceId, agent, file) : null;
+    return use?.profile ?? { agent, model: null };
+  }
+
+  private async goneAgent(item: WorkItemRecord): Promise<GoneAgent | undefined> {
+    if (!item.currentRunId) return undefined;
+    const choice = await this.store.run((q) => itemAgentSteps(q, item.id));
+    return choice?.reason ? choice.gone : undefined;
+  }
+
+  private askGoneAgent(item: WorkItemRecord, { agent, installed }: GoneAgent) {
     return this.askUnchangingError(
       item,
-      "Grok is no longer supported. Which agent should continue in a fresh session?",
-      "retired_agent",
-      [...IMPLEMENTERS, UNCHANGING_ERROR_STOP],
+      `${runnerAgentName(agent)} is no longer installed. Which agent should continue in a fresh session?`,
+      GONE_AGENT_REASON,
+      [...installed, UNCHANGING_ERROR_RETRY, UNCHANGING_ERROR_STOP],
     );
   }
 
@@ -10285,13 +10427,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       itemPluginProfilesWaitSteps(q, item.id, saved.profiles),
     );
     if (blocked) throw new ReviewerNotInstalled(blocked);
+    let gone: GoneAgent | undefined;
     try {
       const working =
         (await this.store.run((q) =>
           runnerHoldsRunWorkSteps(q, runId, this.now(), item.cancelRequested),
         )) ||
         (!item.cancelRequested && (await this.heldByPublication(item)));
-      await this.updatePluginInputs(item.id, runId, saved, working);
+      if (!working) gone = await this.goneAgent(item);
+      if (!gone) await this.updatePluginInputs(item.id, runId, saved, working);
     } catch (error) {
       await this.fail(
         item,
@@ -10300,16 +10444,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       );
       return false;
     }
-    const { implementer, reviewer } = saved.profiles;
-    if (implementer.agent === "grok") {
-      await this.askRetiredAgent(item);
+    if (gone) {
+      await this.askGoneAgent(item, gone);
       return false;
     }
-    if (
-      saved.sources?.reviewer === "override" &&
-      implementer.agent === reviewer.agent &&
-      implementer.model === reviewer.model
-    ) {
+    const { implementer, reviewer } = saved.profiles;
+    if (saved.sources?.reviewer === "override" && sharesModel(implementer, reviewer)) {
       await this.fail(
         item,
         "reviewer_profile_conflict",
@@ -11880,6 +12020,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...(isIndependentOfImplementer(reviewStage)
         ? { checkReviewer: () => this.checkReviewerModel(item, runId) }
         : {}),
+      requestedThrough: (profile) =>
+        profile?.provider && needsProviderRoute(this.store, profile)
+          ? providerLabel(this.store, profile.provider)
+          : undefined,
       publishArtifact: await this.workFilePublisher(item),
       prepareInputFiles: this.prepareInputFiles(item, runId),
       onCandidate: async (identity) => {
@@ -11986,7 +12130,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const requestedModels: NonNullable<ProfileSelection["requestedModels"]> = {};
     for (const role of ["implementer", "reviewer"] as const) {
       const profile = requested[role];
-      const resolved = resolveProfileModel(profile, catalogs, role, saved);
+      // Why: A provider's model is named exactly in the file. The catalogs list the agent's own models.
+      const resolved = needsProviderRoute(q, profile)
+        ? profile
+        : resolveProfileModel(profile, catalogs, role, saved);
       profiles[role] = resolved;
       if (profile.model !== null && resolved.model !== profile.model)
         requestedModels[role] = profile.model;
@@ -12198,6 +12345,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const identities: AgentIdentity[] = [];
     for (const role of ["implementer", "reviewer"] as const) {
       const profile = profiles[role];
+      // Why: Only real work may use a provider's route, and its entry already names the model.
+      const { provider, model } = profile;
+      if (provider && model && needsProviderRoute(this.store, profile)) {
+        identities.push({ session: randomUUID(), model, provider });
+        continue;
+      }
       const launched = this.launchAgent({
         role,
         profile,
@@ -13335,13 +13488,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const launched = this.options.launch?.(input) ?? {};
     if (launched.command) return launched;
     try {
-      const adapter = resolveAdapter(
-        input.role,
-        process.env,
-        undefined,
-        undefined,
-        input.profile?.agent,
-      );
+      const adapter = resolveAdapter((input.profile ?? defaultAgentProfile(input.role)).agent);
       return { ...launched, command: adapter.command, args: launched.args ?? adapter.args };
     } catch (caughtError17) {
       journalCaught(
@@ -13573,7 +13720,11 @@ function resolveProfileModel(
     return model ? { ...profile, model } : profile;
   }
   const saved = snapshot?.profiles[role];
-  if (saved?.agent === profile.agent && snapshot?.requestedModels?.[role] === profile.model)
+  if (
+    saved?.agent === profile.agent &&
+    saved.provider === profile.provider &&
+    snapshot?.requestedModels?.[role] === profile.model
+  )
     return { ...profile, model: saved.model };
   const ids = catalogs.find(({ agent }) => agent === profile.agent)?.models.map(({ id }) => id);
   return ids ? { ...profile, model: resolveModelFamily(profile.model, ids) } : profile;
@@ -13608,7 +13759,8 @@ function routeLine(itemId: string, route: NonNullable<ProfileSnapshot["route"]>)
 }
 
 function profileDescription(profile: AgentProfile): string {
-  return [profile.agent, profile.model ?? "(default model)", profile.effort]
+  const { agent, provider, model, effort } = profile;
+  return [agent, model ?? "(default model)", effort, provider && `through ${provider}`]
     .filter(Boolean)
     .join(" ");
 }
@@ -13780,6 +13932,22 @@ function completedDependencies(
     return `${identifier}: ${typeof result === "string" && result.trim() ? result : "Completed."}`;
   });
   return `Completed dependencies:\n${results.join("\n\n")}`;
+}
+
+function sameSetupNeed(hold: RunnerSetupHold, need: MissingAgentAccount): boolean {
+  return (
+    hold.reason === need.reason &&
+    hold.agent === need.agent &&
+    hold.provider === (need.provider ?? null) &&
+    hold.workspacePays === workspacePays(need)
+  );
+}
+
+function workspacePays(need: RunnerSetupNeed): boolean {
+  return Boolean(
+    (need.reason === "no-agent-account" && need.workspace) ||
+    (need.reason === "sign-in-expired" && need.workspaceKey),
+  );
 }
 
 function waitsForSignIn(hold: RunnerSetupHold): boolean {

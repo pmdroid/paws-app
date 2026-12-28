@@ -2,23 +2,24 @@ import { ownAgent, ownAgents } from "./plugin-sources";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { createFakeAgentProvider } from "../src/plugins";
-import { createAccountManagement } from "../src/account-management";
+import { createAccountManagement, shareProviderKeys } from "../src/account-management";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createAccountUsage, fakeApiKeyProvider } from "../src/agent-auth";
+import { createAccountUsage } from "../src/agent-auth";
 import { readAgentCredentialSteps, writeAgentCredentialSteps } from "../src/credentials";
 import {
   agentCredentialCiphertextSteps,
   agentAccountSignInMethodSteps,
-  agentAccountRouteSteps,
   bindAgentAccountSteps,
   centralAgentAccountsSteps,
   createAgentAccountSteps,
   duplicateAgentAccountsSteps,
   listAgentBindingsSteps,
   recordAccountObservationSteps,
+  oldKeyAccountsSteps,
   ownerHasSignedInAgentAccountSteps,
+  providerKeyAccountsSteps,
   providerUsageSteps,
   saveProviderUsageSteps,
   setAgentAccountEnabled,
@@ -37,6 +38,7 @@ import {
   seed,
   withoutForeignKeys,
 } from "./pglite-fixtures";
+import { OWN_KEY_INFERENCE, testInferenceProviders } from "./inference-catalogue";
 import { seedRunner } from "./runner-rows";
 
 const RUNNER = "01JRUNNER0000000000000000A";
@@ -236,7 +238,7 @@ describePglite((connect) => {
       expect(await list()).toMatchObject({
         plugins: [{ id, label: "Sample agent", installed: true }],
       });
-      for (const action of ["google-sign-in", "sign-in", "extra-usage"])
+      for (const action of ["browser-sign-in", "sign-in", "extra-usage"])
         expect(
           (
             await api(
@@ -255,7 +257,7 @@ describePglite((connect) => {
     }
   });
 
-  test("a member runs a plugin agent on their own checked API key, and nobody else can change it", async () => {
+  test("a member runs a plugin agent on their own checked key, and nobody else can change it", async () => {
     const { db, close } = await connect();
     const secretsDir = mkdtempSync(join(tmpdir(), "plugin-key-"));
     const logged: string[] = [];
@@ -267,30 +269,18 @@ describePglite((connect) => {
       );
       const id = "sample-agent";
       let enabled = true;
-      let offline = false;
       const store = postgresDb(db.orm, () =>
         enabled ? new Map([[id, "Sample agent"]]) : undefined,
       );
-      const base = createFakeAgentProvider();
-      const provider = {
-        ...base,
-        signIns: base.signIns.map((method) =>
-          method.kind === "api-key"
-            ? {
-                ...method,
-                check: async (key: string) => {
-                  if (offline) throw new Error("Refused key " + key);
-                  return method.check(key);
-                },
-              }
-            : method,
-        ),
-      };
+      const provider = { ...createFakeAgentProvider(), inference: OWN_KEY_INFERENCE.agent(id)! };
+      const checked = testInferenceProviders(["sample"], OWN_KEY_INFERENCE);
       const api = createAccountManagement({
         store,
         secretsDir,
         now: () => NOW,
         plugins: () => provider,
+        agents: () => (enabled ? [provider] : []),
+        inferenceProviders: checked.providers,
       });
       const send = async (method: string, path = "", body?: unknown, as = principal) => {
         const response = (await api(
@@ -308,49 +298,68 @@ describePglite((connect) => {
       expect((await send("POST", "", { agent: id, label: "Second" })).text).toContain(
         "already has a Sample agent account",
       );
-      const account = "/" + JSON.parse(created.text).id;
-      const saved = () =>
-        store.run((q) => readAgentCredentialSteps(q, secretsDir, account.slice(1)));
-      const holder = { workspaceId: "acme", ownerUserId: "ada", types: {}, workspace: false };
-      const usable = () => store.run((q) => ownerHasSignedInAgentAccountSteps(q, holder, id));
-      expect(await send("PUT", account + "/api-key", { key: "wrong" })).toMatchObject({
+      const holder = { workspaceId: "acme", ownerUserId: "ada" };
+      const saved = () => store.run((q) => providerKeyAccountsSteps(q, holder));
+      const usable = () =>
+        store.run((q) =>
+          ownerHasSignedInAgentAccountSteps(
+            q,
+            { ...holder, types: {}, workspace: false },
+            { agent: id, provider: "key" },
+          ),
+        );
+      const put = (key: string, as = principal) => send("PUT", "/provider-keys/key", { key }, as);
+      expect(await put("wrong")).toMatchObject({
         status: 400,
         text: expect.stringContaining("not accepted by Sample"),
       });
-      offline = true;
-      expect(await send("PUT", account + "/api-key", { key: "hidden-value" })).toMatchObject({
+      checked.setOffline(true);
+      expect(await put("hidden-value")).toMatchObject({
         status: 503,
         text: expect.stringContaining("could not be reached"),
       });
-      offline = false;
-      expect(await saved()).toBeNull();
+      checked.setOffline(false);
+      expect(await saved()).toEqual([]);
       expect(await usable()).toBe(false);
-      expect((await send("PUT", account + "/api-key", { key: "sample" })).status).toBe(200);
-      expect(await saved()).toMatchObject({ agent: id, version: 1 });
+      expect((await put("sample")).status).toBe(200);
+      const [key] = await saved();
+      expect(key).toMatchObject({ agent: id, provider: "key", label: "Sample" });
       expect(await usable()).toBe(true);
       const listed = await send("GET");
+      const state = { name: "key", label: "Sample", agents: ["Sample agent"] };
       expect(JSON.parse(listed.text)).toMatchObject({
-        plugins: [{ id, installed: true, keyVendor: "Sample" }],
-        accounts: [{ agent: id, auth: "api_key", usage: { unavailable: "Billed per use" } }],
+        plugins: [{ id, installed: true }],
+        accounts: [{ agent: id, label: "Mine" }],
+        providers: [{ ...state, saved: true, state: "ready" }],
       });
+      expect(JSON.parse(listed.text).accounts).toHaveLength(1);
       for (const role of ["member", "admin"] as const) {
         const other = { ...principal, userId: "bea", role };
-        expect((await send("PUT", account + "/api-key", { key: "sample" }, other)).status).toBe(
-          403,
-        );
-        expect((await send("DELETE", account, undefined, other)).status).toBe(403);
+        expect(JSON.parse((await send("GET", "", undefined, other)).text).providers).toEqual([
+          { ...state, saved: false, state: "missing" },
+        ]);
+        expect((await send("DELETE", "/" + key!.id, undefined, other)).status).toBe(403);
+        expect((await send("DELETE", "/provider-keys/key", undefined, other)).status).toBe(200);
+        expect(await saved()).toEqual([key!]);
       }
+      expect((await send("DELETE", "/" + key!.id)).text).toContain("under Providers");
       enabled = false;
       expect(await usable()).toBe(false);
-      expect((await send("PUT", account + "/api-key", { key: "sample" })).status).toBe(404);
+      expect(await put("sample")).toMatchObject({
+        status: 409,
+        text: expect.stringContaining("No installed agent works with Sample."),
+      });
       expect((await send("POST", "", { agent: id, label: "Later" })).status).toBe(404);
       expect(JSON.parse((await send("GET")).text)).toMatchObject({
         plugins: [{ id, installed: false }],
       });
-      expect((await send("DELETE", account)).status).toBe(200);
-      expect((await saved())?.blob ?? null).toBeNull();
+      expect((await send("DELETE", "/provider-keys/key")).status).toBe(200);
+      expect(await saved()).toEqual([]);
+      expect(
+        (await store.run((q) => readAgentCredentialSteps(q, secretsDir, key!.id)))?.blob ?? null,
+      ).toBeNull();
       expect(listed.text + logged.join()).not.toMatch(/hidden-value|"sample"/);
-      expect(logged.join()).toContain("Sample agent could not be reached");
+      expect(logged.join()).toContain("Sample could not be reached");
     } finally {
       restore();
       rmSync(secretsDir, { recursive: true, force: true });
@@ -358,7 +367,7 @@ describePglite((connect) => {
     }
   });
 
-  test("the same account routes accept a synthetic provider's token and key and store their IDs", async () => {
+  test("the same account routes accept a synthetic provider's token and store its ID", async () => {
     const { db, close } = await connect();
     const secretsDir = mkdtempSync(join(tmpdir(), "sample-sign-in-"));
     try {
@@ -377,116 +386,17 @@ describePglite((connect) => {
       );
       const provider = createFakeAgentProvider("codex");
       const api = createAccountManagement({ store: db, secretsDir, providers: [provider] });
-      for (const [path, body, id] of [
-        ["token", { token: "sample" }, "plan"],
-        ["api-key", { key: "sample" }, "key"],
-      ] as const) {
-        const request = new Request(
-          "http://localhost/api/runners/agent-accounts/" + account.id + "/" + path,
-          { method: "PUT", body: JSON.stringify(body) },
-        );
-        expect((await api(request, principal))?.status).toBe(200);
-        expect(await db.run((q) => agentAccountSignInMethodSteps(q, account.id))).toBe(id);
-      }
+      const request = new Request(
+        `http://localhost/api/runners/agent-accounts/${account.id}/token`,
+        { method: "PUT", body: JSON.stringify({ token: "sample" }) },
+      );
+      expect((await api(request, principal))?.status).toBe(200);
+      expect(await db.run((q) => agentAccountSignInMethodSteps(q, account.id))).toBe("plan");
     } finally {
       rmSync(secretsDir, { recursive: true, force: true });
       await close();
     }
   });
-
-  test.each(["claude", "codex"] as const)(
-    "%s keys follow the stored vendor and revision",
-    async (agent) => {
-      const { db, close } = await connect();
-      const secretsDir = mkdtempSync(join(tmpdir(), "account-route-"));
-      try {
-        await withoutForeignKeys(db);
-        await seed(db, (q) =>
-          q.orm.insert(q.t.workspace).values({ id: "acme", name: "acme", createdAt: NOW }),
-        );
-        const { id } = await db.transaction((q) =>
-          createAgentAccountSteps(q, {
-            workspaceId: "acme",
-            ownerUserId: "ada",
-            agent,
-            label: "One",
-            now: NOW,
-          }),
-        );
-        const x = "example/one:free";
-        const y = "example/two:free";
-        const checks = fakeApiKeyProvider(["first", "second", "native"]);
-        const checking = Promise.withResolvers<void>();
-        const resume = Promise.withResolvers<void>();
-        let pause = false;
-        const options = {
-          store: db,
-          secretsDir,
-          providers: ownAgents(undefined, undefined, async (url, init) => {
-            if (pause) {
-              checking.resolve();
-              await resume.promise;
-            }
-            return checks.request(url, init);
-          }),
-        };
-        const route = () => db.run((q) => agentAccountRouteSteps(q, id));
-        const credential = () => db.run((q) => agentCredentialCiphertextSteps(q, id));
-        const put = async (body: unknown, enabled = true) => {
-          const api = createAccountManagement({
-            ...options,
-            openRouterModelAllowed: enabled
-              ? (client, model) => client === agent && [x, y].includes(model)
-              : undefined,
-          });
-          const result = await api(
-            new Request("http://localhost/api/runners/agent-accounts/" + id + "/api-key", {
-              method: "PUT",
-              body: JSON.stringify(body),
-            }),
-            principal,
-          );
-          return result!.status;
-        };
-        const first = { key: "first", method: "openrouter", model: x, revision: 0 };
-        expect(await put(first, false)).toBe(503);
-        expect(await put({ ...first, baseUrl: "https://example.invalid" })).toBe(400);
-        expect(await put({ ...first, model: "example/paid" })).toBe(400);
-        expect(checks.calls).toHaveLength(0);
-        expect(await credential()).toBeNull();
-        expect(await put(first)).toBe(200);
-        expect(await route()).toMatchObject({ method: "openrouter", model: x, revision: 1 });
-        const original = await credential();
-        expect(await put({ key: "second" }, false)).toBe(503);
-        expect(await put({ key: "second", revision: 0 })).toBe(409);
-        expect(checks.calls).toHaveLength(1);
-        expect(await put({ key: "invalid", revision: 1 })).toBe(400);
-        pause = true;
-        const delayed = put({ key: "second", revision: 1 });
-        await checking.promise;
-        expect(await put({ model: y, revision: 1 })).toBe(200);
-        resume.resolve();
-        expect(await delayed).toBe(409);
-        pause = false;
-        expect(await credential()).toEqual(original);
-        expect(await route()).toMatchObject({ method: "openrouter", model: y, revision: 2 });
-        expect(await put({ key: "second", revision: 2 })).toBe(200);
-        expect(await route()).toMatchObject({ method: "openrouter", model: y, revision: 3 });
-        expect((await credential())?.version).toBe(2);
-        expect(checks.calls.map((request) => request.url)).toEqual(
-          Array(4).fill("https://openrouter.ai/api/v1/key"),
-        );
-        expect(await put({ key: "native", method: "api-key", revision: 3 })).toBe(200);
-        expect(await route()).toMatchObject({ method: "api-key", model: null, revision: 4 });
-        expect(new URL(checks.calls[4]!.url).hostname).toBe(
-          agent === "claude" ? "api.anthropic.com" : "api.openai.com",
-        );
-      } finally {
-        rmSync(secretsDir, { recursive: true, force: true });
-        await close();
-      }
-    },
-  );
 
   test("a pasted Claude setup token is checked, stored centrally and bound to the owner's runners", async () => {
     const handle = await connect();
@@ -544,21 +454,47 @@ describePglite((connect) => {
             "Codex signs in in the browser. Choose Sign in in Settings › Agent accounts and enter the code shown there.",
         },
       });
-      expect((await send("POST", "", { agent: "grok", label: "Grok" })).status).toBe(400);
-      const legacy = await db.transaction((q) =>
-        createAgentAccountSteps(q, {
-          workspaceId: "acme",
-          ownerUserId: "ada",
-          agent: "grok",
-          label: "Old",
-          now: NOW,
-        }),
+      expect((await send("POST", "", { agent: "grok", label: "Grok" })).status).toBe(404);
+      await seed(
+        db,
+        (q) =>
+          q.orm.insert(q.t.agentAccount).values({
+            id: "old-grok",
+            workspaceId: "acme",
+            ownerUserId: "ada",
+            agent: "grok",
+            label: "Old",
+            createdAt: NOW,
+            updatedAt: NOW,
+          }),
+        (q) =>
+          q.orm.insert(q.t.agentAccountCredential).values({
+            accountId: "old-grok",
+            agent: "grok",
+            ciphertext: "",
+            version: 1,
+            updatedAt: NOW,
+          }),
+        (q) =>
+          q.orm.insert(q.t.agentAccountBinding).values({
+            id: "old-grok-R1",
+            workspaceId: "acme",
+            accountId: "old-grok",
+            agent: "grok",
+            runnerId: "R1",
+            quotaScope: "account",
+            createdAt: NOW,
+          }),
+        sealedCredentialSecret("old-grok", NOW),
       );
-      expect((await send("GET", "")).body.accounts).toContainEqual(
-        expect.objectContaining({ agent: "grok", id: legacy.id }),
-      );
-      expect((await send("POST", `/${legacy.id}/device`)).status).toBe(404);
-      expect((await send("DELETE", `/${legacy.id}`)).status).toBe(200);
+      const old = async () =>
+        ((await send("GET", "")).body.accounts as { id: string }[]).find(
+          (account) => account.id === "old-grok",
+        );
+      expect(await old()).toMatchObject({ agent: "grok", label: "Old", enabled: true });
+      expect((await send("POST", "/old-grok/device")).status).toBe(404);
+      expect(await send("DELETE", "/old-grok")).toMatchObject({ status: 200 });
+      expect(await old()).toBeUndefined();
       const opencode = (await send("POST", "", { agent: "opencode", label: "OpenCode" })).body;
       expect(await send("POST", `/${opencode.id}/sign-in`)).toEqual({
         status: 400,
@@ -570,8 +506,7 @@ describePglite((connect) => {
       expect(await send("POST", `/${claude.id}/device`)).toEqual({
         status: 400,
         body: {
-          error:
-            "Claude accounts can't sign in with a browser sign-in. Use a setup token or an API key.",
+          error: "Claude accounts can't sign in with a browser sign-in. Use a setup token.",
         },
       });
       expect((await send("PUT", `/${claude.id}/token`, { token: "not-a-token" })).status).toBe(400);
@@ -582,8 +517,7 @@ describePglite((connect) => {
       expect(await send("PUT", `/${codex.id}/token`, { token: "sk-ant-oat01-good" })).toEqual({
         status: 400,
         body: {
-          error:
-            "Codex accounts can't sign in with a setup token. Use a browser sign-in or an API key.",
+          error: "Codex accounts can't sign in with a setup token. Use a browser sign-in.",
         },
       });
       expect(await db.run((q) => agentCredentialCiphertextSteps(q, String(codex.id)))).toBeNull();
@@ -622,7 +556,7 @@ describePglite((connect) => {
     }
   });
 
-  test("an API key is checked with the provider, stored centrally and bound to the owner's runners", async () => {
+  test("one saved key per provider works for every agent, next to the plan logins", async () => {
     const handle = await connect();
     const { db } = handle;
     const secretsDir = mkdtempSync(join(tmpdir(), "api-key-"));
@@ -635,12 +569,17 @@ describePglite((connect) => {
       );
       await seedRunner(db, "R1", { lastSeenAt: NOW - 5_000, ownerUserId: "ada" });
       await seedRunner(db, "R0", { lastSeenAt: NOW - 5_000, ownerUserId: "bea" });
-      const provider = fakeApiKeyProvider(["sk-good"]);
+      const checked = testInferenceProviders(["sk-good", "sk-new"]);
+      const { providers: inferenceProviders } = checked;
+      const agents = ownAgents();
+      let installed = agents.filter(({ definition }) => definition.name !== "opencode");
       const api = createAccountManagement({
         store: db,
         secretsDir,
         now: () => NOW,
-        providers: ownAgents(undefined, undefined, provider.request),
+        providers: agents,
+        agents: () => installed,
+        inferenceProviders,
       });
       const send = (method: string, path: string, body?: unknown) =>
         api(
@@ -655,53 +594,97 @@ describePglite((connect) => {
           status: response!.status,
           body: (await response!.json()) as Record<string, unknown>,
         }));
-      const codex = (await send("POST", "", { agent: "codex", label: "Key" })).body;
-      const id = String(codex.id);
-      expect(await send("PUT", `/${id}/api-key`, { key: "sk-bad" })).toEqual({
+      const put = (provider: string, key: string) =>
+        send("PUT", `/provider-keys/${provider}`, { key });
+      const owner = { workspaceId: "acme", ownerUserId: "ada" };
+      const saved = (provider?: string) =>
+        db.run((q) => providerKeyAccountsSteps(q, owner, provider));
+      const key = async (id: string) => {
+        const stored = await db.run((q) => readAgentCredentialSteps(q, secretsDir, id));
+        if (!stored?.blob) return null;
+        const files = JSON.parse(stored.blob) as { path: string; data: string }[];
+        expect(files.map((file) => file.path)).toEqual([".paws/api-key.json"]);
+        return JSON.parse(Buffer.from(files[0]!.data, "base64").toString());
+      };
+      const plan = (await send("POST", "", { agent: "codex", label: "North" })).body;
+      expect(await put("north", "sk-bad")).toEqual({
         status: 400,
-        body: { error: "This key was not accepted by OpenAI." },
+        body: { error: "This key was not accepted by North." },
       });
-      provider.setOffline(true);
-      expect(await send("PUT", `/${id}/api-key`, { key: "sk-good" })).toEqual({
+      checked.setOffline(true);
+      expect(await put("north", "sk-good")).toEqual({
         status: 503,
-        body: { error: "OpenAI could not be reached to check the key. Try again." },
+        body: { error: "North could not be reached to check the key. Try again." },
       });
-      provider.setOffline(false);
-      expect(await db.run((q) => agentCredentialCiphertextSteps(q, id))).toBeNull();
-      expect(await db.run((q) => listAgentBindingsSteps(q, "acme", id))).toEqual([]);
-      expect(await send("PUT", `/${id}/api-key`, { key: "sk-good" })).toEqual({
-        status: 200,
-        body: { ok: true },
-      });
-      expect(await accountAuth(db, id)).toBe("api_key");
-      expect(provider.calls.at(-1)).toEqual({
-        url: "https://api.openai.com/v1/models",
-        headers: { Authorization: "Bearer sk-good" },
-      });
-      const stored = await db.run((q) => readAgentCredentialSteps(q, secretsDir, id));
-      const files = JSON.parse(stored!.blob!) as { path: string; data: string }[];
-      expect(files.map((file) => file.path)).toEqual([".paws/api-key.json"]);
-      expect(JSON.parse(Buffer.from(files[0]!.data, "base64").toString())).toEqual({
-        kind: "api_key",
-        agent: "codex",
-        key: "sk-good",
-      });
-      const bindings = await db.run((q) => listAgentBindingsSteps(q, "acme", id));
-      expect(bindings.map((binding) => binding.runnerId)).toEqual(["R1"]);
-      await seed(db, (q) =>
-        q.orm
-          .update(q.t.agentAccount)
-          .set({ auth: "subscription" })
-          .where(eq(q.t.agentAccount.id, id)),
-      );
+      checked.setOffline(false);
+      expect(await saved()).toEqual([]);
+      for (const provider of ["north", "openai"])
+        expect(await put(provider, "sk-good")).toEqual({ status: 200, body: { ok: true } });
+      expect(checked.checks.at(-1)).toEqual({ provider: "openai", key: "sk-good" });
+      const first = await saved();
+      expect(first.map((row) => `${row.agent} ${row.provider} ${row.label}`).sort()).toEqual([
+        "claude north North",
+        "codex north North 2",
+        "codex openai OpenAI",
+      ]);
+      for (const { agent, id } of first) {
+        expect(await accountAuth(db, id)).toBe("api_key");
+        expect(await key(id)).toEqual({ kind: "api_key", agent, key: "sk-good" });
+        const bindings = await db.run((q) => listAgentBindingsSteps(q, "acme", id));
+        expect(bindings.map((binding) => binding.runnerId)).toEqual(["R1"]);
+      }
+
+      installed = agents;
+      const share = () =>
+        shareProviderKeys({ store: db, secretsDir, inferenceProviders, agents: () => installed });
+      await share();
+      await share();
+      const shared = await saved();
+      expect(shared.map((row) => `${row.agent} ${row.provider}`).sort()).toEqual([
+        "claude north",
+        "codex north",
+        "codex openai",
+        "opencode north",
+        "opencode openai",
+      ]);
+      expect((await put("north", "sk-new")).status).toBe(200);
+      expect((await saved()).map(({ id }) => id)).toEqual(shared.map(({ id }) => id));
+      for (const { id, provider } of shared)
+        expect((await key(id)).key).toBe(provider === "north" ? "sk-new" : "sk-good");
+
       const listed = await send("GET", "");
-      expect(await accountAuth(db, id)).toBe("api_key");
-      expect(JSON.stringify(listed.body)).not.toContain("sk-good");
-      expect((listed.body.accounts as Record<string, unknown>[])[0]).toMatchObject({
-        id,
-        auth: "api_key",
-        usage: { limits: [], observedAt: NOW, unavailable: "Billed per use" },
-      });
+      expect(JSON.stringify(listed.body)).not.toContain("sk-");
+      expect(listed.body.accounts).toMatchObject([{ id: plan.id, agent: "codex" }]);
+      expect(listed.body.providers).toMatchObject([
+        { name: "anthropic", saved: false },
+        { name: "openai", saved: true, agents: ["Codex", "OpenCode"] },
+        { name: "north", saved: true, agents: ["Claude", "Codex", "OpenCode"] },
+        { name: "south", saved: false },
+      ]);
+
+      const states = async () => {
+        const { providers } = (await send("GET", "")).body;
+        return (providers as { name: string; state: string }[]).map((row) => row.state);
+      };
+      const fail = async (provider: string, observed: object) => {
+        const { id } = shared.find((row) => row.provider === provider)!;
+        const [binding] = await db.run((q) => listAgentBindingsSteps(q, "acme", id));
+        await db.run((q) =>
+          recordAccountObservationSteps(q, {
+            ...{ bindingId: binding!.id, source: "result", sourceId: `cmd-${provider}` },
+            ...{ observedAt: NOW, now: NOW },
+            ...observed,
+          } as Parameters<typeof recordAccountObservationSteps>[1]),
+        );
+      };
+      expect(await states()).toEqual(["missing", "ready", "ready", "missing"]);
+      await fail("openai", { state: "exhausted", resetsAt: null });
+      await fail("north", { state: "auth_required" });
+      expect(await states()).toEqual(["missing", "used-up", "refused", "missing"]);
+      for (const provider of ["north", "openai"])
+        expect((await put(provider, "sk-good")).status).toBe(200);
+      expect(await states()).toEqual(["missing", "ready", "ready", "missing"]);
+      expect((await send("PUT", "/order", { agent: "codex", ids: [plan.id] })).status).toBe(200);
       let reads = 0;
       await createAccountUsage({
         store: db,
@@ -716,13 +699,112 @@ describePglite((connect) => {
         }),
       }).tick();
       expect(reads).toBe(0);
-      expect((await send("DELETE", `/${id}/credential`)).status).toBe(200);
-      expect(
-        ((await send("GET", "")).body.accounts as Record<string, unknown>[])[0]?.credential,
-      ).toBeNull();
-      expect((await send("PUT", `/${id}/api-key`, { key: "sk-good" })).status).toBe(200);
-      expect((await send("DELETE", `/${id}`)).status).toBe(200);
-      expect((await db.run((q) => readAgentCredentialSteps(q, secretsDir, id)))?.blob).toBeNull();
+      expect((await send("DELETE", "/provider-keys/north")).status).toBe(200);
+      for (const { id } of shared.filter((row) => row.provider === "north"))
+        expect(await key(id)).toBeNull();
+      expect((await saved()).map((row) => row.provider)).toEqual(["openai", "openai"]);
+    } finally {
+      rmSync(secretsDir, { recursive: true, force: true });
+      await handle.close();
+    }
+  });
+
+  test("a key from before providers is never used, stays saved and can be removed", async () => {
+    const handle = await connect();
+    const { db } = handle;
+    const secretsDir = mkdtempSync(join(tmpdir(), "old-key-"));
+    try {
+      await withoutForeignKeys(db);
+      await seed(db, (q) =>
+        q.orm.insert(q.t.workspace).values({ id: "acme", name: "acme", createdAt: NOW }),
+      );
+      await seed(db, (q) =>
+        q.orm.insert(q.t.workspaceMember).values({
+          workspaceId: "acme",
+          userId: "ada",
+          role: "admin",
+          source: "manual",
+          active: 1,
+          checkedAt: NOW,
+        }),
+      );
+      const old = async (ownerUserId: string | null, signInMethod: string | null) => {
+        const { id } = await db.transaction((q) =>
+          createAgentAccountSteps(q, {
+            workspaceId: "acme",
+            ownerUserId: "ada",
+            agent: "codex",
+            label: `Old ${ownerUserId} ${signInMethod}`,
+            now: NOW,
+          }),
+        );
+        await seed(db, (q) =>
+          q.orm
+            .update(q.t.agentAccount)
+            .set({ ownerUserId, auth: "api_key", signInMethod })
+            .where(eq(q.t.agentAccount.id, id)),
+        );
+        await seed(
+          db,
+          (q) =>
+            q.orm.insert(q.t.agentAccountCredential).values({
+              accountId: id,
+              agent: "codex",
+              ciphertext: "",
+              version: 1,
+              updatedAt: NOW,
+            }),
+          sealedCredentialSecret(id, NOW),
+        );
+        return id;
+      };
+      const mine = [await old("ada", "api-key"), await old("ada", null)];
+      const shared = await old(null, "api-key");
+      const agents = ownAgents();
+      const { providers: inferenceProviders } = testInferenceProviders([]);
+      await shareProviderKeys({ store: db, secretsDir, inferenceProviders, agents: () => agents });
+      const api = createAccountManagement({
+        store: db,
+        secretsDir,
+        now: () => NOW,
+        providers: agents,
+        inferenceProviders,
+      });
+      const send = async (method: string, path: string, who = principal) => {
+        const url = `http://localhost/api/runners/agent-accounts${path}`;
+        const response = (await api(new Request(url, { method }), who))!;
+        return {
+          status: response.status,
+          body: (await response.json()) as Record<string, unknown>,
+        };
+      };
+      for (const provider of [undefined, "openai", "north"])
+        for (const workspace of [false, true])
+          expect(
+            await db.run((q) =>
+              ownerHasSignedInAgentAccountSteps(
+                q,
+                { workspaceId: "acme", ownerUserId: "ada", types: {}, workspace },
+                { agent: "codex", ...(provider ? { provider } : {}) },
+              ),
+            ),
+          ).toBe(false);
+      const { accounts } = (await send("GET", "")).body as {
+        accounts: Record<string, unknown>[];
+      };
+      expect(accounts.map(({ id, oldKey }) => ({ id, oldKey }))).toEqual(
+        mine.map((id) => ({ id, oldKey: true })),
+      );
+      expect((await send("GET", "/payer")).body.oldKeys).toMatchObject([{ id: shared }]);
+      const member = { ...principal, userId: "bea", role: "member" as const };
+      for (const id of [...mine, shared])
+        expect((await send("DELETE", `/${id}`, member)).status).toBe(403);
+      for (const id of [...mine, shared]) expect((await send("DELETE", `/${id}`)).status).toBe(200);
+      expect((await send("GET", "")).body.accounts).toEqual([]);
+      for (const ownerUserId of ["ada", null])
+        expect(
+          await db.run((q) => oldKeyAccountsSteps(q, { workspaceId: "acme", ownerUserId })),
+        ).toEqual([]);
     } finally {
       rmSync(secretsDir, { recursive: true, force: true });
       await handle.close();

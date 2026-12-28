@@ -54,6 +54,7 @@ export type AcpAgentDeps = {
   postUpdate?: PostUpdateHook;
   profiles?: () => Promise<AgentProfiles>;
   checkReviewer?: () => Promise<void>;
+  requestedThrough?: (profile: AgentProfile | undefined) => string | undefined;
   onCandidate?: (identity: AgentIdentity) => void | Promise<void>;
   home?: string;
   launch: AgentLaunch;
@@ -171,11 +172,13 @@ export function createAcpReviewer(deps: AcpAgentDeps): Reviewer {
           ...(result.tokens === undefined ? {} : { tokens: result.tokens }),
         };
       };
+      const requestedThrough = deps.requestedThrough?.(launchProfiles?.reviewer);
       const first = await turn(prompt);
       const parsed = parseReviewFindings(first.text);
       if (parsed.ok)
         return {
           ...first.identity,
+          ...(requestedThrough ? { requestedThrough } : {}),
           findings: parsed.findings,
           ...(first.tokens === undefined ? {} : { tokens: first.tokens }),
         };
@@ -190,6 +193,7 @@ export function createAcpReviewer(deps: AcpAgentDeps): Reviewer {
           : (first.tokens ?? 0) + (second.tokens ?? 0);
       return {
         ...second.identity,
+        ...(requestedThrough ? { requestedThrough } : {}),
         findings: parseFindings(second.text),
         ...(tokens === undefined ? {} : { tokens }),
       };
@@ -203,6 +207,7 @@ export function createReviewCommandReviewer(deps: AcpAgentDeps): Reviewer {
     async review(request): Promise<ReviewResult> {
       await deps.checkReviewer?.();
       const profiles = await deps.profiles?.();
+      const requestedThrough = deps.requestedThrough?.(profiles?.reviewer);
       const reviewBrief = reviewBriefWithDecisions(deps.brief, deps.decisions);
       const prompt = [
         `Review ${request.base}..${request.head} with the agent's review command.`,
@@ -267,6 +272,7 @@ export function createReviewCommandReviewer(deps: AcpAgentDeps): Reviewer {
       if (!result.identity) throw new Error("Reviewer did not report a concrete session model");
       return {
         ...result.identity,
+        ...(requestedThrough ? { requestedThrough } : {}),
         findings: parseFindings(text),
         ...(result.tokens === undefined ? {} : { tokens: result.tokens }),
       };

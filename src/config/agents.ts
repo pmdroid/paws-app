@@ -1,3 +1,4 @@
+import { sameModel } from "../core";
 import { journal } from "../journal";
 import { RunnerAgentIdSchema } from "../runner-protocol";
 import { z } from "zod";
@@ -6,6 +7,8 @@ import type { EnvSource } from "./env";
 
 export type AgentProfile = {
   agent: ImplementerName;
+  // Invariant: Without it the agent uses its own sign-in, and with it only this provider's key.
+  provider?: string;
   model: string | null;
   effort?: string;
 };
@@ -13,6 +16,10 @@ export type AgentProfiles = {
   implementer: AgentProfile;
   reviewer: AgentProfile;
 };
+export function defaultAgentProfile(role: "implementer" | "reviewer"): AgentProfile {
+  return { agent: role === "reviewer" ? "codex" : "claude", model: null };
+}
+
 export type AgentPresets = Record<string, AgentProfiles>;
 
 const modelSchema = z
@@ -29,6 +36,11 @@ const modelSchema = z
 export const agentProfileSchema = z
   .strictObject({
     agent: RunnerAgentIdSchema,
+    provider: z
+      .string()
+      .max(64)
+      .regex(/^[a-z][a-z0-9-]*$/)
+      .optional(),
     model: modelSchema.nullable().default(null),
     effort: z
       .string()
@@ -109,17 +121,18 @@ const REVIEW_PATHS: Partial<Record<ImplementerName, "review command" | "ACP revi
 
 export const reviewPath = (agent: ImplementerName) => REVIEW_PATHS[agent];
 
+export function sharesModel(a: AgentProfile, b: AgentProfile) {
+  // Why: Without a name, each agent uses its own default, so only the same agent shares it.
+  if (a.model === null || b.model === null) return a.agent === b.agent && a.model === b.model;
+  return sameModel(a.model, b.model);
+}
+
 export function profilesProblem({
   implementer,
   reviewer,
 }: Partial<AgentProfiles>): string | undefined {
   if (reviewer && REVIEW_PATHS[reviewer.agent] === undefined)
     return `Paws has no review path for ${reviewer.agent}; choose another reviewer`;
-  if (
-    implementer &&
-    reviewer &&
-    implementer.agent === reviewer.agent &&
-    implementer.model === reviewer.model
-  )
-    return "Implementer and reviewer must use different agents or different models";
+  if (implementer && reviewer && sharesModel(implementer, reviewer))
+    return "Implementer and reviewer must use different models";
 }

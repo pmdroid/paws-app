@@ -62,7 +62,7 @@ export function createAccountUsage(options: {
   function resolve(account: Account, files: Files) {
     const provider = providerFor(account.agent);
     if (!provider || (provider.definition && provider.definition.name !== account.agent)) return;
-    const methods = provider.signIns.filter((m) => m.billing === "subscription");
+    const methods = provider.signIns;
     const id = account.signInMethod ?? legacySignInMethod(account.agent, files);
     if (id === undefined && methods.length !== 1) return;
     const method = methods.find((m) => id === undefined || m.id === id);

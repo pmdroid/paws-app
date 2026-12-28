@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
-import { modelsDevPricesSteps } from "../src/db";
-import { createModelPrices, modelsDevPrices } from "../src/model-prices";
+import { FakeClock } from "../src/core";
+import { inferenceModelSteps, JobLoop, modelsDevPricesSteps } from "../src/db";
+import { createModelPrices, modelsDevPrices, registerModelPrices } from "../src/model-prices";
+import type { InferenceModel, InferenceProvider } from "../src/plugins";
 import { startDashboardFixture } from "./dashboard-fixture";
 import { createCodexProvider, createOpencodeProvider } from "./plugin-sources";
-import { seed } from "./pglite-fixtures";
+import { fakeInferenceProvider } from "../src/plugins";
+import { describePglite, seed } from "./pglite-fixtures";
 
 const document = {
   openai: {
@@ -32,7 +35,7 @@ test("models.dev prices only the exact model each agent plugin names", () => {
     { agent: "opencode", model: "anthropic/claude-sonnet-9" },
     { agent: "opencode", model: "claude-sonnet-9" },
     { agent: "opencode", model: "constructor/toString" },
-    { agent: "grok", model: "shared-model" },
+    { agent: "gone-agent", model: "shared-model" },
   ];
   expect(modelsDevPrices(document, agents(), seen)).toEqual([
     {
@@ -175,6 +178,158 @@ test("cost reads estimate unreported turns from models.dev and stay unknown when
   } finally {
     await fixture.close();
   }
+});
+
+function provider(name: string, models: InferenceProvider["models"]) {
+  return { definition: { ...fakeInferenceProvider().definition, name }, models };
+}
+
+const offer = (id: string, price: InferenceModel["price"]): InferenceModel => ({
+  id,
+  label: `Label of ${id}`,
+  contextTokens: 200_000,
+  tools: true,
+  protocols: ["openai-responses", "openai-chat"],
+  price,
+});
+
+const unreachable = () => Promise.reject(new Error("models.dev is unreachable"));
+
+describePglite((connect) => {
+  test("every start and refresh reads each provider's models, and one that failed keeps its last list", async () => {
+    const { db, close } = await connect();
+    let at = 1_000;
+    const answers: Record<string, InferenceProvider["models"]> = {
+      first: async () => [
+        offer("maker/large", { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }),
+        offer("maker/free", { input: 0, output: 0 }),
+        offer("maker/open", null),
+      ],
+      second: async () => [offer("maker/large", { input: 6, output: 30 })],
+    };
+    const providers = ["first", "second"].map((name) =>
+      provider(name, (signal) => answers[name]!(signal)),
+    );
+    const options = {
+      agents,
+      providers,
+      providerLimitMs: 50,
+      fetch: unreachable,
+      now: () => at,
+    };
+    const start = async () => {
+      const jobs = new JobLoop(db, new FakeClock(at));
+      await registerModelPrices(db, jobs, options);
+      await jobs.tick();
+    };
+    const read = (name: string, model: string) =>
+      db.run((q) => inferenceModelSteps(q, name, model));
+
+    await start();
+    expect(await read("first", "maker/large")).toEqual({
+      provider: "first",
+      model: "maker/large",
+      label: "Label of maker/large",
+      contextTokens: 200_000,
+      tools: true,
+      protocols: ["openai-responses", "openai-chat"],
+      inputMicros: 3_000_000,
+      cachedReadMicros: 300_000,
+      cachedWriteMicros: 3_750_000,
+      outputMicros: 15_000_000,
+      listed: true,
+      fetchedAt: 1_000,
+    });
+    expect(await read("first", "maker/free")).toMatchObject({ inputMicros: 0, outputMicros: 0 });
+    expect(await read("first", "maker/open")).toMatchObject({ inputMicros: null, listed: true });
+    expect(await read("second", "maker/large")).toMatchObject({
+      inputMicros: 6_000_000,
+      cachedReadMicros: null,
+    });
+    expect(await read("second", "maker/free")).toBeUndefined();
+
+    answers.first = async () => [offer("maker/large", { input: 4, output: 16 })];
+    at = 2_000;
+    await start();
+    expect(await read("first", "maker/large")).toMatchObject({
+      inputMicros: 4_000_000,
+      cachedReadMicros: null,
+      listed: true,
+      fetchedAt: 2_000,
+    });
+    expect(await read("first", "maker/free")).toMatchObject({
+      inputMicros: 0,
+      listed: false,
+      fetchedAt: 1_000,
+    });
+
+    const prices = createModelPrices(db, options);
+    const failures: InferenceProvider["models"][] = [
+      () => Promise.reject(new Error("The provider is unreachable.")),
+      () => {
+        throw new Error("The provider is broken.");
+      },
+      async () => [],
+      () => new Promise(() => undefined),
+    ];
+    const last = await read("first", "maker/large");
+    for (const [index, failure] of failures.entries()) {
+      answers.first = failure;
+      answers.second = async () => [offer("maker/large", { input: index, output: index })];
+      at += 1;
+      await prices.refresh();
+      expect(await read("first", "maker/large")).toEqual(last);
+      expect(await read("second", "maker/large")).toMatchObject({
+        inputMicros: index * 1_000_000,
+        fetchedAt: at,
+      });
+    }
+
+    answers.first = async () => [offer("maker/free", { input: 0, output: 0 })];
+    await prices.refresh();
+    expect(await read("first", "maker/large")).toEqual({ ...last!, listed: false });
+    expect(await read("first", "maker/free")).toMatchObject({ listed: true, fetchedAt: at });
+    await close();
+  });
+});
+
+describePglite((connect) => {
+  test("a provider whose first list failed is asked again within minutes, one with a list isn't", async () => {
+    const { db, close } = await connect();
+    const clock = new FakeClock(1_000);
+    let up = false;
+    let asked = 0;
+    const jobs = new JobLoop(db, clock);
+    await registerModelPrices(db, jobs, {
+      agents,
+      providers: [
+        provider("late", async () => {
+          asked += 1;
+          if (!up) throw new Error("The provider is unreachable.");
+          return [offer("maker/large", null)];
+        }),
+      ],
+      fetch: unreachable,
+      now: () => clock.now(),
+    });
+    const after = async (minutes: number) => {
+      clock.advance(minutes * 60_000);
+      await jobs.tick();
+      return asked;
+    };
+    await jobs.tick();
+    expect(asked).toBe(1);
+    expect(await after(4)).toBe(1);
+    expect(await after(1)).toBe(2);
+    up = true;
+    expect(await after(5)).toBe(3);
+    expect(await db.run((q) => inferenceModelSteps(q, "late", "maker/large"))).toBeDefined();
+    up = false;
+    expect(await after(6 * 60 - 1)).toBe(3);
+    expect(await after(1)).toBe(4);
+    expect(await after(5)).toBe(4);
+    await close();
+  });
 });
 
 test("the price settings are gone", async () => {

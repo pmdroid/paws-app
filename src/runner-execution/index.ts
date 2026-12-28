@@ -1,4 +1,4 @@
-export { openCodeCredentials, runnerCredentialProfile } from "./credential-profiles";
+export { runnerCredentialProfile } from "./credential-profiles";
 export { listExecutionProcesses, startTime } from "./processes";
 export { ExecutionIdSchema, RunnerJobSchema, type RunnerJob } from "./jobs";
 export {
@@ -35,7 +35,7 @@ export {
 } from "./skills";
 export {
   RUNNER_ACCOUNT_HOMES,
-  OPENCODE_EXECUTION_PREFIX,
+  executionPrefix,
   ISSUE_VM_MARKER,
   RunnerAccountHomeError,
   markRunnerAccountSignedIn,
@@ -45,7 +45,7 @@ export {
   publishRunnerAccountHome,
   runnerAccountBindings,
   runnerAccountCache,
-  codexAccountTurn,
+  agentAccountTurn,
   runnerAccountHome,
   runnerSignInsLeft,
   onTmpfs,

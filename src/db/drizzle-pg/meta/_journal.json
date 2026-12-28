@@ -1576,6 +1576,20 @@
       "when": 1798444609853,
       "tag": "0224_agent-lists",
       "breakpoints": true
+    },
+    {
+      "idx": 225,
+      "version": "7",
+      "when": 1798459460994,
+      "tag": "0225_add_inference_models",
+      "breakpoints": true
+    },
+    {
+      "idx": 226,
+      "version": "7",
+      "when": 1798464779937,
+      "tag": "0226_add_setup_hold_provider",
+      "breakpoints": true
     }
   ]
 }

@@ -69,7 +69,7 @@ export function* getRunProfileSteps(q: Q, runId: string): Steps<unknown | null> 
   return row?.snapshot ?? null;
 }
 
-export function* itemAllowsGoogleAiPlanSteps(q: Q, itemId: string): Steps<boolean | null> {
+export function* itemRunProfileSteps(q: Q, itemId: string): Steps<unknown | null> {
   const { workItem, runProfile } = q.t;
   const row = yield* q.one(
     q.orm
@@ -78,11 +78,5 @@ export function* itemAllowsGoogleAiPlanSteps(q: Q, itemId: string): Steps<boolea
       .innerJoin(runProfile, eq(runProfile.runId, workItem.currentRunId))
       .where(eq(workItem.id, itemId)),
   );
-  if (!row) return null;
-  const config = (
-    row.snapshot as {
-      repositoryConfig?: { kind?: string; agents?: { google_ai_plan?: boolean } };
-    }
-  ).repositoryConfig;
-  return config?.kind !== "unavailable" && config?.agents?.google_ai_plan !== false;
+  return row?.snapshot ?? null;
 }

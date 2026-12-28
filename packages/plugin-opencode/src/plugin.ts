@@ -1,7 +1,6 @@
 import {
   PLUGIN_API_VERSION,
-  defineApiKeySignIn,
-  type AgentApiKeySignIn,
+  pluginSettings,
   type AgentProvider,
   type AgentDeviceSignIn,
   type AgentBrowserSignIn,
@@ -9,7 +8,17 @@ import {
 } from "../../../src/plugins/api";
 import { z } from "zod";
 import { opencodeUsage } from "./usage";
-import { googlePlan, createGoogleAiPlanProvider } from "./google-ai-plan";
+import { GOOGLE_AI_PLAN_SETTING, googlePlan, createGoogleAiPlanProvider } from "./google-ai-plan";
+import { OPENCODE_CREDENTIAL_FILE as PATH } from "./sign-in-files";
+
+const settingsForm = z.strictObject({
+  [GOOGLE_AI_PLAN_SETTING]: z.boolean().default(true).meta({
+    title: "Use a Google AI plan",
+    description:
+      "Work may run on accounts signed in with a Google AI plan. Google logs prompts, code and responses there.",
+    repoOverride: true,
+  }),
+});
 
 const metadata = z.object({
   server: z.string(),
@@ -25,7 +34,6 @@ export type OpencodeTokens = {
   metadata: z.infer<typeof metadata>;
 };
 const CLIENT = "opencode-cli";
-const PATH = ".paws/opencode-credential.json";
 const granted = z.object({
   access_token: z.string().min(1),
   refresh_token: z.string().min(1),
@@ -42,11 +50,10 @@ const stored = z.object({
 export function createOpencodeProvider(
   server = "https://opencode.ai/console",
   now = Date.now,
-  request?: (url: string, init?: RequestInit) => Promise<Response>,
   google = createGoogleAiPlanProvider({}, now),
   usageOrigin?: string,
 ): AgentProvider & {
-  signIns: readonly [AgentDeviceSignIn, AgentBrowserSignIn, AgentApiKeySignIn];
+  signIns: readonly [AgentDeviceSignIn, AgentBrowserSignIn];
 } {
   async function post(path: string, body: Record<string, string | boolean>) {
     return fetch(`${server}/${path}`, {
@@ -115,7 +122,6 @@ export function createOpencodeProvider(
   const signIn: AgentDeviceSignIn = {
     kind: "device",
     id: "device",
-    billing: "subscription",
     runnerFiles({ files }) {
       if (files.length !== 1 || files[0]?.path !== PATH)
         throw new Error("Unsupported central credential");
@@ -191,6 +197,7 @@ export function createOpencodeProvider(
       apiVersion: PLUGIN_API_VERSION,
       implementationVersion: "1.0.0",
       needs: [],
+      settings: pluginSettings({ schemaVersion: 1, scope: "workspace", values: settingsForm }),
     },
     label: "OpenCode",
     runnerIntegrationId: "opencode",
@@ -203,16 +210,8 @@ export function createOpencodeProvider(
         ? { provider: model.slice(0, slash), model: model.slice(slash + 1) }
         : null;
     },
-    signIns: [
-      signIn,
-      googlePlan(google),
-      defineApiKeySignIn(
-        "OpenRouter",
-        "https://openrouter.ai/api/v1/key",
-        (key) => ({ Authorization: `Bearer ${key}` }),
-        request,
-      ),
-    ],
-    defaultSignIn: { subscription: "device", api_key: "api-key" },
+    signIns: [signIn, googlePlan(google)],
+    defaultSignIn: { subscription: "device" },
+    inference: { protocols: ["openai-chat", "openai-responses", "anthropic-messages"] },
   };
 }

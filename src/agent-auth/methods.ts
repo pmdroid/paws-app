@@ -1,24 +1,25 @@
+import { isSupportedAgent } from "../core";
 import { z } from "zod";
-import { agentCredentialAuth, GOOGLE_AI_PLAN_FILE, readAgentCredentialSteps } from "../credentials";
+import { agentCredentialAuth, readAgentCredentialSteps } from "../credentials";
 import {
   accountsWithoutMethodSteps,
   agentAccountSignInMethodSteps,
+  OLD_KEY_METHOD,
   setAgentAccountAuthSteps,
   setAgentAccountSignInMethodSteps,
   type Db,
 } from "../db";
-import type { AgentProvider } from "../plugins";
-import { legacyAgent, RUNNER_AGENT_CREDENTIAL_FILES } from "../runner-protocol";
+import { agentRunner, signInFiles, type AgentProvider } from "../plugins";
 
 const Paths = z.array(z.object({ path: z.string() })).min(1);
 
-export function googlePlan(providers: readonly AgentProvider[]) {
-  for (const provider of providers) {
-    const method = provider.signIns.find((m) => m.id === "google-ai-plan");
-    if (method?.kind === "browser" && method.billing === "subscription")
-      return { agent: provider.definition.name, method };
-  }
-  return undefined;
+export function browserSignIns(providers: readonly AgentProvider[]) {
+  return new Map(
+    providers.flatMap(({ definition, signIns }) => {
+      const method = signIns.find((m) => m.kind === "browser");
+      return method ? [[definition.name, method] as const] : [];
+    }),
+  );
 }
 
 /* Invariant: Credentials stored before sign-in methods had names. The names are stored too, so they never change, and they don't depend on an installed plugin. */
@@ -26,14 +27,13 @@ const SUBSCRIPTIONS: Readonly<Record<string, string>> = {
   ".claude/paws-oauth.json": "setup-token",
   ".codex/auth.json": "device",
   ".paws/opencode-credential.json": "device",
-  [GOOGLE_AI_PLAN_FILE]: "google-ai-plan",
 };
 
 export function legacySignInMethod(agent: string, files: { path: string }[]) {
   const path = files[0]?.path;
-  if (agent === "grok" || files.length !== 1 || !path || !legacyAgent(agent)) return undefined;
-  if (!RUNNER_AGENT_CREDENTIAL_FILES[agent].includes(path)) return undefined;
-  return agentCredentialAuth(files) === "api_key" ? "api-key" : SUBSCRIPTIONS[path];
+  const side = agentRunner(agent);
+  if (files.length !== 1 || !path || !side || !signInFiles(side).includes(path)) return undefined;
+  return SUBSCRIPTIONS[path];
 }
 
 export async function backfillAgentSignIns(
@@ -43,12 +43,6 @@ export async function backfillAgentSignIns(
 ) {
   for (const row of await store.run(accountsWithoutMethodSteps)) {
     const { id, agent } = row;
-    let provider: AgentProvider;
-    try {
-      provider = resolve(agent);
-    } catch {
-      continue;
-    }
     await store.transaction(function* (q) {
       let files: { path: string }[];
       try {
@@ -62,9 +56,21 @@ export async function backfillAgentSignIns(
       if ((yield* agentAccountSignInMethodSteps(q, id)) !== null) return;
       const auth = agentCredentialAuth(files);
       if ((row.auth && row.auth !== auth) || (!row.owner && auth !== "api_key")) return;
+      // Why: Nothing uses a key from before providers, and it must never count as a plan sign-in. That needs no running plugin.
+      if (auth === "api_key") {
+        yield* setAgentAccountAuthSteps(q, id, auth);
+        yield* setAgentAccountSignInMethodSteps(q, id, OLD_KEY_METHOD);
+        return;
+      }
+      let provider: AgentProvider;
+      try {
+        provider = resolve(agent);
+      } catch {
+        return;
+      }
       // Why: A provider's current default may differ from the method that wrote an older credential.
-      const candidates = provider.signIns.filter((m) => m.billing === auth);
-      const signInMethod = legacyAgent(agent)
+      const candidates = provider.signIns;
+      const signInMethod = isSupportedAgent(agent)
         ? legacySignInMethod(agent, files)
         : candidates.length === 1
           ? candidates[0]?.id

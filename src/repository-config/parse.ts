@@ -152,7 +152,6 @@ const agentsSchema = z
     reviewer: agentProfileSchema.optional(),
     presets: agentPresetsSchema.optional(),
     routing: routingSchema.optional(),
-    google_ai_plan: z.boolean().optional(),
   })
   .superRefine(({ presets, routing, ...profiles }, context) => {
     const problem = profilesProblem(profiles);
@@ -168,6 +167,12 @@ const agentsSchema = z
   });
 
 const validate = new Ajv2020({ allErrors: true, strict: true }).compile<ConfigDocument>(schema);
+
+/* Security: Ignoring the old key would let Google log the code of a repository that said no. */
+function hasOldGoogleAiPlan(value: unknown) {
+  const agents = (value as { agents?: unknown } | null)?.agents;
+  return !!agents && typeof agents === "object" && "google_ai_plan" in agents;
+}
 
 export function parseRepositoryConfig(
   text: string,
@@ -186,6 +191,10 @@ export function parseRepositoryConfig(
   if (value && typeof value === "object" && "pipeline" in value)
     return invalidRepositoryConfig(
       "replace pipeline with items in .agents/closeout.yaml, one for each plugin check.",
+    );
+  if (hasOldGoogleAiPlan(value))
+    return invalidRepositoryConfig(
+      "replace agents.google_ai_plan with plugins.agent-provider:opencode.googleAiPlan.",
     );
   if (scope === "probes") {
     if (!value || typeof value !== "object" || !("probes" in value))

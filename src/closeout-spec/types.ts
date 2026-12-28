@@ -381,6 +381,8 @@ export type ReviewProducer = {
   session: string;
   model: string;
   provider: string;
+  // Why: The name of the service that was asked for the model. Unset when the agent asked its maker.
+  requestedThrough?: string;
 };
 
 export type CommandExec = {

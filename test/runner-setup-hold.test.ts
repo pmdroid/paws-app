@@ -265,8 +265,8 @@ async function holdFixture(starterRunner: StarterRunner) {
           }),
         }
       : {}),
-    eligibleRunner: async (itemId, agent, at) =>
-      db.run((q) => itemOwnerEligibleRunnerSteps(q, { itemId, agent, now: at })),
+    eligibleRunner: async (itemId, use, at) =>
+      db.run((q) => itemOwnerEligibleRunnerSteps(q, { itemId, ...use, now: at })),
     launch() {
       return { command: "/forbidden-local-agent", args: [] };
     },
@@ -366,7 +366,7 @@ test("a starter without a runner gets one thought and a quiet hold that takes no
       notifiedAt: expect.any(Number),
     });
     expect(await fixture.thoughts(), detail).toEqual([
-      "You haven't signed in a Claude account in Paws yet. Add one in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
+      "You haven't signed in a Claude account with a subscription in Paws yet. Add one in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
     ]);
     expect(
       await rows(
@@ -420,7 +420,7 @@ test("a starter with a disabled account hears that they need to sign in", async 
       agent: "claude",
     });
     expect(await fixture.thoughts()).toEqual([
-      "You haven't signed in a Claude account in Paws yet. Add one in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
+      "You haven't signed in a Claude account with a subscription in Paws yet. Add one in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
     ]);
   } finally {
     await fixture.close();
@@ -439,7 +439,7 @@ test("a reviewer preflight on a runner whose reviewer agent is signed out holds 
     });
     expect(await rows(db, sql`SELECT 1 FROM question WHERE item_id=${itemId}`)).toEqual([]);
     expect(await fixture.thoughts()).toEqual([
-      "You haven't signed in a Codex account in Paws yet. Add one in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
+      "You haven't signed in a Codex account with a subscription in Paws yet. Add one in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
     ]);
   } finally {
     await fixture.close();
@@ -558,7 +558,7 @@ test("re-enabling an account resumes the held item in the same run and session",
       await rows(db, sql`SELECT CAST(count(*) AS integer) AS n FROM run WHERE item_id=${itemId}`),
     ).toEqual([{ n: 1 }]);
     expect((await fixture.thoughts()).slice(0, 2)).toEqual([
-      "You haven't signed in a Claude account in Paws yet. Add one in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
+      "You haven't signed in a Claude account with a subscription in Paws yet. Add one in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
       "Starting ENG-1 on member-vm.",
     ]);
     expect((await fixture.thoughts()).filter((body) => body.startsWith("Starting "))).toHaveLength(

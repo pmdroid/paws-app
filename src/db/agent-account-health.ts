@@ -4,12 +4,11 @@ import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { agentAuthProblemSteps } from "./agent-auth";
 import { isWorkspaceKeySteps, recordWorkspaceKeyFailureSteps } from "./workspace-key-health";
 import { and, count, eq, gt, gte, inArray, isNull, or, sql } from "drizzle-orm";
-import { JOB_KIND } from "../core";
+import { JOB_KIND, type SupportedAgent } from "../core";
 import { emitJobReady } from "./jobs";
 import { jsonField } from "./json-text";
-import type { RunnerCodingAgent } from "../runner-protocol";
 import { agentCredentialCiphertextSteps } from "./agent-account-credentials";
-import { type Q, type Db } from "./db";
+import type { Db, Q, Steps } from "./db";
 
 export type AccountHealthKind = "quota" | "auth" | "provider" | "model" | "runner";
 export type AccountHealthState =
@@ -29,7 +28,7 @@ export type AccountHealth = {
   scopeId: string;
   model: string;
   workspaceId: string;
-  agent: RunnerCodingAgent;
+  agent: SupportedAgent;
   state: AccountHealthState;
   source: AccountHealthSource;
   sourceId: string;
@@ -62,7 +61,6 @@ export type AccountObservationOutcome = "applied" | "stale" | "duplicate" | "rem
 export const ACCOUNT_RECHECK_BASE_MS = 15 * 60_000;
 export const ACCOUNT_RECHECK_MAX_MS = 4 * 60 * 60_000;
 export const ACCOUNT_RESET_SLACK_MS = 60_000;
-const GOOGLE_AI_PLAN_RECHECK_MS = 24 * 60 * 60_000;
 
 export function accountRecheckDelay(scopeId: string, failures: number): number {
   const exponent = Math.min(Math.max(failures, 1) - 1, 16);
@@ -79,7 +77,7 @@ type Binding = {
   id: string;
   workspaceId: string;
   accountId: string;
-  agent: RunnerCodingAgent;
+  agent: SupportedAgent;
   runnerId: string;
   quotaScope: "account" | "unknown";
   signInMethod?: string | null;
@@ -88,18 +86,14 @@ type Binding = {
 };
 
 function policy(q: Q, binding: Pick<Binding, "agent" | "signInMethod" | "auth">) {
-  if (q.signInPolicy)
-    return q.signInPolicy(
-      binding.agent,
-      binding.signInMethod ?? null,
-      binding.auth ?? "subscription",
-    );
-  // Why: Maintenance stores without a catalog still need to respect an existing plan's cooldown.
-  return {
-    renewable: true,
-    quotaRecheckMs:
-      binding.signInMethod === "google-ai-plan" ? GOOGLE_AI_PLAN_RECHECK_MS : undefined,
-  };
+  // Why: Maintenance stores have no catalog of agents.
+  if (!q.signIns) return { renewable: true, quotaRecheckMs: undefined };
+  const { agent, signInMethod: id, auth } = binding;
+  // Why: A key is never renewed, and only its provider knows when it works again.
+  if (auth === "api_key") return undefined;
+  const methods = q.signIns(agent) ?? [];
+  if (id) return methods.find((m) => m.id === id);
+  return methods.length === 1 ? methods[0] : undefined;
 }
 
 function* bindingForSteps(q: Q, bindingId: string) {
@@ -128,8 +122,12 @@ function* bindingForSteps(q: Q, bindingId: string) {
 }
 
 function scopeOf(binding: Omit<Binding, "live">, kind: AccountHealthKind) {
-  if (kind === "provider")
-    return { scope: "provider" as const, scopeId: `${binding.workspaceId}:${binding.agent}` };
+  if (kind === "provider") {
+    // Why: An agent's plan logins and each provider's keys reach different services.
+    const service = binding.auth === "api_key" ? `:${binding.signInMethod}` : "";
+    const scopeId = `${binding.workspaceId}:${binding.agent}${service}`;
+    return { scope: "provider" as const, scopeId };
+  }
   if (kind === "auth" || kind === "runner")
     return { scope: "binding" as const, scopeId: binding.id };
   return binding.quotaScope === "account"
@@ -462,6 +460,31 @@ export async function resumeAccountHealthNow(
   now: number,
 ): Promise<void> {
   await store.run((q) => resumeAccountHealthNowSteps(q, agent, runnerId, now));
+}
+
+/* Why: A member's failed key waits here, and a workspace's key keeps its failure with the key. */
+export function* memberKeyFailureSteps(
+  q: Q,
+  accountId: string,
+  now: number,
+): Steps<"refused" | "used-up" | null> {
+  const { agentAccountHealth: h, agentAccountBinding: b } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ state: h.state })
+      .from(h)
+      .innerJoin(b, eq(b.id, h.bindingId))
+      .where(
+        and(
+          eq(b.accountId, accountId),
+          isNull(b.removedAt),
+          inArray(h.state, ["auth_required", "exhausted"]),
+          or(isNull(h.nextCheckAt), gt(h.nextCheckAt, now)),
+        ),
+      ),
+  );
+  if (rows.some(({ state }) => state === "auth_required")) return "refused";
+  return rows.length ? "used-up" : null;
 }
 
 export function* unsupportedModelsSteps(q: Q, workspaceId: string) {

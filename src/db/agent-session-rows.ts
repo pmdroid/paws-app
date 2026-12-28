@@ -185,7 +185,7 @@ export type AgentSessionSeal = {
 
 export function* sealAgentSessionSnapshotSteps(q: Q, seal: AgentSessionSeal) {
   const s = q.t.agentSessionSnapshot;
-  requireAgentId(q, seal.agent, "active");
+  requireAgentId(q, seal.agent);
   const { runId, generation, ...values } = seal;
   yield* q.exec(
     q.orm

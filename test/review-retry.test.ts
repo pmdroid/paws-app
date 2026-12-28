@@ -45,6 +45,7 @@ function reviewer(outcomes: RunAgentResult[], signal?: AbortSignal, before: AcpE
   const review = createAcpReviewer({
     pawsRoot: "/tmp/unused",
     launch: () => ({}),
+    requestedThrough: () => "North",
     ...(signal ? { signal } : {}),
     async agentRunner(options: RunAgentOptions) {
       runs.push(options.runId);
@@ -65,7 +66,7 @@ function reviewer(outcomes: RunAgentResult[], signal?: AbortSignal, before: AcpE
 test("a review cut short without a Paws cancellation runs once more", async () => {
   const { review, runs } = reviewer([cancelled, finished]);
   const result = await review.review(request);
-  expect(result.findings).toEqual([]);
+  expect(result).toMatchObject({ findings: [], requestedThrough: "North" });
   expect(runs).toHaveLength(2);
   expect(new Set(runs).size).toBe(2);
 });
@@ -188,8 +189,8 @@ test("an OpenCode review starts with its /review command over the base to head r
   expect(runs[0]!.readOnly).toBe(true);
 });
 
-test("a Grok review keeps the Paws review prompt", async () => {
-  const { review, runs } = answering(["[]"], undefined, "grok");
+test("a Codex review without a review command keeps the Paws review prompt", async () => {
+  const { review, runs } = answering(["[]"], undefined, "codex");
   await review.review(request);
   expect(runs[0]!.prompt).toBe(
     [

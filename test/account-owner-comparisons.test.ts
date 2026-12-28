@@ -33,6 +33,10 @@ const NOT_BILLING: Record<string, { count: number; why: string }> = {
   "db/infra-costs.ts": { count: 1, why: "credit: names in the cost report" },
   "db/item-workspace.ts": { count: 1, why: "credit: the requester's workspace" },
   "db/needs-input.ts": { count: 2, why: "credit: the requester's questions and results" },
+  "db/provider-keys.ts": {
+    count: 2,
+    why: "permission: a member's or the workspace's own saved keys",
+  },
   "db/reads.ts": { count: 1, why: "credit: the requester's name in lists" },
   "db/runner-backend-reads.ts": { count: 1, why: "permission: the runner owner is still a member" },
   "db/runner-eligibility.ts": { count: 1, why: "credit: a member's own usage" },

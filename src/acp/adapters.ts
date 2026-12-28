@@ -1,7 +1,7 @@
 import { assetPath, compiled } from "../assets";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { ImplementerName } from "../config";
+import { agentRunner } from "../plugins";
 
 export type AgentRole = "implementer" | "reviewer";
 
@@ -10,19 +10,7 @@ export interface AdapterCommand {
   args: string[];
 }
 
-export const CLAUDE_AGENT_ACP_BIN = "claude-agent-acp";
-export const CODEX_ACP_BIN = "codex-acp";
-
-export const OPENCODE_ACP_BIN = "opencode";
-
-export const OPENCODE_AGENT_ARGS = ["acp"] as const;
-
 const AUTO_APPROVE = new Set(["--always-approve", "--yolo"]);
-
-const BINS: Record<AgentRole, string> = {
-  implementer: CLAUDE_AGENT_ACP_BIN,
-  reviewer: CODEX_ACP_BIN,
-};
 
 export function pawsPackageRoot(start: string = import.meta.dir): string {
   if (compiled()) return assetPath(".");
@@ -48,40 +36,30 @@ function installedLauncher(root: string, folder: string, agent: string, base: st
     : null;
 }
 
-export function adapterBinPath(
-  role: AgentRole,
-  root: string = pawsPackageRoot(),
-  runnerBase: string = RUNNER_BASE,
-): string {
-  const agent = role === "implementer" ? "claude" : "codex";
-  return (
-    installedLauncher(root, "plugin-bin", agent, runnerBase) ??
-    join(root, "node_modules", ".bin", BINS[role])
-  );
-}
-
 export function providerCliPath(
-  cli: "claude" | "codex",
+  cli: string,
   root: string = pawsPackageRoot(),
   runnerBase: string = RUNNER_BASE,
 ): string {
   return installedLauncher(root, "plugin-review-bin", cli, runnerBase) ?? cli;
 }
 
-/* Invariant: Claude Code, OpenCode, or Codex for the implementer. Codex stays the reviewer. A runner starts only the programs that root installed from the plugins. Elsewhere, Claude and Codex resolve to an absolute `node_modules/.bin` path that Paws itself no longer fills, never to PATH, unless `PAWS_CLAUDE_ACP` / `PAWS_CODEX_ACP` is set. OpenCode falls back to PATH. */
+/* Invariant: A runner starts only the programs that root installed from the plugins. Elsewhere, an agent's program resolves to an absolute `node_modules/.bin` path that Paws itself no longer fills, never to PATH, unless its plugin allows that or names a variable for it. */
 export function resolveAdapter(
-  role: AgentRole,
+  agent: string,
   env: NodeJS.ProcessEnv = process.env,
-  override?: AdapterCommand,
-  root?: string,
-  selected?: ImplementerName,
+  root: string = pawsPackageRoot(),
+  runnerBase: string = RUNNER_BASE,
 ): AdapterCommand {
-  if (selected === "grok") throw new Error("Grok is no longer supported by this runner.");
-  if (override?.command) return { command: override.command, args: override.args ?? [] };
-  const implementer = selected ?? (role === "reviewer" ? "codex" : "claude");
-  if (implementer === "opencode") return resolveOpencodeCommand(root);
-  if (implementer === "codex") return fromPinnedOrEnv(env, "PAWS_CODEX_ACP", "reviewer", root);
-  return fromPinnedOrEnv(env, "PAWS_CLAUDE_ACP", "implementer", root);
+  const side = agentRunner(agent);
+  if (!side) throw new Error(`Paws has no program for the agent ${agent}`);
+  const { bin, path, variable } = side.program;
+  const [command, ...configured] = (variable && env[variable]?.trim().split(/\s+/)) || [];
+  if (command) return { command, args: configured };
+  const args = [...side.access.args];
+  rejectAutoApprove(args);
+  const launcher = installedLauncher(root, "plugin-bin", agent, runnerBase);
+  return { command: launcher ?? (path ? bin : join(root, "node_modules", ".bin", bin)), args };
 }
 
 export function rejectAutoApprove(args: readonly string[]): void {
@@ -91,31 +69,6 @@ export function rejectAutoApprove(args: readonly string[]): void {
       throw new Error("refusing to spawn an agent with --always-approve or --yolo");
     }
   }
-}
-
-export function resolveOpencodeCommand(
-  packageRoot: string = pawsPackageRoot(),
-  runnerBase: string = RUNNER_BASE,
-): AdapterCommand {
-  const args = [...OPENCODE_AGENT_ARGS];
-  rejectAutoApprove(args);
-  const launcher = installedLauncher(packageRoot, "plugin-bin", "opencode", runnerBase);
-  return { command: launcher ?? OPENCODE_ACP_BIN, args };
-}
-
-function fromPinnedOrEnv(
-  env: NodeJS.ProcessEnv,
-  key: string,
-  role: AgentRole,
-  root: string | undefined,
-): AdapterCommand {
-  const configured = env[key];
-  if (configured !== undefined && configured.trim().length > 0) {
-    const parts = configured.trim().split(/\s+/);
-    const command = parts[0];
-    if (command) return { command, args: parts.slice(1) };
-  }
-  return { command: adapterBinPath(role, root), args: [] };
 }
 
 function isPawsPackage(value: unknown): boolean {

@@ -46,6 +46,7 @@ const kinds: Record<string, string> = {
   "event-source": "Event source",
   network: "Network",
   "secrets-provider": "Secrets provider",
+  "inference-provider": "Inference provider",
   "vm-provider": "Cloud VMs",
   "code-host": "Code host",
   "connected-app": "Connected app",

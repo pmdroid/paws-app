@@ -13,6 +13,7 @@ import {
   StoredRunnerResultSchema,
   checkRunnerCommand,
   type RunnerCommand,
+  type RunnerAgentRules,
   type RunnerCommandVerifier,
 } from "./index";
 
@@ -36,9 +37,30 @@ const run: RunnerCommand = {
   prompt: "Preserve rows. 雪",
 };
 
+const RULES = new Map<string, RunnerAgentRules>([
+  [
+    "claude",
+    { protocols: ["anthropic-messages"], fullRoute: false, reviews: true, routedReviews: false },
+  ],
+  [
+    "codex",
+    { protocols: ["openai-responses"], fullRoute: false, reviews: true, routedReviews: true },
+  ],
+  [
+    "opencode",
+    {
+      protocols: ["anthropic-messages", "openai-responses", "openai-chat"],
+      fullRoute: true,
+      reviews: false,
+      routedReviews: false,
+    },
+  ],
+]);
+
 function context(overrides: Partial<RunnerCommandVerifier> = {}): RunnerCommandVerifier {
   const claimed = new Set<string>();
   return {
+    agentRules: (agent) => RULES.get(agent),
     runnerId: common.runnerId,
     workspaceId: common.workspaceId,
     now: 1500,
@@ -56,8 +78,18 @@ function sent(command: RunnerCommand = run) {
   return runnerCommandEnvelope(command);
 }
 
+/* Why: The message itself can carry any agent. What an agent can't do, the runner refuses. */
+function taken(input: unknown): boolean {
+  const parsed = RunnerCommandSchema.safeParse(input);
+  if (!parsed.success) return false;
+  const envelope = { ...sent(parsed.data), credential: { version: 1, files: [] } };
+  return checkRunnerCommand(envelope, context()).ok;
+}
+
 const route = {
-  method: "openrouter",
+  provider: "acme",
+  protocol: "openai-responses",
+  baseUrl: "https://acme.example/v1",
   agent: "codex",
   accountId: "account-ada",
   model: "recursive/flint-v1.1:free",
@@ -96,10 +128,13 @@ test("routed commands require a delivered sign-in and results echo the pin", () 
     expect(runnerAccountEchoed(routed, { account: { ...account, route: changed } })).toBe(false);
 });
 
-test("only fresh Claude and Codex implementation turns and native Codex reviews accept routes", () => {
+test("Claude and Codex take a route only for fresh turns, and OpenCode for any run or review", () => {
   const claude = {
     ...routed,
-    account: { ...account, route: { ...route, agent: "claude" } },
+    account: {
+      ...account,
+      route: { ...route, agent: "claude", protocol: "anthropic-messages" },
+    },
     profile: { agent: "claude", model: route.model },
   } as const;
   const provider = {
@@ -111,67 +146,85 @@ test("only fresh Claude and Codex implementation turns and native Codex reviews 
   const native = { accountId: account.accountId, bindingId: account.bindingId };
   // Invariant: Only another plugin's agent names its provider. Claude, Codex and OpenCode never do.
   const own = { ...routed, account: native };
-  expect(RunnerCommandSchema.safeParse(own).success).toBe(true);
-  expect(RunnerCommandSchema.safeParse({ ...own, provider }).success).toBe(false);
+  expect(taken(own)).toBe(true);
+  expect(taken({ ...own, provider })).toBe(false);
   const sample = { ...own, profile: { agent: "sample-agent", model: null } };
   const launch = { ...provider, providerId: "sample-agent" };
   expect(RunnerCommandSchema.safeParse({ ...sample, provider: launch }).success).toBe(true);
-  for (const command of [claude, routed, routedReview])
-    expect(RunnerCommandSchema.parse(command)).toEqual(command);
+  const openCode = {
+    ...routed,
+    account: { ...account, route: { ...route, agent: "opencode", protocol: "openai-chat" } },
+    profile: { agent: "opencode", model: route.model },
+  } as const;
+  const hook = {
+    id: "shell",
+    event: "stop",
+    matcher: null,
+    command: "true",
+    timeoutSeconds: 1,
+    agents: ["codex"],
+    skill: null,
+  };
+  for (const command of [
+    claude,
+    routed,
+    routedReview,
+    openCode,
+    { ...openCode, hooks: [hook], resumeSessionId: "native" },
+    { ...openCode, type: "review" },
+  ]) {
+    expect(RunnerCommandSchema.parse(command) as unknown).toEqual(command);
+    expect(taken(command)).toBe(true);
+  }
   for (const command of [
     { ...routed, profile: { ...routed.profile, effort: "high" } },
     { ...routed, profile: { ...routed.profile, model: null } },
     { ...routed, profile: { ...routed.profile, model: "other/model:free" } },
     { ...routed, profile: claude.profile },
     { ...routed, account: { ...account, accountId: "other" } },
-    {
-      ...routed,
-      hooks: [
-        {
-          id: "shell",
-          event: "stop",
-          matcher: null,
-          command: "true",
-          timeoutSeconds: 1,
-          agents: ["codex"],
-          skill: null,
-        },
-      ],
-    },
+    { ...routed, hooks: [hook] },
     { ...routed, resumeSessionId: "native" },
     { ...routed, provider },
     { ...routedReview, version: "1.0.0" },
+    { ...openCode, profile: { ...openCode.profile, effort: "high" } },
+    { ...openCode, type: "review", reviewCommand: routedReview.reviewCommand },
     { ...claude, type: "review", reviewCommand: routedReview.reviewCommand },
     { ...routedReview, reviewCommand: undefined },
     { ...common, type: "probe", account, profile: routed.profile },
     { ...common, type: "login_check", account, agent: route.agent },
   ])
-    expect(RunnerCommandSchema.safeParse(command).success).toBe(false);
+    expect(taken(command)).toBe(false);
 });
 
-test("the signed route has one exact free model and no provider settings", () => {
+test("a route names one model and one plain https address", () => {
+  expect(taken(routed)).toBe(true);
   for (const patch of [
     { method: "api-key" },
-    { baseUrl: "https://example.invalid" },
+    { provider: "Acme" },
+    { provider: "acme/other" },
+    { protocol: "openai-chat" },
+    ...[
+      "http://acme.example/v1",
+      "https://someone@acme.example/v1",
+      "https://someone:secret@acme.example/v1",
+      "https://acme.example/v1?to=other",
+      "https://acme.example/v1#other",
+      "https://acme.example/v1/",
+      "https://acme.example/v1 ",
+      "HTTPS://acme.example/v1",
+      "acme.example/v1",
+    ].map((baseUrl) => ({ baseUrl })),
     { revision: 0 },
     { revision: 1.5 },
-    ...[
-      "vendor/paid",
-      "openrouter/free:free",
-      "openrouter/auto:free",
-      "../x:free",
-      "x/y/z:free",
-      "x/y:free:free",
-      'x/y"\n:free',
-    ].map((model) => ({ model })),
+    ...["", "vendor/model name", 'x/y"\n', "m".repeat(201)].map((model) => ({ model })),
   ]) {
     const invalid = { ...route, ...patch };
     expect(
-      RunnerCommandSchema.safeParse({
+      taken({
         ...routed,
         profile: { ...routed.profile, model: invalid.model },
         account: { ...account, route: invalid },
-      }).success,
+      }),
     ).toBe(false);
   }
 });
@@ -502,16 +555,16 @@ test("a review command names a Claude or Codex model and a base other than the c
     profile: { agent: "claude", model: "opus" },
     reviewCommand: { base: "b".repeat(40) },
   };
-  expect(RunnerCommandSchema.safeParse(review).success).toBe(true);
+  expect(taken(review)).toBe(true);
   for (const refused of [
-    { ...review, profile: { agent: "grok", model: "grok-4" } },
+    { ...review, profile: { agent: "opencode", model: "opencode/model" } },
     { ...review, profile: { agent: "claude", model: null } },
     { ...review, reviewCommand: { base: repository.baseSha } },
     { ...review, reviewCommand: { base: "main" } },
     { ...review, reviewCommand: { base: "b".repeat(40), prompt: "Also check docs" } },
     { ...review, type: "run" },
   ])
-    expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
+    expect(taken(refused)).toBe(false);
 });
 
 test("a review command may carry the issue brief and earlier findings", () => {

@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../src/plugins";
 import { expect, test } from "bun:test";
 import {
   commandAgent,
@@ -55,6 +56,7 @@ test.each(Object.entries(commands))(
   (_n, base) => {
     const verify = (value: unknown, installedPrograms: RunnerInstalledAgent[]) =>
       checkRunnerCommand(runnerCommandEnvelope(RunnerCommandSchema.parse(value)), {
+        agentRules: runnerAgentRules,
         runnerId: "runner",
         workspaceId: "acme",
         now: NOW,

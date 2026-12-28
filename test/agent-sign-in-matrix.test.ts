@@ -1,8 +1,9 @@
+import { agentRunner, runnerAgentRules, signInFiles } from "../src/plugins";
 import { ownAgent, ownAgents } from "./plugin-sources";
 import { runnerAgentSignInRefusal, runnerAgentSignIns } from "../src/agent-auth";
-const modes = (agent: string) =>
-  agent === "grok" ? (["central", "api_key"] as const) : runnerAgentSignIns(ownAgent(agent));
-import { SUPPORTED_AGENTS } from "../src/core";
+// Why: Every agent also takes a key, but that belongs to an inference provider and not to the agent.
+const modes = (agent: string) => [...runnerAgentSignIns(ownAgent(agent)), "api_key" as const];
+import { SUPPORTED_AGENTS, type SupportedAgent } from "../src/core";
 import { afterEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
@@ -26,17 +27,13 @@ import {
 } from "../src/runner-execution";
 import { resolveRunnerAccountSteps } from "../src/runner-placement";
 import {
-  RUNNER_AGENT_CREDENTIAL_FILES,
-  RUNNER_CODING_AGENTS,
   RUNNER_MEMORY_ACCOUNT_PROTOCOL,
   RunnerAgentCredentialFilesSchema,
   RunnerCommandSchema,
-  runnerAccountAgentUnsupported,
   runnerCommandAccount,
   runnerCommandEnvelope,
   checkRunnerCommand,
   type RunnerAgentSignIn,
-  type RunnerCodingAgent,
   type RunnerCommand,
   type RunnerCommandEnvelope,
 } from "../src/runner-protocol";
@@ -51,14 +48,13 @@ const ACCESS = "access-token-for-the-turn";
 const encode = (value: unknown) =>
   Buffer.from(typeof value === "string" ? value : JSON.stringify(value)).toString("base64");
 const jwt = `e30.${Buffer.from(JSON.stringify({ exp: NOW / 1000 + 3600 })).toString("base64url")}.${ACCESS}`;
-const apiKey = (agent: RunnerCodingAgent) => [
+const apiKey = (agent: SupportedAgent) => [
   { path: ".paws/api-key.json", data: encode({ kind: "api_key", agent, key: ACCESS }) },
 ];
 const codexAuth = encode({
   auth_mode: "chatgpt",
   tokens: { access_token: jwt, id_token: "id", refresh_token: REFRESH, account_id: "a" },
 });
-const grokAuth = encode({ key: ACCESS, refresh_token: REFRESH, user_id: "u", email: "e@x.io" });
 const opencodeAuth = encode({
   type: "oauth",
   access: ACCESS,
@@ -67,7 +63,7 @@ const opencodeAuth = encode({
 });
 
 const SIGN_INS: Record<
-  RunnerCodingAgent,
+  SupportedAgent,
   Partial<Record<RunnerAgentSignIn, { path: string; data: string }[]>>
 > = {
   claude: {
@@ -88,10 +84,6 @@ const SIGN_INS: Record<
     central: [{ path: ".codex/auth.json", data: codexAuth }],
     api_key: apiKey("codex"),
   },
-  grok: {
-    central: [{ path: ".grok/auth.json", data: grokAuth }],
-    api_key: apiKey("grok"),
-  },
   opencode: {
     central: [{ path: ".paws/opencode-credential.json", data: opencodeAuth }],
     api_key: apiKey("opencode"),
@@ -99,7 +91,7 @@ const SIGN_INS: Record<
 };
 
 const repository = { id: "acme/app", baseSha: "a".repeat(40) };
-const work = (agent: RunnerCodingAgent) => ({
+const work = (agent: SupportedAgent) => ({
   runId: "run",
   itemId: "item",
   generation: 1,
@@ -109,7 +101,7 @@ const work = (agent: RunnerCodingAgent) => ({
 });
 const helper =
   (purpose: string, extra: Record<string, unknown> = {}) =>
-  (agent: RunnerCodingAgent) => ({
+  (agent: SupportedAgent) => ({
     type: "helper",
     sessionId: "session",
     sessionGeneration: 1,
@@ -120,7 +112,7 @@ const helper =
   });
 const LAUNCH_PATHS: Record<
   string,
-  (agent: RunnerCodingAgent) => Record<string, unknown> & { type: string }
+  (agent: SupportedAgent) => Record<string, unknown> & { type: string }
 > = {
   run: (agent) => ({ type: "run", ...work(agent) }),
   review: (agent) => ({ type: "review", ...work(agent) }),
@@ -161,17 +153,16 @@ const launchPaths = [
 ];
 
 test("the matrix names every agent, sign-in and command type that carries an account", () => {
-  expect(Object.keys(SIGN_INS).sort()).toEqual([...RUNNER_CODING_AGENTS].sort());
-  for (const agent of RUNNER_CODING_AGENTS) {
-    expect(runnerAccountAgentUnsupported(agent)).toBeNull();
+  expect(Object.keys(SIGN_INS).sort()).toEqual([...SUPPORTED_AGENTS].sort());
+  for (const agent of SUPPORTED_AGENTS) {
     expect(Object.keys(SIGN_INS[agent]).sort()).toEqual([...modes(agent)].sort());
     for (const mode of modes(agent))
       for (const file of SIGN_INS[agent][mode]!)
-        expect(RUNNER_AGENT_CREDENTIAL_FILES[agent]).toContain(file.path);
+        expect(signInFiles(agentRunner(agent))).toContain(file.path);
   }
   expect(Object.keys(LAUNCH_PATHS).sort()).toEqual(launchPaths.toSorted());
   expect(runnerAgentSignInRefusal(ownAgent("claude"), "central")).toBe(
-    "Claude accounts can't sign in with a browser sign-in. Use a setup token or an API key.",
+    "Claude accounts can't sign in with a browser sign-in. Use a setup token.",
   );
 });
 
@@ -205,7 +196,7 @@ describePglite((connect) => {
       agents: ownAgents(),
     });
     const cells: {
-      agent: RunnerCodingAgent;
+      agent: SupportedAgent;
       mode: RunnerAgentSignIn;
       accountId: string;
       bindingId: string;
@@ -244,17 +235,18 @@ describePglite((connect) => {
         cells.push({ agent, mode, accountId: id, bindingId: binding.id });
       }
 
-    const resolve = (path: string, agent: RunnerCodingAgent, bindingId?: string) =>
+    const resolve = (path: string, agent: SupportedAgent, bindingId?: string) =>
       db.run((q) =>
         resolveRunnerAccountSteps(q, { id: "runner" }, "acme", {
           agent,
+          provider: undefined,
           model: null,
           at: NOW,
           ...ACCOUNT_CHECKS(path),
           ...(bindingId ? { bindingId } : {}),
         }),
       );
-    const report = (bindings: { bindingId: string; agent: RunnerCodingAgent }[]) =>
+    const report = (bindings: { bindingId: string; agent: SupportedAgent }[]) =>
       db.run((q) =>
         recordRunnerAccountCapabilitySteps(
           q,
@@ -285,6 +277,7 @@ describePglite((connect) => {
 
     const verify = (envelope: RunnerCommandEnvelope) =>
       checkRunnerCommand(envelope, {
+        agentRules: runnerAgentRules,
         runnerId: "runner",
         workspaceId: "acme",
         now: NOW,
@@ -336,7 +329,11 @@ describePglite((connect) => {
         if (path === "run") {
           // Invariant: A job names one of Paws' own agents by its id alone. The runner starts the program that it installed.
           const provider = launchOf(packaged(agent));
-          expect(RunnerCommandSchema.safeParse({ ...command, provider }).success, cell).toBe(false);
+          const launch = sign(RunnerCommandSchema.parse({ ...command, provider }));
+          expect(verify({ ...launch, credential: sent!.credential }), cell).toEqual({
+            ok: false,
+            reason: "unknown_agent",
+          });
         }
         const text = delivered.map((file) => Buffer.from(file.data, "base64").toString()).join();
         expect(text, cell).toContain(ACCESS);
@@ -391,8 +388,7 @@ describePglite((connect) => {
             now: NOW,
             blob: JSON.stringify(apiKey(agent)),
             auth: "api_key",
-            signInMethod: "openrouter",
-            modelPin: "vendor/test:free",
+            signInMethod: "north",
           }),
         ),
       ).toBe("written");

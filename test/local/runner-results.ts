@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../../src/plugins";
 import { answeredCandidate } from "../published-candidate";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -102,6 +103,7 @@ export async function probeRunnerResults(root: string, observe: Observe) {
     let generation = 0;
     function verify(envelope: unknown) {
       const verified = checkRunnerCommand(envelope, {
+        agentRules: runnerAgentRules,
         runnerId,
         workspaceId: workspace.id,
         now: Date.now(),

@@ -32,7 +32,7 @@ function directory() {
 const agents = [
   ["claude", "ANTHROPIC_API_KEY", []],
   ["codex", "OPENAI_API_KEY", []],
-  ["opencode", "OPENROUTER_API_KEY", ["acp"]],
+  ["opencode", "PAWS_INFERENCE_API_KEY", ["acp"]],
 ] as const;
 
 test.each(agents)("%s gets the host's plain settings and only its own key", (agent, variable) => {
@@ -49,7 +49,7 @@ test.each(agents)("%s gets the host's plain settings and only its own key", (age
     GITHUB_TOKEN: "secret",
     ANTHROPIC_API_KEY: "host",
     OPENAI_API_KEY: "host",
-    OPENROUTER_API_KEY: "host",
+    PAWS_INFERENCE_API_KEY: "host",
     CLAUDE_CODE_OAUTH_TOKEN: "host",
     SSH_AUTH_SOCK: "/run/agent",
   };
@@ -276,7 +276,7 @@ test.skipIf(!linux).each(agents)(
       expect(hooks).toContain("closeout-stop.ts");
       expect(hooks).toContain("workspace-hook-0");
       expect(hooks).toContain(agent === "claude" ? "ROOT/skills" : "deploy");
-    } else expect(fromPackage.trace.env.openRouterApiKey).toBe("sk-own");
+    }
   },
 );
 

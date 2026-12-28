@@ -56,6 +56,7 @@ export {
 export { UnknownDatabaseError } from "./db-check";
 export {
   afterCommit,
+  type InferenceCatalogue,
   observeDb,
   postgresDb,
   type Db,
@@ -159,6 +160,7 @@ export * from "./repository-commands";
 export * from "./agent-accounts";
 export * from "./work-payer";
 export * from "./workspace-keys";
+export * from "./provider-keys";
 export * from "./workspace-key-health";
 export * from "./required-accounts";
 export * from "./agent-account-credentials";
@@ -214,6 +216,7 @@ export {
 export * from "./runner-results";
 export * from "./agent-usage";
 export * from "./model-prices";
+export * from "./inference-route";
 export * from "./runner-helpers";
 export * from "./session-progress-rows";
 export * from "./github-integration-holds";

@@ -1,14 +1,13 @@
 export const SUPPORTED_AGENTS = ["claude", "codex", "opencode"] as const;
-export function isRoutedAccount(agent: string, method: string | null, modelPin: string | null) {
-  return (
-    modelPin !== null || ((agent === "claude" || agent === "codex") && method === "openrouter")
-  );
-}
+export type SupportedAgent = (typeof SUPPORTED_AGENTS)[number];
+export const isSupportedAgent = (id: string): id is SupportedAgent =>
+  SUPPORTED_AGENTS.some((agent) => agent === id);
+/* Why: Paws needs a stored sign-in to place work of these agents. */
+export const CENTRAL_SIGN_IN_AGENTS: readonly string[] = ["claude", "codex"];
 export function evidenceModel(
   identity: { provider: string; model: string } | undefined,
   requested?: string | null,
 ) {
-  if (identity?.provider.trim().toLowerCase() === "openrouter") return null;
   return identity?.model ?? requested ?? null;
 }
 export {
@@ -18,6 +17,13 @@ export {
   type LockedPackage,
 } from "./agent-lockfile";
 export type { IssueBrief, WorkBrief } from "./brief";
+export {
+  INFERENCE_PROTOCOLS,
+  isInferenceAddress,
+  type InferenceProtocol,
+} from "./inference-protocol";
+export { MODELS_DEV_URL } from "./models-dev";
+export { sameModel } from "./same-model";
 export { fixesLine, publishedPullRequestBody, pullRequestBody } from "./change-text";
 export { isIssueKey, isClosingLine, LINEAR_PROVIDER, type IssueRef } from "./identity";
 export {
@@ -130,6 +136,7 @@ export {
 export { CommandBus, parseWorkCommand, type WorkCommand } from "./commands";
 export { WAKE_GAP_MS } from "./limits";
 export { JOB_KIND, MERGE_WORK, OUTBOX_ACTIVITY, isMergeWork } from "./kinds";
+export { RETIRED_AGENT_NAMES } from "./retired-agents";
 export {
   decideStartup,
   hasVerificationCandidate,

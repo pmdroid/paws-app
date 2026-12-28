@@ -1,3 +1,4 @@
+import { type SupportedAgent } from "../core";
 import { requireAgentId } from "./agent-id";
 import {
   and,
@@ -19,32 +20,41 @@ import { jsonField, jsonFromText, jsonText } from "./json-text";
 import type { ProbeProfile } from "./schema-pg/issue-vms";
 import { workspaceMemberUsableWhere } from "./workspace";
 import { boundAgentAccountWhere } from "./agent-accounts";
+import { needsProviderRoute } from "./inference-route";
 import { wakeReviewerWaitsSteps } from "./runner-capacity";
 import { runnerAgentCurrentVersionSteps } from "./runner-agents";
 import { answeredItemQuestionSteps, REVIEWER_MODEL_REASON } from "./question-rows";
-
-type Agent = "claude" | "codex" | "grok" | "opencode";
 
 export type AgentModelSource = {
   runnerId: string;
   workspaceId: string;
   userId: string;
-  agent: Agent;
+  agent: SupportedAgent;
 };
 
 type CatalogPrincipal = Pick<AgentModelSource, "workspaceId" | "userId">;
 
 export function* recentAgentModelsSteps(q: Q, workspaceId: string, since: number) {
-  const { runnerExecutionUsage: usage, runner } = q.t;
-  return yield* q.all(
+  const { runnerExecutionUsage: usage, runner, runnerCommandAccount: used, agentAccount } = q.t;
+  const rows = yield* q.all(
     q.orm
       .selectDistinct({
         agent: usage.agent,
         model: sql<string | null>`coalesce(${usage.resolvedModel}, ${usage.model})`,
+        auth: agentAccount.auth,
+        method: agentAccount.signInMethod,
       })
       .from(usage)
       .innerJoin(runner, eq(runner.id, usage.runnerId))
+      .leftJoin(used, eq(used.commandId, usage.commandId))
+      .leftJoin(agentAccount, eq(agentAccount.id, used.accountId))
       .where(and(eq(runner.workspaceId, workspaceId), gte(usage.startedAt, since))),
+  );
+  // Why: No runner lists the model of another provider, so a probe for it would repeat forever.
+  return rows.flatMap(({ agent, model, auth, method }) =>
+    auth === "api_key" && needsProviderRoute(q, { agent: agent ?? "", provider: method ?? "" })
+      ? []
+      : [{ agent, model }],
   );
 }
 
@@ -61,7 +71,7 @@ export function* agentModelSourcesSteps(
         runnerId: r.id,
         workspaceId: r.workspaceId,
         userId: r.ownerUserId,
-        agent: sql<Agent>`${p.agent}`,
+        agent: sql<SupportedAgent>`${p.agent}`,
       })
       .from(r)
       .innerJoin(p, eq(p.runnerId, r.id))
@@ -81,7 +91,8 @@ export function* agentModelSourcesSteps(
   );
 }
 
-type RunProbeProfiles = { implementer?: ProbeProfile; reviewer?: ProbeProfile };
+type SavedProfile = ProbeProfile & { provider?: string };
+type RunProbeProfiles = { implementer?: SavedProfile; reviewer?: SavedProfile };
 
 export function* issueVmModelTargetsSteps(q: Q, runnerId?: string) {
   const { issueVm: v, workItem: item, run, runProfile } = q.t;
@@ -113,9 +124,14 @@ export function* issueVmModelTargetsSteps(q: Q, runnerId?: string) {
       runnerId: vm.runnerId,
       agent: spec?.probeAgent ?? runAgent,
       // Why: A restarted item keeps its old run's profiles until it starts, so its new VM's go first.
-      profiles: [...(spec?.probeProfiles ?? []), saved.implementer, saved.reviewer].filter(
-        (profile) => profile != null,
-      ),
+      profiles: [
+        ...(spec?.probeProfiles ?? []),
+        ...[saved.implementer, saved.reviewer].flatMap((profile) => {
+          if (!profile || needsProviderRoute(q, profile)) return [];
+          const { provider: _, ...probe } = profile;
+          return [probe];
+        }),
+      ],
     };
   });
 }
@@ -213,7 +229,7 @@ export function* newestAgentModelsSteps(q: Q, sources: readonly ProbeOwner[]) {
   return yield* q.all(
     q.orm
       .selectDistinctOn([m.agent, m.model], {
-        agent: sql<Agent>`${m.agent}`,
+        agent: sql<SupportedAgent>`${m.agent}`,
         model: m.model,
         resultJson: sql<string>`(case when ${m.model} = '' then ${m.resultJson} else jsonb_strip_nulls(jsonb_build_object('efforts', ${m.resultJson}->'efforts', 'effort', ${m.resultJson}->'effort', 'fast', ${m.resultJson}->'fast')) end)::text`,
         updatedAt: m.updatedAt,
@@ -242,7 +258,7 @@ export function* pendingAgentModelProbesSteps(q: Q) {
         commandId: p.commandId,
         runnerId: p.runnerId,
         userId: p.userId,
-        agent: sql<Agent>`${p.agent}`,
+        agent: sql<SupportedAgent>`${p.agent}`,
         model: p.model,
         resultJson: h.resultJson,
         expiresAt: c.expiresAt,

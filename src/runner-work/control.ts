@@ -10,7 +10,13 @@ import type { AgentProvider } from "../plugins";
 import { expireSignInSteps, runnerSignIn } from "../agent-auth";
 import { setTimeout as delay } from "node:timers/promises";
 import type { z } from "zod";
-import { CODE_CHANGES_ONLY, repositoryIdOf, RunnerBlockedError, RunnerCapacityWait } from "../core";
+import {
+  CODE_CHANGES_ONLY,
+  RunnerBlockedError,
+  RunnerCapacityWait,
+  isSupportedAgent,
+  repositoryIdOf,
+} from "../core";
 import { RunnerWorkFencedError } from "./failure";
 import { blockingIssuesSteps } from "../intake";
 import {
@@ -46,6 +52,7 @@ import {
   insertRunnerWorkGrantSteps,
   lastInstanceHeartbeatSteps,
   listSkillsSteps,
+  skillInUse,
   lockWorkRelationsSteps,
   loseRunnerWorkSteps,
   nextRoutineHealthCommandSteps,
@@ -98,7 +105,7 @@ import {
   runnerSignInsOnDiskSteps,
   latestModelCatalogRowSteps,
 } from "../db";
-import { readAgentCredentialSteps } from "../credentials";
+import { agentCredentialAuth, readAgentCredentialSteps } from "../credentials";
 import { journal, journalCaught } from "../journal";
 import {
   externalProvider,
@@ -114,12 +121,13 @@ import {
   StoredRunnerCommandSchema,
   RunnerEventSchema,
   type RunnerEvent,
-  legacyAgent,
   canonicalJson,
   runnerCommandEnvelope,
   savedRunnerCommand,
   type RunnerCommand,
+  type RunnerAccount,
   type RunnerAccountCapability,
+  type RunnerAgentCredentialFiles,
   type RunnerInstalledAgent,
   type RunnerInstalledRuntime,
   type RunnerInstalledSkill,
@@ -160,6 +168,27 @@ function signInLasts(signIn: { expiresAt: number | null }, now: number, margin =
   return signIn.expiresAt === null || signIn.expiresAt > now + margin;
 }
 
+/* Security: The runner refuses this key for any other provider and for a turn without a route. */
+function routedKeyFiles(files: RunnerAgentCredentialFiles, provider: string) {
+  const [file] = files;
+  if (files.length !== 1 || !file || agentCredentialAuth(files) !== "api_key")
+    throw new RunnerWorkFencedError();
+  const value = JSON.parse(Buffer.from(file.data, "base64").toString()) as object;
+  const data = Buffer.from(JSON.stringify({ ...value, provider })).toString("base64");
+  return [{ path: file.path, data }];
+}
+
+function deliveredSignIn(
+  ownAgents: readonly AgentProvider[],
+  stored: { agent: string; blob: string },
+  method: string | null | undefined,
+  account: RunnerAccount | undefined,
+) {
+  const signIn = runnerSignIn(ownAgents, stored.agent, stored.blob, method);
+  const route = account?.route;
+  return route ? { ...signIn, files: routedKeyFiles(signIn.files, route.provider) } : signIn;
+}
+
 export { RunnerEventSchema, type RunnerEvent } from "../runner-protocol";
 type WorkCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" }>;
 
@@ -192,7 +221,7 @@ export function createRunnerWork(options: {
   const undeliveredSignInAt = new Map<string, number>();
   function* skillManifestSteps(q: Q): Steps<RunnerSkill[]> {
     return (yield* listSkillsSteps(q))
-      .filter((skill) => skill.removedAt === null)
+      .filter(skillInUse)
       .map(({ name, version, sha256, sizeBytes, agents }) => ({
         name,
         version,
@@ -441,14 +470,14 @@ export function createRunnerWork(options: {
     if (!(yield* itemUsesAgentSteps(q, command.runnerId, command.type, agent)))
       throw new RunnerWorkFencedError("The issue of this VM doesn't use this agent.");
     if (command.type === "run") {
-      if (!legacyAgent(command.profile.agent))
+      if (!isSupportedAgent(command.profile.agent))
         command.provider = yield* providerSteps(q, command, now());
       else if (options.providerPilot || q.agentProviders || command.resumeSessionId) {
         const snapshot = (yield* getRunProfileSteps(q, command.runId)) as {
           profiles?: { implementer?: { agent?: string } };
         } | null;
         const saved = snapshot?.profiles?.implementer?.agent;
-        if (saved && !legacyAgent(saved))
+        if (saved && !isSupportedAgent(saved))
           throw new Error("Cannot convert a provider attempt to a legacy agent.");
       }
     }
@@ -720,6 +749,12 @@ export function createRunnerWork(options: {
       journalCaught(error, "runner-work.renew-sign-in", null);
     }
   }
+  function* storedCommandSteps(q: Q, commandId: string) {
+    const envelope = yield* runnerCommandEnvelopeSteps(q, commandId);
+    return envelope
+      ? StoredRunnerCommandSchema.safeParse(savedRunnerCommand(envelope)).data
+      : undefined;
+  }
   async function ownCredential(
     runnerId: string,
     agent: string,
@@ -733,7 +768,8 @@ export function createRunnerWork(options: {
         const kind = yield* runnerCommandKindSteps(q, commandId);
         if (!(yield* itemUsesAgentSteps(q, runnerId, kind, agent)))
           throw new RunnerWorkFencedError();
-        const route = yield* runnerAccountRouteSteps(q, accountId);
+        const command = yield* storedCommandSteps(q, commandId);
+        const route = yield* runnerAccountRouteSteps(q, accountId, command);
         const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
         const at = now();
         if (
@@ -745,7 +781,12 @@ export function createRunnerWork(options: {
         )
           throw new RunnerWorkFencedError();
         const { version } = stored;
-        const signIn = runnerSignIn(ownAgents, agent, stored.blob, route.method);
+        const signIn = deliveredSignIn(
+          ownAgents,
+          { agent, blob: stored.blob },
+          route.method,
+          command && runnerCommandAccount(command)?.account,
+        );
         const lasts = signInLasts(signIn, at);
         if (lasts && (afterVersion === undefined || version > afterVersion))
           return { state: "ready" as const, version, files: signIn.files };
@@ -843,9 +884,10 @@ export function createRunnerWork(options: {
                 journalCaught(error, "runner-work.provider-unavailable", payload.itemId);
                 continue;
               }
-            } else if (agent && (!legacyAgent(agent) || agent === "grok")) continue;
+            } else if (agent && !isSupportedAgent(agent)) continue;
             let alias: string | undefined;
-            if (profile?.agent === "claude" && profile.model) {
+            const signedRoute = "account" in payload && payload.account?.route;
+            if (profile?.agent === "claude" && profile.model && !signedRoute) {
               if (claudeModels === undefined) {
                 const catalog = yield* latestModelCatalogRowSteps(q, runnerId, profile.agent);
                 let parsed: unknown = null;
@@ -937,7 +979,8 @@ export function createRunnerWork(options: {
           const named = runnerCommandAccount(command);
           if (named && onDisk) continue;
           if (!(yield* itemUsesAgentSteps(q, runnerId, command.type, named?.agent))) continue;
-          const route = named && (yield* runnerAccountRouteSteps(q, named.account.accountId));
+          const route =
+            named && (yield* runnerAccountRouteSteps(q, named.account.accountId, command));
           if (named && route?.agent !== named.agent) continue;
           const stored = named
             ? yield* readAgentCredentialSteps(q, secretsDir, named.account.accountId)
@@ -949,7 +992,12 @@ export function createRunnerWork(options: {
           const { accountId } = named.account;
           let credential: RunnerAgentCredential;
           try {
-            const signIn = runnerSignIn(ownAgents, stored.agent, stored.blob, route?.method);
+            const signIn = deliveredSignIn(
+              ownAgents,
+              { agent: stored.agent, blob: stored.blob },
+              route?.method,
+              named.account,
+            );
             if (!signInLasts(signIn, now())) {
               if (signIn.renewable) {
                 renewing.add(accountId);
@@ -995,7 +1043,7 @@ export function createRunnerWork(options: {
         const runner = yield* runnerSteps(q, runnerId);
         return (yield* getAgentAccountSteps(q, runner.workspaceId, accountId)).agent;
       });
-      return legacyAgent(agent)
+      return isSupportedAgent(agent)
         ? ownCredential(runnerId, agent, input)
         : pluginCredential(runnerId, accountId, commandId, afterVersion);
     },
@@ -1057,7 +1105,7 @@ export function createRunnerWork(options: {
         if (installed) yield* recordRunnerSkillsSteps(q, runnerId, installed, at);
         if (runtimes) yield* recordRunnerRuntimesSteps(q, runnerId, runtimes, at);
         const known = ({ agent }: { agent: string }) =>
-          legacyAgent(agent) || q.agentProviders?.()?.has(agent);
+          isSupportedAgent(agent) || q.agentProviders?.()?.has(agent);
         if (accounts) accounts = { ...accounts, bindings: accounts.bindings.filter(known) };
         if (agents) yield* recordRunnerAgentsSteps(q, runnerId, agents.filter(known), at);
         if (

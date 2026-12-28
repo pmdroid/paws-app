@@ -902,29 +902,45 @@ describe("closeout evaluate", () => {
     });
   });
 
-  test.each([
-    ["openrouter", "openai"],
-    ["anthropic", "openrouter"],
-    ["OpenRouter", "openrouter"],
-  ] as const)(
-    "reported aliases from %s and %s cannot prove differentModel",
-    (provider, reviewer) => {
-      const candidate = { session: "implementer", model: "opus", provider };
-      const record = reviewRecord("review", [], {
-        provider: reviewer,
-        model: "recursive/flint-v1.1:free",
+  test("the requested model counts for work through a provider", () => {
+    const candidate = {
+      session: "implementer",
+      model: "anthropic/claude-sonnet-4.6",
+      provider: "openrouter",
+    };
+    const decide = (provider: string, model: string) =>
+      run(repo({ items: [review("review")] }), [reviewRecord("review", [], { provider, model })], {
+        candidate,
       });
-      const decide = (model: boolean) =>
-        run(repo({ items: [review("review", "P1", { model })] }), [record], { candidate });
-      expect(decide(true).items[0]).toMatchObject({
+    expect(decide("openai", "gpt-6.2-sol").decision).toBe("accepted");
+    expect(decide("openrouter", "openai/gpt-6.2-sol").decision).toBe("accepted");
+    for (const [provider, model] of [
+      ["anthropic", "claude-sonnet-4-6"],
+      ["openrouter", "anthropic/claude-sonnet-4.6"],
+      ["anthropic", "sonnet"],
+      ["openrouter", " "],
+    ] as const)
+      expect(decide(provider, model).items[0]).toMatchObject({
         state: "independence",
         message: "reviewer does not satisfy differentModel",
       });
-      expect(decide(false).decision).toBe("accepted");
-      record.producer.session = candidate.session;
-      expect(decide(false).items[0]?.message).toBe("reviewer does not satisfy differentSession");
-    },
-  );
+  });
+
+  test("a passed review says which provider was asked, and only then", () => {
+    const message = (identity: { requestedThrough?: string }) => {
+      const decision = run(
+        repo({ items: [review("review")] }),
+        [reviewRecord("review", [], { model: "maker/two", ...identity })],
+        { candidate: { session: "implementer", model: "maker/one", provider: "north" } },
+      );
+      expectSchema(decision);
+      return decision.items[0]?.message;
+    };
+    expect(message({ requestedThrough: "North" })).toBe(
+      "review findings satisfy the policy. Reviewed with maker/two, requested through North.",
+    );
+    expect(message({})).toBe("review findings satisfy the policy");
+  });
 
   test.each([
     [{ session: " author " }, "differentSession"],
@@ -1125,6 +1141,7 @@ function reviewRecord(
     session?: string;
     model?: string;
     provider?: string;
+    requestedThrough?: string;
     head?: string;
     attempt?: number;
     task?: string;
@@ -1143,6 +1160,7 @@ function reviewRecord(
       session: overrides.session ?? "reviewer",
       model: overrides.model ?? "model-b",
       provider: overrides.provider ?? "other",
+      ...(overrides.requestedThrough ? { requestedThrough: overrides.requestedThrough } : {}),
     },
     findings,
     artifacts: [],

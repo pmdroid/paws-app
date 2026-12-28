@@ -470,7 +470,7 @@ test("an unsupported model backs off from 15 minutes and check now or ok makes i
   expect(await ready(at + 3)).toBe(true);
 });
 
-test("a central Claude account without a stored credential needs sign-in; a legacy Grok binding cannot place work", async () => {
+test("a central Claude account without a stored credential needs sign-in", async () => {
   const { db, accounts, bindings } = await fixture();
   const runners = () =>
     db.run((q) =>
@@ -508,24 +508,6 @@ test("a central Claude account without a stored credential needs sign-in; a lega
     q.orm.delete(credential(q)).where(eq(credential(q).accountId, accounts.b)),
   );
   expect((await runners()).some((runner) => runner.eligible)).toBe(false);
-  const grok = await createAgentAccount(db, {
-    ownerUserId: "U1",
-    workspaceId: "W1",
-    agent: "grok",
-    label: "G",
-    now: NOW,
-  });
-  const g3 = await bindAgentAccount(db, {
-    userId: "U1",
-    workspaceId: "W1",
-    accountId: grok.id,
-    runnerId: "R3",
-    now: NOW,
-  });
-  expect(await bindingReadiness(db, { bindingId: g3.id, now: NOW })).toMatchObject({
-    ready: false,
-    reason: "disabled",
-  });
 });
 
 test("a provider restriction cannot be bypassed by rotating to another account", async () => {
@@ -545,6 +527,33 @@ test("a provider restriction cannot be bypassed by rotating to another account",
   expect(await bindingReadiness(db, { bindingId: bindings.c2, now: NOW + 1 })).toMatchObject({
     ready: true,
   });
+});
+
+test("an outage of one provider holds only the work that uses its key", async () => {
+  const { db, accounts, bindings } = await fixture();
+  const useKey = (id: string, provider: string) =>
+    write(db, (q) =>
+      q.orm
+        .update(q.t.agentAccount)
+        .set({ auth: "api_key", signInMethod: provider })
+        .where(eq(q.t.agentAccount.id, id)),
+    );
+  const overloaded = (bindingId: string, sourceId: string) =>
+    recordAccountObservation(db, {
+      ...{ bindingId, sourceId, source: "result", state: "restricted" },
+      ...{ observedAt: NOW, now: NOW },
+    });
+  const ready = async (bindingId: string) =>
+    (await bindingReadiness(db, { bindingId, now: NOW + 1 })).ready;
+  await useKey(accounts.a, "north");
+  await overloaded(bindings.a1, "cmd-north");
+  expect(await ready(bindings.a2)).toBe(false);
+  expect(await ready(bindings.b1)).toBe(true);
+  await useKey(accounts.a, "south");
+  expect(await ready(bindings.a2)).toBe(true);
+  await overloaded(bindings.b1, "cmd-plan");
+  expect(await ready(bindings.b1)).toBe(false);
+  expect(await ready(bindings.a2)).toBe(true);
 });
 
 test("an unknown reset backs off with bounded jitter instead of a fixed retry", async () => {

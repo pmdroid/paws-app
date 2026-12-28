@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin adds GitHub, a tracker, a coding agent, a cloud VM provider, an export or a check to Paws. A new Paws has none, and an admin [installs them](#install-our-plugins). Paws needs at least one coding agent before it can work, and GitHub before it can change code and open pull requests.
+A plugin adds GitHub, a tracker, a coding agent, an inference provider, a cloud VM provider, an export or a check to Paws. A new Paws has none, and an admin [installs them](#install-our-plugins). Paws needs at least one coding agent before it can work, and GitHub before it can change code and open pull requests.
 
 A plugin runs inside Paws and can do anything Paws can, including reading its secrets. For a package from npm, Paws checks that a download matches npm's checksum, but not what the code does. For a file, it can't check who made it either. Only install plugins you trust.
 
@@ -21,6 +21,8 @@ A check verifies finished work. It runs once a repository names it in its [Close
 
 Claude, Codex and OpenCode only come from our own packages, `@pmdroid/paws-plugin-claude`, `-codex` and `-opencode`. The package gives Paws the agent's sign-in, models and usage, and names the program that each new issue VM installs. When Paws names agents under **Needs its own package**, one button installs the packages of all the agents you have accounts for. Another plugin can still choose a similar label, so check the package name before you install it.
 
+An inference provider is a service that runs models, such as Anthropic, OpenAI or OpenRouter. An admin can switch each one on or off for the workspace under **Workspace › Plugins**. An agent works with a provider's API key when [`provider` in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml) names it. You save each provider's key once, under [Settings › Agent accounts](runner-enrollment.md#sign-in-to-agent-accounts), for all agents.
+
 ## Install our plugins
 
 These plugins have their own packages:
@@ -37,6 +39,9 @@ These plugins have their own packages:
 | Linear            | `packages/plugin-linear`        | `@pmdroid/paws-plugin-linear`        |
 | Jira              | `packages/plugin-jira`          | `@pmdroid/paws-plugin-jira`          |
 | GitHub Issues     | `packages/plugin-github-issues` | `@pmdroid/paws-plugin-github-issues` |
+| Anthropic         | `packages/plugin-anthropic`     | `@pmdroid/paws-plugin-anthropic`     |
+| OpenAI            | `packages/plugin-openai`        | `@pmdroid/paws-plugin-openai`        |
+| OpenRouter        | `packages/plugin-openrouter`    | `@pmdroid/paws-plugin-openrouter`    |
 | 1Password         | `packages/plugin-1password`     | `@pmdroid/paws-plugin-1password`     |
 | MCP servers       | `packages/plugin-mcp`           | `@pmdroid/paws-plugin-mcp`           |
 | Default branch CI | `packages/plugin-ci-main`       | `@pmdroid/paws-plugin-ci-main`       |
@@ -138,6 +143,54 @@ Start Paws with [`PAWS_PLUGINS=off`](configuration.md#environment-variables). No
 3. Run `paws plugin check <folder>` to check the result the way Paws does, and [install it from a file](#install-a-plugin-from-a-file) to try it.
 4. Publish the `dist` folder to npm with `npm publish ./dist --access public`. Paws installs public packages only.
 
+### Write the settings
+
+Add `@pmdroid/paws-plugin` and `zod` to your package and describe the settings with Zod. Paws draws the page and checks what an admin saves from that description:
+
+```ts
+import { z } from "zod";
+import { definePlugin, PLUGIN_API_VERSION, pluginSettings } from "@pmdroid/paws-plugin";
+
+const values = z.strictObject({
+  startLabel: z.string().min(1).max(50).default("paws").meta({
+    title: "Start label",
+    description: "Work starts when an issue gets this label.",
+    repoOverride: true,
+  }),
+  onDone: z
+    .union([
+      z.literal("close").meta({ title: "Close the issue" }),
+      z.literal("comment").meta({ title: "Only comment" }),
+    ])
+    .default("close")
+    .meta({ title: "When work is done" }),
+});
+const secrets = z.strictObject({
+  apiKey: z.string().meta({ title: "API key", credentialKind: "acme-key" }),
+});
+
+export const definition = definePlugin({
+  kind: "issue-provider",
+  name: "acme",
+  apiVersion: PLUGIN_API_VERSION,
+  implementationVersion: "1.0.0",
+  needs: [],
+  settings: pluginSettings({ schemaVersion: 1, scope: "workspace", values, secrets }),
+});
+export type Settings = z.output<typeof values>;
+```
+
+- Every setting, choice and secret needs a `title`. A `description` is shown as help.
+- `scope` is `installation` or `workspace`. A single setting can have its own `scope` in `.meta()`. `repoOverride: true` lets a repository set a workspace setting in `.agents/paws.yaml`.
+- `.default()` counts for a setting itself. Inside a list or a group, your plugin gets only what was saved.
+- For a list without doubles, add `uniqueItems: true` to its `.meta()`.
+- A secret is a plain `z.string()`. Paws saves it under its name and `credentialKind`, so keep both when you update the plugin.
+- A check uses `configSchema: optionsSchema(z.strictObject({ … }))` instead, for the options that it gets from the Closeout policy.
+
+Paws can't use the parts of Zod that run code or change a value, such as `.refine()`, `.transform()`, `.trim()`, `.catch()` and `z.coerce`, nor formats like `z.url()`. `paws plugin build` and `paws plugin check` stop at one and name the setting. Use `.regex()`, or check the value in your plugin.
+
+### Name the program of a coding agent
+
 In a coding agent plugin, `program` says what a VM installs and starts:
 
 1. Make an empty folder with a `package.json` whose only dependency is your agent's npm package, at an exact version. Run `bun install --lockfile-only` there.
@@ -164,6 +217,8 @@ In a coding agent plugin, `program` says what a VM installs and starts:
 `agent` is the name of your plugin's agent, and `version` is the version of `package` in the lockfile. `command` is a file in that package: a Node script or a Linux program that speaks the Agent Client Protocol. If the file differs per processor, give `package` and `command` as `{ "linux-x64": …, "linux-arm64": … }`. `limitPhrases` are up to 8 texts with which your agent says that its usage limit is reached. Add `review: { package, command }` if a second program reviews changes.
 
 The lockfile may be 64 KB and may only list packages from npm, each with a sha512. A VM installs exactly these packages, without their install scripts, so an agent that needs one doesn't work. To update the agent, write the lockfile again and raise your plugin's version. Paws sends the first 8 agents to a VM.
+
+### Reuse a sleeping VM
 
 In a VM plugin, `vm.reuseSleeping` says what happens to an issue's VM while the issue waits. With `true` the VM sleeps and wakes for the next turn of the same issue. With `false` Paws deletes it, and the next turn gets a new one. A VM never works for another issue.
 

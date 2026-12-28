@@ -10,8 +10,10 @@ const STATUS: Record<"ok" | "bad" | "attention" | "off", ItemState> = {
   off: "queued",
 };
 
+export const settingsState = (state: keyof typeof STATUS): ItemState => STATUS[state];
+
 export function settingsStatus(state: keyof typeof STATUS, label: string): string {
-  const glyph = statusGlyph({ state: STATUS[state], label });
+  const glyph = statusGlyph({ state: settingsState(state), label });
   return state === "ok" ? `<span class="settings-ok">${glyph}</span>` : glyph;
 }
 

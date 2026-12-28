@@ -1,5 +1,9 @@
 import { fixtureRepositoryConfig } from "./fixture-agents";
-import { bindFixtureAccounts, withInstalledAgents } from "./pglite-fixtures";
+import { bindFixtureAccounts, bindFixtureRepository, withInstalledAgents } from "./pglite-fixtures";
+import { inferenceModels, TEST_INFERENCE } from "./inference-catalogue";
+import { TEST_VMS } from "./vm-providers";
+import { waitFor } from "./wait-for";
+import type { AgentProfile } from "../src/config";
 import { expect, test } from "bun:test";
 import { FakeClock, JOB_KIND } from "../src/core";
 import {
@@ -12,16 +16,21 @@ import {
   holdForRunnerSetup,
   getWorkItem,
   insertQueuedItem,
+  insertRun,
   listOutbox,
   putWorkspaceUser,
   recordLinearInstallation,
+  saveRunProfileSteps,
+  setCurrentRun,
   syncWorkspaceMember,
   enqueueJob,
   enqueueRunnerSetupCheck,
   enqueueRunnerSetupChecks,
   listJobs,
   syncSteps,
+  setWorkspacePayerSteps,
   writeAgentAuthSteps,
+  postgresDb,
   type Db,
 } from "../src/db";
 import type { FakeTracker } from "../packages/plugin-linear/src/linear";
@@ -170,12 +179,12 @@ function orchestrator(
     pawsRoot: tempHome(),
     scheduling: async () => ({}),
     publicUrl: ORIGIN,
-    ownerHasRunner: (q, itemId, agent, now) =>
-      itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now }),
-    runnerSetupNeed: async (itemId, agent, now) =>
-      db.run((q) => itemOwnerRunnerSetupNeedSteps(q, { itemId, agent, now })),
-    eligibleRunner: async (itemId, agent, now) =>
-      db.run((q) => itemOwnerEligibleRunnerSteps(q, { itemId, agent, now })),
+    ownerHasRunner: (q, itemId, use, now) =>
+      itemOwnerHasEligibleRunnerSteps(q, { itemId, ...use, now }),
+    runnerSetupNeed: async (itemId, use, now) =>
+      db.run((q) => itemOwnerRunnerSetupNeedSteps(q, { itemId, ...use, now })),
+    eligibleRunner: async (itemId, use, now) =>
+      db.run((q) => itemOwnerEligibleRunnerSteps(q, { itemId, ...use, now })),
     ...extra,
   });
 }
@@ -529,5 +538,307 @@ test("two triggers at once resume the item once", async () => {
     expect(await itemJobs(db, "mine")).toBe(1);
   } finally {
     await fixture.close();
+  }
+});
+
+/* Why: An item whose paws.yaml a test can change while the item is held. */
+test("a stopping Paws waits for the repository file that a queue pass started reading", async () => {
+  const { db, close } = await tempStore();
+  const clock = new FakeClock(START);
+  const order: string[] = [];
+  const reading = Promise.withResolvers<void>();
+  const file = Promise.withResolvers<void>();
+  const paws = orchestrator(db, clock, new JobLoop(db, clock), {
+    itemRunners: () => syncSteps(() => ({ missing: "discard" as const })),
+    readRepositoryConfig: async () => {
+      reading.resolve();
+      await file.promise;
+      for (let look = 0; look < 20; look++) await getWorkItem(db, "mine");
+      order.push("read");
+      return { vm: { packages: [] } };
+    },
+  });
+  try {
+    await workspace(db);
+    await bindFixtureRepository(db, "mine");
+    await paws.reconcileExecution();
+    await reading.promise;
+    const stopped = paws.shutdown().then(() => order.push("stopped"));
+    file.resolve();
+    await stopped;
+    expect(order).toEqual(["read", "stopped"]);
+  } finally {
+    file.resolve();
+    await paws.shutdown();
+    await close();
+  }
+});
+
+async function heldForSignIn(implementer: AgentProfile) {
+  const { db, close } = await tempStore();
+  const clock = new FakeClock(START);
+  const jobs = new JobLoop(db, clock);
+  const agents = ["claude", "codex"].map((id) => ({ id, label: id, version: "1.0.0" }));
+  const store = postgresDb(db.orm, undefined, TEST_VMS, undefined, () => agents, TEST_INFERENCE);
+  const file = {
+    implementer,
+    reviewer: { agent: "codex", model: null } as AgentProfile,
+    readable: true,
+  };
+  const unreadable = new Set<string>();
+  const paws = orchestrator(db, clock, jobs, {
+    store,
+    readRepositoryConfig: async () =>
+      file.readable
+        ? {
+            vm: { packages: [] },
+            agents: {
+              implementer: file.implementer,
+              reviewer: file.reviewer,
+            },
+          }
+        : { vm: { packages: [] }, kind: "unavailable" as const, error: "GitHub is down" },
+    itemRunners: () => syncSteps(() => ({ missing: "discard" as const })),
+    eligibleRunner: async (itemId, use, now) => {
+      if (unreadable.has(itemId)) throw new Error(`${itemId} can't be read`);
+      return db.run((q) => itemOwnerEligibleRunnerSteps(q, { itemId, ...use, now }));
+    },
+  });
+  const users = await workspace(db);
+  await bindFixtureRepository(db, "mine");
+  await seed(db, inferenceModels("north", { model: "maker/one" }));
+  const claude = (set: { enabled?: number; auth?: "api_key"; signInMethod?: string | null }) =>
+    seed(db, (q) =>
+      q.orm
+        .update(q.t.agentAccount)
+        .set(set)
+        .where(
+          and(eq(q.t.agentAccount.ownerUserId, users.me!), eq(q.t.agentAccount.agent, "claude")),
+        ),
+    );
+  await claude({ enabled: 0 });
+  await waitFor(async () => {
+    await paws.reconcileExecution();
+    return (await getRunnerSetupHold(db, "mine")) !== null;
+  });
+  const checks = async () => {
+    while ((await jobs.tick([JOB_KIND.runnerSetupCheck])) !== null);
+  };
+  await checks();
+  return {
+    db,
+    users,
+    clock,
+    file,
+    unreadable,
+    claude,
+    asked: async () =>
+      (await thoughts(db)).filter((body) => body.includes("Settings › Agent accounts")),
+    hold: () => getRunnerSetupHold(db, "mine"),
+    // Why: A minute later the file that Paws read for this item no longer counts.
+    async recheck() {
+      clock.advance(60_001);
+      await paws.recheckRunnerSetup();
+      await checks();
+    },
+    async close() {
+      await paws.shutdown();
+      await close();
+    },
+  };
+}
+
+const PLAN = { agent: "claude", model: null } as const;
+const NORTH = { agent: "claude", provider: "north", model: "maker/one" } as const;
+
+test("held work starts once paws.yaml names a provider whose key is saved", async () => {
+  const work = await heldForSignIn(PLAN);
+  try {
+    expect(await work.hold()).toMatchObject({ agent: "claude", provider: null });
+    await work.claude({ enabled: 1, auth: "api_key", signInMethod: "north" });
+    await work.recheck();
+    expect(await work.hold()).toMatchObject({ agent: "claude", provider: null });
+    work.file.implementer = NORTH;
+    await work.recheck();
+    expect(await work.hold()).toBeNull();
+  } finally {
+    await work.close();
+  }
+});
+
+test("held work says what it waits for now when paws.yaml changes, once", async () => {
+  const work = await heldForSignIn(PLAN);
+  try {
+    expect(await work.asked()).toHaveLength(1);
+    work.file.implementer = NORTH;
+    await work.recheck();
+    await work.recheck();
+    expect(await work.hold()).toMatchObject({ agent: "claude", provider: "north" });
+    const asked = await work.asked();
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toStartWith("Claude needs your North API key, and Paws has none yet.");
+    await work.claude({ enabled: 1, auth: "api_key", signInMethod: "north" });
+    await work.recheck();
+    expect(await work.hold()).toBeNull();
+  } finally {
+    await work.close();
+  }
+});
+
+test("work held for the reviewer's refused login waits until that login works, and says so once", async () => {
+  const work = await heldForSignIn(PLAN);
+  try {
+    const { db, users, clock } = work;
+    const codex = await db.run((q) =>
+      q.one(
+        q.orm
+          .select({ id: q.t.agentAccount.id })
+          .from(q.t.agentAccount)
+          .where(
+            and(eq(q.t.agentAccount.ownerUserId, users.me!), eq(q.t.agentAccount.agent, "codex")),
+          ),
+      ),
+    );
+    const health = (value: object) =>
+      db.transaction((q) => writeAgentAuthSteps(q, codex!.id, JSON.stringify(value)));
+    await work.claude({ enabled: 1 });
+    await health({ health: "auth-expired", version: 1, failures: 1 });
+    await holdForRunnerSetup(db, {
+      itemId: "mine",
+      ownerUserId: users.me!,
+      reason: "no-agent-account",
+      agent: "codex",
+      now: clock.now(),
+    });
+    const before = await work.asked();
+    await work.recheck();
+    await work.recheck();
+    expect(await work.hold()).toMatchObject({ reason: "sign-in-expired", agent: "codex" });
+    expect((await work.asked()).slice(before.length)).toEqual([
+      `Your Codex sign-in "codex" was rejected by the provider. Sign in again in Settings › Agent accounts: ${ORIGIN}/dashboard/settings/agent-accounts. I'll start as soon as it works.`,
+    ]);
+    await health({ health: "ok", version: 1, failures: 0 });
+    await work.recheck();
+    expect(await work.hold()).toBeNull();
+  } finally {
+    await work.close();
+  }
+});
+
+test("held work asks again each time that paws.yaml goes back to a missing login", async () => {
+  const work = await heldForSignIn(PLAN);
+  try {
+    for (const implementer of [NORTH, PLAN, NORTH]) {
+      work.file.implementer = implementer;
+      await work.recheck();
+      await work.recheck();
+    }
+    const asked = await work.asked();
+    expect(asked).toHaveLength(4);
+    expect(asked[2]).toBe(asked[0]!);
+    expect(asked[3]).toBe(asked[1]!);
+  } finally {
+    await work.close();
+  }
+});
+
+test("held work names the workspace's admin once the workspace pays", async () => {
+  const work = await heldForSignIn(NORTH);
+  try {
+    await seed(work.db, inferenceModels("north", { model: "maker/two" }));
+    work.file.reviewer = { agent: "codex", provider: "north", model: "maker/two" };
+    await work.db.transaction((q) =>
+      setWorkspacePayerSteps(q, {
+        workspaceId: "ws",
+        userId: work.users.other!,
+        payer: "workspace",
+        now: work.clock.now(),
+      }),
+    );
+    await work.recheck();
+    await work.recheck();
+    expect((await thoughts(work.db)).filter((body) => body.includes("workspace admin"))).toEqual([
+      "The workspace pays for this work and has no North API key yet. Ask a workspace admin to add one. I'll start as soon as it's saved.",
+    ]);
+  } finally {
+    await work.close();
+  }
+});
+
+test("an item that can't be checked doesn't keep other held work waiting", async () => {
+  const work = await heldForSignIn(PLAN);
+  try {
+    const { db, users } = work;
+    await insertQueuedItem(db, { id: "broken", now: START, sessionKey: "broken" });
+    await holdForRunnerSetup(db, {
+      itemId: "broken",
+      ownerUserId: users.me!,
+      reason: "agent-not-signed-in",
+      runnerId: "own",
+      agent: "claude",
+      now: 0,
+    });
+    work.unreadable.add("broken");
+    await work.claude({ enabled: 1 });
+    await work.recheck();
+    expect(await work.hold()).toBeNull();
+    expect(await getRunnerSetupHold(db, "broken")).not.toBeNull();
+  } finally {
+    await work.close();
+  }
+});
+
+test("work held for a provider's key starts with a plan login once paws.yaml drops the provider", async () => {
+  const work = await heldForSignIn(NORTH);
+  try {
+    expect(await work.hold()).toMatchObject({ agent: "claude", provider: "north" });
+    await work.claude({ enabled: 1 });
+    work.file.implementer = PLAN;
+    work.file.readable = false;
+    await work.recheck();
+    expect(await work.hold()).toMatchObject({ agent: "claude", provider: "north" });
+    work.file.readable = true;
+    await work.recheck();
+    await work.recheck();
+    expect(await work.hold()).toBeNull();
+    expect(await work.asked()).toHaveLength(1);
+  } finally {
+    await work.close();
+  }
+});
+
+test("work whose run already started keeps waiting for that run's key when paws.yaml changes", async () => {
+  const work = await heldForSignIn(NORTH);
+  try {
+    const { db, clock, users } = work;
+    const now = clock.now();
+    const run = await insertRun(db, { itemId: "mine", agent: "claude", status: "lost", now });
+    const { implementer, reviewer } = work.file;
+    await db.run((q) =>
+      saveRunProfileSteps(q, run.id, { profiles: { implementer, reviewer } }, now),
+    );
+    await setCurrentRun(db, "mine", run.id);
+    await holdForRunnerSetup(db, {
+      itemId: "mine",
+      ownerUserId: users.me!,
+      reason: "no-agent-account",
+      agent: "claude",
+      provider: "north",
+      runId: run.id,
+      now,
+    });
+    await work.claude({ enabled: 1 });
+    work.file.implementer = PLAN;
+    await work.recheck();
+    await work.recheck();
+    expect(await work.hold()).toMatchObject({ provider: "north", runId: run.id });
+    expect(await work.asked()).toHaveLength(1);
+    await work.claude({ auth: "api_key", signInMethod: "north" });
+    await work.recheck();
+    await work.recheck();
+    expect(await work.hold()).toBeNull();
+    expect(await work.asked()).toHaveLength(1);
+  } finally {
+    await work.close();
   }
 });

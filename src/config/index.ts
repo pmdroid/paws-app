@@ -83,10 +83,12 @@ export type { SettingSource } from "./env-settings";
 export {
   agentPresetsSchema,
   agentProfileSchema,
+  defaultAgentProfile,
   noteRetiredProfiles,
   presetNamed,
   profilesProblem,
   reviewPath,
+  sharesModel,
   versionedModel,
 } from "./agents";
 export type { AgentPresets, AgentProfile, AgentProfiles } from "./agents";

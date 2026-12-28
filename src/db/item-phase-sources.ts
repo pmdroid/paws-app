@@ -5,6 +5,8 @@ import { type Q, type Steps } from "./db";
 import { type ItemHoldReason } from "./item-hold";
 import { itemPhaseObservationsSteps, type ItemPhaseObservation } from "./item-phase-observations";
 import { itemStateSinceSql } from "./item-state-since";
+import { providerLabel } from "./inference-route";
+import { runnerAgentName } from "./runner-agents";
 import { jsonField } from "./json-text";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { type RunnerSetupHold } from "./runner-setup-hold";
@@ -36,6 +38,7 @@ export type ItemPhaseSources = {
     {
       reason: RunnerSetupHold["reason"];
       agent: string | null;
+      key: string;
       runnerName: string | null;
       since: number;
       workspacePays: boolean;
@@ -124,6 +127,7 @@ export function* itemPhaseSourcesSteps(
         itemId: runnerSetupHold.itemId,
         reason: sql<RunnerSetupHold["reason"]>`${runnerSetupHold.reason}`,
         agent: runnerSetupHold.agent,
+        provider: runnerSetupHold.provider,
         runnerName: runner.name,
         since: runnerSetupHold.since,
       })
@@ -163,9 +167,13 @@ export function* itemPhaseSourcesSteps(
     items,
     live: new Set([...jobs, ...leases].flatMap((row) => (row.itemId ? [row.itemId] : []))),
     setupHolds: new Map(
-      setupHolds.map(({ itemId, ...hold }) => [
+      setupHolds.map(({ itemId, provider, ...hold }) => [
         itemId,
-        { ...hold, workspacePays: workspacePays.has(itemId) },
+        {
+          ...hold,
+          key: provider ? providerLabel(q, provider) : runnerAgentName(hold.agent ?? "agent"),
+          workspacePays: workspacePays.has(itemId),
+        },
       ]),
     ),
     holds: new Map(

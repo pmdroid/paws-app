@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -128,6 +129,7 @@ test("signed checkpoint identity is run-bound and cannot be injected into read-o
   };
   const envelope = runnerCommandEnvelope(command);
   const context = {
+    agentRules: runnerAgentRules,
     runnerId: "runner",
     workspaceId: "workspace",
     now: 1500,

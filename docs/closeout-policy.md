@@ -265,7 +265,7 @@ Every key in `limits` is optional and accepts a whole number, except `item_spend
 
 Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. Paws uses `shadow` when the file omits the mode or is invalid.
 
-The `agents` section chooses an `implementer` and a `reviewer`, which must differ in agent or model. Code work waits until the file names both. Each profile requires an `agent`: the ID of an installed coding agent, `claude`, `codex` or `opencode`. If the file names one that isn't installed, work waits with a message that names it. You can also set `model` and `effort`. A `fast` key from older files is ignored: agents run with fast mode off. Omitting `model` uses the agent's default model. Paws accepts and ignores the retired `agents.reviewer_fallback` and `agents.helper` settings.
+The `agents` section chooses an `implementer` and a `reviewer`, which must use different models. The same model from another agent or provider counts as the same one; two agents that name no model pass. Code work waits until the file names both. Each profile requires an `agent`: the ID of an installed coding agent, `claude`, `codex` or `opencode`. If the file names one that isn't installed, work waits with a message that names it. You can also set `model`, `effort` and [`provider`](configuration.md#choose-the-agents-in-pawsyaml), which makes the agent work with that provider's API key instead of its plan login. A `fast` key from older files is ignored: agents run with fast mode off. Omitting `model` uses the agent's default model. Paws accepts and ignores the retired `agents.reviewer_fallback` and `agents.helper` settings.
 
 Use `agents.routing` to send small, well-scoped tasks to a cheaper implementer. `agents.presets` defines the presets that the rules name. Each preset has a name (1–40 letters, digits, spaces, dots, underscores or hyphens; matching ignores case) and its own implementer and reviewer. Each rule has a `name` (lowercase letters, digits and dashes), a `preset` whose implementer the route uses, up to 50 `paths` globs, `max_files` (1–100) and `max_lines` (1–2000). A file may list up to 20 rules.
 
@@ -287,7 +287,13 @@ When Paws starts a run, it compares the task's scope estimate with the rules in 
 
 A rule's optional `review` is `full` (the default), `security` or `none`. Only `security` changes Closeout today. For a routed run whose implementer came from the rule, Closeout skips the `independent-review` item when the head still fits the rule (its files, limits and high-risk paths) and another review item in the policy runs on the head, such as a security review. A head that has grown past the rule gets the full review. Once Paws restarts the item on its unrouted profile, later checks get the full review again. `full` and `none` currently get the full review.
 
-Set `agents.google_ai_plan: false` to keep the repository's work off OpenCode accounts signed in with a Google AI plan. Google logs prompts, code and responses on these accounts. Paws then never places the repository's items on such an account, even when it is the only free one. When the key is omitted, these accounts are allowed.
+The OpenCode plugin's `googleAiPlan` setting keeps the repository's work off OpenCode accounts signed in with a Google AI plan. Google logs prompts, code and responses on these accounts. With `false`, Paws never places the repository's items on such an account, even when it is the only free one. Without it, the workspace's plugin setting decides, and these accounts are allowed by default.
+
+```yaml
+plugins:
+  agent-provider:opencode:
+    googleAiPlan: false
+```
 
 The optional `merge` section describes how the repository merges. Paws reads it from `main` for publication, merge and scheduling decisions.
 

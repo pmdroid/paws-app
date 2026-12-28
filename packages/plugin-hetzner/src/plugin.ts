@@ -1,9 +1,10 @@
 import { hetznerCatalogue } from "./catalogue";
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
-  type PluginSettingsDeclaration,
+  pluginSettings,
   type ProviderVmRef,
   type ProviderVmState,
   type VmAdapter,
@@ -34,54 +35,51 @@ const OWNER_VALUE = /^[A-Za-z0-9](?:[a-zA-Z0-9_.-]{0,61}[a-zA-Z0-9])?$/;
 const IMAGE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/;
 const CLOUD_INIT_LIMIT = 32 * 1024;
 
-const cloudName = { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,62}$" } as const;
+const cloudName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
+const values = z.strictObject({
+  location: cloudName.meta({
+    title: "Location",
+    description: "The Hetzner location for new VMs, such as fsn1, nbg1, hel1, ash or hil.",
+  }),
+  serverType: cloudName.meta({
+    title: "Server type",
+    description:
+      "The Hetzner server type for each issue VM, such as cpx31. Paws reads its CPU, memory, disk and hourly price from Hetzner each time you save.",
+  }),
+  firewallId: z
+    .string()
+    .regex(/^(?:[1-9][0-9]{0,15})?$/)
+    .optional()
+    .meta({
+      title: "Existing firewall ID (optional)",
+      description:
+        "Leave empty and Paws creates its own Cloud Firewall that blocks inbound traffic. Or give the ID of a firewall with no rules.",
+    }),
+  placement: z.boolean().optional().meta({
+    title: "Allow new Hetzner issue VMs",
+    description: "Turning this off stops new VMs and still cleans up existing ones.",
+  }),
+});
+const secrets = (description: string) =>
+  z.strictObject({
+    token: z.string().meta({
+      title: "Hetzner Cloud API token",
+      description,
+      credentialKind: "api-token",
+    }),
+  });
 
 export const hetznerVmSettings = {
-  schemaVersion: 1,
-  scope: "installation",
+  ...pluginSettings({
+    schemaVersion: 1,
+    scope: "installation",
+    values,
+    secrets: secrets(
+      "A read and write token from a Hetzner Cloud project used only by this Paws. Paws checks it with Hetzner when you save.",
+    ),
+  }),
   restartRequired: true,
-  schema: {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-      location: cloudName,
-      serverType: cloudName,
-      firewallId: { type: "string", pattern: "^(?:[1-9][0-9]{0,15})?$" },
-      placement: { type: "boolean" },
-    },
-    required: ["location", "serverType"],
-  },
-  secrets: [
-    {
-      id: "token",
-      credentialKind: "api-token",
-      label: "Hetzner Cloud API token",
-      help: "A read and write token from a Hetzner Cloud project used only by this Paws. Paws checks it with Hetzner when you save.",
-    },
-  ],
-  fields: [
-    {
-      id: "location",
-      label: "Location",
-      help: "The Hetzner location for new VMs, such as fsn1, nbg1, hel1, ash or hil.",
-    },
-    {
-      id: "serverType",
-      label: "Server type",
-      help: "The Hetzner server type for each issue VM, such as cpx31. Paws reads its CPU, memory, disk and hourly price from Hetzner each time you save.",
-    },
-    {
-      id: "firewallId",
-      label: "Existing firewall ID (optional)",
-      help: "Leave empty and Paws creates its own Cloud Firewall that blocks inbound traffic. Or give the ID of a firewall with no rules.",
-    },
-    {
-      id: "placement",
-      label: "Allow new Hetzner issue VMs",
-      help: "Turning this off stops new VMs and still cleans up existing ones.",
-    },
-  ],
-} as const satisfies PluginSettingsDeclaration;
+};
 
 export type HetznerServerTypeFacts = Readonly<{
   size: Readonly<{ vcpus: number; memoryGb: number; diskGb: number }>;
@@ -235,17 +233,14 @@ export const hetznerVmDefinition = definePlugin({
  */
 export const hetznerVmTokenDefinition = definePlugin({
   ...hetznerVmDefinition,
-  settings: {
+  settings: pluginSettings({
     schemaVersion: 1,
     scope: "installation",
-    schema: { type: "object", additionalProperties: false, properties: {} },
-    secrets: [
-      {
-        ...hetznerVmSettings.secrets[0],
-        help: "Install the first token for the operator profile. Rotate existing credentials through the operator's secret store.",
-      },
-    ],
-  },
+    values: z.strictObject({}),
+    secrets: secrets(
+      "Install the first token for the operator profile. Rotate existing credentials through the operator's secret store.",
+    ),
+  }),
 });
 
 export type HetznerVmConfig = {

@@ -115,6 +115,11 @@ export function* recordRunnerResultSteps(
       agent: command.profile.agent,
       model: command.profile.model ?? null,
       identity: result.identity,
+      ...(command.account?.route
+        ? {
+            route: { provider: command.account.route.provider, model: command.account.route.model },
+          }
+        : {}),
       accountId: command.account?.accountId ?? null,
       observedAt: at,
       review: command.type === "review",

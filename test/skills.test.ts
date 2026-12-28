@@ -1041,9 +1041,9 @@ describe("skill settings API", () => {
         opts,
       );
 
-    const grok = await add({ agents: ["grok"] });
-    expect(grok!.status).toBe(400);
-    expect((await read(grok)).error).toBe("Skills do not apply to grok.");
+    const unsupported = await add({ agents: ["opencode"] });
+    expect(unsupported!.status).toBe(400);
+    expect((await read(unsupported)).error).toBe("Skills do not apply to opencode.");
 
     for (let index = 0; index < 18; index += 1)
       await saveHook(

@@ -1,7 +1,7 @@
 import { checkRoutedWorkspace, routedBaseEnv } from "./routed-turn";
 import { AccountRedaction, accountChunks } from "./account-redaction";
 import { journal, journalCaught } from "../journal";
-import { appendFile, lstat, mkdir } from "node:fs/promises";
+import { appendFile, lstat, mkdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -23,7 +23,8 @@ import {
   type AnyMessage,
   type Stream,
 } from "@agentclientprotocol/sdk";
-import { loadSettings, type AgentProfile } from "../config";
+import { defaultAgentProfile, loadSettings } from "../config";
+import { agentRunner } from "../plugins";
 import { loadImplementationSkills } from "./skills";
 import { buildAgentPrompt, snapshotAgentInputs } from "./input-files";
 import { commitCheckpoint } from "./checkpoint";
@@ -34,11 +35,11 @@ import { assertSafeSegment, runDir } from "./paths";
 import { sandboxedLaunch, writeSandboxed } from "./sandbox";
 import { resolveAdapter, type AgentRole } from "./adapters";
 import { startAskTeamBridge, type AskTeamBridge, type AskTeamHook } from "./ask-team";
-import { installCloseoutStopHook, installCodexRunHome } from "./closeout-hook";
+import { installCloseoutStopHook, prepareAgentTurn } from "./closeout-hook";
 import { watchHookFailures } from "./workspace-hooks";
 import { AUTH_REQUIRED_MESSAGE, isAuthRequired, summarizeAuth } from "./auth";
 import { sessionModel, selectSessionProfile, providerFor, standardWindowNotice } from "./model";
-import { accountSecretValues, accountAgentEnv, minimalAgentEnv, openCodeModelEnv } from "./env";
+import { accountSecretValues, accountAgentEnv, minimalAgentEnv, privateRouteEnv } from "./env";
 import { TerminalRegistry, readGuarded, writeGuarded } from "./host-tools";
 import { decidePermission, decideReadOnlyPermission, type GuardContext } from "./permissions";
 import { captureStderr, killTree, spawnAgent, stopChild, waitForExit } from "./process";
@@ -51,8 +52,6 @@ import {
   type RunAgentResult,
 } from "./types";
 import type { OwnedProcess } from "./process";
-
-const OPENCODE_REPLY_DRAIN_MS = 250;
 
 const CLIENT_INFO = { name: "paws", version: "0.0.0" };
 
@@ -116,11 +115,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     guard.skillRoots = skills.roots;
     if (skills.prompt) preparedInput.prompt += `\n\n${skills.prompt}`;
   }
-  const profile: AgentProfile = options.profile ?? {
-    agent: options.role === "reviewer" ? "codex" : "claude",
-    model: null,
-  };
-  const { route } = options;
+  const { profile = defaultAgentProfile(options.role), route } = options;
+  const side = agentRunner(profile.agent);
   const sourceEnv = options.env ?? process.env;
   if (route) {
     if (
@@ -128,12 +124,11 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       !sourceEnv.HOME ||
       route.agent !== profile.agent ||
       route.model !== profile.model ||
-      options.resume ||
       options.requireProviderSession ||
-      options.workspaceHooks?.length ||
-      options.role === "reviewer"
+      (!side?.route.full &&
+        (options.resume || options.workspaceHooks?.length || options.role === "reviewer"))
     )
-      throw new Error("Incompatible OpenRouter turn.");
+      throw new Error("This turn can't use a provider key.");
     checkRoutedWorkspace(route.agent, options.worktreePath);
   }
   const commitPolicy = !options.readOnly && !options.prepareOnly ? options.commitPolicy : undefined;
@@ -153,19 +148,21 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   }
   const adapter = options.command
     ? { command: options.command, args: options.args ?? [] }
-    : resolveAdapter(
-        options.role,
-        route || options.requireProviderSession ? {} : sourceEnv,
-        undefined,
-        undefined,
-        profile.agent,
-      );
+    : resolveAdapter(profile.agent, route || options.requireProviderSession ? {} : sourceEnv);
   const graceMs = options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS;
   const directory = runDir(options.pawsRoot, options.runId);
   const transcript = `${directory}/acp.jsonl`;
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const socketPath = `${directory}/ask-team.sock`;
-  const codexNetworkAccess = options.hostAccess === true && options.readOnly !== true;
+  const turnInput = {
+    agent: profile.agent,
+    runDirectory: directory,
+    turnHome: options.turnHome,
+    sourceEnv,
+    skills: options.agentSkills,
+    networkAccess: options.hostAccess === true && options.readOnly !== true,
+    route,
+  };
   const stopHook =
     (options.askTeam ||
       options.updatePlan ||
@@ -175,76 +172,70 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       options.publishArtifact) &&
     options.readOnly !== true
       ? await installCloseoutStopHook({
-          agent: profile.agent,
-          runDirectory: directory,
-          ...(options.codexTurnHome ? { codexTurnHome: options.codexTurnHome } : {}),
+          ...turnInput,
           socketPath,
-          sourceEnv,
-          codexNetworkAccess,
-          openRouterModel: route?.model,
           closeoutStopLimits: options.closeoutStopLimits,
           ...(options.workspaceHooks ? { workspaceHooks: options.workspaceHooks } : {}),
-          ...(options.agentSkills && (profile.agent === "claude" || profile.agent === "codex")
-            ? { skillRoot: options.agentSkills[profile.agent] }
-            : {}),
-          ...(options.agentSkills ? { codexSkills: options.agentSkills.codex } : {}),
         })
       : undefined;
-  const codexRunHome =
-    !stopHook && profile.agent === "codex"
-      ? await installCodexRunHome({
-          runDirectory: directory,
-          ...(options.codexTurnHome ? { codexTurnHome: options.codexTurnHome } : {}),
-          sourceEnv,
-          codexSkills: options.agentSkills?.codex,
-          codexNetworkAccess,
-          openRouterModel: route?.model,
-        })
-      : undefined;
-  const sessionMeta =
-    profile.agent === "claude"
-      ? claudeSessionMeta(stopHook?.sessionMeta, options.agentSkills?.claude, !!route)
-      : stopHook?.sessionMeta;
+  const { env: turnEnv, sessionMeta } = stopHook ?? (await prepareAgentTurn(turnInput));
   const baseEnv = route ? routedBaseEnv(sourceEnv) : minimalAgentEnv(sourceEnv);
-  if (route?.agent === "claude") {
-    baseEnv.CLAUDE_CONFIG_DIR = join(directory, "claude-home");
-    await mkdir(baseEnv.CLAUDE_CONFIG_DIR, { mode: 0o700 });
-  }
   const accountEnv = sourceEnv.HOME ? accountAgentEnv(profile.agent, sourceEnv.HOME, route) : {};
   const redaction = options.accountRedaction ?? new AccountRedaction();
   redaction.remember(accountSecretValues(accountEnv));
   redaction.remember(Object.values(options.agentSecretEnv ?? {}));
+  const privateRoute =
+    route &&
+    (await privateRouteEnv(route, accountEnv, {
+      parent: options.turnHome ?? join(sourceEnv.HOME!, ".paws"),
+      worktree: options.worktreePath,
+    }));
   const agentEnv = {
     ...baseEnv,
     ...options.agentSecretEnv,
-    ...accountEnv,
-    ...openCodeModelEnv(profile.agent, profile.model),
-    ...(options.openCodeHome && profile.agent === "opencode"
-      ? { OPENCODE_DB: join(options.openCodeHome, ".local/share/opencode/opencode.db") }
-      : {}),
+    ...(side?.route.privateEnv ? privateRoute?.env : accountEnv),
     ...(options.ghConfigDir ? { GH_CONFIG_DIR: options.ghConfigDir } : {}),
     ...attributionEnv,
-    ...stopHook?.env,
-    ...codexRunHome,
-    ...(profile.agent === "codex" ? { INITIAL_AGENT_MODE: "workspace-write" } : {}),
+    ...turnEnv,
+    ...side?.access.sessionVariables,
   };
-  const sandboxed = options.sandbox
-    ? sandboxedLaunch({
-        agent: profile.agent,
-        ...(options.openCodeHome ? { openCodeHome: options.openCodeHome } : {}),
-        ...(options.codexTurnHome ? { codexTurnHome: options.codexTurnHome } : {}),
-        command: adapter.command,
-        args: adapter.args,
-        env: agentEnv,
-        cwd: options.worktreePath,
-        scratch: directory,
-        home,
-        ...(options.sandbox.writable ? { writable: options.sandbox.writable } : {}),
-      })
-    : undefined;
-  const child = sandboxed
-    ? spawnAgent(sandboxed.command, sandboxed.args, sandboxed.env)
-    : spawnAgent(adapter.command, adapter.args, agentEnv, {});
+  const dropRouteKey = async () => {
+    if (!privateRoute) return;
+    try {
+      await rm(join(privateRoute.folder, "key"), { force: true });
+      await rm(privateRoute.folder, { recursive: true, force: true });
+    } catch (error) {
+      // Why: The runner removes what is left of this folder, and the turn's result must not get lost.
+      journalCaught(error, "acp.run.dropRouteKey", null);
+    }
+  };
+  const launch = () => {
+    const sandboxed = options.sandbox
+      ? sandboxedLaunch({
+          agent: profile.agent,
+          ...(options.turnHome ? { turnHome: options.turnHome } : {}),
+          command: adapter.command,
+          args: adapter.args,
+          env: agentEnv,
+          cwd: options.worktreePath,
+          scratch: directory,
+          home,
+          ...(options.sandbox.writable ? { writable: options.sandbox.writable } : {}),
+        })
+      : undefined;
+    const child = sandboxed
+      ? spawnAgent(sandboxed.command, sandboxed.args, sandboxed.env)
+      : spawnAgent(adapter.command, adapter.args, agentEnv, {});
+    return { sandboxed, child };
+  };
+  let launched: ReturnType<typeof launch>;
+  try {
+    launched = launch();
+  } catch (error) {
+    await dropRouteKey();
+    throw error;
+  }
+  const { sandboxed, child } = launched;
   if (options.onAgentProcessState) {
     options.onAgentProcessState("running");
     child.once("exit", () => options.onAgentProcessState?.("exited"));
@@ -354,7 +345,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       if (update.sessionUpdate === "config_option_update") {
         const model = sessionModel({ configOptions: update.configOptions }).model;
         if (
-          (observedModel || route) &&
+          (observedModel || (route && !privateRoute)) &&
           update.configOptions.some(
             (option) => option.category === "model" || option.id === "model",
           ) &&
@@ -486,7 +477,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     }
     assertRunning();
     if (!child.stdin || !child.stdout) throw new Error("agent stdio pipes were not created");
-    const drainReply = profile.agent === "opencode" && options.captureReply === true;
+    const lateReplyMs = (options.captureReply && side?.lateReplyMs) || 0;
+    const drainReply = lateReplyMs > 0;
     let drainingReply = false;
     const stream = endTurnAtPromptResponse(
       ndJsonStream(
@@ -584,7 +576,12 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
             "the session model",
             phaseSignal,
           );
-          observedModel = route ? sessionModel(opened).model : model.model;
+          observedModel =
+            route && side?.route.atStart === "select-model"
+              ? side.route.modelName(route)
+              : route
+                ? sessionModel(opened).model
+                : model.model;
         } catch (error) {
           if (isAuthRequired(error)) {
             await emit({ type: "error", message: AUTH_REQUIRED_MESSAGE });
@@ -603,7 +600,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           ? {
               session: sessionId,
               model: model.model,
-              provider: route?.method ?? providerFor(profile.agent),
+              provider: route?.provider ?? providerFor(profile.agent),
             }
           : undefined;
         await emit({
@@ -614,7 +611,10 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           cwd: options.worktreePath,
         });
         if (model.standardWindow)
-          await emit({ type: "progress", text: standardWindowNotice(model.standardWindow.name) });
+          await emit({
+            type: "progress",
+            text: standardWindowNotice(model.standardWindow.name, profile.agent),
+          });
 
         assertRunning();
         if (options.prepareOnly)
@@ -629,6 +629,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
             auth,
           });
         const outcome = await runPrompt({
+          agent: profile.agent,
           redaction,
           ctx,
           child,
@@ -648,7 +649,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
 
         if (drainReply && outcome.stopReason === "end_turn" && !state.cancelling) {
           drainingReply = true;
-          await waitForExit(child, OPENCODE_REPLY_DRAIN_MS);
+          await waitForExit(child, lateReplyMs);
         }
 
         if (
@@ -708,6 +709,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     const exitSignal = child.signalCode;
     result.agentExited = await stopChild(child, graceMs);
     if (sandboxed) result.agentExited = await sandboxed.cleanup(undefined, result.agentExited);
+    await dropRouteKey();
     stopWatchingHooks?.();
     result.pid = child.pid;
     result.transcriptPath = transcript;
@@ -896,6 +898,7 @@ const usageFields = [
 ] as const;
 
 async function runPrompt(options: {
+  agent: string;
   redaction: AccountRedaction;
   ctx: ClientContext;
   child: OwnedProcess;
@@ -956,7 +959,7 @@ async function runPrompt(options: {
     } else if (!state.cancelling) {
       errorMessage = [
         error instanceof Error ? error.message : String(error),
-        agentErrorData(error, options.redaction),
+        agentErrorData(error, options.agent, options.redaction),
       ]
         .filter(Boolean)
         .join(": ");
@@ -1111,34 +1114,13 @@ function leftoverMessage(reason: "error" | "prompt_complete"): string {
   return `Save changes the agent left uncommitted (${why})`;
 }
 
-function claudeSessionMeta(
-  meta: Record<string, unknown> | undefined,
-  directory: string | undefined,
-  routed: boolean,
-): Record<string, unknown> {
-  const claudeCode = (meta?.claudeCode ?? {}) as { options?: Record<string, unknown> };
-  const settings = (claudeCode.options?.settings ?? {}) as Record<string, unknown>;
-  return {
-    ...meta,
-    claudeCode: {
-      ...claudeCode,
-      options: {
-        ...claudeCode.options,
-        ...(routed ? { settingSources: [] } : {}),
-        settings: { ...settings, attribution: { commit: "", pr: "" } },
-        ...(directory ? { additionalDirectories: [directory] } : {}),
-      },
-    },
-  };
-}
-
-function agentErrorData(error: unknown, redaction: AccountRedaction): string {
+function agentErrorData(error: unknown, agent: string, redaction: AccountRedaction): string {
   const data = (error as { data?: unknown } | null)?.data;
   if (typeof data !== "object" || data === null) return "";
-  const { message, codexErrorInfo } = data as { message?: unknown; codexErrorInfo?: unknown };
+  const { message } = data as { message?: unknown };
   return [
     typeof message === "string" ? redaction.text(message).trim().slice(0, 2000) : "",
-    codexErrorInfo === "usageLimitExceeded" ? "usage limit exceeded" : "",
+    agentRunner(agent)?.limitError?.({ ...data }) ? "usage limit exceeded" : "",
   ]
     .filter(Boolean)
     .join(" ");

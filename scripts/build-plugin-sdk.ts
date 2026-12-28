@@ -1,6 +1,15 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import paws from "../package.json";
 import { PLUGIN_API_VERSION } from "../src/plugins";
 
 const root = resolve(import.meta.dir, "..");
@@ -11,6 +20,8 @@ const TYPES = [
   "sdk",
   "api",
   "agent-api",
+  "inference-api",
+  "maker-provider",
   "extensions",
   "connected-app",
   "vm-api",
@@ -23,6 +34,7 @@ const TYPES = [
   "exporter-api",
   "key-check",
   "settings",
+  "settings-schema",
   "usage-response",
   "issue-provider-contract",
   "session-mirror-contract",
@@ -34,6 +46,7 @@ const scratch = mkdtempSync(join(tmpdir(), "paws-plugin-sdk-"));
 try {
   const sources = join(scratch, "src");
   mkdirSync(sources);
+  symlinkSync(join(root, "node_modules"), join(scratch, "node_modules"));
   for (const name of TYPES)
     cpSync(join(root, `src/plugins/${name}.ts`), join(sources, `${name}.ts`));
   cpSync(join(root, "src/core/vm-catalogue.ts"), join(sources, "vm-catalogue.ts"));
@@ -46,15 +59,28 @@ try {
   if (!text.includes(stages)) throw new Error("api.ts no longer exports the stage types.");
   const stageTools = '  tools?: readonly import("./stage-api").StageTool[];\n';
   if (!text.includes(stageTools)) throw new Error("api.ts no longer declares stage tools.");
-  writeFileSync(api, text.replace(stages, "").replace(stageTools, ""));
+  // Why: What the runner knows of an agent comes only from the plugins that ship with it.
+  const runner = [
+    'export type * from "./agent-runner-api";\n',
+    'export { agentLimit } from "./agent-limits";\n',
+    'export { mergeHooks } from "./agent-hooks";\n',
+  ];
+  if (!runner.every((line) => text.includes(line)))
+    throw new Error("api.ts no longer exports the runner's side of an agent.");
+  writeFileSync(
+    api,
+    [stages, stageTools, ...runner].reduce((left, line) => left.replace(line, ""), text),
+  );
   // Why: Only the declarations the public plugin API references belong in the standalone SDK.
   const coreTypes = [
     "agent-lockfile",
     "brief",
     "code-host-error",
     "commit-identity",
+    "inference-protocol",
     "issue-snapshot",
     "issue-source-rate-limit",
+    "models-dev",
     "repository",
     "repository-access",
     "repository-permission",
@@ -68,7 +94,15 @@ try {
     coreTypes.map((name) => `export * from "./${name}";`).join("\n"),
   );
   cpSync(join(root, "src/git/types.ts"), join(sources, "git.ts"));
-  for (const name of ["api", "code-host-api", "code-host-parts", "repository-host"]) {
+  for (const name of [
+    "api",
+    "agent-api",
+    "inference-api",
+    "maker-provider",
+    "code-host-api",
+    "code-host-parts",
+    "repository-host",
+  ]) {
     const file = join(sources, `${name}.ts`);
     writeFileSync(
       file,
@@ -92,7 +126,13 @@ try {
   rmSync(scratch, { recursive: true, force: true });
 }
 
-const built = await Bun.build({ entrypoints: [entry], target: "node", format: "esm" });
+// Why: An author's schemas and `pluginSettings()` have to use the same Zod.
+const built = await Bun.build({
+  entrypoints: [entry],
+  target: "node",
+  format: "esm",
+  external: ["zod"],
+});
 writeFileSync(join(output, "index.js"), await built.outputs[0]!.text());
 writeFileSync(
   join(output, "package.json"),
@@ -104,6 +144,7 @@ writeFileSync(
       type: "module",
       exports: { ".": { types: "./sdk.d.ts", default: "./index.js" } },
       files: ["index.js", "*.d.ts"],
+      peerDependencies: { zod: paws.dependencies.zod },
     },
     null,
     2,

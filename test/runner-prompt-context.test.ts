@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../src/plugins";
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import {
@@ -77,6 +78,7 @@ test("the prompt context digest reaches the runner with the command", () => {
   };
   const envelope = runnerCommandEnvelope(command);
   const verifier = {
+    agentRules: runnerAgentRules,
     runnerId: "runner",
     workspaceId: "workspace",
     now: 2,

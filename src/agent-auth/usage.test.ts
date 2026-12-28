@@ -89,8 +89,8 @@ for (const format of ["claude", "codex"])
     try {
       const read = reader(
         agent === "codex"
-          ? createCodexProvider(undefined, () => time, undefined, server.url.origin)
-          : createClaudeProvider(() => time, undefined, undefined, server.url.origin),
+          ? createCodexProvider(undefined, () => time, server.url.origin)
+          : createClaudeProvider(() => time, undefined, server.url.origin),
       );
       expect(await read(credential)).toEqual(
         ok([
@@ -149,9 +149,7 @@ test("a setup token reads its limits from the rate-limit headers of a one-token 
     },
   });
   try {
-    const read = reader(
-      createClaudeProvider(() => 1800000000000, undefined, undefined, server.url.origin),
-    );
+    const read = reader(createClaudeProvider(() => 1800000000000, undefined, server.url.origin));
     const credential = JSON.stringify([
       {
         path: ".claude/paws-oauth.json",
@@ -243,13 +241,7 @@ test("opencode reads Go windows, falls back to budgets and saves nothing without
   });
   try {
     const read = reader(
-      createOpencodeProvider(
-        undefined,
-        () => 1800000000000,
-        undefined,
-        undefined,
-        server.url.origin,
-      ),
+      createOpencodeProvider(undefined, () => 1800000000000, undefined, server.url.origin),
     );
     expect(await read(credential)).toEqual(
       ok([

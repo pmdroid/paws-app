@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { exeDevCatalogue } from "./catalogue";
 import { createExeDev, type ExeDevOptions } from "./client";
 import {
@@ -5,7 +6,7 @@ import {
   isVmProviderError,
   type PluginHost,
   PLUGIN_API_VERSION,
-  type PluginSettingsDeclaration,
+  pluginSettings,
   type ProviderVmRef,
   type ProviderVmState,
   type VmAdapter,
@@ -43,28 +44,17 @@ export { isExeDevPoolName } from "./commands";
 export type { ExeDev } from "./types";
 export type ExeDevVmPlugin = ReturnType<typeof createExeDevVmPlugin>;
 
-export const exeDevSettings = {
-  schemaVersion: 2,
-  scope: "installation",
-  schema: {
-    type: "object",
-    additionalProperties: false,
-    properties: { exeDevImage: { type: "boolean" }, exeDevStandalone: { type: "boolean" } },
-  },
-  defaults: { exeDevImage: false, exeDevStandalone: false },
-  secrets: [
-    {
-      id: "token",
-      credentialKind: "api-token",
-      label: "exe.dev API token",
-      help: "Connect an exe.dev account for runner VMs.",
-    },
-  ],
-  fields: [
-    { id: "exeDevImage", label: "Use the Paws runner image" },
-    { id: "exeDevStandalone", label: "Use standalone issue VMs" },
-  ],
-} as const satisfies PluginSettingsDeclaration;
+const values = z.strictObject({
+  exeDevImage: z.boolean().default(false).meta({ title: "Use the Paws runner image" }),
+  exeDevStandalone: z.boolean().default(false).meta({ title: "Use standalone issue VMs" }),
+});
+const secrets = z.strictObject({
+  token: z.string().meta({
+    title: "exe.dev API token",
+    description: "Connect an exe.dev account for runner VMs.",
+    credentialKind: "api-token",
+  }),
+});
 
 export const exeDevVmDefinition = definePlugin({
   kind: "vm-provider",
@@ -79,7 +69,7 @@ export const exeDevVmDefinition = definePlugin({
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
   needs: [],
-  settings: exeDevSettings,
+  settings: pluginSettings({ schemaVersion: 2, scope: "installation", values, secrets }),
 });
 
 type ExeDevImageChoice = {

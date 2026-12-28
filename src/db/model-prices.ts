@@ -1,4 +1,4 @@
-import { isNotNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import type { Q } from "./db";
 
 export type ModelsDevPriceRow = {
@@ -16,7 +16,7 @@ export function* seenAgentModelsSteps(q: Q) {
     q.orm
       .selectDistinct({ agent: u.agent, model: u.model })
       .from(u)
-      .where(isNotNull(u.model))
+      .where(and(isNotNull(u.model), isNull(u.provider)))
       .orderBy(u.agent, u.model),
   );
   return rows.flatMap(({ agent, model }) => (model === null ? [] : [{ agent, model }]));
@@ -41,4 +41,83 @@ export function* saveModelsDevPricesSteps(q: Q, rows: readonly ModelsDevPriceRow
 export function* modelsDevPricesSteps(q: Q) {
   const table = q.t.modelsDevPrice;
   return yield* q.all(q.orm.select().from(table).orderBy(table.agent, table.model));
+}
+
+export type InferenceModelRow = Omit<
+  Q["t"]["inferenceModel"]["$inferSelect"],
+  "provider" | "listed" | "fetchedAt"
+>;
+
+/* Invariant: Takes one provider's whole list. A model that left it keeps its last price for older
+ * work, and `listed` keeps it out of new work.
+ */
+export function* saveInferenceModelsSteps(
+  q: Q,
+  provider: string,
+  rows: readonly InferenceModelRow[],
+  now: number,
+) {
+  const table = q.t.inferenceModel;
+  const models = [...new Map(rows.map((row) => [row.model, row])).values()];
+  const names = models.map(({ model }) => model);
+  yield* q.exec(
+    q.orm
+      .update(table)
+      .set({ listed: false })
+      .where(and(eq(table.provider, provider), notInArray(table.model, names))),
+  );
+  const fresh = (column: { name: string }) => sql`excluded.${sql.identifier(column.name)}`;
+  yield* q.exec(
+    q.orm
+      .insert(table)
+      .values(models.map((row) => ({ ...row, provider, listed: true, fetchedAt: now })))
+      .onConflictDoUpdate({
+        target: [table.provider, table.model],
+        set: {
+          label: fresh(table.label),
+          contextTokens: fresh(table.contextTokens),
+          tools: fresh(table.tools),
+          protocols: fresh(table.protocols),
+          inputMicros: fresh(table.inputMicros),
+          cachedReadMicros: fresh(table.cachedReadMicros),
+          cachedWriteMicros: fresh(table.cachedWriteMicros),
+          outputMicros: fresh(table.outputMicros),
+          listed: fresh(table.listed),
+          fetchedAt: fresh(table.fetchedAt),
+        },
+      }),
+  );
+}
+
+export function* inferenceModelSteps(q: Q, provider: string, model: string) {
+  const table = q.t.inferenceModel;
+  return yield* q.one(
+    q.orm
+      .select()
+      .from(table)
+      .where(and(eq(table.provider, provider), eq(table.model, model))),
+  );
+}
+
+export function* codingModelsSteps(q: Q, provider: string) {
+  const table = q.t.inferenceModel;
+  return yield* q.all(
+    q.orm
+      .select({ model: table.model, protocols: table.protocols })
+      .from(table)
+      .where(and(eq(table.provider, provider), eq(table.listed, true), eq(table.tools, true)))
+      .orderBy(asc(table.model)),
+  );
+}
+
+export function* hasInferenceModelsSteps(q: Q, provider: string) {
+  const table = q.t.inferenceModel;
+  const row = yield* q.one(
+    q.orm
+      .select({ model: table.model })
+      .from(table)
+      .where(and(eq(table.provider, provider), eq(table.listed, true)))
+      .limit(1),
+  );
+  return row !== undefined;
 }

@@ -1,19 +1,23 @@
 import { SUPPORTED_AGENTS } from "../core";
-import { opencodeSession } from "../../packages/plugin-opencode/src/session";
-import { claudeSession } from "../../packages/plugin-claude/src/session";
-import { codexSession } from "../../packages/plugin-codex/src/session";
+import { claudeRunner } from "../../packages/plugin-claude/src/runner";
+import { codexRunner } from "../../packages/plugin-codex/src/runner";
+import { openCodeSide } from "../../packages/plugin-opencode/src/runner";
 
+import type { RunnerAgentCredentialFiles, RunnerAgentRules } from "../runner-protocol";
 import { validateAgentProvider } from "./agent-provider";
-import type { AgentProvider } from "./api";
+import { signInEnd, withoutRenewal } from "./agent-sign-in";
+import type { AgentProvider, AgentRunnerSide } from "./api";
 import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
 
 import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
 import { oldSettingsField, VM_KEY_SLOT, vmKeyOf } from "./settings";
 import { validSettings } from "./settings-check";
+import { SHIPPED_PLUGIN_IDS } from "./shipped";
 
 export { runSettingsOf, VM_KEY_SLOT, settingNames, settingScope, vmKeyOf } from "./settings";
 export { vmSettingsOf, vmSettingValues } from "./vm-settings";
+export { isPluginSettingsError } from "./settings-schema";
 
 export {
   PLUGIN_API_VERSION,
@@ -207,26 +211,50 @@ export {
 export { createFakeCodeHost, fakeCodeHostContext, type FakeHostCheck } from "./fake-code-host";
 
 export type * from "./agent-api";
+export type * from "./agent-runner-api";
+export type * from "./inference-api";
+export { inferenceProviderProblem } from "./inference-provider";
+export { fakeInferenceProvider } from "./fake-inference-provider";
 export type * from "./code-host-api";
 export type * from "./code-host-parts";
 export { agentProgramTarget, agentSignIn, validateAgentProvider } from "./agent-provider";
+export { signInFiles, signInModes } from "./agent-sign-in";
 export { createFakeAgentProvider } from "./fake-agent-provider";
 export { createFakeExporter, type FakeExporter } from "./fake-exporter";
 export type * from "./exporter-api";
 
-const agentSessions = { claude: claudeSession, codex: codexSession, opencode: opencodeSession };
-export const sessionAgents = Object.keys(agentSessions) as (keyof typeof agentSessions)[];
-export function sessionFor<A extends keyof typeof agentSessions>(
+/* Security: These parts ship with the runner. An installed package is matched to them by its reserved
+ * agent ID and can't add a variable, a folder, an argument or a login file.
+ */
+const agentRunners = { claude: claudeRunner, codex: codexRunner, opencode: openCodeSide };
+export const runnerAgents = Object.keys(agentRunners) as (keyof typeof agentRunners)[];
+export function agentRunner<A extends keyof typeof agentRunners>(
   agent: A,
-): (typeof agentSessions)[A];
-export function sessionFor(
-  agent: string,
-): (typeof agentSessions)[keyof typeof agentSessions] | undefined;
-export function sessionFor(agent: string) {
-  return Object.hasOwn(agentSessions, agent)
-    ? agentSessions[agent as keyof typeof agentSessions]
+): (typeof agentRunners)[A];
+export function agentRunner(agent: string): AgentRunnerSide | undefined;
+export function agentRunner(agent: string): AgentRunnerSide | undefined {
+  return Object.hasOwn(agentRunners, agent)
+    ? agentRunners[agent as keyof typeof agentRunners]
     : undefined;
 }
+/* Security: What a command from Paws may ask of an agent that ships with the runner. */
+export function runnerAgentRules(agent: string): RunnerAgentRules | undefined {
+  const side = agentRunner(agent);
+  return (
+    side && {
+      protocols: side.route.protocols,
+      fullRoute: side.route.full,
+      reviews: side.review !== null,
+      routedReviews: !!side.review?.routed,
+    }
+  );
+}
+
+const sides: readonly AgentRunnerSide[] = Object.values(agentRunners);
+export const unrenewableAccess = (files: RunnerAgentCredentialFiles) =>
+  withoutRenewal(sides, files);
+export const accessCredentialExpiry = (files: RunnerAgentCredentialFiles) =>
+  signInEnd(sides, files);
 
 export function createAgentProviderRegistry(options: {
   builtins: readonly AgentProvider[];
@@ -243,8 +271,8 @@ export function createAgentProviderRegistry(options: {
     if (
       name.length > 64 ||
       name === "constructor" ||
-      name === "grok" ||
-      builtin !== SUPPORTED_AGENTS.some((id) => id === name)
+      builtin !== SUPPORTED_AGENTS.some((id) => id === name) ||
+      (!builtin && SHIPPED_PLUGIN_IDS["agent-provider"].includes(name))
     )
       throw new Error(`Invalid or reserved agent provider "${name}".`);
     if (builtin || options.allowed.has(name)) available.set(name, provider);
@@ -263,7 +291,7 @@ export function createAgentProviderRegistry(options: {
 
 /* Why: Only the runner uses it, to renew a Codex sign-in. */
 export { createCodexProvider } from "../../packages/plugin-codex/src/plugin";
-export { defineApiKeySignIn } from "./key-check";
+export { defineKeyCheck } from "./key-check";
 
 export {
   runVmProviderContract,

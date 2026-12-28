@@ -54,7 +54,6 @@ export function gitHubOverFetch(proof: Pick<ProofContext, "github" | "origin">, 
     [`GET /app/installations/${INSTALLATION.id}`]: () => INSTALLATION,
     [`GET /repos/${REPOSITORY}/installation`]: () => INSTALLATION,
     [`GET /repos/${REPOSITORY}`]: () => repository,
-    [`POST /repos/${REPOSITORY}/pulls/1/requested_reviewers`]: () => ({ number: 1 }),
     [`POST /app/installations/${INSTALLATION.id}/access_tokens`]: token,
   };
   const unknown: string[] = [];
@@ -91,6 +90,11 @@ export function gitHubOverFetch(proof: Pick<ProofContext, "github" | "origin">, 
         unknown.push(`${method} ${url.pathname} with the wrong credential`);
         return Response.json({ message: "Bad credentials" }, { status: 401 });
       }
+      const asked = /^\/repos\/acme\/widgets\/pulls\/(\d+)\/requested_reviewers$/.exec(
+        url.pathname,
+      );
+      if (method === "POST" && asked)
+        return Response.json({ number: Number(asked[1]) }, { status: 201 });
       const own = app[`${method} ${url.pathname}`];
       if (own) return Response.json(own(body as never), { status: method === "POST" ? 201 : 200 });
       try {

@@ -12,6 +12,7 @@ import {
   type Db,
   type Q,
   type Steps,
+  runnerAgentName,
 } from "../db";
 import type { RunnerCommand } from "../runner-protocol";
 
@@ -36,13 +37,6 @@ export type SessionRestorePlan =
       targetVersion: string;
     }
   | { eligible: false; failure: SessionRestoreFailure };
-
-const AGENT_NAMES: Record<string, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  grok: "Grok",
-  opencode: "OpenCode",
-};
 
 export type SessionRestoreInput = {
   runId: string;
@@ -151,7 +145,7 @@ export async function sessionMoveNotice(input: {
   const session = input.agent === "opencode" ? "OpenCode session" : "session";
   if (outcome.restored)
     return `${moved} Continuing the ${input.agent === "opencode" ? session : "agent's session"} from turn ${outcome.turn}.\n`;
-  const agent = AGENT_NAMES[input.agent] ?? input.agent;
+  const agent = runnerAgentName(input.agent);
   const savedOn =
     outcome.versions && outcome.versions.saved !== outcome.versions.target
       ? await name(outcome.versions.savedOn)

@@ -1,4 +1,4 @@
-import { evidenceModel } from "../../core";
+import { evidenceModel, sameModel } from "../../core";
 import {
   SPEC_VERSION,
   STALE_POLICY_EVIDENCE,
@@ -667,8 +667,14 @@ function judgeReview(
   }
   const failure = reviewIndependenceFailure(item.independence, request.candidate, record.producer);
   if (failure) return row(item, "independence", `reviewer does not satisfy ${failure}`, attempt);
-  if (record.carried) return row(item, "passed", carriedMessage(record.carried.head), attempt);
-  return row(item, "passed", `review findings satisfy the policy${preExisting}`, attempt);
+  const { model, requestedThrough } = record.producer;
+  const through = requestedThrough
+    ? `. Reviewed with ${model}, requested through ${requestedThrough}.`
+    : "";
+  const passed = record.carried
+    ? carriedMessage(record.carried.head)
+    : `review findings satisfy the policy${preExisting}`;
+  return row(item, "passed", passed + through, attempt);
 }
 
 function blockingFindings(record: ReviewRecord, request: EvaluateRequest): readonly Finding[] {
@@ -713,7 +719,7 @@ export function reviewIndependenceFailure(
       !producer.provider.trim() ||
       !implementation ||
       !review ||
-      implementation === review
+      sameModel(implementation, review)
     )
       return "differentModel";
   }

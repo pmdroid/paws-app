@@ -13,7 +13,6 @@ import {
 } from "../src/credentials";
 import {
   agentAccountOverviewSteps,
-  agentAccountRouteSteps,
   assignRunnerWorkSteps,
   bindAgentAccountSteps,
   createAgentAccountSteps,
@@ -21,6 +20,7 @@ import {
   nextRoutineHealthCommandSteps,
   putWorkspaceUser,
   recordRunnerAccountCapabilitySteps,
+  setAgentAccountSignInMethodSteps,
   setIssueVmProbesSteps,
   setIssueVmRunnerSteps,
 } from "../src/db";
@@ -134,6 +134,8 @@ async function fixture(db: PgliteTestDb["db"]) {
     now,
     store,
     advance: (ms: number) => (clock += ms),
+    keyOf: (accountId: string, provider: string) =>
+      db.run((q) => setAgentAccountSignInMethodSteps(q, accountId, provider)),
     stored: async (accountId: string) =>
       (await db.run((q) => readAgentCredentialSteps(q, secretsDir, accountId)))!,
     ask: (runnerId: string, body: object) =>
@@ -337,6 +339,8 @@ describePglite((connect) => {
     const [claude] = await s.account("claude", key("claude"));
     const [codex, elsewhere] = await s.account("codex", key("codex"));
     const [fallback] = await s.account("claude", key("claude"));
+    for (const { accountId } of [claude, fallback]) await s.keyOf(accountId, "anthropic");
+    await s.keyOf(codex.accountId, "openai");
     const changeAgents = await s.issueVm("one", "claude", "claude");
 
     for (const account of [claude, fallback]) {
@@ -568,34 +572,21 @@ describePglite((connect) => {
     expect((await one.poll())[0]?.credential).toEqual({ version: 2, files: setup } as never);
   });
 
-  test("an API key goes out as it is, and never for work that OpenRouter does", async () => {
+  test("the key of the agent's own maker goes out as it is, and no other key goes out without a route", async () => {
     const s = await opened();
     for (const agent of ["claude", "codex"] as const) {
       const key = file(".paws/api-key.json", { kind: "api_key", agent, key: "fake" });
       const [one] = await s.account(agent, key);
       const { accountId } = one;
+      await s.keyOf(accountId, agent === "claude" ? "anthropic" : "openai");
       expect(await one.ask()).toEqual({ state: "ready", version: 1, files: key } as never);
       expect((await one.poll())[0]?.credential?.version).toBe(1);
-      expect(
-        await s.db.transaction((q) =>
-          writeAgentCredentialSteps(q, s.secretsDir, {
-            accountId,
-            runnerId: null,
-            version: 2,
-            now: NOW,
-            blob: JSON.stringify(key),
-            auth: "api_key",
-            signInMethod: "openrouter",
-            modelPin: "vendor/test:free",
-          }),
-        ),
-      ).toBe("written");
-      expect(await s.db.run((q) => agentAccountRouteSteps(q, accountId))).toMatchObject({
-        method: "openrouter",
-        model: "vendor/test:free",
-      });
-      expect(await one.poll()).toEqual([]);
-      await expect(one.ask()).rejects.toThrow(RunnerWorkFencedError);
+      // Security: An older key names no provider, so Paws can't know where the agent would send it.
+      for (const other of ["north", "api-key"]) {
+        await s.keyOf(accountId, other);
+        expect(await one.poll()).toEqual([]);
+        await expect(one.ask()).rejects.toThrow(RunnerWorkFencedError);
+      }
     }
   });
 
@@ -667,6 +658,7 @@ describePglite((connect) => {
         await s.db.run((q) =>
           resolveRunnerAccountSteps(q, { id: "one" }, "acme", {
             agent: "claude",
+            provider: undefined,
             model: "sonnet",
             at: NOW,
             purpose: "work",

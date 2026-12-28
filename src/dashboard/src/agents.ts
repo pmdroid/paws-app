@@ -1,13 +1,13 @@
 export const AGENTS_API_PATH = "/api/agents";
 
-type AgentFeature = "accountRules" | "sharedKeys" | "extraUsage" | "skills" | "hooks";
+type AgentFeature = "accountRules" | "extraUsage" | "skills" | "hooks";
 
 type AgentSignInView = {
   id: string;
-  kind: "device" | "browser" | "token" | "api-key";
-  billing: "subscription" | "api_key";
-  vendor?: string;
+  kind: "device" | "browser" | "token";
   help?: string;
+  label?: string;
+  notice?: { text: string; url: string };
 };
 
 export type InstalledAgent = {

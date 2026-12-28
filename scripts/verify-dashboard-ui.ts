@@ -66,8 +66,12 @@ const AGENT_ACCOUNTS = [
           limits: [{ window: "5h", usedPercent: 100, resetsAt: Date.now() + 7_200_000 }],
         }
       : null,
-  ...(index === 2 ? { auth: "api_key" } : {}),
+  ...(index === 2 ? { oldKey: true } : {}),
 }));
+
+const PROVIDER_KEYS = [
+  { name: "anthropic", label: "Anthropic", saved: false, state: "missing", agents: ["Claude"] },
+];
 
 const mergingFixture = {
   default: { order: "queue", mainMoved: "overlap" },
@@ -2448,18 +2452,20 @@ async function verifyDashboard() {
       [page, "settings-agent-accounts-member", false],
     ] as const) {
       await reader.route("**/api/runners/agent-accounts", (route) =>
-        route.fulfill({ json: { canManage, accounts: AGENT_ACCOUNTS } }),
+        route.fulfill({
+          json: { canManage, accounts: AGENT_ACCOUNTS, providers: canManage ? PROVIDER_KEYS : [] },
+        }),
       );
       await visit(reader, width, name, "/dashboard/settings/agent-accounts", "Settings");
       await expect(reader.locator("#agent-account-settings li")).toHaveCount(3);
-      await expect(reader.locator("[data-account-manage]")).toHaveCount(canManage ? 3 : 0);
+      await expect(reader.locator("[data-account-manage]")).toHaveCount(canManage ? 2 : 0);
       const last = await reader.locator("#agent-account-settings li").last().boundingBox();
       expect(last!.y + last!.height).toBeLessThanOrEqual(900);
       await expect(reader.locator("#agent-account-settings")).toContainText(
-        "API key · billed per use",
+        "Not used any more. Save the key under Providers.",
       );
       if (canManage) {
-        await reader.route("**/api/runners/agent-accounts/A2/api-key", (route) =>
+        await reader.route("**/api/runners/agent-accounts/provider-keys/anthropic", (route) =>
           route.fulfill({
             status: 400,
             json: { error: "This key was not accepted by Anthropic." },
@@ -2481,20 +2487,21 @@ async function verifyDashboard() {
         expect((await manage.boundingBox())!.x + (await manage.boundingBox())!.width).toBeCloseTo(
           actionColumn.x + actionColumn.width,
         );
-        await card.getByRole("button", { name: "Use an API key" }).click();
-        await expect(card.getByPlaceholder("Anthropic API key")).toBeVisible();
-        await card.getByPlaceholder("Anthropic API key").fill("sk-ant-api03-rejected");
-        await card.getByRole("button", { name: "Save key" }).click();
-        await expect(card.locator("[data-account-error]")).toHaveText(
+        const key = reader.locator("[data-providers]");
+        await key.getByLabel("Anthropic", { exact: true }).fill("sk-ant-api03-rejected");
+        await key.getByRole("button", { name: "Save key" }).click();
+        await expect(key.locator("[data-key-error]")).toHaveText(
           "This key was not accepted by Anthropic.",
         );
-        await expect(card.getByPlaceholder("Anthropic API key")).toHaveValue("");
-        await expect(reader.locator("#agent-account-settings .acct-panel")).toHaveCount(1);
+        await expect(key.getByLabel("Anthropic", { exact: true })).toHaveValue("");
+        await expect(reader.locator("#agent-account-settings .acct-list .acct-panel")).toHaveCount(
+          1,
+        );
         await reader.screenshot({
           path: join(out, `agent-account-api-key-${width}.png`),
           fullPage: true,
         });
-        await reader.unroute("**/api/runners/agent-accounts/A2/api-key");
+        await reader.unroute("**/api/runners/agent-accounts/provider-keys/anthropic");
       }
       await reader.unroute("**/api/runners/agent-accounts");
     }

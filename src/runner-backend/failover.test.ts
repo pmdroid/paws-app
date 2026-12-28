@@ -657,7 +657,7 @@ test("switching to saved settings keeps that configuration's spent failures and 
   const claude = { agent: "claude" as const, model: "opus" };
   const codex = { agent: "codex" as const, model: "gpt-6-sol" };
   const { ledger } = memoryLedger();
-  const codexKey = JSON.stringify(["codex", "gpt-6-sol", null]);
+  const codexKey = JSON.stringify(["codex", null, "gpt-6-sol", null]);
   for (const runnerId of ["runner-1", "runner-2"])
     await ledger.record({
       policyKey: codexKey,

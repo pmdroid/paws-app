@@ -55,13 +55,29 @@ const states = [
       limits: [{ window: "Weekly", usedPercent: 100, resetsAt: at("2026-10-09T20:35:00.000Z") }],
     },
   }),
-  account("A5", "grok", "Build keys", { auth: "api_key" }),
+  account("A5", "codex", "Build keys", { oldKey: true }),
   account("A6", "opencode", "Shared", { credential: null }),
 ];
-const sample = account("A7", "sample-agent", "Aisha · Key", {
-  auth: "api_key",
-  usage: { limits: [], observedAt: minutesAgo(40), unavailable: "Billed per use" },
+const signIn = { id: "google-ai-plan", label: "Google AI plan" };
+const plan = account("A8", "opencode", "Aisha · Plan", {
+  signIn,
+  email: "aisha@example.test",
+  noticeAccepted: true,
+  allowance: { reached: true, resetsAt: at("2026-10-09T20:35:00.000Z"), recheckAt: null },
 });
+const sample = account("A7", "sample-agent", "Aisha · Token");
+const provider = (name: string, label: string, state: string, agents: string[]) => ({
+  name,
+  label,
+  saved: state !== "missing",
+  state,
+  agents,
+});
+const providers = [
+  provider("anthropic", "Anthropic", "ready", ["Claude", "OpenCode"]),
+  provider("openai", "OpenAI", "missing", ["Codex", "OpenCode"]),
+  provider("openrouter", "OpenRouter", "refused", ["Claude", "Codex", "OpenCode"]),
+];
 const api = (
   accounts: object[],
   canManage = true,
@@ -73,14 +89,14 @@ const api = (
   "/api/runners/agent-accounts": {
     canManage,
     admin,
-    googleNotice: { text: "Google may keep prompts.", url: "https://ai.google.dev/terms" },
     accounts,
+    providers,
   },
 });
 
 const manage = (label: string) => async (page: Page) => {
   await page.getByRole("button", { name: `Manage ${label}` }).click();
-  await page.locator(".acct-panel").waitFor();
+  await page.locator(".acct-item .acct-panel").waitFor();
 };
 
 const screen = {
@@ -102,7 +118,7 @@ export default [
     ...screen,
     name: "settings-agent-accounts-plugin",
     widths: [1440, 390],
-    act: manage("Aisha · Key"),
+    act: manage("Aisha · Token"),
     api: api([claude, codex, sample], true, [...bundledAgents, sampleAgent]),
   },
   ...[true, false].map((admin) => ({
@@ -118,6 +134,16 @@ export default [
     name: "settings-agent-accounts-add",
     act: (page) => page.locator("#agent-account-add > summary").click(),
   },
+  {
+    ...screen,
+    name: "settings-agent-accounts-browser",
+    widths: [1440, 390],
+    act: async (page) => {
+      await page.getByRole("button", { name: "Sign in with Google AI plan" }).click();
+      await page.getByRole("button", { name: "I accept for this account" }).waitFor();
+    },
+    api: api([plan, account("A6", "opencode", "Shared", { credential: null })]),
+  },
   { ...screen, name: "settings-agent-accounts-states", api: api(states), widths: [1440, 390] },
   {
     ...screen,
@@ -126,6 +152,15 @@ export default [
       await manage("Aisha · Pro")(page);
       await page.locator('.acct-panel [data-account-action="remove"]').click();
       await page.locator('.acct-panel [role="alert"]').waitFor();
+    },
+  },
+  {
+    ...screen,
+    name: "settings-agent-accounts-key",
+    widths: [1440, 390],
+    act: async (page) => {
+      await page.getByRole("button", { name: "Replace the OpenRouter key" }).click();
+      await page.locator("#provider-key-openrouter").waitFor();
     },
   },
   { ...screen, name: "settings-agent-accounts-member", api: api([claude, codex], false) },

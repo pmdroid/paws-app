@@ -1,8 +1,5 @@
 import {
   PLUGIN_API_VERSION,
-  defineApiKeySignIn,
-  openRouterSignIn,
-  type AgentApiKeySignIn,
   type AgentProvider,
   type AgentDeviceSignIn,
   type AgentCredential,
@@ -48,9 +45,8 @@ const MODELS = [
 export function createCodexProvider(
   issuer = "https://auth.openai.com",
   now = Date.now,
-  request?: (url: string, init?: RequestInit) => Promise<Response>,
   usageOrigin?: string,
-): AgentProvider & { signIns: readonly [AgentDeviceSignIn, AgentApiKeySignIn, AgentApiKeySignIn] } {
+): AgentProvider & { signIns: readonly [AgentDeviceSignIn] } {
   async function post(url: string, body: Record<string, string>, form = false) {
     return fetch(url, {
       method: "POST",
@@ -92,7 +88,6 @@ export function createCodexProvider(
   const signIn: AgentDeviceSignIn = {
     kind: "device",
     id: "device",
-    billing: "subscription",
     runnerFiles({ files }) {
       if (files.length !== 1 || files[0]?.path !== ".codex/auth.json")
         throw new Error("Unsupported central credential");
@@ -194,16 +189,8 @@ export function createCodexProvider(
         ...(id === "gpt-6.1-sol" && { default: true }),
       })),
     modelsDev: { provider: "openai", prefix: "gpt-" },
-    signIns: [
-      signIn,
-      defineApiKeySignIn(
-        "OpenAI",
-        "https://api.openai.com/v1/models",
-        (key) => ({ Authorization: `Bearer ${key}` }),
-        request,
-      ),
-      openRouterSignIn(request),
-    ],
-    defaultSignIn: { subscription: "device", api_key: "api-key" },
+    signIns: [signIn],
+    defaultSignIn: { subscription: "device" },
+    inference: { ownProvider: "openai", protocols: ["openai-responses"] },
   };
 }

@@ -5,11 +5,11 @@ import {
   RunnerHealthResultSchema,
   RunnerHelperResultSchema,
   RunnerResultSchema,
-  runnerAccountAgentUnsupported,
   runnerAccountEchoed,
   runnerCommandEnvelope,
   checkRunnerCommand,
   type RunnerCommand,
+  type RunnerAgentRules,
   type RunnerCommandVerifier,
 } from "./index";
 
@@ -27,9 +27,30 @@ const probe: RunnerCommand = {
   profile: { agent: "claude", model: null },
 };
 
+const RULES = new Map<string, RunnerAgentRules>([
+  [
+    "claude",
+    { protocols: ["anthropic-messages"], fullRoute: false, reviews: true, routedReviews: false },
+  ],
+  [
+    "codex",
+    { protocols: ["openai-responses"], fullRoute: false, reviews: true, routedReviews: true },
+  ],
+  [
+    "opencode",
+    {
+      protocols: ["anthropic-messages", "openai-responses", "openai-chat"],
+      fullRoute: true,
+      reviews: false,
+      routedReviews: false,
+    },
+  ],
+]);
+
 function context(overrides: Partial<RunnerCommandVerifier> = {}) {
   let claims = 0;
   const verifier: RunnerCommandVerifier = {
+    agentRules: (agent) => RULES.get(agent),
     runnerId: "runner-1",
     workspaceId: "workspace-1",
     now: 1500,
@@ -126,14 +147,8 @@ test("results echo the command's account exactly", () => {
   );
 });
 
-test("every runner agent declares whether it can run as a named account", () => {
-  for (const agent of ["claude", "codex", "grok", "opencode"] as const)
-    expect(runnerAccountAgentUnsupported(agent)).toBeNull();
-  expect(runnerAccountAgentUnsupported("other" as "claude")).toMatch(/no isolated account/);
-});
-
 test("wire round trips provider IDs but the runner rejects unsupported agents before claiming", () => {
-  for (const agent of ["sample-agent", "unknown"]) {
+  for (const agent of ["sample-agent", "unknown", "grok"]) {
     const input = { ...probe, profile: { agent, model: null } };
     expect(RunnerCommandSchema.parse(JSON.parse(JSON.stringify(input)))).toEqual(input);
     const { verifier, claims } = context();
@@ -149,8 +164,8 @@ test("wire round trips provider IDs but the runner rejects unsupported agents be
     ).toBe(false);
 });
 
-test("legacy reports round trip between old and new endpoints, including retired Grok", () => {
-  const oldAgents = ["claude", "codex", "grok", "opencode"];
+test("legacy reports round trip between old and new endpoints", () => {
+  const oldAgents = ["claude", "codex", "opencode"];
   const oldReport = {
     protocol: 1,
     bindings: oldAgents.map((agent) => ({ bindingId: "binding-" + agent, agent })),
@@ -164,7 +179,6 @@ test("legacy reports round trip between old and new endpoints, including retired
       runnerCommandEnvelope({ ...probe, profile: { agent, model: null } }),
       verifier,
     );
-    if (agent === "grok") expect(result).toEqual({ ok: false, reason: "grok_no_longer_supported" });
-    else expect(result.ok).toBe(true);
+    expect(result.ok).toBe(true);
   }
 });

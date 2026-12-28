@@ -31,7 +31,7 @@ import { upgradeStoredSettings } from "./retired-settings";
 
 export const IMPLEMENTERS = SUPPORTED_AGENTS;
 
-export type ImplementerName = (typeof IMPLEMENTERS)[number] | "grok";
+export type ImplementerName = (typeof IMPLEMENTERS)[number];
 
 export function isImplementer(value: string): value is (typeof IMPLEMENTERS)[number] {
   return (IMPLEMENTERS as readonly string[]).includes(value);

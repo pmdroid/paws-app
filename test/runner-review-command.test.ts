@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "../src/acp";
 import { REVIEW_COMMAND_RULE } from "../src/closeout-spec";
-import type { OpenRouterRoute } from "../src/runner-protocol";
+import type { InferenceRoute } from "../src/runner-protocol";
 import type { RunnerJob } from "../src/runner-execution";
 import { RUNNER_BIN_DIR, runnerMiseDirectories } from "../src/runner-mise";
 import { executeRunnerCommand } from "../src/runner-worker";
@@ -35,7 +35,7 @@ async function reviewOnRunner(input: {
   failWithToken?: boolean;
   withRuntime?: boolean;
   managed?: boolean;
-  route?: OpenRouterRoute;
+  route?: InferenceRoute;
 }) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-review-"));
   roots.push(root);
@@ -72,7 +72,7 @@ async function reviewOnRunner(input: {
         kind: "api_key",
         agent: input.agent,
         key: input.apiKey,
-        route: input.route,
+        provider: input.route?.provider,
       }),
     );
   }
@@ -452,10 +452,12 @@ test("a managed native Codex review uses a private turn home", async () => {
   expect(ran?.codexHome).toContain("/.paws-codex-");
 });
 
-test("a managed OpenRouter Codex review uses the selected model and isolated provider", async () => {
+test("a managed Codex review with a provider key uses the selected model and isolated provider", async () => {
   const route = {
     accountId: RUNNER_ACCOUNT.accountId,
-    method: "openrouter",
+    provider: "acme",
+    protocol: "openai-responses",
+    baseUrl: "https://acme.example/v1",
     agent: "codex",
     revision: 1,
     model: "example/one:free",
@@ -474,14 +476,14 @@ test("a managed OpenRouter Codex review uses the selected model and isolated pro
   });
   expect(result.run).toMatchObject({
     stopReason: "end_turn",
-    identity: { session: "thread-1", provider: "openrouter", model: route.model },
+    identity: { session: "thread-1", provider: "acme", model: route.model },
   });
   expect(ran?.argv.slice(0, 4)).toEqual(["exec", "review", "--model", route.model]);
   expect(ran?.codexHome).not.toBe(join(accountHome, ".codex"));
   expect(ran?.routedKey).toBe(true);
-  expect(ran?.provider).toBe("openrouter");
+  expect(ran?.provider).toBe("paws");
   expect(Bun.TOML.parse(ran!.config!)).toMatchObject({
-    model_provider: "openrouter",
+    model_provider: "paws",
     review_model: route.model,
     model: route.model,
   });

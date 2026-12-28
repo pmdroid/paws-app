@@ -19,6 +19,7 @@ import {
   getRunnerSteps,
   insertAgentModelProbeSteps,
   lastAgentModelProbeAtSteps,
+  needsProviderRoute,
   pendingAgentModelProbesSteps,
   recentAgentModelsSteps,
   runnerHealthCommandOutstandingSteps,
@@ -36,7 +37,6 @@ import {
   type Steps,
   type Db,
 } from "../db";
-import { readAgentCredentialSteps } from "../credentials";
 import { journal, journalCaught } from "../journal";
 import type { AgentProvider } from "../plugins";
 import { randomUUID } from "node:crypto";
@@ -45,28 +45,16 @@ import {
   MODEL_PROBE_FAILURE_STREAK,
   modelProbeFailuresSteps,
   modelProbeSaves,
-  openRouterModel,
   PlacementUnavailableError,
   resolveRunnerAccountSteps,
+  signInsForModel,
   type RunnerPlacement,
 } from "../runner-placement";
+import { MODELS_DEV_URL } from "../core";
 import { versionedModel, type AgentProfile } from "../config";
-import {
-  GOOGLE_AI_PLAN_MODELS,
-  RunnerHealthResultSchema,
-  catalogModelId,
-  googleAiPlanModel,
-  labelModels,
-} from "../runner-protocol";
+import { RunnerHealthResultSchema, catalogModelId, labelModels } from "../runner-protocol";
 import type { z } from "zod";
-import {
-  MODELS_DEV_URL,
-  OPENROUTER_MODELS_URL,
-  defaultModels,
-  modelsDevAdditions,
-  openRouterModels,
-  type OpenRouterModel,
-} from "./defaults";
+import { defaultModels, modelsDevAdditions } from "./defaults";
 
 type Agent = AgentModelSource["agent"];
 type Choice = { id: string; name: string };
@@ -95,7 +83,7 @@ const modelRefreshMs = 24 * 60 * 60_000;
 const recentUsageMs = 7 * 24 * 60 * 60_000;
 const retryMs = 10 * 60_000;
 const concrete = (id: string) =>
-  !["default", "auto", "claude", "codex", "grok", "opencode"].includes(id.toLowerCase());
+  !["default", "auto", "claude", "codex", "opencode"].includes(id.toLowerCase());
 
 function compareVersions(left: bigint[], right: bigint[]): number {
   for (let i = 0; i < Math.max(left.length, right.length); i++) {
@@ -129,7 +117,7 @@ export function* repositoryProfileSteps(
   profile: AgentProfile,
   repository?: { owner: string; repo: string },
 ): Steps<AgentProfile | string> {
-  const { agent, model, effort } = profile;
+  const { agent, provider, model, effort } = profile;
   const item = yield* getWorkItemSteps(q, itemId);
   const workspaceId = (yield* itemOwnerScopeRowSteps(q, itemId))?.workspaceId;
   if (
@@ -142,18 +130,17 @@ export function* repositoryProfileSteps(
   if (!preview) return "no usable agent account";
   const request = { itemId, role, repository, purpose: "work" as const };
   try {
-    const candidates = yield* preview(q, { ...request, profile: { agent, model: null } });
-    if (!candidates.length) return "no usable agent account";
-    if (model === null && effort === undefined) return profile;
+    // Why: The provider's own list has the model. A runner's catalog only names the agent's own.
     if (
-      model !== null &&
-      (openRouterModel(agent, model) || googleAiPlanModel(model)) &&
-      effort === undefined
-    ) {
-      return (yield* preview(q, { ...request, profile: { agent, model } })).length
+      needsProviderRoute(q, profile) ||
+      (signInsForModel(q, agent, model).length > 0 && effort === undefined)
+    )
+      return (yield* preview(q, { ...request, profile: { agent, provider, model } })).length
         ? profile
         : "no usable agent account for the model";
-    }
+    const candidates = yield* preview(q, { ...request, profile: { agent, provider, model: null } });
+    if (!candidates.length) return "no usable agent account";
+    if (model === null && effort === undefined) return profile;
     const listed = new Set<string>();
     const supported = new Map<string, Set<string>>();
     for (const runner of candidates) {
@@ -190,7 +177,10 @@ export function* repositoryProfileSteps(
       return listed.has(concreteModel)
         ? "the model has no matching probed effort"
         : "the model is missing from eligible runners' probed catalogs";
-    const matching = yield* preview(q, { ...request, profile: { agent, model: concreteModel } });
+    const matching = yield* preview(q, {
+      ...request,
+      profile: { agent, provider, model: concreteModel },
+    });
     const runner = matching.find(({ id }) => runners.has(id));
     if (!runner) return "no usable agent account for the model";
     return { ...profile, model: concreteModel };
@@ -204,9 +194,7 @@ type CatalogOptions = {
   store: Db;
   now?: () => number;
   fetch?: typeof fetch;
-  secretsDir?: string;
   agents?: () => readonly AgentProvider[];
-  apiKeyAccountSteps?: (q: Q, principal: Principal, agent: Agent) => Steps<boolean>;
 };
 
 export function createRunnerModels(
@@ -356,13 +344,20 @@ export function createRunnerModels(
       const { source } = candidate;
       const due = yield* dueSteps(q, candidate, () => modelsInUse(source.workspaceId));
       if (due === undefined) continue;
-      const fit = yield* resolveRunnerAccountSteps(q, { id: source.runnerId }, source.workspaceId, {
-        agent: source.agent,
-        model: null,
-        purpose: "helper",
-        catalog: false,
-        at: now(),
-      });
+      const fits = function* (provider: string | undefined) {
+        return yield* resolveRunnerAccountSteps(q, { id: source.runnerId }, source.workspaceId, {
+          agent: source.agent,
+          provider,
+          model: null,
+          purpose: "helper",
+          catalog: false,
+          at: now(),
+        });
+      };
+      let fit = yield* fits(undefined);
+      // Why: Only the agent's own sign-in or its maker's key lists the agent's own models.
+      const ownProvider = q.inference?.agent(source.agent)?.ownProvider;
+      if ("reason" in fit && ownProvider) fit = yield* fits(ownProvider);
       if ("reason" in fit) {
         const key = `model-probe-skip:${sourceKey(source.runnerId, source.agent)}`;
         const last = yield* syncCursorSteps(q, key);
@@ -425,17 +420,13 @@ export function createRunnerModels(
   return { ...modelCatalog, refresh };
 }
 
-export { MODELS_DEV_URL } from "./defaults";
-
 export function createRunnerModelCatalog(options: CatalogOptions) {
-  const { store, secretsDir } = options;
+  const { store } = options;
   const now = options.now ?? Date.now;
   const catalogsByQuery = new WeakMap<Q, Map<string, AgentModelCatalog[]>>();
   const { agents = () => [] } = options;
   let added: ReadonlyMap<string, readonly string[]> = new Map();
   let addedAt = 0;
-  let openRouter: OpenRouterModel[] = [];
-  let openRouterAt = 0;
   const failing = new Set<string>();
   async function download<T>(url: string, read: (document: unknown) => T): Promise<T | null> {
     try {
@@ -451,29 +442,15 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
     }
   }
   async function refreshDefaults() {
-    const [merged, routed] = await Promise.all([
-      download(MODELS_DEV_URL, (document) => modelsDevAdditions(document, agents())),
-      download(OPENROUTER_MODELS_URL, openRouterModels),
-    ]);
+    const merged = await download(MODELS_DEV_URL, (document) =>
+      modelsDevAdditions(document, agents()),
+    );
     if (merged) [added, addedAt] = [merged, now()];
-    if (routed) [openRouter, openRouterAt] = [routed, now()];
   }
   function* payerAccountsSteps(q: Q, { workspaceId, userId }: Principal) {
     const { payer } = yield* workAccountPolicySteps(q, { workspaceId, requesterId: userId });
     return yield* agentAccountOverviewSteps(q, workspaceId, now(), payer.ownerUserId);
   }
-  const apiKeyAccountSteps =
-    options.apiKeyAccountSteps ??
-    (secretsDir &&
-      function* (q: Q, { workspaceId, userId }: Principal, agent: Agent): Steps<boolean> {
-        for (const account of yield* payerAccountsSteps(q, { workspaceId, userId })) {
-          if (account.agent !== agent || !account.enabled || !account.credential) continue;
-          const blob = (yield* readAgentCredentialSteps(q, secretsDir, account.id))?.blob;
-          const files: Array<{ path: string }> = blob ? JSON.parse(blob) : [];
-          if (files.some(({ path }) => path === ".paws/api-key.json")) return true;
-        }
-        return false;
-      });
   function* readSteps(
     q: Q,
     principal: { workspaceId: string; userId: string },
@@ -506,21 +483,20 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
       return parsed.get(rowKey)!;
     };
     const catalogs: AgentModelCatalog[] = [];
-    const apiKey = openRouter.length > 0 && apiKeyAccountSteps;
-    const plan = (yield* payerAccountsSteps(q, principal)).some(
-      (account) =>
-        account.signInMethod === "google-ai-plan" && account.enabled && account.credential,
+    const signedIn = (yield* payerAccountsSteps(q, principal)).filter(
+      (account) => account.enabled && account.credential,
     );
-    const routed = [
-      ...(apiKey && (yield* apiKey(q, principal, "opencode")) ? openRouter : []),
-      ...(plan ? GOOGLE_AI_PLAN_MODELS.map((id) => ({ id, name: id, longContext: false })) : []),
-    ].map((model) => ({ ...model, efforts: null, defaultEffort: null }));
+    const signInModels = (agent: string) =>
+      (q.signIns?.(agent) ?? [])
+        .filter(({ id }) => signedIn.some((a) => a.agent === agent && a.signIn?.id === id))
+        .flatMap(({ models = [] }) => models)
+        .map((id) => ({ id, name: id, longContext: false, efforts: null, defaultEffort: null }));
     for (const agent of IMPLEMENTERS) {
       const header = newest.get(`${agent}\n`);
       if (!header) {
         if (agent === "opencode") {
-          const empty = { efforts: [], defaultModel: null, updatedAt: openRouterAt };
-          if (routed.length) catalogs.push({ agent, ...empty, models: routed });
+          const empty = { efforts: [], defaultModel: null, updatedAt: addedAt };
+          if (signInModels(agent).length) catalogs.push({ agent, ...empty, models: [] });
           continue;
         }
         const choices = (ids: string[]) => ids.map((id) => ({ id, name: id }));
@@ -561,10 +537,11 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
             ...(current(id)?.fast === undefined ? {} : { fast: current(id)!.fast }),
           })),
       });
-      const listed = catalogs.at(-1)!.models;
-      if (agent === "opencode")
-        listed.push(...routed.filter(({ id }) => !listed.some((model) => model.id === id)));
     }
+    for (const { agent, models } of catalogs)
+      models.push(
+        ...signInModels(agent).filter(({ id }) => !models.some((model) => model.id === id)),
+      );
     catalogsByPrincipal.set(key, catalogs);
     return catalogs;
   }

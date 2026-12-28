@@ -1,12 +1,5 @@
 import { z } from "zod";
-
-export const RUNNER_SKILL_FOLDERS = {
-  claude: ".claude/skills",
-  codex: ".codex/skills",
-  grok: ".grok/skills",
-} as const;
-
-export type RunnerSkillAgent = keyof typeof RUNNER_SKILL_FOLDERS;
+import { PLUGIN_AGENT_LIMIT, RunnerAgentIdSchema } from "./agents";
 
 export const RUNNER_SKILL_BUNDLE_LIMIT = 50 * 1024 * 1024;
 
@@ -22,10 +15,7 @@ export const RunnerSkillSchema = z.strictObject({
   version,
   sha256,
   sizeBytes: z.number().int().positive().max(RUNNER_SKILL_BUNDLE_LIMIT),
-  agents: z
-    .array(z.enum(["claude", "codex", "grok"]))
-    .min(1)
-    .max(3),
+  agents: z.array(RunnerAgentIdSchema).min(1).max(PLUGIN_AGENT_LIMIT),
 });
 
 export const RunnerSkillManifestSchema = z

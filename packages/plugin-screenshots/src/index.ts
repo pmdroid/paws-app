@@ -1,11 +1,26 @@
+import { z } from "zod";
 import {
   definePlugin,
+  optionsSchema,
   PLUGIN_API_VERSION,
   type StagePlugin,
   type EvidenceRef,
   type PageObservation,
 } from "../../../src/plugins/api";
 
+const options = z.strictObject({
+  paths: z
+    .array(z.string().regex(/^\/(?!\/)/))
+    .min(1)
+    .max(20)
+    .meta({ title: "Paths", uniqueItems: true }),
+  ignoreSelectors: z
+    .array(z.string().min(1).max(200))
+    .max(20)
+    .optional()
+    .meta({ title: "Ignore selectors" }),
+  approval: z.enum(["human", "report"]).optional().meta({ title: "Approval" }),
+});
 const definition = definePlugin({
   kind: "stage",
   name: "screenshots",
@@ -18,26 +33,7 @@ const definition = definePlugin({
     "storeEvidence",
     "reportProgress",
   ],
-  configSchema: {
-    type: "object",
-    additionalProperties: false,
-    required: ["paths"],
-    properties: {
-      paths: {
-        type: "array",
-        minItems: 1,
-        maxItems: 20,
-        uniqueItems: true,
-        items: { type: "string", pattern: "^/(?!/)" },
-      },
-      ignoreSelectors: {
-        type: "array",
-        maxItems: 20,
-        items: { type: "string", minLength: 1, maxLength: 200 },
-      },
-      approval: { enum: ["human", "report"] },
-    },
-  },
+  configSchema: optionsSchema(options),
 });
 type Need = (typeof definition.needs)[number];
 const VIEWPORTS = [
@@ -45,18 +41,13 @@ const VIEWPORTS = [
   ["phone", { width: 390, height: 844 }],
 ] as const;
 const FIXED_TIME = "2026-01-01T12:00:00.000Z";
-type Config = {
-  paths: readonly string[];
-  ignoreSelectors?: readonly string[];
-  approval?: "human" | "report";
-};
 
 export default function plugin(): StagePlugin<Need> {
   return {
     definition,
     phase: "verify",
     async run(input, context) {
-      const config = input.config as Config;
+      const config = input.config as z.output<typeof options>;
       const take = async (on: "base" | "head") => {
         const handle = await context.launchTrustedCandidate(on);
         const captures = [];

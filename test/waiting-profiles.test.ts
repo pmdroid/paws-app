@@ -9,6 +9,7 @@ import {
   OutboxDispatcher,
   beginImplementRun,
   pendingRestartHandoff,
+  postgresDb,
   insertQueuedItem,
   getRunProfileSteps,
   getWorkItem,
@@ -65,8 +66,12 @@ const storedProfile = async (db: Db, root: string, runId: string) => {
 const setRun = (db: Db, id: string, status: string) =>
   seedRows(db, (q) => q.orm.update(q.t.run).set({ status }).where(eq(q.t.run.id, id)));
 
-async function fixture() {
-  const { db, close } = await tempStore(),
+async function fixture(agents?: readonly string[]) {
+  const { db: opened, close } = await tempStore();
+  const installed = agents?.map((id) => ({ id, label: id, version: "1.0.0" }));
+  const db = installed
+      ? postgresDb(opened.orm, undefined, undefined, undefined, () => installed)
+      : opened,
     root = tempHome(),
     clock = new FakeClock(1000),
     settings = useMemorySettings(root);
@@ -195,23 +200,47 @@ test("a run stored with no reviewer model gets the runner's default when its pro
   });
 });
 
-test("a fixed Grok turn asks before launch and carries the replacement into a fresh run", async () => {
-  const f = await fixture();
-  const { item, run, file } = await f.seed("running");
-  await setItem(f.db, item.id, { sessionKey: "retired-session" });
-  writeFileSync(
-    file,
-    JSON.stringify({
-      profiles: { ...oldProfiles, implementer: { agent: "grok", model: null } },
-      sources: { implementer: "override", reviewer: "workspace" },
+async function startInWorkspace(db: Db, itemId: string) {
+  await withoutForeignKeys(db);
+  await seedRows(db, (q) =>
+    q.orm.insert(q.t.workStart).values({
+      itemId,
+      workspaceId: "workspace",
+      idempotencyKey: itemId,
+      mode: "code",
+      proposedBy: "owner",
+      proposedAt: 1000,
+      startedBy: "owner",
+      startedAt: 1000,
     }),
+  );
+}
+
+test("a run whose agent is no longer installed asks before launch and carries the replacement into a fresh run", async () => {
+  const f = await fixture(["claude", "codex", "sample-agent"]);
+  const { item, run } = await f.seed("running");
+  await setItem(f.db, item.id, { sessionKey: "retired-session" });
+  await startInWorkspace(f.db, item.id);
+  await f.db.run((q) =>
+    saveRunProfileSteps(
+      q,
+      run.id,
+      {
+        profiles: { ...oldProfiles, implementer: { agent: "grok", model: null } },
+        sources: { implementer: "override", reviewer: "workspace" },
+      },
+      1000,
+    ),
   );
   const gate = f.orchestrator as unknown as {
     checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean>;
   };
   expect(await gate.checkRunProfiles((await getWorkItem(f.db, item.id))!, run.id)).toBe(false);
   const question = await findOpenQuestion(f.db, "retired-session");
-  expect(question?.options).toEqual(["claude", "codex", "opencode", "Stop"]);
+  expect(question?.body).toBe(
+    "Grok is no longer installed. Which agent should continue in a fresh session?",
+  );
+  expect(question?.options).toEqual(["claude", "codex", "Retry", "Stop"]);
   expect(f.calls).toHaveLength(0);
   await f.db.transaction((q) =>
     answerSteps(
@@ -232,19 +261,7 @@ test("a fixed Grok turn asks before launch and carries the replacement into a fr
 test("a waiting run goes on with the new version of its updated agent", async () => {
   const f = await fixture();
   const { item, run, stored } = await f.seed("running");
-  await withoutForeignKeys(f.db);
-  await seedRows(f.db, (q) =>
-    q.orm.insert(q.t.workStart).values({
-      itemId: item.id,
-      workspaceId: "workspace",
-      idempotencyKey: item.id,
-      mode: "code",
-      proposedBy: "owner",
-      proposedAt: 1000,
-      startedBy: "owner",
-      startedAt: 1000,
-    }),
-  );
+  await startInWorkspace(f.db, item.id);
   const { definition } = createFakeAgentProvider();
   const load = (implementationVersion: string) => ({
     definition: {

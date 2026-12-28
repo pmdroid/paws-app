@@ -61,7 +61,7 @@ test("a device sign-in made with the bundled copy renews with the package, and b
     const packaged = (await codex())(undefined, fake.issuer);
     const bundled = createCodexProvider(fake.issuer);
     const device = (provider: AgentProvider) => {
-      const method = agentSignIn(provider, "subscription", null);
+      const method = agentSignIn(provider, null);
       if (method.kind !== "device") throw new Error("wrong sign-in");
       return method;
     };
@@ -108,7 +108,7 @@ test("an OpenCode device sign-in made with the bundled copy renews with the pack
     let saved = { files: [{ path: ".paws/opencode-credential.json", data }], expiresAt: 0 };
     const seen = new Set(["previous"]);
     for (const provider of [...providers, providers[0]!]) {
-      const method = agentSignIn(provider, "subscription", "device");
+      const method = agentSignIn(provider, "device");
       if (method.kind !== "device") throw new Error("wrong sign-in");
       const next = await renewed(method.refresh(saved));
       saved = { files: next.files.map((file) => ({ ...file })), expiresAt: next.expiresAt };
@@ -130,12 +130,12 @@ test("a Google AI plan sign-in made with the bundled copy renews with the packag
     const packaged = await opencode();
     const providers = [
       createOpencodeProvider(
-        ...([undefined, now, undefined] as const),
+        ...([undefined, now] as const),
         createGoogleAiPlanProvider(fake.endpoints, now),
       ),
       packaged.default(
         undefined,
-        ...([undefined, now, undefined] as const),
+        ...([undefined, now] as const),
         packaged.createGoogleAiPlanProvider(fake.endpoints, now),
       ),
     ];
@@ -162,24 +162,6 @@ test("a Google AI plan sign-in made with the bundled copy renews with the packag
   }
 });
 
-test("the package checks an API key where the bundled copy does", async () => {
-  const asked: string[] = [];
-  const request = async (url: string, init?: RequestInit) => {
-    asked.push(`${url} ${new Headers(init?.headers).get("authorization")}`);
-    return new Response(null, { status: asked.length > 2 ? 401 : 200 });
-  };
-  const options = [undefined, undefined, request] as const;
-  const results = [];
-  const packaged = (await codex())(undefined, ...options);
-  for (const provider of [createCodexProvider(...options), packaged, packaged]) {
-    const method = agentSignIn(provider, "api_key", null);
-    if (method.kind !== "api-key") throw new Error("wrong sign-in");
-    results.push(await method.check("key"));
-  }
-  expect(results).toEqual([true, true, false]);
-  expect(new Set(asked).size).toBe(1);
-});
-
 test("a Claude token stored by the bundled copy gives a runner the same access with the package", async () => {
   const token = "sk-ant-oat01-sample";
   const accept = async () => true;
@@ -188,7 +170,7 @@ test("a Claude token stored by the bundled copy gives a runner the same access w
     (await claude())(undefined, () => 1000, accept),
   ];
   const methods = providers.map((provider) => {
-    const method = agentSignIn(provider, "subscription", null);
+    const method = agentSignIn(provider, null);
     if (method.kind !== "token") throw new Error("wrong sign-in");
     return method;
   });
@@ -212,7 +194,7 @@ test("the three installed packages start with Paws", async () => {
     for (const agent of ["claude", "codex", "opencode"])
       expect(started.starts.get(`@pmdroid/paws-plugin-${agent}`)).toEqual([
         {
-          version: "1.2.0",
+          version: agent === "opencode" ? "1.3.0" : "1.2.0",
           sha256: expect.any(String),
           problem: null,
           kind: "agent-provider",

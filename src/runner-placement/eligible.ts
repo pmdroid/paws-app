@@ -5,7 +5,8 @@ import {
   runnerAgentLabel,
   runnerAgentPinSteps,
   runnerAgentReportSteps,
-  listAgentBindingsSteps,
+  accountServes,
+  runnerAgentBindingsSteps,
   connectedRepositoryTeamIdsSteps,
   delegatedLinearUserIdSteps,
   eligibleRunnerRowsSteps,
@@ -118,8 +119,12 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
           let expired = false;
           let healthy = false;
           let signInsOnDisk = false;
-          for (const binding of yield* listAgentBindingsSteps(q, input.workspaceId)) {
-            if (binding.runnerId !== runner.id || binding.agent !== input.agent) continue;
+          for (const { binding, ...account } of yield* runnerAgentBindingsSteps(q, {
+            workspaceId: input.workspaceId,
+            runnerId: runner.id,
+            agent: input.agent,
+          })) {
+            if (!accountServes(account, input.provider)) continue;
             const readiness = yield* bindingReadinessSteps(q, { bindingId: binding.id, now: at });
             if (
               readiness.ready ||
@@ -192,7 +197,7 @@ export function* runnerSetupNeedSteps(
   q: Q,
   runners: readonly EligibleRunner[],
   owner: { workspaceId: string; ownerUserId: string | null; itemId?: string },
-  agent: string,
+  { agent, provider }: { agent: string; provider?: string },
 ): Steps<RunnerSetupNeed | null> {
   const policy = yield* workAccountPolicySteps(q, {
     workspaceId: owner.workspaceId,
@@ -200,22 +205,23 @@ export function* runnerSetupNeedSteps(
     itemId: owner.itemId,
   });
   const { payer } = policy;
+  const use = { agent, ...(provider ? { provider } : {}) };
   const type = payer.types[agent];
-  if (owner.ownerUserId && !(yield* ownerHasSignedInAgentAccountSteps(q, payer, agent)))
+  if (owner.ownerUserId && !(yield* ownerHasSignedInAgentAccountSteps(q, payer, use)))
     return {
       reason: "no-agent-account",
-      agent,
+      ...use,
       ...(type ? { type } : {}),
       ...(payer.workspace ? { workspace: true } : {}),
     };
   if (runners.some((runner) => runner.eligible)) return null;
   const usable = (runner: EligibleRunner) => policy.runnerRefusal(runner) === null;
   if (runners.some((runner) => usable(runner) && runner.reason === "auth-expired")) {
-    const { expiredLabel } = yield* ownerAgentSignInSteps(q, payer, agent);
+    const { expiredLabel } = yield* ownerAgentSignInSteps(q, payer, use);
     if (expiredLabel)
       return {
         reason: "sign-in-expired",
-        agent,
+        ...use,
         accountLabel: expiredLabel,
         ...(payer.workspace ? { workspaceKey: true } : {}),
       };
@@ -230,7 +236,7 @@ export function* runnerSetupNeedSteps(
       reason: "agent-not-signed-in",
       runnerId: signIn.id,
       runnerName: yield* runnerNameOrIdSteps(q, signIn.id),
-      agent,
+      ...use,
     };
   if (
     runners.some(
@@ -291,7 +297,7 @@ export function* itemOwnerScopeOutcomeSteps(
   return { workspaceId: scope.workspaceId, teamId: scope.teamId, ownerUserId };
 }
 
-type ItemRunnerInput = { itemId: string; agent: string; now?: number };
+type ItemRunnerInput = { itemId: string; agent: string; provider?: string; now?: number };
 
 function* itemWorkRunnersSteps(q: Q, input: ItemRunnerInput) {
   const scope = yield* itemOwnerScopeSteps(q, input.itemId);
@@ -299,6 +305,7 @@ function* itemWorkRunnersSteps(q: Q, input: ItemRunnerInput) {
   const runners = yield* eligibleRunnersSteps(q, {
     ...scope,
     agent: input.agent,
+    provider: input.provider,
     purpose: "work",
     ...(input.now === undefined ? {} : { now: input.now }),
   });
@@ -314,7 +321,7 @@ function* itemWorkRunnersSteps(q: Q, input: ItemRunnerInput) {
 export function* itemOwnerHasEligibleRunnerSteps(q: Q, input: ItemRunnerInput) {
   const found = yield* itemWorkRunnersSteps(q, input);
   if (!found) return null;
-  if (!(yield* ownerHasSignedInAgentAccountSteps(q, found.policy.payer, input.agent)))
+  if (!(yield* ownerHasSignedInAgentAccountSteps(q, found.policy.payer, input)))
     return "no-agent-account" as const;
   return found.runners.some((runner) => runner.eligible);
 }
@@ -327,7 +334,7 @@ export function* itemOwnerRunnerSetupNeedSteps(q: Q, input: ItemRunnerInput) {
         q,
         found.runners,
         { ...found.scope, itemId: input.itemId },
-        input.agent,
+        input,
       );
 }
 

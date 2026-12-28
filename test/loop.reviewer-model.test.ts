@@ -47,11 +47,11 @@ type Case = {
 };
 const cases: [string, Case][] = [
   [
-    "an unverified OpenRouter reviewer cannot satisfy differentModel in preflight",
+    "the implementer's model at another provider is no independent reviewer in preflight",
     {
       preparation: {
         provider: "openrouter",
-        model: "recursive/flint-v1.1:free",
+        model: "example/test-claude-model:free",
         session: "reviewer",
       },
     },

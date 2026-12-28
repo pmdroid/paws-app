@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../../src/plugins";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -174,6 +175,7 @@ export async function probeRunnerHealth(
     for (const agent of ["codex", "claude"]) await signInFixtureRunner(db, runnerId, agent);
     const pending = await health.request(principal, runnerId, requestInput);
     const verified = checkRunnerCommand((await work.commands(runnerId))[0], {
+      agentRules: runnerAgentRules,
       runnerId,
       workspaceId: workspace.id,
       now,

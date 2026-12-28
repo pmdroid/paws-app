@@ -25,6 +25,7 @@ import {
   settingNames,
   VM_KEY_SLOT,
   type NetworkPlugin,
+  type InferenceProvider,
   type PluginDefinition,
   type PluginInstallation,
 } from "../plugins";
@@ -53,6 +54,7 @@ export type PluginAdministration = {
   /* Why: Our own VM plugins start through their own wiring, so they aren't in `installations`. */
   vms?: readonly VmFormPlugin[];
   networks?: readonly NetworkPlugin[];
+  inferenceProviders?: readonly InferenceProvider[];
   forWorkspace(workspaceId: string): {
     current(): Promise<Record<string, { revision: number; values: Values }>>;
     update(
@@ -184,6 +186,10 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
             ? [{ id: pluginIdOf(d), label: d.name }]
             : [],
         ),
+        ...(plugins.inferenceProviders ?? []).map(({ definition, label }) => ({
+          id: pluginIdOf(definition),
+          label,
+        })),
         ...(plugins.availableSources?.() ?? []),
         ...(q.workspaceAgents?.(workspaceId) ?? []).map((agent) => ({
           id: "agent-provider:" + agent.id,

@@ -1,5 +1,6 @@
 import {
   bigint,
+  boolean,
   check,
   doublePrecision,
   foreignKey,
@@ -608,6 +609,9 @@ export const runnerSetupHold = pgTable(
     reason: text().notNull(),
     runnerId: text("runner_id"),
     agent: text(),
+    provider: text(),
+    // Why: Who has to act, the workspace's admin or the member, is part of what the work waits for.
+    workspacePays: boolean("workspace_pays").notNull().default(false),
     since: bigint({ mode: "number" }).notNull(),
     notifiedAt: bigint("notified_at", { mode: "number" }),
     runId: text("run_id"),

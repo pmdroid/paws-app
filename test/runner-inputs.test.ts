@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../src/plugins";
 import { join } from "node:path";
 import { readFileSync, readdirSync, rmSync } from "node:fs";
 import { scratchDirectory } from "./local/scratch";
@@ -118,6 +119,15 @@ test("a signed run contains only secret metadata and the worker isolates targets
     preview: { TEST_DB: "value-for-preview" },
     agent: { TEST_AGENT: "value-for-agent" },
   });
+  for (const name of ["ANTHROPIC_BASE_URL", "OPENCODE_CONFIG_PROJECT_DISABLE"]) {
+    const secrets = { fileId: 0, targets: { [name]: ["agent"] } };
+    const values = Buffer.from(JSON.stringify({ [name]: "0" }));
+    expect(() =>
+      targetEnvironments(RunnerCommandSchema.parse({ ...input, secrets }), [
+        { mimeType, bytes: values },
+      ]),
+    ).toThrow("reserved run secret");
+  }
   expect(
     RunnerCommandSchema.safeParse({ ...input, secrets: { ...input.secrets, fileId: 1 } }).success,
   ).toBe(false);
@@ -139,6 +149,7 @@ test("a signed run contains only secret metadata and the worker isolates targets
 test("input metadata reaches the runner unchanged and only on agent work", () => {
   const envelope = runnerCommandEnvelope(command);
   const context = {
+    agentRules: runnerAgentRules,
     runnerId: "runner",
     workspaceId: "workspace",
     now: 2,

@@ -39,7 +39,7 @@ async function seedAccount(
   db: Db,
   workspaceIdValue: string,
   ownerUserId: string,
-  agent: "claude" | "codex" | "grok",
+  agent: "claude" | "codex" | "opencode",
   signedIn: boolean,
 ) {
   const created = await db.transaction((q) =>
@@ -84,11 +84,11 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
       now: NOW,
     }),
   );
-  const grokSignedOut = await seedAccount(db, workspace.id, userId, "grok", true);
+  const opencodeSignedOut = await seedAccount(db, workspace.id, userId, "opencode", true);
   await db.transaction((q) =>
     signOutAgentAccountSteps(q, {
       workspaceId: workspace.id,
-      accountId: grokSignedOut,
+      accountId: opencodeSignedOut,
       now: NOW + 1,
     }),
   );

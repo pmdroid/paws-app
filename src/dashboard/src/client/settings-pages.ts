@@ -23,14 +23,14 @@ export const USER_SETTINGS_PAGES = [
   {
     id: "agent-accounts",
     name: "Agent accounts",
-    description: "One account per agent. Sign in to it on each runner.",
+    description: "One login per agent, and one key per provider.",
 
     sections: [
       "Add account",
       "Account name",
+      "Providers",
       "API key",
       "Setup token",
-      "Sign in with",
       "Replace setup token",
     ],
   },
@@ -208,7 +208,7 @@ export const WORKSPACE_PAGES = [
       "Choose who pays for agent work, how members sign in to each agent, and see who is ready.",
     sections: [
       "Who pays",
-      "Workspace keys",
+      "Providers",
       "Sign-in requirements",
       "Member readiness",
       "Subscription",

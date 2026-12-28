@@ -7,6 +7,7 @@ import { openDatabase, sqliteDb } from "../runner-journal";
 import type { Changes } from "bun:sqlite";
 import { and, desc, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
+import { runnerAgentRules } from "../plugins";
 import { readPackageStatus, writePackageRequests } from "./packages";
 import { commandCredentials } from "./provider-credentials";
 import { createCommandStore } from "./commands-ddl";
@@ -504,6 +505,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     for (const envelope of response.commands) {
       const result = await store.transaction(function* (tx) {
         const verified = checkRunnerCommand(envelope, {
+          agentRules: runnerAgentRules,
           runnerId: identity.runnerId,
           workspaceId: identity.workspaceId,
           now: now(),

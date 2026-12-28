@@ -20,12 +20,17 @@ test("a profile takes any agent, model and effort, and drops the retired fast ke
     model: null,
   } as object as AgentProfile);
   expect(agentProfileSchema.parse({ ...opus.implementer, fast: true })).toEqual(opus.implementer);
+  const routed = { agent: "opencode", provider: "open-router2", model: "maker/one" } as const;
+  expect(agentProfileSchema.parse(routed)).toEqual(routed);
   for (const wrong of [
     { agent: "claude", model: "bad\nmodel" },
     { agent: "claude", model: "two words" },
     { agent: "claude", effort: "bad\neffort" },
     { agent: "claude", executable: "/tmp/evil" },
     { model: "opus" },
+    { agent: "claude", provider: "" },
+    { agent: "claude", provider: null },
+    { agent: "claude", provider: "Two words" },
   ])
     expect(agentProfileSchema.safeParse(wrong).success).toBe(false);
 });
@@ -37,8 +42,22 @@ test("the implementer and the reviewer must differ, and Paws must have a review 
     undefined,
   );
   expect(profilesProblem({ implementer: sol, reviewer: { ...sol, effort: "high" } })).toContain(
-    "must use different agents or different models",
+    "must use different models",
   );
+  expect(
+    profilesProblem({
+      implementer: { agent: "opencode", model: "openai/gpt-6.2-sol" },
+      reviewer: { agent: "codex", model: "gpt-6.2-sol" },
+    }),
+  ).toContain("must use different models");
+  const unnamed = (agent: "claude" | "codex"): AgentProfile => ({ agent, model: null });
+  expect(profilesProblem({ implementer: unnamed("codex"), reviewer: unnamed("codex") })).toContain(
+    "must use different models",
+  );
+  expect(profilesProblem({ implementer: unnamed("claude"), reviewer: unnamed("codex") })).toBe(
+    undefined,
+  );
+  expect(profilesProblem({ implementer: unnamed("codex"), reviewer: sol })).toBe(undefined);
   expect(profilesProblem({ implementer: sol, reviewer: sample })).toBe(
     "Paws has no review path for sample-agent; choose another reviewer",
   );
@@ -57,7 +76,7 @@ test("a preset is found by its name in any case, and two names that match are re
   });
   expect(problem({ Twin: { implementer: opus.reviewer, reviewer: opus.reviewer } })).toMatchObject({
     path: ["Twin"],
-    message: expect.stringContaining("different agents"),
+    message: expect.stringContaining("different models"),
   });
   expect(problem({ Half: { implementer: opus.implementer } })?.path).toEqual(["Half", "reviewer"]);
   for (const name of ["", " ", "x".repeat(41), "bad/name"])

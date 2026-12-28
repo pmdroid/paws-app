@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -133,6 +134,7 @@ async function fixture(store?: Db) {
     const { commands } = (await response!.json()) as { commands: unknown[] };
     return commands.map((envelope) => {
       const verified = checkRunnerCommand(envelope, {
+        agentRules: runnerAgentRules,
         runnerId,
         workspaceId: workspace,
         now,

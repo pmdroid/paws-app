@@ -30,13 +30,19 @@ const finished: RunAgentResult = {
   identity: { session: "thread-1", model: "gpt-review", provider: "openai" },
 };
 
-function reviewer(outcome: RunAgentResult, text: string, decisions?: readonly string[]) {
+function reviewer(
+  outcome: RunAgentResult,
+  text: string,
+  decisions?: readonly string[],
+  requestedThrough?: string,
+) {
   const calls: RunAgentOptions[] = [];
   const review = createReviewCommandReviewer({
     pawsRoot: "/tmp/unused",
     launch: () => ({}),
     brief: "Required output: `secret-brief`",
     ...(decisions ? { decisions } : {}),
+    requestedThrough: (profile) => (profile?.agent === "codex" ? requestedThrough : "wrong"),
     profiles: async () => ({
       implementer: { agent: "claude", model: "opus" },
       reviewer: { agent: "codex", model: "gpt-review" },
@@ -62,6 +68,10 @@ test("the live gate's reviewer asks the item's runner for the review command of 
     model: "gpt-review",
     provider: "openai",
     findings: [finding],
+  });
+  expect(await reviewer(finished, "[]", undefined, "North").review.review(request)).toMatchObject({
+    provider: "openai",
+    requestedThrough: "North",
   });
   expect(calls).toHaveLength(1);
   expect(calls[0]).toMatchObject({
@@ -158,7 +168,7 @@ test("reviewers include human decisions in prompts and stay compatible with exis
     decisions,
     profiles: async () => ({
       implementer: { agent: "claude", model: "opus" },
-      reviewer: { agent: "grok", model: "grok-review" },
+      reviewer: { agent: "opencode", model: "opencode/review" },
     }),
     async agentRunner(options) {
       acpCalls.push(options);

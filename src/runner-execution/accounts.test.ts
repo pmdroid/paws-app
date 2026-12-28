@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -101,7 +102,7 @@ test("two bindings get separate private homes, held only after a published sign-
   const homeB = openRunnerAccountHome(root, b, "codex", { signIn: true });
   expect(homeA).toBe(join(root, ".paws-accounts", a.bindingId));
   expect(homeB).not.toBe(homeA);
-  for (const folder of [".", ".claude", ".codex/sessions", ".grok", ".local/share", ".config"])
+  for (const folder of [".", ".claude", ".codex/sessions", ".local/share", ".config"])
     expect(statSync(join(homeA, folder)).mode & 0o7777).toBe(0o700);
   expect(runnerAccountBindings(root)).toEqual([]);
   expect(() => openRunnerAccountHome(root, a, "codex")).toThrow(/not signed in/);
@@ -199,6 +200,27 @@ test("an admission whose worker has not started keeps its hold for the admission
   const old = new Date(Date.now() - 120_000);
   utimesSync(join(home, ".paws-active", other), old, old);
   expect(activeExecutions(home)).toEqual([]);
+});
+
+test("removing an OpenCode sign-in also removes a killed turn's copy of the key, once no turn runs", () => {
+  const root = agentHome();
+  const store = runnerAgentCredentials(root);
+  const home = openRunnerAccountHome(root, a, "opencode", { signIn: true });
+  const left = join(home, ".paws/inference-killed");
+  for (const remove of [
+    () => store.remove(a, "opencode"),
+    () => store.removeIdle!(new Set<string>()),
+  ]) {
+    mkdirSync(left, { recursive: true });
+    writeFileSync(join(left, "key"), "fixture-key");
+    hold(home, execution, root, live());
+    remove();
+    expect(existsSync(left)).toBe(true);
+    expect(runnerSignInsLeft(root)).toEqual([`${a.bindingId}/.paws/inference-killed`]);
+    releaseRunnerAccountHome(home, execution);
+    remove();
+    expect(existsSync(left)).toBe(false);
+  }
 });
 
 test("a hold stays while the execution's processes outlive its worker", async () => {

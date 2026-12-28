@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -59,7 +60,7 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
       groupPluginChecks({ rows: [], plugins: runningPlugins(installed.starts) }).map(
         ({ detail }) => detail,
       ),
-    ).toEqual(AGENTS.map(() => "Version 1.2.0 is running."));
+    ).toEqual(["1.2.0", "1.2.0", "1.3.0"].map((version) => `Version ${version} is running.`));
     expect(started.agentProviders.map(({ program }) => program?.agent).toSorted()).toEqual([
       ...AGENTS,
     ]);
@@ -130,6 +131,7 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
       const mine = sent
         .map((envelope) =>
           checkRunnerCommand(envelope, {
+            agentRules: runnerAgentRules,
             runnerId,
             workspaceId: workspace.id,
             now: clock,

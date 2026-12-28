@@ -10,9 +10,10 @@ import {
   saveRunProfileSteps,
   writeAgentAuthSteps,
 } from "../src/db";
-import { createRunnerWork } from "../src/runner-work";
+import { createRunnerWork, RunnerWorkFencedError } from "../src/runner-work";
 import { RunnerCommandEnvelopeSchema } from "../src/runner-protocol";
 import { tempHome } from "./helpers";
+import { inferenceModels, TEST_INFERENCE } from "./inference-catalogue";
 import { ownAgents } from "./plugin-sources";
 import { seed, signInFixtureRunner, CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 import { runnerWorkFixture } from "./runner-work-fixture";
@@ -161,6 +162,115 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
     // Why: Paws renews a sign-in while its work waits, and the work then gets the new one.
     await rotate(3);
     expect((await receive())[0]?.credential?.version).toBe(3);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a provider's key goes out with the signed route until the key or the provider changes", async () => {
+  const f = await runnerWorkFixture();
+  try {
+    const { db, runnerId, workspaceId } = f;
+    const command = f.runCommand(1);
+    const agent = "codex";
+    const model = "maker/one";
+    await signInFixtureRunner(db, runnerId, agent);
+    const binding = (await listAgentBindings(db, workspaceId)).find(
+      (row) => row.runnerId === runnerId && row.agent === agent,
+    )!;
+    const { accountId } = binding;
+    const account = (values: { signInMethod?: string; routeRevision?: number }) =>
+      seed(db, (q) =>
+        q.orm
+          .update(q.t.agentAccount)
+          .set({ auth: "api_key", ...values })
+          .where(eq(q.t.agentAccount.id, accountId)),
+      );
+    await seed(db, inferenceModels("north", { model }));
+    const secretsDir = join(tempHome(), "secrets");
+    const now = () => f.clock.at;
+    const key = { kind: "api_key", agent, key: "example-key" };
+    await db.transaction((q) =>
+      writeAgentCredentialSteps(q, secretsDir, {
+        accountId,
+        runnerId: null,
+        version: 2,
+        now: now(),
+        blob: JSON.stringify([
+          {
+            path: ".paws/api-key.json",
+            data: Buffer.from(JSON.stringify(key)).toString("base64"),
+          },
+        ]),
+      }),
+    );
+    await db.transaction((q) =>
+      recordRunnerAgentsSteps(q, runnerId, [{ agent, version: "2.0.0", status: "current" }], now()),
+    );
+    await db.transaction((q) =>
+      saveRunProfileSteps(q, command.runId, { profiles: { implementer: { agent } } }, now()),
+    );
+    await account({ signInMethod: "north", routeRevision: 1 });
+    let providers = TEST_INFERENCE.providers;
+    const open = () =>
+      createRunnerWork({
+        store: postgresDb(
+          db.orm,
+          undefined,
+          undefined,
+          undefined,
+          () => [{ id: agent, version: "1.0.0", label: "Codex" }],
+          { ...TEST_INFERENCE, providers },
+        ),
+        eventKey: Buffer.alloc(32, 7),
+        now,
+        secretsDir,
+        agents: ownAgents(),
+      });
+    command.profile = { agent, model };
+    command.account = {
+      accountId,
+      bindingId: binding.id,
+      route: {
+        accountId,
+        agent,
+        provider: "north",
+        protocol: "openai-responses",
+        baseUrl: "https://north.example/api/v1",
+        model,
+        revision: 1,
+      },
+    };
+    await open().assign(command);
+    const receive = () => open().commands(runnerId);
+
+    const [sent] = await receive();
+    expect(sent?.credential?.version).toBe(2);
+    expect(sent!.payload).toMatchObject({ account: command.account });
+    const file = sent!.credential!.files![0]!;
+    expect(JSON.parse(Buffer.from(file.data, "base64").toString())).toEqual({
+      ...key,
+      provider: "north",
+    });
+    // Why: A runner that restarted asks again for the key of the command that it holds.
+    const again = () => open().refreshCredential(runnerId, { accountId, commandId: command.id });
+    expect(await again()).toEqual({ state: "ready", version: 2, files: [file] });
+
+    await account({ routeRevision: 2 });
+    expect(await receive()).toEqual([]);
+    await expect(again()).rejects.toThrow(RunnerWorkFencedError);
+    await account({ routeRevision: 1 });
+    await account({ signInMethod: "south" });
+    expect(await receive()).toEqual([]);
+    await account({ signInMethod: "north" });
+    providers = providers.map((row) =>
+      row.name === "north"
+        ? { ...row, endpoints: { "openai-responses": "https://moved.example/v1" } }
+        : row,
+    );
+    expect(await receive()).toEqual([]);
+    providers = TEST_INFERENCE.providers;
+    expect(await receive()).toHaveLength(1);
   } finally {
     await f.close();
   }

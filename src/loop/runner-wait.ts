@@ -1,3 +1,4 @@
+import { sameModel } from "../core";
 import type { AgentProfiles } from "../config";
 import {
   answeredItemQuestionSteps,
@@ -51,7 +52,8 @@ export function reviewerModelAlternatives(
   for (const { agent, catalog } of runners)
     for (const { id } of (JSON.parse(catalog ?? "{}") as { models?: { id: string }[] }).models ??
       [])
-      if (![implementation, "default", "auto"].includes(id)) choices.add(`${agent} ${id}`);
+      if (!["default", "auto"].includes(id) && !sameModel(implementation, id))
+        choices.add(`${agent} ${id}`);
   return [...choices].filter((choice) => !refused.has(choice));
 }
 

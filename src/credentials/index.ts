@@ -23,7 +23,6 @@ export { GITHUB_APP_RECORD, isOwnedSecretName } from "./names";
 export { loadSecretKey, storeSecretKeys } from "./key";
 export {
   API_KEY_FILE,
-  GOOGLE_AI_PLAN_FILE,
   agentCredentialAuth,
   migrateAgentCredentials,
   readAgentCredentialSteps,

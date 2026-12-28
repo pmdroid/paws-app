@@ -11,6 +11,7 @@ export const PLUGIN_KINDS = [
   "agent-tool",
   "event-source",
   "secrets-provider",
+  "inference-provider",
 ] as const;
 
 export type JsonValue =
@@ -730,10 +731,14 @@ export interface IssueSource {
 }
 
 export type * from "./agent-api";
+export type * from "./agent-runner-api";
+export { agentLimit } from "./agent-limits";
+export { mergeHooks } from "./agent-hooks";
+export type * from "./inference-api";
+export { makerProvider } from "./maker-provider";
 export type * from "./code-host-api";
 export type * from "./code-host-parts";
 export type * from "./connected-app";
-export { defineApiKeySignIn, openRouterSignIn } from "./key-check";
 export { credentialJson, usageHttpError, usageTokenExpired } from "./usage-response";
 export type * from "./vm-api";
 
@@ -744,5 +749,7 @@ export type * from "./repository-tracker";
 
 export type * from "./extensions";
 export type * from "./network-api";
+
+export { optionsSchema, pluginSettings } from "./settings-schema";
 
 export { CodeHostError, isCodeHostError, lockedVersion } from "../core";

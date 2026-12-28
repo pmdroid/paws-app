@@ -1,5 +1,6 @@
 import { ownAgents } from "./plugin-sources";
 import { TEST_VMS } from "./vm-providers";
+import { TEST_INFERENCE } from "./inference-catalogue";
 import { createCostsHandler } from "../src/costs";
 import { useMemorySettings } from "../src/config";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -51,7 +52,7 @@ export async function startDashboardFixture(
     : undefined;
   let statements = 0;
   const pg = await pgliteDb({ logger: { logQuery: () => void statements++ } });
-  const db = postgresDb(pg, undefined, TEST_VMS);
+  const db = postgresDb(pg, undefined, TEST_VMS, undefined, undefined, TEST_INFERENCE);
   await seed(db, (q) =>
     q.orm
       .insert(q.t.workspace)

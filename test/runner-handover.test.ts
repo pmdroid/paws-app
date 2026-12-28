@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../src/plugins";
 import { answeredCandidate } from "./published-candidate";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
@@ -179,6 +180,7 @@ async function setup() {
     for (let index = 0; index < 5000; index++) {
       for (const envelope of await work.commands(runnerId)) {
         const verified = checkRunnerCommand(envelope, {
+          agentRules: runnerAgentRules,
           runnerId,
           workspaceId: workspace.id,
           now: now(),

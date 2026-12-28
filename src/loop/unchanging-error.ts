@@ -2,6 +2,8 @@ import { SavedWorkNotOnBranch, UserFacingError } from "../core";
 import { runnerAgentName } from "../db";
 
 export const UNCHANGING_ERROR_REASON = "unchanging_error";
+// Invariant: Open questions store this value.
+export const GONE_AGENT_REASON = "retired_agent";
 export const UNCHANGING_ERROR_RETRY = "Retry";
 export const UNCHANGING_ERROR_STOP = "Stop";
 export const SAVED_WORK_REASON = "saved_work_not_on_branch";

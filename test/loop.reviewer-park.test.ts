@@ -364,7 +364,7 @@ for (const name of [...cases.split(" "), "empty", "not_signed_in"])
     expect((await f.reverifyJobs()).find((job) => job.id === jobId)!.status).toBe("done");
     if (variant === "implementer")
       expect((await postedTexts(f.db, "thought")).map((update) => update.body)).toContain(
-        "`.agents/paws.yaml` now names claude test-claude-model as the reviewer, but that agent wrote this change. codex gpt-other stays its reviewer.",
+        "`.agents/paws.yaml` now names claude test-claude-model as the reviewer, but the same model wrote this change. codex gpt-other stays its reviewer.",
       );
     if (!renamed) return;
     const { currentRunId } = await f.state();

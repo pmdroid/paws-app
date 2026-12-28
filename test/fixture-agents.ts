@@ -11,7 +11,7 @@ import {
 import { readMirrorRepositoryConfig, type RepositoryConfig } from "../src/repository-config";
 import { renderSettingsToml } from "./saved-settings";
 
-type FileProfile = { agent: string; model: string | null; effort?: string };
+type FileProfile = { agent: string; provider?: string; model: string | null; effort?: string };
 type FileProfiles = Record<keyof AgentProfiles, FileProfile>;
 
 const FIXTURE_AGENTS: AgentProfiles = {

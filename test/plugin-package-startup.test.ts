@@ -230,6 +230,48 @@ test("each broken plugin is left out with its reason, and the others start", asy
   expect(globalThis).not.toHaveProperty("ranChanged");
 });
 
+test("an inference provider starts only with every part and an address that is safe for keys", async () => {
+  const { db, start } = await fixture();
+  const add = (id: string, endpoints: string, parts = "async checkKey() {}, async models() {}") =>
+    store(
+      db,
+      `export default () => ({
+        label: "Acme", endpoints: ${endpoints}, ${parts},
+        definition: { kind: "inference-provider", name: "${id}", apiVersion: 1,
+          implementationVersion: "1.0.0", needs: [] },
+      });`,
+      { package: id, id, kind: "inference-provider" },
+    );
+  const address = (value: string) => JSON.stringify({ "openai-chat": value });
+  const https = address("https://models.acme.test/v1");
+  await add("good", https);
+  await add("no-check", https, "async models() {}");
+  await add("no-models", https, "async checkKey() {}");
+  await add("no-address", "{}");
+  await add("other-format", '{ grpc: "https://models.acme.test" }');
+  const unsafe = {
+    plain: "http://models.acme.test/v1",
+    user: "https://user@models.acme.test/v1",
+    query: "https://models.acme.test/v1?key=1",
+    fragment: "https://models.acme.test/v1#",
+    slash: "https://models.acme.test/v1/",
+    text: "models.acme.test",
+  };
+  for (const [id, value] of Object.entries(unsafe)) await add(id, address(value));
+
+  const installed = await start();
+  expect(installed.inferenceProviders?.map(({ definition }) => definition.name)).toEqual(["good"]);
+  const problem = (id: string) => stateOf(installed, id, "1.0.0").problem;
+  expect(problem("no-check")).toBe("The plugin is incomplete. Missing: checkKey.");
+  expect(problem("no-models")).toBe("The plugin is incomplete. Missing: models.");
+  expect(problem("no-address")).toBe("The provider names no address.");
+  expect(problem("other-format")).toBe("The provider names a format that Paws doesn't know: grpc.");
+  for (const id of Object.keys(unsafe))
+    expect(problem(id)).toBe(
+      "The provider's address for openai-chat must start with https:// and have no user name, query, fragment or slash at its end.",
+    );
+});
+
 test("only our own package may carry Claude's, Codex's or OpenCode's ID, and runners keep their own copy", async () => {
   const { db, start } = await fixture();
   const agent = (id: string, before = "") => `
@@ -396,6 +438,58 @@ test("Paws starts with an installed agent package", async () => {
       detail: "no Claude account yet; work that names Claude waits until one is added",
       plugin: { id: "agent-provider:claude", version: "1.2.0" },
     });
+  } finally {
+    await paws.stop();
+  }
+});
+
+test("an admin can switch an installed inference provider off and on", async () => {
+  const home = await migratedHome();
+  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  await withHomeStore(home, async (db) => {
+    for (const name of ["anthropic", "openai", "openrouter"]) await installPackagedPlugin(db, name);
+  });
+  const real = globalThis.fetch;
+  cleanups.push(() => void (globalThis.fetch = real));
+  // Why: Paws reads the providers' model lists when it starts, and a test never leaves this machine.
+  globalThis.fetch = (async (input, init) =>
+    new URL(input instanceof Request ? input.url : input).hostname === "127.0.0.1"
+      ? real(input, init)
+      : new Response(null, { status: 503 })) as typeof fetch;
+  const paws = await startPaws(localEnv(home));
+  try {
+    const { request } = await openLocalPaws(paws.server);
+    const switches = async () => {
+      const response = await request("/api/settings/plugins");
+      return ((await response.json()) as { switches: { revision: number; entries: object[] } })
+        .switches;
+    };
+    const provider = (name: string, label: string, enabled = true) => ({
+      id: `inference-provider:${name}`,
+      label,
+      enabled,
+    });
+    const { revision, entries } = await switches();
+    expect(entries).toEqual(
+      expect.arrayContaining([
+        provider("anthropic", "Anthropic"),
+        provider("openai", "OpenAI"),
+        provider("openrouter", "OpenRouter"),
+      ]),
+    );
+    const save = await request("/api/settings/plugins", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        id: "inference-provider:openrouter",
+        enabled: false,
+        expectedRevision: revision,
+      }),
+    });
+    expect(save.status).toBe(200);
+    const after = (await switches()).entries;
+    expect(after).toContainEqual(provider("openrouter", "OpenRouter", false));
+    expect(after).toContainEqual(provider("openai", "OpenAI"));
   } finally {
     await paws.stop();
   }

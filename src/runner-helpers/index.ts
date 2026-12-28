@@ -1,3 +1,4 @@
+import { isSupportedAgent } from "../core";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import {
   acknowledgeRunnerHelperSteps,
@@ -35,7 +36,6 @@ import {
   runnerAccountEchoed,
   runnerCommandEnvelope,
   savedRunnerCommand,
-  legacyAgent,
   withRejectedFields,
   type RunnerCommand,
   type RunnerHelperResult,
@@ -111,8 +111,7 @@ export function createRunnerHelpers(options: {
     const command = StoredRunnerCommandSchema.parse(saved);
     if (
       command.type !== "helper" ||
-      !legacyAgent(command.profile.agent) ||
-      command.profile.agent === "grok" ||
+      !isSupportedAgent(command.profile.agent) ||
       command.id !== id ||
       command.runnerId !== row.runnerId ||
       command.workspaceId !== row.workspaceId ||
@@ -230,6 +229,14 @@ export function createRunnerHelpers(options: {
           agent: command.profile.agent,
           model: command.profile.model ?? null,
           identity: parsed.identity,
+          ...(command.account?.route
+            ? {
+                route: {
+                  provider: command.account.route.provider,
+                  model: command.account.route.model,
+                },
+              }
+            : {}),
           accountId: command.account?.accountId ?? null,
           observedAt: now(),
           agentLimits: parsed.agentLimits,

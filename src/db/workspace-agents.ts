@@ -5,7 +5,7 @@ import type { Q } from "./db";
 export function workspaceAgent(q: Q, workspaceId: string, agent: string) {
   if (q.workspaceAgents)
     return q.workspaceAgents(workspaceId).find((a) => a.id === agent && a.program !== null);
-  return agentIdProblem(q, agent, "dispatch") ? undefined : { id: agent, program: undefined };
+  return agentIdProblem(q, agent, true) ? undefined : { id: agent, program: undefined };
 }
 
 export function workspaceAgentProblem(q: Q, workspaceId: string, agent: string) {

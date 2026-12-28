@@ -3,16 +3,14 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { GOOGLE_AI_PLAN_CREDENTIAL_FILE } from "../runner-protocol";
 import {
   GOOGLE_AI_PLAN_TOO_OLD,
-  googleAiPlanAllowance,
-  googleAiPlanModel,
-  OPENCODE_CREDENTIAL_FILE,
   OPENCODE_DATABASE,
   followOpenCodeRenewals,
+  openCodeTurn,
   placeOpenCodeCredential,
-} from "./opencode-credential";
+} from "./runner";
+import { GOOGLE_AI_PLAN_FILE, OPENCODE_CREDENTIAL_FILE } from "./sign-in-files";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -84,7 +82,7 @@ function insert(root: string, id: string, integration: string, value: string) {
 test("creates the database through the CLI and upserts the credential before a turn", async () => {
   const root = home();
   const calls: string[] = [];
-  expect(await placeOpenCodeCredential(root, "opencode", migrate(root, calls))).toBe(credential);
+  expect(await placeOpenCodeCredential(root, migrate(root, calls))).toBe(true);
   expect(calls).toEqual([root]);
   const [row] = rows(root);
   expect(rows(root)).toHaveLength(1);
@@ -100,7 +98,7 @@ test("replaces an existing OpenCode row and leaves other integrations alone", as
   insert(root, "cred_older", "opencode", '{"type":"oauth","access":"older"}');
   insert(root, "cred_xai", "xai", '{"type":"key","key":"k"}');
   const calls: string[] = [];
-  await placeOpenCodeCredential(root, "opencode", migrate(root, calls));
+  await placeOpenCodeCredential(root, migrate(root, calls));
   expect(calls).toEqual([]);
   const opencode = rows(root).filter((row) => row.integration_id === "opencode");
   expect(opencode).toHaveLength(1);
@@ -110,22 +108,15 @@ test("replaces an existing OpenCode row and leaves other integrations alone", as
   );
 });
 
-test("writes nothing for other agents or without a delivered credential", async () => {
-  for (const agent of ["claude", "codex", "grok"] as const) {
-    const root = home();
-    const calls: string[] = [];
-    expect(await placeOpenCodeCredential(root, agent, migrate(root, calls))).toBeNull();
-    expect(calls).toEqual([]);
-    expect(existsSync(join(root, OPENCODE_DATABASE))).toBe(false);
-  }
+test("writes nothing without a delivered credential", async () => {
   const root = home(null);
-  expect(await placeOpenCodeCredential(root, "opencode", migrate(root))).toBeNull();
+  expect(await placeOpenCodeCredential(root, migrate(root))).toBe(false);
   expect(existsSync(join(root, OPENCODE_DATABASE))).toBe(false);
 });
 
 test("stops when the CLI does not create its database", async () => {
   const root = home();
-  await expect(placeOpenCodeCredential(root, "opencode", async () => {})).rejects.toThrow(
+  await expect(placeOpenCodeCredential(root, async () => {})).rejects.toThrow(
     "OpenCode did not create its database",
   );
 });
@@ -141,8 +132,8 @@ const google = {
 
 function googleHome(): string {
   const root = home(null);
-  mkdirSync(dirname(join(root, GOOGLE_AI_PLAN_CREDENTIAL_FILE)), { recursive: true });
-  writeFileSync(join(root, GOOGLE_AI_PLAN_CREDENTIAL_FILE), JSON.stringify(google));
+  mkdirSync(dirname(join(root, GOOGLE_AI_PLAN_FILE)), { recursive: true });
+  writeFileSync(join(root, GOOGLE_AI_PLAN_FILE), JSON.stringify(google));
   return root;
 }
 
@@ -150,9 +141,7 @@ test("writes a Google AI plan credential as its own integration and drops the Op
   const root = googleHome();
   await migrate(root)();
   insert(root, "cred_zen", "opencode", credential);
-  expect(
-    await placeOpenCodeCredential(root, "opencode", migrate(root), async () => "2.5.1"),
-  ).toBeNull();
+  expect(await placeOpenCodeCredential(root, migrate(root), async () => "2.5.1")).toBe(true);
   const stored = rows(root);
   expect(stored.map((row) => row.integration_id)).toEqual(["google-ai-plan"]);
   expect(stored[0]?.active).toBe(1);
@@ -163,44 +152,50 @@ test("refuses a Google AI plan turn on OpenCode older than v2.5.0", async () => 
   for (const version of [async () => "2.4.5", async () => null]) {
     const root = googleHome();
     const calls: string[] = [];
-    await expect(
-      placeOpenCodeCredential(root, "opencode", migrate(root, calls), version),
-    ).rejects.toThrow(GOOGLE_AI_PLAN_TOO_OLD);
+    await expect(placeOpenCodeCredential(root, migrate(root, calls), version)).rejects.toThrow(
+      GOOGLE_AI_PLAN_TOO_OLD,
+    );
     expect(calls).toEqual([]);
   }
 });
 
 test("passes the Google AI plan model with its provider", () => {
-  expect(googleAiPlanModel("gemini-4-neon")).toBe("google-ai-plan/gemini-4-neon");
-  expect(googleAiPlanModel("google-ai-plan/gemini-4-neon")).toBe("google-ai-plan/gemini-4-neon");
-  expect(googleAiPlanModel(null)).toBeNull();
+  const plan = openCodeTurn(googleHome());
+  const other = openCodeTurn(home());
+  for (const model of ["gemini-4-neon", "google-ai-plan/gemini-4-neon"]) {
+    expect(plan.model(model)).toBe("google-ai-plan/gemini-4-neon");
+    expect(other.model(model)).toBe(model);
+  }
+  expect(plan.model(null)).toBeNull();
 });
 
 test("reports the monthly allowance with its reset time and ignores a burst", () => {
   const now = 1_800_000_000_000;
+  const root = googleHome();
+  const { spentLimit } = openCodeTurn(root);
+  rmSync(root, { recursive: true });
   const text = (reset: string) =>
     `You've reached your monthly Google AI Ultra plan allowance in third-party apps.${reset} Switch to a Gemini API key (https://aistudio.google.com/apikey) or wait for it to reset. Learn more: https://ai.dev/connect`;
-  expect(googleAiPlanAllowance(text(" It resets in 5h 18m."), now)).toEqual({
+  expect(spentLimit(text(" It resets in 5h 18m."), now)).toEqual({
     window: "monthly allowance",
     usedPercent: 100,
     resetsAt: now + 318 * 60_000,
   });
-  expect(googleAiPlanAllowance(text(" It resets in 2d 3h."), now)?.resetsAt).toBe(
+  expect(spentLimit(text(" It resets in 2d 3h."), now)?.resetsAt).toBe(
     now + (2 * 1440 + 180) * 60_000,
   );
-  expect(googleAiPlanAllowance(text(""), now)?.resetsAt).toBeNull();
-  expect(
-    googleAiPlanAllowance("Google is limiting requests right now. Retrying shortly.", now),
-  ).toBeNull();
-  expect(googleAiPlanAllowance(undefined, now)).toBeNull();
+  expect(spentLimit(text(""), now)?.resetsAt).toBeNull();
+  expect(spentLimit("Google is limiting requests right now. Retrying shortly.", now)).toBeNull();
+  expect(spentLimit(undefined, now)).toBeNull();
+  expect(openCodeTurn(home()).spentLimit(text(""), now)).toBeNull();
 });
 
 test("a turn places its sign-in in the execution database only", async () => {
   const account = home();
   const directory = home(null);
-  expect(
-    await placeOpenCodeCredential(account, "opencode", migrate(directory), undefined, directory),
-  ).toBe(credential);
+  expect(await placeOpenCodeCredential(account, migrate(directory), undefined, directory)).toBe(
+    true,
+  );
   expect(existsSync(join(account, OPENCODE_DATABASE))).toBe(false);
   expect(rows(directory).map((row) => row.value)).toEqual([credential]);
   expect(readFileSync(join(account, OPENCODE_CREDENTIAL_FILE), "utf8")).toBe(credential);
@@ -209,13 +204,7 @@ test("a turn places its sign-in in the execution database only", async () => {
 test("the Google AI plan uses the execution database only", async () => {
   const account = googleHome();
   const directory = home(null);
-  await placeOpenCodeCredential(
-    account,
-    "opencode",
-    migrate(directory),
-    async () => "2.6.4",
-    directory,
-  );
+  await placeOpenCodeCredential(account, migrate(directory), async () => "2.6.4", directory);
   expect(existsSync(join(account, OPENCODE_DATABASE))).toBe(false);
   expect(rows(directory).map((row) => row.integration_id)).toEqual(["google-ai-plan"]);
 });
@@ -224,7 +213,7 @@ test.each(["opencode", "google-ai-plan"] as const)(
   "a turn gets a renewed %s sign-in and never an older one",
   async (integration) => {
     const plan = integration === "google-ai-plan";
-    const path = plan ? GOOGLE_AI_PLAN_CREDENTIAL_FILE : OPENCODE_CREDENTIAL_FILE;
+    const path = plan ? GOOGLE_AI_PLAN_FILE : OPENCODE_CREDENTIAL_FILE;
     const signIn = (access: string, expires: number, renewal = "") =>
       JSON.stringify({ type: "oauth", access, refresh: renewal, expires });
     const account = home(null);
@@ -232,13 +221,7 @@ test.each(["opencode", "google-ai-plan"] as const)(
     const deliver = (value: string) => writeFileSync(join(account, path), value);
     deliver(signIn("first", 1_000));
     const directory = home(null);
-    await placeOpenCodeCredential(
-      account,
-      "opencode",
-      migrate(directory),
-      async () => "2.6.4",
-      directory,
-    );
+    await placeOpenCodeCredential(account, migrate(directory), async () => "2.6.4", directory);
     const id = rows(directory)[0]!.id;
     const errors: unknown[] = [];
     let check = () => {};
@@ -283,7 +266,7 @@ test.each(["opencode", "google-ai-plan"] as const)(
 test("a renewed sign-in never brings back one OpenCode removed", async () => {
   const account = home(credential.replace("refresh-1", ""));
   const directory = home(null);
-  await placeOpenCodeCredential(account, "opencode", migrate(directory), undefined, directory);
+  await placeOpenCodeCredential(account, migrate(directory), undefined, directory);
   const db = new Database(join(directory, OPENCODE_DATABASE));
   db.run("DELETE FROM credential");
   db.close();

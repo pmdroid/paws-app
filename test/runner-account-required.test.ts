@@ -87,7 +87,7 @@ test("a sign-in check without an account reports no sign-in and starts nothing",
   expect(loginChecked).toBe(false);
   expect(JSON.parse(readFileSync(join(outputDirectory, "result.json"), "utf8"))).toEqual(result);
   expect(readFileSync(join(outputDirectory, "events.jsonl"), "utf8")).toBe("");
-  for (const folder of [".codex", ".claude", ".grok", ".paws-accounts"])
+  for (const folder of [".codex", ".claude", ".paws-accounts"])
     expect(existsSync(join(home, folder))).toBe(false);
 });
 

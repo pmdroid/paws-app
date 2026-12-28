@@ -211,10 +211,7 @@ describe("config", () => {
     ).toThrow("Saved settings have an unknown section: update");
   });
 
-  test("agents.grok and agents.opencode are unknown sections", () => {
-    expect(() =>
-      parseConfigToml('[agents]\nimplementer = "grok"\n\n[agents.grok]\npath = "/opt/grok"\n'),
-    ).toThrow("Saved settings have an unknown section: agents.grok");
+  test("an agent without settings of its own is an unknown section", () => {
     expect(() => parseConfigToml('[agents.opencode]\npath = "/opt/opencode"\n')).toThrow(
       "Saved settings have an unknown section: agents.opencode",
     );

@@ -27,7 +27,7 @@ export function* providerAccountSteps(
   const { runnerId, workspaceId, provider, account, itemId } = command;
   if (!provider || !account) throw new Error("Missing provider binding.");
   const agent = provider.providerId;
-  requireAgentId(q, agent, "active");
+  requireAgentId(q, agent);
   const runner = yield* availableRunnerIdentitySteps(q, runnerId);
   const owner = yield* itemOwnerScopeRowSteps(q, itemId);
   if (

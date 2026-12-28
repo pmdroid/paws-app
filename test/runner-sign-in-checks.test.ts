@@ -77,7 +77,7 @@ async function fixture(database?: Awaited<ReturnType<typeof tempStore>>) {
   const runner = async (
     status: "active" | "paused" | "draining" | "revoked" = "active",
     lastSeenAt: number | null = at,
-    agents: readonly string[] = ["claude", "codex", "grok", "opencode"],
+    agents: readonly string[] = ["claude", "codex", "opencode"],
   ) => {
     const id = workspaceId();
     await seed(
