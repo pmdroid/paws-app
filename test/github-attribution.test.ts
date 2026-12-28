@@ -381,7 +381,7 @@ test("missing App credentials keep attribution readable and revocable without st
       error: "Ask a workspace admin to set up the GitHub App in Settings.",
     });
     expect((await f.request("POST", f.alice, { consent: true }, "wrong")).status).toBe(403);
-    expect((await f.request("GET", f.other)).status).toBe(403);
+    expect((await f.request("GET", f.other)).status).toBe(401);
     expect((await f.request("GET", { ...f.alice, token: "invalid" })).status).toBe(401);
     expect(f.calls).toBe(0);
     expect(
@@ -424,7 +424,7 @@ test("an older sign-in can still change its own attribution while the session is
     expect(body).not.toHaveProperty("requiresSignIn");
     expect((await f.request("DELETE")).status).toBe(200);
     expect(await githubAttribution(f.db, "workspace", "alice")).toBeNull();
-    expect((await f.request("GET", f.other)).status).toBe(403);
+    expect((await f.request("GET", f.other)).status).toBe(401);
     await seed(f.db, (q) => q.orm.update(q.t.workspaceMember).set({ revokedAt: f.now }));
     expect((await f.request("GET")).status).toBe(401);
   } finally {
