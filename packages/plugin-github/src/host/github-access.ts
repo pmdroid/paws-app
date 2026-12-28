@@ -14,7 +14,7 @@ import {
   type GitHubBinding,
   type GitHubClient,
 } from "../github";
-import { journalCaught } from "../../../../src/plugins/bundled-host";
+import { journalCaught } from "../runtime";
 import type { InstalledApp } from "./github-installation";
 import { boundGitHubHost } from "./github";
 import { createGitHubInstallationCheck } from "./github-installation-check";

@@ -1,4 +1,6 @@
-import { GitHubTokenError, journalCaught, isTransient } from "../../../../src/plugins/bundled-host";
+import { GitHubTokenError } from "../host-fault";
+import { journalCaught } from "../runtime";
+import { isTransient } from "../helpers";
 import { createFetchGitHubClient, mintInstallationToken, signAppJwt } from "../github";
 import type { InstalledApp } from "./github-installation";
 import type { GitHubFetch } from "./github-provider";

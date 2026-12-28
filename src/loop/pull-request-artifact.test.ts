@@ -1,14 +1,14 @@
-import { expect, test } from "bun:test";
-import { formatStoredPullRequestCloseout } from "../closeout";
-import { boundGitHubHost } from "../../packages/plugin-github/src/host";
-import { publishedPullRequestBody } from "../core";
 import {
+  boundGitHubHost,
   createFakePullRequestArtifactAttachments,
   createFakePullRequestArtifacts,
   fakePull,
   publishPullRequestArtifact,
   type GitHubBinding,
-} from "../../packages/plugin-github/src/github";
+} from "../../test/github-fixture";
+import { expect, test } from "bun:test";
+import { formatStoredPullRequestCloseout } from "../closeout";
+import { publishedPullRequestBody } from "../core";
 import {
   closeoutEvidence,
   publishCloseoutArtifact,

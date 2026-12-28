@@ -41,6 +41,8 @@ import { pluginSettings, type PluginHost } from "./plugin-inputs";
 import { hostPart, NO_CODE_HOST } from "../code-host";
 import {
   PluginConfigError,
+  CodeHostError,
+  isCodeHostError,
   reviewStage,
   type CodeHost,
   type ImplementTask,
@@ -96,6 +98,7 @@ import {
   markJobAwakeWait,
   clearCiWait,
   recordLocalTestSteps,
+  recordCiPublicationSteps,
   recentRepositoryNamesSteps,
   recordAgentCloseout,
   applyRunnerCloseoutStepSteps,
@@ -614,21 +617,20 @@ import {
   BranchMovedError,
   createRepositoryReader,
   gitEnv,
-  pushOutageCause,
   readyValue,
   type GitExec,
   type RepositorySource,
   isMissingWorkingFolder,
+} from "../git";
+import { pushOutageCause } from "./push-outage";
+import {
   GITHUB_WORKSPACE_RETRY_MS,
   gitHubReadFault,
   isGitHubWorkspaceFault,
   UPSTREAM_MAIN_REF,
-  GitHubHttpError,
-  GitHubNetworkError,
-  GitHubTokenError,
-  githubRateLimitResetAt,
-} from "../git";
-import type { CiRerunTarget, RepositoryHost } from "./repository-host";
+  hostRetryAt,
+} from "./host-fault";
+import type { CiRerunTarget, RepositoryHost } from "../plugins";
 import { checkHoldParkedSteps, holdForCheckSteps } from "./check-hold";
 import { openStageReview } from "./stage-review";
 import { blockingIssuesSteps, startupFailedSteps, startupPausedSteps } from "../intake";
@@ -1689,8 +1691,11 @@ export class Orchestrator {
         signal: context.signal,
         ...(comment ? { comment } : {}),
       });
-      if (completed && github)
+      const published =
+        completed && github ? await this.store.run((q) => getPublishedHeadSteps(q, item.id)) : null;
+      if (published && github)
         await github.deleteBranch({
+          expected: published,
           branch,
           signal: context.signal,
         });
@@ -1963,7 +1968,7 @@ export class Orchestrator {
   ): Promise<boolean> {
     const serverError =
       (error instanceof MergeCallError && error.retryAfterMs === undefined) ||
-      (error instanceof GitHubHttpError && error.status >= 500);
+      (isCodeHostError(error) && error.code === "unavailable" && (error.status ?? 0) >= 500);
     if (!serverError || !(await context.isCurrent())) return false;
     const itemId = readString(payload, "itemId");
     const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
@@ -2931,7 +2936,8 @@ export class Orchestrator {
   }
 
   private async holdForMissingInstallation(job: Job, error: unknown): Promise<boolean> {
-    if (!(error instanceof GitHubTokenError) || error.status !== 404) return false;
+    if (!isCodeHostError(error) || error.code !== "unavailable" || error.status !== 404)
+      return false;
     const itemId = readString(job.payload, "itemId");
     const firstHold = !readBoolean(job.payload, "missingInstallationLogged");
     const heldJob = {
@@ -3086,7 +3092,12 @@ export class Orchestrator {
         if (github) {
           await github.checkAccess().catch((error: unknown) => {
             if (isGitHubWorkspaceFault(error)) throw error;
-            if (isGitHubWorkspaceFault(error, true)) throw new GitHubNetworkError(error);
+            if (isGitHubWorkspaceFault(error, true))
+              throw new CodeHostError(
+                "unavailable",
+                error instanceof Error ? error.message : String(error),
+                { cause: error },
+              );
             journalCaught(
               error,
               "orchestrator.executeQueued.github",
@@ -7866,7 +7877,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private rateLimitResetAt(error: unknown): number | null {
     if (error instanceof MergeCallError || error instanceof HostReadError)
       return error.retryAfterMs === undefined ? null : this.now() + error.retryAfterMs;
-    return githubRateLimitResetAt(error, this.now());
+    return hostRetryAt(error);
   }
 
   private async openPullForMerge(item: WorkItemRecord, run: MergeRun): Promise<MergePull | null> {
@@ -8566,30 +8577,50 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const named = !this.storedCandidates() && at.ref !== "HEAD" && at.repo === worktree;
       if (named && (await git(["-C", worktree, "rev-parse", at.ref])).trim() !== head)
         throw new Error(`push failed: ${at.ref} no longer names ${head.slice(0, 7)}`);
-      if (!(await this.cancelSupersededCi(item, ci, head))) return deferred;
-      const push = (expected: string | null) =>
-        ci.github.pushBranch({
-          worktree,
-          ...(this.storedCandidates() ? { candidate: head } : { ref: named ? at.ref : head }),
-          expected,
-          ci: true,
-          issue: item.key,
-          branchKey: taskBranchKey(item),
-          ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
-        });
-      await push(null).catch((error: unknown) => {
-        if (error instanceof BranchMovedError) return push(error.tip);
-        throw error;
-      });
-      return true;
+      return await this.publishCiBranch(item, ci, worktree, head, named ? at.ref : head);
     } catch (error) {
       this.options.journal?.(
         `item ${item.key} ci_candidate_push_failed at ${head.slice(0, 7)}: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );
+      if (
+        error instanceof BranchMovedError ||
+        (isCodeHostError(error) && error.code === "branch_moved")
+      )
+        return false;
       return broad && deferred;
     }
+  }
+
+  private async publishCiBranch(
+    item: WorkItemRecord,
+    ci: { repository: RepositoryBinding; github: RepositoryHost },
+    worktree: string,
+    head: string,
+    ref: string,
+  ): Promise<boolean> {
+    const previous = (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.checkpoint
+      ?.ciPublication;
+    const repository = repositoryIdOf(ci.repository);
+    const expected =
+      previous?.repository === repository && previous.branch === ciBranch(item)
+        ? previous.head
+        : null;
+    if (!(await this.cancelSupersededCi(item, ci, head, expected))) return false;
+    const published = await ci.github.pushBranch({
+      worktree,
+      ...(this.storedCandidates() ? { candidate: head } : { ref }),
+      expected,
+      ci: true,
+      issue: item.key,
+      branchKey: taskBranchKey(item),
+      ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
+    });
+    await this.store.transaction((q) =>
+      recordCiPublicationSteps(q, item.id, { repository, ...published }),
+    );
+    return true;
   }
 
   private async candidateTest(
@@ -8660,10 +8691,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     item: WorkItemRecord,
     ci: { repository: RepositoryBinding; github: RepositoryHost },
     head: string,
+    previous: string | null,
   ): Promise<boolean> {
     const short = head.slice(0, 7);
     return ci.github
       .cancelSupersededCi({
+        previous,
         branch: ciBranch(item),
         sha: head,
       })
@@ -8692,11 +8725,19 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async deleteCiBranch(itemId: string): Promise<void> {
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
     if (!item || !["merged", "completed", "cancelled", "failed"].includes(item.state)) return;
+    const published = item.checkpoint?.ciPublication;
+    if (!published) return;
     const ci = await this.candidateCiRepository(item).catch(() => null);
-    if (!ci) return;
+    if (
+      !ci ||
+      published.repository !== repositoryIdOf(ci.repository) ||
+      published.branch !== ciBranch(item)
+    )
+      return;
     await ci.github
       .deleteBranch({
-        branch: ciBranch(item),
+        expected: published.head,
+        branch: published.branch,
       })
       .catch((error: unknown) =>
         journalCaught(
@@ -13216,12 +13257,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async branchMoved(item: WorkItemRecord, error: unknown): Promise<null> {
-    if (!(error instanceof BranchMovedError)) throw error;
+    if (
+      !(error instanceof BranchMovedError) &&
+      !(isCodeHostError(error) && error.code === "branch_moved")
+    )
+      throw error;
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (current)
       await restart(this.store, current, {
         reason: "follow_up",
-        body: branchMovedHandoff(error.branch),
+        body: branchMovedHandoff(error.branch ?? "the branch"),
         now: this.now(),
       });
     return null;

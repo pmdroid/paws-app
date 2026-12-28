@@ -1,23 +1,21 @@
+import { journalCaught } from "../runtime";
 import {
-  journalCaught,
   defaultGitExec,
   git,
   gitEnv,
   gitFailureReason,
+  scrubGitErrors,
   redact,
   withCredential,
   publicationRemote,
   gitTempDirectory,
   pushOutageCause,
-  BranchMovedError,
+  isGitCommandError,
   GitCommandError,
   type GitExec,
-  UPSTREAM_MAIN_REF,
-  isTransient,
-  sleep as pause,
-  branchForIssue,
-  githubHttpsUrl,
-} from "../../../../src/plugins/bundled-host";
+} from "../git";
+import { BranchMovedError, UPSTREAM_MAIN_REF } from "../host-fault";
+import { isTransient, branchForIssue, githubHttpsUrl, sleep as pause } from "../helpers";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -479,12 +477,13 @@ async function rebaseInClone(
       : {};
     const token = await operationToken(input, "push");
     return await withCredential(token, gitExec, async (helper) => {
-      const bounded: GitExec = (args, options) =>
+      const bounded = scrubGitErrors(token, (args, options) =>
         gitExec([...helper.argsPrefix, ...args], {
           ...options,
           env: { ...helper.env, ...options.env, ...CLONE_ISOLATION },
           signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline,
-        });
+        }),
+      );
       const fetch = (args: string[], cwd: string) =>
         bounded(args, { cwd, env: {} }).catch((error: unknown) => {
           throw new Error(`fetch failed: ${gitFailureReason(token, error)}`, { cause: error });
@@ -563,8 +562,8 @@ async function pushRebased(
           result: { merged: false, outcome: "sha_moved", branch, message: error.message },
         };
       const denial =
-        error instanceof GitCommandError
-          ? pushDenial(redact(minted, error.stderr), {
+        isGitCommandError(error) || pushOutageCause(error)
+          ? pushDenial(gitFailureReason(minted, error), {
               owner: input.owner,
               repo: input.repo,
               installationId: input.installationId,

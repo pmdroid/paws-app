@@ -4,7 +4,7 @@ import type { WorkspaceMode } from "../workspace";
 import { createHostedGitHubConnect } from "./github-connect";
 import { createInstallationRepositoryCache } from "./github-installation-cache";
 import { createGitHubRepositorySetup } from "./github-repository-setup";
-import type { GitHubSetupCalls } from "./github-setup-calls";
+import type { GitHubSetupCalls } from "../plugins";
 import { createGitHubStatusCache } from "./github-status-cache";
 
 type Workspace = {

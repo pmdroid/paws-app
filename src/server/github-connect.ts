@@ -1,4 +1,4 @@
-import { GitHubHttpError } from "../git";
+import { isCodeHostError } from "../plugins";
 import {
   workspaceMemberUsable,
   readSecretSteps,
@@ -29,7 +29,7 @@ import {
 } from "../workspace";
 import { journalCaught } from "../journal";
 import { GITHUB_APP_CALLBACK, gitHubAppMissing } from "../workspace";
-import type { GitHubSetupCalls } from "./github-setup-calls";
+import type { GitHubSetupCalls } from "../plugins";
 import { gitHubSetupOrigin } from "./github-setup-origin";
 import {
   createGitHubStatusCache,
@@ -275,7 +275,7 @@ export function createHostedGitHubConnect(options: {
             400,
           );
       } catch (error) {
-        if (error instanceof GitHubHttpError && error.status < 500)
+        if (isCodeHostError(error) && error.code === "refused")
           return reply(
             {
               error: [input.privateKeyPem, input.clientSecret, input.webhookSecret].reduce(

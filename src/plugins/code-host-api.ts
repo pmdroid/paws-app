@@ -7,7 +7,17 @@ import type {
   PluginDefinition,
 } from "./api";
 
-export type { CommitBot, GitAccess, HostAnswer, RepositoryId } from "../core";
+export type {
+  RepositoryAccess,
+  RepositoryBinding,
+  RepositoryPermission,
+  AppBotIdentity,
+  MemberGitHubIdentity,
+  CommitBot,
+  GitAccess,
+  HostAnswer,
+  RepositoryId,
+} from "../core";
 
 /* Invariant: One account that one workspace connected. On GitHub: one installation of the app. */
 export type HostConnection = Readonly<{

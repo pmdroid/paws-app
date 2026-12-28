@@ -1,4 +1,4 @@
-import { type GitHubResponse } from "../../../../src/plugins/bundled-host";
+import { type GitHubResponse } from "../host-fault";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubCredentialInput } from "./auth/types";
 import { repoApiPath } from "./client";

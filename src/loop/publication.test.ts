@@ -1,3 +1,4 @@
+import { createFetchGitHubClient, guardedGitHub } from "../../test/github-fixture";
 import { journalCaught } from "../journal";
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -5,8 +6,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GitExec } from "../git";
-import { createFetchGitHubClient } from "../../packages/plugin-github/src/github";
-import { guardedGitHub } from "../../packages/plugin-github/src/host";
 import { publicationGuard } from "./publication";
 
 function fixture(

@@ -1,4 +1,4 @@
-import { githubRateLimitResetAt, GitHubHttpError } from "../../../../src/git";
+import { githubRateLimitResetAt, GitHubHttpError } from "../host-fault";
 import { expect, test } from "bun:test";
 import { isTransient, transientRetryDelayMs } from "../../../../src/core";
 import { createFetchGitHubClient } from "./client";
@@ -125,6 +125,8 @@ test("a primary rate limit without retry-after waits until GitHub's reset time",
   expect(error).toBeInstanceOf(GitHubHttpError);
   expect(isTransient(error)).toBe(true);
   const waited = (error as GitHubHttpError).retryAfterMs ?? 0;
+  expect(error).toMatchObject({ retryAtMs: resetSeconds * 1000 });
+  expect(githubRateLimitResetAt(error, before + 1000)).toBe(resetSeconds * 1000);
   expect(waited).toBeGreaterThan(1_790_000);
   expect(waited).toBeLessThanOrEqual(resetSeconds * 1000 - before);
   expect(transientRetryDelayMs(1, error)).toBe(waited);
@@ -165,3 +167,41 @@ test("an uploads request goes to uploads.github.com with the raw bytes", async (
     "Content-Type": "application/octet-stream",
   });
 });
+
+test.each(["diff", "zip"] as const)(
+  "failed %s downloads discard error bytes and leave valid downloads intact",
+  async (accept) => {
+    const bytes = new TextEncoder().encode("fake-token ghp_otherToken");
+    for (const status of [200, 503]) {
+      const client = createFetchGitHubClient(async () => new Response(bytes, { status }));
+      const result = await client.request({ ...request, accept }).catch((error: unknown) => error);
+      if (status === 200) expect(result).toMatchObject({ body: bytes });
+      else expect(result).toMatchObject({ status, body: null });
+    }
+  },
+);
+
+test.each([{ type: "RATE_LIMITED" }, { message: "API rate limit exceeded" }])(
+  "GraphQL rate limits keep the later retry deadline, %j",
+  async (detail) => {
+    const reset = 2_000_000_000_000;
+    const client = createFetchGitHubClient(async () =>
+      Response.json(
+        { errors: [detail] },
+        {
+          headers: {
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-reset": String(reset / 1000),
+            "retry-after": "60",
+          },
+        },
+      ),
+    );
+    const fault = await client
+      .request({ ...request, path: "/graphql" })
+      .catch((failure: unknown) => failure);
+    expect(fault).toMatchObject({ status: 200, code: "rate_limited", rateLimitResetAt: reset });
+    expect(githubRateLimitResetAt(fault, 0)).toBe(reset);
+    expect(githubRateLimitResetAt(fault, reset - 1000)).toBe(reset + 59000);
+  },
+);

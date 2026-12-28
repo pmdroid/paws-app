@@ -26,7 +26,8 @@ import {
   type WorkItemRecord,
   syncSteps,
 } from "../../src/db";
-import { defaultGitExec, type GitExec, type GitHubResponse } from "../../src/git";
+import { defaultGitExec, type GitExec } from "../../src/git";
+import { type GitHubResponse } from "../../packages/plugin-github/src/host-fault";
 import {
   createFakeGitHub,
   fakeMergeReadiness,

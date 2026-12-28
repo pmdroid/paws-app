@@ -1,13 +1,12 @@
+import { redact } from "../git";
 import {
   GITHUB_WORKSPACE_RETRY_MS,
   GitHubHttpError,
   GitHubNetworkError,
   type GitHubResponse,
-  isTransient,
-  journalCaught,
-  defaultRecorder,
-  type MetricsRecorder,
-} from "../../../../src/plugins/bundled-host";
+} from "../host-fault";
+import { isTransient, rateLimitedBody } from "../helpers";
+import { journalCaught, defaultRecorder, type MetricsRecorder } from "../runtime";
 import { type GitHubClient } from "./types";
 import { githubCallerFor, observeGitHubCall, observeGitHubRemaining } from "./call-metrics";
 
@@ -50,13 +49,14 @@ export function createFetchGitHubClient(
         signal,
         ...(uploads ? { redirect: "manual" as const } : {}),
       });
-      const text = await response.text();
+      const received = await response.text();
+      const text = response.ok && path !== "/graphql" ? received : redact(token, received);
       let parsed: unknown = {};
       if (text !== "") {
         try {
           parsed = JSON.parse(text);
-        } catch (caughtError1) {
-          journalCaught(caughtError1, "client.request.parse", null);
+        } catch {
+          journalCaught(new SyntaxError("Invalid JSON from GitHub"), "client.request.parse", null);
           parsed = text;
         }
       }
@@ -66,7 +66,7 @@ export function createFetchGitHubClient(
         status: response.status,
         body: parsed,
         ...(link ? { link } : {}),
-        ...limitsOf(response),
+        ...limitsOf(response, parsed),
         ...(requestId ? { requestId } : {}),
       });
     },
@@ -85,7 +85,7 @@ export function createFetchGitHubClient(
           observeGitHubCall(metrics, call, started, error.status, error.status < 500);
         else if (!input.signal?.aborted) {
           observeGitHubCall(metrics, call, started, null, false);
-          if (isTransient(error)) throw new GitHubNetworkError(error);
+          throw safeFetchFailure(error, input.token);
         }
         throw error;
       }
@@ -93,22 +93,22 @@ export function createFetchGitHubClient(
   };
 }
 
-function retryAfterHeaderMs(headers: Headers): number | undefined {
-  const seconds = headers.get("retry-after")?.trim() ?? "";
-  if (/^\d+$/.test(seconds)) return Number(seconds) * 1000;
-  const reset = headers.get("x-ratelimit-reset")?.trim() ?? "";
-  if (headers.get("x-ratelimit-remaining")?.trim() !== "0" || !/^\d+$/.test(reset))
-    return undefined;
-  return Math.max(0, Number(reset) * 1000 - Date.now());
-}
-
-function limitsOf(response: Response): Pick<GitHubResponse, "retryAfterMs" | "rateLimitResetAt"> {
+export function limitsOf(
+  response: Response,
+  body?: unknown,
+): Pick<GitHubResponse, "retryAfterMs" | "rateLimitResetAt"> {
   const reset = response.headers.get("x-ratelimit-reset")?.trim() ?? "";
   const spent =
-    (response.status === 403 || response.status === 429) &&
+    (response.status === 403 ||
+      response.status === 429 ||
+      rateLimitedBody((body as { errors?: unknown } | null)?.errors)) &&
     response.headers.get("x-ratelimit-remaining")?.trim() === "0";
-  const retryAfterMs =
-    retryAfterHeaderMs(response.headers) ?? (spent ? GITHUB_WORKSPACE_RETRY_MS : undefined);
+  const after = response.headers.get("retry-after")?.trim() ?? "";
+  const retryAfterMs = /^\d+$/.test(after)
+    ? Number(after) * 1000
+    : spent && !/^\d+$/.test(reset)
+      ? GITHUB_WORKSPACE_RETRY_MS
+      : undefined;
   return {
     ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
     ...(spent && /^\d+$/.test(reset) ? { rateLimitResetAt: Number(reset) * 1000 } : {}),
@@ -125,8 +125,15 @@ async function requestText(
   signal: AbortSignal | undefined,
   accept: "text" | "diff" | "zip",
 ): Promise<GitHubResponse> {
-  const read = (from: Response) =>
-    accept === "text" ? from.text() : from.arrayBuffer().then((buffer) => new Uint8Array(buffer));
+  const read = async (from: Response) => {
+    if (accept === "text") return redact(token, await from.text());
+    // Security: Only successful patches and archives are inputs. An error's bytes can contain credentials.
+    if (from.status !== 200) {
+      await from.body?.cancel();
+      return null;
+    }
+    return new Uint8Array(await from.arrayBuffer());
+  };
   const response = await fetchImpl(url, {
     method: "GET",
     headers: {
@@ -163,4 +170,16 @@ function checkedResponse(response: GitHubResponse): GitHubResponse {
   const error = new GitHubHttpError(response);
   if (isTransient(error)) throw error;
   return response;
+}
+
+// Security: A network exception can echo the credential in its message or a nested cause.
+export function safeFetchFailure(error: unknown, token: string): unknown {
+  const message = error instanceof Error ? error.message : String(error);
+  if (
+    isTransient(error) ||
+    redact(token, message) !== message ||
+    (error instanceof Error && error.cause !== undefined)
+  )
+    return new GitHubNetworkError(error, token);
+  return error;
 }

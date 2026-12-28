@@ -33,6 +33,8 @@ export {
   type VmErrorCode,
   type VmExecResult,
   type VmOperation,
+  CodeHostError,
+  isCodeHostError,
   isVmProviderError,
   VmProviderError,
   type VmLifecycleReporter,
@@ -212,6 +214,7 @@ export { createFakeCodeHost, fakeCodeHostContext, type FakeHostCheck } from "./f
 
 export type * from "./agent-api";
 export type * from "./code-host-api";
+export type * from "./code-host-parts";
 export { agentSignIn } from "./agent-provider";
 export { createFakeAgentProvider } from "./fake-agent-provider";
 export { createFakeExporter, type FakeExporter } from "./fake-exporter";

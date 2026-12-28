@@ -2,8 +2,8 @@ import {
   type MemberGitHubIdentity,
   type RepositoryAccess,
   type RepositoryBinding,
-  type GitExec,
-} from "../../../../src/plugins/bundled-host";
+} from "../../../../src/plugins/api";
+import { type GitExec } from "../git";
 import {
   acquireOperationToken,
   addPullRequestLabels,

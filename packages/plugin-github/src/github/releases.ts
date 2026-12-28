@@ -1,4 +1,4 @@
-import { githubCaller } from "../../../../src/plugins/bundled-host";
+import { githubCaller } from "../runtime";
 import { acquireOperationToken } from "./auth/provider";
 import { repositoryGet, type GitHubGitRepository } from "./compare";
 

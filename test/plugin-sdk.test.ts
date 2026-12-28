@@ -85,8 +85,10 @@ export type Update = {issue:SourceIssue, update:SessionUpdate};
 `;
 
 const CODE_HOST = `
-import { CONTRACT_BRANCH, runCodeHostContract, type CodeHostFixture, type HostAnswer, type GitAccess } from "@pmdroid/paws-plugin";
+import { CodeHostError, isCodeHostError, type CodeHostParts, type RepositoryHost, CONTRACT_BRANCH, runCodeHostContract, type CodeHostFixture, type HostAnswer, type GitAccess } from "@pmdroid/paws-plugin";
 
+export const moved = isCodeHostError(new CodeHostError("branch_moved", "Branch moved"));
+export type Publication = {connect:CodeHostParts["connect"], push:RepositoryHost["pushBranch"]};
 export const branch: "paws/contract" = CONTRACT_BRANCH;
 export const access: HostAnswer<GitAccess> = {
   state: "ready",
