@@ -6,6 +6,7 @@ type SchemaObject = {
 };
 
 export type PolicySchemaDocument = SchemaObject & {
+  properties: { imports: { items: SchemaObject } };
   $defs: Readonly<Record<string, unknown>> & {
     item: { oneOf: readonly { $ref: string }[] };
     setupStep: SchemaObject;
@@ -14,6 +15,7 @@ export type PolicySchemaDocument = SchemaObject & {
 
 export const POLICY_SCHEMA_SUMMARY = `Closeout policy schema (.agents/closeout.yaml). No other keys or kinds exist.
 - top level: requires specVersion="0.1"; optional description, retry, imports, items, setup, rerun, review_first
+- imports[]: requires path, as; optional paths, except, dir
 - items[] kind "command": requires id, gate="beforePR", exec, timeoutSeconds; optional except, paths, ci, recheck, since, select, dir, parallel, fast, resources
 - items[] kind "review": requires id, gate="beforePR", skill, independence, failOn=P0|P1|P2|P3; optional scope, parallel, minChangedLines, except, paths, recheck
 - items[] kind "evidence": requires id, gate="beforePR"; optional media, minimum, hint, approval, except, paths, recheck
@@ -30,6 +32,7 @@ export function summarizePolicySchema(schema: PolicySchemaDocument): string {
   return [
     "Closeout policy schema (.agents/closeout.yaml). No other keys or kinds exist.",
     `- top level: ${fields(schema)}`,
+    `- imports[]: ${fields(schema.properties.imports.items)}`,
     ...kinds,
     `- setup[]: ${fields(schema.$defs.setupStep)}`,
   ].join("\n");
