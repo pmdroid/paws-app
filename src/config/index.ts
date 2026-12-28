@@ -144,7 +144,6 @@ export {
   saveVmProviderToken,
   vmProviderTokenStatus,
 } from "./vm-provider-tokens";
-export { readTailscaleAuthKey, tailscaleAuthKeyPath } from "./tailscale";
 
 export {
   parseProjectSkillRoots,
