@@ -33,6 +33,16 @@ describePglite((connect) => {
         q.orm.insert(q.t.workspace).values({ id: "acme", name: "acme", createdAt: NOW }),
       );
       const store = postgresDb(db.orm, () => new Map([["sample-agent", "Sample agent"]]));
+      const empty = await agentAccountChecks({
+        store,
+        secretsDir,
+        workspaceId: "acme",
+        now: NOW,
+        agents: [{ id: "sample-agent", label: "Sample agent", provider: null }],
+      });
+      expect(empty).toMatchObject([
+        { ok: false, fix: "Add an account under Settings › Agent accounts." },
+      ]);
       const account = await store.run((q) =>
         createAgentAccountSteps(q, {
           workspaceId: "acme",

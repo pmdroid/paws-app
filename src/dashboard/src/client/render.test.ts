@@ -6,6 +6,7 @@ import {
   type FullStatus,
 } from "../../test/fixtures";
 import { describe, expect, test } from "bun:test";
+import { parse } from "yaml";
 import {
   issueFilterFromSearch,
   issueFilterSearch,
@@ -424,6 +425,11 @@ describe("status views", () => {
     const steps = [...html.matchAll(/data-setup-step="(\w+)"/g)].map((match) => match[1]);
     expect(steps).toEqual(["done", "done", "next", "todo", "todo"]);
     expect(html).toContain("Finish setting up Paws");
+    const example = /<pre class="setup-step-code"><code>([^<]*)</.exec(html)![1]!;
+    expect(parse(example)).toEqual({
+      version: 1,
+      agents: { implementer: { agent: "claude" }, reviewer: { agent: "codex" } },
+    });
     expect(html).toContain('href="/workspace/issue-vms"');
     expect(html).not.toContain('href="/settings/integrations"');
     const standalone = render({ ...first, setup: { ...first.setup, linear: false } }).content;

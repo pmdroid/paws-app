@@ -1,4 +1,5 @@
-import { fixtureRepositoryConfig, agentsYaml, PINNED_AGENTS } from "../fixture-agents";
+import { agentsYaml, PINNED_AGENTS } from "../fixture-agents";
+import { parseRepositoryConfig } from "../../src/repository-config";
 import { readUpstreamFrom } from "./upstream-reads";
 import { acceptedBundles, directGitRelay, publishingTo } from "../run-bundle-fake";
 import { bindFixtureAccounts } from "../pglite-fixtures";
@@ -159,7 +160,7 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
     },
   });
   orchestrator = attach({
-    readRepositoryConfig: fixtureRepositoryConfig,
+    readRepositoryConfig: async () => parseRepositoryConfig(agentsYaml(PINNED_AGENTS)),
     store: store,
     jobs,
     outbox,

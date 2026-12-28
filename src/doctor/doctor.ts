@@ -103,7 +103,12 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
   checks.push(
     closeoutCheck(facts),
     ...(facts.local && facts.repos.length === 0
-      ? [note("repository", "no repository yet; questions, files and plans need none")]
+      ? [
+          note(
+            "repository",
+            "no repository yet; add a folder or a repository before you start work",
+          ),
+        ]
       : repositoryChecks(facts)),
   );
   if (context.deployLagUnavailable && facts.codeHost !== null)

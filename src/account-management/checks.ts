@@ -45,6 +45,9 @@ export async function agentAccountChecks(options: {
     (await store.run((q) => usageAccountsSteps(q))).map((row) => [row.id, row] as const),
   );
   const rows: AgentAccountCheck[] = [];
+  const none = !accounts.some(
+    (account) => account.enabled && options.agents.some(({ id }) => id === account.agent),
+  );
   for (const { id: agent, label, provider } of options.agents) {
     const owner = `agent-provider:${agent}`;
     const mine = accounts.filter((account) => account.agent === agent && account.enabled);
@@ -54,8 +57,9 @@ export async function agentAccountChecks(options: {
         name: `${agent}-accounts`,
         label: "Accounts",
         owner,
-        ok: true,
-        note: true,
+        ...(none
+          ? { ok: false, fix: `Add an account under ${ACCOUNTS_PAGE}.` }
+          : { ok: true, note: true }),
         detail: `no ${label} account yet; work that names ${label} waits until one is added`,
       });
     else

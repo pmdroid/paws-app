@@ -12,7 +12,7 @@ import {
   type IssueVmPlacementState,
 } from "./issue-vm-placement";
 import { queueWaitingFor } from "./queue-waiting-for";
-import { itemAgentSteps, itemProfilesSteps } from "./workspace-agent";
+import { itemAgentSteps, itemProfilesSteps, repositoryAgents } from "./workspace-agent";
 import { tempStore } from "../../test/pglite";
 import { workspaceWithRunners, NOW } from "../../test/runner-slot-fixture";
 
@@ -83,6 +83,11 @@ test("a paws.yaml that is missing or names no agents says what to add", async ()
     "`.agents/paws.yaml` is not committed on the branch that work starts from. Paws takes its agents",
   );
   expect(missing).toContain(example);
+  const copied = /`(\{version: 1.*\})`/.exec(missing as string)![1]!;
+  expect(repositoryAgents(parseRepositoryConfig(copied))).toMatchObject({
+    implementer: { agent: "claude" },
+    reviewer: { agent: "codex" },
+  });
 });
 
 test("an agent that isn't installed stops the work and is named, also in a preset", async () => {
@@ -113,7 +118,7 @@ test("work without a known repository gets a stand-in for placement only", async
     "Paws reads the agents from `.agents/paws.yaml` once this work has a repository.",
   );
   expect(await paws.profiles("code", undefined, true)).toMatchObject({
-    profiles: { implementer: { agent: "claude" }, reviewer: { agent: "codex" } },
+    profiles: { implementer: { agent: "claude" }, reviewer: { agent: "claude" } },
   });
   paws.agents.splice(0);
   expect(await paws.profiles("code", undefined, true)).toBe("Add a coding agent under Plugins.");
