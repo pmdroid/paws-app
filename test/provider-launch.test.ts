@@ -36,6 +36,7 @@ import {
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { OWN_KEY_INFERENCE } from "./inference-catalogue";
 import {
   createAgentProviderRegistry,
   createFakeAgentProvider,
@@ -60,7 +61,14 @@ test("provider commands require a dedicated current binding, frozen profile and 
     installed: () => [provider],
     allowed: new Set([agent]),
   });
-  const db = postgresDb(store.db.orm, installed.labels);
+  const db = postgresDb(
+    store.db.orm,
+    installed.labels,
+    undefined,
+    undefined,
+    undefined,
+    OWN_KEY_INFERENCE,
+  );
   const now = Date.now();
   let allowed = true;
   const work = createRunnerWork({
@@ -357,7 +365,6 @@ test("provider commands require a dedicated current binding, frozen profile and 
       {
         id: "device",
         kind: "device",
-        billing: "subscription",
         async start() {
           throw Error();
         },

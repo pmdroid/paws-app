@@ -45,6 +45,7 @@ function reviewer(outcomes: RunAgentResult[], signal?: AbortSignal, before: AcpE
   const review = createAcpReviewer({
     pawsRoot: "/tmp/unused",
     launch: () => ({}),
+    requestedThrough: () => "North",
     ...(signal ? { signal } : {}),
     async agentRunner(options: RunAgentOptions) {
       runs.push(options.runId);
@@ -65,7 +66,7 @@ function reviewer(outcomes: RunAgentResult[], signal?: AbortSignal, before: AcpE
 test("a review cut short without a Paws cancellation runs once more", async () => {
   const { review, runs } = reviewer([cancelled, finished]);
   const result = await review.review(request);
-  expect(result.findings).toEqual([]);
+  expect(result).toMatchObject({ findings: [], requestedThrough: "North" });
   expect(runs).toHaveLength(2);
   expect(new Set(runs).size).toBe(2);
 });

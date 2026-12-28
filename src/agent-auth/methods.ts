@@ -4,6 +4,7 @@ import { agentCredentialAuth, readAgentCredentialSteps } from "../credentials";
 import {
   accountsWithoutMethodSteps,
   agentAccountSignInMethodSteps,
+  OLD_KEY_METHOD,
   setAgentAccountAuthSteps,
   setAgentAccountSignInMethodSteps,
   type Db,
@@ -32,7 +33,7 @@ export function legacySignInMethod(agent: string, files: { path: string }[]) {
   const path = files[0]?.path;
   const side = agentRunner(agent);
   if (files.length !== 1 || !path || !side || !signInFiles(side).includes(path)) return undefined;
-  return agentCredentialAuth(files) === "api_key" ? "api-key" : SUBSCRIPTIONS[path];
+  return SUBSCRIPTIONS[path];
 }
 
 export async function backfillAgentSignIns(
@@ -42,12 +43,6 @@ export async function backfillAgentSignIns(
 ) {
   for (const row of await store.run(accountsWithoutMethodSteps)) {
     const { id, agent } = row;
-    let provider: AgentProvider;
-    try {
-      provider = resolve(agent);
-    } catch {
-      continue;
-    }
     await store.transaction(function* (q) {
       let files: { path: string }[];
       try {
@@ -61,8 +56,20 @@ export async function backfillAgentSignIns(
       if ((yield* agentAccountSignInMethodSteps(q, id)) !== null) return;
       const auth = agentCredentialAuth(files);
       if ((row.auth && row.auth !== auth) || (!row.owner && auth !== "api_key")) return;
+      // Why: Nothing uses a key from before providers, and it must never count as a plan sign-in. That needs no running plugin.
+      if (auth === "api_key") {
+        yield* setAgentAccountAuthSteps(q, id, auth);
+        yield* setAgentAccountSignInMethodSteps(q, id, OLD_KEY_METHOD);
+        return;
+      }
+      let provider: AgentProvider;
+      try {
+        provider = resolve(agent);
+      } catch {
+        return;
+      }
       // Why: A provider's current default may differ from the method that wrote an older credential.
-      const candidates = provider.signIns.filter((m) => m.billing === auth);
+      const candidates = provider.signIns;
       const signInMethod = isSupportedAgent(agent)
         ? legacySignInMethod(agent, files)
         : candidates.length === 1

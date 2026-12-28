@@ -68,11 +68,18 @@ test("workspace admins can set requirements and see only active members and thei
     const profiles = [
       { id: "subscription", agent: "codex", auth: "subscription" },
       { id: "wrong", agent: "claude", auth: "subscription" },
-      { id: "available", agent: "opencode", auth: "api_key" },
-      { id: "workspace-key", agent: "claude", auth: "api_key", ownerUserId: null },
-      { id: "removed", agent: "claude", auth: "api_key", removedAt: 2 },
-      { id: "disabled", agent: "claude", auth: "api_key", enabled: 0 },
-      { id: "empty", agent: "claude", auth: "api_key" },
+      { id: "available", agent: "opencode", auth: "api_key", signInMethod: "anthropic" },
+      {
+        id: "workspace-key",
+        agent: "claude",
+        auth: "api_key",
+        signInMethod: "anthropic",
+        ownerUserId: null,
+      },
+      { id: "removed", agent: "claude", auth: "api_key", signInMethod: "anthropic", removedAt: 2 },
+      { id: "disabled", agent: "claude", auth: "api_key", signInMethod: "anthropic", enabled: 0 },
+      { id: "old", agent: "claude", auth: "api_key", signInMethod: "api-key" },
+      { id: "empty", agent: "claude", auth: "api_key", signInMethod: "anthropic" },
     ] as const;
     for (const profile of profiles) {
       await seed(db, (q) =>

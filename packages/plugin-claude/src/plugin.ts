@@ -1,9 +1,4 @@
-import {
-  PLUGIN_API_VERSION,
-  defineApiKeySignIn,
-  openRouterSignIn,
-  type AgentProvider,
-} from "../../../src/plugins/api";
+import { PLUGIN_API_VERSION, type AgentProvider } from "../../../src/plugins/api";
 import { claudeUsage, tokenHealth } from "./usage";
 
 export async function checkClaudeToken(
@@ -27,10 +22,8 @@ export async function checkClaudeToken(
 export function createClaudeProvider(
   now = Date.now,
   check: (token: string) => Promise<boolean> = checkClaudeToken,
-  request?: (url: string, init?: RequestInit) => Promise<Response>,
   usageOrigin?: string,
 ): AgentProvider {
-  const url = "https://api.anthropic.com/v1/models";
   return {
     definition: {
       kind: "agent-provider",
@@ -57,7 +50,6 @@ export function createClaudeProvider(
         kind: "token",
         id: "setup-token",
         tokenHealth,
-        billing: "subscription",
         help: "Run claude setup-token and paste it.",
         async check(token) {
           if (!/^sk-ant-oat01-[A-Za-z0-9_-]+$/.test(token) || !(await check(token))) return null;
@@ -76,15 +68,8 @@ export function createClaudeProvider(
         },
         runnerFiles: ({ files }) => files,
       },
-      defineApiKeySignIn(
-        "Anthropic",
-        url,
-        (key) => ({ "x-api-key": key, "anthropic-version": "2023-06-01" }),
-        request,
-      ),
-      openRouterSignIn(request),
     ],
-    defaultSignIn: { subscription: "setup-token", api_key: "api-key" },
+    defaultSignIn: { subscription: "setup-token" },
     inference: {
       ownProvider: "anthropic",
       protocols: ["anthropic-messages"],

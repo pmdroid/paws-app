@@ -99,8 +99,8 @@ function orchestrator(db: Db, clock: FakeClock) {
     clock,
     pawsRoot: tempHome(),
     scheduling: async () => ({}),
-    ownerHasRunner: (q, itemId, agent, now) =>
-      itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now }),
+    ownerHasRunner: (q, itemId, use, now) =>
+      itemOwnerHasEligibleRunnerSteps(q, { itemId, ...use, now }),
   });
 }
 

@@ -15,7 +15,7 @@ type Step = {
 
 const AGENT_STEP: Step = {
   title: "Add your agent account",
-  hint: "The Claude or Codex account your issues run on.",
+  hint: "A login for your agent, or a provider key. Your issues run on it.",
   done: (setup) => setup.agent,
   result: () => "Added",
   action: {
@@ -26,7 +26,7 @@ const AGENT_STEP: Step = {
 
 const STANDALONE_AGENT_STEP: Step = {
   ...AGENT_STEP,
-  hint: "The Claude or Codex account your work runs on.",
+  hint: "A login for your agent, or a provider key. Your work runs on it.",
 };
 
 const AGENTS_EXAMPLE = `version: 1
@@ -191,12 +191,12 @@ const LOCAL_STEPS: readonly Step[] = [
 ];
 
 const TYPES = {
-  either: "a subscription or API key",
-  api_key: "an API key",
-  subscription: "a subscription",
+  either: "Sign in with a subscription, or save a key under Providers.",
+  api_key: "Save a key under Providers.",
+  subscription: "Sign in with a subscription.",
 };
 const REASONS = {
-  wrong_type: "Your account uses a different sign-in type. ",
+  wrong_type: "Your account is of another type. ",
   expired: "Your sign-in expired. ",
   missing: "",
 };
@@ -212,7 +212,7 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
   const needs = setup.accountNeeds?.map(({ agent, type, state }): Step => ({
     ...own,
     title: "Connect " + pastAgentName(agent),
-    hint: REASONS[state] + "Sign in with " + TYPES[type] + ".",
+    hint: REASONS[state] + TYPES[type],
     action: { ...own.action!, label: state === "expired" ? "Sign in again" : "Add account" },
     done: () => false,
   }));

@@ -25,8 +25,8 @@ export const RUNNERS_ROUTES: RouteEntry[] = [
   ...[
     ["PUT", "/api/runners/agent-accounts/order"],
     ["GET PUT", "/api/runners/agent-accounts/payer"],
-    ["GET POST", "/api/runners/agent-accounts/workspace-keys"],
-    ["PUT DELETE", "/api/runners/agent-accounts/workspace-keys/:agent"],
+    ["PUT DELETE", "/api/runners/agent-accounts/provider-keys/:provider"],
+    ["PUT DELETE", "/api/runners/agent-accounts/workspace/provider-keys/:provider"],
     ["PUT", "/api/runners/agent-accounts/:id/extra-usage"],
     ["PUT", "/api/runners/agent-accounts/:id/enabled"],
     ["PATCH DELETE", "/api/runners/agent-accounts/:id"],
@@ -34,7 +34,6 @@ export const RUNNERS_ROUTES: RouteEntry[] = [
     ["GET POST", "/api/runners/agent-accounts/:id/device"],
     ["DELETE", "/api/runners/agent-accounts/:id/credential"],
     ["PUT", "/api/runners/agent-accounts/:id/token"],
-    ["PUT", "/api/runners/agent-accounts/:id/api-key"],
     ["POST PUT", "/api/runners/agent-accounts/:id/browser-sign-in"],
     ["POST", "/api/runners/agent-accounts/:id/notice"],
   ].map(([method, pattern]) =>

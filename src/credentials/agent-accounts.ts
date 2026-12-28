@@ -54,7 +54,6 @@ export function* writeAgentCredentialSteps(
     now: number;
     replaced?: boolean;
     signInMethod?: string;
-    modelPin?: string;
     auth?: "subscription" | "api_key";
   },
 ): Steps<AgentCredentialWrite> {

@@ -1,0 +1,66 @@
+import { esc } from "./format";
+import { settingsState, settingsStatus } from "./settings-markup";
+import { settingsRow } from "./ui/design-markup";
+
+export type ProviderKey = {
+  name: string;
+  label: string;
+  saved: boolean;
+  state: keyof typeof STATES;
+  agents: string[];
+};
+
+const STATES = {
+  ready: ["ok", "Ready"],
+  missing: ["off", "No key"],
+  refused: ["bad", "Refused"],
+  "used-up": ["bad", "No credit left"],
+  off: ["off", "Off"],
+  "not-installed": ["attention", "Not installed"],
+} as const;
+
+export const OLD_KEY_NOTE = "Not used any more. Save the key under Providers.";
+
+const both = new Intl.ListFormat("en", { type: "conjunction" });
+
+function hint({ state, saved, agents }: ProviderKey): string {
+  const kept = saved ? " The saved key is kept, but isn't used." : "";
+  if (state === "not-installed")
+    return "The saved key is kept, but isn't used. Install the provider's plugin to use it again.";
+  if (state === "off") return `Off in this workspace. An admin turns it on under Plugins.${kept}`;
+  if (!agents.length) return `No installed agent works with this provider.${kept}`;
+  const works = `Works with ${both.format(agents)}.`;
+  if (state === "missing") return `${works} Paws checks the key before saving it.`;
+  if (state === "refused")
+    return `${works} The provider refused this key. Replace it to resume the waiting work.`;
+  if (state === "used-up")
+    return `${works} Add credit with the provider and save the key again, or replace it.`;
+  return `${works} Paws never shows a saved key.`;
+}
+
+export function providerKeyState({ state }: ProviderKey) {
+  const [tone, text] = STATES[state];
+  return [settingsState(tone), text] as const;
+}
+
+export const providerKeyInput = (name: string) => `provider-key-${name}`;
+
+export function providerKeyRow(key: ProviderKey, editing: boolean, busy = false): string {
+  const { name, label, saved, state } = key;
+  const id = providerKeyInput(name);
+  const off = busy ? " disabled" : "";
+  const button = (action: string, text: string) =>
+    `<button type="button" class="btn compact" data-key-action="${action}" data-provider="${esc(name)}" aria-label="${text} the ${esc(label)} key"${off}>${text}</button>`;
+  const usable = state !== "off" && state !== "not-installed" && key.agents.length > 0;
+  const form = usable && (!saved || editing);
+  const controls = form
+    ? `<form class="acct-form" data-provider-key="${esc(name)}"><input id="${esc(id)}" type="password" autocomplete="new-password" spellcheck="false" maxlength="512" placeholder="API key" required><button type="submit" class="btn compact"${off}>Save key</button>${saved ? button("cancel", "Cancel") : ""}</form>`
+    : saved
+      ? `<div class="settings-buttons">${usable ? button("replace", "Replace") : ""}${button("remove", "Remove")}</div>`
+      : "";
+  const [tone, text] = STATES[state];
+  return settingsRow(
+    { label, hint: hint(key), ...(form ? { controlId: id } : {}) },
+    `${settingsStatus(tone, text)} ${controls}`,
+  );
+}

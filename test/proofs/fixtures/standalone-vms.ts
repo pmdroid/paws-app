@@ -81,6 +81,8 @@ export async function startVm(input: {
   token: string;
   paws: PawsAddresses;
   steps: AgentSteps;
+  models?: readonly string[];
+  openCode?: boolean;
   programs?: AgentPrograms;
   agents?: (root: string) => RunnerAgents;
   ran: (command: RunnerCommand) => void;
@@ -99,7 +101,8 @@ export async function startVm(input: {
     root: privateFolder(join(root, "runner")),
     ...input.paws,
     sampleHost: () => ({ ...sample(), ...release }),
-    agentCredentials: runnerAgentCredentials(home, true),
+    // Why: On an issue VM OpenCode's sign-in needs an agent user of its own, and a proof has one user.
+    agentCredentials: runnerAgentCredentials(home, !input.openCode),
     memorySignIns: () => true,
   });
   const paired = await daemon.enroll(`paws-vm-${id.toLowerCase()}`, input.token);
@@ -123,13 +126,21 @@ export async function startVm(input: {
       const { command } = job;
       input.ran(command);
       const programs = input.programs?.(command, home);
+      const route = "account" in command ? command.account?.route : undefined;
       const model = "profile" in command ? (command.profile.model ?? "test-model") : "test-model";
       const script = join(scripts, `${executionId}.json`);
       writeFileSync(
         script,
         JSON.stringify({
           model,
-          models: [model],
+          models: [
+            ...new Set([
+              model,
+              // Why: OpenCode offers a provider's model under the name that Paws gave that provider.
+              ...(route ? [`paws/${route.model}`] : []),
+              ...(input.models ?? []),
+            ]),
+          ],
           promptCapabilities: { embeddedContext: true },
           steps: [...input.steps(command), { type: "end", stopReason: "end_turn" }],
         }),
@@ -220,6 +231,8 @@ export async function startVmHost(input: {
   token: string;
   paws: PawsAddresses;
   steps: AgentSteps;
+  models?: readonly string[];
+  openCode?: boolean;
   programs?: AgentPrograms;
   agents?: (root: string) => RunnerAgents;
   machines?: (addresses: PawsAddresses) => {
@@ -255,6 +268,8 @@ export async function startVmHost(input: {
         token: readFileSync(join(tokens, id), "utf8").split("\n")[0]!,
         paws: input.paws,
         steps: input.steps,
+        models: input.models,
+        openCode: input.openCode,
         programs: input.programs,
         agents: input.agents,
         ran: (command) => void ran.push({ vm: id, command }),

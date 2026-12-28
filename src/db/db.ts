@@ -1,5 +1,5 @@
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
-import type { VmProviderCatalogue } from "../core";
+import type { InferenceProtocol, VmProviderCatalogue } from "../core";
 import type { RunnerPluginAgentTarget } from "../runner-protocol";
 import * as pgSchema from "./schema-pg";
 
@@ -16,12 +16,27 @@ type Body<T> = (q: Q) => Steps<T>;
 /* Why: What an installed agent declares about one of its sign-ins, for the code that places work and reads accounts. */
 export type SignInFacts = {
   id: string;
-  billing: "api_key" | "subscription";
   renewable: boolean;
   label?: string;
   models?: readonly string[];
   neededSetting?: string;
   quotaRecheckMs?: number;
+};
+
+export type InferenceCatalogue = {
+  // Invariant: Undefined for an agent that can use no provider's key.
+  agent(id: string):
+    | Readonly<{
+        ownProvider?: string;
+        protocols: readonly InferenceProtocol[];
+        modelNote?(model: string): string | null;
+      }>
+    | undefined;
+  readonly providers: readonly Readonly<{
+    name: string;
+    label: string;
+    endpoints: Readonly<Partial<Record<InferenceProtocol, string>>>;
+  }>[];
 };
 
 type AgentProviders = () => ReadonlyMap<string, string> | undefined;
@@ -33,6 +48,7 @@ export type Q = {
     version: string;
     program?: RunnerPluginAgentTarget | null;
   }[];
+  readonly inference?: InferenceCatalogue;
   readonly vmProviders?: readonly VmProviderCatalogue[];
   readonly signIns?: (agent: string) => readonly SignInFacts[] | undefined;
   readonly orm: PgOrm;
@@ -50,6 +66,7 @@ type Runs = {
 
 export type Db = Runs & {
   readonly orm: PgOrm;
+  readonly inference?: InferenceCatalogue;
 };
 
 const committedHooks = new WeakMap<Q, (() => void)[]>();
@@ -60,7 +77,10 @@ export function afterCommit(q: Q, hook: () => void): void {
   else hooks.push(hook);
 }
 
-type ProviderContext = Pick<Q, "workspaceAgents" | "agentProviders" | "vmProviders" | "signIns">;
+type ProviderContext = Pick<
+  Q,
+  "workspaceAgents" | "agentProviders" | "vmProviders" | "signIns" | "inference"
+>;
 function queries(handle: unknown, hooks: (() => void)[], providers: ProviderContext): Q {
   const q: Q = {
     ...providers,
@@ -135,10 +155,12 @@ export function postgresDb(
   vmProviders?: Q["vmProviders"],
   signIns?: Q["signIns"],
   workspaceAgents?: Q["workspaceAgents"],
+  inference?: InferenceCatalogue,
 ): Db {
-  const providers = { agentProviders, vmProviders, signIns, workspaceAgents };
+  const providers = { agentProviders, vmProviders, signIns, workspaceAgents, inference };
   return {
     orm: pg,
+    inference,
     run: (body) => committed((hooks) => drivePg(pg, body, hooks, providers), true),
     transaction: (body) =>
       committed((hooks) => pg.transaction((tx) => drivePg(tx, body, hooks, providers))),

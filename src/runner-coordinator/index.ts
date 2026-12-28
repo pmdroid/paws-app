@@ -127,7 +127,6 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
     store: options.db,
     work,
     now: options.now,
-    secretsDir: options.secretsDir,
     catalog: options.modelCatalog,
   });
   const artifacts = createRunnerArtifactStore({

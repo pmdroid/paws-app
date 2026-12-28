@@ -982,6 +982,7 @@ async function addReviewEvidence(
                 session: result.session,
                 model: result.model,
                 provider: result.provider,
+                ...(result.requestedThrough ? { requestedThrough: result.requestedThrough } : {}),
               },
               findings: result.findings,
               artifacts: [],

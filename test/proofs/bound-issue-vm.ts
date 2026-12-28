@@ -12,6 +12,7 @@ import {
   bindAgentAccount,
   cancelPendingItemJobsSteps,
   createAgentAccount,
+  enqueueRunnerSetupCheck,
   createRunnerEnrollmentSteps,
   enrollRunnerSteps,
   removeAgentBinding,
@@ -173,8 +174,8 @@ export default {
           },
           agentForItem: remote.forItem,
         },
-        ownerHasRunner: (q, itemId, agent, at) =>
-          itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now: at }),
+        ownerHasRunner: (q, itemId, use, at) =>
+          itemOwnerHasEligibleRunnerSteps(q, { itemId, ...use, now: at }),
         itemRunners: (q, itemId, profile, at, target) =>
           itemRunnerVerdictsOutcomeSteps(q, store, {
             itemId,
@@ -317,7 +318,7 @@ export default {
       const reviewerHold = await getRunnerSetupHold(store, "missing-reviewer");
       const reviewLines = async () =>
         (await proof.posts()).filter(({ body }) =>
-          body.includes("signed in a Codex account for reviews"),
+          body.includes("signed in a Codex account with a subscription for reviews"),
         );
       proof.expect(
         "Scheduler admission holds for the reviewer, creates no VM and posts one thought",
@@ -329,30 +330,8 @@ export default {
       );
       await jobs.tick([JOB_KIND.runnerSetupCheck]);
       const reviewer = await account("codex");
-      const api = createAccountManagement({
-        store,
-        secretsDir: join(layout.pawsRoot, "secrets"),
-        now,
-        providers: ownAgents(undefined, undefined, async () => new Response()),
-      });
-      const signIn = async (id: string, owner: string, role: "admin" | "member") => {
-        const principal = {
-          workspaceId: workspace.id,
-          userId: owner,
-          role,
-          authenticatedAt: now(),
-          teamIds: [],
-        };
-        const response = await api(
-          new Request(`http://127.0.0.1/api/runners/agent-accounts/${id}/api-key`, {
-            method: "PUT",
-            body: JSON.stringify({ key: "fake-api-key" }),
-          }),
-          principal,
-        );
-        if (!response?.ok) throw new Error(`Saving fake sign-in failed (${response?.status})`);
-      };
-      await signIn(reviewer.id, userId, "admin");
+      await seedCredential(store, reviewer.id, "codex", now());
+      await enqueueRunnerSetupCheck(store, userId, now());
       await jobs.tick([JOB_KIND.runnerSetupCheck]);
       proof.expect(
         "The reviewer sign-in releases the hold and scheduler admission requests the VM",
@@ -803,7 +782,26 @@ export default {
             (event) => event.event === "start_timed_out",
           ),
       );
-      await signIn(memberAccounts[0]!, member, "member");
+      const api = createAccountManagement({
+        store,
+        secretsDir: join(layout.pawsRoot, "secrets"),
+        now,
+        providers: ownAgents(undefined, async () => true),
+      });
+      const signedIn = await api(
+        new Request(`http://127.0.0.1/api/runners/agent-accounts/${memberAccounts[0]}/token`, {
+          method: "PUT",
+          body: JSON.stringify({ token: "sk-ant-oat01-good" }),
+        }),
+        {
+          workspaceId: workspace.id,
+          userId: member,
+          role: "member",
+          authenticatedAt: now(),
+          teamIds: [],
+        },
+      );
+      if (!signedIn?.ok) throw new Error(`Saving fake sign-in failed (${signedIn?.status})`);
       await advanceRunnerFixtureInstance(store, instanceId, now());
       await store.run((q) => noteRunnerSeenSteps(q, vmRunner, now()));
       await reportFixtureBindings(store, workspace.id, vmRunner, now());

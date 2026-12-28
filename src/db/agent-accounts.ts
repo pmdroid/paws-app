@@ -47,6 +47,9 @@ import { TEARDOWN_UNRESOLVED } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { SUPPORTED_AGENTS, isSupportedAgent, type SupportedAgent, ulid } from "../core";
 
+/* Why: Paws once saved a key per agent under this method. Nothing uses such a key any more. */
+export const OLD_KEY_METHOD = "api-key";
+
 export type AgentAccount = {
   id: string;
   workspaceId: string;
@@ -224,7 +227,6 @@ export function* runnerAgentBindingsSteps(
         ownerUserId: a.ownerUserId,
         auth: a.auth,
         signInMethod: a.signInMethod,
-        modelPin: a.modelPin,
         routeRevision: a.routeRevision,
       })
       .from(b)
@@ -382,6 +384,7 @@ export function* ownerHasAgentAccountSteps(
           eq(a.workspaceId, input.workspaceId),
           eq(a.ownerUserId, input.ownerUserId),
           eq(a.agent, input.agent),
+          sql`${a.auth} IS DISTINCT FROM 'api_key'`,
           isNull(a.removedAt),
         ),
       ),
@@ -391,17 +394,28 @@ export function* ownerHasAgentAccountSteps(
 
 export function* duplicateAgentAccountsSteps(q: Q) {
   const { agentAccount: a } = q.t;
+  const keyProvider = sql<
+    string | null
+  >`CASE WHEN ${a.auth} = 'api_key' THEN ${a.signInMethod} END`;
   return yield* q.all(
     q.orm
       .select({
         workspaceId: a.workspaceId,
         ownerUserId: a.ownerUserId,
         agent: a.agent,
+        // Invariant: One key per provider is saved beside the agent's own sign-in.
+        provider: keyProvider,
         count: count(),
       })
       .from(a)
-      .where(and(isNotNull(a.ownerUserId), isNull(a.removedAt)))
-      .groupBy(a.workspaceId, a.ownerUserId, a.agent)
+      .where(
+        and(
+          isNotNull(a.ownerUserId),
+          isNull(a.removedAt),
+          sql`(${a.auth}, ${a.signInMethod}) IS DISTINCT FROM ('api_key', ${OLD_KEY_METHOD}::text)`,
+        ),
+      )
+      .groupBy(a.workspaceId, a.ownerUserId, a.agent, keyProvider)
       .having(gt(count(), 1)),
   );
 }
@@ -663,7 +677,6 @@ function signedInAccounts(
       agent: a.agent,
       type: a.auth,
       signInMethod: a.signInMethod,
-      modelPin: a.modelPin,
       position: a.position,
       concurrency: a.concurrency,
       label: a.label,
@@ -682,6 +695,8 @@ function signedInAccounts(
         agent === undefined ? undefined : eq(a.agent, agent),
         eq(a.enabled, 1),
         isNull(a.removedAt),
+        // Invariant: A key from before providers belongs to none, so it never counts as signed in.
+        or(isNull(a.auth), ne(a.auth, "api_key"), ne(a.signInMethod, OLD_KEY_METHOD)),
         or(and(isNotNull(s.ciphertext), ne(s.ciphertext, "")), ne(c.ciphertext, "")),
         unboundRunnerId === undefined
           ? undefined
@@ -734,6 +749,18 @@ export function accountTypeAllowed(required: AccountType | undefined, type: Acco
   return required === undefined || type === null || type === required;
 }
 
+/* Invariant: The key of the named provider pays, or without a name the agent's own sign-in. One never stands in for the other. */
+export function accountServes(
+  { auth, signInMethod }: { auth: AccountType | null; signInMethod: string | null },
+  provider: string | undefined,
+) {
+  return provider === undefined
+    ? auth !== "api_key"
+    : auth === "api_key" && signInMethod === provider;
+}
+
+export type AgentUse = { agent: string; provider?: string };
+
 export function* holderSignInsSteps(
   q: Q,
   holder: AccountHolder,
@@ -754,16 +781,22 @@ export function* holderSignInsSteps(
   return rows.filter((row) => accountTypeAllowed(holder.types[row.agent], row.type));
 }
 
-export function* ownerHasSignedInAgentAccountSteps(q: Q, owner: AccountHolder, agent: string) {
-  return (yield* holderSignInsSteps(q, owner, agent)).length > 0;
+function* servingSignInsSteps(q: Q, owner: AccountHolder, { agent, provider }: AgentUse) {
+  return (yield* holderSignInsSteps(q, owner, agent)).filter(({ type, signInMethod }) =>
+    accountServes({ auth: type, signInMethod }, provider),
+  );
+}
+
+export function* ownerHasSignedInAgentAccountSteps(q: Q, owner: AccountHolder, use: AgentUse) {
+  return (yield* servingSignInsSteps(q, owner, use)).length > 0;
 }
 
 export function* ownerAgentSignInSteps(
   q: Q,
   owner: AccountHolder,
-  agent: string,
+  use: AgentUse,
 ): Steps<{ signedIn: boolean; expiredLabel: string | null }> {
-  const accounts = yield* holderSignInsSteps(q, owner, agent);
+  const accounts = yield* servingSignInsSteps(q, owner, use);
   if (accounts.some((row) => !signInExpired(row))) return { signedIn: true, expiredLabel: null };
   return { signedIn: accounts.length > 0, expiredLabel: accounts[0]?.label ?? null };
 }
@@ -1079,6 +1112,8 @@ export type RunnerNamedBinding = {
   agent: SupportedAgent;
   label: string;
   enabled: number;
+  auth: string | null;
+  method: string | null;
 };
 
 export function* runnerNamedBindingsSteps(q: Q, runnerId: string, workspaceId: string) {
@@ -1091,6 +1126,8 @@ export function* runnerNamedBindingsSteps(q: Q, runnerId: string, workspaceId: s
         agent: sql<SupportedAgent>`${b.agent}`,
         label: a.label,
         enabled: a.enabled,
+        auth: a.auth,
+        method: a.signInMethod,
       })
       .from(b)
       .innerJoin(a, eq(a.id, b.accountId))

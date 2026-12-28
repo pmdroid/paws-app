@@ -6,17 +6,17 @@ import { z } from "zod";
 import { ulid } from "../core";
 import { openSecret, sealSecret } from "../credentials";
 import * as data from "../db";
-import { defineApiKeySignIn } from "../plugins";
+import { defineKeyCheck } from "../plugins";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
 const bearer = (key: string) => ({ Authorization: `Bearer ${key}` });
 const keys = {
-  anthropic: defineApiKeySignIn("Anthropic", "https://api.anthropic.com/v1/models", (key) => ({
+  anthropic: defineKeyCheck("Anthropic", "https://api.anthropic.com/v1/models", (key) => ({
     "x-api-key": key,
     "anthropic-version": "2023-06-01",
   })),
-  openai: defineApiKeySignIn("OpenAI", "https://api.openai.com/v1/models", bearer),
-  openrouter: defineApiKeySignIn("OpenRouter", "https://openrouter.ai/api/v1/key", bearer),
+  openai: defineKeyCheck("OpenAI", "https://api.openai.com/v1/models", bearer),
+  openrouter: defineKeyCheck("OpenRouter", "https://openrouter.ai/api/v1/key", bearer),
 } as const;
 type Provider = keyof typeof keys;
 const checkKey = (provider: Provider, key: string) => keys[provider].check(key);

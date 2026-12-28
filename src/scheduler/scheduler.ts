@@ -106,7 +106,6 @@ type Admission = {
 };
 export type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 export type SchedulerOptions = {
-  accountChecks?: Parameters<typeof accountLimitClearedSteps>[3];
   now?: number;
   issueVm?: (
     q: Q,
@@ -797,7 +796,7 @@ async function admit(
           const limit = wait.accountLimits?.find((entry) => entry.runnerId === id);
           if (
             limit
-              ? !open || !(yield* accountLimitClearedSteps(q, limit, now, options.accountChecks))
+              ? !open || !(yield* accountLimitClearedSteps(q, limit, now))
               : !open && (wait.runnerIds.length > 1 || waitTier(wait) === 2)
           )
             continue;

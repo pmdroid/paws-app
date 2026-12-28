@@ -1,6 +1,7 @@
 import {
   agentAccountOverviewSteps,
   agentAccountProblemsSteps,
+  OLD_KEY_METHOD,
   usageAccountsSteps,
   type Db,
 } from "../db";
@@ -39,7 +40,9 @@ export async function agentAccountChecks(options: {
   agents: readonly { id: string; label: string; provider: AgentProvider | null }[];
 }): Promise<AgentAccountCheck[]> {
   const { store, workspaceId, now } = options;
-  const accounts = await store.run((q) => agentAccountOverviewSteps(q, workspaceId, now));
+  const accounts = (await store.run((q) => agentAccountOverviewSteps(q, workspaceId, now))).filter(
+    ({ keyMethod }) => keyMethod !== OLD_KEY_METHOD,
+  );
   const problems = await store.run((q) => agentAccountProblemsSteps(q, workspaceId, now));
   const usage = new Map(
     (await store.run((q) => usageAccountsSteps(q))).map((row) => [row.id, row] as const),
@@ -78,8 +81,12 @@ export async function agentAccountChecks(options: {
           label: account.label,
           owner,
           ok: false,
-          detail: "needs signing in again",
-          fix: `Sign in again under ${ACCOUNTS_PAGE}.`,
+          ...(account.keyMethod === undefined
+            ? {
+                detail: "needs signing in again",
+                fix: `Sign in again under ${ACCOUNTS_PAGE}.`,
+              }
+            : { detail: "its API key was refused", fix: "Save a new key." }),
         });
       const quota = problems.quota
         .filter((row) => row.accountId === account.id)

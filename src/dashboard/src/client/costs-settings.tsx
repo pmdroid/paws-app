@@ -451,10 +451,10 @@ function Prices() {
     <section aria-label="Prices" className="mt-4">
       <SettingsSection>Prices</SettingsSection>
       <p className="ds-hint">
-        Agent costs are what the provider reports with each turn, such as OpenRouter or Claude Code.
-        When a turn reports no cost, Paws estimates it from the token prices on models.dev. A model
-        that models.dev doesn't list shows an unknown cost. VM costs come from each VM plugin. There
-        is nothing to set here.
+        Agent costs are what the provider reports with each turn, such as Claude Code. When a turn
+        reports no cost, Paws estimates it from the token prices on models.dev. A model that
+        models.dev doesn't list shows an unknown cost. VM costs come from each VM plugin. There is
+        nothing to set here.
       </p>
     </section>
   );

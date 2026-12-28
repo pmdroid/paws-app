@@ -9,6 +9,7 @@ import { journalCaught } from "../journal";
 import { loadAgents, pastAgentName } from "./agents";
 import { accountState, type CentralAccount } from "./agent-account-settings";
 import { esc } from "./format";
+import { providerKeyState, type ProviderKey } from "./provider-keys";
 import { createRunnerPresence } from "./runner-presence";
 import { settingsAreEditable, type WorkspacePage } from "./settings-pages";
 import { settingsTime } from "./settings-time";
@@ -45,18 +46,19 @@ async function audit() {
 }
 
 async function accountSummary() {
-  const [{ accounts }] = await Promise.all([
-    read<{ accounts: CentralAccount[] }>("/api/runners/agent-accounts"),
+  const [{ accounts, providers = [] }] = await Promise.all([
+    read<{ accounts: CentralAccount[]; providers?: ProviderKey[] }>("/api/runners/agent-accounts"),
     loadAgents(location.href),
   ]);
-  return (
-    accounts
-      .map((account) => {
-        const [state, label] = accountState(account);
-        return `<div class="ws-account"><div><b>${esc(pastAgentName(account.agent))}</b><small>${esc(account.label)}</small></div><span data-state="${state}">${esc(label)}</span></div>`;
-      })
-      .join("") || "<p>No accounts connected.</p>"
-  );
+  const line = (name: string, detail: string, state: string, label: string) =>
+    `<div class="ws-account"><div><b>${esc(name)}</b><small>${esc(detail)}</small></div><span data-state="${state}">${esc(label)}</span></div>`;
+  const lines = accounts.map((account) => {
+    const [state, label] = accountState(account);
+    return line(pastAgentName(account.agent), account.label, state, label);
+  });
+  for (const key of providers)
+    if (key.saved) lines.push(line(key.label, "Provider key", ...providerKeyState(key)));
+  return lines.join("") || "<p>No accounts connected.</p>";
 }
 
 function itemUsage(root: Element, issue: IssueDetailResponse) {

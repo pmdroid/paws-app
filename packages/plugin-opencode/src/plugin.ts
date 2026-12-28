@@ -1,7 +1,5 @@
 import {
   PLUGIN_API_VERSION,
-  defineApiKeySignIn,
-  type AgentApiKeySignIn,
   type AgentProvider,
   type AgentDeviceSignIn,
   type AgentBrowserSignIn,
@@ -42,11 +40,10 @@ const stored = z.object({
 export function createOpencodeProvider(
   server = "https://opencode.ai/console",
   now = Date.now,
-  request?: (url: string, init?: RequestInit) => Promise<Response>,
   google = createGoogleAiPlanProvider({}, now),
   usageOrigin?: string,
 ): AgentProvider & {
-  signIns: readonly [AgentDeviceSignIn, AgentBrowserSignIn, AgentApiKeySignIn];
+  signIns: readonly [AgentDeviceSignIn, AgentBrowserSignIn];
 } {
   async function post(path: string, body: Record<string, string | boolean>) {
     return fetch(`${server}/${path}`, {
@@ -115,7 +112,6 @@ export function createOpencodeProvider(
   const signIn: AgentDeviceSignIn = {
     kind: "device",
     id: "device",
-    billing: "subscription",
     runnerFiles({ files }) {
       if (files.length !== 1 || files[0]?.path !== PATH)
         throw new Error("Unsupported central credential");
@@ -221,17 +217,8 @@ export function createOpencodeProvider(
         ? { provider: model.slice(0, slash), model: model.slice(slash + 1) }
         : null;
     },
-    signIns: [
-      signIn,
-      googlePlan(google),
-      defineApiKeySignIn(
-        "OpenRouter",
-        "https://openrouter.ai/api/v1/key",
-        (key) => ({ Authorization: `Bearer ${key}` }),
-        request,
-      ),
-    ],
-    defaultSignIn: { subscription: "device", api_key: "api-key" },
+    signIns: [signIn, googlePlan(google)],
+    defaultSignIn: { subscription: "device" },
     inference: { protocols: ["openai-chat", "openai-responses", "anthropic-messages"] },
   };
 }

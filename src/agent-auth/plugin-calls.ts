@@ -52,8 +52,6 @@ export function guardedProvider(provider: AgentProvider, limitMs?: number): Agen
   const run = <T>(call: () => Promise<unknown>, shape: z.ZodType<T>) =>
     pluginCall(label, call, shape, limitMs);
   const guard = (method: AgentSignIn): AgentSignIn => {
-    if (method.kind === "api-key")
-      return { ...method, check: (key) => run(() => method.check(key), z.boolean()) };
     if (method.kind === "token")
       return { ...method, check: (token) => run(() => method.check(token), Credential.nullable()) };
     const { revoke } = method;

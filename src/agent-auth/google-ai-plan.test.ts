@@ -60,12 +60,7 @@ async function setup() {
     store: db,
     secretsDir: dir,
     providers: [
-      createOpencodeProvider(
-        undefined,
-        now,
-        undefined,
-        createGoogleAiPlanProvider(fake.endpoints, now),
-      ),
+      createOpencodeProvider(undefined, now, createGoogleAiPlanProvider(fake.endpoints, now)),
     ],
     now,
   });

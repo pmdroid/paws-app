@@ -21,7 +21,7 @@ A check verifies finished work. It runs once a repository names it in its [Close
 
 Claude, Codex and OpenCode only come from our own packages, `@pmdroid/paws-plugin-claude`, `-codex` and `-opencode`. The package gives Paws the agent's sign-in, models and usage, and names the program that each new issue VM installs. When Paws names agents under **Needs its own package**, one button installs the packages of all the agents you have accounts for. Another plugin can still choose a similar label, so check the package name before you install it.
 
-An inference provider is a service that runs models, such as Anthropic, OpenAI or OpenRouter. An admin can switch each one on or off for the workspace under **Workspace › Plugins**. Coding agents can't use a provider yet: their accounts keep their own sign-ins and API keys.
+An inference provider is a service that runs models, such as Anthropic, OpenAI or OpenRouter. An admin can switch each one on or off for the workspace under **Workspace › Plugins**. An agent works with a provider's API key when [`provider` in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml) names it. You save each provider's key once, under [Settings › Agent accounts](runner-enrollment.md#sign-in-to-agent-accounts), for all agents.
 
 ## Install our plugins
 

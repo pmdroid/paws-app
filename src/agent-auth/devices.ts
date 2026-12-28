@@ -25,7 +25,7 @@ export function agentRegistry(providers: readonly AgentProvider[], plugins?: Plu
     return plugin ? guardedProvider(plugin) : registry.resolve(agent);
   };
   function renewal(agent: string, storedId?: string | null) {
-    const method = agentSignIn(resolve(agent), "subscription", storedId);
+    const method = agentSignIn(resolve(agent), storedId);
     if (method.kind !== "device" && method.kind !== "browser")
       throw new Error("Unsupported central credential");
     return method;

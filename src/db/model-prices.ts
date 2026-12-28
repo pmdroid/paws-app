@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import type { Q } from "./db";
 
 export type ModelsDevPriceRow = {
@@ -96,6 +96,17 @@ export function* inferenceModelSteps(q: Q, provider: string, model: string) {
       .select()
       .from(table)
       .where(and(eq(table.provider, provider), eq(table.model, model))),
+  );
+}
+
+export function* codingModelsSteps(q: Q, provider: string) {
+  const table = q.t.inferenceModel;
+  return yield* q.all(
+    q.orm
+      .select({ model: table.model, protocols: table.protocols })
+      .from(table)
+      .where(and(eq(table.provider, provider), eq(table.listed, true), eq(table.tools, true)))
+      .orderBy(asc(table.model)),
   );
 }
 

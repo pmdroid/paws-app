@@ -8,10 +8,12 @@ import {
   updateSettingSteps,
   viewerSetupFactsSteps,
   type Db,
+  type Q,
 } from "../src/db";
 import { missingAgentAccountSteps } from "../src/loop/item-reads";
 import { createRunnerPlacement, type PlacementRefusal } from "../src/runner-placement";
 import { saveWork, startWork } from "../src/work-start";
+import { inferenceModels } from "./inference-catalogue";
 import { tempStore } from "./pglite";
 import {
   bindFixtureAccounts,
@@ -141,6 +143,7 @@ beforeAll(async () => {
         ),
   );
   await bindFixtureAccounts(db);
+  await seed(db, inferenceModels("north", { model: "large" }));
   const actor = { workspaceId: "acme", userId: "requester" };
   const saved = await saveWork(db, {
     actor,
@@ -220,10 +223,18 @@ async function requireTypes(requirements: Record<string, string>) {
   );
 }
 
-async function placed(agent: (typeof AGENTS)[number]) {
+/* Why: paws.yaml names the provider whose key pays, so a key counts only for such an entry. */
+const KEYS = {
+  claude: { agent: "claude", provider: "anthropic" },
+  codex: { agent: "codex", provider: "openai" },
+  opencode: { agent: "opencode", provider: "north", model: "large" },
+} as const;
+
+async function placed(agent: (typeof AGENTS)[number], key = false) {
   const placement = createRunnerPlacement({ store: db, now: () => NOW });
-  const request = { itemId, profile: { agent }, role: "implementer", purpose: "work" } as const;
-  const profile = { agent, model: null };
+  const use = key ? KEYS[agent] : { agent };
+  const request = { itemId, profile: use, role: "implementer", purpose: "work" } as const;
+  const profile = { model: null, ...use };
   return {
     offered: (await placement.candidates(request)).length > 0,
     need: await placement.setupNeed!(request),
@@ -245,6 +256,13 @@ async function onlyRequesterVm(auth: (typeof TYPES)[number] | null) {
         .set({ status: "active", revokedAt: null, isolation: "issue_vm" })
         .where(eq(q.t.runner.id, "requester-runner")),
     (q) => q.orm.update(q.t.agentAccount).set({ enabled: 1, auth }),
+    ...AGENTS.map(
+      (agent) => (q: Q) =>
+        q.orm
+          .update(q.t.agentAccount)
+          .set({ signInMethod: auth === "api_key" ? KEYS[agent].provider : null })
+          .where(eq(q.t.agentAccount.agent, agent)),
+    ),
   );
 }
 
@@ -254,10 +272,13 @@ for (const agent of AGENTS)
       test(`${agent} work with ${auth ?? "an unrecorded sign-in"} when ${required} is required`, async () => {
         await onlyRequesterVm(auth);
         await requireTypes({ [agent]: required });
+        const key = auth === "api_key";
         if (required === "either" || auth === null || auth === required)
-          return expect(await placed(agent)).toEqual(usable);
+          return expect(await placed(agent, key)).toEqual(usable);
+        const { provider } = KEYS[agent];
         const need = { reason: "no-agent-account" as const, agent, type: required };
-        expect(await placed(agent)).toEqual({ offered: false, need, missing: need });
+        const named = key ? { ...need, provider } : need;
+        expect(await placed(agent, key)).toEqual({ offered: false, need: named, missing: named });
       });
 
 async function missingFor(signedIn: readonly string[]) {
@@ -360,16 +381,17 @@ async function workspacePays() {
   );
 }
 
-const payerOf = async (agent: (typeof AGENTS)[number]) => {
+const payerOf = async (agent: (typeof AGENTS)[number], key = true) => {
   const placement = createRunnerPlacement({ store: db, now: () => NOW });
-  const request = { itemId, profile: { agent }, role: "reviewer", purpose: "work" } as const;
+  const profile = key ? KEYS[agent] : { agent };
+  const request = { itemId, profile, role: "reviewer", purpose: "work" } as const;
   return (await placement.candidates(request))[0]?.account?.accountId;
 };
 
 test("the workspace key pays for every agent, and personal work stays personal", async () => {
   await workspacePays();
-  const need = { reason: "no-agent-account" as const, agent: "claude", workspace: true };
-  expect(await placed("claude")).toEqual({ offered: false, need, missing: need });
+  const need = { reason: "no-agent-account" as const, ...KEYS.claude, workspace: true };
+  expect(await placed("claude", true)).toEqual({ offered: false, need, missing: need });
 
   const keys = new Map<string, string>();
   for (const agent of AGENTS) {
@@ -382,6 +404,7 @@ test("the workspace key pays for every agent, and personal work stays personal",
         ownerUserId: null,
         agent,
         auth: "api_key",
+        signInMethod: KEYS[agent].provider,
         label: "Workspace API key",
         createdAt: NOW,
         updatedAt: NOW,
@@ -403,7 +426,7 @@ test("the workspace key pays for every agent, and personal work stays personal",
       .where(eq(q.t.agentAccount.ownerUserId, "requester")),
   );
   for (const agent of AGENTS) {
-    expect(await placed(agent)).toEqual(usable);
+    expect(await placed(agent, true)).toEqual(usable);
     expect(await payerOf(agent)).toBe(`key-${agent}`);
   }
 
@@ -416,7 +439,7 @@ test("the workspace key pays for every agent, and personal work stays personal",
         .set({ enabled: 0 })
         .where(eq(q.t.agentAccount.id, "key-claude")),
   );
-  expect(await placed("claude")).toEqual({ offered: false, need, missing: need });
+  expect(await placed("claude", true)).toEqual({ offered: false, need, missing: need });
 
   await seed(db, (q) =>
     q.orm.update(q.t.workItem).set({ paidBy: "member" }).where(eq(q.t.workItem.id, itemId)),
@@ -430,7 +453,7 @@ test("the workspace key pays for every agent, and personal work stays personal",
     }),
   );
   expect(await placed("codex")).toEqual(usable);
-  expect(await payerOf("codex")).not.toBe("key-codex");
+  expect(await payerOf("codex", false)).not.toBe("key-codex");
 
   await seed(db, (q) =>
     q.orm.update(q.t.workItem).set({ paidBy: null }).where(eq(q.t.workItem.id, itemId)),

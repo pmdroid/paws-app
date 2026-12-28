@@ -36,7 +36,7 @@ export interface AgentProvider {
   program?: AgentProgram;
   runnerIntegrationId: string;
   signIns: readonly AgentSignIn[];
-  defaultSignIn: Readonly<{ subscription?: string; api_key?: string }>;
+  defaultSignIn: Readonly<{ subscription?: string }>;
   restoresSessions: boolean;
   models?(): readonly AgentModel[];
   /* Why: Paws adds newer models from models.dev to the list above, so a new model needs no new package. */
@@ -58,11 +58,7 @@ export interface AgentProvider {
   }>;
 }
 
-export type AgentSignIn =
-  | AgentDeviceSignIn
-  | AgentBrowserSignIn
-  | AgentTokenSignIn
-  | AgentApiKeySignIn;
+export type AgentSignIn = AgentDeviceSignIn | AgentBrowserSignIn | AgentTokenSignIn;
 
 export interface AgentRenewal {
   /* Invariant: "refused" only when the vendor says that this refresh token no longer works, because
@@ -78,7 +74,6 @@ export interface AgentRenewal {
 export interface AgentDeviceSignIn extends AgentRenewal {
   kind: "device";
   id: string;
-  billing: "subscription";
   start(): Promise<AgentDevicePrompt>;
   poll(prompt: AgentDevicePrompt): Promise<AgentDeviceResult>;
 }
@@ -99,7 +94,6 @@ export interface AgentBrowserSignIn extends AgentRenewal {
   quotaRecheckMs?: number;
   id: string;
   label: string;
-  billing: "subscription";
   /* Invariant: Accounts signed in this way run only these models, and no other account runs them. */
   models?: readonly string[];
   /* Invariant: A boolean setting of this agent. Accounts signed in this way take a run only while it is on for the run. */
@@ -122,7 +116,6 @@ export interface AgentBrowserSignIn extends AgentRenewal {
 export interface AgentTokenSignIn {
   kind: "token";
   id: string;
-  billing: "subscription";
   help: string;
   tokenHealth?(
     credential: AgentCredential,
@@ -131,14 +124,6 @@ export interface AgentTokenSignIn {
   check(token: string): Promise<AgentCredential | null>;
   /* Invariant: The access a runner gets. Core sets a short `expiresAt` and asks again while work runs. */
   runnerFiles(credential: AgentCredential): readonly AgentCredentialFile[];
-}
-
-export interface AgentApiKeySignIn {
-  kind: "api-key";
-  id: string;
-  billing: "api_key";
-  vendor: string;
-  check(key: string): Promise<boolean>;
 }
 
 export type AgentModel = Readonly<{

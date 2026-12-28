@@ -133,12 +133,12 @@ function orchestrator(db: Db, clock: FakeClock, jobs: JobLoop, remote: boolean) 
         }
       : {}),
     runnersUrl: RUNNERS_URL,
-    ownerHasRunner: (q, itemId, agent, now) =>
-      itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now }),
-    runnerSetupNeed: async (itemId, agent, now) =>
-      db.run((q) => itemOwnerRunnerSetupNeedSteps(q, { itemId, agent, now })),
-    eligibleRunner: async (itemId, agent, now) =>
-      db.run((q) => itemOwnerEligibleRunnerSteps(q, { itemId, agent, now })),
+    ownerHasRunner: (q, itemId, use, now) =>
+      itemOwnerHasEligibleRunnerSteps(q, { itemId, ...use, now }),
+    runnerSetupNeed: async (itemId, use, now) =>
+      db.run((q) => itemOwnerRunnerSetupNeedSteps(q, { itemId, ...use, now })),
+    eligibleRunner: async (itemId, use, now) =>
+      db.run((q) => itemOwnerEligibleRunnerSteps(q, { itemId, ...use, now })),
     repositoryRefusals: async (itemId, now) =>
       db.run((q) => itemRepositoryRefusalsSteps(q, { itemId, now })),
     repositoryAllowedOn: async (itemId, runnerId, now) =>

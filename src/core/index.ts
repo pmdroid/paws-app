@@ -4,11 +4,6 @@ export const isSupportedAgent = (id: string): id is SupportedAgent =>
   SUPPORTED_AGENTS.some((agent) => agent === id);
 /* Why: Paws needs a stored sign-in to place work of these agents. */
 export const CENTRAL_SIGN_IN_AGENTS: readonly string[] = ["claude", "codex"];
-export function isRoutedAccount(agent: string, method: string | null, modelPin: string | null) {
-  return (
-    modelPin !== null || ((agent === "claude" || agent === "codex") && method === "openrouter")
-  );
-}
 export function evidenceModel(
   identity: { provider: string; model: string } | undefined,
   requested?: string | null,

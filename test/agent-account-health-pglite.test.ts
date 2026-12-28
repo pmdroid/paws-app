@@ -71,7 +71,7 @@ test("Paws knows only the sign-ins of installed agents", () => {
     name === "sample-agent" ? (on ? provider : undefined) : ownAgent(name),
   );
   const fact = (agent: string, id: string) => facts(agent)?.find((signIn) => signIn.id === id);
-  expect(fact("sample-agent", "plan")).toMatchObject({ billing: "subscription", renewable: false });
+  expect(fact("sample-agent", "plan")).toEqual({ id: "plan", renewable: false });
   expect(fact("sample-agent", "unknown")).toBeUndefined();
   on = false;
   expect(facts("sample-agent")).toBeUndefined();

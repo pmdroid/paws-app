@@ -29,7 +29,12 @@ import type {
 import type { ArtifactLimits, PublishArtifactHook } from "./artifacts";
 
 export type TurnHook = Omit<WorkspaceHook, "agents"> & { agents: readonly string[] };
-export type TurnProfile = { agent: string; model: string | null; effort?: string };
+export type TurnProfile = {
+  agent: string;
+  provider?: string;
+  model: string | null;
+  effort?: string;
+};
 
 export const DEFAULT_RUN_TIMEOUT_MS = DEFAULT_MAX_AWAKE_MS;
 export const DEFAULT_CANCEL_GRACE_MS = 2_000;

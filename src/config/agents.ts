@@ -7,6 +7,8 @@ import type { EnvSource } from "./env";
 
 export type AgentProfile = {
   agent: ImplementerName;
+  // Invariant: Without it the agent uses its own sign-in, and with it only this provider's key.
+  provider?: string;
   model: string | null;
   effort?: string;
 };
@@ -34,6 +36,11 @@ const modelSchema = z
 export const agentProfileSchema = z
   .strictObject({
     agent: RunnerAgentIdSchema,
+    provider: z
+      .string()
+      .max(64)
+      .regex(/^[a-z][a-z0-9-]*$/)
+      .optional(),
     model: modelSchema.nullable().default(null),
     effort: z
       .string()

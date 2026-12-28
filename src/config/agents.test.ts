@@ -20,12 +20,17 @@ test("a profile takes any agent, model and effort, and drops the retired fast ke
     model: null,
   } as object as AgentProfile);
   expect(agentProfileSchema.parse({ ...opus.implementer, fast: true })).toEqual(opus.implementer);
+  const routed = { agent: "opencode", provider: "open-router2", model: "maker/one" } as const;
+  expect(agentProfileSchema.parse(routed)).toEqual(routed);
   for (const wrong of [
     { agent: "claude", model: "bad\nmodel" },
     { agent: "claude", model: "two words" },
     { agent: "claude", effort: "bad\neffort" },
     { agent: "claude", executable: "/tmp/evil" },
     { model: "opus" },
+    { agent: "claude", provider: "" },
+    { agent: "claude", provider: null },
+    { agent: "claude", provider: "Two words" },
   ])
     expect(agentProfileSchema.safeParse(wrong).success).toBe(false);
 });

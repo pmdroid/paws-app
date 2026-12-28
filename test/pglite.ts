@@ -1,5 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { TEST_VMS } from "./vm-providers";
+import { TEST_INFERENCE } from "./inference-catalogue";
 import { citext } from "@electric-sql/pglite/contrib/citext";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import { afterAll } from "bun:test";
@@ -430,7 +431,7 @@ export async function tempStore(
   const store = await acquirePglite();
   let released = false;
   return {
-    db: postgresDb(store, undefined, TEST_VMS),
+    db: postgresDb(store, undefined, TEST_VMS, undefined, undefined, TEST_INFERENCE),
     async close() {
       if (released) return;
       released = true;
@@ -561,7 +562,13 @@ function openPool(base: string, name: string, max?: number): PooledPostgres {
   if (max !== undefined) url.searchParams.set("max", String(max));
   url.searchParams.set("application_name", APPLICATION_NAME);
   const pg = openPostgres(url.toString());
-  return { name, url: url.toString(), pg, store: postgresDb(pg, undefined, TEST_VMS), max };
+  return {
+    name,
+    url: url.toString(),
+    pg,
+    store: postgresDb(pg, undefined, TEST_VMS, undefined, undefined, TEST_INFERENCE),
+    max,
+  };
 }
 
 const idlePostgres: PooledPostgres[] = [];
@@ -576,7 +583,11 @@ async function resetPooled(
     (text) => pooled.pg.$client.unsafe(text),
     async (text) => (await pooled.pg.$client.unsafe(text)) as Record<string, unknown>[],
   );
-  if (result.ok) return { ...pooled, store: postgresDb(pooled.pg, undefined, TEST_VMS) };
+  if (result.ok)
+    return {
+      ...pooled,
+      store: postgresDb(pooled.pg, undefined, TEST_VMS, undefined, undefined, TEST_INFERENCE),
+    };
   const name = pooled.name;
   await pooled.pg.$client.close().catch(() => {});
   const source = await migratedServerTemplate(base);
@@ -640,7 +651,7 @@ export async function pgliteServer(
   let released = false;
   return {
     url,
-    store: postgresDb(database, undefined, TEST_VMS),
+    store: postgresDb(database, undefined, TEST_VMS, undefined, undefined, TEST_INFERENCE),
     async close() {
       if (released) return;
       released = true;

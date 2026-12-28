@@ -1,7 +1,7 @@
 import { providerUsageSteps } from "./account-provider-usage";
 import { agentAuthFailureSteps } from "./agent-auth";
 import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
-import { AgentAccountError, listAgentBindingsSteps } from "./agent-accounts";
+import { AgentAccountError, listAgentBindingsSteps, OLD_KEY_METHOD } from "./agent-accounts";
 import {
   agentCredentialSecretJoin,
   putAgentCredentialSecretSteps,
@@ -20,6 +20,8 @@ export type AgentAccountOverview = {
   enabled: boolean;
   signingIn: boolean;
   signIn?: { id: string; label: string };
+  /* Invariant: Set only on an API key: the provider it belongs to, or the method of a key from before providers. */
+  keyMethod?: string;
   noticeAccepted?: true;
   credential: { refreshedAt: number; runner: string | null } | null;
   usage: {
@@ -56,6 +58,7 @@ export function* agentAccountOverviewSteps(
         position: a.position,
         extraUsage: a.extraUsage,
         enabled: a.enabled,
+        auth: a.auth,
         signInMethod: a.signInMethod,
         noticeAcceptedAt: a.googleTermsAcceptedAt,
         signedOut: s.ciphertext,
@@ -133,8 +136,8 @@ export function* agentAccountOverviewSteps(
       });
   const expired = new Set<string>();
   for (const row of accounts) if (yield* agentAuthFailureSteps(q, row.id)) expired.add(row.id);
-  const signInOf = ({ agent, signInMethod }: (typeof accounts)[number]) =>
-    q.signIns?.(agent)?.find(({ id }) => id === signInMethod);
+  const signInOf = ({ agent, auth, signInMethod }: (typeof accounts)[number]) =>
+    auth === "api_key" ? undefined : q.signIns?.(agent)?.find(({ id }) => id === signInMethod);
   return accounts.map((row) => ({
     id: row.id,
     agent: row.agent,
@@ -143,6 +146,7 @@ export function* agentAccountOverviewSteps(
     extraUsage: row.extraUsage === 1,
     enabled: row.enabled === 1,
     signingIn: signingIn.has(row.id),
+    ...(row.auth === "api_key" ? { keyMethod: row.signInMethod ?? OLD_KEY_METHOD } : {}),
     ...(row.noticeAcceptedAt === null ? {} : { noticeAccepted: true as const }),
     ...signInView(signInOf(row), allowances.get(row.id)),
     credential:
@@ -188,6 +192,7 @@ export function* orderAgentAccountsSteps(
         and(
           eq(a.workspaceId, input.workspaceId),
           eq(a.agent, input.agent),
+          sql`${a.auth} IS DISTINCT FROM 'api_key'`,
           isNull(a.removedAt),
           input.ownerUserId === undefined ? undefined : eq(a.ownerUserId, input.ownerUserId),
         ),
@@ -269,7 +274,7 @@ export function* signOutAgentAccountSteps(
   yield* q.exec(
     q.orm
       .update(a)
-      .set({ signInMethod: null, modelPin: null, routeRevision: sql`${a.routeRevision} + 1` })
+      .set({ signInMethod: null, routeRevision: sql`${a.routeRevision} + 1` })
       .where(eq(a.id, row.id)),
   );
 }

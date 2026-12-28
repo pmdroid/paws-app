@@ -1,6 +1,6 @@
 import type { RunnerSetupNeed } from "../core";
 import type { RunnerAccountLimit } from "../core";
-import type { PlacementRefusalCode, Q, Steps } from "../db";
+import type { PlacementRefusalCode, ProviderRoute, Q, Steps } from "../db";
 import type { RunnerProfile, RunnerResult, RunnerHelperResult } from "../runner-protocol";
 
 export { accountLimitClearedSteps, capacityWaitReadySteps } from "./fit";
@@ -42,6 +42,7 @@ export type EligibleRunnersInput = {
   teamId: string;
   ownerUserId: string | null;
   agent?: string;
+  provider?: string;
   purpose: PlacementPurpose;
   now?: number;
   includeRevoked?: boolean;
@@ -83,8 +84,16 @@ export {
   itemRunnerOnReleaseSteps,
   RUNNER_ONLINE_MS,
 } from "./eligible";
-export type PlacementProfile = Pick<RunnerProfile, "agent"> & { model?: string | null };
-export type PlacementAccount = { accountId: string; bindingId: string; named: boolean };
+export type PlacementProfile = Pick<RunnerProfile, "agent"> & {
+  provider?: string;
+  model?: string | null;
+};
+export type PlacementAccount = {
+  accountId: string;
+  bindingId: string;
+  named: boolean;
+  route?: ProviderRoute & { revision: number };
+};
 export type PlacementRefusal = {
   runnerId: string;
   code: PlacementRefusalCode;
@@ -177,7 +186,6 @@ export {
   MODEL_PROBE_FAILURE_STREAK,
   modelProbeFailuresSteps,
   modelProbeSaves,
-  openRouterModel,
   runnerModelCatalogSteps,
   resolveRunnerAccountSteps,
   signInsForModel,

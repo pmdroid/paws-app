@@ -189,7 +189,7 @@ test("work saved in a Paws without a coding agent waits, and the first installed
   const again = await started(env);
   expect(await setup(again)).toBe("ready");
   expect((await again.read("/api/agents")).body.agents).toMatchObject([
-    { id: "sample-agent", supports: { accountRules: false, sharedKeys: false } },
+    { id: "sample-agent", supports: { accountRules: false } },
   ]);
   expect(await again.store.run((q) => itemAgentWaitSteps(q, itemId))).toBeNull();
   await seed(again.store, (q) =>

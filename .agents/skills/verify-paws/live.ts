@@ -74,7 +74,7 @@ async function drive(
   const { path, head } = await ownersFolder(join(root, "owner", "math"), {
     ...fixture,
     ".agents/paws.yaml":
-      agentsYaml({ reviewer: { agent: "codex", model: reviewerModel } }) +
+      agentsYaml({ reviewer: { agent: "codex", provider: "openai", model: reviewerModel } }) +
       (image || boatKey ? "vm:\n  resources: {cpus: 2, memory_gb: 4}\n" : ""),
   });
   const state = async () => [
@@ -96,7 +96,10 @@ async function drive(
   );
   try {
     const home = await homeWithClaude(root);
-    await withHomeStore(home, (db) => installPackagedPlugin(db, "codex"));
+    await withHomeStore(home, async (db) => {
+      await installPackagedPlugin(db, "codex");
+      await installPackagedPlugin(db, "openai");
+    });
     const drivers: IssueVmDrivers = {};
     if (boatKey) await withHomeStore(home, (db) => installPackagedPlugin(db, "boat"));
     const machine = machineEnv(root, home, network.path);
@@ -105,8 +108,7 @@ async function drive(
     close.push(() => app.paws.stop());
     assert.equal(app.session.mode, "local");
     const accounts = "/api/runners/agent-accounts";
-    const a = await send(accounts, { agent: "codex", label: "Codex" });
-    await send(accounts + "/" + a.id + "/api-key", { key: "synthetic-codex-key-only" }, "PUT");
+    await send(accounts + "/provider-keys/openai", { key: "synthetic-codex-key-only" }, "PUT");
     const review = join(root, "review-fixture");
     if (!relay)
       writeFileSync(

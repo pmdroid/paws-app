@@ -7,6 +7,7 @@ import {
   boundRepositoryAllowedSteps,
   delegatedLinearUserIdSteps,
   dropCatalogModelSteps,
+  needsProviderRoute,
   finishRunnerExecutionUsageSteps,
   getLinearSessionAccessSteps,
   getLinearSessionSteps,
@@ -176,7 +177,6 @@ export type PlacementPrecomputed = {
 
 type PlacementOptions = {
   store: Db;
-  apiKeySteps?: (q: Q, accountId: string) => Steps<boolean>;
   canCreateIssueVmSteps?: (
     q: Q,
     input: { workspaceId: string; memberUserId: string; at: number },
@@ -457,27 +457,24 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     )
       throw new PlacementRaceError("The command does not carry the sign-in placement chose");
     yield* lockAgentAccountSteps(q, account.accountId);
-    const fit = yield* resolveRunnerAccountSteps(
-      q,
-      { id: input.runnerId },
-      workspaceId,
-      {
-        agent,
-        model: input.profile?.model,
-        purpose: input.purpose,
-        at: now(),
-        itemId: input.itemId,
-        requesterId,
-        exceptCommandId: input.commandId,
-        bindingId: account.bindingId,
-        role: input.role,
-      },
-      options,
-    );
+    const fit = yield* resolveRunnerAccountSteps(q, { id: input.runnerId }, workspaceId, {
+      agent,
+      provider: input.profile?.provider,
+      model: input.profile?.model,
+      purpose: input.purpose,
+      at: now(),
+      itemId: input.itemId,
+      requesterId,
+      exceptCommandId: input.commandId,
+      bindingId: account.bindingId,
+      role: input.role,
+    });
     if ("reason" in fit)
       throw new PlacementRaceError(`default sign-in: ${fit.reason} before assignment`);
     if (fit.account.bindingId !== account.bindingId)
       throw new PlacementRaceError("The agent sign-in changed before assignment");
+    if (!Bun.deepEquals(fit.account.route, account.route))
+      throw new PlacementRaceError("The provider's address or model changed before assignment");
   }
   function* selectSteps(
     q: Q,
@@ -522,6 +519,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       : yield* eligibleRunnersSteps(q, {
           ...owner,
           agent,
+          provider: input.profile?.provider,
           purpose: input.purpose,
           now: at,
           includeRevoked: true,
@@ -577,23 +575,18 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
           !input.session?.accountId &&
           precomputed.accountFits.has(runner.id)
             ? precomputed.accountFits.get(runner.id)!
-            : yield* resolveRunnerAccountSteps(
-                q,
-                runner,
-                current.workspace.id,
-                {
-                  agent,
-                  model: input.profile?.model,
-                  purpose: input.purpose,
-                  excludeBindingIds: input.excludeRunnerIds,
-                  preferredAccountId: input.session?.accountId,
-                  role: input.role,
-                  at,
-                  itemId: input.itemId,
-                  requesterId: owner.ownerUserId,
-                },
-                options,
-              );
+            : yield* resolveRunnerAccountSteps(q, runner, current.workspace.id, {
+                agent,
+                provider: input.profile?.provider,
+                model: input.profile?.model,
+                purpose: input.purpose,
+                excludeBindingIds: input.excludeRunnerIds,
+                preferredAccountId: input.session?.accountId,
+                role: input.role,
+                at,
+                itemId: input.itemId,
+                requesterId: owner.ownerUserId,
+              });
         if ("reason" in resolved) {
           for (const refusal of resolved.refusals?.length ? resolved.refusals : [resolved])
             input.onRejected?.({
@@ -606,6 +599,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
                     accountLimit: {
                       runnerId: runner.id,
                       agent,
+                      ...(input.profile?.provider ? { provider: input.profile.provider } : {}),
                       model: input.profile?.model ?? null,
                       role: input.role,
                       purpose: input.purpose,
@@ -890,7 +884,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       recheckAt
     )
       yield* setRunnerAgentCooldownSteps(q, input.runnerId, usage.agent, recheckAt);
-    if (missing && usage.agent)
+    if (missing && usage.agent && !(input.profile && needsProviderRoute(q, input.profile)))
       yield* dropCatalogModelSteps(q, {
         runnerId: input.runnerId,
         agent: usage.agent,
@@ -926,6 +920,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         const runners = yield* eligibleRunnersSteps(q, {
           ...owner,
           agent: input.profile.agent,
+          provider: input.profile.provider,
           purpose: "work",
           now: now(),
         });
@@ -933,7 +928,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
           q,
           runners,
           { ...owner, itemId: input.itemId },
-          input.profile.agent,
+          input.profile,
         );
       }),
     canCreateIssueVm: (input: PlacementRequest) =>

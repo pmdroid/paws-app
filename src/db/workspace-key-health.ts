@@ -1,6 +1,6 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
-import { SUPPORTED_AGENTS } from "../core";
+import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import { agentCredentialCiphertextSteps } from "./agent-account-credentials";
+import { OLD_KEY_METHOD } from "./agent-accounts";
 import {
   agentAuthFailureSteps,
   claimAgentAuthSteps,
@@ -8,13 +8,13 @@ import {
   writeAgentAuthSteps,
 } from "./agent-auth";
 import type { Q, Steps } from "./db";
-import { runnerAgentName } from "./runner-agents";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
+import { workspacePluginOffSteps } from "./workspace-plugin-switches";
 
 export const WORKSPACE_KEY_RECHECK_MS = 10 * 60_000;
 
-export function workspaceKeyWaitLine(agent: string): string {
-  return `Waiting for the workspace's ${runnerAgentName(agent)} key. An admin has been told.`;
+export function workspaceKeyWaitLine(name: string): string {
+  return `Waiting for the workspace's ${name} key. An admin has been told.`;
 }
 
 type KeyState = {
@@ -30,7 +30,10 @@ type KeyState = {
 
 export type FailedWorkspaceKey = {
   id: string;
-  agent: (typeof SUPPORTED_AGENTS)[number];
+  workspaceId: string;
+  agent: string;
+  provider: string;
+  label: string;
   reason: "refused" | "used-up";
   since: number;
   checkAt: number | null;
@@ -95,24 +98,41 @@ export function* failedWorkspaceKeysSteps(q: Q, workspaceId?: string): Steps<Fai
   const { agentAccount: a, setting: s } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ id: a.id, agent: a.agent, raw: s.value })
+      .select({
+        id: a.id,
+        workspaceId: a.workspaceId,
+        agent: a.agent,
+        provider: a.signInMethod,
+        raw: s.value,
+      })
       .from(a)
       .innerJoin(s, eq(s.key, sql`'agent-auth:' || ${a.id}`))
       .where(
         and(
           workspaceKeyWhere(q),
+          ne(a.signInMethod, OLD_KEY_METHOD),
           workspaceId === undefined ? undefined : eq(a.workspaceId, workspaceId),
         ),
       )
-      .orderBy(a.agent),
+      .orderBy(a.signInMethod, a.agent),
   );
   const failed: FailedWorkspaceKey[] = [];
   for (const row of rows) {
-    const agent = SUPPORTED_AGENTS.find((name) => name === row.agent);
     const { reason, since, checkAt } = JSON.parse(row.raw) as KeyState;
-    if (!agent || !reason || since === undefined) continue;
+    // Why: No work uses the key of a provider that isn't installed or is off, so nothing waits for it.
+    const provider = q.inference?.providers.find(({ name }) => name === row.provider);
+    if (!provider || !reason || since === undefined) continue;
+    if (yield* workspacePluginOffSteps(q, row.workspaceId, "inference-provider:" + provider.name))
+      continue;
     if (!(yield* agentAuthFailureSteps(q, row.id))) continue;
-    failed.push({ id: row.id, agent, raw: row.raw, reason, since, checkAt: checkAt ?? null });
+    failed.push({
+      ...row,
+      provider: provider.name,
+      label: provider.label,
+      reason,
+      since,
+      checkAt: checkAt ?? null,
+    });
   }
   return failed;
 }

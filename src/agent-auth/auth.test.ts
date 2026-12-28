@@ -103,7 +103,7 @@ async function setup(signedIn = false, agent: "codex" | "claude" = "codex") {
 }
 function claudeTokenMethod(now: () => number) {
   const provider = createClaudeProvider(now, async () => true);
-  const method = agentSignIn(provider, "subscription");
+  const method = agentSignIn(provider);
   if (method.kind !== "token") throw new Error("Expected a token method");
   return method;
 }
@@ -129,10 +129,10 @@ test("usage skips missing methods, and methods removed mid-read", async () => {
   const base = createCodexProvider(s.fake.issuer, s.now);
   const provider: AgentProvider = {
     ...base,
-    signIns: [base.signIns[1]],
+    signIns: [],
     async usage() {
       calls++;
-      provider.signIns = [base.signIns[1]];
+      provider.signIns = [];
       return { state: "sign-in-refused", retryAfterMs: 0 };
     },
   };
@@ -154,7 +154,6 @@ test("usage skips missing methods, and methods removed mid-read", async () => {
     {
       id: "device",
       kind: "token",
-      billing: "subscription",
       help: "Paste a token",
       tokenHealth: () => ({ expiresAt: s.now(), health: "expiring" }),
       check: async () => null,
@@ -389,7 +388,6 @@ test("a replaced in-flight device poll cannot report sign-in success", async () 
               return provider.signIns[0].poll(device);
             },
           },
-          provider.signIns[1],
         ],
       },
     ],
@@ -433,7 +431,7 @@ test("provider usage persists per account, polls five minutes, rereads after run
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: () => createCodexProvider(undefined, s.now, undefined, server.url.origin),
+    provider: () => createCodexProvider(undefined, s.now, server.url.origin),
   });
   await usage.tick();
   const read = () => s.db.run((q) => providerUsageSteps(q, s.id));
@@ -927,7 +925,7 @@ async function pausedRefresh() {
   const base = createCodexProvider(s.fake.issuer, s.now);
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const [device, key] = base.signIns;
+  const [device] = base.signIns;
   const delayed: typeof device = {
     ...device,
     async refresh(c) {
@@ -940,7 +938,7 @@ async function pausedRefresh() {
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    providers: [{ ...base, signIns: [delayed, key] }],
+    providers: [{ ...base, signIns: [delayed] }],
   });
   const refreshed = auth.refresh(s.id);
   await entered.promise;

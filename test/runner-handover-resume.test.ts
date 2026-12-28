@@ -15,6 +15,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import type { AgentProfile } from "../src/config";
+import { inferenceModels } from "./inference-catalogue";
 import { JOB_KIND, PawsShutdown, RunnerCapacityWait } from "../src/core";
 import { candidateRef, mirrorPath, type RunAgentOptions } from "../src/acp";
 import { setJournalSink } from "../src/journal";
@@ -44,7 +46,12 @@ import { askSteps } from "../src/loop";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerPlacement, runRunnerSteps } from "../src/runner-placement";
-import { checkRunnerCommand, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
+import {
+  checkRunnerCommand,
+  type RunnerAgentCredential,
+  type RunnerCommand,
+  type RunnerEvent,
+} from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerWork } from "../src/runner-work";
@@ -278,10 +285,10 @@ async function setup() {
   const accountBindings = new Set<string>();
   const seen = new Set<string>();
   const runCommands = new Map<string, RunCommand>();
-  async function next(runnerId: string, attempts = Infinity) {
+  async function next(runnerId: string, attempts = Infinity, credential?: RunnerAgentCredential) {
     for (let index = 0; index < attempts; index++) {
       for (const envelope of await work.commands(runnerId)) {
-        const verified = checkRunnerCommand(envelope, {
+        const verified = checkRunnerCommand(credential ? { ...envelope, credential } : envelope, {
           agentRules: runnerAgentRules,
           accountBindings,
           runnerId,
@@ -1761,4 +1768,91 @@ test("a review that reports Not logged in marks its binding auth-required and mo
     accountId: signedOut.accountId,
     now: context.now,
   });
+});
+
+function setAccount(id: string, values: Partial<Q["t"]["agentAccount"]["$inferInsert"]>) {
+  return context.db.run((q) =>
+    q.exec(q.orm.update(q.t.agentAccount).set(values).where(eq(q.t.agentAccount.id, id))),
+  );
+}
+
+async function firstJob(profile: AgentProfile, notices: string[] = []) {
+  const { runners } = context;
+  const record = await context.item();
+  await setRunner(context.db, runners.b, { status: "paused" });
+  const stop = new AbortController();
+  const running = context.backend
+    .forItem(record.id)({
+      profile,
+      role: "implementer",
+      itemId: `display-${record.id}`,
+      runId: record.runId,
+      prompt: "Implement fixture",
+      worktreePath: join(context.root, "workspace"),
+      pawsRoot: context.root,
+      networkGit: async () => "",
+      signal: stop.signal,
+      onEvent(event) {
+        if (event.type === "progress") notices.push(event.text);
+      },
+    })
+    .catch((error: unknown) => error);
+  // Why: This test holds no real key, so a stand-in takes the place of the stored one.
+  const job = (await context.next(runners.a, Infinity, {
+    version: 1,
+    files: [{ path: ".paws/api-key.json", data: "" }],
+  })) as RunCommand;
+  await context.submit(job, runners.a, { candidateSha: context.base });
+  await running;
+  return job;
+}
+
+/* Why: What is left of a job without the parts that differ between any two of them. */
+function sameParts(job: RunCommand) {
+  const own = [
+    "id",
+    "itemId",
+    "runId",
+    "issuedAt",
+    "expiresAt",
+    "account",
+    "candidate",
+    "repository",
+  ];
+  return Object.fromEntries(Object.entries(job).filter(([part]) => !own.includes(part)));
+}
+
+test("a key of the agent's own maker gives the job a plan login gives, another provider's adds its route", async () => {
+  await context.item();
+  const { accountId } = await liveBinding(context.runners.a);
+  const profile = { agent: "claude" as const, model: "model", effort: "high" };
+  try {
+    const plan = await firstJob(profile);
+    await setAccount(accountId, { auth: "api_key", signInMethod: "anthropic", routeRevision: 1 });
+    const own = await firstJob({ ...profile, provider: "anthropic" });
+    expect(sameParts(own)).toEqual(sameParts(plan));
+    expect(own.profile).toEqual(profile);
+    expect(own.account).not.toHaveProperty("route");
+
+    await setAccount(accountId, { signInMethod: "north" });
+    await context.db.run((q) => q.exec(inferenceModels("north", { model: "north/model" })(q)));
+    const notices: string[] = [];
+    const routed = await firstJob(
+      { agent: "claude", provider: "north", model: "north/model" },
+      notices,
+    );
+    expect(routed.profile).toEqual({ agent: "claude", model: "north/model" });
+    expect(routed.account?.route).toEqual({
+      accountId,
+      provider: "north",
+      agent: "claude",
+      protocol: "anthropic-messages",
+      baseUrl: "https://north.example/api",
+      model: "north/model",
+      revision: 1,
+    });
+    expect(notices).toContain("Not a Claude model.\n");
+  } finally {
+    await setAccount(accountId, { auth: "subscription", signInMethod: null, routeRevision: 0 });
+  }
 });
