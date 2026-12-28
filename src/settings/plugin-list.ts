@@ -50,21 +50,25 @@ export type PluginCheck = Readonly<{
   ok: boolean;
   warn?: boolean;
   detail: string;
+  fix?: string;
   plugin?: Readonly<{ id: string; checkedAt: number | null }>;
 }>;
 export type PluginHealth = "working" | "attention" | "failing";
 
 /* Why: The Health page already checks every running plugin, so the list shows the worst of those results. Members get the word without the details. */
 export function pluginHealth(checks: readonly PluginCheck[], admin: boolean) {
-  const health: Record<string, { state: PluginHealth; checkedAt: number | null; text?: string }> =
-    {};
+  const health: Record<
+    string,
+    { state: PluginHealth; checkedAt: number | null; text?: string; fix?: string }
+  > = {};
   const rank = { working: 0, attention: 1, failing: 2 };
-  for (const { ok, warn, detail, plugin } of checks) {
+  for (const { ok, warn, detail, fix, plugin } of checks) {
     if (!plugin) continue;
     const state = !ok ? "failing" : warn ? "attention" : "working";
     const known = health[plugin.id];
     if (known && rank[known.state] >= rank[state]) continue;
-    const text = admin && state !== "working" ? { text: detail } : {};
+    const text =
+      admin && state !== "working" ? { text: detail, ...(fix === undefined ? {} : { fix }) } : {};
     health[plugin.id] = { state, checkedAt: plugin.checkedAt, ...text };
   }
   return health;

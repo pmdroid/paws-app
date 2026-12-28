@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
 import { gitHubEntry } from "../../../../test/dashboard-screens/code-host";
+import { linearEntry } from "../../../../test/dashboard-screens/workspace-plugins";
 import { localSessionResponse } from "../../../../test/local-session";
 import { waitFor } from "../../../../test/wait-for";
 import { unmountReactRoots } from "./react-roots";
@@ -117,13 +118,7 @@ test("a local owner saves the GitHub App in Integrations without signing in to P
 });
 
 function answerHosted(role: "admin" | "member") {
-  const sent: [string, string][] = [];
-  const updates = { detail: null, workspaceDefault: "standard", mirrorQuestions: true };
-  globalThis.fetch = (async (input: string, init?: RequestInit) => {
-    if (init?.method === "PUT") {
-      sent.push([input, String(init.body)]);
-      return Response.json({ ...updates, ...JSON.parse(String(init.body)) });
-    }
+  globalThis.fetch = (async (input: string) => {
     if (input === "/api/auth/session")
       return Response.json({
         role,
@@ -135,45 +130,43 @@ function answerHosted(role: "admin" | "member") {
       });
     if (input.startsWith("/api/settings/issue-sources"))
       return Response.json({ sources: [{ source: "linear", label: "Linear", linked: true }] });
-    if (input === "/api/settings/linear-session") return Response.json(updates);
+    if (input === "/api/settings/plugins") return Response.json({ entries: [linearEntry] });
     if (input === "/api/mcp-connections") return Response.json({ connections: [] });
     return Response.json({ configured: false });
   }) as unknown as typeof fetch;
-  return sent;
 }
 
 const sections = (selector: string) =>
   [...document.querySelectorAll(`${selector} h2`)].map((heading) => heading.textContent);
 
+const UPDATES = "Updates on issues you delegate";
+
 for (const role of ["admin", "member"] as const)
   test(`Connections holds what is personal for ${role === "admin" ? "an admin" : "a member"}`, async () => {
     answerHosted(role);
     expect(await initializeWorkspaceAccess(() => "connections")).toBe(true);
-    await waitFor(() => document.querySelector("#linear-updates-default") !== null);
-    expect(sections("#connections-settings")).toEqual(["Linear updates", "MCP connections"]);
-    expect(document.querySelector("#linear-updates-workspace")).toBeNull();
+    const updates = () =>
+      document.querySelector<HTMLSelectElement>(`#connections-settings [aria-label="${UPDATES}"]`);
+    await waitFor(() => updates() !== null);
+    expect([...updates()!.options].map((option) => option.textContent)).toEqual([
+      "Use workspace default (Standard)",
+      "Quiet",
+      "Standard",
+      "Detailed",
+    ]);
+    expect(sections("#connections-settings")).toEqual(["Linear", "MCP connections"]);
+    const page = document.querySelector("#connections-settings")!.textContent;
+    expect(page).not.toContain("Mirror questions to Linear");
+    expect(page).not.toContain("When Paws finishes the Linear session");
     expect(document.querySelector<HTMLElement>("#account-settings")!.hidden).toBe(true);
     expect(sections("#account-settings")).toEqual(
-      expect.not.arrayContaining(["Linear updates", "MCP connections"]),
+      expect.not.arrayContaining(["Linear", "MCP connections"]),
     );
     showWorkspaceSettingsPage("integrations");
     expect(document.querySelector<HTMLElement>("#connections-settings")!.hidden).toBe(true);
   });
 
-test("an admin changes the workspace's update level on Integrations", async () => {
-  const sent = answerHosted("admin");
-  expect(await initializeWorkspaceAccess(() => "integrations")).toBe(true);
-  const select = () => document.querySelector<HTMLSelectElement>("#linear-updates-workspace");
-  await waitFor(() => select() !== null);
-  expect(document.querySelector("#connections-settings #linear-updates-default")).toBeNull();
-  select()!.value = "quiet";
-  const form = select()!.closest("form")!;
-  form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
-  await waitFor(() => document.body.textContent!.includes("Linear updates saved."));
-  expect(sent).toEqual([["/api/settings/linear-session", '{"workspaceDefault":"quiet"}']]);
-});
-
-test("a member's page has no workspace update level", async () => {
+test("a member's page has no Integrations", async () => {
   answerHosted("member");
   expect(await initializeWorkspaceAccess(() => "integrations")).toBe(true);
   expect(document.querySelector('[data-settings-page="integrations"]')).toBeNull();

@@ -1,9 +1,6 @@
 import { isIssueSourceRateLimit } from "../core";
-import {
-  isSessionActivityKind,
-  linearQuestionMirrorSteps,
-  recordSessionActivitySteps,
-} from "./session-activity";
+import { isSessionActivityKind, recordSessionActivitySteps } from "./session-activity";
+import { itemTrackerSessionSteps } from "./tracker-session";
 import { journalCaught, journalItemId } from "../journal";
 import {
   and,
@@ -1054,6 +1051,11 @@ function* settleDeadOutboxSteps(q: Q, row: OutboxRow, error: string, now: number
   return false;
 }
 
+function outboxItemId(row: NewOutbox): string | null {
+  const named = (row.payload as { itemId?: unknown } | undefined)?.itemId;
+  return (typeof named === "string" ? named : row.orderingKey) || null;
+}
+
 export const QUESTIONS_NOT_MIRRORED = "Questions are not mirrored to the Linear agent session.";
 
 /* Why: A question, its reminder and the note that it was answered in Paws all belong to the question mirror. With the mirror switched off they are stored as dropped, so the question is asked and answered on the Paws session page only. */
@@ -1062,7 +1064,10 @@ function* unmirroredQuestionSteps(q: Q, row: NewOutbox): Steps<boolean> {
   const question =
     row.op === "elicitation" ||
     (row.op === "activity" && row.idempotencyKey.startsWith("paws-answer:"));
-  return question && !(yield* linearQuestionMirrorSteps(q));
+  const itemId = outboxItemId(row);
+  return (
+    question && itemId !== null && !(yield* itemTrackerSessionSteps(q, itemId)).mirrorQuestions
+  );
 }
 
 export const NO_LINEAR_SESSION = "This work has no source to post to.";
@@ -1070,9 +1075,8 @@ export const NO_LINEAR_SESSION = "This work has no source to post to.";
 /* Why: A Linear row for work with no source: the item has no Linear issue and no Linear session, so the row is stored as dropped and its activity stays on the Paws session's timeline alone. */
 function* pawsOnlyLinearRowSteps(q: Q, row: NewOutbox): Steps<boolean> {
   if (row.target !== "linear") return false;
-  const named = (row.payload as { itemId?: unknown } | undefined)?.itemId;
-  const itemId = typeof named === "string" ? named : row.orderingKey;
-  if (typeof itemId !== "string" || itemId === "") return false;
+  const itemId = outboxItemId(row);
+  if (itemId === null) return false;
   const { workItem } = q.t;
   const item = yield* q.one(
     q.orm

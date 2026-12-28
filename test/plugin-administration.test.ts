@@ -254,12 +254,17 @@ test("a plugin's health is its worst check, and only admins get the details", ()
   const about = { id: "vm-provider:harbor", checkedAt: 5 };
   const checks = [
     { ok: true, detail: "Version 1.0.0 is running.", plugin: about },
-    { ok: false, detail: "The key was refused.", plugin: about },
+    { ok: false, detail: "The key was refused.", fix: "Save a new key.", plugin: about },
     { ok: true, warn: true, detail: "Little space.", plugin: about },
     { ok: false, detail: "No plugin." },
   ];
   expect(pluginHealth(checks, true)).toEqual({
-    "vm-provider:harbor": { state: "failing", checkedAt: 5, text: "The key was refused." },
+    "vm-provider:harbor": {
+      state: "failing",
+      checkedAt: 5,
+      text: "The key was refused.",
+      fix: "Save a new key.",
+    },
   });
   expect(pluginHealth(checks, false)).toEqual({
     "vm-provider:harbor": { state: "failing", checkedAt: 5 },

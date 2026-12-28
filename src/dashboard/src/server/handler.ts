@@ -86,6 +86,7 @@ export interface StatusServerOptions {
   riskApproval?: LiveStatusOptions["riskApproval"];
   closeoutOutput?: LiveStatusOptions["closeoutOutput"];
   checkActivity?: LiveStatusOptions["checkActivity"];
+  trackerAlerts?: LiveStatusOptions["trackerAlerts"];
   now?: LiveStatusOptions["now"];
   responseSizes?: ResponseSizeJournal;
   resourceCache?: ResourceCache;
@@ -192,6 +193,7 @@ function liveProvider(options: StatusServerOptions): StatusProvider {
       ...(options.closeoutHome ? { pawsHome: options.closeoutHome } : {}),
       ...(options.riskApproval ? { riskApproval: options.riskApproval } : {}),
       ...(options.checkActivity ? { checkActivity: options.checkActivity } : {}),
+      ...(options.trackerAlerts ? { trackerAlerts: options.trackerAlerts } : {}),
       ...(options.closeoutOutput ? { closeoutOutput: options.closeoutOutput } : {}),
       ...(options.now ? { now: options.now } : {}),
     });

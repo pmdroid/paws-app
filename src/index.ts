@@ -240,7 +240,7 @@ import {
   type IssueSource,
   type PluginInstallation,
 } from "./plugins";
-import { pluginIdOf, startupPluginSettingsSteps } from "./plugin-settings";
+import { pluginIdOf, startupPluginSettingsSteps, trackerSessionReader } from "./plugin-settings";
 import {
   costExporter,
   monitoringExporter,
@@ -807,6 +807,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     new Map(installedAgents().map((entry) => [entry.definition.name, agentFacts(entry)] as const));
   let facts = factsNow();
   const { inferenceProviders = [] } = installedPlugins;
+  const trackers = [
+    ...(options?.issueSources ?? []),
+    ...installedPlugins.issueSources,
+    ...(installedPlugins.repositoryTracker ? [installedPlugins.repositoryTracker] : []),
+  ];
   const providersStore = postgresDb(
     database.store.orm,
     () => facts,
@@ -829,13 +834,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         endpoints,
       })),
     },
-    new Map(
-      [
-        ...(options?.issueSources ?? []),
-        ...installedPlugins.issueSources,
-        ...(installedPlugins.repositoryTracker ? [installedPlugins.repositoryTracker] : []),
-      ].map(({ definition, label }) => [definition.name, label]),
-    ),
+    new Map(trackers.map(({ definition, label }) => [definition.name, label])),
+    trackerSessionReader(trackers.map(({ definition }) => definition)),
   );
   const store = observeDb(providersStore, (ms, site) => {
     recordDuration("db.transaction", {}, ms);
@@ -2252,6 +2252,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       statusEnv: envSource,
       closeoutHome: paths.home,
       readAgentTranscript: async (runId) => (await runnerReady)?.transcripts?.readAccepted(runId),
+      trackerAlerts: issueSources.alerts,
       checkActivity: {
         openEvent: async (row) => (await runnerReady)?.work.openEvent(row),
         reviewerPlacement: (itemId, profile, now) =>

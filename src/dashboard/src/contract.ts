@@ -1467,7 +1467,7 @@ export interface OverviewResponse {
   issues: OverviewIssue[];
   questions: OverviewQuestion[];
   mergedTimes: StatusMergedTimes | null;
-  linearWebhook: StatusLinearWebhook | null;
+  trackerAlerts: StatusTrackerAlert[];
   pushOutages: StatusPushOutage[];
   mergeQueueCount: number;
 }
@@ -1491,7 +1491,7 @@ export function parseOverviewResponse(input: unknown): OverviewParseResult {
         issues: list("issues", readOverviewIssue),
         questions: list("questions", readOverviewQuestion),
         mergedTimes: nullable("mergedTimes", readMergedTimes),
-        linearWebhook: nullable("linearWebhook", readLinearWebhook),
+        trackerAlerts: list("trackerAlerts", readTrackerAlert),
         pushOutages: list("pushOutages", readPushOutage),
         mergeQueueCount: count(body, "mergeQueueCount", path),
       };
@@ -2012,10 +2012,13 @@ export interface StatusPushOutage {
   installationUrl: string | null;
 }
 
-export interface StatusLinearWebhook {
-  warning: string;
-  fix: string;
-  lastVerifiedAt: string;
+/* Invariant: The tracker's own words about its webhooks. The overview shows them and decides nothing by them. */
+export interface StatusTrackerAlert {
+  id: string;
+  label: string;
+  text: string;
+  fix: string | null;
+  lastOkAt: string | null;
 }
 
 export const EVIDENCE_KINDS = ["video", "image"] as const;
@@ -2162,12 +2165,14 @@ function readPushOutage(input: unknown, path: string): StatusPushOutage {
   };
 }
 
-function readLinearWebhook(input: unknown, path: string): StatusLinearWebhook {
+function readTrackerAlert(input: unknown, path: string): StatusTrackerAlert {
   const body = object(input, path);
   return {
-    warning: text(body, "warning", path),
-    fix: text(body, "fix", path),
-    lastVerifiedAt: dateString(body, "lastVerifiedAt", path),
+    id: text(body, "id", path),
+    label: text(body, "label", path),
+    text: text(body, "text", path),
+    fix: nullableText(body, "fix", path),
+    lastOkAt: body["lastOkAt"] === null ? null : dateString(body, "lastOkAt", path),
   };
 }
 

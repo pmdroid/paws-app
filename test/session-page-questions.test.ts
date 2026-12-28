@@ -14,9 +14,9 @@ import {
   listJobs,
   listOutbox,
   syncWorkspaceMember,
-  updateSettingSectionsSteps,
   type Db,
 } from "../src/db";
+import { linearSourceDefinition } from "../packages/plugin-linear/src/linear";
 import { attachOrchestrator } from "../src/loop";
 import {
   LINK_ASK_ANSWER_PATH,
@@ -29,6 +29,7 @@ import { openLinkAskPg, openQuestionPg } from "./questions";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { sessionTimeline } from "./session-timeline";
+import { saveTrackerValues, withTrackers } from "./tracker-settings";
 
 const NOW = 1_700_000_000_000;
 const principal = { workspaceId: "ws", userId: "user-2" };
@@ -86,12 +87,7 @@ function orchestratorFor(db: Db) {
 }
 
 const mirror = (db: Db, on: boolean) =>
-  db.run((q) =>
-    updateSettingSectionsSteps(q, ["linear_session"], (stored) => ({
-      ...stored,
-      linear_session: { mirror_questions: on },
-    })),
-  );
+  saveTrackerValues(db, { mirrorQuestions: on }, { definition: linearSourceDefinition });
 
 test("the person who started work with no source answers in Paws, it resumes and nothing goes to Linear", async () => {
   const { db, close } = await tempStore();
@@ -145,10 +141,28 @@ test("the person who started work with no source answers in Paws, it resumes and
 });
 
 test("with the mirror off a question stays out of Linear and other activity still goes", async () => {
-  const { db, close } = await tempStore();
+  const { db: opened, close } = await tempStore();
+  const db = withTrackers(opened, [linearSourceDefinition]);
   try {
     await workspace(db);
     const item = await insertQueuedItem(db, { id: "PAS-7", sessionKey: "ses_7", title: "Policy" });
+    await seed(
+      db,
+      (q) =>
+        q.orm
+          .update(q.t.workItem)
+          .set({ issueProvider: "linear", issueExternalId: "issue-7", issueKey: "PAS-7" })
+          .where(eq(q.t.workItem.id, item.id)),
+      (q) =>
+        q.orm.insert(q.t.workStart).values({
+          itemId: item.id,
+          workspaceId: "ws",
+          idempotencyKey: item.id,
+          mode: "code",
+          proposedBy: "user-2",
+          proposedAt: NOW,
+        }),
+    );
     await mirror(db, false);
     const elicitation = await enqueueOutboxOnce(db, {
       target: "linear",

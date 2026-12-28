@@ -1,6 +1,5 @@
 import { join } from "node:path";
 import { createCloseoutGate, type RulecheckEvaluation } from "../../src/closeout";
-import { saveSessionDone } from "../../src/db";
 import { widgetAgent } from "./fixtures/widget-agent";
 import { ACME, ACME_B, type Proof } from "./harness";
 
@@ -69,7 +68,6 @@ export default {
     return widgetAgent(input);
   },
   async run(proof) {
-    await saveSessionDone(proof.store, { sessionDone: "pull_request", sessionQuietMinutes: 10 });
     await proof.start();
     const merged = await proof.waitFor(
       "the monitor-mode item merges",

@@ -35,6 +35,7 @@ import { PluginConfigError, SHIPPED_PLUGIN_IDS, wrongSetting } from "../plugins"
 import type {
   IssueProvider,
   IssueProviderActor,
+  IssueProviderHealthRow,
   IssueSource,
   IssueSourceAccount,
   IssueSourceConnected,
@@ -108,6 +109,15 @@ export type IssueSourceHealthRow = {
   level?: "note" | "warn";
 };
 
+/* Invariant: What stops a tracker's webhooks, in the tracker's own words. The overview shows it as it is. */
+export type TrackerAlert = {
+  id: string;
+  label: string;
+  text: string;
+  fix: string | null;
+  lastOkAt: number | null;
+};
+
 const SOURCE_HEALTH_TIMEOUT_MS = 10_000;
 
 export type IssueSources = ReturnType<typeof createIssueSources>;
@@ -131,6 +141,8 @@ function messageOf(error: unknown): string {
 function hashState(state: string): string {
   return createHash("sha256").update(state).digest("hex");
 }
+
+const wrong = ({ ok, level }: IssueProviderHealthRow) => !ok || level === "warn";
 
 export function createIssueSources(options: IssueSourcesOptions) {
   const { db } = options;
@@ -337,7 +349,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
       const late = Symbol("late");
       let timer: Timer | undefined;
       const answer = await Promise.race([
-        provider.health?.() ?? Promise.resolve([]),
+        Promise.all([provider.health?.() ?? [], provider.webhookHealth?.() ?? null]),
         new Promise<typeof late>((resolve) => {
           timer = setTimeout(() => resolve(late), SOURCE_HEALTH_TIMEOUT_MS);
         }),
@@ -355,14 +367,15 @@ export function createIssueSources(options: IssueSourcesOptions) {
             fix: null,
           },
         ];
-      return answer.map((row) => ({
+      const [rows, webhook] = answer;
+      return [...rows, ...(webhook ? [webhook] : [])].map((row) => ({
         ...base,
         id: row.id,
         label: row.label,
         ok: row.ok,
         ...(row.ok && row.level ? { level: row.level } : {}),
         detail: row.detail ?? null,
-        fix: row.ok ? null : (row.fix ?? null),
+        fix: wrong(row) ? (row.fix ?? null) : null,
       }));
     } catch (error) {
       journalCaught(error, "issueSources.health", null);
@@ -821,6 +834,26 @@ export function createIssueSources(options: IssueSourcesOptions) {
         if (workspaceId == null || served.install.workspaceId === workspaceId)
           rows.push(...(await healthOf(served)));
       return rows;
+    },
+
+    async alerts(workspaceId: string): Promise<TrackerAlert[]> {
+      const alerts: TrackerAlert[] = [];
+      for (const { install, source, provider } of active.values()) {
+        if (install.workspaceId !== workspaceId || !provider.webhookHealth) continue;
+        const row = await provider.webhookHealth().catch((error: unknown) => {
+          journalCaught(error, "issueSources.alerts", null);
+          return null;
+        });
+        if (!row || !wrong(row)) continue;
+        alerts.push({
+          id: pluginIdOf(source.definition),
+          label: source.label,
+          text: row.detail ?? row.label,
+          fix: row.fix ?? null,
+          lastOkAt: row.lastOkAt ?? null,
+        });
+      }
+      return alerts;
     },
   };
 }

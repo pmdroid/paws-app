@@ -58,7 +58,6 @@ import {
   runProfilesSteps,
   usagePausesSteps,
   quotaCheckedAtSteps,
-  describeLinearWebhookWarning,
   getCandidateRiskSteps,
   getCloseoutRecoverySteps,
   getConfirmedRemoteMergeSteps,
@@ -77,8 +76,6 @@ import {
   workspaceMemberSteps,
   workspaceMemberUsable,
   latestCandidateRiskSteps,
-  LINEAR_WEBHOOK_FIX,
-  linearWebhookWarningSteps,
   listCiRoundsForItemsSteps,
   listItemCiRunsSteps,
   listAgentCloseout,
@@ -197,7 +194,7 @@ import {
   type StatusRun,
   type StatusRunRoute,
   type StatusSource,
-  type StatusLinearWebhook,
+  type StatusTrackerAlert,
   type StatusPushOutage,
   type StatusVerdict,
   type OverviewIssue,
@@ -258,7 +255,10 @@ export type LiveStatusOptions = {
   env?: NodeJS.ProcessEnv;
   closeoutOutput?: CloseoutOutputReader;
   checkActivity?: CheckActivityReaders;
+  trackerAlerts?: (workspaceId: string) => Promise<readonly TrackerAlert[]>;
 };
+
+type TrackerAlert = Omit<StatusTrackerAlert, "lastOkAt"> & { lastOkAt: number | null };
 
 export type CloseoutOutputReader = <
   T extends { stdout: string; stderr: string; output?: CloseoutOutputPointer | null },
@@ -1143,25 +1143,6 @@ async function visibleDiagnosticsAsync<T extends { repository: string }>(
     sessionRepositoriesAllowedSteps(q, sessionIds, repositories),
   );
   return rows.filter((row) => allowed.has(row.repository));
-}
-
-export async function readIntake(
-  store: Db,
-  options: LiveStatusOptions,
-): Promise<{
-  linearWebhook?: StatusLinearWebhook;
-}> {
-  const nowMs = (options.now?.() ?? new Date()).getTime();
-  const warning = await store.run((q) => linearWebhookWarningSteps(q, nowMs));
-  return warning === null
-    ? {}
-    : {
-        linearWebhook: {
-          warning: describeLinearWebhookWarning(warning),
-          fix: LINEAR_WEBHOOK_FIX,
-          lastVerifiedAt: iso(warning.lastVerifiedMs),
-        },
-      };
 }
 
 export async function visibleRecords(

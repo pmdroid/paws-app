@@ -10,12 +10,13 @@ import {
   issueSourceInstallSteps,
   issueSourceInstallsSteps,
   linearTrackerWorkspaceSteps,
-  linearQuestionMirrorSteps,
   releaseClosedIssueBlockerSteps,
   setSyncCursor,
   connectedIssueSourceSteps,
   pluginInUseSteps,
   sourceIssueOfItemSteps,
+  sourceWorkOpenSteps,
+  syncCursorSteps,
   type Db,
   type Q,
 } from "../db";
@@ -182,7 +183,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
             },
             issueHistory: (instance, issueId) =>
               store.run((q) => sourceIssueHistorySteps(q, instance, issueId)),
-            webhookConfigs: (only) =>
+            savedConfigs: (only) =>
               store.run(function* (q) {
                 const installs = yield* issueSourceInstallsSteps(q, only ?? null, source);
                 const configs = new Map<string, unknown>();
@@ -199,7 +200,13 @@ export async function createSourceWiring(options: SourceWiringOptions) {
                 }
                 return configs;
               }),
-            mirrorQuestions: () => store.run(linearQuestionMirrorSteps),
+            webhookDeliveries: (instance) =>
+              store.run(function* (q) {
+                return {
+                  lastAt: yield* syncCursorSteps(q, `${source}:webhook`),
+                  openWork: yield* sourceWorkOpenSteps(q, instance),
+                };
+              }),
             activityDetail: (kind, key) =>
               options.activityDetail(kind, key.replace(/^(outbox|post):/, "")),
             sessionUrl: (sessionId, itemId) =>

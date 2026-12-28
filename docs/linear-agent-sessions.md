@@ -16,7 +16,7 @@ While the agent works, the session shows what it is doing now, such as the file 
 
 When Paws needs your decision, it asks in the session. Reply there or open the question in the dashboard. Include the guidance the agent needs to continue. Questions about repository access or verification may need an administrator or the person who delegated the issue.
 
-Every item also has a Paws session, which keeps its activity, each question and who answered it. You can answer any question in Paws, and the run continues as if you had replied in Linear. An administrator can turn off **Mirror questions to Linear** under Linear updates in Workspace › Integrations: questions, their reminders and the note that someone answered in Paws then stay in Paws, while progress and the final result still go to the Linear session. Work that has no Linear issue keeps its whole session in Paws. Any workspace member answers its questions, and an administrator decides its approvals.
+Every item also has a Paws session, which keeps its activity, each question and who answered it. You can answer any question in Paws, and the run continues as if you had replied in Linear. An administrator can turn off **Mirror questions to Linear** in **Workspace › Plugins › Linear**: questions, their reminders and the note that someone answered in Paws then stay in Paws, while progress and the final result still go to the Linear session. Work that has no Linear issue keeps its whole session in Paws. Any workspace member answers its questions, and an administrator decides its approvals.
 
 After opening a pull request, Paws uses the session for questions and its final result. Follow the pull request and dashboard for checks and merge progress.
 
@@ -49,5 +49,15 @@ Check the issue page for the reason. It may need a dependency to finish, a runne
 ## The Linear plugin
 
 An admin [connects the Linear plugin](setup-without-an-issue-source.md#connect-linear-later) in **Workspace › Plugins › Linear**. Each member [links their Linear account](workspace-access.md#link-your-linear-account) once before delegating work. Everyone signs in to Paws with GitHub.
+
+How much Paws posts to the session is up to you. Under **Settings › Connections › Linear**, choose **Updates on issues you delegate**:
+
+- **Quiet**: questions, the pull request and the final result.
+- **Standard**: also Closeout, CI, review and merge progress.
+- **Detailed**: also the agent's own progress notes.
+
+Until you choose, the workspace default counts. An admin sets it in **Workspace › Plugins › Linear**, together with **Mirror questions to Linear** and **When Paws finishes the Linear session**: when the pull request opens, when CI is green, or when CI is green and the pull request has been quiet for a number of minutes. The level of an issue is that of the person who started it, or of its owner when nobody did.
+
+When Linear's webhooks stop arriving, the plugin says so on its page, on Workspace › Health and on the overview, with what to do.
 
 Linear sends to `/webhooks/linear`, and Paws hands each delivery to the plugin. Until the plugin is connected for the workspace, Paws answers `503`, and Linear sends the delivery again.
