@@ -255,7 +255,7 @@ test("a plugin in use can't be removed", async () => {
     updatedAt: NOW,
   });
   await seed(db, (q) => q.orm.insert(q.t.issueSourceInstall).values(source("connected")));
-  await expect(packages.remove(actor, NAME)).rejects.toThrow("still connected");
+  await expect(packages.remove(actor, NAME)).rejects.toThrow("still in use");
   for (const change of [{ id: "different" }, { kind: "vm-provider" }]) {
     const version = "2.0.0";
     publish(packageFiles({ manifest: { version, ...change } }), NAME, version);
@@ -532,7 +532,7 @@ test("only Jira's own package provides Jira, and it stays while connected", asyn
       updatedAt: NOW,
     }),
   );
-  await expect(packages.remove(actor, jira)).rejects.toThrow("still connected");
+  await expect(packages.remove(actor, jira)).rejects.toThrow("still in use");
   // Why: With PAWS_PLUGINS=off nothing can disconnect Jira, so a package that stops Paws has to go anyway.
   running = false;
   expect(await packages.remove(actor, jira)).toBe(true);

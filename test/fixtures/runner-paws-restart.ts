@@ -1,3 +1,4 @@
+import "../host-addresses";
 import { agentsYaml, PINNED_AGENTS } from "../fixture-agents";
 import { parseRepositoryConfig } from "../../src/repository-config";
 import { readUpstreamFrom } from "./upstream-reads";

@@ -3,6 +3,7 @@ import { journalCaught } from "../journal";
 import { Field, shownFields, valueText, type FormPart, type Values } from "./plugin-fields";
 import { savePluginValues } from "./plugin-requests";
 import { SettingsRow, SettingsSection } from "./ui/design";
+import { Button } from "./ui/button";
 
 export type OwnValues = { revision: number; values: Values };
 /* Invariant: The server's words on one repository. With `checkAgain`, saving its values once more checks it. */
@@ -126,14 +127,9 @@ export function OwnValuesForm({
                 unset={isSwitch(field) ? undefined : fallback ? `Use ${fallback}` : "Not set"}
               />
               {isSet && !typed && !choice && !isSwitch(field) && (
-                <button
-                  type="button"
-                  className="btn compact"
-                  data-variant="ghost"
-                  onClick={() => change(undefined)}
-                >
+                <Button variant="ghost" size="compact" onClick={() => change(undefined)}>
                   {fallback ? `Use ${fallback}` : "Reset"}
-                </button>
+                </Button>
               )}
             </fieldset>
           </SettingsRow>
@@ -142,9 +138,9 @@ export function OwnValuesForm({
       {error && (
         <p role="alert">
           {error}{" "}
-          <button
-            className="btn compact"
-            type="button"
+          <Button
+            variant="outline"
+            size="compact"
             disabled={busy}
             onClick={() =>
               void run(async () => {
@@ -154,7 +150,7 @@ export function OwnValuesForm({
             }
           >
             Reload
-          </button>
+          </Button>
         </p>
       )}
       <p role="status" className="empty:hidden">
@@ -162,17 +158,16 @@ export function OwnValuesForm({
       </p>
       {(draft || close) && (
         <div className="settings-panel-actions">
-          <button className="btn primary" disabled={busy || !draft}>
+          <Button type="submit" disabled={busy || !draft}>
             Save
-          </button>
-          <button
-            className="btn"
-            type="button"
+          </Button>
+          <Button
+            variant="outline"
             disabled={busy}
             onClick={() => (close ? close() : setDraft(undefined))}
           >
             {close ? "Cancel" : "Discard"}
-          </button>
+          </Button>
         </div>
       )}
     </form>
@@ -287,19 +282,19 @@ export function RepositoryValues({
                   {admin && (
                     <td className="settings-cell-end">
                       {rest.checkAgain && (
-                        <button
-                          className="btn compact"
-                          type="button"
+                        <Button
+                          variant="outline"
+                          size="compact"
                           aria-label={`Check ${repository} again`}
                           disabled={checking !== ""}
                           onClick={() => void checkAgain({ repository, values, ...rest })}
                         >
                           Check again
-                        </button>
+                        </Button>
                       )}{" "}
-                      <button
-                        className="btn compact"
-                        type="button"
+                      <Button
+                        variant="outline"
+                        size="compact"
                         data-repository={repository}
                         aria-label={`Edit ${repository}`}
                         aria-expanded={editing === repository}
@@ -309,7 +304,7 @@ export function RepositoryValues({
                         }}
                       >
                         Edit
-                      </button>
+                      </Button>
                     </td>
                   )}
                 </tr>

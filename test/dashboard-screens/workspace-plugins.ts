@@ -230,7 +230,7 @@ const openTelemetryEntry = pluginEntry(
     presets: openTelemetry.presets,
     status: {
       facts: [
-        { name: "Metrics", text: "Last sent at 2026-10-09T22:14:00.000Z" },
+        { name: "Metrics", text: "Last sent at 2026-10-09 22:14 UTC" },
         { name: "Alerts and item updates", text: "Nothing sent yet" },
       ],
     },
