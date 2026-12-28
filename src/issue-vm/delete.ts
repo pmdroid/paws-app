@@ -1,15 +1,18 @@
 import { configFromSections, issueVmSettings } from "../config";
 import {
+  agentListSteps,
   closeIssueVmAwakeSteps,
   deletingIssueVmsSteps,
   errorText,
   issueVmsToDeleteSteps,
   moveIssueVmSteps,
   readSettingSectionsSteps,
+  workspaceAgent,
   type Db,
   type IssueVm,
   type IssueVmMove,
   type Q,
+  type Steps,
 } from "../db";
 import { journal } from "../journal";
 import type { IssueVmDrivers } from "./dispatch";
@@ -26,6 +29,17 @@ function* issueVmIdleCutoffSteps(q: Q, at: number) {
   const sections = yield* readSettingSectionsSteps(q, ["issue_vm"]);
   const { deleteAfterHours } = issueVmSettings(configFromSections(sections).issueVm);
   return at - deleteAfterHours * HOUR;
+}
+
+type Outdated = { agent: string; had: string; current: string } | null;
+
+function* outdatedAgentSteps(q: Q, vm: IssueVm): Steps<Outdated> {
+  if (!vm.agentsSha256) return null;
+  for (const { agent, id, version } of yield* agentListSteps(q, vm.agentsSha256)) {
+    const program = workspaceAgent(q, vm.workspaceId, agent)?.program;
+    if (program && program.id !== id) return { agent, had: version, current: program.version };
+  }
+  return null;
 }
 
 export function createIssueVmDeleter(
@@ -93,7 +107,7 @@ export function createIssueVmDeleter(
         const found = yield* issueVmsToDeleteSteps(q, {
           asleepBefore: yield* issueVmIdleCutoffSteps(q, at),
         });
-        const moved: IssueVm[] = [];
+        const moved: { vm: IssueVm; old: Outdated }[] = [];
         for (const vm of found) {
           if (!driverFor(vm)) {
             const failure = missing(vm);
@@ -115,13 +129,18 @@ export function createIssueVmDeleter(
           if (!(yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at })))
             continue;
           yield* closeIssueVmAwakeSteps(q, { issueVmId: vm.id, now: at });
-          moved.push(vm);
+          moved.push({ vm, old: yield* outdatedAgentSteps(q, vm) });
         }
         return moved;
       });
-      for (const vm of claimed)
+      for (const { vm, old } of claimed) {
         journal(`issue_vm_deleting vm=${vm.id} item=${vm.itemId} from=${vm.state}`);
-      return claimed.map((vm) => vm.id);
+        if (old)
+          journal(
+            `issue_vm_recycled vm=${vm.id} agent=${old.agent} had=${old.had} current=${old.current}`,
+          );
+      }
+      return claimed.map(({ vm }) => vm.id);
     },
     async sweep() {
       const at = now();

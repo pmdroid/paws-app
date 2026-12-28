@@ -18,6 +18,7 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
+import { replaceIssueVmWithoutAgentSteps } from "../issue-vm";
 import type { RepositoryConfig } from "../repository-config";
 import type { IssueVmPlacement } from "../scheduler";
 import { reportIssueVmPhaseSteps } from "./issue-vm-progress";
@@ -106,6 +107,15 @@ export function* placeAndReportIssueVmSteps(
     profiles = yield* state.admissionProfilesSteps(q, item);
     // Why: Work that has no agent can't use a VM, and a new one can cost money.
     if (!profiles) return null;
+  } else if (item && options?.create !== false && ["queued", "running"].includes(item.state)) {
+    const next = yield* state.admissionProfilesSteps(q, item);
+    if (next)
+      yield* replaceIssueVmWithoutAgentSteps(q, {
+        itemId,
+        runId: item.currentRunId,
+        agents: [next.implementer.agent, next.reviewer.agent],
+        now,
+      });
   }
   const placement = yield* state.options.issueVm!(q, itemId, now, {
     probeAgent: profiles?.implementer.agent,

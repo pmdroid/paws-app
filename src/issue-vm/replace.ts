@@ -1,8 +1,11 @@
 import {
+  afterCommit,
+  agentListSteps,
   closeIssueVmAwakeSteps,
   moveIssueVmSteps,
   runnerWorkSettledSteps,
   runPlacementCommandSteps,
+  runnerOccupancySteps,
   type Q,
   errorText,
   getWorkItemSteps,
@@ -13,6 +16,7 @@ import {
   moveFailedIssueVmToDeletingSteps,
   setIssueVmWantSteps,
   undeletedFailedIssueVmsSteps,
+  workspaceAgent,
   type Db,
   type IssueVm,
   type IssueVmProvider,
@@ -73,6 +77,28 @@ export function* requestIssueVmReplacementSteps(
   // Why: Re-enter normal admission after deletion so the next VM uses current settings.
   if (!(yield* retireForReplacementSteps(q, vm, now)))
     throw new Error("The VM changed while answering. Please try again.");
+}
+
+/* Invariant: A VM keeps the agents it was made with. When its issue's next turn needs another one, the VM is deleted as soon as nothing runs on it, and placement makes a new VM with the agents installed now. */
+export function* replaceIssueVmWithoutAgentSteps(
+  q: Q,
+  input: { itemId: string; runId: string | null; agents: readonly string[]; now: number },
+) {
+  const { itemId, runId, agents, now } = input;
+  const vm = yield* latestItemIssueVmSteps(q, itemId);
+  if (!vm?.runnerId || vm.operation || !["awake", "asleep"].includes(vm.state)) return false;
+  const needed = agents.filter((agent) => workspaceAgent(q, vm.workspaceId, agent)?.program);
+  if (!needed.length) return false;
+  const list = vm.agentsSha256 ? yield* agentListSteps(q, vm.agentsSha256) : [];
+  const missing = needed.find((agent) => !list.some((program) => program.agent === agent));
+  if (missing === undefined) return false;
+  if (runId !== null && !(yield* runnerWorkSettledSteps(q, runId, now))) return false;
+  if ((yield* runnerOccupancySteps(q, vm.runnerId, now, runId ?? "")).occupied > 0) return false;
+  if (!(yield* retireForReplacementSteps(q, vm, now))) return false;
+  afterCommit(q, () =>
+    journal(`issue_vm_deleting vm=${vm.id} item=${itemId} from=${vm.state} missing=${missing}`),
+  );
+  return true;
 }
 
 export function createIssueVmReplacer(

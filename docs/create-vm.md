@@ -52,7 +52,7 @@ When a turn has no result 10 minutes after its time limit and the time to save i
 
 Your [agent plugins](plugins.md) say which programs a VM needs. While Paws makes a VM, it gives the VM that list, and the VM installs the programs from npm. The implementer's agent comes first, and the VM is ready once it is there. A VM started from a snapshot only downloads what changed. Without a snapshot, the VM must reach `https://registry.npmjs.org`. While the agent is being installed, the item waits and shows it. If the download fails, the item shows the reason, and the same VM tries again every 2 minutes. When the 15 minutes are over, the VM is failed with that reason and the item gets a new one. The journal line `issue_vm_agent_ready` says how long the wait for the agent took.
 
-A VM that is ready gets no other list. It keeps its agents as they are until Paws deletes it, so an agent plugin that you install or update is on the VMs made after that.
+A VM that is ready gets no other list. It keeps its agents as they are until Paws deletes it, so an agent plugin that you install or update is on the VMs made after that. When the next turn of an issue needs an agent that its VM doesn't have, Paws deletes that VM once nothing runs on it and starts the turn on a new one.
 
 ### Hetzner Cloud issue VMs
 

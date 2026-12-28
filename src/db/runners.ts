@@ -264,6 +264,7 @@ export function* recordRunnerHostStatusSteps(
   const {
     runnerId: _runnerId,
     reportedAt: _reportedAt,
+    unusedAgentAccount: _unusedAgentAccount,
     ...stored
   } = getTableColumns(runnerHostStatus);
   const before = yield* q.one(

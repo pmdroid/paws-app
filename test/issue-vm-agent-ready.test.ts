@@ -11,18 +11,26 @@ import {
   issueVmPlacementSteps,
   requestIssueVmAwakeSteps,
 } from "../src/issue-vm";
+import { createIssueVmDeleter } from "../src/issue-vm/delete";
+import {
+  placeAndReportIssueVmSteps,
+  type IssueVmPlacementState,
+} from "../src/loop/issue-vm-placement";
 import {
   latestItemIssueVmSteps,
   postgresDb,
   recordRunnerAgentsSteps,
   setIssueVmRunnerSteps,
   setIssueVmWantSteps,
+  syncSteps,
+  type Q,
 } from "../src/db";
 import { setJournalSink } from "../src/journal";
 import { createFakeAgentProvider } from "../src/plugins";
 import { readAgentList, type RunnerInstalledAgent } from "../src/runner-protocol";
 import { createRunnerWork, providerProgramPin } from "../src/runner-work";
 import { tempStore } from "./pglite";
+import { seed, withoutForeignKeys } from "./pglite-fixtures";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 import { workspaceSettings } from "./plugin-values";
 import { declaredProgram } from "./agent-package";
@@ -137,8 +145,45 @@ async function world(agent: string = AGENT) {
   const no = undefined;
   const beat = async (agents: RunnerInstalledAgent[]) =>
     (await work.heartbeat(runnerId, 1, {}, no, no, no, agents)).agents;
+  const nextTurn = (implementer: string, reviewer = implementer) =>
+    db.transaction((q) =>
+      placeAndReportIssueVmSteps(
+        {
+          now: () => clock.t,
+          repositoryAdmissions: new Map(),
+          options: {
+            issueVm: (tx: Q, itemId: string, now: number) =>
+              issueVmPlacementSteps(tx, {
+                ...{ workspaceId: workspace.id, memberUserId: userId, itemId, now },
+                ...{ repository: { kind: "none" }, providers: ["host"] },
+              }),
+          },
+          admissionProfilesSteps: () =>
+            syncSteps(() => ({
+              implementer: { agent: implementer, model: null },
+              reviewer: { agent: reviewer, model: null },
+            })),
+        } as unknown as IssueVmPlacementState,
+        q,
+        "item",
+      ),
+    );
+  const deleter = createIssueVmDeleter(db, { drivers: { host: driver }, now: () => clock.t });
+  const occupy = async (leaseUntil: number) => {
+    await withoutForeignKeys(opened.db);
+    const row = { runId: "run", runnerId, workspaceId: workspace.id, leaseUntil };
+    await seed(opened.db, (q) =>
+      q.orm
+        .insert(q.t.runnerWork)
+        .values({ ...row, generation: 1, runnerFence: 0, commandId: "command" }),
+    );
+  };
   return {
     ...{
+      nextTurn,
+      occupy,
+      deleter,
+      runnerId,
       vm,
       report,
       open,
@@ -155,6 +200,7 @@ async function world(agent: string = AGENT) {
     },
     target: providerProgramPin(plugins.get(agent)!).program!.id,
     update: () => plugins.set(agent, declare(agent, "3.0.0")),
+    install: (id: string) => plugins.set(id, declare(id)),
   };
 }
 
@@ -271,4 +317,34 @@ test("a restart of Paws while the agent is missing replaces the VM", async () =>
   expect(await w.vm()).toMatchObject({ state: "failed", failure: "Paws stopped during create" });
   expect(await w.replace()).toMatchObject([{ outcome: "replaced" }]);
   expect(await w.paid()).toHaveLength(1);
+});
+
+test("a VM without the agent of the next turn is deleted once nothing runs on it", async () => {
+  const w = await world();
+  await w.start(() => w.report([installed(w.target)]));
+  const ready = { runnerId: w.runnerId };
+  w.update();
+  expect(await w.nextTurn(AGENT, "another-agent")).toEqual(ready);
+  expect(await w.nextTurn(AGENT, "not-installed-anywhere")).toEqual(ready);
+  w.install("later-agent");
+  await w.occupy(w.clock.t + 60_000);
+  expect(await w.nextTurn(AGENT, "later-agent")).toEqual(ready);
+  w.clock.t += 60 * 60_000;
+  expect(await w.nextTurn(AGENT, "later-agent")).toEqual({ wait: expect.any(String) });
+  expect(await w.vm()).toMatchObject({ state: "deleting" });
+  expect(w.lines).toContain(
+    `issue_vm_deleting vm=${(await w.vm()).id} item=item from=awake missing=later-agent`,
+  );
+});
+
+test("deleting a sleeping VM with an older agent logs both versions", async () => {
+  const w = await world();
+  await w.start(() => w.report([installed(w.target)]));
+  await w.sleep();
+  await w.lifecycle.sweep();
+  w.update();
+  w.clock.t += 2 * 60 * 60_000;
+  const { id } = await w.vm();
+  expect(await w.deleter.claim()).toEqual([id]);
+  expect(w.lines).toContain(`issue_vm_recycled vm=${id} agent=${AGENT} had=2.0.0 current=3.0.0`);
 });
