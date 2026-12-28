@@ -38,6 +38,7 @@ export const command = z.object({
 
 export function archiveClients(root: string, file: string) {
   execFileSync("tar", [
+    "--mode=go+rX,go-w",
     "-cf",
     file,
     "-C",
@@ -97,7 +98,7 @@ export async function kvmMachine(
       ...(relay
         ? [
             "install -m 755 /mnt/node node",
-            "tar -xf /mnt/clients.tar",
+            "tar --no-same-owner --same-permissions -xf /mnt/clients.tar",
             "test -x " + guestBubblewrap,
             "if [ -x /usr/sbin/apparmor_parser ]; then",
             "printf '%s\\n' 'abi <abi/4.0>,' 'profile paws-proof-bwrap " +
