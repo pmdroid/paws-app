@@ -77,6 +77,7 @@ export type BindingUnavailableReason =
   | "provider-restricted"
   | "unsupported-model"
   | "unsupported-route"
+  | "runtime-unavailable"
   | "runner-fault";
 
 export type BindingReadiness =
@@ -100,7 +101,10 @@ function* healthBlockSteps(
   now: number,
 ): Steps<HealthBlock> {
   for (const row of rows) {
-    const reason = BLOCKS[row.state];
+    const reason =
+      row.state === "runner_fault" && row.source === "login_check"
+        ? "runtime-unavailable"
+        : BLOCKS[row.state];
     if (!reason) continue;
     if (row.nextCheckAt === null || row.nextCheckAt > now)
       return { reason, until: row.nextCheckAt };
@@ -204,6 +208,7 @@ export const BINDING_REASON_TEXT: Record<BindingUnavailableReason, string> = {
   "provider-restricted": "agent provider restricted",
   "unsupported-route": "This runner cannot use an OpenRouter account for this agent.",
   "unsupported-model": "model unavailable to the agent account",
+  "runtime-unavailable": "the agent runtime is unavailable on this runner",
   "runner-fault": "runner can't read the agent account's skills folder",
 };
 

@@ -8,6 +8,7 @@ import {
   listAgentBindings,
   putWorkspaceUser,
   recordLinearInstallation,
+  recordAccountObservation,
   recordRunnerCapacity,
   recordRunnerAccountCapability,
   recordRunnerAgentUsage,
@@ -239,6 +240,27 @@ async function fixture(database?: Awaited<ReturnType<typeof tempStore>>) {
   };
 }
 
+function failLogin(
+  f: Awaited<ReturnType<typeof fixture>>,
+  check: Extract<RunnerCommand, { type: "login_check" }>,
+  message: string,
+  authRequired = false,
+) {
+  return f.health.submit(check.runnerId, {
+    executionId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    commandId: check.id,
+    account: check.account!,
+    role: "implementer",
+    stopReason: "error",
+    timedOut: false,
+    cancelled: false,
+    authRequired,
+    agentExited: true,
+    errorMessage: message,
+    login: { agent: check.agent, authenticated: false, method: "none" },
+  });
+}
+
 const libraryError =
   "node: error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory";
 
@@ -262,33 +284,63 @@ test.each([
     const ready = () =>
       f.db.run((q) => bindingReadinessSteps(q, { bindingId, now: f.now(), runnerCapacity: false }));
     expect((await ready()).ready).toBe(true);
-    await f.health.submit(runnerId, {
-      executionId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
-      commandId: check!.id,
-      account: check!.account!,
-      role: "implementer",
-      stopReason: "error",
-      timedOut: false,
-      cancelled: false,
-      authRequired,
-      agentExited: true,
-      errorMessage: message,
-      login: { agent: "codex", authenticated: false, method: "none" },
-    });
+    await failLogin(f, check!, message, authRequired);
     expect(await ready()).toMatchObject({ ready: false, reason });
     if (reason === "runtime-unavailable") {
       const health = await bindingAccountHealth(f.db, bindingId);
       expect(health.some((h) => h.state === "auth_required")).toBe(false);
       expect(health.some((h) => h.state === "runner_fault")).toBe(true);
+      expect((await f.health.read(runnerId, check!.id))?.errorMessage).toBe(
+        "The agent runtime is unavailable on this runner.",
+      );
+      f.advance(5 * 60_000 + 1);
+      await f.seen(runnerId);
+      await f.health.refresh();
+    } else {
+      f.advance(100);
+      await f.health.request(f.owner, runnerId, { type: "login_check", agent: "codex" });
     }
-    f.advance(100);
-    await f.health.request(f.owner, runnerId, { type: "login_check", agent: "codex" });
     const second = (await f.checks(runnerId)).at(-1)!;
+    expect(second.id).not.toBe(check!.id);
     expect(second.account).toEqual(check!.account!);
     await f.answer(second);
     expect((await ready()).ready).toBe(true);
   },
 );
+
+test("a delayed runtime failure cannot block a newer successful sign-in check", async () => {
+  const f = await fixture();
+  const runnerId = await f.runner("active", f.now(), ["codex"]);
+  await f.health.refresh();
+  f.advance(100);
+  await f.health.request(f.owner, runnerId, { type: "login_check", agent: "codex" });
+  const [older, newer] = await f.checks(runnerId);
+  await f.answer(newer!);
+  await failLogin(f, older!, libraryError);
+  expect(
+    (await bindingAccountHealth(f.db, older!.account!.bindingId)).map((row) => row.state),
+  ).toEqual(["ok"]);
+});
+
+test("a successful login check cannot clear a skills fault from a work command", async () => {
+  const f = await fixture();
+  const runnerId = await f.runner("active", f.now(), ["codex"]);
+  await f.health.refresh();
+  const [check] = await f.checks(runnerId);
+  const bindingId = check!.account!.bindingId;
+  await recordAccountObservation(f.db, {
+    bindingId,
+    source: "result",
+    sourceId: "work",
+    state: "runner_fault",
+    observedAt: f.now() - 1,
+    now: f.now(),
+  });
+  await f.answer(check!);
+  expect(
+    (await bindingAccountHealth(f.db, bindingId)).find((row) => row.kind === "runner")?.state,
+  ).toBe("runner_fault");
+});
 
 test("background sign-in checks run once per agent per interval and never while one is in flight", async () => {
   const f = await fixture();

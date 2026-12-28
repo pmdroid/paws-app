@@ -38,6 +38,7 @@ import { z } from "zod";
 import type { WorkspacePrincipal } from "../workspace";
 import type { RunnerWork } from "../runner-work";
 import {
+  AGENT_SIGNED_OUT,
   runnerFailureStatus,
   StoredRunnerCommandSchema,
   RUNNER_RESULT_BODY_LIMIT,
@@ -59,8 +60,22 @@ type Agent = "claude" | "codex" | "grok" | "opencode";
 type History = {
   inFlight: boolean;
   issuedAt: number;
-  result: { authenticated: boolean; receivedAt: number } | null;
+  result: { authenticated: boolean; receivedAt: number; runtimeUnavailable: boolean } | null;
 };
+const RUNTIME_UNAVAILABLE = "The agent runtime is unavailable on this runner.";
+const STARTUP_FAILURE =
+  /error while loading shared libraries: [\w.+-]+\.so[\w.-]*: cannot open shared object file|Claude Code could not start: bubblewrap is required/i;
+
+function runtimeUnavailable(result: RunnerHealthResult) {
+  const message = result.errorMessage ?? "";
+  return (
+    result.stopReason === "error" &&
+    !result.authRequired &&
+    !AGENT_SIGNED_OUT.test(message) &&
+    (message === RUNTIME_UNAVAILABLE || STARTUP_FAILURE.test(message))
+  );
+}
+
 const SIGN_IN_INTERVAL_MS = 5 * 60_000;
 const PASSED_CHECK_INTERVAL_MS = 30 * 60_000;
 const RECENT_USE_MS = 24 * 60 * 60_000;
@@ -82,7 +97,7 @@ function checkDue(
   at: number,
 ) {
   if (entry?.inFlight || (entry && entry.issuedAt > at - SIGN_IN_INTERVAL_MS)) return false;
-  if (!entry?.result) return true;
+  if (!entry?.result || entry.result.runtimeUnavailable) return true;
   const signedIn = entry.result.authenticated;
   if (!signedIn && (state?.lastUsedAt ?? 0) <= at - RECENT_USE_MS) return false;
   return entry.result.receivedAt < at - (signedIn ? PASSED_CHECK_INTERVAL_MS : SIGN_IN_INTERVAL_MS);
@@ -150,9 +165,13 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
       if (row.resultJson === null) {
         if (row.expiresAt > at) entry.inFlight = true;
       } else if (!entry.result) {
-        const login = RunnerHealthResultSchema.parse(JSON.parse(row.resultJson)).login;
-        if (login)
-          entry.result = { authenticated: login.authenticated, receivedAt: row.receivedAt! };
+        const result = RunnerHealthResultSchema.parse(JSON.parse(row.resultJson));
+        if (result.login)
+          entry.result = {
+            authenticated: result.login.authenticated,
+            receivedAt: row.receivedAt!,
+            runtimeUnavailable: runtimeUnavailable(result),
+          };
       }
     }
     return (agent: Agent) => latest.get(agent);
@@ -336,7 +355,10 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
           (result.login && result.login.authenticated === (result.login.method === "none"))
         )
           throw new Error("Runner health result contradicts its command");
-        const value = JSON.stringify(result);
+        const runtimeFailed = runtimeUnavailable(result);
+        const value = JSON.stringify(
+          runtimeFailed ? { ...result, errorMessage: RUNTIME_UNAVAILABLE } : result,
+        );
         const previous = yield* healthResultJsonSteps(q, result.commandId);
         if (previous !== null) {
           if (previous !== value) throw new Error("Runner health result changed");
@@ -346,10 +368,10 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
         const owner =
           assigned.type === "login_check" ? yield* commandAccountSteps(q, assigned.id) : null;
         // Why: Concurrent replies must compare quota under the same lock even if both auth readings are stale.
-        if (owner && result.agentLimits) yield* lockAgentAccountSteps(q, owner.accountId);
+        if (owner) yield* lockAgentAccountSteps(q, owner.accountId);
         function* observe(
-          state: "ok" | "auth_required" | "exhausted" | "low",
-          kind: "auth" | "quota",
+          state: "ok" | "auth_required" | "exhausted" | "low" | "runner_fault",
+          kind: "auth" | "quota" | "runner",
           resetsAt: number | null = null,
         ) {
           if (!owner) return true;
@@ -371,13 +393,26 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
           ))[kind];
           return outcome === "applied";
         }
-        if (
-          assigned.type === "login_check" &&
-          result.login &&
-          (yield* observe(result.login.authenticated ? "ok" : "auth_required", "auth")) &&
-          result.login.authenticated
-        )
-          woke = yield* wakeRunnerSlotWaitsSteps(q, runnerId, at);
+        if (assigned.type === "login_check" && result.login) {
+          const health =
+            owner && (runtimeFailed || result.login.authenticated)
+              ? yield* bindingAccountHealthSteps(q, owner.bindingId, null, at)
+              : [];
+          const runnerHealth = health.find((row) => row.kind === "runner");
+          if (runtimeFailed) {
+            if (
+              !health.some((row) => row.kind === "auth" && row.observedAt > assigned.issuedAt) &&
+              !(runnerHealth?.state === "runner_fault" && runnerHealth.source !== "login_check")
+            )
+              yield* observe("runner_fault", "runner");
+          } else if (yield* observe(result.login.authenticated ? "ok" : "auth_required", "auth")) {
+            if (result.login.authenticated) {
+              if (runnerHealth?.source === "login_check" && runnerHealth.state === "runner_fault")
+                yield* observe("ok", "runner");
+              woke = yield* wakeRunnerSlotWaitsSteps(q, runnerId, at);
+            }
+          }
+        }
         if (assigned.type === "login_check" && result.login?.authenticated && result.agentLimits) {
           const spent = result.agentLimits.filter((limit) => limit.usedPercent >= 100);
           const until = spent.length
