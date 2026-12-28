@@ -45,11 +45,10 @@ function questionEntry(question: StatusSessionTimeline["questions"][number]): st
 }
 
 function mirrorNote(session: StatusSessionTimeline): string {
-  if (session.pawsOnly)
-    return "This work has no Linear issue, so its questions and answers stay in Paws.";
-  if (!session.mirrorQuestions)
-    return "Questions stay in Paws and are not posted to the Linear agent session.";
-  return "";
+  if (session.mirrorQuestions) return "";
+  return session.tracker
+    ? `Questions stay in Paws and are not posted to ${session.tracker}.`
+    : "This work has no issue, so its questions and answers stay in Paws.";
 }
 
 export function sessionSection(
@@ -76,7 +75,7 @@ export function sessionSection(
   const form =
     withForm && session.messageItemId
       ? sessionMessageForm(session.messageItemId, session.startFresh === true, {
-          send: !(session.pawsOnly && session.startFresh === true),
+          send: session.startFresh !== true,
         })
       : "";
   if (!entries.length && !note && !form) return "";

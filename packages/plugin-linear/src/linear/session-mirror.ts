@@ -13,6 +13,7 @@ import type { AcceptedLinearEvent } from "./events";
 import { activityKey } from "./events";
 import type { LinearSessionAdapter } from "./sessions";
 import { stableUuid } from "./legacy-ids";
+import { assignedSessionKey, startedFromPawsKey } from "./redelegation";
 import type { SelectOption, SessionUrl } from "../../../../src/plugins/api";
 
 export const LINEAR_MIRROR_DETAILS = ["quiet", "standard", "detailed"] as const;
@@ -193,11 +194,26 @@ export function createLinearSessionMirror(
     await state.set(issueSessionKey(issueId), linearSessionId);
   }
 
-  async function linearSessionFor(event: SessionMirrorEvent): Promise<{
-    id: string;
-    createdAtMs: number | null;
-    early?: boolean;
-  } | null> {
+  async function startSession(
+    input: { sessionId: string; issueId: string; itemId?: string },
+    signal?: IssueRequestOptions,
+  ) {
+    const existing = await state.externalId(SESSION_KIND, input.sessionId);
+    if (existing !== null) return { linearSessionId: existing };
+    const link = sessionLink(input.sessionId, input.itemId);
+    const { id } = await sessions.createSessionOnIssue(
+      { issueId: input.issueId, ...(link ? { externalUrls: [link] } : {}) },
+      signal?.signal ? { signal: signal.signal } : undefined,
+    );
+    const at = now();
+    await state.set(assignedSessionKey(id), at);
+    await bind(input.sessionId, id, input.issueId, at);
+    return { linearSessionId: id };
+  }
+
+  type ShownSession = { id: string; createdAtMs: number | null; early?: boolean };
+
+  async function delegatedSessionFor(event: SessionMirrorEvent): Promise<ShownSession | null> {
     const bound = await state.externalId(SESSION_KIND, event.sessionId);
     if (bound !== null) return { id: bound, createdAtMs: null };
     const early = event.kind !== "session_started";
@@ -219,6 +235,25 @@ export function createLinearSessionMirror(
     );
     // Why: Keep the session ID to distinguish observed delegation from a mention or dashboard start.
     return { id: linearSessionId, createdAtMs, early };
+  }
+
+  async function linearSessionFor(
+    event: SessionMirrorEvent,
+    signal?: IssueRequestOptions,
+  ): Promise<ShownSession | null> {
+    const found = await delegatedSessionFor(event);
+    if (found !== null || event.kind !== "session_started" || !event.startedInPaws) return found;
+    const { sessionId, itemId, issue } = event;
+    const { linearSessionId: id } = await startSession(
+      { sessionId, itemId, issueId: issue.externalId },
+      signal,
+    );
+    const at = now();
+    await remember(issue.externalId, id, at);
+    // Why: This issue was still delegated when the work started, so taking it away later stops this work too.
+    if ((await state.get(startedFromPawsKey(issue.externalId))) === null)
+      await state.set(observedKey(id), at);
+    return { id, createdAtMs: null };
   }
 
   async function acknowledge(
@@ -255,7 +290,7 @@ export function createLinearSessionMirror(
   }
 
   async function deliver(event: SessionMirrorEvent, signal?: IssueRequestOptions) {
-    const linear = await linearSessionFor(event);
+    const linear = await linearSessionFor(event, signal);
     if (linear === null) return;
     if (event.kind === "session_ended") {
       await state.delete(observedKey(linear.id));
@@ -569,16 +604,6 @@ export function createLinearSessionMirror(
       );
     },
 
-    async startSession(input, signal) {
-      const existing = await state.externalId(SESSION_KIND, input.sessionId);
-      if (existing !== null) return { linearSessionId: existing };
-      const link = sessionLink(input.sessionId);
-      const created = await sessions.createSessionOnIssue(
-        { issueId: input.issueId, ...(link ? { externalUrls: [link] } : {}) },
-        signal?.signal ? { signal: signal.signal } : undefined,
-      );
-      await bind(input.sessionId, created.id, input.issueId, now());
-      return { linearSessionId: created.id };
-    },
+    startSession,
   };
 }

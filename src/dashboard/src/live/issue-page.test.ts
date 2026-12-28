@@ -314,7 +314,7 @@ describe("one page per issue", () => {
       engineUrl: null,
       closeout: openedView({ "section\ndetails:PAS-367": true }),
     }).content;
-    expect(html).toContain("Back to the agent for a follow-up in Linear.");
+    expect(html).toContain("Back to the agent for a follow-up.");
     expect(html).toContain("by Jonas Berg");
   });
 

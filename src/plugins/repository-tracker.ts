@@ -23,6 +23,7 @@ export type RepositoryTrackerOptions = {
 /* Invariant: A tracker without a connection of its own. It works through the code host's connection, and an admin switches it on for each repository. */
 export interface RepositoryTracker {
   readonly definition: PluginDefinition & Readonly<{ kind: "issue-provider" }>;
+  readonly label: string;
   readonly codeHost: "github";
   create(options: RepositoryTrackerOptions): IssueProviderInstance;
 }

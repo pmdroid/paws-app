@@ -22,6 +22,7 @@ import { createSessionStarter } from "./start-session";
 import { sessionCreatedKey } from "./events";
 import { createLinearIssueDelegation } from "./issue-delegation";
 import { assignmentStarts } from "./plugin-redelegation";
+import { startedFromPawsKey } from "./redelegation";
 import { createLinearIssueProvider } from "./issue-provider";
 import { readLinearMember } from "./membership";
 import {
@@ -644,7 +645,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
     const appUserId = async () => {
       return installationOf(await state.get(INSTALLATION))?.appUserId ?? settings.appUserId;
     };
-    const delegated = createLinearIssueDelegation(client);
+    const delegation = createLinearIssueDelegation(client);
     const pollSource = createIntakePollSource(client, {
       teamId: settings.team,
       appUserId: settings.appUserId,
@@ -740,7 +741,8 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
         if (sessionId && (await assignments.reserved(issueId, sessionId))) return false;
         const viewer = await appUserId();
         if (!viewer) throw new Error("Linear app identity is unavailable.");
-        const observed = await delegated(issueId, viewer, AbortSignal.timeout(10_000)).catch(
+        const observed = await delegation(issueId, viewer, AbortSignal.timeout(10_000)).then(
+          ({ delegated }) => delegated,
           (error: unknown) => {
             if (!finalAttempt || assigned) throw error;
             // Why: Match the built-in fallback only after the intake retry budget is exhausted.
@@ -754,6 +756,14 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
         await mirror.delegated({ linearSessionId: sessionId, issueId, createdAtMs: occurredAtMs });
         if (observed) await mirror.observeDelegate(issueId, occurredAtMs);
         return true;
+      },
+      async accepts(issue, request) {
+        const viewer = await appUserId();
+        if (!viewer) throw new Error("Linear app identity is unavailable.");
+        const { externalId } = issue;
+        const signal = request?.signal ?? AbortSignal.timeout(10_000);
+        const { open, delegated } = await delegation(externalId, viewer, signal);
+        return delegated || (open && (await state.get(startedFromPawsKey(externalId))) !== null);
       },
       canReadTeam: (teamId, request) => access.team(teamId, request),
       files: {
@@ -995,6 +1005,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
         organizationId: app.organizationId,
         async receive(session) {
           if (!(await receive(session, sessionCreatedKey(session.sessionId)))) return;
+          await context.state.set(startedFromPawsKey(session.issueId), session.createdAtMs);
           await mirrorOf(context).delegated(
             {
               linearSessionId: session.sessionId,

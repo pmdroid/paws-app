@@ -5,12 +5,14 @@ import {
   enqueueCommand,
   applyWorkCommandSteps,
   applyCommandRowsSteps,
-  pauseFromLinearSteps,
+  pauseFromTrackerSteps,
   getWorkItemSteps,
   submitCommandSteps,
   drainCommandsSteps,
+  listOutbox,
 } from "../src/db";
-import { describePglite, insertWorkItem } from "./pglite-fixtures";
+import { describePglite, insertWorkItem, seed } from "./pglite-fixtures";
+import { labelledDb } from "./source-fresh-start";
 
 describePglite((open) => {
   test("a command is enqueued once per type, item and request time", async () => {
@@ -45,6 +47,52 @@ describePglite((open) => {
 });
 
 describePglite((open) => {
+  test("cancelled work names the tracker it was cancelled from", async () => {
+    const { db: store, close } = await open();
+    try {
+      const saved = (sourceName: string) => ({
+        issue: {
+          ...{ source: null, sourceName, issueId: "issue", identifier: "WID-1" },
+          ...{ title: "Sort widgets", description: null, acceptanceCriteria: null },
+        },
+        epic: null,
+      });
+      const cases = [
+        ["jira", saved("Old name"), "jira", "Cancelled from Jira."],
+        ["removed", saved("Track-it"), "removed", "Cancelled from Track-it."],
+        ["unnamed", null, "unnamed", "Cancelled from the issue."],
+        ["jira", saved("Jira"), "dashboard", "Cancelled from Paws."],
+        [null, null, "dashboard", "Cancelled from Paws."],
+      ] as const;
+      const db = labelledDb(store, { jira: "Jira" });
+      for (const [index, [provider, brief, source, text]] of cases.entries()) {
+        const itemId = `item-${index}`;
+        await insertWorkItem(db, itemId);
+        await seed(db, (q) =>
+          q.orm
+            .update(q.t.workItem)
+            .set({
+              ...{ sessionKey: null, linearIssueId: null, linearIdentifier: null },
+              ...(provider === null
+                ? {}
+                : { issueProvider: provider, issueExternalId: itemId, issueKey: `WID-${index}` }),
+              ...(brief ? { brief } : {}),
+            })
+            .where(eq(q.t.workItem.id, itemId)),
+        );
+        expect(
+          await db.transaction((q) =>
+            applyWorkCommandSteps(q, { type: "cancel", itemId, source, requestedAt: 10 }, 12),
+          ),
+        ).toEqual({ applied: true });
+        const [said] = await listOutbox(db, itemId);
+        expect((said!.payload as { body: string }).body).toStartWith(text);
+      }
+    } finally {
+      await close();
+    }
+  });
+
   test("command transactions pause, cancel and take over on PGlite", async () => {
     const { db, close } = await open();
     try {
@@ -60,7 +108,7 @@ describePglite((open) => {
       });
       const paused = (await db.run((q) => getWorkItemSteps(q, "pause")))!;
       expect(paused.state).toBe("paused");
-      expect(await db.transaction((q) => pauseFromLinearSteps(q, paused, 11))).toEqual({
+      expect(await db.transaction((q) => pauseFromTrackerSteps(q, paused, 11))).toEqual({
         applied: true,
       });
       expect(

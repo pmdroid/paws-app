@@ -133,6 +133,13 @@ export function* workStartForKeySteps(
   return row ? startRecordOf(row) : null;
 }
 
+/* Why: The key of work that a person started again in Paws, from finished work. */
+export const FRESH_START_KEY = "session.start_fresh:";
+
+export function* startedFreshSteps(q: Q, itemId: string): Steps<boolean> {
+  return (yield* workStartSteps(q, itemId))?.idempotencyKey.startsWith(FRESH_START_KEY) === true;
+}
+
 export function* workStartsForKeyPrefixSteps(
   q: Q,
   workspaceId: string,

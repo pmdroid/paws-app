@@ -260,6 +260,7 @@ export default Object.entries(SCENARIOS).flatMap(([scenario, { full, ready }]) =
     };
     detail.session = {
       pawsOnly: false,
+      tracker: "Linear",
       mirrorQuestions: true,
       messageItemId: ITEM,
       questions: [],

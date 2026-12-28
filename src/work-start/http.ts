@@ -16,6 +16,7 @@ import {
   workspaceMemberNamesSteps,
   workStartForKeySteps,
   filedIssueOriginsSteps,
+  FRESH_START_KEY,
   ITEM_DEPENDENCY,
   workTemplateExistsSteps,
   workTemplatesForUserSteps,
@@ -172,7 +173,7 @@ function internalStartKey(key: string): boolean {
     key.startsWith("proposal:") ||
     key.startsWith("schedule:") ||
     key.startsWith("mcp:") ||
-    key.startsWith("session.start_fresh:")
+    key.startsWith(FRESH_START_KEY)
   );
 }
 

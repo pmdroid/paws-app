@@ -182,6 +182,11 @@ function* insertEventSteps(
   return true;
 }
 
+/* Why: Whether the source of this work can show its Paws session. */
+export function* itemMirroredSteps(q: Q, itemId: string): Steps<boolean> {
+  return (yield* mirroredItemSteps(q, { itemId })) !== null;
+}
+
 export function* emitSessionMirrorEventSteps(
   q: Q,
   event: {

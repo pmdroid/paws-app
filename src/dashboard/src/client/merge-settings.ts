@@ -72,19 +72,13 @@ function lanePreview(queue: readonly LaneItem[] | undefined): string {
 }
 
 function lanesSection(data: MergeSettingsView, queue: readonly LaneItem[] | undefined): string {
-  const parts = [
-    "Repository",
-    data.sessionDone ? "Linear project" : "Project",
-    "Person who delegated the issue",
-  ];
+  const parts = ["Repository", "Project", "Person who delegated the issue"];
   const parallel = data.parallel ?? 1;
   const counts = [...new Set([...PARALLEL, parallel])].sort((a, b) => a - b);
   return `<section id="merge-lanes">${settingsSection("Merge lanes")}${settingsRow(
     {
       label: "Each lane has its own",
-      hint:
-        "Pull requests in one lane merge in order. Lanes don't wait for each other." +
-        (data.sessionDone ? " GitHub issues do not use Linear project lanes." : ""),
+      hint: "Pull requests in one lane merge in order. Lanes don't wait for each other.",
     },
     `<div data-design-primitive><ul class="settings-options">${parts.map((part) => `<li>${part}</li>`).join("")}</ul></div><small class="ds-hint" id="merge-lanes-preview">${esc(lanePreview(queue))}</small>`,
   )}${settingsRow(
@@ -357,7 +351,7 @@ function checksSection({ ciFixAttempts, source, sessionDone }: MergeSettingsView
         hint:
           "When CI fails on a pull request, Paws sends the failing checks and their links back to the implementing agent. " +
           (sessionDone
-            ? "After the last attempt, Paws asks in the issue's Linear session."
+            ? "After the last attempt, Paws asks in the issue's session."
             : "After the last attempt, Paws asks what to do in the Paws session."),
       },
       `<div data-design-primitive><span>${ciFixAttempts}</span></div>${source ? `<div data-env-source="ciFixAttempts">${environmentHint(source.variable)}</div>` : ""}<p class="ds-hint"><code>limits.ci_fix_attempts</code> in a repository's <code>.agents/paws.yaml</code> overrides it.</p>`,
@@ -388,7 +382,7 @@ function sessionSection(data: MergeSettingsView, view: View): string {
       id: "merge-session-group",
       headingId: "merge-session-title",
       open: Boolean(view.error && settled && !validQuiet(quiet)),
-      label: "When Paws finishes the Linear session",
+      label: "When Paws finishes the issue's session",
       value:
         settled && Number.isFinite(quiet)
           ? `${choices.settled} for ${tally(quiet, "minute", "minutes")}`
@@ -396,7 +390,7 @@ function sessionSection(data: MergeSettingsView, view: View): string {
     },
     `<div id="merge-session">${settingsRow(
       { label: "Finish the session" },
-      `<div class="settings-options" role="radiogroup" aria-labelledby="merge-session-title" aria-describedby="merge-session-help">${radios.join("")}</div><small class="ds-hint" id="merge-session-help">Linear notifies you when the session finishes. Paws keeps fixing review comments and CI either way.</small>`,
+      `<div class="settings-options" role="radiogroup" aria-labelledby="merge-session-title" aria-describedby="merge-session-help">${radios.join("")}</div><small class="ds-hint" id="merge-session-help">The tracker notifies you when the session finishes. Paws keeps fixing review comments and CI either way.</small>`,
     )}${
       settled
         ? numberRow({

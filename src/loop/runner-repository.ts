@@ -48,7 +48,10 @@ export function* answerRunnerRepositorySteps(
   if (/^\s*stop\b/i.test(question.answer ?? "")) {
     yield* applyWorkCommandSteps(
       q,
-      { type: "cancel", itemId: item.id, source: "linear", requestedAt: now },
+      {
+        ...{ type: "cancel", itemId: item.id, requestedAt: now },
+        source: item.issue?.provider ?? "dashboard",
+      },
       now,
       undefined,
       {},

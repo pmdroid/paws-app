@@ -81,7 +81,7 @@ export async function closeClosedIssueTasks(
       const command: WorkCommand = {
         type: "cancel",
         itemId: row.id,
-        source: "linear",
+        source: closed.issue.source,
         requestedAt: now,
       };
       const result =

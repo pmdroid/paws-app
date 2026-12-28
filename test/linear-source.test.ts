@@ -9,6 +9,7 @@ import {
   beginImplementRun,
   applyWorkItemEvent,
   changeWorkspaceRevocation,
+  getWorkItem,
   getWorkItemSteps,
   standaloneWorkspaceSteps,
   applyWorkItemEventSteps,
@@ -38,6 +39,7 @@ import { wireSourceHost } from "./wire-sources";
 import { saveAndStartWork } from "../src/work-start";
 import { seed } from "./pglite-fixtures";
 import { askPg } from "./questions";
+import { checkSourceFreshStart, setState } from "./source-fresh-start";
 
 const NOW = Date.parse("2026-12-21T12:00:00.000Z");
 const CALLBACK = "https://paws.example/api/sources/linear/callback";
@@ -56,6 +58,7 @@ type FakeLinear = {
   revoked: string[];
   delegateId: string | null;
   delegationUnavailable: boolean;
+  closed: boolean;
   polledIssues: Record<string, unknown>[];
   issueSessions: Record<string, unknown>[];
   refused: Set<string>;
@@ -70,6 +73,7 @@ function fakeLinear(childTeamAccess?: string): FakeLinear {
     queries: [],
     delegateId: "app-user",
     delegationUnavailable: false,
+    closed: false,
     polledIssues: [],
     issueSessions: [],
     revoked: [],
@@ -141,7 +145,7 @@ function fakeLinear(childTeamAccess?: string): FakeLinear {
                 variables["id"] === "child" || linear.delegateId === null
                   ? null
                   : { id: linear.delegateId },
-              state: { type: "started" },
+              state: { type: linear.closed ? "completed" : "started" },
             },
           },
         });
@@ -1184,6 +1188,118 @@ describe("Linear source in the source host", () => {
       await store.close();
     }
   });
+
+  test("Start fresh begins again on a delegated issue and shows it in a new Linear session", async () => {
+    const store = await tempStore();
+    const linear = fakeLinear();
+    const wired = await wireLinear(store.db, linear);
+    const states = () => store.db.run((q) => q.all(q.orm.select().from(q.t.workItem)));
+    const opened = () =>
+      linear.queries.filter(({ query }) => query.includes("mutation AgentSessionCreateOnIssue"));
+    try {
+      await wired.connectAndLink();
+      await wired.delegate(1);
+      const { freshIssue } = wired.intake;
+      const { db, fresh, press } = await checkSourceFreshStart(store.db, {
+        ...{ name: "linear", label: "Linear", freshIssue },
+        principal: { workspaceId: "workspace", userId: "ada" },
+      });
+      await wired.sessionMirror.deliver();
+      expect(opened()).toEqual([]);
+      await beginImplementRun(db, fresh.id, Date.now());
+      await db.transaction((q) =>
+        recordSessionActivitySteps(q, {
+          ...{ sessionId: fresh.sessionId, itemId: fresh.id, kind: "thought" },
+          ...{ body: "Reading it again.", sourceKey: "post:again", now: Date.now() },
+        }),
+      );
+      await wired.sessionMirror.deliver();
+      await wired.sessionMirror.deliver();
+      expect(opened()).toHaveLength(1);
+      expect(JSON.stringify(opened()[0]!.variables)).toContain(
+        `https://paws.example.test/dashboard/issues/${fresh.id}`,
+      );
+      const posted = linear.queries.find(({ variables }) =>
+        JSON.stringify(variables).includes("Reading it again."),
+      );
+      expect(JSON.stringify(posted?.variables)).toContain('"replacement"');
+
+      // Invariant: Linear reports the session that Paws opened. That is no new start.
+      await wired.post(
+        delivery(
+          {
+            ...{ type: "AgentSessionEvent", action: "created", organizationId: "org" },
+            ...{ createdAt: new Date().toISOString(), webhookTimestamp: Date.now() },
+            agentSession: {
+              ...{ id: "replacement", creatorId: "linear-ada" },
+              issue: { id: "issue-1", identifier: "ENG-1" },
+              createdAt: new Date().toISOString(),
+            },
+          },
+          "delivery-replacement",
+        ),
+      );
+      expect(await states()).toHaveLength(2);
+
+      await setState(db, fresh.id, "cancelled");
+      linear.delegateId = null;
+      expect(await press(fresh.id, "undelegated")).toEqual({
+        status: 409,
+        error:
+          "The issue is gone from Linear, closed or no longer set up for Paws, so this work can't start fresh.",
+      });
+      linear.delegateId = "app-user";
+      linear.delegationUnavailable = true;
+      expect(await press(fresh.id, "unavailable")).toEqual({
+        status: 409,
+        error: "Paws could not read the issue in Linear. Try Start fresh again.",
+      });
+      linear.delegationUnavailable = false;
+      expect(await press(fresh.id, "again")).toEqual({ status: 200, error: null });
+    } finally {
+      await wired.host.stop();
+      await wired.intake.stop();
+      await wired.sessionMirror.stop();
+      await store.close();
+    }
+  }, 30000);
+
+  test("Start fresh needs no delegation for work that a person started from Paws", async () => {
+    const store = await tempStore();
+    const linear = fakeLinear();
+    linear.delegateId = null;
+    const wired = await wireLinear(store.db, linear);
+    try {
+      await wired.connectAndLink();
+      const start = await wired.linearSessionStarterFor("workspace");
+      await start!({ kind: "issue", id: "ENG-1" }, "https://paws.example/dashboard/");
+      await wired.intake.drain();
+      const { db, fresh, press } = await checkSourceFreshStart(store.db, {
+        ...{ name: "linear", label: "Linear", freshIssue: wired.intake.freshIssue },
+        principal: { workspaceId: "workspace", userId: "ada" },
+      });
+      await beginImplementRun(db, fresh.id, Date.now());
+      await wired.sessionMirror.deliver();
+      linear.polledIssues = [
+        {
+          ...{ id: "issue-1", identifier: "ENG-1", delegate: null },
+          updatedAt: new Date(Date.now() + 1000).toISOString(),
+          labels: { nodes: [], pageInfo: { hasNextPage: false } },
+        },
+      ];
+      await wired.intake.pollOnce("linear");
+      await wired.intake.drain();
+      expect((await getWorkItem(db, fresh.id))!.state).toBe("running");
+      await setState(db, fresh.id, "cancelled");
+      linear.closed = true;
+      expect((await press(fresh.id, "closed")).error).toStartWith("The issue is gone from Linear,");
+    } finally {
+      await wired.host.stop();
+      await wired.intake.stop();
+      await wired.sessionMirror.stop();
+      await store.close();
+    }
+  }, 30000);
 
   test.each(["mention", "polled mention", "dashboard first", "webhook first"])(
     "%s without delegation does not generate a withdrawal on catch-up",

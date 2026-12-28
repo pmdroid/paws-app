@@ -1,5 +1,6 @@
 import { githubIssuesDefinition, githubIssuesTracker } from "./plugin-sources";
 import { checkSourceFollowUps, sourceCases } from "./source-follow-ups";
+import { checkSourceFreshStart, setState } from "./source-fresh-start";
 import { followUpMember } from "./follow-up-member";
 import { test, expect } from "bun:test";
 import { generateKeyPairSync, createHmac } from "node:crypto";
@@ -24,6 +25,7 @@ import {
   recordConfirmedRemoteMerge,
   recordItemPullRequest,
   replaceSetting,
+  type Db,
 } from "../src/db";
 import { type IssueStartRequest } from "../src/issue-intake";
 import { startInstalledPlugins } from "../src/plugin-packages";
@@ -243,6 +245,96 @@ test("started and review labels preserve other labels, cancellation leaves the i
   expect(row.state).toBe("open");
   expect(row.labels).toEqual(issue.labels);
 });
+async function seedDemoMember(db: Db) {
+  const workspaceId = "w",
+    userId = "u";
+  await seed(
+    db,
+    (q) => q.orm.insert(q.t.workspace).values({ id: workspaceId, name: "Demo", createdAt: now }),
+    (q) =>
+      q.orm
+        .insert(q.t.workspaceUser)
+        .values({ id: userId, name: "Sam", githubId: 42, email: "sam@example.test" }),
+    (q) =>
+      q.orm.insert(q.t.workspaceMember).values({
+        workspaceId,
+        userId,
+        role: "admin",
+        active: 1,
+        source: "invite",
+        checkedAt: now,
+      }),
+    (q) =>
+      q.orm.insert(q.t.workspaceRepository).values({ workspaceId, repository, teamId: "team" }),
+    (q) =>
+      q.orm.insert(q.t.workspaceGithubConnection).values({
+        workspaceId,
+        installationId: "8",
+        secretId: "fake",
+        repositories: JSON.stringify([repository]),
+      }),
+  );
+}
+test("Start fresh begins again on an open issue that still has the start label", async () => {
+  const { db: store, close } = await tempStore();
+  const { row, access, options } = fake();
+  const { intake } = await wireSources(store, {
+    issueSources: [createFakeIssueSource()],
+    now: () => now,
+  });
+  try {
+    const principal = { workspaceId: "w", userId: "u" };
+    await seedDemoMember(store);
+    const { instance } = registerGitHubIssues(store, intake, tracker, {
+      ...{ workspaceId: "w", repository, repositoryId: 55, generation: 0 },
+      app: { appId: "9", installationId: "8", privateKeyPem: "" },
+      github: createGitHubIssueCalls({
+        tokenProvider: fakeTokens,
+        client: {
+          request: (input) => options.request({ ...input, method: input.method as "GET" }),
+        },
+      }),
+      webhookSecret: secret,
+      access: options.binding,
+    });
+    const request = delivery();
+    await intake.handleWebhook(
+      instance,
+      new Request("https://example.test/", {
+        ...{ method: "POST", body: request.body, headers: request.headers },
+      }),
+    );
+    await intake.drain();
+    const { freshIssue } = intake;
+    const { db, fresh, press } = await checkSourceFreshStart(store, {
+      ...{ name: "github-issues", label: tracker.label },
+      ...{ principal, freshIssue },
+    });
+    expect(tracker.label).toBe("GitHub Issues");
+    await setState(db, fresh.id, "cancelled");
+    const gone = {
+      status: 409,
+      error:
+        "The issue is gone from GitHub Issues, closed or no longer set up for Paws, so this work can't start fresh.",
+    };
+    row.state = "closed";
+    expect(await press(fresh.id, "closed")).toEqual(gone);
+    row.state = "open";
+    const labels = row.labels;
+    row.labels = [];
+    expect(await press(fresh.id, "label")).toEqual(gone);
+    row.labels = labels;
+    access.enabled = false;
+    expect((await press(fresh.id, "switched-off")).status).toBe(409);
+    access.enabled = true;
+    // Why: A repository connected again gets a new instance, and its issues stay the same.
+    await seed(db, (q) => q.orm.update(q.t.workItem).set({ issueInstance: "github-issues-7-55" }));
+    expect(await press(fresh.id, "reconnected")).toEqual({ status: 200, error: null });
+  } finally {
+    await intake.stop();
+    await close();
+  }
+}, 30000);
 test("a replay with a new delivery header starts once, with the bound repository and one session link", async () => {
   const { db, close } = await tempStore();
   const { options, comments, grant, row } = fake();
@@ -262,32 +354,7 @@ test("a replay with a new delivery header starts once, with the bound repository
   try {
     const workspaceId = "w",
       userId = "u";
-    await seed(
-      db,
-      (q) => q.orm.insert(q.t.workspace).values({ id: workspaceId, name: "Demo", createdAt: now }),
-      (q) =>
-        q.orm
-          .insert(q.t.workspaceUser)
-          .values({ id: userId, name: "Sam", githubId: 42, email: "sam@example.test" }),
-      (q) =>
-        q.orm.insert(q.t.workspaceMember).values({
-          workspaceId,
-          userId,
-          role: "admin",
-          active: 1,
-          source: "invite",
-          checkedAt: now,
-        }),
-      (q) =>
-        q.orm.insert(q.t.workspaceRepository).values({ workspaceId, repository, teamId: "team" }),
-      (q) =>
-        q.orm.insert(q.t.workspaceGithubConnection).values({
-          workspaceId,
-          installationId: "8",
-          secretId: "fake",
-          repositories: JSON.stringify([repository]),
-        }),
-    );
+    await seedDemoMember(db);
     const { instance, provider } = registerGitHubIssues(db, intake, tracker, {
       workspaceId,
       repository,

@@ -30,6 +30,7 @@ import {
   resolveMcpStartRequestSteps,
   workStartForKeySteps,
   workStartSteps,
+  trackerLabel,
   WorkStartKeyTakenError,
   issuesClosedSinceSteps,
   listItemBlockerNodesSteps,
@@ -143,11 +144,17 @@ function* repositoryCheckSteps(
 
 export function workBrief(
   itemId: string,
-  input: Pick<SaveWorkInput, "title" | "brief" | "acceptanceCriteria" | "source" | "closingLine">,
+  input: Pick<
+    SaveWorkInput,
+    "title" | "brief" | "acceptanceCriteria" | "source" | "closingLine"
+  > & {
+    sourceName?: string | null;
+  },
 ): WorkBrief {
   return {
     issue: {
       source: input.source?.provider ?? null,
+      ...(input.sourceName ? { sourceName: input.sourceName } : {}),
       issueId: input.source?.externalId ?? itemId,
       identifier: input.source?.key ?? itemId,
       title: input.title.trim(),
@@ -203,7 +210,10 @@ export function* saveWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveWorkResult
     workspaceId: input.actor.workspaceId,
     idempotencyKey: input.idempotencyKey,
     title: input.title.trim(),
-    brief: workBrief(itemId, input),
+    brief: workBrief(itemId, {
+      ...input,
+      sourceName: trackerLabel(q, { issue: input.source ?? null }),
+    }),
     repository: checked.binding ? repositoryIdOf(checked.binding) : null,
     issue: input.source ?? null,
     issueInstance: input.sourceInstance ?? null,
@@ -448,6 +458,7 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
         ? input.proposedPriority
         : (saved.item.proposedPriority ?? null),
     source: saved.item.issue,
+    sourceName: trackerLabel(q, saved.item),
     ...(saved.item.brief?.closingLine ? { closingLine: saved.item.brief.closingLine } : {}),
     idempotencyKey: saved.start.idempotencyKey,
     actor: input.actor,
