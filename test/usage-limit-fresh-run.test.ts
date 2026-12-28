@@ -1,4 +1,4 @@
-import { writeAgentSettings } from "./fixture-agent-defaults";
+import { useFixtureAgents } from "./fixture-agents";
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { eq } from "drizzle-orm";
@@ -133,7 +133,7 @@ const thoughts = async (db: Db) =>
 
 test("a frozen Codex run in a 3-day cooldown starts a fresh Claude run, ends the old one and says so once", async () => {
   const f = await fixture();
-  await writeAgentSettings(f.root, { defaults: claude });
+  useFixtureAgents(f.root, claude);
   expect(await f.internals.leaveCoolingAgent(await f.item(), f.job, f.pause(72 * HOUR))).toBe(true);
   const resume = (await listJobs(f.db)).find(
     (job) => job.queue === JOB_KIND.resume && job.status === "pending",
@@ -163,7 +163,7 @@ test("a plugin agent's cooldown is named by its label in the hold and in the swi
     { blockers: ["Sample agent usage limit reached until Sun 13 Dec 04:00 UTC"] },
   ]);
   const f = await fixture(frozen, agent, labels);
-  await writeAgentSettings(f.root, { defaults: claude });
+  useFixtureAgents(f.root, claude);
   expect(await f.internals.leaveCoolingAgent(await f.item(), f.job, f.pause(72 * HOUR))).toBe(true);
   const resume = (await listJobs(f.db)).find(
     ({ queue, payload }) =>
@@ -178,7 +178,7 @@ test("a plugin agent's cooldown is named by its label in the hold and in the swi
 
 test("a cooldown that ends within the hour keeps the run and holds the item with the reset time", async () => {
   const f = await fixture();
-  await writeAgentSettings(f.root, { defaults: claude });
+  useFixtureAgents(f.root, claude);
   expect(await f.internals.leaveCoolingAgent(await f.item(), f.job, f.pause(30 * 60_000))).toBe(
     false,
   );
@@ -194,7 +194,7 @@ test("a cooldown that ends within the hour keeps the run and holds the item with
 
 test("with only Codex in the settings the item waits on its run with a usage-limit hold", async () => {
   const f = await fixture();
-  await writeAgentSettings(f.root, { defaults: codex });
+  useFixtureAgents(f.root, codex);
   expect(await f.internals.leaveCoolingAgent(await f.item(), f.job, f.pause(72 * HOUR))).toBe(
     false,
   );
@@ -212,30 +212,9 @@ test("with only Codex in the settings the item waits on its run with a usage-lim
 test("an offline runner in the refusals doesn't start a fresh run", async () => {
   expect(quotaOnlyRefusal(["quota_cooldown", "offline"])).toBe(false);
   const f = await fixture();
-  await writeAgentSettings(f.root, { defaults: claude });
+  useFixtureAgents(f.root, claude);
   expect(
     await f.internals.leaveCoolingAgent(await f.item(), f.job, f.pause(72 * HOUR, false)),
   ).toBe(false);
   expect((await listRuns(f.db)).map((run) => run.id)).toEqual([f.run.id]);
-});
-
-test("a cooling reviewer during Closeout is re-resolved while the implementer and its session stay", async () => {
-  const f = await fixture({ implementer: claude.implementer, reviewer: codex.reviewer });
-  await writeAgentSettings(f.root, { defaults: claude });
-  const until = f.clock.now() + 72 * HOUR;
-  expect(await f.internals.replaceCoolingReviewer(await f.item(), f.run.id, "codex", until)).toBe(
-    true,
-  );
-  expect(await f.internals.readProfileSnapshot(f.run.id)).toMatchObject({
-    profiles: claude,
-    candidate: { session: "kept", model: "opus", provider: "anthropic" },
-  });
-  expect((await f.item()).currentRunId).toBe(f.run.id);
-  expect(await thoughts(f.db)).toEqual([
-    "Codex usage limit reached until Sun 13 Dec 04:00 UTC; continuing with Claude sonnet.",
-  ]);
-  await writeAgentSettings(f.root, { defaults: codex });
-  expect(await f.internals.replaceCoolingReviewer(await f.item(), f.run.id, "codex", until)).toBe(
-    false,
-  );
 });

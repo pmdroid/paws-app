@@ -7,15 +7,14 @@ import {
   setCurrentRunSteps,
   postgresDb,
   setWorkspacePluginSwitchSteps,
-  workspaceAgentChoiceSteps,
   workspacePluginSwitchesSteps,
-  chooseWorkspaceAgentSteps,
 } from "../src/db";
 import { itemAgentSteps, itemPluginProfilesWaitSteps } from "../src/loop/workspace-agent";
 import { itemRunnersSteps } from "../src/loop/issue-vm-placement";
 import { queueWaitingFor } from "../src/loop/queue-waiting-for";
-import { loadSettings, useMemorySettings } from "../src/config";
+import { loadSettings } from "../src/config";
 import { tempHome } from "./helpers";
+import { useFixtureAgents } from "./fixture-agents";
 import { repositoryProfileSteps } from "../src/runner-models";
 import { tempStore } from "./pglite";
 import { workspaceWithRunners, NOW } from "./runner-slot-fixture";
@@ -25,8 +24,7 @@ test("the workspace can turn an agent off without losing existing work or accoun
   try {
     const { workspace, userId, queue } = await workspaceWithRunners(db);
     const who = { workspaceId: workspace.id, userId };
-    const agents = [{ id: "opencode", label: "OpenCode", version: "1.0.0" }];
-    const registry = () => agents;
+    const registry = () => [{ id: "opencode", label: "OpenCode", version: "1.0.0" }];
     const store = postgresDb(db.orm, undefined, undefined, undefined, registry);
     const input = { ...who, ownerUserId: userId, agent: "opencode", label: "Old", now: NOW };
     const existing = await createAgentAccount(store, input);
@@ -35,14 +33,7 @@ test("the workspace can turn an agent off without losing existing work or accoun
       store.transaction((q) =>
         setWorkspacePluginSwitchSteps(q, who, { id, enabled, expectedRevision }, NOW),
       );
-    const choice = () => store.run((q) => workspaceAgentChoiceSteps(q, workspace.id));
-    expect((await choice()).selected?.agent).toBe("opencode");
     expect(await toggle(false, 0)).toMatchObject({ status: 200 });
-    expect(await choice()).toMatchObject({
-      agents: [],
-      selected: null,
-      reason: "Add a coding agent",
-    });
     await expect(createAgentAccount(store, { ...input, label: "New" })).rejects.toThrow(
       "off for this workspace",
     );
@@ -53,20 +44,16 @@ test("the workspace can turn an agent off without losing existing work or accoun
       off: [],
     });
     expect(await toggle(true, 1)).toMatchObject({ status: 200 });
-    const current = await choice();
-    expect(
-      await store.transaction((q) =>
-        chooseWorkspaceAgentSteps(q, who, { agent: "opencode", revision: current.revision }, NOW),
-      ),
-    ).toBe(200);
     await queue("waiting");
-    expect(await store.transaction((q) => itemAgentSteps(q, "waiting"))).toMatchObject({
-      profile: { agent: "opencode" },
-    });
-    expect(await toggle(false, 2)).toMatchObject({
-      status: 409,
-      error: expect.stringContaining("Workspace › Agents"),
-    });
+    const profiles = {
+      implementer: { agent: "opencode" as const, model: null },
+      reviewer: { agent: "opencode" as const, model: "other" },
+    };
+    const wait = async (itemId: string) => {
+      await store.transaction((q) => itemAgentSteps(q, itemId));
+      return store.run((q) => itemPluginProfilesWaitSteps(q, itemId, profiles));
+    };
+    expect(await wait("waiting")).toBeNull();
     expect(
       await store.transaction((q) =>
         setWorkspacePluginSwitchSteps(
@@ -77,21 +64,12 @@ test("the workspace can turn an agent off without losing existing work or accoun
         ),
       ),
     ).toMatchObject({ status: 403 });
-    agents.push({ id: "codex", label: "Codex", version: "1.0.0" });
-    const changed = await choice();
-    expect(
-      await store.transaction((q) =>
-        chooseWorkspaceAgentSteps(q, who, { agent: "codex", revision: changed.revision }, NOW),
-      ),
-    ).toBe(200);
     expect(await toggle(false, 2)).toMatchObject({ status: 200 });
-    expect(await store.transaction((q) => itemAgentSteps(q, "waiting"))).toMatchObject({
-      profile: { agent: "opencode" },
-    });
+    expect(await wait("waiting")).toBeNull();
     await queue("new");
-    expect(await store.transaction((q) => itemAgentSteps(q, "new"))).toMatchObject({
-      profile: { agent: "codex" },
-    });
+    expect(await wait("new")).toBe(
+      "opencode is off for this workspace. Turn this plugin on, or name another implementer in paws.yaml.",
+    );
   } finally {
     await close();
   }
@@ -116,9 +94,18 @@ test("first work selection and switching the last agent off share a fence", asyn
         ),
       ),
     ]);
-    expect(Number(selection?.profile !== null) + Number(switched.status === 200)).toBe(1);
-    if (switched.status === 200) expect(selection).toMatchObject({ reason: "Add a coding agent" });
-    else expect(selection).toMatchObject({ profile: { agent: "opencode" } });
+    expect(selection).toEqual({ reason: null });
+    expect(switched).toMatchObject({ status: 200 });
+    const profile = { agent: "opencode" as const, model: null };
+    const waits = () =>
+      store.run((q) =>
+        itemPluginProfilesWaitSteps(q, "racing", { implementer: profile, reviewer: profile }),
+      );
+    // Why: Either may come first. Work that looked first keeps the agent, and later work waits.
+    expect([
+      null,
+      "opencode is off for this workspace. Turn this plugin on, or name another implementer in paws.yaml.",
+    ]).toContain(await waits());
   } finally {
     await close();
   }
@@ -138,12 +125,6 @@ test("new work holds for disabled reviewers and repo profiles while a previous p
       implementer: { agent: "opencode" as const, model: null },
       reviewer: { agent: "codex" as const, model: null },
     };
-    const current = await store.run((q) => workspaceAgentChoiceSteps(q, workspace.id));
-    expect(
-      await store.transaction((q) =>
-        chooseWorkspaceAgentSteps(q, who, { agent: "opencode", revision: current.revision }, NOW),
-      ),
-    ).toBe(200);
     await queue("older");
     await store.transaction((q) => itemAgentSteps(q, "older"));
     const switchCodex = (enabled: boolean, expectedRevision: number) =>
@@ -160,7 +141,7 @@ test("new work holds for disabled reviewers and repo profiles while a previous p
     await queue("newer");
     await store.transaction((q) => itemAgentSteps(q, "newer"));
     expect(await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile))).toContain(
-      "Choose an enabled reviewer",
+      "name another reviewer in paws.yaml",
     );
     expect(
       await store.run((q) =>
@@ -168,7 +149,7 @@ test("new work holds for disabled reviewers and repo profiles while a previous p
       ),
     ).toBe("this agent is off for this workspace");
     const home = tempHome();
-    useMemorySettings(home);
+    useFixtureAgents(home);
     const refusedRunner = () => {
       throw new Error("Runner placement must not run");
     };
@@ -177,7 +158,7 @@ test("new work holds for disabled reviewers and repo profiles while a previous p
         {
           now: () => NOW,
           repositoryAdmissions: new Map(),
-          admissionProfilesSteps: function* (tx, item, _, onBlocked) {
+          admissionProfilesSteps: function* (tx, item, onBlocked) {
             const detail = yield* itemPluginProfilesWaitSteps(tx, item.id, profile);
             if (detail) {
               onBlocked?.(detail);
@@ -193,12 +174,14 @@ test("new work holds for disabled reviewers and repo profiles while a previous p
         new Map(),
       ),
     );
-    expect(queueWaitingFor(outcome, false, "").text).toContain("Choose an enabled reviewer");
+    expect(queueWaitingFor(outcome, false, "").text).toContain(
+      "name another reviewer in paws.yaml",
+    );
     await saveTaskMode(store, "newer", "answer");
     expect(await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile))).toBeNull();
     expect(
       await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile, true)),
-    ).toContain("Choose an enabled reviewer");
+    ).toContain("name another reviewer in paws.yaml");
     for (const mode of ["plan", "artifact"] as const) {
       await queue(mode);
       await saveTaskMode(store, mode, mode);
@@ -218,7 +201,7 @@ test("new work holds for disabled reviewers and repo profiles while a previous p
       ),
     );
     expect(await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile))).toContain(
-      "Choose an enabled reviewer",
+      "name another reviewer in paws.yaml",
     );
 
     expect(await switchCodex(true, 1)).toMatchObject({ status: 200 });

@@ -256,7 +256,9 @@ test("a reviewer that isn't installed asks before the work starts and names it",
   expect(result.implemented, result.detail).toBe(false);
   expect(result.preparations).toEqual([]);
   expect(result.questions, result.detail).toHaveLength(1);
-  expect(result.questions[0]).toContain("the reviewer is set to Codex");
+  expect(result.questions[0]).toContain(
+    "names Codex as the reviewer, and that agent isn't installed",
+  );
   expect(result.questions[0]).toContain("choose Retry");
 }, 90_000);
 

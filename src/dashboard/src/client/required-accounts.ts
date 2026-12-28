@@ -51,7 +51,7 @@ function readiness(view: View, agents: Agents, page: number) {
   const count = view.members.length;
   return (
     settingsSection("Member readiness") +
-    `<p class="ds-hint">${saved.length ? "Based on saved requirements." : "Requirements are off. This table shows the agents selected for writing and reviewing work."}</p>` +
+    `<p class="ds-hint">${saved.length ? "Based on saved requirements." : "Requirements are off. This table shows the agents that your work can use."}</p>` +
     table +
     (count <= 50
       ? ""
@@ -111,7 +111,7 @@ export function createRequiredAccounts() {
         }
       }
       function paint(view: View, agents: Agents, saved: boolean) {
-        const offered = (agents ?? []).filter((agent) => agent.supports.presets);
+        const offered = (agents ?? []).filter((agent) => agent.supports.accountRules);
         // Invariant: A saved requirement keeps its row when its agent was removed, so saving never drops it.
         const ids = new Set([...offered.map(({ id }) => id), ...Object.keys(view.requirements)]);
         const note = !agents
@@ -134,7 +134,7 @@ export function createRequiredAccounts() {
               label: installedName(agents, agent),
               controlId: id,
               hint: view.suggested.includes(agent)
-                ? "Suggested by your agent settings."
+                ? "Suggested, because your work can use this agent."
                 : undefined,
             },
             `<select id="${esc(id)}" name="${esc(agent)}">${options}</select>`,

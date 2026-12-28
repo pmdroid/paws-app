@@ -944,7 +944,7 @@ function paint(): void {
   );
   const access = document.querySelector<HTMLElement>("#workspace-access");
   if (access && access.dataset.loaded === "true")
-    access.hidden = shownPage === null || ["agents", "merging", "limits"].includes(shownPage);
+    access.hidden = shownPage === null || ["merging", "limits"].includes(shownPage);
   showWorkspaceSettingsPage(shownPage);
   document.title = view.title;
   setHtml("#top", view.top);

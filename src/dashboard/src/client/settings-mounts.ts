@@ -1,7 +1,6 @@
 import { createWorkspaceRelated } from "./workspace-related";
 import { createAgentAccountSettings } from "./agent-account-settings";
 import { mountHelpers } from "./helper-settings";
-import { createAgentSettings } from "./agent-settings";
 import { createBriefSettings } from "./brief-settings";
 import { createDebugSettings } from "./debug-settings";
 import { createDoctorChecks } from "./doctor-checks";
@@ -31,7 +30,6 @@ import { createLimitSettings } from "./limit-settings";
 import { createWebhookSettings } from "./webhook-settings";
 
 export function createSettingsMounts(paint: () => void) {
-  const settings = createAgentSettings(paint);
   const webhooks = createWebhookSettings();
   const skillSettings = createSkillSettings();
   const mergeSettings = createMergeSettings(paint);
@@ -48,7 +46,7 @@ export function createSettingsMounts(paint: () => void) {
   const issueSources = createIssueSources();
   const doctorChecks = createDoctorChecks();
   const itemLimitSettings = createItemLimitSettings();
-  const limitSettings = createLimitSettings(() => settings.stale());
+  const limitSettings = createLimitSettings();
   const pluginVms = createRunnerVmKeys();
   const experimentalSettings = createExperimentalSettings();
   const notebooks = createNotebooks();
@@ -66,8 +64,6 @@ export function createSettingsMounts(paint: () => void) {
       webhooks.mount(document.querySelector<HTMLElement>("#webhook-settings"), engine);
       const overviewRoot = document.querySelector<HTMLElement>("#settings-overview");
       if (overviewRoot) overview.mount(overviewRoot, engine);
-      const settingsRoot = document.querySelector<HTMLElement>("#agent-settings");
-      if (settingsRoot) settings.mount(settingsRoot, engine);
       const helpers = document.querySelector<HTMLElement>("#helper-settings");
       if (helpers) mountHelpers(helpers, engine);
       const skillsRoot = document.querySelector<HTMLElement>("#skill-settings");

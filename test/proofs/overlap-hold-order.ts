@@ -1,3 +1,4 @@
+import { agentsYaml } from "../fixture-agents";
 import { basename, dirname } from "node:path";
 import { readAlerts } from "../../src/alerts";
 import * as store from "../../src/db";
@@ -8,6 +9,7 @@ import { insertSavedWork } from "../saved-work-item";
 import type { Proof } from "./harness";
 
 const repository = createFakeRepositoryConfigReader();
+repository.files.set("o/r", agentsYaml());
 
 export default {
   covers: ["src/scheduler/scheduler.ts", "src/db/item-hold.ts"],
@@ -51,7 +53,7 @@ export default {
         warnings[0].severity === "warning",
       warnings,
     );
-    repository.files.set("o/r", "version: 1\nmerge:\n  parallel_files: [a.ts]\n");
+    repository.files.set("o/r", `${agentsYaml()}merge:\n  parallel_files: [a.ts]\n`);
     await proof.dispatch();
     const remaining = await store.listItemHolds(db);
     proof.expect(

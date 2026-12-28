@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, type SQL } from "drizzle-orm";
 import { type Q, type Steps } from "./db";
 import { jsonText } from "./json-text";
 
@@ -130,9 +130,14 @@ export function* itemQuestionStatusSteps(q: Q, itemId: string, reason: string) {
   );
 }
 
-export function* answeredItemQuestionSteps(q: Q, itemId: string, reason: string) {
+export function* answeredItemQuestionSteps(q: Q, itemId: string, reason: string, since = 0) {
   const { question: x } = q.t;
-  const answered = and(eq(x.itemId, itemId), eq(x.reason, reason), eq(x.status, "answered"));
+  const answered = and(
+    eq(x.itemId, itemId),
+    eq(x.reason, reason),
+    eq(x.status, "answered"),
+    gte(x.answeredAt, since),
+  );
   const row = yield* q.one(
     q.orm
       .select({ answer: x.answer, options: jsonText(x.options) })

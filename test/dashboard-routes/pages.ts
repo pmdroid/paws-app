@@ -3,7 +3,7 @@ import { settingsPage, spa, type RouteEntry } from "./entry";
 const USER_SETTINGS_PAGE_IDS = ["account", "agent-accounts"];
 
 const WORKSPACE_PAGE_IDS = [
-  "agents",
+  "helpers",
   "merging",
   "storage",
   "limits",

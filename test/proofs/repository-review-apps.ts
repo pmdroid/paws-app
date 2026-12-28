@@ -1,3 +1,4 @@
+import { agentsYaml } from "../fixture-agents";
 import { JOB_KIND } from "../../src/core";
 import { listJobs } from "../../src/db";
 import { acceptGitHubDelivery } from "../../src/loop";
@@ -13,7 +14,7 @@ export default {
   mergeQueue: true,
   config: "[merge]\ncomment_quiet_seconds = 0\ncomment_max_wait_seconds = 0\n",
   readRepositoryConfig: async () =>
-    parseRepositoryConfig("version: 1\nmerge:\n  review_apps: [Acme-Review]\n"),
+    parseRepositoryConfig(`${agentsYaml()}merge:\n  review_apps: [Acme-Review]\n`),
   async run(proof) {
     const fake = proof.github.client.request.bind(proof.github.client);
     proof.github.client.request = (request) => {

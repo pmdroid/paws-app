@@ -1,4 +1,4 @@
-import type { PawsConfigFile } from "./file";
+import { saveSettingsSection, type PawsConfigFile } from "./file";
 
 export const DEFAULT_QUEUE_START_TIMEOUT_HOURS = 24;
 export const MAX_QUEUE_START_TIMEOUT_HOURS = 720;
@@ -61,4 +61,8 @@ export function queueSection(settings: Partial<QueueSettings>): Record<string, n
       : { max_running_per_owner: settings.maxRunningPerOwner }),
   };
   return Object.keys(section).length ? section : undefined;
+}
+
+export function writeQueueSettings(home: string, settings: QueueSettings): Promise<void> {
+  return saveSettingsSection(home, "queue", queueSection(settings));
 }

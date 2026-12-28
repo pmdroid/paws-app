@@ -38,12 +38,12 @@ function signedInMarkup(account: SignedInAccount): string {
       .toUpperCase(),
   )}</span><span class="adm-copy"><b>${esc(name)}</b><small>${esc(account.user?.email ?? "")}</small></span></div>
  <div class="adm-row">${icon(ShieldCheck)}<span class="adm-copy"><b>Workspace role</b><small>${esc(account.workspace)}</small></span>${esc(role)}</div></section>
- <section><h2>Agents</h2>${link("agent-accounts", "Agent accounts", "Manage sign-ins and credentials")}${link("agents", "Workspace defaults", "Implementer and reviewer")}</section>
+ <section><h2>Agents</h2>${link("agent-accounts", "Agent accounts", "Manage sign-ins and credentials")}</section>
  ${
    account.role === "admin"
      ? ""
      : `<section><h2>Workspace</h2>${ownSettingsPages()
-         .filter((p) => isWorkspacePage(p.id) && p.id !== "agents")
+         .filter((p) => isWorkspacePage(p.id))
          .map((p) => link(p.id, p.name))
          .join("")}</section>`
  }

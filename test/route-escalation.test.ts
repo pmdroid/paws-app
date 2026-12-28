@@ -1,35 +1,28 @@
 import { expect, test } from "bun:test";
 import type { AgentProfile } from "../src/config";
 import { syncSteps } from "../src/db";
+import { agentsYaml } from "./fixture-agents";
 import { parseRepositoryConfig } from "../src/repository-config";
 import { reviewsFailedTwice, routeEscalationOptions } from "../src/loop/route-escalation";
 import { CHANGED_LINE_P1, runCiFix } from "./loop-e2e-support";
 
-const settings = {
-  defaults: {
-    implementer: { agent: "claude", model: null },
-    reviewer: { agent: "codex", model: "test-codex-model" },
-  },
-  presets: {
-    small: {
-      implementer: { agent: "claude", model: "test-claude-model" },
-      reviewer: { agent: "codex", model: "test-codex-model" },
-    },
-  },
-} as const;
+const reviewer: AgentProfile = { agent: "codex", model: "test-codex-model" };
+const implementer: AgentProfile = { agent: "claude", model: null };
+const presets = {
+  small: { implementer: { agent: "claude", model: "test-claude-model" }, reviewer },
+};
 
 function routed(answer?: string, rounds = 2, routing = true) {
   return runCiFix({
     failRounds: 0,
-    agentSettings: settings,
     ...(answer === undefined ? {} : { answer }),
     estimate: { paths: ["ok.txt"], files: 1, lines: 1, confident: true },
     profiles: {
       readRepositoryConfig: async () =>
         parseRepositoryConfig(
           routing
-            ? `version: 1\nagents:\n  routing:\n    - { name: text, preset: small, paths: ["*.txt"], max_files: 2, max_lines: 40 }\n`
-            : "version: 1\n",
+            ? `${agentsYaml({ implementer, reviewer }, presets)}  routing:\n    - { name: text, preset: small, paths: ["*.txt"], max_files: 2, max_lines: 40 }\n`
+            : agentsYaml({ implementer, reviewer }),
         ),
       repositoryProfile: (_q, _id, _role, profile) => syncSteps(() => profile as AgentProfile),
     },
@@ -63,7 +56,7 @@ test("Restart starts a fresh run on the default implementer with the findings", 
     routeDisabled: "escalated",
     route: { none: "route text disabled: a person chose the default implementer" },
     routeExceeded: { implementer: { agent: "claude", model: null } },
-    sources: { implementer: "workspace" },
+    sources: { implementer: "repository" },
   });
 }, 120_000);
 
@@ -102,7 +95,7 @@ test("only a live matched route with no earlier answer qualifies", () => {
     { ...live, routeDisabled: "scope_exceeded" },
     { ...live, routeEscalation: "kept" },
     { ...live, routeEscalation: "asked" },
-    { ...live, sources: { implementer: "workspace" } },
+    { ...live, sources: { implementer: "repository" } },
     { ...live, route: { none: "no rule matched" } },
     null,
   ])

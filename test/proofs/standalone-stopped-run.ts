@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import type { FakeStep } from "../../src/acp/testing/script";
 import { getItemCandidateSteps, getWorkItemSteps, latestItemIssueVmSteps } from "../../src/db";
+import { agentsYaml, CLAUDE_ONLY } from "../fixture-agents";
 import { folderState, gitIn, ownersFolder } from "../local-folder";
 import { refuseNetwork } from "./fixtures/refused-network";
 import {
@@ -50,16 +51,13 @@ export default {
     const closers: (() => Promise<unknown>)[] = [];
     try {
       const folder = await ownersFolder(join(process.env.PAWS_VERIFY_ROOT!, "owner", "widgets"), {
-        ".agents/paws.yaml": "version: 1\n",
+        ".agents/paws.yaml": agentsYaml(CLAUDE_ONLY),
         ".agents/closeout.yaml": POLICY,
       });
       const before = folderState(folder.path);
       const home = await homeWithClaude(root);
       const paws = await openPaws({
         ...machineEnv(root, home, network.path),
-        // Why: The owner signs in one agent, which then also reviews.
-        PAWS_DEFAULT_REVIEWER_AGENT: "claude",
-        PAWS_DEFAULT_REVIEWER_MODEL: "claude-sonnet-5-6",
       });
       closers.push(paws.paws.stop);
       const { store } = paws.paws;
