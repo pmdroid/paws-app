@@ -85,6 +85,10 @@ async function main(argv: readonly string[]): Promise<number> {
 
 // Why: Paws bundles this file through `runner.ts`, and its binary can't start with a top-level `await` in it.
 if (import.meta.main)
-  void main(process.argv.slice(2)).then((code) => {
-    process.exit(code);
-  });
+  main(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (error: unknown) => {
+      console.error(error);
+      process.exit(1);
+    },
+  );
