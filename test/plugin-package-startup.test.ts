@@ -12,12 +12,15 @@ import {
 import { startPaws } from "../src/index";
 import { groupPluginChecks, runningPlugins } from "../src/doctor";
 import {
+  createFakeNpmRegistry,
+  createPluginPackages,
   takeOwnAgents,
   missingStage,
   pluginSetup,
   pluginsNeedRestart,
   pluginState,
   runPluginCli,
+  shownPlugins,
   startInstalledPlugins,
 } from "../src/plugin-packages";
 
@@ -86,6 +89,8 @@ async function store(
     kind?: string;
     apiVersion?: number;
     needs?: string[];
+    label?: string;
+    settings?: unknown;
   } = {},
   installedAt = NOW,
   stored = code,
@@ -164,6 +169,62 @@ test("a plugin that was installed or removed since the start asks for a restart,
   expect(pluginsNeedRestart(updated, await stored())).toBe(false);
   await db.run((q) => deletePluginPackageSteps(q, NAME));
   expect(pluginsNeedRestart(updated, await stored())).toBe(true);
+});
+
+const folderSetting = {
+  schemaVersion: 1,
+  scope: "workspace",
+  schema: {
+    type: "object",
+    properties: { folder: { type: "string", title: "Folder" } },
+    additionalProperties: false,
+  },
+  defaults: { folder: "costs" },
+  repoOverrideKeys: [],
+  secrets: [],
+};
+
+test("every installed plugin is listed once with its state, also when it doesn't run", async () => {
+  const { db, start } = await fixture();
+  const add = (name: string, code: string, change = {}, at = NOW) =>
+    store(db, code, { package: name, id: name, label: name.toUpperCase(), ...change }, at);
+  await add("good", tracker("1.0.0", "", "good"));
+  await add("updated", tracker("1.0.0", "", "updated"));
+  await add("updated", tracker("1.1.0", "throw 0;", "updated"), { version: "1.1.0" }, NOW + 1);
+  await add("broken", "throw new Error('broken');", { kind: "exporter", settings: folderSetting });
+  await add("odd", "throw new Error('broken');", {
+    settings: { ...folderSetting, defaults: { folder: 5 } },
+  });
+  await add("leaving", tracker("1.0.0", "", "leaving"));
+  const installed = await start();
+  await add("late", tracker("1.0.0", "", "late"), {}, NOW + 2);
+  await db.run((q) => deletePluginPackageSteps(q, "leaving"));
+  const { list } = createPluginPackages({
+    store: db,
+    registry: createFakeNpmRegistry().registry,
+  });
+  const shown = shownPlugins(installed, await list());
+  const rows = shown.plugins.map(({ id, version, state, runningVersion }) =>
+    [id, version, state, runningVersion].join(" "),
+  );
+  expect(rows.toSorted()).toEqual([
+    "exporter:broken 1.0.0 failed ",
+    "issue-provider:good 1.0.0 running 1.0.0",
+    "issue-provider:late 1.0.0 waiting_for_restart ",
+    "issue-provider:odd 1.0.0 failed ",
+    "issue-provider:updated 1.1.0 failed 1.0.0",
+  ]);
+  expect(shown.removed).toEqual(["issue-provider:leaving"]);
+  const named = (name: string) => shown.plugins.find((plugin) => plugin.package === name)!;
+  expect(named("broken")).toMatchObject({
+    label: "BROKEN",
+    problem: "The plugin failed to start.",
+    definition: { settings: folderSetting },
+  });
+  // Why: A form that doesn't fit its own defaults is left out, and the plugin still shows.
+  expect(named("odd").definition.settings).toBeUndefined();
+  const off = shownPlugins(await start({ off: true }), await list());
+  expect(new Set(off.plugins.map(({ state }) => state))).toEqual(new Set(["off"]));
 });
 
 test("when a new version fails, the version before it runs and stays stored", async () => {
@@ -448,6 +509,67 @@ test("Paws starts with an installed agent package", async () => {
   } finally {
     await paws.stop();
   }
+});
+
+test("a plugin that doesn't run keeps its page: its reason, its values and its log", async () => {
+  const home = await migratedHome();
+  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  await withHomeStore(home, (db) =>
+    store(db, "throw new Error('broken');", {
+      package: "@acme/paws-files",
+      kind: "exporter",
+      id: "files",
+      label: "Files",
+      settings: folderSetting,
+    }),
+  );
+  const visit = async (extra: Record<string, string>, next: string) => {
+    const paws = await startPaws({ ...localEnv(home), ...extra });
+    try {
+      const { request } = await openLocalPaws(paws.server);
+      const path = "/api/settings/plugins";
+      const read = async () => {
+        const { entries } = (await (await request(path)).json()) as {
+          entries: { id: string; revision: number }[];
+        };
+        return entries.find(({ id }) => id === "exporter:files")!;
+      };
+      const entry = await read();
+      const saved = await request(path, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          id: entry.id,
+          expectedRevision: entry.revision,
+          values: { folder: next },
+        }),
+      });
+      expect(saved.status).toBe(200);
+      const { log } = (await (await request(`${path}?log=exporter:files`)).json()) as {
+        log: { action: string }[];
+      };
+      return { entry, after: await read(), changes: log.length };
+    } finally {
+      await paws.stop();
+    }
+  };
+  const failed = await visit({}, "reports");
+  expect(failed.entry).toMatchObject({
+    label: "Files",
+    package: "@acme/paws-files",
+    version: "1.0.0",
+    state: "failed",
+    reason: "The plugin failed to start.",
+    runningVersion: null,
+    canEdit: true,
+    defaults: { folder: "costs" },
+  });
+  expect(failed.after).toMatchObject({ workspace: { folder: "reports" } });
+  expect(failed.changes).toBe(1);
+  const off = await visit({ PAWS_PLUGINS: "off" }, "archive");
+  expect(off.entry).toMatchObject({ state: "off", workspace: { folder: "reports" } });
+  expect(off.after).toMatchObject({ workspace: { folder: "archive" } });
+  expect(off.changes).toBe(2);
 });
 
 test("an admin can switch an installed inference provider off and on", async () => {

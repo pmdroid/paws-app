@@ -16,6 +16,7 @@ import { validSettings } from "./settings-check";
 export { runSettingsOf, VM_KEY_SLOT, settingNames, settingScope, vmKeyOf } from "./settings";
 export { vmSettingsOf, vmSettingValues } from "./vm-settings";
 export { isPluginSettingsError } from "./settings-schema";
+export { validSettings } from "./settings-check";
 
 export {
   PLUGIN_API_VERSION,
