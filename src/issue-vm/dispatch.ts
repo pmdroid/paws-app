@@ -63,6 +63,7 @@ import { issueVmAgentSteps } from "./agent-ready";
 import { createHostIssueVmDriver } from "./host";
 import { createCloudIssueVmDrivers, type CloudIssueVmDriverOptions } from "./cloud";
 import { createIssueVmDeleter } from "./delete";
+import { createIssueVmOvertime } from "./overtime";
 import { createIssueVmReplacer } from "./replace";
 
 export const ISSUE_VM_SWEEP_JOB = "issue-vm.sweep";
@@ -511,7 +512,7 @@ function* followIssueVmItemsSteps(
         )
           continue;
       }
-      if (yield* requestIssueVmAsleepSteps(q, { itemId: vm.itemId }))
+      if (yield* requestIssueVmAsleepSteps(q, { itemId: vm.itemId, now }))
         journal(`issue_vm_sleep_requested vm=${vm.id} item=${vm.itemId} state=${itemState}`);
     } else if (itemState !== "queued" && vm.want === "asleep")
       yield* requestIssueVmAwakeSteps(q, { ...vm, now });
@@ -559,6 +560,7 @@ export function createIssueVmSweep(
   const lifecycle = createIssueVmLifecycle(store, options);
   const replacer = createIssueVmReplacer(store, options);
   const deleter = createIssueVmDeleter(store, options);
+  const overtime = createIssueVmOvertime(store, options);
   let stopping: Promise<void> | undefined;
   const sweep = async () => {
     if (stopping) return;
@@ -566,6 +568,8 @@ export function createIssueVmSweep(
     await store.transaction((q) =>
       followIssueVmItemsSteps(q, now(), options.onPhase, options.canPlace),
     );
+    if (stopping) return;
+    await overtime.sweep();
     if (stopping) return;
     await Promise.all([lifecycle.sweep(), deleter.sweep()]);
     if (stopping) return;

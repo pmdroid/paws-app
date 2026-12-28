@@ -61,6 +61,8 @@ export type IssueVm = {
   stateAt: number;
   deletedAt: number | null;
   want: "awake" | "asleep";
+  wantAt?: number | null;
+  answersSince?: number | null;
   operation: IssueVmOperation | null;
   deadlineAt: number | null;
   generation: number;
@@ -96,6 +98,8 @@ export function* insertIssueVmSteps(q: Q, input: NewIssueVm) {
       state: "creating",
       createdAt: now,
       stateAt: now,
+      wantAt: now,
+      answersSince: now,
     }),
   );
   return id;
@@ -367,7 +371,11 @@ export function* releaseIssueVmSteps(q: Q, input: { id: string; now: number }) {
   const rows = yield* q.all(
     q.orm
       .update(v)
-      .set({ want: "asleep", releasedAt: input.now })
+      .set({
+        want: "asleep",
+        wantAt: sql`CASE WHEN ${v.want} = 'asleep' THEN ${v.wantAt} ELSE ${input.now}::bigint END`,
+        releasedAt: input.now,
+      })
       .where(
         and(
           eq(v.id, input.id),
@@ -383,9 +391,17 @@ export function* releaseIssueVmSteps(q: Q, input: { id: string; now: number }) {
   return rows.length > 0;
 }
 
-export function* setIssueVmWantSteps(q: Q, input: { id: string; want: IssueVm["want"] }) {
+export function* setIssueVmWantSteps(
+  q: Q,
+  input: { id: string; want: IssueVm["want"]; now: number },
+) {
   const { issueVm: v } = q.t;
-  yield* q.exec(q.orm.update(v).set({ want: input.want }).where(eq(v.id, input.id)));
+  yield* q.exec(
+    q.orm
+      .update(v)
+      .set({ want: input.want, wantAt: input.now })
+      .where(and(eq(v.id, input.id), ne(v.want, input.want))),
+  );
 }
 
 export function* sweptIssueVmIdsSteps(q: Q) {

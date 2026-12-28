@@ -61,6 +61,10 @@ export const issueVm = pgTable(
     stateAt: bigint("state_at", { mode: "number" }).notNull(),
     deletedAt: bigint("deleted_at", { mode: "number" }),
     want: text().notNull().default("awake"),
+    // Why: Since when Paws wants the VM awake or asleep. Null in a row from before this column.
+    wantAt: bigint("want_at", { mode: "number" }),
+    // Why: Null while the provider doesn't answer for the VM, then the time of its first answer.
+    answersSince: bigint("answers_since", { mode: "number" }),
     operation: text(),
     deadlineAt: bigint("deadline_at", { mode: "number" }),
     generation: integer().notNull().default(0),

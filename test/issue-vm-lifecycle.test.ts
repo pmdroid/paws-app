@@ -60,8 +60,8 @@ function awake({ db, clock }: World) {
   );
 }
 
-const asleep = ({ db }: World) =>
-  db.transaction((q) => requestIssueVmAsleepSteps(q, { itemId: "item-1" }));
+const asleep = ({ db, clock }: World) =>
+  db.transaction((q) => requestIssueVmAsleepSteps(q, { itemId: "item-1", now: clock.t }));
 
 function sweep(w: World, deadlineMs?: IssueVmLifecycleOptions["deadlineMs"]) {
   w.clock.t += 1;

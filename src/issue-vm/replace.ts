@@ -23,7 +23,7 @@ import { issueVmAdmissionSteps, type IssueVmAdmission } from "./admission";
 import { issueVmStopFailure, scheduleIssueVmAdvanceSteps, type IssueVmDriver } from "./lifecycle";
 import { recordIssueVmSteps, revokeIssueVmRunnerSteps } from "./records";
 
-const ENDED_ITEM_STATES = ["completed", "merged", "cancelled", "failed"];
+export const ENDED_ITEM_STATES = ["completed", "merged", "cancelled", "failed"];
 
 export type IssueVmSession = { runId: string; generation: number; sessionId: string };
 
@@ -36,7 +36,7 @@ export type IssueVmReplacementResult = IssueVmReplacement & { oldDeleted: boolea
 
 export type IssueVmReplacer = { sweep(): Promise<IssueVmReplacementResult[]> };
 
-function* retireForReplacementSteps(q: Q, vm: IssueVm, now: number) {
+export function* retireForReplacementSteps(q: Q, vm: IssueVm, now: number) {
   const input = { id: vm.id, generation: vm.generation, now };
   const moved =
     vm.state === "failed"
@@ -104,7 +104,8 @@ export function createIssueVmReplacer(
       const { workspaceId, itemId, memberUserId, provider, hostRunnerId, spec } = failed;
       const fields = { workspaceId, itemId, memberUserId, provider, hostRunnerId, spec, now: at };
       const vm = yield* recordIssueVmSteps(q, fields);
-      if (failed.want === "asleep") yield* setIssueVmWantSteps(q, { id: vm, want: "asleep" });
+      if (failed.want === "asleep")
+        yield* setIssueVmWantSteps(q, { id: vm, want: "asleep", now: at });
       yield* scheduleIssueVmAdvanceSteps(q, { id: vm, now: at });
       const snapshot = item.currentRunId
         ? yield* latestSealedSnapshotSteps(q, item.currentRunId)

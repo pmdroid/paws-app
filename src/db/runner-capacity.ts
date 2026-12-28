@@ -119,7 +119,7 @@ export async function runnerHasCapacity(
   );
 }
 
-const SLOT_WORK_KINDS = ["run", "review", "task", "check"];
+export const SLOT_WORK_KINDS = ["run", "review", "task", "check"];
 
 const occupiedWorkSql = (now: number, excludeRunId = "") =>
   sql`NOT EXISTS(SELECT 1 FROM runner_command command WHERE command.id=w.command_id

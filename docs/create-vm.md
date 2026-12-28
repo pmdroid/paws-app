@@ -48,6 +48,8 @@ Paws creates the VM, from the snapshot when one is set, installs the runner and 
 
 A VM works for the issue it was made for and for no other, so new work always starts on a new VM. While its issue isn't finished, for example because a question is open, the VM sleeps and keeps its disk for as long as **Sleeping VMs** under **Workspace › Issue VMs** says, 1 hour by default; the next turn wakes it, or gets a new VM with the saved session once that time has passed. When its issue is finished, Paws deletes the sleeping VM within seconds.
 
+When a turn has no result 10 minutes after its time limit and the time to save its state, or a VM is still awake 30 minutes after Paws wanted it asleep, Paws deletes the VM without asking it, and the next turn of the issue starts on a new VM from the last saved session. While Paws can't reach the VM's provider both rules wait, and their time counts again from the provider's first answer.
+
 Claude, Codex and OpenCode come with the runner: a new issue VM starts them as they are, and Paws never changes their version there. A newer version arrives with a newer runner release.
 
 An agent from another plugin isn't part of the runner. Its VM is ready only once the runner reports the version that is installed in this Paws. An agent already on the VM, from the snapshot or the image, only saves that download. While the agent is being installed, the item waits and shows it. If the download fails, the item shows the reason, and the same VM tries it again about 3 minutes later. When the 15 minutes are over, the VM is failed with that reason and the item gets a new one. The journal line `issue_vm_agent_ready` says how long the wait for the agent took.
