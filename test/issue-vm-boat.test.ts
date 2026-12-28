@@ -224,7 +224,9 @@ describe("boat issue VMs", () => {
     );
     expect(BOAT_PREPARE_COMMAND).toContain("--global mask wireplumber.service");
     expect(BOAT_PREPARE_COMMAND).toContain("'vm.overcommit_memory = 1'");
-    expect(BOAT_PREPARE_COMMAND).toContain("sudo chmod 2770 /var/lib/paws-agent/.local");
+    expect(BOAT_PREPARE_COMMAND).toContain(
+      "sudo install -d -m 0700 -o paws-runner -g paws-runner /var/lib/paws-agent/.local ",
+    );
     expect(BOAT_PREPARE_COMMAND).not.toContain("169.254.169.254");
   });
 
