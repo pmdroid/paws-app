@@ -4,6 +4,7 @@ import { expect, test } from "bun:test";
 import { WORK_ITEM_STATES, decideStartup, type Checkpoint } from "../../../src/core";
 import { ISSUE_VM_STATES, type Db } from "../../../src/db";
 import {
+  createFakeIssueVmDriver,
   createIssueVmSweep,
   itemIssueVmStatusSteps,
   type IssueVmPhase,
@@ -118,7 +119,7 @@ function machineRow(id: string, state: string, want: string) {
   };
 }
 
-test("two sweeps preserve work and reconcile VM demand across every stored state and absent VM", async () => {
+test("every work and VM state survives provider loss, reconnection and repeated sweeps", async () => {
   const home = tempHome();
   const pairs = WORK_ITEM_STATES.flatMap((work) =>
     [null, ...ISSUE_VM_STATES].flatMap((vm) =>
@@ -130,6 +131,18 @@ test("two sweeps preserve work and reconcile VM demand across every stored state
       })),
     ),
   );
+  const driver = createFakeIssueVmDriver();
+  for (const { id, vm, want } of pairs) {
+    if (vm === "awake" || (vm === "unknown" && want === "awake")) driver.vms.set(id, "on");
+    if (
+      vm === "asleep" ||
+      vm === "failed" ||
+      vm === "deleting" ||
+      (vm === "unknown" && want === "asleep")
+    )
+      driver.vms.set(id, "off");
+  }
+  const restored = now + 60_001;
   try {
     await withHomeStore(home, async (db) => {
       await withoutForeignKeys(db);
@@ -141,11 +154,23 @@ test("two sweeps preserve work and reconcile VM demand across every stored state
         db,
         (q) => q.orm.insert(q.t.workItem).values(items),
         (q) => q.orm.insert(q.t.issueVm).values(vms),
+        (q) =>
+          q.orm
+            .insert(q.t.issueVmAwake)
+            .values(
+              pairs
+                .filter((p) => p.vm === "awake")
+                .map(({ id }) => ({ id, issueVmId: id, startedAt: now })),
+            ),
       );
     });
-    for (const pass of [1, 2])
+    for (const pass of [1, 2, 3, 4])
       await withHomeStore(home, async (db) => {
-        const sweep = createIssueVmSweep(db, { drivers: {}, now: () => now });
+        const online = pass >= 3;
+        const sweep = createIssueVmSweep(db, {
+          drivers: online ? { host: driver } : {},
+          now: () => (online ? restored : now),
+        });
         try {
           await sweep();
         } finally {
@@ -163,6 +188,7 @@ test("two sweeps preserve work and reconcile VM demand across every stored state
               .from(q.t.issueVm),
           ),
         );
+        const intervals = await db.run((q) => q.all(q.orm.select().from(q.t.issueVmAwake)));
         const states = new Map(items.map((row) => [row.id, row.state]));
         const records = new Map(machines.map((row) => [row.id, row]));
         expect(records.size).toBe(pairs.filter((p) => p.vm !== null).length);
@@ -180,9 +206,128 @@ test("two sweeps preserve work and reconcile VM demand across every stored state
               : ["running", "verifying", "recovering"].includes(work)
                 ? "awake"
                 : "asleep";
-          expect(records.get(id), label).toEqual({ id, state: vm, want: requested });
+          const discard = vm === "creating" && requested === "asleep";
+          const state = !online
+            ? vm
+            : discard || vm === "deleting"
+              ? "deleted"
+              : live
+                ? requested
+                : vm;
+          expect(records.get(id), label).toEqual({ id, state, want: requested });
+          if (!online) continue;
+          const observed = vm === "unknown" ? want : vm;
+          const ops: (typeof driver.calls)[number]["op"][] = vm === "unknown" ? ["reconcile"] : [];
+          if (vm === "failed" || vm === "deleting") ops.push("delete");
+          if (vm === "creating" && !discard) ops.push("create");
+          if (observed === "awake" && requested === "asleep") ops.push("sleep");
+          if (observed === "asleep" && requested === "awake") ops.push("wake");
+          expect(
+            driver.calls.filter((c) => c.name === id).map((c) => c.op),
+            label,
+          ).toEqual(ops);
+          expect(driver.vms.get(id), label).toBe(
+            state === "awake" ? "on" : state === "asleep" ? "off" : undefined,
+          );
+          expect(
+            intervals.filter((i) => i.issueVmId === id && i.endedAt === null),
+            label,
+          ).toHaveLength(state === "awake" ? 1 : 0);
         }
       });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 30000);
+
+test("reopening a claimed VM operation waits for expiry and reconciles lost replies once", async () => {
+  const home = tempHome();
+  const driver = createFakeIssueVmDriver();
+  const deadlineAt = now + 10_000;
+  const cases = [
+    {
+      id: "create",
+      state: "creating",
+      want: "awake",
+      power: "on",
+      result: "failed",
+      calls: ["reconcile", "delete"],
+    },
+    {
+      id: "wake",
+      state: "asleep",
+      want: "awake",
+      power: "on",
+      result: "failed",
+      calls: ["reconcile", "delete"],
+    },
+    {
+      id: "sleep",
+      state: "awake",
+      want: "asleep",
+      power: "off",
+      result: "asleep",
+      calls: ["reconcile"],
+    },
+    {
+      id: "delete",
+      state: "deleting",
+      want: "asleep",
+      power: null,
+      result: "deleted",
+      calls: ["delete"],
+    },
+  ] as const;
+  try {
+    await withHomeStore(home, async (db) => {
+      await withoutForeignKeys(db);
+      const vms = cases.map(({ id, state, want, power }) => {
+        if (power) driver.vms.set(id, power);
+        return {
+          ...machineRow(id, state, want),
+          generation: 3,
+          operation: id === "delete" ? null : id,
+          deadlineAt,
+        };
+      });
+      await seed(
+        db,
+        (q) => q.orm.insert(q.t.workItem).values(cases.map(({ id }) => workRow(id, "queued"))),
+        (q) => q.orm.insert(q.t.issueVm).values(vms),
+        (q) =>
+          q.orm
+            .insert(q.t.issueVmAwake)
+            .values({ id: "sleep", issueVmId: "sleep", startedAt: now }),
+      );
+    });
+    for (const at of [deadlineAt - 1, deadlineAt + 1, deadlineAt + 120_000]) {
+      await withHomeStore(home, async (db) => {
+        const sweep = createIssueVmSweep(db, { drivers: { host: driver }, now: () => at });
+        try {
+          await sweep();
+        } finally {
+          await sweep.stop();
+        }
+        const claimed = at < deadlineAt;
+        const machines = await db.run((q) => q.all(q.orm.select().from(q.t.issueVm)));
+        for (const { id, state, result, calls, power } of cases) {
+          const row = machines.find((vm) => vm.id === id);
+          expect(row?.state, id).toBe(claimed ? state : result);
+          expect(row?.operation, id).toBe(claimed && id !== "delete" ? id : null);
+          expect(
+            driver.calls.filter((c) => c.name === id).map((c) => c.op),
+            id,
+          ).toEqual(claimed ? [] : [...calls]);
+          expect(driver.vms.get(id), id).toBe(
+            claimed ? (power ?? undefined) : id === "sleep" ? "off" : undefined,
+          );
+          if (!claimed && result === "failed") expect(row?.deletedAt, id).toBe(deadlineAt + 1);
+        }
+        const intervals = await db.run((q) => q.all(q.orm.select().from(q.t.issueVmAwake)));
+        expect(intervals).toHaveLength(1);
+        expect(intervals[0]?.endedAt).toBe(claimed ? null : deadlineAt + 1);
+      });
+    }
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
