@@ -85,8 +85,7 @@ function sizeLine(size: StatusPullSize): string {
 function mergedAs(pr: StatusPullRequest, state: PullState): string {
   if (state !== "merged" || !pr.mergeSha) return "";
   const short = esc(pr.mergeSha.slice(0, 7));
-  const repo = /^(https:\/\/[^\s]+)\/pull\/\d+/.exec(pr.url)?.[1];
-  const href = repo ? safeHref(`${repo}/commit/${pr.mergeSha}`) : null;
+  const href = pr.mergeUrl ? safeHref(pr.mergeUrl) : null;
   const sha = href
     ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer"><code>${short}</code></a>`
     : `<code>${short}</code>`;

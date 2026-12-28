@@ -483,6 +483,7 @@ import {
   type RepositorySuggestion,
   cachedRepositoryPermission,
   repositoryIdOf,
+  hostAddress,
 } from "../core";
 import {
   syncSteps,
@@ -13306,7 +13307,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             options: ranked.map(
               (candidate) =>
                 folders.get(repositoryIdOf(candidate)) ??
-                `https://github.com/${candidate.owner}/${candidate.repo}`,
+                hostAddress("repository", { repository: repositoryIdOf(candidate) }) ??
+                repositoryIdOf(candidate),
             ),
             now,
           },

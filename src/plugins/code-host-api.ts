@@ -1,4 +1,4 @@
-import type { RepositoryAccess, RepositoryId, HostAnswer } from "../core";
+import type { HostAddresses, RepositoryAccess, RepositoryId, HostAnswer } from "../core";
 import type {
   IssueProviderHealthRow,
   IssueWebhookRequest,
@@ -16,6 +16,7 @@ export type {
   MemberGitHubIdentity,
   CommitBot,
   GitAccess,
+  HostAddresses,
   HostAnswer,
   RepositoryId,
 } from "../core";
@@ -115,6 +116,8 @@ export interface HostRepositorySetup {
 export interface CodeHostPlugin extends Partial<PluginActions> {
   definition: PluginDefinition & Readonly<{ kind: "code-host" }>;
   label: string;
+  /* Security: Each address is on one of the plugin's `hosts`. Paws keeps them, so its links also work while the plugin is off. */
+  addresses: HostAddresses;
   /* Why: Left out by a host whose repositories an admin can't choose in Paws. */
   repositorySetup?: HostRepositorySetup;
   /* Invariant: Null means that the address isn't one of the host's own setup pages or callbacks. */

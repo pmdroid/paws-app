@@ -7,6 +7,7 @@ import {
   type CodeHost,
   type CodeHostContext,
   type CodeHostPlugin,
+  type HostAddresses,
   type HostAnswer,
   type HostCheck,
   type HostConnection,
@@ -53,7 +54,19 @@ const definition = definePlugin({
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "1",
   needs: [],
+  hosts: ["example-host.test"],
 });
+
+const ADDRESSES: HostAddresses = {
+  repository: "https://example-host.test/{repository}",
+  clone: "https://example-host.test/git/{repository}",
+  commit: "https://example-host.test/{repository}/-/commits/{commit}",
+  branch: "https://example-host.test/{repository}/-/branches/{branch}",
+  change: "https://example-host.test/{repository}/-/changes/{number}",
+  file: "https://example-host.test/{repository}/-/files/{commit}/{path}",
+  account: "https://example-host.test/people/{login}",
+  connection: "https://example-host.test/apps/{id}",
+};
 
 const answer = <T>(value: T): HostAnswer<T> => ({ state: "ready", value });
 const known = <T>(value: T): Known<T> => ({ known: true, value });
@@ -296,7 +309,8 @@ export function createFakeCodeHost(
 
   const plugin: CodeHostPlugin = {
     definition,
-    label: "Fake host",
+    label: "Example Host",
+    addresses: ADDRESSES,
     async connect() {
       return null;
     },

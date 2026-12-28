@@ -1,4 +1,5 @@
 import { and, desc, eq, ilike, inArray, sql } from "drizzle-orm";
+import { hostAddress, readHostAddress } from "../core";
 import { type Q, type Steps, type Db } from "./db";
 import type { WorkItemRecord } from "./items";
 import { enqueueIssuePullUpdateSteps } from "./issue-source-updates";
@@ -78,12 +79,15 @@ export function* recordItemPullRequestSteps(q: Q, pull: RecordedPullRequest): St
   const url =
     pull.pullUrl ??
     (repository
-      ? `https://github.com/${repository.owner}/${repository.repo}/pull/${pull.pullNumber}`
+      ? hostAddress("change", {
+          repository: `${repository.owner}/${repository.repo}`,
+          number: pull.pullNumber,
+        })
       : null);
   if (url === null) return;
   yield* enqueueIssuePullUpdateSteps(q, {
     itemId: pull.itemId,
-    repository: /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(url)?.[1] ?? "",
+    repository: readHostAddress("change", url)?.repository ?? "",
     number: pull.pullNumber,
     url,
     state: "open",

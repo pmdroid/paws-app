@@ -46,7 +46,7 @@ export type MergeWait = {
   ask?: true;
   recheckAt?: number;
   debounceUntil?: number;
-  manualReview?: { pullNumber: number; url: string; head: string };
+  manualReview?: { pullNumber: number; url: string | null; head: string };
 };
 
 export async function parkMerge(

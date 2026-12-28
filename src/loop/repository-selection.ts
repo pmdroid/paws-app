@@ -1,7 +1,9 @@
 import { journalCaught } from "../journal";
 import {
+  hostAddress,
   isLocalRepository,
   isRepositoryName,
+  readHostAddress,
   repositoryMentions,
   type RepositoryBinding,
   type RepositoryHints,
@@ -25,8 +27,8 @@ export function repositoryAnswer(
     if (isLocalRepository(id)) return value === fullName || value === names.get(id)?.toLowerCase();
     return (
       value === fullName ||
-      value === `https://github.com/${fullName}` ||
-      value === `https://github.com/${fullName}.git` ||
+      value === hostAddress("repository", { repository: fullName }) ||
+      value === hostAddress("clone", { repository: fullName }) ||
       value === candidate.repo.toLowerCase()
     );
   });
@@ -60,8 +62,15 @@ export async function interpretRepositoryAnswer(options: {
   const offered = options.offered.map((candidate) => repositoryIdOf(candidate));
   const answer = options.answer.trim();
   if (!answer || !names.length || /^\d+$/.test(answer)) return null;
-  const exact = answer.match(/^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+)\/?$/i);
-  if (exact && !offered.some((name) => name.toLowerCase() === exact[1]!.toLowerCase())) return null;
+  const plain = answer.replace(/\/$/, "");
+  const linked = readHostAddress("repository", plain)?.repository;
+  const exact = isRepositoryName(plain)
+    ? plain
+    : linked &&
+        hostAddress("repository", { repository: linked })?.toLowerCase() === plain.toLowerCase()
+      ? linked
+      : null;
+  if (exact && !offered.some((name) => name.toLowerCase() === exact.toLowerCase())) return null;
   options.signal.throwIfAborted();
   const prompt = [
     options.issueContext

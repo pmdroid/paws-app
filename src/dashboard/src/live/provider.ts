@@ -132,8 +132,10 @@ import { sessionTimelineSteps } from "./session";
 import { splitFor, splitParentFor } from "./issue-split";
 import { pullFactsFor, pullState, withPullFacts } from "./pull-facts";
 import {
+  hostAddress,
   hostDiskFullReason,
   isTerminalWorkItemState,
+  readHostAddress,
   riskCarryOverReason,
   repositoryIdOf,
 } from "../../../core";
@@ -3276,8 +3278,7 @@ function aheadLabel(
 }
 
 function pullRepository(url: string | undefined): string | null {
-  const match = url ? /github\.com\/([^/\s]+\/[^/\s]+)\/pull\//.exec(url) : null;
-  return match?.[1] ?? null;
+  return (url && readHostAddress("change", url)?.repository) || null;
 }
 
 function mergeSettings(kept: TaskMergeSettings | undefined): StatusMergeSettings {
@@ -3581,10 +3582,8 @@ export function pullRequest(
   const matched = /https?:\/\/[^\s)]+/.exec(body)?.[0]?.replace(/[.,)]+$/, "");
   const fromBody = matched ? httpUrl(matched) : null;
   if (fromBody) return { number, url: fromBody };
-  if (repo && /^[^/\s]+\/[^/\s]+$/.test(repo)) {
-    return { number, url: `https://github.com/${repo}/pull/${number}` };
-  }
-  return null;
+  const url = repo ? hostAddress("change", { repository: repo, number }) : null;
+  return url ? { number, url } : null;
 }
 
 function projectOf(

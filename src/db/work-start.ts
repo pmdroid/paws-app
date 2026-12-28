@@ -11,6 +11,7 @@ import {
   type RepositoryBinding,
   type WorkBrief,
   type WorkItemProject,
+  hostedRepository,
 } from "../core";
 import { type Q, type Steps } from "./db";
 import { filedIssueOriginsSteps } from "./item-filed-issues";
@@ -498,7 +499,7 @@ export function* connectedRepositorySteps(
   if (!mapped) return null;
   const [owner, repo] = mapped.repository.split("/");
   if (!owner || !repo) return null;
-  return { owner, repo, remoteUrl: `https://github.com/${owner}/${repo}.git` };
+  return hostedRepository(owner, repo);
 }
 
 /* Why: Work that already has its repository goes on after the owner removed the folder. */

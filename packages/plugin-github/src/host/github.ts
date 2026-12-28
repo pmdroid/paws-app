@@ -26,6 +26,7 @@ import {
   Refusal,
   type GitHubAccount,
 } from "./github-api";
+import { GITHUB_ADDRESSES } from "./github-addresses";
 import { gitHubChanges } from "./github-changes";
 import { gitHubHealth } from "./github-health";
 import { gitHubParts } from "./github-parts";
@@ -91,6 +92,7 @@ export function createGitHubCodeHost(
   return {
     definition,
     label: "GitHub",
+    addresses: GITHUB_ADDRESSES,
     repositorySetup: createGitHubRepositorySetup(),
     // Security: Paws answers the buttons for a person's account, so their authorization never gets here.
     runAction: async () => ({ kind: "message", text: "Paws links GitHub accounts itself." }),

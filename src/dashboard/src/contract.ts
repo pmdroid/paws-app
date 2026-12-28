@@ -103,6 +103,7 @@ export interface StatusPullRequest {
   openedAt?: string;
   head?: string;
   mergeSha?: string;
+  mergeUrl?: string;
   mergedAt?: string;
   ci?: StatusPullCi;
   size?: StatusPullSize;
@@ -3410,6 +3411,7 @@ function readPr(input: unknown, path: string): StatusPullRequest | null {
     ...date("openedAt"),
     ...optional("head"),
     ...optional("mergeSha"),
+    ...optional("mergeUrl"),
     ...date("mergedAt"),
     ...readPullCiAndSize(body, path),
   };

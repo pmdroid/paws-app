@@ -135,7 +135,7 @@ import {
   JOB_KIND,
   type IssueClosedEvent,
   repositoryIdOf,
-  githubHttpsUrl,
+  hostedRepository,
   parseGitHubRemote,
   cachedRepositoryPermission,
   isLocalRepository,
@@ -280,6 +280,7 @@ import {
 } from "./auth";
 import {
   activeCodeHost,
+  startHostAddresses,
   codeHostEngineOf,
   codeHostRuntime,
   NO_CODE_HOST,
@@ -970,6 +971,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const codeHost = activeCodeHost(
     codeHostEngine ? [codeHostEngine.plugin({ setup: setupPages?.connect })] : [],
   );
+  await startHostAddresses(store, codeHost);
   if (setupPages) {
     repositorySweep = setInterval(
       () =>
@@ -1076,14 +1078,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         if (answer.state !== "ready") throw new Error(answer.message);
         return answer.value.map((found) => {
           const [owner, repo] = found.id.split("/") as [string, string];
-          const remoteUrl = githubHttpsUrl(owner, repo);
-          return {
-            owner,
-            repo,
-            remoteUrl,
-            defaultBranch: found.defaultBranch,
-            private: found.private,
-          };
+          const repository = hostedRepository(owner, repo);
+          if (!repository) throw new Error(`${codeHost.label} gave no address for ${found.id}.`);
+          return { ...repository, defaultBranch: found.defaultBranch, private: found.private };
         });
       }),
     );
@@ -3234,17 +3231,8 @@ function ownerCap(home: string): number | null {
 }
 
 function repositoryBinding(value: string | null): RepositoryBinding | null {
-  if (value === null) return null;
-  const slash = value.indexOf("/");
-  if (slash <= 0 || slash !== value.lastIndexOf("/")) return null;
-  const owner = value.slice(0, slash);
-  const repo = value.slice(slash + 1);
-  try {
-    return { owner, repo, remoteUrl: githubHttpsUrl(owner, repo) };
-  } catch (caughtError12) {
-    journalCaught(caughtError12, "index.repositoryBinding.githubHttpsUrl", null);
-    return null;
-  }
+  const [owner, repo, ...rest] = value?.split("/") ?? [];
+  return owner && repo && rest.length === 0 ? hostedRepository(owner, repo) : null;
 }
 
 const CLI_HELP = `usage: paws

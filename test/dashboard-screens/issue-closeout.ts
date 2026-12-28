@@ -16,6 +16,7 @@ const ID = "ENG-101";
 const PATH = `/issues/${ID}`;
 const WIDTHS = [1440, 390];
 const MERGED_AT = "2026-10-09T22:12:00.000Z";
+const MERGE_URL = "https://github.com/acme/platform/commit/c7190ef4d2";
 
 type Scenario =
   | "verify"
@@ -162,7 +163,13 @@ function mutate(full: FullStatus, scenario: Scenario): StatusItem {
         ACCEPTED,
         event(MERGED_AT, "merge_queue", "merged", "merged"),
       ];
-      item.pr = { ...item.pr, state: "merged", mergeSha: "c7190ef4d2", mergedAt: MERGED_AT };
+      item.pr = {
+        ...item.pr,
+        state: "merged",
+        mergeSha: "c7190ef4d2",
+        mergeUrl: MERGE_URL,
+        mergedAt: MERGED_AT,
+      };
       full.mergeQueue = others();
       full.mergeHistory.push({
         itemId: ID,

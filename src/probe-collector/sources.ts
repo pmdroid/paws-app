@@ -1,4 +1,5 @@
 import { git } from "../acp";
+import { hostAddress } from "../core";
 import { readyValue } from "../git";
 import type { CodeHost, HostCall, HostThread, MergedChange } from "../plugins";
 import type { Source, StoredFinding } from "./types";
@@ -98,13 +99,14 @@ export async function collectDocSources(input: {
     input.commit,
   ]);
   const paths = listed.split("\0").filter(isRuleDoc).sort();
+  const repository = `${input.owner}/${input.repo}`;
   const sources: Omit<Source, "id">[] = [];
   for (const path of paths) {
     const text = await git(["--git-dir", input.gitDir, "show", `${input.commit}:${path}`]);
     if (!text.trim()) continue;
     sources.push({
       kind: "doc",
-      url: `https://github.com/${input.owner}/${input.repo}/blob/${input.commit}/${path}`,
+      url: hostAddress("file", { repository, commit: input.commit, path }) ?? path,
       title: path,
       text: clip(
         text
