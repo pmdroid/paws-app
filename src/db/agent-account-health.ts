@@ -472,3 +472,36 @@ export function* unsupportedModelsSteps(q: Q, workspaceId: string) {
       .where(and(eq(h.workspaceId, workspaceId), eq(h.state, "unsupported_model"))),
   );
 }
+
+/* Why: Prerequisites names each account whose quota ran out or runs low, and each agent a runner
+ * could not run, from what Paws already saw. It asks no agent.
+ */
+export function* agentAccountProblemsSteps(q: Q, workspaceId: string, now: number) {
+  const { agentAccountHealth: h, agentAccountBinding: b } = q.t;
+  const quota = yield* q.all(
+    q.orm
+      .select({ accountId: b.accountId, state: h.state, resetsAt: h.resetsAt })
+      .from(h)
+      .innerJoin(b, eq(b.id, h.bindingId))
+      .where(
+        and(
+          eq(h.workspaceId, workspaceId),
+          eq(h.kind, "quota"),
+          inArray(h.state, ["exhausted", "low"]),
+          isNull(b.removedAt),
+          or(isNull(h.nextCheckAt), gt(h.nextCheckAt, now)),
+        ),
+      ),
+  );
+  const runners = yield* q.all(
+    q.orm
+      .select({ agent: h.agent, failures: count() })
+      .from(h)
+      .where(and(eq(h.workspaceId, workspaceId), eq(h.kind, "runner"), eq(h.state, "runner_fault")))
+      .groupBy(h.agent),
+  );
+  return {
+    quota: quota as { accountId: string; state: "exhausted" | "low"; resetsAt: number | null }[],
+    runnerFaults: new Map(runners.map(({ agent, failures }) => [agent, Number(failures)])),
+  };
+}

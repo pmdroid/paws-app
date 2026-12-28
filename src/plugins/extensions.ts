@@ -23,10 +23,19 @@ export type SecretResolution = Readonly<{
   values: Readonly<Record<string, string>>;
   missing: readonly { name: string; reason: "not_found" | "not_allowed" | "unavailable" }[];
 }>;
+/* Invariant: A plugin's own setup check, shown on Prerequisites and run by Check on its page. A
+ * passing row may be a warning; a failing one says in detail what is wrong.
+ */
+export type ExtensionCheck = Readonly<{
+  label: string;
+  ok: boolean;
+  detail?: string;
+  warn?: boolean;
+}>;
 export interface SecretsProvider {
   readonly definition: PluginDefinition & { kind: "secrets-provider" };
   resolve(context: ExtensionContext, request: SecretRequest): Promise<SecretResolution>;
-  check?(context: ExtensionContext): Promise<readonly { label: string; ok: boolean }[]>;
+  check?(context: ExtensionContext): Promise<readonly ExtensionCheck[]>;
 }
 export type AgentToolDefinition = Readonly<{
   name: string;
@@ -74,6 +83,7 @@ export interface EventSource {
     cursor: string | null,
   ): Promise<{ cursor: string | null; signals: readonly WorkSignal[] }>;
   details?(context: ExtensionContext, fingerprint: string): Promise<string | null>;
+  check?(context: ExtensionContext): Promise<readonly ExtensionCheck[]>;
   codeHostEvent?(
     context: ExtensionContext,
     event: CodeHostEvent,

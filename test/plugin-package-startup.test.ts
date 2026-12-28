@@ -388,10 +388,14 @@ test("Paws starts with an installed agent package", async () => {
   try {
     const { request } = await openLocalPaws(paws.server);
     const response = await request("/api/settings/doctor");
-    const { checks } = (await response.json()) as { checks: { name: string; detail: string }[] };
-    expect(checks.find(({ name }) => name === "plugin:agent-provider:claude")?.detail).toBe(
-      "Version 1.1.0 is running.",
-    );
+    const { checks } = (await response.json()) as {
+      checks: { name: string; detail: string; plugin?: { id: string; version: string } }[];
+    };
+    // Why: The agent's own rows say what Paws holds for it, here no account yet.
+    expect(checks.find(({ name }) => name === "claude-accounts")).toMatchObject({
+      detail: "no Claude account yet; work that names Claude waits until one is added",
+      plugin: { id: "agent-provider:claude", version: "1.1.0" },
+    });
   } finally {
     await paws.stop();
   }

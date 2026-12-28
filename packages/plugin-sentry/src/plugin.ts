@@ -127,6 +127,74 @@ export default function plugin(): EventSource {
         return { verified: false, reason: "bad_payload" };
       }
     },
+    async check(context) {
+      const { organization, projects } = (await context.settings()) as Settings;
+      const secret = await context.secret("client-secret");
+      const token = await context.secret("token");
+      const mapped = Object.keys(projects ?? {}).length;
+      const rows: { label: string; ok: boolean; detail: string; warn?: boolean }[] = [
+        secret
+          ? { label: "Webhook", ok: true, detail: "client secret saved; Paws checks each delivery" }
+          : {
+              label: "Webhook",
+              ok: false,
+              detail: "no client secret, so Paws refuses every Sentry delivery",
+            },
+        mapped > 0
+          ? {
+              label: "Projects",
+              ok: true,
+              detail: `${mapped} ${mapped === 1 ? "project" : "projects"} mapped to a repository`,
+            }
+          : {
+              label: "Projects",
+              ok: true,
+              warn: true,
+              detail: "no project is mapped to a repository",
+            },
+      ];
+      if (!token)
+        return [
+          ...rows,
+          {
+            label: "Read token",
+            ok: true,
+            warn: true,
+            detail: "no read token, so work starts with only the webhook's summary",
+          },
+        ];
+      try {
+        const result = await fetch(
+          `https://sentry.io/api/0/organizations/${encodeURIComponent(organization)}/`,
+          {
+            signal: context.signal,
+            redirect: "error",
+            headers: { Authorization: `Bearer ${token}` },
+          },
+        );
+        await result.body?.cancel();
+        rows.push(
+          result.ok
+            ? { label: "Read token", ok: true, detail: `reads ${organization}` }
+            : {
+                label: "Read token",
+                ok: false,
+                detail:
+                  result.status === 401 || result.status === 403 || result.status === 404
+                    ? `Sentry refused the token for ${organization}`
+                    : `Sentry answered ${result.status}`,
+              },
+        );
+      } catch {
+        rows.push({
+          label: "Read token",
+          ok: true,
+          warn: true,
+          detail: "Paws could not reach Sentry",
+        });
+      }
+      return rows;
+    },
     async details(context, fingerprint) {
       const id = /^sentry:(\d+)$/.exec(fingerprint)?.[1];
       const token = await context.secret("token");
