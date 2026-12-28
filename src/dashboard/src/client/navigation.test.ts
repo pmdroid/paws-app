@@ -9,15 +9,7 @@ import {
 } from "./settings-pages";
 import { workspaceGroups } from "./workspace-groups";
 import { NAVIGATION, PAGES } from "./navigation";
-import {
-  issueListRedirect,
-  matchRoute,
-  parseRoute,
-  routeHref,
-  routeResource,
-  routerBase,
-  type Route,
-} from "./route";
+import { matchRoute, parseRoute, routeHref, routeResource, routerBase, type Route } from "./route";
 import { render } from "./render";
 
 beforeEach(() => setSettingsAdmin(true));
@@ -32,7 +24,7 @@ const model = {
 test("sidebar exposes every page exactly once and all page links round-trip", () => {
   const views = NAVIGATION.flatMap((group) => [...group.views]);
   const linked = Object.keys(PAGES).filter(
-    (view) => !["settings", "workspace", "evidence", "alias"].includes(view),
+    (view) => !["settings", "workspace", "evidence", "question"].includes(view),
   );
   expect(views).not.toContain("questions");
   expect(new Set(views).size).toBe(linked.length);
@@ -135,35 +127,25 @@ test("path routes keep the engine base and only claim dashboard pages", () => {
   expect(routerBase("/dashboards")).toBe("");
   expect(routerBase("/status/runs/r-1")).toBe("");
   expect(routerBase("/runs/r-1")).toBe("");
-  expect(routeHref({ view: "alias", kind: "runs", id: "r/1" })).toBe("/runs/r%2F1");
-  expect(parseRoute("/runs/r%2F1")).toEqual({ view: "alias", kind: "runs", id: "r/1" });
-  expect(routeHref({ view: "alias", kind: "sessions", id: "s/1" })).toBe("/sessions/s%2F1");
-  expect(parseRoute("#/settings/account")).toEqual({ view: "settings", page: "account" });
+  expect(routeHref({ view: "question", id: "q/1" })).toBe("/questions/q%2F1");
+  expect(parseRoute("/questions/q%2F1")).toEqual({ view: "question", id: "q/1" });
+  expect(parseRoute("/settings/account")).toEqual({ view: "settings", page: "account" });
   expect(matchRoute("/auth/linear")).toBeNull();
   expect(matchRoute("/api/status")).toBeNull();
   expect(matchRoute("/assets/app.js")).toBeNull();
   expect(parseRoute("/unknown")).toEqual({ view: "overview" });
 });
 
-test("the Conversations page is gone and its old links open the issue list", () => {
+test("the Conversations page is gone", () => {
   expect(Object.keys(PAGES)).not.toContain("sessions");
   expect(NAVIGATION.flatMap((group) => [...group.views])).not.toContain("sessions");
   expect(Object.values(PAGES).map((page) => page.title)).not.toContain("Conversations");
-  expect(parseRoute("/sessions")).toEqual({ view: "issues", id: null });
-  expect(parseRoute("/sessions/unknown")).toEqual({
-    view: "alias",
-    kind: "sessions",
-    id: "unknown",
-  });
-  expect(issueListRedirect("/sessions")).toBe("/issues");
-  expect(issueListRedirect("/sessions/unknown-session")).toBeNull();
+  expect(matchRoute("/sessions/unknown")).toBeNull();
 });
 
-test("old question links point to Issues without a Questions page", () => {
+test("a question has a link of its own without a Questions page", () => {
   expect(Object.keys(PAGES)).not.toContain("questions");
-  expect(parseRoute("/questions")).toEqual({ view: "issues", id: null });
-  expect(issueListRedirect("/questions")).toBe("/issues");
-  expect(issueListRedirect("/questions/Q-41")).toBeNull();
+  expect(matchRoute("/questions")).toBeNull();
   expect(matchRoute("/questions/Q-41/extra")).toBeNull();
 });
 
@@ -177,5 +159,5 @@ test("every work page reads its own resource", () => {
   expect(routeResource({ view: "settings" })).toBeNull();
   expect(routeResource({ view: "findings" })).toBeNull();
   expect(routeResource({ view: "runners", id: null })).toBeNull();
-  expect(routeResource({ view: "alias", kind: "runs", id: "r-1" })).toBeNull();
+  expect(routeResource({ view: "question", id: "Q-1" })).toBeNull();
 });

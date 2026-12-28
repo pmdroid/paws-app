@@ -13,12 +13,7 @@ export {
   decodeSecretEnvelope,
   envelopeSubkey,
 } from "./files";
-export {
-  checkSecrets,
-  completeSecretStart,
-  secretFilesOnDisk,
-  useDatabaseSecrets,
-} from "./secret-table";
+export { checkSecrets, useDatabaseSecrets } from "./secret-table";
 export { GITHUB_APP_RECORD, isOwnedSecretName } from "./names";
 export { loadSecretKey, storeSecretKeys } from "./key";
 export {

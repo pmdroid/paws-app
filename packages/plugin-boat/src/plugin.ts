@@ -15,6 +15,7 @@ import {
   type VmCreateSpec,
   type VmExecResult,
   type VmLifecycleReporter,
+  type VmNetwork,
   type VmRemoteInstall,
   type VmRunnerBootstrap,
 } from "../../../src/plugins/api";
@@ -39,6 +40,9 @@ export type BoatTransport = Omit<VmSnapshots, "isPlanRefusal"> & {
 export { BOAT_ENDPOINT, createBoat, hasBoatCode } from "./client";
 export type { BoatOptions };
 export type BoatVmPlugin = ReturnType<typeof createBoatVmPlugin>;
+
+// Why: Boat's provider-only policy keeps the empty allowlist and has no outbound setting.
+const BOAT_NETWORK: VmNetwork = { inbound: "closed", outbound: "open" };
 
 export const BOAT_PREPARE_COMMAND = [
   "{ sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; }",
@@ -98,7 +102,7 @@ export const boatVmDefinition = definePlugin({
   },
   name: "boat",
   apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.1.1",
+  implementationVersion: "0.2.0",
   needs: [],
   hosts: ["boat.dev", "docs.boat.dev"],
   settings: pluginSettings({
@@ -162,11 +166,12 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
     },
     exec: (name, command, options?: { timeoutMs?: number }) =>
       client.execVm(name, command, options),
-    async closeInbound(name: string) {
+    async verifyNetwork(name: string) {
       await client.closeInbound(name);
       await client.verifyInboundPolicy(name, true);
+      return BOAT_NETWORK;
     },
-  } satisfies VmAdapter & { closeInbound(name: string): Promise<void> };
+  } satisfies VmAdapter;
 
   async function withBootstrapFirewall<T>(name: string, action: () => Promise<T>): Promise<T> {
     await client.verifyInboundPolicy(name, true);
@@ -179,7 +184,7 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
     async launch<T>(name: string, enroll: () => Promise<T>, start: () => Promise<void>) {
       const identity = await withBootstrapFirewall(name, enroll);
       await withBootstrapFirewall(name, start);
-      await adapter.closeInbound(name);
+      await adapter.verifyNetwork(name);
       return identity;
     },
     async prepare(name, timeoutMs) {
@@ -249,8 +254,6 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
       sleep: true,
       exec: true,
       snapshot: true,
-      closeInbound: true,
-      inbound: "provider-only",
     } as const,
     adapter: {
       ...adapter,
@@ -274,7 +277,6 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
       bootstrap,
       inspect,
       listVms: () => client.listVms(),
-      verifyInbound: (name: string) => client.verifyInboundPolicy(name, true),
     },
   };
   return plugin satisfies VmProviderPlugin;

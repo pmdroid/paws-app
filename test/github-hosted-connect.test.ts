@@ -1594,7 +1594,8 @@ async function rotation() {
     pending: await stage("old-webhook-marker", "pending-webhook-marker"),
     promoted: await stage("pending-webhook-marker"),
   };
-  await stage("old-webhook-marker");
+  const old = await stage("old-webhook-marker");
+  await f.db.run((q) => writeSecretSteps(q, "github-browser-app.json", old, null));
   const secrets = await useDatabaseSecrets(f.db, dir, { refreshMs: 3_600_000 });
   const server = startServer({
     port: 0,

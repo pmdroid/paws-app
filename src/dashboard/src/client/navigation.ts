@@ -3,7 +3,7 @@ import type { Route } from "./route";
 export const PAGES = {
   overview: { title: "Overview" },
   issues: { title: "Issues" },
-  alias: { title: "Issues" },
+  question: { title: "Issues" },
   mergeQueue: { title: "Merge queue" },
   costs: { title: "Costs" },
   findings: { title: "Findings" },

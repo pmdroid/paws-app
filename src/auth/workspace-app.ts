@@ -24,7 +24,7 @@ export function createWorkspaceGitHubActivation(db: Db, home: string) {
     return { ...rest, privateKeyPem, generation: 0 };
   }
   function read<T>(id: string): T {
-    const value = readSecretFile(path(id), false);
+    const value = readSecretFile(path(id));
     if (!value) throw new Error("GitHub activation secret unavailable.");
     return JSON.parse(value) as T;
   }

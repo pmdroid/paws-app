@@ -11,7 +11,7 @@ import { z } from "zod";
 
 import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
 import { isPluginHost, pluginAddress } from "./plugin-host";
-import { oldSettingsField, settingsPart, VM_KEY_SLOT, vmKeyOf } from "./settings";
+import { misplacedConfigSchema, settingsPart, VM_KEY_SLOT, vmKeyOf } from "./settings";
 import { validSettings } from "./settings-check";
 
 export { isPluginHost, pluginAddress } from "./plugin-host";
@@ -57,6 +57,7 @@ export {
   type VmPluginSetupHost,
   type VmErrorCode,
   type VmExecResult,
+  type VmNetwork,
   type VmOperation,
   CodeHostError,
   isCodeHostError,
@@ -130,10 +131,9 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
       const fields = parsed.error.issues.map(({ path }) => path.join(".") || "registration");
       throw new Error(`Plugin "${name}" has invalid metadata: ${fields.join(", ")}.`);
     }
-    const old = oldSettingsField(definition);
-    if (old)
+    if (misplacedConfigSchema(definition))
       throw new Error(
-        `Plugin "${name}" declares its settings in "${old}", which this Paws doesn't read. Declare them in "settings" and build the plugin again.`,
+        `Plugin "${name}" declares its settings in "configSchema". Declare them in "settings".`,
       );
     if (definition.settings !== undefined && !validSettings(definition.settings))
       throw new Error(`Plugin "${name}" has invalid settings.`);

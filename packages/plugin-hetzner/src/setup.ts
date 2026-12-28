@@ -5,8 +5,6 @@ import type { VmPluginSetupHost } from "../../../src/plugins/api";
 import { loadHetznerIssueVmConfig } from "./profile";
 
 const SETUP = "setup";
-// Why: Written by the profile picker that this setup replaced; read once so its VMs stay owned.
-const PROFILE = "profile";
 const IMAGE = "ubuntu-24.04";
 
 const cloudKey = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
@@ -57,31 +55,6 @@ export type HetznerSetupDeps = Readonly<{
   runnerSha256(version: string, architecture: "amd64" | "arm64"): Promise<string | null>;
 }>;
 
-function fromProfile(raw: string): HetznerUiSetup | null {
-  try {
-    const { config } = JSON.parse(raw) as { config: unknown };
-    const old = loadHetznerIssueVmConfig({ PAWS_HETZNER_ISSUE_VM: JSON.stringify(config) });
-    const runnerSha256 = old?.runnerSha256.amd64 ?? old?.runnerSha256.arm64;
-    if (!old?.quote || !runnerSha256) return null;
-    return {
-      installationId: old.installationId,
-      serverType: old.serverType,
-      location: old.location,
-      ...(old.firewallId === undefined ? {} : { firewallId: old.firewallId }),
-      size: old.size,
-      architecture: old.runnerSha256.amd64 ? "amd64" : "arm64",
-      serverHourlyUsdMicros: old.quote.serverHourlyUsdMicros,
-      primaryIpv4HourlyUsdMicros: old.quote.primaryIpv4HourlyUsdMicros,
-      runnerVersion: old.runnerVersion,
-      runnerSha256,
-      // Invariant: An old profile also needed a host switch, so it comes back with placement off.
-      placement: false,
-    };
-  } catch {
-    return null;
-  }
-}
-
 function parseSetup(saved: string): HetznerUiSetup | null {
   try {
     return setupSchema.parse(JSON.parse(saved));
@@ -92,10 +65,8 @@ function parseSetup(saved: string): HetznerUiSetup | null {
 }
 
 async function readStoredSetup(host: VmPluginSetupHost) {
-  const saved = await host.read(SETUP);
-  if (saved !== null) return { raw: saved, setup: parseSetup(saved) };
-  const profile = await host.read(PROFILE);
-  return { raw: null, setup: profile === null ? null : fromProfile(profile) };
+  const raw = await host.read(SETUP);
+  return { raw, setup: raw === null ? null : parseSetup(raw) };
 }
 
 type FormValues = Record<string, string | boolean | null>;

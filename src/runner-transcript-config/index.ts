@@ -113,7 +113,7 @@ function currentText(home: string): string | null {
 }
 
 function storedText(home: string): string | null {
-  if (storedSecrets() !== null) return readSecretFile(join(home, "secrets", FILE), false);
+  if (storedSecrets() !== null) return readSecretFile(join(home, "secrets", FILE));
   return withSecrets(home, false, (directory) => {
     const stored = readProtected(directory, FILE, MAX_BYTES, true);
     if (stored === null) return null;

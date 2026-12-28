@@ -15,7 +15,7 @@ import {
   type Q,
 } from "../db";
 import type { VmCatalogue } from "../core";
-import type { VmLifecycleReporter, VmRunnerBootstrap } from "../plugins";
+import type { VmLifecycleReporter, VmProviderPlugin, VmRunnerBootstrap } from "../plugins";
 import { RUNNER_ONLINE_MS } from "../runner-placement";
 import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../runner-protocol";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
@@ -29,6 +29,7 @@ import {
   largestIssueVmSize,
   requireIssueVmSize,
 } from "./resources";
+import { verifyVmNetwork } from "./network";
 
 type FirstBootSpec = { cpu: number; memoryGb: number; diskGb: number; startupData: string };
 type FirstBootReceipt = {
@@ -70,7 +71,7 @@ type FirstBootOptions = {
     | VmCatalogue;
   namePrefix?: string;
   allocationLedger?: boolean;
-  verifyInbound?(name: string): Promise<void>;
+  verifyNetwork: VmProviderPlugin["adapter"]["verifyNetwork"];
   runnerVersion: string;
   // Security: A separate admission gate; changing it never removes the cleanup driver.
   canCreate(): boolean;
@@ -231,7 +232,7 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
             call.signal.throwIfAborted();
             if (vm.name !== name || !options.canCreate())
               throw new IssueVmCreateAbandonedError(id, call.generation);
-            await options.verifyInbound?.(name);
+            await verifyVmNetwork(options, name);
             const confirmed = await store.transaction((q) =>
               confirmIssueVmStartupSteps(q, {
                 issueVmId: id,

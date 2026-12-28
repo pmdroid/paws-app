@@ -40,12 +40,7 @@ export type CodeHostFacts = Readonly<{
 
 export type ProbeFacts = {
   configError: string | null;
-  secrets?: {
-    where: string;
-    count: number;
-    failed: string[];
-    files?: { kept: number; retired: string[] };
-  };
+  secrets?: { count: number; failed: string[] };
   githubDoctor: GitHubDoctorFacts;
   /* Invariant: null when Paws has no code host. */
   codeHost: CodeHostFacts | null;

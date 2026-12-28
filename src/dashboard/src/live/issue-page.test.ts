@@ -21,7 +21,7 @@ import {
 } from "../contract";
 import { openedView } from "../../test/fixtures";
 import { render } from "../client/render";
-import { issueListRedirect, parseRoute } from "../client/route";
+import { parseRoute } from "../client/route";
 import { createLiveStatusProvider } from "./provider";
 import { seed } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
@@ -177,35 +177,6 @@ describe("one page per issue", () => {
     expect(timeline.match(/Implementation started with/g)).toHaveLength(3);
   });
 
-  test("an old Conversations URL resolves to the issue page from stored records", async () => {
-    const db = await database();
-    await threeRuns(db);
-    const provider = createLiveStatusProvider(db, { env: {} });
-    expect(parseRoute(`/sessions/${encodeURIComponent(SESSION)}`)).toEqual({
-      view: "alias",
-      kind: "sessions",
-      id: SESSION,
-    });
-    expect(await provider.alias("sessions", SESSION)).toBe("PAS-367");
-    expect(await provider.alias("sessions", "unknown-session")).toBeNull();
-    expect(issueListRedirect("/sessions")).toBe("/issues");
-    expect(issueListRedirect(`/sessions/${SESSION}`)).toBeNull();
-  });
-
-  test("run, session and verdict links resolve to PAS-367", async () => {
-    const db = await database();
-    const runIds = await threeRuns(db);
-    const provider = createLiveStatusProvider(db, { env: {} });
-    for (const id of runIds) expect(await provider.alias("runs", id)).toBe("PAS-367");
-    expect(await provider.alias("verdicts", "PAS-367")).toBe("PAS-367");
-    expect(await provider.alias("verdicts", runIds[0]!)).toBe("PAS-367");
-    expect(await provider.alias("verdicts", "PAS-404")).toBeNull();
-    expect(parseRoute(`/runs/${runIds[1]}/transcript`)).toEqual({ view: "overview" });
-    expect(issueListRedirect("/issues/PAS-367")).toBeNull();
-    for (const list of ["/runs", "/sessions", "/verdicts"])
-      expect(issueListRedirect(list)).toBe("/issues");
-  });
-
   test("a re-delegated issue shows only the current Linear session on its page", async () => {
     const db = await database();
     await insertQueuedItem(db, {
@@ -236,9 +207,6 @@ describe("one page per issue", () => {
     expect(html).not.toContain("earlier-attempt");
     expect(html).not.toContain("Earlier attempt");
     expect(html).not.toContain("Earlier session turn.");
-    const provider = createLiveStatusProvider(db, { env: {} });
-    expect(await provider.alias("sessions", "earlier-session")).toBe("PAS-367");
-    expect(await provider.alias("runs", old.id)).toBe("PAS-367");
   });
 
   test("sibling sub-issues that share one Linear session keep one page each, naming the session", async () => {
@@ -260,9 +228,6 @@ describe("one page per issue", () => {
     expect(own).toContain('shared with <a href="/issues/PAS-368">PAS-368</a>');
     expect(sibling).toContain('shared with <a href="/issues/PAS-367">PAS-367</a>');
     expect(sibling).not.toContain("First turn read the issue.");
-    expect(await createLiveStatusProvider(db, { env: {} }).alias("sessions", SESSION)).toBe(
-      "PAS-367",
-    );
   });
 
   test("the page names the task only as PAS-367, with no internal id in visible text", async () => {
