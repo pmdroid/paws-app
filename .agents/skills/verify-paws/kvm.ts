@@ -100,6 +100,7 @@ export async function kvmMachine(
             "install -m 755 /mnt/node node",
             "tar --no-same-owner --same-permissions -xf /mnt/clients.tar",
             "test -x " + guestBubblewrap,
+            "[ -x /usr/bin/bwrap ] || ln -s " + guestBubblewrap + " /usr/bin/bwrap",
             "if [ -x /usr/sbin/apparmor_parser ]; then",
             "printf '%s\\n' 'abi <abi/4.0>,' 'profile paws-proof-bwrap " +
               guestBubblewrap +
