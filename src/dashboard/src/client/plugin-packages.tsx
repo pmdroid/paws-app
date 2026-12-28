@@ -9,12 +9,11 @@ import { RestartPaws } from "./restart-paws";
 import { SettingsChoice, SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
 import { workspaceReader } from "./workspace-identity";
 
-type Kind = keyof typeof kinds;
 type Manifest = {
   package: string;
   version: string;
   id: string;
-  kind: Kind;
+  kind: string;
   label: string;
   needs: string[];
 };
@@ -40,7 +39,7 @@ export type PluginListing = {
   available: Moved[];
 };
 
-const kinds = {
+const kinds: Record<string, string> = {
   "issue-provider": "Tracker",
   "agent-provider": "Coding agent",
   "agent-tool": "Agent tool",
@@ -53,6 +52,10 @@ const kinds = {
   exporter: "Export",
   stage: "Check",
 };
+/* Why: A Paws newer than this dashboard can list a kind it has no name for. "undefined" would show in its place. */
+export const pluginKindLabel = (kind: string) =>
+  Object.hasOwn(kinds, kind) ? kinds[kind]! : "Plugin";
+
 type WorkspaceSwitches = {
   revision: number;
   entries: { id: string; label: string; enabled: boolean }[];
@@ -75,7 +78,7 @@ function byPackage(plugins: readonly Installed[]): Installed[][] {
 
 function detail([newest, ...older]: Installed[]): string {
   const running = older.find((entry) => entry.state === "running");
-  const parts = [kinds[newest!.kind], newest!.package, `version ${newest!.version}`];
+  const parts = [pluginKindLabel(newest!.kind), newest!.package, `version ${newest!.version}`];
   if (newest!.source === "file") parts.push("installed from a file");
   if (newest!.source === "clone") parts.push("built from this Paws’ source");
   const kept = running ? ` Version ${running.version} is running until then.` : "";
@@ -462,7 +465,7 @@ function PluginPackages({ engine }: { engine: string }) {
             <SettingsRow
               key={plugin.package}
               label={plugin.label}
-              hint={`${kinds[plugin.kind]} · ${plugin.package} · ${offer(plugin)}`}
+              hint={`${pluginKindLabel(plugin.kind)} · ${plugin.package} · ${offer(plugin)}`}
             >
               {data.canInstall && plugin.version !== null && (
                 <Button
@@ -560,7 +563,7 @@ function PluginPackages({ engine }: { engine: string }) {
                 <section aria-label={`Install ${preview.label}`} data-plugin-preview="">
                   <SettingsRow
                     label={preview.label}
-                    hint={`${kinds[preview.kind]} · ${preview.package}`}
+                    hint={`${pluginKindLabel(preview.kind)} · ${preview.package}`}
                   >
                     <p>
                       {current && current.version !== preview.version
@@ -611,7 +614,7 @@ function PluginPackages({ engine }: { engine: string }) {
           )}
           {others.length > 0 && <SettingsSection>Other plugins</SettingsSection>}
           {others.map(({ id, label }) => (
-            <SettingsRow key={id} label={label} hint={kinds[id.split(":")[0] as Kind]}>
+            <SettingsRow key={id} label={label} hint={pluginKindLabel(id.split(":")[0]!)}>
               <div className="settings-panel-actions">
                 {settingsLink(id, label)}
                 {workspaceSwitch(id)}

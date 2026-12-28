@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import {
   Activity,
@@ -30,6 +30,8 @@ import {
   openableSettingsPages,
   searchSettings,
   settingsAreEditable,
+  settingsPagesVersion,
+  subscribeSettingsPages,
   WORKSPACE_PAGES,
   type WorkspacePage,
 } from "./settings-pages";
@@ -77,6 +79,7 @@ export function WorkspaceNavigation({ page }: { page: WorkspacePage }) {
   const [query, setQuery] = useState(initial);
   const field = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLElement>(null);
+  useSyncExternalStore(subscribeSettingsPages, settingsPagesVersion);
   const filtered = groups(query);
   useEffect(() => {
     setQuery(initial);
