@@ -1,6 +1,15 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import paws from "../package.json";
 import { PLUGIN_API_VERSION } from "../src/plugins";
 
 const root = resolve(import.meta.dir, "..");
@@ -25,6 +34,7 @@ const TYPES = [
   "exporter-api",
   "key-check",
   "settings",
+  "settings-schema",
   "usage-response",
   "issue-provider-contract",
   "session-mirror-contract",
@@ -36,6 +46,7 @@ const scratch = mkdtempSync(join(tmpdir(), "paws-plugin-sdk-"));
 try {
   const sources = join(scratch, "src");
   mkdirSync(sources);
+  symlinkSync(join(root, "node_modules"), join(scratch, "node_modules"));
   for (const name of TYPES)
     cpSync(join(root, `src/plugins/${name}.ts`), join(sources, `${name}.ts`));
   cpSync(join(root, "src/core/vm-catalogue.ts"), join(sources, "vm-catalogue.ts"));
@@ -115,7 +126,13 @@ try {
   rmSync(scratch, { recursive: true, force: true });
 }
 
-const built = await Bun.build({ entrypoints: [entry], target: "node", format: "esm" });
+// Why: An author's schemas and `pluginSettings()` have to use the same Zod.
+const built = await Bun.build({
+  entrypoints: [entry],
+  target: "node",
+  format: "esm",
+  external: ["zod"],
+});
 writeFileSync(join(output, "index.js"), await built.outputs[0]!.text());
 writeFileSync(
   join(output, "package.json"),
@@ -127,6 +144,7 @@ writeFileSync(
       type: "module",
       exports: { ".": { types: "./sdk.d.ts", default: "./index.js" } },
       files: ["index.js", "*.d.ts"],
+      peerDependencies: { zod: paws.dependencies.zod },
     },
     null,
     2,

@@ -233,6 +233,39 @@ describe("plugin packages", () => {
     expect((await paws("build", outside)).text).toContain("is outside the plugin folder");
   });
 
+  test("settings that JSON can't express are refused with their name, in the build and in the check", async () => {
+    const folder = sample();
+    const write = (rule: string) =>
+      writeFileSync(
+        join(folder, "src/index.ts"),
+        `import { z } from "zod";
+import { pluginSettings } from "../../../../src/plugins/api";
+const values = z.strictObject({ folder: z.string()${rule}.meta({ title: "Folder" }) });
+const settings = pluginSettings({ schemaVersion: 1, scope: "workspace", values });
+export default () => ({ costs: { extension: "csv", export() {} }, definition: { kind: "exporter", name: "files", apiVersion: 1, implementationVersion: "1.2.0", needs: [], settings } });`,
+      );
+    const refused = {
+      code: 1,
+      text: `Plugin settings, "folder": JSON Schema has no match for .refine(). Check it in the plugin's own code.`,
+    };
+    edit(folder, "package.json", (value) => {
+      value.paws = { label: "Files", entry: "src/index.ts" };
+    });
+    write("");
+    expect(await paws("build", folder)).toMatchObject({ code: 0 });
+    expect(await paws("check", folder)).toMatchObject({ code: 0 });
+
+    write(".refine((path) => path !== '/')");
+    expect(await paws("build", folder)).toEqual(refused);
+
+    const built = await Bun.build({ entrypoints: [join(folder, "src/index.ts")], target: "bun" });
+    const code = new Uint8Array(await built.outputs[0]!.arrayBuffer());
+    writeFileSync(join(folder, "dist/plugin.js"), code);
+    const sha256 = new Bun.CryptoHasher("sha256").update(code).digest("hex");
+    edit(folder, "dist/paws-plugin.json", (manifest) => (manifest.sha256 = sha256));
+    expect(await paws("check", folder)).toEqual(refused);
+  });
+
   test("a failed contract check fails the command", async () => {
     const folder = sample();
     const path = join(folder, "contract.ts");

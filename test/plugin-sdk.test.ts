@@ -1,27 +1,31 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { version as zodVersion } from "zod/package.json";
 import { runPluginCli } from "../src/plugin-packages";
+import type { VmProviderPlugin } from "../src/plugins";
 
 const root = resolve(import.meta.dir, "..");
 
 const PLUGIN = `
-import { definePlugin, type VmProviderPlugin } from "@pmdroid/paws-plugin";
+import { z } from "zod";
+import { definePlugin, pluginSettings, type VmProviderPlugin } from "@pmdroid/paws-plugin";
 
-
+const values = z.strictObject({
+  region: z.enum(["eu", "us"]).default("eu").meta({ title: "Region" }),
+});
+const secrets = z.strictObject({
+  token: z.string().meta({ title: "Acme key", credentialKind: "api-token" }),
+});
+export type Settings = z.output<typeof values>;
 
 export default function plugin(): VmProviderPlugin {
   return {
     definition: definePlugin({
       kind: "vm-provider", name: "acme-cloud", apiVersion: 1, implementationVersion: "0.1.0",
       needs: [],
-      settings: {
-        schemaVersion: 1, scope: "workspace",
-        schema: { type: "object", additionalProperties: false, properties: { region: { type: "string" } } },
-        secrets: [{ id: "token", credentialKind: "api-token", label: "Acme key" }],
-        fields: [{ id: "region", label: "Region" }],
-      },
+      settings: pluginSettings({ schemaVersion: 1, scope: "workspace", values, secrets }),
     }),
     capabilities: { sleep: true, exec: true, snapshot: false },
     catalogue: { pricesCheckedOn: null, billedWhile: "awake", sizes: () => [], smallest: () => null, price: () => null },
@@ -108,6 +112,22 @@ test("an author outside this repository writes, builds and checks a VM plugin wi
   expect(built.exitCode).toBe(0);
   expect(readFileSync(join(sdk, "index.js"), "utf8")).not.toContain("drizzle");
 
+  expect(JSON.parse(readFileSync(join(sdk, "package.json"), "utf8")).peerDependencies).toEqual({
+    zod: "^4.6.7",
+  });
+
+  // Why: The author has a newer Zod than Paws, so the two copies must never meet.
+  const zod = join(folder, "node_modules/zod");
+  cpSync(join(root, "node_modules/zod"), zod, { recursive: true });
+  for (const [name, own, theirs] of [
+    ["package.json", `"version": "${zodVersion}"`, '"version": "4.99.0"'],
+    ["v4/core/versions.js", `minor: ${zodVersion.split(".")[1]}`, "minor: 99"],
+  ] as const) {
+    const text = readFileSync(join(zod, name), "utf8");
+    expect(text).toContain(own);
+    writeFileSync(join(zod, name), text.replace(own, theirs));
+  }
+
   writeFileSync(join(folder, "index.ts"), PLUGIN);
   writeFileSync(join(folder, "contract.ts"), CONTRACT);
   writeFileSync(join(folder, "code-host.ts"), CODE_HOST);
@@ -148,6 +168,15 @@ test("an author outside this repository writes, builds and checks a VM plugin wi
     expect(out.join("\n")).not.toContain("FAIL");
     expect(code).toBe(0);
     expect(out.join("\n")).toContain("ok   a VM is created, sleeps, wakes and is deleted once");
+    expect(readFileSync(join(folder, "dist/THIRD-PARTY-LICENSES.txt"), "utf8")).toContain(
+      "zod 4.99.0",
+    );
+    const plugin: { default(): VmProviderPlugin } = await import(join(folder, "dist/plugin.js"));
+    expect(plugin.default().definition.settings).toMatchObject({
+      schema: { properties: { region: { title: "Region", type: "string", enum: ["eu", "us"] } } },
+      defaults: { region: "eu" },
+      secrets: [{ id: "token", credentialKind: "api-token", label: "Acme key" }],
+    });
   } finally {
     globalThis.fetch = originalFetch;
   }

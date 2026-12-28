@@ -750,4 +750,6 @@ export type * from "./repository-tracker";
 export type * from "./extensions";
 export type * from "./network-api";
 
+export { optionsSchema, pluginSettings } from "./settings-schema";
+
 export { CodeHostError, isCodeHostError, lockedVersion } from "../core";
