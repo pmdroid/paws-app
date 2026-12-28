@@ -34,11 +34,7 @@ import {
   type Steps,
   workAccountPolicySteps,
 } from "../db";
-import {
-  filesystemAlmostFull,
-  MINIMUM_RUNNER_VERSION,
-  runnerReleaseAtLeast,
-} from "../runner-protocol";
+import { filesystemAlmostFull, runnerReleaseAtLeast } from "../runner-protocol";
 import type {
   EligibleRunner,
   EligibleRunnerReason,
@@ -88,23 +84,17 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
       const provider = input.agent && workspaceAgent(q, input.workspaceId, input.agent);
       if (input.agent && !provider) return "agent-removed";
       const program = provider && provider.program;
-      if (input.purpose !== "prepare" || program) {
-        if (
-          !runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runner.id), MINIMUM_RUNNER_VERSION)
-        )
-          return "outdated";
-        if (
-          input.agent &&
-          program &&
-          !(yield* runnerAgentPinSteps(q, input.workspaceId, runner.id, input.agent))
-        ) {
-          const report = yield* runnerAgentReportSteps(q, runner.id, input.agent);
-          missing = {
-            name: `${agentLabel(q, input.agent)} ${report?.version ?? program.version}`,
-            error: report?.error ?? null,
-          };
-          return "program-unavailable";
-        }
+      if (
+        input.agent &&
+        program &&
+        !(yield* runnerAgentPinSteps(q, input.workspaceId, runner.id, input.agent))
+      ) {
+        const report = yield* runnerAgentReportSteps(q, runner.id, input.agent);
+        missing = {
+          name: `${agentLabel(q, input.agent)} ${report?.version ?? program.version}`,
+          error: report?.error ?? null,
+        };
+        return "program-unavailable";
       }
       if (input.purpose !== "prepare") {
         for (const filesystem of yield* runnerFilesystemsSteps(q, runner.id))
@@ -159,7 +149,6 @@ export function eligibleReasonText({
       ? `Could not install ${program.name}: ${program.error.replace(/\.$/, "")}. Trying again.`
       : `Installing ${program.name}`;
   if (reason === "disk-full" && diskFull) return diskFull;
-  if (reason === "outdated") return `Upgrade this runner to ${MINIMUM_RUNNER_VERSION.join(".")}`;
   if (reason === "auth-expired") return "sign-in expired";
   if (reason === "sign-ins-on-disk")
     return "the issue VM keeps sign-ins on disk; its account homes are not on a tmpfs";
@@ -227,8 +216,7 @@ export function* runnerSetupNeedSteps(
     };
   if (
     runners.some(
-      (runner) =>
-        usable(runner) && ["offline", "paused", "outdated", "disk-full"].includes(runner.reason),
+      (runner) => usable(runner) && ["offline", "paused", "disk-full"].includes(runner.reason),
     )
   )
     return null;
@@ -354,11 +342,7 @@ export function* itemRepositoryRunnerSteps(q: Q, input: { itemId: string; now?: 
     purpose: "prepare",
     ...(input.now === undefined ? {} : { now: input.now }),
   }))
-    if (
-      runner.eligible &&
-      runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runner.id), MINIMUM_RUNNER_VERSION)
-    )
-      eligible.push(runner);
+    if (runner.eligible) eligible.push(runner);
   const runner =
     eligible.find((candidate) => candidate.id === last?.runnerId) ??
     eligible.find(policy.carriesPayer) ??

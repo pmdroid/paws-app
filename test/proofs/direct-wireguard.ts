@@ -30,8 +30,8 @@ export default {
       publicUrl,
       direct,
       installer: () => "#!/bin/sh\n",
-      latestRelease: async () => null,
-      runnerControl: async () => ({ serverVersion: "1.2.3" }),
+      runnerRelease: async () => "1.2.3",
+      runnerControl: async () => true,
       providers: [detaching(provider)],
     })("exe-dev");
     await provider.createVm(vm);

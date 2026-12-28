@@ -5,12 +5,13 @@ import {
   sessionActivitySteps,
   syncSteps,
 } from "../../src/db";
-import { MINIMUM_RUNNER_VERSION, type RunnerCommand } from "../../src/runner-protocol";
+import type { RunnerCommand } from "../../src/runner-protocol";
 import { createRunnerResults } from "../../src/runner-results";
 import { saveAndStartWorkSteps } from "../../src/work-start";
 import { ADMIN, seedStandaloneWorkspace, WORKSPACE } from "./fixtures/standalone-workspace";
 import { widgetAgent } from "./fixtures/widget-agent";
 import type { Proof, ProofContext } from "./harness";
+import { CURRENT_RUNNER_RELEASE } from "../pglite-fixtures";
 
 const RUNNER_ID = "proof-native-runner";
 const delivered: { itemId: string; body: string; key?: string }[] = [];
@@ -103,7 +104,7 @@ export default {
       yield* q.exec(
         q.orm.insert(q.t.runnerHostStatus).values({
           runnerId: RUNNER_ID,
-          runnerVersion: MINIMUM_RUNNER_VERSION.join("."),
+          runnerVersion: CURRENT_RUNNER_RELEASE,
           reportedAt: 1,
         }),
       );

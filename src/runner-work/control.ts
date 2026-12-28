@@ -96,7 +96,6 @@ import {
   type RunnerAssignment as Assignment,
   type RunnerHostSample,
   getAgentAccountSteps,
-  runnerHostVersionSteps,
   runnerSignInsOnDiskSteps,
   latestModelCatalogRowSteps,
 } from "../db";
@@ -110,7 +109,6 @@ import {
   RUNNER_LEASE_MS,
   RUNNER_LIVE_GRACE_MS,
   RUNNER_OFFLINE_BUDGET_MS,
-  CONTROL_PLANE_PROTOCOL_LEVEL,
   PROVIDER_ACCESS_FILE,
   RunnerCommandSchema,
   RunnerEventSchema,
@@ -130,8 +128,6 @@ import {
   type RunnerAgentCredential,
   type RunnerCommandEnvelope,
   withoutJournalTime,
-  MINIMUM_RUNNER_VERSION,
-  runnerReleaseAtLeast,
   ProviderSignInRefused,
   ProviderRefreshUnavailable,
   RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS,
@@ -434,13 +430,6 @@ export function createRunnerWork(options: {
       throw new Error("Provider runner is offline.");
     const snapshot = yield* getRunProfileSteps(q, command.runId);
     const reference = resolveProviderLaunch(options.providerPilot, command, snapshot, delivered);
-    if (
-      !runnerReleaseAtLeast(
-        yield* runnerHostVersionSteps(q, command.runnerId),
-        MINIMUM_RUNNER_VERSION,
-      )
-    )
-      throw new Error("Upgrade the runner to use this provider.");
     // Invariant: Any version will do, because a VM keeps the one it was made with.
     if (
       !delivered &&
@@ -666,10 +655,6 @@ export function createRunnerWork(options: {
       throw new RunnerWorkFencedError("This plugin needs a newer runner.");
     const read = () =>
       store.transaction(function* (q) {
-        if (
-          !runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runnerId), MINIMUM_RUNNER_VERSION)
-        )
-          throw new RunnerWorkFencedError("This plugin needs a newer runner.");
         const envelope = yield* runnerCommandEnvelopeSteps(q, commandId);
         if (!envelope) throw new RunnerWorkFencedError();
         const saved = savedRunnerCommand(envelope);
@@ -1190,7 +1175,6 @@ export function createRunnerWork(options: {
           ...(skills === undefined ? {} : { skills }),
           ...(agentsList === undefined ? {} : { agents: agentsList }),
           firstHeartbeat: lastSeenAt === null,
-          protocolLevel: CONTROL_PLANE_PROTOCOL_LEVEL,
         };
       });
       const { firstHeartbeat, reactivated, ...heartbeat } = reply;

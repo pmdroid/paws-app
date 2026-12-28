@@ -113,13 +113,7 @@ describe.each(["bundled", "package"] as const)("Boat, %s", (kind) => {
       { definition: plugin.definition, config: { snapshot: "bsh_fixture" } },
     ]);
     expect(registry.resolveInstalled("vm-provider", "boat")).toEqual(plugin.definition);
-    expect(plugin.capabilities).toEqual({
-      sleep: true,
-      exec: true,
-      snapshot: true,
-      closeInbound: true,
-      inbound: "provider-only",
-    });
+    expect(plugin.capabilities).toEqual({ sleep: true, exec: true, snapshot: true });
     expect(vmKeyOf(plugin.definition)?.label).toBe("Boat API token");
     expect(await vm.status(name)).toBe("missing");
     expect(await vm.create(name, { snapshot: "bsh_fixture" }, "stable-create")).toEqual({
@@ -137,7 +131,7 @@ describe.each(["bundled", "package"] as const)("Boat, %s", (kind) => {
       stdout: "fixture",
       stderr: "",
     });
-    await vm.closeInbound(name);
+    expect(await vm.verifyNetwork(name)).toEqual({ inbound: "closed", outbound: "open" });
     expect(await vm.listVms()).toEqual([{ id, state: "running" }]);
     expect(await vm.delete(name)).toBe("deleted");
     ids.delete(name);
@@ -185,7 +179,7 @@ describe.each(["bundled", "package"] as const)("Boat, %s", (kind) => {
       }),
     );
     ids.set(name, id);
-    await expect(vm.closeInbound(name)).rejects.toMatchObject({
+    await expect(vm.verifyNetwork(name)).rejects.toMatchObject({
       operation: "closeInbound",
       code: "invalid_response",
     });

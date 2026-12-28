@@ -231,7 +231,8 @@ test("the build never enrolls a runner and its VMs stop themselves", async () =>
   const seen: (number | null)[] = [];
   const w = setup({ closeInbound: (vm) => void seen.push(w.boat.sandboxes.get(vm)!.ttlSeconds) });
   await w.run();
-  expect(seen).toEqual([3_600, 3_600]);
+  // Why: The source VM is checked before setup, after its sleep test and after sealing; the trial VM once.
+  expect(seen).toEqual([3_600, 3_600, 3_600, 3_600]);
   const steps = w.bootstrap.calls.map((call) => call.step);
   for (const step of ["stageToken", "joinNetwork", "enroll", "startRunner"] as const)
     expect(steps).not.toContain(step);

@@ -23,17 +23,16 @@ import {
   updateSettingSteps,
   vmAllocationForUpdateSteps,
 } from "../src/db";
-import { createIssueVmSweep, recordIssueVmSteps } from "../src/issue-vm";
+import { createIssueVmSweep, createNewVmRunnerRelease, recordIssueVmSteps } from "../src/issue-vm";
 import { createCloudIssueVmDrivers } from "../src/issue-vm/cloud";
 import { vmSetupKey } from "../src/issue-vm/plugin-setup";
 import { startInstalledPlugins, takeInstalledVms } from "../src/plugin-packages";
 import { createHetznerVmPlugin as sourceHetzner } from "../packages/plugin-hetzner/src/plugin";
-import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { workspaceId, workspaceTokenHash } from "../src/workspace";
 import { hetznerHost } from "./hetzner-setup";
 import { packagedPlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
-import { seed } from "./pglite-fixtures";
+import { CURRENT_RUNNER_RELEASE, seed } from "./pglite-fixtures";
 import { workspaceWithRunners } from "./runner-slot-fixture";
 
 const vm = "paws-vm-hetzner-fixture";
@@ -292,7 +291,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
   test("Hetzner creates an unbooted server and verifies the firewall before first boot", async () => {
     const w = fixture();
     const { adapter, capabilities } = w.open();
-    expect(capabilities).toMatchObject({ exec: false, sleep: true, closeInbound: true });
+    expect(capabilities).toMatchObject({ exec: false, sleep: true });
     expect(Object.keys(adapter)).not.toContain("exec");
     expect(await adapter.status(vm)).toBe("missing");
     expect(await adapter.create(vm, { startupData: cloudInit, cpu: 2 }, "slot-1")).toEqual({
@@ -324,7 +323,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
       "GET /firewalls/900",
       "POST /servers/75/actions/poweron",
     ]);
-    await adapter.closeInbound(vm);
+    expect(await adapter.verifyNetwork(vm)).toEqual({ inbound: "closed", outbound: "open" });
     expect(await adapter.status(vm)).toBe("running");
     await adapter.sleep(vm);
     await adapter.sleep(vm);
@@ -355,7 +354,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     });
     expect(server?.body).not.toHaveProperty("networks");
     const restarted = w.open(config).adapter;
-    await restarted.closeInbound(vm);
+    await restarted.verifyNetwork(vm);
     await restarted.delete(vm);
     await restarted.create(vm, { startupData: cloudInit }, "slot-2");
     expect(w.count("POST", "/firewalls")).toBe(1);
@@ -971,7 +970,7 @@ afterEach(async () => {
 });
 
 const asBuilt = (code: string) => code;
-const runnerVersion = MINIMUM_RUNNER_VERSION.join(".");
+const runnerVersion = CURRENT_RUNNER_RELEASE;
 const savedSetup = JSON.stringify({
   installationId: "paws-0123456789abcdef",
   serverType: "cpx22",
@@ -1031,7 +1030,11 @@ async function switching(
   closers.push(() => spy.mockRestore());
 
   const source = { PAWS_HETZNER_ISSUE_VM: operatorProfile };
-  const host = hetznerHost(db, { home, runnerVersion, source });
+  const runnerRelease = createNewVmRunnerRelease({
+    installed: runnerVersion,
+    latest: async () => runnerVersion,
+  });
+  const host = hetznerHost(db, { home, runnerRelease, source });
   await host("hetzner").setup!.saveKey("fixture-only-token");
   const install = async (change: (code: string) => string = asBuilt) => {
     const dist = join(import.meta.dir, "../packages/plugin-hetzner/dist");

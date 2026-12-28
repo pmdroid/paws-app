@@ -2,6 +2,12 @@
 
 Changes that need action on upgrade come first in each entry. Settings are in the [configuration reference](docs/configuration.md).
 
+## 2026-12-28: Cloud VM plugins own their firewalls
+
+### Changed
+
+- **Update the Boat plugin to 0.2.0, the Hetzner plugin to 0.3.0 and the exe.dev plugin to 0.2.0.** Earlier versions no longer load. Each cloud VM plugin now applies or checks its provider's firewall for every VM, and Paws gives no work to a VM whose check fails. A VM plugin of your own needs `verifyNetwork` ([firewall the VM at the provider](docs/plugins.md#firewall-the-vm-at-the-provider)), or it no longer loads.
+
 ## 2026-12-28: One runner token, agents from their plugins, and one VM per issue
 
 This version of Paws and the runner package released with it work only with each other. Finish or stop running work before you update, then update Paws and every runner.

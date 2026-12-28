@@ -1,6 +1,5 @@
 import { answeredCandidate } from "./published-candidate";
 import { expect, test } from "bun:test";
-import { CONTROL_PLANE_PROTOCOL_LEVEL, MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,7 +36,7 @@ import {
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
-import { json, seed } from "./pglite-fixtures";
+import { CURRENT_RUNNER_RELEASE, json, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { repositoryBinding } from "./repository-binding";
 
@@ -91,7 +90,7 @@ async function fixture() {
     (q) =>
       q.orm
         .insert(q.t.runnerHostStatus)
-        .values({ runnerId, runnerVersion: MINIMUM_RUNNER_VERSION.join("."), reportedAt: now() }),
+        .values({ runnerId, runnerVersion: CURRENT_RUNNER_RELEASE, reportedAt: now() }),
   );
   const item = await insertQueuedItem(db, { id: "item", now: now(), sessionKey: "session" });
   const { run } = await beginImplementRun(db, item.id, now());
@@ -556,16 +555,6 @@ test("leases renewed after an obsolete alive mark receive no downtime credit", a
     await f.close();
   }
 }, 30_000);
-
-test("a runner is told the control plane's level on the heartbeat reply", async () => {
-  const f = await fixture();
-  expect((await f.work.heartbeat(f.runnerId)).protocolLevel).toBe(CONTROL_PLANE_PROTOCOL_LEVEL);
-  await seed(f.db, (q) =>
-    q.orm.delete(q.t.runnerHostStatus).where(eq(q.t.runnerHostStatus.runnerId, f.runnerId)),
-  );
-  expect((await f.work.heartbeat(f.runnerId)).protocolLevel).toBe(CONTROL_PLANE_PROTOCOL_LEVEL);
-  await f.close();
-});
 
 test("revoked runners receive no downtime credit", async () => {
   const f = await fixture();

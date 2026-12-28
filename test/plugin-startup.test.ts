@@ -6,12 +6,12 @@ import { experimentalSettings, loadSettings, vmProviderTokenPath } from "../src/
 import { updateSettingSteps, localOwnerSteps, syncSteps } from "../src/db";
 import { startPaws } from "../src/index";
 import { createFakeAgentProvider, definePlugin, PLUGIN_API_VERSION } from "../src/plugins";
-import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { migratedHome, saveHomeSecret, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws, type LocalServer } from "./local-paws";
 import { seedSettings } from "./saved-settings";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { workspaceSettings } from "./plugin-values";
+import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 
 const plugin = definePlugin({
   kind: "vm-provider",
@@ -150,7 +150,7 @@ test.each([4, undefined])(
         firewallId,
         installationId: "isolated-paws",
         size: { vcpus: 4, memoryGb: 8, diskGb: 80 },
-        runnerVersion: MINIMUM_RUNNER_VERSION.join("."),
+        runnerVersion: CURRENT_RUNNER_RELEASE,
         runnerSha256: { amd64: "a".repeat(64) },
         controlPlaneUrl: "https://paws.example.com",
         serverCaFile,
@@ -214,7 +214,7 @@ test("Hetzner settings saved in the dashboard load without operator configuratio
             architecture: "amd64",
             serverHourlyUsdMicros: 40_000,
             primaryIpv4HourlyUsdMicros: 2_000,
-            runnerVersion: MINIMUM_RUNNER_VERSION.join("."),
+            runnerVersion: CURRENT_RUNNER_RELEASE,
             runnerSha256: "a".repeat(64),
             placement: true,
           }),

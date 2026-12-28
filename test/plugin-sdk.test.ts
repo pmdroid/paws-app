@@ -56,6 +56,7 @@ export default function plugin(): VmProviderPlugin {
       async sleep(name) { await fetch("https://acme.invalid/vms/" + name + "/sleep", { method: "POST" }); },
       async wake(name) { await fetch("https://acme.invalid/vms/" + name + "/wake", { method: "POST" }); },
       async exec() { return { exitCode: 0, stdout: "", stderr: "" }; },
+      async verifyNetwork() { return { inbound: "closed", outbound: "open" }; },
     },
   };
 }
@@ -168,6 +169,9 @@ test("an author outside this repository writes, builds and checks a VM plugin wi
     expect(out.join("\n")).not.toContain("FAIL");
     expect(code).toBe(0);
     expect(out.join("\n")).toContain("ok   a VM is created, sleeps, wakes and is deleted once");
+    expect(out.join("\n")).toContain(
+      "ok   its network check confirms that inbound traffic is closed",
+    );
     expect(readFileSync(join(folder, "dist/THIRD-PARTY-LICENSES.txt"), "utf8")).toContain(
       "zod 4.99.0",
     );

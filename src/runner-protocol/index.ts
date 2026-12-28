@@ -224,12 +224,7 @@ export {
   type RunnerInstalledAgent,
 } from "./agents";
 
-export { MINIMUM_RUNNER_VERSION, type RunnerVersion } from "./versions";
-export {
-  CONTROL_PLANE_PROTOCOL_LEVEL,
-  takeRejectedFields,
-  withRejectedFields,
-} from "./control-plane-level";
+export { takeRejectedFields, withRejectedFields } from "./control-plane-level";
 export {
   PREVIEW_PORT_RANGE,
   LIVE_PREVIEW_STOP_REASONS,

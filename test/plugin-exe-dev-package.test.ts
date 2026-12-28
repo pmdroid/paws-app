@@ -154,7 +154,10 @@ test("an incomplete installed exe.dev is not used", () => {
   const readKey = async () => null;
   const plugin = createExeDevPackage({ apiVersion: 1, vm: { readKey, vmId: async () => null } });
   expect(takeInstalledVms({ vmProviders: [plugin] }).exeDev).toBe(plugin);
-  const adapter = { ...plugin.adapter, verifyInbound: undefined };
+  const adapter = {
+    ...plugin.adapter,
+    verifyNetwork: undefined,
+  } as unknown as typeof plugin.adapter;
   expect(takeInstalledVms({ vmProviders: [{ ...plugin, adapter }] })).toEqual({
     boat: null,
     exeDev: null,
@@ -169,8 +172,8 @@ test("an installed exe.dev without a part that Paws needs says so at the start",
   await packagedPlugin("exe-dev");
   const dist = join(import.meta.dir, "../packages/plugin-exe-dev/dist");
   const source = await Bun.file(join(dist, "plugin.js")).text();
-  expect(source).toContain("verifyInbound");
-  const code = new TextEncoder().encode(source.replaceAll("verifyInbound", "verifyNothing"));
+  expect(source).toContain("verifyNetwork");
+  const code = new TextEncoder().encode(source.replaceAll("verifyNetwork", "verifyNothing"));
   const manifest = await Bun.file(join(dist, "paws-plugin.json")).json();
   const sha256 = new Bun.CryptoHasher("sha256").update(code).digest("hex");
   await storePlugin(db, { ...manifest, sha256 }, code);
@@ -186,7 +189,7 @@ test("an installed exe.dev without a part that Paws needs says so at the start",
   });
   expect(started.vmProviders).toEqual([]);
   expect(started.starts.get(manifest.package)).toMatchObject([
-    { problem: "This version lacks parts that Paws needs. Install another version." },
+    { problem: expect.stringContaining("lacks verifyNetwork()") },
   ]);
 });
 
