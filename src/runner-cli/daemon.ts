@@ -21,13 +21,11 @@ import {
   RUNNER_AGENT_ENV_ROOT,
   RUNNER_WORK_SWEEP_EVERY_MS,
   RUNNER_WORK_ROOT,
-  startAgentSweep,
   resetUnknownAgentUnits,
-  repairRunnerOwnedAgentFiles,
   createRunnerSkillInstaller,
   createRunnerSpoolCleaner,
   createRunnerWorkCleaner,
-  type RunnerAgentUser,
+  pruneAgentDocker,
   type RunnerWorkCleaner,
 } from "../runner-execution";
 import { openRunnerAgents, openRunnerRuntime } from "../runner-runtime";
@@ -54,10 +52,16 @@ export function issueVmReconciler(
 ) {
   let at = 0;
   let held: string[] | undefined;
-  const stage = (id: string, token: string, packages: string[] = []) => {
+  // Invariant: vm.sh reads one value from each line: the token, the packages, the checksum of the agent list.
+  const stage: Parameters<typeof reconcileIssueVms>[2] = ({
+    id,
+    token,
+    packages = [],
+    agentsSha256 = "",
+  }) => {
     mkdirSync(enrollDir, { recursive: true, mode: 0o700 });
     const staged = join(enrollDir, `.${id}`);
-    writeFileSync(staged, packages.length ? `${token}\n${packages.join(" ")}` : token, {
+    writeFileSync(staged, [token, packages.join(" "), agentsSha256].join("\n").trimEnd(), {
       mode: 0o600,
     });
     renameSync(staged, join(enrollDir, id));
@@ -84,14 +88,7 @@ export function issueVmReconciler(
 
 export async function runPairedDaemon(
   daemon: RunnerDaemon,
-  ids: {
-    runnerUid: number;
-    agentUid: number;
-    pawsAgentUid: number;
-    agentGid: number;
-    resultsGid: number;
-    agentUser: RunnerAgentUser;
-  },
+  runnerUid: number,
   signal: AbortSignal,
   reportFailure: (error: Error) => void,
   onHealth?: (failure: string | null) => void,
@@ -101,26 +98,18 @@ export async function runPairedDaemon(
   };
   signal.throwIfAborted();
   if (daemon.status().phase !== "paired") throw new Error("Runner must be paired");
-  repairRunnerOwnedAgentFiles("/var/lib/paws-agent", ids.runnerUid);
   const root = "/var/lib/paws-runner";
   for (const name of ["runtime", "health", "repositories", "skills"]) {
     const path = join(root, name);
     mkdirSync(path, { recursive: true, mode: 0o700 });
     const info = lstatSync(path);
-    if (!info.isDirectory() || info.uid !== ids.runnerUid || (info.mode & 0o7777) !== 0o700)
+    if (!info.isDirectory() || info.uid !== runnerUid || (info.mode & 0o7777) !== 0o700)
       throw new Error("Runner runtime directory must be private");
   }
   const shared = {
     daemon,
-    spool: { root: "/var/lib/paws-runner-spool", runnerUid: ids.runnerUid, agentGid: ids.agentGid },
-    results: {
-      root: "/var/lib/paws-agent-results",
-      runnerUid: ids.runnerUid,
-      agentUid: ids.agentUid,
-      pawsAgentUid: ids.pawsAgentUid,
-      resultsGid: ids.resultsGid,
-    },
-    agentUser: ids.agentUser,
+    spool: { root: "/var/lib/paws-runner-spool", runnerUid },
+    results: { root: "/var/lib/paws-agent-results", runnerUid },
     onError: report,
   };
   const skills = createRunnerSkillInstaller({
@@ -129,8 +118,6 @@ export async function runPairedDaemon(
     onError: report,
   });
   let cleaner: RunnerWorkCleaner | undefined;
-  const sweeps: ((closing?: boolean) => Promise<void>)[] = [];
-  let sweeping: Promise<void> | undefined;
   const release = (runIds: readonly string[]) => {
     void cleaner
       ?.released(runIds)
@@ -186,30 +173,11 @@ export async function runPairedDaemon(
       ],
     });
     const holds = () => new Set([...runtime.holds(), ...healthNow.holds()]);
-    const queueSweep = (name: string, held: () => boolean) =>
-      new Promise<Awaited<ReturnType<typeof startAgentSweep>> | undefined>((resolve, reject) => {
-        sweeps.push(async (closing) => {
-          try {
-            resolve(closing || held() ? undefined : await startAgentSweep(name));
-          } catch (error) {
-            reject(error);
-          }
-        });
-      });
     cleaner = createRunnerWorkCleaner({
       workRoot: RUNNER_WORK_ROOT,
       signal,
       holds,
-      ...(ids.agentUser === "paws-agent"
-        ? {
-            agentSweep: {
-              remove: async (name, held) => (await queueSweep(name, held))?.bytes,
-              trim: queueSweep,
-              docker: () => startAgentSweep("docker"),
-              stamp: join(root, "docker-sweep"),
-            },
-          }
-        : {}),
+      docker: { prune: () => pruneAgentDocker(), stamp: join(root, "docker-sweep") },
     });
     const spool = createRunnerSpoolCleaner({
       spool: shared.spool,
@@ -243,13 +211,8 @@ export async function runPairedDaemon(
             .catch(journalRejection("runner-cli/daemon.runPairedDaemon.spool", report, null));
         }
         if (!signal.aborted) await reconcileVms();
-        const sweep = sweeping ? undefined : sweeps.shift();
-        if (sweep)
-          sweeping = sweep().finally(() => {
-            sweeping = undefined;
-          });
-        if (!signal.aborted) await runtime.tick(!sweeping);
-        if (!signal.aborted) await health.tick(!sweeping);
+        if (!signal.aborted) await runtime.tick();
+        if (!signal.aborted) await health.tick();
         if (!signal.aborted) await storage.tick();
         if (!signal.aborted) hostMetrics.tick();
         if (!signal.aborted) await cleanups.tick();
@@ -262,8 +225,6 @@ export async function runPairedDaemon(
     }
   } finally {
     signal.removeEventListener("abort", interrupt);
-    for (const sweep of sweeps.splice(0)) await sweep(true);
     await stop();
-    await sweeping;
   }
 }

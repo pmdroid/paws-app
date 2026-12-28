@@ -37,6 +37,7 @@ export type FakeBootstrap = RunnerBootstrap & {
   readonly tokens: string[];
   readonly installed: Set<string>;
   readonly agentRequests: string[];
+  readonly agentLists: Map<string, string>;
   fail(
     step: FakeBootstrapCall["step"],
     message: string,
@@ -66,6 +67,7 @@ export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBoo
   const tokens: string[] = [];
   const installed = new Set<string>();
   const agentRequests: string[] = [];
+  const agentLists = new Map<string, string>();
   const running = new Map<string, number>();
   type Failure = { step: FakeBootstrapCall["step"]; message: string; times: number };
   const failures: (Failure & { join?: NetworkJoinFailure | undefined })[] = [];
@@ -98,6 +100,7 @@ export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBoo
     tokens,
     installed,
     agentRequests,
+    agentLists,
 
     fail(step, message, times = 1, join) {
       failures.push({ step, message, times, join });
@@ -170,8 +173,9 @@ export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBoo
       return runner;
     },
 
-    async startRunner(vm) {
+    async startRunner(vm, _mode, agentsSha256) {
       record("startRunner", vm);
+      if (agentsSha256) agentLists.set(vm, agentsSha256);
     },
 
     async resetIdentity(vm) {

@@ -146,7 +146,6 @@ items:
       - "src/questions/**"
       - "src/runner-control/**"
       - "src/runner-execution/**"
-      - "src/runner-identity/**"
       - "src/runner-repository-access/**"
       - "src/server/**"
       - "src/source-wiring/linear-sign-in-auth.ts"

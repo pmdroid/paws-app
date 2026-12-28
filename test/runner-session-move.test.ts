@@ -1,6 +1,6 @@
 import { answeredCandidate } from "./published-candidate";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,8 +24,7 @@ import {
 } from "../src/db";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
-import { verifyRunnerCommand, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
+import { checkRunnerCommand, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { currentPhasesForItemsSteps } from "../src/item-phase";
@@ -77,18 +76,14 @@ async function setup() {
     authenticatedAt: now,
     teamIds: [],
   };
-  const issuer = join(root, "issuer");
-  const authority = await initializeRunnerAuthority(issuer);
   const control = createRunnerControl({
     store: db,
-    authority,
     disconnect() {},
     now: () => now,
   });
   const runners: Record<"a" | "b", string> = { a: "", b: "" };
   for (const name of ["a", "b"] as const) {
-    const key = await createRunnerKey(join(root, `client-${name}`));
-    const pending = { name: name.toUpperCase(), csr: key.csr };
+    const pending = { name: name.toUpperCase() };
     runners[name] = (
       await control.enroll({
         ...pending,
@@ -97,11 +92,8 @@ async function setup() {
     ).runnerId;
     await exec(sql`UPDATE runner SET status='active' WHERE id=${runners[name]}`);
   }
-  const signing = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: signing.privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
@@ -146,8 +138,7 @@ async function setup() {
     waitFor(
       async () => {
         for (const envelope of await work.commands(runnerId)) {
-          const verified = verifyRunnerCommand(envelope, {
-            trustedKeys: new Map([["fixture", signing.publicKey]]),
+          const verified = checkRunnerCommand(envelope, {
             runnerId,
             workspaceId: workspace.id,
             now,

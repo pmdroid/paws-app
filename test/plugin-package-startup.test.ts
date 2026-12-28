@@ -223,7 +223,7 @@ test("each broken plugin is left out with its reason, and the others start", asy
   expect(problem("newer-api")).toContain("needs plugin API version 2");
   expect(problem("other-id")).toContain("differ in: ID");
   expect(problem("slow")).toContain("took too long");
-  expect(problem("agent")).toBe("The plugin failed to start.");
+  expect(problem("agent")).toBe('Unknown runner integration for "agent".');
   expect(problem("older")).toBe(
     'Plugin "older" declares its settings in "configuration", which this Paws doesn\'t read. Declare them in "settings" and build the plugin again.',
   );
@@ -394,7 +394,7 @@ test("Paws starts with an installed agent package", async () => {
     // Why: The agent's own rows say what Paws holds for it, here no account yet.
     expect(checks.find(({ name }) => name === "claude-accounts")).toMatchObject({
       detail: "no Claude account yet; work that names Claude waits until one is added",
-      plugin: { id: "agent-provider:claude", version: "1.1.0" },
+      plugin: { id: "agent-provider:claude", version: "1.2.0" },
     });
   } finally {
     await paws.stop();

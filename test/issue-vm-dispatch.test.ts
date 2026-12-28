@@ -87,6 +87,7 @@ const runner = (id: string) => (q: Q) =>
     status: "active",
     createdAt: 0,
     lastSeenAt: Date.now(),
+    tokenHash: `${id}-token-hash`,
   });
 
 async function world() {

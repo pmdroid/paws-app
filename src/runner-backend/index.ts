@@ -131,7 +131,6 @@ import {
   REVIEW_EXPLANATION_LIMIT,
   REVIEW_LOCATION_LIMIT,
   RUNNER_LEASE_GRACE_MS,
-  redactedJson,
   runnerReleaseAtLeast,
   withSignedOutAuth,
   type HostToolDefinitions,
@@ -139,6 +138,7 @@ import {
   type RunnerEvent,
   type RunnerResult,
   StoredRunnerCommandSchema,
+  savedRunnerCommand,
 } from "../runner-protocol";
 
 import type { RunnerTranscripts } from "../runner-transcripts";
@@ -358,16 +358,8 @@ export function createRemoteAgentRunner(options: {
   hungRunMs?: number;
   placement?: RunnerPlacement;
   instanceId: string;
-  agentRead?: {
-    open(input: {
-      commandId: string;
-      itemId: string;
-      runId: string;
-      repository: string | null;
-    }): Promise<boolean>;
-    tokens(commandId: string): readonly string[];
-    close(commandId: string): Promise<void>;
-  };
+  /* Invariant: Whether the code host answers what the agent reads with its command line tool. */
+  agentRead?: boolean;
 }) {
   const { store, work, results, health } = options;
   const now = options.now ?? Date.now;
@@ -849,12 +841,7 @@ export function createRemoteAgentRunner(options: {
     const row = await store.run((q) => attachableRunnerWorkCommandSteps(q, runId, now()));
     if (!row) return undefined;
     const command = StoredRunnerCommandSchema.parse(
-      JSON.parse(
-        Buffer.from(
-          (JSON.parse(row.envelope) as { payload: string }).payload,
-          "base64url",
-        ).toString("utf8"),
-      ),
+      savedRunnerCommand(row.envelope),
     ) as WorkCommand;
     const sameCloseout =
       command.type === "checks"
@@ -1175,13 +1162,6 @@ export function createRemoteAgentRunner(options: {
         let transcriptBytes = 0;
         let previousTranscript = Buffer.alloc(0);
         const transcript = `${runDir(input.pawsRoot, input.runId)}/acp.jsonl`;
-        let readCommand: string | undefined;
-        const readFailures = new Set<string>();
-        const scrub = <T>(value: T): T =>
-          readCommand && options.agentRead
-            ? (JSON.parse(redactedJson(value, options.agentRead.tokens(readCommand))) as T)
-            : value;
-        const reattached = attached?.assigned;
         const ownershipLost = new RunnerCapacityWait([selected.id]);
         let claimLost = false;
         let retrying = false;
@@ -1226,22 +1206,17 @@ export function createRemoteAgentRunner(options: {
           });
         }, RUNNER_RESERVATION_MS / 4).unref();
         const releaseClaim = async () => {
-          try {
-            if (readCommand) await options.agentRead?.close(readCommand);
-          } finally {
-            clearInterval(timer);
-            await renewing;
-            await releaseRunnerReservation(store, selected.runId, instanceId);
-          }
+          clearInterval(timer);
+          await renewing;
+          await releaseRunnerReservation(store, selected.runId, instanceId);
           if (claimLost) throw ownershipLost;
         };
         const recordCandidate = (sha: string, branch: string) =>
           owned((q) => recordItemCandidateSteps(q, { itemId, sha, branch, recordedAt: now() }));
         const answerOwned = (value: Parameters<typeof results.answer>[0]) =>
           results.answer(value, ownedStore);
-        const emit = async (raw: AcpEvent, origin?: AcpEventOrigin) => {
+        const emit = async (event: AcpEvent, origin?: AcpEventOrigin) => {
           await check();
-          const event = scrub(raw);
           const line = `${JSON.stringify({ t: new Date(now()).toISOString(), event })}\n`;
           transcriptBytes += Buffer.byteLength(line);
           if (transcriptBytes > 16_777_216) throw new Error("Remote transcript exceeds limit");
@@ -1266,15 +1241,6 @@ export function createRemoteAgentRunner(options: {
             !(await store.run((q) =>
               runnerHasCapacitySteps(q, session.runnerId, now(), selected.runId),
             ));
-          if (reattached?.type === "run" && reattached.githubRead && options.agentRead) {
-            readCommand = reattached.id;
-            await options.agentRead.open({
-              commandId: reattached.id,
-              itemId,
-              runId: reattached.runId,
-              repository: reattached.repository.id,
-            });
-          }
           chargePlacement(selected.account?.accountId ?? selected.id);
           mkdirSync(runDir(input.pawsRoot, input.runId), { recursive: true, mode: 0o700 });
           signal.throwIfAborted();
@@ -1846,16 +1812,11 @@ export function createRemoteAgentRunner(options: {
                 turnNeeds(input).tools &&
                 input.readOnly !== true &&
                 input.githubRead !== undefined;
+              // Why: A local folder has nothing on the code host that the agent could read.
               const githubRead =
                 wantsHostRead &&
-                options.agentRead !== undefined &&
-                (await options.agentRead.open({
-                  commandId,
-                  itemId,
-                  runId: selected.runId,
-                  repository: scoped.repository ? repositoryIdOf(scoped.repository) : null,
-                }));
-              if (githubRead) readCommand = commandId;
+                options.agentRead === true &&
+                !isLocalRepository(scoped.repository!.owner);
               for (const note of input.extensionNotes ?? [])
                 await emit({ type: "progress", text: note + "\n", visible: true });
               const dedicated =
@@ -2563,7 +2524,7 @@ export function createRemoteAgentRunner(options: {
               for (const row of consumed) {
                 if (row.event.type === "closeout") {
                   await check();
-                  await input.closeoutProgress!.record(scrub(row.event.progress));
+                  await input.closeoutProgress!.record(row.event.progress);
                 }
                 replayed = row.sequence;
               }
@@ -2623,7 +2584,7 @@ export function createRemoteAgentRunner(options: {
             if (pendingEvents === FENCED) continue;
             for (const row of pendingEvents) {
               await check();
-              const event = scrub(row.event);
+              const event = row.event;
               const origin = {
                 runId: assigned.runId,
                 generation: assigned.generation,
@@ -2689,16 +2650,6 @@ export function createRemoteAgentRunner(options: {
                 );
               }
               if (event.type === "hook_failed") await emit(event, origin);
-              if (event.type === "github_read_failed") {
-                const key = `${assigned.runId} ${event.reason}`;
-                if (!readFailures.has(key)) {
-                  readFailures.add(key);
-                  journal(
-                    `agent-read item=${itemId} run=${assigned.runId} not delivered: ${event.reason}`,
-                  );
-                  await emit(event, origin);
-                }
-              }
               const waitRun = { itemId, runId: assigned.runId, generation: assigned.generation };
               if (event.type === "agent_wait_started")
                 await startAgentWait(ownedStore, waitRun, mono(), now());
@@ -3130,7 +3081,7 @@ export function createRemoteAgentRunner(options: {
                     unansweredRunnerQuestionsSteps(q, currentCommand, ["question"]),
                   );
                   for (const pending of unanswered) {
-                    const replay = scrub(await work.openEvent(pending));
+                    const replay = await work.openEvent(pending);
                     if (replay.type !== "question" || replay.text !== event.text) continue;
                     await answerOwned({
                       runId: currentCommand.runId,
@@ -3583,7 +3534,7 @@ export function createRemoteAgentRunner(options: {
           await work.finish(assigned.runId, assigned.generation, ownedStore);
           command = undefined;
           await emit({ type: "prompt_complete", stopReason: complete.stopReason });
-          const { usage: _usage, ...run } = scrub(complete);
+          const { usage: _usage, ...run } = complete;
           return {
             ...run,
             ...(checkToolOutput ? { checkToolOutput: checkToolOutput.bytes } : {}),

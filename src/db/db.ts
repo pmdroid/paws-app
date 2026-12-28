@@ -1,5 +1,6 @@
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { VmProviderCatalogue } from "../core";
+import type { RunnerPluginAgentTarget } from "../runner-protocol";
 import * as pgSchema from "./schema-pg";
 
 export type PgOrm = PgDatabase<PgQueryResultHKT, typeof pgSchema>;
@@ -19,7 +20,7 @@ export type Q = {
     id: string;
     label: string;
     version: string;
-    program?: { id: string; version: string } | null;
+    program?: RunnerPluginAgentTarget | null;
   }[];
   readonly vmProviders?: readonly VmProviderCatalogue[];
   readonly signInPolicy?: (

@@ -140,7 +140,6 @@ export default {
         outputDirectory: output,
         workRoot: join(root, "work"),
         home,
-        resultsGid: process.getgid!(),
         ...(retry ? { mise: { path: join(root, "mise") } } : {}),
         launch: {
           command: process.execPath,

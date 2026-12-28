@@ -34,6 +34,7 @@ export type ProviderIssueVmCreate = {
   snapshot: string | null;
   size: RequestedVmSize;
   packages?: string[];
+  agentsSha256?: string | null;
   mintToken: () => Promise<string>;
   recordPackages?: () => Promise<void>;
   recordSize?: (size: NonNullable<IssueVm["provisionedSize"]>) => Promise<void>;
@@ -108,8 +109,8 @@ export function createProviderIssueVmDriver(
   return {
     async create(id, call) {
       const began = clock();
-      const spec =
-        (await options.store.run((q) => issueVmByIdSteps(q, id)))?.spec ?? DEFAULT_ISSUE_VM;
+      const vm = await options.store.run((q) => issueVmByIdSteps(q, id));
+      const spec = vm?.spec ?? DEFAULT_ISSUE_VM;
       const recordSize: NonNullable<ProviderIssueVmCreate["recordSize"]> = async (size) => {
         call.signal.throwIfAborted();
         await options.store.run((q) =>
@@ -139,9 +140,9 @@ export function createProviderIssueVmDriver(
       await recordSize({ vcpus: cpu, memoryGb, diskGb });
       const owned = async () => {
         call.signal.throwIfAborted();
-        const vm = await options.store.run((q) => issueVmByIdSteps(q, id));
+        const row = await options.store.run((q) => issueVmByIdSteps(q, id));
         call.signal.throwIfAborted();
-        if (vm?.generation !== call.generation || vm.operation !== "create")
+        if (row?.generation !== call.generation || row.operation !== "create")
           throw new IssueVmCreateAbandonedError(id, call.generation);
       };
       await owned();
@@ -165,6 +166,7 @@ export function createProviderIssueVmDriver(
           });
         },
         ...(spec.packages.length > 0 ? { packages: spec.packages } : {}),
+        agentsSha256: vm?.agentsSha256 ?? null,
         mintToken: () => {
           call.signal.throwIfAborted();
           return options.mintToken(id, call.generation);

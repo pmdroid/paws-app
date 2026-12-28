@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -67,8 +66,6 @@ async function fixture(conversations?: number, agent: "claude" | "codex" = "clau
   );
   const helpers = createRunnerHelpers({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     now: () => now,
   });
   const dispatch = async (

@@ -129,7 +129,6 @@ function options(
     runnerVersion: "1.4.0",
     installer: "#!/bin/sh\n",
     mise: { version: "2026.10.18", sha256: "0".repeat(64) },
-    runnerApiUrl: "https://agentbox.wg.internal:8788",
     controlPlaneUrl: PAWS,
     serverCa: null,
     network: tailscalePlugin(authKey).join,

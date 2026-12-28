@@ -122,13 +122,7 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
       tokenHash: workspaceTokenHash(token),
       runnerId,
       name: `paws-vm-${vmId.toLowerCase()}`,
-      certificate: {
-        fingerprint: "issue-vm-fp",
-        serial: "1",
-        pem: "pem",
-        notBefore: NOW,
-        notAfter: NOW + 86_400_000,
-      },
+      runnerTokenHash: "issue-vm-fp",
       now: NOW + 1,
     }),
   );
@@ -286,13 +280,7 @@ test("first-boot enrollment is one-use, deadline-bound and fenced on firewall-co
         tokenHash,
         runnerId: workspaceId(NOW + 1),
         name: runnerName,
-        certificate: {
-          fingerprint: "first-boot-fp",
-          serial: "42",
-          pem: "fixture",
-          notBefore: NOW,
-          notAfter: NOW + 86_400_000,
-        },
+        runnerTokenHash: "first-boot-fp",
         now: NOW + 1,
       }),
     );

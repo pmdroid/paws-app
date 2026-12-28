@@ -7,6 +7,9 @@ import type {
 } from "./api";
 
 import type { VmCatalogue, VmCapacity, VmProviderCatalogue } from "../core";
+
+/* Why: `reuseSleeping` says whether an issue's VM sleeps between its turns and wakes for the next
+ * one. When false, Paws deletes it instead. No VM ever moves to another issue. */
 export type VmLifecyclePolicy = Pick<
   VmProviderCatalogue,
   "namePrefix" | "recheckWake" | "reuseSleeping"

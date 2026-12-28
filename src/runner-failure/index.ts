@@ -32,7 +32,6 @@ const TLS_CODE =
   /^(ERR_SSL_|ERR_TLS_|CERT_|UNABLE_TO_|DEPTH_ZERO_|SELF_SIGNED_|HOSTNAME_MISMATCH|ERR_OSSL_)|_CERT/;
 const CONFIG_KEYS = new Set([
   "controlPlaneUrl",
-  "runnerApiUrl",
   "allowedRepositories",
   "serverCa",
   "concurrency",

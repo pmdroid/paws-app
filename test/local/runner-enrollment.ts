@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync } from "node:fs";
-import { generateKeyPairSync } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:https";
 import { join } from "node:path";
 import {
@@ -18,14 +17,11 @@ import {
   createRunnerHttp,
   RunnerEnrollmentDenied,
 } from "../../src/runner-control";
+import { readSecretFile } from "../../src/credentials";
 import { openRunnerDaemon } from "../../src/runner-daemon";
 import { and, asc, count, eq, like } from "drizzle-orm";
 import { tempStore } from "../pglite";
-import {
-  createRunnerKey,
-  describeRunnerCertificate,
-  initializeRunnerAuthority,
-} from "../../src/runner-identity";
+import { runnerToken, storedRunners } from "../runner-address";
 import {
   issueWorkspaceBootstrap,
   workspaceId,
@@ -75,8 +71,6 @@ export async function probeRunnerEnrollment(
 ) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const { db, close } = await tempStore();
-  const authorityRoot = join(root, "issuer");
-  const authority = await initializeRunnerAuthority(authorityRoot);
   let now = Date.now();
   const ownerUserId = await putWorkspaceUser(db, {
     id: workspaceId(),
@@ -127,14 +121,12 @@ export async function probeRunnerEnrollment(
   const inactive = await person("inactive", false);
   const control = createRunnerControl({
     store: db,
-    authority,
     disconnect: () => {},
     now: () => now,
   });
   const http = createRunnerHttp(control, {
     hostConfig: async () => ({
       controlPlaneUrl: "https://paws.example.invalid",
-      runnerApiUrl: "https://paws.example.invalid:8788",
     }),
   });
   const rows = async (table: "runner" | "runnerEnrollment") =>
@@ -165,7 +157,6 @@ export async function probeRunnerEnrollment(
     assert.equal(issued.expiresAt, now + 10 * 60_000);
     assert.deepEqual(issued.config, {
       controlPlaneUrl: "https://paws.example.invalid",
-      runnerApiUrl: "https://paws.example.invalid:8788",
     });
     const stored = await db.run((q) =>
       q.all(q.orm.select({ tokenHash: q.t.runnerEnrollment.tokenHash }).from(q.t.runnerEnrollment)),
@@ -176,35 +167,32 @@ export async function probeRunnerEnrollment(
       hashesOnly: true,
     });
 
-    const host = await createRunnerKey(join(root, "host"));
     const enrolled = await http.hostEnrollment(
-      post("/api/runner-enrollments", { token: issued.token, name: "member-host", csr: host.csr }),
+      post("/api/runner-enrollments", { token: issued.token, name: "member-host" }),
     );
     assert.equal(enrolled.status, 200);
     const identity = (await enrolled.json()) as {
       status: string;
       runnerId: string;
       workspaceId: string;
-      certificate: string;
-      authority: string;
+      runnerToken: string;
     };
     assert.deepEqual(Object.keys(identity).sort(), [
-      "authority",
-      "certificate",
       "runnerId",
+      "runnerToken",
       "status",
       "workspaceId",
     ]);
     assert.equal(identity.status, "approved");
     assert.equal(identity.workspaceId, workspace.id);
-    assert.equal(identity.authority, authority.certificate);
-    const peer = describeRunnerCertificate(identity.certificate);
-    assert.equal((await control.authenticate(peer)).id, identity.runnerId);
+    assert.match(identity.runnerToken, /^[A-Za-z0-9_-]{43}$/);
+    const tokenHash = workspaceTokenHash(identity.runnerToken);
+    assert.equal((await storedRunners(db).authorize(tokenHash))!.id, identity.runnerId);
     assert.equal((await getRunner(db, identity.runnerId))!.ownerUserId, member.userId);
     assert.equal((await getRunner(db, identity.runnerId))!.name, "member-host");
     assert.equal((await getRunner(db, identity.runnerId))!.status, "paused");
     observe(
-      "one POST with token, name and CSR returns the identity of a member-owned runner",
+      "one POST with a join code and a name returns the token of a member-owned runner",
       true,
       {
         runnerId: identity.runnerId,
@@ -227,8 +215,7 @@ export async function probeRunnerEnrollment(
     assert.equal(await runnerAllowsRepository(db, identity.runnerId, "owner/other"), false);
 
     const vm = await control.createEnrollment(member, { name: "member-vm" });
-    const vmKey = await createRunnerKey(join(root, "vm"));
-    const vmRunner = await control.enroll({ token: vm.token, name: "member-vm", csr: vmKey.csr });
+    const vmRunner = await control.enroll({ token: vm.token, name: "member-vm" });
     assert.deepEqual(await runnerRepositoryLists(db, vmRunner.runnerId), {
       admin: null,
       host: null,
@@ -242,17 +229,17 @@ export async function probeRunnerEnrollment(
     });
 
     const replay = await http.hostEnrollment(
-      post("/api/runner-enrollments", { token: issued.token, name: "again", csr: host.csr }),
+      post("/api/runner-enrollments", { token: issued.token, name: "again" }),
     );
     assert.equal(replay.status, 401);
     const unknown = await http.hostEnrollment(
-      post("/api/runner-enrollments", { token: "x".repeat(43), name: "again", csr: host.csr }),
+      post("/api/runner-enrollments", { token: "x".repeat(43), name: "again" }),
     );
     assert.equal(unknown.status, 401);
     const expiring = await control.createEnrollment(member, { name: "late" });
     now = expiring.expiresAt;
     await assert.rejects(
-      () => control.enroll({ token: expiring.token, name: "late", csr: host.csr }),
+      () => control.enroll({ token: expiring.token, name: "late" }),
       RunnerEnrollmentDenied,
     );
     now = Date.now();
@@ -273,7 +260,7 @@ export async function probeRunnerEnrollment(
       now: now + 3,
     });
     await assert.rejects(
-      () => control.enroll({ token: leaving.token, name: "leaving", csr: host.csr }),
+      () => control.enroll({ token: leaving.token, name: "leaving" }),
       RunnerEnrollmentDenied,
     );
     assert.equal(await runners(), 2);
@@ -309,14 +296,21 @@ export async function probeRunnerEnrollment(
     const everything = JSON.stringify(
       await db.run(function* (q) {
         const audits: unknown[] = yield* q.all(q.orm.select().from(q.t.workspaceAccessAudit));
-        return audits.concat(yield* q.all(q.orm.select().from(q.t.runnerEnrollment)));
+        return audits.concat(
+          yield* q.all(q.orm.select().from(q.t.runnerEnrollment)),
+          yield* q.all(q.orm.select().from(q.t.runner)),
+        );
       }),
     );
-    for (const token of [issued.token, expiring.token, leaving.token])
+    for (const token of [issued.token, expiring.token, leaving.token, identity.runnerToken])
       assert(!everything.includes(token));
-    observe("runner.paired names the member and no audit or enrollment row holds a token", true, {
-      audited: audit.length,
-    });
+    observe(
+      "runner.paired names the member and no audit, enrollment or runner row holds a token",
+      true,
+      {
+        audited: audit.length,
+      },
+    );
   } finally {
     await close();
   }
@@ -327,14 +321,11 @@ export async function probeDaemonEnrollment(
   observe: (name: string, passed: boolean, observed: unknown) => void,
 ) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
-  const authority = await initializeRunnerAuthority(join(root, "issuer"));
   await makeServerIdentity(root);
   const tls = {
     key: readFileSync(join(root, "server.key"), "utf8"),
     cert: readFileSync(join(root, "server.pem"), "utf8"),
   };
-  const signing = generateKeyPairSync("ed25519");
-  const publicKeyPem = signing.publicKey.export({ type: "spki", format: "pem" }).toString();
   const token = "t".repeat(43);
   const bodies: { url: string | undefined; body: Record<string, unknown> }[] = [];
   const server = createServer(tls, async (incoming, response) => {
@@ -347,16 +338,13 @@ export async function probeDaemonEnrollment(
       response.end("{}");
       return;
     }
-    const certificate = await authority.issue(String(body.csr));
     response.writeHead(200, { "content-type": "application/json" });
     response.end(
       JSON.stringify({
         status: "approved",
         runnerId: "runner-enrolled",
         workspaceId: "workspace-enrolled",
-        certificate: certificate.pem,
-        authority: authority.certificate,
-        signingKeys: [{ keyId: "coordinator", publicKeyPem }],
+        runnerToken: runnerToken(),
       }),
     );
   });
@@ -367,7 +355,6 @@ export async function probeDaemonEnrollment(
     openRunnerDaemon({
       root: join(root, "daemon"),
       controlPlaneUrl: `https://localhost:${address.port}`,
-      runnerApiUrl: `https://localhost:${address.port + 1}`,
       serverCa: tls.cert,
       allowedRepositories: ["local/fixture"],
     });
@@ -381,9 +368,16 @@ export async function probeDaemonEnrollment(
     assert.equal(status.runnerId, "runner-enrolled");
     assert.equal(bodies.length, 2);
     assert.equal(bodies[1]!.url, "/api/runner-enrollments");
-    assert.deepEqual(Object.keys(bodies[1]!.body).sort(), ["csr", "name", "token"]);
-    assert.equal(bodies[0]!.body.csr, bodies[1]!.body.csr);
-    observe("the daemon enrolls in one POST with its token, name and CSR", true, {
+    assert.deepEqual(Object.keys(bodies[1]!.body).sort(), ["name", "token"]);
+    assert.equal(readSecretFile(join(root, "daemon", "token")), runnerToken());
+    assert.equal(statSync(join(root, "daemon", "token")).mode & 0o777, 0o600);
+    for (const file of readdirSync(join(root, "daemon"), { recursive: true, withFileTypes: true }))
+      if (file.isFile())
+        assert(
+          !/BEGIN|PRIVATE KEY/.test(readFileSync(join(file.parentPath, file.name), "utf8")),
+          file.name,
+        );
+    observe("the daemon joins in one POST and keeps one private token file and no key", true, {
       requests: bodies.length,
     });
     daemon.close();

@@ -97,7 +97,6 @@ async function fixture() {
       outputDirectory: output,
       workRoot,
       home: agentHome,
-      resultsGid: process.getgid!(),
       launch: {
         command: process.execPath,
         args: [fakeAgent, join(root, "trace.json"), join(root, "script.json")],

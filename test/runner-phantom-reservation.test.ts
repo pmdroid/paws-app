@@ -4,7 +4,6 @@ import {
   boundResultSubmissions,
 } from "./bound-runner-account";
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,7 +23,6 @@ import {
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { createRunnerPlacement } from "../src/runner-placement";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
@@ -77,14 +75,12 @@ async function fixture() {
       .insert(q.t.workspaceRepository)
       .values({ workspaceId: workspace.id, repository: "acme/fixture", teamId: "acme-team" }),
   );
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
   });
   const enroll = async (name: string, ready: number) => {
-    const enrollment = { name, csr: (await createRunnerKey(join(root, name))).csr };
+    const enrollment = { name };
     const { runnerId } = await control.enroll({
       ...enrollment,
       token: (
@@ -109,8 +105,6 @@ async function fixture() {
   await boundPlacementAccounts(store);
   const work = createRunnerWork({
     store,
-    keyId: "acme",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => clock,
   });
@@ -191,7 +185,7 @@ async function fixture() {
   const probe = async (runnerId: string) => {
     for (const until = performance.now() + 5_000; performance.now() < until; await Bun.sleep(5))
       for (const envelope of await work.commands(runnerId)) {
-        const command = JSON.parse(Buffer.from(envelope.payload, "base64url").toString());
+        const command = envelope.payload;
         if (command.type === "probe") return command as RunnerCommand;
       }
     throw new Error(`no probe on ${runnerId}`);

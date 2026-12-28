@@ -20,3 +20,10 @@ test("the token pattern stops at a backslash", () => {
   const token = `ghp_${"a".repeat(24)}`;
   expect(redactGitHubTokens(`${token}\\n next`)).toBe("[redacted]\\n next");
 });
+
+test("a new-format token is redacted in full, with or without the exact list", () => {
+  const token = `ghs_${"a1".repeat(12)}.${"b-".repeat(10)}~c:d#e`;
+  for (const exact of [[], [token]])
+    expect(redactGitHubTokens(`token=${token} next`, exact)).toBe("token=[redacted] next");
+  expect(redactGitHubTokens(`"${token}",`)).toBe('"[redacted]",');
+});

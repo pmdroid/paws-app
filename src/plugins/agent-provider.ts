@@ -1,5 +1,27 @@
+import type { z } from "zod";
 import { SUPPORTED_AGENTS } from "../core";
+import { agentTarget, type RunnerPluginAgentTarget } from "../runner-protocol";
 import type { AgentProvider, AgentSignIn } from "./api";
+
+const targets = new WeakMap<object, RunnerPluginAgentTarget>();
+
+/* Invariant: The program that a new VM installs for this agent. Its `id` changes with every byte of the declaration. */
+export function agentProgramTarget({ definition, program }: AgentProvider) {
+  // Why: Paws asks for this in nearly every transaction, and reading a lockfile takes milliseconds.
+  const known = program && targets.get(program);
+  if (known) return known;
+  try {
+    const target = agentTarget(program);
+    targets.set(program!, target);
+    return target;
+  } catch (error) {
+    const { message, path } = (error as z.ZodError).issues[0]!;
+    const where = path.length ? ` at ${path.join(".")}` : "";
+    throw new Error(`Invalid program for "${definition.name}"${where}: ${message}.`, {
+      cause: error,
+    });
+  }
+}
 
 export function validateAgentProvider(provider: AgentProvider) {
   const {
@@ -17,6 +39,7 @@ export function validateAgentProvider(provider: AgentProvider) {
     !/^[a-z][a-z0-9-]*$/.test(runnerIntegrationId)
   )
     throw new Error(`Unknown runner integration for "${name}".`);
+  if (provider.program) agentProgramTarget(provider);
   if (
     provider.definition.kind !== "agent-provider" ||
     !provider.label.trim() ||

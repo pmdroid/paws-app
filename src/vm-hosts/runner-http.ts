@@ -24,6 +24,7 @@ type HostVm = {
   hold?: true;
   size?: NonNullable<ReturnType<typeof hostIssueVmSize>>;
   packages?: string[];
+  agentsSha256?: string;
 };
 
 const ENROLLMENT_MS = 10 * 60_000;
@@ -74,12 +75,13 @@ function* viewSteps(
   const { host } = machine;
   const vms = (yield* liveHostIssueVmsSteps(q, runnerId))
     .filter(({ spec }) => disks || !spec)
-    .map(({ id, state, want, spec }): HostVm => {
+    .map(({ id, state, want, spec, agentsSha256 }): HostVm => {
       const size = spec && perItem ? hostIssueVmSize(spec, host) : null;
       return {
         id,
         state,
         ...(want === "asleep" && report.sleepCheck !== true ? {} : { want }),
+        ...(state === "creating" && agentsSha256 ? { agentsSha256 } : {}),
         ...(spec && (size ? { size, packages: spec.packages } : { hold: true })),
       };
     });

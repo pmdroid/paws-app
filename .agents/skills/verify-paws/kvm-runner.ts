@@ -50,10 +50,10 @@ process.on("unhandledRejection", failed);
 const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
 emit({ id, boot });
 if (bridge) {
-  for (const url of [paws.controlPlaneUrl, paws.runnerApiUrl, relayUrl!])
+  for (const url of [paws.controlPlaneUrl, relayUrl!])
     await guestConnection(bridge, Number(new URL(url).port));
 } else if (!boat)
-  for (const url of [paws.controlPlaneUrl, paws.runnerApiUrl, ...(relayUrl ? [relayUrl] : [])]) {
+  for (const url of [paws.controlPlaneUrl, ...(relayUrl ? [relayUrl] : [])]) {
     const port = Number(new URL(url).port);
     await forward(port, () => connect(port, "10.0.2.100"));
   }

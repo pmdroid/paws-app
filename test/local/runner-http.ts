@@ -5,17 +5,14 @@ import { join } from "node:path";
 import { consumeWorkspaceBootstrap, putWorkspaceUser, syncWorkspaceMember } from "../../src/db";
 import { createRunnerControl, createRunnerHttp } from "../../src/runner-control";
 import {
-  createRunnerKey,
-  initializeRunnerAuthority,
-  startRunnerListener,
-} from "../../src/runner-identity";
-import {
   issueWorkspaceBootstrap,
   workspaceId,
   workspaceTokenHash,
   type WorkspacePrincipal,
 } from "../../src/workspace";
+import { RUNNER_TOKEN_HEADER } from "../../src/runner-protocol";
 import { tempStore } from "../pglite";
+import { serveRunners, storedRunners } from "../runner-address";
 
 export async function probeRunnerHttp(
   root: string,
@@ -60,9 +57,6 @@ export async function probeRunnerHttp(
     teamIds: [],
     now,
   });
-  const authorityRoot = join(root, "issuer");
-  const authority = await initializeRunnerAuthority(authorityRoot);
-  const client = await createRunnerKey(join(root, "client"));
   const serverKey = join(root, "server.key");
   const serverCert = join(root, "server.pem");
   const openssl = Bun.spawn(
@@ -98,11 +92,10 @@ export async function probeRunnerHttp(
   );
   assert.equal(await openssl.exited, 0);
   const tls = { key: readFileSync(serverKey, "utf8"), cert: readFileSync(serverCert, "utf8") };
-  let listener: Awaited<ReturnType<typeof startRunnerListener>> | undefined;
+  let listener: Awaited<ReturnType<typeof serveRunners>> | undefined;
   const control = createRunnerControl({
     store: db,
-    authority,
-    disconnect: (fingerprint) => listener?.revoke(fingerprint),
+    disconnect: (runnerId) => listener?.disconnect(runnerId),
   });
   const routes = createRunnerHttp(control);
   const browser = Bun.serve({
@@ -123,7 +116,7 @@ export async function probeRunnerHttp(
     const send = (path: string, body?: unknown, headers?: Record<string, string>) =>
       exchange(browser.port!, path, tls.cert, { body, headers });
     const enrollment = await control.createEnrollment(principal, { name: "Linux VM" });
-    const enrollmentInput = { token: enrollment.token, name: enrollment.name, csr: client.csr };
+    const enrollmentInput = { token: enrollment.token, name: enrollment.name };
     const oversized = await send("/api/runner-enrollments", {
       ...enrollmentInput,
       name: "X".repeat(25_000),
@@ -141,64 +134,37 @@ export async function probeRunnerHttp(
     assert.equal(enrolled.status, 200);
     assert.equal(enrolled.headers["cache-control"], "no-store");
     const identity = JSON.parse(enrolled.body) as {
-      certificate: string;
-      authority: string;
+      runnerToken: string;
       runnerId: string;
       workspaceId: string;
     };
     const runnerId = identity.runnerId;
     assert.equal((await send("/api/runner-enrollments", enrollmentInput)).status, 401);
     observe("HTTPS enrollment returns an identity once with no-store", true, { runnerId });
-    listener = await startRunnerListener({
-      tls: { ...tls, ca: authority.certificate },
-      async authorize(peer) {
-        try {
-          await control.authenticate(peer);
-          return true;
-        } catch {
-          return false;
-        }
-      },
-      async fetch(input, peer) {
-        return (await routes.runner(input, peer)) ?? new Response(null, { status: 404 });
-      },
+    listener = await serveRunners({
+      tls,
+      ...storedRunners(db),
+      route: async (_, runner) => Response.json({ runnerId: runner.id }),
     });
-    const renewed = await exchange(listener.port, "/v1/certificate", tls.cert, {
-      body: { csr: client.csr },
-      certificate: identity.certificate,
-      key: readFileSync(client.keyPath, "utf8"),
-    });
-    assert.equal(renewed.status, 200);
-    const replacement = JSON.parse(renewed.body) as typeof identity;
-    assert.equal(replacement.runnerId, runnerId);
-    assert.equal(replacement.workspaceId, workspace.id);
-    assert.notEqual(replacement.certificate, identity.certificate);
-    await assert.rejects(() =>
-      exchange(listener!.port, "/v1/certificate", tls.cert, { body: { csr: client.csr } }),
-    );
-    observe(
-      "certificate renewal requires an actual mTLS identity and preserves assigned ownership",
-      true,
-      {
-        status: renewed.status,
-        runnerId,
-        workspaceId: replacement.workspaceId,
-        missingCertificateDenied: true,
-      },
-    );
+    const { port } = listener;
+    const work = (token?: string) =>
+      exchange(port, "/v1/identity", tls.cert, {
+        headers: token ? { [RUNNER_TOKEN_HEADER]: token } : {},
+      });
+    const accepted = await work(identity.runnerToken);
+    assert.equal(accepted.status, 200);
+    assert.deepEqual(JSON.parse(accepted.body), { runnerId });
+    assert.equal(identity.workspaceId, workspace.id);
+    assert.equal((await work()).status, 403);
+    assert.equal((await work(enrollment.token)).status, 403);
+    observe("a runner request needs the token that joining returned", true, { runnerId });
     const revoked = await send(`/api/runners/${runnerId}/status`, { status: "revoked" });
     assert.equal(revoked.status, 200);
-    await assert.rejects(() =>
-      exchange(listener!.port, "/v1/certificate", tls.cert, {
-        body: { csr: client.csr },
-        certificate: replacement.certificate,
-        key: readFileSync(client.keyPath, "utf8"),
-      }),
-    );
+    assert.equal((await work(identity.runnerToken)).status, 403);
     assert.equal((await send("/api/runner-enrollments", enrollmentInput)).status, 401);
-    observe("HTTP revocation blocks both enrolled identities and enrollment claim replay", true, {
+    observe("HTTP revocation blocks both the runner token and enrollment claim replay", true, {
       status: revoked.status,
-      renewalDenied: true,
+      tokenDenied: true,
       claimDenied: true,
     });
   } finally {
@@ -212,7 +178,7 @@ async function exchange(
   port: number,
   path: string,
   ca: string,
-  options: { body?: unknown; headers?: Record<string, string>; certificate?: string; key?: string },
+  options: { body?: unknown; headers?: Record<string, string> },
 ) {
   return new Promise<{
     status: number;
@@ -226,8 +192,6 @@ async function exchange(
         port,
         path,
         ca,
-        cert: options.certificate,
-        key: options.key,
         agent: false,
         timeout: 3000,
         method: body === undefined ? "GET" : "POST",

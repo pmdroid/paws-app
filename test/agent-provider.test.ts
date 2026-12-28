@@ -1,5 +1,6 @@
 import { createOpencodeProvider } from "./plugin-sources";
 import { expect, test } from "bun:test";
+import { declaredProgram, INTEGRITY } from "./agent-package";
 import { runAgentProviderContract } from "./agent-provider-contract";
 import {
   agentSignIn,
@@ -75,6 +76,44 @@ test("ambiguous registrations and installation instructions fail before discover
     "owner/repo",
   ])
     expect(() => register({ runnerIntegrationId })).toThrow(/integration/);
+});
+
+test("a plugin whose agent has a bad lockfile doesn't load, and the error names the package", () => {
+  const program = declaredProgram("sample-agent", "1.0.0", sample.restoresSessions);
+  const lock = JSON.parse(program.lockfile);
+  const load = (changes: object, packages: object = {}) =>
+    createAgentProviderRegistry({
+      ...host,
+      installed: () => [
+        {
+          ...sample,
+          runnerIntegrationId: "plugin",
+          program: {
+            ...program,
+            lockfile: JSON.stringify({ ...lock, packages: { ...lock.packages, ...packages } }),
+            ...changes,
+          },
+        },
+      ],
+    });
+  expect(load({}).list()).toHaveLength(1);
+  const url = "https://example.invalid/left-pad.tgz";
+  for (const [entry, reason] of [
+    [["left-pad@1.0.0", url, {}, INTEGRITY], /left-pad from another place than npm/],
+    [[`left-pad@${url}`, {}, INTEGRITY], /no exact npm version for left-pad/],
+    [["left-pad@1.0.0", "", {}], /no sha512 for left-pad/],
+    [["left-pad@1.0.0", "", {}, "sha1-AAAA"], /no sha512 for left-pad/],
+    [["left-pad@^1.0.0", "", {}, INTEGRITY], /no exact npm version for left-pad/],
+  ] as const)
+    expect(() => load({}, { "left-pad": entry })).toThrow(reason);
+  expect(() => load({ program: { ...program.program, package: "@acme/other" } })).toThrow(
+    /"sample-agent".*program's package @acme\/other/,
+  );
+  expect(() => load({ review: { package: "@acme/none", command: "bin/review" } })).toThrow(
+    /review program's package @acme\/none/,
+  );
+  expect(() => load({ version: "1.0.1" })).toThrow(/@acme\/acp 1\.0\.0/);
+  expect(() => load({ lockfile: " ".repeat(65_537) })).toThrow();
 });
 
 test("a chosen provider restores only when ACP initialize advertises loadSession", async () => {

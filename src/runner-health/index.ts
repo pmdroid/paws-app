@@ -6,7 +6,6 @@ import {
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
   bindingAccountHealthSteps,
-  agentCredentialCiphertextSteps,
   commandAccountSteps,
   getRunnerSteps,
   HEALTH_COMMAND_KINDS,
@@ -14,6 +13,7 @@ import {
   healthCommandEnvelopeSteps,
   healthResultJsonSteps,
   insertHealthResultSteps,
+  issueVmItemAgentsSteps,
   lockAgentAccountSteps,
   LOGIN_CHECK_KINDS,
   pendingHealthChecksSteps,
@@ -46,6 +46,7 @@ import {
   RunnerProfileSchema,
   runnerAccountEchoed,
   type RunnerHealthResult,
+  savedRunnerCommand,
 } from "../runner-protocol";
 
 const requestSchema = z.discriminatedUnion("type", [
@@ -91,6 +92,13 @@ class NoSignedInAccountError extends Error {
   }
 }
 
+class AgentNotUsedError extends Error {
+  override readonly name = "AgentNotUsedError";
+  constructor(agent: string, runner: string) {
+    super(`The issue of ${runner} doesn't use ${agent}, so its sign-in isn't sent to that VM.`);
+  }
+}
+
 function checkDue(
   entry: History | undefined,
   state: { lastUsedAt: number } | undefined,
@@ -126,10 +134,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
   function* commandSteps(q: Q, commandId: string, runnerId: string) {
     const envelopeJson = yield* healthCommandEnvelopeSteps(q, commandId, runnerId);
     if (envelopeJson === null) throw new Error("Runner health command is unavailable");
-    const envelope = JSON.parse(envelopeJson) as { payload: string };
-    const value = StoredRunnerCommandSchema.parse(
-      JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")),
-    );
+    const value = StoredRunnerCommandSchema.parse(savedRunnerCommand(envelopeJson));
     if (
       (value.type !== "probe" && value.type !== "login_check") ||
       value.id !== commandId ||
@@ -146,8 +151,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
     const latest = new Map<string, History>();
     const rows = yield* healthCheckHistorySteps(q, runnerId, LOGIN_CHECK_KINDS, 256);
     for (const row of rows) {
-      const envelope = JSON.parse(row.envelope) as { payload: string };
-      const value = JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")) as {
+      const value = savedRunnerCommand(row.envelope) as {
         id: string;
         type: string;
         runnerId: string;
@@ -189,7 +193,6 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
       if (
         row.agent === agent &&
         (!enabled || row.enabled === 1) &&
-        !(yield* agentCredentialCiphertextSteps(q, row.accountId))?.refreshLease &&
         !(yield* runnerAccountUnsupportedSteps(q, runner.id, row.bindingId, row.agent))
       )
         ranked.push({
@@ -213,6 +216,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
     agent: Agent,
     at: number,
   ) {
+    if (!((yield* issueVmItemAgentsSteps(q, runner.id))?.has(agent) ?? true)) return false;
     const account = yield* accountSteps(q, runner, agent, false);
     if (!account) return false;
     yield* work.enqueueSteps(q, {
@@ -238,6 +242,8 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
         if ((yield* pendingHealthChecksSteps(q, runnerId, at)) >= 4)
           throw new Error("Runner health checks are already pending");
         const agent = parsed.type === "probe" ? parsed.profile.agent : parsed.agent;
+        if (!((yield* issueVmItemAgentsSteps(q, runnerId))?.has(agent) ?? true))
+          throw new AgentNotUsedError(agent, runner.name);
         const account = yield* accountSteps(q, runner, agent, parsed.type === "probe");
         if (!account) throw new NoSignedInAccountError(agent, runner.name);
         const commandId = randomUUID();
@@ -396,7 +402,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
         if (assigned.type === "login_check" && result.login) {
           const health =
             owner && (runtimeFailed || result.login.authenticated)
-              ? yield* bindingAccountHealthSteps(q, owner.bindingId, null, at)
+              ? yield* bindingAccountHealthSteps(q, owner.bindingId, null)
               : [];
           const runnerHealth = health.find((row) => row.kind === "runner");
           if (runtimeFailed) {
@@ -480,7 +486,10 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
           ),
         );
       } catch (caughtError1) {
-        if (caughtError1 instanceof NoSignedInAccountError)
+        if (
+          caughtError1 instanceof NoSignedInAccountError ||
+          caughtError1 instanceof AgentNotUsedError
+        )
           return jsonResponse({ error: caughtError1.message }, 409);
         journalCaught(caughtError1, "runner-health.browser.json", null);
         return jsonResponse({ error: "Runner health request is unavailable." }, 403);

@@ -101,8 +101,6 @@ export function createAccountUsage(options: {
   }
   function* currentCredential(q: Q, account: Account) {
     const stored = yield* readAgentCredentialSteps(q, options.secretsDir, account.id, true);
-    // Security: Even an expired lease may have rotated the token before losing contact.
-    if (stored?.refreshLease) return;
     const live = yield* lockUsageAccountSteps(q, account.id);
     if (!live || live.agent !== account.agent || live.auth === "api_key") return;
     return live.signInMethod === account.signInMethod ? stored : undefined;

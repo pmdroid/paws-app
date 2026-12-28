@@ -34,7 +34,6 @@ const server = Bun.serve({
         name: "build-box",
         config: {
           controlPlaneUrl: "https://paws.example.com",
-          runnerApiUrl: "https://paws.example.com:8788",
           allowedRepositories: ["acme/app", "acme/api"],
         },
       });

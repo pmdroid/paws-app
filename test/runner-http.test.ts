@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { probeRunnerHttp } from "./local/runner-http";
 
-test("runner HTTPS routes enforce enrollment, current roles and actual mTLS renewal", async () => {
+test("runner HTTPS routes enforce enrollment, current roles and the runner token", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-http-"));
   const observations: string[] = [];
   try {

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,20 +11,29 @@ import {
   issueVmPlacementSteps,
   requestIssueVmAwakeSteps,
 } from "../src/issue-vm";
+import { createIssueVmDeleter } from "../src/issue-vm/delete";
+import {
+  placeAndReportIssueVmSteps,
+  type IssueVmPlacementState,
+} from "../src/loop/issue-vm-placement";
 import {
   latestItemIssueVmSteps,
   postgresDb,
   recordRunnerAgentsSteps,
   setIssueVmRunnerSteps,
   setIssueVmWantSteps,
+  syncSteps,
+  type Q,
 } from "../src/db";
 import { setJournalSink } from "../src/journal";
 import { createFakeAgentProvider } from "../src/plugins";
-import type { RunnerInstalledAgent } from "../src/runner-protocol";
+import { readAgentList, type RunnerInstalledAgent } from "../src/runner-protocol";
 import { createRunnerWork, providerProgramPin } from "../src/runner-work";
 import { tempStore } from "./pglite";
+import { seed, withoutForeignKeys } from "./pglite-fixtures";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 import { workspaceSettings } from "./plugin-values";
+import { declaredProgram } from "./agent-package";
 
 const AGENT = "sample-agent";
 
@@ -44,37 +53,24 @@ async function world(agent: string = AGENT) {
     ...provider.definition,
     settings: workspaceSettings(),
   };
-  const pin = {
-    name: "sample-program",
-    version: "2.0.0",
-    integrity: "sha512-" + "a".repeat(86) + "==",
-  };
-  provider.program = {
-    agent: AGENT,
-    id: "sample",
-    version: pin.version,
-    integrity: pin.integrity,
-    nativeVersion: null,
-    packages: [pin],
-    program: {
-      package: pin.name,
-      command: "agent",
-      args: [],
-      limitPhrases: [],
-      restoresSessions: true,
-    },
-  };
-  const { program } = providerProgramPin(provider);
-  const known = [
-    { id: AGENT, label: provider.label, version: "1.0.0", program },
-    ...(agent === AGENT ? [] : [{ id: agent, label: agent, version: "1.0.0" }]),
-  ];
+  const declare = (id: string, version = "2.0.0") => ({
+    ...provider,
+    program: declaredProgram(id, version, true),
+  });
+  // Why: The VM is made for the first agent. The others follow it on the list.
+  const ids = [...new Set([agent, "another-agent", AGENT])];
+  const plugins = new Map(ids.map((id) => [id, declare(id)]));
+  const known = () =>
+    [...plugins].map(([id, plugin]) => ({
+      ...{ id, label: id, version: "1.0.0" },
+      ...providerProgramPin(plugin),
+    }));
   const db = postgresDb(
     opened.db.orm,
-    () => new Map([[AGENT, provider.label]]),
+    () => new Map([AGENT, "another-agent"].map((id) => [id, id])),
     undefined,
     undefined,
-    () => known,
+    known,
   );
   const lines: string[] = [];
   closers.push(setJournalSink((line) => lines.push(line)));
@@ -130,7 +126,7 @@ async function world(agent: string = AGENT) {
   };
   const sleep = async () => {
     const { id } = await vm();
-    await db.transaction((q) => setIssueVmWantSteps(q, { id, want: "asleep" }));
+    await db.transaction((q) => setIssueVmWantSteps(q, { id, want: "asleep", now: clock.t }));
   };
   const replace = () =>
     createIssueVmReplacer(db, { drivers: { host: driver }, now: () => clock.t }).sweep();
@@ -139,8 +135,6 @@ async function world(agent: string = AGENT) {
   const work = createRunnerWork({
     store: db,
     secretsDir,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => clock.t,
     providerPilot: {
@@ -150,10 +144,46 @@ async function world(agent: string = AGENT) {
   });
   const no = undefined;
   const beat = async (agents: RunnerInstalledAgent[]) =>
-    (await work.heartbeat(runnerId, 1, {}, no, no, no, agents, no, no, no, no, no, no, true))
-      .agents ?? [];
+    (await work.heartbeat(runnerId, 1, {}, no, no, no, agents)).agents;
+  const nextTurn = (implementer: string, reviewer = implementer) =>
+    db.transaction((q) =>
+      placeAndReportIssueVmSteps(
+        {
+          now: () => clock.t,
+          repositoryAdmissions: new Map(),
+          options: {
+            issueVm: (tx: Q, itemId: string, now: number) =>
+              issueVmPlacementSteps(tx, {
+                ...{ workspaceId: workspace.id, memberUserId: userId, itemId, now },
+                ...{ repository: { kind: "none" }, providers: ["host"] },
+              }),
+          },
+          admissionProfilesSteps: () =>
+            syncSteps(() => ({
+              implementer: { agent: implementer, model: null },
+              reviewer: { agent: reviewer, model: null },
+            })),
+        } as unknown as IssueVmPlacementState,
+        q,
+        "item",
+      ),
+    );
+  const deleter = createIssueVmDeleter(db, { drivers: { host: driver }, now: () => clock.t });
+  const occupy = async (leaseUntil: number) => {
+    await withoutForeignKeys(opened.db);
+    const row = { runId: "run", runnerId, workspaceId: workspace.id, leaseUntil };
+    await seed(opened.db, (q) =>
+      q.orm
+        .insert(q.t.runnerWork)
+        .values({ ...row, generation: 1, runnerFence: 0, commandId: "command" }),
+    );
+  };
   return {
     ...{
+      nextTurn,
+      occupy,
+      deleter,
+      runnerId,
       vm,
       report,
       open,
@@ -168,12 +198,14 @@ async function world(agent: string = AGENT) {
       clock,
       lines,
     },
-    target: program!.id,
+    target: providerProgramPin(plugins.get(agent)!).program!.id,
+    update: () => plugins.set(agent, declare(agent, "3.0.0")),
+    install: (id: string) => plugins.set(id, declare(id)),
   };
 }
 
-const installed = (target?: string): RunnerInstalledAgent => ({
-  agent: AGENT,
+const installed = (target?: string, agent: string = AGENT): RunnerInstalledAgent => ({
+  agent,
   status: "current",
   version: target ? "2.0.0" : "1.9.0",
   ...(target && { target }),
@@ -204,32 +236,30 @@ test.each([
   ]);
 });
 
-test("a failed download is tried again on the same VM, and the VM starts after it", async () => {
+test("the runner of a VM that is being made gets the VM's own list, and none after that", async () => {
   const w = await world();
-  const sent: { on: boolean; at: number }[] = [];
+  const lists: (string | undefined)[] = [];
   const reasons = new Set<string | null | undefined>();
-  let rows: RunnerInstalledAgent[] = [];
-  await w.start(async () => {
-    const targets = await w.beat(rows);
-    const on = targets.some((target) => target.agent === AGENT);
-    if (sent.at(-1)?.on !== on) sent.push({ on, at: w.clock.t });
-    if (!on) rows = [];
-    else if (sent.length === 1) rows = [failed(w.target)];
-    else rows = [installed(w.target)];
+  await w.start(async (poll) => {
+    if (poll === 2) w.update();
+    const rows = poll === 1 ? [] : [poll < 4 ? failed(w.target) : installed(w.target)];
+    lists.push(await w.beat(rows));
     reasons.add((await w.phase())?.detail);
   });
-  expect(sent.map((one) => one.on)).toEqual([true, false, true]);
-  // Why: The installer reads the request a few seconds after it changes.
-  expect(sent[2]!.at - sent[1]!.at).toBe(30_000);
+  expect(new Set(lists).size).toBe(1);
+  expect(readAgentList(lists[0]!).map(({ agent, version }) => [agent, version])).toEqual([
+    [AGENT, "2.0.0"],
+    ["another-agent", "2.0.0"],
+  ]);
+  const { agentsSha256, state } = await w.vm();
+  expect(createHash("sha256").update(lists[0]!).digest("hex")).toBe(agentsSha256!);
   expect([...reasons]).toEqual([
     "Installing sample-agent 2.0.0",
     "Could not install sample-agent 2.0.0, trying again: the registry didn't answer",
     null,
   ]);
-  expect((await w.vm()).state).toBe("awake");
-  expect((await w.beat([failed(w.target)])).length).toBe(1);
-  w.clock.t += 130_000;
-  expect((await w.beat([failed(w.target)])).length).toBe(1);
+  expect(state).toBe("awake");
+  expect(await w.beat([installed(w.target)])).toBeUndefined();
 });
 
 test("an agent that can't be installed fails the VM at its start limit with the reason", async () => {
@@ -265,17 +295,17 @@ test.each([
 });
 
 test.each(["claude", "codex", "opencode"])(
-  "a new VM starts %s with the copy its runner came with, without installing anything",
+  "a new VM installs %s from its plugin first, before the other agents",
   async (agent) => {
     const w = await world(agent);
-    const own = { agent, version: "0.9.0", status: "current" as const };
-    let polls = 0;
-    await w.report([own]);
-    await w.start(() => polls++);
+    let list: string | undefined;
+    await w.start(async (poll) => {
+      list ??= await w.beat([]);
+      if (poll === 2) await w.report([installed(w.target, agent)]);
+    });
     expect((await w.vm()).state).toBe("awake");
-    expect(polls).toBe(0);
-    expect(w.clock.t).toBe(NOW);
-    expect((await w.beat([own])).map((target) => target.agent)).not.toContain(agent);
+    expect(readAgentList(list!).map((target) => target.agent)[0]).toBe(agent);
+    expect(readAgentList(list!)).toHaveLength(3);
   },
 );
 
@@ -287,4 +317,34 @@ test("a restart of Paws while the agent is missing replaces the VM", async () =>
   expect(await w.vm()).toMatchObject({ state: "failed", failure: "Paws stopped during create" });
   expect(await w.replace()).toMatchObject([{ outcome: "replaced" }]);
   expect(await w.paid()).toHaveLength(1);
+});
+
+test("a VM without the agent of the next turn is deleted once nothing runs on it", async () => {
+  const w = await world();
+  await w.start(() => w.report([installed(w.target)]));
+  const ready = { runnerId: w.runnerId };
+  w.update();
+  expect(await w.nextTurn(AGENT, "another-agent")).toEqual(ready);
+  expect(await w.nextTurn(AGENT, "not-installed-anywhere")).toEqual(ready);
+  w.install("later-agent");
+  await w.occupy(w.clock.t + 60_000);
+  expect(await w.nextTurn(AGENT, "later-agent")).toEqual(ready);
+  w.clock.t += 60 * 60_000;
+  expect(await w.nextTurn(AGENT, "later-agent")).toEqual({ wait: expect.any(String) });
+  expect(await w.vm()).toMatchObject({ state: "deleting" });
+  expect(w.lines).toContain(
+    `issue_vm_deleting vm=${(await w.vm()).id} item=item from=awake missing=later-agent`,
+  );
+});
+
+test("deleting a sleeping VM with an older agent logs both versions", async () => {
+  const w = await world();
+  await w.start(() => w.report([installed(w.target)]));
+  await w.sleep();
+  await w.lifecycle.sweep();
+  w.update();
+  w.clock.t += 2 * 60 * 60_000;
+  const { id } = await w.vm();
+  expect(await w.deleter.claim()).toEqual([id]);
+  expect(w.lines).toContain(`issue_vm_recycled vm=${id} agent=${AGENT} had=2.0.0 current=3.0.0`);
 });

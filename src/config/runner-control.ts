@@ -3,33 +3,32 @@ import { join } from "node:path";
 import type { EnvSource, PawsEnv } from "./env";
 import type { PawsRole } from "./runtime";
 
+const REMOVED_SETTINGS = [
+  "PAWS_RUNNER_HOST",
+  "PAWS_RUNNER_PORT",
+  "PAWS_RUNNER_URL",
+  "PAWS_RUNNER_TLS_KEY_PATH",
+  "PAWS_RUNNER_TLS_CERT_PATH",
+];
+
+export function removedRunnerSettings(source: EnvSource): string[] {
+  return REMOVED_SETTINGS.filter((name) => source[name]?.trim());
+}
+
+/* Invariant: Null when Paws serves no HTTPS address, so no runner can reach it. */
 export function loadRunnerControl(source: EnvSource, env: PawsEnv) {
-  const hostname = source.PAWS_RUNNER_HOST?.trim();
-  const rawUrl = source.PAWS_RUNNER_URL?.trim();
-  const keyPath = source.PAWS_RUNNER_TLS_KEY_PATH?.trim();
-  const certPath = source.PAWS_RUNNER_TLS_CERT_PATH?.trim();
   const enrollment = loadRunnerEnrollment(source, env);
   const caPath = source.PAWS_RUNNER_CA_PATH?.trim() || null;
-  if (!hostname) {
-    if (rawUrl || keyPath || certPath)
+  const servesHttps = source.PAWS_PUBLIC_DASHBOARD === "1" || !!source.PAWS_TLS_CERT_PATH?.trim();
+  const publicUrl = servesHttps && env.publicUrl !== null ? URL.parse(env.publicUrl) : null;
+  if (enrollment === null && publicUrl?.protocol !== "https:") {
+    if (caPath)
       throw new Error(
-        "PAWS_RUNNER_URL, PAWS_RUNNER_TLS_KEY_PATH and PAWS_RUNNER_TLS_CERT_PATH require PAWS_RUNNER_HOST.",
-      );
-    if (enrollment || caPath)
-      throw new Error(
-        "PAWS_RUNNER_ENROLLMENT_HOST and PAWS_RUNNER_CA_PATH require PAWS_RUNNER_HOST.",
+        "PAWS_RUNNER_CA_PATH requires an HTTPS address: the public dashboard's PAWS_PUBLIC_URL or PAWS_RUNNER_ENROLLMENT_HOST.",
       );
     return null;
   }
-  return {
-    hostname: bindHost(hostname, "PAWS_RUNNER_HOST"),
-    port: bindPort(source.PAWS_RUNNER_PORT ?? "8788", "PAWS_RUNNER_PORT"),
-    url: rawUrl ? runnerOrigin(rawUrl, "PAWS_RUNNER_URL") : null,
-    tls: keyPath || certPath ? { keyPath: keyPath ?? "", certPath: certPath ?? "" } : null,
-    enrollment,
-    caPath,
-    root: runnerIdentityRoot(env.home),
-  };
+  return { enrollment, caPath, root: runnerIdentityRoot(env.home) };
 }
 
 function loadRunnerEnrollment(source: EnvSource, env: PawsEnv) {

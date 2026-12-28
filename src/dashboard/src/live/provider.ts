@@ -798,7 +798,6 @@ async function readItemDetail(
       packagesAt: at(attempt.packagesAt),
       runnerInstallAt: at(attempt.runnerInstallAt),
       runnerOnlineAt: at(attempt.runnerOnlineAt),
-      reusedAt: at(attempt.reusedAt),
       endedAt: at(attempt.endedAt),
     })),
     ciRuns: ciRuns.map(({ itemId: _, failedJobs, ...run }) => ({

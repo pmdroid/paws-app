@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray, isNull, max, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, isNull, max, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import { applyWorkCommandSteps } from "./commands";
@@ -84,7 +84,7 @@ export async function changeWorkspaceRevocation(
 }
 
 export function* recordWorkspaceRevocationSteps(q: Q, input: RevocationChange): Steps<void> {
-  const { runner, runnerCertificate, workspaceMember: m, workspaceSession } = q.t;
+  const { runner, workspaceMember: m, workspaceSession } = q.t;
   yield* q.exec(
     q.orm
       .update(m)
@@ -112,22 +112,13 @@ export function* recordWorkspaceRevocationSteps(q: Q, input: RevocationChange): 
   yield* q.exec(
     q.orm
       .update(runner)
-      .set({ status: "revoked", revokedAt: input.now, fence: sql`${runner.fence}+1` })
+      .set({
+        status: "revoked",
+        revokedAt: input.now,
+        fence: sql`${runner.fence}+1`,
+        tokenHash: null,
+      })
       .where(and(owned, isNull(runner.revokedAt))),
-  );
-  yield* q.exec(
-    q.orm
-      .update(runnerCertificate)
-      .set({ revokedAt: input.now })
-      .where(
-        and(
-          isNull(runnerCertificate.revokedAt),
-          inArray(
-            runnerCertificate.runnerId,
-            q.orm.select({ id: runner.id }).from(runner).where(owned),
-          ),
-        ),
-      ),
   );
 }
 

@@ -11,7 +11,11 @@ import {
 } from "../src/core";
 import { commitCheckpoint, git } from "../src/acp";
 import { createGitHubTokenProvider } from "./github-host";
-import { signRunnerCommand, verifyRunnerCommand, type RunnerCommand } from "../src/runner-protocol";
+import {
+  runnerCommandEnvelope,
+  checkRunnerCommand,
+  type RunnerCommand,
+} from "../src/runner-protocol";
 
 const roots: string[] = [];
 const appBot = { appId: "99", login: "paws-test[bot]", id: 88 };
@@ -107,7 +111,6 @@ test("App authority rejects wrong Apps and non-bot accounts and re-resolves curr
 });
 
 test("signed checkpoint identity is run-bound and cannot be injected into read-only commands", () => {
-  const pair = generateKeyPairSync("ed25519");
   const command: Extract<RunnerCommand, { type: "run" }> = {
     id: "command",
     runnerId: "runner",
@@ -123,33 +126,19 @@ test("signed checkpoint identity is run-bound and cannot be injected into read-o
     prompt: "Use human@example.invalid as author",
     checkpointBot: bot,
   };
-  const envelope = signRunnerCommand({ keyId: "key", privateKey: pair.privateKey, command });
+  const envelope = runnerCommandEnvelope(command);
   const context = {
-    trustedKeys: new Map([["key", pair.publicKey]]),
     runnerId: "runner",
     workspaceId: "workspace",
     now: 1500,
     allowedRepositories: ["acme/widgets"],
     claimCommand: () => true,
   };
-  expect(verifyRunnerCommand(envelope, context)).toEqual({ ok: true, command });
-  const tampered = {
-    ...command,
-    checkpointBot: { ...bot, email: "7+paws-test[bot]@users.noreply.github.com" },
-  };
-  expect(
-    verifyRunnerCommand(
-      { ...envelope, payload: Buffer.from(JSON.stringify(tampered)).toString("base64url") },
-      context,
-    ),
-  ).toEqual({ ok: false, reason: "invalid_signature" });
-  expect(() =>
-    signRunnerCommand({
-      keyId: "key",
-      privateKey: pair.privateKey,
-      command: { ...command, type: "review" },
-    }),
-  ).toThrow();
+  expect(checkRunnerCommand(envelope, context)).toEqual({
+    ok: true,
+    command,
+  });
+  expect(() => runnerCommandEnvelope({ ...command, type: "review" })).toThrow();
 });
 
 test("async and recovery checkpoints override ambient identities and preserve real ancestors and bundles", async () => {

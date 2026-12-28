@@ -168,7 +168,6 @@ export function* bindingReadinessRowSteps(q: Q, bindingId: string) {
         modelPin: a.modelPin,
         routeRevision: a.routeRevision,
         credential: s.ciphertext,
-        refreshLease: c.refreshLease,
         bindingRemoved: b.removedAt,
         accountRemoved: a.removedAt,
         enabled: a.enabled,

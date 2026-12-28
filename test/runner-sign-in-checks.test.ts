@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { and, asc, eq } from "drizzle-orm";
 import {
   bindAgentAccount,
@@ -71,8 +70,6 @@ async function fixture(database?: Awaited<ReturnType<typeof tempStore>>) {
   };
   const work = createRunnerWork({
     store: db,
-    keyId: "sign-in",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => at,
   });
@@ -118,9 +115,7 @@ async function fixture(database?: Awaited<ReturnType<typeof tempStore>>) {
     )
       .map(
         (row) =>
-          JSON.parse(
-            Buffer.from((row.envelope as { payload: string }).payload, "base64url").toString(),
-          ) as Extract<RunnerCommand, { type: "login_check" }>,
+          (row.envelope as { payload: Extract<RunnerCommand, { type: "login_check" }> }).payload,
       )
       .filter((command) => !runnerId || command.runnerId === runnerId);
   const answer = (
@@ -182,8 +177,6 @@ async function fixture(database?: Awaited<ReturnType<typeof tempStore>>) {
     setPolicy(runnerId, agent, { lastUsedAt: usedAt });
   const helpers = createRunnerHelpers({
     store: db,
-    keyId: "sign-in",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     now: () => at,
   });
   const helper = async (runnerId: string, purpose: "classify" | "conversation" = "classify") => {
@@ -209,7 +202,7 @@ async function fixture(database?: Awaited<ReturnType<typeof tempStore>>) {
   };
   const delivered = async (runnerId: string) =>
     (await work.commands(runnerId)).map((envelope) => {
-      const command = JSON.parse(Buffer.from(envelope.payload, "base64url").toString()) as {
+      const command = envelope.payload as {
         id: string;
         type: string;
         runnerId: string;
@@ -717,11 +710,7 @@ test("every check and probe carries the agent account bound on the runner", asyn
     ),
   );
   expect(
-    probes.map(
-      ({ envelope }) =>
-        JSON.parse(Buffer.from((envelope as { payload: string }).payload, "base64url").toString())
-          .account,
-    ),
+    probes.map(({ envelope }) => (envelope as { payload: { account: unknown } }).payload.account),
   ).toEqual([account]);
 });
 
@@ -771,20 +760,4 @@ test("checks rotate across an agent's enabled accounts on the runner before a di
   }
   expect(new Set(picked).size).toBe(2);
   expect(picked).not.toContain(first!.id);
-  const paused = bindings.find((binding) => binding.id === picked[0])!;
-  await seed(f.db, (q) =>
-    q.orm.insert(q.t.agentAccountCredential).values({
-      accountId: paused.accountId,
-      agent: "codex",
-      version: 1,
-      updatedAt: f.now(),
-      ciphertext: "test",
-      refreshLease: { id: "lease", runnerId, commandId: "old", version: 1, expiresAt: f.now() - 1 },
-    }),
-  );
-  await f.seen(runnerId);
-  await f.health.refresh();
-  const checks = await f.checks(runnerId);
-  expect(checks).toHaveLength(3);
-  expect(checks.at(-1)?.account?.bindingId).toBe(picked[1]);
 });

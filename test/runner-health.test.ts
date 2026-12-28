@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { probeRunnerHealth } from "./local/runner-health";
 
-test("signed runner health is identity-bound, immutable and recoverable over real mTLS", async () => {
+test("runner health is identity-bound, immutable and recoverable over HTTPS", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-health-"));
   const observations: string[] = [];
   try {

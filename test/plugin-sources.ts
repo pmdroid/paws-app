@@ -1,4 +1,4 @@
-import type { AgentProvider } from "../src/plugins";
+import type { AgentCredential, AgentDeviceSignIn, AgentProvider } from "../src/plugins";
 import { createClaudeProvider } from "../packages/plugin-claude/src/plugin";
 import { createCodexProvider } from "../packages/plugin-codex/src/plugin";
 import { createOpencodeProvider } from "../packages/plugin-opencode/src/plugin";
@@ -43,3 +43,11 @@ export function ownAgents(
 
 export const ownAgent = (name: string, ...args: Parameters<typeof ownAgents>) =>
   ownAgents(...args).find(({ definition }) => definition.name === name)!;
+
+export async function renewed(
+  answer: ReturnType<AgentDeviceSignIn["refresh"]>,
+): Promise<AgentCredential> {
+  const next = await answer;
+  if ("state" in next) throw new Error("The provider refused the refresh token");
+  return next;
+}

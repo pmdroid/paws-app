@@ -62,7 +62,6 @@ for (const text of ["界".repeat(250_000), "\u0000".repeat(152_917)]) {
         outputDirectory,
         workRoot: join(root, "work"),
         home,
-        resultsGid: process.getgid!(),
         launch: {
           command: process.execPath,
           args: [
@@ -104,8 +103,8 @@ for (const loss of ["before-start", "after-start", "running", "expiry", "stop"] 
     `helper authority loss ${loss} joins stop without relaunch or result publication`,
     async () => {
       const root = mkdtempSync(join(tmpdir(), "paws-helper-fence-"));
-      mkdirSync(join(root, "spool"), { mode: 0o750 });
-      chmodSync(join(root, "spool"), 0o750);
+      mkdirSync(join(root, "spool"), { mode: 0o700 });
+      chmodSync(join(root, "spool"), 0o700);
       let now = Date.now();
       const input = command(now);
       let allowed = loss !== "before-start";
@@ -150,12 +149,10 @@ for (const loss of ["before-start", "after-start", "running", "expiry", "stop"] 
         spool: {
           root: join(root, "spool"),
           runnerUid: process.getuid!(),
-          agentGid: process.getgid!(),
         },
         results: {
           root: join(root, "results"),
-          agentUid: process.getuid!(),
-          resultsGid: process.getgid!(),
+          runnerUid: process.getuid!(),
         },
         broker: {
           async start() {

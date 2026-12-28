@@ -1,13 +1,5 @@
 import { z } from "zod";
-import {
-  RunnerPluginAgentTargetSchema,
-  type RunnerPluginAgentTarget,
-  AgentPackageSchema,
-  validAgentPackage,
-  legacyAgent,
-  RunnerAgentIdSchema,
-  type RunnerCodingAgent,
-} from "./agents";
+import { legacyAgent, RunnerAgentIdSchema, type RunnerCodingAgent } from "./agents";
 import type { RunnerCommand } from "./commands";
 
 export const RUNNER_ACCOUNT_PROTOCOL = 1;
@@ -34,42 +26,30 @@ export const RunnerAccountSchema = z
   .strictObject({ accountId: id, bindingId: id, route: OpenRouterRouteSchema.optional() })
   .refine(({ accountId, route }) => !route || route.accountId === accountId);
 
-const capability = z.strictObject({
+export const ProviderCapabilitySchema = z.strictObject({
   providerId: RunnerAgentIdSchema,
-  implementation: AgentPackageSchema.optional(),
   implementationVersion: z
     .string()
     .max(64)
     .regex(/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/),
   runnerIntegrationId: z.enum(["codex", "plugin"]),
 });
-export const ProviderCapabilitySchema = capability.refine(
-  (cap) =>
-    validAgentPackage(cap.providerId, cap.implementation) &&
-    (!cap.implementation ||
-      (cap.runnerIntegrationId === "plugin" &&
-        cap.implementationVersion === cap.implementation.version)),
-);
-export const ProviderLaunchRefSchema = ProviderCapabilitySchema.safeExtend({
-  program: RunnerPluginAgentTargetSchema.optional(),
-  settingsSnapshotId: z.string().regex(/^[a-f0-9]{64}$/),
-}).refine(
-  ({ program, providerId, implementation }) =>
-    (!program || program.agent === providerId) &&
-    Bun.deepEquals(program?.implementation, implementation),
-);
+export const ProviderLaunchRefSchema = ProviderCapabilitySchema.extend({
+  // Invariant: Only an agent that declares settings has a snapshot of them.
+  settingsSnapshotId: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+});
 export type ProviderCapability = z.infer<typeof ProviderCapabilitySchema>;
 export type ProviderLaunchRef = z.infer<typeof ProviderLaunchRefSchema>;
 
-/* Invariant: An account belongs to a plugin, not to one version of it, so an update keeps it. The exact program is checked against the installed one before it starts. */
+/* Invariant: An account belongs to a plugin, not to one version of it, so an update keeps it. */
 export function sameProvider(a: ProviderCapability | undefined, b: ProviderCapability | undefined) {
   if (a?.providerId !== b?.providerId || a?.runnerIntegrationId !== b?.runnerIntegrationId)
     return false;
-  if (a?.runnerIntegrationId === "plugin")
-    return a.implementation?.package === b?.implementation?.package;
   return (
-    a?.implementationVersion === b?.implementationVersion &&
-    Bun.deepEquals(a?.implementation, b?.implementation)
+    a?.runnerIntegrationId === "plugin" || a?.implementationVersion === b?.implementationVersion
   );
 }
 
@@ -104,17 +84,17 @@ export function runnerAccountAgentUnsupported(agent: string): string | null {
     : "This agent has no isolated account support on runners";
 }
 
-/* Invariant: An approved Claude, Codex or OpenCode package runs as that agent, with its account home, sign-in and hooks. Only other plugin agents have a provider of their own. */
+/* Invariant: Claude, Codex and OpenCode keep their account home, sign-in and hooks on the runner. Only other plugin agents have a provider of their own. */
 export function externalProvider(command: RunnerCommand): ProviderLaunchRef | undefined {
-  if (command.type !== "run" || command.provider?.implementation) return undefined;
-  return command.provider;
+  return command.type === "run" && !legacyAgent(command.profile.agent)
+    ? command.provider
+    : undefined;
 }
 
-/* Invariant: The approved package whose programs this command starts, or undefined for the built-in ones. */
-export function commandAgentPackage(command: RunnerCommand): RunnerPluginAgentTarget | undefined {
-  if (command.type === "run")
-    return command.provider?.implementation ? command.provider.program : undefined;
-  return "agentPackage" in command ? command.agentPackage : undefined;
+/* Invariant: The agent whose program this command starts. */
+export function commandAgent(command: RunnerCommand): string | null {
+  if (command.type === "login_check") return command.agent;
+  return "profile" in command ? command.profile.agent : null;
 }
 
 export function runnerCommandAccount(
@@ -122,8 +102,7 @@ export function runnerCommandAccount(
 ): { account: RunnerAccount; agent: RunnerCodingAgent } | null {
   if (externalProvider(command)) return null;
   if (!("account" in command) || !command.account) return null;
-  const agent =
-    "agent" in command ? command.agent : "profile" in command ? command.profile.agent : null;
+  const agent = commandAgent(command);
   return agent && legacyAgent(agent) ? { account: command.account, agent } : null;
 }
 

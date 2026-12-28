@@ -39,6 +39,12 @@ export type IssueVmProviderProgress = {
   at: number;
 };
 
+/* Why: One row for each list of agents that a VM was made with, under the sha256 of its text. VMs made with the same plugins share it. */
+export const agentList = pgTable("agent_list", {
+  sha256: text().primaryKey(),
+  list: text().notNull(),
+});
+
 export const issueVm = pgTable(
   "issue_vm",
   {
@@ -61,6 +67,10 @@ export const issueVm = pgTable(
     stateAt: bigint("state_at", { mode: "number" }).notNull(),
     deletedAt: bigint("deleted_at", { mode: "number" }),
     want: text().notNull().default("awake"),
+    // Why: Since when Paws wants the VM awake or asleep. Null in a row from before this column.
+    wantAt: bigint("want_at", { mode: "number" }),
+    // Why: Null while the provider doesn't answer for the VM, then the time of its first answer.
+    answersSince: bigint("answers_since", { mode: "number" }),
     operation: text(),
     deadlineAt: bigint("deadline_at", { mode: "number" }),
     generation: integer().notNull().default(0),
@@ -73,6 +83,8 @@ export const issueVm = pgTable(
     packagesAt: bigint("packages_at", { mode: "number" }),
     tokenMintedAt: bigint("token_minted_at", { mode: "number" }),
     spec: jsonb().$type<IssueVmSpec>(),
+    // Invariant: Set when making the VM starts and never changed, so a plugin update reaches only the next VM.
+    agentsSha256: text("agents_sha256").references(() => agentList.sha256),
     provisionedSize: jsonb("provisioned_size").$type<
       Omit<IssueVmSpec, "packages" | "diskGb"> & { diskGb: number }
     >(),

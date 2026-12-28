@@ -14,6 +14,7 @@ const WorkCommandSchema = StoredRunnerCommandSchema.refine((command) =>
 export const RunnerJobSchema = z.strictObject({
   executionId: ExecutionIdSchema,
   command: WorkCommandSchema,
-  credentials: z.strictObject({ certificate: z.string().min(1).max(16_384) }).optional(),
+  // Why: Paws sent the sign-in for this turn, so the worker removes it at the end.
+  managedSignIn: z.literal(true).optional(),
 });
 export type RunnerJob = z.infer<typeof RunnerJobSchema>;

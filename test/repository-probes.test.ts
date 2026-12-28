@@ -801,7 +801,7 @@ test.each([
   expect(ran.output).toMatch(/old runner rejects widened input|new command variant/);
 });
 
-test.each(["RunnerPromptContextSchema", "SignedRunnerCommandSchema", "RunnerAgentTargetSchema"])(
+test.each(["RunnerPromptContextSchema", "RunnerCommandEnvelopeSchema", "RunnerAgentTargetSchema"])(
   "%s protects its old strict reader",
   (name) => {
     const ran = probe(

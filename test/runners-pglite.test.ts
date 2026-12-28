@@ -1,21 +1,19 @@
 import { afterEach, expect, test } from "bun:test";
 import { createRunnerControl } from "../src/runner-control";
 import { eq } from "drizzle-orm";
-import { workspaceTokenHash } from "../src/workspace";
 import {
   createRunnerEnrollmentSteps,
   enrollRunnerSteps,
   findRunnerEnrollmentSteps,
   getRunnerSteps,
-  isCurrentRunnerCertificateSteps,
   listRunnerOverviewSteps,
   listRunnersSteps,
   recentRunnersSteps,
   recordRunnerAgentUsageSteps,
   recordRunnerHostStatusSteps,
-  renewRunnerCertificateSteps,
   runnerAgentUsageSteps,
-  runnerForCertificateSteps,
+  connectableRunnersSteps,
+  runnerForTokenSteps,
   runnerHostVersionSteps,
   runnerOwnerSteps,
   runnerStandingSteps,
@@ -40,14 +38,6 @@ import { insertRunnerSteps } from "./runner-dialect-seed";
 const handles: PgliteTestDb[] = [];
 afterEach(async () => {
   for (const handle of handles.splice(0)) await handle.close();
-});
-
-const certificate = (fingerprint: string, notBefore = 0, notAfter = 1_000_000_000) => ({
-  fingerprint,
-  serial: `serial-${fingerprint}`,
-  pem: "pem",
-  notBefore,
-  notAfter,
 });
 
 const NOW = 10_000_000;
@@ -107,12 +97,12 @@ function* insertEnrollmentStepsWith(q: Q, id: string, tokenHash: string) {
   });
 }
 
-function* enrollSteps(q: Q, runnerId = "paired", fingerprint = "first") {
+function* enrollSteps(q: Q, runnerId = "paired", runnerTokenHash = "first") {
   return yield* enrollRunnerSteps(q, {
     tokenHash: "token",
     runnerId,
     name: "laptop",
-    certificate: certificate(fingerprint),
+    runnerTokenHash,
     now: NOW,
   });
 }
@@ -212,7 +202,6 @@ describePglite((connect) => {
       metrics: null,
       os: null,
       version: null,
-      agentUser: null,
       idle: true,
       slots: { used: 0, total: 1 },
       concurrency: null,
@@ -348,7 +337,6 @@ describePglite((connect) => {
       },
       os: { id: "ubuntu", version: null },
       version: "0.1.84",
-      agentUser: null,
       slots: { used: 4, total: 2 },
       concurrency: { desired: 2, applied: 8, ceiling: 10 },
       conversations: { used: 1, total: 3 },
@@ -387,13 +375,6 @@ describePglite((connect) => {
       store,
       disconnect() {},
       now: () => NOW,
-      authority: {
-        certificate: "authority",
-        fingerprint: "authority",
-        async issue() {
-          throw new Error("No certificate is issued here.");
-        },
-      },
     });
     const sessions = function* (q: Q, runs: readonly string[], sessionKey: string | null) {
       for (const runId of runs) {
@@ -479,7 +460,7 @@ describePglite((connect) => {
         tokenHash: "token-vm",
         runnerId: "vm-runner",
         name: "vm",
-        certificate: certificate("vm"),
+        runnerTokenHash: "vm",
         now: NOW,
       });
     });
@@ -544,7 +525,7 @@ describePglite((connect) => {
           tokenHash: "token-2",
           runnerId: "rolled-back",
           name: "laptop",
-          certificate: certificate("first"),
+          runnerTokenHash: "first",
           now: NOW,
         }),
       ),
@@ -577,124 +558,27 @@ describePglite((connect) => {
     ).not.toBeNull();
   });
 
-  test("concurrent renewals accept only one successor of the same certificate", async () => {
+  test("a token identifies its runner until its owner leaves", async () => {
     const db = await open();
     await db.run((q) => insertRunnerSteps(q, "box"));
     await db.transaction(insertEnrollmentSteps);
     await db.transaction((q) => enrollSteps(q));
-    let release!: () => void;
-    const issued = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let requests = 0;
-    const control = createRunnerControl({
-      store: db,
-      disconnect() {},
-      now: () => NOW,
-      authority: {
-        certificate: "authority",
-        fingerprint: "authority",
-        async issue(csr) {
-          if (++requests === 2) release();
-          await issued;
-          return certificate(csr, 1);
-        },
-      },
-    });
-    const peer = { fingerprint: "first", serial: "serial-first", notAfter: NOW + 100 };
-    const results = await Promise.allSettled([
-      control.renew(peer, "successor-a"),
-      control.renew(peer, "successor-b"),
-    ]);
-    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
-    const rejected = results.find((result) => result.status === "rejected");
-    expect(rejected?.reason.message).toBe("Runner certificate has been superseded.");
-    const successors = await db.run(function* (q) {
-      return yield* q.all(q.orm.select().from(q.t.runnerCertificate));
-    });
-    expect(successors).toHaveLength(2);
-  });
+    const connectable = async () => [
+      ...(await db.run((q) => connectableRunnersSteps(q, ["paired", "box", "gone"]))),
+    ];
 
-  test("enroll leaves the certificate request check to the authority that issues", async () => {
-    const db = await open();
-    await db.run((q) => insertRunnerSteps(q, "box"));
-    await db.transaction((q) =>
-      insertEnrollmentStepsWith(q, "pending", workspaceTokenHash("pending-token")),
-    );
-    const requests: string[] = [];
-    const control = createRunnerControl({
-      store: db,
-      disconnect() {},
-      now: () => NOW,
-      authority: {
-        certificate: "authority",
-        fingerprint: "authority",
-        async issue(csr) {
-          requests.push(csr);
-          return certificate("pending-certificate");
-        },
-      },
-    });
-    const enrolled = await control.enroll({
-      token: "pending-token",
-      name: "laptop",
-      csr: "checked by the authority",
-    });
-    expect(enrolled.status).toBe("approved");
-    expect(requests).toEqual(["checked by the authority"]);
-  });
-
-  test("a certificate identifies its runner until it is renewed, expired or its owner leaves", async () => {
-    const db = await open();
-    await db.run((q) => insertRunnerSteps(q, "box"));
-    await db.transaction(insertEnrollmentSteps);
-    await db.transaction((q) => enrollSteps(q));
-    const acceptedUntil = (fingerprint: string) =>
-      db.run(function* (q) {
-        const { runnerCertificate } = q.t;
-        const row = yield* q.one(
-          q.orm
-            .select({ acceptedUntil: runnerCertificate.acceptedUntil })
-            .from(runnerCertificate)
-            .where(eq(runnerCertificate.fingerprint, fingerprint)),
-        );
-        return row!.acceptedUntil;
-      });
-    const renew = (previousFingerprint: string, fingerprint: string, notBefore: number) =>
-      db.transaction((q) =>
-        renewRunnerCertificateSteps(q, {
-          previousFingerprint,
-          certificate: certificate(fingerprint, notBefore, NOW + 10),
-          now: NOW,
-        }),
-      );
-
-    expect((await db.run((q) => runnerForCertificateSteps(q, "first", NOW)))!.id).toBe("paired");
-    expect(await db.run((q) => runnerForCertificateSteps(q, "gone", NOW))).toBeNull();
-    expect(await db.run((q) => isCurrentRunnerCertificateSteps(q, "first"))).toBe(true);
-    expect(await db.run((q) => isCurrentRunnerCertificateSteps(q, "gone"))).toBe(false);
-
-    expect((await renew("first", "second", 1)).id).toBe("paired");
-    expect(await acceptedUntil("first")).toBe(NOW + 5 * 60_000);
-    expect(await db.run((q) => isCurrentRunnerCertificateSteps(q, "first"))).toBe(false);
-    expect(await db.run((q) => isCurrentRunnerCertificateSteps(q, "second"))).toBe(true);
-    await expect(renew("first", "third", 2)).rejects.toThrow(
-      "Runner certificate has been superseded.",
-    );
-    await renew("second", "fourth", 3);
-    expect(await acceptedUntil("second")).toBe(NOW + 10);
-    expect(await db.run((q) => runnerForCertificateSteps(q, "fourth", NOW + 10))).toBeNull();
-    await expect(renew("gone", "fifth", 4)).rejects.toThrow(
-      "Runner identity is revoked or expired.",
-    );
+    expect((await db.run((q) => runnerForTokenSteps(q, "first")))!.id).toBe("paired");
+    expect(await db.run((q) => runnerForTokenSteps(q, "gone"))).toBeNull();
+    expect(await connectable()).toEqual(["paired"]);
 
     await db.run(function* (q) {
       yield* q.exec(q.orm.update(q.t.workspaceMember).set({ revokedAt: NOW }));
     });
-    expect(await db.run((q) => runnerForCertificateSteps(q, "fourth", NOW))).toBeNull();
+    expect(await db.run((q) => runnerForTokenSteps(q, "first"))).toBeNull();
+    expect(await connectable()).toEqual([]);
   });
 
-  test("revoking a runner ends its authority and returns its certificates", async () => {
+  test("revoking a runner ends its authority and forgets its token", async () => {
     const db = await open();
     const update = (status: "draining" | "revoked") =>
       db.transaction((q) =>
@@ -708,30 +592,27 @@ describePglite((connect) => {
       );
     await db.run(function* (q) {
       yield* insertRunnerSteps(q, "box");
-      yield* q.exec(
-        q.orm.insert(q.t.runnerCertificate).values({
-          ...certificate("first"),
-          runnerId: "box",
-          acceptedUntil: 1_000_000_000,
-        }),
-      );
+      yield* q.exec(q.orm.update(q.t.runner).set({ tokenHash: "first" }));
       yield* insertWorkSteps(q, "run-1");
     });
 
-    expect(await update("draining")).toEqual([]);
+    await update("draining");
     expect(await db.run((q) => getRunnerSteps(q, "box"))).toMatchObject({
       status: "draining",
       fence: 0,
     });
-    expect(await db.run((q) => runnerForCertificateSteps(q, "first", NOW))).not.toBeNull();
+    expect(await db.run((q) => runnerForTokenSteps(q, "first"))).not.toBeNull();
 
-    expect(await update("revoked")).toEqual(["first"]);
+    await update("revoked");
     expect(await db.run((q) => getRunnerSteps(q, "box"))).toMatchObject({
       status: "revoked",
       fence: 1,
     });
     expect(await db.run((q) => runnerStandingSteps(q, "box"))).toMatchObject({ revokedAt: NOW });
-    expect(await db.run((q) => runnerForCertificateSteps(q, "first", NOW))).toBeNull();
+    expect(await db.run((q) => runnerForTokenSteps(q, "first"))).toBeNull();
+    expect(
+      await db.run((q) => q.one(q.orm.select({ hash: q.t.runner.tokenHash }).from(q.t.runner))),
+    ).toEqual({ hash: null });
     const work = await db.run((q) =>
       q.one(q.orm.select({ leaseUntil: q.t.runnerWork.leaseUntil }).from(q.t.runnerWork)),
     );

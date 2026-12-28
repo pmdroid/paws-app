@@ -6,7 +6,6 @@ import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account"
 import { migratedHome } from "../helpers";
 import assert from "node:assert/strict";
 import { eq, isNotNull } from "drizzle-orm";
-import { generateKeyPairSync } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spyOn } from "bun:test";
@@ -26,7 +25,6 @@ import { createFakeGitHub } from "../../packages/plugin-github/src/github";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { createRunnerControl } from "../../src/runner-control";
 import { createRunnerHealth } from "../../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../../src/runner-identity";
 import { createRunnerPlacement } from "../../src/runner-placement";
 import { readRunnerJob } from "../../src/runner-execution";
 import type { RunnerCommand } from "../../src/runner-protocol";
@@ -112,7 +110,6 @@ mkdirSync(home, { recursive: true });
 await migratedHome(home);
 
 const github = createFakeGitHub();
-const signing = generateKeyPairSync("ed25519");
 let services!: {
   work: ReturnType<typeof createRunnerWork>;
   results: ReturnType<typeof createRunnerResults>;
@@ -124,8 +121,6 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
   const { store, jobs, outbox } = options;
   const work = createRunnerWork({
     store,
-    keyId: "fixture",
-    privateKey: signing.privateKey,
     eventKey: Buffer.alloc(32, 7),
   });
   const results = createRunnerResults({ store, work });
@@ -246,7 +241,6 @@ await seed(
 readUpstreamFrom(remoteUrl, origin);
 const control = createRunnerControl({
   store: paws.store,
-  authority: await initializeRunnerAuthority(join(root, "issuer")),
   disconnect() {},
 });
 async function enroll(
@@ -255,7 +249,7 @@ async function enroll(
   role: "admin" | "member",
   isolation: "issue_vm" | "none",
 ) {
-  const enrollment = { name, csr: (await createRunnerKey(join(root, `client-${name}`))).csr };
+  const enrollment = { name };
   const { runnerId } = await control.enroll({
     ...enrollment,
     token: (
@@ -298,16 +292,14 @@ mkdirSync(runnerRoot, { mode: 0o700 });
 const spool = {
   root: join(runnerRoot, "spool"),
   runnerUid: process.getuid!(),
-  agentGid: process.getgid!(),
 };
 const resultFiles = {
   root: join(runnerRoot, "results"),
-  agentUid: process.getuid!(),
-  resultsGid: process.getgid!(),
+  runnerUid: process.getuid!(),
 };
 for (const directory of [spool.root, resultFiles.root]) {
   mkdirSync(directory);
-  chmodSync(directory, directory === resultFiles.root ? 0o770 : 0o750);
+  chmodSync(directory, 0o700);
 }
 const paired = {
   phase: "paired" as const,
@@ -353,9 +345,9 @@ const runtime = await openRunnerRuntime({
       executions.set(command.id, id);
       const directory = join(resultFiles.root, id);
       mkdirSync(directory);
-      chmodSync(directory, 0o750);
-      writeFileSync(join(directory, "events.jsonl"), "", { mode: 0o640 });
-      chmodSync(join(directory, "events.jsonl"), 0o640);
+      chmodSync(directory, 0o700);
+      writeFileSync(join(directory, "events.jsonl"), "", { mode: 0o600 });
+      chmodSync(join(directory, "events.jsonl"), 0o600);
       return { alreadyAdmitted: false };
     },
     async stop(id) {
@@ -390,9 +382,7 @@ const runtime = await openRunnerRuntime({
     },
     async pollCommands() {
       for (const envelope of await services.work.commands(runnerId)) {
-        const command = JSON.parse(
-          Buffer.from(envelope.payload, "base64url").toString(),
-        ) as RunnerCommand;
+        const command = envelope.payload as RunnerCommand;
         commands.set(command.id, command);
         if (command.type === "probe") {
           await services.work.acknowledge(runnerId, command.id);
@@ -417,9 +407,6 @@ const runtime = await openRunnerRuntime({
     },
     async postResult(runId, generation, value, token) {
       return await services.results.submit({ runnerId, runId, generation, result: value, token });
-    },
-    async renewCertificate() {
-      return paired;
     },
     async uploadArtifact() {
       throw new Error("Unexpected artifact");
@@ -470,7 +457,7 @@ function finish(command: RunnerCommand) {
     writeFileSync(
       join(resultFiles.root, id, "candidate.bundle"),
       readFileSync(join(root, "candidate.bundle")),
-      { mode: 0o640 },
+      { mode: 0o600 },
     );
   writeFileSync(
     join(resultFiles.root, id, "result.json"),
@@ -481,10 +468,10 @@ function finish(command: RunnerCommand) {
       ...(candidate ? { candidateSha: head } : {}),
       ...(command.type === "review" ? { reviewText: "[]" } : {}),
     }),
-    { mode: 0o640 },
+    { mode: 0o600 },
   );
   for (const file of candidate ? ["result.json", "candidate.bundle"] : ["result.json"])
-    chmodSync(join(resultFiles.root, id, file), 0o640);
+    chmodSync(join(resultFiles.root, id, file), 0o600);
   finished.add(id);
 }
 try {

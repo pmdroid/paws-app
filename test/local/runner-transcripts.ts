@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
-import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -15,7 +15,6 @@ import {
   type Db,
 } from "../../src/db";
 import { createRunnerControl } from "../../src/runner-control";
-import { createRunnerKey, initializeRunnerAuthority } from "../../src/runner-identity";
 import { createRunnerWork } from "../../src/runner-work";
 import { RUNNER_LEASE_GRACE_MS, type RunnerCommand } from "../../src/runner-protocol";
 import {
@@ -62,16 +61,12 @@ export async function probeRunnerTranscripts(
     tokenHash: workspaceTokenHash(bootstrap),
     now,
   });
-  const authorityRoot = join(root, "issuer");
-  const authority = await initializeRunnerAuthority(authorityRoot);
   const control = createRunnerControl({
     store: db,
-    authority,
     disconnect() {},
     now: () => now,
   });
-  const client = await createRunnerKey(join(root, "client"));
-  const pending = { name: "VM", csr: client.csr };
+  const pending = { name: "VM" };
   const principal = {
     workspaceId: workspace.id,
     userId,
@@ -86,11 +81,8 @@ export async function probeRunnerTranscripts(
   await db.run((q) =>
     q.exec(q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, runnerId))),
   );
-  const keys = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: keys.privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });

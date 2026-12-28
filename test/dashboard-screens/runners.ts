@@ -9,9 +9,12 @@ const BUILD = "01K7BUILD00000000000000001";
 const HOSTS = ["01K7VMHOST0000000000000001", "01K7VMHOST0000000000000002"] as const;
 const OTHER = "01K7STUDIO0000000000000001";
 
-const agent = (name: string, current: string) => ({
-  agent: name,
-  current,
+const agent = (id: string, name: string, version: string) => ({
+  agent: id,
+  name,
+  version,
+  status: "current",
+  error: null,
   reportedAt: minutes(4),
 });
 const signedIn = (...names: string[]) => names.map((name) => ({ agent: name, state: "signed-in" }));
@@ -45,8 +48,8 @@ const metrics = (
 
 const os = { id: "ubuntu", version: "24.04" };
 const version = "0.1.114";
-const claude = agent("claude", "2.1.7");
-const codex = agent("codex", "0.61.0");
+const claude = agent("claude", "Claude", "2.1.7");
+const codex = agent("codex", "Codex", "0.61.0");
 const runners = [
   {
     id: BUILD,
@@ -58,7 +61,6 @@ const runners = [
     hasRunWork: true,
     os,
     version,
-    agentUser: "paws-agent",
     idle: false,
     slots: { used: 1, total: 1 },
     metrics: metrics(12, [31, 8], [32, 19], [480, 312], 2.41),
@@ -293,7 +295,6 @@ async function addRunner(page: Page) {
         name: "build-02",
         config: {
           controlPlaneUrl: "https://paws.example.com",
-          runnerApiUrl: "https://paws.example.com:8788",
         },
       },
     }),

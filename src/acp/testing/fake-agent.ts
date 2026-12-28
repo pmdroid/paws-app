@@ -88,25 +88,13 @@ const spawnSteps = (() => {
   return script.sessions[Math.min(spawned, script.sessions.length - 1)]!;
 })();
 
-function redactYaml(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(redactYaml);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, item]) => [
-        key,
-        key === "oauth_token" ? typeof item : redactYaml(item),
-      ]),
-    );
-  }
-  return value;
-}
-
 function ghConfig(directory: string) {
   const hosts = join(directory, "hosts.yml");
+  const config = join(directory, "config.yml");
   if (!existsSync(hosts)) return { directory, directoryMode: statSync(directory).mode & 0o777 };
   let parsed: unknown = null;
   try {
-    parsed = redactYaml(Bun.YAML.parse(readFileSync(hosts, "utf8")));
+    parsed = Bun.YAML.parse(readFileSync(hosts, "utf8"));
   } catch (caughtError2) {
     journalCaught(caughtError2, "fake-agent.ghConfig.parse", null, "test fixture parse");
     parsed = null;
@@ -116,6 +104,7 @@ function ghConfig(directory: string) {
     directoryMode: statSync(directory).mode & 0o777,
     hostsMode: statSync(hosts).mode & 0o777,
     hosts: parsed,
+    ...(existsSync(config) ? { config: Bun.YAML.parse(readFileSync(config, "utf8")) } : {}),
   };
 }
 

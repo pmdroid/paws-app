@@ -23,7 +23,7 @@ export async function probeRunnerUserAccess(root: string) {
     const executionId = "01J0000000000000000000000" + index;
     const workspace = join(workRoot, "run-" + index);
     const outputDirectory = join(root, "output-" + index);
-    mkdirSync(outputDirectory, { mode: 0o750 });
+    mkdirSync(outputDirectory, { mode: 0o700 });
     const external = join(cache, "host-file-" + index);
     writeFileSync(external, "host-readable");
     const trace = join(root, "agent-" + index + ".json");
@@ -100,7 +100,6 @@ export async function probeRunnerUserAccess(root: string) {
         outputDirectory,
         workRoot,
         home,
-        resultsGid: process.getgid!(),
         launch: {
           command: process.execPath,
           args: [join(import.meta.dir, "../../src/acp/testing/fake-agent.ts"), trace, script],

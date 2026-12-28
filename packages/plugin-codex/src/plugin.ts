@@ -21,6 +21,16 @@ function claims(token: string) {
     .record(z.string(), z.unknown())
     .parse(JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString()));
 }
+const refusal = z
+  .object({ error: z.union([z.string(), z.object({ code: z.string() }).transform((e) => e.code)]) })
+  .refine(({ error }) =>
+    /^(invalid_grant|refresh_token_(expired|reused|invalidated))$/.test(error),
+  );
+// Why: Only these answers are about the refresh token. A 429 or a 5xx can pass.
+async function refusesToken(response: Response) {
+  if (response.status !== 400) return response.status === 401;
+  return refusal.safeParse(await response.json().catch(() => null)).success;
+}
 const MODELS = [
   "gpt-6.3-astra",
   "gpt-6.2-sol",
@@ -154,16 +164,13 @@ export function createCodexProvider(
     },
     async refresh(saved) {
       const previous = readTokens(saved);
-      return credential(
-        await tokens(
-          await post(`${issuer}/oauth/token`, {
-            grant_type: "refresh_token",
-            client_id: CLIENT,
-            refresh_token: previous.refresh_token,
-          }),
-          previous,
-        ),
-      );
+      const response = await post(`${issuer}/oauth/token`, {
+        grant_type: "refresh_token",
+        client_id: CLIENT,
+        refresh_token: previous.refresh_token,
+      });
+      if (await refusesToken(response)) return { state: "refused" };
+      return credential(await tokens(response, previous));
     },
   };
   return {

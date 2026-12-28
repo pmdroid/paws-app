@@ -90,16 +90,14 @@ async function fixture(
   const spool = {
     root: join(root, "spool"),
     runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
   };
   const results = {
     root: join(root, "results"),
-    agentUid: process.getuid!(),
-    resultsGid: process.getgid!(),
+    runnerUid: process.getuid!(),
   };
   for (const directory of [spool.root, results.root]) {
     mkdirSync(directory);
-    chmodSync(directory, directory === results.root ? 0o770 : 0o750);
+    chmodSync(directory, 0o700);
   }
   const command: Extract<RunnerCommand, { type: "run" }> = {
     id: "command",
@@ -176,9 +174,9 @@ async function fixture(
           starts.push(id);
           const directory = join(results.root, id);
           mkdirSync(directory);
-          chmodSync(directory, 0o750);
+          chmodSync(directory, 0o700);
           writeFileSync(join(directory, "events.jsonl"), "");
-          chmodSync(join(directory, "events.jsonl"), 0o640);
+          chmodSync(join(directory, "events.jsonl"), 0o600);
           return { alreadyAdmitted: false };
         },
         async stop() {},
@@ -241,9 +239,6 @@ async function fixture(
           posted.push(result);
           return { duplicate: false };
         },
-        async renewCertificate() {
-          return paired;
-        },
         async uploadArtifact() {
           await gate();
           return { ok: true };
@@ -290,7 +285,7 @@ async function fixture(
   });
   const directory = join(results.root, execution);
   copyFileSync(join(root, "candidate.bundle"), join(directory, "candidate.bundle"));
-  chmodSync(join(directory, "candidate.bundle"), 0o640);
+  chmodSync(join(directory, "candidate.bundle"), 0o600);
   if (!options.running)
     appendFileSync(
       join(directory, "events.jsonl"),
@@ -314,7 +309,7 @@ async function fixture(
       candidateSha,
     }),
   );
-  chmodSync(resultPath, 0o640);
+  chmodSync(resultPath, 0o600);
   const journal = <T>(read: (db: Database) => T) => {
     const db = new Database(join(root, "executions.db"), { readonly: true });
     try {

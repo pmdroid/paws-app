@@ -95,7 +95,6 @@ test("a 21st publish_artifact is a tool error and the run still finishes", async
       outputDirectory,
       workRoot,
       home,
-      resultsGid: process.getgid!(),
       launch: {
         command: process.execPath,
         args: [
@@ -168,7 +167,6 @@ test("ask_team context reaches the runner journal's question event", async () =>
       outputDirectory,
       workRoot,
       home,
-      resultsGid: process.getgid!(),
       launch: {
         command: process.execPath,
         args: [
@@ -217,7 +215,6 @@ test("an aborted adapter turn persists its agent failure reason", async () => {
       outputDirectory,
       workRoot,
       home,
-      resultsGid: process.getgid!(),
       async runAgent() {
         return {
           role: "implementer",
@@ -258,7 +255,6 @@ async function failedTurn(
       outputDirectory,
       workRoot,
       home,
-      resultsGid: process.getgid!(),
       async runAgent(input) {
         duringTurn?.();
         await input.onEvent?.({
@@ -377,7 +373,6 @@ async function thrownTurn(fail: (outputDirectory: string) => Error, damaged = fa
     outputDirectory,
     workRoot,
     home,
-    resultsGid: process.getgid!(),
     async runAgent() {
       throw fail(outputDirectory);
     },
@@ -493,7 +488,6 @@ test("a review's offered tool goes out as a tool event and its answer reaches th
       outputDirectory,
       workRoot,
       home,
-      resultsGid: process.getgid!(),
       launch: {
         command: process.execPath,
         args: [
@@ -547,7 +541,6 @@ test("a direct worker job with a plugin ID cannot use a built-in account or laun
       outputDirectory,
       workRoot,
       home,
-      resultsGid: process.getgid!(),
       async runAgent() {
         throw new Error("unexpected ACP launch");
       },

@@ -14,19 +14,19 @@ import { createHealthStore } from "./health-ddl";
 import { healthExecution } from "./health-schema";
 import { RunnerRequestError, type RunnerDaemon } from "../runner-daemon";
 import {
-  createDirectWorkerSupervisor,
+  createWorkerSupervisor,
   publishRunnerHelperRepository,
   publishRunnerJob,
-  readRunnerCredentials,
   runnerHelperRepositories,
   readRunnerResultFile,
   type RunnerBrokerClient,
   type RunnerResults,
   type RunnerSpool,
 } from "../runner-execution";
-import type { RunnerAgentUser } from "../runner-protocol";
 import {
   RUNNER_HELPER_REPOSITORIES,
+  SIGN_IN_REFUSED,
+  runnerCommandAccount,
   RunnerCommandSchema,
   StoredRunnerCommandSchema,
   RunnerHealthResultSchema,
@@ -48,6 +48,7 @@ type Entry = {
   result?: RunnerHealthResult | RunnerHelperResult;
   stopped?: Promise<void>;
   interrupted?: boolean;
+  running?: boolean;
   pulsing?: Promise<void>;
   repositories?: {
     offset: number;
@@ -104,15 +105,13 @@ export async function openRunnerHealthRuntime(options: {
         | "gitRelay"
         | "postHelperResult"
         | "carriesCredential"
-        | "credentialRecipient"
         | "restoreCredentials"
         | "prepareCredentials"
-        | "returnCredentials"
+        | "releaseCredentials"
       >
     >;
   spool: RunnerSpool;
   results: RunnerResults;
-  agentUser?: RunnerAgentUser;
   conversations?: () => number;
   broker?: RunnerBrokerClient;
   now?: () => number;
@@ -141,11 +140,10 @@ export async function openRunnerHealthRuntime(options: {
       .run();
   const broker =
     options.broker ??
-    createDirectWorkerSupervisor({
+    createWorkerSupervisor({
       stateRoot: join(options.root, "workers"),
       spool: options.spool,
       results: options.results,
-      agentUser: options.agentUser,
       restoreCredentials: (id) => options.daemon.restoreCredentials?.(id),
       prepareCredentials: async (id) => options.daemon.prepareCredentials?.(id),
     });
@@ -203,14 +201,15 @@ export async function openRunnerHealthRuntime(options: {
   let stopping: Promise<void> | undefined;
   const report = (error?: unknown) =>
     options.onError?.(error instanceof Error ? error : new Error("Runner health operation failed"));
-  function returnCredentials(entry: Entry) {
-    const { id } = entry.command;
-    if (!options.daemon.returnCredentials || !options.daemon.carriesCredential?.(id)) return;
-    options.daemon.returnCredentials(
-      id,
-      entry.id,
-      readRunnerCredentials(options.results, entry.id),
-    );
+  async function prepareCredentials({ command }: Entry) {
+    if (!runnerCommandAccount(command)) return;
+    try {
+      await options.daemon.prepareCredentials?.(command.id);
+    } catch (error) {
+      // Why: The worker starts without a sign-in then, and reports that to Paws.
+      if (!(error instanceof Error) || error.message !== SIGN_IN_REFUSED) throw error;
+      journalCaught(error, "runner-health-runtime.prepareCredentials", null);
+    }
   }
   const writeFailures = new Map<string, { result: RunnerHealthResult; expiresAt: number }>();
   function reportWriteFailure(entry: Entry, error: unknown) {
@@ -433,7 +432,7 @@ export async function openRunnerHealthRuntime(options: {
     entry.interrupted = true;
     entry.stopped ??= (async () => {
       await broker.stop(entry.id);
-      returnCredentials(entry);
+      options.daemon.releaseCredentials?.(entry.command.id);
       setPhase(entry.id, "interrupted");
     })().catch((error) => {
       entry.stopped = undefined;
@@ -515,8 +514,8 @@ export async function openRunnerHealthRuntime(options: {
           journalCaught(caughtError3, "runner-health-runtime.step.parse", null);
           return "held";
         }
-        returnCredentials(entry);
         await broker.stop(entry.id);
+        options.daemon.releaseCredentials?.(entry.command.id);
         broker.discard?.(entry.id);
         check(entry);
         const payload = JSON.parse(
@@ -587,7 +586,7 @@ export async function openRunnerHealthRuntime(options: {
     }
     return "held";
   }
-  async function step(admit: boolean) {
+  async function step() {
     postWriteFailures();
     for (const entry of [...talks.values()])
       if ((await advance(entry)) !== "held") talks.delete(entry.id);
@@ -598,7 +597,7 @@ export async function openRunnerHealthRuntime(options: {
       slot = outcome === "released";
     }
     const room = talks.size < (options.conversations?.() ?? 0);
-    if (!admit || closed || (!slot && !room)) return;
+    if (closed || (!slot && !room)) return;
     await options.daemon.pollHelperCommands?.();
     if (slot) await options.daemon.pollCommands();
     if (closed) return;
@@ -665,15 +664,14 @@ export async function openRunnerHealthRuntime(options: {
           await pulse(entry);
           check(entry);
         }
-        options.daemon.restoreCredentials?.(command.id);
+        await prepareCredentials(entry);
+        check(entry);
         publishRunnerJob(
           options.spool,
           {
             executionId: id,
             command,
-            ...(options.daemon.credentialRecipient && options.daemon.carriesCredential?.(command.id)
-              ? { credentials: { certificate: options.daemon.credentialRecipient() } }
-              : {}),
+            ...(options.daemon.carriesCredential?.(command.id) ? { managedSignIn: true } : {}),
           },
           bundle ? { repositoryBundle: bundle } : {},
         );
@@ -695,6 +693,7 @@ export async function openRunnerHealthRuntime(options: {
         if (command.type === "helper") await pulse(entry);
         check(entry);
         setPhase(id, "running");
+        entry.running = true;
         options.onHealth?.(null);
         if (entry.repositories && options.daemon.gitRelay)
           entry.repositories.timer = setInterval(() => adding(entry), 250);
@@ -717,7 +716,11 @@ export async function openRunnerHealthRuntime(options: {
   }
   const entries = () => [...(active ? [active] : []), ...talks.values()];
   const heartbeat = setInterval(() => {
-    for (const entry of entries())
+    for (const entry of entries()) {
+      if (entry.running && !entry.interrupted && !entry.result)
+        void prepareCredentials(entry).catch(
+          journalRejection("runner-health-runtime.openRunnerHealthRuntime.signIn", report, null),
+        );
       void pulse(entry)
         .catch(async (caughtError6) => {
           journalCaught(caughtError6, "runner-health-runtime.openRunnerHealthRuntime.pulse", null);
@@ -742,6 +745,7 @@ export async function openRunnerHealthRuntime(options: {
         .catch(
           journalRejection("runner-health-runtime.openRunnerHealthRuntime.catch", report, null),
         );
+    }
   }, 15_000);
   const watchdog = setInterval(() => {
     for (const entry of entries()) {
@@ -781,9 +785,9 @@ export async function openRunnerHealthRuntime(options: {
         commandId: entry.command.id,
       })),
     }),
-    tick(admit = true) {
+    tick() {
       if (closed) return Promise.reject(new Error("Runner health runtime is closed"));
-      ticking ??= step(admit).finally(() => {
+      ticking ??= step().finally(() => {
         ticking = undefined;
       });
       return ticking;

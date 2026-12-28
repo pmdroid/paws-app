@@ -1,17 +1,24 @@
-import { chmodSync, closeSync, constants, lstatSync, openSync, readdirSync } from "node:fs";
+import * as fs from "node:fs";
+import { closeSync, constants, lstatSync, openSync, readdirSync } from "node:fs";
 import { statfsSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setImmediate as yieldToLoop } from "node:timers/promises";
 import { journal, journalCaught } from "../journal";
-import { AGENT_CACHES, EXECUTION_FOLDER, RUN_FOLDER, removeSweepRoot } from "./agent-sweep";
 import { removeRunnerTreeSteps } from "./accounts";
+import { AGENT_DOCKER_SOCKET, agentDockerEnv } from "./supervisor";
 
+export const RUNNER_WORK_ROOT = "/var/lib/paws-agent/work";
 export const RUNNER_WORK_SWEEP_EVERY_MS = 3_600_000;
 const CHECKOUT_IDLE_MS = 24 * 3_600_000;
 const RUN_STATE_IDLE_MS = 3 * CHECKOUT_IDLE_MS;
 const RUN_STATE_SWEEP_LIMIT = 5_000;
 const PACE_ENTRIES = 1_000;
 const CACHE_TRIM_BELOW_FREE = 0.25;
+const CACHE_TRIM_LIMIT = 100_000;
+const DOCKER_PRUNE_MS = 140_000;
+const AGENT_CACHES = ["go-build", "golangci-lint"];
+const RUN_FOLDER = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const EXECUTION_FOLDER = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
 function rootFreeShare(): number {
   const disk = statfsSync("/");
@@ -88,40 +95,120 @@ function openRunStates(workRoot: string): number | undefined {
   }
 }
 
-export function openRunnerCheckoutToGroup(path: string): void {
-  const self = process.getuid?.();
-  const visit = (folder: string) => {
-    const info = stat(folder);
-    if (!info?.isDirectory()) return;
-    if (info.uid === self && (info.mode & 0o070) !== 0o070)
-      chmodSync(folder, (info.mode & 0o7777) | 0o070);
-    for (const name of list(folder)) visit(join(folder, name));
-  };
+type CacheTrim = { bytes: number; files: number; failures: number };
+
+export function* trimAgentCache(
+  home: string,
+  cache: string,
+  now: number,
+): Generator<void, CacheTrim> {
+  const counts = { bytes: 0, files: 0, failures: 0 };
+  const top = fs.lstatSync(join(home, ".cache", cache), { throwIfNoEntry: false });
+  if (!AGENT_CACHES.includes(cache) || !top?.isDirectory()) return counts;
+  let seen = 0;
+  function* visit(dir: string): Generator<void, boolean> {
+    let names: string[];
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      counts.failures++;
+      return false;
+    }
+    let kept = 0;
+    for (const name of names) {
+      if (++seen > CACHE_TRIM_LIMIT) return false;
+      yield;
+      const path = join(dir, name);
+      const info = fs.lstatSync(path, { throwIfNoEntry: false });
+      if (!info) continue;
+      const old = info.isFile() && info.mtimeMs < now - CHECKOUT_IDLE_MS;
+      if (!old && !(info.isDirectory() && info.dev === top!.dev && (yield* visit(path)))) {
+        kept++;
+        continue;
+      }
+      try {
+        if (old) fs.unlinkSync(path);
+        else fs.rmdirSync(path);
+      } catch {
+        counts.failures++;
+        kept++;
+        continue;
+      }
+      if (!old) continue;
+      counts.files++;
+      counts.bytes += info.nlink > 1 ? 0 : info.blocks * 512;
+    }
+    return kept === 0;
+  }
+  yield* visit(join(home, ".cache", cache));
+  return counts;
+}
+
+const fdPath = (fd: number) => `/proc/self/fd/${fd}`;
+
+export function* removeCheckout(root: string, name: string): Generator<number, void> {
+  if (!(RUN_FOLDER.test(name) || EXECUTION_FOLDER.test(name)) || fs.realpathSync(root) !== root)
+    throw new Error("Invalid checkout folder");
+  const flags = fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW;
+  const parent = fs.openSync(root, flags);
+  const pathOnly = 0o10000000; // Why: Linux O_PATH can open a directory before its mode is repaired.
+  const dev = fs.fstatSync(parent).dev;
+  function* remove(path: string, top = false): Generator<number, void> {
+    const info = fs.lstatSync(path);
+    if (info.dev !== dev) throw new Error("Checkout removal cannot cross filesystems");
+    if (top && !info.isDirectory()) throw new Error("Checkout must be a directory");
+    if (!info.isDirectory()) {
+      fs.unlinkSync(path);
+    } else {
+      const fd = fs.openSync(path, pathOnly | flags);
+      try {
+        const opened = fs.fstatSync(fd);
+        if (opened.dev !== dev || opened.ino !== info.ino) throw new Error("Checkout changed");
+        if (opened.uid === process.getuid?.()) fs.chmodSync(fdPath(fd), 0o700);
+        for (const child of fs.readdirSync(fdPath(fd))) yield* remove(join(fdPath(fd), child));
+      } finally {
+        fs.closeSync(fd);
+      }
+      fs.rmdirSync(path);
+    }
+    yield info.size;
+  }
   try {
-    visit(path);
-  } catch (error) {
-    journalCaught(error, "runner-execution.openRunnerCheckoutToGroup", null);
+    yield* remove(join(fdPath(parent), name), true);
+  } finally {
+    fs.closeSync(parent);
   }
 }
 
-export function openRunnerRunStatesToGroup(workRoot: string): void {
-  const self = process.getuid?.();
-  try {
-    const runs = openRunStates(workRoot);
-    if (runs === undefined) return;
-    try {
-      for (const name of list(`/proc/self/fd/${runs}`)) {
-        if (!EXECUTION_FOLDER.test(name) && !RUN_FOLDER.test(name)) continue;
-        const info = stat(`/proc/self/fd/${runs}/${name}`);
-        if (info?.isDirectory() && info.uid === self && (info.mode & 0o070) !== 0o070)
-          openRunnerCheckoutToGroup(`/proc/self/fd/${runs}/${name}`);
-      }
-    } finally {
-      closeSync(runs);
+async function docker(argv: string[]): Promise<{ status: number | null; stdout: string }> {
+  const child = Bun.spawn(argv, {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+    timeout: DOCKER_PRUNE_MS,
+    env: { PATH: "/usr/bin:/bin", LANG: "C.UTF-8", HOME: "/nonexistent" },
+  });
+  const stdout = await new Response(child.stdout).text();
+  return { status: await child.exited, stdout };
+}
+
+export async function pruneAgentDocker(run?: typeof docker) {
+  let bytes = 0;
+  let failures = 0;
+  if (!run && !agentDockerEnv().DOCKER_HOST) return { bytes, failures };
+  for (const target of ["builder", "image"]) {
+    const argv = ["/usr/bin/docker", "--host", `unix://${AGENT_DOCKER_SOCKET}`, target];
+    const result = await (run ?? docker)(argv.concat("prune", "-af", "--filter", "until=24h"));
+    const reclaimed = /^(?:Total reclaimed space|Total):\s*([\d.]+)\s*([kKMGTPE]?B)/m.exec(
+      result.stdout,
+    );
+    if (reclaimed) {
+      const power = ["B", "KB", "MB", "GB", "TB", "PB", "EB"].indexOf(reclaimed[2]!.toUpperCase());
+      bytes += Math.round(Number(reclaimed[1]) * 1000 ** power);
     }
-  } catch (error) {
-    journalCaught(error, "runner-execution.openRunnerRunStatesToGroup", null);
+    if (result.status !== 0) failures++;
   }
+  return { bytes, failures };
 }
 
 export function createRunnerWorkCleaner(options: {
@@ -130,15 +217,7 @@ export function createRunnerWorkCleaner(options: {
   now?: () => number;
   signal?: AbortSignal;
   freeShare?: () => number;
-  agentSweep?: {
-    remove: (name: string, stop: () => boolean) => Promise<number | undefined>;
-    trim?: (
-      cache: string,
-      stop: () => boolean,
-    ) => Promise<{ bytes: number; files: number; failures: number } | undefined>;
-    docker: () => Promise<{ bytes: number; failures: number }>;
-    stamp: string;
-  };
+  docker?: { prune: () => Promise<{ bytes: number; failures: number }>; stamp: string };
 }) {
   const now = options.now ?? Date.now;
   const queue = new Set<string>();
@@ -169,19 +248,13 @@ export function createRunnerWorkCleaner(options: {
       const measured = await paced(measureSteps(path), stop);
       if (!measured || (idleBefore !== undefined && measured.newest >= idleBefore) || stop())
         return false;
-      const agent = runStates ? undefined : options.agentSweep;
-      const deletion = agent
-        ? removeSweepRoot(options.workRoot, name, 0o770)
-        : removeRunnerTreeSteps(path);
-      let bytes = agent ? 0 : measured.bytes;
+      const deletion = runStates
+        ? removeRunnerTreeSteps(path)
+        : removeCheckout(options.workRoot, name);
+      let bytes = runStates ? measured.bytes : 0;
       try {
         await paced(deletion, stop, (size) => (bytes += size));
         if (stop()) return false;
-      } catch (error) {
-        if (!agent || stop() || !["EACCES", "EPERM"].includes(errorCode(error))) throw error;
-        const swept = await agent.remove(name, stop);
-        if (swept === undefined) return false;
-        bytes += swept;
       } finally {
         deletion.return(undefined);
       }
@@ -203,12 +276,11 @@ export function createRunnerWorkCleaner(options: {
   async function trimCaches(): Promise<void> {
     const stop = () => options.signal?.aborted === true;
     if (stop() || (options.freeShare ?? rootFreeShare)() >= CACHE_TRIM_BELOW_FREE) return;
-    const trim = options.agentSweep?.trim;
-    if (!trim) return journal("runner cache trim skipped reason=no_agent_sweep");
+    const home = dirname(options.workRoot);
     for (const cache of AGENT_CACHES) {
-      const result = await trim(cache, stop);
+      const result = await paced(trimAgentCache(home, cache, now()), stop);
       if (!result) return;
-      const path = join(dirname(options.workRoot), ".cache", cache);
+      const path = join(home, ".cache", cache);
       journal(
         `runner cache trimmed path=${path} files=${result.files} bytes=${result.bytes} failed=${result.failures}`,
       );
@@ -264,15 +336,15 @@ export function createRunnerWorkCleaner(options: {
       journalCaught(error, "runner-execution.workRoot.cache", null);
     }
     let dockerBytes = 0;
-    const agent = options.agentSweep;
-    if (agent && !options.signal?.aborted) {
+    const prune = options.docker;
+    if (prune && !options.signal?.aborted) {
       try {
-        const last = stat(agent.stamp);
+        const last = stat(prune.stamp);
         if (!last || now() - last.mtimeMs >= CHECKOUT_IDLE_MS) {
-          writeFileSync(agent.stamp, "");
+          writeFileSync(prune.stamp, "");
           const at = new Date(now());
-          utimesSync(agent.stamp, at, at);
-          const result = await agent.docker();
+          utimesSync(prune.stamp, at, at);
+          const result = await prune.prune();
           dockerBytes = result.bytes;
           failures += result.failures;
         }

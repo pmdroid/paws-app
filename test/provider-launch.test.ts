@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
@@ -23,17 +22,15 @@ import {
   setAgentAccountAuthSteps,
   writeAgentAuthSteps,
 } from "../src/db";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { writeAgentCredentialSteps } from "../src/credentials";
 import { createRunnerWork, createRunnerWorkHttp } from "../src/runner-work";
 import {
   RunnerCommandSchema,
-  agentCredentialContext,
-  openForRunner,
+  SIGN_IN_RETRY,
   providerAccess,
   providerAccessFiles,
-  signRunnerCommand,
-  verifyRunnerCommand,
+  runnerCommandEnvelope,
+  checkRunnerCommand,
   type RunnerCommand,
 } from "../src/runner-protocol";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
@@ -64,12 +61,9 @@ test("provider commands require a dedicated current binding, frozen profile and 
   });
   const db = postgresDb(store.db.orm, installed.labels);
   const now = Date.now();
-  const keys = generateKeyPairSync("ed25519");
   let allowed = true;
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: keys.privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
     providerPilot: {
@@ -210,9 +204,8 @@ test("provider commands require a dedicated current binding, frozen profile and 
     expect(await commandAccount(db, command.id)).toBeNull();
     await payer("member");
     const { envelope } = await work.assign(command);
-    const json = Buffer.from(envelope.payload, "base64url").toString();
-    expect(json).not.toContain("never sent");
-    expect(JSON.parse(json).provider).toEqual(ref);
+    expect(JSON.stringify(envelope)).not.toContain("never sent");
+    expect((envelope.payload as Extract<RunnerCommand, { type: "run" }>).provider).toEqual(ref);
     expect(
       RunnerCommandSchema.safeParse({ ...command, provider: { ...ref, command: "sh" } }).success,
     ).toBe(false);
@@ -228,15 +221,25 @@ test("provider commands require a dedicated current binding, frozen profile and 
       runnerId: "box",
       workspaceId: "ws",
       now,
-      trustedKeys: new Map([["fixture", keys.publicKey]]),
       claimCommand: () => true,
     };
-    expect(verifyRunnerCommand(envelope, verifier)).toEqual({ ok: false, reason: "unknown_agent" });
-    expect(verifyRunnerCommand(envelope, { ...verifier, providerBindings: [held] }).ok).toBe(true);
+    expect(checkRunnerCommand(envelope, verifier)).toEqual({
+      ok: false,
+      reason: "unknown_agent",
+    });
+    expect(
+      checkRunnerCommand(envelope, {
+        ...verifier,
+        providerBindings: [held],
+      }).ok,
+    ).toBe(true);
     const stale = { ...held, provider: { ...cap, implementationVersion: "0.3.0" } };
-    expect(verifyRunnerCommand(envelope, { ...verifier, providerBindings: [stale] }).ok).toBe(
-      false,
-    );
+    expect(
+      checkRunnerCommand(envelope, {
+        ...verifier,
+        providerBindings: [stale],
+      }).ok,
+    ).toBe(false);
     const poll = () => work.commands("box", { providerLaunch: true });
     expect(await work.commands("box")).toEqual([]);
     expect(await poll()).toEqual([envelope]);
@@ -267,20 +270,6 @@ test("provider commands require a dedicated current binding, frozen profile and 
     expect(await poll()).toEqual([]);
     provider.definition = { ...provider.definition, implementationVersion: "0.2.0" };
     expect(await poll()).toEqual([envelope]);
-    const authority = await initializeRunnerAuthority(join(root, "issuer"));
-    const key = await createRunnerKey(root);
-    const issued = await authority.issue(key.csr);
-    await seed(db, (q) =>
-      q.orm.insert(q.t.runnerCertificate).values({
-        fingerprint: issued.fingerprint,
-        serial: issued.serial,
-        runnerId: "box",
-        pem: issued.pem,
-        notBefore: 0,
-        notAfter: now * 2,
-        acceptedUntil: now * 2,
-      }),
-    );
     const secretsDir = join(root, "secrets");
     const request = { accountId: account.id, commandId: command.id };
     const encode = (data: unknown) => Buffer.from(JSON.stringify(data)).toString("base64");
@@ -316,8 +305,6 @@ test("provider commands require a dedicated current binding, frozen profile and 
       createRunnerWork({
         store: db,
         secretsDir,
-        keyId: "fixture",
-        privateKey: keys.privateKey,
         eventKey: Buffer.alloc(32, 7),
         now: () => now,
         providerPilot: {
@@ -329,7 +316,13 @@ test("provider commands require a dedicated current binding, frozen profile and 
                     expect(signal.aborted).toBe(false);
                     expect(id).toBe(account.id);
                     refreshes++;
-                    if (refused) return false;
+                    if (refused) {
+                      const state = { state: "signed-in", health: "auth-expired", version: 4 };
+                      await db.transaction((q) =>
+                        writeAgentAuthSteps(q, id, JSON.stringify({ ...state, failures: 1 })),
+                      );
+                      return false;
+                    }
                     if (failRefresh) throw Error("never-send");
                     await credential(3, now + 600_000);
                     return true;
@@ -339,19 +332,11 @@ test("provider commands require a dedicated current binding, frozen profile and 
             : {}),
         },
       });
-    const decrypt = (received: { version: number; sealed?: string }) =>
-      JSON.parse(
-        openForRunner(
-          readFileSync(key.keyPath, "utf8"),
-          received.sealed!,
-          agentCredentialContext(command.id, account.id, received.version),
-        ),
-      );
     await credential(1);
     await expect(restart(false).refreshCredential("box", request)).rejects.toThrow(/newer runner/);
     const [delivery] = await restart().commands("box", { providerLaunch: true });
     expect(delivery?.credential?.version).toBe(1);
-    const keyFiles = decrypt(delivery!.credential!);
+    const keyFiles = delivery!.credential!.files!;
     expect(
       providerAccess({ provider: cap, auth: "api-key", publicFields: {} }, keyFiles, now),
     ).toEqual(apiKey);
@@ -403,7 +388,7 @@ test("provider commands require a dedicated current binding, frozen profile and 
     const refreshed = await restart().refreshCredential("box", { ...request, afterVersion: 2 });
     if (refreshed.state !== "ready") throw Error("Expected central rotation");
     expect(refreshed.version).toBe(3);
-    expect(providerAccess(policy, decrypt(refreshed), now)).toMatchObject({
+    expect(providerAccess(policy, refreshed.files!, now)).toMatchObject({
       accessToken: "short-lived",
     });
     expect(refreshes).toBe(1);
@@ -432,27 +417,19 @@ test("provider commands require a dedicated current binding, frozen profile and 
     await expect(
       restart().refreshCredential("box", { ...request, afterVersion: 4 }),
     ).rejects.toThrow();
-    await expect(
-      restart().storeCredential("box", { accountId: account.id, version: 4, files: [] }),
-    ).rejects.toThrow();
-    await expect(restart().currentCredential("box", account.id)).rejects.toThrow();
     allowed = false;
     await expect(restart().refreshCredential("box", request)).rejects.toThrow();
     allowed = true;
     await credential(4, now - 1);
     failRefresh = true;
-    const builtin = signRunnerCommand({
-      keyId: "fixture",
-      privateKey: keys.privateKey,
-      command: {
-        id: "other",
-        runnerId: "box",
-        workspaceId: "ws",
-        issuedAt: now,
-        expiresAt: now + 60_000,
-        type: "login_check",
-        agent: "claude",
-      },
+    const builtin = runnerCommandEnvelope({
+      id: "other",
+      runnerId: "box",
+      workspaceId: "ws",
+      issuedAt: now,
+      expiresAt: now + 60_000,
+      type: "login_check",
+      agent: "claude",
     });
     expect(await restart().attachCredentials("box", [delivery!, builtin])).toEqual([
       envelope,
@@ -474,11 +451,11 @@ test("provider commands require a dedicated current binding, frozen profile and 
       );
       return [response!.status, await response!.json()];
     };
-    expect(await refreshHttp()).toEqual([503, { error: "Paws is busy. Retry the request." }]);
+    expect(await refreshHttp()).toEqual([503, { error: SIGN_IN_RETRY }]);
     refused = true;
     expect(await refreshHttp()).toEqual([
       409,
-      { error: "Plugin agent sign-in unavailable. Sign in again." },
+      { error: "Agent sign-in unavailable. Sign in again." },
     ]);
     expect(await refreshHttp("other")).toEqual([
       409,

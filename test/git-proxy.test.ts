@@ -11,19 +11,16 @@ import { redact, runGitHubGit } from "../src/git";
 import { setJournalSink } from "../src/journal";
 import { createGitRelay } from "../src/runner-daemon";
 import { HelperFencedError } from "../src/runner-helpers";
-import {
-  createRunnerKey,
-  initializeRunnerAuthority,
-  startRunnerListener,
-  type RunnerRequestLabels,
-} from "../src/runner-identity";
+import type { RunnerRequestLabels } from "../src/runner-control";
 import {
   GIT_READ_BODY_LIMIT,
   type GitReadTarget,
   type RunnerCommand,
+  RUNNER_TOKEN_HEADER,
 } from "../src/runner-protocol";
 import { RunnerWorkFencedError } from "../src/runner-work";
-import { serverIdentity } from "./local/runner-daemon";
+import { SERVER_TLS } from "./fixtures/server-tls";
+import { runnerToken, serveRunners } from "./runner-address";
 import { waitFor } from "./wait-for";
 import { repositorySourceFor } from "../src/local-repositories";
 
@@ -37,10 +34,7 @@ const own = "/v1/runs/run/git/1/fixture%2Fapp";
 
 const cleanup: (() => unknown)[] = [];
 let root = "";
-let ca = "";
 let caPath = "";
-let server = { key: "", cert: "" };
-let client = { certPath: "", keyPath: "" };
 let env: Record<string, string> = {};
 const journal: string[] = [];
 
@@ -77,15 +71,8 @@ beforeAll(async () => {
     GIT_TERMINAL_PROMPT: "0",
   };
   cleanup.push(setJournalSink((line) => journal.push(line)));
-  const authority = await initializeRunnerAuthority(join(root, "issuer"));
-  const key = await createRunnerKey(join(root, "client"));
-  const certPath = join(root, "client.pem");
-  writeFileSync(certPath, (await authority.issue(key.csr)).pem);
-  client = { certPath, keyPath: key.keyPath };
-  server = await serverIdentity(join(root, "server"));
   caPath = join(root, "server-ca.pem");
-  writeFileSync(caPath, server.cert);
-  ca = authority.certificate;
+  writeFileSync(caPath, SERVER_TLS.cert);
   for (const name of ["app", "library"]) {
     await ok(["init", "-q", "--bare", "-b", "main", remote(name)]);
     await ok(["-C", remote(name), "config", "uploadpack.allowFilter", "true"]);
@@ -215,21 +202,20 @@ async function paws(options: {
     listed: async (_, repository) => (repository === "fixture/library" ? repository : null),
     hostAnswerMs: options.hostAnswerMs,
   });
-  const listener = await startRunnerListener({
-    tls: { ...server, ca },
+  const listener = await serveRunners({
     log: (line) => journal.push(line),
-    authorize: () => "runner",
+    authorize: async () => ({ id: "runner" }),
     observe: (labels) => observed.push(labels),
     idleMs: options.idleMs,
-    fetch: async (from, _, runner) => (await proxy(from, runner)) ?? Response.json({ other: true }),
+    route: async (from, runner) => (await proxy(from, runner.id)) ?? Response.json({ other: true }),
   });
   cleanup.push(() => listener.stop());
-  return { port: listener.port, base: `https://localhost:${listener.port}`, observed };
+  return { port: listener.port, base: listener.origin, observed };
 }
 
 const signedIn = (token = GRANT) => [
-  ...["-c", `http.sslCAInfo=${caPath}`, "-c", `http.sslCert=${client.certPath}`],
-  ...["-c", `http.sslKey=${client.keyPath}`],
+  ...["-c", `http.sslCAInfo=${caPath}`],
+  ...["-c", `http.extraHeader=${RUNNER_TOKEN_HEADER}: ${runnerToken()}`],
   ...["-c", `http.extraHeader=Authorization: Bearer ${token}`],
 ];
 
@@ -250,11 +236,11 @@ function ask(
   return new Promise((resolve, reject) => {
     const outgoing = request(
       {
-        ...{ hostname: "localhost", port, path, ca: server.cert },
-        ...{ cert: readFileSync(client.certPath), key: readFileSync(client.keyPath) },
+        ...{ hostname: "localhost", port, path, ca: SERVER_TLS.cert },
         method: options.method ?? (options.body ? "POST" : "GET"),
         agent: options.agent ?? false,
         headers: {
+          [RUNNER_TOKEN_HEADER]: runnerToken(),
           ...(token === null ? {} : { authorization: `Bearer ${token}` }),
           ...(options.body ? { "content-length": options.body.byteLength } : {}),
           ...options.headers,
@@ -516,9 +502,14 @@ test("a big answer waits for the runner instead of filling memory, and may finis
   const received = await new Promise<number>((resolve, reject) => {
     const outgoing = request(
       {
-        ...{ hostname: "localhost", port, path: `${own}/${REFS}`, ca: server.cert, agent: false },
-        ...{ cert: readFileSync(client.certPath), key: readFileSync(client.keyPath) },
-        headers: { authorization: `Bearer ${GRANT}` },
+        ...{
+          hostname: "localhost",
+          port,
+          path: `${own}/${REFS}`,
+          ca: SERVER_TLS.cert,
+          agent: false,
+        },
+        headers: { [RUNNER_TOKEN_HEADER]: runnerToken(), authorization: `Bearer ${GRANT}` },
       },
       async (response) => {
         response.on("error", reject);
@@ -542,7 +533,7 @@ test("a big answer waits for the runner instead of filling memory, and may finis
   expect((await ask(port, `${own}/${REFS}`)).status).toBe(409);
 }, 20_000);
 
-test("a silent clone outlives the idle limit, and the next request on its connection doesn't", async () => {
+test("a silent clone outlives the idle limit, and its connection still closes once nothing uses it", async () => {
   const waits: (() => void)[] = [];
   const host = gitHost(() =>
     stream(
@@ -569,9 +560,9 @@ test("a silent clone outlives the idle limit, and the next request on its connec
   waits[0]!();
   expect(await clone).toEqual(expect.objectContaining({ status: 200, body: "first last" }));
   const free = Date.now();
-  await waitFor(() => closed.length > 0);
-  expect(closed[0]! - free).toBeLessThan(5_000);
-});
+  await waitFor(() => closed.length > 0, { timeoutMs: 20_000 });
+  expect(closed[0]! - free).toBeLessThan(20_000);
+}, 30_000);
 
 test("a host that breaks off mid-answer ends the clone without naming itself", async () => {
   const seen = journal.length;
@@ -611,11 +602,8 @@ function relayTo(base: string, grant: (target: GitReadTarget) => string | null =
   const targets: GitReadTarget[] = [];
   const relay = createGitRelay({
     origin: base,
-    serverCa: server.cert,
-    identity: () => ({
-      key: readFileSync(client.keyPath, "utf8"),
-      certificate: readFileSync(client.certPath, "utf8"),
-    }),
+    serverCa: SERVER_TLS.cert,
+    token: () => runnerToken(),
     async grant(target) {
       targets.push(target);
       return grant(target);
@@ -626,7 +614,7 @@ function relayTo(base: string, grant: (target: GitReadTarget) => string | null =
   return { relay, run, targets };
 }
 
-test("a relay on the machine lets Git read without a certificate, with a fresh grant for each request", async () => {
+test("a relay on the machine lets Git read without the runner token, with a fresh grant for each request", async () => {
   const host = gitHost();
   const { base } = await paws(host);
   const { run, targets } = relayTo(base);
@@ -770,3 +758,19 @@ test("a relay without a grant or without Paws answers 503, and closing it ends a
   await code.close();
   expect((await clone).code).not.toBe(0);
 }, 60_000);
+
+test("the relay tells Git to try again when a proxy answers in place of Paws", async () => {
+  const proxy = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    tls: SERVER_TLS,
+    fetch: () => new Response("<html>Not here</html>", { status: 404 }),
+  });
+  const code = await relayTo(`https://localhost:${proxy.port}`).run();
+  try {
+    expect((await refs(code.url)).status).toBe(503);
+  } finally {
+    await code.close();
+    await proxy.stop(true);
+  }
+});

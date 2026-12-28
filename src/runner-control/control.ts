@@ -1,8 +1,5 @@
 import { SUPPORTED_AGENTS } from "../core";
-import { eq } from "drizzle-orm";
 import {
-  certificateRunnerRevokedSteps,
-  expiredRunnerCertificatesSteps,
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
   createRunnerEnrollmentSteps,
@@ -14,9 +11,6 @@ import {
   listAgentBindingsSteps,
   listRunnerOverviewSteps,
   runSessionKeysSteps,
-  renewRunnerCertificateSteps,
-  isCurrentRunnerCertificateSteps,
-  runnerForCertificateSteps,
   type Db,
   type Q,
   setRunnerAdminRepositoriesSteps,
@@ -36,7 +30,6 @@ import {
 } from "../workspace";
 import { journalCaught } from "../journal";
 import { realpathSync } from "node:fs";
-import type { RunnerAuthority, RunnerPeer } from "../runner-identity";
 import { releaseVersionFromPath, RUNNER_CODING_AGENTS } from "../runner-protocol";
 import { bindingReadinessSteps, type BindingUnavailableReason } from "../runner-placement";
 
@@ -48,8 +41,7 @@ type AgentSignIn = { agent: (typeof RUNNER_CODING_AGENTS)[number] } & (
 
 export function createRunnerControl(options: {
   store: Db;
-  authority: RunnerAuthority;
-  disconnect(fingerprint: string): void;
+  disconnect(runnerId: string): void;
   now?: () => number;
   serverVersion?: string | null;
 }) {
@@ -67,11 +59,6 @@ export function createRunnerControl(options: {
     if (!workspaceMemberUsable(member))
       throw new Error("Active workspace membership is required to own a runner.");
     return member;
-  }
-  async function authorized(peer: RunnerPeer, at = now()): Promise<RunnerRecord> {
-    const runner = await store.run((q) => runnerForCertificateSteps(q, peer.fingerprint, at));
-    if (!runner) throw new Error("Runner identity is revoked or expired.");
-    return runner;
   }
   return {
     async createEnrollment(
@@ -144,18 +131,24 @@ export function createRunnerControl(options: {
       if (denied) throw new VmHostEnrollmentForbidden();
       return { token, expiresAt, name };
     },
-    async enroll(input: { token: string; name: string; csr: string }) {
+    async enroll(input: { token: string; name: string }) {
       const name = runnerName(input.name);
       const tokenHash = workspaceTokenHash(input.token);
       if (!(await store.run((q) => findRunnerEnrollmentSteps(q, tokenHash, now()))))
         throw new RunnerEnrollmentDenied();
-      const certificate = await options.authority.issue(input.csr, undefined, now());
+      const runnerToken = workspaceSecret();
       const at = now();
       const runnerId = workspaceId(at);
       let enrollment;
       try {
         enrollment = await store.transaction((q) =>
-          enrollRunnerSteps(q, { tokenHash, runnerId, name, certificate, now: at }),
+          enrollRunnerSteps(q, {
+            tokenHash,
+            runnerId,
+            name,
+            runnerTokenHash: workspaceTokenHash(runnerToken),
+            now: at,
+          }),
         );
       } catch {
         throw new RunnerEnrollmentDenied();
@@ -164,20 +157,8 @@ export function createRunnerControl(options: {
         status: "approved" as const,
         runnerId,
         workspaceId: enrollment.workspaceId,
-        certificate: certificate.pem,
-        authority: options.authority.certificate,
+        runnerToken,
       };
-    },
-    async expireConnections() {
-      const at = now();
-      for (const fingerprint of await store.run((q) => expiredRunnerCertificatesSteps(q, at)))
-        options.disconnect(fingerprint);
-    },
-    authenticate(peer: RunnerPeer) {
-      return authorized(peer);
-    },
-    revoked(peer: RunnerPeer): Promise<boolean> {
-      return store.run((q) => certificateRunnerRevokedSteps(q, peer.fingerprint));
     },
     async list(principal: WorkspacePrincipal, sessionIds: readonly string[]) {
       if (
@@ -246,7 +227,7 @@ export function createRunnerControl(options: {
       runnerId: string,
       status: RunnerRecord["status"],
     ) {
-      const fingerprints = await store.transaction(function* (q) {
+      await store.transaction(function* (q) {
         const at = now();
         const runner = yield* getRunnerSteps(q, runnerId);
         if (
@@ -256,7 +237,7 @@ export function createRunnerControl(options: {
         )
           yield* enrollingMemberSteps(q, principal.workspaceId, principal.userId);
         else yield* adminSteps(q, principal);
-        return yield* updateRunnerStatusSteps(q, {
+        yield* updateRunnerStatusSteps(q, {
           runnerId,
           workspaceId: principal.workspaceId,
           userId: principal.userId,
@@ -265,7 +246,7 @@ export function createRunnerControl(options: {
         });
       });
       if (status === "active") emitJobReady(store);
-      for (const fingerprint of fingerprints) options.disconnect(fingerprint);
+      if (status === "revoked") options.disconnect(runnerId);
     },
     async setRepositories(
       principal: WorkspacePrincipal,
@@ -283,39 +264,6 @@ export function createRunnerControl(options: {
         });
       });
       if (enqueued) emitJobReady(store);
-    },
-    async renew(peer: RunnerPeer, csr: string) {
-      if (!(await store.run((q) => runnerForCertificateSteps(q, peer.fingerprint, now()))))
-        throw new Error("Runner identity is revoked or expired.");
-      if (!(await store.run((q) => isCurrentRunnerCertificateSteps(q, peer.fingerprint))))
-        throw new Error("Runner certificate has been superseded.");
-      const certificate = await options.authority.issue(csr, undefined, now());
-      const runner = await store.transaction(function* (q) {
-        /* Why: SQLite's immediate transaction already serializes writers. Postgres needs a row
-         * lock before checking which certificate is current so a waiting renewal observes the
-         * successor committed by the first transaction.
-         */
-        yield* q.one(
-          q.orm
-            .select({ fingerprint: q.t.runnerCertificate.fingerprint })
-            .from(q.t.runnerCertificate)
-            .where(eq(q.t.runnerCertificate.fingerprint, peer.fingerprint))
-            .for("update"),
-        );
-        if (!(yield* runnerForCertificateSteps(q, peer.fingerprint, now())))
-          throw new Error("Runner identity is revoked or expired.");
-        return yield* renewRunnerCertificateSteps(q, {
-          previousFingerprint: peer.fingerprint,
-          certificate,
-          now: now(),
-        });
-      });
-      return {
-        runnerId: runner.id,
-        workspaceId: runner.workspaceId,
-        certificate: certificate.pem,
-        authority: options.authority.certificate,
-      };
     },
   };
 }

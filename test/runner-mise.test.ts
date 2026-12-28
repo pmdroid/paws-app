@@ -159,7 +159,6 @@ async function runTask(
     outputDirectory,
     workRoot,
     home,
-    resultsGid: process.getgid!(),
     mise: { path: mise, ...(miseTimeoutMs === undefined ? {} : { timeoutMs: miseTimeoutMs }) },
     launch: {
       command: process.execPath,
@@ -353,7 +352,6 @@ async function runPathTask(
       outputDirectory,
       workRoot,
       home,
-      resultsGid: process.getgid!(),
       mise: { path: mise },
       launch: {
         command: process.execPath,

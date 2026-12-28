@@ -45,6 +45,8 @@ export function assertIsolatedCheckGuest(marker: string, proc = "/proc", uid = p
       const uids = /^Uid:\s+(\d+)\s+(\d+)/m.exec(status);
       if (!uids || (Number(uids[1]) !== uid && Number(uids[2]) !== uid)) continue;
       const cgroup = readFileSync(join(proc, pid, "cgroup"), "utf8").trim();
+      // Security: Only root moves a process into the daemon's service, so nothing a turn started is in it.
+      if (cgroup.endsWith("/system.slice/paws-runner.service")) continue;
       if (cgroup.endsWith(`/user@${uid}.service/init.scope`)) {
         const executable = realpathSync(join(proc, pid, "exe"));
         if (executable.endsWith("/systemd")) {

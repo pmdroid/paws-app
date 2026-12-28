@@ -113,74 +113,24 @@ cp -a -- {payload}/. %{{buildroot}}/
 """
 
 
-def runner_spec(version, payload):
-    control = "/usr/bin/python3 -I -B /usr/lib/paws-runner-package/deb-control.py"
-    units = sorted(name for name in release.ASSETS if name.endswith((".service", ".socket", ".path")))
-    cleanup = deb_package.postrm(units).removeprefix("#!/bin/sh\n")
-    cleanup = cleanup.replace('%', '%%')
-    return f"""Name: paws-runner
-Version: {version}
-Release: 1
-Summary: Paws remote Linux runner
-License: Proprietary
-URL: https://github.com/pmdroid/paws-app
-AutoReqProv: no
-Requires: {', '.join((*REQUIRES, 'git', '/usr/bin/openssl', '/usr/bin/python3', '/usr/bin/flock', '/usr/sbin/runuser', 'bubblewrap', 'tar'))}
-%description
-Runs paired coding agents and isolated verification for Paws.
-
-%install
-cp -a -- {payload}/. %{{buildroot}}/
-
-%post
-{control} configure
-
-%preun
-if [ "$1" -eq 0 ]; then
-  {control} stop
-fi
-
-%postun
-if [ "$1" -eq 0 ]; then
-  set -- remove
-{cleanup}
-fi
-
-%files
-%defattr(-,root,root,0755)
-/usr/lib/paws-runner-package
-"""
-
-
 def build(arguments):
-    runner = getattr(arguments, "artifact", None) is not None
-    if not runner and not release.SEMVER.fullmatch(arguments.version):
+    if not release.SEMVER.fullmatch(arguments.version):
         raise ValueError("Invalid release version")
-    if not runner and arguments.architecture not in ARCHITECTURES:
+    if arguments.architecture not in ARCHITECTURES:
         raise ValueError("Invalid architecture")
     output = pathlib.Path(arguments.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="paws-rpm-") as temporary:
         top = pathlib.Path(temporary)
         payload = top / "payload"
-        if runner:
-            launcher = deb_package.verified_launcher()
-            manifest, artifact, fingerprint = release.verify_release(arguments, top)
-            version = manifest["version"]
-            architecture = {"linux-x64": "x86_64", "linux-arm64": "aarch64"}[manifest["platform"]]
-            deb_package.stage_runner(payload, artifact, top / "manifest.json", manifest, fingerprint, launcher)
-            name = "paws-runner"
-            contents = runner_spec(version, payload)
-        else:
-            version = arguments.version
-            architecture = ARCHITECTURES[arguments.architecture]
-            deb_package.stage_control_plane(arguments.binary, payload)
-            name = "paws-control-plane"
-            contents = spec(version, payload)
+        version = arguments.version
+        architecture = ARCHITECTURES[arguments.architecture]
+        deb_package.stage_control_plane(arguments.binary, payload)
+        name = "paws-control-plane"
         for directory in [payload, *[path for path in payload.rglob("*") if path.is_dir() and not path.is_symlink()]]:
             directory.chmod(0o755)
         specification = top / f"{name}.spec"
-        specification.write_text(contents)
+        specification.write_text(spec(version, payload))
         defines = {
             "_topdir": str(top),
             "_rpmdir": str(output),
@@ -210,18 +160,9 @@ def build(arguments):
 
 def main():
     parser = argparse.ArgumentParser()
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--binary")
-    mode.add_argument("--artifact")
-    for name in ("version", "architecture", "manifest"):
-        parser.add_argument("--" + name)
-    parser.add_argument("--output", required=True)
-    arguments = parser.parse_args()
-    if arguments.artifact and not arguments.manifest:
-        parser.error("--artifact requires --manifest")
-    if arguments.binary and (not arguments.version or not arguments.architecture):
-        parser.error("--binary requires --version and --architecture")
-    print(build(arguments))
+    for name in ("binary", "version", "architecture", "output"):
+        parser.add_argument("--" + name, required=True)
+    print(build(parser.parse_args()))
 
 
 if __name__ == "__main__":

@@ -1,7 +1,6 @@
 import { agentsYaml, useFixtureAgents } from "../fixture-agents";
 import { parseRepositoryConfig } from "../../src/repository-config";
 import { ownAgents } from "../plugin-sources";
-import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { createAccountManagement } from "../../src/account-management";
@@ -94,8 +93,6 @@ export default {
     const now = () => clock.now();
     const work = createRunnerWork({
       store,
-      keyId: "fixture",
-      privateKey: generateKeyPairSync("ed25519").privateKey,
       eventKey: Buffer.alloc(32, 7),
       now,
     });
@@ -533,13 +530,7 @@ export default {
           yield* enrollRunnerSteps(q, {
             ...enrollment,
             runnerId: vmRunner,
-            certificate: {
-              fingerprint: "fake-vm-fingerprint",
-              serial: "1",
-              pem: "pem",
-              notBefore: now(),
-              notAfter: now() + 60_000,
-            },
+            runnerTokenHash: "fake-vm-fingerprint",
           });
           yield* noteRunnerSeenSteps(q, vmRunner, now());
           yield* q.exec(currentRunnerHost(q, vmRunner, now()));
@@ -663,7 +654,7 @@ export default {
       const models = createRunnerModels({ store, work, now });
       await models.refresh();
       const commands = (await work.commands(vmRunner)).map(({ payload }) =>
-        RunnerCommandSchema.parse(JSON.parse(Buffer.from(payload, "base64url").toString())),
+        RunnerCommandSchema.parse(payload),
       );
       const probe = commands.find((command) => command.type === "probe");
       proof.expect(

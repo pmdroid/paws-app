@@ -71,7 +71,13 @@ export function createGitHubAccess(resolve: (repository: string) => Promise<Inst
   const reading = (repository: Repository) => ({ ...binding(repository, "read"), ...repository });
   const repositoryAccess = (appOf = resolve) =>
     createGitHubRepositoryAccess({
-      account: (repository, access) => provider(repository, access, appOf),
+      account: (repository, access) => ({
+        ...provider(repository, access, appOf),
+        async connection() {
+          const app = await appOf(`${repository.owner}/${repository.repo}`);
+          return `${app.appId}/${app.installationId}`;
+        },
+      }),
     });
   const access = repositoryAccess();
 

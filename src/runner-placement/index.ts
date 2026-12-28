@@ -61,6 +61,8 @@ export type EligibleRunner = {
   upgradingTo?: string;
   diskFull?: string;
   missingAgent?: string;
+  /* Invariant: The agent program that this runner is still without, and why its last install failed. */
+  program?: { name: string; error: string | null };
 };
 export type RepositoryRefusal = {
   runnerId: string;

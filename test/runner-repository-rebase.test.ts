@@ -330,16 +330,14 @@ test("the runtime runs a delivered rebase command with its grant, posts the resu
   const spool = {
     root: join(f.root, "spool"),
     runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
   };
   const results = {
     root: join(f.root, "results"),
-    agentUid: process.getuid!(),
-    resultsGid: process.getgid!(),
+    runnerUid: process.getuid!(),
   };
   for (const directory of [spool.root, results.root]) {
     mkdirSync(directory);
-    chmodSync(directory, directory === results.root ? 0o770 : 0o750);
+    chmodSync(directory, 0o700);
   }
   const paired = {
     phase: "paired" as const,
@@ -392,7 +390,6 @@ test("the runtime runs a delivered rebase command with its grant, posts the resu
       sendEvent: async () => ({ duplicate: false }),
       answers: async () => ({ answers: [] }),
       postResult: async () => ({ duplicate: false }),
-      renewCertificate: async () => paired,
       uploadArtifact: async () => ({ ok: true }),
       uploadTranscript: async (_runId, chunk) => ({ offset: chunk.offset, duplicate: false }),
       finishTranscript: async () => ({ uri: "transcript" }),

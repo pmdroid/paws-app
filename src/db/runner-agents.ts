@@ -1,24 +1,24 @@
-import { legacyAgent } from "../runner-protocol";
-import { requireAgentId } from "./agent-id";
+import { pluginAgentLabel, requireAgentId } from "./agent-id";
 import { and, eq } from "drizzle-orm";
-import type { Q, Db } from "./db";
-import { workspaceAgent } from "./workspace-agents";
+import type { Q, Db, Steps } from "./db";
 
-type ReportedStatus = "current" | "installing" | "waiting" | "failed";
+type ReportedStatus = "current" | "installing" | "failed";
 
 type RunnerAgentReport = {
   agent: string;
   version: string;
   status: ReportedStatus;
   target?: string;
-  sessions?: number;
   error?: string;
 };
 
 export type RunnerAgentView = {
   agent: string;
-  current: string | null;
-  reportedAt: number | null;
+  name: string;
+  version: string;
+  status: ReportedStatus;
+  error: string | null;
+  reportedAt: number;
 };
 
 const NAMES: Record<string, string> = {
@@ -27,8 +27,10 @@ const NAMES: Record<string, string> = {
   grok: "Grok",
   opencode: "OpenCode",
 };
-const name = (agent: string) => NAMES[agent] ?? agent;
-export const runnerAgentName = name;
+export const runnerAgentName = (agent: string) => NAMES[agent] ?? agent;
+/* Invariant: A plugin's own label goes first. */
+export const runnerAgentLabel = (q: Q, agent: string) =>
+  pluginAgentLabel(q, agent) ?? runnerAgentName(agent);
 
 export function* recordRunnerAgentsSteps(
   q: Q,
@@ -47,7 +49,6 @@ export function* recordRunnerAgentsSteps(
           status: runnerAgent.status,
           version: runnerAgent.version,
           error: runnerAgent.error,
-          sessions: runnerAgent.sessions,
           targetId: runnerAgent.targetId,
         })
         .from(runnerAgent)
@@ -63,7 +64,6 @@ export function* recordRunnerAgentsSteps(
         status: agent.status,
         version: agent.version,
         error: agent.status === "failed" ? (agent.error ?? null) : null,
-        sessions: agent.status === "waiting" ? (agent.sessions ?? null) : null,
         targetId: agent.target ?? null,
       });
   }
@@ -104,7 +104,8 @@ export async function listRunnerAgents(store: Db, runnerId: string): Promise<Run
   return store.run((q) => listRunnerAgentsSteps(q, runnerId));
 }
 
-export function* listRunnerAgentsSteps(q: Q, runnerId: string) {
+/* Invariant: Every agent that the runner's list names, with the reason when its install failed. */
+export function* listRunnerAgentsSteps(q: Q, runnerId: string): Steps<RunnerAgentView[]> {
   const { runnerAgent } = q.t;
   const rows = yield* q.all(
     q.orm
@@ -112,42 +113,33 @@ export function* listRunnerAgentsSteps(q: Q, runnerId: string) {
         agent: runnerAgent.agent,
         version: runnerAgent.version,
         status: runnerAgent.status,
+        error: runnerAgent.error,
         reportedAt: runnerAgent.reportedAt,
       })
       .from(runnerAgent)
       .where(eq(runnerAgent.runnerId, runnerId)),
   );
-  const views = new Map<string, RunnerAgentView>();
-  for (const { agent, version, status, reportedAt } of rows) {
-    if (!legacyAgent(agent) || agent === "grok") continue;
-    const seen = views.get(agent);
-    views.set(agent, {
-      agent,
-      current: status === "current" ? version : (seen?.current ?? null),
-      reportedAt: Math.max(seen?.reportedAt ?? 0, reportedAt),
-    });
-  }
-  return [...views.values()].sort((a, b) => a.agent.localeCompare(b.agent));
+  return rows
+    .map((row) => ({
+      ...row,
+      name: runnerAgentLabel(q, row.agent),
+      status: row.status as ReportedStatus,
+    }))
+    .sort((a, b) => a.agent.localeCompare(b.agent));
 }
 
 function* currentRunnerAgentSteps(q: Q, runnerId: string, agent: string) {
   const { runnerAgent: a } = q.t;
   return yield* q.one(
     q.orm
-      .select({ version: a.version, targetId: a.targetId, reportedAt: a.reportedAt })
+      .select({ version: a.version, reportedAt: a.reportedAt })
       .from(a)
       .where(and(eq(a.runnerId, runnerId), eq(a.agent, agent), eq(a.status, "current"))),
   );
 }
 
-export function* runnerAgentCurrentVersionSteps(
-  q: Q,
-  runnerId: string,
-  agent: string,
-  targetId?: string,
-) {
-  const row = yield* currentRunnerAgentSteps(q, runnerId, agent);
-  return targetId && row?.targetId !== targetId ? null : (row?.version ?? null);
+export function* runnerAgentCurrentVersionSteps(q: Q, runnerId: string, agent: string) {
+  return (yield* currentRunnerAgentSteps(q, runnerId, agent))?.version ?? null;
 }
 
 /* Invariant: "since" is when the runner first reported what it has now. A repeated report doesn't move it. */
@@ -156,49 +148,24 @@ export function* runnerAgentCurrentSinceSteps(q: Q, runnerId: string, agent: str
   return { version: row?.version ?? null, since: row?.reportedAt ?? 0 };
 }
 
-export function* runnerAgentReportSteps(q: Q, runnerId: string, agent: string, targetId: string) {
+/* Invariant: Without `targetId`, what the runner says of the agent at whatever version it was given. */
+export function* runnerAgentReportSteps(q: Q, runnerId: string, agent: string, targetId?: string) {
   const { runnerAgent: a } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({ status: a.status, version: a.version, error: a.error })
       .from(a)
-      .where(and(eq(a.runnerId, runnerId), eq(a.agent, agent), eq(a.targetId, targetId))),
+      .where(
+        and(
+          eq(a.runnerId, runnerId),
+          eq(a.agent, agent),
+          targetId === undefined ? undefined : eq(a.targetId, targetId),
+        ),
+      ),
   );
   const by = (status: ReportedStatus) => rows.find((row) => row.status === status);
-  return by("current") ?? by("failed") ?? rows[0] ?? null;
-}
-
-const ISSUE_VM_AGENT_RETRY_MS = 2 * 60_000;
-const ISSUE_VM_AGENT_HOLD_MS = 30_000;
-
-/* Invariant: The failed report of the agent that a new issue VM waits for, during the time Paws
- * leaves that agent out of its replies. The installer runs a request once and notices a missing
- * one only when it starts, so the agent stays out long enough for that. A VM past its creation is
- * never touched, because leaving an agent out also removes the version that is there.
- */
-export function* heldIssueVmAgentSteps(q: Q, runnerId: string, at: number) {
-  const { runnerAgent: a, issueVm: v } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ report: a, vm: v })
-      .from(a)
-      .innerJoin(v, and(eq(v.runnerId, a.runnerId), eq(v.state, "creating")))
-      .where(and(eq(a.runnerId, runnerId), eq(a.status, "failed"))),
-  );
-  const row = rows.find(
-    ({ report, vm }) =>
-      report.agent === vm.spec?.probeAgent &&
-      report.targetId === workspaceAgent(q, vm.workspaceId, report.agent)?.program?.id,
-  )?.report;
+  const row = by("current") ?? by("failed") ?? rows[0];
   if (!row) return null;
-  const age = (at - row.reportedAt) % (ISSUE_VM_AGENT_RETRY_MS + ISSUE_VM_AGENT_HOLD_MS);
-  if (age < ISSUE_VM_AGENT_RETRY_MS) return null;
-  const { agent, version, error, targetId } = row;
-  return {
-    agent,
-    status: "failed" as const,
-    version,
-    ...(error !== null && { error }),
-    ...(targetId !== null && { target: targetId }),
-  };
+  const error = row.status === "failed" ? (row.error ?? "the installer gave no reason") : null;
+  return { ...row, error };
 }

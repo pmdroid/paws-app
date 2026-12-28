@@ -234,6 +234,8 @@ export type ServerOptions = {
   /* Security: Why this Paws opens nothing. Every request but the health check gets a 503. */
   closed?: string | null;
   runnerHostEnrollment?: (request: Request) => Promise<Response>;
+  /* Security: Answers every `/v1/` request by the runner's token alone, before any cookie or dashboard route. */
+  runnerApi?: (request: Request, timeout: (seconds: number) => void) => Promise<Response>;
   agentAccounts?: (request: Request, principal: WorkspacePrincipal) => Promise<Response | null>;
   /* Invariant: Lists, registers and removes the Git folders of the computer that runs Paws. */
   localRepositories?: Pick<
@@ -518,6 +520,11 @@ export function startServer(options: ServerOptions = {}): TlsServer {
         : undefined;
       const ip = forwarded || peer;
       const request = options.proxy ? publicRequest(received) : received;
+      if (options.runnerApi && new URL(request.url).pathname.startsWith("/v1/")) {
+        const answer = options.runnerApi(request, (seconds) => current?.timeout(received, seconds));
+        requests.add(answer);
+        return answer.finally(() => requests.delete(answer));
+      }
       // Why: Building or downloading a plugin can take longer than the server waits for an answer.
       if (
         request.method === "POST" &&

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID, generateKeyPairSync } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
   mkdirSync,
@@ -20,7 +20,6 @@ import {
   recordLinearInstallation,
 } from "../../src/db";
 import { createRunnerControl } from "../../src/runner-control";
-import { createRunnerKey, initializeRunnerAuthority } from "../../src/runner-identity";
 import {
   RunnerArtifactSchema,
   type RunnerCommand,
@@ -59,15 +58,11 @@ export async function probeRunnerArtifacts(root: string, observe: Observe) {
       tokenHash: workspaceTokenHash(bootstrap),
       now,
     });
-    const authorityRoot = join(root, "issuer");
-    const authority = await initializeRunnerAuthority(authorityRoot);
     const control = createRunnerControl({
       store: db,
-      authority,
       disconnect() {},
     });
-    const client = await createRunnerKey(join(root, "client"));
-    const pending = { name: "Result channel proof", csr: client.csr };
+    const pending = { name: "Result channel proof" };
     const runnerId = (
       await control.enroll({
         ...pending,
@@ -108,11 +103,8 @@ export async function probeRunnerArtifacts(root: string, observe: Observe) {
         .insert(q.t.workspaceRepository)
         .values({ workspaceId: workspace.id, repository: "fixture/repository", teamId: "team" }),
     );
-    const keys = generateKeyPairSync("ed25519");
     const work = createRunnerWork({
       store: db,
-      keyId: "fixture",
-      privateKey: keys.privateKey,
       eventKey: Buffer.alloc(32, 7),
     });
     const command: Extract<RunnerCommand, { type: "run" }> = {

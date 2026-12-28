@@ -5,12 +5,12 @@ import { readSkillBundle } from "../skills";
 import { z } from "zod";
 import {
   CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
+  ProviderRefreshUnavailable,
   ProviderSignInRefused,
-  PLUGIN_SIGN_IN,
+  SIGN_IN_REFUSED,
+  SIGN_IN_RETRY,
   RunnerAccountCapabilitySchema,
-  RunnerAgentCredentialUploadSchema,
   RunnerCredentialRefreshRequestSchema,
-  RunnerCredentialRefreshReturnSchema,
   RunnerHostStatusSchema,
   RunnerFilesystemsSchema,
   RunnerReleaseVersionSchema,
@@ -88,7 +88,6 @@ export function createRunnerWorkHttp(
       if (path === "/v1/commands" && request.method === "GET")
         return jsonResponse({
           commands: await work.commands(runnerId, {
-            pluginPrograms: searchParams.get("pluginPrograms") === "1",
             providerLaunch: searchParams.get("providerLaunch") === "1",
             closeoutStopLimits: searchParams.get("closeoutStopLimits") === "1",
             testRetries: searchParams.get("testRetries") === "1",
@@ -134,33 +133,14 @@ export function createRunnerWorkHttp(
             liveAfter,
             accounts,
             conversationConcurrency,
-            searchParams.get("pluginPrograms") === "1",
           ),
         );
-      }
-      if (path === "/v1/agent-credentials/current" && request.method === "POST") {
-        const input = RunnerAgentCredentialUploadSchema.pick({ accountId: true }).parse(
-          await readBoundedJson(request, WORK_BODY_LIMIT),
-        );
-        return jsonResponse(await work.currentCredential(runnerId, input.accountId));
       }
       if (path === "/v1/agent-credentials/refresh" && request.method === "POST") {
         const input = RunnerCredentialRefreshRequestSchema.parse(
           await readBoundedJson(request, WORK_BODY_LIMIT),
         );
         return jsonResponse(await work.refreshCredential(runnerId, input));
-      }
-      if (path === "/v1/agent-credentials/refresh-result" && request.method === "POST") {
-        const input = RunnerCredentialRefreshReturnSchema.parse(
-          await readBoundedJson(request, 1_310_720),
-        );
-        return jsonResponse({ result: await work.finishCredentialRefresh(runnerId, input) });
-      }
-      if (path === "/v1/agent-credentials" && request.method === "POST") {
-        const upload = RunnerAgentCredentialUploadSchema.parse(
-          await readBoundedJson(request, 1_310_720),
-        );
-        return jsonResponse({ result: await work.storeCredential(runnerId, upload) });
       }
       const download = /^\/v1\/skills\/([^/]+)\/([^/]+)$/.exec(path);
       if (download && request.method === "GET" && options.skillsRoot) {
@@ -206,7 +186,9 @@ export function createRunnerWorkHttp(
     } catch (error) {
       journalCaught(error, "http.createRunnerWorkHttp.json", null);
       if (error instanceof ProviderSignInRefused)
-        return jsonResponse({ error: PLUGIN_SIGN_IN }, 409);
+        return jsonResponse({ error: SIGN_IN_REFUSED }, 409);
+      if (error instanceof ProviderRefreshUnavailable)
+        return jsonResponse({ error: SIGN_IN_RETRY }, 503);
       const status = runnerFailureStatus(error);
       if (status === 409)
         return jsonResponse({ error: "Runner work is fenced.", code: "fenced" }, 409);

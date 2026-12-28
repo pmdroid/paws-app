@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,12 +47,9 @@ test("real cancellation retains ownership through receipt, expiry, live reports 
   let store = await openPawsStore({ url: null, pgliteDir: dir });
   let db = store.store;
   let now = Date.now();
-  const keys = generateKeyPairSync("ed25519");
   const controller = () =>
     createRunnerWork({
       store: db,
-      keyId: "fixture",
-      privateKey: keys.privateKey,
       eventKey: Buffer.alloc(32, 7),
       now: () => now,
     });

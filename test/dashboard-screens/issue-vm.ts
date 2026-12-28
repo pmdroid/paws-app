@@ -43,7 +43,6 @@ function attempt(index: number, change: Partial<StatusIssueVmAttempt> = {}): Sta
     packagesAt: reached(3),
     runnerInstallAt: reached(4),
     runnerOnlineAt: reached(5),
-    reusedAt: null,
     endedAt: null,
     failure: null,
     ...change,

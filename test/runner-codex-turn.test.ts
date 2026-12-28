@@ -1,21 +1,19 @@
 import { afterEach, expect, test } from "bun:test";
 import {
   chmodSync,
-  statSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   codexAccountTurn,
-  collectRetiredCodexTurns,
   runnerAgentCredentials,
   runnerSignInsLeft,
-  shareRunnerAgentState,
 } from "../src/runner-execution";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
@@ -44,46 +42,39 @@ function fixture() {
   const turn = codexAccountTurn(home, execution);
   mkdirSync(turn.directory, { mode: 0o700 });
   const target = join(turn.directory, "auth.json");
-  const files = () => [{ path: ".codex/auth.json" as const, data: readFileSync(source, "base64") }];
-  return { root, home, source, turn, target, files };
+  return { root, home, source, turn, target };
 }
-test("a late replacement after restart cannot lose an observed renewal", () => {
-  const { turn, target, home, files } = fixture();
+test("a CLI rewrite before a restart is masked, and the turn reads the account's file again", () => {
+  const { target, home, source } = fixture();
   writeFileSync(target, signIn(200));
-  turn.remember(() => {});
-  writeFileSync(target, signIn(150));
   const recovered = codexAccountTurn(home, execution, true);
   const seen: string[] = [];
-  recovered.remember((folder) => seen.push(readFileSync(join(folder, ".codex/auth.json"), "utf8")));
-  expect(seen.includes(signIn(200))).toBe(true);
-  const returned = files();
-  recovered.renew(returned);
-  expect(returned[0]!.data === Buffer.from(signIn(200)).toString("base64")).toBe(true);
+  const mask = (folder: string) =>
+    seen.push(readFileSync(join(folder, ".codex/auth.json"), "utf8"));
+  recovered.remember(mask);
+  recovered.remember(mask);
+  expect(seen).toEqual([signIn(200)]);
+  expect(readFileSync(target, "utf8")).toBe(readFileSync(source, "utf8"));
 });
-test("different credentials with the same timestamp must be reconciled", () => {
-  const { turn, target, files } = fixture();
-  writeFileSync(target, JSON.stringify(JSON.parse(signIn(100)), null, 2));
-  turn.renew(files());
-  writeFileSync(target, signIn(100, "one", "-different"));
-  expect(() => turn.renew(files())).toThrow("Cannot verify");
-});
-test("an unexpected or missing source never discards a rotating replacement", () => {
-  const { turn, target, source, files } = fixture();
+test("a CLI rewrite stays while the account has no file to follow", () => {
+  const { target, source, turn } = fixture();
   writeFileSync(target, signIn(200));
-  writeFileSync(source, "{}");
-  expect(() => turn.renew(files())).toThrow("Cannot verify");
-  expect(() => turn.remember(() => {})).toThrow("Cannot verify");
   rmSync(source);
-  expect(() => turn.renew([])).toThrow("Cannot verify");
-  expect(readFileSync(target, "utf8") === signIn(200)).toBe(true);
+  turn.remember(() => {});
+  expect(readFileSync(target, "utf8")).toBe(signIn(200));
+});
+test("a link to anything but the account's own file is refused", () => {
+  const { target, root, turn } = fixture();
+  symlinkSync(join(root, "elsewhere"), target);
+  expect(() => turn.remember(() => {})).toThrow("Cannot verify");
 });
 test("recovery refuses public turn directories", () => {
   const { turn, home } = fixture();
   chmodSync(turn.directory, 0o755);
   expect(() => codexAccountTurn(home, execution, true)).toThrow("Cannot verify");
 });
-test("only the removed binding's turns are cleaned up after confirmed supersession", () => {
-  const { root, turn, target } = fixture();
+test("only the removed binding's turns are cleaned up", () => {
+  const { root, turn, target, source } = fixture();
   writeFileSync(target, signIn(200));
   const other = signInRunnerAccount(root, "codex", {
     ...RUNNER_ACCOUNT,
@@ -92,7 +83,7 @@ test("only the removed binding's turns are cleaned up after confirmed supersessi
   const sibling = codexAccountTurn(other, execution);
   mkdirSync(sibling.directory, { mode: 0o700 });
   const store = runnerAgentCredentials(root);
-  store.clearSignIn?.(RUNNER_ACCOUNT, "codex");
+  rmSync(source);
   expect(runnerSignInsLeft(root).some((entry) => entry.includes(RUNNER_ACCOUNT.bindingId))).toBe(
     true,
   );
@@ -101,46 +92,7 @@ test("only the removed binding's turns are cleaned up after confirmed supersessi
   expect(existsSync(sibling.directory)).toBe(true);
 });
 
-test("a later agent only consumes the runner's retirement for that exact directory", () => {
-  const { turn, root, home } = fixture();
-  const folder = dirname(turn.directory);
-  const name = basename(folder) + "." + statSync(folder).ino;
-  const marker = join(home, name + ".retired");
-  const uid = process.getuid!();
-  writeFileSync(marker, "wrong", { mode: 0o640 });
-  chmodSync(marker, 0o640);
-  collectRetiredCodexTurns(root, uid);
-  expect(existsSync(folder)).toBe(true);
-  writeFileSync(marker, name);
-  shareRunnerAgentState(home, { runnerUid: uid, agentGid: process.getgid!() });
-  collectRetiredCodexTurns(root, uid + 1);
-  expect(existsSync(folder)).toBe(true);
-  collectRetiredCodexTurns(root, uid);
-  expect(existsSync(folder)).toBe(false);
-  expect(existsSync(marker)).toBe(false);
-});
-
-test("a stopped writer cannot strand a retirement request on the VM", () => {
-  const { home, turn, root } = fixture();
-  const staged = join(
-    home,
-    basename(dirname(turn.directory)) +
-      ".12.retired.2147483646-00000000-0000-4000-8000-000000000001.tmp",
-  );
-  writeFileSync(staged, "");
-  runnerSignInsLeft(root);
-  expect(existsSync(staged)).toBe(false);
-  expect(existsSync(turn.directory)).toBe(true);
-});
-test("a malformed lease cannot replace an observed sign-in", () => {
-  const { source, target, turn } = fixture();
-  writeFileSync(source, JSON.stringify({ tokens: { access_token: {}, refresh_token: "" } }));
-  writeFileSync(target, signIn(200));
-  expect(() => turn.remember(() => {})).toThrow();
-  expect(readFileSync(target, "utf8") === signIn(200)).toBe(true);
-});
-
-test("a leased Codex turn follows the daemon's newer file after a CLI rewrite", () => {
+test("a Codex turn follows the daemon's newer file after a CLI rewrite", () => {
   const { turn, source, target: file } = fixture();
   writeFileSync(
     source,

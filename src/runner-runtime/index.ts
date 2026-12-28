@@ -25,18 +25,19 @@ import {
   RestorableAgentSchema,
 } from "../agent-sessions";
 import {
-  GitHubReadExpiryError,
   RunnerRequestError,
+  isTemporaryFailure,
+  type CodeHostRelay,
   type GitRelay,
   type RunnerDaemon,
   type RunnerGrant,
 } from "../runner-daemon";
 import {
-  createDirectWorkerSupervisor,
+  createWorkerSupervisor,
+  RUNNER_AGENT_ENV_ROOT,
   publishRunnerHelperRepository,
   publishRunnerJob,
   runnerHelperRepositories,
-  readRunnerCredentials,
   readRunnerResultFile,
   readRunnerResultRange,
   removeRunnerJob,
@@ -45,7 +46,6 @@ import {
   type RunnerSpool,
   type RunnerResults,
 } from "../runner-execution";
-import type { RunnerAgentUser } from "../runner-protocol";
 import {
   publishRunnerAnswer,
   runnerFollowUpRequestId,
@@ -54,10 +54,7 @@ import {
   runnerCheckpointRequestId,
   runnerCheckpointPublishedId,
   RUNNER_CODE_ADDRESS_ID,
-  runnerGitHubReadId,
-  runnerGitHubReadFailedId,
-  removeRunnerGitHubRead,
-  GITHUB_READ_TOKENS_PER_TURN,
+  RUNNER_CODE_HOST_SOCKET_ID,
 } from "../runner-answers";
 import {
   CandidateRebaseConflict,
@@ -66,8 +63,9 @@ import {
 } from "../runner-repositories";
 import {
   externalProvider,
-  PLUGIN_SIGN_IN,
-  PLUGIN_RETRY,
+  runnerCommandAccount,
+  SIGN_IN_REFUSED,
+  SIGN_IN_RETRY,
   creditedLeaseUntil,
   executionAuthorityUntil,
   PAWS_ALIVE_LEASE_SKEW_MS,
@@ -75,11 +73,9 @@ import {
   RUNNER_LEASE_GRACE_MS,
   isLeasedRunnerCommand,
   RUNNER_HANDOVER_LIMIT_MS,
-  GITHUB_READ_FAILURES,
   RUNNER_HELPER_REPOSITORIES,
   RunnerResultSchema,
   filesystemAlmostFull,
-  type GitHubReadFailure,
   type RunnerRepositoryCommand,
   type RunnerRepositoryCommandResult,
   type RunnerResult,
@@ -99,11 +95,12 @@ import {
 } from "./hand-over";
 import { openRunnerRuntimeInventory } from "./runtimes";
 export {
-  agentProgramReady,
+  installedAgent,
   openRunnerAgents,
   RUNNER_AGENT_REQUESTS,
   RUNNER_AGENT_STATUS,
   RUNNER_AGENTS_BASE,
+  type AgentHost,
   type RunnerAgents,
 } from "./agents";
 import type { RunnerAgents } from "./agents";
@@ -214,27 +211,16 @@ type Active = {
   handedOver?: { sequence: number; offset: number };
   checkpointsPublished?: number;
   code?: ReturnType<GitRelay["open"]>;
-  githubRead?: {
-    sent: number;
-    expiresAt: number;
-    nextAt: number;
-    failures: number;
-    fetching?: Promise<void>;
-    reported?: Set<GitHubReadFailure>;
-  };
+  hostRead?: Promise<Awaited<ReturnType<CodeHostRelay["open"]>> | null>;
 };
-
-const GITHUB_READ_REFRESH_MS = 10 * 60_000;
-const GITHUB_READ_RECHECK_MS = 5 * 60_000;
-const GITHUB_READ_RETRY_MS = [5_000, 15_000, 30_000, 60_000];
 
 const SessionMetadataSchema = AgentSessionFinishSchema.omit({
   generation: true,
   agentVersion: true,
 }).extend({ agent: RestorableAgentSchema });
 const SESSION_UPLOAD_TRIES = 5;
-const pluginFailure = (error: unknown) =>
-  error instanceof Error && error.message === PLUGIN_SIGN_IN ? PLUGIN_SIGN_IN : PLUGIN_RETRY;
+const signInFailure = (error: unknown) =>
+  error instanceof Error && error.message === SIGN_IN_REFUSED ? SIGN_IN_REFUSED : SIGN_IN_RETRY;
 const LEASE_PASSED = "lease deadline passed";
 const fencedRefusal = (error: unknown): error is RunnerRequestError =>
   error instanceof RunnerRequestError &&
@@ -259,7 +245,6 @@ export async function openRunnerRuntime(options: {
     | "answers"
     | "postResult"
     | "gitRelay"
-    | "renewCertificate"
     | "uploadArtifact"
     | "uploadTranscript"
     | "finishTranscript"
@@ -277,20 +262,18 @@ export async function openRunnerRuntime(options: {
         | "readSession"
         | "repositoryCommandGrant"
         | "postRepositoryCommandResult"
-        | "githubReadCredential"
+        | "codeHostRelay"
         | "addedRepository"
         | "carriesCredential"
-        | "credentialRecipient"
         | "restoreCredentials"
         | "prepareCredentials"
-        | "returnCredentials"
+        | "releaseCredentials"
         | "belowMinimum"
         | "filesystems"
       >
     >;
   spool: RunnerSpool;
   results: RunnerResults;
-  agentUser?: RunnerAgentUser;
   repositoryRoot: string;
   home: string;
   broker?: RunnerBrokerClient;
@@ -298,6 +281,7 @@ export async function openRunnerRuntime(options: {
   agents?: RunnerAgents;
   onFinishedRuns?: (runIds: readonly string[]) => void;
   networkGit?: Parameters<typeof createRunnerRepositories>[0]["networkGit"];
+  agentRoot?: string;
   now?: () => number;
   monotonic?: () => number;
   onError?: (error: Error) => void;
@@ -318,11 +302,10 @@ export async function openRunnerRuntime(options: {
   const resultRetries = new Map<string, { tries: number; at: number; message: string }>();
   const broker =
     options.broker ??
-    createDirectWorkerSupervisor({
+    createWorkerSupervisor({
       stateRoot: join(options.root, "workers"),
       spool: options.spool,
       results: options.results,
-      agentUser: options.agentUser,
       skills: options.skills,
       restoreCredentials: (id) => options.daemon.restoreCredentials?.(id),
       prepareCredentials: async (id) => options.daemon.prepareCredentials?.(id),
@@ -750,18 +733,38 @@ export async function openRunnerRuntime(options: {
     entry.code = undefined;
     await (await code)?.close();
   }
+  const hostReadFolder = (id: string) =>
+    join(options.agentRoot ?? RUNNER_AGENT_ENV_ROOT, `${id}.gh`);
+  // Why: A turn without the socket still does its work, so a failure to open it stops nothing.
+  function openHostRead(entry: Active) {
+    const { command, id } = entry.execution;
+    const relay = options.daemon.codeHostRelay;
+    if (command.type !== "run" || !command.githubRead || !relay) return null;
+    const { runId, generation, itemId } = command;
+    return (entry.hostRead ??= relay
+      .open({ runId, generation }, { directory: hostReadFolder(id) })
+      .catch((error: unknown) => {
+        journalCaught(error, "runner-runtime.openHostRead", itemId);
+        return null;
+      }));
+  }
+  async function closeHostRead(entry: Active) {
+    const { command, id } = entry.execution;
+    const { hostRead } = entry;
+    if (command.type !== "run" || !command.githubRead) return;
+    entry.hostRead = Promise.resolve(null);
+    await (await hostRead)?.close();
+    await rm(hostReadFolder(id), { recursive: true, force: true });
+  }
   function retire(entry: Active) {
     active.delete(key(entry.execution.command));
     const command = entry.execution.command;
     void closeCode(entry).catch(
       journalRejection("runner-runtime.retire.closeCode", report, command.itemId),
     );
-    if (command.type === "run" && command.githubRead)
-      try {
-        removeRunnerGitHubRead(options.spool, entry.execution.id);
-      } catch (error) {
-        journalCaught(error, "runner-runtime.retire.removeRunnerGitHubRead", command.itemId);
-      }
+    void closeHostRead(entry).catch(
+      journalRejection("runner-runtime.retire.closeHostRead", report, command.itemId),
+    );
     releaseJob(entry.execution);
   }
   function releaseJob(execution: Execution) {
@@ -776,55 +779,6 @@ export async function openRunnerRuntime(options: {
       broker.discard?.(execution.id);
     } catch (error) {
       journalCaught(error, "runner-runtime.releaseJob", execution.command.itemId);
-    }
-  }
-  async function fetchGitHubRead(entry: Active) {
-    const command = entry.execution.command;
-    const fetch = options.daemon.githubReadCredential;
-    if (command.type !== "run" || !command.githubRead || !fetch) return;
-    const read = (entry.githubRead ??= { sent: 0, expiresAt: 0, nextAt: 0, failures: 0 });
-    if (read.sent >= GITHUB_READ_TOKENS_PER_TURN) return;
-    read.nextAt = now() + GITHUB_READ_RECHECK_MS;
-    try {
-      const credential = await withGrant(entry, (token) =>
-        fetch(command.runId, command.generation, token),
-      );
-      check(entry);
-      if (credential.expiresAt <= read.expiresAt) return;
-      publishRunnerAnswer(options.spool, entry.execution.id, {
-        requestId: runnerGitHubReadId(read.sent + 1),
-        answer: JSON.stringify(credential),
-      });
-      read.sent += 1;
-      read.failures = 0;
-      read.expiresAt = credential.expiresAt;
-      read.nextAt = Math.min(
-        credential.expiresAt - GITHUB_READ_REFRESH_MS,
-        now() + GITHUB_READ_RECHECK_MS,
-      );
-      removeRunnerGitHubRead(options.spool, entry.execution.id, read.sent);
-    } catch (error) {
-      if (entry.abort.signal.aborted) return;
-      read.nextAt =
-        now() + GITHUB_READ_RETRY_MS[Math.min(read.failures++, GITHUB_READ_RETRY_MS.length - 1)]!;
-      journalCaught(error, "runner-runtime.fetchGitHubRead", command.itemId);
-      const cause = error instanceof RemoteFailure ? error.cause : error;
-      const reason: GitHubReadFailure =
-        cause instanceof z.ZodError
-          ? "format"
-          : cause instanceof GitHubReadExpiryError
-            ? "expiry"
-            : "fetch";
-      if (read.reported?.has(reason)) return;
-      try {
-        publishRunnerAnswer(options.spool, entry.execution.id, {
-          requestId: runnerGitHubReadFailedId(GITHUB_READ_FAILURES.indexOf(reason) + 1),
-          answer: reason,
-        });
-        (read.reported ??= new Set()).add(reason);
-      } catch (published) {
-        journalCaught(published, "runner-runtime.fetchGitHubRead.report", command.itemId);
-      }
     }
   }
   async function addRepository(entry: Active, repository: string) {
@@ -939,6 +893,7 @@ export async function openRunnerRuntime(options: {
     entry.execution.phase = "cleaning";
     entry.stopped ??= (async () => {
       await quiesce(entry);
+      releaseCredentials(entry.execution);
       const intent = entry.interruption!;
       const publication =
         !intent.recover && !journal.hasResult(entry.execution.id)
@@ -972,11 +927,13 @@ export async function openRunnerRuntime(options: {
     const { command } = execution;
     if (journal.hasResult(execution.id)) return deliverResult(execution);
     if (command.type !== "run" && command.type !== "review" && command.type !== "checks") return;
-    const authRequired = command.type === "run" && !!command.provider && reason === PLUGIN_SIGN_IN;
-    const tail = (authRequired || reason === PLUGIN_RETRY ? "" : (broker.log?.(execution.id) ?? ""))
+    const authRequired = command.type !== "checks" && reason === SIGN_IN_REFUSED;
+    const tail = (
+      authRequired || reason === SIGN_IN_RETRY ? "" : (broker.log?.(execution.id) ?? "")
+    )
       .replace(/gh[opsu]_[A-Za-z0-9]{10,}/g, "[redacted]")
       .replace(/:\/\/[^\s/@]+@/g, "://[redacted]@");
-    returnCredentials(execution);
+    releaseCredentials(execution);
     const full = /ENOSPC/.test(`${reason}\n${tail}`)
       ? (options.daemon.filesystems?.() ?? []).flatMap((fs) => filesystemAlmostFull(fs) ?? [])
       : [];
@@ -1016,18 +973,8 @@ export async function openRunnerRuntime(options: {
     await broker.resetUnit?.(execution.id);
     await deliverResult(execution);
   }
-  function returnCredentials(execution: Execution) {
-    const { id } = execution.command;
-    if (externalProvider(execution.command)) {
-      options.daemon.returnCredentials?.(id, execution.id, null);
-      return;
-    }
-    if (!options.daemon.returnCredentials || !options.daemon.carriesCredential?.(id)) return;
-    options.daemon.returnCredentials(
-      id,
-      execution.id,
-      readRunnerCredentials(options.results, execution.id),
-    );
+  function releaseCredentials(execution: Execution) {
+    options.daemon.releaseCredentials?.(execution.command.id);
   }
   function readWorkerResult(execution: Execution) {
     const worker = workerResult.parse(
@@ -1044,7 +991,7 @@ export async function openRunnerRuntime(options: {
     return worker;
   }
   async function recoverInterrupted(execution: Execution, failureReason?: FailureReason) {
-    returnCredentials(execution);
+    releaseCredentials(execution);
     let worker: z.infer<typeof workerResult> | undefined;
     try {
       worker = readWorkerResult(execution);
@@ -1377,11 +1324,9 @@ export async function openRunnerRuntime(options: {
       return;
     }
     const session = SessionMetadataSchema.parse(JSON.parse(raw.toString("utf8")));
-    const agentVersion =
-      command.provider?.program?.version ??
-      options.agents
-        ?.installed()
-        ?.find((agent) => agent.agent === session.agent && agent.status === "current")?.version;
+    const agentVersion = options.agents
+      ?.installed()
+      .find((agent) => agent.agent === session.agent && agent.status === "current")?.version;
     if (!agentVersion) throw new Error(`The runner has no current ${session.agent} version`);
     let offset = cursor.offset;
     while (offset < session.sizeBytes) {
@@ -1581,9 +1526,9 @@ export async function openRunnerRuntime(options: {
       const started = monotonic();
       try {
         for (const entry of active.values()) collectRuntimes(entry);
-        let agents: ReturnType<RunnerAgents["installed"]>;
+        let agents: ReturnType<RunnerAgents["installed"]> | undefined;
         try {
-          agents = options.agents?.installed(true);
+          agents = options.agents?.installed();
         } catch (error) {
           journalCaught(error, "runner-runtime.pulse.installed", null);
           report(error);
@@ -1623,7 +1568,7 @@ export async function openRunnerRuntime(options: {
         if (closed) return;
         for (const entry of response.terminated ?? []) journal.terminationReported(entry);
         if (response.finishedRuns) options.onFinishedRuns?.(response.finishedRuns);
-        if (response.agents && options.agents)
+        if (options.agents)
           try {
             options.agents.apply(response.agents);
           } catch (error) {
@@ -1677,15 +1622,15 @@ export async function openRunnerRuntime(options: {
             );
           else if (!entry.abort.signal.aborted) {
             const { command, phase } = entry.execution;
-            if (phase === "running" && externalProvider(command)) {
-              void options.daemon
-                .prepareCredentials?.(command.id)
+            if (phase === "running")
+              void prepareCredentials(command)
                 .catch(async (error: unknown) => {
+                  // Why: A built-in agent can still finish with the sign-in that it has.
+                  if (!externalProvider(command)) throw error;
                   if (!entry.abort.signal.aborted && entry.execution.phase === "running")
-                    await interrupt(entry, pluginFailure(error), true);
+                    await interrupt(entry, (error as Error).message, true);
                 })
-                .catch(journalRejection("runner-runtime.pulse.provider", report, command.itemId));
-            }
+                .catch(journalRejection("runner-runtime.pulse.signIn", report, command.itemId));
             accountWork(entry);
             entry.idleMs = 0;
             entry.agreedAt = started;
@@ -1724,9 +1669,6 @@ export async function openRunnerRuntime(options: {
         }
         throw error;
       }
-      const identity = options.daemon.status();
-      if (identity.phase === "paired" && identity.expiresAt - now() < 60 * 60_000)
-        await options.daemon.renewCertificate();
     })().finally(() => {
       pulsing = undefined;
     });
@@ -1778,6 +1720,24 @@ export async function openRunnerRuntime(options: {
       if (!kept) rmSync(path, { force: true });
     }
   }
+  async function prepareCredentials(command: Execution["command"]) {
+    if (!externalProvider(command) && !runnerCommandAccount(command)) return;
+    if (!options.daemon.prepareCredentials) {
+      if (externalProvider(command)) throw new Error(SIGN_IN_RETRY);
+      return;
+    }
+    await options.daemon.prepareCredentials(command.id).catch((error: unknown) => {
+      const cause = error instanceof Error ? error.cause : undefined;
+      // Why: Paws answers with this reason when the provider can't renew the sign-in now. Paws tries the work again later, so the turn doesn't hold its VM until then.
+      const provider = cause instanceof RunnerRequestError && cause.reason === SIGN_IN_RETRY;
+      if (!provider && isTemporaryFailure(cause)) throw new RemoteFailure(SIGN_IN_RETRY, { cause });
+      // Security: An error from a plugin's sign-in can hold the sign-in itself.
+      throw new Error(
+        signInFailure(error),
+        externalProvider(command) ? undefined : { cause: error },
+      );
+    });
+  }
   async function launch(entry: Active) {
     let bundle: string | undefined;
     let blobs: string | undefined;
@@ -1788,13 +1748,8 @@ export async function openRunnerRuntime(options: {
       if (entry.execution.command.expiresAt <= now())
         throw new Error("Runner command expired before dispatch");
       const command = entry.execution.command;
-      if (externalProvider(command)) {
-        if (!options.daemon.prepareCredentials) throw new Error(PLUGIN_RETRY);
-        await options.daemon.prepareCredentials(command.id).catch((error: unknown) => {
-          throw new Error(pluginFailure(error));
-        });
-        check(entry);
-      }
+      await prepareCredentials(command);
+      check(entry);
       const prepared = await repositories.prepare(command, entry.abort.signal);
       bundle = prepared.bundle;
       blobs = prepared.blobs;
@@ -1815,15 +1770,16 @@ export async function openRunnerRuntime(options: {
       sessionBundle = await downloadSession(entry);
       check(entry);
       if (command.expiresAt <= now()) throw new Error("Runner command expired before dispatch");
-      options.daemon.restoreCredentials?.(entry.execution.command.id);
+      // Why: The preparation above can outlast the access that the turn got first.
+      await prepareCredentials(command);
+      check(entry);
       publishRunnerJob(
         options.spool,
         {
           executionId: entry.execution.id,
           command: entry.execution.command,
-          ...(options.daemon.credentialRecipient &&
-          options.daemon.carriesCredential?.(entry.execution.command.id)
-            ? { credentials: { certificate: options.daemon.credentialRecipient() } }
+          ...(options.daemon.carriesCredential?.(entry.execution.command.id)
+            ? { managedSignIn: true }
             : {}),
         },
         {
@@ -1838,7 +1794,12 @@ export async function openRunnerRuntime(options: {
           requestId: RUNNER_CODE_ADDRESS_ID,
           answer: await codeAddress(entry),
         });
-      await fetchGitHubRead(entry);
+      const hostRead = await openHostRead(entry);
+      if (hostRead)
+        publishRunnerAnswer(options.spool, entry.execution.id, {
+          requestId: RUNNER_CODE_HOST_SOCKET_ID,
+          answer: hostRead.socketPath,
+        });
       check(entry);
       if (entry.execution.command.expiresAt <= now())
         throw new Error("Runner command expired before dispatch");
@@ -2298,13 +2259,13 @@ export async function openRunnerRuntime(options: {
       journal.published(entry.execution.id, published.head);
     }
     await drainTranscript(entry, true);
-    returnCredentials(entry.execution);
+    releaseCredentials(entry.execution);
     journal.saveResult(entry.execution.id, result);
     await broker.resetUnit?.(entry.execution.id);
     retire(entry);
     await deliverResult(entry.execution);
   }
-  async function step(admit: boolean) {
+  async function step() {
     await pulse().catch(journalRejection("runner-runtime.step.pulse", report, null));
     if (closed) return;
     for (const pending of journal.pendingResults()) {
@@ -2411,7 +2372,7 @@ export async function openRunnerRuntime(options: {
         if (!entry.task) prepare(entry);
       }
     }
-    if (admit && !unreachable && !options.daemon.belowMinimum?.() && active.size < concurrency()) {
+    if (!unreachable && !options.daemon.belowMinimum?.() && active.size < concurrency()) {
       for (const command of commands) {
         if (!isLeasedRunnerCommand(command)) continue;
         if (active.has(key(command))) continue;
@@ -2487,11 +2448,6 @@ export async function openRunnerRuntime(options: {
         });
         entry.checkpoints.sent++;
       }
-      const read = entry.githubRead;
-      if (read && entry.execution.phase === "running" && now() >= read.nextAt)
-        read.fetching ??= fetchGitHubRead(entry).finally(() => {
-          read.fetching = undefined;
-        });
       const command = entry.execution.command;
       if (
         entry.execution.phase === "running" &&
@@ -2715,9 +2671,9 @@ export async function openRunnerRuntime(options: {
           .map((cleanup) => ({ ...cleanup, degraded: cleanup.failures > 0 })),
       };
     },
-    tick(admit = true) {
+    tick() {
       if (closed) return Promise.reject(new Error("Runner runtime is closed"));
-      ticking ??= step(admit).finally(() => {
+      ticking ??= step().finally(() => {
         ticking = undefined;
       });
       return ticking;
@@ -2744,7 +2700,9 @@ export async function openRunnerRuntime(options: {
          */
         void draining.then(() => journal.close());
         await settle([draining]);
-        await settle([...active.values()].map(closeCode));
+        await settle(
+          [...active.values()].flatMap((entry) => [closeCode(entry), closeHostRead(entry)]),
+        );
       })();
       return stopping;
     },

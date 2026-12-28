@@ -18,10 +18,9 @@ export async function probeParallelRuntime(root: string) {
     const spool = {
       root: join(home, "spool"),
       runnerUid: process.getuid!(),
-      agentGid: process.getgid!(),
     };
-    mkdirSync(spool.root, { mode: 0o750 });
-    chmodSync(spool.root, 0o750);
+    mkdirSync(spool.root, { mode: 0o700 });
+    chmodSync(spool.root, 0o700);
     const source = sourceRepository(home);
     const now = Date.now();
     const paired = {
@@ -57,8 +56,7 @@ export async function probeParallelRuntime(root: string) {
       concurrency,
       results: {
         root: join(home, "results"),
-        agentUid: process.getuid!(),
-        resultsGid: process.getgid!(),
+        runnerUid: process.getuid!(),
       },
       broker: {
         async start(id) {
@@ -102,9 +100,6 @@ export async function probeParallelRuntime(root: string) {
         },
         async postResult() {
           throw new Error("A held worker cannot complete");
-        },
-        async renewCertificate() {
-          return paired;
         },
         async uploadTranscript() {
           throw new Error("A held worker has no transcript");

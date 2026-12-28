@@ -83,24 +83,17 @@ case "$1" in
       systemctl disable --now -- paws-runner-agents.path || true
       systemctl disable --now -- paws-runner-packages.path || true
       systemctl disable -- paws-runner.service paws-runner-broker.socket paws-runner-broker.service || true
-      for unit in paws-docker.service paws-agent-docker.service; do
-        if [ -e {root}/etc/systemd/system/$unit ]; then
-          systemctl disable --now -- "$unit" || true
-        fi
-      done
       if [ -e {root}/etc/systemd/user/paws-agent-docker.service ]; then
-        systemctl --user --machine=paws-agent@ stop -- paws-agent-docker.service || true
+        systemctl --user --machine=paws-runner@ stop -- paws-agent-docker.service || true
         systemctl --global disable -- paws-agent-docker.service || true
       fi
-      for account in paws-agent paws-runner; do
-        if [ -e {root}/var/lib/systemd/linger/$account ]; then
-          loginctl disable-linger "$account" || true
-        fi
-      done
+      if [ -e {root}/var/lib/systemd/linger/paws-runner ]; then
+        loginctl disable-linger paws-runner || true
+      fi
     fi
     rm -rf -- {root}/opt/paws-runner
     rm -f -- {" ".join(paths)} {root}/var/lib/paws-runner-install/debian-services.json
-    rm -f -- {root}/etc/systemd/system/paws-docker.service {root}/etc/systemd/system/paws-agent-docker.service {root}/etc/systemd/user/paws-agent-docker.service {root}/etc/tmpfiles.d/paws-agent-docker.conf {root}/etc/systemd/system/user@.service.d/delegate.conf
+    rm -f -- {root}/etc/systemd/user/paws-agent-docker.service {root}/etc/tmpfiles.d/paws-agent-docker.conf {root}/etc/systemd/system/user@.service.d/delegate.conf
     if command -v systemctl >/dev/null 2>&1; then
       systemctl daemon-reload || true
     fi

@@ -29,7 +29,6 @@ def main():
         fixture.run(['/usr/bin/openssl', 'pkey', '-in', str(private), '-pubout', '-out', str(public)])
         fixture.run(['/usr/bin/openssl', 'pkeyutl', '-sign', '-rawin', '-inkey', str(private), '-in', str(ROOT / 'package/manifest.json'), '-out', str(signature)])
         installed = json.loads(fixture.run(['/usr/bin/python3', str(ROOT / 'install.py'), '--artifact', str(ROOT / 'package/artifact.tar'), '--manifest', str(ROOT / 'package/manifest.json'), '--signature', str(signature), '--release-key', str(public)]))
-        agent = pwd.getpwnam('paws-agent')
         runner = pwd.getpwnam('paws-runner')
         env = {'PATH': '/opt/paws-runner/bin:/usr/local/bin:/usr/bin:/bin', 'HOME': '/var/lib/paws-agent', 'LANG': 'C'}
         def runner_identity():
@@ -78,15 +77,15 @@ def main():
             credential = pathlib.Path('/var/lib/paws-agent') / ('.' + provider) / 'synthetic-credential'
             info = credential.stat()
             def outsider():
-                os.setgroups(os.getgrouplist(agent.pw_name, agent.pw_gid))
-                os.setgid(agent.pw_gid)
-                os.setuid(agent.pw_uid)
+                os.setgroups([])
+                os.setgid(65534)
+                os.setuid(65534)
             readable = subprocess.run(['/usr/bin/python3', '-I', '-c', "import pathlib;pathlib.Path(" + repr(str(credential)) + ").read_bytes()"], env={'PATH': '/usr/bin:/bin', 'HOME': '/var/lib/paws-agent'}, cwd='/', preexec_fn=runner_identity, capture_output=True, text=True, timeout=10)
-            denied = subprocess.run(['/usr/bin/python3', '-I', '-c', "import pathlib;pathlib.Path(" + repr(str(credential)) + ").read_bytes()"], env={'PATH': '/usr/bin:/bin', 'HOME': agent.pw_dir}, cwd='/', preexec_fn=outsider, capture_output=True, text=True, timeout=10)
+            denied = subprocess.run(['/usr/bin/python3', '-I', '-c', "import pathlib;pathlib.Path(" + repr(str(credential)) + ").read_bytes()"], env={'PATH': '/usr/bin:/bin', 'HOME': '/'}, cwd='/', preexec_fn=outsider, capture_output=True, text=True, timeout=10)
             if info.st_uid != runner.pw_uid or info.st_mode & 0o7777 != 0o600 or readable.returncode != 0 or denied.returncode == 0:
                 raise RuntimeError('Runner credential ownership failed')
             isolation[provider] = {'uid': info.st_uid, 'mode': oct(info.st_mode & 0o7777), 'workerRead': True, 'outsiderReadDenied': True}
-        observations = {'verified': True, 'installerSha256': hashlib.sha256((ROOT / 'install.py').read_bytes()).hexdigest(), 'packageManifest': json.loads((ROOT / 'package/manifest.json').read_text()), 'agentUid': agent.pw_uid, 'runnerUid': runner.pw_uid, 'actualStatusChecks': checks, 'versions': versions, 'operatorLoginCommands': installed['providerLoginCommands'], 'loginHelp': login_help, 'scriptedCredentialIsolation': isolation, 'vendorLoginInvoked': False, 'network': 'npm registry for the pinned agents', 'systemctlBackend': 'recording fixture'}
+        observations = {'verified': True, 'installerSha256': hashlib.sha256((ROOT / 'install.py').read_bytes()).hexdigest(), 'packageManifest': json.loads((ROOT / 'package/manifest.json').read_text()), 'runnerUid': runner.pw_uid, 'actualStatusChecks': checks, 'versions': versions, 'operatorLoginCommands': installed['providerLoginCommands'], 'loginHelp': login_help, 'scriptedCredentialIsolation': isolation, 'vendorLoginInvoked': False, 'network': 'npm registry for the pinned agents', 'systemctlBackend': 'recording fixture'}
         (ROOT / 'observations.json').write_text(json.dumps(observations, indent=2) + '\n')
         print(json.dumps(observations))
 

@@ -1,8 +1,16 @@
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fchmodSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  type Stats,
+} from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { journalCaught } from "../journal";
 import { ExecutionIdSchema } from "./jobs";
-import { openSharedDirectory, sharedDirectoryAllowed, type SharedDirectoryRule } from "./shared";
 import {
   CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
   RUNNER_ARTIFACT_LIMITS,
@@ -11,28 +19,11 @@ import {
 
 export interface RunnerResults {
   root: string;
-  runnerUid?: number;
-  agentUid: number;
-  pawsAgentUid?: number;
-  resultsGid: number;
+  runnerUid: number;
 }
 
-export function runnerResultsRootRule(options: RunnerResults): SharedDirectoryRule {
-  return { owners: [options.runnerUid ?? options.agentUid], gid: options.resultsGid, mode: 0o770 };
-}
-
-function resultOwners(options: RunnerResults): number[] {
-  return [
-    ...new Set(
-      [options.agentUid, options.runnerUid, options.pawsAgentUid].filter(
-        (uid): uid is number => uid !== undefined,
-      ),
-    ),
-  ];
-}
-
-export function runnerResultDirectoryRule(options: RunnerResults): SharedDirectoryRule {
-  return { owners: resultOwners(options), gid: options.resultsGid, mode: 0o750 };
+function privateFolder(info: Stats, options: RunnerResults): boolean {
+  return info.isDirectory() && info.uid === options.runnerUid && (info.mode & 0o7777) === 0o700;
 }
 
 function openResultsRoot(options: RunnerResults): number {
@@ -40,10 +31,8 @@ function openResultsRoot(options: RunnerResults): number {
     process.platform !== "linux" ||
     !isAbsolute(options.root) ||
     options.root.split("/").some((part) => part === "." || part === "..") ||
-    !Number.isSafeInteger(options.agentUid) ||
-    !Number.isSafeInteger(options.resultsGid) ||
-    options.agentUid <= 0 ||
-    options.resultsGid <= 0
+    !Number.isSafeInteger(options.runnerUid) ||
+    options.runnerUid <= 0
   )
     throw new Error("Invalid runner results configuration");
   let fd = openSync("/", constants.O_RDONLY | constants.O_DIRECTORY);
@@ -56,8 +45,7 @@ function openResultsRoot(options: RunnerResults): number {
       closeSync(fd);
       fd = next;
     }
-    if (!sharedDirectoryAllowed(fstatSync(fd), runnerResultsRootRule(options)))
-      throw new Error("Unsafe runner results root");
+    if (!privateFolder(fstatSync(fd), options)) throw new Error("Unsafe runner results root");
     return fd;
   } catch (error) {
     closeSync(fd);
@@ -66,7 +54,7 @@ function openResultsRoot(options: RunnerResults): number {
 }
 
 function checkResults(options: RunnerResults, directory: number): number {
-  if (!sharedDirectoryAllowed(fstatSync(directory), runnerResultDirectoryRule(options))) {
+  if (!privateFolder(fstatSync(directory), options)) {
     closeSync(directory);
     throw new Error("Unsafe runner results directory");
   }
@@ -93,9 +81,22 @@ export function createRunnerResultDirectory(options: RunnerResults, executionId:
   const root = openResultsRoot(options);
   let directory: number;
   try {
-    directory = openSharedDirectory(root, executionId, options.resultsGid, 0o750);
+    const path = `/proc/self/fd/${root}/${executionId}`;
+    try {
+      mkdirSync(path, { mode: 0o700 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      journalCaught(error, "results.createDirectory", null, "path may already exist");
+    }
+    directory = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   } finally {
     closeSync(root);
+  }
+  try {
+    fchmodSync(directory, 0o700);
+  } catch (error) {
+    closeSync(directory);
+    throw error;
   }
   closeSync(checkResults(options, directory));
   return join(options.root, executionId);
@@ -106,7 +107,6 @@ export function readRunnerResultFile(
   executionId: string,
   name:
     | "candidate.bundle"
-    | "credentials.json"
     | "events.jsonl"
     | "closeout-output.json"
     | "result.json"
@@ -119,7 +119,6 @@ export function readRunnerResultFile(
 ): Buffer {
   const limits = {
     "candidate.bundle": 536_870_912,
-    "credentials.json": 2_097_152,
     "events.jsonl": 16_777_216,
     "closeout-output.json": 6 * CLOSEOUT_LIVE_OUTPUT_MAX_BYTES + 32_768,
     "result.json": 1_048_576,
@@ -165,15 +164,6 @@ export function readRunnerResultFile(
   }
 }
 
-export function readRunnerCredentials(options: RunnerResults, executionId: string): Buffer | null {
-  try {
-    return readRunnerResultFile(options, executionId, "credentials.json");
-  } catch (error) {
-    journalCaught(error, "results.readRunnerCredentials", null, "optional file may be absent");
-    return null;
-  }
-}
-
 function openResultFile(
   options: RunnerResults,
   directory: number,
@@ -188,9 +178,8 @@ function openResultFile(
   if (
     !info.isFile() ||
     info.nlink !== 1 ||
-    !resultOwners(options).includes(info.uid) ||
-    info.gid !== options.resultsGid ||
-    (info.mode & 0o7777) !== 0o640 ||
+    info.uid !== options.runnerUid ||
+    (info.mode & 0o7777) !== 0o600 ||
     info.size > limit
   ) {
     closeSync(fd);

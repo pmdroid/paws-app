@@ -2,10 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { RunnerEventSchema } from "../src/runner-protocol";
+import { MINIMUM_RUNNER_VERSION, RunnerEventSchema } from "../src/runner-protocol";
 import {
   checkRunnerCompatibility,
   compatibilityFailures,
+  compatibilityPairs,
   eventSamples,
 } from "../scripts/runner-compat";
 
@@ -96,3 +97,32 @@ test("a runner reports its VM disks, and retries once without them when Paws ref
     ["running", "sleepCheck"],
   ]);
 }, 120_000);
+
+test("a release from before runner tokens is left out, and a deployed Paws without them stops the check", async () => {
+  const minimum = `v${MINIMUM_RUNNER_VERSION.join(".")}`;
+  const tokens = (...refs: string[]) => {
+    return async (ref: string) => refs.includes(ref);
+  };
+  const deployed = { pawsRef: "deployed", runnerRef: "." };
+  expect(await compatibilityPairs(deployed, tokens("deployed"))).toEqual({
+    pairs: [{ paws: "deployed", runner: ".", preDeploy: false }],
+    skipped: [`runner ${minimum} against this Paws: this runner has no token yet`],
+  });
+  expect(await compatibilityPairs(deployed, tokens("deployed", minimum))).toEqual({
+    pairs: [
+      { paws: "deployed", runner: ".", preDeploy: false },
+      { paws: ".", runner: minimum },
+    ],
+    skipped: [],
+  });
+  await expect(compatibilityPairs(deployed, tokens())).rejects.toThrow(
+    "Deploy a Paws with runner tokens first, or name the commit that is about to be deployed.",
+  );
+  expect(await compatibilityPairs({ ...deployed, pawsFirst: true }, tokens())).toEqual({
+    pairs: [{ paws: ".", runner: "." }],
+    skipped: [
+      "runner . against Paws deployed: this Paws has no runner tokens yet",
+      `runner ${minimum} against this Paws: this runner has no token yet`,
+    ],
+  });
+});

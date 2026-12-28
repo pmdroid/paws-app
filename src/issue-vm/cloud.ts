@@ -87,7 +87,7 @@ export function lazyBootstrap(
     stageToken: async (vm, token) => (await load()).stageToken(vm, token),
     joinNetwork: async (vm) => (await load()).joinNetwork(vm),
     enroll: async (vm) => (await load()).enroll(vm),
-    startRunner: async (vm, mode) => (await load()).startRunner(vm, mode),
+    startRunner: async (vm, ...rest) => (await load()).startRunner(vm, ...rest),
     resetIdentity: async (vm) => (await load()).resetIdentity(vm),
     installAgents: async (vm, ...rest) => (await load()).installAgents(vm, ...rest),
     sealImage: async (vm) => (await load()).sealImage(vm),

@@ -31,7 +31,7 @@ jobs:
         env:
           HELD_AGENTS: ${{ vars.AGENT_PIN_HOLDS || '{}' }}
         run: |
-          python3 -I -B deploy/linux/agent-pins.py refresh --bun "$(command -v bun)" --hold "$HELD_AGENTS" --output "$RUNNER_TEMP/agent-pins.md"
+          python3 -I -B scripts/agent-pins.py refresh --bun "$(command -v bun)" --hold "$HELD_AGENTS" --output "$RUNNER_TEMP/agent-pins.md"
           if [[ -s "$RUNNER_TEMP/agent-pins.md" ]]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
@@ -44,7 +44,13 @@ jobs:
           title: "chore(agents): bump coding agent pins"
           commit-message: "chore(agents): bump coding agent pins"
           body-path: ${{ runner.temp }}/agent-pins.md
-          add-paths: deploy/linux/agents.json
+          add-paths: |
+            packages/plugin-claude/src/agent.lock
+            packages/plugin-claude/package.json
+            packages/plugin-codex/src/agent.lock
+            packages/plugin-codex/package.json
+            packages/plugin-opencode/src/agent.lock
+            packages/plugin-opencode/package.json
       - name: Run CI on the pin branch
         if: steps.pin-pr.outputs.pull-request-operation == 'created' || steps.pin-pr.outputs.pull-request-operation == 'updated'
         env:

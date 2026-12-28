@@ -11,9 +11,8 @@ export type IssueVmBootstrapSource = {
   installer: () => string | null;
   publicUrl: string | null;
   enrollmentUrl?: string | null;
-  runnerUrl?: string | null;
   serverCa?: string | null;
-  runnerControl: () => Promise<{ port?: number; serverVersion: string | null } | null>;
+  runnerControl: () => Promise<{ serverVersion: string | null } | null>;
   latestRelease: () => Promise<string | null>;
   previewTag?: (vm: string) => Promise<string | null>;
   network?: NetworkPlugin;
@@ -35,30 +34,28 @@ export function createIssueVmBootstrap(
         "Create VM needs PAWS_PUBLIC_URL or PAWS_RUNNER_ENROLLMENT_URL so the VM can reach this Paws.",
       );
     const network = source.network;
-    for (const [setting, value] of [
-      [source.enrollmentUrl ? "PAWS_RUNNER_ENROLLMENT_URL" : "PAWS_PUBLIC_URL", controlPlaneUrl],
-      ["PAWS_RUNNER_URL", source.runnerUrl],
-    ] as const) {
-      if (!value) continue;
-      const host = new URL(value).hostname;
-      if (id !== "host" && isPrivateAddress(host))
-        throw new Error("Create VM needs a non-loopback address for " + setting + ".");
-      if (
-        network?.join &&
-        network.addresses &&
-        isPrivateAddress(host, [network.addresses]) &&
-        !(await network.join.configured())
-      )
-        throw new Error(
-          "Create VM needs a network credential because " +
-            setting +
-            " is on " +
-            network.addresses.label +
-            ". Save one on Workspace › Plugins.",
-        );
-    }
+    const setting = source.enrollmentUrl ? "PAWS_RUNNER_ENROLLMENT_URL" : "PAWS_PUBLIC_URL";
+    const host = new URL(controlPlaneUrl).hostname;
+    if (id !== "host" && isPrivateAddress(host))
+      throw new Error("Create VM needs a non-loopback address for " + setting + ".");
+    if (
+      network?.join &&
+      network.addresses &&
+      isPrivateAddress(host, [network.addresses]) &&
+      !(await network.join.configured())
+    )
+      throw new Error(
+        "Create VM needs a network credential because " +
+          setting +
+          " is on " +
+          network.addresses.label +
+          ". Save one on Workspace › Plugins.",
+      );
     const control = await source.runnerControl();
-    if (!control) throw new Error("Create VM needs runner control to be configured.");
+    if (!control)
+      throw new Error(
+        "Create VM needs an HTTPS address of this Paws: PAWS_PUBLIC_URL or PAWS_RUNNER_ENROLLMENT_URL.",
+      );
     const guard = <T>(name: string, action: () => Promise<T>) =>
       source.guardBootstrap ? source.guardBootstrap(id, name, action) : action();
     const guarded = (bootstrap: RunnerBootstrap): RunnerBootstrap => {
@@ -71,17 +68,13 @@ export function createIssueVmBootstrap(
         joinNetwork: (name) => guard(name, () => bootstrap.joinNetwork(name)),
         enroll: (name) => guard(name, () => bootstrap.enroll(name)),
         resetIdentity: (name) => guard(name, () => bootstrap.resetIdentity(name)),
-        startRunner: (name, mode) => guard(name, () => bootstrap.startRunner(name, mode)),
+        startRunner: (name, ...rest) => guard(name, () => bootstrap.startRunner(name, ...rest)),
         installAgents: (name, ...rest) => guard(name, () => bootstrap.installAgents(name, ...rest)),
         sealImage: (name) => guard(name, () => bootstrap.sealImage(name)),
         checkImage: (name) => guard(name, () => bootstrap.checkImage(name)),
       };
     };
     if (source.bootstrap) return guarded(source.bootstrap);
-    if (!source.runnerUrl && control.port === undefined)
-      throw new Error(
-        "Create VM needs PAWS_RUNNER_URL on a worker that runs without the runner listener.",
-      );
     const runnerVersion = control.serverVersion ?? (await source.latestRelease());
     if (runnerVersion === null)
       throw new Error(
@@ -90,15 +83,12 @@ export function createIssueVmBootstrap(
     const installer = source.installer();
     if (installer === null)
       throw new Error("Create VM needs deploy/linux/install.sh next to Paws.");
-    const runnerApi = new URL(source.runnerUrl ?? controlPlaneUrl);
-    if (!source.runnerUrl && control.port !== undefined) runnerApi.port = String(control.port);
     return guarded(
       createRunnerBootstrap({
         provider,
         runnerVersion,
         installer,
         mise: PINNED_MISE["linux-x64"],
-        runnerApiUrl: runnerApi.origin,
         controlPlaneUrl: new URL(controlPlaneUrl).origin,
         serverCa: source.serverCa ?? null,
         network: network?.join,

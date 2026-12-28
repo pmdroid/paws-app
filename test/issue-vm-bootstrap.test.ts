@@ -4,7 +4,6 @@ import { PINNED_TAILSCALE } from "../packages/plugin-tailscale/src/join";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createIssueVmBootstrap, type IssueVmBootstrapSource } from "../src/issue-vm";
-import { loadEnv, loadRunnerControl } from "../src/config";
 import {
   createFakeBoat,
   createFakeBootstrap,
@@ -26,10 +25,7 @@ function source(overrides: Partial<IssueVmBootstrapSource> = {}) {
   const exeDev = createFakeExeDev();
   exeDev.addVm(VM);
   exeDev.scriptExec(VM, /.*/, {});
-  const control: { port?: number; serverVersion: string | null } = {
-    port: 8788,
-    serverVersion: "1.4.0",
-  };
+  const control: { serverVersion: string | null } = { serverVersion: "1.4.0" };
   const value: IssueVmBootstrapSource = {
     installer: () => INSTALLER,
     publicUrl: "https://paws.example.invalid",
@@ -53,11 +49,10 @@ test("the pinned mise release matches the one the runner package ships", () => {
 test("each missing prerequisite is named before any exe.dev call", async () => {
   const cases: [Partial<IssueVmBootstrapSource>, RegExp][] = [
     [{ publicUrl: null }, /PAWS_PUBLIC_URL/],
-    [{ runnerControl: async () => null }, /runner control/],
+    [{ runnerControl: async () => null }, /HTTPS address of this Paws/],
     [
       {
         runnerControl: async () => ({
-          port: 8788,
           serverVersion: null,
         }),
       },
@@ -72,7 +67,7 @@ test("each missing prerequisite is named before any exe.dev call", async () => {
   }
 });
 
-test("the bootstrap points the VM at this Paws and the runner API port", async () => {
+test("the bootstrap points the VM at this Paws alone", async () => {
   const { value, exeDev } = source();
   const bootstrap = await createIssueVmBootstrap(value)("exe-dev");
   const error = await bootstrap.startInstall(VM, "t".repeat(43)).catch((e) => e);
@@ -81,7 +76,7 @@ test("the bootstrap points the VM at this Paws and the runner API port", async (
     .map((call) => (call.operation === "execVm" ? call.command : ""))
     .find((command) => command.includes("controlPlaneUrl"));
   expect(staged).toContain('"controlPlaneUrl":"https://paws.example.invalid"');
-  expect(staged).toContain('"runnerApiUrl":"https://paws.example.invalid:8788"');
+  expect(staged).not.toContain("runnerApiUrl");
   expect(staged).not.toContain("allowedRepositories");
   expect(staged).toContain("'1.4.0'");
 });
@@ -189,25 +184,12 @@ test("with an auth key the bootstrap joins the VM to the tailnet with the pinned
   expect(commands.some((command) => command.includes("tskey-"))).toBe(false);
 });
 
-test("a tailnet PAWS_RUNNER_URL needs an auth key and becomes the runner API URL", async () => {
-  const runnerUrl = `https://paws.${testTailnet}:8788`;
-  const refused = source({ runnerUrl, network: keys(null) });
+test("a tailnet PAWS_PUBLIC_URL needs an auth key", async () => {
+  const refused = source({ publicUrl: `https://paws.${testTailnet}`, network: keys(null) });
   await expect(createIssueVmBootstrap(refused.value)("exe-dev")).rejects.toThrow(
-    /PAWS_RUNNER_URL is on your tailnet/,
+    /PAWS_PUBLIC_URL is on your tailnet/,
   );
   expect(refused.exeDev.calls).toHaveLength(0);
-  const { value, exeDev } = source({
-    runnerUrl,
-    network: keys("tskey-auth-kAbCdEf1CNTRL-0123456789"),
-  });
-  const bootstrap = await createIssueVmBootstrap(value)("exe-dev");
-  await bootstrap.startInstall(VM, "t".repeat(43)).catch(() => undefined);
-  await bootstrap.joinNetwork(VM).catch(() => undefined);
-  const commands = exeDev.calls.map((call) => (call.operation === "execVm" ? call.command : ""));
-  const staged = commands.find((command) => command.includes("controlPlaneUrl"));
-  expect(staged).toContain('"controlPlaneUrl":"https://paws.example.invalid"');
-  expect(staged).toContain(`"runnerApiUrl":"${runnerUrl}"`);
-  expect(commands.some((command) => command.includes(PINNED_TAILSCALE.amd64.sha256))).toBe(true);
 });
 
 test.each([undefined, "bsh_member"])(
@@ -271,37 +253,24 @@ test("Boat's install guard is used again after the bootstrap is reconstructed", 
   expect(bootstrap.calls.map(({ step }) => step)).toEqual(["startInstall", "installStatus"]);
 });
 
-test("a worker without the runner listener needs PAWS_RUNNER_URL and points the VM at it", async () => {
+test("a worker without the runner listener points the VM at PAWS_PUBLIC_URL", async () => {
+  const runnerControl = async () => ({ serverVersion: "1.4.0" });
   for (const provider of ["exe-dev", "boat"] as const) {
     const unused = createFakeExeDev();
-    const refused = source({
-      providers: [unused, createFakeBoat()],
-      runnerControl: async () => ({ serverVersion: "1.4.0" }),
-    });
+    const providers = [unused, createFakeBoat()];
+    const refused = source({ providers, runnerControl, publicUrl: null });
     await expect(createIssueVmBootstrap(refused.value)(provider)).rejects.toThrow(
-      "PAWS_RUNNER_URL",
+      "PAWS_PUBLIC_URL",
     );
     expect(unused.calls).toHaveLength(0);
   }
-  const runnerUrl = "https://runner.example.invalid";
-  const { value, exeDev } = source({
-    runnerUrl,
-    runnerControl: async () => ({ serverVersion: "1.4.0" }),
-  });
+  const { value, exeDev } = source({ runnerControl });
   const bootstrap = await createIssueVmBootstrap(value)("exe-dev");
   await bootstrap.startInstall(VM, "t".repeat(43)).catch(() => undefined);
   const commands = exeDev.calls.map((call) => (call.operation === "execVm" ? call.command : ""));
-  expect(commands.some((command) => command.includes(`"runnerApiUrl":"${runnerUrl}"`))).toBe(true);
-});
-
-test("the runner URL is read from the environment for every role", () => {
-  const env = loadEnv({ PAWS_HOME: "/tmp/paws-runner-url" });
-  const url = "https://runner.example.invalid";
-  expect(
-    loadRunnerControl({ PAWS_RUNNER_HOST: "runner.example.invalid", PAWS_RUNNER_URL: url }, env)
-      ?.url,
-  ).toBe(url);
-  expect(loadRunnerControl({}, env)).toBeNull();
+  const staged = commands.find((command) => command.includes("controlPlaneUrl"));
+  expect(staged).toContain('"controlPlaneUrl":"https://paws.example.invalid"');
+  expect(staged).not.toContain("runnerApiUrl");
 });
 
 test("with an enrollment address the VM gets that address and the CA, never the dashboard's", async () => {
@@ -317,7 +286,7 @@ test("with an enrollment address the VM gets that address and the CA, never the 
     const commands = exeDev.calls.map((call) => (call.operation === "execVm" ? call.command : ""));
     const staged = commands.find((command) => command.includes("controlPlaneUrl"));
     expect(staged).toContain('"controlPlaneUrl":"https://join.example.invalid:8789"');
-    expect(staged).toContain('"runnerApiUrl":"https://join.example.invalid:8788"');
+    expect(staged).not.toContain("runnerApiUrl");
     expect(staged).toContain(`"serverCa":${JSON.stringify(serverCa)}`);
     expect(commands.join("\n")).not.toContain("paws.example.invalid");
     expect(commands.join("\n")).not.toContain("8787");

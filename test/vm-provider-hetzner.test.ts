@@ -544,7 +544,6 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     runnerVersion: "0.1.133",
     runnerSha256: { amd64: "b".repeat(64) },
     controlPlaneUrl: "https://paws.example.com",
-    runnerApiUrl: "https://runner.example.com:443",
     serverCa: null,
     now: () => now,
   };
@@ -554,6 +553,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     runnerVersion: bootstrapConfig.runnerVersion,
     generation: 1,
     enrollment: { token: "synthetic_enrollment_not_a_secret_00001", expiresAt: now + 600_000 },
+    agentsSha256: "c".repeat(64),
   };
 
   // Why: Skill hooks run scripts from the account homes, and noexec refuses them.
@@ -564,7 +564,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
       readFileSync(join(import.meta.dir, "../deploy/issue-vm/provision.sh"), "utf8"),
       readFileSync(join(import.meta.dir, "../src/provisioning/bootstrap.ts"), "utf8"),
     ]) {
-      expect(script).toContain("tmpfs $homes tmpfs nosuid,nodev,size=256m,mode=0770");
+      expect(script).toContain("tmpfs $homes tmpfs nosuid,nodev,size=256m,mode=0700");
       expect(script).not.toContain("noexec");
     }
   });
@@ -580,16 +580,23 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     const integrity = data.indexOf("sha256sum --strict --check --status");
     const installRunner = data.indexOf('install "$deb"');
     const checkMount = data.indexOf('findmnt -n -o FSTYPE --mountpoint "$homes"');
-    const checkRuntime = data.indexOf('findmnt -n -o FSTYPE -T "$runtime"');
     const checkDocker = data.indexOf("grep -Fq name=rootless");
     const enroll = data.indexOf("runner enroll");
     expect(integrity).toBeGreaterThan(0);
     expect(installRunner).toBeGreaterThan(integrity);
     expect(checkMount).toBeGreaterThan(installRunner);
-    expect(checkRuntime).toBeGreaterThan(checkMount);
-    expect(checkDocker).toBeGreaterThan(checkRuntime);
+    expect(checkDocker).toBeGreaterThan(checkMount);
     expect(enroll).toBeGreaterThan(checkDocker);
     expect(data.indexOf('systemctl enable --now "$unit"')).toBeGreaterThan(enroll);
+    const list = data.indexOf(
+      'install -o root -g root -m 0644 "$work/agents.sha256" /etc/paws-runner/agents.sha256',
+    );
+    expect(data).toContain(`printf '%s\\n' ${"c".repeat(64)} > "$work/agents.sha256"`);
+    expect(list).toBeGreaterThan(enroll);
+    expect(list).toBeLessThan(data.indexOf('systemctl enable --now "$unit"'));
+    expect(runnerBootstrap!.render({ ...bootContext, agentsSha256: null })).not.toContain(
+      "agents.sha256",
+    );
     expect(data).not.toMatch(/full-upgrade|fixture-only-token|vsock|ssh.service/);
     expect(data).toContain('--token-file "$work/token"');
     expect(data).toContain('rm -f "$work/token"');
@@ -630,6 +637,9 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
         enrollment: { ...bootContext.enrollment, token: "$()SYNTHETIC_NOT_IN_ERROR" },
       }),
     ).toThrow("approved release or create deadline");
+    expect(() => runnerBootstrap!.render({ ...bootContext, agentsSha256: "$(reboot)" })).toThrow(
+      "approved release or create deadline",
+    );
     expect(w.calls).toEqual([]);
   });
 
@@ -749,8 +759,8 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
           "cmd=${0##*/}",
           'printf "%s\\n" "$cmd" >> "$LOG"',
           'case "$cmd" in',
-          'id) case "$*" in "-u") echo 0;; "-u paws-runner") echo 900;; "-u paws-agent") [[ "$FAILURE" != shared_uid ]] && echo 901 || echo 900;; "-g paws-agent") echo 902;; "-g paws-runner") echo 903;; *) exit 7;; esac;;',
-          'findmnt) case "$*" in *FSTYPE*accounts*) [[ "$FAILURE" != mount ]] && echo tmpfs || echo ext4;; *FSTYPE*credentials*) [[ "$FAILURE" != disk_credentials ]] && echo tmpfs || echo ext4;; *FSTYPE*) echo tmpfs;; *OPTIONS*) [[ "$FAILURE" != setuid_homes ]] && echo rw,nosuid,nodev || echo rw,nodev;; *) exit 7;; esac;;',
+          'id) case "$*" in "-u") echo 0;; "-u paws-runner") echo 900;; "-g paws-runner") [[ "$FAILURE" != root_group ]] && echo 903 || echo 0;; *) exit 7;; esac;;',
+          'findmnt) case "$*" in *FSTYPE*accounts*) [[ "$FAILURE" != mount ]] && echo tmpfs || echo ext4;; *FSTYPE*) echo tmpfs;; *OPTIONS*) [[ "$FAILURE" != setuid_homes ]] && echo rw,nosuid,nodev || echo rw,nodev;; *) exit 7;; esac;;',
           "dpkg) echo amd64;;",
           'date) if [[ "$FAILURE" == expired ]]; then echo 1800000600; elif [[ "$FAILURE" == slow ]] && grep -q apt-get "$LOG"; then echo 1800000595; elif [[ "$FAILURE" == near ]]; then echo 1800000590; else echo 1800000000; fi;;',
           'timeout) [[ "$1" != --kill-after=5 ]] || shift; if [[ "$FAILURE" == near && "$2" != systemctl ]]; then test "$1" -le 5; fi; shift; exec "$@";;',
@@ -761,8 +771,8 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
           'dpkg-query) echo "installed 0.1.133";;',
           "install) :;;",
           "mountpoint) exit 0;;",
-          'stat) case "$*" in *accounts*) echo "900:902:770";; *credentials*) echo "900:903:700";; *) exit 7;; esac;;',
-          'systemctl) case "$*" in *" -p User "*) echo paws-runner;; *" -p RuntimeDirectory "*) echo paws-runner/credentials;; *" -p RuntimeDirectoryMode "*) echo 0700;; *" -p RuntimeDirectoryPreserve "*) echo no;; *) :;; esac;;',
+          'stat) case "$*" in *accounts*) echo "900:903:700";; *) exit 7;; esac;;',
+          'systemctl) case "$*" in *" -p User "*) echo paws-runner;; *) :;; esac;;',
           "runuser) echo '[\"name=rootless\"]';;",
           'paws-runner) [[ "$*" == *"--token-file "* ]]; test -s "${!#}"; [[ "$FAILURE" != replay ]];;',
           "*) exit 7;;",
@@ -819,7 +829,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     expect(result.stderr).toBe("Paws first boot completed; waiting for runner check-in.\n");
     expect(result.leftovers).toEqual([]);
     expect(result.calls).toContain(
-      "runuser\ndate\ninstall\ndate\ntimeout\npaws-runner\ntimeout\nsystemctl",
+      "runuser\ndate\ninstall\ndate\ntimeout\npaws-runner\ninstall\ntimeout\nsystemctl",
     );
   });
 
@@ -835,9 +845,8 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
   for (const [failure, stage] of [
     ["expired", "prepare"],
     ["timeout", "packages"],
-    ["disk_credentials", "hardening"],
     ["setuid_homes", "hardening"],
-    ["shared_uid", "hardening"],
+    ["root_group", "hardening"],
     ["install", "packages"],
     ["checksum", "runner"],
     ["version", "runner"],
@@ -1011,13 +1020,7 @@ async function switching(
         runnerId,
         name: `paws-vm-${vmId.toLowerCase()}`,
         now: at,
-        certificate: {
-          fingerprint: "fixture",
-          serial: "1",
-          pem: "fixture",
-          notBefore: at,
-          notAfter: at + 300_000,
-        },
+        runnerTokenHash: "fixture",
       });
       yield* noteRunnerSeenSteps(q, runnerId, at);
       yield* recordRunnerHostStatusSteps(q, runnerId, { runnerVersion }, at);
@@ -1251,7 +1254,7 @@ test("the operator's own settings start a server and delete it after a restart",
     runnerSha256: { amd64: rest.runnerSha256 },
     architecture: undefined,
     controlPlaneUrl: "https://paws.example.com",
-    runnerApiUrl: "https://runner.example.com",
+    runnerApiUrl: "https://paws.example.com:8788",
     quote: {
       currency: "USD",
       location: "hel1",
@@ -1289,7 +1292,6 @@ test("an operator profile makes no new server while Hetzner's price list can't b
     serverHourlyUsdMicros: undefined,
     primaryIpv4HourlyUsdMicros: undefined,
     controlPlaneUrl: "https://paws.example.com",
-    runnerApiUrl: "https://runner.example.com",
   });
   const w = await switching({ noPricing: true }, null, profile);
   await w.install();

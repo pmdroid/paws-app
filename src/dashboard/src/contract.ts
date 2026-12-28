@@ -879,7 +879,6 @@ export type StatusIssueVmAttempt = {
   packagesAt: string | null;
   runnerInstallAt: string | null;
   runnerOnlineAt: string | null;
-  reusedAt: string | null;
   endedAt: string | null;
   failure: string | null;
 };
@@ -902,7 +901,6 @@ function readIssueVmAttempt(input: unknown, path: string): StatusIssueVmAttempt 
     packagesAt: nullableDate(body, "packagesAt", path),
     runnerInstallAt: nullableDate(body, "runnerInstallAt", path),
     runnerOnlineAt: nullableDate(body, "runnerOnlineAt", path),
-    reusedAt: nullableDate(body, "reusedAt", path),
     endedAt: nullableDate(body, "endedAt", path),
     failure: nullableText(body, "failure", path),
   };

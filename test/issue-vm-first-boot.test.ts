@@ -83,13 +83,7 @@ async function checkBoot(mode: "fixed" | "custom" | "missing") {
                 runnerId,
                 name: `paws-vm-${vmId.toLowerCase()}`,
                 now: clock,
-                certificate: {
-                  fingerprint: "fp",
-                  serial: "1",
-                  pem: "fixture",
-                  notBefore: NOW,
-                  notAfter: NOW + 100_000,
-                },
+                runnerTokenHash: "fp",
               }),
             );
           await expect(enroll()).rejects.toThrow("no longer valid");

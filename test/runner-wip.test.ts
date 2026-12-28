@@ -56,10 +56,9 @@ test("a remote run that stops early still reports its work as a WIP candidate", 
     const spool = {
       root: join(root, "spool"),
       runnerUid: process.getuid!(),
-      agentGid: process.getgid!(),
     };
     mkdirSync(spool.root);
-    chmodSync(spool.root, 0o750);
+    chmodSync(spool.root, 0o700);
     publishRunnerJob(spool, job, { repositoryBundle });
     const checkout = join(workRoot, "run");
     const script = join(root, "script.json");
@@ -102,7 +101,6 @@ test("a remote run that stops early still reports its work as a WIP candidate", 
       outputDirectory,
       workRoot,
       home: join(root, "home"),
-      resultsGid: process.getgid!(),
       launch: { command: process.execPath, args: [fake, join(root, "trace.json"), script] },
     });
     expect(result.run.stopReason).toBe("max_turn_requests");

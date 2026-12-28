@@ -4,7 +4,6 @@ import {
   boundHeartbeat,
   boundResultSubmissions,
 } from "./bound-runner-account";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,7 +28,6 @@ import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { describeRunnerFailure } from "../src/runner-failure";
 import { createRunnerHealth } from "../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { createRunnerPlacement } from "../src/runner-placement";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
@@ -224,15 +222,12 @@ async function usageLimitScenario(
     now,
   });
   await exec(sql`INSERT INTO workspace_repository VALUES(${workspace.id},'acme/fixture','team')`);
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
   });
   const enrollment = {
     name: "fixture",
-    csr: (await createRunnerKey(join(root, "client"))).csr,
   };
   const { runnerId } = await control.enroll({
     ...enrollment,
@@ -318,7 +313,6 @@ async function usageLimitScenario(
   await exec(sql`UPDATE work_item SET owner_user_id=${userId} WHERE id=${item.id}`);
   mkdirSync(join(root, "runs"), { recursive: true });
 
-  const keys = generateKeyPairSync("ed25519");
   const shutdown = new AbortController();
   let limitedAt = 0;
   let limitedCommand = "";
@@ -334,8 +328,6 @@ async function usageLimitScenario(
   async function open() {
     const work = createRunnerWork({
       store: db,
-      keyId: "fixture",
-      privateKey: keys.privateKey,
       eventKey: Buffer.alloc(32, 7),
     });
     boundHeartbeat(db, work);
@@ -455,9 +447,7 @@ async function usageLimitScenario(
           if (elapsed >= 900) await resumeAccountHealthNow(db, "claude", runnerId, Date.now());
         }
         for (const envelope of await work.commands(runnerId)) {
-          const command = JSON.parse(
-            Buffer.from(envelope.payload, "base64url").toString(),
-          ) as RunnerCommand;
+          const command = envelope.payload as RunnerCommand;
           if (handled.has(command.id)) continue;
           handled.add(command.id);
           await work.acknowledge(runnerId, command.id);

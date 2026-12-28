@@ -3,19 +3,13 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { returnRunnerAgentCredentials } from "../runner-execution";
-import {
-  GOOGLE_AI_PLAN_CREDENTIAL_FILE,
-  type RunnerAgentCredentialFiles,
-} from "../runner-protocol";
+import { GOOGLE_AI_PLAN_CREDENTIAL_FILE } from "../runner-protocol";
 import {
   GOOGLE_AI_PLAN_TOO_OLD,
   googleAiPlanAllowance,
   googleAiPlanModel,
   OPENCODE_CREDENTIAL_FILE,
   OPENCODE_DATABASE,
-  refreshOpenCodeReturn,
-  collectOpenCodeCredential,
   followOpenCodeRenewals,
   placeOpenCodeCredential,
 } from "./opencode-credential";
@@ -87,20 +81,6 @@ function insert(root: string, id: string, integration: string, value: string) {
   db.close();
 }
 
-function refresh(root: string, value: string) {
-  const db = new Database(join(root, OPENCODE_DATABASE));
-  db.run("UPDATE credential SET value = ? WHERE integration_id = 'opencode'", [value]);
-  db.close();
-}
-
-function returned(root: string): RunnerAgentCredentialFiles {
-  let files: RunnerAgentCredentialFiles = [];
-  returnRunnerAgentCredentials(root, "opencode", "01JEXECUTION00000000000000", (read) => {
-    files = read;
-  });
-  return files;
-}
-
 test("creates the database through the CLI and upserts the credential before a turn", async () => {
   const root = home();
   const calls: string[] = [];
@@ -128,25 +108,6 @@ test("replaces an existing OpenCode row and leaves other integrations alone", as
   expect(rows(root).find((row) => row.integration_id === "xai")?.value).toBe(
     '{"type":"key","key":"k"}',
   );
-});
-
-test("uploads a row the CLI refreshed during the turn", async () => {
-  const root = home();
-  const placed = await placeOpenCodeCredential(root, "opencode", migrate(root));
-  const refreshed = JSON.stringify({ ...JSON.parse(credential), access: "access-2" });
-  refresh(root, refreshed);
-  expect(collectOpenCodeCredential(root, placed!)).toBe(true);
-  const file = returned(root).find((entry) => entry.path === OPENCODE_CREDENTIAL_FILE);
-  expect(Buffer.from(file!.data, "base64").toString("utf8")).toBe(refreshed);
-});
-
-test("keeps the delivered credential when the row did not change", async () => {
-  const root = home();
-  const placed = await placeOpenCodeCredential(root, "opencode", migrate(root));
-  expect(collectOpenCodeCredential(root, placed!)).toBe(false);
-  expect(readFileSync(join(root, OPENCODE_CREDENTIAL_FILE), "utf8")).toBe(credential);
-  const file = returned(root).find((entry) => entry.path === OPENCODE_CREDENTIAL_FILE);
-  expect(Buffer.from(file!.data, "base64").toString("utf8")).toBe(credential);
 });
 
 test("writes nothing for other agents or without a delivered credential", async () => {
@@ -234,35 +195,15 @@ test("reports the monthly allowance with its reset time and ignores a burst", ()
   expect(googleAiPlanAllowance(undefined, now)).toBeNull();
 });
 
-test("an execution returns only its own refresh and never reinstates a removed login", async () => {
+test("a turn places its sign-in in the execution database only", async () => {
   const account = home();
   const directory = home(null);
-  const placed = await placeOpenCodeCredential(
-    account,
-    "opencode",
-    migrate(directory),
-    undefined,
-    directory,
-  );
-  expect(placed).toBe(credential);
+  expect(
+    await placeOpenCodeCredential(account, "opencode", migrate(directory), undefined, directory),
+  ).toBe(credential);
   expect(existsSync(join(account, OPENCODE_DATABASE))).toBe(false);
-  const renewed = credential.replace("access-1", "access-2");
-  refresh(directory, renewed);
-  const files = [
-    { path: OPENCODE_CREDENTIAL_FILE, data: Buffer.from(credential).toString("base64") },
-  ];
-  refreshOpenCodeReturn(files, directory, placed!);
-  refreshOpenCodeReturn(files, directory, placed!);
-  expect(Buffer.from(files[0]!.data, "base64").toString()).toBe(renewed);
+  expect(rows(directory).map((row) => row.value)).toEqual([credential]);
   expect(readFileSync(join(account, OPENCODE_CREDENTIAL_FILE), "utf8")).toBe(credential);
-  const signedOut: RunnerAgentCredentialFiles = [];
-  refreshOpenCodeReturn(signedOut, directory, placed!);
-  expect(signedOut).toEqual([]);
-  const newer = [
-    { path: OPENCODE_CREDENTIAL_FILE, data: Buffer.from("new login").toString("base64") },
-  ];
-  refreshOpenCodeReturn(newer, directory, placed!);
-  expect(Buffer.from(newer[0]!.data, "base64").toString()).toBe("new login");
 });
 
 test("the Google AI plan uses the execution database only", async () => {

@@ -18,10 +18,9 @@ async function fixture(type: "run" | "review", context: boolean) {
   const spool = {
     root: join(root, "spool"),
     runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
   };
   mkdirSync(spool.root);
-  chmodSync(spool.root, 0o750);
+  chmodSync(spool.root, 0o700);
   const bytes = Buffer.from([0, 255, 20, 40]);
   const prompt = Buffer.from("restored Unicode context 🐕".repeat(4000));
   const command: Extract<RunnerCommand, { type: "run" | "review" }> = {
@@ -83,9 +82,6 @@ async function fixture(type: "run" | "review", context: boolean) {
     async postResult() {
       throw new Error("No worker result");
     },
-    async renewCertificate() {
-      return paired;
-    },
     async uploadArtifact() {
       throw new Error("No worker result");
     },
@@ -103,8 +99,7 @@ async function fixture(type: "run" | "review", context: boolean) {
       spool,
       results: {
         root: join(root, "results"),
-        agentUid: process.getuid!(),
-        resultsGid: process.getgid!(),
+        runnerUid: process.getuid!(),
       },
       repositoryRoot: join(root, "repositories"),
       home: root,

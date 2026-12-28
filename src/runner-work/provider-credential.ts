@@ -31,7 +31,7 @@ export function* providerCredentialSteps(
   const { account, provider, workspaceId, runnerId } = command;
   if (!account || !provider) throw new RunnerWorkFencedError();
   const { accountId, bindingId } = account;
-  const { program: _program, settingsSnapshotId: _snapshot, ...identity } = provider;
+  const { settingsSnapshotId: _snapshot, ...identity } = provider;
   const { providerId: agent } = identity;
   const installed = pilot.forWorkspace(workspaceId)?.resolve(agent);
   const route = yield* runnerAccountRouteSteps(q, accountId);

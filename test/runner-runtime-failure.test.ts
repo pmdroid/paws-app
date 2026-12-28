@@ -3,11 +3,13 @@ import { test, expect } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { RunnerRequestError } from "../src/runner-daemon";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import { sourceRepository } from "./local/source-repository";
 import { waitFor } from "./wait-for";
 import {
   RUNNER_LEASE_GRACE_MS,
+  SIGN_IN_RETRY,
   type RunnerCommand,
   type RunnerResult,
 } from "../src/runner-protocol";
@@ -22,7 +24,7 @@ async function fixture(
     unit?: string;
     resume?: boolean;
     gitError?: string;
-    plugin?: boolean | "network";
+    plugin?: boolean | "network" | "outage" | "provider";
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-failure-"));
@@ -32,10 +34,9 @@ async function fixture(
   const spool = {
     root: join(root, "spool"),
     runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
   };
   mkdirSync(spool.root);
-  chmodSync(spool.root, 0o750);
+  chmodSync(spool.root, 0o700);
   const shared = {
     id: "command",
     runnerId: "runner",
@@ -82,13 +83,13 @@ async function fixture(
   const starts: string[] = [];
   let gitCalls = 0;
   let resumes = 0;
+  let outages = options.plugin === "outage" ? 2 : 0;
   const runtime = await openRunnerRuntime({
     root,
     spool,
     results: {
       root: join(root, "results"),
-      agentUid: process.getuid!(),
-      resultsGid: process.getgid!(),
+      runnerUid: process.getuid!(),
     },
     repositoryRoot: join(root, "repositories"),
     home: root,
@@ -103,9 +104,9 @@ async function fixture(
     broker: {
       async start(id) {
         if (options.phase) {
-          mkdirSync(join(root, "results", id), { recursive: true, mode: 0o750 });
-          chmodSync(join(root, "results"), 0o770);
-          writeFileSync(join(root, "results", id, "phase.txt"), options.phase, { mode: 0o640 });
+          mkdirSync(join(root, "results", id), { recursive: true, mode: 0o700 });
+          chmodSync(join(root, "results"), 0o700);
+          writeFileSync(join(root, "results", id, "phase.txt"), options.phase, { mode: 0o600 });
         }
         starts.push(id);
         return { alreadyAdmitted: false };
@@ -126,8 +127,15 @@ async function fixture(
     daemon: {
       ...acceptedBundles(),
       async prepareCredentials() {
+        if (outages-- > 0)
+          throw new Error(SIGN_IN_RETRY, { cause: new RunnerRequestError(503, "POST", "/v1", 1) });
+        if (options.plugin === "outage") return;
+        if (options.plugin === "provider")
+          throw new Error(SIGN_IN_RETRY, {
+            cause: new RunnerRequestError(503, "POST", "/v1", 1, SIGN_IN_RETRY),
+          });
         if (options.plugin === "network") throw new Error("private network details");
-        if (options.plugin) throw new Error("Plugin agent sign-in unavailable. Sign in again.");
+        if (options.plugin) throw new Error("Agent sign-in unavailable. Sign in again.");
       },
       status: () => paired,
       async heartbeat() {
@@ -151,9 +159,6 @@ async function fixture(
         results.push(result);
         return { duplicate: false };
       },
-      async renewCertificate() {
-        return paired;
-      },
       async uploadArtifact() {
         return { ok: true };
       },
@@ -166,9 +171,10 @@ async function fixture(
     },
   });
   await runtime.tick();
-  await waitFor(
-    () => starts.length > 0 || results.length > 0 || (gitCalls > 0 && !!options.gitError),
-  );
+  if (options.plugin !== "outage")
+    await waitFor(
+      () => starts.length > 0 || results.length > 0 || (gitCalls > 0 && !!options.gitError),
+    );
   return {
     runtime,
     starts,
@@ -213,6 +219,33 @@ test("a plugin network fault reports a retryable runner failure without asking f
     expect(f.results[0]!.authRequired).toBe(false);
     expect(f.results[0]!.errorMessage).toContain("Retry");
     expect(f.results[0]!.errorMessage).not.toMatch(/Sign in|private|worker output/);
+    expect(f.starts).toEqual([]);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a launch that can't reach Paws for its sign-in waits and starts later", async () => {
+  const f = await fixture({ plugin: "outage" });
+  try {
+    await waitFor(async () => {
+      await f.runtime.tick();
+      return f.starts.length > 0 || f.results.length > 0;
+    });
+    expect(f.starts).toHaveLength(1);
+    expect(f.results).toEqual([]);
+    expect(f.errors).toEqual([SIGN_IN_RETRY, SIGN_IN_RETRY]);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a provider that can't renew the sign-in now ends the command, so its VM isn't held", async () => {
+  const f = await fixture({ plugin: "provider" });
+  try {
+    await until(() => f.results.length > 0);
+    expect(f.results[0]!.errorMessage).toContain(SIGN_IN_RETRY);
+    expect(f.results[0]!.authRequired).not.toBe(true);
     expect(f.starts).toEqual([]);
   } finally {
     await f.cleanup();

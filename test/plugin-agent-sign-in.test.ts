@@ -40,6 +40,7 @@ async function setup() {
   let time = START;
   let on = true;
   let failure: string | null = null;
+  let refused = false;
   let answer: AgentDeviceResult = { state: "pending" };
   const refreshed: AgentCredential[] = [];
   const attempt = () => {
@@ -65,6 +66,7 @@ async function setup() {
     },
     async refresh(current) {
       attempt();
+      if (refused) return { state: "refused" };
       refreshed.push(current);
       return credential("refresh-secret-2", time + HOUR);
     },
@@ -131,6 +133,7 @@ async function setup() {
     saved: (id: string) => store.run((q) => readAgentCredentialSteps(q, secretsDir, id)),
     state: async (id: string) => JSON.parse((await store.run((q) => readAgentAuthSteps(q, id)))!),
     fail: (message: string | null) => (failure = message),
+    refuse: () => (refused = true),
     answer: (next: AgentDeviceResult) => (answer = next),
     turn: (value: boolean) => (on = value),
     advance: (ms: number) => (time += ms),
@@ -218,9 +221,14 @@ test("a plugin sign-in refreshes near expiry, and a refused refresh marks only i
     const other = await s.add("token-agent");
     expect((await s.send("PUT", `/${other}/token`, { token: "sample" })).status).toBe(200);
     s.advance(HOUR);
-    s.fail("refused leaked-token");
+    s.fail("unreachable leaked-token");
     await s.auth.tick();
-    expect(await s.state(id)).toMatchObject({ health: "auth-expired", failures: 1 });
+    expect(await s.state(id)).toMatchObject({ health: "ok", failures: 1 });
+    s.fail(null);
+    s.refuse();
+    s.advance(60_000);
+    await s.auth.tick();
+    expect(await s.state(id)).toMatchObject({ health: "auth-expired", failures: 2 });
     const accounts = (await s.send("GET")).body.accounts as { id: string; credential: unknown }[];
     expect(accounts.find((a) => a.id === id)?.credential).toBeNull();
     expect(accounts.find((a) => a.id === other)?.credential).not.toBeNull();

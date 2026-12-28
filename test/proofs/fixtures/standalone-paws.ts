@@ -131,16 +131,13 @@ export function machineEnv(root: string, home: string, path: string) {
   const enrollmentHost = "0.0.0.0";
   const ca = createRunnerCaFixture(join(root, "tls"), `DNS:localhost,IP:${enrollmentHost}`);
   const { keyPath, certPath } = ca.issue("server");
-  const [runnerPort, enrollmentPort] = freePorts(2);
+  const [enrollmentPort] = freePorts(1);
   return {
     ...localEnv(home),
     PATH: path,
     PAWS_EXECUTION: "remote",
-    PAWS_RUNNER_HOST: "127.0.0.1",
-    PAWS_RUNNER_PORT: String(runnerPort),
-    PAWS_RUNNER_URL: `https://localhost:${runnerPort}`,
-    PAWS_RUNNER_TLS_KEY_PATH: keyPath,
-    PAWS_RUNNER_TLS_CERT_PATH: certPath,
+    PAWS_TLS_KEY_PATH: keyPath,
+    PAWS_TLS_CERT_PATH: certPath,
     PAWS_RUNNER_CA_PATH: ca.caPath,
     PAWS_RUNNER_ENROLLMENT_HOST: enrollmentHost,
     PAWS_RUNNER_ENROLLMENT_PORT: String(enrollmentPort),

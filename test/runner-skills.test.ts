@@ -105,10 +105,9 @@ test("paired runner consumes snapshotted external skills without committing the 
     const spool = {
       root: join(root, "spool"),
       runnerUid: process.getuid!(),
-      agentGid: process.getgid!(),
     };
     mkdirSync(spool.root);
-    chmodSync(spool.root, 0o750);
+    chmodSync(spool.root, 0o700);
     publishRunnerJob(spool, job, { repositoryBundle, inputFiles: [...attachments, bundle] });
     const trace = join(root, "trace.json");
     const adapter = join(root, "adapter.ts");
@@ -133,7 +132,6 @@ process.exit(await child.exited);
       outputDirectory,
       workRoot,
       home,
-      resultsGid: process.getgid!(),
       launch: { command: process.execPath, args: [adapter] },
     });
     expect(result.run.stopReason).toBe("end_turn");

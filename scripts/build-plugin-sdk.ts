@@ -49,6 +49,7 @@ try {
   writeFileSync(api, text.replace(stages, "").replace(stageTools, ""));
   // Why: Only the declarations the public plugin API references belong in the standalone SDK.
   const coreTypes = [
+    "agent-lockfile",
     "brief",
     "code-host-error",
     "commit-identity",

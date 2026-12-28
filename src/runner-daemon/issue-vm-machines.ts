@@ -68,7 +68,7 @@ function machine(unit: string): IssueVmMachine | null {
 export async function reconcileIssueVms(
   units: IssueVmUnits,
   host: IssueVmHostView,
-  stage?: (id: string, token: string, packages?: string[]) => void,
+  stage?: (row: { id: string; token: string; packages?: string[]; agentsSha256?: string }) => void,
   disks?: Pick<IssueVmDisks, "clone" | "list" | "remove"> | null,
 ): Promise<IssueVmReconcile> {
   const known = host.vmHost ? host.vms : [];
@@ -167,7 +167,7 @@ export async function reconcileIssueVms(
         }
         if (result.disks && !result.disks.includes(row.id)) result.disks.push(row.id);
       }
-      if (row.token !== undefined) stage?.(row.id, row.token, row.packages);
+      if (row.token !== undefined) stage?.({ ...row, token: row.token });
       await units.start(started.unit);
     } catch (error) {
       journalCaught(error, "runner-daemon.reconcileIssueVms.start", null);
@@ -315,6 +315,10 @@ export const IssueVmHostViewSchema = z.discriminatedUnion("vmHost", [
         packages: z
           .array(z.string().regex(/^[a-z0-9][a-z0-9+.-]{0,99}$/))
           .max(100)
+          .optional(),
+        agentsSha256: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
           .optional(),
       }),
     ),

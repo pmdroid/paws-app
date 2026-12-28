@@ -21,7 +21,6 @@ import { holdForPolicyOutage } from "../src/loop/policy-outage";
 import { queueWaitingFor } from "../src/loop/queue-waiting-for";
 import { repositoryAnswer } from "../src/loop/repository-selection";
 import { itemRunnerVerdictsOutcomeSteps } from "../src/runner-placement";
-import { createAgentReadTokens } from "../src/runner-repository-access";
 import type { WorkspacePrincipal } from "../src/workspace";
 import { folderState, gitIn, ownersFolder } from "./local-folder";
 import { tempStore } from "./pglite";
@@ -238,19 +237,4 @@ test("a folder without usable settings is asked about by its name and its own br
   const shown = JSON.stringify([question, await listOutbox(db)]);
   expect(shown).not.toContain("/home/ada");
   expect(question?.body).not.toContain("local:");
-});
-
-test("an agent on a folder gets no GitHub token, and GitHub is not asked for one", async () => {
-  const asked: string[] = [];
-  const tokens = createAgentReadTokens({
-    tokenFor: async (repository) => {
-      asked.push(repository);
-      return { state: "refused", message: "not reachable" };
-    },
-    revoke: async () => {},
-  });
-  const work = { commandId: "command", itemId: "item", runId: "run", repository: FOLDER };
-  expect(await tokens.open(work)).toBe(false);
-  expect(asked).toEqual([]);
-  expect(await tokens.tokens("command")).toEqual([]);
 });

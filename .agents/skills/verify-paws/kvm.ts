@@ -202,11 +202,7 @@ export async function kvmMachine(
               connect(join(root, "openrouter.sock")),
             );
           }
-          const forwards = [
-            paws.controlPlaneUrl,
-            paws.runnerApiUrl,
-            ...(relay ? [relay.url] : []),
-          ].map((url) => {
+          const forwards = [paws.controlPlaneUrl, ...(relay ? [relay.url] : [])].map((url) => {
             const { hostname, port } = new URL(url);
             assert(["0.0.0.0", "localhost", "127.0.0.1"].includes(hostname) && Number(port) > 0);
             return "guestfwd=tcp:10.0.2.100:" + port + "-cmd:/usr/bin/nc 127.0.0.1 " + port;
