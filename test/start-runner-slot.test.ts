@@ -1,5 +1,4 @@
 import { attachTestWork, postedTexts, type TestIssue } from "./start-work";
-import { generateKeyPairSync } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";

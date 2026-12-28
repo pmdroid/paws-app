@@ -1,5 +1,4 @@
 import { fixtureRepositoryConfig, useFixtureAgents } from "./fixture-agents";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { useMemorySettings } from "../src/config";
 import { Orchestrator } from "../src/loop";
