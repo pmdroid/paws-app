@@ -5,16 +5,18 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { git } from "../src/acp";
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
 import { parseFindings } from "../src/loop";
 import { runnerAgentCredentials, type RunnerJob } from "../src/runner-execution";
+import { ROUTED_TURN_FOLDER } from "../src/runner-protocol";
 import { executeRunnerCommand } from "../src/runner-worker";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 import { waitFor } from "./wait-for";
@@ -293,9 +295,11 @@ test("a symlinked leftover run checkout is refused before checkout", async () =>
   expect(existsSync(join(root, `${FIRST}-trace.json`))).toBe(false);
 });
 
-function routedAccount(home: string, agent: "claude" | "codex") {
+function routedAccount(home: string, agent: "claude" | "codex" | "opencode") {
   const route = {
-    method: "openrouter",
+    provider: "acme",
+    protocol: agent === "claude" ? "anthropic-messages" : "openai-responses",
+    baseUrl: "https://acme.example/api",
     accountId: RUNNER_ACCOUNT.accountId,
     revision: 2,
     model: "example/one:free",
@@ -306,15 +310,20 @@ function routedAccount(home: string, agent: "claude" | "codex") {
   runnerAgentCredentials(home).write(account, agent, [
     {
       path: ".paws/api-key.json",
-      data: Buffer.from(JSON.stringify({ kind: "api_key", agent, key, route })).toString("base64"),
+      data: Buffer.from(
+        JSON.stringify({ kind: "api_key", agent, key, provider: route.provider }),
+      ).toString("base64"),
     },
   ]);
   return { account, route, key };
 }
 
-for (const agent of ["claude", "codex"] as const)
+const isKeyFolder = (path: string | Buffer) =>
+  basename(String(path)).startsWith(ROUTED_TURN_FOLDER);
+
+for (const agent of ["claude", "codex", "opencode"] as const)
   test(
-    "a managed " + agent + " implementation keeps its OpenRouter pin through checkout and ACP",
+    "a managed " + agent + " implementation keeps its provider route through checkout and ACP",
     async () => {
       const runner = await fixture(agent);
       const { account, route, key } = routedAccount(runner.home, agent);
@@ -324,7 +333,8 @@ for (const agent of ["claude", "codex"] as const)
         runner.run({ account, profile: { agent, model: route.model } }),
         {
           model: "native-alias",
-          models: ["native-alias"],
+          models: ["native-alias", `paws/${route.model}`],
+          sessionId: "routed",
           inspectRoute: true,
           steps: [
             {
@@ -339,30 +349,55 @@ for (const agent of ["claude", "codex"] as const)
         },
       );
       expect(result.run.stopReason, result.run.errorMessage).toBe("end_turn");
-      expect(result.run.identity).toMatchObject({ provider: "openrouter", model: route.model });
+      expect(result.run.identity).toMatchObject({ provider: "acme", model: route.model });
       expect(trace.route).toMatchObject({
         claude: agent === "claude",
         codex: agent === "codex",
         oauth: false,
       });
-      expect(trace.modelSelection).toBeUndefined();
+      if (agent === "opencode")
+        expect(trace.modelSelection).toMatchObject({ value: `paws/${route.model}` });
+      else expect(trace.modelSelection).toBeUndefined();
       const events = readFileSync(join(runner.output(FIRST), "events.jsonl"), "utf8");
       expect(events).toContain("prefix ");
       expect(JSON.stringify({ result, trace, events })).not.toContain(key);
+      expect(readdirSync(runner.home, { recursive: true }).filter(isKeyFolder)).toEqual([]);
+      if (agent !== "opencode") return;
+
+      // Why: The runner removes a key after each turn and gets it again for the next one.
+      routedAccount(runner.home, agent);
+      runner.output(SECOND);
+      const resumed = await runner.execute(
+        SECOND,
+        runner.run({
+          account,
+          profile: { agent, model: route.model },
+          resumeSessionId: "routed",
+        }),
+        {
+          models: [`paws/${route.model}`],
+          sessionId: "routed",
+          loadSession: true,
+          steps: [{ type: "end" }],
+        },
+      );
+      expect(resumed.result.run.stopReason, resumed.result.run.errorMessage).toBe("end_turn");
+      expect(resumed.trace.loaded).toMatchObject({ sessionId: "routed" });
+      expect(resumed.result.run.identity).toMatchObject({ provider: "acme", model: route.model });
     },
     20_000,
   );
 
 for (const [provider, amounts, expected] of [
   ["native", [0.18], 0.18],
-  ["openrouter", [0], 0],
-  ["openrouter", [0.18], undefined],
-  ["openrouter", [0, 0.18], undefined],
-  ["openrouter", [], undefined],
+  ["acme", [0], undefined],
+  ["acme", [0.18], undefined],
+  ["acme", [0, 0.18], undefined],
+  ["acme", [], undefined],
 ] as const)
   test(`Claude ${provider} session costs ${JSON.stringify(amounts)} yield ${expected ?? "unknown"} with token usage intact`, async () => {
     const runner = await fixture("claude");
-    const binding = provider === "openrouter" ? routedAccount(runner.home, "claude") : undefined;
+    const binding = provider === "acme" ? routedAccount(runner.home, "claude") : undefined;
     const command = binding
       ? runner.run({
           account: binding.account,

@@ -26,6 +26,8 @@ export const RunnerAgentCredentialFilesSchema = z
   .max(4);
 
 export const PROVIDER_ACCESS_FILE = ".paws/agent-credential.json";
+// Security: The folder of one OpenCode turn in the account's `.paws` holds a copy of the provider's key.
+export const ROUTED_TURN_FOLDER = "inference-";
 
 // Security: Keep plugin credentials out of the schema of the built-in agents.
 const ProviderFiles = z.tuple([

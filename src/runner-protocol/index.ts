@@ -268,8 +268,8 @@ export {
   sameProvider,
   type ProviderCapability,
   type ProviderLaunchRef,
-  OpenRouterRouteSchema,
-  type OpenRouterRoute,
+  InferenceRouteSchema,
+  type InferenceRoute,
   RunnerAccountSchema,
   runnerAccountAgentUnsupported,
   commandAgent,
@@ -283,6 +283,7 @@ export {
 export {
   RUNNER_AGENT_CREDENTIAL_FILES,
   PROVIDER_ACCESS_FILE,
+  ROUTED_TURN_FOLDER,
   providerAccess,
   providerAccessFiles,
   type ProviderAccessPolicy,

@@ -23,7 +23,16 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-const model = "example/pinned-v1.2:free";
+const model = "example/pinned-v1.2";
+const route = {
+  agent: "codex",
+  accountId: "account",
+  provider: "acme",
+  protocol: "openai-responses",
+  baseUrl: "https://acme.example/v1",
+  model,
+  revision: 1,
+} as const;
 function turn() {
   const root = mkdtempSync(join(tmpdir(), "paws-codex-route-"));
   roots.push(root);
@@ -35,7 +44,7 @@ function turn() {
     runDirectory: join(root, "run"),
     codexTurnHome: join(root, "overlay"),
     sourceEnv: { CODEX_HOME: source, OPENAI_API_KEY: "fixture-key" },
-    openRouterModel: model,
+    route,
   };
 }
 
@@ -52,7 +61,7 @@ test.each([false, true])(
       : undefined;
     const env = installed?.env ?? (await installCodexRunHome(input));
     const home = input.codexTurnHome;
-    expect(env).toEqual({ CODEX_HOME: home, MODEL_PROVIDER: "openrouter" });
+    expect(env).toEqual({ CODEX_HOME: home, MODEL_PROVIDER: "paws" });
     expect(readdirSync(home).sort()).toEqual(
       stop ? ["config.toml", "hooks.json"] : ["config.toml"],
     );
@@ -64,7 +73,7 @@ test.each([false, true])(
     expect(config).toMatchObject({
       model,
       review_model: model,
-      model_provider: "openrouter",
+      model_provider: "paws",
       agents: { default_subagent_model: model },
       memories: { extract_model: model, consolidation_model: model, generate_memories: false },
       features: {
@@ -76,9 +85,9 @@ test.each([false, true])(
       shell_environment_policy: { filters: { OPENAI_API_KEY: "exclude" } },
     });
     expect(config.model_providers).toEqual({
-      openrouter: {
-        name: "OpenRouter",
-        base_url: "https://openrouter.ai/api/v1",
+      paws: {
+        name: "acme",
+        base_url: "https://acme.example/v1",
         env_key: "OPENAI_API_KEY",
         wire_api: "responses",
       },
@@ -103,16 +112,21 @@ test.each([false, true])(
   },
 );
 
-test("Codex never reuses a home with a prior login or accepts a malformed pin", async () => {
+test("Codex never reuses a home with a prior login or accepts a malformed route", async () => {
   const input = turn();
   await expect(
     installCodexRunHome({ ...input, codexTurnHome: input.sourceEnv.CODEX_HOME }),
   ).rejects.toThrow();
-  for (const openRouterModel of [
-    "",
-    "vendor/model",
-    "vendor/../other:free",
-    "vendor/model:free\n[profile]",
-  ])
-    await expect(installCodexRunHome({ ...input, openRouterModel })).rejects.toThrow();
+  for (const change of [
+    { model: "" },
+    { model: "vendor/model\n[profile]" },
+    { baseUrl: "http://acme.example/v1" },
+    { baseUrl: "https://someone@acme.example/v1" },
+    { protocol: "openai-chat" },
+    { agent: "claude" },
+    { provider: "Acme" },
+  ] as const)
+    await expect(
+      installCodexRunHome({ ...input, route: { ...route, ...change } }),
+    ).rejects.toThrow();
 });

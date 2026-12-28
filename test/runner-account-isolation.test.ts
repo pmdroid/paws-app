@@ -328,12 +328,14 @@ test("a managed Codex key reaches only the account probes", async () => {
   expect(files.some((file) => file.includes(key))).toBe(false);
 });
 
-test("the runner binds a routed key to the signed account before installing it", () => {
+test("one saved key serves every model of its provider and nothing else", () => {
   const root = runnerHomeRoot("paws-routed-");
   const credentials = runnerAgentCredentials(root);
   const route = {
     accountId: a.accountId,
-    method: "openrouter",
+    provider: "acme",
+    protocol: "anthropic-messages",
+    baseUrl: "https://acme.example/api",
     revision: 2,
     agent: "claude",
     model: "example/one:free",
@@ -342,20 +344,16 @@ test("the runner binds a routed key to the signed account before installing it",
   const file = (saved?: unknown) => ({
     path: ".paws/api-key.json",
     data: Buffer.from(
-      JSON.stringify({ kind: "api_key", agent: "claude", key: "fixture", route: saved }),
+      JSON.stringify({ kind: "api_key", agent: "claude", key: "fixture", provider: saved }),
     ).toString("base64"),
   });
-  for (const other of [
-    undefined,
-    { ...route, revision: 1 },
-    { ...route, accountId: b.accountId },
-    { ...route, model: "example/two:free" },
-  ])
+  for (const other of [undefined, "other"])
     expect(() => credentials.write(account, "claude", [file(other)])).toThrow("unsafe");
-  expect(() => credentials.write(a, "claude", [file(route)])).toThrow("unsafe");
+  expect(() => credentials.write(a, "claude", [file("acme")])).toThrow("unsafe");
   expect(() => credentials.write(account, "claude", [])).toThrow("unsafe");
   expect(readdirSync(root)).toEqual([]);
-  credentials.write(account, "claude", [file(route)]);
+  for (const model of [route.model, "example/two:free"])
+    credentials.write({ ...a, route: { ...route, model } }, "claude", [file("acme")]);
   const home = openRunnerAccountHome(root, account, "claude");
-  expect(JSON.parse(readFileSync(join(home, ".paws/api-key.json"), "utf8")).route).toEqual(route);
+  expect(JSON.parse(readFileSync(join(home, ".paws/api-key.json"), "utf8")).provider).toBe("acme");
 });

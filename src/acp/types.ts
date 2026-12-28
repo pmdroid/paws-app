@@ -1,6 +1,6 @@
 import type { AccountRedaction } from "./account-redaction";
 import type { GitCommitIdentity, GitCommitPolicy, HookEvent, WorkspaceHook } from "../core";
-import type { OpenRouterRoute, RunnerCommand, RunnerResult } from "../runner-protocol";
+import type { InferenceRoute, RunnerCommand, RunnerResult } from "../runner-protocol";
 import type { AgentInputFile } from "./input-files";
 import type { AgentProfile } from "../config";
 import type {
@@ -96,7 +96,7 @@ export type AcpEventListener = (event: AcpEvent, origin?: AcpEventOrigin) => voi
 export type AgentIdentity = { session: string; model: string; provider: string };
 
 export interface RunAgentOptions {
-  route?: OpenRouterRoute;
+  route?: InferenceRoute;
   openCodeHome?: string;
   turnRecoveries?: number | undefined;
   beforeRecovery?: () => Promise<void>;

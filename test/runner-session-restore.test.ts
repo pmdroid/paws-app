@@ -439,7 +439,7 @@ async function openCodeHome() {
 set -eu
 test "$1" = session && test "$3" = --standalone || exit 2
 case "$2" in
-  export) test -z "\${OPENROUTER_API_KEY:-}" || exit 2; cat "$HOME/$4";;
+  export) test -z "\${PAWS_INFERENCE_API_KEY:-}" || exit 2; cat "$HOME/$4";;
   delete) rm "$HOME/$4" "$HOME/child";;
   import)
     test "$4" = --directory && test -d "$5" || exit 2

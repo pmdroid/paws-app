@@ -1,7 +1,7 @@
 import { checkRoutedWorkspace, routedBaseEnv } from "./routed-turn";
 import { AccountRedaction, accountChunks } from "./account-redaction";
 import { journal, journalCaught } from "../journal";
-import { appendFile, lstat, mkdir } from "node:fs/promises";
+import { appendFile, lstat, mkdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -37,8 +37,14 @@ import { startAskTeamBridge, type AskTeamBridge, type AskTeamHook } from "./ask-
 import { installCloseoutStopHook, installCodexRunHome } from "./closeout-hook";
 import { watchHookFailures } from "./workspace-hooks";
 import { AUTH_REQUIRED_MESSAGE, isAuthRequired, summarizeAuth } from "./auth";
-import { sessionModel, selectSessionProfile, providerFor, standardWindowNotice } from "./model";
-import { accountSecretValues, accountAgentEnv, minimalAgentEnv, openCodeModelEnv } from "./env";
+import {
+  openCodeModel,
+  sessionModel,
+  selectSessionProfile,
+  providerFor,
+  standardWindowNotice,
+} from "./model";
+import { accountSecretValues, accountAgentEnv, minimalAgentEnv, openCodeRouteEnv } from "./env";
 import { TerminalRegistry, readGuarded, writeGuarded } from "./host-tools";
 import { decidePermission, decideReadOnlyPermission, type GuardContext } from "./permissions";
 import { captureStderr, killTree, spawnAgent, stopChild, waitForExit } from "./process";
@@ -128,13 +134,12 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       !sourceEnv.HOME ||
       route.agent !== profile.agent ||
       route.model !== profile.model ||
-      options.resume ||
       options.requireProviderSession ||
-      options.workspaceHooks?.length ||
-      options.role === "reviewer"
+      (route.agent !== "opencode" &&
+        (options.resume || options.workspaceHooks?.length || options.role === "reviewer"))
     )
-      throw new Error("Incompatible OpenRouter turn.");
-    checkRoutedWorkspace(route.agent, options.worktreePath);
+      throw new Error("This turn can't use a provider key.");
+    if (route.agent !== "opencode") checkRoutedWorkspace(route.agent, options.worktreePath);
   }
   const commitPolicy = !options.readOnly && !options.prepareOnly ? options.commitPolicy : undefined;
   const commitBase = commitPolicy
@@ -181,7 +186,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           socketPath,
           sourceEnv,
           codexNetworkAccess,
-          openRouterModel: route?.model,
+          route,
           closeoutStopLimits: options.closeoutStopLimits,
           ...(options.workspaceHooks ? { workspaceHooks: options.workspaceHooks } : {}),
           ...(options.agentSkills && (profile.agent === "claude" || profile.agent === "codex")
@@ -198,7 +203,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           sourceEnv,
           codexSkills: options.agentSkills?.codex,
           codexNetworkAccess,
-          openRouterModel: route?.model,
+          route,
         })
       : undefined;
   const sessionMeta =
@@ -214,11 +219,17 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   const redaction = options.accountRedaction ?? new AccountRedaction();
   redaction.remember(accountSecretValues(accountEnv));
   redaction.remember(Object.values(options.agentSecretEnv ?? {}));
+  const openCodeRoute =
+    route?.agent === "opencode"
+      ? await openCodeRouteEnv(route, accountEnv, {
+          parent: options.openCodeHome ?? join(sourceEnv.HOME!, ".paws"),
+          worktree: options.worktreePath,
+        })
+      : undefined;
   const agentEnv = {
     ...baseEnv,
     ...options.agentSecretEnv,
-    ...accountEnv,
-    ...openCodeModelEnv(profile.agent, profile.model),
+    ...(profile.agent === "opencode" ? openCodeRoute?.env : accountEnv),
     ...(options.openCodeHome && profile.agent === "opencode"
       ? { OPENCODE_DB: join(options.openCodeHome, ".local/share/opencode/opencode.db") }
       : {}),
@@ -228,23 +239,44 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     ...codexRunHome,
     ...(profile.agent === "codex" ? { INITIAL_AGENT_MODE: "workspace-write" } : {}),
   };
-  const sandboxed = options.sandbox
-    ? sandboxedLaunch({
-        agent: profile.agent,
-        ...(options.openCodeHome ? { openCodeHome: options.openCodeHome } : {}),
-        ...(options.codexTurnHome ? { codexTurnHome: options.codexTurnHome } : {}),
-        command: adapter.command,
-        args: adapter.args,
-        env: agentEnv,
-        cwd: options.worktreePath,
-        scratch: directory,
-        home,
-        ...(options.sandbox.writable ? { writable: options.sandbox.writable } : {}),
-      })
-    : undefined;
-  const child = sandboxed
-    ? spawnAgent(sandboxed.command, sandboxed.args, sandboxed.env)
-    : spawnAgent(adapter.command, adapter.args, agentEnv, {});
+  const dropRouteKey = async () => {
+    if (!openCodeRoute) return;
+    try {
+      await rm(join(openCodeRoute.folder, "key"), { force: true });
+      await rm(openCodeRoute.folder, { recursive: true, force: true });
+    } catch (error) {
+      // Why: The runner removes what is left of this folder, and the turn's result must not get lost.
+      journalCaught(error, "acp.run.dropRouteKey", null);
+    }
+  };
+  const launch = () => {
+    const sandboxed = options.sandbox
+      ? sandboxedLaunch({
+          agent: profile.agent,
+          ...(options.openCodeHome ? { openCodeHome: options.openCodeHome } : {}),
+          ...(options.codexTurnHome ? { codexTurnHome: options.codexTurnHome } : {}),
+          command: adapter.command,
+          args: adapter.args,
+          env: agentEnv,
+          cwd: options.worktreePath,
+          scratch: directory,
+          home,
+          ...(options.sandbox.writable ? { writable: options.sandbox.writable } : {}),
+        })
+      : undefined;
+    const child = sandboxed
+      ? spawnAgent(sandboxed.command, sandboxed.args, sandboxed.env)
+      : spawnAgent(adapter.command, adapter.args, agentEnv, {});
+    return { sandboxed, child };
+  };
+  let launched: ReturnType<typeof launch>;
+  try {
+    launched = launch();
+  } catch (error) {
+    await dropRouteKey();
+    throw error;
+  }
+  const { sandboxed, child } = launched;
   if (options.onAgentProcessState) {
     options.onAgentProcessState("running");
     child.once("exit", () => options.onAgentProcessState?.("exited"));
@@ -354,7 +386,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       if (update.sessionUpdate === "config_option_update") {
         const model = sessionModel({ configOptions: update.configOptions }).model;
         if (
-          (observedModel || route) &&
+          (observedModel || (route && !openCodeRoute)) &&
           update.configOptions.some(
             (option) => option.category === "model" || option.id === "model",
           ) &&
@@ -584,7 +616,12 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
             "the session model",
             phaseSignal,
           );
-          observedModel = route ? sessionModel(opened).model : model.model;
+          observedModel =
+            route?.agent === "opencode"
+              ? openCodeModel(route)
+              : route
+                ? sessionModel(opened).model
+                : model.model;
         } catch (error) {
           if (isAuthRequired(error)) {
             await emit({ type: "error", message: AUTH_REQUIRED_MESSAGE });
@@ -603,7 +640,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           ? {
               session: sessionId,
               model: model.model,
-              provider: route?.method ?? providerFor(profile.agent),
+              provider: route?.provider ?? providerFor(profile.agent),
             }
           : undefined;
         await emit({
@@ -708,6 +745,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     const exitSignal = child.signalCode;
     result.agentExited = await stopChild(child, graceMs);
     if (sandboxed) result.agentExited = await sandboxed.cleanup(undefined, result.agentExited);
+    await dropRouteKey();
     stopWatchingHooks?.();
     result.pid = child.pid;
     result.transcriptPath = transcript;

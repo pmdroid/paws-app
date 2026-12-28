@@ -34,7 +34,7 @@ import {
   requireRunnerAgent,
   type RunnerResult,
   type RunnerPluginAgentTarget,
-  type OpenRouterRoute,
+  type InferenceRoute,
 } from "../runner-protocol";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
 import {
@@ -1057,18 +1057,15 @@ function resumedSession(directory: string): string | undefined {
 export function reviewCommandEnv(
   agent: "claude" | "codex",
   env: NodeJS.ProcessEnv,
-  route?: OpenRouterRoute,
+  route?: InferenceRoute,
 ): NodeJS.ProcessEnv {
-  if (
-    route &&
-    (!env.HOME || agent !== "codex" || !env.CODEX_HOME || env.MODEL_PROVIDER !== "openrouter")
-  )
-    throw new Error("OpenRouter review requires an isolated Codex account");
+  if (route && (!env.HOME || agent !== "codex" || !env.CODEX_HOME || env.MODEL_PROVIDER !== "paws"))
+    throw new Error("A review with a provider key requires an isolated Codex account");
   return env.HOME ? { ...env, ...accountAgentEnv(agent, env.HOME, route) } : env;
 }
 
 async function reviewCommandTurn(input: {
-  route?: OpenRouterRoute;
+  route?: InferenceRoute;
   redaction: AccountRedaction;
   agent: "claude" | "codex";
   model: string;
@@ -1086,8 +1083,21 @@ async function reviewCommandTurn(input: {
   onCost: (cost: NonNullable<NonNullable<RunnerResult["usage"]>["cost"]>) => void;
 }): Promise<RunAgentResult> {
   let env: NodeJS.ProcessEnv;
+  const notStarted = (error: unknown, errorMessage: string, authRequired: boolean) => {
+    journalCaught(error, "runner-worker.reviewCommandTurn.token", null);
+    return {
+      ...({ role: "reviewer", stopReason: "error", errorMessage, authRequired } as const),
+      ...{ timedOut: false, cancelled: false, agentExited: true },
+    };
+  };
+  if (input.route)
+    try {
+      checkRoutedWorkspace(input.agent, input.worktree);
+    } catch (error) {
+      // Why: The repository's own settings stop this review, and the key is fine.
+      return notStarted(error, (error as Error).message, false);
+    }
   try {
-    if (input.route) checkRoutedWorkspace(input.agent, input.worktree);
     env = reviewCommandEnv(input.agent, input.env, input.route);
     input.redaction.remember([
       env.CLAUDE_CODE_OAUTH_TOKEN ?? "",
@@ -1095,16 +1105,8 @@ async function reviewCommandTurn(input: {
       env.OPENAI_API_KEY ?? "",
     ]);
   } catch (error) {
-    journalCaught(error, "runner-worker.reviewCommandTurn.token", null);
-    return {
-      role: "reviewer",
-      stopReason: "error",
-      errorMessage: error instanceof Error ? error.message : "The agent sign-in is unreadable",
-      timedOut: false,
-      cancelled: false,
-      authRequired: true,
-      agentExited: true,
-    };
+    const message = error instanceof Error ? error.message : "The agent sign-in is unreadable";
+    return notStarted(error, message, true);
   }
   const outcome = await runReviewCommand(
     createReviewCommandRunner({
@@ -1133,7 +1135,7 @@ async function reviewCommandTurn(input: {
   const ended = {
     role: "reviewer" as const,
     identity: input.route
-      ? { ...outcome.producer, provider: input.route.method, model: input.route.model }
+      ? { ...outcome.producer, provider: input.route.provider, model: input.route.model }
       : outcome.producer,
     ...(outcome.usage?.tokens ? { usage: outcome.usage.tokens } : {}),
     ...(outcome.producer.session ? { sessionId: outcome.producer.session } : {}),
@@ -1275,8 +1277,12 @@ export async function executeRunnerCommand(
   }
   const binding = executionAccount(command);
   const route = binding?.account.route;
-  if (route && (!job.managedSignIn || options.resume || options.preserveStalled))
-    throw new Error("OpenRouter requires a fresh managed credential");
+  if (
+    route &&
+    (!job.managedSignIn ||
+      (route.agent !== "opencode" && (options.resume || options.preserveStalled)))
+  )
+    throw new Error("A provider key requires a fresh managed credential");
   if (!binding && !checks) return refuseSignIn(options, job.executionId, command);
   if (
     binding &&
@@ -1968,7 +1974,7 @@ export async function executeRunnerCommand(
           runDirectory: runTemp,
           sourceEnv: agentEnv,
           codexTurnHome: codexTurn.directory,
-          openRouterModel: route?.model,
+          route,
         }),
       );
     const codeHostSocket =
@@ -2320,8 +2326,8 @@ export async function executeRunnerCommand(
             if (limits.length) agentLimits = limits;
             tokens = Math.max(tokens, event.update.used ?? 0);
             const cost = event.update.cost;
-            if (cost != null)
-              sessionCost = route?.agent === "claude" && cost.amount > 0 ? undefined : cost;
+            // Why: An agent only knows its own maker's prices, not what this provider charges.
+            if (cost != null && !route) sessionCost = cost;
           }
           emit({ type: "acp", event: compactAcpEvent(event) });
           waits.observe(event);
@@ -2503,7 +2509,8 @@ export async function executeRunnerCommand(
     const launch = options.runAgent ?? runAgent;
     const checkedLaunch = async (input: RunAgentOptions) => {
       if (!codexTurn) return launch(input);
-      if (route) checkRoutedWorkspace(route.agent, input.worktreePath);
+      if (route && route.agent !== "opencode")
+        checkRoutedWorkspace(route.agent, input.worktreePath);
       exitPending = true;
       const result = await launch(input);
       if (!result.agentExited) throw codexFailure;

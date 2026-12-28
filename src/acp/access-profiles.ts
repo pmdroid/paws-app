@@ -7,7 +7,7 @@ const profiles = {
   claude: {
     args: [],
     keyVariable: "ANTHROPIC_API_KEY",
-    openRouterKeyVariable: "ANTHROPIC_AUTH_TOKEN",
+    routeKeyVariable: "ANTHROPIC_AUTH_TOKEN",
     oauthVariable: "CLAUDE_CODE_OAUTH_TOKEN",
     credentials: [".claude/.credentials.json"],
     folders: [".claude"],
@@ -23,7 +23,7 @@ const profiles = {
   },
   opencode: {
     args: OPENCODE_AGENT_ARGS,
-    keyVariable: "OPENROUTER_API_KEY",
+    keyVariable: "PAWS_INFERENCE_API_KEY",
     oauthVariable: null,
     credentials: [
       ".paws/opencode-credential.json",
@@ -42,7 +42,7 @@ export type AgentCredentialPath = Profiles[keyof Profiles]["credentials"][number
 export const ACCOUNT_SECRET_VARIABLES = [
   ...Object.values(profiles).map((profile) => profile.keyVariable),
   profiles.claude.oauthVariable,
-  profiles.claude.openRouterKeyVariable,
+  profiles.claude.routeKeyVariable,
 ];
 
 export function agentAccessProfile(agent: string): Profiles[keyof Profiles] | undefined {

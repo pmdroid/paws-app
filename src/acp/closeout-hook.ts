@@ -17,7 +17,7 @@ import {
 import { join, resolve } from "node:path";
 import { parse, stringify, type TomlTable } from "smol-toml";
 import type { WorkspaceHook } from "../core";
-import { OpenRouterRouteSchema } from "../runner-protocol";
+import { InferenceRouteSchema, type InferenceRoute } from "../runner-protocol";
 import type { RunAgentOptions } from "./types";
 import {
   codexHookTrust,
@@ -263,7 +263,7 @@ export async function installCloseoutStopHook(input: {
   skillRoot?: string;
   codexSkills?: string;
   codexTurnHome?: string;
-  openRouterModel?: string;
+  route?: InferenceRoute;
   codexNetworkAccess?: boolean;
   closeoutStopLimits?: RunAgentOptions["closeoutStopLimits"];
   waitMs?: number;
@@ -298,14 +298,13 @@ export async function installCloseoutStopHook(input: {
         scriptPath,
         workspace,
         input.closeoutStopLimits,
-        !!input.openRouterModel,
+        !!input.route,
       ),
     };
   }
-  const command =
-    input.openRouterModel === undefined
-      ? closeoutStopCommand(bunPath, scriptPath)
-      : `unset OPENAI_API_KEY && exec ${shellQuote(bunPath)} --no-env-file ${shellQuote(scriptPath)}`;
+  const command = !input.route
+    ? closeoutStopCommand(bunPath, scriptPath)
+    : `unset OPENAI_API_KEY && exec ${shellQuote(bunPath)} --no-env-file ${shellQuote(scriptPath)}`;
   const document = codexHooksDocument(command, workspace);
   return { scriptPath, env: await installCodexRunHome(input, document) };
 }
@@ -375,17 +374,20 @@ function codexSourceHome(env: NodeJS.ProcessEnv): string | undefined {
   return undefined;
 }
 
-function openRouterConfig(model: string) {
-  if (!OpenRouterRouteSchema.shape.model.safeParse(model).success)
-    throw new Error("Invalid OpenRouter model");
+// Why: Codex keeps names such as `openai` for itself, so every provider goes by `paws` here.
+const CODEX_ROUTE = "paws";
+
+function codexRouteConfig(route: InferenceRoute) {
+  const { agent, baseUrl, model, provider } = InferenceRouteSchema.parse(route);
+  if (agent !== "codex") throw new Error("This route is for another agent.");
   return stringify({
     model,
     review_model: model,
-    model_provider: "openrouter",
+    model_provider: CODEX_ROUTE,
     model_providers: {
-      openrouter: {
-        name: "OpenRouter",
-        base_url: "https://openrouter.ai/api/v1",
+      [CODEX_ROUTE]: {
+        name: provider,
+        base_url: baseUrl,
         env_key: "OPENAI_API_KEY",
         wire_api: "responses",
       },
@@ -409,7 +411,7 @@ export async function installCodexRunHome(
     codexSkills?: string;
     codexTurnHome?: string;
     codexNetworkAccess?: boolean;
-    openRouterModel?: string;
+    route?: InferenceRoute;
   },
   document?: { hooks: AgentHooks },
 ): Promise<Record<string, string>> {
@@ -417,11 +419,11 @@ export async function installCodexRunHome(
   const overlay = input.codexTurnHome ?? join(input.runDirectory, "codex-home");
   let config: string;
   const env: Record<string, string> = { CODEX_HOME: overlay };
-  if (input.openRouterModel !== undefined) {
-    config = openRouterConfig(input.openRouterModel);
+  if (input.route) {
+    config = codexRouteConfig(input.route);
     await mkdir(overlay, { mode: 0o700 });
     if (input.codexSkills) await linkCodexSkills(undefined, overlay, input.codexSkills);
-    env.MODEL_PROVIDER = "openrouter";
+    env.MODEL_PROVIDER = CODEX_ROUTE;
   } else {
     config =
       (await linkCodexHome(

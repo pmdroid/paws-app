@@ -14,7 +14,7 @@ export function checkRoutedWorkspace(agent: "claude" | "codex", worktree: string
           .concat(join(worktree, ".mcp.json"))
       : ["config.toml", "hooks.json", "agents"].map((name) => join(folder, name));
   if (files.some((file) => lstatSync(file, { throwIfNoEntry: false })))
-    throw new Error("Repository agent settings are unavailable for an OpenRouter turn.");
+    throw new Error("Repository agent settings are unavailable for a turn with a provider key.");
 }
 
 export function routedBaseEnv(source: NodeJS.ProcessEnv) {

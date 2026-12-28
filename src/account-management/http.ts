@@ -32,7 +32,7 @@ import {
   writeAgentCredentialSteps,
 } from "../credentials";
 import {
-  OpenRouterRouteSchema,
+  InferenceRouteSchema,
   legacyAgent,
   RunnerAgentIdSchema,
   type RunnerAgentSignIn,
@@ -68,7 +68,7 @@ const Order = z.strictObject({ agent: Agent, ids: z.array(z.string().min(1).max(
 const ExtraUsage = z.strictObject({ extraUsage: z.boolean() });
 const Enabled = z.strictObject({ enabled: z.boolean() });
 
-const ModelPin = OpenRouterRouteSchema.shape.model;
+const ModelPin = InferenceRouteSchema.shape.model;
 const Revision = z.int().nonnegative();
 const OwnerKey = z.union([
   PastedKey.extend({

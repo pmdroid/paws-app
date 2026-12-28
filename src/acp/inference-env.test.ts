@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { OpenRouterRoute } from "../runner-protocol";
+import type { InferenceRoute } from "../runner-protocol";
 import { accountAgentEnv, accountSecretValues, minimalAgentEnv } from "./env";
 
 const roots: string[] = [];
@@ -10,12 +10,14 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-const route: OpenRouterRoute = {
+const route: InferenceRoute = {
   agent: "claude",
   accountId: "account-a",
   revision: 4,
   model: "example/one:free",
-  method: "openrouter",
+  provider: "acme",
+  protocol: "anthropic-messages",
+  baseUrl: "https://acme.example/api",
 };
 const key = "synthetic-owner-key";
 
@@ -35,12 +37,12 @@ function account(credential?: Record<string, unknown>) {
 }
 
 test("a matching Claude route pins every model and exposes only its gateway bearer", () => {
-  const home = account({ kind: "api_key", agent: route.agent, key, route });
+  const home = account({ kind: "api_key", agent: route.agent, key, provider: route.provider });
   const env = accountAgentEnv(route.agent, home, route);
   expect(env).toEqual({
     ANTHROPIC_AUTH_TOKEN: key,
     ANTHROPIC_API_KEY: "",
-    ANTHROPIC_BASE_URL: "https://openrouter.ai/api",
+    ANTHROPIC_BASE_URL: route.baseUrl,
     ANTHROPIC_MODEL: route.model,
     ANTHROPIC_DEFAULT_MODEL: route.model,
     ANTHROPIC_DEFAULT_FABLE_MODEL: route.model,
@@ -59,27 +61,21 @@ test("a matching Claude route pins every model and exposes only its gateway bear
 test.each(["claude", "codex"] as const)(
   "%s refuses native fallback and changed route identity",
   (agent) => {
-    const expected = { ...route, agent };
-    const saved = { kind: "api_key", agent, key, route: expected };
+    const expected = {
+      ...route,
+      agent,
+      protocol: agent === "claude" ? "anthropic-messages" : "openai-responses",
+    } as const;
+    const saved = { kind: "api_key", agent, key, provider: expected.provider };
     const home = account(saved);
     if (agent === "codex")
       expect(accountAgentEnv(agent, home, expected)).toEqual({ OPENAI_API_KEY: key });
     expect(() => accountAgentEnv(agent, home)).toThrow("is unreadable");
     expect(() => accountAgentEnv("opencode", home, expected)).toThrow("is unreadable");
-    for (const mismatch of [
-      { accountId: "account-b" },
-      { agent: agent === "claude" ? "codex" : "claude" },
-      { revision: 3 },
-      { model: "example/two:free" },
-      { method: "api-key" },
-      { baseUrl: "https://example.invalid" },
-    ]) {
-      const changed = account({ ...saved, route: { ...expected, ...mismatch } });
-      expect(() => accountAgentEnv(agent, changed, expected)).toThrow("is unreadable");
-    }
     for (const invalid of [
       undefined,
-      { ...saved, route: undefined },
+      { ...saved, provider: undefined },
+      { ...saved, provider: "other" },
       { ...saved, key: "" },
       { ...saved, kind: "other" },
       { ...saved, agent: "other" },
@@ -87,9 +83,17 @@ test.each(["claude", "codex"] as const)(
       const other = account(invalid);
       expect(() => accountAgentEnv(agent, other, expected)).toThrow("is unreadable");
     }
-    const paid = { ...expected, model: "example/paid" };
-    const wrong = account({ ...saved, route: paid });
-    expect(() => accountAgentEnv(agent, wrong, paid)).toThrow("is unreadable");
+    for (const change of [
+      { baseUrl: "http://acme.example/api" },
+      { baseUrl: "https://someone@acme.example/api" },
+      { baseUrl: "https://acme.example/api?to=other" },
+      { protocol: "openai-chat" },
+      { model: "" },
+    ] as const) {
+      expect(() => accountAgentEnv(agent, home, { ...expected, ...change })).toThrow(
+        "is unreadable",
+      );
+    }
   },
 );
 
@@ -99,7 +103,7 @@ test("account redaction keeps all native credential variables", () => {
       ANTHROPIC_API_KEY: "native",
       CLAUDE_CODE_OAUTH_TOKEN: "oauth",
       OPENAI_API_KEY: "codex",
-      OPENROUTER_API_KEY: "opencode",
+      PAWS_INFERENCE_API_KEY: "opencode",
     }).sort(),
   ).toEqual(["codex", "native", "oauth", "opencode"]);
 });

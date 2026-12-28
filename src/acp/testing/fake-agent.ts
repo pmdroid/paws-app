@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { journalCaught } from "../../journal";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { askProvider } from "./fake-inference";
 import { createInterface } from "node:readline";
 import {
   existsSync,
@@ -48,7 +49,7 @@ const state: FakeResult = {
     ...(process.env.GH_CONFIG_DIR ? { ghConfig: ghConfig(process.env.GH_CONFIG_DIR) } : {}),
     sshAuthSock: present("SSH_AUTH_SOCK"),
     aws: Object.keys(process.env).some((key) => key.startsWith("AWS_") && present(key)),
-    ...(present("OPENROUTER_API_KEY") ? { openRouterApiKey: process.env.OPENROUTER_API_KEY } : {}),
+    names: Object.keys(process.env).sort(),
     ...(present("OPENCODE_CONFIG_CONTENT")
       ? { openCodeConfig: process.env.OPENCODE_CONFIG_CONTENT }
       : {}),
@@ -450,6 +451,11 @@ async function runSteps(steps: FakeStep[], prompt: number | string | null): Prom
           error: error instanceof Error ? error.message : String(error),
         });
       }
+      persist();
+      continue;
+    }
+    if (step.type === "inference") {
+      state.inference = await askProvider();
       persist();
       continue;
     }
