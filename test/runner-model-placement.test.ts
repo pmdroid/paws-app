@@ -53,50 +53,51 @@ const request = {
   purpose: "work" as const,
 };
 
-test("reviewer and implementer turns refuse an unoffered Codex model", async () => {
-  const { db, pair, queue } = await fixture();
-  const runnerId = await pair("runner", 2, null);
-  await signInFixtureRunner(db, runnerId, "codex");
-  await offerFixtureModels(db, runnerId, "codex", ["gpt-6.1-sol"]);
-  await queue("item");
-  const placement = createRunnerPlacement({ store: db, now: () => NOW });
-  for (const role of ["reviewer", "implementer"] as const) {
-    const rejections: unknown[] = [];
-    expect(
-      await placement.candidates({
-        ...request,
-        role,
-        profile: { agent: "codex", model: MODEL },
-        onRejected: (refusal) => void rejections.push(refusal),
-      }),
-    ).toEqual([]);
-    expect(rejections).toContainEqual({
-      runnerId,
+test.each([
+  ["claude", "fable", "sonnet"],
+  ["codex", MODEL, "gpt-6.1-sol"],
+] as const)(
+  "%s placement rejects an unavailable model and refreshes after an agent update",
+  async (agent, model, alternative) => {
+    const { db, pair, queue } = await fixture();
+    const runnerId = await pair("runner", 2, null);
+    if (agent === "codex") await signInFixtureRunner(db, runnerId, agent);
+    await queue("item");
+    const placement = createRunnerPlacement({ store: db, now: () => NOW });
+    const report = (version: string) =>
+      db.run((q) =>
+        recordRunnerAgentsSteps(q, runnerId, [{ agent, status: "current", version }], NOW),
+      );
+    const check = async (refusal?: object) => {
+      for (const role of ["reviewer", "implementer"] as const) {
+        const rejections: unknown[] = [];
+        const candidates = await placement.candidates({
+          ...request,
+          role,
+          profile: { agent, model },
+          onRejected: (reason) => void rejections.push(reason),
+        });
+        expect(candidates.map((r) => r.id)).toEqual(refusal ? [] : [runnerId]);
+        expect(rejections).toEqual(
+          refusal ? [expect.objectContaining({ runnerId, ...refusal })] : [],
+        );
+      }
+    };
+    await offerFixtureModels(db, runnerId, agent, [alternative]);
+    await check({
       code: "model_not_offered",
-      detail: `codex doesn't offer ${MODEL}`,
-      models: ["gpt-6.1-sol"],
+      detail: `${agent} doesn't offer ${model}`,
+      models: [alternative],
     });
-  }
-  const report = (version: string) =>
-    db.run((q) =>
-      recordRunnerAgentsSteps(q, runnerId, [{ agent: "codex", status: "current", version }], NOW),
-    );
-  await report("2.1.1");
-  await offerFixtureModels(db, runnerId, "codex", [MODEL]);
-  const reasons: string[] = [];
-  const reviewer = {
-    ...request,
-    role: "reviewer",
-    profile: { agent: "codex", model: MODEL },
-    onRejected: ({ detail }: { detail: string }) => void reasons.push(detail),
-  } as const;
-  expect(await placement.candidates(reviewer)).toHaveLength(1);
-  await report("2.13.0");
-  expect(await placement.candidates(reviewer)).toEqual([]);
-  expect(reasons).toEqual(["codex models are not probed yet on this runner"]);
-  await offerFixtureModels(db, runnerId, "codex", [MODEL]);
-  expect(await placement.candidates(reviewer)).toHaveLength(1);
-});
+    await report("2.1.1");
+    await offerFixtureModels(db, runnerId, agent, [model]);
+    await check();
+    await report("2.13.0");
+    await check({ detail: `${agent} models are not probed yet on this runner` });
+    await offerFixtureModels(db, runnerId, agent, [model]);
+    await check();
+  },
+);
 
 test("a catalog probed under an older version counts as not probed", async () => {
   const { db, pair, queue } = await fixture();
