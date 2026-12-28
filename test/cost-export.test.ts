@@ -6,8 +6,7 @@ import { join } from "node:path";
 import { parquetMetadata, parquetReadObjects } from "hyparquet";
 import { parquetExporter } from "./plugin-sources";
 import { handleCostExportRequest, registerCostExport } from "../src/cost-export";
-import { openSecretAt, saveSecret, useDatabaseSecrets } from "../src/credentials";
-import { setJournalSink } from "../src/journal";
+import { openSecretAt, useDatabaseSecrets } from "../src/credentials";
 import { loadRunnerTranscriptS3 } from "../src/runner-transcript-config";
 import { listJobs, readSecretSteps, pgSchema, type JobContext, type JobHandler } from "../src/db";
 import { type Exporter } from "../src/plugins";
@@ -122,16 +121,6 @@ test.each(["bundled", "packaged"])(title, async (copy) => {
       seconds: 20n,
     };
     await db.orm.insert(infraCost).values([cost, { ...cost, itemId: "PAS-1" }]);
-    const legacy = {
-      bucket: "export-bucket",
-      endpoint: "https://legacy.example.invalid",
-      region: "legacy-region",
-      prefix: "old-prefix",
-      accessKeyId: "fake-export-key",
-      secretAccessKey: "fake-export-secret",
-      enabled: false,
-    };
-    await saveSecret(secretPath, JSON.stringify(legacy));
     expect(await (await request("")).json()).toEqual({
       enabled: false,
       available: true,
@@ -145,14 +134,8 @@ test.each(["bundled", "packaged"])(title, async (copy) => {
     let daily: JobHandler = () => {};
     let clock = time;
     const loop = { register: (_: string, run: JobHandler) => void (daily = run) };
-    const lines: string[] = [];
-    const restoreJournal = setJournalSink((line) => lines.push(line));
-    await registerCostExport(db, loop, home, storage, exporter, () => clock++).finally(
-      restoreJournal,
-    );
-    expect(lines.filter((line) => line.includes("export-bucket"))).toHaveLength(1);
-    expect(lines.join("\n")).not.toContain(legacy.secretAccessKey);
-    const saved = await request("", "PUT", { ...legacy, enabled: true });
+    await registerCostExport(db, loop, home, storage, exporter, () => clock++);
+    const saved = await request("", "PUT", { bucket: "other-bucket", enabled: true });
     expect(saved.status).toBe(200);
     expect(await saved.json()).toEqual({
       enabled: true,

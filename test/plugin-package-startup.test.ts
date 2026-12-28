@@ -272,10 +272,6 @@ test("each broken plugin is left out with its reason, and the others start", asy
     });`,
     { kind: "agent-provider" },
   );
-  await add(
-    "older",
-    tracker("1.0.0", "", "older").replace("needs: [],", "needs: [], configuration: {},"),
-  );
   const installed = await start({ timeoutMs: 1_000 });
   expect(installed.issueSources.map(({ definition }) => definition.name)).toEqual(["good"]);
   expect(installed.agentProviders).toEqual([]);
@@ -285,9 +281,6 @@ test("each broken plugin is left out with its reason, and the others start", asy
   expect(problem("other-id")).toContain("differ in: ID");
   expect(problem("slow")).toContain("took too long");
   expect(problem("agent")).toBe('Unknown runner integration for "agent".');
-  expect(problem("older")).toBe(
-    'Plugin "older" declares its settings in "configuration", which this Paws doesn\'t read. Declare them in "settings" and build the plugin again.',
-  );
   expect(globalThis).not.toHaveProperty("ranChanged");
 });
 

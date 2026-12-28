@@ -1,12 +1,5 @@
-import { readTailscaleAuthKey, tailscaleAuthKeyPath } from "../config";
-import { openSecret, sealSecret, removeSecret } from "../credentials";
-import {
-  readSecretSteps,
-  replaceSecretSteps,
-  readSettingSteps,
-  updateSettingSteps,
-  type Db,
-} from "../db";
+import { openSecret } from "../credentials";
+import { readSecretSteps, readSettingSteps, type Db } from "../db";
 import { networkSchema, addressesOf, registerNetwork } from "../network";
 import { readPluginSettingsSteps } from "../plugin-settings";
 import type { NetworkPlugin, NetworkPluginHost } from "../plugins";
@@ -41,27 +34,6 @@ export function createNetworkHost(store: Db, paths: { home: string; secretsDir: 
     urls: readonly (string | null)[],
   ) {
     installed = plugins;
-    if (definition("tailscale")) {
-      const legacy = readTailscaleAuthKey(paths.home);
-      if (legacy) {
-        const name = binding("tailscale", "credential");
-        const value = sealSecret(paths.secretsDir, name, legacy);
-        const moved = await store.transaction(function* (q) {
-          const existing = yield* readSecretSteps(q, name);
-          if (existing?.value) return openSecret(paths.secretsDir, name, existing.value) === legacy;
-          if ((yield* replaceSecretSteps(q, name, value, existing?.version ?? 0)) === null)
-            return false;
-          yield* updateSettingSteps(
-            q,
-            "network.v1",
-            (old) => old ?? JSON.stringify({ network: "tailscale" }),
-            Date.now(),
-          );
-          return true;
-        });
-        if (moved) await removeSecret(tailscaleAuthKeyPath(paths.home));
-      }
-    }
     const raw = await store.run((q) => readSettingSteps(q, "network.v1"));
     const saved = networkSchema.parse(raw ? JSON.parse(raw) : {});
     const plugin = plugins.find((p) => p.definition.name === saved.network);

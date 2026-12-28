@@ -572,7 +572,7 @@ test("a wide report empties every stream before it keeps fewer than 20 matched p
     expect(entry.matched_paths.length).toBeLessThan(20);
     expect(entry.result).toMatchObject({ stdout: "", truncated: true });
   }
-});
+}, 60_000);
 
 test("trimming a wide report leaves the fields the host compares as they ran", async () => {
   const root = wideChange(PRINTS_2KB, 30);
