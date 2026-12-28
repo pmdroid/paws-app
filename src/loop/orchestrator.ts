@@ -1220,6 +1220,7 @@ export class Orchestrator {
     }
   >();
   private readonly repositoryReads = new Set<string>();
+  private readonly repositoryPasses = new Set<Promise<void>>();
   private readonly notedRunnerTests = new Set<string>();
   private readonly activitySeqs = new Map<string, Map<string, number>>();
   private readonly posts: (() => Promise<void>)[] = [];
@@ -1332,6 +1333,7 @@ export class Orchestrator {
     this.heldFlushes.clear();
     await Promise.allSettled([
       ...(this.executionPass === null ? [] : [this.executionPass]),
+      ...this.repositoryPasses,
       ...this.sessionEvents.values(),
       ...this.stopEvents.values(),
     ]);
@@ -9772,7 +9774,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (this.shuttingDown || this.repositoryReads.has(item.id) || this.repositoryReads.size >= 4)
         return;
       this.repositoryReads.add(item.id);
-      this.readRepositoryAdmission(item).then(
+      const pass = this.readRepositoryAdmission(item).then(
         () => {
           this.repositoryReads.delete(item.id);
           if (!this.shuttingDown)
@@ -9797,6 +9799,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           );
         },
       );
+      this.repositoryPasses.add(pass);
+      void pass.finally(() => this.repositoryPasses.delete(pass));
     });
     return current;
   }

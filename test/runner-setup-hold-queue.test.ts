@@ -542,6 +542,38 @@ test("two triggers at once resume the item once", async () => {
 });
 
 /* Why: An item whose paws.yaml a test can change while the item is held. */
+test("a stopping Paws waits for the repository file that a queue pass started reading", async () => {
+  const { db, close } = await tempStore();
+  const clock = new FakeClock(START);
+  const order: string[] = [];
+  const reading = Promise.withResolvers<void>();
+  const file = Promise.withResolvers<void>();
+  const paws = orchestrator(db, clock, new JobLoop(db, clock), {
+    itemRunners: () => syncSteps(() => ({ missing: "discard" as const })),
+    readRepositoryConfig: async () => {
+      reading.resolve();
+      await file.promise;
+      for (let look = 0; look < 20; look++) await getWorkItem(db, "mine");
+      order.push("read");
+      return { vm: { packages: [] } };
+    },
+  });
+  try {
+    await workspace(db);
+    await bindFixtureRepository(db, "mine");
+    await paws.reconcileExecution();
+    await reading.promise;
+    const stopped = paws.shutdown().then(() => order.push("stopped"));
+    file.resolve();
+    await stopped;
+    expect(order).toEqual(["read", "stopped"]);
+  } finally {
+    file.resolve();
+    await paws.shutdown();
+    await close();
+  }
+});
+
 async function heldForSignIn(implementer: AgentProfile) {
   const { db, close } = await tempStore();
   const clock = new FakeClock(START);
