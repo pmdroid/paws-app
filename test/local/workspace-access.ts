@@ -1,22 +1,19 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
-  consumeWorkspaceBootstrap,
+  changeWorkspaceRevocation,
+  changeWorkspaceRole,
   openPawsStore,
-  putWorkspaceUser,
-  syncWorkspaceMember,
   workspaceMember,
   type Db,
 } from "../../src/db";
 import {
-  issueWorkspaceBootstrap,
   issueWorkspaceSession,
   requestWorkspaceSession,
-  workspaceId,
   workspaceSessionCookie,
-  workspaceTokenHash,
   WORKSPACE_COOKIE,
 } from "../../src/workspace";
+import { githubSignIn } from "../github-sign-in";
 import { copyMigratedPglite } from "../pglite";
 
 const auditCount = async (db: Db) =>
@@ -31,73 +28,25 @@ export async function probeWorkspaceAccess(
   await copyMigratedPglite(path);
   const opened = await openPawsStore({ url: null, pgliteDir: path });
   const db = opened.store;
+  const { principal: admin, member } = await githubSignIn(db, root);
   const now = Date.now();
-  const userId = await putWorkspaceUser(db, {
-    id: workspaceId(now),
-    linearUserId: "linear-owner",
-    name: "Fixture owner",
-    email: "owner@example.invalid",
-  });
-  const workspace = {
-    id: workspaceId(now),
-    organizationId: "verified-linear-org",
-    name: "Fixture workspace",
-  };
-  const grant = await issueWorkspaceBootstrap(db, workspace.organizationId, now);
-  let mismatchRejected = false;
-  try {
-    await consumeWorkspaceBootstrap(db, {
-      ...workspace,
-      organizationId: "unrelated-org",
-      tokenHash: workspaceTokenHash(grant),
-      userId,
-      now,
-    });
-  } catch {
-    mismatchRejected = true;
-  }
-  await consumeWorkspaceBootstrap(db, {
-    ...workspace,
-    tokenHash: workspaceTokenHash(grant),
-    userId,
-    now,
-  });
-  let replayError = "";
-  try {
-    await consumeWorkspaceBootstrap(db, {
-      ...workspace,
-      tokenHash: workspaceTokenHash(grant),
-      userId,
-      now,
-    });
-  } catch (error) {
-    replayError = error instanceof Error ? error.message : String(error);
-  }
+  const { workspaceId, userId } = member;
+  const change = { workspaceId, userId, actorId: admin.userId };
   observe(
-    "workspace bootstrap requires its verified organization and is single-use",
-    mismatchRejected && replayError === "Workspace bootstrap is invalid or expired.",
-    {
-      mismatchRejected,
-      replayError,
-    },
+    "the GitHub setup and invitation give the two people their roles",
+    admin.role === "admin" && member.role === "member" && admin.workspaceId === workspaceId,
+    { first: admin.role, invited: member.role },
   );
-  await syncWorkspaceMember(db, {
-    workspaceId: workspace.id,
-    userId,
-    role: "member",
-    active: true,
-    teamIds: ["team-one"],
-    now: now + 1,
-  });
-  const member = await workspaceMember(db, workspace.id, userId);
+  await changeWorkspaceRole(db, { ...change, role: "admin", now });
+  const promoted = await workspaceMember(db, workspaceId, userId);
   observe(
-    "Linear membership sync preserves the manual owner and its verified teams",
-    member?.role === "admin" && member.teamIds.join() === "team-one",
-    member,
+    "an admin can grant an invited member a role without a tracker",
+    promoted?.role === "admin" && promoted.teamIds.join() === workspaceId,
+    promoted,
   );
   const issued = await issueWorkspaceSession(db, {
     userId,
-    workspaceId: workspace.id,
+    workspaceId,
     now,
   });
   const cookie = `${WORKSPACE_COOKIE}=${issued.token}`;
@@ -151,10 +100,10 @@ export async function probeWorkspaceAccess(
     }
   }
   const expected = JSON.stringify({
-    workspaceId: workspace.id,
+    workspaceId,
     userId,
     role: "admin",
-    teamIds: ["team-one"],
+    teamIds: [workspaceId],
     authenticatedAt: now,
   });
   observe(
@@ -173,7 +122,7 @@ export async function probeWorkspaceAccess(
   const restored = reopened.store;
   const idle = await issueWorkspaceSession(restored, {
     userId,
-    workspaceId: workspace.id,
+    workspaceId,
     now,
   });
   const idleRequest = new Request(request.url, {
@@ -191,46 +140,26 @@ export async function probeWorkspaceAccess(
     liveBeforeIdleLimit && extendedByUse && idleExpiry,
     { liveBeforeIdleLimit, extendedByUse, idleExpiry },
   );
-  await syncWorkspaceMember(restored, {
-    workspaceId: workspace.id,
-    userId,
-    role: "member",
-    active: false,
-    teamIds: [],
-    now: now + 2,
-  });
+  const revoke = () =>
+    changeWorkspaceRevocation(restored, { ...change, revoked: true, now: now + 2 });
+  await revoke();
   observe(
     "membership removal invalidates an existing browser session",
     (await requestWorkspaceSession(restored, request, now + 2)) === null,
     {
-      member: await workspaceMember(restored, workspace.id, userId),
+      member: await workspaceMember(restored, workspaceId, userId),
       remainingSessions: (
         await restored.run((q) => q.all(q.orm.select().from(q.t.workspaceSession)))
       ).length,
     },
   );
   const audits = await auditCount(restored);
-  await syncWorkspaceMember(restored, {
-    workspaceId: workspace.id,
-    userId,
-    role: "member",
-    active: false,
-    teamIds: ["stale-team"],
-    now: now + 3,
-  });
-  await syncWorkspaceMember(restored, {
-    workspaceId: workspace.id,
-    userId,
-    role: "member",
-    active: true,
-    teamIds: ["stale-team"],
-    now: now + 3,
-  });
-  const tied = await workspaceMember(restored, workspace.id, userId);
+  await revoke();
+  const membership = await workspaceMember(restored, workspaceId, userId);
   observe(
-    "same-timestamp active observation cannot restore revoked membership or teams",
-    tied?.active === false && tied.teamIds.length === 0,
-    tied,
+    "the member stays revoked until an admin restores access",
+    membership?.revokedAt === now + 2 && membership.revokedBy === admin.userId,
+    membership,
   );
   const repeatedAudits = await auditCount(restored);
   observe(
@@ -238,17 +167,10 @@ export async function probeWorkspaceAccess(
     audits === repeatedAudits,
     { audits, repeatedAudits },
   );
-  await syncWorkspaceMember(restored, {
-    workspaceId: workspace.id,
-    userId,
-    role: "member",
-    active: true,
-    teamIds: ["team-one"],
-    now: now + 4,
-  });
+  await changeWorkspaceRevocation(restored, { ...change, revoked: false, now: now + 4 });
   const returned = await issueWorkspaceSession(restored, {
     userId,
-    workspaceId: workspace.id,
+    workspaceId,
     now: now + 4,
   });
   const returnedRequest = new Request(request.url, {
@@ -257,7 +179,7 @@ export async function probeWorkspaceAccess(
   const returnedPrincipal = (await requestWorkspaceSession(restored, returnedRequest, now + 4))
     ?.principal;
   observe(
-    "verified membership restoration retains the manually granted owner role",
+    "restoring access retains the manually granted admin role",
     returnedPrincipal?.role === "admin" &&
       (await requestWorkspaceSession(restored, request, now + 4)) === null,
     {

@@ -140,7 +140,6 @@ async function probeWorkspaceHttpDrain(observe: Observe) {
     store: db,
     publicUrl: origin,
     clientId: "client",
-    installedOrganization: null,
   });
   ready.resolve(access);
   const response = fetch(`${origin}/api/runners/drain-proof`, {

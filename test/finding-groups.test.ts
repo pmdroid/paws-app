@@ -487,18 +487,6 @@ test("group actions require the workspace CSRF token and same origin", async () 
     store: f.db,
     publicUrl: origin,
     clientId: "fixture",
-    installedOrganization: { id: "org", name: "Workspace" },
-    memberships: {
-      installation: async () => ({ id: "org", name: "Workspace" }),
-      member: async (organizationId, userId) => ({
-        organizationId,
-        userId,
-        active: true,
-        guest: false,
-        admin: true,
-        teamIds: ["team"],
-      }),
-    },
   });
   const server = startServer({
     hostname: "127.0.0.1",

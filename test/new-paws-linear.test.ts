@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
+import { createHmac, generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { openPawsStore } from "../src/db";
 import { startPaws, type PawsProcess, type StartOptions } from "../src/index";
@@ -42,6 +42,13 @@ function outside() {
         refresh_token: "fake-refresh",
         expires_in: 3600,
         scope: "read write",
+      });
+    if (
+      url === "https://api.linear.app/graphql" &&
+      String(init?.body).includes("PawsIdentifyMember")
+    )
+      return Response.json({
+        data: { viewer: { id: "ada", active: true, app: false, organization: { id: "org" } } },
       });
     if (url === "https://api.linear.app/graphql" && String(init?.body).includes("PawsSource"))
       return Response.json({
@@ -198,7 +205,32 @@ test("a new Paws opens without Linear, installs it from a file and connects it",
   expect(done.headers.get("location")).toContain("connect=connected");
   await paws.stop();
 
-  paws = await start(home);
+  paws = await start(home, { PAWS_WEBHOOKS: "1" });
+  const member = new URL((await paws.tracker(cookie, "link")).redirect);
+  const linked = await paws.send(
+    `${callback.pathname}?state=${member.searchParams.get("state")}&code=person`,
+    cookie,
+  );
+  expect(linked.headers.get("location")).toContain("tracker=linked");
+  const body = JSON.stringify({
+    type: "User",
+    action: "remove",
+    organizationId: "org",
+    data: { id: "ada", active: false },
+    webhookTimestamp: Date.now(),
+  });
+  const removal = await paws.send("/webhooks/linear", "", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "linear-delivery": "member-removed",
+      "linear-signature": createHmac("sha256", "fake-webhook").update(body).digest("hex"),
+    },
+    body,
+  });
+  expect(removal.status).toBe(200);
+  expect(await paws.session(cookie)).toMatchObject({ role: "admin" });
+  expect(await paws.session(await paws.signIn())).toMatchObject({ role: "admin" });
   expect(await paws.trackers(cookie)).toMatchObject([{ state: "connected" }]);
   for (const path of ["/auth/linear", "/auth/linear/callback", "/auth/linear/install/callback"])
     expect((await paws.send(path)).status).toBe(404);

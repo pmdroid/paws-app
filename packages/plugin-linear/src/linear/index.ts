@@ -132,7 +132,6 @@ export {
   parseLinearIssueClosed,
   parseLinearIssueLabelsChange,
   parseLinearIssueProjectChange,
-  parseLinearUserChange,
   parseLinearSessionInstallation,
 } from "./administration";
 export type {
@@ -155,14 +154,6 @@ export { createFakeLinearAccessReads } from "./fake-access";
 export type { LinearAccessReads, LinearSessionInstallation } from "./access";
 
 export { createLinearIssueContextReads, type LinearIssueContext } from "./issue-context";
-export { createLinearBrowserSignIn } from "./sign-in";
-export { cacheLinearMemberships, createLinearMembershipReads } from "./membership";
-export type {
-  LinearMemberIdentity,
-  LinearMembershipChange,
-  LinearMembershipReads,
-} from "./membership";
-
 export { isPawsStop } from "./event-dispatch";
 
 export { createLinearProjectIssues, type LinearProjectScope } from "./project-issues";
@@ -170,12 +161,8 @@ export type LinearProjectIssues = ReturnType<
   typeof import("./project-issues").createLinearProjectIssues
 >;
 export {
-  createLinearInstallAuth,
   createLinearSource,
   isLinearSource,
-  LINEAR_INSTALL_STATE,
-  linearClientSettings,
-  readLinearInstallation,
   LINEAR_SOURCE_ENV,
   linearSourceDefinition,
   linearSourceSettings,
@@ -193,7 +180,6 @@ export {
 export { promptMetadata } from "./events";
 export { callerClient, defaultCallerClient } from "./graphql";
 export type { EnvSource } from "./oauth";
-export type { LinearSharedBudget } from "./budget";
 export type { IssueStartReads } from "./issue-start";
 export { createLinearIssueDelegation } from "./issue-delegation";
 export { LinearReconnectError } from "./oauth";

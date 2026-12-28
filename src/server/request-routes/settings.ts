@@ -32,13 +32,11 @@ export const routes: readonly string[] = `
 /api/settings/item-limits
 /api/settings/linear-session
 /api/settings/merging
-/api/settings/model-prices
 /api/settings/plugin-packages
 /api/settings/plugins
 /api/settings/probes/collect
 /api/settings/required-accounts
 /api/settings/restart
-/api/settings/runner-prices
 /api/settings/runner-vm-keys
 /api/settings/skills
 /api/settings/storage

@@ -33,7 +33,6 @@ ready.resolve(
     },
     publicUrl: origin,
     clientId: "fixture-client",
-    installedOrganization: null,
     fetch: mockGitHubSignInFetch,
   }),
 );

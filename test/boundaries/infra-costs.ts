@@ -1,1 +1,1 @@
-export default ["db", "issue-vm", "settings", "workspace"];
+export default ["db", "issue-vm"];

@@ -13,7 +13,7 @@ import {
 } from "../src/db";
 import { JOB_KIND } from "../src/core";
 import { startPaws } from "../src/index";
-import { tempHome, storeHomeLinearToken, withHomeStore } from "./helpers";
+import { tempHome, withHomeStore } from "./helpers";
 import { pgliteServer } from "./pglite";
 
 describe("shutdown", () => {
@@ -53,100 +53,10 @@ describe("shutdown", () => {
       "implementer",
       "hang",
     ].join(" ");
-    await storeHomeLinearToken(home, {
-      accessToken: "synthetic-linear-token",
-      refreshToken: "synthetic-refresh-token",
-      expiresAtMs: Date.now() + 600_000,
-      actor: "app",
-      scope: "read,write",
-    });
-    const nativeFetch = globalThis.fetch;
-    globalThis.fetch = Object.assign(
-      async (_url: unknown, init?: RequestInit) => {
-        const { query, variables } = JSON.parse(String(init?.body));
-        if (query.includes("PawsSessionInstallation"))
-          return Response.json({
-            data: {
-              viewer: { id: "app", app: true, organization: { id: "org" } },
-              agentSession: {
-                id: "session",
-                appUser: { id: "app", app: true, organization: { id: "org" } },
-                issue: { id: "lin-item-answer", team: { id: "team" } },
-              },
-            },
-          });
-        if (query.includes("IssueOwnership"))
-          return Response.json({
-            data: {
-              issue: {
-                id: "lin-item-answer",
-                team: { id: "team" },
-                state: { type: "started" },
-                assignee: { id: "human" },
-                delegate: { id: "app" },
-              },
-            },
-          });
-        if (query.includes("PawsTeamAccess"))
-          return Response.json({ data: { team: { id: "team" } } });
-        if (query.includes("PawsAgentSessionHistory"))
-          return Response.json({
-            data: {
-              agentSession: {
-                id: "session",
-                activities: { nodes: [], pageInfo: { hasNextPage: false } },
-              },
-            },
-          });
-        if (query.includes("PawsAgentSession"))
-          return Response.json({
-            data: {
-              agentSession: {
-                id: "session",
-                status: "active",
-                createdAt: new Date().toISOString(),
-                updatedAt: new Date().toISOString(),
-                appUser: { id: "app" },
-                creator: { id: "human" },
-                issue: {
-                  id: "lin-item-answer",
-                  identifier: "answer",
-                  title: "Answer",
-                  description: null,
-                },
-                externalLinks: [],
-              },
-            },
-          });
-        if (query.includes("agentActivityCreate"))
-          return Response.json({
-            data: {
-              agentActivityCreate: { success: true, agentActivity: { id: variables.input.id } },
-            },
-          });
-        if (query.includes("agentSessionUpdate"))
-          return Response.json({
-            data: { agentSessionUpdate: { success: true, agentSession: { id: "session" } } },
-          });
-        if (query.includes("agentSessions") || query.includes("issues"))
-          return Response.json({
-            data: {
-              agentSessions: { nodes: [], pageInfo: { hasNextPage: false } },
-              issues: { nodes: [], pageInfo: { hasNextPage: false } },
-            },
-          });
-        throw new Error("Unexpected offline Linear request");
-      },
-      { preconnect: () => undefined },
-    );
     const paws = await startPaws({
       PAWS_HOME: home,
       PAWS_PORT: "0",
       PAWS_HOST: "127.0.0.1",
-      LINEAR_CLIENT_ID: "client",
-      LINEAR_CLIENT_SECRET: "synthetic-client-secret",
-      LINEAR_APP_USER_ID: "app",
-      LINEAR_TEAM_ID: "team",
     });
     try {
       const answer = await insertQueuedItem(paws.store, { id: "answer", sessionKey: "session" });
@@ -191,7 +101,6 @@ describe("shutdown", () => {
       });
     } finally {
       await paws.stop();
-      globalThis.fetch = nativeFetch;
       if (previous === undefined) delete process.env.PAWS_CLAUDE_ACP;
       else process.env.PAWS_CLAUDE_ACP = previous;
     }

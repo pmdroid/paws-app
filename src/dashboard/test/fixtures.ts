@@ -16,7 +16,6 @@ import {
   type StatusItem,
   type StatusItemEvent,
   type StatusItemRisk,
-  type StatusLinearBudget,
   type StatusLinearWebhook,
   type StatusMergedTimes,
   type StatusMergeEntry,
@@ -44,7 +43,6 @@ export interface FullStatus {
   evidence?: StatusEvidence[];
   ciRounds?: StatusCiRound[];
   dead?: StatusDeadDelivery[];
-  linearBudget?: StatusLinearBudget;
   linearWebhook?: StatusLinearWebhook;
   pushOutages?: StatusPushOutage[];
   mergedTimes?: StatusMergedTimes;
@@ -846,7 +844,6 @@ export function overviewOf(full: FullStatus): OverviewResponse {
         }),
         questions: full.questions.map(overviewQuestion),
         mergedTimes: full.mergedTimes ?? null,
-        linearBudget: full.linearBudget ?? null,
         linearWebhook: full.linearWebhook ?? null,
         pushOutages: full.pushOutages ?? [],
         mergeQueueCount: full.items.filter((entry) => entry.state === "merge_queue").length,

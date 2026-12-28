@@ -87,7 +87,6 @@ const SLEEPING_TESTS = new Set([
   "instances.test.ts",
   "job-workers.test.ts",
   "linear-files.test.ts",
-  "linear-shared-budget.test.ts",
   "linear-transport.test.ts",
   "loop-keepalive.test.ts",
   "loop.closeout-stall.test.ts",
@@ -135,7 +134,6 @@ const SLEEPING_TESTS = new Set([
   "shutdown-wip.test.ts",
   "storage-usage.test.ts",
   "workspace-required.test.ts",
-  "workspace-revocation.test.ts",
 ]);
 
 test("rejects fixed sleeps in test files", () => {

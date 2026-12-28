@@ -12,7 +12,7 @@ import {
   WORKSPACE_REVOKED_RESPONSE,
   type WorkspaceRole,
 } from "./workspace";
-import { requireWorkspaceAdminSteps } from "./workspace-auth";
+import { holdMembershipAdminSteps } from "./workspace-auth";
 
 type RevocationChange = {
   workspaceId: string;
@@ -28,7 +28,7 @@ export function* changeWorkspaceRevocationSteps(
   self: string | undefined,
   notifications: { ready: boolean },
 ) {
-  yield* requireWorkspaceAdminSteps(q, input.workspaceId, input.actorId);
+  yield* holdMembershipAdminSteps(q, input.workspaceId, input.actorId);
   const member = yield* workspaceMemberSteps(q, input.workspaceId, input.userId);
   if (!member) throw new Error("Choose a workspace member.");
   if (input.revoked && input.actorId === input.userId)

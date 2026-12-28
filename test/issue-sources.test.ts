@@ -917,6 +917,11 @@ describe("the source plugin routes", () => {
     await send();
     expect(starts[0]?.owner.userId).toBe("dev");
     expect((await call("POST", path + "/unlink"))?.status).toBe(200);
+    remote.users.set("tracker-dev", {
+      id: "tracker-dev",
+      name: "Dev",
+      email: "123+dev@users.noreply.github.com",
+    });
     await send();
     expect(starts).toHaveLength(1);
     expect(remote.sessionLinks.at(-1)?.title).toContain("Settings");

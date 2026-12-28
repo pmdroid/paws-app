@@ -24,7 +24,7 @@ const GRAPHQL_URL = "https://api.linear.app/graphql";
 
 export const LINEAR_SLOW_CALL_MS = 5_000;
 
-type LinearPhase = "ledger" | "current" | "authorize" | "token" | "fetch" | "body";
+type LinearPhase = "current" | "authorize" | "token" | "fetch" | "body";
 
 export type LinearClient = {
   query(
@@ -72,11 +72,7 @@ export function createLinearClient(options: {
         });
       await current();
       const { caller, priority, item, itemId } = currentLinearCaller();
-      const held = await timed(
-        "ledger",
-        async () =>
-          ledger.admit(caller, priority, query) ?? (await ledger.reserve(caller, priority)),
-      );
+      const held = ledger.admit(caller, priority, query);
       if (held !== null) throw held;
       const run = async (token: string) => {
         await current();
@@ -104,23 +100,17 @@ export function createLinearClient(options: {
         observe(response.status);
         return response;
       };
-      let response: Response;
-      try {
-        let token = await timed("token", () => abortable(options.auth.ensureFresh(), signal));
+      let token = await timed("token", () => abortable(options.auth.ensureFresh(), signal));
+      let response = await run(token);
+      if (response.status === 401) {
+        void response.body?.cancel().catch(() => undefined);
+        token = await timed("token", () => abortable(options.auth.forceRefresh(), signal));
         response = await run(token);
-        if (response.status === 401) {
-          void response.body?.cancel().catch(() => undefined);
-          token = await timed("token", () => abortable(options.auth.forceRefresh(), signal));
-          response = await run(token);
-        }
-      } catch (error) {
-        await ledger.settle();
-        throw error;
       }
       const budget = budgetFromHeaders(response.headers);
       if (budget.requestsRemaining !== null)
         metrics.setGauge("linear.rate_remaining", {}, budget.requestsRemaining);
-      await ledger.observe(caller, budget, item, itemId, query);
+      ledger.observe(caller, budget, item, query);
       const body = () => readBody(response, signal);
       const json: unknown = await timed("body", body).catch((error: unknown) => {
         signal?.throwIfAborted();
@@ -132,7 +122,7 @@ export function createLinearClient(options: {
       const limited = rateLimitFrom(response, json, budget, ledger.now());
       if (limited !== null) {
         metrics.incrementCounter("linear.rate_limited", { caller });
-        throw await ledger.limited(caller, limited);
+        throw ledger.limited(caller, limited);
       }
       const errors = isRecord(json) ? json["errors"] : undefined;
       let message: string | null = null;

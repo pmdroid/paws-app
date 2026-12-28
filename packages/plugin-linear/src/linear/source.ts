@@ -12,7 +12,6 @@ import {
   type IssueSource,
   type IssueSourceConnected,
   type IssueSourceContext,
-  type IssueSourceSignIn,
   type IssueSourceState,
   type JsonValue,
 } from "../../../../src/plugins/api";
@@ -30,11 +29,7 @@ import {
 import { createLinearIssueDelegation } from "./issue-delegation";
 import { assignmentStarts, type IssueHistory } from "./plugin-redelegation";
 import { createLinearIssueProvider } from "./issue-provider";
-import {
-  cacheLinearMemberships,
-  createLinearMembershipReads,
-  type LinearMemberIdentity,
-} from "./membership";
+import { readLinearMember, type LinearMemberIdentity } from "./membership";
 import {
   exchangeLinearCode,
   LINEAR_ACTOR,
@@ -175,12 +170,9 @@ export type LinearSourceInstall = {
     signal?: AbortSignal,
     options?: { fresh?: boolean },
   ): Promise<LinearMemberIdentity>;
-  teams(signal?: AbortSignal): Promise<{ id: string; name: string; key: string }[]>;
-  team(teamId: string, signal?: AbortSignal): Promise<boolean>;
 };
 
 export type LinearSourceOptions = {
-  signIn?: IssueSourceSignIn;
   issueHistory?: IssueHistory;
   handledStart?: (instance: string, issueId: string, eventId: string) => Promise<boolean>;
   env?: EnvSource;
@@ -193,27 +185,12 @@ export type LinearSourceOptions = {
 export type LinearSource = IssueSource & {
   install(workspaceId: string): LinearSourceInstall | null;
   webhookSecrets(): Promise<string[]>;
-  signedIn(
-    signIn: Readonly<{
-      workspaceId: string;
-      userId: string;
-      linearUserId: string;
-      organizationId: string;
-    }>,
-  ): Promise<boolean>;
 };
-
-export async function linearClientSettings(
-  config: unknown,
-  env: EnvSource,
-): Promise<LinearSourceSettings> {
-  return linearSourceSettings(config, env);
-}
 
 export function isLinearSource(source: IssueSource): source is LinearSource {
   return (
     source.definition.name === LINEAR_PROVIDER &&
-    typeof (source as Partial<LinearSource>).signedIn === "function"
+    typeof (source as Partial<LinearSource>).webhookSecrets === "function"
   );
 }
 
@@ -320,16 +297,8 @@ function installationOf(value: JsonValue | null): Installation | null {
     : null;
 }
 
-/* Invariant: The install's state names the token and app installation use, so a sign-in from the setup link can be saved into an install. `adopted` marks that install. */
-export const LINEAR_INSTALL_STATE = {
-  token: TOKEN,
-  installation: INSTALLATION,
-  reconnect: RECONNECT,
-  adopted: "adopted-credential",
-} as const;
-
 /* Security: The app installation behind a token, from one viewer and organization read. */
-export async function readLinearInstallation(client: LinearClient): Promise<Installation> {
+async function readLinearInstallation(client: LinearClient): Promise<Installation> {
   const data = await client.query(INSTALLATION_QUERY, undefined, {
     signal: AbortSignal.timeout(15_000),
   });
@@ -356,7 +325,7 @@ function refused(error: unknown): boolean {
 }
 
 /* Security: The Linear token an install owns, refreshed under the install's refresh lock so only one Paws process spends a refresh token Linear then rotates. */
-export function createLinearInstallAuth(input: {
+function createLinearInstallAuth(input: {
   state: IssueSourceState;
   now: () => number;
   client: () => Promise<{ clientId: string | null; clientSecret: string | null }>;
@@ -494,8 +463,6 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
   const wait = options.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   const installs = new Map<string, LinearSourceInstall & { context: IssueSourceContext }>();
   const settingsOf = (context: IssueSourceContext) => linearSourceSettings(context.config, env);
-  const clientSettingsOf = (context: IssueSourceContext) =>
-    linearClientSettings(context.config, env);
 
   async function webhookSecretOf(
     context: IssueSourceContext,
@@ -514,7 +481,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     return createLinearInstallAuth({
       state: context.state,
       now: () => context.now(),
-      client: () => clientSettingsOf(context),
+      client: async () => settingsOf(context),
       fetch: fetchImpl,
       wait,
     });
@@ -553,7 +520,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     const flagged = await context.state.get(RECONNECT);
     if (isRecord(flagged) && typeof flagged["reason"] === "string")
       return { connected: false, reason: flagged["reason"] };
-    const settings = await clientSettingsOf(context);
+    const settings = settingsOf(context);
     if (
       token.clientId !== null &&
       settings.clientId !== null &&
@@ -571,7 +538,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     context: IssueSourceContext,
     client: LinearClient,
   ): Promise<IssueProviderHealthRow[]> {
-    const settings = await clientSettingsOf(context);
+    const settings = settingsOf(context);
     const row = (id: string, ok: boolean, detail: string, fix?: string): IssueProviderHealthRow =>
       ok || fix === undefined ? { id, label: id, ok, detail } : { id, label: id, ok, detail, fix };
     const rows: IssueProviderHealthRow[] = [
@@ -690,11 +657,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     const { install, state } = context;
     const settings = settingsOf(context);
     const client = clientOf(context);
-    const memberships = cacheLinearMemberships(createLinearMembershipReads(client), context.now);
-    const access = createLinearAccessReads(
-      client,
-      async () => (await clientSettingsOf(context)).clientId,
-    );
+    const access = createLinearAccessReads(client, async () => settingsOf(context).clientId);
     const appUserId = async () => {
       await organization();
       return installationOf(await state.get(INSTALLATION))?.appUserId ?? settings.appUserId;
@@ -782,13 +745,11 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
           },
         })(target, url, signal);
       },
-      async member(linearUserId, signal, check) {
+      async member(linearUserId, signal) {
         const id = await organization();
         if (id === null) throw new Error("Linear is not connected.");
-        return memberships.member(id, linearUserId, signal, check);
+        return readLinearMember(client, id, linearUserId, signal);
       },
-      teams: async (signal) => (await access.teams?.({ signal })) ?? [],
-      team: (teamId, signal) => access.team(teamId, { signal }),
     });
     void organization().catch((error: unknown) =>
       journalCaught(error, "linearSource.provider.organization", null),
@@ -810,11 +771,9 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
         occurredAtMs: receivedAtMs,
         ...change,
       });
-      const member = memberships.invalidate(accepted);
-      if (member?.linearUserId != null && member.organizationId === own) return [notice({})];
       const admin = parseLinearAdministration(accepted);
       if (admin === null || admin.organizationId !== own) return [];
-      const { clientId } = await clientSettingsOf(context);
+      const { clientId } = settingsOf(context);
       if (clientId !== null && admin.oauthClientId !== clientId) return [];
       const { change } = linearConnectionChangedEvent(admin);
       const occurredAtMs = admin.createdAtMs;
@@ -830,7 +789,6 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
           }),
         ];
       }
-      memberships.forget();
       if (admin.kind === "revoked")
         await state.set(RECONNECT, {
           reason: "Linear app access was revoked. Disconnect and connect Linear again.",
@@ -909,7 +867,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
 
   // Invariant: A separate PKCE verifier per member flow, without sharing the app install's PKCE slot.
   async function memberGrant(context: IssueSourceContext, state: string) {
-    const { clientId, clientSecret } = await clientSettingsOf(context);
+    const { clientId, clientSecret } = settingsOf(context);
     if (!clientId || !clientSecret) throw new Error("The Linear OAuth client is not set.");
     const codeVerifier = createHmac("sha256", clientSecret)
       .update("identify:" + state)
@@ -920,7 +878,6 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
   const source: LinearSource = {
     definition: linearSourceDefinition,
     label: "Linear",
-    ...(options.signIn ? { signIn: options.signIn } : {}),
     identify: {
       async start(context, { state, callbackUrl }) {
         const { clientId, codeVerifier } = await memberGrant(context, state);
@@ -939,7 +896,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
       async callback(context, { query, state, callbackUrl }) {
         const code = query["code"];
         if (query["error"] !== undefined || !code || code.length > 4096)
-          throw new Error("Linear sign-in was not completed.");
+          throw new Error("Linear account linking was not completed.");
         const install = installationOf(await context.state.get(INSTALLATION));
         if (!install) throw new Error("Linear is not connected.");
         const signal = AbortSignal.timeout(15_000);
@@ -957,7 +914,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
             hasToken: async () => true,
             ensureFresh: async () => accessToken,
             async forceRefresh() {
-              throw new Error("Linear sign-in was refused.");
+              throw new Error("Linear refused the account link.");
             },
           },
         });
@@ -979,7 +936,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     },
 
     async start(context, request) {
-      const settings = await clientSettingsOf(context);
+      const settings = settingsOf(context);
       const accessToken = env[LINEAR_SOURCE_ENV.accessToken]?.trim() || null;
       if (accessToken !== null) {
         const refreshToken = env[LINEAR_SOURCE_ENV.refreshToken]?.trim() || null;
@@ -1011,7 +968,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     },
 
     async callback(context, callback) {
-      const settings = await clientSettingsOf(context);
+      const settings = settingsOf(context);
       const verifier = await context.state.secret(PKCE);
       await context.state.setSecret(PKCE, null);
       const code = callback.query["code"];
@@ -1058,15 +1015,6 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
         [...installs.values()].map(({ context }) => webhookSecretOf(context, current)),
       );
       return [...new Set(secrets.filter((secret) => secret !== null))];
-    },
-
-    async signedIn(signIn) {
-      const current = installs.get(signIn.workspaceId);
-      if (current === undefined || !signIn.linearUserId.trim()) return false;
-      const installation = installationOf(await current.context.state.get(INSTALLATION));
-      if (installation?.organizationId !== signIn.organizationId) return false;
-      await current.context.identities.link(signIn.linearUserId, signIn.userId);
-      return true;
     },
   };
   return source;

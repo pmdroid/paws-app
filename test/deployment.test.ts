@@ -330,15 +330,6 @@ describe("public HTTPS terminated by a proxy", () => {
       store: postgresDb(pg),
       publicUrl: origin,
       clientId: "fixture-client",
-      installedOrganization: { id: "org", name: "Workspace" },
-      memberships: {
-        async installation() {
-          return { id: "org", name: "Workspace" };
-        },
-        async member(): Promise<never> {
-          throw new Error("Unexpected membership read");
-        },
-      },
       log() {},
     });
     ready(access);

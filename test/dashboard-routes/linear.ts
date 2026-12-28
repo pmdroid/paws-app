@@ -20,18 +20,6 @@ export const LINEAR_ROUTES: RouteEntry[] = [
     publicReason: "disabled without a machine credential configuration",
     member: 404,
   }),
-  api("POST", "/api/integrations/hoot/v1/issues", "preserved", "src/server", {
-    anonymous: 404,
-    publicReason: "disabled without a machine credential configuration",
-    member: 404,
-  }),
-  api("GET", "/api/integrations/hoot/v1/issues/:id", "preserved", "src/server", {
-    via: "/api/integrations/hoot/v1/issues",
-    sample: "/api/integrations/hoot/v1/issues/DEMO-1",
-    anonymous: 404,
-    publicReason: "disabled without a machine credential configuration",
-    member: 404,
-  }),
   api("POST", "/api/integrations/hoot/v1/work", "canonical", "src/server", {
     anonymous: 404,
     publicReason: "disabled without a machine credential configuration",

@@ -24,12 +24,6 @@ import {
   handleCostExportRequest,
   type CostExportStorage,
 } from "../cost-export";
-import {
-  handleModelPricesRequest,
-  handleRunnerPricesRequest,
-  MODEL_PRICES_PATH,
-  RUNNER_PRICES_PATH,
-} from "../infra-costs";
 import { startHealthServer } from "./health-server";
 import { createHealthReport, type HealthOptions } from "./health";
 import type { JobLoopLiveness } from "../db";
@@ -74,7 +68,7 @@ import {
   pawsPaths,
 } from "../config";
 import { createFollowUpRoute, saveFindingGroupSteps } from "../follow-ups";
-import { webhookChecksNeeded, type LinearUsage } from "../linear";
+import { webhookChecksNeeded } from "../linear";
 import {
   AGENTS_API_PATH,
   FINDING_ISSUE_PATH,
@@ -329,7 +323,6 @@ export type ServerOptions = {
     IssueSources,
     "list" | "saveSettings" | "connect" | "callback" | "disconnect" | "identity" | "identities"
   >;
-  linearUsage?: () => Promise<LinearUsage>;
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   riskSettingsChanged?: () => void;
   webhooks?: boolean | (() => boolean);
@@ -570,7 +563,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           eventWebhook: options.eventWebhook,
           ...(options.issueIntake ? { issueIntake: options.issueIntake } : {}),
           ...(options.issueSources ? { issueSources: options.issueSources } : {}),
-          linearUsage: options.linearUsage,
           issueVmDebug: options.issueVmDebug,
           issueVmProviders: options.issueVmProviders,
           pluginSetup: options.pluginSetup,
@@ -752,7 +744,6 @@ type Secrets = {
   codeHost?: ServerCodeHost;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: ServerOptions["issueSources"];
-  linearUsage?: (() => Promise<LinearUsage>) | undefined;
   dashboardNow?: ServerOptions["dashboardNow"];
   issueVmDebug?: IssueVmDebug;
   issueVmProviders?: ServerOptions["issueVmProviders"];
@@ -801,7 +792,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       if (page !== null) return page;
     }
     return Response.json(
-      { error: "Paws workspace access is not ready. Check the Linear app installation." },
+      { error: "Paws workspace access is not ready. Try again shortly." },
       { status: 503 },
     );
   }
@@ -1308,14 +1299,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       secrets.costExportStorage ?? null,
       secrets.costExporter ?? null,
     );
-  if (path === MODEL_PRICES_PATH && secrets.store)
-    return handleModelPricesRequest(
-      request,
-      secrets.store,
-      principal,
-      csrfToken,
-      workspace?.origin,
-    );
   if (path === COST_BUDGET_PATH && secrets.store)
     return handleCostBudgetRequest(request, secrets.store, principal, csrfToken, workspace?.origin);
   if (path === ALERT_DESTINATIONS_PATH && secrets.store) {
@@ -1329,14 +1312,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     });
   }
-  if (path === RUNNER_PRICES_PATH && secrets.store)
-    return handleRunnerPricesRequest(
-      request,
-      secrets.store,
-      principal,
-      csrfToken,
-      workspace?.origin,
-    );
   if (path === "/api/settings/probes/collect" && secrets.probeCollection && secrets.store) {
     const workspaceId = principal?.workspaceId ?? (await secrets.store.run(firstWorkspaceIdSteps));
     if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
@@ -1722,7 +1697,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ? {
           store: secrets.store,
           readAgentTranscript: secrets.readAgentTranscript,
-          ...(secrets.linearUsage ? { linearUsage: secrets.linearUsage } : {}),
           ...(secrets.riskApproval ? { riskApproval: secrets.riskApproval } : {}),
           ...(secrets.statusEnv ? { env: secrets.statusEnv } : {}),
           ...(secrets.checkActivity ? { checkActivity: secrets.checkActivity } : {}),

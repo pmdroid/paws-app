@@ -4,7 +4,7 @@ Paws runs coding agents on issue descriptions, repository files and dependencies
 
 ## Repository access
 
-Use a [GitHub App](github-app.md) with access to the repositories Paws needs. Map repositories to the appropriate Linear teams in Integrations. Review workspace membership and roles through [Workspace access](workspace-access.md).
+Use a [GitHub App](github-app.md) with access to the repositories Paws needs. In Integrations, select the repositories that every workspace member may use. Review workspace membership and roles through [Workspace access](workspace-access.md).
 
 Keep credentials in Paws' configured secret storage. Follow [Database setup](postgres.md#secrets) when using an external database, and keep its master key available after restarts.
 

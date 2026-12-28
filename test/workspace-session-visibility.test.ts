@@ -2,6 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   getLinearSessionAccessSteps,
+  ITEM_DEPENDENCY,
+  nativeItemVisibilityKey,
   postgresDb,
   restoreLinearInstallation,
   revokeLinearInstallation,
@@ -9,7 +11,7 @@ import {
   workspaceSessionIds,
   type Db,
 } from "../src/db";
-import { insertWorkItemSteps, seed } from "./pglite-fixtures";
+import { insertWorkItemSteps, insertWorkStartSteps, seed } from "./pglite-fixtures";
 import { pgliteDb, tempStore } from "./pglite";
 
 const closes: (() => Promise<void>)[] = [];
@@ -186,4 +188,90 @@ test("the visible session list takes the same number of statements for 10 and 1,
     counts.push(statements);
   }
   expect(counts).toEqual([1, 1]);
+});
+
+test("tracker teams do not hide delegated work from GitHub members or the local owner", async () => {
+  const { db, close } = await tempStore();
+  closes.push(close);
+  await workspace(db, [{ sessionId: "historical", teamId: "private" }]);
+  const modes = ["hosted", "local"] as const;
+  for (const id of modes) {
+    const local = id === "local";
+    await seed(
+      db,
+      (q) => q.orm.insert(q.t.workspace).values({ id, name: id, createdAt: 1 }),
+      (q) =>
+        q.orm.insert(q.t.workspaceUser).values({
+          id,
+          name: id,
+          email: id + "@acme.test",
+          localOwner: local ? 1 : 0,
+          githubId: local ? null : 2,
+        }),
+      (q) =>
+        q.orm.insert(q.t.workspaceMember).values({
+          workspaceId: id,
+          userId: id,
+          role: local ? "admin" : "member",
+          source: local ? "local" : "invite",
+          active: 1,
+          checkedAt: 1,
+        }),
+    );
+    if (!local)
+      await seed(db, (q) =>
+        q.orm.insert(q.t.workspaceUserTeam).values({ workspaceId: id, userId: id, teamId: id }),
+      );
+  }
+  for (const id of [...modes, "w"]) {
+    await db.run(function* (q) {
+      yield* insertWorkItemSteps(q, id);
+      yield* insertWorkStartSteps(q, id, { workspaceId: id, userId: id === "w" ? "member" : id });
+      yield* q.exec(
+        q.orm
+          .update(q.t.workItem)
+          .set({
+            linearIssueId: null,
+            linearIdentifier: null,
+            issueProvider: "linear",
+            issueExternalId: id,
+            issueKey: "ENG-1",
+            teamId: "private",
+          })
+          .where(eq(q.t.workItem.id, id)),
+      );
+    });
+  }
+  await db.run(function* (q) {
+    yield* insertWorkItemSteps(q, "child");
+    yield* insertWorkStartSteps(q, "child", { workspaceId: "hosted", userId: "hosted" });
+    yield* q.exec(
+      q.orm
+        .update(q.t.workItem)
+        .set({ linearIssueId: null, linearIdentifier: null })
+        .where(eq(q.t.workItem.id, "child")),
+    );
+    yield* q.exec(
+      q.orm.insert(q.t.itemFiledIssue).values({
+        itemId: "w",
+        sourceKind: ITEM_DEPENDENCY,
+        sourceRef: "child",
+        identifier: "child",
+        title: "Child",
+        started: true,
+        filedAt: 1,
+      }),
+    );
+  });
+  for (const id of modes)
+    expect(await workspaceSessionIds(db, id, id, "")).toEqual([nativeItemVisibilityKey(id)]);
+  expect(await visible(db, "member")).toEqual([]);
+  expect(await workspaceSessionIds(db, "hosted", "local", "")).toEqual([]);
+  await seed(db, (q) =>
+    q.orm
+      .update(q.t.workspaceMember)
+      .set({ revokedAt: 2 })
+      .where(eq(q.t.workspaceMember.userId, "hosted")),
+  );
+  expect(await workspaceSessionIds(db, "hosted", "hosted", "")).toEqual([]);
 });

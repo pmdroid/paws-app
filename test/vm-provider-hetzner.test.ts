@@ -1306,8 +1306,6 @@ test("a server that is still open when its settings can't be read is named, and 
     await plugin.setup.save({
       location: "hel1",
       serverType: "cpx22",
-      serverHourlyUsd: "0.04",
-      ipv4HourlyUsd: "0.002",
     }),
   ).toBe(plugin.setup.note());
   expect(await w.bill()).toEqual(open);

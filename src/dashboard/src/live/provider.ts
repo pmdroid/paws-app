@@ -80,7 +80,6 @@ import {
   workspaceMemberUsable,
   latestCandidateRiskSteps,
   LINEAR_WEBHOOK_FIX,
-  linearRequestsByItemSteps,
   linearWebhookWarningSteps,
   listCiRoundsForItemsSteps,
   listItemCiRunsSteps,
@@ -200,7 +199,6 @@ import {
   type StatusRun,
   type StatusRunRoute,
   type StatusSource,
-  type StatusLinearBudget,
   type StatusLinearWebhook,
   type StatusPushOutage,
   type StatusVerdict,
@@ -260,7 +258,6 @@ export type LiveStatusOptions = {
     workspace?: string | null;
   };
   env?: NodeJS.ProcessEnv;
-  linearUsage?: () => Promise<LinearUsageView>;
   closeoutOutput?: CloseoutOutputReader;
   checkActivity?: CheckActivityReaders;
 };
@@ -270,15 +267,6 @@ export type CloseoutOutputReader = <
 >(
   record: T,
 ) => Promise<T>;
-
-export type LinearUsageView = {
-  budget: {
-    requestsRemaining: number | null;
-    requestsLimit: number | null;
-    requestsResetMs: number | null;
-  } | null;
-  holdUntilMs: number | null;
-};
 
 export function createLiveStatusProvider(
   store: Db,
@@ -1168,33 +1156,19 @@ export async function readIntake(
   store: Db,
   options: LiveStatusOptions,
 ): Promise<{
-  linearBudget?: StatusLinearBudget;
   linearWebhook?: StatusLinearWebhook;
 }> {
-  const at = (ms: number | null) => (ms === null ? null : iso(ms));
   const nowMs = (options.now?.() ?? new Date()).getTime();
   const warning = await store.run((q) => linearWebhookWarningSteps(q, nowMs));
-  const webhook =
-    warning === null
-      ? {}
-      : {
-          linearWebhook: {
-            warning: describeLinearWebhookWarning(warning),
-            fix: LINEAR_WEBHOOK_FIX,
-            lastVerifiedAt: iso(warning.lastVerifiedMs),
-          },
-        };
-  const usage = await options.linearUsage?.();
-  if (usage === undefined) return webhook;
-  return {
-    ...webhook,
-    linearBudget: {
-      requestsRemaining: usage.budget?.requestsRemaining ?? null,
-      requestsLimit: usage.budget?.requestsLimit ?? null,
-      resetAt: at(usage.budget?.requestsResetMs ?? null),
-      holdUntil: at(usage.holdUntilMs),
-    },
-  };
+  return warning === null
+    ? {}
+    : {
+        linearWebhook: {
+          warning: describeLinearWebhookWarning(warning),
+          fix: LINEAR_WEBHOOK_FIX,
+          lastVerifiedAt: iso(warning.lastVerifiedMs),
+        },
+      };
 }
 
 export async function visibleRecords(
@@ -1349,7 +1323,6 @@ async function readIssueScope(
   const queue = new Map((await listQueuePositions(store)).map((entry) => [entry.itemId, entry]));
   const queues = await store.run((q) => listMergeQueuesSteps(q));
   const merging = mergePlaces(queues, visible);
-  const linearRequests = await store.run(linearRequestsByItemSteps);
   const holds = new Map(
     (await store.run((q) => listItemHoldsSteps(q))).map((hold) => [hold.itemId, hold]),
   );
@@ -1408,7 +1381,6 @@ async function readIssueScope(
     items.push({
       ...item,
       ...(issuesOnly && ownerId != null ? { ownerId } : {}),
-      linearRequests: linearRequests.get(record.id) ?? 0,
       ...held,
       ...session,
       ...history,

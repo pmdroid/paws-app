@@ -81,7 +81,6 @@ async function twoWebs() {
       store,
       publicUrl: origin,
       clientId: "client",
-      installedOrganization: null,
       now: () => now,
     });
     ready.resolve(access);
@@ -245,4 +244,51 @@ test("a sign-out waits for a write that was checked against the session", async 
   });
   expect(queries[0]).toEndWith("for no key update");
   expect(await requestWorkspaceSession(f.db, f.request("member"), f.now())).toBeNull();
+});
+
+test("a session from an old organization never enters a GitHub workspace", async () => {
+  await seed(
+    f.db,
+    (q) =>
+      q.orm
+        .insert(q.t.workspace)
+        .values({ id: "old", linearOrganizationId: "org", name: "Old", createdAt: 0 }),
+    (q) =>
+      q.orm.insert(q.t.workspaceMember).values({
+        workspaceId: "old",
+        userId: "member",
+        role: "admin",
+        active: 1,
+        source: "manual",
+        checkedAt: f.now(),
+      }),
+  );
+  f.sessions["old"] = await issueWorkspaceSession(f.db, {
+    workspaceId: "old",
+    userId: "member",
+    now: f.now(),
+  });
+  expect(await f.first("old", "/api/auth/session")).toBe(401);
+  expect(await requestWorkspaceSession(f.other, f.request("old"), f.now())).toBeNull();
+  expect(await f.second("member", "/api/auth/session")).toBe(200);
+});
+
+test("two administrators cannot simultaneously remove each other's access", async () => {
+  const change = { workspaceId: "workspace", now: f.now() };
+  const results = await Promise.allSettled([
+    changeWorkspaceRole(f.db, { ...change, actorId: "admin", userId: "owner", role: "member" }),
+    changeWorkspaceRevocation(f.other, {
+      ...change,
+      actorId: "owner",
+      userId: "admin",
+      revoked: true,
+    }),
+  ]);
+  expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+  const roles = await Promise.all(
+    ["admin", "owner"].map(
+      async (id) => (await requestWorkspaceSession(f.db, f.request(id), f.now()))?.principal.role,
+    ),
+  );
+  expect(roles.filter((role) => role === "admin")).toHaveLength(1);
 });

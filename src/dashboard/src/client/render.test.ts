@@ -797,20 +797,6 @@ describe("status views", () => {
     expect(issue()).not.toContain("Waiting:");
   });
 
-  test("the issue page shows how many Linear requests the item made", () => {
-    const snapshot = fullStatusFixture();
-    const run = snapshot.runs.find((entry) => entry.id === "r-102");
-    const item = snapshot.items.find((entry) => entry.id === run?.itemId);
-    if (!run || !item) throw new Error("missing fixture");
-    item.linearRequests = 12;
-    const closeout = openedView();
-    closeout.open[`section\ndetails:${item.id}`] = true;
-    const page = render(
-      model({ snapshot, route: { view: "issues", id: run.itemId }, closeout }),
-    ).content;
-    expect(page).toContain("<dt>Linear requests</dt><dd>12</dd>");
-  });
-
   test("an item in the merge queue shows its place on the run and issue pages", () => {
     const snapshot = fullStatusFixture();
     const run = snapshot.runs.find((entry) => entry.id === "r-102");

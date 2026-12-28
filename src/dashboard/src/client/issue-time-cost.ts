@@ -258,13 +258,13 @@ function billNote(model: StatusTimeCost, totals: StatusTimeCostTotals): string {
     if (vm.unpricedMs > 0)
       parts.push(`${meterDuration(vm.unpricedMs)} of VM runtime has no price.`);
     if (vm.status === "none")
-      parts.push("This issue VM runs on a host runner, billed as runner time.");
+      parts.push("This issue VM runs on a host runner, which has no price.");
   }
   if (estimated(agent.amounts))
     parts.push(
       agent.amounts.every((amount) => amount.estimatedMicros >= amount.micros)
-        ? "Agent cost is estimated from model prices."
-        : "Agent cost is partly estimated from model prices.",
+        ? "Agent cost is estimated from models.dev prices."
+        : "Agent cost is partly estimated from models.dev prices.",
     );
   if (agent.unreported > 0)
     parts.push(

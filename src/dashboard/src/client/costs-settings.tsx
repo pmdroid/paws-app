@@ -8,8 +8,6 @@ import { Input } from "./ui/input";
 import { NativeSelect } from "./ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 
-const PRICES = "/api/settings/runner-prices";
-const MODEL_PRICES = "/api/settings/model-prices";
 const EXPORT = "/api/settings/cost-export";
 const RUNS = "/api/settings/cost-export/runs";
 const RUN = "/api/settings/cost-export/run";
@@ -18,27 +16,6 @@ const BUDGET = "/api/settings/cost-budget";
 const DESTINATIONS = "/api/settings/alert-destinations";
 const DAY_MS = 86_400_000;
 
-type RunnerPrice = { runnerId: string; name: string; monthlyUsd: number | null };
-type Model = { agent: string; model: string; agentLabel?: string };
-type ModelPrice = Model & {
-  inputMicros: number;
-  cachedReadMicros: number;
-  cachedWriteMicros: number | null;
-  outputMicros: number;
-};
-const modelRates = [
-  ["inputMicros", "Input"],
-  ["cachedReadMicros", "Cached read"],
-  ["cachedWriteMicros", "Cached write"],
-  ["outputMicros", "Output"],
-] as const;
-const MICROS_PER_USD = 1_000_000;
-const modelKey = ({ agent, model }: Model) => JSON.stringify([agent, model]);
-const priceDraft = (price?: ModelPrice) =>
-  modelRates.map(([key]) => {
-    const micros = price?.[key];
-    return micros == null ? "" : String(micros / MICROS_PER_USD);
-  });
 type ExportSettings = { enabled: boolean; available?: boolean };
 type ExportRun = {
   id: string;
@@ -130,9 +107,6 @@ function ResourceFeedback({ message, retry }: { message: Message | null; retry: 
   );
 }
 
-const loadPrices = (signal: AbortSignal) => request<{ runners: RunnerPrice[] }>(PRICES, { signal });
-const loadModelPrices = (signal: AbortSignal) =>
-  request<{ seenModels: Model[]; prices: ModelPrice[] }>(MODEL_PRICES, { signal });
 const loadExport = (signal: AbortSignal) =>
   Promise.all([
     request<ExportSettings>(EXPORT, { signal }),
@@ -143,59 +117,6 @@ const loadExport = (signal: AbortSignal) =>
         : null,
     ),
   ]);
-
-function RunnerPriceForm({ runner }: { runner: RunnerPrice }) {
-  const [price, setPrice] = useState(runner.monthlyUsd?.toString() ?? "");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<Message | null>(null);
-  const id = `runner-price-${runner.runnerId}`;
-
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true);
-    setMessage(null);
-    try {
-      const monthlyUsd = price === "" ? null : Number(price);
-      const saved = await request<RunnerPrice>(
-        PRICES,
-        write("PUT", { runnerId: runner.runnerId, monthlyUsd }),
-      );
-      setPrice(saved.monthlyUsd?.toString() ?? "");
-      setMessage({ text: "Runner price saved." });
-    } catch (cause) {
-      setMessage(failure(cause));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form
-      onSubmit={(event) => void save(event).catch((cause) => setMessage(failure(cause)))}
-      aria-label={runner.name}
-    >
-      <SettingsRow label={runner.name} controlId={id}>
-        <div className="flex w-full items-center gap-2">
-          <Input
-            id={id}
-            type="number"
-            min="0"
-            max="100000"
-            step="0.01"
-            placeholder="No price"
-            value={price}
-            disabled={busy}
-            onChange={(event) => setPrice(event.target.value)}
-          />
-          <Button type="submit" variant="neutral" size="sm" disabled={busy}>
-            Save
-          </Button>
-        </div>
-        <Feedback message={message} />
-      </SettingsRow>
-    </form>
-  );
-}
 
 type Budget = { monthlyUsd: number | null };
 const loadBudget = (signal: AbortSignal) => request<Budget>(BUDGET, { signal });
@@ -256,9 +177,9 @@ function MonthlyBudget() {
       <SettingsSection>Monthly budget</SettingsSection>
       <p className="ds-hint mb-3">
         Paws warns admins at 50%, 80% and 100% of the budget each UTC month. It counts paid agent
-        usage, runner prices and VM costs. Usage that a subscription includes, or that Paws only
-        estimates from model prices, doesn't count. Runner and VM costs are added after each UTC day
-        ends. Paws never stops work over it. Leave the field blank for no budget.
+        usage and VM costs. Usage that a subscription includes, or that Paws only estimates from
+        models.dev prices, doesn't count. VM costs are added after each UTC day ends. Paws never
+        stops work over it. Leave the field blank for no budget.
       </p>
       {data ? <BudgetForm initial={data} /> : <ResourceFeedback message={message} retry={retry} />}
     </section>
@@ -525,114 +446,16 @@ function BudgetAlerts() {
   );
 }
 
-function RunnerPrices() {
-  const { data, message, retry } = useResource(loadPrices);
+function Prices() {
   return (
-    <section aria-label="Runner prices">
-      <SettingsSection>Runner prices</SettingsSection>
-      <p className="ds-hint mb-3">
-        Paws converts monthly USD prices to a daily cost and splits it by use. Idle capacity appears
-        as unused runner time. Leave a field blank to remove its price.
+    <section aria-label="Prices" className="mt-4">
+      <SettingsSection>Prices</SettingsSection>
+      <p className="ds-hint">
+        Agent costs are what the provider reports with each turn, such as OpenRouter or Claude Code.
+        When a turn reports no cost, Paws estimates it from the token prices on models.dev. A model
+        that models.dev doesn't list shows an unknown cost. VM costs come from each VM plugin. There
+        is nothing to set here.
       </p>
-      {!data ? (
-        <ResourceFeedback message={message} retry={retry} />
-      ) : data.runners.length === 0 ? (
-        <p className="ds-hint">No runners in this workspace.</p>
-      ) : (
-        data.runners.map((runner) => <RunnerPriceForm key={runner.runnerId} runner={runner} />)
-      )}
-    </section>
-  );
-}
-
-function ModelPriceForm({ model, price }: { model: Model; price?: ModelPrice }) {
-  const [values, setValues] = useState(() => priceDraft(price));
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<Message | null>(null);
-
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true);
-    setMessage(null);
-    try {
-      const rates = Object.fromEntries(
-        modelRates.map(([key], i) => [
-          key,
-          values[i] === "" ? null : Math.round(Number(values[i]) * MICROS_PER_USD),
-        ]),
-      );
-      const saved = await request<ModelPrice>(
-        MODEL_PRICES,
-        write("PUT", { agent: model.agent, model: model.model, ...rates }),
-      );
-      setValues(priceDraft(saved));
-      setMessage({ text: "Model prices saved." });
-    } catch (cause) {
-      setMessage(failure(cause));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form
-      aria-label={`${model.agentLabel ?? model.agent} · ${model.model}`}
-      onSubmit={(event) => void save(event).catch((cause) => setMessage(failure(cause)))}
-    >
-      <SettingsRow label={model.model} hint={model.agentLabel ?? model.agent}>
-        <fieldset disabled={busy} className="grid grid-cols-2 gap-2">
-          {modelRates.map(([key, label], i) => (
-            <label key={key} className="grid min-w-0 gap-1">
-              {label}
-              <Input
-                type="number"
-                min="0"
-                step="0.000001"
-                required={key !== "cachedWriteMicros"}
-                placeholder={key === "cachedWriteMicros" ? "Use input rate" : "No price"}
-                value={values[i]}
-                onInput={({ currentTarget: { value } }) =>
-                  setValues((draft) => draft.map((rate, index) => (index === i ? value : rate)))
-                }
-              />
-            </label>
-          ))}
-          <Button type="submit" variant="neutral" size="sm" className="justify-self-start">
-            Save
-          </Button>
-        </fieldset>
-        <Feedback message={message} />
-      </SettingsRow>
-    </form>
-  );
-}
-
-function ModelPriceRows() {
-  const { data, message, retry } = useResource(loadModelPrices);
-  if (!data) return <ResourceFeedback message={message} retry={retry} />;
-  if (data.seenModels.length === 0)
-    return <p className="ds-hint">No models seen in this workspace.</p>;
-  const prices = new Map(data.prices.map((price) => [modelKey(price), price]));
-  return data.seenModels.map((model) => (
-    <ModelPriceForm key={modelKey(model)} model={model} price={prices.get(modelKey(model))} />
-  ));
-}
-
-function ModelPrices({ admin }: { admin: boolean }) {
-  return (
-    <section aria-label="Model prices" className="mt-4">
-      <SettingsSection>Model prices</SettingsSection>
-      {admin ? (
-        <>
-          <p className="ds-hint mb-3">
-            Prices are in USD per 1 million tokens. Models without a saved price have no estimate.
-            Leave cached write blank to use the input price.
-          </p>
-          <ModelPriceRows />
-        </>
-      ) : (
-        <p className="ds-hint">Model prices are visible to workspace admins.</p>
-      )}
     </section>
   );
 }
@@ -865,8 +688,7 @@ export function CostsSettings({ admin }: { admin: boolean }) {
     <div className="@container/settings min-w-0">
       {admin && <MonthlyBudget />}
       {admin && <BudgetAlerts />}
-      {admin && <RunnerPrices />}
-      <ModelPrices admin={admin} />
+      <Prices />
       {admin && <ExportToS3 />}
     </div>
   );

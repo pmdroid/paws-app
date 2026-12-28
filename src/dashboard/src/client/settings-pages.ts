@@ -161,8 +161,8 @@ export const WORKSPACE_PAGES = [
     id: "runner-vms",
     name: "Runner VMs",
     description:
-      "Choose VM providers and a network. Connect directly or install a plugin to join a tailnet. Set monthly runner prices for the cost ledger.",
-    sections: ["VM providers", "Network", "Runner prices"],
+      "Choose VM providers and a network. Connect directly or install a plugin to join a tailnet.",
+    sections: ["VM providers", "Network"],
   },
   {
     id: "brief",
@@ -202,7 +202,6 @@ export const WORKSPACE_PAGES = [
       "Why Paws is slow: event-loop lag, queues, calls to trackers and GitHub, and where an issue's time goes.",
 
     sections: [
-      "Linear request budget",
       "GitHub rate limit",
       "Slowest issues",
       "Delegation to merge",

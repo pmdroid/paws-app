@@ -49,18 +49,15 @@ function connect(
   const key = hash([name, id]).toString("hex");
   const links = createHootLinks({
     store,
-    member: async () => null,
     config: {
       appId: id,
-      creates: "paws_work",
       workspaceId,
       callback,
       origin: site.origin,
-      linear: null,
       digest: hash([...identity, verifier]),
     },
   });
-  const work = createHootWork({ store, origin: site.origin, scope: { workspaceId }, app: key });
+  const work = createHootWork({ store, origin: site.origin, workspaceId, app: key });
   const requests = createRateLimiter({ name: "app.request", limit: 60, windowMs: 60000 });
   const writes = createRateLimiter({ name: "app.start", limit: 12, windowMs: 60000 });
   let active = 0;
@@ -83,12 +80,12 @@ function connect(
     const scope = new AbortController();
     const signal = AbortSignal.any([scope.signal, request.signal, AbortSignal.timeout(15000)]);
     try {
-      if (browser) return await links.browser(request, url, signal);
+      if (browser) return await links.browser(request, url);
       const service = [LINK_START, LINK_EXCHANGE, LINK_REVOKE].find(
         (route) => path === route.slice(route.lastIndexOf("/links/")),
       );
-      if (service) return await links.service(request, service, signal);
-      const linked = await links.current(request, signal);
+      if (service) return await links.service(request, service);
+      const linked = await links.current(request);
       if (!linked) return fail(401);
       const { method } = request;
       if (method !== "GET" && method !== "POST") return fail(405);

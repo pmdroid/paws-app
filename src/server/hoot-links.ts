@@ -9,10 +9,9 @@ import {
   type Db,
   type Q,
 } from "../db";
-import type { LinearProjectScope } from "../linear";
 import { createBodyReader, jsonResponse, readBoundedJson } from "../webhook-body";
 import {
-  canAct,
+  canStartWork,
   createRateLimiter,
   requestWorkspaceSession,
   validWorkspaceCsrf,
@@ -29,13 +28,12 @@ const GRANT_MS = 30 * 24 * 60 * 60_000;
 const opaque = /^[A-Za-z0-9_-]{43}$/;
 const random = () => randomBytes(32).toString("base64url");
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
-// Security: A consent form issued for filing Linear issues cannot grant access to start work.
+// Security: A consent form issued for a previous integration cannot grant access to start work.
 const workRequestKey = (value: string) => hash(`paws_work:${value}`);
 const s256 = (value: string) => createHash("sha256").update(value).digest("base64url");
 const noStore = { "cache-control": "no-store", "referrer-policy": "no-referrer" };
 
-export type HootIssueActor = { workspaceId: string; userId: string; linearUserId: string };
-export type HootActor = { workspaceId: string; userId: string; linearUserId: string | null };
+export type HootActor = { workspaceId: string; userId: string };
 
 type Pending = { installation: string; state: string; challenge: string; expiresAt: number };
 type Grant = {
@@ -46,12 +44,6 @@ type Grant = {
   secret: string | null;
 };
 type Code = Grant & { challenge: string; codeExpiresAt: number };
-type MemberCheck = (
-  scope: LinearProjectScope,
-  principal: { workspaceId: string; userId: string },
-  signal: AbortSignal,
-) => Promise<HootIssueActor | null>;
-type Principal = { workspaceId: string; userId: string };
 const denied = () => jsonResponse({ error: "A linked Paws account is required." }, 401);
 const redirect = (location: string) =>
   new Response(null, { status: 303, headers: { ...noStore, location } });
@@ -77,21 +69,17 @@ function renderPage(name: string, body: string, status = 200, callbackOrigin = "
 function pawsMember(
   store: Db,
   workspaceId: string,
-  principal: Principal,
+  principal: HootActor,
 ): Promise<HootActor | null> {
   if (principal.workspaceId !== workspaceId) return Promise.resolve(null);
   return store.run(function* (q) {
     const member = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
-    if (
-      !member ||
-      !canAct({ id: member.linearUserId ?? member.userId, member }, "delegate").allowed
-    )
-      return null;
-    return { workspaceId: member.workspaceId, userId: member.userId, linearUserId: null };
+    if (!member || !canStartWork(member).allowed) return null;
+    return { workspaceId: member.workspaceId, userId: member.userId };
   });
 }
 
-export function createHootLinks(options: { config: HootConfig; store: Db; member: MemberCheck }) {
+export function createHootLinks(options: { config: HootConfig; store: Db }) {
   const { config, store } = options;
   const name = config.appId ?? "Hoot";
   const page = (body: string, status = 200, callbackOrigin = "") =>
@@ -101,11 +89,7 @@ export function createHootLinks(options: { config: HootConfig; store: Db; member
     : LINK_APPROVE;
   const installation = config.digest.toString("hex");
   const rate = createRateLimiter({ name: "hoot.link.start", limit: 30, windowMs: 60_000 });
-  const scope = config.linear?.scope ?? null;
-  const member = (principal: Principal, signal: AbortSignal): Promise<HootActor | null> =>
-    scope
-      ? options.member(scope, principal, signal)
-      : pawsMember(store, config.workspaceId!, principal);
+  const member = (principal: HootActor) => pawsMember(store, config.workspaceId, principal);
   const valid = (v: Pending | Grant | null, now: number) =>
     v?.installation === installation && v.expiresAt > now;
 
@@ -141,7 +125,7 @@ export function createHootLinks(options: { config: HootConfig; store: Db; member
     yield* putHootStateSteps(q, "code", hash(code), row, now);
     return code;
   }
-  async function approve(request: Request, publicId: string, signal: AbortSignal) {
+  async function approve(request: Request, publicId: string) {
     if (!opaque.test(publicId)) return page("<p>That request is not valid.</p>", 404);
     const requestHash = workRequestKey(publicId);
     const pending = await store.run((q) => readHootStateSteps<Pending>(q, "request", requestHash));
@@ -153,7 +137,7 @@ export function createHootLinks(options: { config: HootConfig; store: Db; member
         `<p><a href="/auth/github" target="_blank" rel="noopener noreferrer">Sign in to Paws</a>, then return here and reload.</p>`,
         401,
       );
-    const actor = await member(browser.principal, signal);
+    const actor = await member(browser.principal);
     if (!actor) return page("<p>Your Paws account cannot start work in this workspace.</p>", 403);
     if (request.method === "GET") {
       const csrf = browser.session.csrfToken;
@@ -197,11 +181,11 @@ export function createHootLinks(options: { config: HootConfig; store: Db; member
     );
   }
 
-  async function browserRoute(request: Request, url: URL, signal: AbortSignal) {
+  async function browserRoute(request: Request, url: URL) {
     try {
       if (url.origin !== config.origin) return page("<p>Invalid authorization origin.</p>", 400);
       if (url.search) return page("<p>Invalid authorization request.</p>", 400);
-      return await approve(request, url.pathname.slice(approval.length + 1), signal);
+      return await approve(request, url.pathname.slice(approval.length + 1));
     } catch {
       return page("<p>Paws could not complete the link. Start again from the app.</p>", 503);
     }
@@ -221,7 +205,7 @@ export function createHootLinks(options: { config: HootConfig; store: Db; member
     });
   }
 
-  async function service(request: Request, path: string, signal: AbortSignal): Promise<Response> {
+  async function service(request: Request, path: string): Promise<Response> {
     if (request.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
     if (path === LINK_REVOKE)
       return (await invalidate(request)) ? jsonResponse({ revoked: true }) : denied();
@@ -271,7 +255,7 @@ export function createHootLinks(options: { config: HootConfig; store: Db; member
       !timingSafeEqual(Buffer.from(pending.challenge), supplied)
     )
       return denied();
-    const checked = await member(pending.actor, signal);
+    const checked = await member(pending.actor);
     if (!checked || !sameMember(checked, pending.actor)) return denied();
     const grant = random();
     const saved = await store.transaction(function* (q) {
@@ -292,13 +276,13 @@ export function createHootLinks(options: { config: HootConfig; store: Db; member
     return saved ? jsonResponse({ user_grant: grant, expires_at: pending.expiresAt }) : denied();
   }
 
-  async function current(request: Request, signal: AbortSignal) {
+  async function current(request: Request) {
     const bearer = request.headers.get(USER_GRANT) ?? "";
     if (!opaque.test(bearer)) return null;
     const key = hash(bearer);
     const grant = await store.run((q) => readHootStateSteps<Grant>(q, "grant", key));
     if (!grant || grant.secret !== null || !valid(grant, Date.now())) return null;
-    const actor = await member(grant.actor, signal);
+    const actor = await member(grant.actor);
     if (!actor || !sameMember(actor, grant.actor)) return null;
     const isOwned = (row: Grant | null): row is Grant =>
       !!row && row.secret === null && valid(row, Date.now()) && row.lineage === grant.lineage;
@@ -309,17 +293,7 @@ export function createHootLinks(options: { config: HootConfig; store: Db; member
           const latest = yield* readHootStateSteps<Grant>(q, "grant", key);
           if (!isOwned(latest)) return false;
           const row = yield* workspaceMemberSteps(q, actor.workspaceId, actor.userId);
-          if (!row) return false;
-          if (actor.linearUserId === null)
-            return (
-              actor.workspaceId === config.workspaceId &&
-              canAct({ id: row.linearUserId ?? row.userId, member: row }, "delegate").allowed
-            );
-          return (
-            row.linearUserId === actor.linearUserId &&
-            canAct({ id: actor.linearUserId, teamId: scope?.teamId, member: row }, "delegate")
-              .allowed
-          );
+          return actor.workspaceId === config.workspaceId && canStartWork(row).allowed;
         }),
     };
   }
@@ -327,4 +301,4 @@ export function createHootLinks(options: { config: HootConfig; store: Db; member
 }
 
 const sameMember = (a: HootActor, b: HootActor) =>
-  a.workspaceId === b.workspaceId && a.userId === b.userId && a.linearUserId === b.linearUserId;
+  a.workspaceId === b.workspaceId && a.userId === b.userId;

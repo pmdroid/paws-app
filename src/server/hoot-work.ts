@@ -74,7 +74,7 @@ export function createHootWork(options: {
   origin: string;
   app?: string;
   /* Security: The workspace whose Hoot work the service credential may read. */
-  scope: { workspaceId: string } | { organizationId: string };
+  workspaceId: string;
 }) {
   const { store, origin } = options;
 
@@ -116,7 +116,7 @@ export function createHootWork(options: {
         if (
           options.app &&
           !saved.created &&
-          !(yield* hootWorkSteps(q, saved.item.id, options.scope, options.app))
+          !(yield* hootWorkSteps(q, saved.item.id, options.workspaceId, options.app))
         )
           return {
             ok: false as const,
@@ -150,7 +150,7 @@ export function createHootWork(options: {
   }
 
   async function status(itemId: string): Promise<Response> {
-    const item = await store.run((q) => hootWorkSteps(q, itemId, options.scope, options.app));
+    const item = await store.run((q) => hootWorkSteps(q, itemId, options.workspaceId, options.app));
     return item
       ? jsonResponse(body(item))
       : jsonResponse({ error: "Work not found for this Hoot connection." }, 404);

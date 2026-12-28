@@ -2,8 +2,10 @@ import { readFileSync } from "node:fs";
 import type { PluginHost, SetupVmPlugin, VmPluginSetup } from "../../../src/plugins/api";
 import {
   createHetznerVmPlugin,
+  ecbUsdPer,
   hetznerVmTokenDefinition,
   inspectHetznerServerType,
+  readHetznerPrices,
   type HetznerVmConfig,
 } from "./plugin";
 import type { loadHetznerIssueVmConfig } from "./profile";
@@ -93,9 +95,13 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
       if (legacy) return host.keyReadable() ? "Token configured." : "Save the first token below.";
       if (problem !== null) return problem;
       if (!config)
-        return "Enter a Hetzner Cloud token, location, server type and prices, then restart Paws.";
+        return "Enter a Hetzner Cloud token, location and server type, then restart Paws.";
+      const quote = config.quote;
+      const hourly = quote
+        ? ` at $${((quote.serverHourlyUsdMicros + quote.primaryIpv4HourlyUsdMicros) / 1_000_000).toFixed(4)} an hour`
+        : "";
       return plugin?.canPlace()
-        ? `New issue VMs use ${config.serverType} in ${config.location}. Restart Paws after changing the settings.`
+        ? `New issue VMs use ${config.serverType} in ${config.location}${hourly}, from Hetzner's price list when the settings were saved. Restart Paws after changing the settings.`
         : "Turn on Allow new Hetzner issue VMs, save, and restart Paws to start using Hetzner.";
     },
     values: async () => (legacy ? {} : saved.values()),
@@ -115,6 +121,13 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
               { readToken: () => token, timeoutMs: 20_000 },
               serverType,
               location,
+            ),
+          prices: (token, serverType, location) =>
+            readHetznerPrices(
+              { readToken: () => token, timeoutMs: 20_000 },
+              serverType,
+              location,
+              (currency) => ecbUsdPer(currency),
             ),
           runnerVersion: () => host.runner.latest(),
           runnerSha256: (version, architecture) => host.runner.sha256(version, architecture),
