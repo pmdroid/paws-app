@@ -8,9 +8,12 @@ import { missingAgentAccountSteps } from "./item-reads";
 const AGENTS_EXAMPLE =
   "`{version: 1, agents: {implementer: {agent: claude}, reviewer: {agent: codex}}}`";
 
+/* Why: The agent of the run is no longer installed, and these can continue in its place. */
+export type GoneAgent = { agent: string; installed: string[] };
+
 type ItemAgent =
   | { override?: AgentProfile; reason: null }
-  | { reason: string; retired?: boolean; override?: undefined };
+  | { reason: string; gone?: GoneAgent; override?: undefined };
 
 /* Why: Whether the item can have a coding agent at all, and the one that a person or a recovery
  * chose for it. Everything else comes from paws.yaml. */
@@ -34,11 +37,18 @@ export function* itemAgentSteps(q: db.Q, itemId: string): db.Steps<ItemAgent | n
         ? snapshot.profiles?.implementer
         : undefined;
   const agent = override?.agent ?? snapshot?.profiles?.implementer?.agent;
-  if (agent && !db.workspaceAgent(q, workspaceId, agent))
+  if (agent && !db.workspaceAgent(q, workspaceId, agent)) {
+    const agents = q.workspaceAgents(workspaceId);
+    const installed = agents.flatMap(({ id, program }) =>
+      program !== null && isImplementer(id) ? id : [],
+    );
     return {
       reason: db.workspaceAgentProblem(q, workspaceId, agent),
-      retired: agent === "grok",
+      ...(installed.length && !agents.some(({ id }) => id === agent)
+        ? { gone: { agent, installed } }
+        : {}),
     };
+  }
   let saved = yield* db.readSettingSteps(q, key);
   if (!saved) {
     // Invariant: The first look at an item and a workspace switch must agree which happened first.

@@ -188,8 +188,8 @@ test("an OpenCode review starts with its /review command over the base to head r
   expect(runs[0]!.readOnly).toBe(true);
 });
 
-test("a Grok review keeps the Paws review prompt", async () => {
-  const { review, runs } = answering(["[]"], undefined, "grok");
+test("a Codex review without a review command keeps the Paws review prompt", async () => {
+  const { review, runs } = answering(["[]"], undefined, "codex");
   await review.review(request);
   expect(runs[0]!.prompt).toBe(
     [

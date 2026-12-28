@@ -514,6 +514,8 @@ test("a heartbeat that reports installed skills gets the manifest and can downlo
   await saveSkill(runner.db, pin);
   await saveSkill(runner.db, { ...pin, name: "gone", version: "1.0.0" });
   await runner.db.run((q) => markSkillRemovedSteps(q, "gone", runner.now()));
+  // Why: A skill saved for an agent that Paws no longer has must not break the runner's list.
+  await saveSkill(runner.db, { ...pin, name: "old", agents: ["grok" as "claude"] });
 
   const older = (await (await runner.heartbeat({}))!.json()) as Record<string, unknown>;
   expect(older.skills).toBeUndefined();

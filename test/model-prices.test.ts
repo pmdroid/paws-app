@@ -32,7 +32,7 @@ test("models.dev prices only the exact model each agent plugin names", () => {
     { agent: "opencode", model: "anthropic/claude-sonnet-9" },
     { agent: "opencode", model: "claude-sonnet-9" },
     { agent: "opencode", model: "constructor/toString" },
-    { agent: "grok", model: "shared-model" },
+    { agent: "gone-agent", model: "shared-model" },
   ];
   expect(modelsDevPrices(document, agents(), seen)).toEqual([
     {

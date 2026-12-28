@@ -31,7 +31,7 @@ const profiles = [claudeCredentials, codexCredentials, openCodeCredentials] as c
 
 // Security: A package can select only its own reserved ID. External providers use the separate access-only file.
 export function runnerCredentialProfile(agent: string) {
-  if (!legacyAgent(agent) || agent === "grok") throw new Error("Unknown runner credential profile");
+  if (!legacyAgent(agent)) throw new Error("Unknown runner credential profile");
   const files = RUNNER_AGENT_CREDENTIAL_FILES[agent];
   const profile = profiles.find((entry) => entry.id === agent)!;
   // Invariant: An account holds one of these at a time. The order says which one wins.

@@ -130,6 +130,7 @@ export {
 export { CommandBus, parseWorkCommand, type WorkCommand } from "./commands";
 export { WAKE_GAP_MS } from "./limits";
 export { JOB_KIND, MERGE_WORK, OUTBOX_ACTIVITY, isMergeWork } from "./kinds";
+export { RETIRED_AGENT_NAMES } from "./retired-agents";
 export {
   decideStartup,
   hasVerificationCandidate,

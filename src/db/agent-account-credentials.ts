@@ -149,7 +149,7 @@ export function* writeAgentCredentialCiphertextSteps(
       .for("update"),
   );
   if (!account) throw new AgentAccountError("not_found", "Agent account is unavailable");
-  if (!legacyAgent(account.agent)) requireAgentId(q, account.agent, "active");
+  if (!legacyAgent(account.agent)) requireAgentId(q, account.agent);
   const stored = yield* agentCredentialCiphertextSteps(q, input.accountId);
   if ((stored?.version ?? 0) + 1 !== input.version) return "stale_version";
   const routed =

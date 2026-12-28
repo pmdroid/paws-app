@@ -4,7 +4,7 @@ import { type Q, type Steps, type Db } from "./db";
 import { jsonText } from "./json-text";
 
 export const SKILL_AGENTS = ["claude", "codex"] as const;
-export type SkillAgent = (typeof SKILL_AGENTS)[number] | "grok";
+export type SkillAgent = (typeof SKILL_AGENTS)[number];
 
 export type SkillSource =
   | { kind: "npm"; package: string; subfolder?: string }
@@ -45,9 +45,14 @@ function* pinsSteps(q: Q, name?: string) {
   return rows.map((row): SkillPin => ({
     ...row,
     source: JSON.parse(row.source) as SkillSource,
-    agents: JSON.parse(row.agents) as SkillAgent[],
+    // Why: Older skills can still name an agent that Paws no longer supports.
+    agents: (JSON.parse(row.agents) as string[]).filter((agent) =>
+      SKILL_AGENTS.some((id) => id === agent),
+    ) as SkillAgent[],
   }));
 }
+
+export const skillInUse = (pin: SkillPin) => pin.removedAt === null && pin.agents.length > 0;
 
 // Why: Every skill, removed ones included so runners can uninstall them.
 export function* listSkillsSteps(q: Q): Steps<SkillPin[]> {
@@ -285,33 +290,31 @@ export function* runnerSkillStatesSteps(
   const reported = new Map(
     (yield* listRunnerSkillsSteps(q, runnerId)).map((row) => [row.name, row]),
   );
-  return pinned
-    .filter((entry) => entry.removedAt === null)
-    .map((entry) => {
-      const row = reported.get(entry.name);
-      const current = row?.sha256 === entry.sha256;
-      const state: RunnerSkillState =
-        row === undefined
-          ? "installing"
-          : current
-            ? row.status === "installed"
-              ? "up_to_date"
-              : row.status === "pending"
-                ? "installing"
-                : "failed"
-            : row.status === "refused"
+  return pinned.filter(skillInUse).map((entry) => {
+    const row = reported.get(entry.name);
+    const current = row?.sha256 === entry.sha256;
+    const state: RunnerSkillState =
+      row === undefined
+        ? "installing"
+        : current
+          ? row.status === "installed"
+            ? "up_to_date"
+            : row.status === "pending"
               ? "installing"
-              : "out_of_date";
-      return {
-        name: entry.name,
-        version: entry.version,
-        installedVersion: row && row.status !== "refused" ? row.version : null,
-        state,
-        error: state === "failed" ? row!.error : null,
-        waiting: current && state === "installing" ? row.waiting : null,
-        reportedAt: row?.reportedAt ?? null,
-      };
-    });
+              : "failed"
+          : row.status === "refused"
+            ? "installing"
+            : "out_of_date";
+    return {
+      name: entry.name,
+      version: entry.version,
+      installedVersion: row && row.status !== "refused" ? row.version : null,
+      state,
+      error: state === "failed" ? row!.error : null,
+      waiting: current && state === "installing" ? row.waiting : null,
+      reportedAt: row?.reportedAt ?? null,
+    };
+  });
 }
 
 export type SkillRollout = {
@@ -335,20 +338,18 @@ export function* skillRolloutsSteps(q: Q, pins?: readonly SkillPin[]): Steps<Ski
       .orderBy(asc(runner.createdAt), asc(runner.id)),
   );
   const rollouts = new Map<string, SkillRollout>(
-    pinned
-      .filter((entry) => entry.removedAt === null)
-      .map((entry) => [
-        entry.name,
-        {
-          name: entry.name,
-          total: 0,
-          upToDate: 0,
-          installing: [],
-          waiting: [],
-          outOfDate: [],
-          failed: [],
-        },
-      ]),
+    pinned.filter(skillInUse).map((entry) => [
+      entry.name,
+      {
+        name: entry.name,
+        total: 0,
+        upToDate: 0,
+        installing: [],
+        waiting: [],
+        outOfDate: [],
+        failed: [],
+      },
+    ]),
   );
   for (const live of runners)
     for (const skill of yield* runnerSkillStatesSteps(q, live.id, pinned)) {

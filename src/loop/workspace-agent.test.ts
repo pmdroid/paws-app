@@ -151,7 +151,7 @@ test("a run's saved agent stays, and work stops when that agent is gone", async 
   await save("retired", "grok", "workspace");
   expect(await read("retired")).toMatchObject({
     reason: "Agent not installed: grok",
-    retired: true,
+    gone: { agent: "grok", installed: ["claude", "codex"] },
   });
   await store.transaction((q) =>
     records.enqueueJobSteps(q, {

@@ -69,7 +69,6 @@ const HOME_FOLDERS = [
   ".claude",
   ".codex",
   ".codex/sessions",
-  ".grok",
   ".config",
   ".local",
   ".local/share",

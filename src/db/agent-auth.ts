@@ -17,7 +17,7 @@ export function* deviceAccountSteps(q: Q, workspaceId: string, id: string): Step
       .from(a)
       .where(and(eq(a.id, id), eq(a.workspaceId, workspaceId), isNull(a.removedAt))),
   );
-  if (!row || agentIdProblem(q, row.agent, "active"))
+  if (!row || agentIdProblem(q, row.agent))
     throw new AgentAccountError("not_found", "Device sign-in account is unavailable");
   return row.agent;
 }
@@ -53,7 +53,7 @@ export function* listAgentAuthSteps(q: Q) {
       .innerJoin(s, eq(s.key, sql`'agent-auth:' || ${a.id}`))
       .where(isNull(a.removedAt)),
   );
-  return rows.filter((row) => !agentIdProblem(q, row.agent, "active"));
+  return rows.filter((row) => !agentIdProblem(q, row.agent));
 }
 export function* accountsWithoutMethodSteps(q: Q) {
   const { agentAccount: a, agentAccountCredential: c, secret: s } = q.t;
@@ -65,7 +65,7 @@ export function* accountsWithoutMethodSteps(q: Q) {
       .innerJoin(s, agentCredentialSecretJoin(q))
       .where(and(isNull(a.signInMethod), isNull(a.removedAt), ne(s.ciphertext, ""))),
   );
-  return rows.filter((row) => !agentIdProblem(q, row.agent, "active"));
+  return rows.filter((row) => !agentIdProblem(q, row.agent));
 }
 /* Why: Claude never has a renewal state in Paws, so only its sign-ins without a method need a look. */
 export function* accountsWithoutRenewalSteps(q: Q) {
@@ -86,7 +86,7 @@ export function* accountsWithoutRenewalSteps(q: Q) {
         ),
       ),
   );
-  return rows.filter((row) => legacyAgent(row.agent) && !agentIdProblem(q, row.agent, "active"));
+  return rows.filter((row) => legacyAgent(row.agent) && !agentIdProblem(q, row.agent));
 }
 export function* listDeviceAgentAuthSteps(q: Q) {
   const s = q.t.setting;

@@ -11,7 +11,6 @@ export const GOOGLE_AI_PLAN_CREDENTIAL_FILE = ".paws/opencode-google-ai-plan.jso
 export const RUNNER_AGENT_CREDENTIAL_FILES: Record<RunnerCodingAgent, readonly string[]> = {
   claude: [CLAUDE_BROWSER, ".claude/.claude.json", ".claude/paws-oauth.json", API_KEY_FILE],
   codex: [".codex/auth.json", API_KEY_FILE],
-  grok: [".grok/auth.json", API_KEY_FILE],
   opencode: [OPENCODE_OWN, OPENCODE_AUTH, GOOGLE_AI_PLAN_CREDENTIAL_FILE, API_KEY_FILE],
 };
 

@@ -211,8 +211,8 @@ export function* ownerHasRunnerSteps(
   if (!item) return null;
   if (yield* itemAgentWaitSteps(q, itemId)) {
     const choice = yield* itemAgentSteps(q, itemId);
-    return choice && choice.reason !== null && choice.retired
-      ? { reason: "no-agent-account", agent: "grok" }
+    return choice?.reason && choice.gone
+      ? { reason: "no-agent-account", agent: choice.gone.agent }
       : null;
   }
   if (state.options.issueVm && hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId)))

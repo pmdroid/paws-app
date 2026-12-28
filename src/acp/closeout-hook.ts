@@ -43,7 +43,7 @@ export const CLOSEOUT_FINISH_UNAVAILABLE = JSON.stringify({
   reason: CLOSEOUT_UNAVAILABLE_MESSAGE,
 });
 
-export type CloseoutStopAgent = "claude" | "codex" | "grok" | "opencode";
+export type CloseoutStopAgent = "claude" | "codex" | "opencode";
 
 export type InstalledCloseoutStopHook = {
   scriptPath: string;
@@ -268,7 +268,7 @@ export async function installCloseoutStopHook(input: {
   closeoutStopLimits?: RunAgentOptions["closeoutStopLimits"];
   waitMs?: number;
 }): Promise<InstalledCloseoutStopHook | undefined> {
-  if (input.agent === "grok" || input.agent === "opencode") return undefined;
+  if (input.agent === "opencode") return undefined;
   const bunPath = process.execPath;
   try {
     await access(bunPath, constants.X_OK);

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { AGENT_LOCKFILE_LIMIT, readAgentLockfile, type LockedPackage } from "../core";
 
-export const RUNNER_CODING_AGENTS = ["claude", "codex", "grok", "opencode"] as const;
+export const RUNNER_CODING_AGENTS = ["claude", "codex", "opencode"] as const;
 export type RunnerCodingAgent = (typeof RUNNER_CODING_AGENTS)[number];
 export const CENTRAL_CREDENTIAL_AGENTS: readonly string[] = ["claude", "codex"];
 
@@ -13,7 +13,6 @@ export function legacyAgent(id: string): id is RunnerCodingAgent {
 
 export function requireRunnerAgent(id: string) {
   if (!legacyAgent(id)) throw new Error("Unknown agent on this runner: " + id);
-  if (id === "grok") throw new Error("Grok is no longer supported by this runner.");
   return id;
 }
 export const RunnerAgentVersionSchema = z

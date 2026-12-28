@@ -127,13 +127,13 @@ test("results echo the command's account exactly", () => {
 });
 
 test("every runner agent declares whether it can run as a named account", () => {
-  for (const agent of ["claude", "codex", "grok", "opencode"] as const)
+  for (const agent of ["claude", "codex", "opencode"] as const)
     expect(runnerAccountAgentUnsupported(agent)).toBeNull();
   expect(runnerAccountAgentUnsupported("other" as "claude")).toMatch(/no isolated account/);
 });
 
 test("wire round trips provider IDs but the runner rejects unsupported agents before claiming", () => {
-  for (const agent of ["sample-agent", "unknown"]) {
+  for (const agent of ["sample-agent", "unknown", "grok"]) {
     const input = { ...probe, profile: { agent, model: null } };
     expect(RunnerCommandSchema.parse(JSON.parse(JSON.stringify(input)))).toEqual(input);
     const { verifier, claims } = context();
@@ -149,8 +149,8 @@ test("wire round trips provider IDs but the runner rejects unsupported agents be
     ).toBe(false);
 });
 
-test("legacy reports round trip between old and new endpoints, including retired Grok", () => {
-  const oldAgents = ["claude", "codex", "grok", "opencode"];
+test("legacy reports round trip between old and new endpoints", () => {
+  const oldAgents = ["claude", "codex", "opencode"];
   const oldReport = {
     protocol: 1,
     bindings: oldAgents.map((agent) => ({ bindingId: "binding-" + agent, agent })),
@@ -164,7 +164,6 @@ test("legacy reports round trip between old and new endpoints, including retired
       runnerCommandEnvelope({ ...probe, profile: { agent, model: null } }),
       verifier,
     );
-    if (agent === "grok") expect(result).toEqual({ ok: false, reason: "grok_no_longer_supported" });
-    else expect(result.ok).toBe(true);
+    expect(result.ok).toBe(true);
   }
 });

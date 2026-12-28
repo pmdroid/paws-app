@@ -99,7 +99,7 @@ test("workspace API keys use plugin checks and encrypted storage without runner 
     expect((await send("PUT", "claude", { key: "sk-first", auth: "subscription" })).status).toBe(
       400,
     );
-    expect((await put("grok", "sk-first")).status).toBe(400);
+    expect((await put("gone-agent", "sk-first")).status).toBe(400);
     expect(provider.calls).toHaveLength(0);
     expect((await put("claude", "sk-invalid")).error).toContain("Claude");
     expect(await accounts()).toEqual([]);

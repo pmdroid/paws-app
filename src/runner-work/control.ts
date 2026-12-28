@@ -46,6 +46,7 @@ import {
   insertRunnerWorkGrantSteps,
   lastInstanceHeartbeatSteps,
   listSkillsSteps,
+  skillInUse,
   lockWorkRelationsSteps,
   loseRunnerWorkSteps,
   nextRoutineHealthCommandSteps,
@@ -192,7 +193,7 @@ export function createRunnerWork(options: {
   const undeliveredSignInAt = new Map<string, number>();
   function* skillManifestSteps(q: Q): Steps<RunnerSkill[]> {
     return (yield* listSkillsSteps(q))
-      .filter((skill) => skill.removedAt === null)
+      .filter(skillInUse)
       .map(({ name, version, sha256, sizeBytes, agents }) => ({
         name,
         version,
@@ -843,7 +844,7 @@ export function createRunnerWork(options: {
                 journalCaught(error, "runner-work.provider-unavailable", payload.itemId);
                 continue;
               }
-            } else if (agent && (!legacyAgent(agent) || agent === "grok")) continue;
+            } else if (agent && !legacyAgent(agent)) continue;
             let alias: string | undefined;
             if (profile?.agent === "claude" && profile.model) {
               if (claudeModels === undefined) {

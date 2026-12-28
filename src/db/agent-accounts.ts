@@ -44,7 +44,7 @@ import {
   type RunnerCommand,
 } from "../runner-protocol";
 import { type Q, type Db, type Steps } from "./db";
-import { runnerAgentCurrentVersionSteps } from "./runner-agents";
+import { runnerAgentCurrentVersionSteps, runnerAgentLabel } from "./runner-agents";
 import { jsonText } from "./json-text";
 import { TEARDOWN_UNRESOLVED } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
@@ -105,13 +105,6 @@ export class AgentAccountError extends Error {
     super(message);
   }
 }
-
-export const AGENT_ACCOUNT_NAMES: Record<RunnerCodingAgent, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  grok: "Grok",
-  opencode: "OpenCode",
-};
 
 const accountColumns = (q: Q) => {
   const a = q.t.agentAccount;
@@ -300,9 +293,7 @@ function* labelTakenSteps(
       ),
   );
   if (row === undefined) return;
-  const name = legacyAgent(agent)
-    ? AGENT_ACCOUNT_NAMES[agent]
-    : (q.agentProviders?.()?.get(agent) ?? agent);
+  const name = runnerAgentLabel(q, agent);
   throw new AgentAccountError(
     "duplicate",
     ownerUserId === null
@@ -454,7 +445,7 @@ export function* setAgentAccountEnabledSteps(
 ) {
   const { agentAccount, agentAccountCredential: c, secret: s } = q.t;
   const row = yield* liveAccountSteps(q, input.workspaceId, input.accountId);
-  if (input.enabled) requireAgentId(q, row.agent, "active");
+  if (input.enabled) requireAgentId(q, row.agent);
   yield* q.exec(
     q.orm
       .update(agentAccount)
@@ -896,7 +887,7 @@ export function* runnerAccountUnsupportedSteps(
   target: string | { accountId: string },
   agent: string,
 ) {
-  const refusal = agentIdProblem(q, agent, "active");
+  const refusal = agentIdProblem(q, agent);
   if (refusal) return refusal;
   const { runnerAccountCapability: c, runner: r } = q.t;
   const row = yield* q.one(
@@ -929,7 +920,7 @@ export function* runnerAccountUnsupportedSteps(
       !(yield* runnerAgentCurrentVersionSteps(q, runnerId, agent)) ||
       !(yield* bindingHasControlPlaneAuthSteps(q, target, issueVm))
     )
-      return agentIdProblem(q, agent, "dispatch");
+      return agentIdProblem(q, agent, true);
     return null;
   }
   const agentUnsupported = runnerAccountAgentUnsupported(agent);
@@ -963,7 +954,7 @@ function commandAgent(command: RunnerCommand): string | null {
 export function* recordCommandAccountSteps(q: Q, command: RunnerCommand, at: number) {
   const agent = commandAgent(command);
   if (!agent) return null;
-  requireAgentId(q, agent, "dispatch");
+  requireAgentId(q, agent, true);
   const named = "account" in command ? command.account : undefined;
   if (!named) return null;
   const row = yield* getAgentBindingSteps(q, command.workspaceId, named.bindingId);

@@ -1277,16 +1277,6 @@ export async function executeRunnerCommand(
   const route = binding?.account.route;
   if (route && (!job.managedSignIn || options.resume || options.preserveStalled))
     throw new Error("OpenRouter requires a fresh managed credential");
-  if (
-    !checks &&
-    (command.type === "login_check" ? command.agent : command.profile.agent) === "grok"
-  )
-    return refuseSignIn(
-      options,
-      job.executionId,
-      command,
-      "Grok is no longer supported by this runner.",
-    );
   if (!binding && !checks) return refuseSignIn(options, job.executionId, command);
   if (
     binding &&
@@ -1331,7 +1321,7 @@ export async function executeRunnerCommand(
       );
     }
   };
-  for (const agentFolder of checks ? [] : [".codex", ".claude", ".grok"]) {
+  for (const agentFolder of checks ? [] : [".codex", ".claude"]) {
     const folder = join(home, agentFolder);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const info = lstatSync(folder);
@@ -3579,7 +3569,7 @@ export async function runRunnerWorker(options: {
   const installed = plugin ? program : options.providerIntegration;
   const missingSignIn = `No sign-in for ${binding?.agent} account ${binding?.account.accountId}: sign in under Settings › Agent accounts in Paws`;
   // Why: A damaged or missing program is no missing sign-in, so Paws starts the turn again.
-  const programMissing = plugin && agent !== null && agent !== "grok" && !program;
+  const programMissing = plugin && agent !== null && !program;
   let signInError: string | undefined;
   if (programMissing)
     signInError = `The installed ${agent} program is not ready, or asks for more than Paws allows.`;

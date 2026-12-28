@@ -23,7 +23,7 @@ const runner = {
   idle: true,
   slots: { used: 0, total: 2 },
   running: [],
-  agents: ["claude", "codex", "grok"].map((agent) => ({
+  agents: ["claude", "codex", "opencode"].map((agent) => ({
     agent,
     status: "signed_out",
     checkedAt: Date.now(),

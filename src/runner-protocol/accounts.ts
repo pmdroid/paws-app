@@ -74,7 +74,6 @@ export const RunnerAccountCapabilitySchema = z.object({
 const ACCOUNT_SUPPORT: Record<RunnerCodingAgent, string | null> = {
   claude: null,
   codex: null,
-  grok: null,
   opencode: null,
 };
 

@@ -1,3 +1,4 @@
+import { RETIRED_AGENT_NAMES } from "../../../core";
 import { AGENTS_API_PATH, type InstalledAgent, type InstalledAgentsResponse } from "../agents";
 import { journalCaught } from "../journal";
 import { routeHref } from "./route";
@@ -7,10 +8,10 @@ import { settingsChoice } from "./ui/design-markup";
 const PAST_NAMES: ReadonlyMap<string, string> = new Map([
   ["claude", "Claude"],
   ["codex", "Codex"],
-  ["grok", "Grok"],
   ["opencode", "OpenCode"],
   // Why: Saved links to a filtered issue list still carry this older name.
   ["Claude Code", "Claude"],
+  ...Object.entries(RETIRED_AGENT_NAMES),
 ]);
 
 let lastLoaded: readonly InstalledAgent[] = [];

@@ -158,7 +158,7 @@ test("reviewers include human decisions in prompts and stay compatible with exis
     decisions,
     profiles: async () => ({
       implementer: { agent: "claude", model: "opus" },
-      reviewer: { agent: "grok", model: "grok-review" },
+      reviewer: { agent: "opencode", model: "opencode/review" },
     }),
     async agentRunner(options) {
       acpCalls.push(options);

@@ -1,4 +1,4 @@
-import { livePreviewSteps } from "../../../db";
+import { livePreviewSteps, runnerAgentName } from "../../../db";
 import {
   issueVmProviderLabel,
   itemIssueVmAttemptsSteps,
@@ -2304,10 +2304,8 @@ function runReviewer(pawsHome: string | undefined, runId: string, stored: unknow
   const named = (snapshot: unknown) => {
     const reviewer = (snapshot as { profiles?: { reviewer?: { agent?: unknown } } } | null)
       ?.profiles?.reviewer?.agent;
-    return typeof reviewer === "string" &&
-      ["claude", "codex", "grok", "opencode"].includes(reviewer)
-      ? agentName(reviewer)
-      : "Unknown";
+    const name = typeof reviewer === "string" ? runnerAgentName(reviewer) : reviewer;
+    return typeof name === "string" && name !== reviewer ? name : "Unknown";
   };
   if (stored !== undefined) return named(stored);
   if (!pawsHome || !/^[A-Za-z0-9_-]+$/.test(runId)) return "Unknown";
@@ -3668,17 +3666,15 @@ export function publicId(record: WorkItemRecord): string {
 
 function agentName(agent: string): string {
   const known: Record<string, string> = {
-    claude: "Claude",
-    codex: "Codex",
-    grok: "Grok",
-    opencode: "OpenCode",
     cursor: "Cursor",
     gemini: "Gemini",
     paws: "Paws",
   };
   const trimmed = agent.trim();
   if (!trimmed) return "Paws";
-  return known[trimmed.toLowerCase()] ?? trimmed;
+  const id = trimmed.toLowerCase();
+  const name = known[id] ?? runnerAgentName(id);
+  return name === id ? trimmed : name;
 }
 
 function isMergeJob(queue: string): boolean {
