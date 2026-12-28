@@ -13,6 +13,7 @@ const SETUP = "/api/workspaces/repository-setup";
 const PLUGINS = "/api/settings/plugins";
 const PRESS = `${PLUGINS}/actions`;
 const GITHUB = "code-host:github";
+const ISSUES = "issue-provider:github-issues";
 const REPOSITORY = "acme/widgets";
 const OWNER = { id: 42, login: "ada", type: "User", name: "Ada" };
 const STRANGER = { id: 51, login: "bob", type: "User", name: "Bob" };
@@ -236,13 +237,21 @@ test("a local Paws connects GitHub without a sign-in, and only its linked owner 
 
   paws = await start(home);
   expect(paws.session).toMatchObject({ mode: "local", signIn: null, setup: { repositories: 1 } });
-  expect(await paws.act(PLUGINS, { repository: REPOSITORY, githubIssues: true })).toMatchObject({
+  const on = { takeIssues: true };
+  const change = { pluginId: ISSUES, repository: REPOSITORY, expectedRevision: 0, values: on };
+  expect(await paws.act(`${PLUGINS}/values`, change, "PUT")).toMatchObject({
     status: 200,
+    body: { note: "Starts after a restart." },
   });
   await paws.stop();
 
   paws = await start(home);
-  expect((await paws.read(PLUGINS)).body).toMatchObject({ githubIssues: [REPOSITORY] });
+  const listed = (await paws.read(PLUGINS)).body as {
+    entries: { id: string; repository?: { rows: object[] } }[];
+  };
+  expect(listed.entries.find(({ id }) => id === ISSUES)?.repository?.rows).toEqual([
+    { repository: REPOSITORY, revision: 1, values: on },
+  ]);
   const deliver = async (number: number, sender: typeof OWNER, secret?: string) =>
     (await fetch(`${paws.webhooks}/webhooks/github`, labeled(number, sender, secret))).status;
 

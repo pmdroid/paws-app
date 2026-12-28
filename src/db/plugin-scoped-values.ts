@@ -73,6 +73,30 @@ export function* savePluginScopedValueSteps(
   return saved?.revision ?? null;
 }
 
+/* Invariant: False when the new name already has values of its own. Then nothing moves. */
+export function* movePluginRepositoryValuesSteps(
+  q: Q,
+  move: { workspaceId: string; pluginId: string; from: string; to: string },
+) {
+  const { pluginScopedValue: v } = q.t;
+  const key: PluginScopedKey = { ...move, scope: "repository" };
+  if ((yield* pluginScopedValuesSteps(q, key, [move.to])).length) return false;
+  yield* q.exec(
+    q.orm
+      .update(v)
+      .set({ scopeId: move.to })
+      .where(
+        and(
+          eq(v.workspaceId, move.workspaceId),
+          eq(v.pluginId, move.pluginId),
+          eq(v.scope, "repository"),
+          eq(v.scopeId, move.from),
+        ),
+      ),
+  );
+  return true;
+}
+
 export function* deleteMemberPluginValuesSteps(q: Q, workspaceId: string, userId: string) {
   const { pluginScopedValue: v } = q.t;
   yield* q.exec(

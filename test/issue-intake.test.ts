@@ -604,9 +604,19 @@ describe("issue intake authorisation", () => {
     await connect("fake", fakeIssueProviderDefinition.name, "connected");
     await connect("github-issues-plus", "github-issues-plus", "connected");
     await connect("gone", "gone", "disconnected");
+    await seed(store.db, (q) =>
+      q.orm
+        .insert(q.t.workspaceGithubConnection)
+        .values({ workspaceId: "workspace", repositories: '["acme/web"]' }),
+    );
     const repositories = (names: string[]) =>
       store.db.transaction((q) =>
-        updateSettingSteps(q, "github-issues.v1:workspace", () => JSON.stringify(names), START),
+        updateSettingSteps(
+          q,
+          "github-issues.v2:workspace",
+          () => JSON.stringify(names.map((repository) => ({ repository }))),
+          START,
+        ),
       );
     await repositories(["acme/web"]);
     const waits = ["fake", "github-issues-plus", github];

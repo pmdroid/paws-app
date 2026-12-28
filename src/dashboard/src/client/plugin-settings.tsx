@@ -12,7 +12,7 @@ import {
 } from "./plugin-actions";
 import { Field, shownFields, valueText, type FormPart, type Values } from "./plugin-fields";
 import { pluginKindLabel } from "./plugin-groups";
-import { RepositoryValues, type OwnValues, type RepositoryPart } from "./plugin-own-values";
+import { RepositoryValues, type RepositoryPart, type SavedValues } from "./plugin-own-values";
 import { openPluginsWithNote, pluginSettingsRequest } from "./plugin-requests";
 import { PluginSecrets, typedSecrets, type SecretSlot } from "./plugin-secrets";
 import {
@@ -546,7 +546,7 @@ function PluginPage({
   const dirty = changes !== undefined || Object.keys(typed).length > 0;
   const type = (slot: string, value: string) =>
     setSecrets((current) => ({ ...current, [slot]: value }));
-  const repositorySaved = (repository: string, next: OwnValues) =>
+  const repositorySaved = (repository: string, next: SavedValues) =>
     setData(
       (current) =>
         current && {

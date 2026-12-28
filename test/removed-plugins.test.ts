@@ -133,7 +133,13 @@ test("Paws starts without the packages of plugins in use, names each one, and go
     secret: null,
   };
   await first.paws.store.transaction(function* (q) {
-    yield* updateSettingSteps(q, `github-issues.v1:${workspaceId}`, () => '["acme/web"]', now);
+    const checked = JSON.stringify([{ repository: "acme/web" }]);
+    yield* updateSettingSteps(q, `github-issues.v2:${workspaceId}`, () => checked, now);
+    yield* q.exec(
+      q.orm
+        .insert(q.t.workspaceGithubConnection)
+        .values({ workspaceId, repositories: '["acme/web"]' }),
+    );
     yield* putHootStateSteps(q, "grant", sha(GRANT), grant, now);
     yield* setIssueSourceValueSteps(q, "jira", "value", "account", JIRA, now);
     const event = { instance: "jira", eventId: "label", externalId: "10001", key: "PAS-7" };

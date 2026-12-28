@@ -70,42 +70,6 @@ export default [
       },
     },
   },
-  {
-    name: "workspace-github-issues-local",
-    path: "/workspace/integrations",
-    ready: "[data-issue-repository]",
-    api: {
-      ...connected,
-      ...local,
-      "/api/settings/issue-sources": { sources: [] },
-      "/api/settings/plugins": {
-        admin: true,
-        repositories: ["acme/platform", "acme/web"],
-        githubIssues: ["acme/web"],
-      },
-    },
-    async act(page) {
-      await page.locator("[data-issue-repository]").last().scrollIntoViewIfNeeded();
-    },
-  },
-  {
-    name: "workspace-github-issues",
-    path: "/workspace/integrations",
-    widths: [1440, 390],
-    ready: "[data-issue-repository]",
-    api: {
-      ...connected,
-      "/api/settings/plugins": {
-        admin: true,
-        repositories: ["acme/platform", "acme/web"],
-        githubIssues: ["acme/web"],
-      },
-    },
-    async act(page) {
-      await page.locator("[data-issue-repository]").last().scrollIntoViewIfNeeded();
-    },
-  },
-
   { name: "workspace-integrations", path: "/workspace/integrations", api },
   {
     name: "workspace-integrations-connected",
