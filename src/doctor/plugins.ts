@@ -63,7 +63,7 @@ function ownerOf(row: DoctorCheck, plugins: readonly InstalledPlugin[]): Install
 
 /* Invariant: Each installed plugin gets its own rows, and a plugin that isn't installed or is off
  * for the workspace gets none. A row that names a plugin that isn't installed is dropped when it
- * says so (owner), and stays Paws' own when only its name could match.
+ * says so (owner or owned), and stays Paws' own when only its name could match.
  */
 export function groupPluginChecks(input: {
   rows: readonly DoctorCheck[];
@@ -80,7 +80,7 @@ export function groupPluginChecks(input: {
   for (const row of input.rows) {
     const owner = ownerOf(row, input.plugins);
     if (owner === null) {
-      if (row.owner === undefined) core.push(row);
+      if (row.owner === undefined && !row.owned) core.push(row);
       continue;
     }
     owned.set(owner, [...(owned.get(owner) ?? []), row]);
@@ -110,9 +110,9 @@ export function groupPluginChecks(input: {
           plugin: section,
         },
       ];
-    return rows.map(({ owner: _owner, ...row }) => ({ ...row, plugin: section }));
+    return rows.map(({ owner: _owner, owned: _owned, ...row }) => ({ ...row, plugin: section }));
   });
-  return [...core.map(({ owner: _owner, ...row }) => row), ...sections];
+  return [...core.map(({ owner: _owner, owned: _owned, ...row }) => row), ...sections];
 }
 
 /* Why: VM providers and networks keep their last setup check. Each fact is a row, so the person

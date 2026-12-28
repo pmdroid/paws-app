@@ -21,10 +21,11 @@ export type DoctorCheck = {
   /* Invariant: A warning passes, like a note, but the page shows it beside the problems. */
   warn?: boolean;
   /* Why: The plugin a row belongs to: a plugin ID such as "code-host:github", or a kind for the one
-   * installed plugin of that kind. A row whose plugin isn't installed doesn't show. Without it the
-   * row's name decides, and a name that names no installed plugin is Paws' own.
+   * installed plugin of that kind. A row whose plugin isn't installed doesn't show.
    */
   owner?: string;
+  // Why: The row only means something while the plugin its name starts with is installed.
+  owned?: boolean;
   plugin?: DoctorPlugin;
 };
 
@@ -90,33 +91,15 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
       FIX.home,
     ),
   ];
-<<<<<<< HEAD
-  if (linearConnected(facts)) {
-    // Why: A local Paws keeps the OAuth client in the source's own settings, and the source checks it.
-    const client = facts.linearClient;
-    if (client && (!facts.local || client.error !== null)) checks.push(linearClientCheck(client));
-    checks.push(facts.local ? localWorkspaceCheck(facts) : workspaceCheck(probe.env, facts));
-    if (facts.configError !== null)
-      checks.push(check("config", false, facts.configError, FIX.config));
-  } else {
-    // Invariant: A half-set OAuth client blocks sign-in, so it shows even before Linear is connected.
-    if (facts.linearClient && facts.linearClient.error !== null)
-      checks.push(linearClientCheck(facts.linearClient));
-    if (facts.configError !== null)
-      checks.push(check("config", false, facts.configError, FIX.config));
-    if (facts.local) {
-      checks.push(localWorkspaceCheck(facts));
-      if (facts.linearInstalled) checks.push(note("linear", SOURCE_NOT_CONNECTED));
-    } else if (facts.linearConnected === false) checks.push(standaloneWorkspaceCheck(facts));
-  }
-  checks.push(...codeHostRows(probe, facts));
-=======
   if (facts.configError !== null)
     checks.push(check("config", false, facts.configError, FIX.config));
-  if (facts.local) checks.push(localWorkspaceCheck(facts), note("linear", SOURCE_NOT_CONNECTED));
+  if (facts.local)
+    checks.push(localWorkspaceCheck(facts), {
+      ...note("linear", SOURCE_NOT_CONNECTED),
+      owned: true,
+    });
   else checks.push(workspaceCheck(facts));
   checks.push(...codeHostRows(facts));
->>>>>>> origin/main
   checks.push(
     closeoutCheck(facts),
     ...(facts.local && facts.repos.length === 0
@@ -145,17 +128,11 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
       ),
     );
   }
-<<<<<<< HEAD
   // Why: Webhooks only reach the code host plugin, so without it the row says nothing to act on.
   if (
     facts.codeHost !== null &&
-    (facts.webhooks ||
-      (facts.githubWebhookSecret ?? env.githubWebhookSecret !== null) ||
-      facts.githubDelivery)
+    (facts.webhooks || facts.githubWebhookSecret || facts.githubDelivery)
   ) {
-=======
-  if (facts.webhooks || facts.githubWebhookSecret || facts.githubDelivery) {
->>>>>>> origin/main
     const delivery = facts.githubDelivery ?? null;
     if (facts.local && delivery === null)
       checks.push(note("github-webhook", LOCAL_WITHOUT_WEBHOOK));
@@ -242,22 +219,13 @@ export async function realProbe(
 const NO_CODE_HOST =
   "no code host plugin is running, so work on these repositories waits; install or update the GitHub plugin (@pmdroid/paws-plugin-github) and restart Paws";
 
-<<<<<<< HEAD
 // Invariant: Without a code host plugin the GitHub rows don't show. A chosen repository still needs one, so Paws says so.
-function codeHostRows(probe: DoctorProbe, facts: ProbeFacts): readonly DoctorCheck[] {
+function codeHostRows(facts: ProbeFacts): readonly DoctorCheck[] {
   if (facts.codeHost === null)
     return facts.repos.length > 0 ? [check("code-host", false, NO_CODE_HOST, FIX.codeHost)] : [];
-  const { appId, privateKeyPath } = facts.githubDoctor;
-  if (facts.local && appId === null && privateKeyPath === null)
-    return [note("github", SOURCE_NOT_CONNECTED)];
-  const credentials = githubAppCheck(probe, facts.githubDoctor);
-=======
-function codeHostRows(facts: ProbeFacts): readonly DoctorCheck[] {
   if (facts.local && facts.githubDoctor.appId === null)
     return [note("github", SOURCE_NOT_CONNECTED)];
-  if (facts.codeHost === null) return [note("github", NO_GITHUB_PLUGIN)];
   const credentials = githubAppCheck(facts.githubDoctor);
->>>>>>> origin/main
   return credentials.ok ? [credentials, ...facts.codeHost] : [credentials];
 }
 

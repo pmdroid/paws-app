@@ -30,6 +30,7 @@ test("each installed plugin gets its own rows, and rows of plugins that aren't i
     { name: "boat", ok: true, detail: "token present and readable" },
     { name: "jira-site", ok: true, detail: "acme", owner: "issue-provider:jira" },
     { name: "Hoot sign-ins", ok: false, detail: "revoke" },
+    { name: "linear", ok: true, note: true, detail: "not connected", owned: true },
   ];
   const grouped = groupPluginChecks({
     rows,
