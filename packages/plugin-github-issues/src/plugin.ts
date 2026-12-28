@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
+  pluginSettings,
   type IssueProvider,
   type IssueProviderInstance,
   type IssueRequestOptions,
@@ -14,12 +15,17 @@ const defaults = {
   startedLabel: "paws:started",
   reviewLabel: "paws:in-review",
 };
-const labelSetting = (title: string) => ({
-  type: "string",
-  title,
-  minLength: 1,
-  maxLength: 50,
-  pattern: "^\\S(?:[^\\r\\n]*\\S)?$",
+const labelSetting = (title: string) =>
+  z
+    .string()
+    .min(1)
+    .max(50)
+    .regex(/^\S(?:[^\r\n]*\S)?$/)
+    .meta({ title });
+const values = z.strictObject({
+  startLabel: labelSetting("Label to request work").default(defaults.startLabel),
+  startedLabel: labelSetting("Work started label").default(defaults.startedLabel),
+  reviewLabel: labelSetting("In review label").default(defaults.reviewLabel),
 });
 
 export const githubIssuesDefinition = definePlugin({
@@ -28,21 +34,7 @@ export const githubIssuesDefinition = definePlugin({
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
   needs: [],
-  settings: {
-    schemaVersion: 1,
-    scope: "workspace",
-    schema: {
-      type: "object",
-      additionalProperties: false,
-      required: Object.keys(defaults),
-      properties: {
-        startLabel: labelSetting("Label to request work"),
-        startedLabel: labelSetting("Work started label"),
-        reviewLabel: labelSetting("In review label"),
-      },
-    },
-    defaults,
-  },
+  settings: pluginSettings({ schemaVersion: 1, scope: "workspace", values }),
 });
 
 const id = z.number().int().positive();

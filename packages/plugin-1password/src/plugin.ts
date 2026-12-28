@@ -1,53 +1,42 @@
+import { z } from "zod";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
+  pluginSettings,
   type SecretsProvider,
   type SecretResolution,
 } from "../../../src/plugins/api";
+const settings = z.strictObject({
+  vaults: z
+    .array(
+      z.strictObject({
+        name: z
+          .string()
+          .regex(/^[a-zA-Z0-9_][a-zA-Z0-9_. -]{0,99}$/)
+          .meta({ title: "Name" }),
+        repositories: z.array(z.string().min(1)).max(50).meta({ title: "Repositories" }),
+      }),
+    )
+    .max(20)
+    .default([])
+    .meta({ title: "Vaults" }),
+});
+const secrets = z.strictObject({
+  "service-account-token": z.string().meta({
+    title: "Service account token",
+    description: "Allow read access only to dedicated test vaults.",
+    credentialKind: "1password-service-account",
+  }),
+});
 const definition = definePlugin({
   kind: "secrets-provider",
   name: "1password",
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
   needs: [],
-  settings: {
-    schemaVersion: 1,
-    scope: "workspace",
-    schema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        vaults: {
-          type: "array",
-          maxItems: 20,
-          items: {
-            type: "object",
-            additionalProperties: false,
-            required: ["name", "repositories"],
-            properties: {
-              name: { type: "string", pattern: "^[a-zA-Z0-9_][a-zA-Z0-9_. -]{0,99}$" },
-              repositories: {
-                type: "array",
-                maxItems: 50,
-                items: { type: "string", minLength: 1 },
-              },
-            },
-          },
-        },
-      },
-    },
-    defaults: { vaults: [] },
-    secrets: [
-      {
-        id: "service-account-token",
-        credentialKind: "1password-service-account",
-        label: "Service account token",
-        help: "Allow read access only to dedicated test vaults.",
-      },
-    ],
-  },
+  settings: pluginSettings({ schemaVersion: 1, scope: "workspace", values: settings, secrets }),
 });
-type Settings = { vaults: { name: string; repositories: string[] }[] };
+type Settings = z.output<typeof settings>;
 async function command(token: string, args: string[], signal: AbortSignal) {
   signal.throwIfAborted();
   const proc = Bun.spawn(["op", ...args], {

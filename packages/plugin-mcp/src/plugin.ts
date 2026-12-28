@@ -1,72 +1,53 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { z } from "zod";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
+  pluginSettings,
   type AgentToolPlugin,
   type AgentToolDefinition,
   type ExtensionContext,
 } from "../../../src/plugins/api";
 
-const names = {
-  type: "array",
-  maxItems: 6,
-  uniqueItems: true,
-  items: { type: "string", pattern: "^[a-z][a-z0-9_-]{0,38}$" },
-} as const;
+const names = z.array(z.string().regex(/^[a-z][a-z0-9_-]{0,38}$/)).max(6);
+const serverValues = z.strictObject({
+  id: z
+    .string()
+    .regex(/^[a-z]{2,12}$/)
+    .meta({ title: "ID" }),
+  url: z
+    .string()
+    .regex(/^https:\/\/[^@?#\s]+$/)
+    .max(1024)
+    .meta({ title: "URL" }),
+  header: z.enum(["Authorization", "X-Api-Key"]).optional().meta({ title: "Header" }),
+  format: z.enum(["bearer", "plain"]).optional().meta({ title: "Format" }),
+  tools: names.meta({ title: "Tools", uniqueItems: true }),
+  read_only_confirmed: names.optional().meta({ title: "Read only confirmed", uniqueItems: true }),
+  roles: z
+    .array(z.enum(["implementer", "reviewer"]))
+    .max(2)
+    .meta({ title: "Roles", uniqueItems: true }),
+  data_may_leave_item: z.boolean().optional().meta({ title: "Data may leave item" }),
+  enabled: z.boolean().optional().meta({ title: "Enabled" }),
+  default_for_repositories: z.boolean().optional().meta({ title: "Default for repositories" }),
+  test_repository: z.string().max(200).optional().meta({ title: "Test repository" }),
+});
+const values = z.strictObject({
+  servers: z.array(serverValues).max(12).default([]).meta({ title: "Servers" }),
+});
+const secrets = z.strictObject({
+  "server-keys": z.string().meta({ title: "Server API keys", credentialKind: "mcp-api-key" }),
+});
 const definition = definePlugin({
   kind: "agent-tool",
   name: "mcp",
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
   needs: [],
-  settings: {
-    schemaVersion: 1,
-    scope: "workspace",
-    schema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        servers: {
-          type: "array",
-          maxItems: 12,
-          items: {
-            type: "object",
-            additionalProperties: false,
-            required: ["id", "url", "tools", "roles"],
-            properties: {
-              id: { type: "string", pattern: "^[a-z]{2,12}$" },
-              url: { type: "string", pattern: "^https://[^@?#\\s]+$", maxLength: 1024 },
-              header: { enum: ["Authorization", "X-Api-Key"] },
-              format: { enum: ["bearer", "plain"] },
-              tools: names,
-              read_only_confirmed: names,
-              roles: {
-                type: "array",
-                maxItems: 2,
-                uniqueItems: true,
-                items: { enum: ["implementer", "reviewer"] },
-              },
-              data_may_leave_item: { type: "boolean" },
-              enabled: { type: "boolean" },
-              default_for_repositories: { type: "boolean" },
-              test_repository: { type: "string", maxLength: 200 },
-            },
-          },
-        },
-      },
-    },
-    defaults: { servers: [] },
-    secrets: [{ id: "server-keys", credentialKind: "mcp-api-key", label: "Server API keys" }],
-  },
+  settings: pluginSettings({ schemaVersion: 1, scope: "workspace", values, secrets }),
 });
-type Server = {
-  id: string;
-  url: string;
-  header?: string;
-  format?: string;
-  tools: string[];
-  read_only_confirmed?: string[];
-};
+type Server = z.output<typeof serverValues>;
 async function connected<T>(
   context: ExtensionContext,
   action: (client: Client, server: Server) => Promise<T>,

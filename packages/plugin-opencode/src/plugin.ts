@@ -1,5 +1,6 @@
 import {
   PLUGIN_API_VERSION,
+  pluginSettings,
   type AgentProvider,
   type AgentDeviceSignIn,
   type AgentBrowserSignIn,
@@ -9,6 +10,15 @@ import { z } from "zod";
 import { opencodeUsage } from "./usage";
 import { GOOGLE_AI_PLAN_SETTING, googlePlan, createGoogleAiPlanProvider } from "./google-ai-plan";
 import { OPENCODE_CREDENTIAL_FILE as PATH } from "./sign-in-files";
+
+const settingsForm = z.strictObject({
+  [GOOGLE_AI_PLAN_SETTING]: z.boolean().default(true).meta({
+    title: "Use a Google AI plan",
+    description:
+      "Work may run on accounts signed in with a Google AI plan. Google logs prompts, code and responses there.",
+    repoOverride: true,
+  }),
+});
 
 const metadata = z.object({
   server: z.string(),
@@ -187,24 +197,7 @@ export function createOpencodeProvider(
       apiVersion: PLUGIN_API_VERSION,
       implementationVersion: "1.0.0",
       needs: [],
-      settings: {
-        schemaVersion: 1,
-        scope: "workspace",
-        schema: {
-          type: "object",
-          additionalProperties: false,
-          properties: {
-            [GOOGLE_AI_PLAN_SETTING]: {
-              type: "boolean",
-              title: "Use a Google AI plan",
-              description:
-                "Work may run on accounts signed in with a Google AI plan. Google logs prompts, code and responses there.",
-            },
-          },
-        },
-        defaults: { [GOOGLE_AI_PLAN_SETTING]: true },
-        repoOverrideKeys: [GOOGLE_AI_PLAN_SETTING],
-      },
+      settings: pluginSettings({ schemaVersion: 1, scope: "workspace", values: settingsForm }),
     },
     label: "OpenCode",
     runnerIntegrationId: "opencode",

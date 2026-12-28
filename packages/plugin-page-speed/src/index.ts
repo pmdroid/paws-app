@@ -1,4 +1,5 @@
-import type { StagePlugin, VerifyVerdict } from "../../../src/plugins/api";
+import { z } from "zod";
+import { optionsSchema, type StagePlugin, type VerifyVerdict } from "../../../src/plugins/api";
 import { version } from "../package.json";
 import { comparePage, parseSample, type Limits, type Sample } from "./measurements";
 
@@ -49,11 +50,15 @@ const SCRIPT = `(async () => {
   return sample;
 })()`;
 
-type Config = Readonly<{
-  paths: readonly string[];
-  scriptGrowthPercent?: number;
-  scriptGrowthBytes?: number;
-}>;
+const options = z.strictObject({
+  paths: z
+    .array(z.string().regex(/^\/(?!\/)[^?#\\]*$/))
+    .min(1)
+    .max(16)
+    .meta({ title: "Paths", uniqueItems: true }),
+  scriptGrowthPercent: z.number().min(0).optional().meta({ title: "Script growth percent" }),
+  scriptGrowthBytes: z.int().min(0).optional().meta({ title: "Script growth bytes" }),
+});
 const blocked = (reason: string): VerifyVerdict => ({ kind: "blocked", reason });
 
 const pageSpeed: StagePlugin<Need> = {
@@ -63,26 +68,11 @@ const pageSpeed: StagePlugin<Need> = {
     apiVersion: 1,
     implementationVersion: version,
     needs: NEEDS,
-    configSchema: {
-      type: "object",
-      required: ["paths"],
-      additionalProperties: false,
-      properties: {
-        paths: {
-          type: "array",
-          minItems: 1,
-          maxItems: 16,
-          uniqueItems: true,
-          items: { type: "string", pattern: "^/(?!/)[^?#\\\\]*$" },
-        },
-        scriptGrowthPercent: { type: "number", minimum: 0 },
-        scriptGrowthBytes: { type: "integer", minimum: 0 },
-      },
-    },
+    configSchema: optionsSchema(options),
   },
   phase: "verify",
   async run(input, context) {
-    const config = input.config as Config;
+    const config = input.config as z.output<typeof options>;
     const paths = config.paths;
     if (!Array.isArray(paths) || paths.length < 1 || paths.length > 16)
       return blocked("Page speed needs one to sixteen trusted paths for ten visits each.");

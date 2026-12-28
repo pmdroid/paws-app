@@ -6,6 +6,7 @@ import {
   validateAgentProvider,
   vmCapabilityProblem,
   inferenceProviderProblem,
+  isPluginSettingsError,
   PLUGIN_API_VERSION,
   type AgentProvider,
   type AgentToolPlugin,
@@ -100,6 +101,8 @@ export async function startPlugin(
     plugin = await module.default(host);
   } catch (error) {
     if (error instanceof PluginPackageError) throw error;
+    // Why: The author has to know which setting to correct.
+    if (isPluginSettingsError(error)) throw new PluginPackageError(error.message);
     throw new PluginPackageError("The plugin failed to start.", { cause: error });
   }
   const definition = (plugin as { definition?: PluginDefinition } | null | undefined)?.definition;

@@ -17,6 +17,7 @@ import { SHIPPED_PLUGIN_IDS } from "./shipped";
 
 export { runSettingsOf, VM_KEY_SLOT, settingNames, settingScope, vmKeyOf } from "./settings";
 export { vmSettingsOf, vmSettingValues } from "./vm-settings";
+export { isPluginSettingsError } from "./settings-schema";
 
 export {
   PLUGIN_API_VERSION,
