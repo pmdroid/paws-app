@@ -59,6 +59,18 @@ ASSETS = {
     "paws-runner.tmpfiles",
     "paws-runner.polkit",
 }
+VM_HOST = "vm-host"
+ISSUE_VM = "issue-vm"
+ROLES = (VM_HOST, ISSUE_VM)
+# Security: A VM host runs no agents, so it gets no agent unit, agent installer or rule that lets paws-runner start one. An asset left out goes to every role.
+ASSET_ROLES = {
+    "paws-agent@.service": {ISSUE_VM},
+    "paws-runner-agents.path": {ISSUE_VM},
+    "paws-runner-agents.service": {ISSUE_VM},
+    "paws-runner-packages.path": {ISSUE_VM},
+    "paws-runner-packages.service": {ISSUE_VM},
+    "paws-runner.polkit": {ISSUE_VM},
+}
 REQUIRED = {
     "bin/bun",
     "bin/mise",
@@ -83,6 +95,13 @@ def command(arguments):
     if result.returncode != 0:
         raise ValueError(f"Required command failed: {arguments[0]}")
     return result.stdout
+
+
+def role_assets(role):
+    """The assets a machine of `role` gets; the release folder still holds them all."""
+    if role not in ROLES:
+        raise ValueError("Unknown runner role")
+    return {name for name in ASSETS if role in ASSET_ROLES.get(name, ROLES)}
 
 
 def mise_url(platform_name):

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { createDebugSettings } from "./debug-settings";
 import { createIssueVmSettings } from "./issue-vm-settings";
 import {
   renderSettingsPage,
@@ -11,6 +10,7 @@ import {
 import { scrollToSettingsMatch } from "./settings-search";
 import { settleReactWork } from "./settle-react";
 import { unmountReactRoots } from "./react-roots";
+import { createVmTest } from "./vm-test";
 
 const ENGINE = "http://127.0.0.1:8787";
 const DEBUG_PATH = "/api/settings/issue-vm/debug";
@@ -53,7 +53,7 @@ const member = () => ({
 });
 
 beforeEach(() => {
-  window = new Window({ url: `${ENGINE}/workspace/issue-vms` });
+  window = new Window({ url: `${ENGINE}/workspace/virtual-machines` });
   for (const name of GLOBALS) {
     saved.set(name, (globalThis as Record<string, unknown>)[name]);
     (globalThis as Record<string, unknown>)[name] =
@@ -191,7 +191,7 @@ const settle = async () => {
 async function mount(admin = true) {
   setSettingsAdmin(admin);
   window.document.body.innerHTML = `${renderSettingsPage(
-    shownSettingsPage({ view: "workspace", page: "issue-vms" })!,
+    shownSettingsPage({ view: "workspace", page: "virtual-machines" })!,
   )}<div id="page-chrome"></div>`;
   const root = window.document.querySelector("#issue-vm-settings") as unknown as HTMLElement;
   createIssueVmSettings().mount(root, ENGINE);
@@ -201,9 +201,9 @@ async function mount(admin = true) {
 
 async function mountDebug(admin = true) {
   setSettingsAdmin(admin);
-  window.document.body.innerHTML = renderSettingsPage("debug");
-  const root = window.document.querySelector("#debug-settings");
-  createDebugSettings().mount(root as unknown as HTMLElement | null, ENGINE);
+  window.document.body.innerHTML = renderSettingsPage("virtual-machines");
+  const root = window.document.querySelector("#test-vm");
+  createVmTest().mount(root as unknown as HTMLElement | null, ENGINE);
   await settle();
   return window.document.body as unknown as HTMLElement;
 }
@@ -651,14 +651,15 @@ test("a runner whose VM host lookup failed is not offered as a new host", async 
   expect(root.querySelector('[role="alert"]')?.textContent).toContain("Paws is restarting.");
 });
 
-test("members may open Issue VMs but no other workspace page", () => {
+test("members may open Virtual machines but not Merging", () => {
   setSettingsAdmin(false);
-  expect(shownSettingsPage({ view: "workspace", page: "issue-vms" })).toBe("issue-vms");
+  expect(shownSettingsPage({ view: "workspace", page: "virtual-machines" })).toBe(
+    "virtual-machines",
+  );
   expect(shownSettingsPage({ view: "workspace", page: "merging" })).toBe("account");
-  expect(settingsRedirect("/workspace/issue-vms")).toBeNull();
-  expect(settingsRedirect("/settings/issue-vms")).toBe("/workspace/issue-vms");
+  expect(settingsRedirect("/workspace/virtual-machines")).toBeNull();
   expect(settingsRedirect("/workspace/merging")).toBe("/settings/account");
-  expect(renderSettingsPage("issue-vms")).toContain('id="issue-vm-settings"');
+  expect(renderSettingsPage("virtual-machines")).toContain('id="issue-vm-settings"');
 });
 
 test("a rejected grant keeps the chosen member, and a saved one clears the form", async () => {
@@ -744,7 +745,7 @@ test("admins can change placement order without editing provider configuration",
   expect(root.querySelector("ol li")?.textContent).toContain("1. harbor");
   expect(root.querySelector("[data-note=order]")?.textContent).toContain("moved to position 1");
   expect(providers.querySelector('[data-vm-provider="harbor"]')?.textContent).toBe(
-    "On for new VMsSettings",
+    "On for new VMsharbor",
   );
   expect(calls.some(({ path }) => path.endsWith("/vm-sizes"))).toBe(false);
   const memberView = await mount(false);
@@ -753,30 +754,15 @@ test("admins can change placement order without editing provider configuration",
   expect(memberView.querySelector("[data-move]")).toBeNull();
 });
 
-test("the old Member VMs page opens the VM sizes section", () => {
-  for (const admin of [true, false]) {
-    setSettingsAdmin(admin);
-    expect(settingsRedirect("/workspace/member-vm")).toBe("/workspace/issue-vms#vm-sizes");
-    expect(settingsRedirect("/settings/member-vm")).toBe("/workspace/issue-vms#vm-sizes");
-  }
-});
-
-test("Issue VMs never loads the Debug tool", async () => {
-  debug = () => Response.json({});
-  const root = await mount();
-  expect(root.querySelector("#issue-vm-debug")).toBeNull();
-  expect(calls.some((call) => call.path === DEBUG_PATH)).toBe(false);
-});
-
-test("debug capability is hidden when disabled and is not queried for a member", async () => {
+test("the VM test is off when it isn't set up, and a member's page neither has nor asks for it", async () => {
   const root = await mountDebug();
   expect(root.querySelector("#issue-vm-debug")).toBeNull();
   expect(root.textContent).toContain("Not enabled for this workspace");
   const capabilityChecks = calls.filter((call) => call.path === DEBUG_PATH).length;
   debug = () => Response.json({});
   const memberRoot = await mountDebug(false);
-  expect(memberRoot.querySelector("#debug-settings")).toBeNull();
-  expect(settingsRedirect("/workspace/debug")).toBe("/settings/account");
+  expect(memberRoot.querySelector("#issue-vm-settings")).not.toBeNull();
+  expect(memberRoot.querySelector("#test-vm")).toBeNull();
   expect(calls.filter((call) => call.path === DEBUG_PATH)).toHaveLength(capabilityChecks);
 });
 

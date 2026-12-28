@@ -451,7 +451,7 @@ test("the Settings link returns to Settings, and a forged return_path changes no
       "&return_path=%2Fonboard%2FAAAAAAAAAAAAAAAAAAAAAAAAAA",
     );
     expect(back.headers.get("location")).toBe(
-      `${new URL(pending.target.searchParams.get("redirect_uri")!).origin}/dashboard/settings/account`,
+      `${new URL(pending.target.searchParams.get("redirect_uri")!).origin}/dashboard/settings/connections`,
     );
   } finally {
     await f.close();

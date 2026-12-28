@@ -138,12 +138,12 @@ test("a member sees the switches disabled with the admin hint and sends no PUT",
   ]);
 });
 
-test("Connections is absent from Experimental settings and search", async () => {
+test("Connections is absent from Experimental settings", async () => {
   setSettingsAdmin(true);
   const root = await mounted();
   expect(toggle(root, "connections")).toBeNull();
   expect(searchSettings("connections")).toEqual([
-    { id: "account", name: "Your account", section: "MCP connections" },
+    { id: "connections", name: "Connections", section: null },
     { id: "integrations", name: "Integrations", section: null },
   ]);
 });

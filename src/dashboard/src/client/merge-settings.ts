@@ -177,7 +177,7 @@ export function renderMergeSettings(view: View): string {
       {
         label: "Repository",
         controlId: "rule-repository",
-        hint: "Suggesting rules from reviews and docs needs a workspace helper key. Start one code task for the rules you select.",
+        hint: "Suggesting rules from reviews and docs needs background helpers. Start one code task for the rules you select.",
       },
       `<div class="settings-stack"><input id="rule-repository" placeholder="owner/repo" autocomplete="off">
       <div><button type="button" class="btn" data-rules="collect">Suggest rules</button>

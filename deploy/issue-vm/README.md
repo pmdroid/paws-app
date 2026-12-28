@@ -42,6 +42,18 @@ sudo deploy/issue-vm/base-disk.sh check /var/lib/paws-issue-vm/paws-issue-vm-202
 
 `check` verifies the image against `SHA256SUMS` beside it, inspects a copy the same way the build does, boots that copy with a throwaway `paws` user and SSH key, and waits for SSH. Over SSH it checks that the VM made its own machine id and SSH host keys, has no runner enrollment, runs a container on Docker, reaches the agents' rootless Docker daemon, starts and deletes a kind cluster, and has `vm.overcommit_memory=1`. Then it copies the paws-app checkout the script sits in (its committed `HEAD`) into the VM and runs `bun install --frozen-lockfile` and `bun run knip` there with the runner's Bun, on the default 4 GB VM.
 
+## The VM host marker
+
+The `paws-runner` package installs one of two sets of files. A machine with the file `/etc/paws-runner/vm-host` is a VM host. Every other machine is an issue VM, whether or not it has `/etc/paws-runner/issue-vm` (`provision.sh` writes that one in the base disk). A VM host runs no agents, so on it the package installs no `paws-agent@.service`, `paws-runner-agents.path` or `.service`, `paws-runner-packages.path` or `.service` and no polkit rule for agent turns, and sets up no rootless Docker, linger or user namespace setting; the installer refuses `--docker-access` there. Those units also don't start where the marker exists. The install prints the role it chose, with the names of the files that role gets, as a `runner_role` line, and refuses a machine with both markers. The runner on a VM host doesn't check for a user manager or user namespaces in its heartbeat.
+
+Create the marker on the VM host before you run the **Add a machine** command ([add the host](../../docs/runner-enrollment.md#add-the-host)):
+
+```sh
+sudo install -D -o root -g root -m 0644 /dev/null /etc/paws-runner/vm-host
+```
+
+On a host where the runner is already installed, create the marker and run `sudo dpkg-reconfigure paws-runner`: it removes the agent units and the polkit rule that the earlier install put in place. It leaves rootless Docker and linger as they are; reinstall the host to be rid of them.
+
 ## Disks
 
 Each issue VM gets its own thin snapshot of the base disk, named by its issue VM id, in the LVM volume group `paws-issue-vms`. The group lives on a sparse file, `/var/lib/paws-runner/issue-vms/pool.img`, attached as a loop device. Set up a VM host once, as root, with the pool size in GB and a built base disk:

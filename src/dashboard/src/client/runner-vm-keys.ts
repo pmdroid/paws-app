@@ -2,6 +2,7 @@ import { contextLink, contextSection, workspaceContext } from "./workspace-conte
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { ago, clock, esc } from "./format";
+import { pluginLink } from "./plugin-requests";
 import { routeHref } from "./route";
 import { settingsFacts, settingsStatus } from "./settings-markup";
 import { renderMarkup } from "./theme";
@@ -95,7 +96,9 @@ export function createRunnerVmKeys() {
   const health = (id: string) => {
     const entry = entryOf(id);
     const definition = plugin(id);
-    if (definition?.installed === false) return settingsStatus("attention", "Plugin not installed");
+    // Why: Only an installed plugin has a page, so there the plugin is installed but doesn't run.
+    if (definition?.installed === false)
+      return settingsStatus("attention", only === null ? "Plugin not installed" : "Not running");
     const state =
       !entry.set && !credential(id)
         ? "managed"
@@ -120,7 +123,7 @@ export function createRunnerVmKeys() {
     return row?.hourlyUsd != null
       ? `<p class="settings-provider-size">Default size ${row.vcpus} vCPU / ${row.memoryGb} GB · <strong>${hourlyUsd.format(row.hourlyUsd)}/hr</strong></p>`
       : hint(
-          `VM sizes and limits are in <a href="${routeHref({ view: "workspace", page: "issue-vms" })}">Workspace › Issue VMs</a>.`,
+          `VM sizes and limits are in <a href="${routeHref({ view: "workspace", page: "virtual-machines" })}">Workspace › Virtual machines</a>.`,
         );
   };
 
@@ -210,10 +213,10 @@ export function createRunnerVmKeys() {
         : "";
     const rowHint =
       definition?.installed === false
-        ? `Reinstall the plugin to manage VMs.${connected(id) ? " Removing the key keeps remote VMs intact." : ""}`
+        ? `${only === null ? "Reinstall" : "Start"} the plugin to manage VMs.${connected(id) ? " Removing the key keeps remote VMs intact." : ""}`
         : `Cloud runner VMs on ${title(id)}.${credential(id) && !summary ? " Default is on once a key is saved." : ""}`;
     const controls = summary
-      ? `<div class="settings-provider-actions"><a class="btn compact" href="${routeHref({ view: "workspace", page: "plugins", plugin: `vm-provider:${id}` })}" aria-label="Settings of ${esc(title(id))}">Settings</a></div>`
+      ? `<div class="settings-provider-actions">${pluginLink({ id: `vm-provider:${id}`, label: title(id) })}</div>`
       : `${note}${actions(id)}${size(id)}${message}${panelOf(id)}`;
     return `<div role="group" aria-label="${esc(title(id))}" data-vm-provider="${esc(id)}">${settingsRow(
       { label: title(id), hint: rowHint },
@@ -259,7 +262,7 @@ export function createRunnerVmKeys() {
     const settings =
       net.active === "direct"
         ? ""
-        : `<a class="btn compact" href="${routeHref({ view: "workspace", page: "plugins", plugin: "network:" + net.active })}">Plugin settings</a>`;
+        : pluginLink({ id: "network:" + net.active, label: label(net.active) });
     const check = net.canCheck ? button("Check now", "data-network-check", busy !== null) : "";
     const feedback = notice?.id === "network" ? hint(esc(notice.text)) : "";
     return settingsRow(

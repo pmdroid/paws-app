@@ -233,7 +233,7 @@ test("a local Paws connects Linear, and only its linked owner starts work throug
   expect(await deliver("unlinked", person.id)).toBe(200);
   await waitFor(async () => (await outcome(paws.store, "unlinked")) === "refused");
   await waitFor(async () =>
-    said.some((text) => text.includes(`${paws.origin}/dashboard/settings/account`)),
+    said.some((text) => text.includes(`${paws.origin}/dashboard/settings/connections`)),
   );
   expect(await work(paws.store)).toEqual([]);
 

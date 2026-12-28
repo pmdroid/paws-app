@@ -14,7 +14,7 @@ export const createProvider = (request?: Parameters<typeof makerProvider>[1]) =>
       key: {
         label: "OpenAI API key",
         description:
-          "OpenAI bills what the work uses, apart from any ChatGPT plan. Paws uses the key only where paws.yaml names openai as the provider.",
+          "OpenAI bills what the work uses, apart from any ChatGPT plan. Paws uses the key where paws.yaml names openai as the provider.",
         link: {
           label: "Get an OpenAI API key",
           url: "https://developers.openai.com/api/docs/quickstart",

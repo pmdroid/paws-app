@@ -35,12 +35,7 @@ export {
   type IssueClosedOutcome,
   type SourceIssue,
 } from "./source-events";
-export {
-  PROPOSED_PRIORITIES,
-  CODE_CHANGES_ONLY,
-  CODE_NEEDS_REPOSITORY,
-  type ProposedPriority,
-} from "./task";
+export { PROPOSED_PRIORITIES, CODE_NEEDS_REPOSITORY, type ProposedPriority } from "./task";
 export { validateSubIssueDrafts, type FiledSubIssue, type SubIssueDraft } from "./plan";
 export {
   checkSubIssueSections,
@@ -172,13 +167,10 @@ export {
   IDENTITY_REJECTION,
   commitPolicyMessage,
   policyCoauthors,
-  storedCommitBot,
-  storedCommitPolicy,
   policyPullRequestCredit,
   validateCommitAttribution,
   assertDescendsFromAny,
   type GitCommitPolicy,
-  type StoredGitCommitPolicy,
 } from "./commit-policy";
 
 export { delegationHasOpenWork, delegationIssueIdSql, parentTaskKeySql } from "./delegation";

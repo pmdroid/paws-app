@@ -8,11 +8,7 @@ import { join } from "node:path";
 import type { GitExec } from "../git";
 import { publicationGuard } from "./publication";
 
-function fixture(
-  gitExec?: GitExec,
-  onCleanupFailure = () => {},
-  publishable?: () => Promise<boolean>,
-) {
+function fixture(gitExec?: GitExec, onCleanupFailure = () => {}) {
   const controller = new AbortController();
   const state = {
     current: true,
@@ -43,7 +39,6 @@ function fixture(
     signal: controller.signal,
     gitExec,
     onCleanupFailure,
-    ...(publishable ? { publishable } : {}),
     isCurrent: async () => state.current,
     async assert() {
       state.checks++;
@@ -272,18 +267,6 @@ test("Stop aborts owned Git execution", async () => {
   await started.promise;
   f.controller.abort(new Error("Stopped owned Git execution"));
   await expect(work).rejects.toThrow("Stopped owned Git");
-});
-
-test("a revoked read grant withholds the Closeout artifact and the publication comment edit", async () => {
-  const f = fixture(undefined, undefined, async () => false);
-  for (const request of [
-    { method: "PUT" as const, path: "/repos/owner/repo/pulls/12/artifacts/Paws%20Closeout" },
-    { method: "PATCH" as const, path: "/repos/owner/repo/issues/comments/8" },
-  ])
-    await expect(
-      f.guarded.client.request({ ...request, token: "synthetic-token", body: {} }),
-    ).rejects.toThrow("withheld");
-  expect(f.requests).toEqual([]);
 });
 
 test("Stop aborts an owned GitHub request while preserving the caller signal", async () => {

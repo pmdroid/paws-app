@@ -1,7 +1,6 @@
 import { journal, journalCaught } from "../journal";
 import { mergeQueueLine, sleep, type RepositoryBinding } from "../core";
 import {
-  artifactPublicationReadySteps,
   clearPullCiFailuresSteps,
   emitJobReady,
   getItemPullRequestSteps,
@@ -232,7 +231,6 @@ export async function mergeHeld({ store, item, caps }: MergeContext): Promise<bo
       return (
         (stoppedSteps !== undefined && (yield* stoppedSteps(q))) ||
         (yield* mergeStopRequestedSteps(q, item.id)) ||
-        !(yield* artifactPublicationReadySteps(q, item.id)) ||
         (yield* feedbackPendingSteps(q, item.id))
       );
     }))

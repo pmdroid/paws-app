@@ -161,25 +161,9 @@ describePglite((connect) => {
     expect(
       (await call(db, "PUT", { role: "member", body: { monthlyLimitUsd: 500 } }))?.status,
     ).toBe(403);
-    for (const body of [
-      { monthlyLimitUsd: -1 },
-      { monthlyLimitUsd: null },
-      { snapshots: { boat: "has space" } },
-      { snapshots: { instabox: "paws.base" } },
-      { snapshots: { "exe-dev": "paws-base" } },
-      { snapshots: "paws-base" },
-      {},
-    ])
+    for (const body of [{ monthlyLimitUsd: -1 }, { monthlyLimitUsd: null }, { other: 1 }, {}])
       expect((await call(db, "PUT", { body }))?.status).toBe(400);
     expect((await call(db, "POST", { body: {} }))?.status).toBe(405);
-    const legacy = await call(db, "PUT", { body: { prices: { boat: "ignored" } } });
-    expect(legacy?.status).toBe(200);
-    expect(await legacy!.json()).toEqual(await (await call(db, "GET"))!.json());
-    const named = await call(db, "PUT", { body: { snapshots: { boat: "paws.base" } } });
-    expect(named?.status).toBe(400);
-    expect(await named?.json()).toEqual({
-      error: "Change provider snapshots in Workspace › Plugins.",
-    });
   });
 
   test("an awake interval keeps its recorded price and an older null rate uses the catalog", async () => {

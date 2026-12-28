@@ -4,7 +4,7 @@ Paws runs as a single Bun process by default. Web and worker processes can share
 
 The product is Paws. Do not rename it, and do not describe it as a factory.
 
-The loop lives in `src/loop` and is wired from `src/index.ts`. Workspace › Integrations in the dashboard shows the prerequisite checks. Do not invent the feature while touching a neighboring module. The dashboard in `src/dashboard` is owned separately.
+The loop lives in `src/loop` and is wired from `src/index.ts`. Workspace › Health in the dashboard shows the prerequisite checks. Do not invent the feature while touching a neighboring module. The dashboard in `src/dashboard` is owned separately.
 
 ## Run
 
@@ -68,7 +68,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/follow-ups`                 | Follow-up work kept in Paws: plan steps and findings, start, dismiss  |
 | `src/git`                        | Git commands, credentials, temporary repositories and push transport  |
 | `src/git-proxy`                  | Clones and fetches of runners, streamed from the repository host      |
-| `src/helper-models`              | Workspace helper key, model calls and monthly token budget            |
+| `src/helper-models`              | Background helpers: provider choice, model calls, monthly token limit |
 | `src/host`                       | Sleep, wake and process supervision                                   |
 | `src/host-operation`             | Tracking which host operation runs, for the event-loop lag watchdog   |
 | `src/infra-costs`                | The daily issue VM cost ledger, priced by each VM plugin              |
@@ -90,7 +90,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/onboarding`                 | GitHub setup links                                                    |
 | `src/probe-collector`            | Helper rule suggestions and code task creation                        |
 | `src/plugin-packages`            | Plugin package format: build, check and load a package from outside   |
-| `src/plugin-settings`            | Saved plugin settings: rows, revisions and the move from old places   |
+| `src/plugin-settings`            | Saved plugin settings: rows and revisions                             |
 | `src/process`                    | Owned child processes and process anchors                             |
 | `src/project-context`            | Secret-free text for prompts and notes                                |
 | `src/provisioning`               | Remote VM bootstrap, releases, mise and network setup                 |
@@ -137,7 +137,6 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/skills`                     | Skill discovery, sources, bundles, hooks and updates                  |
 | `src/source-wiring`              | Issue source wiring: session mirror, intake, installs, Linear paths   |
 | `src/storage-cleanup`            | Startup sweep of old temporary files; the runner's legacy cleaner     |
-| `src/storage-backfill`           | Copying a host's Linear files into shared storage                     |
 | `src/storage-usage`              | Disk use per category under the Paws home, and stored snapshots       |
 | `src/network`                    | Direct networking, private addresses and preview URLs                 |
 | `src/telemetry`                  | OTLP export: settings, header secret and export status                |

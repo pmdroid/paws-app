@@ -10,7 +10,7 @@ const realFetch = globalThis.fetch;
 let window: Window;
 
 beforeEach(() => {
-  window = new Window({ url: "http://127.0.0.1:8787/dashboard/settings/merging" });
+  window = new Window({ url: "http://127.0.0.1:8787/dashboard/workspace/merging" });
   for (const name of GLOBALS) {
     saved.set(name, (globalThis as Record<string, unknown>)[name]);
     (globalThis as Record<string, unknown>)[name] =

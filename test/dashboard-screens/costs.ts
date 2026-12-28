@@ -200,7 +200,15 @@ const openSettings: Screen["act"] = async (page) => {
 const settings = (available: boolean) => ({
   ...api,
   "/api/settings/storage": { kind: "s3" },
-  "/api/settings/cost-export": { enabled: true, available },
+  "/api/settings/cost-export": {
+    enabled: true,
+    available,
+    ...(available ? { plugin: "exporter:ledger" } : {}),
+  },
+  "/api/settings/plugins": {
+    admin: true,
+    entries: [{ id: "exporter:ledger", label: "Ledger export" }],
+  },
   "/api/settings/cost-export/runs": { runs: [] },
 });
 

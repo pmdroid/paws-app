@@ -18,12 +18,8 @@ export function runnerCommandEnvelope(input: RunnerCommand): RunnerCommandEnvelo
   return { payload: JSON.parse(json) };
 }
 
-/* Why: Commands saved before runners had tokens are signed, with the payload as base64url text. Their work goes on after the update. */
 export function savedRunnerCommand(envelope: string): unknown {
-  const { payload } = JSON.parse(envelope) as { payload: unknown };
-  return typeof payload === "string"
-    ? JSON.parse(Buffer.from(payload, "base64url").toString("utf8"))
-    : payload;
+  return (JSON.parse(envelope) as { payload: unknown }).payload;
 }
 
 /* Why: The database hands a saved command back with its keys in another order, so commands are compared and measured in this form. */

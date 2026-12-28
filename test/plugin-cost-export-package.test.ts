@@ -154,7 +154,11 @@ test("without an exporter the settings stay, the job waits and Paws names the pa
 
   await installPackagedPlugin(db, "cost-export");
   expect(await checks()).toEqual([]);
-  expect((await call(parquetExporter)).body).toEqual({ enabled: true, available: true });
+  expect((await call(parquetExporter)).body).toEqual({
+    enabled: true,
+    available: true,
+    plugin: "exporter:parquet",
+  });
   expect(await call(gone, "PUT", "", { enabled: false })).toEqual({
     status: 200,
     body: { enabled: false, available: false },

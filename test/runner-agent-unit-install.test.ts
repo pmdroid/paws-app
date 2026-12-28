@@ -27,6 +27,10 @@ test("the installer ships the agent unit, its polkit rule and its environment di
   expect(await releaseTests("AgentUnit")).toMatch(/Ran 6 tests[\s\S]*\nOK\n?$/);
 });
 
+test("a VM host gets no agent units and loses old ones, and an issue VM gets them all", async () => {
+  expect(await releaseTests("RunnerRoles")).toMatch(/Ran 8 tests[\s\S]*\nOK\n?$/);
+});
+
 test("the agent execution service has private temporary directories", () => {
   const unit = readFileSync(
     new URL("../deploy/linux/paws-agent@.service", import.meta.url),

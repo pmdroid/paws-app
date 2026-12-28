@@ -116,7 +116,6 @@ export default {
   ciPending: true,
   clock,
   env: { PAWS_DEFAULT_CI_FIX_ATTEMPTS: "1" },
-  config: "[merge]\nci_fix_attempts = 5\n",
   policy: `specVersion: "0.1"
 retry:
   fix_rounds_per_item: 1

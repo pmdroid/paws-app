@@ -12,7 +12,6 @@ import { NEEDS_INPUT_ROUTES } from "./dashboard-routes/needs-input";
 import { MERGE_QUEUE_ROUTES } from "./dashboard-routes/merge-queue";
 import { EVIDENCE_ROUTES } from "./dashboard-routes/evidence";
 import { NOTEBOOKS_ROUTES } from "./dashboard-routes/notebooks";
-import { ALIASES_ROUTES } from "./dashboard-routes/aliases";
 import { STATUS_ROUTES } from "./dashboard-routes/status";
 import { CLOSEOUT_ARTIFACT_ROUTES } from "./dashboard-routes/closeout-artifact";
 import { RUNS_ROUTES } from "./dashboard-routes/runs";
@@ -53,7 +52,6 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...MERGE_QUEUE_ROUTES,
   ...EVIDENCE_ROUTES,
   ...NOTEBOOKS_ROUTES,
-  ...ALIASES_ROUTES,
   ...STATUS_ROUTES,
   ...CLOSEOUT_ARTIFACT_ROUTES,
   ...RUNS_ROUTES,

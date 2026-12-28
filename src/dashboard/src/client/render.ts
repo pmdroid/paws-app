@@ -88,7 +88,6 @@ import { reviewFindingsSection } from "./review-findings";
 import {
   evidencePageHref,
   evidenceSlot,
-  pageNotice,
   renderEvidenceGallery,
   renderEvidencePage,
   runEvidence,
@@ -168,8 +167,8 @@ export function render(model: RenderModel): Rendered {
     top: "",
     banner: renderBanner(model),
     content:
-      model.route.view === "alias"
-        ? renderAlias(model)
+      model.route.view === "question"
+        ? renderPending(model)
         : model.route.view === "runners"
           ? '<div id="runner-settings"></div>'
           : model.route.view === "findings"
@@ -211,15 +210,6 @@ function viewMergeQueue(model: RenderModel): string {
   const queue = model.mergeQueue;
   if (!queue || model.phase === "loading") return renderPending(model);
   return renderMergeQueue(queue, model.mergeLanes);
-}
-
-function renderAlias(model: RenderModel): string {
-  if (model.phase !== "ready") return renderPending(model);
-  return pageNotice(
-    "Link not found",
-    "It points to work that does not exist or that you cannot see.",
-    `<a class="btn" href="${esc(routeHref({ view: "issues", id: null }))}">Open the issue list</a>`,
-  );
 }
 
 function renderEvidence(model: RenderModel): string {

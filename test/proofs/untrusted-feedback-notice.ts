@@ -51,11 +51,11 @@ export default {
     await proof.waitFor("the notice is recorded", async () => (await notices()).length > 0);
     const comments = await notices();
     proof.expect(
-      "One notice names the author, quotes the request and points to Settings › Account",
+      "One notice names the author, quotes the request and points to Settings › Connections",
       comments.length === 1 &&
         comments[0]!.includes("**outsider** reviewed acme/widgets#1") &&
         comments[0]!.includes(`> ${asked}`) &&
-        comments[0]!.includes("Settings › Account"),
+        comments[0]!.includes("Settings › Connections"),
       comments,
     );
     proof.expect(

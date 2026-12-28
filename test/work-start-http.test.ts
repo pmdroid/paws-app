@@ -11,7 +11,6 @@ import { issueWorkspaceSession, type WorkspacePrincipal } from "../src/workspace
 import {
   approveWork,
   handleWorkRequest,
-  saveAndStartWork,
   saveWork,
   WORK_API_PATH,
   WORK_PROPOSALS_PATH,
@@ -363,7 +362,7 @@ test("dismissal needs the proposer or an admin and advances the version", async 
   );
 });
 
-test("saved proposal tokens never collide with immediate keys and legacy starts replay", async () => {
+test("saved proposal tokens never collide with immediate keys", async () => {
   const store = await openStore();
   const saved = await call(
     { ...draft, clientToken: "form-files:clash" },
@@ -383,54 +382,6 @@ test("saved proposal tokens never collide with immediate keys and legacy starts 
       )
     ).status,
   ).toBe(200);
-
-  const legacy = await saveAndStartWork(store, {
-    actor: ADA,
-    ...form,
-    idempotencyKey: "legacy-token",
-    now: 5,
-  });
-  if (!legacy.ok) throw new Error(legacy.refusal.message);
-  const retried = await handleWorkRequest(
-    post({ ...form, clientToken: "legacy-token", title: "Legacy retry" }),
-    { store, principal: ADA },
-  );
-  expect(retried!.status).toBe(200);
-  expect(((await retried!.json()) as { itemId: string }).itemId).toBe(legacy.item.id);
-  expect(await store.run((q) => q.all(q.orm.select().from(q.t.workItem)))).toHaveLength(2);
-  const privateStep = await saveWork(store, {
-    actor: ADA,
-    ...form,
-    idempotencyKey: "plan:private:1",
-  });
-  if (!privateStep.ok) throw new Error(privateStep.refusal.message);
-  await seed(store, (q) =>
-    q.orm.insert(q.t.itemFiledIssue).values({
-      itemId: legacy.item.id,
-      sourceKind: "item",
-      sourceRef: privateStep.item.id,
-      identifier: privateStep.item.key,
-      title: "Private",
-      started: false,
-      filedAt: 6,
-    }),
-  );
-  const replay = await handleWorkRequest(post({ ...form, clientToken: "plan:private:1" }), {
-    store,
-    principal: ADA,
-    sessionIds: [],
-  });
-  expect(replay!.status).toBe(201);
-  expect(((await replay!.json()) as { itemId: string }).itemId).not.toBe(privateStep.item.id);
-  expect(
-    (
-      await store.run((q) =>
-        q.one(
-          q.orm.select().from(q.t.workStart).where(eq(q.t.workStart.itemId, privateStep.item.id)),
-        ),
-      )
-    )?.startedAt,
-  ).toBeNull();
 });
 
 test("an immediate token naming a saved proposal starts its own brief", async () => {

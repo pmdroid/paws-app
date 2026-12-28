@@ -1,5 +1,4 @@
 import {
-  savedWithoutCodeSteps,
   isNativeWorkItem,
   itemRepositoryNamesSteps,
   itemActivityFactsForItemsSteps,
@@ -194,7 +193,6 @@ function* overviewReadsSteps(
     reviews: yield* listVisualReviewsForItemsSteps(q, ids),
     edges,
     items: itemsByRef,
-    withoutCode: yield* savedWithoutCodeSteps(q, blockers),
     names: yield* itemRepositoryNamesSteps(q, ids),
     merges: yield* listConfirmedMergeShasSteps(q, blockers),
     events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
