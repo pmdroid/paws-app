@@ -8,6 +8,7 @@ import {
   latestItemIssueVmSteps,
   missingModelOptions,
   modelsNotProbedReason,
+  needsProviderRoute,
   pluginAgentLabel,
   runnerVerdictsMissing,
   runnerVerdictsOnly,
@@ -111,7 +112,7 @@ export function* placeAndReportIssueVmSteps(
   } else if (item && options?.create !== false && ["queued", "running"].includes(item.state)) {
     const next = yield* state.admissionProfilesSteps(q, item);
     if (next && vm) {
-      yield* setIssueVmProbesSteps(q, { id: vm.id, ...issueVmProbes(next) });
+      yield* setIssueVmProbesSteps(q, { id: vm.id, ...issueVmProbes(q, next) });
       yield* replaceIssueVmWithoutAgentSteps(q, {
         itemId,
         runId: item.currentRunId,
@@ -121,7 +122,7 @@ export function* placeAndReportIssueVmSteps(
     }
   }
   const placement = yield* state.options.issueVm!(q, itemId, now, {
-    ...(profiles && issueVmProbes(profiles)),
+    ...(profiles && issueVmProbes(q, profiles)),
     ...options,
     ...(item?.brief?.issueVmIntake
       ? { repository: state.repositoryAdmissions.get(itemId)?.repository ?? null }
@@ -138,9 +139,12 @@ const probeProfile = ({ agent, model, effort }: AgentProfile): ProbeProfile => (
   ...(effort === undefined ? {} : { effort }),
 });
 
-const issueVmProbes = ({ implementer, reviewer, refusedRoute }: AdmissionProfiles) => ({
+const issueVmProbes = (q: Q, { implementer, reviewer, refusedRoute }: AdmissionProfiles) => ({
   probeAgent: implementer.agent,
-  probeProfiles: [implementer, reviewer, ...(refusedRoute ? [refusedRoute] : [])].map(probeProfile),
+  // Why: A runner lists only the agent's own models, so a probe has nothing to say about a provider's.
+  probeProfiles: [implementer, reviewer, ...(refusedRoute ? [refusedRoute] : [])]
+    .filter((profile) => !needsProviderRoute(q, profile))
+    .map(probeProfile),
 });
 
 export function* itemRunnersSteps(
@@ -173,7 +177,12 @@ export function* itemRunnersSteps(
   const outcome = yield* itemRunners(q, itemId, profile, now, repository);
   const verdicts = runnerVerdictsOnly(outcome);
   if (!verdicts) return runnerVerdictsMissing(outcome)!;
-  if (item.state === "queued" && reviewer && reviewer.agent !== profile.agent) {
+  if (
+    item.state === "queued" &&
+    reviewer &&
+    !needsProviderRoute(q, reviewer) &&
+    (reviewer.agent !== profile.agent || needsProviderRoute(q, profile))
+  ) {
     const vm = yield* latestItemIssueVmSteps(q, itemId);
     if (
       vm?.state === "awake" &&
@@ -223,11 +232,6 @@ export function* ownerHasRunnerSteps(
     const missing = yield* missingAgentAccountSteps(q, itemId, profiles);
     if (missing) return missing;
   }
-  const readiness = state.options.ownerHasRunner?.(
-    q,
-    itemId,
-    profiles.implementer.agent,
-    state.now(),
-  );
+  const readiness = state.options.ownerHasRunner?.(q, itemId, profiles.implementer, state.now());
   return readiness ? yield* readiness : null;
 }

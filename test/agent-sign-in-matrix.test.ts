@@ -242,6 +242,7 @@ describePglite((connect) => {
       db.run((q) =>
         resolveRunnerAccountSteps(q, { id: "runner" }, "acme", {
           agent,
+          provider: undefined,
           model: null,
           at: NOW,
           ...ACCOUNT_CHECKS(path),

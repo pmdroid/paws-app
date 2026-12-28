@@ -28,8 +28,8 @@ export default {
   agent: () => [],
   itemRunners: (q, itemId, profile, now) =>
     itemRunnerVerdictsSteps(q, store, { itemId, ...profile, now }),
-  ownerHasRunner: (q, itemId, agent, now) =>
-    itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now }),
+  ownerHasRunner: (q, itemId, use, now) =>
+    itemOwnerHasEligibleRunnerSteps(q, { itemId, ...use, now }),
   runnerSetup: () => ({
     issueVm: function* (q, itemId, now, options) {
       const scope = yield* itemOwnerScopeSteps(q, itemId);

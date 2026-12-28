@@ -8,13 +8,12 @@ import {
   writeAgentAuthSteps,
 } from "./agent-auth";
 import type { Q, Steps } from "./db";
-import { runnerAgentName } from "./runner-agents";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 
 export const WORKSPACE_KEY_RECHECK_MS = 10 * 60_000;
 
-export function workspaceKeyWaitLine(agent: string): string {
-  return `Waiting for the workspace's ${runnerAgentName(agent)} key. An admin has been told.`;
+export function workspaceKeyWaitLine(name: string): string {
+  return `Waiting for the workspace's ${name} key. An admin has been told.`;
 }
 
 type KeyState = {

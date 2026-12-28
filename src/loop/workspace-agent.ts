@@ -1,6 +1,7 @@
 import { isImplementer, type AgentProfile, type AgentProfiles } from "../config";
 import { legacyAgent } from "../runner-protocol";
 import * as db from "../db";
+import { itemOwnerScopeSteps } from "../runner-placement";
 import { REPOSITORY_CONFIG_PATH, type RepositoryConfig } from "../repository-config";
 import { missingAgentAccountSteps } from "./item-reads";
 
@@ -77,22 +78,59 @@ export function repositoryAgents(file: RepositoryConfig): AgentProfiles | string
   return `\`${REPOSITORY_CONFIG_PATH}\` names no ${missing}. Name an implementer and a reviewer, for example ${AGENTS_EXAMPLE}.`;
 }
 
-export function agentNotInstalled(
+type FileUse = { profile: AgentProfile; role: keyof AgentProfiles; preset?: string };
+
+/* Why: A wrong entry must say what to change before any work starts on it, also in a preset that
+ * no rule has picked yet. */
+function* agentUsesProblemSteps(
   q: db.Q,
+  itemId: string,
   workspaceId: string,
   file: string,
-  uses: Iterable<readonly [use: string, agent: string]>,
-): string | null {
+  uses: FileUse[],
+): db.Steps<string | null> {
   if (!q.workspaceAgents) return null;
-  for (const [use, agent] of uses) {
-    if (db.workspaceAgent(q, workspaceId, agent)) continue;
-    const problem = q.workspaceAgents(workspaceId).some(({ id }) => id === agent)
-      ? "can't start with its current plugin settings"
-      : "isn't installed";
-    return `${file} names ${db.runnerAgentName(agent)} as ${use}, and that agent ${problem}. Add it under Plugins, or name another agent in the file.`;
+  const owner = yield* itemOwnerScopeSteps(q, itemId);
+  const { payer } = yield* db.workAccountPolicySteps(q, {
+    workspaceId,
+    requesterId: owner?.ownerUserId ?? null,
+    itemId,
+  });
+  for (const { profile, role, preset } of uses) {
+    const { agent, provider } = profile;
+    const use = `the ${role}${preset === undefined ? "" : ` of preset ${preset}`}`;
+    const name = db.runnerAgentName(agent);
+    if (!db.workspaceAgent(q, workspaceId, agent)) {
+      const problem = q.workspaceAgents(workspaceId).some(({ id }) => id === agent)
+        ? "can't start with its current plugin settings"
+        : "isn't installed";
+      return `${file} names ${name} as ${use}, and that agent ${problem}. Add it under Plugins, or name another agent in the file.`;
+    }
+    const required = payer.types[agent];
+    if (provider === undefined && (payer.workspace || required === "api_key")) {
+      const rule = payer.workspace
+        ? "the workspace pays for this work with its API keys"
+        : `this workspace allows only API keys for ${name}`;
+      const example = (yield* db.agentKeyUsesSteps(q, workspaceId, agent))[0]?.provider;
+      const fix = example
+        ? `Add for example \`provider: ${example}\` to that entry.`
+        : `No installed provider fits ${name}. Add one under Plugins, or name another agent in the file.`;
+      return `${file} names no provider for ${use}, and ${rule}. ${fix}`;
+    }
+    if (provider === undefined) continue;
+    const named = `${file} names the provider ${db.providerLabel(q, provider)} for ${use}, and`;
+    if (required === "subscription")
+      return `${named} this workspace allows only plan logins for ${name}. Remove \`provider\` from that entry, or ask an admin to change the rule.`;
+    const found = yield* db.providerRouteSteps(q, workspaceId, profile, role);
+    if ("problem" in found) return `${named} ${found.problem}`;
   }
   return null;
 }
+
+const profileUses = (profiles: AgentProfiles, preset?: string): FileUse[] => [
+  { profile: profiles.implementer, role: "implementer", preset },
+  { profile: profiles.reviewer, role: "reviewer", preset },
+];
 
 export function* repositoryAgentsProblemSteps(
   q: db.Q,
@@ -103,16 +141,16 @@ export function* repositoryAgentsProblemSteps(
   if (typeof agents === "string") return agents;
   const workspaceId = (yield* db.itemOwnerScopeRowSteps(q, itemId))?.workspaceId;
   if (!workspaceId) return null;
-  const uses: Array<[string, string]> = [
-    ["the implementer", agents.implementer.agent],
-    ["the reviewer", agents.reviewer.agent],
-  ];
+  const uses = profileUses(agents);
   for (const [name, preset] of Object.entries(file.agents?.presets ?? {}))
-    uses.push(
-      [`the implementer of preset ${name}`, preset.implementer.agent],
-      [`the reviewer of preset ${name}`, preset.reviewer.agent],
-    );
-  return agentNotInstalled(q, workspaceId, `\`${REPOSITORY_CONFIG_PATH}\``, uses);
+    uses.push(...profileUses(preset, name));
+  return yield* agentUsesProblemSteps(
+    q,
+    itemId,
+    workspaceId,
+    `\`${REPOSITORY_CONFIG_PATH}\``,
+    uses,
+  );
 }
 
 export type ItemProfiles = { profiles: AgentProfiles; source: "repository" | "workspace" };
@@ -147,17 +185,62 @@ function* standInProfilesSteps(
 ): db.Steps<ItemProfiles | string> {
   const { off } = yield* db.workspacePluginSwitchesSteps(q, workspaceId);
   let first: ItemProfiles | undefined;
+  let keyless = false;
   for (const { id, program } of q.workspaceAgents?.(workspaceId) ?? []) {
     if (program === null || off.includes("agent-provider:" + id)) continue;
-    const profile = { agent: id as AgentProfile["agent"], model: null };
+    const use = yield* agentUseSteps(q, itemId, workspaceId, id as AgentProfile["agent"]);
+    keyless ||= !use;
+    if (!use) continue;
     const found: ItemProfiles = {
-      profiles: { implementer: profile, reviewer: profile },
+      profiles: { implementer: use.profile, reviewer: use.profile },
       source: "workspace",
     };
-    if (!(yield* missingAgentAccountSteps(q, itemId, found.profiles))) return found;
+    if (use.signedIn) return found;
     first ??= found;
   }
-  return first ?? "Add a coding agent under Plugins.";
+  return (
+    first ??
+    (keyless
+      ? "Only API keys may pay for this work, and no installed provider fits a coding agent. Add a provider under Plugins."
+      : "Add a coding agent under Plugins.")
+  );
+}
+
+/* Why: How an agent that a person picked, or that stands in, can work here: as paws.yaml names it,
+ * or else with its plan login or a provider's key. One with an account comes before one without. */
+export function* agentUseSteps(
+  q: db.Q,
+  itemId: string,
+  workspaceId: string,
+  agent: AgentProfile["agent"],
+  file?: RepositoryConfig,
+): db.Steps<{ profile: AgentProfile; signedIn: boolean } | null> {
+  const owner = yield* itemOwnerScopeSteps(q, itemId);
+  const { payer } = yield* db.workAccountPolicySteps(q, {
+    workspaceId,
+    requesterId: owner?.ownerUserId ?? null,
+    itemId,
+  });
+  const required = payer.types[agent];
+  const { implementer, reviewer, presets } = file?.agents ?? {};
+  const named: AgentProfile[] = [{ implementer, reviewer }, ...Object.values(presets ?? {})]
+    .flatMap((profiles) => [profiles.implementer, profiles.reviewer])
+    .flatMap((profile) =>
+      profile?.agent !== agent ? [] : profile.provider ? profile : { agent, model: null },
+    );
+  const keys = yield* db.agentKeyUsesSteps(q, workspaceId, agent);
+  const all: AgentProfile[] = named.length
+    ? named
+    : [{ agent, model: null }, ...keys.map((use) => ({ agent, ...use }))];
+  const uses = all.filter(({ provider }) =>
+    provider === undefined
+      ? !payer.workspace && required !== "api_key"
+      : required !== "subscription",
+  );
+  for (const profile of uses)
+    if (!(yield* missingAgentAccountSteps(q, itemId, { implementer: profile, reviewer: profile })))
+      return { profile, signedIn: true };
+  return uses[0] ? { profile: uses[0], signedIn: false } : null;
 }
 
 export function unverifiableModel(agent: string) {

@@ -65,6 +65,7 @@ import { pluginStopMessage, runRunnerWorker } from "../src/runner-worker";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { OWN_KEY_INFERENCE } from "./inference-catalogue";
 import { waitFor } from "./wait-for";
 import { repositoryBinding } from "./repository-binding";
 import { workspaceSettings } from "./plugin-values";
@@ -218,14 +219,21 @@ for (const [kind, program] of [
         installed: () => [provider],
         allowed: new Set([AGENT]),
       });
-      const db = postgresDb(store.db.orm, installed.labels, undefined, undefined, () => [
-        {
-          id: AGENT,
-          label: provider.label,
-          version: capability.implementationVersion,
-          ...providerProgramPin(provider),
-        },
-      ]);
+      const db = postgresDb(
+        store.db.orm,
+        installed.labels,
+        undefined,
+        undefined,
+        () => [
+          {
+            id: AGENT,
+            label: provider.label,
+            version: capability.implementationVersion,
+            ...providerProgramPin(provider),
+          },
+        ],
+        OWN_KEY_INFERENCE,
+      );
       const secretsDir = join(root, "secrets");
       const agentAuth = createAgentAuth({
         store: db,

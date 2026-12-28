@@ -737,6 +737,18 @@ export function accountTypeAllowed(required: AccountType | undefined, type: Acco
   return required === undefined || type === null || type === required;
 }
 
+/* Invariant: The key of the named provider pays, or without a name the agent's own sign-in. One never stands in for the other. */
+export function accountServes(
+  { auth, signInMethod }: { auth: AccountType | null; signInMethod: string | null },
+  provider: string | undefined,
+) {
+  return provider === undefined
+    ? auth !== "api_key"
+    : auth === "api_key" && signInMethod === provider;
+}
+
+export type AgentUse = { agent: string; provider?: string };
+
 export function* holderSignInsSteps(
   q: Q,
   holder: AccountHolder,
@@ -757,16 +769,22 @@ export function* holderSignInsSteps(
   return rows.filter((row) => accountTypeAllowed(holder.types[row.agent], row.type));
 }
 
-export function* ownerHasSignedInAgentAccountSteps(q: Q, owner: AccountHolder, agent: string) {
-  return (yield* holderSignInsSteps(q, owner, agent)).length > 0;
+function* servingSignInsSteps(q: Q, owner: AccountHolder, { agent, provider }: AgentUse) {
+  return (yield* holderSignInsSteps(q, owner, agent)).filter(({ type, signInMethod }) =>
+    accountServes({ auth: type, signInMethod }, provider),
+  );
+}
+
+export function* ownerHasSignedInAgentAccountSteps(q: Q, owner: AccountHolder, use: AgentUse) {
+  return (yield* servingSignInsSteps(q, owner, use)).length > 0;
 }
 
 export function* ownerAgentSignInSteps(
   q: Q,
   owner: AccountHolder,
-  agent: string,
+  use: AgentUse,
 ): Steps<{ signedIn: boolean; expiredLabel: string | null }> {
-  const accounts = yield* holderSignInsSteps(q, owner, agent);
+  const accounts = yield* servingSignInsSteps(q, owner, use);
   if (accounts.some((row) => !signInExpired(row))) return { signedIn: true, expiredLabel: null };
   return { signedIn: accounts.length > 0, expiredLabel: accounts[0]?.label ?? null };
 }
@@ -1083,6 +1101,8 @@ export type RunnerNamedBinding = {
   agent: RunnerCodingAgent;
   label: string;
   enabled: number;
+  auth: string | null;
+  method: string | null;
 };
 
 export function* runnerNamedBindingsSteps(q: Q, runnerId: string, workspaceId: string) {
@@ -1095,6 +1115,8 @@ export function* runnerNamedBindingsSteps(q: Q, runnerId: string, workspaceId: s
         agent: sql<RunnerCodingAgent>`${b.agent}`,
         label: a.label,
         enabled: a.enabled,
+        auth: a.auth,
+        method: a.signInMethod,
       })
       .from(b)
       .innerJoin(a, eq(a.id, b.accountId))

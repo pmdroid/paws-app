@@ -19,6 +19,7 @@ import { jsonField, jsonFromText, jsonText } from "./json-text";
 import type { ProbeProfile } from "./schema-pg/issue-vms";
 import { workspaceMemberUsableWhere } from "./workspace";
 import { boundAgentAccountWhere } from "./agent-accounts";
+import { needsProviderRoute } from "./inference-route";
 import { wakeReviewerWaitsSteps } from "./runner-capacity";
 import { runnerAgentCurrentVersionSteps } from "./runner-agents";
 import type { RunnerCodingAgent } from "../runner-protocol";
@@ -34,16 +35,26 @@ export type AgentModelSource = {
 type CatalogPrincipal = Pick<AgentModelSource, "workspaceId" | "userId">;
 
 export function* recentAgentModelsSteps(q: Q, workspaceId: string, since: number) {
-  const { runnerExecutionUsage: usage, runner } = q.t;
-  return yield* q.all(
+  const { runnerExecutionUsage: usage, runner, runnerCommandAccount: used, agentAccount } = q.t;
+  const rows = yield* q.all(
     q.orm
       .selectDistinct({
         agent: usage.agent,
         model: sql<string | null>`coalesce(${usage.resolvedModel}, ${usage.model})`,
+        auth: agentAccount.auth,
+        method: agentAccount.signInMethod,
       })
       .from(usage)
       .innerJoin(runner, eq(runner.id, usage.runnerId))
+      .leftJoin(used, eq(used.commandId, usage.commandId))
+      .leftJoin(agentAccount, eq(agentAccount.id, used.accountId))
       .where(and(eq(runner.workspaceId, workspaceId), gte(usage.startedAt, since))),
+  );
+  // Why: No runner lists the model of another provider, so a probe for it would repeat forever.
+  return rows.flatMap(({ agent, model, auth, method }) =>
+    auth === "api_key" && needsProviderRoute(q, { agent: agent ?? "", provider: method ?? "" })
+      ? []
+      : [{ agent, model }],
   );
 }
 
@@ -80,7 +91,8 @@ export function* agentModelSourcesSteps(
   );
 }
 
-type RunProbeProfiles = { implementer?: ProbeProfile; reviewer?: ProbeProfile };
+type SavedProfile = ProbeProfile & { provider?: string };
+type RunProbeProfiles = { implementer?: SavedProfile; reviewer?: SavedProfile };
 
 export function* issueVmModelTargetsSteps(q: Q, runnerId?: string) {
   const { issueVm: v, workItem: item, run, runProfile } = q.t;
@@ -112,9 +124,14 @@ export function* issueVmModelTargetsSteps(q: Q, runnerId?: string) {
       runnerId: vm.runnerId,
       agent: spec?.probeAgent ?? runAgent,
       // Why: A restarted item keeps its old run's profiles until it starts, so its new VM's go first.
-      profiles: [...(spec?.probeProfiles ?? []), saved.implementer, saved.reviewer].filter(
-        (profile) => profile != null,
-      ),
+      profiles: [
+        ...(spec?.probeProfiles ?? []),
+        ...[saved.implementer, saved.reviewer].flatMap((profile) => {
+          if (!profile || needsProviderRoute(q, profile)) return [];
+          const { provider: _, ...probe } = profile;
+          return [probe];
+        }),
+      ],
     };
   });
 }

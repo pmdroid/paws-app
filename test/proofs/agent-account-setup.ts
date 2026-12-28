@@ -9,7 +9,7 @@ import { widgetAgent } from "./fixtures/widget-agent";
 import { ACME, type Proof } from "./harness";
 
 const origin = "https://paws.example";
-const line = `You haven't signed in a Codex account in Paws yet. Add one in Settings › Agent accounts: ${origin}/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.`;
+const line = `You haven't signed in a Codex account with a subscription in Paws yet. Add one in Settings › Agent accounts: ${origin}/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.`;
 let runnerId = "";
 export default {
   covers: [
@@ -22,11 +22,11 @@ export default {
   },
   publicUrl: origin,
   agent: widgetAgent,
-  ownerHasRunner: (q, itemId, agent, now) =>
-    placement.itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now }),
+  ownerHasRunner: (q, itemId, use, now) =>
+    placement.itemOwnerHasEligibleRunnerSteps(q, { itemId, ...use, now }),
   runnerSetup: (db) => ({
-    runnerSetupNeed: (itemId, agent, now) =>
-      db.run((q) => placement.itemOwnerRunnerSetupNeedSteps(q, { itemId, agent, now })),
+    runnerSetupNeed: (itemId, use, now) =>
+      db.run((q) => placement.itemOwnerRunnerSetupNeedSteps(q, { itemId, ...use, now })),
     itemRunners: (_q, _itemId, { agent }) =>
       data.syncSteps(() => ({
         repository: "acme/widgets",

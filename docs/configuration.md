@@ -73,10 +73,30 @@ agents:
 ```
 
 - `agent` is the ID of an [installed](plugins.md) coding agent: `claude`, `codex` or `opencode`. `model` and `effort` are optional; without them the agent uses its own default.
+- `provider` is optional. Without it the agent works with its plan login. With it, the agent works only with that [inference provider's](plugins.md) API key.
 - The implementer and the reviewer must use different models, also when they are different agents. With only Claude, give the reviewer another model, such as `claude-sonnet-5-6`.
-- A change to the file applies to new work once it is on the main branch or, for a folder, on the folder's branch. Paws needs no restart.
+- A change to the file applies to new work once it is on the main branch or, for a folder, on the folder's branch. Paws needs no restart. Work that already started keeps its agents and providers, also while it waits for a plan login or key.
 - Paws doesn't pick another agent for a run when something is wrong. If the file is missing or invalid, names no agents or names one that isn't installed, work that needs it waits and says what to change.
-- When the reviewer reaches its usage limit, reviews wait until it is available again.
+- When the reviewer reaches its usage limit, reviews wait until it is available again. The same goes for a plan login or key that is missing, refused or used up: Paws never uses another one in its place.
+
+This file mixes plan logins and API keys:
+
+```yaml
+agents:
+  implementer: { agent: claude, model: opus } # Claude plan login
+  reviewer: { agent: codex, provider: openai, model: gpt-6.2-sol, effort: medium } # OpenAI key
+  presets:
+    small:
+      implementer: { agent: opencode, provider: anthropic, model: claude-sonnet-4-6 }
+      reviewer: { agent: codex, provider: openrouter, model: openai/gpt-6.2-sol }
+```
+
+Claude with `provider: anthropic` and Codex with `provider: openai` work as they do with a plan login. Every other combination has these limits:
+
+- The entry must name one of the provider's models in `model`, and can't set `effort`.
+- Claude can write code but can't review.
+- Claude and Codex start a new session for each turn, and don't run the hooks of the workspace. OpenCode continues its session.
+- The agent's maker may not support the model. Paws shows a note on the work when it knows that.
 
 Paws ignores `PAWS_DEFAULT_IMPLEMENTER_*`, `PAWS_DEFAULT_REVIEWER_*` and `PAWS_DEFAULT_HELPER_*`, and agents and presets that an earlier version saved in its settings.
 

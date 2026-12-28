@@ -12,8 +12,15 @@ import {
   type IssueVmPlacementState,
 } from "./issue-vm-placement";
 import { queueWaitingFor } from "./queue-waiting-for";
-import { itemAgentSteps, itemProfilesSteps, repositoryAgents } from "./workspace-agent";
+import {
+  agentUseSteps,
+  itemAgentSteps,
+  itemProfilesSteps,
+  repositoryAgents,
+} from "./workspace-agent";
+import { inferenceModels, TEST_INFERENCE } from "../../test/inference-catalogue";
 import { tempStore } from "../../test/pglite";
+import { seed } from "../../test/pglite-fixtures";
 import { workspaceWithRunners, NOW } from "../../test/runner-slot-fixture";
 
 async function installed(...agents: string[]) {
@@ -29,13 +36,21 @@ async function installed(...agents: string[]) {
           program: broken.has(agent) ? null : undefined,
         }))
       : [];
-  const store = records.postgresDb(db.orm, undefined, undefined, undefined, registry);
+  const store = records.postgresDb(
+    db.orm,
+    undefined,
+    undefined,
+    undefined,
+    registry,
+    TEST_INFERENCE,
+  );
   const home = tempHome();
   return {
     store,
     home,
     agents,
     broken,
+    workspaceId: workspace.id,
     queue: (id: string) => queue(id),
     profiles: (id: string, file?: RepositoryConfig, placing = false) =>
       store.transaction((q) => itemProfilesSteps(q, id, file, { placing })),
@@ -108,6 +123,170 @@ test("an agent that isn't installed stops the work and is named, also in a prese
   paws.agents.push("opencode");
   expect(await read({ reviewer: { agent: "opencode", model: null } })).toMatchObject({
     source: "repository",
+  });
+});
+
+const REFUSED_PROVIDERS: readonly (readonly [
+  name: string,
+  profile: AgentProfile,
+  end: string,
+  change?: { off?: string; types?: Record<string, string>; payer?: "workspace" },
+])[] = [
+  [
+    "isn't installed",
+    { agent: "opencode", provider: "west", model: "maker/one" },
+    "the provider west for USE, and that provider isn't installed. Add it under Plugins, or name another provider in the file.",
+  ],
+  [
+    "is off",
+    { agent: "opencode", provider: "north", model: "maker/one" },
+    "the provider North for USE, and that provider is off in this workspace. Turn it on under Plugins, or name another provider in the file.",
+    { off: "north" },
+  ],
+  [
+    "shares no format with the agent",
+    { agent: "codex", provider: "anthropic", model: "maker/one" },
+    "the provider Anthropic for USE, and Codex can't use it, because they share no format. Name another provider or agent in the file.",
+  ],
+  [
+    "comes without a model",
+    { agent: "opencode", provider: "north", model: null },
+    "the provider North for USE, and the entry names no `model`. Add one of North's models.",
+  ],
+  [
+    "comes with an effort",
+    { agent: "codex", provider: "north", model: "maker/one", effort: "high" },
+    "the provider North for USE, and `effort` doesn't work through North. Remove it from that entry.",
+  ],
+  [
+    "doesn't list the model",
+    { agent: "opencode", provider: "north", model: "maker/none" },
+    "the provider North for USE, and North doesn't list the model maker/none. Name one of its models in the file.",
+  ],
+  [
+    "has no model list yet",
+    { agent: "opencode", provider: "south", model: "maker/one" },
+    "the provider South for USE, and Paws has no list of South's models yet. Paws loads the list by itself, so try again in a few minutes.",
+  ],
+  [
+    "serves the model without tools",
+    { agent: "opencode", provider: "north", model: "maker/no-tools" },
+    "the provider North for USE, and the model maker/no-tools can't call tools, which a coding agent needs. Name another model in the file.",
+  ],
+  [
+    "serves the model in another format",
+    { agent: "codex", provider: "north", model: "maker/chat-only" },
+    "the provider North for USE, and Codex can't use the model maker/chat-only there, because they share no format. Name another model or agent in the file.",
+  ],
+  [
+    "is named where only plan logins count",
+    { agent: "codex", provider: "openai", model: null },
+    "the provider OpenAI for USE, and this workspace allows only plan logins for Codex. Remove `provider` from that entry, or ask an admin to change the rule.",
+    { types: { codex: "subscription" } },
+  ],
+  [
+    "is missing where only API keys count",
+    { agent: "codex", model: null },
+    "no provider for USE, and this workspace allows only API keys for Codex. Add for example `provider: openai` to that entry.",
+    { types: { codex: "api_key" } },
+  ],
+  [
+    "is missing where the workspace pays",
+    { agent: "opencode", model: null },
+    "no provider for USE, and the workspace pays for this work with its API keys. Add for example `provider: north` to that entry.",
+    { payer: "workspace" },
+  ],
+];
+
+test.each(REFUSED_PROVIDERS)(
+  "work stops and says what to change when a provider %s",
+  async (_, profile, end, change) => {
+    await using paws = await installed("claude", "codex", "opencode");
+    const { store, workspaceId } = paws;
+    await seed(
+      store,
+      inferenceModels(
+        "north",
+        { model: "maker/one" },
+        { model: "maker/no-tools", tools: false },
+        { model: "maker/chat-only", protocols: ["openai-chat"] },
+      ),
+    );
+    await paws.queue("code");
+    await store.transaction(function* (q) {
+      if (change?.off)
+        yield* records.updateSettingSteps(q, `workspace-plugins-off:${workspaceId}`, () =>
+          JSON.stringify({ off: [`inference-provider:${change.off}`], revision: 1 }),
+        );
+      if (change?.types)
+        yield* records.updateSettingSteps(q, `required-accounts:${workspaceId}`, () =>
+          JSON.stringify(change.types),
+        );
+      if (change?.payer)
+        yield* records.updateSettingSteps(q, `work-payer:${workspaceId}`, () => change.payer!);
+    });
+    const other: AgentProfile = change?.payer
+      ? { agent: "claude", provider: "anthropic", model: "opus" }
+      : { agent: "claude", model: "opus" };
+    const good: AgentProfiles = {
+      implementer: other,
+      reviewer: { ...other, model: "sonnet" },
+    };
+    const read = (profiles: AgentProfiles, presets?: Record<string, AgentProfiles>) =>
+      paws.profiles("code", parseRepositoryConfig(agentsYaml(profiles, presets)));
+    const message = (use: string) => `\`.agents/paws.yaml\` names ${end.replace("USE", use)}`;
+    expect(await read({ ...good, implementer: profile })).toBe(message("the implementer"));
+    expect(await read({ ...good, reviewer: profile })).toBe(message("the reviewer"));
+    expect(await read(good, { small: { ...good, implementer: profile } })).toBe(
+      message("the implementer of preset small"),
+    );
+    expect(await read(good)).toEqual({ profiles: good, source: "repository" });
+  },
+);
+
+test("Claude writes through a provider but doesn't review through one", async () => {
+  await using paws = await installed("claude", "codex");
+  await seed(paws.store, inferenceModels("north", { model: "maker/one" }));
+  await paws.queue("code");
+  const read = (profiles: AgentProfiles) =>
+    paws.profiles("code", parseRepositoryConfig(agentsYaml(profiles)));
+  const routed: AgentProfile = { agent: "claude", provider: "north", model: "maker/one" };
+  expect(await read({ implementer: reviewer, reviewer: routed })).toBe(
+    "`.agents/paws.yaml` names the provider North for the reviewer, and Claude can't review through North. Name another agent as the reviewer.",
+  );
+  const profiles = { implementer: routed, reviewer };
+  expect(await read(profiles)).toEqual({ profiles, source: "repository" });
+});
+
+test("an agent that a person picked works as paws.yaml names it, or as the payer allows", async () => {
+  await using paws = await installed("claude", "codex", "opencode");
+  const { store, workspaceId } = paws;
+  await seed(store, inferenceModels("north", { model: "maker/one" }));
+  await paws.queue("code");
+  const save = (key: string, value: string) =>
+    store.run((q) => records.updateSettingSteps(q, `${key}:${workspaceId}`, () => value));
+  const pick = async (agent: AgentProfile["agent"], file?: AgentProfiles) =>
+    (
+      await store.run((q) =>
+        agentUseSteps(
+          q,
+          "code",
+          workspaceId,
+          agent,
+          file && parseRepositoryConfig(agentsYaml(file)),
+        ),
+      )
+    )?.profile;
+  const routed: AgentProfile = { agent: "opencode", provider: "north", model: "maker/one" };
+  expect(await pick("claude")).toEqual({ agent: "claude", model: null });
+  expect(await pick("opencode", { implementer, reviewer: routed })).toEqual(routed);
+  expect(await pick("codex", named)).toEqual({ agent: "codex", model: null });
+  await save("required-accounts", JSON.stringify({ codex: "api_key" }));
+  expect(await pick("codex")).toEqual({ agent: "codex", provider: "openai", model: null });
+  await save("work-payer", "workspace");
+  expect(await pick("claude")).toEqual({ agent: "claude", provider: "anthropic", model: null });
+  expect(await paws.profiles("code", undefined, true)).toMatchObject({
+    profiles: { implementer: { agent: "claude", provider: "anthropic" } },
   });
 });
 

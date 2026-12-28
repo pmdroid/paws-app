@@ -60,7 +60,6 @@ import {
   useDatabaseSecrets,
   completeSecretStart,
   migrateAgentCredentials,
-  readAgentCredentialSteps,
 } from "./credentials";
 import { ArtifactRejectedError, mirrorPath } from "./acp";
 import { createRunnerModelCatalog, repositoryProfileSteps } from "./runner-models";
@@ -178,6 +177,7 @@ import {
   getWorkItemRepositorySteps,
   listSkillsSteps,
   openOldPathLinearItemsSteps,
+  type AgentUse,
   type Db,
   clearUsagePausesSteps,
   heartbeatInstanceSteps,
@@ -830,6 +830,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ...providerProgramPin(provider),
         }))
         .sort((a, b) => a.id.localeCompare(b.id)),
+    {
+      agent: (id) => agentProvider(id)?.inference,
+      providers: (installedPlugins.inferenceProviders ?? []).map(
+        ({ definition, label, endpoints }) => ({ name: definition.name, label, endpoints }),
+      ),
+    },
   );
   const store = observeDb(providersStore, (ms, site) => {
     recordDuration("db.transaction", {}, ms);
@@ -1123,13 +1129,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     startup?: () => Promise<void>;
     run: (signal: AbortSignal) => Promise<unknown>;
   }[] = [];
-  const signInChecks = {
-    restoreForRun,
-    apiKeySteps: function* (q: Q, accountId: string) {
-      const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
-      return stored?.blob?.includes(".paws/api-key.json") ?? false;
-    },
-  };
   const repositorySummaries = createRepositorySummaries({
     store,
     codeHost: repositoryHost,
@@ -1387,7 +1386,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   const runnerModels = createRunnerModelCatalog({
     store,
-    secretsDir: paths.secretsDir,
     agents: installedAgents,
   });
   const runnerServiceOptions = (root: string): RunnerServiceOptions => ({
@@ -1588,7 +1586,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   });
   const placement = createRunnerPlacement({
     store,
-    ...signInChecks,
     canCreateIssueVmSteps: (q, input) =>
       canCreateIssueVmSteps(q, { ...input, providers: issueVmProviders() }),
   });
@@ -2303,7 +2300,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         openEvent: async (row) => (await runnerReady)?.work.openEvent(row),
         reviewerPlacement: (itemId, profile, now) =>
           store.run((q) =>
-            itemRunnerVerdictsSteps(q, store, { itemId, ...profile, now }, signInChecks),
+            itemRunnerVerdictsSteps(q, store, { itemId, ...profile, now }, { restoreForRun }),
           ),
       },
       evidenceDir: paths.evidenceDir,
@@ -2583,7 +2580,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ),
           granted: options?.pluginGrant,
         },
-        accountChecks: signInChecks,
         store,
         instanceId: instance.id,
         jobs: created.jobs,
@@ -2625,12 +2621,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               remoteFollowUp: async (itemId: string, body: string, key?: string) =>
                 (await runnerReady)?.results.deliverFollowUp(itemId, body, key) ?? false,
               runnerPlacement: placement,
-              ownerHasRunner: (q: Q, itemId: string, agent: string, now: number) =>
-                itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now }),
+              ownerHasRunner: (q: Q, itemId: string, use: AgentUse, now: number) =>
+                itemOwnerHasEligibleRunnerSteps(q, { itemId, ...use, now }),
               itemRunners: (
                 q: Q,
                 itemId: string,
-                profile: { agent: string; model?: string | null },
+                profile: AgentUse & { model?: string | null },
                 now: number,
                 repository?: { owner: string; repo: string },
               ) =>
@@ -2638,7 +2634,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   q,
                   store,
                   { itemId, ...profile, now, repository },
-                  signInChecks,
+                  { restoreForRun },
                 ),
               onRunnerHostRefusals: runnerHostRefusals.report,
               issueVm: function* (q, itemId, now, opts) {
@@ -2671,10 +2667,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   ...(opts?.create === undefined ? {} : { create: opts.create }),
                 });
               },
-              runnerSetupNeed: (itemId: string, agent: string, now: number) =>
-                store.run((q) => itemOwnerRunnerSetupNeedSteps(q, { itemId, agent, now })),
-              eligibleRunner: (itemId: string, agent: string, now: number) =>
-                store.run((q) => itemOwnerEligibleRunnerSteps(q, { itemId, agent, now })),
+              runnerSetupNeed: (itemId: string, use: AgentUse, now: number) =>
+                store.run((q) => itemOwnerRunnerSetupNeedSteps(q, { itemId, ...use, now })),
+              eligibleRunner: (itemId: string, use: AgentUse, now: number) =>
+                store.run((q) => itemOwnerEligibleRunnerSteps(q, { itemId, ...use, now })),
               repositoryRefusals: (itemId: string, now: number) =>
                 store.run((q) => itemRepositoryRefusalsSteps(q, { itemId, now })),
               repositoryAllowedOn: (itemId: string, runnerId: string, now: number) =>
@@ -2810,6 +2806,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       await registerScheduler(created.jobs, () => attached.reconcileExecution());
       await enqueueRunnerSetupChecks(store, Date.now());
+      created.jobs.register("runner_setup.recheck", () => attached.recheckRunnerSetup());
+      await enqueueJobOnce(store, {
+        queue: "runner_setup.recheck",
+        jobKey: "runner_setup.recheck",
+        recurringEveryMs: 60_000,
+        now: Date.now(),
+      });
       created.jobs.register("conversation.block.release", () => attached.releaseCleanupBlocks());
       await enqueueJobOnce(store, {
         queue: "conversation.block.release",

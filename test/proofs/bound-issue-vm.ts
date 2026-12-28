@@ -173,8 +173,8 @@ export default {
           },
           agentForItem: remote.forItem,
         },
-        ownerHasRunner: (q, itemId, agent, at) =>
-          itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now: at }),
+        ownerHasRunner: (q, itemId, use, at) =>
+          itemOwnerHasEligibleRunnerSteps(q, { itemId, ...use, now: at }),
         itemRunners: (q, itemId, profile, at, target) =>
           itemRunnerVerdictsOutcomeSteps(q, store, {
             itemId,
@@ -317,7 +317,7 @@ export default {
       const reviewerHold = await getRunnerSetupHold(store, "missing-reviewer");
       const reviewLines = async () =>
         (await proof.posts()).filter(({ body }) =>
-          body.includes("signed in a Codex account for reviews"),
+          body.includes("signed in a Codex account with a subscription for reviews"),
         );
       proof.expect(
         "Scheduler admission holds for the reviewer, creates no VM and posts one thought",

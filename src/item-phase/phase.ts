@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import type { WorkItemState } from "../core";
 import {
   itemPhaseSourcesSteps,
-  runnerAgentName,
   runnerVerdictsMissingLine,
   workspaceKeyWaitLine,
   type ItemHoldReason,
@@ -225,7 +224,7 @@ function queuedPhase(
     if (setup.reason === "sign-in-expired" && setup.workspacePays)
       return {
         code: "setup_workspace-key",
-        text: workspaceKeyWaitLine(setup.agent ?? "agent"),
+        text: workspaceKeyWaitLine(setup.key),
         kind: "waiting",
         since: setup.since,
       };
@@ -235,7 +234,7 @@ function queuedPhase(
         ? "Waiting for an admin to set up issue VMs"
         : setup.reason === "no-agent-account"
           ? setup.workspacePays
-            ? `Waiting for the workspace's ${runnerAgentName(setup.agent ?? "agent")} key`
+            ? `Waiting for the workspace's ${setup.key} key`
             : "Add an agent account"
           : setup.reason === "sign-in-expired"
             ? "Sign in again"

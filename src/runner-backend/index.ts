@@ -74,6 +74,11 @@ import {
   dedicatedCheckRunnerSteps,
   DEDICATED_CHECK_RUNNER_REQUIRED,
   workspaceKeyWaitLine,
+  type AgentUse,
+  providerLabel,
+  providerModelNote,
+  runnerAgentName,
+  startsNewSession,
   saveCheckpoint,
   saveCheckpointSteps,
   runnerLeaseCutoff,
@@ -114,6 +119,7 @@ import {
   type RunAgentOptions,
   type RunAgentResult,
 } from "../acp";
+import type { AgentProfile } from "../config";
 import { answerPolicyRequest } from "./closeout-policy";
 import {
   RunnerTeardownPending,
@@ -133,9 +139,11 @@ import {
   RUNNER_LEASE_GRACE_MS,
   runnerReleaseAtLeast,
   withSignedOutAuth,
+  InferenceRouteSchema,
   type HostToolDefinitions,
   type RunnerCommand,
   type RunnerEvent,
+  type RunnerProfile,
   type RunnerResult,
   StoredRunnerCommandSchema,
   savedRunnerCommand,
@@ -309,10 +317,17 @@ type WorkPlacement = Parameters<RunnerPlacement["candidates"]>[0] & {
 };
 type WorkCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" }>;
 
-function commandAccount(account: PlacementAccount | undefined) {
-  return account?.named
-    ? { account: { accountId: account.accountId, bindingId: account.bindingId } }
-    : {};
+function commandAccount(account: PlacementAccount | undefined, profile: RunnerProfile) {
+  if (!account?.named) return {};
+  const { accountId, bindingId, route } = account;
+  if (!route) return { account: { accountId, bindingId } };
+  const signed = InferenceRouteSchema.parse({ ...route, accountId, agent: profile.agent });
+  return { account: { accountId, bindingId, route: signed } };
+}
+
+/* Why: The signed route names the provider, so a command's profile stays as every runner reads it. */
+function commandProfile({ agent, model, effort }: AgentProfile): RunnerProfile {
+  return { agent, model: model ?? null, ...(effort !== undefined ? { effort } : {}) };
 }
 
 function failedBinding(
@@ -460,7 +475,7 @@ export function createRemoteAgentRunner(options: {
     if (offered.length === 0 && options.placement?.setupNeed) {
       const need = await options.placement.setupNeed(placement);
       if (need?.reason === "sign-in-expired" && need.workspaceKey)
-        throw await workspaceKeyWait(itemId, need.agent);
+        throw await workspaceKeyWait(itemId, need);
       if (need && !(await startedWork(itemId))) {
         // Why: Setup is complete when Paws can make a VM. A setup hold would wait for a runner that nobody starts.
         if (need.reason === "no-runner" && (await options.placement.canCreateIssueVm?.(placement)))
@@ -618,21 +633,17 @@ export function createRemoteAgentRunner(options: {
     );
   }
   /* Why: Only an admin can end this wait, so it spends no recovery and rules out no VM. Closeout and the merge queue keep their state, so there it is a runner wait instead of a hold. */
-  async function workspaceKeyWait(itemId: string, agent: string): Promise<Error> {
-    const state = (await store.run((q) => getWorkItemSteps(q, itemId)))?.state;
+  async function workspaceKeyWait(itemId: string, { agent, provider }: AgentUse): Promise<Error> {
+    const [state, keyWait] = await store.run(function* (q) {
+      const name = provider ? providerLabel(q, provider) : runnerAgentName(agent);
+      return [(yield* getWorkItemSteps(q, itemId))?.state, workspaceKeyWaitLine(name)] as const;
+    });
     return state === "verifying" || state === "merge_queue"
-      ? new RunnerCapacityWait(
-          [],
-          undefined,
-          [workspaceKeyWaitLine(agent)],
-          false,
-          [],
-          undefined,
-          true,
-        )
+      ? new RunnerCapacityWait([], undefined, [keyWait], false, [], undefined, true)
       : new RunnerSetupRequired({
           reason: "sign-in-expired",
           agent,
+          ...(provider ? { provider } : {}),
           accountLabel: "Workspace API key",
           workspaceKey: true,
         });
@@ -1001,8 +1012,10 @@ export function createRemoteAgentRunner(options: {
         const profile = input.profile
           ? { ...input.profile, model: input.profile.model ?? null }
           : undefined;
-        const continuesSession =
+        const resumes =
           !isChecks && !input.prepareOnly && turnNeeds(input).resume && input.checkpoint !== false;
+        const freshSession = profile !== undefined && startsNewSession(store, profile);
+        const continuesSession = resumes && !freshSession;
         const holder = continuesSession
           ? await store.run((q) => sessionHolderSteps(q, itemId))
           : undefined;
@@ -1256,8 +1269,8 @@ export function createRemoteAgentRunner(options: {
                   issuedAt,
                   expiresAt: issuedAt + PREPARATION_QUEUE_MS,
                   type: "probe",
-                  profile: probeProfile,
-                  ...commandAccount(selected.account),
+                  profile: commandProfile(probeProfile),
+                  ...commandAccount(selected.account, probeProfile),
                 });
                 if (options.placement)
                   yield* options.placement.startedSteps(q, {
@@ -1318,7 +1331,7 @@ export function createRemoteAgentRunner(options: {
                     placementRequest,
                   );
                 if (disposition?.workspaceKeyFailed && !result.cancelled)
-                  throw await workspaceKeyWait(itemId, probeProfile.agent);
+                  throw await workspaceKeyWait(itemId, probeProfile);
                 if (
                   disposition?.retryable &&
                   result.agentExited &&
@@ -1657,8 +1670,7 @@ export function createRemoteAgentRunner(options: {
               let restorePlan: SessionRestorePlan | undefined =
                 !isChecks &&
                 profile &&
-                turnNeeds(input).resume &&
-                input.checkpoint !== false &&
+                continuesSession &&
                 previousRunnerId &&
                 (temporarySession || previousRunnerId !== selected.id)
                   ? await store.run((q) =>
@@ -1790,8 +1802,7 @@ export function createRemoteAgentRunner(options: {
                 profile &&
                 !excluded.includes(selected.id) &&
                 (!previousRunnerId || previousRunnerId === selected.id) &&
-                turnNeeds(input).resume &&
-                input.checkpoint !== false
+                continuesSession
                   ? await earlierSession(
                       store,
                       itemId,
@@ -1962,7 +1973,7 @@ export function createRemoteAgentRunner(options: {
                   })
                 : undefined;
               const hooks =
-                isChecks || !turnNeeds(input).tools || !profile
+                isChecks || !turnNeeds(input).tools || !profile || freshSession
                   ? undefined
                   : await runHooks(profile.agent);
               signal.throwIfAborted();
@@ -2054,8 +2065,8 @@ export function createRemoteAgentRunner(options: {
                   runId: selected.runId,
                   itemId,
                   generation,
-                  profile: profile!,
-                  ...commandAccount(selected.account),
+                  profile: commandProfile(profile!),
+                  ...commandAccount(selected.account, profile!),
                   prompt: promptContext
                     ? "Use the complete supplied conversation context."
                     : prepared.prompt,
@@ -2289,6 +2300,11 @@ export function createRemoteAgentRunner(options: {
                   type: "progress",
                   text: `Starting a new session on ${where}; ${await runnerName(noticeFrom)} is unavailable.\n`,
                 });
+              else if (resumes && freshSession && preferRunnerId && profile?.provider)
+                await emit({
+                  type: "progress",
+                  text: `Starting a new session on ${where}; ${agentName(profile.agent)} can't continue an earlier one through ${providerLabel(store, profile.provider)}.\n`,
+                });
               else if (
                 session &&
                 profile &&
@@ -2308,6 +2324,8 @@ export function createRemoteAgentRunner(options: {
                 });
               else if (turnNeeds(input).workspace === "branch")
                 await emit({ type: "progress", text: `Starting on ${where}.\n` });
+              const modelNote = profile && !resumeSessionId && providerModelNote(store, profile);
+              if (modelNote) await emit({ type: "progress", text: `${modelNote}\n` });
               return {
                 assigned,
                 baseSha,
@@ -2330,7 +2348,7 @@ export function createRemoteAgentRunner(options: {
           const keyWait = async () => {
             await work.finish(assigned.runId, assigned.generation, ownedStore);
             command = undefined;
-            return await workspaceKeyWait(itemId, profile!.agent);
+            return await workspaceKeyWait(itemId, profile!);
           };
           let heardAt = now();
           let savedAt = heardAt;

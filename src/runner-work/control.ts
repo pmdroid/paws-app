@@ -99,7 +99,7 @@ import {
   runnerSignInsOnDiskSteps,
   latestModelCatalogRowSteps,
 } from "../db";
-import { readAgentCredentialSteps } from "../credentials";
+import { agentCredentialAuth, readAgentCredentialSteps } from "../credentials";
 import { journal, journalCaught } from "../journal";
 import {
   externalProvider,
@@ -120,7 +120,9 @@ import {
   runnerCommandEnvelope,
   savedRunnerCommand,
   type RunnerCommand,
+  type RunnerAccount,
   type RunnerAccountCapability,
+  type RunnerAgentCredentialFiles,
   type RunnerInstalledAgent,
   type RunnerInstalledRuntime,
   type RunnerInstalledSkill,
@@ -159,6 +161,27 @@ const SIGN_IN_RENEWAL_MS = 600_000;
 
 function signInLasts(signIn: { expiresAt: number | null }, now: number, margin = 60_000) {
   return signIn.expiresAt === null || signIn.expiresAt > now + margin;
+}
+
+/* Security: The runner refuses this key for any other provider and for a turn without a route. */
+function routedKeyFiles(files: RunnerAgentCredentialFiles, provider: string) {
+  const [file] = files;
+  if (files.length !== 1 || !file || agentCredentialAuth(files) !== "api_key")
+    throw new RunnerWorkFencedError();
+  const value = JSON.parse(Buffer.from(file.data, "base64").toString()) as object;
+  const data = Buffer.from(JSON.stringify({ ...value, provider })).toString("base64");
+  return [{ path: file.path, data }];
+}
+
+function deliveredSignIn(
+  ownAgents: readonly AgentProvider[],
+  stored: { agent: string; blob: string },
+  method: string | null | undefined,
+  account: RunnerAccount | undefined,
+) {
+  const signIn = runnerSignIn(ownAgents, stored.agent, stored.blob, method);
+  const route = account?.route;
+  return route ? { ...signIn, files: routedKeyFiles(signIn.files, route.provider) } : signIn;
 }
 
 export { RunnerEventSchema, type RunnerEvent } from "../runner-protocol";
@@ -721,6 +744,12 @@ export function createRunnerWork(options: {
       journalCaught(error, "runner-work.renew-sign-in", null);
     }
   }
+  function* storedCommandSteps(q: Q, commandId: string) {
+    const envelope = yield* runnerCommandEnvelopeSteps(q, commandId);
+    return envelope
+      ? StoredRunnerCommandSchema.safeParse(savedRunnerCommand(envelope)).data
+      : undefined;
+  }
   async function ownCredential(
     runnerId: string,
     agent: string,
@@ -734,7 +763,8 @@ export function createRunnerWork(options: {
         const kind = yield* runnerCommandKindSteps(q, commandId);
         if (!(yield* itemUsesAgentSteps(q, runnerId, kind, agent)))
           throw new RunnerWorkFencedError();
-        const route = yield* runnerAccountRouteSteps(q, accountId);
+        const command = yield* storedCommandSteps(q, commandId);
+        const route = yield* runnerAccountRouteSteps(q, accountId, command);
         const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
         const at = now();
         if (
@@ -746,7 +776,12 @@ export function createRunnerWork(options: {
         )
           throw new RunnerWorkFencedError();
         const { version } = stored;
-        const signIn = runnerSignIn(ownAgents, agent, stored.blob, route.method);
+        const signIn = deliveredSignIn(
+          ownAgents,
+          { agent, blob: stored.blob },
+          route.method,
+          command && runnerCommandAccount(command)?.account,
+        );
         const lasts = signInLasts(signIn, at);
         if (lasts && (afterVersion === undefined || version > afterVersion))
           return { state: "ready" as const, version, files: signIn.files };
@@ -846,7 +881,8 @@ export function createRunnerWork(options: {
               }
             } else if (agent && !legacyAgent(agent)) continue;
             let alias: string | undefined;
-            if (profile?.agent === "claude" && profile.model) {
+            const signedRoute = "account" in payload && payload.account?.route;
+            if (profile?.agent === "claude" && profile.model && !signedRoute) {
               if (claudeModels === undefined) {
                 const catalog = yield* latestModelCatalogRowSteps(q, runnerId, profile.agent);
                 let parsed: unknown = null;
@@ -938,7 +974,8 @@ export function createRunnerWork(options: {
           const named = runnerCommandAccount(command);
           if (named && onDisk) continue;
           if (!(yield* itemUsesAgentSteps(q, runnerId, command.type, named?.agent))) continue;
-          const route = named && (yield* runnerAccountRouteSteps(q, named.account.accountId));
+          const route =
+            named && (yield* runnerAccountRouteSteps(q, named.account.accountId, command));
           if (named && route?.agent !== named.agent) continue;
           const stored = named
             ? yield* readAgentCredentialSteps(q, secretsDir, named.account.accountId)
@@ -950,7 +987,12 @@ export function createRunnerWork(options: {
           const { accountId } = named.account;
           let credential: RunnerAgentCredential;
           try {
-            const signIn = runnerSignIn(ownAgents, stored.agent, stored.blob, route?.method);
+            const signIn = deliveredSignIn(
+              ownAgents,
+              { agent: stored.agent, blob: stored.blob },
+              route?.method,
+              named.account,
+            );
             if (!signInLasts(signIn, now())) {
               if (signIn.renewable) {
                 renewing.add(accountId);

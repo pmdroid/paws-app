@@ -926,6 +926,22 @@ describe("closeout evaluate", () => {
       });
   });
 
+  test("a passed review says which provider was asked, and only then", () => {
+    const message = (identity: { requestedThrough?: string }) => {
+      const decision = run(
+        repo({ items: [review("review")] }),
+        [reviewRecord("review", [], { model: "maker/two", ...identity })],
+        { candidate: { session: "implementer", model: "maker/one", provider: "north" } },
+      );
+      expectSchema(decision);
+      return decision.items[0]?.message;
+    };
+    expect(message({ requestedThrough: "North" })).toBe(
+      "review findings satisfy the policy. Reviewed with maker/two, requested through North.",
+    );
+    expect(message({})).toBe("review findings satisfy the policy");
+  });
+
   test.each([
     [{ session: " author " }, "differentSession"],
     [{ model: " opus " }, "differentModel"],
@@ -1125,6 +1141,7 @@ function reviewRecord(
     session?: string;
     model?: string;
     provider?: string;
+    requestedThrough?: string;
     head?: string;
     attempt?: number;
     task?: string;
@@ -1143,6 +1160,7 @@ function reviewRecord(
       session: overrides.session ?? "reviewer",
       model: overrides.model ?? "model-b",
       provider: overrides.provider ?? "other",
+      ...(overrides.requestedThrough ? { requestedThrough: overrides.requestedThrough } : {}),
     },
     findings,
     artifacts: [],

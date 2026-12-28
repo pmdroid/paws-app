@@ -22,6 +22,7 @@ import {
   runnerAgentCheckStatesSteps,
   runnerLaneHelperWaitingSteps,
   runnerLastSeenSteps,
+  keyNeedsRoute,
   runnerNamedBindingsSteps,
   runnerAccountUnsupportedSteps,
   seenMemberRunnersSteps,
@@ -194,6 +195,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
       if (
         row.agent === agent &&
         (!enabled || row.enabled === 1) &&
+        !keyNeedsRoute(q, row) &&
         !(yield* runnerAccountUnsupportedSteps(q, runner.id, row.bindingId, row.agent))
       )
         ranked.push({

@@ -165,6 +165,7 @@ async function modelRunner(agent: "codex" | "opencode" = "codex", initial = ["gp
       db.run((q) =>
         resolveRunnerAccountSteps(q, { id: runnerId }, workspace, {
           agent,
+          provider: undefined,
           model,
           purpose: "work",
           at: now,

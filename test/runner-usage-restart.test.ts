@@ -139,7 +139,7 @@ test("a used-up workspace key holds the work for an admin instead of pausing or 
     ),
   ).toMatchObject({
     name: "RunnerSetupRequired",
-    need: { reason: "sign-in-expired", agent: "claude", workspaceKey: true },
+    need: { reason: "sign-in-expired", agent: "claude", provider: "anthropic", workspaceKey: true },
   });
 }, 60_000);
 
@@ -320,7 +320,9 @@ async function usageLimitScenario(
   let limitedPlacementReads = 0;
   await boundPlacementAccounts(db);
   if (wake === "workspace-key") {
-    await exec(sql`UPDATE agent_account SET owner_user_id=NULL, auth='api_key'`);
+    await exec(
+      sql`UPDATE agent_account SET owner_user_id=NULL, auth='api_key', sign_in_method='anthropic'`,
+    );
     await exec(sql`UPDATE work_item SET paid_by='workspace' WHERE id=${item.id}`);
   }
   for (const id of foreignRunnerIds)
@@ -493,7 +495,11 @@ async function usageLimitScenario(
     prompt: "Write output",
     worktreePath: worktree,
     pawsRoot: root,
-    profile: { agent: "claude" as const, model: null },
+    profile: {
+      agent: "claude" as const,
+      model: null,
+      ...(wake === "workspace-key" ? { provider: "anthropic" } : {}),
+    },
     resolveProfile: async () => ({ agent: selectedAgent, model: null }),
     onEvent: (event: { type: string; text?: string }) => {
       if (event.type === "progress" && event.text?.startsWith("Waiting for ")) {

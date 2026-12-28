@@ -7,7 +7,7 @@ import {
   type WorkItemRecord,
   workAccountPolicySteps,
 } from "../db";
-import type { AgentProfiles } from "../config";
+import type { AgentProfile, AgentProfiles } from "../config";
 import type { RunnerSetupNeed } from "../core";
 
 export type ProfileRole = "implementer" | "reviewer";
@@ -33,28 +33,30 @@ export function* missingAgentAccountSteps(
     itemId,
   });
   const { implementer, reviewer } = profiles;
-  const missing = (agent: string) => {
+  const missing = ({ agent, provider }: AgentProfile) => {
     const type = payer.types[agent];
     return {
       reason: "no-agent-account" as const,
       agent,
+      ...(provider ? { provider } : {}),
       ...(type ? { type } : {}),
       ...(payer.workspace ? { workspace: true } : {}),
     };
   };
-  const signIn = yield* ownerAgentSignInSteps(q, payer, implementer.agent);
-  if (!signIn.signedIn) return missing(implementer.agent);
+  const signIn = yield* ownerAgentSignInSteps(q, payer, implementer);
+  if (!signIn.signedIn) return missing(implementer);
   if (signIn.expiredLabel)
     return {
       reason: "sign-in-expired",
       agent: implementer.agent,
+      ...(implementer.provider ? { provider: implementer.provider } : {}),
       accountLabel: signIn.expiredLabel,
       ...(payer.workspace ? { workspaceKey: true as const } : {}),
     };
   if (
-    reviewer.agent !== implementer.agent &&
-    !(yield* ownerHasSignedInAgentAccountSteps(q, payer, reviewer.agent))
+    (reviewer.agent !== implementer.agent || reviewer.provider !== implementer.provider) &&
+    !(yield* ownerHasSignedInAgentAccountSteps(q, payer, reviewer))
   )
-    return { ...missing(reviewer.agent), forReviews: true };
+    return { ...missing(reviewer), forReviews: true };
   return null;
 }

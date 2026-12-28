@@ -312,7 +312,10 @@ describePglite((connect) => {
       const saved = () =>
         store.run((q) => readAgentCredentialSteps(q, secretsDir, account.slice(1)));
       const holder = { workspaceId: "acme", ownerUserId: "ada", types: {}, workspace: false };
-      const usable = () => store.run((q) => ownerHasSignedInAgentAccountSteps(q, holder, id));
+      const usable = () =>
+        store.run((q) =>
+          ownerHasSignedInAgentAccountSteps(q, holder, { agent: id, provider: "key" }),
+        );
       expect(await send("PUT", account + "/api-key", { key: "wrong" })).toMatchObject({
         status: 400,
         text: expect.stringContaining("not accepted by Sample"),

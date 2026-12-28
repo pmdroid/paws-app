@@ -127,7 +127,7 @@ export async function runWithFailover(
   };
   let profile = input.profile;
   const profileKey = (value: RunAgentOptions["profile"]) =>
-    JSON.stringify(value ? [value.agent, value.model, value.effort] : null);
+    JSON.stringify(value ? [value.agent, value.provider, value.model, value.effort] : null);
   let configuredProfileKey = profileKey(profile);
   const profileChanged = async () =>
     input.resolveProfile !== undefined &&
