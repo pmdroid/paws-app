@@ -37,12 +37,13 @@ import {
   type StartupPause,
   type QuotaExhaustionFacts,
   type FailedWorkspaceKey,
+  type PolicyOutage,
   type Steps,
   runnerAgentName,
   workAccountPolicySteps,
   costBudgetTitle,
 } from "../db";
-import { formatBytes, JOB_KIND, normalizeFailure } from "../core";
+import { formatBytes, JOB_KIND, normalizeFailure, policyOutageCause } from "../core";
 import { filesystemAlmostFull } from "../runner-protocol";
 import { deployLagAlerts, type DeployLagCheck } from "./deploy-lag";
 import { closeoutLatencyAlerts } from "./closeout-latency";
@@ -805,11 +806,36 @@ async function setupAndQuotaAlerts(
   return alerts;
 }
 
+function policyOutageAlert(
+  outage: Pick<PolicyOutage, "repository" | "error" | "reason" | "path"> & {
+    since: number;
+    waiting: number;
+  },
+  codeHost?: string,
+): Alert {
+  const { repository, since, reason, path, waiting } = outage;
+  const policy = path === ".agents/closeout.yaml";
+  const name = policy ? "Closeout policy" : path;
+  const until =
+    reason === "unreadable" ? `main has a valid ${path}` : `Paws can read ${path} again`;
+  return {
+    id: `closeout_policy_missing:${repository}`,
+    severity: "critical",
+    title:
+      reason === "unreadable"
+        ? `${repository} has no usable ${name} on main`
+        : `Paws can't read the ${name} of ${repository}`,
+    detail: `${policyOutageCause(outage, codeHost)}. ${policy ? `${waiting} items wait and` : "Queued items"} start once ${until}.`,
+    since,
+  };
+}
+
 export async function readAlerts(
   db: Db,
   now = Date.now(),
   deployLag?: DeployLagCheck,
   workspaceId?: string,
+  codeHost?: string,
 ): Promise<Alert[]> {
   const from = Math.floor((now - RUNNER_4XX_WINDOW_MS) / MINUTE_MS) * MINUTE_MS;
   const metrics = await db.run((q) =>
@@ -891,16 +917,7 @@ export async function readAlerts(
       since: raisedAt,
     })),
     ...setup,
-    ...outages.map(({ repository, since, error, path, waiting }): Alert => ({
-      id: `closeout_policy_missing:${repository}`,
-      severity: "critical",
-      title: `${repository} has no usable ${path === ".agents/closeout.yaml" ? "Closeout policy" : path} on main`,
-      detail:
-        path === ".agents/closeout.yaml"
-          ? `${error}. ${waiting} items wait and start once main has a valid ${path}.`
-          : `${error}. Queued items start once main has a valid ${path}.`,
-      since,
-    })),
+    ...outages.map((outage) => policyOutageAlert(outage, codeHost)),
     ...questionAlerts(questions),
     ...metricLoadAlerts(load),
     ...runningAlerts(running, facts.capacity, now),

@@ -6,6 +6,7 @@ import {
   holdsExecution,
   isLocalRepository,
   isTerminalWorkItemState,
+  policyOutageCause,
   queueLine,
   type RepositoryBinding,
   type WorkBrief,
@@ -131,6 +132,7 @@ export type SchedulerOptions = {
   parallelFiles?: (repository: string) => readonly string[];
   overlapHold?: boolean;
   codeHostMissing?: boolean;
+  codeHostLabel?: string;
   conflictProne?: ConflictProneRule;
   log?: (line: string) => void;
 };
@@ -605,12 +607,13 @@ async function admit(
         else if (outage) {
           const label =
             outage.path === ".agents/closeout.yaml" ? "Closeout policy" : `\`${outage.path}\``;
-          policyHolds.set(
-            item.id,
-            outage.error.startsWith("GitHub has not answered for 30 min (")
-              ? `item ${item.identifier ?? item.id} held: ${outage.repository}'s ${label} read is waiting for GitHub (${outage.error}).`
-              : `item ${item.identifier ?? item.id} held: ${outage.repository} has no usable ${label} on main (${outage.error}); Paws starts it once main has one`,
-          );
+          const cause = policyOutageCause(outage, options.codeHostLabel);
+          const why = {
+            "no-answer": `${outage.repository}'s ${label} read is waiting for ${options.codeHostLabel ?? "the code host"} (${cause}).`,
+            folder: `${outage.repository}'s ${label} can't be read (${cause}); Paws starts it once it can read the folder`,
+            unreadable: `${outage.repository} has no usable ${label} on main (${cause}); Paws starts it once main has one`,
+          }[outage.reason];
+          policyHolds.set(item.id, `item ${item.identifier ?? item.id} held: ${why}`);
         } else starts.push({ item, start: yield* admission.steps.canStart(q, item.id) });
       }
     const pauses = new Map((yield* listStartupPausesSteps(q)).map((p) => [p.repository, p]));

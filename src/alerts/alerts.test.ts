@@ -233,6 +233,7 @@ describeSharedPglite((db) => {
         recordPolicyOutageSteps(q, {
           repository: `paws/${repo}`,
           error: "Missing policy",
+          reason: "unreadable",
           policyPath: ".agents/closeout.yaml",
           main: "abc",
           changedBy: null,
@@ -252,6 +253,39 @@ describeSharedPglite((db) => {
     );
     for (const repo of repos) await store.run((q) => endPolicyOutageSteps(q, `paws/${repo}`));
     expect(await alerts()).toEqual([]);
+  });
+
+  test.each([
+    [
+      "no-answer",
+      ".agents/closeout.yaml",
+      "Paws can't read the Closeout policy of paws/app",
+      "Example Host has not answered for 30 min (HTTP 500). 0 items wait and start once Paws can read .agents/closeout.yaml again.",
+    ],
+    [
+      "folder",
+      ".agents/paws.yaml",
+      "Paws can't read the .agents/paws.yaml of paws/app",
+      "Paws could not read its copy of the folder for 30 min (HTTP 500). Queued items start once Paws can read .agents/paws.yaml again.",
+    ],
+    [
+      "unreadable",
+      ".agents/paws.yaml",
+      "paws/app has no usable .agents/paws.yaml on main",
+      "HTTP 500. Queued items start once main has a valid .agents/paws.yaml.",
+    ],
+  ] as const)("an alert about a %s outage of %s says why", async (reason, path, title, detail) => {
+    await db().run((q) =>
+      recordPolicyOutageSteps(q, {
+        ...{ repository: "paws/app", error: "HTTP 500", reason, policyPath: path, path },
+        ...{ main: "", changedBy: null, now: NOW },
+      }),
+    );
+    const alerts = await readAlerts(db(), NOW, undefined, undefined, "Example Host");
+    expect(alerts.find(({ id }) => id === "closeout_policy_missing:paws/app")).toMatchObject({
+      title,
+      detail,
+    });
   });
 
   test("five recent rounds for a check in one repository warn with their turn tokens", async () => {

@@ -1021,6 +1021,7 @@ export type OrchestratorOptions = {
   githubForRepository?: (repository: RepositoryBinding) => RepositoryHost | null;
   codeHostForRepository?: (repository: RepositoryBinding) => CodeHost | null;
   codeHostMissing?: boolean;
+  codeHostLabel?: string;
   // Security: The folders on this computer. A run learns their ID and name, never their path.
   localRepositories?: {
     access: RepositoryAccess;
@@ -3401,10 +3402,10 @@ export class Orchestrator {
           path: error.path,
           main: "",
           commit: null,
-          message: isLocalRepository(repository)
-            ? `Paws could not read its copy of the folder for 30 min (${error.message})`
-            : `GitHub has not answered for 30 min (${error.message})`,
+          message: error.message,
         },
+        reason: isLocalRepository(repository) ? "folder" : "no-answer",
+        codeHost: this.options.codeHostLabel,
         now,
       });
     return retry;
@@ -3428,7 +3429,9 @@ export class Orchestrator {
       : await this.recordPolicyReadFailure(binding, error, exhausted);
     const at = retry?.at ?? now;
     const label = error.path === REPOSITORY_CONFIG_PATH ? `\`${error.path}\`` : "Closeout policy";
-    const from = isLocalRepository(repository) ? "Paws' copy of the folder" : "GitHub";
+    const from = isLocalRepository(repository)
+      ? "Paws' copy of the folder"
+      : (this.options.codeHostLabel ?? "the code host");
     const message = `Couldn't read ${repository}'s ${label} from ${from} (${error.message})`;
     if (exhausted) {
       if (await context.isCurrent())
@@ -9530,6 +9533,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             file,
             outage?.questionItemId ?? null,
           );
+          // Why: The file answers again but is still wrong. The next queued item asks about its fault.
+          if (message !== null && outage && outage.reason !== "unreadable") {
+            this.policyReadRetries.delete(key);
+            await holdForPolicyOutage(this.store, {
+              repository,
+              unreadable: { path, message, main: file.mainCommit ?? "", commit: null },
+              now: this.now(),
+            });
+            continue;
+          }
           // Why: Another fault needs a question of its own, which the next queued item asks.
           const changed = message !== outage?.error && !file.missing && !file.error;
           if (message === null || changed) {
@@ -9707,6 +9720,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       },
       ...(await this.options.scheduling?.()),
       ...(this.options.codeHostMissing ? { codeHostMissing: true } : {}),
+      codeHostLabel: this.options.codeHostLabel,
       ...(merge
         ? {
             parallelFiles: (repository: string) => parallel.get(repository.toLowerCase()) ?? [],

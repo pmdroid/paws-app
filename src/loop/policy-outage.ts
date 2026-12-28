@@ -12,6 +12,7 @@ import {
   type PolicyOutage,
   type WorkItemRecord,
 } from "../db";
+import { policyOutageCause, type PolicyOutageReason } from "../core";
 import { policyUnread, type DecisionDocument } from "../closeout-spec";
 import { journal } from "../journal";
 import { REPOSITORY_CONFIG_PATH } from "../repository-config";
@@ -31,11 +32,13 @@ export async function holdForPolicyOutage(
     item?: WorkItemRecord;
     repository: string;
     unreadable: MainPolicyError;
+    reason?: PolicyOutageReason;
+    codeHost?: string;
     now: number;
     publicUrl?: string | null;
   },
 ): Promise<string> {
-  const item = input.item;
+  const { item, reason = "unreadable" } = input;
   const outage = await store.transaction(function* (q) {
     let before = yield* getPolicyOutageSteps(q, input.repository, true);
     // Why: Unusable settings make the Closeout policy fail with the same error. The check that can ask takes over an outage without an open question.
@@ -44,6 +47,7 @@ export async function holdForPolicyOutage(
       before &&
       (before.path === REPOSITORY_CONFIG_PATH) !==
         (input.unreadable.path === REPOSITORY_CONFIG_PATH) &&
+      before.reason === reason &&
       before.error === input.unreadable.message &&
       (yield* askableSteps(q, before))
     ) {
@@ -53,6 +57,7 @@ export async function holdForPolicyOutage(
     const recorded = yield* recordPolicyOutageSteps(q, {
       repository: input.repository,
       error: input.unreadable.message,
+      reason,
       policyPath: input.unreadable.path,
       ...(input.unreadable.path === REPOSITORY_CONFIG_PATH ? { path: REPOSITORY_CONFIG_PATH } : {}),
       main: input.unreadable.main,
@@ -60,7 +65,7 @@ export async function holdForPolicyOutage(
       now: input.now,
     });
     if (recorded.path === REPOSITORY_CONFIG_PATH && input.unreadable.path !== recorded.path)
-      return { ...recorded, error: input.unreadable.message, questionId: null };
+      return { ...recorded, error: input.unreadable.message, reason, questionId: null };
     if (
       input.unreadable.path === REPOSITORY_CONFIG_PATH &&
       recorded.path !== REPOSITORY_CONFIG_PATH
@@ -70,7 +75,7 @@ export async function holdForPolicyOutage(
       yield* cancelQuestionSteps(q, before.questionId, input.now);
     if (before === null)
       journal(
-        `${policyOutageLabel(recorded.path)} on main of ${input.repository} does not load: ${recorded.error}`,
+        `${policyOutageLabel(recorded.path)} on main of ${input.repository} does not load: ${policyOutageCause(recorded, input.codeHost)}`,
       );
     if (!item || !(yield* askableSteps(q, recorded))) return recorded;
     yield* askAboutPolicySteps(q, recorded, item, input.now);

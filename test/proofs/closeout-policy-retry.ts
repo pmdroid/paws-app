@@ -80,6 +80,7 @@ export default {
       recordPolicyOutageSteps(q, {
         repository,
         error: "could not read the policy file",
+        reason: "unreadable",
         policyPath: path,
         main: "",
         changedBy: null,
@@ -123,7 +124,8 @@ export default {
     await proof.checkPolicyBlocks();
     proof.expect(
       "the periodic policy check alerts after 31 minutes without opening a question",
-      (await outage())?.error === "GitHub has not answered for 30 min (HTTP 500)" &&
+      (await outage())?.reason === "no-answer" &&
+        (await outage())?.error === "HTTP 500" &&
         (await proof.questions()).length === 0,
       await outage(),
     );
