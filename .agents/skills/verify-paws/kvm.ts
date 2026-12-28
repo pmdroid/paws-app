@@ -36,6 +36,17 @@ export const command = z.object({
   profile: z.object({ agent: z.string(), model: z.string().optional() }).optional(),
 });
 
+export function archiveClients(root: string, file: string) {
+  execFileSync("tar", [
+    "-cf",
+    file,
+    "-C",
+    root,
+    "claude-program/node_modules",
+    "codex-program/node_modules",
+  ]);
+}
+
 export async function kvmMachine(
   root: string,
   base: string,
@@ -66,15 +77,7 @@ export async function kvmMachine(
   copyFileSync(join(repo, "package.json"), join(seed, "package.json"));
   if (relay) {
     copyFileSync(relay.node, join(seed, "node"));
-    exec(
-      "tar",
-      "-cf",
-      join(seed, "clients.tar"),
-      "-C",
-      root,
-      "claude-program/node_modules",
-      "codex-program/node_modules",
-    );
+    archiveClients(root, join(seed, "clients.tar"));
   } else copyFileSync(reviewer, join(seed, "reviewer"));
   writeFileSync(
     join(seed, "network-config"),
