@@ -398,7 +398,7 @@ export async function boatFlow({
       );
       note("staged");
     },
-    joinTailnet: async () => "skipped",
+    joinNetwork: async () => "skipped",
     async enroll() {
       note("enroll");
       await exec(

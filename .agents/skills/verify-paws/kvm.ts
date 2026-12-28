@@ -36,6 +36,18 @@ export const command = z.object({
   profile: z.object({ agent: z.string(), model: z.string().optional() }).optional(),
 });
 
+export function archiveClients(root: string, file: string) {
+  execFileSync("tar", [
+    "--mode=go+rX,go-w",
+    "-cf",
+    file,
+    "-C",
+    root,
+    "claude-program/node_modules",
+    "codex-program/node_modules",
+  ]);
+}
+
 export async function kvmMachine(
   root: string,
   base: string,
@@ -66,15 +78,7 @@ export async function kvmMachine(
   copyFileSync(join(repo, "package.json"), join(seed, "package.json"));
   if (relay) {
     copyFileSync(relay.node, join(seed, "node"));
-    exec(
-      "tar",
-      "-cf",
-      join(seed, "clients.tar"),
-      "-C",
-      root,
-      "claude-program/node_modules",
-      "codex-program/node_modules",
-    );
+    archiveClients(root, join(seed, "clients.tar"));
   } else copyFileSync(reviewer, join(seed, "reviewer"));
   writeFileSync(
     join(seed, "network-config"),
@@ -94,8 +98,9 @@ export async function kvmMachine(
       ...(relay
         ? [
             "install -m 755 /mnt/node node",
-            "tar -xf /mnt/clients.tar",
+            "tar --no-same-owner --same-permissions -xf /mnt/clients.tar",
             "test -x " + guestBubblewrap,
+            "[ -x /usr/bin/bwrap ] || ln -s " + guestBubblewrap + " /usr/bin/bwrap",
             "if [ -x /usr/sbin/apparmor_parser ]; then",
             "printf '%s\\n' 'abi <abi/4.0>,' 'profile paws-proof-bwrap " +
               guestBubblewrap +

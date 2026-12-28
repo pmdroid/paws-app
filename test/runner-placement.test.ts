@@ -1362,6 +1362,38 @@ test("an account at its usage limit takes no other item before its reset", async
   }
 });
 
+test("a missing agent runtime refuses only the affected runner and reports the startup problem", async () => {
+  const placed = await placeItem();
+  try {
+    const at = placed.now();
+    const { bindingId } = await placed.db.run((q) => boundAccountSteps(q, "second"));
+    await recordAccountObservation(placed.db, {
+      bindingId,
+      source: "login_check",
+      sourceId: "runtime",
+      state: "runner_fault",
+      observedAt: at,
+      now: at,
+    });
+    const rejected: PlacementRefusal[] = [];
+    expect(
+      await placed.ids({
+        previousRunnerId: "second",
+        onRejected: (refusal) => rejected.push(refusal),
+      }),
+    ).toEqual(["own"]);
+    expect(rejected).toContainEqual(
+      expect.objectContaining({
+        runnerId: "second",
+        code: "runner_fault",
+        detail: "the agent runtime is unavailable on this runner",
+      }),
+    );
+  } finally {
+    await placed.close();
+  }
+});
+
 test("a pinned implementer leaves a runner whose skills fault and disabled account leave no usable binding", async () => {
   const placed = await placeItem();
   try {

@@ -89,10 +89,6 @@ async function drive(
   const check = (cwd: string) => Bun.spawnSync(["python3", "-B", "check.py"], { cwd }).exitCode;
   assert.equal(check(path), 1);
   const close: Array<() => Promise<unknown>> = [];
-  if (relay) {
-    installAgent(root, "claude");
-    installAgent(root, "codex");
-  }
   const nativeFetch = globalThis.fetch;
   const network = refuseNetwork(root, (address) =>
     address.href === "https://api.openai.com/v1/models"
@@ -415,6 +411,8 @@ if (process.argv[2] === "--scripted" || process.argv[2] === "--live") {
       assert.equal(executable.exitCode, 0);
       driverCommand.push("--drive", realpathSync(executable.stdout.toString().trim()), evidence);
       assert(!process.stdin.isTTY, "Supply the trial key on standard input");
+      installAgent(root, "claude", env);
+      installAgent(root, "codex", env);
       const [key, boatToken] = (await Bun.stdin.text()).trim().split(/\s+/);
       if (boat) {
         assert(boatToken?.startsWith("boat_"));
