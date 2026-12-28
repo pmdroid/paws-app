@@ -1,3 +1,4 @@
+import { isIssueSourceRateLimit } from "../core";
 import {
   isSessionActivityKind,
   linearQuestionMirrorSteps,
@@ -667,10 +668,7 @@ export function* retryOutboxSteps(
     return { reasked: false };
   }
   const retryAfter =
-    error instanceof OutboxWait ||
-    (row.target === "linear" && error instanceof Error && error.name === "LinearRateLimitError")
-      ? (error as Error & { retryAfterMs?: number }).retryAfterMs
-      : undefined;
+    error instanceof OutboxWait || isIssueSourceRateLimit(error) ? error.retryAfterMs : undefined;
   const rateLimited =
     typeof retryAfter === "number" &&
     Number.isSafeInteger(retryAfter) &&

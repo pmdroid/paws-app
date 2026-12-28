@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { isTransient, retryAfterMs } from "../src/core";
-import { createLinearClient } from "../src/linear";
+import { createLinearClient } from "../packages/plugin-linear/src/linear";
 
 const token = "synthetic-linear-token";
 

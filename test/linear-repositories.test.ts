@@ -4,7 +4,7 @@ import {
   createLinearTracker,
   LinearGraphQLError,
   type LinearClient,
-} from "../src/linear";
+} from "../packages/plugin-linear/src/linear";
 import type { CandidateRepository } from "../src/core";
 
 const candidates: readonly CandidateRepository[] = [

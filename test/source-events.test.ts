@@ -5,7 +5,7 @@ import {
   linearConnectionChangedEvent,
   linearIssueClosedEvent,
   type LinearAdministration,
-} from "../src/linear";
+} from "../packages/plugin-linear/src/linear";
 import { closeClosedIssueTasks, issueClosedResponse } from "../src/loop";
 import { saveAndStartWork, type SaveWorkInput, type StartActor } from "../src/work-start";
 import { tempStore } from "./pglite";

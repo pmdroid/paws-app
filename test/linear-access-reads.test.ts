@@ -3,7 +3,7 @@ import {
   createLinearAccessReads,
   LinearForeignInstallationError,
   type LinearClient,
-} from "../src/linear";
+} from "../packages/plugin-linear/src/linear";
 
 const viewer = { id: "app", app: true, organization: { id: "org" } };
 const session = {

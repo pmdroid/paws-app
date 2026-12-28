@@ -1,28 +1,27 @@
 import { expect, test } from "bun:test";
-import { linearEngineOf, isLinearSource } from "../src/linear";
+import { PLUGIN_API_VERSION, type IssueSource } from "../src/plugins/api";
 import { join } from "node:path";
 import { packagedPlugin } from "./packaged-plugin";
 
-test("the built Linear package supplies only the source factory and requires a matching version", async () => {
-  const { default: create } = (await packagedPlugin("linear")) as { default: () => object };
-  const plugin = create();
-  const engine = linearEngineOf(plugin)!;
-  expect(Object.keys(engine)).toEqual(["createLinearSource"]);
-  const source = engine.createLinearSource({});
-  expect(isLinearSource(source)).toBe(true);
+test("the built Linear package returns the source directly through the public API", async () => {
+  const { default: create } = (await packagedPlugin("linear")) as { default: () => IssueSource };
+  const source = create();
+  expect(source.definition.apiVersion).toBe(PLUGIN_API_VERSION);
   expect(source.identify).toBeDefined();
   expect(source).not.toHaveProperty("signIn");
   expect(source).not.toHaveProperty("signedIn");
-  expect(await source.webhookSecrets()).toEqual([]);
-  expect(linearEngineOf({ ...plugin, engine: {} })).toBeNull();
-  expect(linearEngineOf({ ...plugin, engineVersion: 1 })).toBeNull();
+  expect(source).not.toHaveProperty("engine");
+  expect(source).not.toHaveProperty("engineVersion");
+  expect(await source.webhookReady!()).toBe(false);
+  for (const method of [source.startSession, source.member, source.testIssues, source.receive])
+    expect(typeof method).toBe("function");
 });
 
 test("Paws ships no Linear client, sign-in or tracker of its own", async () => {
   const entrypoints = [join(import.meta.dir, "../src/index.ts")];
   const built = await Bun.build({ entrypoints, target: "bun" });
   const code = await built.outputs[0]!.text();
-  expect(code).toContain("packages/plugin-linear/src/linear/webhook.ts");
+  expect(code).not.toContain("packages/plugin-linear/");
   const engine = ["createLinearSource", "createLinearTracker", "createLinearBrowserSignIn"];
   for (const name of engine) expect(code).not.toContain(`function ${name}(`);
 });

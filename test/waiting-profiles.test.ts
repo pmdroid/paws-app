@@ -20,7 +20,7 @@ import {
 import { eq } from "drizzle-orm";
 import { runDir, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { useMemorySettings } from "../src/config";
-import { createFakeTracker } from "../src/linear";
+import { createFakeTracker } from "../packages/plugin-linear/src/linear";
 import { Orchestrator, questionEffects } from "../src/loop";
 import { findOpenQuestion, answerSteps } from "../src/questions";
 import { seed as seedRows, withoutForeignKeys } from "./pglite-fixtures";

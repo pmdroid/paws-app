@@ -19,7 +19,6 @@ import {
   syncWorkspaceMember,
   type WorkspaceRole,
 } from "../db";
-import { createFakeTracker } from "../linear";
 import { saveFindingGroupSteps } from "../follow-ups";
 import { handleFindingGroupsRequest } from "../dashboard";
 import type { StatusReview, StatusReviewFinding } from "../dashboard";
@@ -136,7 +135,6 @@ async function setup(role: WorkspaceRole | null = "member") {
     userId: "user-1",
     now: NOW,
   });
-  const tracker = createFakeTracker();
   const handle = createFindingIssueRoute({
     db,
     reviews: async () => [review()],
@@ -163,7 +161,7 @@ async function setup(role: WorkspaceRole | null = "member") {
       access,
     );
   const stored = () => db.run((q) => q.all(q.orm.select().from(q.t.reviewFindingIssue)));
-  return { db, tracker, post, stored, access };
+  return { db, post, stored, access };
 }
 
 const fileOld = (itemId = "PAS-633") => ({
@@ -176,7 +174,7 @@ const fileOld = (itemId = "PAS-633") => ({
 const finding = { repository: "acme/widgets", location: OLD.location, text: OLD.explanation };
 const key = reviewFindingKey(finding)!;
 test("a member saves a Linear finding with evidence in Paws without contacting the team", async () => {
-  const { db, tracker, post, stored } = await setup();
+  const { db, post, stored } = await setup();
   const response = await post(fileOld());
   expect(response?.status).toBe(200);
   const [row] = await stored();
@@ -187,8 +185,6 @@ test("a member saves a Linear finding with evidence in Paws without contacting t
     url: ORIGIN + "/dashboard/issues/" + issue.key,
     filed: true,
   });
-  expect(tracker).not.toHaveProperty("fileFindingIssue");
-  expect(tracker.repositoryLabels).toEqual([]);
   expect(issue.title).toBe(
     "unchecked null: @alice see https://evil.example and PAS-1 — the legacy reader skips the guard when the row is empty",
   );
@@ -202,7 +198,6 @@ test("a member saves a Linear finding with evidence in Paws without contacting t
   expect(body).toContain(`\`\`\`text\n${OLD.explanation}\n\`\`\``);
   expect(body).toContain(`\`\`\`text\n${OLD.evidence}\n\`\`\``);
   expect(body.replace(/```text\n[\s\S]*?\n```/g, "")).not.toMatch(/@alice|evil\.example|PAS-1\b/);
-  expect(tracker).not.toHaveProperty("fileFindingIssue");
   expect(await stored()).toEqual([
     expect.objectContaining({
       repository: "acme/widgets",
@@ -217,7 +212,7 @@ test("a member saves a Linear finding with evidence in Paws without contacting t
 });
 
 test("a team without Triage keeps a prior Linear issue and its link", async () => {
-  const { db, tracker, post, stored } = await setup();
+  const { db, post, stored } = await setup();
   const url = "https://linear.app/fake/issue/FAKE-1";
   await saveReviewFindingIssue(db, {
     key,
@@ -237,7 +232,6 @@ test("a team without Triage keeps a prior Linear issue and its link", async () =
     url,
     filed: false,
   });
-  expect(tracker).not.toHaveProperty("fileFindingIssue");
   expect(await stored()).toHaveLength(1);
   await db.run((q) =>
     q.exec(
@@ -253,7 +247,7 @@ test("a team without Triage keeps a prior Linear issue and its link", async () =
 });
 
 test("another visible review can reuse the link, but a member outside the original team cannot", async () => {
-  const { db, tracker, post, stored, access } = await setup();
+  const { db, post, stored, access } = await setup();
   await post(fileOld());
   const [row] = await stored();
   for (const id of ["PAS-633", "PAS-700"]) {
@@ -277,12 +271,11 @@ test("another visible review can reuse the link, but a member outside the origin
   expect((await post(fileOld("PAS-700")))?.status).toBe(409);
   access.sessionIds = scope;
   expect((await post(fileOld()))?.status).toBe(404);
-  expect(tracker).not.toHaveProperty("fileFindingIssue");
   expect(await stored()).toHaveLength(1);
 });
 
 test("two clicks at once save one follow-up even after a stale claim", async () => {
-  const { db, tracker, post, stored } = await setup();
+  const { db, post, stored } = await setup();
   await db.transaction((q) =>
     claimReviewFindingIssueSteps(q, { key, finding, itemId: "PAS-633", by: "user-1", now: NOW }),
   );
@@ -294,7 +287,6 @@ test("two clicks at once save one follow-up even after a stale claim", async () 
   expect(results.map((r) => r.identifier)).toEqual([row!.identifier, row!.identifier]);
   expect(results.filter((r) => r.filed)).toHaveLength(1);
   expect(await db.run((q) => q.all(q.orm.select().from(q.t.workStart)))).toHaveLength(1);
-  expect(tracker).not.toHaveProperty("fileFindingIssue");
 });
 
 test("a revoked member gets 403 and nothing is filed", async () => {
@@ -308,7 +300,6 @@ test("a revoked member gets 403 and nothing is filed", async () => {
     now: NOW + 1,
   });
   expect((await revoked.post(fileOld()))?.status).toBe(403);
-  expect(revoked.tracker).not.toHaveProperty("fileFindingIssue");
   expect(
     await revoked.db.run((q) =>
       q.all(
@@ -325,29 +316,14 @@ test("a revoked member gets 403 and nothing is filed", async () => {
 });
 
 test("a missing CSRF token or another origin is refused", async () => {
-  const { tracker, post, stored } = await setup();
+  const { post, stored } = await setup();
   expect((await post(fileOld(), { "x-paws-csrf": "" }))?.status).toBe(403);
   expect((await post(fileOld(), { origin: "https://evil.example" }))?.status).toBe(403);
-  expect(tracker).not.toHaveProperty("fileFindingIssue");
   expect(await stored()).toEqual([]);
 });
 
-test("a Linear error cannot stop a member from saving a follow-up", async () => {
-  const { tracker, post, stored } = await setup();
-  let calls = 0;
-  Object.assign(tracker, {
-    async fileFindingIssue() {
-      calls++;
-      throw new Error("Linear rate limit reached");
-    },
-  });
-  expect((await post(fileOld()))?.status).toBe(200);
-  expect(await stored()).toHaveLength(1);
-  expect(calls).toBe(0);
-});
-
 test("only a pre-existing finding of a visible item can be filed", async () => {
-  const { tracker, post } = await setup();
+  const { post } = await setup();
   const blocking = await post({
     ...fileOld(),
     location: BLOCKING.location,
@@ -358,7 +334,6 @@ test("only a pre-existing finding of a visible item can be filed", async () => {
   expect(invented?.status).toBe(409);
   expect((await post(fileOld("PAS-999")))?.status).toBe(404);
   expect((await post({ itemId: "PAS-633" }))?.status).toBe(400);
-  expect(tracker).not.toHaveProperty("fileFindingIssue");
 });
 
 test("signed out is 401, and other paths are not this route's", async () => {
@@ -468,7 +443,7 @@ test("a prior individual link survives an attempted group save even without a cl
 test.each(["group", "review"])(
   "a %s click racing the other route saves one proposal",
   async (first) => {
-    const { db, group, post, proposals, stored, tracker } = await bothRoutes();
+    const { db, group, post, proposals, stored } = await bothRoutes();
     const reviewClick = () => post(fileOld());
     const calls = first === "group" ? [group, reviewClick] : [reviewClick, group];
     const responses = await Promise.all(calls.map((call) => call()));
@@ -476,6 +451,5 @@ test.each(["group", "review"])(
     expect(await proposals()).toHaveLength(1);
     const saved = (await listFindingGroups(db, "ws")).filter((g) => g.status === "filed");
     expect(saved.length + (await stored()).length).toBe(1);
-    expect(tracker).not.toHaveProperty("fileFindingIssue");
   },
 );

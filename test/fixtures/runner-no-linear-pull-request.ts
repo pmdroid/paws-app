@@ -1,4 +1,3 @@
-import "../linear-engine";
 import { agentsYaml, PINNED_AGENTS, writeInstallationAgents } from "../fixture-agents";
 import { readUpstreamFrom } from "./upstream-reads";
 import { acceptedBundles, publishingTo } from "../run-bundle-fake";

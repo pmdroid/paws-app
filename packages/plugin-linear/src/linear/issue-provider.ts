@@ -1,5 +1,4 @@
-import { LINEAR_PROVIDER } from "../../../../src/plugins/bundled-host";
-import { journalCaught } from "../../../../src/plugins/bundled-host";
+import { LINEAR_PROVIDER } from "./source-events";
 import type {
   IssueDependency,
   IssueProvider,
@@ -29,6 +28,7 @@ const FIRST_POLL_LOOKBACK_MS = 60 * 60_000;
 
 export type LinearIssueProviderOptions = {
   instance?: string;
+  log?: (line: string) => void;
   tracker: Pick<
     TrackerAdapter,
     | "loadEpic"
@@ -96,8 +96,8 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
         (await options.pollSource?.issueSessions?.(notice.issueId, notice.appUserId)) ?? [];
       if (!options.deferSessionStart) await options.mirror?.fromPoll({ sessions, activities: [] });
       return openStarts(sessions);
-    } catch (error) {
-      journalCaught(error, "linearIssueProvider.assignedStarts", null);
+    } catch {
+      options.log?.("Linear could not read assigned sessions.");
       return [];
     }
   }

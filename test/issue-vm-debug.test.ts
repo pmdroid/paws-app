@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createLinearProjectIssues, type LinearClient } from "../src/linear";
+import { createLinearProjectIssues, type LinearClient } from "../packages/plugin-linear/src/linear";
 import {
   createIssueVmDebug,
   ISSUE_VM_DEBUG_PATH,
@@ -95,7 +95,16 @@ test("debug checks the GitHub admin's current tracker link and fresh team member
         },
       },
     };
-    const debug = createIssueVmDebug({ store: db, scope, install: () => install });
+    const active = {
+      install,
+      provider: install,
+      source: {
+        member: (_workspaceId: string, ...args: Parameters<typeof install.member>) =>
+          install.member(...args),
+        testIssues: install.projectIssues.status,
+      },
+    };
+    const debug = createIssueVmDebug({ store: db, scope, install: () => active });
     const origin = "https://paws.test";
     const check = async () =>
       (
@@ -208,9 +217,18 @@ test("debug preflight uses an authenticated, exact scoped Linear read and report
           };
         },
       };
+      const active = {
+        install,
+        provider: install,
+        source: {
+          member: install.member,
+          testIssues: (_workspaceId: string, ...args: Parameters<typeof tracker.status>) =>
+            tracker.status(...args),
+        },
+      };
       return createIssueVmDebug({
         store,
-        install: (id) => (installed && id === install.workspaceId ? install : null),
+        install: (id) => (installed && id === install.workspaceId ? active : null),
         get scope() {
           return { ...fixtureScope, workspaceId };
         },

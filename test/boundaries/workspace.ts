@@ -5,7 +5,6 @@ export default [
   "config",
   "onboarding",
   "db",
-  "linear",
   "decisions",
   "dashboard-links",
   "core",

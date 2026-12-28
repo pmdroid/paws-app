@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { createLinearClient, createLinearTracker, type LinearClient } from "../src/linear";
+import {
+  createLinearClient,
+  createLinearTracker,
+  type LinearClient,
+} from "../packages/plugin-linear/src/linear";
 
 const ACTIVITY_ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const reply = { id: ACTIVITY_ID, sessionId: "session", kind: "response" as const, body: "Answer" };

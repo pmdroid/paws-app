@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
-import { createLinearWebhookRoute } from "../src/linear";
+import { createSourceWebhookRoute } from "../src/source-wiring";
+import { receiver } from "./source-context";
 import { readWebhookBody } from "../src/webhook-body";
 import { postGitHubWebhook } from "./github-host";
 
@@ -31,14 +32,15 @@ function endpoints(): [Endpoint, Endpoint] {
     {
       name: "linear",
       limit: 1024 * 1024,
-      payload: JSON.stringify({ webhookTimestamp: now, title: "京都 🐕" }),
+      payload: JSON.stringify({ webhookTimestamp: now, organizationId: "org-1", title: "京都 🐕" }),
       headers: (body) => ({
         "linear-signature": createHmac("sha256", secret).update(body).digest("hex"),
         "linear-delivery": "body-delivery",
       }),
       handle: (request, key) =>
-        createLinearWebhookRoute({
-          webhookSecrets: async () => [key],
+        createSourceWebhookRoute({
+          source: "linear",
+          receive: receiver(key, now),
           workspaceFor: async () => "workspace",
           plugin: async () => new Response(null, { status: 200 }),
           setCursor: async () => {},

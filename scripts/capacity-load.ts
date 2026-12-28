@@ -15,7 +15,7 @@ import {
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
-import { createFakeTracker } from "../src/linear";
+import { createFakeTracker } from "../test/tracker-fixture";
 import { attachOrchestrator } from "../src/loop";
 import { registerScheduler } from "../src/scheduler";
 import { startServer } from "../src/server";

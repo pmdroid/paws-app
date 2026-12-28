@@ -1,16 +1,12 @@
-import { afterAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { listRepositoryCatalogSteps, replaceRepositoryCatalogSteps, type Db } from "../src/db";
-import { useLinearEngine } from "../src/linear";
 import { issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
 import { githubSignIn } from "./github-sign-in";
 import { migratedHome, withHomeStore } from "./helpers";
-import { linearFromSource } from "./linear-engine";
 import { openInstallation, ORIGIN } from "./linear-installation";
 import { installPackagedPlugin, storePlugin } from "./packaged-plugin";
 import { seed } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
-
-afterAll(() => useLinearEngine(linearFromSource));
 
 const PLUGIN = "@pmdroid/paws-plugin-github";
 const PACKAGES = "/api/settings/plugin-packages";

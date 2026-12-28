@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { CreatedLinearSession } from "../packages/plugin-linear/src/linear/start-session";
-import { createSessionStarter, type LinearClient } from "../src/linear";
+import { createSessionStarter, type LinearClient } from "../packages/plugin-linear/src/linear";
 
 const commentId = "bac3f259-220f-4671-a193-42c764c92f23";
 
