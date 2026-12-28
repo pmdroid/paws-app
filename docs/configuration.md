@@ -51,8 +51,6 @@ A public dashboard also needs `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH`. Paws
 
 `PAWS_PUBLIC_TLS=proxy` is for a public dashboard behind a proxy that terminates HTTPS. Paws then serves plain HTTP, takes `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH` only for a private enrollment address, and reads the client address for the sign-in limits from the last `X-Forwarded-For` entry. Any other value fails startup. See [Behind a proxy](workspace-access.md#behind-a-proxy).
 
-Paws no longer uses `PAWS_RUNNER_HOST`, `PAWS_RUNNER_PORT`, `PAWS_RUNNER_URL`, `PAWS_RUNNER_TLS_KEY_PATH` and `PAWS_RUNNER_TLS_CERT_PATH`. If one is still set, Paws starts and names it in its log. Remove them.
-
 ## Deployment defaults
 
 Set `PAWS_DEFAULT_CI_FIX_ATTEMPTS`, from 1 to 10, in the Paws service environment to change how often Paws asks an agent to fix red CI, and restart Paws to apply it. The default is `3`, and Paws reports an invalid value at startup. On Render, deploy the service after changing an environment variable. It isn't a saved setting, so the Settings API refuses to change it. [Repository settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml) override it.
@@ -97,8 +95,6 @@ Claude with `provider: anthropic` and Codex with `provider: openai` work as they
 - Claude can write code but can't review.
 - Claude and Codex start a new session for each turn, and don't run the hooks of the workspace. OpenCode continues its session.
 - The agent's maker may not support the model. Paws shows a note on the work when it knows that.
-
-Paws ignores `PAWS_DEFAULT_IMPLEMENTER_*`, `PAWS_DEFAULT_REVIEWER_*` and `PAWS_DEFAULT_HELPER_*`, and agents and presets that an earlier version saved in its settings.
 
 ## Settings
 
@@ -209,15 +205,13 @@ Each workspace spends at most one helper turn per UTC day, including **Run now**
 
 ### VM providers
 
-`[vm_sizes]` names the providers turned off for new issue VMs (`off_providers`). A `provider` saved there by an older Paws is dropped when Paws starts. Save each provider's API key on its page under Workspace › Plugins, and the Tailscale OAuth client or auth key on Workspace › Runner VMs.
+`[vm_sizes]` names the providers turned off for new issue VMs (`off_providers`). Save each provider's API key on its page under Workspace › Plugins, and the Tailscale OAuth client or auth key on Workspace › Runner VMs.
 
-Paws ignores the `PAWS_MEMBER_VM_*` variables of older versions and names them in its journal at startup (`member_vm_settings_ignored`). You can remove them.
+### OpenTelemetry
 
-### Telemetry
+[Install the plugin](plugins.md#install-a-plugin) `@pmdroid/paws-plugin-opentelemetry` first. Without it, Paws sends nothing. **Workspace › Plugins › OpenTelemetry** then sends metrics, alerts, item updates and traces over OTLP, each with its own switch. A saved change takes effect without a restart. Choose a preset for your service and region to fill the address, protocol, header name and temporality, or enter them yourself. Save the API key as **Header value**, or leave it out for a collector without sign-in. Paws sends the saved header to whatever address is saved, so replace it before you save another address. **Send test** sends one metric with the values in the form, saved or not.
 
-[Install the plugin](plugins.md#install-a-plugin) `@pmdroid/paws-plugin-opentelemetry` first. Without it, **Workspace › Telemetry** isn't shown, unless an export is still on and needs turning off. Workspace › Telemetry then exports metrics, alerts, item events and traces over OTLP. **Preset** fills the endpoint, protocol, header name and metrics temporality for a vendor and asks only for its credentials; **Custom OTLP** shows every field. The page picks the destination from the saved endpoint's host. Switching to another destination needs its credentials again: the stored header is never sent to a new destination.
-
-- **Grafana Cloud**: paste the OTLP gateway URL and instance ID from the OpenTelemetry card and an access policy token ([Grafana Cloud OTLP](https://grafana.com/docs/grafana-cloud/send-data/otlp/send-data-otlp/)).
-- **Datadog**: choose your site and enter an API key; Datadog takes only delta metrics ([Datadog OTLP intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/)).
-- **Honeycomb**: choose US or EU and enter an API key ([Honeycomb OpenTelemetry](https://docs.honeycomb.io/send-data/opentelemetry/)).
-- **New Relic**: choose US or EU and enter a license key ([New Relic OTLP](https://docs.newrelic.com/docs/opentelemetry/best-practices/opentelemetry-otlp/)).
+- **Grafana Cloud**: paste the OTLP gateway URL from the OpenTelemetry card of your stack as the address. The header value is `Basic`, a space, and the instance ID and an access policy token as `<instance ID>:<token>` in Base64 ([Grafana Cloud OTLP](https://grafana.com/docs/grafana-cloud/send-data/otlp/send-data-otlp/)).
+- **Datadog**: choose the preset of your site; the header value is an API key. Datadog takes only delta metrics ([Datadog OTLP intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/)).
+- **Honeycomb**: choose the US or EU preset; the header value is an API key ([Honeycomb OpenTelemetry](https://docs.honeycomb.io/send-data/opentelemetry/)).
+- **New Relic**: choose the US or EU preset; the header value is a license key ([New Relic OTLP](https://docs.newrelic.com/docs/opentelemetry/best-practices/opentelemetry-otlp/)).

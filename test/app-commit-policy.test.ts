@@ -9,7 +9,6 @@ import {
   policyCoauthors,
   policyPullRequestCredit,
   type GitCommitPolicy,
-  storedCommitPolicy,
 } from "../src/core";
 import { commitCheckpoint, git, runAgent, validateCandidateAttribution } from "../src/acp";
 import {
@@ -38,12 +37,6 @@ const policy: GitCommitPolicy = {
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
-
-test("a policy stored with the App's numbers reads as today's policy", () => {
-  const bot = { appId: "99", id: 88, login: "paws-test[bot]" };
-  expect(storedCommitPolicy({ bot, credit: { id: 8, ...credit } })).toEqual(policy);
-  expect(storedCommitPolicy(policy)).toEqual(policy);
 });
 
 test("the policy credits exactly the delegating member with one trailer and one PR line", () => {

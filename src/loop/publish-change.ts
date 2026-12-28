@@ -7,7 +7,6 @@ import {
 } from "../git";
 import { journalCaught } from "../journal";
 import type { Change, ChangeRef, CodeHost, HostAnswer, RepositoryId } from "../plugins";
-import { PullRequestWithheldError } from "./publication";
 
 const BASE = "main";
 
@@ -63,20 +62,13 @@ export type PublishChangeResult =
   | Readonly<{ outcome: "merged"; number: number; url: string; commit: string | null }>
   | Readonly<{ outcome: "closed"; number: number }>
   | Readonly<{ outcome: "foreign"; number: number; url: string }>
-  | Readonly<{ outcome: "withheld"; number: number | null }>
   | Readonly<{ outcome: "nothing_to_open" }>;
 
 /* Invariant: Pushes and opens only what Closeout accepted. */
 export async function publishChange(input: PublishChangeInput): Promise<PublishChangeResult> {
-  try {
-    return await (input.linkedPull === undefined
-      ? publishOwnChange(input)
-      : publishLinkedChange(input, input.linkedPull));
-  } catch (error) {
-    if (error instanceof PullRequestWithheldError)
-      return { outcome: "withheld", number: error.pullNumber };
-    throw error;
-  }
+  return input.linkedPull === undefined
+    ? publishOwnChange(input)
+    : publishLinkedChange(input, input.linkedPull);
 }
 
 async function publishOwnChange(input: PublishChangeInput): Promise<PublishChangeResult> {
@@ -111,20 +103,15 @@ async function publishOwnChange(input: PublishChangeInput): Promise<PublishChang
     if (recorded && "outcome" in recorded) return recorded;
     if (recorded) return published(await updated(recorded.ref, text.body), text.evidence);
   }
-  const opened = await changes
-    .open({
-      repository,
-      branch,
-      expectedHead: head,
-      base: BASE,
-      title,
-      body: text.body,
-      ...(member ? { member } : {}),
-    })
-    .catch(async (error: unknown) => {
-      if (!(error instanceof PullRequestWithheldError) || error.pullNumber !== null) throw error;
-      throw new PullRequestWithheldError(await openNumber(input, branch));
-    });
+  const opened = await changes.open({
+    repository,
+    branch,
+    expectedHead: head,
+    base: BASE,
+    title,
+    body: text.body,
+    ...(member ? { member } : {}),
+  });
   switch (opened.outcome) {
     case "nothing_to_open":
       return { outcome: "nothing_to_open" };
@@ -261,15 +248,6 @@ async function mustApprove(
     "opening as the member",
   );
   return false;
-}
-
-async function openNumber(
-  { host, repository }: PublishChangeInput,
-  branch: string,
-): Promise<number | null> {
-  const found = await host.changes.find(repository, branch).catch(() => null);
-  if (found?.state !== "ready") return null;
-  return found.value.find(({ state }) => state === "open")?.ref.number ?? null;
 }
 
 function withOpenedBy(evidence: string, line: string | null): string {

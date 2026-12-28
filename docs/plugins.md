@@ -13,7 +13,7 @@ You need to be an admin, and this Paws must have exactly one workspace.
 3. Read what the plugin is and what it needs, then select **Install plugin**.
 4. Select **Restart Paws** at the top of the page. Until then the plugin shows **Starts after a restart**. You can install more plugins first and [restart once](#restart-paws).
 
-A tracker then appears under **Workspace › Integrations**, where you connect it. After an admin connects Linear, each member [links their own account](workspace-access.md#link-your-linear-account) before delegating work. GitHub Issues keeps the repositories that you switched on and needs [GitHub](github-app.md). Work uses a coding agent once a [`paws.yaml` names it](configuration.md#choose-the-agents-in-pawsyaml). If an agent has settings of its own, set them on its page under **Workspace › Plugins**. That page shows the plugin's defaults and the workspace's values. A setting that a repository can set for itself in `.agents/paws.yaml` says so, but the page doesn't show the repository's value. Work in a repository waits if that file names a plugin that isn't installed, or sets something that the plugin doesn't let a repository set. Remove the entry then. exe.dev, Boat and Hetzner get their pages under **Workspace › Plugins**. There you save the [exe.dev token](create-vm.md#give-paws-an-exedev-token) or the [Boat key](create-vm.md#boat), or [set up Hetzner](create-vm.md#hetzner-cloud-issue-vms). Work can use them from then on. A cloud VM provider from someone else works the same way: once an admin saves its key, Paws can create VMs there for work. A cost or monitoring export runs on its own after the restart. If you install more than one of a kind, the last one installed runs. Its settings stay on the **Costs** or **Telemetry** page.
+A tracker then appears under **Workspace › Integrations**, where you connect it. After an admin connects Linear, each member [links their own account](workspace-access.md#link-your-linear-account) before delegating work. GitHub Issues keeps the repositories that you switched on and needs [GitHub](github-app.md). Work uses a coding agent once a [`paws.yaml` names it](configuration.md#choose-the-agents-in-pawsyaml). If an agent has settings of its own, set them on its page under **Workspace › Plugins**. That page shows the plugin's defaults and the workspace's values. A setting that a repository can set for itself in `.agents/paws.yaml` says so, but the page doesn't show the repository's value. Work in a repository waits if that file names a plugin that isn't installed, or sets something that the plugin doesn't let a repository set. Remove the entry then. exe.dev, Boat and Hetzner get their pages under **Workspace › Plugins**. There you save the [exe.dev token](create-vm.md#give-paws-an-exedev-token) or the [Boat key](create-vm.md#boat), or [set up Hetzner](create-vm.md#hetzner-cloud-issue-vms). Work can use them from then on. A cloud VM provider from someone else works the same way: once an admin saves its key, Paws can create VMs there for work. A cost or monitoring export runs on its own after the restart. If you install more than one of a kind, the last one installed runs. Set up the cost export on the **Costs** page, and [OpenTelemetry](configuration.md#opentelemetry) on its page under **Workspace › Plugins**.
 
 During a turn, the agent reads pull requests, issues and logs with `gh` through the plugin of your code host. If you use a code host whose plugin doesn't offer this, the agent works without `gh` and its instructions say so.
 
@@ -27,7 +27,19 @@ An inference provider is a service that runs models, such as Anthropic, OpenAI o
 
 **Workspace › Plugins** lists every installed plugin with its version, state and health, grouped by the job it does: trackers and code, agents and models, checks, machines, tools and secrets, and reports. Select a name to open the plugin's page. The settings search also finds a plugin by the name of a setting or by its help text.
 
-A plugin's page shows its state and health, its secrets, its settings and, for admins, its log and a way to remove it. A plugin that is off or can't start keeps its page. The page says why it doesn't run, and an admin can still change its settings. Hetzner is an exception: it stores its settings itself, so they only show while it runs. Members see the same list and pages without anything to change.
+A plugin's page shows its state and health, its buttons, its links and addresses, its secrets, its settings and, for admins, its log and a way to remove it. A plugin that is off or can't start keeps its page. The page says why it doesn't run, and an admin can still change its settings. Hetzner is an exception: it stores its settings itself, so they only show while it runs. Members see the same list and pages without anything to change.
+
+Not every plugin has all of these parts:
+
+- **Buttons** work with what is on the page, also before you save it, and don't save it. The answer shows next to them.
+- **Links and addresses** has the webhook and callback address that you enter at the other service.
+- **Secrets** are never shown again after you save them. A file is read in your browser, and Paws saves its text.
+- **Fill in for …** fills the settings with a preset. Check them, then select **Save settings**.
+- **Repositories** has the values of each repository. Select **Edit** to change one. Where the workspace has a default, an empty value uses it.
+
+If someone else saved while you were editing, Paws doesn't overwrite their change. Select **Reload** to see it, then make yours again. Paws can't show every setting in a form. The page names such a setting, and the plugin's buttons and secrets still work.
+
+What you set only for yourself, such as your own account at a service, is under **Settings › Connections**. Everyone sees only their own part there. **Use workspace default** goes back to what an admin chose.
 
 ## Install our plugins
 
@@ -226,8 +238,9 @@ export const definition = definePlugin({
 - Paws stops waiting after 20 seconds. End your work when `context.signal` does.
 - A button is for admins. `adminOnly: false` shows it to members too. A button with `scope: "member"` acts for the person who presses it, whose ID is `context.memberId`. `confirm` is a question to answer first.
 - With `when: "connected"` or `when: "disconnected"` a button shows only in that state. Your plugin says which one it is in `settingsStatus(context)`, and may add facts to show. The page waits for it, so read only what is saved.
-- A preset fills the form. Nothing is saved until an admin selects **Save**.
+- A preset fills the form. Nothing is saved until an admin selects **Save settings**.
 - For a cost export, Paws answers the buttons `check` and `run` itself, and shows the latest runs. The plugin declares the setting `enabled`, which turns the daily export on. With the setting `days`, `run` exports that many days, up to yesterday.
+- `copy` shows an address of this Paws with a **Copy** button to admins. Its `id` is `webhook-url` or `callback-url`.
 - `hosts` has exact names, without `*`. A link needs `https`, and so does the page that a `connect` button opens.
 
 ### Read secrets or start work from a code host's events

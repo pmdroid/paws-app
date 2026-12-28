@@ -112,20 +112,6 @@ export const RunnerResultSchema = z.strictObject({
 
 export type RunnerResult = z.infer<typeof RunnerResultSchema>;
 
-/* Why: Stored results can hold a failed push from when runners pushed themselves, and a mark from
- * when reviews had a fallback agent. */
-export const StoredRunnerResultSchema = z.preprocess((stored) => {
-  if (typeof stored !== "object" || stored === null) return stored;
-  const result: Record<string, unknown> = { ...stored };
-  delete result.pushFailure;
-  if (typeof result.identity === "object" && result.identity !== null) {
-    const identity: Record<string, unknown> = { ...result.identity };
-    delete identity.fallback;
-    result.identity = identity;
-  }
-  return result;
-}, RunnerResultSchema);
-
 export const AGENT_SIGNED_OUT = /(?:Not logged in|Invalid API key) · Please run \/login/;
 
 export function withSignedOutAuth<T extends { authRequired: boolean; errorMessage?: string }>(

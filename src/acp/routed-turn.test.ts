@@ -334,3 +334,27 @@ test("a route for another model is refused before the agent starts", async () =>
   await expect(run()).rejects.toThrow("can't use a provider key");
   expect(existsSync(result)).toBe(false);
 });
+
+for (const agent of ["claude", "codex", "opencode"] as const)
+  test(agent + " asks for a new key when the provider refuses the key", async () => {
+    const { run } = turn(agent, [{ type: "auth_error" }]);
+    const outcome = await run();
+    expect(outcome.authRequired).toBe(true);
+    expect(outcome.errorMessage).toBe(
+      "The provider refused the API key. Save a new key under Settings › Agent accounts, then retry.",
+    );
+  });
+
+test("a refused key of the agent's own maker asks for a new key, and a sign-in asks to sign in", async () => {
+  const options = { route: undefined, profile: { agent: "claude", model: null } } as const;
+  const keyed = turn("claude", [{ type: "auth_error" }], { options });
+  const file = join(keyed.home, ".paws/api-key.json");
+  writeFileSync(file, JSON.stringify({ agent: "claude", kind: "api_key", key: keyed.key }));
+  expect((await keyed.run()).errorMessage).toStartWith("The provider refused the API key.");
+
+  const signedIn = turn("claude", [{ type: "auth_error" }], { options });
+  rmSync(join(signedIn.home, ".paws/api-key.json"));
+  const outcome = await signedIn.run();
+  expect(outcome.authRequired).toBe(true);
+  expect(outcome.errorMessage).toContain("Sign the agent account in");
+});

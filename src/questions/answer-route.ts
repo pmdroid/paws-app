@@ -30,7 +30,6 @@ const PAWS_ANSWER_KINDS = [
   "time-limit",
   "closeout-help",
   "ci-help",
-  "plan-approval",
   "split",
   "push-outage",
   "visual-review",

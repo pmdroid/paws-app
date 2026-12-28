@@ -86,8 +86,8 @@ export type PluginAdministration = PluginButtons & {
       values: Values,
     ): Promise<{ revision: number }>;
   };
-  // Why: The Prerequisites page keeps check results for a while; a save makes them old.
-  saved?: (pluginId: string) => void;
+  // Why: The Prerequisites page keeps check results for a while; a save makes them old. A running export takes its new settings here, before the page shows them as saved.
+  saved?: (pluginId: string) => void | Promise<void>;
   checks?: ReadonlyMap<
     string,
     (
@@ -137,7 +137,8 @@ const UNREADABLE = "Paws can’t read the saved settings of this plugin. Reload 
 const isVmProvider = (definition: PluginDefinition): definition is VmFormPlugin["definition"] =>
   definition.kind === "vm-provider" && definition.settings !== undefined;
 
-export function bindingName(workspace: string, id: string, slot: string, kind: string) {
+/* Invariant: Null for a plugin whose settings count for the whole installation. Its secrets do too. */
+export function bindingName(workspace: string | null, id: string, slot: string, kind: string) {
   const hash = createHash("sha256")
     .update(JSON.stringify([id.startsWith("network:") ? null : workspace, id, slot, kind]))
     .digest("hex");
@@ -183,6 +184,8 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
   };
   const perEntry = (id: string) => settingEntries(settingsOf(id)) !== null;
   const entriesIn = [...definitions.keys()].some(perEntry) ? await settings.current() : undefined;
+  const secretName = (id: string, slot: string, kind: string) =>
+    bindingName(settingsOf(id)?.scope === "installation" ? null : workspaceId, id, slot, kind);
   // Why: A VM provider's key is saved with the other VM keys or by the provider itself.
   const slotsOf = (id: string): EntrySecretSlot[] =>
     (forms.get(id)?.secrets.length
@@ -201,7 +204,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
   async function savedSecrets(id: string) {
     const found = new Map<string, string>();
     for (const slot of slotsOf(id)) {
-      const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
+      const name = secretName(id, slot.id, slot.credentialKind);
       const row = await store.run((q) => readSecretSteps(q, name));
       if (row?.value) found.set(slot.id, openSecret(dir, name, row.value));
     }
@@ -334,7 +337,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
             );
             const bindings = await Promise.all(
               slotsOf(id).map(async (slot) => {
-                const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
+                const name = secretName(id, slot.id, slot.credentialKind);
                 const row = await store.run((q) => readSecretSteps(q, name));
                 const { label, help, input } = slot;
                 return { id: slot.id, label, help, input, version: row?.value ? row.version : 0 };
@@ -442,7 +445,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       if (perEntry(id))
         await plugins.checks?.get(id)?.(workspaceId, AbortSignal.timeout(20000), new Map());
       if (id.startsWith("network:")) await store.run((q) => deleteVmProviderCheckSteps(q, id));
-      plugins.saved?.(id);
+      await plugins.saved?.(id);
       await audit("Updated settings of " + id);
       return json({ saved: true, revision });
     }
@@ -478,7 +481,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     const network = plugins.networks?.find((p) => pluginIdOf(p.definition) === id);
     if (secret && network?.acceptsSecret?.(slot, secret) === false)
       return json({ error: "Enter a valid " + binding.label + "." }, 400);
-    const name = bindingName(workspaceId, id, slot, binding.credentialKind);
+    const name = secretName(id, slot, binding.credentialKind);
     const value = secret ? sealSecret(dir, name, secret) : null;
     if ((await store.run((q) => replaceSecretSteps(q, name, value, version))) === null)
       return stale();
@@ -489,6 +492,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         yield* deleteVmProviderCheckSteps(q, id);
         if (secret) yield* releaseNetworkIssueVmHoldsSteps(q);
       });
+    await plugins.saved?.(id);
     await audit((secret ? "Saved" : "Removed") + " credential for " + id + " " + slot);
     return json({ saved: true });
   } catch (error) {

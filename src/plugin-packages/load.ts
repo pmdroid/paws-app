@@ -180,9 +180,7 @@ export async function startPlugin(
       missing.push("costs.extension");
     if (costs && !settingNames(definition.settings).includes("enabled"))
       missing.push('the setting "enabled"');
-    for (const method of ["open", "check"])
-      if (monitoring && typeof monitoring[method] !== "function")
-        missing.push("monitoring." + method);
+    if (monitoring && typeof monitoring.open !== "function") missing.push("monitoring.open");
   }
   if (missing.length)
     throw new PluginPackageError(`The plugin is incomplete. Missing: ${missing.join(", ")}.`);

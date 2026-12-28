@@ -41,8 +41,6 @@ export const routes: readonly string[] = `
 /api/settings/storage-usage
 /api/settings/storage-usage/refresh
 /api/settings/storage/check
-/api/settings/telemetry
-/api/settings/telemetry/check
 /api/settings/time-limits
 /api/settings/vm-providers
 /api/settings/vm-providers/check

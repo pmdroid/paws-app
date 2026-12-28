@@ -80,8 +80,6 @@
       "properties": {
         "implementer": true,
         "reviewer": true,
-        "reviewer_fallback": true,
-        "helper": true,
         "presets": true,
         "routing": true
       }

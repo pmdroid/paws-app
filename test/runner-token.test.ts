@@ -337,21 +337,6 @@ test("a runner joins once with its code and works with its token alone, on both 
   }
 }, 30_000);
 
-test("a command that was saved with a signature is still delivered", async () => {
-  const p = await paws();
-  const { runnerId, token } = await p.host("Worker");
-  const { commandId } = await assignRun(p, runnerId);
-  const [current] = commands(await send(p.ports.runners, "/v1/commands", { token }));
-  const payload = Buffer.from(JSON.stringify(current!.payload)).toString("base64url");
-  await seed(p.db, (q) =>
-    q.orm
-      .update(q.t.runnerCommand)
-      .set({ envelope: { keyId: "old", payload, signature: "old" } })
-      .where(eq(q.t.runnerCommand.id, commandId)),
-  );
-  expect(commands(await send(p.ports.runners, "/v1/commands", { token }))).toEqual([current!]);
-}, 30_000);
-
 test("revoking a runner ends its open request and refuses the next one", async () => {
   const p = await paws();
   const { runnerId, token } = await p.host("Worker");

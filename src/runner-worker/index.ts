@@ -362,7 +362,6 @@ export function remoteCloseoutPolicy(
     requestId: string;
     offset?: number;
     hash?: string;
-    includeRulecheckMode: true;
   }) => void,
   answer: (requestId: string, signal: AbortSignal) => Promise<{ answer: string }>,
   signal: AbortSignal,
@@ -402,7 +401,6 @@ export function remoteCloseoutPolicy(
           type: "closeout_policy",
           requestId,
           offset: content.length,
-          includeRulecheckMode: true,
           ...(hash ? { hash } : {}),
         });
         const response = (await answer(requestId, signal)).answer;
@@ -729,7 +727,6 @@ export type RunnerWorkerEvent =
       requestId: string;
       offset?: number;
       hash?: string;
-      includeRulecheckMode?: true;
     }
   | { type: "test_permit"; requestId: string; checkId: string; cpus: number; memory_gb: number }
   | { type: "ci_rerun"; requestId: string; reason: string }

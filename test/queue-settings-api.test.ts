@@ -1,11 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { handleQueueSettingsRequest, type QueueSettingsOptions } from "../src/settings";
-import {
-  loadDeploymentDefaults,
-  loadSettings,
-  readMergeSettings,
-  useMemorySettings,
-} from "../src/config";
+import { loadDeploymentDefaults, useMemorySettings } from "../src/config";
 import { readConfigText } from "./saved-settings";
 import { startServer } from "../src/server";
 import { tempHome } from "./helpers";
@@ -122,21 +117,13 @@ describe("queue settings API", () => {
     expect(audits).toEqual([["settings.queue-start-timeout", "Queue start timeout 24 h → 6 h"]]);
   });
 
-  test("shows the deployment default and ignores a stored ci_fix_attempts", async () => {
-    const { options } = fixture();
-    useMemorySettings(options.home, '[merge]\nmain_moved = "closeout"\nci_fix_attempts = 5\n');
-    expect(readMergeSettings(loadSettings(options.home)).ciFixAttempts).toBe(3);
-    const read = await handleQueueSettingsRequest(request(), options);
-    expect(((await read!.json()) as { merge: unknown }).merge).toEqual(ciDefault);
-  });
-
   test("reads and writes the queue start timeout from 1 to 720 hours and audits each change", async () => {
     const { options } = fixture();
     const audits: [string, string][] = [];
     options.audit = async (action, subject) => {
       audits.push([action, subject]);
     };
-    useMemorySettings(options.home, "[merge]\nci_fix_attempts = 5\n");
+    useMemorySettings(options.home, '[merge]\nmain_moved = "closeout"\n');
     const read = async () =>
       ((await (await handleQueueSettingsRequest(request(), options))!.json()) as { queue: unknown })
         .queue;
@@ -152,7 +139,7 @@ describe("queue settings API", () => {
     expect(await read()).toEqual({ startTimeoutHours: 6, maxRunningPerOwner: null });
     const text = readConfigText(options.home);
     expect(text).toContain("[queue]\nstart_timeout_hours = 6");
-    expect(text).toContain("ci_fix_attempts = 5");
+    expect(text).toContain('main_moved = "closeout"');
     await handleQueueSettingsRequest(
       request("PUT", { ...settings, merge: { ciFixAttempts: 5 } }),
       options,

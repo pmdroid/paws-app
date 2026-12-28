@@ -6,6 +6,7 @@ export {
   bindingName,
   type PluginAdministration,
 } from "./plugin-administration";
+export { readInstallationPlugin } from "./installation-plugin";
 export { PLUGIN_ACTIONS_PATH, PLUGIN_VALUES_PATH, pluginButtonsOf } from "./plugin-parts";
 export { BRIEF_SETTINGS_PATH, handleBriefSettingsRequest } from "./brief";
 export type { BriefSettingsOptions } from "./brief";
@@ -24,12 +25,6 @@ export type { ItemLimitSettingsOptions } from "./item-limits";
 export type { TimeLimitSettingsOptions } from "./time-limits";
 export { STORAGE_CHECK_PATH, STORAGE_SETTINGS_PATH, handleStorageSettingsRequest } from "./storage";
 export type { StorageSettingsOptions } from "./storage";
-export {
-  TELEMETRY_CHECK_PATH,
-  TELEMETRY_SETTINGS_PATH,
-  handleTelemetrySettingsRequest,
-} from "./telemetry";
-export type { TelemetrySettingsOptions } from "./telemetry";
 export {
   STORAGE_USAGE_PATH,
   STORAGE_USAGE_REFRESH_PATH,

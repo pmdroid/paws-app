@@ -258,8 +258,8 @@ export default () => ({ costs: { extension: "csv", export() {} }, definition: { 
     expect((await paws("build", incomplete)).text).toContain(
       'Missing: costs.export, costs.extension, the setting "enabled".',
     );
-    write(incomplete, "half", ", monitoring: { open() {} }", "exporter");
-    expect((await paws("build", incomplete)).text).toContain("Missing: monitoring.check.");
+    write(incomplete, "half", ", monitoring: {}", "exporter");
+    expect((await paws("build", incomplete)).text).toContain("Missing: monitoring.open.");
     write(incomplete, "half", "", "exporter");
     expect((await paws("build", incomplete)).text).toContain("Missing: costs or monitoring.");
 

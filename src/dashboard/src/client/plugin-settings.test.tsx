@@ -54,6 +54,7 @@ const harbor = {
   workspace: { snapshot: "nightly", network: false } as Record<string, unknown>,
   defaults: { profile: "low" } as Record<string, unknown>,
   bindings: [] as object[],
+  actions: [] as object[],
   canCheck: false,
   problem: undefined as string | undefined,
 };
@@ -418,6 +419,27 @@ test("removing a plugin asks first and then opens the Plugins page with a note",
     },
   ]);
   expect(takePluginsNote()).toBe("Harbor Cloud is removed. It keeps running until Paws restarts.");
+});
+
+test("a setting the form can't draw says so and leaves the other parts and its value", async () => {
+  const properties = { ...harbor.schema.properties, rules: { type: ["object", "null"] } };
+  entries = [
+    {
+      ...harbor,
+      schema: { ...harbor.schema, properties } as never,
+      workspace: { snapshot: "nightly", rules: null },
+      actions: [{ id: "test", label: "Test connection", kind: "check" }],
+      bindings: [{ id: "key", label: "Access key", version: 0 }],
+    },
+  ];
+  await open();
+  expect(text()).toContain("Paws can’t show this setting in a form.");
+  expect(document.querySelector("#plugin-status button")?.textContent).toBe("Test connection");
+  expect(control("Access key").type).toBe("password");
+  await change("Issue VM snapshot", "weekly");
+  button("Save settings")!.click();
+  await shows("Settings saved.");
+  expect(puts()).toMatchObject([{ values: { snapshot: "weekly", rules: null } }]);
 });
 
 test("settings that no longer fit say so and can be saved again as they are", async () => {
