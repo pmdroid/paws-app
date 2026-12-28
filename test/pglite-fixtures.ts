@@ -16,7 +16,7 @@ import {
   type Db,
   type Q,
 } from "../src/db";
-import { MINIMUM_RUNNER_VERSION, RUNNER_MEMORY_ACCOUNT_PROTOCOL } from "../src/runner-protocol";
+import { RUNNER_MEMORY_ACCOUNT_PROTOCOL } from "../src/runner-protocol";
 import { rows, tempStore } from "./pglite";
 import { TEST_VMS } from "./vm-providers";
 
@@ -208,7 +208,7 @@ export const sealedCredentialSecret =
       .insert(q.t.secret)
       .values({ name: `agent-account-${accountId}`, ciphertext, updatedAt: now });
 
-export const CURRENT_RUNNER_RELEASE = MINIMUM_RUNNER_VERSION.join(".");
+export const CURRENT_RUNNER_RELEASE = "0.1.149";
 
 export function currentRunnerHost(q: Q, runnerId: string, reportedAt = 0) {
   return q.orm

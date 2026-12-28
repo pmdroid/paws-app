@@ -4,7 +4,6 @@ import {
   connectedRunnersSteps,
   latestStorageSnapshotsSteps,
   pendingStorageReportSteps,
-  runnerHostVersionSteps,
   saveStorageSnapshotSteps,
   storageReportCommandSteps,
   storageRunnersSteps,
@@ -13,12 +12,7 @@ import {
   type Steps,
 } from "../db";
 import { journalCaught } from "../journal";
-import {
-  RunnerStorageReportSchema,
-  MINIMUM_RUNNER_VERSION,
-  runnerReleaseAtLeast,
-  type RunnerCommand,
-} from "../runner-protocol";
+import { RunnerStorageReportSchema, type RunnerCommand } from "../runner-protocol";
 import { readWebhookBody } from "../webhook-body";
 import { measureFilesystems, scanStorage, type StorageFilesystems, type StorageScan } from "./scan";
 
@@ -39,7 +33,7 @@ export type StorageSnapshot = StorageScan<string> & {
 export type RunnerStorageView = {
   machine: string;
   name: string;
-  state: "fresh" | "stale" | "missing" | "unsupported";
+  state: "fresh" | "stale" | "missing";
   online: boolean;
   reporting: boolean;
   ageMs: number | null;
@@ -117,8 +111,6 @@ export function createStorageUsage(options: StorageUsageOptions): StorageUsage {
       enqueuing.add(runner.id);
       const outcome = await options.store
         .transaction(function* (q): Steps<StorageRefresh> {
-          const version = yield* runnerHostVersionSteps(q, runner.id);
-          if (!runnerReleaseAtLeast(version, MINIMUM_RUNNER_VERSION)) return "unavailable";
           if (yield* pendingStorageReportSteps(q, runner.id, at)) return "busy";
           yield* runners.enqueueSteps(q, {
             id: randomUUID(),
@@ -216,17 +208,14 @@ export function createStorageUsage(options: StorageUsageOptions): StorageUsage {
         runners: runners.map((runner): RunnerStorageView => {
           const snapshot = snapshots.find((entry) => entry.machine === runner.id) ?? null;
           const online = (runner.lastSeenAt ?? 0) > at - ONLINE_MS;
-          const supported = runnerReleaseAtLeast(runner.version, MINIMUM_RUNNER_VERSION);
           const ageMs = snapshot ? Math.max(0, at - snapshot.takenAt) : null;
           return {
             machine: runner.id,
             name: runner.name,
             state:
               ageMs === null
-                ? supported
-                  ? "missing"
-                  : "unsupported"
-                : online && supported && ageMs <= SCAN_EVERY_MS + REPORT_MS
+                ? "missing"
+                : online && ageMs <= SCAN_EVERY_MS + REPORT_MS
                   ? "fresh"
                   : "stale",
             online,

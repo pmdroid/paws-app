@@ -12,8 +12,8 @@ export type IssueVmBootstrapSource = {
   publicUrl: string | null;
   enrollmentUrl?: string | null;
   serverCa?: string | null;
-  runnerControl: () => Promise<{ serverVersion: string | null } | null>;
-  latestRelease: () => Promise<string | null>;
+  runnerControl: () => Promise<boolean>;
+  runnerRelease: () => Promise<string | null>;
   previewTag?: (vm: string) => Promise<string | null>;
   network?: NetworkPlugin;
   direct?: DirectNetworkSettings;
@@ -51,8 +51,7 @@ export function createIssueVmBootstrap(
           network.addresses.label +
           ". Save one on Workspace › Plugins.",
       );
-    const control = await source.runnerControl();
-    if (!control)
+    if (!(await source.runnerControl()))
       throw new Error(
         "Create VM needs an HTTPS address of this Paws: PAWS_PUBLIC_URL or PAWS_RUNNER_ENROLLMENT_URL.",
       );
@@ -75,7 +74,7 @@ export function createIssueVmBootstrap(
       };
     };
     if (source.bootstrap) return guarded(source.bootstrap);
-    const runnerVersion = control.serverVersion ?? (await source.latestRelease());
+    const runnerVersion = await source.runnerRelease();
     if (runnerVersion === null)
       throw new Error(
         "Create VM could not find the latest runner release on GitHub to install on the VM.",

@@ -24,7 +24,6 @@ export type EligibleRunnerReason =
   | "issue-vm"
   | "not-yours"
   | "vm-host"
-  | "outdated"
   | "upgrading"
   | "disk-full"
   | "offline"

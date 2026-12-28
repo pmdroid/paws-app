@@ -1,5 +1,6 @@
 import { factsOf } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,6 +12,7 @@ import {
   createIssueVmReplacer,
   issueVmPlacementSteps,
   requestIssueVmAwakeSteps,
+  type NewVmRunner,
 } from "../src/issue-vm";
 import { createIssueVmDeleter } from "../src/issue-vm/delete";
 import {
@@ -31,7 +33,7 @@ import { createFakeAgentProvider } from "../src/plugins";
 import { readAgentList, type RunnerInstalledAgent } from "../src/runner-protocol";
 import { createRunnerWork, providerProgramPin } from "../src/runner-work";
 import { tempStore } from "./pglite";
-import { seed, withoutForeignKeys } from "./pglite-fixtures";
+import { CURRENT_RUNNER_RELEASE, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 import { workspaceSettings } from "./plugin-values";
 import { declaredProgram } from "./agent-package";
@@ -146,13 +148,14 @@ async function world(agent: string = AGENT) {
   const no = undefined;
   const beat = async (agents: RunnerInstalledAgent[]) =>
     (await work.heartbeat(runnerId, 1, {}, no, no, no, agents)).agents;
-  const nextTurn = (implementer: string, reviewer = implementer) =>
+  const nextTurn = (implementer: string, reviewer = implementer, runner?: NewVmRunner) =>
     db.transaction((q) =>
       placeAndReportIssueVmSteps(
         {
           now: () => clock.t,
           repositoryAdmissions: new Map(),
           options: {
+            issueVmRunner: () => runner ?? null,
             issueVm: (tx: Q, itemId: string, now: number) =>
               issueVmPlacementSteps(tx, {
                 ...{ workspaceId: workspace.id, memberUserId: userId, itemId, now },
@@ -179,9 +182,14 @@ async function world(agent: string = AGENT) {
         .values({ ...row, generation: 1, runnerFence: 0, commandId: "command" }),
     );
   };
+  const finish = () =>
+    seed(opened.db, (q) =>
+      q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, "item")),
+    );
   return {
     ...{
       nextTurn,
+      finish,
       occupy,
       deleter,
       runnerId,
@@ -347,5 +355,68 @@ test("deleting a sleeping VM with an older agent logs both versions", async () =
   w.clock.t += 2 * 60 * 60_000;
   const { id } = await w.vm();
   expect(await w.deleter.claim()).toEqual([id]);
-  expect(w.lines).toContain(`issue_vm_recycled vm=${id} agent=${AGENT} had=2.0.0 current=3.0.0`);
+  expect(w.lines).toContain(
+    `issue_vm_recycled vm=${id} reason=agent agent=${AGENT} had=2.0.0 current=3.0.0`,
+  );
+});
+
+test("a VM on the runner that new VMs get is kept at its issue's next turn", async () => {
+  const w = await world();
+  await w.start(() => w.report([installed(w.target)]));
+  const current = { version: CURRENT_RUNNER_RELEASE, since: w.clock.t + 1 };
+  expect(await w.nextTurn(AGENT, AGENT, current)).toEqual({ runnerId: w.runnerId });
+  expect(await w.vm()).toMatchObject({ state: "awake" });
+  expect(w.lines.some((line) => line.startsWith("issue_vm_recycled"))).toBe(false);
+});
+
+test("a VM with an older runner is left alone while a turn runs on it, then replaced at its issue's next turn", async () => {
+  const w = await world();
+  await w.start(() => w.report([installed(w.target)]));
+  const ready = { runnerId: w.runnerId };
+  const newer = { version: "0.1.150", since: w.clock.t + 1 };
+  await w.occupy(w.clock.t + 60_000);
+  expect(await w.nextTurn(AGENT, AGENT, newer)).toEqual(ready);
+  expect(await w.vm()).toMatchObject({ state: "awake" });
+  w.clock.t += 60 * 60_000;
+  expect(await w.nextTurn(AGENT, AGENT, newer)).toEqual({ wait: expect.any(String) });
+  const { id, state } = await w.vm();
+  expect(state).toBe("deleting");
+  expect(w.lines).toContain(
+    `issue_vm_deleting vm=${id} item=item from=awake runner=${CURRENT_RUNNER_RELEASE}`,
+  );
+  expect(w.lines).toContain(
+    `issue_vm_recycled vm=${id} item=item reason=runner had=${CURRENT_RUNNER_RELEASE} current=0.1.150`,
+  );
+});
+
+test("a sleeping VM with an older runner is replaced at its issue's next turn", async () => {
+  const w = await world();
+  await w.start(() => w.report([installed(w.target)]));
+  await w.sleep();
+  await w.lifecycle.sweep();
+  expect(await w.vm()).toMatchObject({ state: "asleep" });
+  const newer = { version: "0.1.150", since: w.clock.t + 1 };
+  await w.nextTurn(AGENT, AGENT, newer);
+  expect(await w.vm()).toMatchObject({ state: "deleting" });
+});
+
+test("a VM made after Paws moved to its runner is kept, so the issue doesn't get a new VM at every turn", async () => {
+  const w = await world();
+  const since = w.clock.t - 1;
+  await w.start(() => w.report([installed(w.target)]));
+  expect(await w.nextTurn(AGENT, AGENT, { version: "0.1.150", since })).toEqual({
+    runnerId: w.runnerId,
+  });
+  expect(await w.vm()).toMatchObject({ state: "awake" });
+});
+
+test("a finished issue's VM is deleted at the next sweep, whatever its runner", async () => {
+  const w = await world();
+  await w.start(() => w.report([installed(w.target)]));
+  await w.sleep();
+  await w.lifecycle.sweep();
+  await w.finish();
+  const { id } = await w.vm();
+  expect(await w.deleter.claim()).toEqual([id]);
+  expect(w.lines).toContain(`issue_vm_deleting vm=${id} item=item from=asleep`);
 });

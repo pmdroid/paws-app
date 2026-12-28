@@ -32,7 +32,7 @@ import {
 } from "../src/db";
 import { acceptGitHubDelivery, worktreeBranch } from "../src/loop";
 import { mergeAcceptedWork } from "../src/loop/accepted-work";
-import { MINIMUM_RUNNER_VERSION, type RunnerCommand } from "../src/runner-protocol";
+import type { RunnerCommand } from "../src/runner-protocol";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
 import { createRunnerWork, RunnerTeardownPending, RunnerWorkFencedError } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
@@ -49,6 +49,7 @@ import {
   unexpectedViolations,
 } from "./workflow-world";
 import { repositoryBinding } from "./repository-binding";
+import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 
 async function itemJobs(w: World, id: string): Promise<Job[]> {
   return (await listJobs(w.db)).filter((job) => (job.payload as { itemId?: string }).itemId === id);
@@ -413,7 +414,7 @@ async function runnerWorld() {
     profile: { agent: "claude", model: null },
     prompt: "Implement the issue",
   };
-  const host = { runnerVersion: MINIMUM_RUNNER_VERSION.join(".") };
+  const host = { runnerVersion: CURRENT_RUNNER_RELEASE };
   const work = controller();
   await work.assign(command);
   await work.acknowledge("box", command.id);

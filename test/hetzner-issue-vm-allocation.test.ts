@@ -8,9 +8,8 @@ import {
   reserveIssueVmAllocation,
 } from "../src/issue-vm/vm-allocation";
 import type { HetznerSetupDeps } from "../packages/plugin-hetzner/src/setup";
-import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { issueVmSpendSteps } from "../src/issue-vm/spend";
-import { seed, withoutForeignKeys } from "./pglite-fixtures";
+import { CURRENT_RUNNER_RELEASE, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { hasOpenHetznerAllocationSteps, openHetznerUiSetup } from "./hetzner-setup";
 import { tempStore } from "./pglite";
 
@@ -233,7 +232,7 @@ async function configured(db: Db) {
       return { size: { vcpus: 2, memoryGb: 4, diskGb: 40 }, architecture: "amd64" };
     },
     prices: async () => ({ serverHourlyUsdMicros, primaryIpv4HourlyUsdMicros: 1_000 }),
-    runnerVersion: async () => MINIMUM_RUNNER_VERSION.join("."),
+    runnerVersion: async () => CURRENT_RUNNER_RELEASE,
     runnerSha256: async () => "b".repeat(64),
   };
   await (await openHetznerUiSetup(db, {}, dashboard)).save(settings, deps);
