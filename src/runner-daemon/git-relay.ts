@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { pipeline } from "node:stream/promises";
-import { pawsRequest } from "./transport";
+import { pawsRequest, proxyRefusal } from "./transport";
 
 // Security: The URL holds a random password, works for one target only and stops with close().
 export interface GitRelay {
@@ -63,6 +63,7 @@ export async function askPaws(
   },
 ): Promise<IncomingMessage> {
   const { body, grant } = input;
+  const started = performance.now();
   const outgoing = pawsRequest(
     {
       origin: paws.origin,
@@ -83,6 +84,15 @@ export async function askPaws(
   outgoing.end(body);
   const [answer] = await answered;
   outgoing.on("error", (error) => answer.destroy(error));
+  const refused = proxyRefusal(
+    { ...input, origin: paws.origin },
+    answer,
+    Math.round(performance.now() - started),
+  );
+  if (refused) {
+    outgoing.destroy();
+    throw refused;
+  }
   return answer;
 }
 

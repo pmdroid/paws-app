@@ -321,9 +321,7 @@ export function runnerAgentCredentials(
         folders: false,
       });
       if (activeExecutions(home).length) return;
-      const path = join(home, PROVIDER_ACCESS_FILE);
-      privateDirectory(dirname(path), true);
-      withCredentialPath(path, unlinkSync);
+      removeSignInFile(home, PROVIDER_ACCESS_FILE);
     },
     write(account, agent, written, replace = false) {
       const selected = runnerCredentialProfile(agent);
@@ -393,7 +391,7 @@ export function runnerAgentCredentials(
       const home = runnerAccountHome(agentHome, account);
       if (agent === "codex" && !activeExecutions(home).length) retireCodexTurns(home);
       for (const path of RUNNER_AGENT_CREDENTIAL_FILES[agent])
-        if (path !== claudeCredentials.state) withCredentialPath(join(home, path), unlinkSync);
+        if (path !== claudeCredentials.state) removeSignInFile(home, path);
     },
     /* Why: A runner that restarts no longer knows which turns had a sign-in. */
     removeIdle(keep) {
@@ -405,7 +403,7 @@ export function runnerAgentCredentials(
         const home = join(root, name);
         try {
           if (activeExecutions(home).length) continue;
-          for (const path of SIGN_IN_FILES) withCredentialPath(join(home, path), unlinkSync);
+          for (const path of SIGN_IN_FILES) removeSignInFile(home, path);
           retireCodexTurns(home);
         } catch (error) {
           journalCaught(error, "accounts.removeIdle", null);
@@ -432,8 +430,7 @@ export function removeRunnerSignIn(
     } catch (error) {
       journalCaught(error, "accounts.removeRunnerSignIn", null, "an unsafe file isn't kept");
     }
-    if (withCredentialPath(target, (entry) => (unlinkSync(entry), true)) && data)
-      removed.set(path, data);
+    if (removeSignInFile(home, path) && data) removed.set(path, data);
   }
   if (activeExecutions(home, executionId).length === 0) return;
   for (const [path, data] of removed)
@@ -474,6 +471,21 @@ function withCredentialPath<T>(path: string, act: (entry: string) => T, optional
   } finally {
     closeSync(folder);
   }
+}
+
+// Security: The agent can put a link or a file in place of a folder. That goes too, and nothing follows it.
+function removeSignInFile(home: string, path: string): boolean {
+  let folder = home;
+  for (const part of dirname(path).split("/")) {
+    folder = join(folder, part);
+    const isFolder = withCredentialPath(folder, (entry) => {
+      if (lstatSync(entry).isDirectory()) return true;
+      unlinkSync(entry);
+      return false;
+    });
+    if (!isFolder) return false;
+  }
+  return withCredentialPath(join(home, path), (entry) => (unlinkSync(entry), true)) === true;
 }
 
 function readCredentialFile(

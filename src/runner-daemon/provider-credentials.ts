@@ -1,3 +1,4 @@
+import { journalCaught } from "../journal";
 import {
   SIGN_IN_REFUSED,
   SIGN_IN_RETRY,
@@ -12,7 +13,7 @@ import {
   type RunnerAgentCredentialStore,
   type RunnerCommand,
 } from "../runner-protocol";
-import { RunnerRequestError, RunnerTransportError } from "./transport";
+import { RunnerRequestError, isTemporaryFailure } from "./transport";
 
 type Target = {
   account: RunnerAccount;
@@ -90,7 +91,12 @@ export function commandCredentials(
     if (!entry) return;
     held.delete(id);
     if (files && !sharing(entry).length && (entry.own || entry.version >= 0))
-      entry.target.remove(files);
+      try {
+        entry.target.remove(files);
+      } catch (error) {
+        // Why: The turn's result must not fail over this. Each heartbeat tries again to remove what is left.
+        journalCaught(error, "provider-credentials.release", null);
+      }
   }
 
   async function prepare(command: RunnerCommand) {
@@ -150,14 +156,11 @@ export function commandCredentials(
           error.reason === SIGN_IN_REFUSED
         )
           throw Error(SIGN_IN_REFUSED);
-        const transient =
-          error instanceof RunnerTransportError ||
-          (error instanceof RunnerRequestError &&
-            (error.status >= 500 || [408, 425, 429].includes(error.status)));
+        const transient = isTemporaryFailure(error);
         if (transient && held.get(id) === entry && entry.version >= 0 && entry.expiresAt > now())
           return;
         // Security: An error from a plugin's sign-in can hold the sign-in itself.
-        throw Error(SIGN_IN_RETRY, own ? { cause: error } : undefined);
+        throw Error(SIGN_IN_RETRY, own || transient ? { cause: error } : undefined);
       })
       .finally(() => {
         entry.pending = undefined;

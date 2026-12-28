@@ -5,7 +5,7 @@ export {
   type RunnerDaemonOptions,
 } from "./daemon";
 export { RunnerRequestError, RunnerTransportError, transportFailure } from "./transport";
-export { isIdentityRejected } from "./transport";
+export { isIdentityRejected, isTemporaryFailure } from "./transport";
 export {
   createFakeIssueVmDiskHelper,
   issueVmDisks,

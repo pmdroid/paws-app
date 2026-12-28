@@ -2,6 +2,7 @@ import { journalCaught } from "../journal";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { Agent, request } from "node:https";
 import {
+  RUNNER_ANSWER_HEADER,
   RUNNER_IDENTITY_REJECTED,
   RUNNER_REVOKED_FENCED,
   RUNNER_TOKEN_HEADER,
@@ -49,6 +50,37 @@ export class RunnerTransportError extends Error {
     super(message, { cause });
     this.name = "RunnerTransportError";
   }
+}
+
+/* Why: Only Paws can refuse for good. A 4xx from a proxy in front of it passes like any outage, except 413: the same request stays too large. */
+export function proxyRefusal(
+  input: { origin: string; method: string; path: string },
+  response: IncomingMessage,
+  elapsedMs: number,
+): RunnerTransportError | null {
+  const status = response.statusCode ?? 0;
+  if (
+    status < 400 ||
+    status >= 500 ||
+    status === 413 ||
+    !input.path.startsWith("/v1/") ||
+    response.headers[RUNNER_ANSWER_HEADER] !== undefined
+  )
+    return null;
+  return new RunnerTransportError(
+    `Runner request ${input.method} ${input.path} got HTTP ${status} from a proxy and not from Paws after ${elapsedMs} ms.`,
+    endpointHost(new URL(input.origin)),
+    `HTTP_${status}`,
+    undefined,
+  );
+}
+
+export function isTemporaryFailure(error: unknown): boolean {
+  return (
+    error instanceof RunnerTransportError ||
+    (error instanceof RunnerRequestError &&
+      (error.status >= 500 || [408, 425, 429].includes(error.status)))
+  );
 }
 
 export function endpointHost(url: URL): string {
@@ -198,7 +230,13 @@ function sendStream(
         response.on("end", () => {
           if (!ok) {
             reject(
-              new RunnerRequestError(response.statusCode ?? 0, input.method, input.path, elapsed()),
+              proxyRefusal(input, response, elapsed()) ??
+                new RunnerRequestError(
+                  response.statusCode ?? 0,
+                  input.method,
+                  input.path,
+                  elapsed(),
+                ),
             );
             return;
           }
@@ -268,13 +306,14 @@ function sendBytes(
         response.on("end", () => {
           if (!response.statusCode || response.statusCode < 200 || response.statusCode >= 300) {
             reject(
-              new RunnerRequestError(
-                response.statusCode ?? 0,
-                input.method,
-                input.path,
-                elapsed(),
-                errorReason(Buffer.concat(chunks)),
-              ),
+              proxyRefusal(input, response, elapsed()) ??
+                new RunnerRequestError(
+                  response.statusCode ?? 0,
+                  input.method,
+                  input.path,
+                  elapsed(),
+                  errorReason(Buffer.concat(chunks)),
+                ),
             );
             return;
           }
