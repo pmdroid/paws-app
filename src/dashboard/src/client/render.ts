@@ -97,7 +97,7 @@ import { renderMergeQueue } from "./merge-queue";
 import { compactIssueAge, stateTimeBar } from "./state-times";
 import { doingLabel, issueTimeLine, itemTimingDetail } from "./doing";
 import { issuePhaseTimeHtml, phaseLine } from "./current-phase";
-import { journey, journeyStepper, sourcelessItem } from "./journey";
+import { journey, journeyStepper } from "./journey";
 import { issueStages, issueStatus, stageStrip, type IssueStage } from "./issue-status";
 import { issueLayout, setupDisclosure, issueDialog, type IssueView } from "./issue-layout";
 import { issuePropertiesList, issueRunList, issueUsage } from "./issue-sidebar";
@@ -114,7 +114,7 @@ import { issueTimeCost, timeCostToggleKey } from "./issue-time-cost";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
 import { originLine, originMark } from "./work-origin";
-import { NEW_WORK_PANEL, SESSION_START_PANEL, workPanelButton } from "./work-panel";
+import { NEW_WORK_PANEL, ISSUE_START_PANEL, workPanelButton } from "./work-panel";
 import { LINK_ASK_ANCHORS, rememberLinkAskTarget, riskCarryOverCard } from "./link-ask";
 import { issueLimits, issueQuestions, uniqueQuestions } from "./issue-questions";
 import { renderIssueRelations } from "./issue-relations";
@@ -305,7 +305,7 @@ function viewIssues(
       ${more}
     </section>`;
   }).join("");
-  const actions = `${workPanelButton(SESSION_START_PANEL, "Start Linear session")}${workPanelButton(NEW_WORK_PANEL, "New work", "c")}`;
+  const actions = `${workPanelButton(ISSUE_START_PANEL, "Start from an issue")}${workPanelButton(NEW_WORK_PANEL, "New work", "c")}`;
   const head = toolbar(
     "Issues",
     tabs,
@@ -564,7 +564,7 @@ function issuePage(
         !item.visualReviews?.some((review) => review.questionId === question.id),
     ),
   );
-  const linear = issueLinearUrl(item);
+  const tracker = item.source?.label ?? null;
   const delegated = item.stateTimes?.since;
   const split = snapshot.split;
   const splitQuestion =
@@ -578,8 +578,7 @@ function issuePage(
         ...(split.status === "asked" && !split.stale && splitQuestion
           ? { question: splitQuestion }
           : {}),
-        linear: linear !== null,
-        native: sourcelessItem(item),
+        tracker,
       })
     : "";
   const looseSplit = splitQuestion ? "" : splitHtml;
@@ -709,8 +708,7 @@ function issuePage(
       item.id,
       asked.filter((question) => !(splitInline && question === splitQuestion)),
       {
-        linear: linear !== null,
-        sourceless: sourcelessItem(item),
+        tracker,
         open: itemQuestions,
         inline: !vmPage && !splitParked,
         transcript: !vmPage && !splitParked,
@@ -845,7 +843,6 @@ function issuePage(
       ),
       headerActions: issueActions(
         item,
-        linear,
         [
           snapshot.request
             ? `<button class="issue-link-button" type="button" data-action="section-toggle" data-item="issue-request:${esc(item.id)}" data-attempt="1" data-open="false">Original request</button>`
@@ -882,7 +879,6 @@ function issuePage(
         ${localChangeSlot(snapshot, item)}${history}${direct}${steer ? "" : session}${workFilesSlot(snapshot)}${renderIssueRelations(item.id, item.relations)}`,
       rail: issueRail(snapshot, {
         run,
-        linear,
         family: splitRail(snapshot),
         limits: issueLimits(asked),
         checks: checks.rail,
@@ -908,7 +904,7 @@ function issuePage(
     <div class="issue-document">
     <nav class="crumbs" aria-label="Breadcrumb" hidden><a href="${routeHref({ view: "issues", id: null })}">Issues</a></nav>
     <header class="issue-heading">
-      <div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${status}${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${issueActions(item, linear)}</div>
+      <div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${status}${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${issueActions(item)}</div>
       <h1 class="issue-title">${esc(item.title)}</h1>${originLine(item, snapshot.generatedAt)}
       ${previewLink}
       <p id="issue-costs" class="mt-2 text-xs tabular-nums text-muted-foreground" hidden></p>
@@ -938,7 +934,7 @@ function issuePage(
     ${issueQuestions(
       item.id,
       asked.filter((question) => !(splitQuestion && splitHtml && question === splitQuestion)),
-      { linear: linear !== null, sourceless: sourcelessItem(item), open: itemQuestions },
+      { tracker, open: itemQuestions },
     )}${splitQuestion && splitHtml ? splitHtml : ""}${looseSplit}${issueLimits(asked)}
     <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
     ${verdict && (!closeoutBlocked || decisionCard) ? verification : ""}
@@ -953,7 +949,7 @@ function issuePage(
     ${filedFromLine(snapshot)}
     ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : executionControls(item)}
     </div>
-    ${issueProperties(snapshot, item, run, linear, time)}
+    ${issueProperties(snapshot, item, run, time)}
   </article>`;
 }
 
@@ -1088,7 +1084,6 @@ function issueProperties(
   snapshot: IssueDetailResponse,
   item: StatusItem,
   run: StatusRun | undefined,
-  linear: string | null,
   time: string | null,
   layoutChecks?: string,
 ): string {
@@ -1100,15 +1095,13 @@ function issueProperties(
   if (snapshot.blocks.length) relations.push(["Blocks", issueLinks(snapshot.blocks, ", ")]);
   if (item.blockers.length) relations.push(["Blocked by", issueLinks(item.blockers, ", ")]);
   const links: [string, string][] = [];
-  if (linear && !layout) links.push(["Linear", external(linear, item.id)]);
+  const source = sourceHref(item);
+  if (source && item.source && !layout)
+    links.push([esc(item.source.label), external(source, item.id)]);
   if (github && item.pr && !layout)
     links.push(["GitHub", external(github, `PR #${item.pr.number}`)]);
-  if (item.session)
-    links.push([
-      "Session",
-      external(item.session.url, "Linear session") +
-        (item.session.shared.length ? ` shared with ${issueLinks(item.session.shared, ", ")}` : ""),
-    ]);
+  const session = sessionLink(item);
+  if (session) links.push(["Session", session]);
   return `<aside class="issue-rail bg-[var(--g1)] px-4 py-6 [&_.issue-facts-grid]:block [&_.issue-facts-grid>div]:grid [&_.issue-facts-grid>div]:grid-cols-[88px_minmax(0,1fr)] [&_.issue-facts-grid>div]:pb-2" aria-label="Issue properties"${layout ? ' data-issue-slot="rail"' : ""}>
     ${layoutChecks ?? ""}<h2>Properties</h2>${factList([
       ...(layout
@@ -1150,7 +1143,7 @@ function issueProperties(
     ])}
     ${relations.length ? `<h2>Relations</h2>${factList(relations)}` : ""}
     ${timeInState(item.stateTimes)}
-    ${layout && !links.length ? "" : `<h2>Links</h2>${factList(links)}`}${linkButtons(item.links.filter((link) => link.href !== linear && link.href !== item.pr?.url))}
+    ${layout && !links.length ? "" : `<h2>Links</h2>${factList(links)}`}${linkButtons(item.links.filter((link) => link.href !== item.pr?.url))}
     </aside>`;
 }
 
@@ -1179,7 +1172,6 @@ function issueRail(
   snapshot: IssueDetailResponse,
   options: {
     run: StatusRun | undefined;
-    linear: string | null;
     family: string;
     limits: string;
     checks: string;
@@ -1189,7 +1181,7 @@ function issueRail(
     closeout: CloseoutView;
   },
 ): string {
-  const { run, linear, family, checks, mode, stages } = options;
+  const { run, family, checks, mode, stages } = options;
   const item = snapshot.issue;
   const times = item.stateTimes;
   const elapsed = times
@@ -1208,17 +1200,16 @@ function issueRail(
     snapshot,
     run,
     run?.route ? runRouteValue(run.route) : "",
-    linear ? "Linear" : item.origin ? "MCP" : "Paws",
+    item.source?.label ?? (item.origin ? "MCP" : "Paws"),
   );
   const relations: [string, string][] = [];
   if (snapshot.blocks.length) relations.push(["Blocks", issueLinks(snapshot.blocks, ", ")]);
   if (item.blockers.length) relations.push(["Blocked by", issueLinks(item.blockers, ", ")]);
-  const session = item.session
-    ? `<h2>Links</h2><dl class="issue-run-details"><dt>Session</dt><dd><a href="${esc(item.session.url)}" target="_blank" rel="noopener noreferrer">Linear session</a>${item.session.shared.length ? ` shared with ${issueLinks(item.session.shared, ", ")}` : ""}</dd></dl>`
+  const sessionText = sessionLink(item);
+  const session = sessionText
+    ? `<h2>Links</h2><dl class="issue-run-details"><dt>Session</dt><dd>${sessionText}</dd></dl>`
     : "";
-  const other = linkButtons(
-    item.links.filter((link) => link.href !== linear && link.href !== item.pr?.url),
-  );
+  const other = linkButtons(item.links.filter((link) => link.href !== item.pr?.url));
   const list = (entries: readonly [string, string][]) =>
     `<dl class="issue-run-details">${entries.map(([term, value]) => `<dt>${term}</dt><dd>${value}</dd>`).join("")}</dl>`;
   return `${start}${runList}${deadDeliveriesSection(snapshot, item.id, "rail")}${checks}${relations.length ? `<section><h2>Relations</h2>${list(relations)}</section>` : ""}${session || other ? `<section>${session}${other}</section>` : ""}</aside>`;
@@ -1227,25 +1218,28 @@ function issueRail(
 const EXTERNAL_LINK =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3"></path></svg>';
 
-function isLinear(href: string): boolean {
-  try {
-    return new URL(href).hostname === "linear.app";
-  } catch {
-    return false;
-  }
+function sourceHref(item: StatusItem): string | null {
+  return item.source?.url ? safeHref(item.source.url) : null;
 }
 
-function issueLinearUrl(item: StatusItem): string | null {
-  const link = item.links.find((candidate) => isLinear(candidate.href) && safeHref(candidate.href));
-  return link ? safeHref(link.href) : null;
+function sessionLink({ session, source }: StatusItem): string {
+  if (!session) return "";
+  const href = session.url === null ? null : safeHref(session.url);
+  const name = source ? `${source.label} session` : "Session";
+  const link = href
+    ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>`
+    : "";
+  const shared = session.shared.length ? `shared with ${issueLinks(session.shared, ", ")}` : "";
+  return [link, shared].filter(Boolean).join(" ");
 }
 
-function issueActions(item: StatusItem, linear: string | null, extras = ""): string {
+function issueActions(item: StatusItem, extras = ""): string {
+  const source = sourceHref(item);
   const github = item.pr ? safeHref(item.pr.url) : null;
-  if (!linear && !github && !extras) return "";
+  if (!source && !github && !extras) return "";
   const open = (href: string, label: string, key: string) =>
     `<a class="btn" data-issue-key="${key}" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)} ${EXTERNAL_LINK}</a>`;
-  return `<div class="issue-actions">${extras}${linear ? open(linear, "Open in Linear", "o") : ""}${github && item.pr ? open(github, `Open PR #${item.pr.number}`, "p") : ""}</div>`;
+  return `<div class="issue-actions">${extras}${source && item.source ? open(source, `Open in ${item.source.label}`, "o") : ""}${github && item.pr ? open(github, `Open PR #${item.pr.number}`, "p") : ""}</div>`;
 }
 
 function factList(facts: ReadonlyArray<readonly [string, string]>): string {

@@ -649,7 +649,7 @@ export function IssueBrowser(props: Props) {
           issueQuestions(
             detail.issue.id,
             questions.map((q) => (local ? q : { ...q, answerable: false })),
-            { linear: false, inline: true, sourceless: true },
+            { tracker: null, inline: true },
           ),
         )}
       </div>

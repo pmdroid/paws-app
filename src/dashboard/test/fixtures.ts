@@ -519,10 +519,8 @@ function item(input: {
     branch: input.branch,
     runId: input.runId,
     pr,
-    links: [
-      { label: "Linear", href: `https://linear.app/acme/issue/${input.id}` },
-      ...(pr === null ? [] : [{ label: `PR #${pr.number}`, href: pr.url }]),
-    ],
+    source: { label: "Linear", url: `https://linear.app/acme/issue/${input.id}` },
+    links: pr === null ? [] : [{ label: `PR #${pr.number}`, href: pr.url }],
     ...(input.timeline ? { timeline: input.timeline } : {}),
   };
 }

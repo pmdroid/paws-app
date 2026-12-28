@@ -752,13 +752,13 @@ export type IssueSourceCallback = Readonly<{
 
 export type IssueSessionTarget = { kind: "issue" | "comment"; id: string };
 export type StartedIssueSession = { id: string; url: string | null };
-export type IssueProjectScope = { organizationId: string; teamId: string; projectId: string };
-
-export interface IssueSource extends Partial<PluginActions> {
-  /* Security: A fixed-address delivery must be verified before returning its account. Null rejects it. */
-  receive?(request: Request): Promise<{ accountId: string | null; session: boolean } | null>;
-  webhookReady?(): Promise<boolean>;
-  startSession?(
+export interface IssueSessionStart {
+  /* Why: What a person can enter, shown under the field. */
+  hint: string;
+  example: string;
+  /* Why: Reads what a person entered. A refusal says what this source takes instead. */
+  target(input: string): IssueSessionTarget | { refused: string };
+  start(
     workspaceId: string,
     target: IssueSessionTarget,
     url: string,
@@ -775,6 +775,15 @@ export interface IssueSource extends Partial<PluginActions> {
       eventId: string,
     ) => Promise<boolean>,
   ): Promise<StartedIssueSession>;
+}
+export type IssueProjectScope = { organizationId: string; teamId: string; projectId: string };
+
+export interface IssueSource extends Partial<PluginActions> {
+  /* Security: A fixed-address delivery must be verified before returning its account. Null rejects it. */
+  receive?(request: Request): Promise<{ accountId: string | null; session: boolean } | null>;
+  webhookReady?(): Promise<boolean>;
+  /* Why: The dashboard offers "Start from an issue" for a connected source that declares this. */
+  sessionStart?: IssueSessionStart;
   member?(
     workspaceId: string,
     userId: string,

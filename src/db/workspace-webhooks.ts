@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { and, asc, desc, eq, isNull, like } from "drizzle-orm";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { dashboardIssuePath, dashboardPath } from "../dashboard-links";
-import { linearConversationUrl } from "./visual-reviews";
+import { savedSourceUrl } from "./visual-reviews";
 import { getWorkItemSteps } from "./items";
 import { isActionableWait, RISK_WAIT_REASON, type WaitShape } from "./waits";
 import { readSettingSteps, updateSettingSteps } from "./settings";
@@ -353,9 +353,7 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
     ...(fromLinear ? { issue_id: issueId, issue_key: issueKey! } : {}),
   };
 
-  const linearUrl = fromLinear
-    ? linearConversationUrl(item.issue?.url ?? null, issueKey!)
-    : itemUrl;
+  const url = (fromLinear ? savedSourceUrl(item.issue?.url) : null) ?? itemUrl;
   let data: WebhookEnvelope["data"];
   let identity: string;
   switch (source.type) {
@@ -372,7 +370,7 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
       data = {
         ...issue,
         question_id: source.questionId,
-        url: linearUrl,
+        url,
         ...(source.type === "question.opened"
           ? { answer_url: answerPath(item.id, source.questionId, wait) }
           : {}),
@@ -404,12 +402,12 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
     case "item.failed":
       if (item.state !== "failed" || !/^[a-z][a-z_]{0,63}$/.test(source.reason)) return;
       identity = String(source.version);
-      data = { ...issue, reason: source.reason, url: linearUrl };
+      data = { ...issue, reason: source.reason, url };
       break;
     case "item.cancelled":
       if (item.state !== "cancelled") return;
       identity = "cancelled";
-      data = { ...issue, url: linearUrl };
+      data = { ...issue, url };
       break;
   }
   const eventId = createHash("sha256")

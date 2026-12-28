@@ -127,6 +127,7 @@ export interface StatusItem {
   runId: string | null;
   pr: StatusPullRequest | null;
   links: StatusLink[];
+  source?: StatusItemSource;
   version?: number;
   archivedAt?: string;
   archivable?: boolean;
@@ -248,9 +249,14 @@ export interface StatusItemEvent {
   runIds?: number[];
 }
 
+export interface StatusItemSource {
+  label: string;
+  url: string | null;
+}
+
 export interface StatusItemSession {
   id: string;
-  url: string;
+  url: string | null;
   shared: string[];
 }
 
@@ -759,6 +765,7 @@ export type IssueListItem = Pick<
   | "ownerId"
   | "currentPhase"
   | "origin"
+  | "source"
   | "version"
   | "archivedAt"
   | "archivable"
@@ -769,7 +776,6 @@ export type IssueListItem = Pick<
   owner?: string | null;
   finishedAt?: string;
   pullNumber?: number;
-  linearUrl?: string;
 };
 
 const LIST_STATE_MIN_MS = 60_000;
@@ -791,7 +797,7 @@ export function issueListItem(item: StatusItem): IssueListItem {
     ownerId,
     currentPhase,
     origin,
-    session,
+    source,
     version,
     archivedAt,
     archivable,
@@ -814,7 +820,7 @@ export function issueListItem(item: StatusItem): IssueListItem {
     ...(version === undefined ? {} : { version }),
     ...(archivedAt === undefined ? {} : { archivedAt }),
     ...(archivable === true ? { archivable: true } : {}),
-    ...(session === undefined ? {} : { linearUrl: session.url }),
+    ...(source === undefined ? {} : { source }),
     ...(doing === undefined ? {} : { doing, ...(activeMs === undefined ? {} : { activeMs }) }),
     ...(stateTimes === undefined || stateTimes.current === null
       ? {}
@@ -1545,7 +1551,7 @@ function readListItem(input: unknown, path: string): IssueListItem {
     ...optional("stateTimes", readStateTimes),
     ...readCurrentPhase(body, path),
     ...optional("origin", readOrigin),
-    ...(body.linearUrl === undefined ? {} : { linearUrl: text(body, "linearUrl", path) }),
+    ...optional("source", readItemSource),
   };
 }
 
@@ -2505,6 +2511,7 @@ function readItem(input: unknown, index: number): StatusItem {
     runId,
     pr: readPr(body.pr, `${path}.pr`),
     links: readLinks(body.links, `${path}.links`),
+    ...(body.source === undefined ? {} : { source: readItemSource(body.source, `${path}.source`) }),
     ...(body.version === undefined ? {} : { version: count(body, "version", path) }),
     ...(body.archivedAt === undefined ? {} : { archivedAt: dateString(body, "archivedAt", path) }),
     ...(body.archivable === undefined ? {} : { archivable: boolean(body, "archivable", path) }),
@@ -2657,11 +2664,16 @@ function readItemEvent(input: unknown, path: string): StatusItemEvent {
   };
 }
 
+function readItemSource(input: unknown, path: string): StatusItemSource {
+  const body = object(input, path);
+  return { label: text(body, "label", path), url: nullableText(body, "url", path) };
+}
+
 function readItemSession(input: unknown, path: string): StatusItemSession {
   const body = object(input, path);
   return {
     id: text(body, "id", path),
-    url: text(body, "url", path),
+    url: nullableText(body, "url", path),
     shared: stringArray(body, "shared", path),
   };
 }

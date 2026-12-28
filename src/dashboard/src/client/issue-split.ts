@@ -27,8 +27,8 @@ export interface SplitCardInput {
   split: StatusSplit;
   identifier: string;
   question?: StatusQuestion;
-  linear: boolean;
-  native?: boolean;
+  /* Why: What people call the tracker the work came from, or null for work with no issue. */
+  tracker: string | null;
 }
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -82,7 +82,7 @@ function feedbackShown(questionId: string): boolean {
 export function splitCard(input: SplitCardInput): string {
   const { split, identifier } = input;
   if (splitFamily(split))
-    return `<section id="${SPLIT_ANCHOR}" class="issue-family" aria-label="Sub-issues" data-split="${esc(split.id)}" data-split-status="${split.status}">${splitChildren(split, identifier, input.linear)}</section>`;
+    return `<section id="${SPLIT_ANCHOR}" class="issue-family" aria-label="Sub-issues" data-split="${esc(split.id)}" data-split-status="${split.status}">${splitChildren(split, identifier, input.tracker)}</section>`;
   const count = split.drafts.length;
   const pending = split.status === "asked" && !split.stale && input.question !== undefined;
   if (pending) rememberQuestionTarget({ ...input.question!, revision: split.revision });
@@ -240,7 +240,7 @@ function approveLine(count: number, identifier: string): string {
 }
 
 function decisionForm(input: SplitCardInput): string {
-  const { split, identifier, linear } = input;
+  const { split, identifier } = input;
   const question = input.question!;
   const count = split.drafts.length;
   if (!question.answerable)
@@ -259,8 +259,7 @@ function decisionForm(input: SplitCardInput): string {
   const disabled = locked ? ' disabled=""' : "";
   const approve = question.options.find((option) => /^split into /i.test(option));
   const keep = question.options.find((option) => option === KEEP_OPTION);
-  const native = input.native === true;
-  const canApprove = approve !== undefined && (linear || native);
+  const canApprove = approve !== undefined;
   const explain = canApprove
     ? approveLine(count, identifier)
     : "This split cannot be approved here.";

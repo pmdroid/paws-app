@@ -8960,7 +8960,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               toolchain,
               ...suggestions.map(
                 (decision) =>
-                  `Saved decision: ${decision.statement}\nSource: ${decision.sourceUrl}\nConfirm: ${decision.value}`,
+                  `Saved decision: ${decision.statement}\nSource: ${decision.source}\nConfirm: ${decision.value}`,
               ),
             ]
               .filter(Boolean)

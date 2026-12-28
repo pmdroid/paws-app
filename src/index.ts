@@ -1760,10 +1760,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     deliverIssueUpdate,
     sourceProjectOverview,
     sourceRepositoryHints,
-    linearSessionStarterFor,
+    issueStarts,
     sourceRepositorySuggestions,
     linearSource,
-    trackerInstall,
   } = await createSourceWiring({
     store,
     paths,
@@ -1877,11 +1876,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...(linearPath ? { linearPath } : {}),
       issueSources,
       healthOnly: !components.web,
-      ...(issueVmDebugScope && linearSource
+      ...(issueVmDebugScope
         ? {
             issueVmDebug: createIssueVmDebug({
               scope: issueVmDebugScope,
-              install: trackerInstall,
+              installs: issueSources.activeIn,
               store,
             }),
           }
@@ -2278,7 +2277,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         db: store,
         reviews: (itemId) => itemReviews(store, itemId, paths.home, envSource),
       }),
-      linearSessionStarterFor,
+      issueStarts,
       skillSettings: {
         home: paths.home,
         root: skillRegistry.root,

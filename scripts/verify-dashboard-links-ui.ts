@@ -19,8 +19,7 @@ const server = Bun.serve({
     if (url.pathname === "/api/settings/queue") return Response.json({ queue: {} });
     if (url.pathname === "/api/runners")
       return Response.json({ setupRequired: true, workspaceReady: false, runners: [] });
-    if (url.pathname === "/api/linear/sessions")
-      return Response.json({ available: true, sessions: [] });
+    if (url.pathname === "/api/issue-starts") return Response.json({ trackers: [] });
     if (url.pathname === "/api/execution-controls")
       return Response.json({ available: true, actions: [] });
     return (

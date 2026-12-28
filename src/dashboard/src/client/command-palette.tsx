@@ -31,6 +31,7 @@ import {
   type IssueListItem,
   type ItemState,
   type MergeQueueResponse,
+  type StatusItemSource,
 } from "../contract";
 import { journalCaught } from "../journal";
 import { itemLabel, safeHref } from "./format";
@@ -60,7 +61,7 @@ export type PaletteItem = {
   icon?: LucideIcon;
   detail?: string;
   shortcut?: string;
-  linearUrl?: string;
+  source?: StatusItemSource;
   run?(): void;
 };
 
@@ -133,7 +134,7 @@ function issueItem(issue: IssueListItem, group: PaletteGroup): PaletteItem {
     code: issue.id,
     state: issue.state,
     detail: itemLabel(issue.state),
-    ...(issue.linearUrl === undefined ? {} : { linearUrl: issue.linearUrl }),
+    ...(issue.source === undefined ? {} : { source: issue.source }),
   };
 }
 
@@ -412,11 +413,11 @@ export function CommandPalette({ onNavigate }: { onNavigate(path: string): void 
       document.getElementById(`${listbox}-${current}`)?.scrollIntoView?.({ block: "nearest" });
   }, [open, listbox, current]);
 
-  const choose = (item: PaletteItem | undefined, inLinear = false) => {
+  const choose = (item: PaletteItem | undefined, inTracker = false) => {
     if (!item) return;
-    if (inLinear && item.linearUrl) {
+    if (inTracker && item.source?.url) {
       setOpen(false);
-      const href = safeHref(item.linearUrl);
+      const href = safeHref(item.source.url);
       if (href) window.open(href, "_blank", "noopener,noreferrer");
       return;
     }
@@ -556,8 +557,8 @@ export function CommandPalette({ onNavigate }: { onNavigate(path: string): void 
               shortcuts={[
                 ["↑↓", "move"],
                 ["↵", "open"],
-                ...(items[current]?.linearUrl
-                  ? ([[modifier("↵"), "open in Linear"]] as const)
+                ...(items[current]?.source?.url
+                  ? ([[modifier("↵"), `open in ${items[current].source.label}`]] as const)
                   : []),
               ]}
             />

@@ -2,7 +2,7 @@ import { isIssueKey } from "../../../core";
 import { dashboardIssuePath } from "../../../dashboard-links";
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
-import { durationLabel, esc } from "./format";
+import { durationLabel, esc, httpsHref } from "./format";
 import { issueVmPhaseLabel, issueVmProviderLabel } from "./issue-vms";
 import type { ItemState } from "../contract";
 import { settingsStatus } from "./settings-markup";
@@ -34,9 +34,12 @@ async function readIssueStatus(engine: string, identifier: string): Promise<Debu
 
 const DEBUG_PATH = "/api/settings/issue-vm/debug";
 
+type DebugState = { enabled?: boolean; tracker?: string; missing?: string };
+
 type DebugResult = {
   identifier: string;
-  linearUrl: string;
+  url: string;
+  tracker: string;
   delegated: boolean;
   pawsUrl?: string | null;
   sessionStartedAt?: number | null;
@@ -55,7 +58,7 @@ const PHASE_STATES: Readonly<Record<string, ItemState>> = {
   failed: "needs_human",
 };
 
-function vmRow({ delegated, phase }: DebugResult): string {
+function vmRow({ delegated, phase, tracker }: DebugResult): string {
   let status: string;
   let detail: string | null;
   if (phase) {
@@ -73,8 +76,7 @@ function vmRow({ delegated, phase }: DebugResult): string {
     detail = "No issue VM has been reported yet.";
   } else {
     status = settingsStatus("off", "Not delegated to Paws");
-    detail =
-      "Open the issue in Linear and choose Delegate to Paws, then refresh the status here. That uses the normal issue path and may create a billable VM.";
+    detail = `Open the issue in ${tracker} and hand it to Paws, then refresh the status here. That uses the normal issue path and may create a billable VM.`;
   }
   return settingsRow(
     { label: "Issue VM" },
@@ -98,15 +100,11 @@ function sessionRow({ sessionStartedAt }: DebugResult): string {
 
 function linksRow(result: DebugResult): string {
   const links: string[] = [];
-  try {
-    const target = new URL(result.linearUrl);
-    if (target.origin === "https://linear.app" && !target.username && !target.password)
-      links.push(
-        `<a class="btn" href="${esc(target.href)}" target="_blank" rel="noopener noreferrer">Open in Linear</a>`,
-      );
-  } catch (error) {
-    journalCaught(error, "workspace-debug.debug-link", null);
-  }
+  const target = httpsHref(result.url);
+  if (target)
+    links.push(
+      `<a class="btn" href="${esc(target)}" target="_blank" rel="noopener noreferrer">Open in ${esc(result.tracker)}</a>`,
+    );
   const issuePath = dashboardIssuePath(result.identifier);
   if (isIssueKey(result.identifier) && result.pawsUrl === issuePath)
     links.push(`<a class="btn" href="${esc(issuePath)}">Open Paws issue</a>`);
@@ -119,6 +117,8 @@ export function createVmTest() {
   let root: HTMLElement | null = null;
   let engine: string | null = null;
   let availability: "loading" | "enabled" | "disabled" | "error" = "loading";
+  let tracker = "";
+  let missing: string | null = null;
   let problem: string | null = null;
   let debugIdentifier = "";
   let debugResult: DebugResult | null = null;
@@ -128,17 +128,20 @@ export function createVmTest() {
   const admin = () => settingsAreEditable();
   const unavailable = () =>
     settingsRow(
-      { label: "Issue VM diagnostics", hint: "Shows how far Paws got with a Linear test issue." },
+      {
+        label: "Issue VM diagnostics",
+        hint: "Shows how far Paws got with a test issue of your tracker.",
+      },
       availability === "loading"
         ? '<p class="settings-empty" role="status">Checking whether diagnostics are available…</p>'
         : availability === "disabled"
-          ? settingsStatus("off", "Not enabled for this workspace")
+          ? settingsStatus("off", missing ?? "Not enabled for this workspace")
           : `<div role="alert">${settingsStatus("bad", "Could not check whether diagnostics are available. Reload this page to try again.")}</div>`,
     );
   const testForm = () =>
     `<form data-vm-debug>${settingsRow(
       {
-        label: "Linear test issue",
+        label: `${tracker} test issue`,
         controlId: "issue-vm-test-identifier",
         hint: "Staging only. Use a new, disposable issue for each test. Checking or refreshing its status does not start a VM.",
       },
@@ -160,9 +163,11 @@ export function createVmTest() {
         cache: "no-store",
         headers: { Accept: "application/json" },
       });
-      const enabled = response.ok && (await response.json()).enabled === true;
+      const state = response.ok ? ((await response.json()) as DebugState) : {};
       if (mount !== debugMount || !admin()) return;
-      availability = enabled
+      tracker = state.tracker ?? "Tracker";
+      missing = state.missing ?? null;
+      availability = state.enabled
         ? "enabled"
         : response.status === 404 || response.ok
           ? "disabled"
@@ -185,7 +190,7 @@ export function createVmTest() {
     debugResult = null;
     problem = null;
     if (!isIssueKey(identifier) || !/\d/.test(identifier)) {
-      problem = "Enter a Linear test issue identifier, for example TEST-123.";
+      problem = "Enter a test issue identifier, for example TEST-123.";
       paint();
       return;
     }
@@ -241,6 +246,7 @@ export function createVmTest() {
       debugResult = null;
       debugBusy = false;
       problem = null;
+      missing = null;
       debugCheck++;
       debugMount++;
       if (!root || !admin()) return;

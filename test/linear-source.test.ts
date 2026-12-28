@@ -26,6 +26,7 @@ import {
 } from "../packages/plugin-linear/src/linear";
 import { type IssueWebhookRequest } from "../src/plugins";
 import { startServer } from "../src/server";
+import type { IssueStarts } from "../src/source-wiring";
 import {
   createWorkspaceAccess,
   issueWorkspaceSession,
@@ -782,6 +783,9 @@ describe("Linear source in the source host", () => {
     return { installedIssueSources: [createSource()], sourceFetch: linear.fetch };
   }
 
+  const startFromPaws = (starts: IssueStarts, target = "ENG-1") =>
+    starts.start("workspace", { source: "linear", target }, "https://paws.example/dashboard/");
+
   async function wireLinear(
     db: Db,
     linear: FakeLinear,
@@ -1019,8 +1023,7 @@ describe("Linear source in the source host", () => {
       hostname: "127.0.0.1",
       db,
       workspaceAccess: ready.promise,
-      startLinearSession: async () => ({ id: "old", url: null }),
-      linearSessionStarterFor: wired.linearSessionStarterFor,
+      issueStarts: wired.issueStarts,
     });
     const origin = `http://127.0.0.1:${server.port}`;
     const access = createWorkspaceAccess({
@@ -1030,7 +1033,7 @@ describe("Linear source in the source host", () => {
     });
     ready.resolve(access);
     const post = (csrf = session.csrfToken, workspace = "workspace") =>
-      fetch(origin + "/api/linear/sessions", {
+      fetch(origin + "/api/issue-starts", {
         method: "POST",
         headers: {
           origin,
@@ -1039,10 +1042,10 @@ describe("Linear source in the source host", () => {
           "x-paws-workspace": workspace,
           cookie: `${WORKSPACE_COOKIE}=${token}`,
         },
-        body: JSON.stringify({ target: "ENG-1" }),
+        body: JSON.stringify({ source: "linear", target: "ENG-1" }),
       });
     try {
-      expect((await post()).status).toBe(503);
+      expect((await post()).status).toBe(409);
       await wired.connectAndLink();
       expect((await post("invalid")).status).toBe(403);
       expect((await post(session.csrfToken, "other")).status).toBe(403);
@@ -1067,16 +1070,20 @@ describe("Linear source in the source host", () => {
       const store = await tempStore();
       const linear = fakeLinear();
       const wired = await wireLinear(store.db, linear);
-      const builtin = async () => ({ id: "old", url: null });
       try {
-        expect(await wired.linearSessionStarterFor("workspace", builtin)).toBeUndefined();
-        await wired.connectAndLink();
-        const start = await wired.linearSessionStarterFor("workspace", builtin);
-        expect(start).not.toBe(builtin);
-        const id = kind === "issue" ? "ENG-1" : "thread";
-        expect(await start!({ kind, id }, "https://paws.example/dashboard/")).toMatchObject({
-          id: "session-1",
+        const comment = "bac3f259-220f-4671-a193-42c764c92f23";
+        const id = kind === "issue" ? "ENG-1" : comment;
+        const target =
+          kind === "issue" ? id : `https://linear.app/team/issue/ENG-1/title#comment-${id}`;
+        expect(await wired.issueStarts.trackers("workspace")).toEqual([]);
+        expect(await startFromPaws(wired.issueStarts, target)).toEqual({
+          refused: expect.stringContaining("Linear is not connected."),
         });
+        await wired.connectAndLink();
+        expect(await wired.issueStarts.trackers("workspace")).toMatchObject([
+          { source: "linear", label: "Linear" },
+        ]);
+        expect(await startFromPaws(wired.issueStarts, target)).toMatchObject({ id: "session-1" });
         await wired.intake.drain();
         const items = await store.db.run((q) =>
           q.all(
@@ -1411,8 +1418,7 @@ describe("Linear source in the source host", () => {
     const wired = await wireLinear(store.db, linear);
     try {
       await wired.connectAndLink();
-      const start = await wired.linearSessionStarterFor("workspace");
-      await start!({ kind: "issue", id: "ENG-1" }, "https://paws.example/dashboard/");
+      await startFromPaws(wired.issueStarts);
       await wired.intake.drain();
       const { db, fresh, press } = await checkSourceFreshStart(store.db, {
         ...{ name: "linear", label: "Linear", freshIssue: wired.intake.freshIssue },
@@ -1487,8 +1493,7 @@ describe("Linear source in the source host", () => {
           expect(await states()).toEqual([]);
         }
         if (dashboard) {
-          const start = await wired.linearSessionStarterFor("workspace");
-          await start!({ kind: "issue", id: "ENG-1" }, "https://paws.example/dashboard/");
+          await startFromPaws(wired.issueStarts);
           await wired.intake.drain();
           expect(await states()).toEqual([{ state: "queued" }]);
         }

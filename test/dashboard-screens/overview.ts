@@ -32,7 +32,8 @@ function row(
     state,
     runId: null,
     branch: null,
-    links: [{ label: "Linear", href: `https://linear.app/acme/issue/${id}` }],
+    source: { label: "Linear", url: `https://linear.app/acme/issue/${id}` },
+    links: [],
     currentPhase: {
       code: state,
       text: state,

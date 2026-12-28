@@ -25,6 +25,7 @@ import { parseRoute } from "../client/route";
 import { createLiveStatusProvider } from "./provider";
 import { seed } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
+import { labelledDb } from "../../../../test/source-fresh-start";
 
 const ITEM = "01M5NDWPQZ0JQ91E1MFMVEY6EP";
 const EARLIER = "01M5NAAAAZ0JQ91E1MFMVEY6EP";
@@ -219,11 +220,23 @@ describe("one page per issue", () => {
       now: T0 + 10,
     });
     await identify(db, "sibling", "PAS-368", "lin-368");
-    const snapshot = await snapshotOf(db);
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({
+          issueProvider: "linear",
+          issueExternalId: "lin-367",
+          issueKey: "PAS-367",
+          issueInstance: "install",
+          issueUrl: "https://linear.app/acme/issue/PAS-367",
+        })
+        .where(eq(q.t.workItem.linearIdentifier, "PAS-367")),
+    );
+    const snapshot = await snapshotOf(labelledDb(db, { linear: "Linear" }));
     const own = issuePage(snapshot);
     const sibling = issuePage(snapshot, "PAS-368");
     expect(own).toContain(
-      '<a href="https://linear.app/issue/PAS-367" target="_blank" rel="noopener noreferrer">Linear session</a>',
+      '<a href="https://linear.app/acme/issue/PAS-367" target="_blank" rel="noopener noreferrer">Linear session</a>',
     );
     expect(own).toContain('shared with <a href="/issues/PAS-368">PAS-368</a>');
     expect(sibling).toContain('shared with <a href="/issues/PAS-367">PAS-367</a>');

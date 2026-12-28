@@ -3,9 +3,13 @@ import { SCREEN_NOW, statusApi, type Screen } from "./screen";
 
 const DEBUG = "/api/settings/issue-vm/debug";
 const path = "/workspace/virtual-machines";
-const api = { ...statusApi(), [DEBUG]: { enabled: true } };
+const api = { ...statusApi(), [DEBUG]: { enabled: true, tracker: "Example Tracker" } };
 const now = Date.parse(SCREEN_NOW);
-const issue = { identifier: "TEST-123", linearUrl: "https://linear.app/acme/issue/TEST-123" };
+const issue = {
+  identifier: "TEST-123",
+  url: "https://issues.example.test/TEST-123",
+  tracker: "Example Tracker",
+};
 
 const showTest = async (page: Page) => await page.locator("#test-vm").scrollIntoViewIfNeeded();
 
@@ -58,13 +62,20 @@ export default [
     ready: "#issue-vm-test-identifier",
     act: async (page) =>
       await check(page, 404, {
-        error: "Issue not found in the configured Linear test project.",
+        error: "Issue not found in the configured Example Tracker test project.",
       }),
   },
   {
     name: "workspace-vm-test-off",
     path,
-    api: { ...api, [DEBUG]: { enabled: false } },
+    api: {
+      ...api,
+      [DEBUG]: {
+        enabled: false,
+        missing:
+          "No connected tracker has test issues for the configured account. Connect one in Settings.",
+      },
+    },
     act: showTest,
   },
 ] satisfies Screen[];

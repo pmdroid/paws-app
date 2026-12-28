@@ -82,6 +82,7 @@ export {
   type IssueRequestOptions,
   type IssueSource,
   type IssueSourceHost,
+  type IssueSessionStart,
   type IssueSessionTarget,
   type StartedIssueSession,
   type IssueProjectScope,

@@ -18,7 +18,7 @@ export type {
   StatusReview,
   StatusReviewFinding,
 } from "./src/contract";
-export type { StartLinearSession } from "./src/server/session-start";
+export { ISSUE_STARTS_API_PATH } from "./src/issue-starts";
 export { handleFindingsRequest } from "./src/server/findings";
 export type { FindingsOptions } from "./src/server/findings";
 export { AGENTS_API_PATH } from "./src/agents";

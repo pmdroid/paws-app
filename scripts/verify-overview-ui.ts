@@ -59,7 +59,8 @@ const extra = (id: string, title: string, patch: Partial<StatusItem>): StatusIte
   branch: null,
   timeline: [],
   pr: null,
-  links: [{ label: "Linear", href: `https://linear.app/acme/issue/${id}` }],
+  source: { label: "Linear", url: `https://linear.app/acme/issue/${id}` },
+  links: [],
   ...patch,
 });
 

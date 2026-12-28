@@ -111,7 +111,7 @@ beforeEach(() => {
       return Response.json({ error: "Paws is restarting." }, { status: 503 });
     if (path === DEBUG_PATH) {
       if (!debug) return new Response(null, { status: 404 });
-      if (method === "GET") return Response.json({ enabled: true });
+      if (method === "GET") return Response.json({ enabled: true, tracker: "Example Tracker" });
       expect(new Headers(init?.headers).get("x-paws-csrf")).toBe("token-1");
       return debug(body);
     }
@@ -867,7 +867,8 @@ test("an admin checks and refreshes the real test issue status without starting 
     expect(body).toEqual({ identifier: "TEST-123" });
     return Response.json({
       identifier: "TEST-123",
-      linearUrl: "https://linear.app/example/issue/TEST-123",
+      url: "https://issues.example.test/TEST-123",
+      tracker: "Example Tracker",
       delegated,
       ...(delegated
         ? {
@@ -895,7 +896,7 @@ test("an admin checks and refreshes the real test issue status without starting 
   expect(panel().textContent).toContain("Not delegated to Paws");
   expect(panel().textContent).toContain("Refresh status");
   expect(panel().querySelector("a")?.getAttribute("href")).toBe(
-    "https://linear.app/example/issue/TEST-123",
+    "https://issues.example.test/TEST-123",
   );
   delegated = true;
   await submit(root, "[data-vm-debug]");
@@ -922,12 +923,15 @@ test("editing the identifier invalidates an older response and its links", async
   pending.resolve(
     Response.json({
       identifier: "TEST-123",
-      linearUrl: "https://linear.app/example/issue/TEST-123",
+      url: "https://issues.example.test/TEST-123",
+      tracker: "Example Tracker",
       delegated: true,
     }),
   );
   await settle();
-  expect(root.querySelector("#issue-vm-debug")?.textContent).not.toContain("Open in Linear");
+  expect(root.querySelector("#issue-vm-debug")?.textContent).not.toContain(
+    "Open in Example Tracker",
+  );
   expect(root.querySelector<HTMLInputElement>("#issue-vm-test-identifier")?.value).toBe("TEST-124");
 });
 
@@ -935,7 +939,8 @@ test("tracking errors and unsafe response links do not leave a misleading run li
   debug = () =>
     Response.json({
       identifier: "TEST-123",
-      linearUrl: "https://linear.app.example.test/issue/TEST-123",
+      url: "http://issues.example.test/TEST-123",
+      tracker: "Example Tracker",
       pawsUrl: "//example.test/dashboard/issues/TEST-123",
       delegated: true,
     });

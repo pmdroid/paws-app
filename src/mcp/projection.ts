@@ -234,7 +234,7 @@ export function summaryOf(item: WorkFacts, now: number): WorkSummary {
   const repository = repositoryOf(item);
   const links: WorkSummary["links"] = [{ label: "Dashboard", href: dashboardIssuePath(item.id) }];
   if (item.pr) links.push({ label: "Pull request", href: item.pr.url });
-  if (item.session) links.push({ label: "Session", href: item.session.url });
+  if (item.session?.url) links.push({ label: "Session", href: item.session.url });
   return {
     id: item.id,
     title: clip(item.title),

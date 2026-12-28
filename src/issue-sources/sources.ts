@@ -562,6 +562,8 @@ export function createIssueSources(options: IssueSourcesOptions) {
       [...active.values()].find(
         ({ install }) => install.workspaceId === workspaceId && install.source === name,
       ) ?? null,
+    activeIn: (workspaceId: string) =>
+      [...active.values()].filter(({ install }) => install.workspaceId === workspaceId),
     available: () =>
       [...sources.values()].map((source) => ({
         id: "issue-provider:" + source.definition.name,

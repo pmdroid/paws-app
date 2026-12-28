@@ -1,8 +1,8 @@
-import { journalCaught } from "../journal";
-import { LINEAR_PROVIDER } from "../core";
+import { LINEAR_PROVIDER, type WorkBrief } from "../core";
 import { and, asc, eq, inArray, isNull, ne, or, sql, type Column } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
 import { jsonText } from "./json-text";
+import { trackerLabel } from "./tracker-label";
 import { getLinearConversationSourceSteps } from "./linear-session-url";
 
 // Invariant: an answerer is stored as "paws:<workspace user id>" or as the issue tracker's user id.
@@ -95,43 +95,46 @@ function* carriedFilesSteps(q: Q, value: string | null) {
   return files;
 }
 
-type LinearOrigin = {
+type SourcedItem = {
   issue: { provider: string; url?: string } | null;
+  brief?: WorkBrief | null;
   linearIssueId: string | null;
   linearIdentifier: string | null;
 };
+export type ItemSource = { label: string; url: string | null };
 
-export function itemFromLinear(item: LinearOrigin): boolean {
-  return (
-    item.linearIssueId !== null ||
-    item.linearIdentifier !== null ||
-    item.issue?.provider === LINEAR_PROVIDER
-  );
+/* Security: An address that was saved with the work, never one that Paws puts together. */
+export function savedSourceUrl(value: string | null | undefined): string | null {
+  const url = value && URL.canParse(value) ? new URL(value) : null;
+  return url?.protocol === "https:" && !url.username && !url.password ? url.href : null;
 }
 
-export async function linearConversationUrlAsync(
-  store: Db,
-  item: LinearOrigin & { sessionKey: string | null; key: string },
-): Promise<string | null> {
-  if (!itemFromLinear(item)) return null;
-  const sessionId = item.sessionKey;
-  const source =
-    sessionId === null
+/* Why: The tracker this work came from and its page there. Null for work with no issue. */
+export function itemSource(
+  q: Pick<Q, "trackerLabels">,
+  item: SourcedItem,
+  saved?: string | null,
+): ItemSource | null {
+  const issue =
+    item.issue ??
+    (item.linearIssueId === null && item.linearIdentifier === null
       ? null
-      : await store.run((q) => getLinearConversationSourceSteps(q, sessionId));
-  return linearConversationUrl(source ?? item.issue?.url ?? null, item.key);
+      : { provider: LINEAR_PROVIDER });
+  if (issue === null) return null;
+  const own = savedSourceUrl(item.issue?.url);
+  const session = savedSourceUrl(saved);
+  // Security: The session's address has to be at the site of the issue itself.
+  const sameSite = session && (own === null || new URL(session).origin === new URL(own).origin);
+  return {
+    label: trackerLabel(q, { issue, brief: item.brief }) ?? "the tracker",
+    url: sameSite ? session : own,
+  };
 }
 
-export function linearConversationUrl(source: string | null, identifier: string): string {
-  if (source !== null) {
-    try {
-      const url = new URL(source);
-      if (url.origin === "https://linear.app" && !url.username && !url.password) return url.href;
-    } catch (caughtError1) {
-      journalCaught(caughtError1, "visual-reviews.linearConversationUrlAsync", null);
-    }
-  }
-  return `https://linear.app/issue/${encodeURIComponent(identifier)}`;
+export function* itemSourceSteps(q: Q, item: SourcedItem & { sessionKey: string | null }) {
+  const saved =
+    item.sessionKey === null ? null : yield* getLinearConversationSourceSteps(q, item.sessionKey);
+  return itemSource(q, item, saved);
 }
 
 export type VisualReviewMark = {

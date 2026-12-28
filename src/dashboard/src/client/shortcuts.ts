@@ -151,7 +151,7 @@ export const ISSUE_SHORTCUTS: [string, string][] = [
   ["Enter", "Toggle details"],
   ["T", "Transcript"],
   ["[ ]", "Previous / next issue"],
-  ["o", "Open in Linear"],
+  ["o", "Open the issue in its tracker"],
   ["p", "Open PR"],
   ["e", "Controls"],
   ["esc", "Back"],

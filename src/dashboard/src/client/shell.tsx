@@ -78,7 +78,7 @@ const ControllerRegions = memo(function ControllerRegions() {
     <>
       <div id="top" />
       <div id="banner" />
-      <section id="linear-session-start" hidden aria-label="Start Linear session" />
+      <section id="issue-start" hidden aria-label="Start from an issue" />
       <section id="new-work" hidden aria-label="New work" />
       <main id="content" tabIndex={-1} className="min-w-0 space-y-8 focus:outline-none">
         <div id="page-content" />

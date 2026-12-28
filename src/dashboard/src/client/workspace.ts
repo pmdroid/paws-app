@@ -208,7 +208,7 @@ async function signOut(csrfToken: string) {
 }
 
 function setLoginLayout(login: boolean): void {
-  for (const selector of ["#top", "#banner", "#linear-session-start", "#new-work"]) {
+  for (const selector of ["#top", "#banner", "#issue-start", "#new-work"]) {
     const element = document.querySelector<HTMLElement>(selector);
     if (element) element.hidden = login;
   }

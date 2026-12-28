@@ -2,6 +2,7 @@ import { networkFor } from "../network";
 import { manageHelpers } from "../helper-models";
 import { repositoryIdOf } from "../core";
 import type { IssueIntake } from "../issue-intake";
+import type { IssueStarts } from "../source-wiring";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
 import type { AgentProvider } from "../plugins";
 import { handleInstalledAgentsRequest } from "./installed-agents";
@@ -69,9 +70,9 @@ import {
   handleStatusRequest,
   dashboardResources,
   SETUP_API_PATH,
+  ISSUE_STARTS_API_PATH,
   type SetupResponse,
   type LiveStatusOptions,
-  type StartLinearSession,
   type StatusServerOptions,
 } from "../dashboard";
 import {
@@ -320,11 +321,7 @@ export type ServerOptions = {
   closeoutEvidence?: EvidenceStorage;
   workFiles?: WorkFileStorage;
   visualReviewChanges?: VisualReviewChanges;
-  startLinearSession?: StartLinearSession;
-  linearSessionStarterFor?: (
-    workspaceId: string,
-    builtin?: StartLinearSession,
-  ) => Promise<StartLinearSession | undefined>;
+  issueStarts?: IssueStarts;
   connectedApp?: (request: Request) => Promise<Response> | undefined;
   hootIntegration?: (request: Request) => Promise<Response>;
   hootInstalled?: boolean;
@@ -573,10 +570,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(options.sessionMessages ? { sessionMessages: options.sessionMessages } : {}),
           ...(options.needsInput ? { needsInput: options.needsInput } : {}),
           ...(options.findingIssues ? { findingIssues: options.findingIssues } : {}),
-          ...(options.linearSessionStarterFor
-            ? { linearSessionStarterFor: options.linearSessionStarterFor }
-            : {}),
-          ...(options.startLinearSession ? { startLinearSession: options.startLinearSession } : {}),
+          ...(options.issueStarts ? { issueStarts: options.issueStarts } : {}),
           ...(options.agentSettings
             ? { agentSettings: { ...options.agentSettings, csrfToken } }
             : {}),
@@ -718,8 +712,7 @@ type Secrets = {
   webhooks: () => boolean;
   eventWebhook?: (workspace: string, name: string, request: Request) => Promise<Response>;
   csrfToken: string;
-  startLinearSession?: StartLinearSession;
-  linearSessionStarterFor?: ServerOptions["linearSessionStarterFor"];
+  issueStarts?: IssueStarts;
   agentSettings?: ServerOptions["agentSettings"] & { csrfToken: string };
   skillSettings?: ServerOptions["skillSettings"];
   db?: Db;
@@ -841,7 +834,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           ) &&
           path !== PLUGIN_ACTIONS_PATH &&
           path !== PLUGIN_VALUES_PATH) ||
-        (path === "/api/linear/sessions" && request.method !== "GET");
+        (path === ISSUE_STARTS_API_PATH && request.method !== "GET");
       const unsafe = !["GET", "HEAD", "OPTIONS"].includes(request.method);
       if (
         (privileged && !isWorkspaceAdmin(access.principal.role)) ||
@@ -1537,10 +1530,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       closeoutItem,
       sessionIds,
     ).catch((error: unknown) => journalCaught(error, "serve.hydrateItemCloseoutEvidence", null));
-  const startLinearSession =
-    path === "/api/linear/sessions" && principal && secrets.linearSessionStarterFor
-      ? await secrets.linearSessionStarterFor(principal.workspaceId, secrets.startLinearSession)
-      : secrets.startLinearSession;
+  const { issueStarts } = secrets;
+  const startsFor = principal?.workspaceId;
   const status = await handleStatusRequest(request, {
     csrfToken,
     resourceCache: dashboardResources,
@@ -1551,7 +1542,14 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ? {}
       : { viewer: { workspaceId: principal.workspaceId, userId: principal.userId } }),
     ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    ...(startLinearSession ? { startLinearSession } : {}),
+    ...(issueStarts && startsFor !== undefined
+      ? {
+          issueStarts: {
+            trackers: () => issueStarts.trackers(startsFor),
+            start: (...args) => issueStarts.start(startsFor, ...args),
+          },
+        }
+      : {}),
     ...(secrets.store
       ? {
           store: secrets.store,

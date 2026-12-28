@@ -199,7 +199,6 @@ export {
   inheritPersonMergeSteps,
   personMergeRequiredSteps,
 } from "./person-merge";
-export { pluginIssueItemSteps } from "./linear-project-issues";
 export {
   hootItemState,
   hootWorkSteps,

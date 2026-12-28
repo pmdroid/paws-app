@@ -27,8 +27,8 @@ import {
 } from "./question-answer";
 
 export interface IssueQuestionsOptions {
-  linear: boolean;
-  sourceless?: boolean;
+  /* Why: What people call the tracker the work came from, or null for work with no issue. */
+  tracker: string | null;
   inline?: boolean;
   transcript?: boolean;
   open?: readonly StatusQuestion[];
@@ -91,16 +91,16 @@ export function dismissClosedQuestion(itemId: string, questionId: string): void 
   else closed.delete(itemId);
 }
 
-function closedNotice(itemId: string, entry: Closed, linear: boolean): string {
-  const where = linear
-    ? "It was answered elsewhere, such as in Linear, or the agent moved on."
+function closedNotice(itemId: string, entry: Closed, tracker: string | null): string {
+  const where = tracker
+    ? `It was answered elsewhere, such as in ${esc(tracker)}, or the agent moved on.`
     : "It was answered elsewhere, or the agent moved on.";
   return `<section class="issue-line-section issue-question-closed" data-closed-question="${esc(entry.id)}" role="status"><h2>${esc(entry.title)}</h2><p>This question closed before your reply was sent. ${where} Your reply was not sent:</p><blockquote class="issue-question-draft">${esc(entry.draft)}</blockquote><div class="row wrap"><button class="btn" type="button" data-dismiss-closed-question="${esc(entry.id)}" data-item="${esc(itemId)}">Dismiss</button></div></section>`;
 }
 
 /* Invariant: The typed replies kept under `itemId` from questions that closed before they were sent. */
-export function closedQuestionNotices(itemId: string, linear: boolean): string {
-  return (closed.get(itemId) ?? []).map((entry) => closedNotice(itemId, entry, linear)).join("");
+export function closedQuestionNotices(itemId: string, tracker: string | null): string {
+  return (closed.get(itemId) ?? []).map((entry) => closedNotice(itemId, entry, tracker)).join("");
 }
 
 /* Invariant: A reply this tab sent that its question has since taken, shown until dismissed. */
@@ -172,7 +172,11 @@ function answered(question: StatusQuestion, inline: boolean): boolean {
   );
 }
 
-function askForm(questions: readonly StatusQuestion[], linear: boolean, inline: boolean): string {
+function askForm(
+  questions: readonly StatusQuestion[],
+  tracker: string | null,
+  inline: boolean,
+): string {
   for (const question of questions) rememberQuestionTarget(question);
   const group = questions.length > 1;
   const key = group ? questions.map((question) => question.id).join(" ") : questions[0]!.id;
@@ -220,8 +224,8 @@ function askForm(questions: readonly StatusQuestion[], linear: boolean, inline: 
   const box = `<div class="issue-ask-box">${extra}<button class="btn primary" type="submit"${locked || !ready ? ' disabled=""' : ""}>${submit}</button>${discard}</div>`;
   const links = questions.flatMap((question) => question.links);
   const note =
-    linear && links.length
-      ? '<small class="issue-ask-note">Answering here also posts your answer in Linear.</small>'
+    tracker && links.length
+      ? `<small class="issue-ask-note">Answering here also posts your answer in ${esc(tracker)}.</small>`
       : "";
   const attr = group ? `data-question-group="${esc(key)}"` : `data-question-answer="${id}"`;
   return `<form class="issue-ask question-answer" id="${group ? "questions" : `question-${id}`}" aria-labelledby="question-title-${id}" ${attr}>${heading}${sets}${box}<small class="issue-ask-status" role="status">${esc(questionAnswerMessage(key))}</small>${note}${links.length ? `<div class="row wrap issue-ask-links">${linkList(links)}</div>` : ""}</form>`;
@@ -262,21 +266,22 @@ export function issueQuestions(
   pruneTextDrafts("link-ask", itemId, (targetId) => linkAskIds.has(targetId));
   const plain = asked.filter((question) => !question.linkAsk);
   const answerable = plain.filter((question) => question.answerable);
+  const card = { sourceless: options.tracker === null };
   const decisions = asked
     .filter((question) => question.linkAsk)
     .map((question) => {
       const ask = question.linkAsk!;
       return options.transcript && ask.kind === "rounds" && ask.rounds
-        ? reviewDecision(question, ask.rounds, options)
-        : linkAskCard(question, options);
+        ? reviewDecision(question, ask.rounds, card)
+        : linkAskCard(question, card);
     })
     .join("");
-  const cards = `${decisions}${answerable.length ? askForm(answerable, options.linear, options.inline === true) : ""}${plain
+  const cards = `${decisions}${answerable.length ? askForm(answerable, options.tracker, options.inline === true) : ""}${plain
     .filter((question) => !question.answerable)
     .map(staticQuestion)
     .join("")}`;
   const openIds = new Set(open.map((question) => question.id));
-  const notices = `${closedQuestionNotices(itemId, options.linear)}${sentReplies(itemId, openIds)
+  const notices = `${closedQuestionNotices(itemId, options.tracker)}${sentReplies(itemId, openIds)
     .map((reply) => sentReplyNotice(itemId, reply, "Your reply was sent:"))
     .join("")}`;
   return cards || notices

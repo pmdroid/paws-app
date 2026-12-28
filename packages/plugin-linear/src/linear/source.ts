@@ -21,6 +21,7 @@ import { createIntakePollSource } from "./catchup";
 import { createLinearClient, LinearHttpError, type LinearClient } from "./graphql";
 import { createLinearFileTransfer } from "./files";
 import { createSessionStarter } from "./start-session";
+import { parseLinearSessionTarget } from "./session-target";
 import { sessionCreatedKey } from "./events";
 import { createLinearIssueDelegation } from "./issue-delegation";
 import { assignmentStarts } from "./plugin-redelegation";
@@ -1093,38 +1094,43 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
       return waiting;
     },
 
-    async startSession(workspaceId, target, url, signal, authorize, receive) {
-      const install = installed(workspaceId);
-      const { context } = install;
-      const app = installationOf(await context.state.get(INSTALLATION));
-      if (!app) throw new Error("Linear is not connected.");
-      const auth = authOf(context);
-      return createSessionStarter({
-        client: clientOf(context, {
-          ...auth,
-          async assertAuthorized() {
-            await auth.assertAuthorized?.();
-            if (installs.get(workspaceId) !== install)
-              throw new Error("The Linear installation changed.");
-            await authorize(app.organizationId);
-          },
-        }),
-        log: context.host?.log,
-        appUserId: app.appUserId,
-        organizationId: app.organizationId,
-        async receive(session) {
-          if (!(await receive(session, sessionCreatedKey(session.sessionId)))) return;
-          await context.state.set(startedFromPawsKey(session.issueId), session.createdAtMs);
-          await mirrorOf(context).delegated(
-            {
-              linearSessionId: session.sessionId,
-              issueId: session.issueId,
-              createdAtMs: session.createdAtMs,
+    sessionStart: {
+      hint: "An issue identifier, or the link to a root comment thread.",
+      example: "ENG-123 or a Linear comment link",
+      target: parseLinearSessionTarget,
+      async start(workspaceId, target, url, signal, authorize, receive) {
+        const install = installed(workspaceId);
+        const { context } = install;
+        const app = installationOf(await context.state.get(INSTALLATION));
+        if (!app) throw new Error("Linear is not connected.");
+        const auth = authOf(context);
+        return createSessionStarter({
+          client: clientOf(context, {
+            ...auth,
+            async assertAuthorized() {
+              await auth.assertAuthorized?.();
+              if (installs.get(workspaceId) !== install)
+                throw new Error("The Linear installation changed.");
+              await authorize(app.organizationId);
             },
-            { signal },
-          );
-        },
-      })(target, url, signal);
+          }),
+          log: context.host?.log,
+          appUserId: app.appUserId,
+          organizationId: app.organizationId,
+          async receive(session) {
+            if (!(await receive(session, sessionCreatedKey(session.sessionId)))) return;
+            await context.state.set(startedFromPawsKey(session.issueId), session.createdAtMs);
+            await mirrorOf(context).delegated(
+              {
+                linearSessionId: session.sessionId,
+                issueId: session.issueId,
+                createdAtMs: session.createdAtMs,
+              },
+              { signal },
+            );
+          },
+        })(target, url, signal);
+      },
     },
 
     async member(workspaceId, userId, signal) {

@@ -421,7 +421,7 @@ function sentChildReply(split: StatusSplit, child: StatusSplitChild, reply: Sent
   return `<section class="issue-ask-child" role="status" data-closed-question="${esc(reply.questionId)}" data-replied-question="${esc(reply.questionId)}"><h2>${detailGlyph("merged")}<span>${esc(`Reply sent to ${child.identifier}`)}</span></h2><p>${esc(plainTask(reply.title))}</p><blockquote>${esc(reply.answer)}</blockquote>${next ? `<p>${esc(next)}</p>` : ""}<button class="issue-text-action" type="button" data-dismiss-closed-question="${esc(reply.questionId)}" data-item="${esc(`split:${split.id}`)}">Dismiss</button></section>`;
 }
 
-function childQuestions(split: StatusSplit, linear: boolean): string {
+function childQuestions(split: StatusSplit, tracker: string | null): string {
   const key = `split:${split.id}`;
   const entries = split.children.flatMap((child) => {
     const itemId = childItemId(child);
@@ -452,7 +452,7 @@ function childQuestions(split: StatusSplit, linear: boolean): string {
   const cards = entries
     .map(({ child, itemId, question }) => childQuestion(child, itemId, question))
     .join("");
-  const notices = `${closedQuestionNotices(key, linear)}${sent.join("")}`;
+  const notices = `${closedQuestionNotices(key, tracker)}${sent.join("")}`;
   if (!cards && !notices) return "";
   return `<div class="issue-family-questions" data-split-questions="${entries.length}">${cards}${notices}</div>`;
 }
@@ -532,9 +532,13 @@ function orderLine(split: StatusSplit): string {
     : "They run in parallel.";
 }
 
-export function splitChildren(split: StatusSplit, identifier: string, linear: boolean): string {
+export function splitChildren(
+  split: StatusSplit,
+  identifier: string,
+  tracker: string | null,
+): string {
   const rows = split.drafts.map((_, index) => childRow(split, index)).join("");
-  return `${childQuestions(split, linear)}<h2 class="issue-family-heading">Sub-issues</h2><ul class="issue-family-children" role="list">${rows}</ul>${parentActivity(split, identifier)}`;
+  return `${childQuestions(split, tracker)}<h2 class="issue-family-heading">Sub-issues</h2><ul class="issue-family-children" role="list">${rows}</ul>${parentActivity(split, identifier)}`;
 }
 
 function dependencyText(split: StatusSplit): string {
