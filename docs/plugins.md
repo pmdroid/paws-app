@@ -117,7 +117,7 @@ Raise the version of a check for each new build, because Closeout keeps a check'
 
 ## Remove a plugin
 
-Select **Remove** on the plugin's page, or under **Update or remove** on the Plugins page. Then [restart Paws](#restart-paws). Paws refuses while the plugin is in use: disconnect a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. A check stays while open work needs it, so finish or cancel that work first. An export can always be removed. Nothing is exported until one is installed again, and its settings stay stored. GitHub can be removed too: its connection stays stored, and work on your repositories waits until you install it again. A tracker or an agent that isn't running can be removed too. Its connection or accounts stay stored for when you install it again. To drop a tracker's connection as well, install the tracker, disconnect it and then remove it.
+Select **Remove** on the plugin's page, or under **Update or remove** on the Plugins page. Then [restart Paws](#restart-paws). Paws refuses while the plugin is in use: disconnect a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. A check stays while open work needs it, so finish or cancel that work first. An export can always be removed. Nothing is exported until one is installed again, and its settings stay stored. To turn the cost export off for good, do that on its page before you remove it. GitHub can be removed too: its connection stays stored, and work on your repositories waits until you install it again. A tracker or an agent that isn't running can be removed too. Its connection or accounts stay stored for when you install it again. To drop a tracker's connection as well, install the tracker, disconnect it and then remove it.
 
 ## Restart Paws
 
@@ -191,6 +191,7 @@ export type Settings = z.output<typeof values>;
 - `.default()` counts for a setting itself. Inside a list or a group, your plugin gets only what was saved.
 - For a list without doubles, add `uniqueItems: true` to its `.meta()`.
 - A secret is a plain `z.string()`. Paws saves it under its name and `credentialKind`, so keep both when you update the plugin. For a key with several lines add `input: "text"` to its `.meta()`, for a file `input: "file"`.
+- In an agent tool, a secret can belong to each entry of a list: name the list with `per: "servers"`. Each entry is a `z.strictObject()` with a string `id`, and its secret is saved under that `id`. Paws then calls your plugin for one entry at a time: `context.settings()` is that entry, and `context.secret()` gives its secret. An entry with a saved secret can't be removed or get another `url` until the secret is removed.
 - A check uses `configSchema: optionsSchema(z.strictObject({ … }))` instead, for the options that it gets from the Closeout policy.
 
 `paws plugin build` writes the settings into the package's manifest, so the page also shows them while the plugin doesn't run. Build the plugin again after you change them.
@@ -226,7 +227,13 @@ export const definition = definePlugin({
 - A button is for admins. `adminOnly: false` shows it to members too. A button with `scope: "member"` acts for the person who presses it, whose ID is `context.memberId`. `confirm` is a question to answer first.
 - With `when: "connected"` or `when: "disconnected"` a button shows only in that state. Your plugin says which one it is in `settingsStatus(context)`, and may add facts to show. The page waits for it, so read only what is saved.
 - A preset fills the form. Nothing is saved until an admin selects **Save**.
+- For a cost export, Paws answers the buttons `check` and `run` itself, and shows the latest runs. The plugin declares the setting `enabled`, which turns the daily export on. With the setting `days`, `run` exports that many days, up to yesterday.
 - `hosts` has exact names, without `*`. A link needs `https`, and so does the page that a `connect` button opens.
+
+### Read secrets or start work from a code host's events
+
+- A secrets plugin names how the addresses that it reads begin, such as `references: ["vault://"]`, beside `resolve`. An admin can then save such an address as the secret of an agent tool. If two plugins name the same start, the second doesn't start and its page says why.
+- An event plugin with `codeHostEvent` can name its part under `events` in a repository's `.agents/paws.yaml`, such as `repositoryEvent: "ci_main_failed"`. A repository sets `start` and `checks` there, and can only narrow what the workspace allows.
 
 ### Name the program of a coding agent
 
@@ -288,9 +295,9 @@ The default target is `checks`. Each value the agent may read requires an explic
 
 ## Connect a read-only MCP server
 
-In **Workspace › Plugins › mcp**, add an HTTPS Streamable HTTP endpoint. Choose an ID of 2 to 12 lowercase letters, the tools to allow in priority order, and the roles allowed to call them. Save, then set the server's API key. Paws sends a bearer token by default. For a service that expects a plain key, choose `X-Api-Key` and `plain`. You can also save an `op://` reference and set `test_repository` to a repository allowed to use its vault.
+In **Workspace › Plugins › MCP servers**, add an HTTPS Streamable HTTP endpoint. Choose an ID of 2 to 12 lowercase letters, the tools to allow in priority order, and the roles allowed to call them. Save, then save the server's own API key under **Secrets**. Paws sends a bearer token by default. For a service that expects a plain key, choose `X-Api-Key` and `plain`. You can also save an address that a secrets plugin reads, such as an `op://` reference, and set `test_repository` to a repository allowed to use its vault.
 
-Test and refresh the catalog. Paws accepts tools marked read-only. For tools without annotations, an admin can record the reviewed names in `read_only_confirmed`. A write or destructive annotation always excludes the tool. A failed connection keeps the server out of later turns until a successful refresh. Remove the key before deleting a server or changing its address.
+Select **Test and refresh tools**. Paws accepts tools marked read-only. For tools without annotations, an admin can record the reviewed names in `read_only_confirmed`. A write or destructive annotation always excludes the tool. A failed connection keeps the server out of later turns until a successful refresh. Remove the key before deleting a server or changing its address.
 
 The following entry in `.agents/paws.yaml` selects only the server with ID `sentry`. An empty list turns external tools off. Without a list, only servers marked `default_for_repositories` are selected.
 
@@ -299,6 +306,10 @@ tools: [agent-tool:mcp/sentry]
 ```
 
 The host sends up to six MCP definitions within 12 KiB per turn. Select a repository on the plugin page to check the names and skipped entries. Tool results are untrusted. Unless you choose `data_may_leave_item`, Paws instructs the agent to keep results out of public comments and pull requests. This instruction cannot guarantee confidentiality.
+
+## Export costs to S3
+
+Set up S3 under **Workspace › Storage** or with `PAWS_S3_*` first. In **Workspace › Plugins › Cost export**, turn on **Daily export** and save. Each day at 01:00 UTC Paws writes the day before to `paws/costs/` in that storage, and catches up on days that failed. **Check connection** writes and deletes a test file. **Run now** exports the number of days that you enter, up to yesterday, also while the daily export is off. The page shows the latest runs. A run that has started finishes even if you turn the export off.
 
 ## Propose work from CI or Sentry
 

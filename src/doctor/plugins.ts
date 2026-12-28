@@ -295,12 +295,24 @@ export function costExportRows(
   owner: string,
   input: Readonly<{
     enabled: boolean;
+    storage: boolean;
     last: Readonly<{ status: string; error: string | null; finishedAt: number | null }> | null;
   }>,
 ): DoctorCheck[] {
   const name = `${owner.slice(owner.indexOf(":") + 1)}-export`;
   if (!input.enabled)
     return [{ name, label: "Export", owner, ok: true, note: true, detail: "export is off" }];
+  if (!input.storage)
+    return [
+      {
+        name,
+        label: "Export",
+        owner,
+        ok: false,
+        detail: "the export is on, but it needs S3 storage",
+        fix: "Set the storage up under Workspace › Storage or with PAWS_S3_*, or turn the export off.",
+      },
+    ];
   if (input.last === null)
     return [{ name, label: "Export", owner, ok: true, note: true, detail: "no daily export yet" }];
   if (input.last.status === "failed")
@@ -311,7 +323,7 @@ export function costExportRows(
         owner,
         ok: false,
         detail: `the last daily export failed${input.last.error ? `: ${input.last.error}` : ""}`,
-        fix: "Check its bucket settings on its page under Workspace › Plugins.",
+        fix: "Press Check connection on its page under Workspace › Plugins.",
       },
     ];
   return [

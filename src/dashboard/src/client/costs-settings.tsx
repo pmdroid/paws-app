@@ -1,41 +1,18 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { formatCount } from "./costs";
 import { readCsrfToken } from "./csrf";
 import { pluginHref } from "./plugin-requests";
-import { loadPlugins } from "./plugin-search";
-import { routeHref } from "./route";
 import { Button } from "./ui/button";
 import { SettingsChoice, SettingsRow, SettingsSection } from "./ui/design";
 import { Input } from "./ui/input";
 import { NativeSelect } from "./ui/native-select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 
-const EXPORT = "/api/settings/cost-export";
-const RUNS = "/api/settings/cost-export/runs";
-const RUN = "/api/settings/cost-export/run";
-const CHECK = "/api/settings/cost-export/check";
 const BUDGET = "/api/settings/cost-budget";
 const DESTINATIONS = "/api/settings/alert-destinations";
-const DAY_MS = 86_400_000;
-
-type ExportSettings = { enabled: boolean; available?: boolean; plugin?: string };
-type ExportRun = {
-  id: string;
-  trigger: "schedule" | "manual";
-  fromDay: string;
-  toDay: string;
-  status: "running" | "ok" | "failed";
-  rows: number;
-  files: number;
-  error: string | null;
-};
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
   const result = await response.json().catch(() => null);
-  const failedRun = path === RUN && response.status === 502 && result?.id;
-  if (!response.ok && !failedRun)
-    throw new Error(result?.error ?? `Request failed (${response.status}).`);
+  if (!response.ok) throw new Error(result?.error ?? `Request failed (${response.status}).`);
   if (result === null) throw new Error("The server returned an empty or invalid response.");
   return result as T;
 }
@@ -108,17 +85,6 @@ function ResourceFeedback({ message, retry }: { message: Message | null; retry: 
     </p>
   );
 }
-
-const loadExport = (signal: AbortSignal) =>
-  Promise.all([
-    request<ExportSettings>(EXPORT, { signal }),
-    request<{ runs: ExportRun[] }>(RUNS, { signal }),
-    request<{ kind: "local" | "s3" }>("/api/settings/storage", { signal }).then(async ({ kind }) =>
-      kind === "local"
-        ? request(CHECK, { ...write("POST"), signal }).then(() => null, failure)
-        : null,
-    ),
-  ]);
 
 type Budget = { monthlyUsd: number | null };
 const loadBudget = (signal: AbortSignal) => request<Budget>(BUDGET, { signal });
@@ -461,245 +427,18 @@ function Prices() {
   );
 }
 
-function ExportRuns({ runs }: { runs: ExportRun[] }) {
-  return runs.length === 0 ? (
-    <p className="ds-hint">No exports yet.</p>
-  ) : (
-    <Table aria-label="Latest export runs" className="border-0 tabular-nums">
-      <TableHeader>
-        <TableRow>
-          {["Trigger", "Days (UTC)", "Status", "Rows", "Files", "Error"].map((column) => (
-            <TableHead key={column} scope="col" className="whitespace-nowrap">
-              {column}
-            </TableHead>
-          ))}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {runs.map((run) => (
-          <TableRow key={run.id} className="[&>td:not(:last-child)]:whitespace-nowrap">
-            <TableCell>{run.trigger === "manual" ? "Manual" : "Scheduled"}</TableCell>
-            <TableCell>
-              {run.fromDay}
-              {run.fromDay !== run.toDay && (
-                <span className="block sm:inline"> to {run.toDay}</span>
-              )}
-            </TableCell>
-            <TableCell>
-              {{ running: "Running", ok: "Succeeded", failed: "Failed" }[run.status]}
-            </TableCell>
-            <TableCell>{formatCount(run.rows)}</TableCell>
-            <TableCell>{formatCount(run.files)}</TableCell>
-            <TableCell className="min-w-32 [overflow-wrap:anywhere]">{run.error}</TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
-  );
-}
-
-function ExportControls({
-  initialSettings,
-  initialRuns,
-  storageMessage,
-}: {
-  initialSettings: ExportSettings;
-  initialRuns: ExportRun[];
-  storageMessage: Message | null;
-}) {
-  const [saved, setSaved] = useState(initialSettings);
-  const [runs, setRuns] = useState(initialRuns);
-  const [busy, setBusy] = useState<"save" | "check" | "run" | null>(null);
-  const [settingsMessage, setSettingsMessage] = useState<Message | null>(null);
-  const [runMessage, setRunMessage] = useState<Message | null>(null);
-
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const values = new FormData(form);
-    setBusy("save");
-    setSettingsMessage(null);
-    try {
-      const updated = await request<ExportSettings>(
-        EXPORT,
-        write("PUT", { enabled: values.has("enabled") }),
-      );
-      setSaved(updated);
-      setSettingsMessage({ text: "Export settings saved." });
-    } catch (cause) {
-      setSettingsMessage(failure(cause));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function check() {
-    setBusy("check");
-    setSettingsMessage(null);
-    try {
-      await request(CHECK, write("POST"));
-      setSettingsMessage({ text: "S3 connection successful." });
-    } catch (cause) {
-      setSettingsMessage(failure(cause));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function exportNow(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const values = new FormData(event.currentTarget);
-    const from = String(values.get("from"));
-    const to = String(values.get("to"));
-    const span = Date.parse(to) - Date.parse(from);
-    if (!(span >= 0 && span < 92 * DAY_MS)) {
-      setRunMessage({ text: "Choose a range of 1 to 92 days in UTC.", error: true });
-      return;
-    }
-    setBusy("run");
-    setRunMessage(null);
-    try {
-      const run = await request<ExportRun>(RUN, write("POST", { from, to }));
-      setRuns((previous) => [run, ...previous.filter(({ id }) => id !== run.id)].slice(0, 50));
-      setRunMessage(run.error ? { text: run.error, error: true } : { text: "Export completed." });
-    } catch (cause) {
-      setRunMessage(failure(cause));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  const storageHref = routeHref({ view: "workspace", page: "storage" });
+function CostExport() {
   return (
-    <>
-      <form
-        aria-label="Daily export settings"
-        onSubmit={(event) => void save(event).catch((cause) => setSettingsMessage(failure(cause)))}
-      >
-        <fieldset disabled={busy !== null || storageMessage !== null}>
-          <SettingsRow label="Daily export" hint="Runs at 01:00 UTC.">
-            <SettingsChoice
-              kind="toggle"
-              label="Enabled"
-              name="enabled"
-              defaultChecked={saved.enabled}
-            />
-          </SettingsRow>
-          <div className="flex flex-wrap gap-2 border-t border-border pt-3">
-            <Button type="submit" size="sm">
-              {busy === "save" ? "Saving…" : "Save export settings"}
-            </Button>
-            <Button
-              type="button"
-              variant="neutral"
-              size="sm"
-              onClick={() => void check().catch((cause) => setSettingsMessage(failure(cause)))}
-              aria-describedby="export-check-hint"
-            >
-              {busy === "check" ? "Checking…" : "Check connection"}
-            </Button>
-          </div>
-          <Feedback message={settingsMessage} />
-        </fieldset>
-        <p id="export-check-hint" className="ds-hint">
-          Exports go to <code>paws/costs/</code> in the storage bucket set in{" "}
-          <a className="text-[var(--accent)] underline" href={storageHref}>
-            Settings › Storage
-          </a>
-          .
-        </p>
-        <Feedback message={storageMessage} />
-      </form>
-      <form
-        aria-label="Export now"
-        className="mt-4 border-t border-border pt-3"
-        onSubmit={(event) => void exportNow(event).catch((cause) => setRunMessage(failure(cause)))}
-      >
-        <h3 className="mb-2 font-semibold">Export now</h3>
-        <p className="ds-hint mb-2">Choose up to 92 days in UTC, including both dates.</p>
-        <fieldset className="flex flex-wrap items-end gap-3" disabled={busy !== null}>
-          <label className="grid gap-1">
-            From day
-            <Input name="from" type="date" required />
-          </label>
-          <label className="grid gap-1">
-            To day
-            <Input name="to" type="date" required />
-          </label>
-          <Button type="submit" size="sm">
-            {busy === "run" ? "Exporting…" : "Export now"}
-          </Button>
-        </fieldset>
-        <Feedback message={runMessage} />
-      </form>
-      <div className="mt-4 border-t border-border pt-3">
-        <h3 className="mb-2 font-semibold">Latest runs</h3>
-        <ExportRuns runs={runs} />
-      </div>
-    </>
-  );
-}
-
-function StoppedExport() {
-  const [off, setOff] = useState(false);
-  const [message, setMessage] = useState<Message | null>(null);
-  const turnOff = () =>
-    void request<ExportSettings>(EXPORT, write("PUT", { enabled: false })).then(
-      () => setOff(true),
-      (cause) => setMessage(failure(cause)),
-    );
-  if (off) return <p className="ds-hint">Daily export is off.</p>;
-  return (
-    <SettingsRow
-      label="Daily export"
-      hint="It has stopped because its plugin isn't running. Install the cost export plugin under Workspace › Plugins, or turn the export off."
-    >
-      <Button variant="neutral" size="sm" onClick={turnOff}>
-        Turn off
-      </Button>
-      <Feedback message={message} />
-    </SettingsRow>
-  );
-}
-
-function ExportToS3() {
-  const { data, message, retry } = useResource(loadExport);
-  const plugin = data?.[0].plugin;
-  const [label, setLabel] = useState<string>();
-  useEffect(() => {
-    if (!plugin) return;
-    let active = true;
-    void loadPlugins().then((plugins) => {
-      if (active) setLabel(plugins.find(({ id }) => id === plugin)?.label);
-    });
-    return () => {
-      active = false;
-    };
-  }, [plugin]);
-  const missing = data?.[0].available === false;
-  if (missing && !data[0].enabled) return null;
-  return (
-    <section aria-label="Export to S3" className="mt-4 min-w-0">
-      <SettingsSection>Export to S3</SettingsSection>
-      {missing ? (
-        <StoppedExport />
-      ) : data ? (
-        <ExportControls
-          initialSettings={data[0]}
-          initialRuns={data[1].runs}
-          storageMessage={data[2]}
-        />
-      ) : (
-        <ResourceFeedback message={message} retry={retry} />
-      )}
-      {plugin && label && (
-        <p className="ds-hint" data-plugin-links="">
-          Plugin:{" "}
-          <a className="text-[var(--accent)] underline" href={pluginHref(plugin)}>
-            {label}
-          </a>
-        </p>
-      )}
+    <section aria-label="Cost export" className="mt-4">
+      <SettingsSection>Cost export</SettingsSection>
+      <p className="ds-hint">
+        Paws can copy each day's costs to your S3 storage. Turn that on, check it and see the latest
+        runs on the page of the{" "}
+        <a className="text-[var(--accent)] underline" href={pluginHref("exporter:parquet")}>
+          Cost export
+        </a>{" "}
+        plugin.
+      </p>
     </section>
   );
 }
@@ -710,7 +449,7 @@ export function CostsSettings({ admin }: { admin: boolean }) {
       {admin && <MonthlyBudget />}
       {admin && <BudgetAlerts />}
       <Prices />
-      {admin && <ExportToS3 />}
+      {admin && <CostExport />}
     </div>
   );
 }

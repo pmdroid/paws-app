@@ -73,7 +73,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/host-operation`             | Tracking which host operation runs, for the event-loop lag watchdog   |
 | `src/infra-costs`                | The daily issue VM cost ledger, priced by each VM plugin              |
 | `src/model-prices`               | Token prices from models.dev for turns that report no cost            |
-| `src/cost-export`                | Daily Parquet cost exports, S3 settings and run history               |
+| `src/cost-export`                | Daily cost exports, their buttons and the run history                 |
 | `src/install`                    | Agent adapter installation, login and usage probes                    |
 | `src/installer`                  | `paws install secrets`: env file reading and the secrets step         |
 | `src/intake`                     | Delegation intake, dependencies, ordering and repository readiness    |

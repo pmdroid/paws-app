@@ -426,7 +426,7 @@ function PluginButtons({
   return (
     <div className="settings-panel-actions">
       <button className="btn compact" type="button" disabled={disabled} onClick={check}>
-        {plugin.id === "agent-tool:mcp" ? "Test and refresh tools" : "Check now"}
+        {plugin.id.startsWith("agent-tool:") ? "Test and refresh tools" : "Check now"}
       </button>
     </div>
   );

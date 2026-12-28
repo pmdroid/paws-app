@@ -349,7 +349,7 @@ test("the parts of a plugin's page keep their order", async () => {
     "Version 1.2.0",
     "Running",
     "Needs attention",
-    "Check now",
+    "Test and refresh tools",
     "Sample key",
     "Issue VM snapshot",
     "Updated settings",

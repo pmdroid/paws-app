@@ -23,6 +23,8 @@ import {
   PluginConfigError,
   resolvePluginInputs,
   runSettingsOf,
+  secretSlots,
+  settingEntries,
   settingNames,
   settingsPart,
   VM_KEY_SLOT,
@@ -31,7 +33,8 @@ import {
   type InferenceProvider,
   type PluginDefinition,
   type PluginInstallation,
-  type PluginSecretSlot,
+  type EntrySecretSlot,
+  type SettingsEntry,
 } from "../plugins";
 import { pluginIdOf, type PluginValues } from "../plugin-settings";
 import { journalCaught } from "../journal";
@@ -178,23 +181,14 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     const spec = definitions.get(id)?.settings;
     return spec ? settingsPart(spec, "workspace") : null;
   };
+  const perEntry = (id: string) => settingEntries(settingsOf(id)) !== null;
+  const entriesIn = [...definitions.keys()].some(perEntry) ? await settings.current() : undefined;
   // Why: A VM provider's key is saved with the other VM keys or by the provider itself.
-  const mcpServers = definitions.has("agent-tool:mcp")
-    ? ((await settings.current())["agent-tool:mcp"]?.values.servers as
-        | { id: string; url: string }[]
-        | undefined)
-    : undefined;
-  const slotsOf = (id: string): PluginSecretSlot[] =>
-    id === "agent-tool:mcp"
-      ? (mcpServers ?? []).map(({ id: serverId }) => ({
-          id: "server-" + serverId,
-          credentialKind: "mcp-api-key",
-          label: serverId + " API key",
-          help: "Paste a key or an op:// reference.",
-        }))
-      : (forms.get(id)?.secrets.length ? [] : (settingsOf(id)?.secrets ?? [])).filter(
-          (slot) => !forms.has(id) || slot.id !== VM_KEY_SLOT,
-        );
+  const slotsOf = (id: string): EntrySecretSlot[] =>
+    (forms.get(id)?.secrets.length
+      ? []
+      : secretSlots(settingsOf(id), entriesIn?.[id]?.values)
+    ).filter((slot) => !forms.has(id) || slot.id !== VM_KEY_SLOT);
   const audit = (subject: string) =>
     auditWorkspaceAccess(store, {
       workspaceId,
@@ -420,28 +414,24 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       const parsed = save.safeParse(body);
       if (!parsed.success) return invalid();
       const { id, expectedRevision, values, secrets = {} } = parsed.data;
-      if (
-        id === "agent-tool:mcp" &&
-        Array.isArray(values.servers) &&
-        new Set(values.servers.map((s) => s?.id)).size !== values.servers.length
-      )
-        return invalid();
-      if (id === "agent-tool:mcp") {
-        const next = Array.isArray(values.servers) ? values.servers : [];
-        for (const server of mcpServers ?? []) {
-          if (next.some((s) => s?.id === server.id && s?.url === server.url)) continue;
-          const name = bindingName(workspaceId, id, "server-" + server.id, "mcp-api-key");
-          if ((await store.run((q) => readSecretSteps(q, name)))?.value)
-            return json(
-              {
-                error:
-                  "Remove the key for " +
-                  server.id +
-                  " before removing the server or changing its address.",
-              },
-              409,
-            );
-        }
+      const next = settingEntries(settingsOf(id), values) ?? [];
+      if (new Set(next.map((entry) => entry.id)).size !== next.length) return invalid();
+      // Security: A saved secret never goes to another address, nor stays behind for a later entry of the same name.
+      const kept = (saved: SettingsEntry) =>
+        next.some((entry) => entry.id === saved.id && entry.url === saved.url);
+      const moved = settingEntries(settingsOf(id), entriesIn?.[id]?.values)?.filter(
+        (saved) => !kept(saved),
+      );
+      for (const slot of moved?.length ? slotsOf(id) : []) {
+        if (!moved?.some((entry) => entry.id === slot.entry)) continue;
+        const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
+        if ((await store.run((q) => readSecretSteps(q, name)))?.value)
+          return json(
+            {
+              error: `Remove the saved “${slot.label}” before you remove ${slot.entry} or change its address.`,
+            },
+            409,
+          );
       }
       const form = forms.get(id);
       const slots = form?.secrets.map((slot) => slot.id) ?? [];
@@ -449,7 +439,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       const { revision } = form
         ? await form.save({ workspaceId, expectedRevision, values, secrets })
         : await settings.update(member.role, id, expectedRevision, values);
-      if (id === "agent-tool:mcp")
+      if (perEntry(id))
         await plugins.checks?.get(id)?.(workspaceId, AbortSignal.timeout(20000), new Map());
       if (id.startsWith("network:")) await store.run((q) => deleteVmProviderCheckSteps(q, id));
       plugins.saved?.(id);
@@ -475,10 +465,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         }
       }
       const state = z.enum(["working", "limited", "rejected", "unreachable"]).parse(result.state);
-      if (id === "agent-tool:mcp")
-        for (const { id: server } of mcpServers ?? [])
-          await audit("Tested and refreshed MCP tools for " + server);
-      else await audit("Checked " + id);
+      await audit("Checked " + id);
       return json({ state, facts });
     }
     const parsed = bind.safeParse(body);
@@ -495,7 +482,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     const value = secret ? sealSecret(dir, name, secret) : null;
     if ((await store.run((q) => replaceSecretSteps(q, name, value, version))) === null)
       return stale();
-    if (id === "agent-tool:mcp")
+    if (perEntry(id))
       await plugins.checks?.get(id)?.(workspaceId, AbortSignal.timeout(20000), new Map());
     if (id.startsWith("network:"))
       await store.run(function* (q) {

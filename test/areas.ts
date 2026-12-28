@@ -22,6 +22,7 @@ export const AREAS: Record<string, readonly string[]> = {
     "plugin-agent-packages",
     "runner-own-agents",
     "plugin-cost-export-package",
+    "plugin-declared-parts",
     "code-host-missing-jobs",
     "github-missing",
     "plugin-github-package",

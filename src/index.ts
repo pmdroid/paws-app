@@ -10,7 +10,12 @@ import { mcpConnectionLive } from "./mcp-oauth";
 import { vmProviderKeyName } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { alertDeliverer } from "./alert-destinations";
-import { costExportEnabled, readCostSettings, registerCostExport } from "./cost-export";
+import {
+  costExportButtons,
+  costExportEnabled,
+  costExportOn,
+  registerCostExport,
+} from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
 import { registerModelPrices } from "./model-prices";
 import { revokeTokensInText } from "./mcp-oauth";
@@ -1187,7 +1192,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       const used = [];
       if (
         (exporter?.definition.name ?? "parquet") === "parquet" &&
-        (await costExportEnabled(store, paths.home))
+        (await costExportEnabled(store, exporter))
       )
         used.push("parquet");
       if (
@@ -1978,8 +1983,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       telemetry,
       deployLag,
       costs: createCostsHandler(store),
-      costExportStorage: s3,
-      costExporter: exporter,
       issueVmProviders,
       pluginSetup: async () => {
         const stored = await pluginPackages.list();
@@ -2053,16 +2056,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             );
           }
           if (exporter) {
-            let enabled = false;
-            try {
-              enabled = readCostSettings(paths.home, workspaceId).enabled;
-            } catch (error) {
-              journalCaught(error, "index.doctor.costSettings", null);
-            }
             const last = await store.run((q) => lastScheduledCostExportSteps(q, workspaceId));
             rows.push(
               ...costExportRows(`exporter:${exporter.definition.name}`, {
-                enabled,
+                enabled: await costExportOn(store, exporter, workspaceId),
+                storage: s3 !== null,
                 last: last ?? null,
               }),
             );
@@ -2424,6 +2422,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ...installedVms,
             ...installedAgents(),
             issueTracker,
+            ...(exporter ? [{ ...exporter, ...costExportButtons(store, s3, exporter) }] : []),
           ]),
           addresses: async (workspaceId, id) => {
             const [kind, name] = id.split(":");
@@ -3025,7 +3024,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         agents: installedAgents,
         providers: installedPlugins.inferenceProviders,
       });
-      await registerCostExport(store, created.jobs, paths.home, s3, exporter);
+      await registerCostExport(store, created.jobs, s3, exporter);
       created.jobs.register(PROBE_COLLECT_JOB, async (job, context) => {
         await probeCollection.run(job.payload, AbortSignal.any([context.signal, abort.signal]));
       });

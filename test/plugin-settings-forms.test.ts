@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { parquetExporter } from "../packages/plugin-cost-export/src/plugin";
 import { hetznerVmTokenDefinition } from "../packages/plugin-hetzner/src/plugin";
 import {
   createPluginRegistry,
@@ -15,6 +16,7 @@ const host = {
   network: { readSecret: async () => null, settings: async () => ({}) },
 };
 async function definitionOf(id: string): Promise<PluginDefinition> {
+  if (id === "exporter:parquet") return parquetExporter.definition;
   if (id === OPERATOR) return hetznerVmTokenDefinition;
   const name = id.split(":")[1]!;
   const module = await import(`../packages/plugin-${name}/src/index.ts`);
@@ -112,6 +114,10 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { ...event, max_per_day: "3" },
       { ...event, other: 1 },
     ],
+  },
+  "exporter:parquet": {
+    accepted: [{}, { enabled: true }, { enabled: false, days: 1 }, { days: 92 }],
+    refused: [{ enabled: "yes" }, { days: 0 }, { days: 93 }, { days: 1.5 }, { bucket: "a" }],
   },
   "vm-provider:exe-dev": {
     accepted: [{}, { exeDevImage: true }, { exeDevImage: false, exeDevStandalone: true }],

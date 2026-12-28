@@ -94,6 +94,7 @@ export type MonitoringHandle = {
 
 export type Exporter = Readonly<{
   definition: PluginDefinition & Readonly<{ kind: "exporter" }>;
+  /* Invariant: A workspace switches this export on with the setting `enabled`, a boolean that the plugin declares. Core answers the buttons `check` and `run`, if the plugin declares them, and shows the latest runs. `run` exports as many days as the setting `days` says. */
   costs?: Readonly<{ extension: string; export(batch: CostExportBatch): Promise<void> }>;
   monitoring?: Readonly<{
     open(options: MonitoringOptions): Promise<MonitoringHandle>;

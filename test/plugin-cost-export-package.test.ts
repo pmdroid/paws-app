@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parquetExporter } from "./plugin-sources";
-import { costExportEnabled, handleCostExportRequest, registerCostExport } from "../src/cost-export";
+import { costExportEnabled, registerCostExport } from "../src/cost-export";
 import { useDatabaseSecrets } from "../src/credentials";
 import { setJournalSink } from "../src/journal";
 import { listJobs, pgSchema, type Db, type JobContext, type JobHandler } from "../src/db";
@@ -19,6 +19,7 @@ import {
 import { MOVED_PLUGINS } from "../src/plugins";
 import { installPackagedPlugin, storePlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
+import { savePluginValues } from "./plugin-values";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -40,13 +41,22 @@ async function storeExporter(
   db: Db,
   name: string,
   id: string,
-  { version = "1.0.0", part }: { version?: string; part?: string },
+  {
+    version = "1.0.0",
+    setting = "enabled",
+    part,
+  }: { version?: string; setting?: string; part?: string },
   installedAt = 1,
 ) {
+  const settings = {
+    schemaVersion: 1,
+    scope: "workspace",
+    schema: { type: "object", properties: { [setting]: { type: "boolean" } } },
+  };
   const code = new TextEncoder().encode(
     part === undefined
       ? 'throw new Error("broken");'
-      : `export default () => ({ definition: { kind: "exporter", name: "${id}", apiVersion: 1, implementationVersion: "${version}", needs: [] }, ${part} });`,
+      : `export default () => ({ definition: { kind: "exporter", name: "${id}", apiVersion: 1, implementationVersion: "${version}", needs: [], settings: ${JSON.stringify(settings)} }, ${part} });`,
   );
   const sha256 = createHash("sha256").update(code).digest("hex");
   const manifest = {
@@ -78,6 +88,13 @@ test("a broken export package never runs, and the last one installed runs", asyn
   });
   const installed = await start();
   expect(costExporter(installed)).toBeNull();
+  await storeExporter(db, "@acme/no-switch", "no-switch", {
+    part: 'costs: { extension: "csv", async export() {} }',
+    setting: "folder",
+  });
+  expect((await start()).starts.get("@acme/no-switch")![0]!.problem).toBe(
+    'The plugin is incomplete. Missing: the setting "enabled".',
+  );
   expect(monitoringExporter(installed)!.definition.name).toBe("monitor");
   const part = 'costs: { extension: "csv", async export() {} }';
   await storeExporter(db, "@acme/older", "older", { part }, 1);
@@ -87,7 +104,7 @@ test("a broken export package never runs, and the last one installed runs", asyn
 });
 
 test("without an exporter the settings stay, the job waits and Paws names the package", async () => {
-  const { db, home } = await fixture();
+  const { db } = await fixture();
   const uploads: string[] = [];
   const lines: string[] = [];
   cleanup.push(setJournalSink((line) => lines.push(line)));
@@ -99,31 +116,16 @@ test("without an exporter the settings stay, the job waits and Paws names the pa
       delete: async () => {},
     },
   };
-  const call = async (
-    exporter: typeof parquetExporter | null,
-    method = "GET",
-    path = "",
-    body?: object,
-  ) => {
-    const response = await handleCostExportRequest(
-      new Request(`http://localhost/api/settings/cost-export${path}`, {
-        method,
-        headers: { "x-paws-csrf": "test", "content-type": "application/json" },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      }),
-      ...([db, home, undefined, "test", undefined, storage, exporter] as const),
-    );
-    return { status: response.status, body: await response.json() };
-  };
-  expect(await costExportEnabled(db, home)).toBe(false);
-  await call(parquetExporter, "PUT", "", { enabled: true });
+  expect(await costExportEnabled(db, parquetExporter)).toBe(false);
+  await savePluginValues(db, parquetExporter.definition, "workspace", { enabled: true });
+  expect(await costExportEnabled(db, parquetExporter)).toBe(true);
   const gone = costExporter({ exporters: [] });
   expect(gone).toBeNull();
   const packages = createPluginPackages({
     store: db,
     registry: createFakeNpmRegistry().registry,
     moved: MOVED_PLUGINS.filter(({ id }) => id === "parquet"),
-    usedExporters: async () => ((await costExportEnabled(db, home)) ? ["parquet"] : []),
+    usedExporters: async () => ((await costExportEnabled(db, gone)) ? ["parquet"] : []),
   });
   const checks = async () => movedPluginChecks(await packages.moved());
   expect(await checks()).toMatchObject([
@@ -133,34 +135,16 @@ test("without an exporter the settings stay, the job waits and Paws names the pa
     },
   ]);
 
-  expect((await call(gone)).body).toEqual({ enabled: true, available: false });
-  for (const [method, path, body] of [
-    ["PUT", "", { enabled: true }],
-    ["POST", "/check", undefined],
-    ["POST", "/run", { from: "2026-12-01", to: "2026-12-01" }],
-  ] as const)
-    expect(await call(gone, method, path, body)).toEqual({
-      status: 409,
-      body: { error: "The cost export plugin isn't running." },
-    });
   let daily: JobHandler = () => {};
   const jobs = { register: (_: string, run: JobHandler) => void (daily = run) };
-  await registerCostExport(db, jobs, home, storage, gone);
+  await registerCostExport(db, jobs, storage, gone);
   expect(lines.join("\n")).toContain("The cost export has stopped");
   const [job] = await listJobs(db);
   await daily(job!, {} as JobContext);
   expect(uploads).toEqual([]);
-  expect((await call(gone, "GET", "/runs")).body).toEqual({ runs: [] });
-
   await installPackagedPlugin(db, "cost-export");
   expect(await checks()).toEqual([]);
-  expect((await call(parquetExporter)).body).toEqual({
-    enabled: true,
-    available: true,
-    plugin: "exporter:parquet",
-  });
-  expect(await call(gone, "PUT", "", { enabled: false })).toEqual({
-    status: 200,
-    body: { enabled: false, available: false },
-  });
+  await registerCostExport(db, jobs, storage, parquetExporter);
+  await daily(job!, {} as JobContext);
+  expect(uploads).toHaveLength(2);
 });
