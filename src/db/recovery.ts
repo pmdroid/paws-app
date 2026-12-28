@@ -670,7 +670,8 @@ export function* closeExpiredRunnerLeasesSteps(q: Q, now: number): Steps<Recover
            AND NOT EXISTS (SELECT 1 FROM runner_result result
              WHERE result.run_id=w.run_id AND result.generation=w.generation
                AND result.command_id=w.command_id)`,
-      ),
+      )
+      .for("update", { skipLocked: true }),
   );
   let armed = false;
   const closed: string[] = [];
