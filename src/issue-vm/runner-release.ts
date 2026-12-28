@@ -10,8 +10,8 @@ export type NewVmRunnerRelease = Readonly<{
   resolve(): Promise<string | null>;
 }>;
 
-/* Invariant: Boat snapshots, the exe.dev image and Hetzner's first boot take the runner release of
- * a new issue VM from here, and older VMs are recycled against it. With a second source a new VM
+/* Invariant: every VM plugin's snapshots, images and first boots take the runner release of a
+ * new issue VM from here, and older VMs are recycled against it. With a second source a new VM
  * could get a runner that Paws replaces at its next turn. A Paws installed from a release puts its
  * own runner on new VMs; one that runs from a source checkout puts the latest published one. */
 export function createNewVmRunnerRelease(options: {
