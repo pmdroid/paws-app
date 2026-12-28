@@ -417,7 +417,7 @@ export function createPluginPackages(options: {
           if (yield* pluginInUseSteps(q, kind, pluginId))
             throw new PluginPackageError(
               kind === "issue-provider"
-                ? "This plugin is still connected. Disconnect it first."
+                ? "This plugin is still in use. Disconnect it or turn it off on its page first."
                 : kind === "vm-provider"
                   ? "This plugin still has VMs. Wait until Paws has deleted them."
                   : kind === "stage"

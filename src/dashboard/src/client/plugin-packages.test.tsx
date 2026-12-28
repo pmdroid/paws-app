@@ -238,12 +238,12 @@ test("removing asks first and says what still uses the plugin", async () => {
   expect(calls).toEqual([]);
   answers.push(() =>
     Response.json(
-      { error: "This plugin is still connected. Disconnect it first." },
+      { error: "This plugin is still in use. Disconnect it or turn it off on its page first." },
       { status: 400 },
     ),
   );
   button("Remove Acme Tracker").click();
-  await shows("This plugin is still connected. Disconnect it first.");
+  await shows("This plugin is still in use. Disconnect it or turn it off on its page first.");
   expect(calls).toEqual([{ method: "DELETE", body: { package: tracker.package } }]);
 });
 
