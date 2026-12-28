@@ -697,7 +697,7 @@ export function createHostedGitHubConnect(options: {
         return new Response(null, {
           status: 303,
           headers: {
-            location: dashboardUrl(origin, "/settings/integrations"),
+            location: dashboardUrl(origin, "/workspace/integrations"),
             "cache-control": "no-store",
           },
         });

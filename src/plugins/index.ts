@@ -16,6 +16,7 @@ import { validSettings } from "./settings-check";
 export { runSettingsOf, VM_KEY_SLOT, settingNames, settingScope, vmKeyOf } from "./settings";
 export { vmSettingsOf, vmSettingValues } from "./vm-settings";
 export { isPluginSettingsError } from "./settings-schema";
+export { validSettings } from "./settings-check";
 
 export {
   PLUGIN_API_VERSION,
@@ -305,7 +306,6 @@ export function createAgentProviderRegistry(options: {
 
 /* Why: Only the runner uses it, to renew the sign-in of the one agent whose access it can renew. */
 export { createCodexProvider } from "../../packages/plugin-codex/src/plugin";
-export { defineKeyCheck } from "./key-check";
 
 export {
   runVmProviderContract,

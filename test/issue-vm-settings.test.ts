@@ -110,7 +110,7 @@ test("values outside the ranges are refused", async () => {
   expect(await savedSettingsText(db)).not.toContain("issue_vm");
 });
 
-test("the Issue VMs page names the defaults Paws uses", () => {
+test("the Virtual machines page names the defaults Paws uses", () => {
   expect({
     ...issueVmSettings(undefined),
     monthlyLimitUsd: DEFAULT_MONTHLY_LIMIT_USD,

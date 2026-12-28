@@ -1,10 +1,11 @@
 import { replaceWorkspaceRepositories } from "../src/db";
 import { pluginSettings } from "../src/loop";
 import { definePlugin, type PluginInstallation } from "../src/plugins";
+import type { PluginAdministration } from "../src/settings";
 import { startDashboardFixture } from "./dashboard-fixture";
 import { fakeVmProvider } from "./fake-vm-provider";
 
-export async function pluginFixture() {
+export async function pluginFixture(packages?: PluginAdministration["packages"]) {
   const fake = fakeVmProvider();
   const definition = definePlugin({
     ...fake.plugin.definition,
@@ -34,6 +35,7 @@ export async function pluginFixture() {
     agentSettings: true,
     plugins: (db) => ({
       installations,
+      packages,
       githubIssues: {
         async enabled() {
           return [...repositories];
@@ -44,7 +46,8 @@ export async function pluginFixture() {
           return true;
         },
       },
-      forWorkspace: (id) => pluginSettings(db, async () => id, { installations }),
+      forWorkspace: (id, stopped = []) =>
+        pluginSettings(db, async () => id, { installations: [...installations, ...stopped] }),
       checks: new Map([
         [
           "vm-provider:fake",

@@ -216,9 +216,11 @@ export async function handleCostExportRequest(
   if (path === RUNS)
     return Response.json({ runs: await store.run((q) => costExportRunsSteps(q, workspaceId)) });
   if (path === SETTINGS) {
+    const runs = exporter
+      ? { available: true, plugin: `exporter:${exporter.definition.name}` }
+      : { available: false };
     const settings = readCostSettings(home, workspaceId);
-    if (request.method === "GET")
-      return Response.json({ ...settings, available: exporter !== null });
+    if (request.method === "GET") return Response.json({ ...settings, ...runs });
     const input = parseCostSettings(await readJson(request).catch(() => null));
     if (!input.success)
       return Response.json({ error: "Invalid cost export settings." }, { status: 400 });
@@ -226,7 +228,7 @@ export async function handleCostExportRequest(
     if (enabled && !exporter) return Response.json({ error: NEEDS_PLUGIN }, { status: 409 });
     if (enabled && !storage) return Response.json({ error: NEEDS_S3 }, { status: 400 });
     const saved = await saveCostSettings(home, workspaceId, enabled);
-    return Response.json({ ...saved, available: exporter !== null });
+    return Response.json({ ...saved, ...runs });
   }
   if (!exporter) return Response.json({ error: NEEDS_PLUGIN }, { status: 409 });
   if (!storage) return Response.json({ error: NEEDS_S3 }, { status: 400 });

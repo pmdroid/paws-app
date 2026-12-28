@@ -132,7 +132,11 @@ test.each(["bundled", "packaged"])(title, async (copy) => {
       enabled: false,
     };
     await saveSecret(secretPath, JSON.stringify(legacy));
-    expect(await (await request("")).json()).toEqual({ enabled: false, available: true });
+    expect(await (await request("")).json()).toEqual({
+      enabled: false,
+      available: true,
+      plugin: "exporter:parquet",
+    });
     const refused = await request("", "PUT", { enabled: true }, null);
     expect(refused.status).toBe(400);
     expect(await refused.json()).toEqual({
@@ -150,7 +154,11 @@ test.each(["bundled", "packaged"])(title, async (copy) => {
     expect(lines.join("\n")).not.toContain(legacy.secretAccessKey);
     const saved = await request("", "PUT", { ...legacy, enabled: true });
     expect(saved.status).toBe(200);
-    expect(await saved.json()).toEqual({ enabled: true, available: true });
+    expect(await saved.json()).toEqual({
+      enabled: true,
+      available: true,
+      plugin: "exporter:parquet",
+    });
     const row = await db.run((q) => readSecretSteps(q, secretName));
     expect(JSON.parse(openSecretAt(secretPath, row!.value!))).toEqual({ enabled: true });
     expect((await request("/check", "POST")).status).toBe(200);

@@ -1485,6 +1485,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       principal,
       csrfToken,
       plugins,
+      doctor: secrets.doctor,
       trustedOrigin: workspace?.origin,
     });
   }

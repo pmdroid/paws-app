@@ -25,6 +25,7 @@ export {
   API_KEY_FILE,
   agentCredentialAuth,
   readAgentCredentialSteps,
+  savedProviderKeySteps,
   writeAgentCredentialSteps,
   type AgentCredential,
 } from "./agent-accounts";

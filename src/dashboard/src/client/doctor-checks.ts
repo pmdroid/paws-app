@@ -1,6 +1,7 @@
 import { ago, esc } from "./format";
-import { routeHref } from "./route";
-import { paintSettingsActions, settingsStatus } from "./settings-markup";
+import { pluginLink } from "./plugin-requests";
+import { settingsStatus } from "./settings-markup";
+import { settingsButtons } from "./settings-forms";
 import { renderMarkup } from "./theme";
 import { settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
 
@@ -84,8 +85,7 @@ function pluginSection(plugin: DoctorPlugin, checks: readonly DoctorCheck[], now
     plugin.checkedAt === null
       ? ""
       : ` · checked ${ago(new Date(plugin.checkedAt).toISOString(), new Date(now).toISOString())}`;
-  const href = routeHref({ view: "workspace", page: "plugins", plugin: plugin.id });
-  return `<div data-doctor-plugin="${esc(plugin.id)}">${settingsSection(plugin.label)}<p class="ds-hint">Version ${esc(plugin.version)}${esc(checked)} · <a href="${esc(href)}" aria-label="Settings of ${esc(plugin.label)}">Settings</a></p>${rows(
+  return `<div data-doctor-plugin="${esc(plugin.id)}">${settingsSection(plugin.label)}<p class="ds-hint">Version ${esc(plugin.version)}${esc(checked)} · ${pluginLink(plugin)}</p>${rows(
     [...checks.filter(needsLook), ...checks.filter((check) => !needsLook(check))],
   )}</div>`;
 }
@@ -114,14 +114,16 @@ export function renderDoctorChecks(
   const sections = [...plugins.values()]
     .map((entry) => pluginSection(entry.plugin, entry.checks, now))
     .join("");
-  return `<section data-settings-page="integrations">${settingsSection("Prerequisites")}${body}${
+  const again = settingsButtons(
+    '<button class="btn compact" type="button" data-doctor-refresh>Check again</button>',
+  );
+  return `<section data-settings-page="health">${settingsSection("Prerequisites")}${body}${
     sections ? `<div data-doctor-plugins>${sections}</div>` : ""
-  }</section>`;
+  }${again}</section>`;
 }
 
 export function createDoctorChecks() {
   let root: HTMLElement | undefined;
-  let header: HTMLElement | null = null;
   let engine: string | null = null;
   let generation = 0;
 
@@ -161,14 +163,10 @@ export function createDoctorChecks() {
   return {
     mount(next: HTMLElement, nextEngine: string | null) {
       if (root === next && engine === nextEngine) return;
-      header?.removeEventListener("click", click);
+      root?.removeEventListener("click", click);
       root = next;
       engine = nextEngine;
-      header = document.querySelector<HTMLElement>("#settings-head-actions");
-      header?.addEventListener("click", click);
-      paintSettingsActions(
-        '<button class="btn compact" type="button" data-doctor-refresh>Check again</button>',
-      );
+      root.addEventListener("click", click);
       if (engine) void load();
     },
   };

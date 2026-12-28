@@ -3,7 +3,7 @@ import { Window } from "happy-dom";
 import { NAVIGATION } from "./navigation";
 import { render } from "./render";
 import { matchRoute } from "./route";
-import { WORKSPACE_PAGES, setSettingsAdmin, settingsRedirect } from "./settings-pages";
+import { WORKSPACE_PAGES, setSettingsAdmin } from "./settings-pages";
 import {
   NOTEBOOK_CHANGED,
   NOTEBOOK_EMPTY,
@@ -162,13 +162,6 @@ test("Notebooks is in the main navigation after Issues for every member", () => 
   expect(rendered.title).toBe("Paws status · Notebooks");
   expect(rendered.content).toContain('id="notebooks-page"');
   expect(rendered.content).not.toContain("notebooks-lede");
-});
-
-test("the old settings page redirects to Notebooks", () => {
-  expect(settingsRedirect("/workspace/notebook")).toBe("/notebooks");
-  expect(settingsRedirect("/settings/notebook")).toBe("/notebooks");
-  setSettingsAdmin(true);
-  expect(settingsRedirect("/workspace/notebook")).toBe("/notebooks");
 });
 
 test("the page opens on your notebook, with counts on the tabs that hold notebooks", async () => {

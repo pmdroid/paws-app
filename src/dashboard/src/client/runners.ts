@@ -657,7 +657,7 @@ function lineRailMarkup(
       ),
   ].join("");
   const size = host
-    ? `<span>${host.vm.vcpus} vCPUs · ${host.vm.memoryGb} GB</span><span>${host.vm.diskGb} GB disk</span>${view.manages ? `<a class="muted" href="${esc(routeHref({ view: "workspace", page: "issue-vms" }))}" data-focus="vm-host-size:${id}">Set in Workspace › Issue VMs</a>` : ""}`
+    ? `<span>${host.vm.vcpus} vCPUs · ${host.vm.memoryGb} GB</span><span>${host.vm.diskGb} GB disk</span>${view.manages ? `<a class="muted" href="${esc(routeHref({ view: "workspace", page: "virtual-machines" }))}" data-focus="vm-host-size:${id}">Set in Workspace › Virtual machines</a>` : ""}`
     : "";
   const os = [runner?.os?.id, runner?.os?.version].filter(Boolean).join(" ");
   const notes = [
@@ -1351,7 +1351,7 @@ export function createRunners() {
             : "";
     const name = `<label class="field"><span>Runner name</span><input name="host-name" data-focus="host-name" required maxlength="80" autocomplete="off" spellcheck="false" value="${esc(hostName)}"${disabled}></label>`;
     const submit = `<button class="btn primary" type="submit" data-focus="enroll"${disabled}>${enrollment ? "Create a new command" : "Create command"}</button>`;
-    const body = `<form id="runner-enrollment" class="flex min-w-0 flex-col gap-3">${name}<div class="grid min-w-0 gap-3 sm:grid-cols-3">${VM_HOST_FIELDS.map(([key, label, min, max]) => `<label class="field"><span>${label}</span><input id="runner-add-${key}" name="${key}" type="number" inputmode="numeric" min="${min}" max="${max}" required data-runner-vm-host="${key}" data-focus="vm-host:${key}" value="${esc(vmHostSize[key])}"${disabled}></label>`).join("")}</div><p class="muted">Each issue VM on this host gets this size. Change it later in Workspace › Issue VMs.</p>${submit}</form>${command}`;
+    const body = `<form id="runner-enrollment" class="flex min-w-0 flex-col gap-3">${name}<div class="grid min-w-0 gap-3 sm:grid-cols-3">${VM_HOST_FIELDS.map(([key, label, min, max]) => `<label class="field"><span>${label}</span><input id="runner-add-${key}" name="${key}" type="number" inputmode="numeric" min="${min}" max="${max}" required data-runner-vm-host="${key}" data-focus="vm-host:${key}" value="${esc(vmHostSize[key])}"${disabled}></label>`).join("")}</div><p class="muted">Each issue VM on this host gets this size. Change it later in Workspace › Virtual machines.</p>${submit}</form>${command}`;
     return `<dialog id="runner-add-dialog" aria-labelledby="runner-add-heading"><div class="dialog-body"><div class="between"><h2 id="runner-add-heading">Add a machine</h2><button class="btn" data-runner-add-close data-focus="add-close">Close</button></div>${alert}${KVM}${body}</div></dialog>`;
   }
   async function api<T>(
@@ -1555,7 +1555,7 @@ export function createRunners() {
     const listed = current.length > 0 || Boolean(issueVms?.length);
     const adds = addsHosts() && (listed || vmHosts.length || busy || error) ? add : "";
     const empty = addsHosts()
-      ? `<section aria-labelledby="runners-empty-heading"><h2 id="runners-empty-heading">No runners are enrolled</h2><p class="muted">Add a Linux machine with KVM as a VM host or configure a cloud provider in <a href="/workspace/issue-vms">Workspace › Issue VMs</a>.</p>${add}</section>`
+      ? `<section aria-labelledby="runners-empty-heading"><h2 id="runners-empty-heading">No runners are enrolled</h2><p class="muted">Add a Linux machine with KVM as a VM host or configure a cloud provider in <a href="/workspace/virtual-machines">Workspace › Virtual machines</a>.</p>${add}</section>`
       : `<p>${allowance === 0 ? "You have no issue VM allowance. A workspace admin must give you one before your work can run." : allowance === null ? "Ask a workspace admin to set up where work runs." : `Nothing is running. Each issue you start runs in its own issue VM, up to ${allowance} at once.`}</p>`;
     const rows = {
       now,

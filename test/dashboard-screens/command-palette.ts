@@ -74,6 +74,12 @@ export default [
     act: (page) => openPalette(page, "limit"),
   },
   {
+    name: "command-palette-settings",
+    path: "/issues",
+    api,
+    act: (page) => openPalette(page, "agent accounts"),
+  },
+  {
     name: "command-palette-none",
     path: "/issues",
     api,

@@ -61,7 +61,7 @@ Admins change roles, revoke access and restore it on Workspace › Members, as d
 
 ## Set up issue VMs
 
-Each piece of work runs in a VM of its own. Add a VM host or a cloud provider in Workspace › Issue VMs ([Issue VMs](create-vm.md#issue-vms)). Until one is set up, work waits and says so. [Install the plugin of a coding agent](plugins.md#install-our-plugins), then sign in to it in Settings › Agent accounts. Overview lists these steps until each is done. The repository [names its agents in `.agents/paws.yaml`](configuration.md#choose-the-agents-in-pawsyaml).
+Each piece of work runs in a VM of its own. Add a VM host or a cloud provider in Workspace › Virtual machines ([Issue VMs](create-vm.md#issue-vms)). Until one is set up, work waits and says so. [Install the plugin of a coding agent](plugins.md#install-our-plugins), then sign in to it in Settings › Agent accounts. Overview lists these steps until each is done. The repository [names its agents in `.agents/paws.yaml`](configuration.md#choose-the-agents-in-pawsyaml).
 
 ## Start the first work item
 
@@ -71,7 +71,7 @@ The person who started an item and the workspace's admins decide on its question
 
 ## Check the setup
 
-Workspace › Integrations shows the prerequisite checks under Prerequisites. While Linear is not connected, there are no Linear rows. The `workspace` check fails until the first admin has signed in with GitHub.
+Workspace › Health shows the prerequisite checks under Prerequisites. While Linear is not connected, there are no Linear rows. The `workspace` check fails until the first admin has signed in with GitHub.
 
 ## Connect Linear later
 
@@ -83,7 +83,7 @@ Everyone still signs in with GitHub. Connecting Linear imports no members and le
 
 ## Link your tracker account later
 
-Once an admin connects a supported issue source in **Workspace › Integrations**, open **Settings › Your account › Tracker accounts**. Select **Link** for that source and sign in to your own tracker account within ten minutes. Paws uses the account ID to recognize issues you delegate and discards the sign-in token. Each tracker account can belong to only one member in the workspace.
+Once an admin connects a supported issue source in **Workspace › Integrations**, open **Settings › Connections › Tracker accounts**. Select **Link** for that source and sign in to your own tracker account within ten minutes. Paws uses the account ID to recognize issues you delegate and discards the sign-in token. Each tracker account can belong to only one member in the workspace.
 
 Select **Unlink** in the same place to remove the link. This leaves your Paws sign-in unchanged.
 

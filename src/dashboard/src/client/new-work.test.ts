@@ -587,7 +587,7 @@ describe("New work panel", () => {
       ]);
       expect(links).toEqual([
         ["an agent account", "/settings/agent-accounts"],
-        ["a machine to run on", "/workspace/issue-vms"],
+        ["a machine to run on", "/workspace/virtual-machines"],
       ]);
       root.querySelector<HTMLTextAreaElement>('[name="brief"]')!.value = "Saved brief";
       root.querySelector<HTMLButtonElement>("[data-new-work-save]")!.click();

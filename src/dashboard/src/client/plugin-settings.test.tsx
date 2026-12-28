@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { waitFor } from "../../../../test/wait-for";
+import { takePluginsNote } from "./plugin-requests";
 import { mountPluginPage } from "./plugin-settings";
 import { unmountReactRoots } from "./react-roots";
 import { createRunnerVmKeys } from "./runner-vm-keys";
@@ -56,8 +57,20 @@ const harbor = {
   canCheck: false,
   problem: undefined as string | undefined,
 };
+type State = "running" | "waiting_for_restart" | "failed" | "off";
+type Page = typeof harbor & {
+  package?: string;
+  state?: State;
+  reason?: string;
+  runningVersion?: string | null;
+  ownSettings?: boolean;
+};
 let window: Window;
-let entries: (typeof harbor)[];
+let entries: Page[];
+let switches: object | undefined;
+let health: Record<string, object>;
+let log: object[];
+let opened: string[];
 let providers: object[];
 let admin: boolean;
 let calls: { method: string; path: string; body: unknown }[];
@@ -74,6 +87,10 @@ beforeEach(() => {
   admin = true;
   calls = [];
   refusal = null;
+  switches = undefined;
+  health = {};
+  log = [];
+  opened = [];
   globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
     const { pathname, search } = new URL(String(url));
     const method = init?.method ?? "GET";
@@ -90,16 +107,22 @@ beforeEach(() => {
           check: { ok: true, detail: "Direct" },
         },
       });
+    if (pathname === "/api/settings/plugin-packages") return Response.json({ canInstall: true });
     if (pathname !== "/api/settings/plugins") return Response.json({});
+    if (search === "?health=1") return Response.json({ health });
+    if (search.startsWith("?log=")) return Response.json({ log });
+    if (method === "POST")
+      return Response.json({ state: "working", facts: [{ name: "key", text: "Accepted" }] });
     if (method === "PUT") {
       if (refusal) return Response.json({ error: refusal }, { status: 409 });
+      if (!body.values) return Response.json({ status: 200 });
       entries = entries.map((entry) => ({
         ...entry,
         revision: entry.revision + 1,
         workspace: body.values,
       }));
     }
-    return Response.json({ admin, entries });
+    return Response.json({ admin, entries, switches });
   }) as typeof fetch;
 });
 
@@ -121,6 +144,9 @@ const button = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>("#plugin-page button")].find(
     (entry) => entry.textContent === label,
   );
+const shownValue = (key: string) =>
+  document.querySelector(`#plugin-page [data-plugin-value="${key}"]`)?.textContent;
+const status = () => document.querySelector("#plugin-status")!.textContent;
 const puts = () => calls.filter(({ method }) => method === "PUT").map(({ body }) => body);
 const change = async (label: string, value: string) => {
   const field = control(label);
@@ -138,7 +164,7 @@ async function open(id = harbor.id) {
   setSettingsAdmin(admin);
   document.body.innerHTML = `${renderSettingsPage("plugins", id)}<div id="page-chrome"></div>`;
   const root = document.querySelector<HTMLElement>("#plugin-page")!;
-  mountPluginPage(root, ENGINE, createRunnerVmKeys());
+  mountPluginPage(root, ENGINE, createRunnerVmKeys(), (path) => opened.push(path));
   await waitFor(() => !text().includes("Loading the plugin’s settings…"), { what: "settings" });
   await settleReactWork();
 }
@@ -216,18 +242,22 @@ test("a stale revision shows the reason, keeps the edit and offers a reload", as
 test("a member sees the values without a form", async () => {
   admin = false;
   await open();
-  expect(control("Issue VM snapshot").value).toBe("nightly");
-  expect(control("Issue VM snapshot").closest("fieldset")!.disabled).toBe(true);
-  expect(control("Harbor token")).toBeNull();
-  expect(button("Reset")).toBeUndefined();
+  expect(shownValue("snapshot")).toBe("nightly");
+  expect(shownValue("profile")).toBe("Ubuntu · Low capacity");
+  expect(shownValue("network")).toBe("Off");
+  expect(document.querySelector("form, input, select, textarea, fieldset, button")).toBeNull();
   expect(text()).toContain("View only. Ask a workspace admin to change these settings.");
-  expect(calls.map(({ path }) => path)).toEqual(["/api/settings/plugins"]);
+  expect(calls.map(({ path }) => path)).toEqual([
+    "/api/settings/plugins",
+    "/api/settings/plugins?health=1",
+  ]);
 });
 
 test("an admin who can't change installation settings sees them read-only", async () => {
   entries = [{ ...harbor, canEdit: false }];
   await open();
-  expect(control("Issue VM snapshot").closest("fieldset")!.disabled).toBe(true);
+  expect(shownValue("snapshot")).toBe("nightly");
+  expect(control("Issue VM snapshot")).toBeNull();
   expect(control("Harbor token")).toBeNull();
   expect(text()).toContain("The operator of this Paws manages these settings.");
 });
@@ -254,13 +284,140 @@ test("a VM provider's page also holds its connection, and a save reads it again"
   await waitFor(() => reads() === 2, { what: "connection read again" });
 });
 
-test("a plugin that isn't running has no form and keeps its saved settings", async () => {
+const states: [State, Partial<Page>, string][] = [
+  ["running", {}, "Running"],
+  ["off", {}, "Off"],
+  ["failed", { reason: "The plugin took too long to start." }, "Failed to start"],
+  ["waiting_for_restart", { runningVersion: "1.1.0" }, "Starts after a restart"],
+];
+test.each(states)(
+  "a plugin that is %s opens its page and its values can be saved",
+  async (state, more, label) => {
+    entries = [{ ...harbor, package: "@acme/paws-harbor", state, ...more }];
+    await open();
+    expect(document.querySelector("h1")?.textContent).toBe("Harbor Cloud");
+    expect(status()).toContain(label);
+    if (state === "off") expect(status()).toContain("Paws was started with PAWS_PLUGINS=off.");
+    if (more.reason) expect(status()).toContain(more.reason);
+    if (more.runningVersion) expect(status()).toContain("Version 1.1.0 is running until then.");
+    await change("Issue VM snapshot", "weekly");
+    button("Save settings")!.click();
+    await shows("Settings saved.");
+    expect(puts()).toHaveLength(1);
+  },
+);
+
+test("a member learns that a plugin can't start, without the plugin's own words", async () => {
+  admin = false;
+  entries = [{ ...harbor, state: "failed" }];
+  await open();
+  expect(status()).toContain("Ask a workspace admin for the reason.");
+});
+
+test("the parts of a plugin's page keep their order", async () => {
+  health = { "agent-tool:sample": { state: "attention", checkedAt: null, text: "Two tools." } };
+  entries = [
+    {
+      ...harbor,
+      id: "agent-tool:sample",
+      label: "Sample tools",
+      package: "@acme/paws-sample",
+      state: "running",
+      canCheck: true,
+      bindings: [{ id: "key", label: "Sample key", version: 0 }],
+    },
+  ];
+  log = [
+    {
+      id: 2,
+      actorId: "admin",
+      actorName: "Mara",
+      action: "settings.plugins",
+      subject: "Updated settings of agent-tool:sample",
+      createdAt: 1,
+    },
+  ];
+  await open("agent-tool:sample");
+  await shows("Remove Sample tools");
+  await shows("Updated settings");
+  const place = (part: string) => {
+    expect(text()).toContain(part);
+    return text().indexOf(part);
+  };
+  const places = [
+    "Sample tools",
+    "Version 1.2.0",
+    "Running",
+    "Needs attention",
+    "Check now",
+    "Sample key",
+    "Issue VM snapshot",
+    "Updated settings",
+    "Remove Sample tools",
+  ].map(place);
+  expect(places).toEqual(places.toSorted((a, b) => a - b));
+  expect(status()).toContain("Two tools.");
+  expect(text()).toContain("Mara");
+  document.querySelector<HTMLButtonElement>("#plugin-status button")!.click();
+  await shows("key · Accepted");
+});
+
+test("a plugin without settings says so and shows its health", async () => {
+  health = { "exporter:sample": { state: "working", checkedAt: null } };
+  entries = [{ ...harbor, id: "exporter:sample", schema: false as never, fields: [], secrets: [] }];
+  await open("exporter:sample");
+  await waitFor(() => status()?.includes("Working"), { what: "health" });
+  expect(text()).toContain("This plugin has no settings.");
+});
+
+test("a plugin that keeps its own settings says why they don't show", async () => {
+  entries = [
+    { ...harbor, schema: false as never, fields: [], secrets: [], state: "off", ownSettings: true },
+  ];
+  await open();
+  expect(text()).toContain("This plugin stores its settings itself");
+  expect(text()).not.toContain("This plugin has no settings.");
+});
+
+test("an admin turns a plugin on from its page", async () => {
+  switches = {
+    revision: 2,
+    entries: [{ id: "agent-tool:sample", label: "Sample tools", enabled: false }],
+  };
+  entries = [{ ...harbor, id: "agent-tool:sample" }];
+  await open("agent-tool:sample");
+  expect(status()).toContain("Off for this workspace.");
+  document.querySelector<HTMLInputElement>("#plugin-status [role=switch]")!.click();
+  await waitFor(() => puts().length === 1, { what: "the switch" });
+  expect(puts()).toEqual([{ id: "agent-tool:sample", enabled: true, expectedRevision: 2 }]);
+});
+
+test("the address of a removed plugin opens the Plugins page with a note", async () => {
   entries = [];
   await open();
-  await shows("Your saved settings are kept.");
-  expect(document.querySelector("h1")?.textContent).toBe("harbor");
-  expect(document.querySelector("#plugin-page input")).toBeNull();
-  expect(text()).toContain("This plugin isn’t running");
+  await waitFor(() => opened.length === 1, { what: "the Plugins page" });
+  expect(opened).toEqual(["/workspace/plugins"]);
+  expect(takePluginsNote()).toBe("harbor isn’t installed.");
+});
+
+test("removing a plugin asks first and then opens the Plugins page with a note", async () => {
+  entries = [
+    { ...harbor, package: "@acme/paws-harbor", state: "running", runningVersion: "1.2.0" },
+  ];
+  await open();
+  await waitFor(() => button("Remove"), { what: "removal" });
+  button("Remove")!.click();
+  await settleReactWork();
+  button("Remove Harbor Cloud")!.click();
+  await waitFor(() => opened.length === 1, { what: "the Plugins page" });
+  expect(calls.filter(({ method }) => method === "DELETE")).toEqual([
+    {
+      method: "DELETE",
+      path: "/api/settings/plugin-packages",
+      body: { package: "@acme/paws-harbor" },
+    },
+  ]);
+  expect(takePluginsNote()).toBe("Harbor Cloud is removed. It keeps running until Paws restarts.");
 });
 
 test("settings that no longer fit say so and can be saved again as they are", async () => {

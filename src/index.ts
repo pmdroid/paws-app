@@ -240,6 +240,7 @@ import {
   pluginsOffChecks,
   pluginSetup,
   runPluginCli,
+  shownPlugins,
   startInstalledPlugins,
   takeInstalledVms,
 } from "./plugin-packages";
@@ -1819,8 +1820,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const extensions = createExtensions(store, paths.secretsDir, installedPlugins.extensions ?? []);
   if (installedPlugins.extensions?.some((p) => "poll" in p && p.poll))
     periodic.push({ queue: "event-source.poll", everyMs: 60000, run: extensions.poll });
-  const forWorkspace = (id: string) =>
-    pluginSettings(store, async () => id, { installations: vmPlugins.installations });
+  const forWorkspace = (id: string, stopped: readonly PluginInstallation[] = []) =>
+    pluginSettings(store, async () => id, {
+      installations: [...vmPlugins.installations, ...stopped],
+    });
   const githubIssues =
     (githubSignIn || local) && codeHostEngine && issueTracker
       ? createGitHubIssueRoutes(
@@ -2345,6 +2348,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         plugins: {
           availableSources: issueSources.available,
           installations: vmPlugins.installations,
+          packages: async () => shownPlugins(installedPlugins, await pluginPackages.list()),
           vms: vmPlugins.vms,
           networks: installedPlugins.networks,
           inferenceProviders: installedPlugins.inferenceProviders,

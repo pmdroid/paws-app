@@ -40,19 +40,19 @@ const GITHUB_STEP: Step = {
   },
 };
 
-const NO_ALLOWANCE = "You have no issue VM allowance. Set one in Workspace › Issue VMs.";
+const NO_ALLOWANCE = "You have no issue VM allowance. Set one in Workspace › Virtual machines.";
 
 const ISSUE_VM_STEP: Step = {
   title: "Set up issue VMs",
   hint: (setup) =>
     setup.issueVmAllowance
-      ? "Work can't run yet. Set up a VM host or a cloud provider in Workspace › Issue VMs."
+      ? "Work can't run yet. Set up a VM host or a cloud provider in Workspace › Virtual machines."
       : NO_ALLOWANCE,
   done: (setup) => setup.issueVms,
   result: () => "Ready",
   action: {
     label: "Set up VMs",
-    href: routeHref({ view: "workspace", page: "issue-vms" }),
+    href: routeHref({ view: "workspace", page: "virtual-machines" }),
   },
 };
 
@@ -111,7 +111,7 @@ function placePluginStep(state: "restart" | "missing"): Step {
     hint:
       state === "restart"
         ? RESTART
-        : "Install a cloud VM plugin. Your own Linux machine needs none: add it in Workspace › Issue VMs.",
+        : "Install a cloud VM plugin. Your own Linux machine needs none: add it in Workspace › Virtual machines.",
     done: (setup) => setup.issueVms,
     result: () => "Ready",
     action: pluginAction(state),

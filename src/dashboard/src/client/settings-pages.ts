@@ -1,24 +1,18 @@
 import { workspaceSettingsBody } from "./workspace-settings";
 import { ArrowRight, Search, Users } from "lucide-react";
-import { actionStyle, heading, icon } from "./work-pages";
+import { actionStyle, heading, icon, pageOwner } from "./work-pages";
 import { esc } from "./format";
+import { PLUGIN_GROUPS } from "./plugin-groups";
 import { routeHref, routePath, type Route } from "./route";
+import { workspaceGroups } from "./workspace-groups";
 
 export const USER_SETTINGS_PAGES = [
   {
     id: "account",
-    name: "Your account",
-    description: "Your sign-in, tracker accounts and public GitHub credit.",
+    name: "Account",
+    description: "Your sign-in and how Paws looks to you.",
 
-    sections: [
-      "Issue detail view",
-      "Signed in with GitHub",
-      "Tracker accounts",
-      "Sign out",
-      "Linear updates",
-      "GitHub credit",
-      "MCP connections",
-    ],
+    sections: ["Issue detail view", "Signed in with GitHub", "Sign out"],
   },
   {
     id: "agent-accounts",
@@ -26,6 +20,13 @@ export const USER_SETTINGS_PAGES = [
     description: "One login per agent, and one key per provider.",
 
     sections: ["Sign in", "Sign-in token", "Extra usage", "Providers", "API key"],
+  },
+  {
+    id: "connections",
+    name: "Connections",
+    description: "Your own accounts in other services, and the clients you let into Paws.",
+
+    sections: ["Tracker accounts", "Linear updates", "GitHub credit", "MCP connections"],
   },
 ] as const;
 
@@ -36,14 +37,14 @@ export const WORKSPACE_PAGES = [
     description:
       "Where each workspace setting lives. A change on these pages applies to every member and every run.",
 
-    sections: ["Services and access", "Agents and work", "Virtual machines", "System"],
+    sections: ["People", "Plugins", "Work", "Machines", "System"],
   },
   {
     id: "helpers",
     name: "Background helpers",
     description:
-      "A model key that chooses the kind of work and repository, and groups findings. It never writes or reviews code.",
-    sections: ["Provider", "Model", "API key", "Monthly token limit"],
+      "A model that chooses the kind of work and repository, and groups findings. It never writes or reviews code.",
+    sections: ["Provider", "Model", "Monthly token limit"],
   },
   {
     id: "merging",
@@ -123,8 +124,8 @@ export const WORKSPACE_PAGES = [
     ],
   },
   {
-    id: "issue-vms",
-    name: "Issue VMs",
+    id: "virtual-machines",
+    name: "Virtual machines",
     description:
       "An issue VM is a machine of its own for one delegated issue. Paws makes it when the issue starts, lets it sleep while the issue waits, and deletes it after it has slept for the time set below.",
     sections: [
@@ -134,13 +135,8 @@ export const WORKSPACE_PAGES = [
       "Extra usage",
       "VM hosts",
       "Cloud providers",
+      "Test a VM",
     ],
-  },
-  {
-    id: "debug",
-    name: "Debug",
-    description: "Diagnostic tools for workspace administrators.",
-    sections: ["Test an issue VM"],
   },
   {
     id: "runner-vms",
@@ -169,10 +165,9 @@ export const WORKSPACE_PAGES = [
   {
     id: "integrations",
     name: "Integrations",
-    description:
-      "Connections to trackers and GitHub, and the checks that tell you when one breaks.",
+    description: "Connections to trackers and GitHub.",
 
-    sections: ["Prerequisites", "Linear", "GitHub", "GitHub App"],
+    sections: ["Linear", "Linear updates", "GitHub", "GitHub App"],
   },
   {
     id: "webhooks",
@@ -181,12 +176,13 @@ export const WORKSPACE_PAGES = [
     sections: ["Connect a receiver", "Subscriptions", "Recent deliveries"],
   },
   {
-    id: "performance",
-    name: "Performance",
+    id: "health",
+    name: "Health",
     description:
-      "Why Paws is slow: event-loop lag, queues, calls to trackers and GitHub, and where an issue's time goes.",
+      "What Paws needs to run, and why it is slow: event-loop lag, queues, calls to trackers and GitHub, and where an issue's time goes.",
 
     sections: [
+      "Prerequisites",
       "GitHub rate limit",
       "Slowest issues",
       "Delegation to merge",
@@ -196,7 +192,7 @@ export const WORKSPACE_PAGES = [
   },
   {
     id: "required-accounts",
-    name: "Required accounts",
+    name: "Agent accounts",
     description:
       "Choose who pays for agent work, how members sign in to each agent, and see who is ready.",
     sections: [
@@ -227,7 +223,7 @@ export const WORKSPACE_PAGES = [
     name: "Plugins",
     description:
       "Trackers, coding agents and cloud VMs that Paws can use. Admins can add more from npm.",
-    sections: ["Install a plugin", "Included with Paws"],
+    sections: ["Install a plugin", "Update or remove", ...PLUGIN_GROUPS],
   },
   {
     id: "experimental",
@@ -244,16 +240,21 @@ export type UserSettingsPage = (typeof USER_SETTINGS_PAGES)[number]["id"];
 export type WorkspacePage = (typeof WORKSPACE_PAGES)[number]["id"];
 export type SettingsPage = UserSettingsPage | WorkspacePage;
 
+const ADMIN_SECTIONS: readonly string[] = ["Test a VM"];
+
 let settingsAdmin = false;
 export const userSettingsPages = () => USER_SETTINGS_PAGES;
 let linearRuns = true;
-/* Why: A Paws without a Linear plugin shows no Linear settings. */
+/* Why: A Paws without the plugin shows none of its settings. */
 export const hasLinearPlugin = () => linearRuns;
 /* Why: A page that only a plugin fills is left out while that plugin isn't running and the page
  * holds nothing to turn off, so nobody meets settings that can't work. */
 const pluginPagesHidden = new Set<WorkspacePage>();
-export const workspacePages = () =>
-  WORKSPACE_PAGES.filter((page) => !pluginPagesHidden.has(page.id));
+const menuOrder = () =>
+  ["overview" as const, ...workspaceGroups.flatMap(([, ids]) => ids)].map((id) =>
+    WORKSPACE_PAGES.find((page) => page.id === id)!,
+  );
+export const workspacePages = () => menuOrder().filter((page) => !pluginPagesHidden.has(page.id));
 
 const settingsRoleListeners = new Set<() => void>();
 let pagesVersion = 0;
@@ -261,7 +262,12 @@ function pagesChanged(): void {
   pagesVersion++;
   for (const listener of [...settingsRoleListeners]) listener();
 }
-const MEMBER_PAGES: readonly string[] = ["item-limits", "issue-vms", "plugins", "experimental"];
+const MEMBER_PAGES: readonly string[] = [
+  "item-limits",
+  "virtual-machines",
+  "plugins",
+  "experimental",
+];
 const memberPage = (page: string | null | undefined) => MEMBER_PAGES.includes(page ?? "");
 
 function memberCanOpen(page: string | null | undefined): boolean {
@@ -270,7 +276,7 @@ function memberCanOpen(page: string | null | undefined): boolean {
 
 export function ownSettingsPages(): readonly { id: SettingsPage; name: string }[] {
   if (settingsAdmin) return userSettingsPages();
-  return [...userSettingsPages(), ...WORKSPACE_PAGES.filter((page) => memberPage(page.id))];
+  return [...userSettingsPages(), ...menuOrder().filter((page) => memberPage(page.id))];
 }
 
 export function openableSettingsPages(): readonly (typeof SETTINGS_PAGES)[number][] {
@@ -316,6 +322,15 @@ export function isWorkspacePage(page: string | null | undefined): page is Worksp
   return WORKSPACE_PAGES.some((entry) => entry.id === page);
 }
 
+/* Why: Settings has a page with the id "agent-accounts" too, so the workspace's page keeps an id of its own. */
+export function workspacePageAddress(page: WorkspacePage): string {
+  return page === "required-accounts" ? "agent-accounts" : page;
+}
+
+export function workspacePageAt(address: string | null | undefined): WorkspacePage | null {
+  return WORKSPACE_PAGES.find((page) => workspacePageAddress(page.id) === address)?.id ?? null;
+}
+
 export function settingsPageRoute(page: SettingsPage): Route {
   return isWorkspacePage(page) ? { view: "workspace", page } : { view: "settings", page };
 }
@@ -333,12 +348,16 @@ export function settingsQuery(search: string): string {
   return new URLSearchParams(search).get("q") ?? "";
 }
 
+export function pageSections(page: { sections: readonly string[] }): string[] {
+  return page.sections.filter((name) => settingsAdmin || !ADMIN_SECTIONS.includes(name));
+}
+
 export function searchSettings(query: string): SettingsMatch[] {
   const needle = query.trim().toLowerCase();
   const pages = openableSettingsPages();
   const has = (text: string) => text.toLowerCase().includes(needle);
   return pages.flatMap((page) => {
-    const section = (page.sections as readonly string[]).find(has) ?? null;
+    const section = pageSections(page).find(has) ?? null;
     return has(page.name) || has(page.description) || section !== null
       ? [{ id: page.id, name: page.name, section: has(page.name) ? null : section }]
       : [];
@@ -354,22 +373,12 @@ export function settingsSearchPath(route: Route, query: string): string {
   return query === "" ? path : `${path}?q=${encodeURIComponent(query)}`;
 }
 
-const RETIRED_PAGES: readonly string[] = ["agents", "repositories", "closeout"];
-
+/* Security: A member lands on their own account page instead of a workspace page only admins may open. */
 export function settingsRedirect(path: string): string | null {
   const [head, page] = path
     .replace(/^#/, "")
     .split("/")
     .filter((part) => part.length > 0);
-  if ((head === "settings" || head === "workspace") && page === "notebook") return "/notebooks";
-  if ((head === "settings" || head === "workspace") && page === "member-vm")
-    return "/workspace/issue-vms#vm-sizes";
-  if ((head === "settings" || head === "workspace") && RETIRED_PAGES.includes(page ?? ""))
-    return settingsAdmin ? "/workspace/overview" : "/settings/account";
-  if ((head === "settings" || head === "workspace") && page === "workspace")
-    return settingsAdmin ? "/workspace/integrations" : "/settings/account";
-  if (head === "settings" && isWorkspacePage(page))
-    return settingsAdmin || memberPage(page) ? `/workspace/${page}` : "/settings/account";
   return head === "workspace" && !settingsAdmin && !memberPage(page) ? "/settings/account" : null;
 }
 
@@ -388,7 +397,18 @@ function directoryHeader(page: UserSettingsPage | "overview") {
         ? `<a ${actionStyle("outline")} href="${href("overview")}">Workspace settings${icon(ArrowRight)}</a>`
         : ""
     : `<a ${actionStyle()} href="${href("members")}">${icon(Users)}Manage members</a>`;
-  return `<div data-design-primitive><div class="adm-header">${heading(personal ? "Settings" : "Workspace", personal ? "Personal preferences and accounts." : "Manage access, infrastructure and how agents work in Paws.", actions)}
+  const own = USER_SETTINGS_PAGES.find((entry) => entry.id === "agent-accounts")!;
+  const title =
+    page === own.id
+      ? heading(own.name, own.description, actions, "Yours")
+      : personal
+        ? heading("Settings", "Personal preferences and accounts.", actions)
+        : heading(
+            "Workspace",
+            "Manage access, infrastructure and how agents work in Paws.",
+            actions,
+          );
+  return `<div data-design-primitive><div class="adm-header">${title}
  <div class="ov-top"><nav class="ov-tabs" aria-label="${personal ? "Personal settings" : "Workspace shortcuts"}">${tabs.map((tab) => `<a href="${href(tab.id)}"${tab.id === page ? ' aria-current="page"' : ""}>${tab.name}</a>`).join("")}</nav>
  ${personal ? "" : `<label class="ws-search">${icon(Search)}<input aria-label="Search workspace settings" type="search" placeholder="Search settings…" id="workspace-query"></label>`}</div></div></div>`;
 }
@@ -400,8 +420,7 @@ export function agentAccountsHeader(): string {
 const mountPoint = (id: string, className = "") =>
   `<div id="${id}"${className ? ` class="${className}"` : ""}></div>`;
 
-const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => string> = {
-  account: () => "",
+const SETTINGS_BODIES: Record<Exclude<SettingsPage, UserSettingsPage>, () => string> = {
   overview: () => mountPoint("settings-overview"),
   helpers: () => mountPoint("helper-settings", "agent-settings"),
   merging: () => mountPoint("merge-settings"),
@@ -414,14 +433,14 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => str
   "item-limits": () => mountPoint("item-limit-settings"),
   telemetry: () => mountPoint("telemetry-settings"),
   alerts: () => mountPoint("alert-settings"),
-  "issue-vms": () => mountPoint("issue-vm-settings", "settings-vms"),
+  "virtual-machines": () =>
+    mountPoint("issue-vm-settings", "settings-vms") + (settingsAdmin ? mountPoint("test-vm") : ""),
   "runner-vms": () => mountPoint("runner-vm-keys", "agent-settings"),
   plugins: () => mountPoint("plugin-packages", "agent-settings"),
   experimental: () => mountPoint("experimental-settings"),
-  performance: () => mountPoint("performance-settings"),
-  integrations: () => mountPoint("doctor-checks") + mountPoint("issue-sources"),
+  health: () => mountPoint("doctor-checks") + mountPoint("performance-settings"),
+  integrations: () => mountPoint("issue-sources"),
   webhooks: () => mountPoint("webhook-settings"),
-  debug: () => mountPoint("debug-settings"),
   "required-accounts": () =>
     mountPoint("work-payer-settings") + mountPoint("required-accounts-settings"),
   members: () => mountPoint("members-settings"),
@@ -430,7 +449,7 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => str
 
 export function renderSettingsPage(requested: SettingsPage = "account", plugin?: string): string {
   const page = settingsAdmin || memberCanOpen(requested) ? requested : "account";
-  if (page === "account") return directoryHeader(page);
+  if (page === "account" || page === "connections") return directoryHeader(page);
   if (page === "overview")
     return (
       directoryHeader(page) +
@@ -441,12 +460,14 @@ export function renderSettingsPage(requested: SettingsPage = "account", plugin?:
       mountPoint("plugin-head") +
       workspaceSettingsBody(
         page,
-        (settingsAdmin ? mountPoint("plugin-connection", "agent-settings") : "") +
+        mountPoint("plugin-status", "agent-settings") +
+          (settingsAdmin ? mountPoint("plugin-connection", "agent-settings") : "") +
           `<div id="plugin-page" class="agent-settings" data-plugin="${esc(plugin)}"></div>`,
       )
     );
   const current = SETTINGS_PAGES.find((entry) => entry.id === page)!;
   if (page === "agent-accounts")
     return `<div id="agent-account-settings">${agentAccountsHeader()}</div>`;
-  return `<header class="settings-head"><div><h1>${current.name}</h1><p class="settings-lede">${current.description}</p></div><div id="settings-head-actions"></div></header>${workspaceSettingsBody(page, SETTINGS_BODIES[page]())}`;
+  const above = page === "required-accounts" ? pageOwner("Workspace") : "";
+  return `<header class="settings-head"><div>${above}<h1>${current.name}</h1><p class="settings-lede">${current.description}</p></div><div id="settings-head-actions"></div></header>${workspaceSettingsBody(page, SETTINGS_BODIES[page]())}`;
 }

@@ -1,5 +1,6 @@
 import type { OptionText } from "../agents";
 import { esc } from "./format";
+import { pluginLinks } from "./plugin-requests";
 import { settingsState, settingsStatus } from "./settings-markup";
 import { optionRow, settingsRow } from "./ui/design-markup";
 
@@ -43,6 +44,17 @@ export function providerKeyState({ state }: ProviderKey) {
   const [tone, text] = STATES[state];
   return [settingsState(tone), text] as const;
 }
+
+export const accountPlugins = (
+  agents: readonly { id: string; label: string }[] | null | undefined,
+  providers: readonly ProviderKey[],
+) =>
+  pluginLinks([
+    ...(agents ?? []).map(({ id, label }) => ({ id: `agent-provider:${id}`, label })),
+    ...providers.flatMap(({ name, label, state }) =>
+      state === "not-installed" ? [] : [{ id: `inference-provider:${name}`, label }],
+    ),
+  ]);
 
 export const providerKeyInput = (name: string) => `provider-key-${name}`;
 

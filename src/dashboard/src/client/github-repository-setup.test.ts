@@ -11,7 +11,7 @@ let window: Window;
 let puts: unknown[];
 
 beforeEach(() => {
-  window = new Window({ url: "http://127.0.0.1:8787/dashboard/settings/integrations" });
+  window = new Window({ url: "http://127.0.0.1:8787/dashboard/workspace/integrations" });
   for (const name of GLOBALS) {
     saved.set(name, (globalThis as Record<string, unknown>)[name]);
     (globalThis as Record<string, unknown>)[name] =
@@ -245,6 +245,6 @@ test("an expired session reopens a local Paws or offers GitHub sign-in", async (
   expect(root.querySelector("[data-signin]")?.getAttribute("href")).toBe("/auth/github");
   const local = await mount(true);
   const reopen = local.querySelector("[data-signin]");
-  expect(reopen?.getAttribute("href")).toBe("/dashboard/settings/integrations");
+  expect(reopen?.getAttribute("href")).toBe("/dashboard/workspace/integrations");
   expect(reopen?.textContent).toBe("Open this page again");
 });

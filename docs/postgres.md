@@ -20,7 +20,7 @@ The URL holds the password, so it is a secret: keep the environment file that se
 
 Paws applies database updates automatically at startup. PGlite allows one process per directory, so Paws holds `~/.paws/pglite` while it runs, recorded in `~/.paws/pglite.lock` with its process id, and refuses to start when another live process holds it. While Paws runs on PGlite, `paws runner-storage` refuses to start: use Settings, or stop Paws first. `paws setup-link` works while Paws runs.
 
-The Prerequisites checks on Workspace › Integrations read the workspace, its GitHub App and the values saved on the Settings page from the same database.
+The Prerequisites checks on Workspace › Health read the workspace, its GitHub App and the values saved on the Settings page from the same database.
 
 ## Secrets
 
@@ -32,7 +32,7 @@ For a persistent master key across hosts, set `PAWS_SECRET_KEY` to the existing 
 base64 < ~/.paws/secrets/.envelope-key
 ```
 
-Keep that value secret and available to every Paws instance using the database. Paws copies existing encrypted secret files into the external database when it first opens them, then moves the matching files aside as described above. Check secret storage and decryption under Prerequisites on Workspace › Integrations before moving the service.
+Keep that value secret and available to every Paws instance using the database. Paws copies existing encrypted secret files into the external database when it first opens them, then moves the matching files aside as described above. Check secret storage and decryption under Prerequisites on Workspace › Health before moving the service.
 
 ## Shared storage
 

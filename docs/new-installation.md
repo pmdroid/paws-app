@@ -11,7 +11,7 @@ Paws deletes only the VMs in its own database. A VM that is left when the earlie
 1. Start no new work. Finish or cancel everything on the Issues page.
 2. On GitHub, merge or close the pull requests that this Paws still has open, and delete its `paws/…` branches. A new Paws counts from `PAWS-1` again, and an issue from a tracker keeps its key, so new work can get the name of an old branch. It fails if that branch has an open pull request, and can pick up the old commits if it has none.
 3. In **Workspace › Integrations**, disconnect Jira, so that it stops sending to this Paws. Disconnect Linear too if the earlier installation allows it.
-4. In **Workspace › Issue VMs**, set **Sleeping VMs** to **Deleted after 1 hour**. Wait until **Issue VMs in use** lists nothing, or only failed VMs.
+4. In **Workspace › Virtual machines**, set **Sleeping VMs** to **Deleted after 1 hour**. Wait until **Issue VMs in use** lists nothing, or only failed VMs.
 5. In the account of each provider that you used, check that no VM of this Paws is left, and delete what is. VM names start with `paws-`, and the names of Boat snapshots that Paws made start with `paws-runner-`. At Hetzner, also delete the project's firewall and IP addresses that Paws made. Every Paws uses the same names. If another Paws uses the account, delete only what you know belongs to this one. On your own VM host, `systemctl list-units 'paws-issue-vm@*'` must list nothing.
 6. Stop the earlier Paws, and make sure that it doesn't start again with the computer. For a package installation, that is `sudo systemctl disable --now paws.service`.
 
@@ -128,18 +128,18 @@ Work runs in VMs. Set up one of these:
   4. Set up [the disks](../deploy/issue-vm/README.md#disks) and [the VMs](../deploy/issue-vm/README.md#vms) on it as root.
   5. Run `sudo systemctl restart paws-runner.service`, then select **Refresh runners** and **Turn on** in **Runners**.
 
-Once cloud VMs have cost $50 in a month, Paws starts no new ones for work. The two VMs for the Boat snapshot don't count. To change the limit, open **Workspace › Issue VMs** and set **Monthly limit**.
+Once cloud VMs have cost $50 in a month, Paws starts no new ones for work. The two VMs for the Boat snapshot don't count. To change the limit, open **Workspace › Virtual machines** and set **Monthly limit**.
 
 ## Check that it works
 
-1. **Integrations:** in **Workspace › Integrations**, no check under **Prerequisites** is missing. The one for GitHub webhooks passes after the first delivery. Push a commit to a chosen repository to cause one.
-2. **A change:** select **New work**, choose a repository and start a small code change. A VM appears in **Workspace › Issue VMs**, and Paws opens a pull request for the change.
+1. **Health:** in **Workspace › Health**, no check under **Prerequisites** is missing. The one for GitHub webhooks passes after the first delivery. Push a commit to a chosen repository to cause one.
+2. **A change:** select **New work**, choose a repository and start a small code change. A VM appears in **Workspace › Virtual machines**, and Paws opens a pull request for the change.
 3. **The VMs:** after the work is finished, its VM goes to sleep and is deleted a few seconds later. Then it is gone from **Issue VMs in use** and from your provider's account.
 
 ## Add Linear later
 
 1. In **Workspace › Plugins**, select **Install** next to Linear, then **Restart Paws**.
 2. Create an OAuth app in Linear and [connect it](setup-without-an-issue-source.md#connect-linear-later) in **Workspace › Integrations**.
-3. In **Settings › Your account › Tracker accounts**, link your own Linear account. Paws starts issues only for people who did.
+3. In **Settings › Connections › Tracker accounts**, link your own Linear account. Paws starts issues only for people who did.
 
 Everyone still signs in with GitHub, and the work that Paws already has stays as it is.

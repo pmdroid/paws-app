@@ -65,7 +65,7 @@ export function createProvider(
     key: {
       label: "OpenRouter API key",
       description:
-        "OpenRouter takes what the work uses from your credits there. Paws uses the key only where paws.yaml names openrouter as the provider.",
+        "OpenRouter takes what the work uses from your credits there. Paws uses the key where paws.yaml names openrouter as the provider.",
       link: { label: "Get an OpenRouter API key", url: "https://openrouter.ai/keys" },
     },
     endpoints: {

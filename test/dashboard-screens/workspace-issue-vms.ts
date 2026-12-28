@@ -132,7 +132,7 @@ const admin = {
     nextCheckAt: null,
   },
 };
-const path = "/workspace/issue-vms";
+const path = "/workspace/virtual-machines";
 const ready = "#issue-vm-settings .ds-setting";
 
 const memberApi = {

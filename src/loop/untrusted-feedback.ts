@@ -86,7 +86,7 @@ export function untrustedFeedbackCommentBody(row: UntrustedFeedback, reason: Rea
   const author = row.authorLogin ? `**${row.authorLogin}**` : "Someone";
   const pull = `${row.repository}#${row.pullNumber}`;
   const why = {
-    unlinked: `isn't a Paws member with a linked GitHub account. A member can link theirs in Settings › Account.`,
+    unlinked: `isn't a Paws member with a linked GitHub account. A member can link theirs in Settings › Connections.`,
     push: `can't push to ${row.repository}.`,
     bot: "is a bot this repository's paws.yaml doesn't follow.",
   }[reason];

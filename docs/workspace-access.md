@@ -55,9 +55,9 @@ If you previously supplied GitHub App credentials through the environment, use t
 
 You can [start work from the dashboard](setup-without-an-issue-source.md#start-the-first-work-item) without a tracker. To delegate issues in Linear, first ask a Paws admin to [connect Linear](setup-without-an-issue-source.md#connect-linear-later) in **Workspace › Integrations**.
 
-1. Sign in to Paws with GitHub and open **Settings › Your account › Tracker accounts**.
+1. Sign in to Paws with GitHub and open **Settings › Connections › Tracker accounts**.
 2. Select **Link** for Linear and authorize your own account. Paws keeps your Linear account ID and discards the sign-in token.
-3. Delegate an issue in Linear. Paws uses the link to find your Paws membership and agent accounts. If you delegated before linking, the session shows a link to **Your account** and no work starts. After linking, delegate again.
+3. Delegate an issue in Linear. Paws uses the link to find your Paws membership and agent accounts. If you delegated before linking, the session shows a link to **Connections** and no work starts. After linking, delegate again.
 
 Select **Unlink** under **Tracker accounts** to remove your link. An admin can disconnect or reconnect the workspace's Linear integration under **Integrations**. These changes leave GitHub sign-in and Paws roles alone.
 
@@ -71,7 +71,7 @@ PAWS_SIGN_IN=local bun run paws
 
 Open `http://127.0.0.1:8787`. Paws creates the workspace and its owner at that first start and remembers the choice, so later starts work without the setting. [Run Paws on your own](standalone.md) covers the whole installation, with issue VMs on the same computer.
 
-An empty Paws opens on **New work**. Paws changes code, so work needs a repository or a [folder on this computer](standalone.md#work-on-a-folder-of-this-computer), and Paws refuses to start without one. You can save a draft right away. To run it, sign in to an agent in **Settings › Agent accounts** and add a machine in **Workspace › Issue VMs**. A VM host can join without a GitHub App or a public address ([private enrollment address](runner-enrollment.md#a-private-enrollment-address)). Doctor shows Linear and GitHub as not connected, and that is not a failure.
+An empty Paws opens on **New work**. Paws changes code, so work needs a repository or a [folder on this computer](standalone.md#work-on-a-folder-of-this-computer), and Paws refuses to start without one. You can save a draft right away. To run it, sign in to an agent in **Settings › Agent accounts** and add a machine in **Workspace › Virtual machines**. A VM host can join without a GitHub App or a public address ([private enrollment address](runner-enrollment.md#a-private-enrollment-address)). Doctor shows Linear and GitHub as not connected, and that is not a failure.
 
 - Only your own browser on this computer can use it, at the address and port that Paws prints or at `localhost` with the same port. The setting can't be combined with `PAWS_PUBLIC_DASHBOARD=1`.
 - For access from another device, list its private network under **Workspace › Runner VMs › Network**, or choose an installed network plugin. Save and restart Paws. Serve HTTPS with `PAWS_HOST=0.0.0.0`, `PAWS_TLS_KEY_PATH`, `PAWS_TLS_CERT_PATH` and a matching `PAWS_PUBLIC_URL` such as `https://paws.wg.internal:8787`. Open that exact address. Every device on an allowed network that reaches the port can use Paws as its owner. Restrict access with your firewall or VPN policy. Plain HTTP works only on this computer.
