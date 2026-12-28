@@ -757,8 +757,10 @@ test.skipIf(!linux)(
     );
     symlinkSync(root, join(codex, "..", ".paws"));
     expect(() => store.writeProvider(RUNNER_ACCOUNT, policy, files, now)).toThrow();
-    expect(() => store.removeProvider(RUNNER_ACCOUNT, provider)).toThrow();
-    expect(existsSync(join(root, "agent-credential.json"))).toBe(false);
+    writeFileSync(join(root, "agent-credential.json"), "outside");
+    store.removeProvider(RUNNER_ACCOUNT, provider);
+    expect(existsSync(join(codex, "..", ".paws"))).toBe(false);
+    expect(readFileSync(join(root, "agent-credential.json"), "utf8")).toBe("outside");
   },
 );
 

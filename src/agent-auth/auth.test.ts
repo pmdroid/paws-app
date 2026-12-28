@@ -357,8 +357,13 @@ test("an outage of the provider keeps the sign-in, and work waits only once its 
   expect(await s.db.run((q) => centralAgentAccountsSteps(q, "workspace", "codex"))).toHaveLength(1);
   expect(await storedBlob(s)).toMatchObject({ version: 1, blob: signedIn.blob });
 
+  s.advance(25 * 3_600_000);
+  await s.auth.tick();
+  expect(await health()).toMatchObject([{ kind: "auth", state: "auth_required" }]);
+  expect(await storedBlob(s)).toMatchObject({ version: 1, blob: signedIn.blob });
+
   s.fake.failRefresh(false);
-  s.advance(retryAt - s.now());
+  s.advance((await state()).retryAt - s.now());
   await s.auth.tick();
   expect(await health()).toEqual([]);
   expect(await state()).toMatchObject({ health: "ok", failures: 0, version: 2 });

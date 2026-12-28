@@ -47,6 +47,8 @@ type State = {
   health?: "ok" | "auth-expired";
   version?: number;
 };
+// Why: Not every provider says clearly that it refuses a sign-in. After a day without access, a person is asked to sign in again.
+const OUTAGE_LIMIT_MS = 24 * 60 * 60_000;
 export function createAgentAuth(options: {
   store: Db;
   secretsDir: string;
@@ -146,7 +148,9 @@ export function createAgentAuth(options: {
     }
     const locked = await claim(row.id, row.value, state);
     if (!locked) return false;
-    const failed = async (health = state.health) => {
+    const failed = async (refused: boolean) => {
+      const ended = now() - (state.expiresAt ?? Infinity) > OUTAGE_LIMIT_MS;
+      const health = refused || ended ? "auth-expired" : state.health;
       const failures = state.failures + 1;
       const retryAt = now() + Math.min(60_000 * 2 ** Math.min(failures - 1, 10), 3_600_000);
       await save(row.id, locked, { ...state, health, failures, retryAt });
@@ -165,7 +169,7 @@ export function createAgentAuth(options: {
       const files = JSON.parse(credential.blob);
       const expiresAt = state.expiresAt!;
       const tokens = await method.refresh({ files, expiresAt });
-      if ("state" in tokens) return await failed("auth-expired");
+      if ("state" in tokens) return await failed(true);
       return await save(
         row.id,
         locked,
@@ -176,7 +180,7 @@ export function createAgentAuth(options: {
       );
     } catch {
       // Why: An outage of the provider says nothing about the sign-in. The next try can still renew it.
-      return await failed();
+      return await failed(false);
     }
   }
   return {

@@ -24,7 +24,7 @@ async function fixture(
     unit?: string;
     resume?: boolean;
     gitError?: string;
-    plugin?: boolean | "network" | "outage";
+    plugin?: boolean | "network" | "outage" | "provider";
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-failure-"));
@@ -130,6 +130,10 @@ async function fixture(
         if (outages-- > 0)
           throw new Error(SIGN_IN_RETRY, { cause: new RunnerRequestError(503, "POST", "/v1", 1) });
         if (options.plugin === "outage") return;
+        if (options.plugin === "provider")
+          throw new Error(SIGN_IN_RETRY, {
+            cause: new RunnerRequestError(503, "POST", "/v1", 1, SIGN_IN_RETRY),
+          });
         if (options.plugin === "network") throw new Error("private network details");
         if (options.plugin) throw new Error("Agent sign-in unavailable. Sign in again.");
       },
@@ -231,6 +235,18 @@ test("a launch that can't reach Paws for its sign-in waits and starts later", as
     expect(f.starts).toHaveLength(1);
     expect(f.results).toEqual([]);
     expect(f.errors).toEqual([SIGN_IN_RETRY, SIGN_IN_RETRY]);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a provider that can't renew the sign-in now ends the command, so its VM isn't held", async () => {
+  const f = await fixture({ plugin: "provider" });
+  try {
+    await until(() => f.results.length > 0);
+    expect(f.results[0]!.errorMessage).toContain(SIGN_IN_RETRY);
+    expect(f.results[0]!.authRequired).not.toBe(true);
+    expect(f.starts).toEqual([]);
   } finally {
     await f.cleanup();
   }

@@ -17,7 +17,7 @@ import { groupPluginChecks, runningPlugins } from "../src/doctor";
 import { checkRunnerCommand, RunnerCommandSchema } from "../src/runner-protocol";
 import { createRunnerWork, createRunnerWorkHttp, providerProgramPin } from "../src/runner-work";
 import { installPackagedPlugin } from "./packaged-plugin";
-import { bindFixtureAccounts, seed } from "./pglite-fixtures";
+import { bindFixtureAccounts, seed, shareIssueVmRunners } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { ownAgents } from "./plugin-sources";
 import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
@@ -44,6 +44,7 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
     ]),
   );
   await bindFixtureAccounts(store.db, runnerId);
+  await shareIssueVmRunners(store.db);
   for (const agent of AGENTS) await installPackagedPlugin(store.db, agent);
   await queue("one");
   const { run } = await beginImplementRun(store.db, "one", NOW);

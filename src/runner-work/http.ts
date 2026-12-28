@@ -5,8 +5,10 @@ import { readSkillBundle } from "../skills";
 import { z } from "zod";
 import {
   CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
+  ProviderRefreshUnavailable,
   ProviderSignInRefused,
   SIGN_IN_REFUSED,
+  SIGN_IN_RETRY,
   RunnerAccountCapabilitySchema,
   RunnerCredentialRefreshRequestSchema,
   RunnerHostStatusSchema,
@@ -185,6 +187,8 @@ export function createRunnerWorkHttp(
       journalCaught(error, "http.createRunnerWorkHttp.json", null);
       if (error instanceof ProviderSignInRefused)
         return jsonResponse({ error: SIGN_IN_REFUSED }, 409);
+      if (error instanceof ProviderRefreshUnavailable)
+        return jsonResponse({ error: SIGN_IN_RETRY }, 503);
       const status = runnerFailureStatus(error);
       if (status === 409)
         return jsonResponse({ error: "Runner work is fenced.", code: "fenced" }, 409);

@@ -1727,8 +1727,10 @@ export async function openRunnerRuntime(options: {
       return;
     }
     await options.daemon.prepareCredentials(command.id).catch((error: unknown) => {
-      if (error instanceof Error && isTemporaryFailure(error.cause))
-        throw new RemoteFailure(SIGN_IN_RETRY, { cause: error.cause });
+      const cause = error instanceof Error ? error.cause : undefined;
+      // Why: Paws answers with this reason when the provider can't renew the sign-in now. Paws tries the work again later, so the turn doesn't hold its VM until then.
+      const provider = cause instanceof RunnerRequestError && cause.reason === SIGN_IN_RETRY;
+      if (!provider && isTemporaryFailure(cause)) throw new RemoteFailure(SIGN_IN_RETRY, { cause });
       // Security: An error from a plugin's sign-in can hold the sign-in itself.
       throw new Error(
         signInFailure(error),

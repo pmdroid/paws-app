@@ -26,6 +26,7 @@ import { writeAgentCredentialSteps } from "../src/credentials";
 import { createRunnerWork, createRunnerWorkHttp } from "../src/runner-work";
 import {
   RunnerCommandSchema,
+  SIGN_IN_RETRY,
   providerAccess,
   providerAccessFiles,
   runnerCommandEnvelope,
@@ -450,7 +451,7 @@ test("provider commands require a dedicated current binding, frozen profile and 
       );
       return [response!.status, await response!.json()];
     };
-    expect(await refreshHttp()).toEqual([503, { error: "Paws is busy. Retry the request." }]);
+    expect(await refreshHttp()).toEqual([503, { error: SIGN_IN_RETRY }]);
     refused = true;
     expect(await refreshHttp()).toEqual([
       409,
