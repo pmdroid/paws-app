@@ -286,7 +286,7 @@ function movedToDisk(home: string, folder: string): boolean {
 export function writeReturnedCredentials(
   home: string,
   executionId: string,
-  sealed: string,
+  files: string,
   verify = false,
 ) {
   const folder = join(home, RETURNED);
@@ -297,7 +297,7 @@ export function writeReturnedCredentials(
     (entry) => {
       const temporary = `${entry}.${randomUUID()}.tmp`;
       try {
-        writeFileSync(temporary, sealed, { mode: 0o640, flag: "wx" });
+        writeFileSync(temporary, files, { mode: 0o640, flag: "wx" });
         renameSync(temporary, entry);
       } finally {
         rmSync(temporary, { force: true });
@@ -305,7 +305,7 @@ export function writeReturnedCredentials(
     },
     false,
   );
-  if (verify && readCredentialFile(target, RETURN_LIMIT)?.toString() !== sealed)
+  if (verify && readCredentialFile(target, RETURN_LIMIT)?.toString() !== files)
     throw new RunnerAccountHomeError("Unverified sign-in return");
 }
 

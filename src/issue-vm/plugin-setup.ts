@@ -23,7 +23,6 @@ export type VmPluginHostOptions = Pick<VmPluginSetupHost, "publicUrl" | "serverC
   store: Db;
   home: string;
   source: Readonly<Record<string, string | undefined>>;
-  runnerAddress: VmPluginSetupHost["runner"]["address"];
   runnerVersion: string | null;
   vmId(provider: string, name: string): Promise<string | null>;
 };
@@ -43,7 +42,7 @@ export function* vmSetupCurrentSteps(q: Q, { definition, setup }: VmProviderPlug
 }
 
 function setupHost(provider: string, options: VmPluginHostOptions): VmPluginSetupHost {
-  const { store, home, source, runnerAddress, runnerVersion } = options;
+  const { store, home, source, runnerVersion } = options;
   const variable = `PAWS_${provider.toUpperCase().replaceAll("-", "_")}_ISSUE_VM`;
   return {
     operatorProfile: source[variable],
@@ -51,7 +50,6 @@ function setupHost(provider: string, options: VmPluginHostOptions): VmPluginSetu
     publicUrl: options.publicUrl,
     serverCa: options.serverCa,
     runner: {
-      address: runnerAddress && { url: runnerAddress.url, port: runnerAddress.port },
       accepts: (version) => runnerReleaseAtLeast(version, MINIMUM_RUNNER_VERSION),
       latest: async () => runnerVersion ?? (await latestRunnerRelease()),
       sha256: (version, architecture) => runnerPackageSha256(version, architecture),

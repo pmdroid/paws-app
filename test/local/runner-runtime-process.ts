@@ -17,7 +17,7 @@ import {
 } from "../../src/db";
 import { openDatabase } from "../../src/runner-journal";
 import { createLocalRunnerTranscriptObjects } from "../../src/runner-transcripts";
-import { initializeRunnerCoordinator, openRunnerCoordinator } from "../../src/runner-coordinator";
+import { openRunnerCoordinator } from "../../src/runner-coordinator";
 import { RunnerRequestError, openRunnerDaemon } from "../../src/runner-daemon";
 import {
   executionAccount,
@@ -49,7 +49,7 @@ const pgliteDir = join(server, "pglite");
 const inputPath = ".paws-linear-inputs/private [a]*!.bin";
 const inputBytes = Buffer.from([0, 255, 40, 20]);
 const fullPrompt = "Restored native context 日本語 " + "x".repeat(1_048_576) + " context-tail";
-type Fixture = { browserPort: number; runnerPort: number; commands: WorkCommand[]; base: string };
+type Fixture = { runnerPort: number; commands: WorkCommand[]; base: string };
 const configuration = () => JSON.parse(readFileSync(join(root, "fixture.json"), "utf8")) as Fixture;
 const tls = () => ({
   key: readFileSync(join(server, "server.key"), "utf8"),
@@ -57,8 +57,7 @@ const tls = () => ({
 });
 const daemonOptions = (config: Fixture) => ({
   root: join(root, "daemon"),
-  controlPlaneUrl: `https://127.0.0.1:${config.browserPort}`,
-  runnerApiUrl: `https://127.0.0.1:${config.runnerPort}`,
+  controlPlaneUrl: `https://127.0.0.1:${config.runnerPort}`,
   serverCa: readFileSync(join(root, "server.pem"), "utf8"),
   allowedRepositories: ["fixture/repository"],
   accountBindings: () =>
@@ -109,7 +108,6 @@ if (mode === "prepare") {
   git(["clone", "--bare", "origin", "host/origin.git"]);
   for (const allowed of ["allowFilter", "allowAnySHA1InWant"])
     git(["--git-dir", "host/origin.git", "config", `uploadpack.${allowed}`, "true"]);
-  await initializeRunnerCoordinator(join(server, "identity"));
   const certificate = Bun.spawnSync(
     [
       "/usr/bin/openssl",
@@ -166,22 +164,16 @@ if (mode === "prepare") {
     eventKey: Buffer.alloc(32, 7),
     db,
     root: join(server, "identity"),
-    tls: tls(),
-    hostname: "127.0.0.1",
-    port: 0,
+    enrollment: {
+      url: "https://localhost",
+      listener: { tls: tls(), hostname: "127.0.0.1", port: 0 },
+    },
     repositoryAccess: {},
     transcripts,
     onError: () => {},
   });
-  const browser = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    tls: tls(),
-    fetch: (request) => coordinator.hostEnrollment(request),
-  });
   const config: Fixture = {
-    browserPort: browser.port!,
-    runnerPort: coordinator.port,
+    runnerPort: coordinator.enrollmentPort!,
     commands: [],
     base,
   };
@@ -253,7 +245,6 @@ if (mode === "prepare") {
     writeFileSync(join(root, "fixture.json"), JSON.stringify(config));
   } finally {
     daemon.close();
-    await browser.stop(true);
     await coordinator.stop();
     await close();
   }
@@ -265,9 +256,10 @@ if (mode === "prepare") {
     eventKey: Buffer.alloc(32, 7),
     db,
     root: join(server, "identity"),
-    tls: tls(),
-    hostname: "127.0.0.1",
-    port: config.runnerPort,
+    enrollment: {
+      url: "https://localhost",
+      listener: { tls: tls(), hostname: "127.0.0.1", port: config.runnerPort },
+    },
     repositoryAccess: { source: repositorySourceFor(host.access) },
     runBundles: localRunBundles(join(server, "bundles")),
     transcripts,

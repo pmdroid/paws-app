@@ -1,10 +1,9 @@
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
   RunnerCommandSchema,
-  signRunnerCommand,
-  verifyRunnerCommand,
+  runnerCommandEnvelope,
+  checkRunnerCommand,
   type RunnerCommand,
   RunnerPromptContextSchema,
   RUNNER_PROMPT_CONTEXT_MAX_BYTES,
@@ -64,8 +63,7 @@ test("context descriptor is bounded independently and only permitted on signed r
   ).toBe(false);
 });
 
-test("prompt context digest is part of the signed command authority", () => {
-  const keys = generateKeyPairSync("ed25519");
+test("the prompt context digest reaches the runner with the command", () => {
   const command: RunnerCommand = {
     ...common,
     type: "run",
@@ -77,26 +75,18 @@ test("prompt context digest is part of the signed command authority", () => {
     prompt: "Read full context",
     promptContext: context,
   };
-  const envelope = signRunnerCommand({ keyId: "key", privateKey: keys.privateKey, command });
+  const envelope = runnerCommandEnvelope(command);
   const verifier = {
-    trustedKeys: new Map([["key", keys.publicKey]]),
     runnerId: "runner",
     workspaceId: "workspace",
     now: 2,
     allowedRepositories: ["fixture/repo"],
     claimCommand: () => true,
   };
-  expect(verifyRunnerCommand(envelope, verifier).ok).toBe(true);
-  const changed = { ...command, promptContext: { ...context, sha256: "b".repeat(64) } };
-  expect(
-    verifyRunnerCommand(
-      { ...envelope, payload: Buffer.from(JSON.stringify(changed)).toString("base64url") },
-      verifier,
-    ),
-  ).toEqual({ ok: false, reason: "invalid_signature" });
+  expect(checkRunnerCommand(envelope, verifier)).toEqual({ ok: true, command });
 });
 
-test("large restored prompts transfer exactly over mTLS and remain fenced after process reopen", () => {
+test("large restored prompts transfer exactly over HTTPS and remain fenced after process reopen", () => {
   const proof = JSON.parse(
     execFileSync(process.execPath, ["--no-env-file", "test/local/runner-prompt-context.ts"], {
       encoding: "utf8",

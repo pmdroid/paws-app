@@ -7,19 +7,11 @@ import {
   runnerAccountAgentUnsupported,
   runnerCommandAccount,
 } from "./accounts";
-import { sign, verify, type KeyObject } from "node:crypto";
-import type { RunnerAgentCredential } from "./agent-credentials";
-import {
-  RunnerCommandSchema,
-  SignedRunnerCommandSchema,
-  type RunnerCommand,
-  type SignedRunnerCommand,
-} from "./commands";
+import { canonicalJson, RunnerCommandEnvelopeSchema } from "./command-envelope";
+import { RunnerCommandSchema, type RunnerCommand } from "./commands";
 
 export type RunnerCommandRejection =
   | "invalid_envelope"
-  | "untrusted_key"
-  | "invalid_signature"
   | "invalid_payload"
   | "unsupported_closeout_checks"
   | "unknown_agent"
@@ -38,7 +30,6 @@ export type RunnerCommandVerification =
   | { ok: false; reason: RunnerCommandRejection; repository?: string };
 
 export type RunnerCommandVerifier = {
-  trustedKeys: ReadonlyMap<string, KeyObject>;
   runnerId: string;
   workspaceId: string;
   now: number;
@@ -49,75 +40,14 @@ export type RunnerCommandVerifier = {
   claimCommand: (id: string, expiresAt: number) => boolean;
 };
 
-export function signRunnerCommand(input: {
-  keyId: string;
-  privateKey: KeyObject;
-  command: RunnerCommand;
-}): SignedRunnerCommand {
-  return signPayload(input.keyId, input.privateKey, RunnerCommandSchema.parse(input.command));
-}
-
-export function openSignedPayload(
-  envelope: unknown,
-  trustedKeys: ReadonlyMap<string, KeyObject>,
-):
-  | { ok: true; bytes: Buffer; payload: unknown; credential?: RunnerAgentCredential }
-  | {
-      ok: false;
-      reason: "invalid_envelope" | "untrusted_key" | "invalid_signature" | "invalid_payload";
-    } {
-  const parsed = SignedRunnerCommandSchema.safeParse(envelope);
-  if (!parsed.success) return { ok: false, reason: "invalid_envelope" };
-  const input = parsed.data;
-  const key = trustedKeys.get(input.keyId);
-  if (!key || key.type !== "public" || key.asymmetricKeyType !== "ed25519") {
-    return { ok: false, reason: "untrusted_key" };
-  }
-  const bytes = Buffer.from(input.payload, "base64url");
-  const signature = Buffer.from(input.signature, "base64url");
-  if (
-    bytes.toString("base64url") !== input.payload ||
-    signature.toString("base64url") !== input.signature ||
-    signature.length !== 64
-  )
-    return { ok: false, reason: "invalid_envelope" };
-  if (!verify(null, bytes, key, signature)) return { ok: false, reason: "invalid_signature" };
-  try {
-    return {
-      ok: true,
-      bytes,
-      payload: JSON.parse(bytes.toString("utf8")),
-      ...(input.credential ? { credential: input.credential } : {}),
-    };
-  } catch (caughtError1) {
-    journalCaught(caughtError1, "signature.openSignedPayload.parse", null);
-    return { ok: false, reason: "invalid_payload" };
-  }
-}
-
-export function signPayload(
-  keyId: string,
-  privateKey: KeyObject,
-  command: unknown,
-): SignedRunnerCommand {
-  if (privateKey.type !== "private" || privateKey.asymmetricKeyType !== "ed25519") {
-    throw new Error("Runner command signing requires an Ed25519 private key");
-  }
-  const bytes = Buffer.from(canonicalJson(command), "utf8");
-  return SignedRunnerCommandSchema.parse({
-    keyId,
-    payload: bytes.toString("base64url"),
-    signature: sign(null, bytes, privateKey).toString("base64url"),
-  });
-}
-
-export function verifyRunnerCommand(
-  envelope: unknown,
+/* Security: The answer of Paws arrives over TLS. These checks refuse a command that isn't for this runner, is too old, or came before. */
+export function checkRunnerCommand(
+  input: unknown,
   context: RunnerCommandVerifier,
 ): RunnerCommandVerification {
-  const opened = openSignedPayload(envelope, context.trustedKeys);
-  if (!opened.ok) return opened;
-  const { bytes, payload } = opened;
+  const envelope = RunnerCommandEnvelopeSchema.safeParse(input);
+  if (!envelope.success) return { ok: false, reason: "invalid_envelope" };
+  const { payload, credential } = envelope.data;
   const result = RunnerCommandSchema.safeParse(payload);
   if (!result.success) {
     const unsupportedCloseoutChecks = result.error.issues.some(
@@ -129,7 +59,7 @@ export function verifyRunnerCommand(
     };
   }
   const command = result.data;
-  if (!Buffer.from(canonicalJson(command), "utf8").equals(bytes)) {
+  if (canonicalJson(command) !== canonicalJson(payload)) {
     return { ok: false, reason: "noncanonical_payload" };
   }
   if (command.runnerId !== context.runnerId || command.workspaceId !== context.workspaceId) {
@@ -180,7 +110,7 @@ export function verifyRunnerCommand(
       !command.provider ||
       !command.account ||
       !context.providerBindings ||
-      (opened.credential && !opened.credential.sealed)
+      (credential && !credential.files)
     )
       return { ok: false, reason: "unknown_agent" };
     const held = context.providerBindings.find((b) => b.bindingId === command.account?.bindingId);
@@ -189,18 +119,18 @@ export function verifyRunnerCommand(
     if (
       (held && (held.agent !== agent || !sameProvider(held.provider, external))) ||
       (command.provider.runnerIntegrationId === "plugin"
-        ? (external && !opened.credential?.sealed) || !installed(program)
+        ? (external && !credential?.files) || !installed(program)
         : !held || program)
     )
       return { ok: false, reason: "unknown_agent" };
   }
   const named = runnerCommandAccount(command);
-  if (named?.account.route && (!opened.credential?.sealed || !opened.credential.version))
+  if (named?.account.route && (!credential?.files || !credential.version))
     return { ok: false, reason: "account_unavailable" };
   if (
     named &&
     (runnerAccountAgentUnsupported(named.agent) ||
-      (!opened.credential?.sealed && !context.accountBindings?.has(named.account.bindingId)))
+      (!credential?.files && !context.accountBindings?.has(named.account.bindingId)))
   )
     return { ok: false, reason: "account_unavailable" };
   try {
@@ -208,20 +138,8 @@ export function verifyRunnerCommand(
       return { ok: false, reason: "replayed" };
     }
   } catch (caughtError2) {
-    journalCaught(caughtError2, "signature.verifyRunnerCommand.claimCommand", null);
+    journalCaught(caughtError2, "command-checks.checkRunnerCommand.claimCommand", null);
     return { ok: false, reason: "replay_unavailable" };
   }
   return { ok: true, command };
-}
-
-export function canonicalJson(value: unknown): string {
-  return JSON.stringify(value, (_key, entry: unknown) => {
-    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return entry;
-    const object = entry as Record<string, unknown>;
-    return Object.fromEntries(
-      Object.keys(object)
-        .sort()
-        .map((key) => [key, object[key]]),
-    );
-  });
 }

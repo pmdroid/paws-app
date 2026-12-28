@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { cpSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
@@ -95,8 +94,6 @@ test("binding a signed-in Claude account lets the model refresh probe it and kee
 
   const work = createRunnerWork({
     store: db,
-    keyId: "policy",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });

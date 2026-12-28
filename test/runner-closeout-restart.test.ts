@@ -55,7 +55,6 @@ import {
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { seedCandidate } from "./helpers";
-import { createFakeRunnerAuthority, fakeRunnerCsr } from "./runner-authority-fixture";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { offerFixtureModels, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -144,10 +143,9 @@ async function fixture(
   );
   const control = createRunnerControl({
     store: db,
-    authority: createFakeRunnerAuthority(),
     disconnect() {},
   });
-  const enrollment = { name: "fixture", csr: fakeRunnerCsr("client") };
+  const enrollment = { name: "fixture" };
   const { runnerId } = await control.enroll({
     ...enrollment,
     token: (
@@ -198,13 +196,10 @@ async function fixture(
   }
   const { item, run } = await addItem("item");
 
-  const keys = generateKeyPairSync("ed25519");
   await boundPlacementAccounts(db);
   async function open() {
     const work = createRunnerWork({
       store: db,
-      keyId: "fixture",
-      privateKey: keys.privateKey,
       eventKey: Buffer.alloc(32, 7),
     });
     boundHeartbeat(db, work);
@@ -246,9 +241,7 @@ async function fixture(
         const { work } = services;
         await work.heartbeat(runnerId, capacity);
         for (const envelope of await work.commands(runnerId)) {
-          const command = JSON.parse(
-            Buffer.from(envelope.payload, "base64url").toString(),
-          ) as RunnerCommand;
+          const command = envelope.payload as RunnerCommand;
           if (handled.has(command.id)) continue;
           handled.add(command.id);
           await work.acknowledge(runnerId, command.id);

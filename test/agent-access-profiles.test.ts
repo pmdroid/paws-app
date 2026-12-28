@@ -16,7 +16,6 @@ import { publishRunnerJob, runnerAgentCredentials } from "../src/runner-executio
 import { RunnerCommandSchema, RunnerPluginAgentTargetSchema } from "../src/runner-protocol";
 import { executeRunnerCommand, runRunnerWorker } from "../src/runner-worker";
 import { installPackage, launchOf, packaged, withReview } from "./agent-package";
-import { serverIdentity } from "./local/runner-daemon";
 import { RUNNER_ACCOUNT } from "./runner-account-home";
 import { waitFor } from "./wait-for";
 
@@ -197,11 +196,10 @@ async function turn(
     prompt: "Implement the issue",
   });
   if (command.type !== "run" && command.type !== "review") throw new Error("Expected agent work");
-  const credentials = { certificate: (await serverIdentity(join(root, "keys"))).cert };
   const job = {
     executionId: EXECUTION,
     command,
-    ...(options.signedIn === false ? {} : { credentials }),
+    ...(options.signedIn === false ? {} : { returnsSignIn: true as const }),
   };
   const shared = { home, workRoot: join(root, "work"), skills };
   let run;

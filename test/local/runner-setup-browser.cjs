@@ -45,13 +45,12 @@ assert.equal(new URL(origin).hostname, "127.0.0.1");
       assert.equal(
         await page
           .getByText(
-            "Set PAWS_RUNNER_HOST to the address runners connect to, and PAWS_RUNNER_PORT (usually 8788), in the Paws service environment, then restart Paws.",
+            "Give this Paws an HTTPS address with PAWS_PUBLIC_URL, or one for runners alone with PAWS_RUNNER_ENROLLMENT_HOST and PAWS_RUNNER_ENROLLMENT_URL, in the Paws service environment, then restart Paws.",
             { exact: true },
           )
           .count(),
         1,
       );
-      assert.equal(await page.getByText("runner-authority init").count(), 0);
       assert.equal(
         await page
           .getByRole("link", { name: "Open the workspace setup guide" })

@@ -98,15 +98,14 @@ async function drive(root: string) {
   const env = machineEnv(root, await homeWithClaude(root), process.env.PATH!);
   const ca = createRunnerCaFixture(join(root, "provider-ca"), "DNS:paws.test");
   const server = ca.issue("server");
-  const ports = [env.PAWS_RUNNER_PORT, env.PAWS_RUNNER_ENROLLMENT_PORT];
+  const ports = [env.PAWS_RUNNER_ENROLLMENT_PORT];
   const app = await openPaws({
     ...env,
     PAWS_ROLE: "web",
-    PAWS_RUNNER_TLS_KEY_PATH: server.keyPath,
-    PAWS_RUNNER_TLS_CERT_PATH: server.certPath,
+    PAWS_TLS_KEY_PATH: server.keyPath,
+    PAWS_TLS_CERT_PATH: server.certPath,
     PAWS_RUNNER_CA_PATH: ca.caPath,
-    PAWS_RUNNER_URL: "https://paws.test:" + ports[0],
-    PAWS_RUNNER_ENROLLMENT_URL: "https://paws.test:" + ports[1],
+    PAWS_RUNNER_ENROLLMENT_URL: "https://paws.test:" + ports[0],
   });
   const store = app.paws.store;
   const drivers = { host: createHostIssueVmDriver({ store }) };

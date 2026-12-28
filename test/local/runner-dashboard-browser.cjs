@@ -5,7 +5,6 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const https = require("node:https");
-const crypto = require("node:crypto");
 const assert = require("node:assert/strict");
 
 (async () => {
@@ -52,7 +51,7 @@ const assert = require("node:assert/strict");
     });
   const manifest = await read((value) => value.origin);
   const ca = fs.readFileSync(manifest.certPath);
-  async function exchange(port, url, body, peer) {
+  async function exchange(url, body, runnerToken) {
     return new Promise((resolve, reject) => {
       const bytes = body === undefined ? undefined : JSON.stringify(body);
       const request = https.request(
@@ -63,11 +62,13 @@ const assert = require("node:assert/strict");
           ca,
           rejectUnauthorized: true,
           minVersion: "TLSv1.3",
-          ...peer,
           method: bytes ? "POST" : "GET",
-          headers: bytes
-            ? { "content-type": "application/json", "content-length": Buffer.byteLength(bytes) }
-            : {},
+          headers: {
+            ...(bytes
+              ? { "content-type": "application/json", "content-length": Buffer.byteLength(bytes) }
+              : {}),
+            ...(runnerToken ? { [manifest.runnerTokenHeader]: runnerToken } : {}),
+          },
         },
         (response) => {
           let value = "";
@@ -159,10 +160,10 @@ const assert = require("node:assert/strict");
     assert.equal(value.status(), 200);
     return value.json();
   }
-  let peer;
+  let runnerToken;
   try {
-    assert.equal((await exchange(port, "/api/runners")).status, 401);
-    await assert.rejects(exchange(manifest.runnerPort, "/v1/commands"));
+    assert.equal((await exchange("/api/runners")).status, 401);
+    assert.equal((await exchange("/v1/commands")).status, 403);
     const owner = await pageFor("owner");
     await owner.getByText("No runners are enrolled.", { exact: false }).waitFor();
     assert.deepEqual(await owner.locator("#side .nav").allTextContents(), [
@@ -177,15 +178,14 @@ const assert = require("node:assert/strict");
     await owner.getByRole("dialog", { name: "Add a runner" }).waitFor();
     await owner.getByRole("textbox", { name: "Runner name" }).fill("Linux proof host");
     const enrollment = await submit(owner, "Create command", "/enrollments");
-    const claimed = await exchange(port, "/api/runner-enrollments", {
+    const claimed = await exchange("/api/runner-enrollments", {
       token: enrollment.token,
       name: enrollment.name,
-      csr: manifest.client.csr,
     });
     assert.equal(claimed.status, 200);
     await owner.getByRole("button", { name: "Close", exact: true }).click();
     await owner.getByRole("button", { name: "Refresh runners" }).click();
-    peer = { cert: claimed.body.certificate, key: manifest.client.key };
+    runnerToken = claimed.body.runnerToken;
     const runnerId = claimed.body.runnerId,
       healthPath = `/api/runners/${runnerId}/health`;
     observe("a workspace member enrolls the actual HTTPS host with a single-use token", {
@@ -207,24 +207,14 @@ const assert = require("node:assert/strict");
     await owner.getByLabel("Model, optional").fill("draft-model");
     await owner.getByLabel("Effort, optional").fill("draft-effort");
     const probe = await submit(owner, "Check connection", "/health");
-    const commands = await exchange(manifest.runnerPort, "/v1/commands", undefined, peer);
-    const envelope = commands.body.commands.find(
-      (entry) => JSON.parse(Buffer.from(entry.payload, "base64url")).id === probe.commandId,
-    );
+    const commands = await exchange("/v1/commands", undefined, runnerToken);
+    const envelope = commands.body.commands.find((entry) => entry.payload.id === probe.commandId);
     assert(envelope);
-    assert.deepEqual(JSON.parse(Buffer.from(envelope.payload, "base64url")).profile, {
+    assert.deepEqual(envelope.payload.profile, {
       agent: "codex",
       model: "draft-model",
       effort: "draft-effort",
     });
-    assert(
-      crypto.verify(
-        null,
-        Buffer.from(envelope.payload, "base64url"),
-        crypto.createPublicKey(claimed.body.signingKeys[0].publicKeyPem),
-        Buffer.from(envelope.signature, "base64url"),
-      ),
-    );
     const result = {
       executionId: manifest.executionIds[0],
       commandId: probe.commandId,
@@ -236,14 +226,13 @@ const assert = require("node:assert/strict");
       agentExited: true,
       models: [{ id: "scripted-model", name: "Scripted model" }],
     };
-    assert.equal((await exchange(manifest.runnerPort, "/v1/health", result, peer)).status, 200);
+    assert.equal((await exchange("/v1/health", result, runnerToken)).status, 200);
     await owner.getByRole("button", { name: "Refresh runners" }).click();
     await owner.getByText("Connection complete", { exact: true }).waitFor();
     const login = await submit(owner, "Check sign-in", "/health");
     assert.equal(
       (
         await exchange(
-          manifest.runnerPort,
           "/v1/health",
           {
             ...result,
@@ -251,14 +240,14 @@ const assert = require("node:assert/strict");
             executionId: manifest.executionIds[1],
             login: { agent: "codex", authenticated: true, method: "subscription" },
           },
-          peer,
+          runnerToken,
         )
       ).status,
       200,
     );
     await owner.getByRole("button", { name: "Refresh runners" }).click();
     await owner.getByText("Signed in via subscription", { exact: true }).waitFor();
-    observe("health controls issue signed commands and show actual persisted mTLS receipts", {
+    observe("health controls issue commands and show actual persisted receipts", {
       retainedProfile: { agent: "codex", model: "draft-model", effort: "draft-effort" },
       probe: probe.commandId,
       login: login.commandId,
@@ -343,15 +332,9 @@ const assert = require("node:assert/strict");
     await originalRow.getByText("Revoke access", { exact: true }).click();
     await submit(owner, "Revoke runner", "/status", originalRow);
     await owner.locator(".runner-list .tag").filter({ hasText: "revoked" }).waitFor();
-    let rejection;
-    try {
-      rejection = (await exchange(manifest.runnerPort, "/v1/commands", undefined, peer)).status;
-    } catch (failure) {
-      assert.equal(failure.code, "ECONNRESET");
-      rejection = failure.code;
-    }
-    assert([403, "ECONNRESET"].includes(rejection));
-    observe("network errors can be retried and revocation denies the former mTLS identity", {
+    const rejection = (await exchange("/v1/commands", undefined, runnerToken)).status;
+    assert.equal(rejection, 403);
+    observe("network errors can be retried and revocation denies the former token", {
       revoked: true,
       rejection,
       healthyControl: 200,

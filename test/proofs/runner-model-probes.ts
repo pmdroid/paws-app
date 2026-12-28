@@ -1,4 +1,3 @@
-import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { FakeClock, setJournalSink } from "../../src/core";
 import {
@@ -26,8 +25,6 @@ export default {
     const work = createRunnerWork({
       store: db,
       now,
-      keyId: "proof",
-      privateKey: generateKeyPairSync("ed25519").privateKey,
       eventKey: Buffer.alloc(32),
       onFirstHeartbeat: (runnerId) => models.refresh(runnerId),
     });

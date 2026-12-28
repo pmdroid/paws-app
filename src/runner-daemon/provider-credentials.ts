@@ -2,8 +2,6 @@ import {
   PLUGIN_SIGN_IN,
   PLUGIN_RETRY,
   accessCredentialExpiry,
-  agentCredentialContext,
-  openForRunner,
   RunnerCredentialRefreshReplySchema,
   RUNNER_CREDENTIAL_REFRESH_MS,
   type RunnerAgentCredential,
@@ -14,7 +12,6 @@ import { RunnerRequestError, RunnerTransportError } from "./transport";
 
 export function providerCredentials(
   files: RunnerAgentCredentialStore | undefined,
-  key: () => string,
   now: () => number,
   fetch: (input: {
     commandId: string;
@@ -56,7 +53,7 @@ export function providerCredentials(
     const { accountId, bindingId } = account;
     const install = (reply: RunnerAgentCredential) => {
       if (
-        !reply.sealed ||
+        !reply.files ||
         held.get(id) !== entry ||
         [...held.values()].some(
           (other) =>
@@ -64,9 +61,7 @@ export function providerCredentials(
         )
       )
         throw Error();
-      const received = JSON.parse(
-        openForRunner(key(), reply.sealed, agentCredentialContext(id, accountId, reply.version)),
-      );
+      const received = reply.files;
       const expiry = accessCredentialExpiry(received);
       files.writeProvider!(
         account,
@@ -80,7 +75,7 @@ export function providerCredentials(
     const refresh = async () => {
       const initial = deliveries.get(id);
       deliveries.delete(id);
-      if (initial?.sealed) {
+      if (initial?.files) {
         try {
           install(initial);
           return;

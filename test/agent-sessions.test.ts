@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { S3Client } from "bun";
-import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
   mkdirSync,
@@ -39,7 +39,6 @@ import {
   type SessionRestoreInput,
 } from "../src/runner-backend/session-restore";
 import { createRunnerControl } from "../src/runner-control";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerWork, RunnerWorkFencedError, type RunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
@@ -51,7 +50,7 @@ import { repositoryBinding } from "./repository-binding";
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
 
-async function fixture(root: string) {
+async function fixture() {
   const { db, close } = await tempStore();
   const now = Date.now();
   const userId = await putWorkspaceUser(db, {
@@ -76,11 +75,8 @@ async function fixture(root: string) {
       teamId: "team",
     }),
   );
-  const authorityRoot = join(root, "issuer");
-  const authority = await initializeRunnerAuthority(authorityRoot);
   const control = createRunnerControl({
     store: db,
-    authority,
     disconnect() {},
   });
   const principal = {
@@ -91,8 +87,7 @@ async function fixture(root: string) {
     teamIds: [],
   };
   async function enroll(name: string) {
-    const client = await createRunnerKey(join(root, name));
-    const pending = { name, csr: client.csr };
+    const pending = { name };
     const { runnerId } = await control.enroll({
       ...pending,
       token: (await control.createEnrollment(principal, pending)).token,
@@ -104,8 +99,6 @@ async function fixture(root: string) {
   }
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
   });
   async function startRun(name: string) {
@@ -204,7 +197,7 @@ describe("agent session snapshots", () => {
   let db: Db;
   beforeEach(async () => {
     root = tempHome();
-    f = await fixture(root);
+    f = await fixture();
     ({ work, db } = f);
     objects = createFakeAgentSessionObjects();
     key = randomBytes(32);
@@ -818,7 +811,7 @@ describe("agent session storage in S3", () => {
   });
 
   test("a snapshot sealed through S3 stores only ciphertext there and reads back", async () => {
-    const f = await fixture(root);
+    const f = await fixture();
     try {
       const objects = s3();
       const sessions = createAgentSessions({

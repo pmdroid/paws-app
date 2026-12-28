@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +14,7 @@ import {
 } from "../src/db";
 import { startInstalledPlugins, takeOwnAgents } from "../src/plugin-packages";
 import { groupPluginChecks, runningPlugins } from "../src/doctor";
-import { commandAgentPackage, verifyRunnerCommand } from "../src/runner-protocol";
+import { commandAgentPackage, checkRunnerCommand } from "../src/runner-protocol";
 import { createRunnerWork, createRunnerWorkHttp, providerProgramPin } from "../src/runner-work";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { bindFixtureAccounts, seed } from "./pglite-fixtures";
@@ -36,7 +35,6 @@ test("an installed Claude, Codex or OpenCode plugin starts the copy its runner c
   cleanups.push(store.close);
   const folder = mkdtempSync(join(tmpdir(), "own-agents-"));
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }));
-  const keys = generateKeyPairSync("ed25519");
   const { workspace, pair, queue } = await workspaceWithRunners(store.db);
   const runnerId = await pair("box", 4, null);
   await seed(store.db, (q) =>
@@ -80,8 +78,6 @@ test("an installed Claude, Codex or OpenCode plugin starts the copy its runner c
     );
     const work = createRunnerWork({
       store: db,
-      keyId: "key",
-      privateKey: keys.privateKey,
       eventKey: Buffer.alloc(32, 7),
       now: () => clock,
       // Why: Even the packages as they were started, with their programs, must not reach a runner.
@@ -131,8 +127,7 @@ test("an installed Claude, Codex or OpenCode plugin starts the copy its runner c
       const sent = await work.commands(runnerId, { providerLaunch: true, pluginPrograms: true });
       const mine = sent
         .map((envelope) =>
-          verifyRunnerCommand(envelope, {
-            trustedKeys: new Map([["key", keys.publicKey]]),
+          checkRunnerCommand(envelope, {
             runnerId,
             workspaceId: workspace.id,
             now: clock,
@@ -171,8 +166,6 @@ test("a runner's list of agent versions is shown, and a malformed one is refused
   const runnerId = await pair("box", 4, null);
   const work = createRunnerWork({
     store: db,
-    keyId: "key",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => NOW,
   });

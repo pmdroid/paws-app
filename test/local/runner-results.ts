@@ -1,8 +1,7 @@
 import { answeredCandidate } from "../published-candidate";
 import assert from "node:assert/strict";
-import { createPublicKey, generateKeyPairSync, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 import { and, asc, count, eq } from "drizzle-orm";
 import {
   beginImplementRun,
@@ -14,9 +13,9 @@ import {
   recordLinearInstallation,
 } from "../../src/db";
 import { createRunnerControl } from "../../src/runner-control";
-import { createRunnerKey, initializeRunnerAuthority } from "../../src/runner-identity";
 import {
-  verifyRunnerCommand,
+  runnerReleaseAtLeast,
+  checkRunnerCommand,
   RunnerResultSchema,
   type RunnerCommand,
   type RunnerResult,
@@ -49,15 +48,11 @@ export async function probeRunnerResults(root: string, observe: Observe) {
       tokenHash: workspaceTokenHash(bootstrap),
       now,
     });
-    const authorityRoot = join(root, "issuer");
-    const authority = await initializeRunnerAuthority(authorityRoot);
     const control = createRunnerControl({
       store: db,
-      authority,
       disconnect() {},
     });
-    const client = await createRunnerKey(join(root, "client"));
-    const pending = { name: "Result channel proof", csr: client.csr };
+    const pending = { name: "Result channel proof" };
     const runnerId = (
       await control.enroll({
         ...pending,
@@ -100,18 +95,14 @@ export async function probeRunnerResults(root: string, observe: Observe) {
         teamId: "team",
       }),
     );
-    const keys = generateKeyPairSync("ed25519");
     const work = createRunnerWork({
       store: db,
-      keyId: "fixture",
-      privateKey: keys.privateKey,
       eventKey: Buffer.alloc(32, 7),
     });
     const results = createRunnerResults({ store: db, work });
     let generation = 0;
     function verify(envelope: unknown) {
-      const verified = verifyRunnerCommand(envelope, {
-        trustedKeys: new Map([["fixture", createPublicKey(keys.privateKey)]]),
+      const verified = checkRunnerCommand(envelope, {
         runnerId,
         workspaceId: workspace.id,
         now: Date.now(),

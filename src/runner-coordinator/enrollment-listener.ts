@@ -1,7 +1,8 @@
 import { createSecureContext } from "node:tls";
 import { journalCaught } from "../journal";
+import { RUNNER_BODY_LIMIT, type RunnerApi } from "../runner-control";
 
-/* Security: Issue VMs reach this address, so it serves the enrollment request and nothing of the dashboard. */
+/* Security: Issue VMs reach this address, so it serves the join request and the runners' own requests, and nothing of the dashboard. */
 export type RunnerEnrollmentListener = Readonly<{
   hostname: string;
   port: number;
@@ -9,10 +10,11 @@ export type RunnerEnrollmentListener = Readonly<{
 }>;
 
 const ENROLLMENT_PATH = "/api/runner-enrollments";
+const ENROLLMENT_BODY_LIMIT = 65_536;
 
 export async function startEnrollmentListener(
   options: RunnerEnrollmentListener,
-  enroll: (request: Request) => Promise<Response>,
+  handlers: { enroll: (request: Request) => Promise<Response>; api: RunnerApi["fetch"] },
 ) {
   const serve = (port: number, { cert, key }: RunnerEnrollmentListener["tls"]) =>
     Bun.serve({
@@ -21,14 +23,19 @@ export async function startEnrollmentListener(
       tls: { cert, key },
       development: false,
       reusePort: false,
-      maxRequestBodySize: 65_536,
-      fetch: (request) =>
-        request.method === "POST" && new URL(request.url).pathname === ENROLLMENT_PATH
-          ? enroll(request)
-          : notFound(),
+      maxRequestBodySize: RUNNER_BODY_LIMIT,
+      fetch(request, server) {
+        const path = new URL(request.url).pathname;
+        if (path.startsWith("/v1/"))
+          return handlers.api(request, (seconds) => server.timeout(request, seconds));
+        if (request.method !== "POST" || path !== ENROLLMENT_PATH) return notFound();
+        return Number(request.headers.get("content-length") ?? 0) > ENROLLMENT_BODY_LIMIT
+          ? new Response(null, { status: 413, headers: { connection: "close" } })
+          : handlers.enroll(request);
+      },
       error(error: unknown) {
-        journalCaught(error, "enrollment-listener.enroll", null);
-        return Response.json({ error: "Enrollment failed." }, { status: 500 });
+        journalCaught(error, "enrollment-listener.serve", null);
+        return Response.json({ error: "The request failed." }, { status: 500 });
       },
     });
   let server = serve(options.port, options.tls);

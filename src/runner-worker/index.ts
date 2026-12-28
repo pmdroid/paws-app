@@ -32,8 +32,6 @@ import {
   redactedJson,
   legacyAgent,
   requireRunnerAgent,
-  agentCredentialReturnContext,
-  sealForRunner,
   type RunnerResult,
   type RunnerPluginAgentTarget,
   type OpenRouterRoute,
@@ -873,14 +871,14 @@ function replaceOutputFile(
   }
 }
 
-function returnSealed(
+function returnFiles(
   options: { outputDirectory: string; resultsGid: number },
   home: string,
   executionId: string,
-  sealed: string,
+  files: string,
 ): void {
-  if (onTmpfs(home)) writeReturnedCredentials(home, executionId, sealed);
-  else replaceOutputFile(options, "credentials.json", sealed);
+  if (onTmpfs(home)) writeReturnedCredentials(home, executionId, files);
+  else replaceOutputFile(options, "credentials.json", files);
 }
 
 function createJournal(options: { outputDirectory: string; resultsGid: number }): number {
@@ -1301,7 +1299,7 @@ export async function executeRunnerCommand(
   }
   const binding = executionAccount(command);
   const route = binding?.account.route;
-  if (route && (!job.credentials || options.resume || options.preserveStalled))
+  if (route && (!job.returnsSignIn || options.resume || options.preserveStalled))
     throw new Error("OpenRouter requires a fresh managed credential");
   if (
     !checks &&
@@ -1341,8 +1339,7 @@ export async function executeRunnerCommand(
   const returnCredentials = () => {
     stopFollowing?.();
     stopFollowing = undefined;
-    const recipient = job.credentials?.certificate;
-    if (exitPending || credentialsReturned || !recipient || !binding) return;
+    if (exitPending || credentialsReturned || !job.returnsSignIn || !binding) return;
     credentialsReturned = true;
     try {
       temporary?.clean();
@@ -1351,15 +1348,11 @@ export async function executeRunnerCommand(
         codexTurn?.renew(files);
         if (temporary && placedOpenCode !== null)
           refreshOpenCodeReturn(files, temporary.directory, placedOpenCode);
-        const sealed = sealForRunner(
-          recipient,
-          JSON.stringify(files),
-          agentCredentialReturnContext(job.executionId),
-        );
+        const returned = JSON.stringify(files);
         if (issueOpenCode) {
           if (!onTmpfs(home)) throw handoffFailure;
-          writeReturnedCredentials(home, job.executionId, sealed, true);
-        } else returnSealed(options, home, job.executionId, sealed);
+          writeReturnedCredentials(home, job.executionId, returned, true);
+        } else returnFiles(options, home, job.executionId, returned);
       });
       temporary?.finish();
       codexTurn?.close();
@@ -1431,8 +1424,8 @@ export async function executeRunnerCommand(
   }
   if (!checks) replaceOutputFile(options, "agent-state.txt", "starting");
   // Invariant: Even a failed checkout returns credentials. Recover and verify any pending rotation first.
-  if (job.credentials && binding?.agent === "codex" && !provider) {
-    // Invariant: A retry can restore the original sign-in after a newer return was already sealed.
+  if (job.returnsSignIn && binding?.agent === "codex" && !provider) {
+    // Invariant: A retry can restore the original sign-in after a newer return was already written.
     if (
       runnerAgentCredentials(options.home).readReturned?.(binding.account, job.executionId) ||
       lstatSync(join(options.outputDirectory, "credentials.json"), { throwIfNoEntry: false })
@@ -1599,8 +1592,7 @@ export async function executeRunnerCommand(
           options.owners?.agentUid !== options.owners?.runnerUid &&
           existsSync(join(options.home, RUNNER_ACCOUNT_HOMES))))
     ) {
-      if (issueOpenCode && !job.credentials?.certificate)
-        throw new Error("Missing OpenCode sign-in recipient");
+      if (issueOpenCode && !job.returnsSignIn) throw new Error("Missing OpenCode sign-in return");
       temporary = await prepareOpenCodeExecution(
         options.home,
         options.owners,
@@ -3697,7 +3689,7 @@ export async function runRunnerWorker(options: {
       !held ||
       !sameProvider(provider, held) ||
       !isAbsolute(installed.command) ||
-      job.credentials
+      job.returnsSignIn
     )
       signInError = "This runner cannot receive sign-in credentials for plugin agents yet.";
     else if (
@@ -3711,7 +3703,7 @@ export async function runRunnerWorker(options: {
       )
     )
       signInError = "Plugin agent sign-in unavailable. Sign in again.";
-  } else if (binding && !job.credentials) {
+  } else if (binding && !job.returnsSignIn) {
     signInError = missingSignIn;
   }
   if (signInError && job.command.type !== "checks")

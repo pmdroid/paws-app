@@ -13,7 +13,6 @@ src/issue-vm/lifecycle.ts 3
 src/live-preview/runtime.ts 3
 src/loop/orchestrator.ts 6
 src/runner-daemon/daemon.ts 1
-src/runner-identity/listener.ts 1
 src/runner-journal/sqlite.ts 1
 src/runner-runtime/index.ts 2
 src/runner-worker/index.ts 2

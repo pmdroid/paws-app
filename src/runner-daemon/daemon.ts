@@ -1,5 +1,5 @@
 import { journal, journalCaught } from "../journal";
-import { createHash, type KeyObject } from "node:crypto";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { chmodSync, writeSync } from "node:fs";
 import { z } from "zod";
@@ -27,7 +27,7 @@ import {
   pendingRetroCommand,
   supersededReturn,
 } from "./commands-schema";
-import { describeRunnerCertificate } from "../runner-identity";
+import { openSecret, sealSecret } from "../credentials";
 import {
   externalProvider,
   RUNNER_ACCOUNT_PROTOCOL,
@@ -41,12 +41,8 @@ import {
   RUNNER_CREDENTIAL_REFRESH_MS,
   RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS,
   rotatingRunnerCredential,
-  agentCredentialContext,
-  agentCredentialReturnContext,
   agentCredentialDigest,
   fixedRunnerSignIn,
-  openForRunner,
-  sealForRunner,
   runnerCommandAccount,
   type RunnerAgentCredential,
   type RunnerAgentCredentialFiles,
@@ -68,9 +64,10 @@ import {
   RunnerStorageCleanupResultSchema,
   RunnerStorageReportSchema,
   RunnerRepositoryCommandResultSchema,
-  SignedRunnerCommandSchema,
+  RunnerCommandEnvelopeSchema,
   StoredRunnerCommandSchema,
-  verifyRunnerCommand,
+  checkRunnerCommand,
+  RunnerAccessTokenSchema,
   isLeasedRunnerCommand,
   type RunnerCommand,
   type RunnerArtifactChunk,
@@ -116,18 +113,7 @@ import {
   type AgentSessionFinish,
   type AgentSessionRead,
 } from "../agent-sessions";
-import {
-  ApprovedIdentitySchema,
-  identifier,
-  localKey,
-  prepareState,
-  readState,
-  retireIdentity,
-  trustedSigningKeys,
-  validateIdentity,
-  writeState,
-  type PairedState,
-} from "./state";
+import { forgetState, identifier, readState, writeState, type RunnerState } from "./state";
 import { downloadRunnerInputs } from "./inputs";
 import { pendingPackageUpgrade } from "./host";
 import {
@@ -168,6 +154,13 @@ export const EnrollmentTokenSchema = z
   .min(16)
   .max(256)
   .regex(/^[A-Za-z0-9_-]+$/);
+
+const JoinedSchema = z.strictObject({
+  status: z.literal("approved"),
+  runnerId: identifier,
+  workspaceId: identifier,
+  runnerToken: RunnerAccessTokenSchema,
+});
 
 class CredentialUnavailable extends Error {}
 
@@ -217,9 +210,7 @@ function heartbeatFields(attempt: unknown): Set<string> {
 export type RunnerDaemonOptions = {
   root: string;
   controlPlaneUrl: string;
-  runnerApiUrl: string;
   serverCa?: string;
-  trustedKeys?: ReadonlyMap<string, KeyObject>;
   allowedRepositories?: readonly string[];
   concurrency?: number;
   conversationConcurrency?: number;
@@ -253,16 +244,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     options.conversationConcurrency === undefined
       ? undefined
       : z.number().int().min(0).max(16).parse(options.conversationConcurrency);
-  const origins = {
-    controlPlaneUrl: httpsOrigin(options.controlPlaneUrl),
-    runnerApiUrl: httpsOrigin(options.runnerApiUrl),
-  };
+  const controlPlaneUrl = httpsOrigin(options.controlPlaneUrl);
   const now = options.now ?? Date.now;
-  const pins = options.trustedKeys ? new Map(options.trustedKeys) : undefined;
-  if (pins)
-    for (const key of pins.values())
-      if (key.type !== "public" || key.asymmetricKeyType !== "ed25519")
-        throw new Error("Runner job signing pins must be Ed25519 public keys.");
   let state = readState(options.root);
   let closed = false;
   let observedAt = 0;
@@ -270,13 +253,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   let rejection: { error: RunnerRequestError; attemptAt: number } | null = null;
   let refusedFields: string[][] = [];
   let refusedAt = 0;
-  if (
-    state &&
-    (state.controlPlaneUrl !== origins.controlPlaneUrl ||
-      state.runnerApiUrl !== origins.runnerApiUrl)
-  )
-    throw new Error("Runner endpoint origins do not match the paired state.");
-  if (state?.phase === "paired") validateIdentity(options.root, state, now(), true);
+  if (state && state.controlPlaneUrl !== controlPlaneUrl)
+    throw new Error("Runner endpoint origin does not match the paired state.");
   const dbPath = join(options.root, "commands.db");
   const db = openDatabase(dbPath);
   chmodSync(dbPath, 0o600);
@@ -356,31 +334,27 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   function ensureOpen() {
     if (closed) throw new Error("Runner daemon is closed.");
   }
-  function paired(): PairedState {
+  function paired(): RunnerState {
     ensureOpen();
-    if (state?.phase !== "paired") throw new Error("Runner is not paired.");
-    validateIdentity(options.root, state, now());
+    if (!state) throw new Error("Runner is not paired.");
     return state;
   }
-  function unchangedIdentity(identity: PairedState) {
-    const current = paired();
-    if (current.runnerId !== identity.runnerId || current.workspaceId !== identity.workspaceId)
+  function unchangedIdentity(identity: RunnerState) {
+    if (paired() !== identity)
       throw new Error("Runner identity changed while awaiting the response.");
   }
-  function common() {
-    if (!state) throw new Error("Runner identity is not prepared.");
-    return { ...origins, csr: state.csr };
-  }
+  const connection = (identity: RunnerState) => ({
+    origin: controlPlaneUrl,
+    token: identity.token,
+    ...(options.serverCa ? { serverCa: options.serverCa } : {}),
+  });
   function status() {
     ensureOpen();
-    if (!state || state.phase === "prepared") return { phase: "unpaired" as const };
-    const certificate = describeRunnerCertificate(state.certificate);
+    if (!state) return { phase: "unpaired" as const };
     return {
-      phase: certificate.notAfter <= now() ? ("expired" as const) : ("paired" as const),
+      phase: "paired" as const,
       runnerId: state.runnerId,
       workspaceId: state.workspaceId,
-      fingerprint: certificate.fingerprint,
-      expiresAt: certificate.notAfter,
     };
   }
   function identityRetryIn(): number {
@@ -409,7 +383,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       if (isIdentityRejected(error)) {
         if (!rejection)
           (options.log ?? console.error)(
-            `This runner's identity is no longer known to ${origins.controlPlaneUrl}. Add it again from Runners and run the command there.`,
+            `This runner's identity is no longer known to ${controlPlaneUrl}. Add it again from Runners and run the command there.`,
           );
         rejection = { error, attemptAt: rejection?.attemptAt ?? now() };
       } else if (error instanceof RunnerRequestError && error.status < 500) rejection = null;
@@ -425,15 +399,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   ) {
     const identity = paired();
     const response = await requestJson(
-      {
-        origin: origins.runnerApiUrl,
-        path,
-        method,
-        body,
-        runGrant,
-        serverCa: options.serverCa,
-        identity: { certificate: identity.certificate, key: localKey(options.root) },
-      },
+      { ...connection(identity), path, method, body, runGrant },
       timeoutMs,
     );
     unchangedIdentity(identity);
@@ -516,21 +482,21 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     if (!isLeasedRunnerCommand(command)) throw new Error("Runner work command is invalid.");
     return command;
   }
-  const connection: PawsConnection = {
-    origin: origins.runnerApiUrl,
+  const paws: PawsConnection = {
+    origin: controlPlaneUrl,
     ...(options.serverCa ? { serverCa: options.serverCa } : {}),
-    identity: () => ({ certificate: paired().certificate, key: localKey(options.root) }),
+    token: () => paired().token,
   };
   const turnGrant = async ({ runId, generation }: { runId: string; generation: number }) => {
     const commandId = workCommand(runId, generation).id;
     const { token } = await api.issueRunGrant(runId, { commandId, generation });
     return token;
   };
-  const codeHostRelay = createCodeHostRelay({ ...connection, grant: turnGrant });
+  const codeHostRelay = createCodeHostRelay({ ...paws, grant: turnGrant });
   const gitRelay: GitRelay = createGitRelay({
-    ...connection,
+    ...paws,
     async grant(target) {
-      // Why: Paws knows a helper by the runner's certificate, so a helper has no grant.
+      // Why: Paws knows a helper by the runner's token, so a helper has no grant.
       if (target.kind === "helper") return null;
       if (target.kind === "repository_command")
         return (await api.repositoryCommandGrant(target.commandId)).token;
@@ -553,13 +519,12 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       return [];
     }
   }
-  const credentialFiles = (text: string) =>
-    RunnerAgentCredentialFilesSchema.parse(JSON.parse(text));
+  const credentialFiles = (files: unknown) => RunnerAgentCredentialFilesSchema.parse(files);
   const heldContext = (bindingId: string) => `paws-agent-credential-held:${bindingId}`;
   const sealHeld = (bindingId: string, files: RunnerAgentCredentialFiles) =>
-    sealForRunner(paired().certificate, JSON.stringify(files), heldContext(bindingId));
+    sealSecret(options.root, heldContext(bindingId), JSON.stringify(files));
   const openHeld = (bindingId: string, sealed: string) =>
-    credentialFiles(openForRunner(localKey(options.root), sealed, heldContext(bindingId)));
+    credentialFiles(JSON.parse(openSecret(options.root, heldContext(bindingId), sealed)));
   const credentialFailures = new Map<string, number>();
   // Security: A VM can lose its memory store before the worker completes a renewal.
   const active = "in-flight";
@@ -585,7 +550,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   function* receiveCredential(tx: Q, command: RunnerCommand, credential: RunnerAgentCredential) {
     const named = runnerCommandAccount(command);
     const files = options.agentCredentials;
-    if (!named || !files || !credential.sealed) return;
+    if (!named || !files || !credential.files) return;
     const { accountId, bindingId } = named.account;
     const where = eq(agentCredential.bindingId, bindingId);
     const stored = q.select().from(agentCredential).where(where).get();
@@ -602,8 +567,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     let cleanNewHome = false;
     let written: RunnerAgentCredentialFiles = [];
     try {
-      const context = agentCredentialContext(command.id, accountId, credential.version);
-      written = credentialFiles(openForRunner(localKey(options.root), credential.sealed, context));
+      written = credentialFiles(credential.files);
       if (!written.length) throw new CredentialUnavailable();
       // Security: Rotating credentials stay sealed and would otherwise skip the file store's validation.
       files.validate?.(named.agent, written);
@@ -713,18 +677,14 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     }
   }
   const installedAccess = new Map<string, { version: number; expiresAt: number }>();
-  const providers = providerCredentials(
-    options.agentCredentials,
-    () => localKey(options.root),
-    now,
-    (input) =>
-      authenticated(
-        "/v1/agent-credentials/refresh",
-        "POST",
-        input,
-        undefined,
-        RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS + 5000,
-      ),
+  const providers = providerCredentials(options.agentCredentials, now, (input) =>
+    authenticated(
+      "/v1/agent-credentials/refresh",
+      "POST",
+      input,
+      undefined,
+      RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS + 5000,
+    ),
   );
   async function prepareCredentials(commandId: string) {
     const stored = storedCommand(commandId);
@@ -754,14 +714,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           5_000,
         ),
       );
-    const open = (reply: { version: number; sealed: string }) =>
-      credentialFiles(
-        openForRunner(
-          localKey(options.root),
-          reply.sealed,
-          agentCredentialContext(commandId, accountId, reply.version),
-        ),
-      );
     const deadline = performance.now() + RUNNER_CREDENTIAL_REFRESH_MS + 5_000;
     while (performance.now() < deadline) {
       const requestedAt = performance.now();
@@ -778,7 +730,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
             RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS + 5_000
           )
             throw new Error("Agent sign-in refresh lease is too close to expiry.");
-          const leased = open(reply);
+          const leased = credentialFiles(reply.files);
           const oauth = rotatingRunnerCredential(leased);
           if (!oauth || oauth.agent !== row.agent) throw new Error("Invalid leased agent sign-in.");
           const files = await refresh(oauth.agent, leased);
@@ -799,7 +751,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       }
       if (reply.state !== "ready")
         throw new Error("Agent sign-in refresh failed. Retry or sign in again.");
-      const ready = open(reply);
+      const ready = credentialFiles(reply.files);
       if (rotatingRunnerCredential(ready))
         throw new Error("A refresh token cannot be used for agent work.");
       const expiresAt = accessCredentialExpiry(ready);
@@ -879,13 +831,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           executionId,
         ) ?? returned;
       if (returned === null) throw new Error("credentials.json is missing");
-      files = credentialFiles(
-        openForRunner(
-          localKey(options.root),
-          returned.toString("utf8"),
-          agentCredentialReturnContext(executionId),
-        ),
-      );
+      files = credentialFiles(JSON.parse(returned.toString("utf8")));
       if (!files.length && held?.length) throw new Error("Empty credential return");
       if (files.length) options.agentCredentials?.validate?.(row.agent as RunnerCodingAgent, files);
       if (!paused && options.refreshAgentCredential && accessCredentialExpiry(files) !== null) {
@@ -988,7 +934,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
                   accountId: row.accountId,
                 }),
               );
-              if (!fresh.sealed || fresh.version < row.version) break;
+              if (!fresh.files || fresh.version < row.version) break;
               // Invariant: A delivery can replace the binding while the current grant is in flight.
               const current = q.select().from(agentCredential).where(where).get();
               if (
@@ -1001,13 +947,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
                 current.latest !== row.latest
               )
                 break;
-              const updated = credentialFiles(
-                openForRunner(
-                  localKey(options.root),
-                  fresh.sealed,
-                  agentCredentialContext("current", row.accountId, fresh.version),
-                ),
-              );
+              const updated = credentialFiles(fresh.files);
               if (accessCredentialExpiry(updated) === null)
                 throw new Error("Invalid access credential");
               files.write(account, row.agent as RunnerCodingAgent, updated);
@@ -1086,7 +1026,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   }
   async function pollCommands(path: string) {
     const identity = paired();
-    trustedSigningKeys(identity, pins);
     /* Why: The prune commits before it returns. Read the acknowledged commands before yielding,
      * so an acknowledgement that starts meanwhile is posted by its own call and not again here.
      * The finally awaits the prune whether or not the read throws, so its failure is never
@@ -1106,11 +1045,10 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     }
     for (const row of acknowledged) await acknowledgeCommand(row.id);
     const response = z
-      .strictObject({ commands: z.array(SignedRunnerCommandSchema).max(16) })
+      .strictObject({ commands: z.array(RunnerCommandEnvelopeSchema).max(16) })
       .parse(await authenticated(path, "GET"));
     ensureOpen();
     unchangedIdentity(identity);
-    const trustedKeys = trustedSigningKeys(paired(), pins);
     const providerBindings = heldBindings();
     const accountBindings = new Set(
       providerBindings.filter((b) => !b.provider).map((binding) => binding.bindingId),
@@ -1126,8 +1064,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     for (const envelope of response.commands) {
       const result = await store
         .transaction(function* (tx) {
-          const verified = verifyRunnerCommand(envelope, {
-            trustedKeys,
+          const verified = checkRunnerCommand(envelope, {
             runnerId: identity.runnerId,
             workspaceId: identity.workspaceId,
             now: now(),
@@ -1184,7 +1121,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   }
   async function identityRefused(): Promise<boolean> {
     try {
-      await send("/v1/certificate", "GET");
+      await send("/v1/identity", "GET");
     } catch (error) {
       if (isIdentityRejected(error)) return true;
       journalCaught(error, "daemon.identityRefused", null, "only a 403 replaces the identity");
@@ -1195,7 +1132,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   const api = {
     gitRelay,
     codeHostRelay,
-    credentialRecipient: () => paired().certificate,
     credentialSync: () => syncing ?? Promise.resolve(),
     carriesCredential: (commandId: string) =>
       options.agentCredentials !== undefined && Boolean(heldCredential(commandId)?.files),
@@ -1205,9 +1141,9 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     status,
     identityRetryIn,
     identityReplaced() {
-      if (!rejection || state?.phase !== "paired") return false;
+      if (!rejection || !state) return false;
       const stored = readState(options.root);
-      return stored?.phase === "paired" && stored.certificate !== state.certificate;
+      return stored !== null && stored.token !== state.token;
     },
     capacity: () => applied,
     belowMinimum: () => belowMinimum,
@@ -1218,42 +1154,33 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     pruneRetired,
     async enroll(name: string, token: string) {
       ensureOpen();
-      let previous = state?.phase === "paired" ? state : null;
-      const current = previous && describeRunnerCertificate(previous.certificate).notAfter > now();
-      if (current && (token === "" || !(await identityRefused()))) return status();
+      if (state && (token === "" || !(await identityRefused()))) return status();
       const parsedName = runnerName.parse(name);
       const parsedToken = EnrollmentTokenSchema.parse(token);
-      if (previous) forgetCredentials();
-      if (current) {
-        retireIdentity(options.root, now());
-        await forgetCommands();
-        previous = null;
-        state = null;
-      }
-      if (!state) state = await prepareState(options.root, origins);
-      const prepared = state;
+      forgetCredentials();
+      forgetState(options.root);
+      await forgetCommands();
+      state = null;
       const response = await requestJson({
-        origin: origins.controlPlaneUrl,
+        origin: controlPlaneUrl,
         path: "/api/runner-enrollments",
         method: "POST",
-        body: { token: parsedToken, name: parsedName, csr: prepared.csr },
+        body: { token: parsedToken, name: parsedName },
         serverCa: options.serverCa,
       });
       ensureOpen();
-      if (state !== prepared)
-        throw new Error("Runner enrollment changed while awaiting the response.");
-      const { status: _status, ...identity } = z
-        .strictObject({ status: z.literal("approved"), ...ApprovedIdentitySchema.shape })
-        .parse(response);
-      const enrolled = { ...common(), phase: "paired" as const, ...identity };
-      validateIdentity(options.root, enrolled, now());
-      trustedSigningKeys(enrolled, pins);
-      if (previous && identity.runnerId === previous.runnerId)
-        throw new Error("Re-enrollment requires a new runner identity.");
-      if (previous) await forgetCommands();
+      if (state) throw new Error("Runner enrollment changed while awaiting the response.");
+      const approved = JoinedSchema.parse(response);
+      const joined: RunnerState = {
+        runnerId: approved.runnerId,
+        workspaceId: approved.workspaceId,
+        controlPlaneUrl,
+        token: approved.runnerToken,
+      };
       observedAt = 0;
-      writeState(options.root, enrolled);
-      state = enrolled;
+      rejection = null;
+      writeState(options.root, joined);
+      state = joined;
       return status();
     },
     async heartbeat(
@@ -1402,11 +1329,9 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       const identity = paired();
       const bytes = await requestBytes(
         {
-          origin: origins.runnerApiUrl,
+          ...connection(identity),
           path: `/v1/skills/${encodeURIComponent(name)}/${encodeURIComponent(version)}`,
           method: "GET",
-          serverCa: options.serverCa,
-          identity: { certificate: identity.certificate, key: localKey(options.root) },
         },
         "application/gzip",
         Math.min(sizeBytes, RUNNER_SKILL_BUNDLE_LIMIT),
@@ -1605,13 +1530,11 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       let sizeBytes = 0;
       const headers = await requestStream(
         {
-          origin: origins.runnerApiUrl,
+          ...connection(identity),
           path: `/v1/runs/${encodeURIComponent(runId)}/session/read`,
           method: "POST",
           body,
           runGrant: grantToken,
-          serverCa: options.serverCa,
-          identity: { certificate: identity.certificate, key: localKey(options.root) },
         },
         "application/octet-stream",
         Math.min(maxBytes, AGENT_SESSION_MAX_BYTES),
@@ -1798,22 +1721,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       );
     },
     acknowledgeCommand,
-    async renewCertificate() {
-      const previous = paired();
-      const identity = ApprovedIdentitySchema.parse(
-        await authenticated("/v1/certificate", "POST", { csr: previous.csr }),
-      );
-      ensureOpen();
-      unchangedIdentity(previous);
-      if (identity.runnerId !== previous.runnerId || identity.workspaceId !== previous.workspaceId)
-        throw new Error("Renewed certificate changes the paired identity.");
-      const renewed = { ...common(), phase: "paired" as const, ...identity };
-      validateIdentity(options.root, renewed, now());
-      trustedSigningKeys(renewed, pins);
-      writeState(options.root, renewed);
-      state = renewed;
-      return status();
-    },
     close() {
       if (closed) return;
       closed = true;

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { AGENT_READ_PERMISSIONS } from "../packages/plugin-github/src/github/types";
-import { CODE_HOST_READ_BODY_LIMIT } from "../src/runner-protocol";
+import { CODE_HOST_READ_BODY_LIMIT, RUNNER_TOKEN_HEADER } from "../src/runner-protocol";
 import {
   createReadApp,
   gitHubRead,
@@ -48,9 +48,10 @@ function asking(paws: Awaited<ReturnType<typeof openCodeHostRead>>) {
         "x-paws-read-generation": options.generation ?? "1",
         "x-paws-read-method": method,
         "x-paws-read-path": path,
+        [RUNNER_TOKEN_HEADER]: paws.token,
       },
       ...(options.body === undefined ? {} : { body: options.body }),
-      tls: { ca: paws.serverCa, cert: paws.identity.certificate, key: paws.identity.key },
+      tls: { ca: paws.serverCa },
     });
 }
 

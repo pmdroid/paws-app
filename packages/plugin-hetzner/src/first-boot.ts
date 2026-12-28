@@ -13,7 +13,6 @@ export type HetznerFirstBootConfig = Readonly<{
   runnerVersion: string;
   runnerSha256: Readonly<{ amd64?: string; arm64?: string }>;
   controlPlaneUrl: string;
-  runnerApiUrl: string;
   serverCa: string | null;
   now?: () => number;
 }>;
@@ -63,7 +62,6 @@ export function createHetznerFirstBoot(
     refuse("Hetzner requires a bounded PEM server CA.");
   const config = JSON.stringify({
     controlPlaneUrl: origin(pinned.controlPlaneUrl),
-    runnerApiUrl: origin(pinned.runnerApiUrl),
     ...(serverCa === null ? {} : { serverCa }),
   });
   const now = pinned.now ?? Date.now;

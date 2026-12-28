@@ -10,7 +10,6 @@ import { boundHeartbeat, boundResultSubmissions } from "./bound-runner-account";
 import { writeFixturePolicy } from "./helpers";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,7 +38,6 @@ import {
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { createRunnerPlacement, itemOwnerEligibleRunnerSteps } from "../src/runner-placement";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
@@ -128,16 +126,13 @@ async function holdFixture(starterRunner: StarterRunner) {
       teamId: standaloneTeamId(TEST_WORKSPACE),
     }),
   );
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
   });
   const pair = async (name: string, userId: string, ready: number) => {
     const enrollment = {
       name,
-      csr: (await createRunnerKey(join(root, name))).csr,
     };
     const { runnerId } = await control.enroll({
       ...enrollment,
@@ -191,8 +186,6 @@ async function holdFixture(starterRunner: StarterRunner) {
   };
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
   });
   boundHeartbeat(db, work);
@@ -294,9 +287,7 @@ async function holdFixture(starterRunner: StarterRunner) {
       if (memberRunner && starterRunner !== "offline") await work.heartbeat(memberRunner, 1);
       if (memberRunner && starterRunner === "reviewer-signed-out")
         for (const envelope of await work.commands(memberRunner)) {
-          const command = JSON.parse(
-            Buffer.from(envelope.payload, "base64url").toString(),
-          ) as RunnerCommand;
+          const command = envelope.payload as RunnerCommand;
           if (command.type !== "probe" || answered.has(command.id)) continue;
           answered.add(command.id);
           await work.acknowledge(memberRunner, command.id);

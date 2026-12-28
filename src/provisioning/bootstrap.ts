@@ -62,7 +62,6 @@ export type RunnerBootstrapOptions = {
   runnerVersion: string;
   installer: string;
   mise: MiseRelease;
-  runnerApiUrl: string;
   controlPlaneUrl: string;
   serverCa: string | null;
   previewNetwork?: { network: string; direct: import("../network").DirectNetworkSettings };
@@ -562,7 +561,6 @@ function validate(options: RunnerBootstrapOptions): Pinned {
     Buffer.byteLength(options.installer) > MAX_INSTALLER_BYTES
   )
     refuse("The runner installer must be the install.sh script.");
-  const runnerApiUrl = origin(options.runnerApiUrl) ?? refuse("The runner API URL must be https.");
   const controlPlaneUrl =
     origin(options.controlPlaneUrl) ?? refuse("The control plane URL must be https.");
   const serverCa = options.serverCa;
@@ -584,7 +582,6 @@ function validate(options: RunnerBootstrapOptions): Pinned {
     refuse("Invalid pinned network release.");
   const config = JSON.stringify({
     controlPlaneUrl,
-    runnerApiUrl,
     ...(serverCa !== null ? { serverCa } : {}),
   });
   return {
@@ -597,7 +594,7 @@ function validate(options: RunnerBootstrapOptions): Pinned {
     serverCa,
     config,
     previewNetwork: options.previewNetwork
-      ? JSON.stringify({ ...options.previewNetwork, runnerApiUrl })
+      ? JSON.stringify({ ...options.previewNetwork, controlPlaneUrl })
       : undefined,
     configSha256: createHash("sha256").update(`${config}\n`).digest("hex"),
   };
@@ -859,7 +856,7 @@ const CREDENTIAL_STORE_COMMAND = [
 
 const RESET_IDENTITY_COMMAND = [
   `sudo systemctl stop ${RUNNER_SERVICE}`,
-  `sudo rm -rf ${RUNNER_STATE_DIR}/identity ${RUNNER_STATE_DIR}/commands.db ${RUNNER_STATE_DIR}/commands.db-wal ${RUNNER_STATE_DIR}/commands.db-shm`,
+  `sudo rm -rf ${RUNNER_STATE_DIR}/identity ${RUNNER_STATE_DIR}/token ${RUNNER_STATE_DIR}/commands.db ${RUNNER_STATE_DIR}/commands.db-wal ${RUNNER_STATE_DIR}/commands.db-shm`,
 ].join(" && ");
 
 function enrollCommand(vm: string): string {

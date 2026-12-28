@@ -1,4 +1,3 @@
-import { RunnerAgentCredentialSchema } from "./agent-credentials";
 import { RUNNER_ARTIFACT_LIMITS } from "./artifacts";
 import { z } from "zod";
 import { storedCommitBot, storedCommitPolicy } from "../core";
@@ -702,16 +701,6 @@ export function runnerHelperLifetime(purpose: HelperPurpose): number {
 export const RUNNER_CONVERSATION_MS = 900_000;
 export const RUNNER_LONG_HELPER_PROMPT_BYTES = 393_216;
 
-export const SignedRunnerCommandSchema = z.strictObject({
-  keyId: id,
-  payload: z
-    .string()
-    .regex(/^[A-Za-z0-9_-]+$/)
-    .max(524_288),
-  signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
-  credential: RunnerAgentCredentialSchema.optional(),
-});
-
 export type RunnerCommand = z.infer<typeof RunnerCommandSchema>;
 
 export function isLeasedRunnerCommand(
@@ -722,6 +711,5 @@ export function isLeasedRunnerCommand(
 export type RunnerProfile = z.infer<typeof RunnerProfileSchema>;
 export type RunnerRuntime = z.infer<typeof RunnerRuntimeSchema>;
 export type RunnerInstalledRuntime = z.infer<typeof RunnerInstalledRuntimeSchema>;
-export type SignedRunnerCommand = z.infer<typeof SignedRunnerCommandSchema>;
 export type RunnerRepositoryCommand = Extract<RunnerCommand, { type: "rebase" }>;
 export type RunnerRepositoryCommandResult = z.infer<typeof RunnerRepositoryCommandResultSchema>;

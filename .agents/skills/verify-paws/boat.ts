@@ -165,11 +165,7 @@ export async function boatFlow({
   );
   assert(!(await inventory()), "Use an empty test wallet");
 
-  const ports = [
-    machine.PAWS_RUNNER_PORT,
-    machine.PAWS_RUNNER_ENROLLMENT_PORT,
-    new URL(relay.url).port,
-  ].map(Number);
+  const ports = [machine.PAWS_RUNNER_ENROLLMENT_PORT, new URL(relay.url).port].map(Number);
   let cloud: Bun.Subprocess | undefined;
   let address = "";
   const archive = await boatArchive(root);
@@ -357,7 +353,6 @@ export async function boatFlow({
       const file = join(root, "enrollment.json");
       const paws = {
         controlPlaneUrl: machine.PAWS_RUNNER_ENROLLMENT_URL,
-        runnerApiUrl: machine.PAWS_RUNNER_URL,
         serverCa: readFileSync(machine.PAWS_RUNNER_CA_PATH, "utf8"),
       };
       writeFileSync(

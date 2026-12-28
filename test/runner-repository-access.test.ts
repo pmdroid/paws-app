@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { probeRunnerRepositoryAccess } from "./local/runner-repository-access";
 
-test("an added repository needs the current mTLS identity and a live run grant", async () => {
+test("an added repository needs the current runner token and a live run grant", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-repository-access-"));
   const observations: string[] = [];
   try {

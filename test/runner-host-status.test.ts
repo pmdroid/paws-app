@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +16,6 @@ import {
 } from "../src/db";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
 import { createRunnerHostSampler, sampleRunnerFilesystems } from "../src/runner-daemon";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { miseVersionFromOutput, releaseVersionFromPath } from "../src/runner-protocol";
 import { filesystemAlmostFull } from "../src/runner-protocol";
 import { setJournalSink } from "../src/journal";
@@ -72,16 +70,13 @@ async function fixture(skillObjects?: ReturnType<typeof createFakeRunFileObjects
     authenticatedAt: now,
     teamIds: [],
   };
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
     now: () => now,
     serverVersion: "2.3.4",
   });
-  const client = await createRunnerKey(join(root, "client"));
-  const pending = { name: "Host VM", csr: client.csr };
+  const pending = { name: "Host VM" };
   const { runnerId } = await control.enroll({
     ...pending,
     token: (await control.createEnrollment(principal, pending)).token,
@@ -91,8 +86,6 @@ async function fixture(skillObjects?: ReturnType<typeof createFakeRunFileObjects
   );
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });

@@ -31,7 +31,7 @@ import { MINIMUM_RUNNER_VERSION, type RunnerCommand } from "../../../src/runner-
 import { openRunnerRuntime, type RunnerAgents } from "../../../src/runner-runtime";
 import { executeRunnerCommand, type RunnerWorkerOptions } from "../../../src/runner-worker";
 
-export type PawsAddresses = { controlPlaneUrl: string; runnerApiUrl: string; serverCa?: string };
+export type PawsAddresses = { controlPlaneUrl: string; serverCa?: string };
 export type AgentSteps = (command: RunnerCommand) => FakeStep[];
 export type AgentPrograms = (
   command: RunnerCommand,

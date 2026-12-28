@@ -1,6 +1,5 @@
 import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,7 +26,6 @@ import {
 } from "../src/db";
 import { createRunnerControl } from "../src/runner-control";
 import { RunnerRequestError } from "../src/runner-daemon";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import {
   RUNNER_AUTHORITY_STOP_MS,
   RUNNER_LEASE_GRACE_MS,
@@ -77,14 +75,12 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
       .insert(q.t.workspaceRepository)
       .values({ workspaceId: workspace.id, repository: "fixture/repository", teamId: "team" }),
   );
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
     now: pawsNow,
   });
-  const pending = { name: "Runner", csr: (await createRunnerKey(join(root, "client"))).csr };
+  const pending = { name: "Runner" };
   const { runnerId } = await control.enroll({
     ...pending,
     token: (
@@ -129,12 +125,9 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
     });
   let instance = await start();
   await claimRun(db, run.id, instance.id);
-  const keys = generateKeyPairSync("ed25519");
   const open = () => {
     const work = createRunnerWork({
       store: db,
-      keyId: "fixture",
-      privateKey: keys.privateKey,
       eventKey: Buffer.alloc(32, 7),
       now: pawsNow,
     });
@@ -301,9 +294,6 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
           }
           throw error;
         }
-      },
-      async renewCertificate() {
-        return paired;
       },
       async uploadArtifact() {
         return { ok: true };

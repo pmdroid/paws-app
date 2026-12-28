@@ -23,7 +23,6 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import { incrementCounter } from "../metrics";
-import type { KeyObject } from "node:crypto";
 import { z } from "zod";
 import {
   RunnerCommandSchema,
@@ -34,14 +33,15 @@ import {
   RUNNER_RESULT_BODY_LIMIT,
   runnerHelperLifetime,
   runnerAccountEchoed,
-  signRunnerCommand,
+  runnerCommandEnvelope,
+  savedRunnerCommand,
   legacyAgent,
   withRejectedFields,
   type RunnerCommand,
   type RunnerHelperResult,
   type RunnerAccount,
   type RunnerProfile,
-  type SignedRunnerCommand,
+  type RunnerCommandEnvelope,
 } from "../runner-protocol";
 import { runnerRequestUnavailable } from "../runner-work";
 
@@ -68,13 +68,11 @@ export class RunnerHelperBusyError extends Error {
 
 export function createRunnerHelpers(options: {
   store: Db;
-  keyId: string;
-  privateKey: KeyObject;
   now?: () => number;
   credentials?: (
     runnerId: string,
-    envelopes: SignedRunnerCommand[],
-  ) => Promise<SignedRunnerCommand[]>;
+    envelopes: RunnerCommandEnvelope[],
+  ) => Promise<RunnerCommandEnvelope[]>;
 }) {
   const { store } = options;
   const now = options.now ?? Date.now;
@@ -109,10 +107,8 @@ export function createRunnerHelpers(options: {
   function assigned(row: RunnerHelperRow | null, id: string, runnerId?: string) {
     if (!row || (runnerId !== undefined && row.runnerId !== runnerId) || row.endedAt !== null)
       throw new HelperFencedError("Runner helper assignment is unavailable");
-    const envelope = JSON.parse(row.envelope) as SignedRunnerCommand;
-    const command = StoredRunnerCommandSchema.parse(
-      JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")),
-    );
+    const saved = savedRunnerCommand(row.envelope);
+    const command = StoredRunnerCommandSchema.parse(saved);
     if (
       command.type !== "helper" ||
       !legacyAgent(command.profile.agent) ||
@@ -124,7 +120,7 @@ export function createRunnerHelpers(options: {
       command.expiresAt <= now()
     )
       throw new HelperFencedError("Runner helper command is obsolete");
-    return { row, command, envelope };
+    return { row, command, envelope: { payload: saved as RunnerCommand } };
   }
   function* claudeAliasSteps(q: Q, runnerId: string, profile: RunnerProfile) {
     if (profile.agent !== "claude" || !profile.model) return undefined;
@@ -161,12 +157,8 @@ export function createRunnerHelpers(options: {
       issuedAt: at,
       expiresAt: at + runnerHelperLifetime(input.purpose),
     }) as HelperCommand;
-    const envelope = signRunnerCommand({
-      keyId: options.keyId,
-      privateKey: options.privateKey,
-      command,
-    });
-    /* Invariant: Validate and sign first. Fencing and admission commit together, only on this
+    const envelope = runnerCommandEnvelope(command);
+    /* Invariant: Validate the command first. Fencing and admission commit together, only on this
      * runner.
      */
     yield* recordCommandAccountSteps(q, command, at);
@@ -186,10 +178,10 @@ export function createRunnerHelpers(options: {
   const api = {
     dispatchSteps,
     dispatch: (input: HelperDispatch) => store.transaction((q) => dispatchSteps(q, input)),
-    commands(runnerId: string): Promise<SignedRunnerCommand[]> {
+    commands(runnerId: string): Promise<RunnerCommandEnvelope[]> {
       return store.run(function* (q) {
         yield* identitySteps(q, runnerId);
-        const result: SignedRunnerCommand[] = [];
+        const result: RunnerCommandEnvelope[] = [];
         const ids = yield* unacknowledgedRunnerHelpersSteps(q, runnerId, now());
         for (const id of ids) {
           try {

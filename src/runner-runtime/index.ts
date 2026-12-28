@@ -244,7 +244,6 @@ export async function openRunnerRuntime(options: {
     | "answers"
     | "postResult"
     | "gitRelay"
-    | "renewCertificate"
     | "uploadArtifact"
     | "uploadTranscript"
     | "finishTranscript"
@@ -265,7 +264,6 @@ export async function openRunnerRuntime(options: {
         | "codeHostRelay"
         | "addedRepository"
         | "carriesCredential"
-        | "credentialRecipient"
         | "restoreCredentials"
         | "prepareCredentials"
         | "returnCredentials"
@@ -1681,9 +1679,6 @@ export async function openRunnerRuntime(options: {
         }
         throw error;
       }
-      const identity = options.daemon.status();
-      if (identity.phase === "paired" && identity.expiresAt - now() < 60 * 60_000)
-        await options.daemon.renewCertificate();
     })().finally(() => {
       pulsing = undefined;
     });
@@ -1778,9 +1773,8 @@ export async function openRunnerRuntime(options: {
         {
           executionId: entry.execution.id,
           command: entry.execution.command,
-          ...(options.daemon.credentialRecipient &&
-          options.daemon.carriesCredential?.(entry.execution.command.id)
-            ? { credentials: { certificate: options.daemon.credentialRecipient() } }
+          ...(options.daemon.carriesCredential?.(entry.execution.command.id)
+            ? { returnsSignIn: true }
             : {}),
         },
         {

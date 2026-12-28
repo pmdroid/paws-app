@@ -214,8 +214,6 @@ export type VmPluginSetupHost = Readonly<{
   publicUrl: string | null;
   serverCa: string | null;
   runner: Readonly<{
-    // Invariant: Null when this Paws takes no runner connections.
-    address: Readonly<{ url: string | null; port: number }> | null;
     accepts(version: string): boolean;
     latest(): Promise<string | null>;
     sha256(version: string, architecture: "amd64" | "arm64"): Promise<string | null>;

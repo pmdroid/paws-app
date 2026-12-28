@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { probeRunnerEvidenceRelays } from "./local/runner-evidence-relays";
 
-test("daemon evidence relays use real mTLS and immutable fenced storage", async () => {
+test("daemon evidence relays use HTTPS and immutable fenced storage", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-relays-"));
   const observations: { name: string; passed: boolean; observed: unknown }[] = [];
   await probeRunnerEvidenceRelays(root, (name, passed, observed) =>

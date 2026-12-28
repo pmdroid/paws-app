@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import {
   beginImplementRun,
   bindLinearSessionTask,
@@ -12,7 +11,7 @@ import {
 import { createRunnerWork, createRunnerWorkHttp, RUNNER_LIVE_GRACE_MS } from "../src/runner-work";
 import {
   MINIMUM_RUNNER_VERSION,
-  verifyRunnerCommand,
+  checkRunnerCommand,
   type RunnerCommand,
 } from "../src/runner-protocol";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
@@ -68,11 +67,8 @@ async function fixture() {
   await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
   const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
   await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
-  const keys = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: keys.privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => clock.now,
   });
@@ -95,7 +91,6 @@ async function fixture() {
     db,
     clock,
     work,
-    publicKey: keys.publicKey,
     runId: run.id,
     command,
     async heartbeat(
@@ -171,8 +166,7 @@ test.each(["closeoutStopLimits", "testRetries"] as const)(
         const { commands } = (await response!.json()) as { commands: unknown[] };
         expect(commands).toHaveLength(1);
         expect(
-          verifyRunnerCommand(commands[0], {
-            trustedKeys: new Map([["fixture", f.publicKey]]),
+          checkRunnerCommand(commands[0], {
             runnerId: "box",
             workspaceId: command.workspaceId,
             now: f.clock.now,

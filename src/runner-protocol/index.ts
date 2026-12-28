@@ -35,7 +35,6 @@ export {
   RunnerRuntimesSchema,
   RunnerInstalledRuntimeSchema,
   RunnerInstalledRuntimesSchema,
-  SignedRunnerCommandSchema,
   RunnerRepositoryBranchSchema,
   RunnerRepositoryCommandResultSchema,
   RunnerRepositoryNameSchema,
@@ -48,17 +47,28 @@ export {
   type RunnerRuntime,
   type RunnerInstalledRuntime,
   type RunnerProfile,
-  type SignedRunnerCommand,
   RUNNER_TOOL_LIMITS,
   type RunnerTool,
 } from "./commands";
 export {
-  signRunnerCommand,
-  verifyRunnerCommand,
+  checkRunnerCommand,
   type RunnerCommandRejection,
   type RunnerCommandVerification,
   type RunnerCommandVerifier,
-} from "./signature";
+} from "./command-checks";
+export {
+  canonicalJson,
+  runnerCommandEnvelope,
+  RunnerCommandEnvelopeSchema,
+  savedRunnerCommand,
+  type RunnerCommandEnvelope,
+} from "./command-envelope";
+export {
+  RunnerAccessTokenSchema,
+  RUNNER_IDENTITY_REJECTED,
+  RUNNER_REVOKED_FENCED,
+  RUNNER_TOKEN_HEADER,
+} from "./identity";
 
 export {
   BUILT_IN_HOST_TOOL_NAMES,
@@ -290,12 +300,8 @@ export {
   RUNNER_CREDENTIAL_REFRESH_MS,
   RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS,
   rotatingRunnerCredential,
-  agentCredentialContext,
-  agentCredentialReturnContext,
   agentCredentialDigest,
   fixedRunnerSignIn,
-  openForRunner,
-  sealForRunner,
   type RunnerAgentCredential,
   type RunnerAgentCredentialFiles,
   type RunnerAgentCredentialStore,

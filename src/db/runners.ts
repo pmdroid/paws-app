@@ -12,9 +12,11 @@ import {
   gt,
   gte,
   inArray,
+  isNotNull,
   isNull,
   lte,
   ne,
+  notExists,
   or,
   sql,
   type SQL,
@@ -56,14 +58,6 @@ export type RunnerRecord = {
   status: "active" | "paused" | "draining" | "revoked";
   fence: number;
 };
-type StoredRunnerCertificate = {
-  fingerprint: string;
-  serial: string;
-  pem: string;
-  notBefore: number;
-  notAfter: number;
-};
-
 function runnerColumns({ t: { runner } }: Q) {
   return {
     id: runner.id,
@@ -510,65 +504,55 @@ export function* listRunnerOverviewSteps(
   return overview;
 }
 
-export function* runnerForCertificateSteps(
-  q: Q,
-  fingerprint: string,
-  now: number,
-): Steps<RunnerRecord | null> {
-  const { runner, runnerCertificate: certificate, workspaceMember: member } = q.t;
+const ENDED_VM_STATES = ["deleting", "deleted", "failed"] as const;
+
+function usableRunnerRows(q: Q) {
+  const { issueVm: vm, runner, workspaceMember: member } = q.t;
+  return {
+    runner,
+    member,
+    memberOfRunner: and(
+      eq(member.workspaceId, runner.workspaceId),
+      eq(member.userId, runner.ownerUserId),
+    ),
+    usable: and(
+      isNull(runner.revokedAt),
+      ne(runner.status, "revoked"),
+      workspaceMemberUsableWhere(member),
+      notExists(
+        q.orm
+          .select({ id: vm.id })
+          .from(vm)
+          .where(and(eq(vm.runnerId, runner.id), inArray(vm.state, [...ENDED_VM_STATES]))),
+      ),
+    ),
+  };
+}
+
+export function* runnerForTokenSteps(q: Q, tokenHash: string): Steps<RunnerRecord | null> {
+  const { runner, member, memberOfRunner, usable } = usableRunnerRows(q);
   const row = yield* q.one(
     q.orm
       .select({ id: runner.id })
-      .from(certificate)
-      .innerJoin(runner, eq(runner.id, certificate.runnerId))
-      .innerJoin(
-        member,
-        and(eq(member.workspaceId, runner.workspaceId), eq(member.userId, runner.ownerUserId)),
-      )
-      .where(
-        and(
-          eq(certificate.fingerprint, fingerprint),
-          isNull(certificate.revokedAt),
-          lte(certificate.notBefore, now),
-          gt(certificate.acceptedUntil, now),
-          isNull(runner.revokedAt),
-          ne(runner.status, "revoked"),
-          workspaceMemberUsableWhere(member),
-        ),
-      ),
+      .from(runner)
+      .innerJoin(member, memberOfRunner)
+      .where(and(eq(runner.tokenHash, tokenHash), usable)),
   );
   return row ? yield* getRunnerSteps(q, row.id) : null;
 }
 
-export function* currentRunnerCertificatePemSteps(
-  q: Q,
-  runnerId: string,
-  now: number,
-): Steps<string | null> {
-  const { runnerCertificate: c } = q.t;
-  const row = yield* q.one(
+/* Invariant: The given runners that may still use their token, by the same checks as `runnerForTokenSteps`. */
+export function* connectableRunnersSteps(q: Q, runnerIds: readonly string[]): Steps<Set<string>> {
+  if (runnerIds.length === 0) return new Set();
+  const { runner, member, memberOfRunner, usable } = usableRunnerRows(q);
+  const rows = yield* q.all(
     q.orm
-      .select({ pem: c.pem })
-      .from(c)
-      .where(and(eq(c.runnerId, runnerId), isNull(c.revokedAt), gt(c.acceptedUntil, now)))
-      .orderBy(desc(c.notBefore), desc(c.fingerprint))
-      .limit(1),
+      .select({ id: runner.id })
+      .from(runner)
+      .innerJoin(member, memberOfRunner)
+      .where(and(inArray(runner.id, [...runnerIds]), isNotNull(runner.tokenHash), usable)),
   );
-  return row?.pem ?? null;
-}
-
-function* insertCertificateSteps(q: Q, runnerId: string, certificate: StoredRunnerCertificate) {
-  yield* q.exec(
-    q.orm.insert(q.t.runnerCertificate).values({
-      fingerprint: certificate.fingerprint,
-      serial: certificate.serial,
-      runnerId,
-      pem: certificate.pem,
-      notBefore: certificate.notBefore,
-      notAfter: certificate.notAfter,
-      acceptedUntil: certificate.notAfter,
-    }),
-  );
+  return new Set(rows.map((row) => row.id));
 }
 
 type RunnerEnrollmentRequest = {
@@ -751,7 +735,8 @@ type RunnerEnrollInput = {
   tokenHash: string;
   runnerId: string;
   name: string;
-  certificate: StoredRunnerCertificate;
+  /* Security: The hash of the runner's own token, never the token. */
+  runnerTokenHash: string;
   now: number;
 };
 
@@ -798,6 +783,7 @@ export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<Runner
       status: liveIssueVm ? "active" : "paused",
       isolation: liveIssueVm ? "issue_vm" : "none",
       createdAt: input.now,
+      tokenHash: input.runnerTokenHash,
     }),
   );
   if (enrollment.adminRepositories !== null)
@@ -809,7 +795,6 @@ export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<Runner
         adminRepositories: jsonFromText(enrollment.adminRepositories),
       }),
     );
-  yield* insertCertificateSteps(q, input.runnerId, input.certificate);
   yield* enqueueRunnerSetupChecksSteps(q, input.now, { runnerId: input.runnerId });
   const used = yield* q.all(
     q.orm
@@ -852,67 +837,6 @@ export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<Runner
   return enrollment;
 }
 
-/* Why: The latest certificate is the last one written; Postgres has no rowid, so the newest by
- * validity.
- */
-export function* isCurrentRunnerCertificateSteps(q: Q, fingerprint: string): Steps<boolean> {
-  const { runnerCertificate: certificate } = q.t;
-  const latest = aliasedTable(certificate, "latest");
-  const latestFingerprint = q.orm
-    .select({ fingerprint: latest.fingerprint })
-    .from(latest)
-    .where(eq(latest.runnerId, certificate.runnerId))
-    .orderBy(...[desc(latest.notBefore), desc(latest.fingerprint)])
-    .limit(1);
-  const row = yield* q.one(
-    q.orm
-      .select({ fingerprint: certificate.fingerprint })
-      .from(certificate)
-      .where(
-        and(
-          eq(certificate.fingerprint, fingerprint),
-          sql`${certificate.fingerprint}=${latestFingerprint}`,
-        ),
-      ),
-  );
-  return row !== undefined;
-}
-
-type RunnerCertificateRenewal = {
-  previousFingerprint: string;
-  certificate: StoredRunnerCertificate;
-  now: number;
-};
-
-export function* renewRunnerCertificateSteps(
-  q: Q,
-  input: RunnerCertificateRenewal,
-): Steps<RunnerRecord> {
-  const { runnerCertificate } = q.t;
-  const owner = yield* runnerForCertificateSteps(q, input.previousFingerprint, input.now);
-  if (!owner) throw new Error("Runner identity is revoked or expired.");
-  if (!(yield* isCurrentRunnerCertificateSteps(q, input.previousFingerprint)))
-    throw new Error("Runner certificate has been superseded.");
-  const least = sql`LEAST`;
-  yield* q.exec(
-    q.orm
-      .update(runnerCertificate)
-      .set({
-        acceptedUntil: sql`${least}(${runnerCertificate.acceptedUntil},${input.now + 5 * 60_000})`,
-      })
-      .where(eq(runnerCertificate.fingerprint, input.previousFingerprint)),
-  );
-  yield* insertCertificateSteps(q, owner.id, input.certificate);
-  yield* auditWorkspaceAccessSteps(q, {
-    workspaceId: owner.workspaceId,
-    userId: owner.ownerUserId,
-    action: "runner.certificate.renewed",
-    subject: owner.id,
-    now: input.now,
-  });
-  return owner;
-}
-
 type RunnerStatusUpdate = {
   runnerId: string;
   workspaceId: string;
@@ -921,14 +845,13 @@ type RunnerStatusUpdate = {
   now: number;
 };
 
-export async function updateRunnerStatus(store: Db, input: RunnerStatusUpdate): Promise<string[]> {
-  const fingerprints = await store.transaction((q) => updateRunnerStatusSteps(q, input));
+export async function updateRunnerStatus(store: Db, input: RunnerStatusUpdate): Promise<void> {
+  await store.transaction((q) => updateRunnerStatusSteps(q, input));
   if (input.status === "active") emitJobReady(store);
-  return fingerprints;
 }
 
-export function* updateRunnerStatusSteps(q: Q, input: RunnerStatusUpdate): Steps<string[]> {
-  const { runner, runnerCertificate } = q.t;
+export function* updateRunnerStatusSteps(q: Q, input: RunnerStatusUpdate): Steps<void> {
+  const { runner } = q.t;
   const revoked = input.status === "revoked";
   const changed = yield* q.all(
     q.orm
@@ -936,7 +859,7 @@ export function* updateRunnerStatusSteps(q: Q, input: RunnerStatusUpdate): Steps
       .set({
         status: input.status,
         revokedAt: revoked ? input.now : null,
-        ...(revoked ? { fence: sql`${runner.fence}+1` } : {}),
+        ...(revoked ? { fence: sql`${runner.fence}+1`, tokenHash: null } : {}),
       })
       .where(
         and(
@@ -952,23 +875,7 @@ export function* updateRunnerStatusSteps(q: Q, input: RunnerStatusUpdate): Steps
     yield* bindPayerAccountsToRunnerSteps(q, input.runnerId, input.now);
     yield* wakeRunnerSlotWaitsSteps(q, input.runnerId, input.now);
   }
-  const certificates = yield* q.all(
-    q.orm
-      .select({ fingerprint: runnerCertificate.fingerprint })
-      .from(runnerCertificate)
-      .where(
-        and(eq(runnerCertificate.runnerId, input.runnerId), isNull(runnerCertificate.revokedAt)),
-      ),
-  );
-  if (revoked) {
-    yield* q.exec(
-      q.orm
-        .update(runnerCertificate)
-        .set({ revokedAt: input.now })
-        .where(eq(runnerCertificate.runnerId, input.runnerId)),
-    );
-    yield* endRevokedRunnerAuthoritySteps(q, input.now);
-  }
+  if (revoked) yield* endRevokedRunnerAuthoritySteps(q, input.now);
   yield* auditWorkspaceAccessSteps(q, {
     workspaceId: input.workspaceId,
     userId: input.userId,
@@ -976,7 +883,6 @@ export function* updateRunnerStatusSteps(q: Q, input: RunnerStatusUpdate): Steps
     subject: input.runnerId,
     now: input.now,
   });
-  return revoked ? certificates.map((row) => row.fingerprint) : [];
 }
 
 export function* drainingRunnerIdsSteps(q: Q): Steps<Set<string>> {

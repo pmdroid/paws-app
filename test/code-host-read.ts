@@ -1,21 +1,17 @@
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitHub } from "../packages/plugin-github/src";
 import { codeHostRuntime } from "../src/code-host";
 import { setJournalSink } from "../src/journal";
 import type { CodeHost, CodeHostApp } from "../src/plugins";
-import {
-  createRunnerKey,
-  initializeRunnerAuthority,
-  startRunnerListener,
-  type RunnerRequestLabels,
-} from "../src/runner-identity";
+import type { RunnerRequestLabels } from "../src/runner-control";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { createCodeHostReadHttp } from "../src/runner-repository-access";
 import { RunnerWorkFencedError } from "../src/runner-work";
-import { serverIdentity } from "./local/runner-daemon";
+import { SERVER_TLS } from "./fixtures/server-tls";
+import { runnerToken, runnerTokenHash, serveRunners } from "./runner-address";
 
 export const READ_TOKEN = "ghs_standInReadToken0123456789";
 export const READ_GRANT = "g".repeat(43);
@@ -82,13 +78,6 @@ export async function openCodeHostRead(read: CodeHost["agentRead"]) {
   const observed: RunnerRequestLabels[] = [];
   const state = { ended: false };
   const restoreJournal = setJournalSink((line) => journal.push(line));
-  const authority = await initializeRunnerAuthority(join(root, "issuer"));
-  const key = await createRunnerKey(join(root, "client"));
-  const identity = {
-    certificate: (await authority.issue(key.csr)).pem,
-    key: readFileSync(key.keyPath, "utf8"),
-  };
-  const server = await serverIdentity(join(root, "server"));
   const http = createCodeHostReadHttp({
     read,
     work: {
@@ -104,13 +93,12 @@ export async function openCodeHostRead(read: CodeHost["agentRead"]) {
       },
     },
   });
-  const listener = await startRunnerListener({
-    tls: { ...server, ca: authority.certificate },
+  const listener = await serveRunners({
     log: (line) => journal.push(line),
-    authorize: () => "runner",
+    authorize: async (tokenHash) => (tokenHash === runnerTokenHash() ? { id: "runner" } : null),
     observe: (labels) => observed.push(labels),
-    fetch: async (request, _, runner) =>
-      (await http(request, runner)) ?? new Response(null, { status: 404 }),
+    route: async (request, { id }) =>
+      (await http(request, id)) ?? new Response(null, { status: 404 }),
   });
   return {
     root,
@@ -118,9 +106,9 @@ export async function openCodeHostRead(read: CodeHost["agentRead"]) {
     state,
     journal,
     observed,
-    identity,
-    serverCa: server.cert,
-    origin: `https://localhost:${listener.port}`,
+    token: runnerToken(),
+    serverCa: SERVER_TLS.cert,
+    origin: listener.origin,
     async close() {
       await listener.stop();
       restoreJournal();

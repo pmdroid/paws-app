@@ -151,9 +151,6 @@ async function fixture(
         results.push(result);
         return { duplicate: false };
       },
-      async renewCertificate() {
-        return paired;
-      },
       async uploadArtifact() {
         return { ok: true };
       },

@@ -120,13 +120,7 @@ export async function useDatabaseSecrets(
 function ownedSecretFiles(dir: string): { name: string; path: string }[] {
   if (!existsSync(dir)) return [];
   const skipped = new Set(
-    [
-      "PAWS_TLS_KEY_PATH",
-      "PAWS_TLS_CERT_PATH",
-      "PAWS_RUNNER_TLS_KEY_PATH",
-      "PAWS_RUNNER_TLS_CERT_PATH",
-      "PAWS_RUNNER_CA_PATH",
-    ]
+    ["PAWS_TLS_KEY_PATH", "PAWS_TLS_CERT_PATH", "PAWS_RUNNER_CA_PATH"]
       .map((name) => process.env[name]?.trim())
       .filter((path): path is string => !!path)
       .map((path) => resolve(path)),

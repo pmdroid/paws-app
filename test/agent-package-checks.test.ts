@@ -6,7 +6,6 @@ import { publishRunnerJob, runnerAgentCredentials } from "../src/runner-executio
 import { RunnerCommandSchema } from "../src/runner-protocol";
 import { runRunnerWorker } from "../src/runner-worker";
 import { installPackage, packaged, withReview } from "./agent-package";
-import { serverIdentity } from "./local/runner-daemon";
 import { RUNNER_ACCOUNT } from "./runner-account-home";
 
 const roots: string[] = [];
@@ -82,8 +81,7 @@ async function check(
   });
   if (command.type !== "probe" && command.type !== "login_check")
     throw new Error("Expected a check");
-  const credentials = { certificate: (await serverIdentity(join(root, "keys"))).cert };
-  publishRunnerJob(spool, { executionId: EXECUTION, command, credentials });
+  publishRunnerJob(spool, { executionId: EXECUTION, command, returnsSignIn: true });
   return runRunnerWorker({
     home,
     workRoot: join(root, "work"),

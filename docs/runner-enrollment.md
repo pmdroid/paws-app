@@ -4,7 +4,7 @@ The apt installer, `deploy/linux/install.sh`, served at `https://get.paws.boo`, 
 
 The **Add a machine** command runs this installer: see [Add the host](#add-the-host). The installer removes `/etc/apt/sources.list.d/paws.sources` when that file names the same repository, because apt refuses two entries for one repository with different keyrings. Paws does not upgrade runners through the control plane. To upgrade a runner, wait for active work to finish and run the installer again as shown there. This also brings the versions of Claude, Codex and OpenCode that the release pins; Paws doesn't update them on its own. A host that already has a newer version of one keeps it. Upgrade Paws before its runners: a runner hands each finished candidate to Paws as an encrypted Git bundle and Paws publishes the branch, so a runner newer than its Paws keeps the commits, retries that handoff and doesn't report the turn.
 
-Enrollment connects a Linux host to your Paws workspace. The runner daemon runs as the non-root `paws-runner` user, and the coding agents (Claude, Codex, OpenCode) and everything they start run as `paws-agent`, which can't read the runner's identity keys. Install the languages, browsers and other tools your repositories need on the VM. Each task receives its own workspace. Run the host commands over SSH on the VM. Paws gives you one command with a single-use token to run on the VM.
+Enrollment connects a Linux host to your Paws workspace. The runner daemon runs as the non-root `paws-runner` user, and the coding agents (Claude, Codex, OpenCode) and everything they start run as `paws-agent`, which can't read the runner's token. Install the languages, browsers and other tools your repositories need on the VM. Each task receives its own workspace. Run the host commands over SSH on the VM. Paws gives you one command with a single-use token to run on the VM.
 
 Paws uses a VM host to run microVMs for individual issues. Without KVM, use [cloud issue VMs](create-vm.md#issue-vms).
 
@@ -12,53 +12,31 @@ Paws uses a VM host to run microVMs for individual issues. Without KVM, use [clo
 
 Set up [HTTPS workspace access](workspace-access.md) on the Paws machine and sign in as a workspace admin. The first admin creates the workspace by signing in with GitHub through the setup link ([Set up Paws with no issue source](setup-without-an-issue-source.md)).
 
-Add `PAWS_RUNNER_HOST` with the interface address Paws should listen on and `PAWS_RUNNER_PORT=8788` to the HTTPS service's environment, then restart Paws. Paws creates the runner identity, including the runner command key, on its first start with `PAWS_RUNNER_HOST` set, and never overwrites an existing one. On Tailscale, use the Paws machine's Tailscale IP as the listener address and its Tailscale DNS hostname in the HTTPS URLs below.
+Runners join and work through the address of the dashboard, `PAWS_PUBLIC_URL`. They need no port or certificate of their own. The machine must reach that address over HTTPS. On Tailscale, use the Tailscale DNS hostname of the Paws machine.
 
-### A separate runner address and certificate
-
-By default runners connect to the `PAWS_PUBLIC_URL` host on the listener's port, and the listener serves the dashboard certificate. To give runners their own address, set `PAWS_RUNNER_URL` to the HTTPS origin they connect to, for example `https://paws.example.com:8788`. It must be an `https:` origin with no path, query or credentials, and it requires `PAWS_RUNNER_HOST`. `PAWS_RUNNER_HOST` and `PAWS_RUNNER_PORT` stay the bind address and port; the port runners use comes from `PAWS_RUNNER_URL` and may differ. Leaving `PAWS_RUNNER_URL` unset keeps the derived address, so paired runners keep working.
-
-`PAWS_RUNNER_TLS_KEY_PATH` and `PAWS_RUNNER_TLS_CERT_PATH` give the listener its own certificate. They take the same checks as the public pair: absolute paths, a key with mode `0400` or `0600`, a key that matches, server purpose and a current validity period. Without them the listener serves the dashboard certificate. Either certificate must cover the `PAWS_RUNNER_URL` host, or Paws refuses to start and names the host. A `SIGHUP` reloads and checks the runner certificate too; a rejected one is journalled and Paws keeps running.
-
-With `PAWS_PUBLIC_TLS=proxy` there is no dashboard certificate, so runner control needs all three: `PAWS_RUNNER_URL`, `PAWS_RUNNER_TLS_KEY_PATH` and `PAWS_RUNNER_TLS_CERT_PATH`. For example, with the dashboard on Render and runners on the tailnet through `tailscaled` in userspace mode on the same host:
-
-```sh
-PAWS_PUBLIC_DASHBOARD=1
-PAWS_PUBLIC_TLS=proxy
-PAWS_PUBLIC_URL=https://paws.onrender.com
-PAWS_RUNNER_HOST=127.0.0.1
-PAWS_RUNNER_PORT=8788
-PAWS_RUNNER_URL=https://paws.example.com:8788
-PAWS_RUNNER_TLS_KEY_PATH=/etc/paws/runner.key
-PAWS_RUNNER_TLS_CERT_PATH=/etc/paws/runner.crt
-```
-
-Serve port 8788 on the tailnet name to `127.0.0.1:8788` as plain TCP, so the mTLS handshake reaches Paws, and use `tailscale cert paws.example.com` for the runner certificate. A VM made by Create VM can join using the optional Tailscale network plugin ([Create VM](create-vm.md)).
+When a runner joins, Paws gives it one token. The runner sends it with every request and keeps it in `/var/lib/paws-runner/token`, which only `paws-runner` can read. Paws stores only a hash of it. The token works until you revoke the runner, or, on an issue VM, until Paws deletes the VM.
 
 ### A private enrollment address
 
-By default a runner joins through `POST /api/runner-enrollments` on the dashboard's address, so every issue VM can reach the dashboard. To keep the dashboard on loopback, give runners their own HTTPS address for joining:
+By default every issue VM can reach the dashboard, because runners use its address. To keep the dashboard on loopback, give runners an HTTPS address of their own:
 
 ```sh
 PAWS_HOST=127.0.0.1
-PAWS_RUNNER_HOST=0.0.0.0
-PAWS_RUNNER_PORT=8788
-PAWS_RUNNER_URL=https://paws.example.lan:8788
 PAWS_RUNNER_ENROLLMENT_HOST=0.0.0.0
 PAWS_RUNNER_ENROLLMENT_PORT=8789
 PAWS_RUNNER_ENROLLMENT_URL=https://paws.example.lan:8789
-PAWS_RUNNER_TLS_KEY_PATH=/etc/paws/runner.key
-PAWS_RUNNER_TLS_CERT_PATH=/etc/paws/runner.crt
+PAWS_TLS_KEY_PATH=/etc/paws/runner.key
+PAWS_TLS_CERT_PATH=/etc/paws/runner.crt
 PAWS_RUNNER_CA_PATH=/etc/paws/runner-ca.crt
 ```
 
-- `PAWS_RUNNER_ENROLLMENT_HOST` and `PAWS_RUNNER_ENROLLMENT_PORT` (default `8789`) are the bind address and port. This listener answers `POST /api/runner-enrollments` and gives every other path a 404.
-- `PAWS_RUNNER_ENROLLMENT_URL` is the HTTPS origin runners join through. It becomes `controlPlaneUrl` in the settings Paws gives a runner, so no runner's settings name the dashboard. Set it together with `PAWS_RUNNER_ENROLLMENT_HOST`; both need `PAWS_RUNNER_HOST`.
+- `PAWS_RUNNER_ENROLLMENT_HOST` and `PAWS_RUNNER_ENROLLMENT_PORT` (default `8789`) are the bind address and port. This address serves only runners: they join and work through it, and every page and API of the dashboard is a 404 there.
+- `PAWS_RUNNER_ENROLLMENT_URL` is the HTTPS origin runners use. It becomes `controlPlaneUrl` in the settings Paws gives a runner, so no runner's settings name the dashboard. Set it together with `PAWS_RUNNER_ENROLLMENT_HOST`.
 - Neither may be a loopback address, because an issue VM can't reach one, and the URL can't be the dashboard's own `PAWS_PUBLIC_URL`. On the VM host the name must resolve to an address other than loopback too. Debian and Ubuntu map a machine's own hostname to `127.0.1.1` in `/etc/hosts`.
-- The listener serves the same certificate as the runner listener. It must cover the hosts of both URLs, or Paws refuses to start and names the host and the variable.
-- `PAWS_RUNNER_CA_PATH` is the CA certificate to trust when a private CA signed that certificate. Paws puts it in a runner's settings as `serverCa`, where it replaces the system's CAs for both addresses. Leave it unset with a certificate from a public CA.
+- The address serves the certificate from `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH`. It must cover the host of `PAWS_RUNNER_ENROLLMENT_URL`, and with a public dashboard the host of `PAWS_PUBLIC_URL` too, or Paws refuses to start and names the host and the variable.
+- `PAWS_RUNNER_CA_PATH` is the CA certificate to trust when a private CA signed that certificate. Paws puts it in a runner's settings as `serverCa`, where it replaces the system's CAs. Leave it unset with a certificate from a public CA.
 
-With these set, runner control works without `PAWS_PUBLIC_DASHBOARD`. A new Paws then opens with `PAWS_SIGN_IN=local` ([Open Paws on your own computer](workspace-access.md#open-paws-on-your-own-computer)). A `SIGHUP` reloads the certificate on both runner addresses. A paired runner refuses to start when its config names other addresses than the ones it joined with, so enroll existing hosts again after switching.
+With these set, runners work without `PAWS_PUBLIC_DASHBOARD`. A new Paws then opens with `PAWS_SIGN_IN=local` ([Open Paws on your own computer](workspace-access.md#open-paws-on-your-own-computer)). A `SIGHUP` reloads the certificate. A runner refuses to start when its config names another address than the one it joined with, so enroll existing hosts again after switching.
 
 Paws stores transcripts locally by default in `~/.paws/runner-transcripts` with owner-only directory and file permissions. With a custom `PAWS_HOME`, it uses that home's `runner-transcripts` directory. With runner HTTPS configured, Paws sends agent work to enrolled hosts and keeps their transcripts on the Paws machine.
 
@@ -79,7 +57,7 @@ Runner work never uses the root Docker daemon at `/var/run/docker.sock`. When yo
 
 `paws-agent-docker.service` is a user unit in `/etc/systemd/user` (with `ConditionUser=paws-agent`) that `paws-agent`'s own systemd user manager, `user@<uid>.service`, runs. Rootless Docker gets cgroups only through the systemd cgroup driver, which talks to that manager, so the daemon runs with `native.cgroupdriver=systemd` and its containers get memory, CPU and pids limits; kind needs them. `paws-docker.service` is still a system unit with the cgroupfs driver, so its containers get no limits.
 
-Only the account a daemon runs as can reach its socket: the socket's directory is mode 0700. `paws-agent` never gets access to `paws-runner`'s daemon, whose containers could mount the runner's identity keys and spool. Package configuration reads `agentUser` from `/etc/paws-runner/config.json` and sets up only that account's daemon; when the value changed, it stops and removes the other account's unit. Its report (`docker.agentJobs` in the install output) names the daemon that serves agent jobs and whether its account reached it, and it fails with `not-isolated` when the other account can open the socket too. While the daemon runs, the runner gives each worker the `DOCKER_HOST` of its own account's socket; the agent and the Closeout checks inherit it. After changing `agentUser`, run `sudo PAWS_RUNNER_DOCKER_ACCESS=grant dpkg-reconfigure paws-runner` to move Docker to the new account. An agent only ever gets a `DOCKER_HOST` that names a local `unix://` socket. When the installer asks on a terminal, the default answer is no. For scripted installs, pass the choice:
+Only the account a daemon runs as can reach its socket: the socket's directory is mode 0700. `paws-agent` never gets access to `paws-runner`'s daemon, whose containers could mount the runner's token and spool. Package configuration reads `agentUser` from `/etc/paws-runner/config.json` and sets up only that account's daemon; when the value changed, it stops and removes the other account's unit. Its report (`docker.agentJobs` in the install output) names the daemon that serves agent jobs and whether its account reached it, and it fails with `not-isolated` when the other account can open the socket too. While the daemon runs, the runner gives each worker the `DOCKER_HOST` of its own account's socket; the agent and the Closeout checks inherit it. After changing `agentUser`, run `sudo PAWS_RUNNER_DOCKER_ACCESS=grant dpkg-reconfigure paws-runner` to move Docker to the new account. An agent only ever gets a `DOCKER_HOST` that names a local `unix://` socket. When the installer asks on a terminal, the default answer is no. For scripted installs, pass the choice:
 
 ```sh
 curl -fsSL https://get.paws.boo | sudo sh -s -- --runner --docker-access
@@ -136,9 +114,9 @@ On a VM host, each issue VM gets a slot from 1 to 254, the TAP `pawsvm<slot>` an
 - drops traffic from a VM to private, loopback, link-local (169.254.169.254), shared address space (RFC 6598), multicast and reserved IPv4 ranges, and to the host's own addresses and their subnets;
 - forwards a VM's traffic only out of the devices of the IPv4 default routes, masqueraded, and lets only replies back in;
 - drops traffic a VM sends from an address other than its own;
-- relays the address runners join through and Paws's runner API, and nothing else, over the host's connection. Each host name in the host's `controlPlaneUrl` and `runnerApiUrl` (in `/etc/paws-runner/config.json`) gets a relay address, `10.199.0.1`, `10.199.0.2` and so on, in name order. TCP from a VM to that address, on the port of a URL with that name (8787 and 8788 by default, 443 for `https` without a port), goes to the address the name resolves to; connections to those addresses and ports are also let through when they are one of the host's own addresses. With a [private enrollment address](#a-private-enrollment-address) the dashboard has no relay, so a VM can't reach it. A name that resolves only to loopback gets no relay, and the helper's log names it. Issue VMs get no Tailscale and no Tailscale key.
+- relays the address runners use, and nothing else, over the host's connection. The host name in the host's `controlPlaneUrl` (in `/etc/paws-runner/config.json`) gets the relay address `10.199.0.1`. TCP from a VM to that address, on the port of that URL (443 for `https` without a port), goes to the address the name resolves to; connections to that address and port are also let through when it is one of the host's own addresses. With a [private enrollment address](#a-private-enrollment-address) the dashboard has no relay, so a VM can't reach it. A name that resolves only to loopback gets no relay, and the helper's log names it. Issue VMs get no Tailscale and no Tailscale key.
 
-When a `DOCKER-USER` chain exists, as on a host with rootful Docker, which sets the `FORWARD` policy to `DROP`, the helper adds two accept rules there for `pawsvm+` traffic to and from the uplink, and two for each relayed port. It also turns on IPv4 forwarding. While any VM runs, `paws-issue-vm-network.service` rewrites the rules when a host address or default route changes. To check them:
+When a `DOCKER-USER` chain exists, as on a host with rootful Docker, which sets the `FORWARD` policy to `DROP`, the helper adds two accept rules there for `pawsvm+` traffic to and from the uplink, and two for the relayed port. It also turns on IPv4 forwarding. While any VM runs, `paws-issue-vm-network.service` rewrites the rules when a host address or default route changes. To check them:
 
 ```sh
 sudo nft list table inet paws_issue_vms
@@ -161,13 +139,12 @@ On the VM, replace the example hostname, then create the protected configuration
 ```sh
 sudo install -o root -g paws-runner -m 0640 /dev/stdin /etc/paws-runner/config.json <<'JSON'
 {
-  "controlPlaneUrl": "https://paws.example.com:8787",
-  "runnerApiUrl": "https://paws.example.com:8788"
+  "controlPlaneUrl": "https://paws.example.com:8787"
 }
 JSON
 ```
 
-`controlPlaneUrl` is the HTTPS origin the runner joins through: `PAWS_RUNNER_ENROLLMENT_URL` when Paws has a [private enrollment address](#a-private-enrollment-address), and the dashboard's origin otherwise. With a private CA, add its PEM certificate as `serverCa`. `runnerApiUrl` is the same control plane's runner listener. Each URL contains only the scheme, hostname and optional port. Workspace admins choose a runner's repositories on its runner page: All repositories, or a list of the workspace's repositories. A new runner starts with All repositories, whether it was added with **Add a machine** or **Create VM**. Paws keeps that choice; heartbeats never change it.
+`controlPlaneUrl` is the HTTPS origin the runner joins and works through: `PAWS_RUNNER_ENROLLMENT_URL` when Paws has a [private enrollment address](#a-private-enrollment-address), and the dashboard's origin otherwise. With a private CA, add its PEM certificate as `serverCa`. The URL contains only the scheme, hostname and optional port. Workspace admins choose a runner's repositories on its runner page: All repositories, or a list of the workspace's repositories. A new runner starts with All repositories, whether it was added with **Add a machine** or **Create VM**. Paws keeps that choice; heartbeats never change it.
 
 The host may also limit itself with an optional `allowedRepositories` list of exact GitHub `owner/repository` names in its config. The runner refuses any other repository, and `runner enroll` refuses an empty list, because a runner with one refuses every run. A runner takes an item only when its page setting and, when the host has one, its host config allow the item's repository, matched case-insensitively. The runner page shows the host config's list when the host reports one.
 
@@ -200,7 +177,7 @@ An agent can read the key it runs with. Create a separate key for Paws and set a
 
 1. As a workspace admin, open **Runners**. Verify that the Linux machine has a usable `/dev/kvm` device. Paws displays **KVM: not known** because the runner does not report KVM availability.
 2. Select **Add a machine**, enter a name and the size of each microVM, then select **Create command**.
-3. Copy the command and run it on the VM. It installs the runner, writes `/etc/paws-runner/config.json` for this Paws, stores a single-use enrollment token in a root-owned mode 0600 file, enrolls, and starts `paws-runner.service`. When `/etc/paws-runner/config.json` already exists, the command sets only its `controlPlaneUrl`, `runnerApiUrl` and, with `PAWS_RUNNER_CA_PATH`, `serverCa`, and keeps every other key, such as `allowedRepositories`, `concurrency` and `agentUser`.
+3. Copy the command and run it on the VM. It installs the runner, writes `/etc/paws-runner/config.json` for this Paws, stores a single-use enrollment token in a root-owned mode 0600 file, enrolls, and starts `paws-runner.service`. When `/etc/paws-runner/config.json` already exists, the command sets only its `controlPlaneUrl` and, with `PAWS_RUNNER_CA_PATH`, `serverCa`, and keeps every other key, such as `allowedRepositories`, `concurrency` and `agentUser`.
 
 The command downloads the installer from `https://get.paws.boo`, which installs the newest `paws-runner` from the Paws apt repository without Docker access for agent jobs. Nothing comes from GitHub. The host needs `curl` and `apt-get`. To install the same package by hand:
 
@@ -210,6 +187,8 @@ sudo sh install.sh --runner
 ```
 
 The token works once and expires after ten minutes.
+
+A host that joined before runners used one token shows as offline. Run a new command on it to join again, then revoke the old entry in **Runners**.
 
 To enroll by hand, write the token to a root-owned mode 0600 file and run:
 

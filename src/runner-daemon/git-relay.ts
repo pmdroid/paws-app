@@ -3,9 +3,9 @@ import { GIT_READ_BODY_LIMIT, type GitReadTarget } from "../runner-protocol";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { request } from "node:https";
 import type { AddressInfo } from "node:net";
 import { pipeline } from "node:stream/promises";
+import { pawsRequest } from "./transport";
 
 // Security: The URL holds a random password, works for one target only and stops with close().
 export interface GitRelay {
@@ -48,13 +48,13 @@ export async function boundedBody(
 export interface PawsConnection {
   origin: string;
   serverCa?: string;
-  identity(): { key: string; certificate: string };
+  token(): string;
 }
 
 export async function askPaws(
   paws: PawsConnection,
   input: {
-    method: string;
+    method: "GET" | "POST";
     path: string;
     headers: Record<string, string>;
     grant: string | null;
@@ -63,22 +63,21 @@ export async function askPaws(
   },
 ): Promise<IncomingMessage> {
   const { body, grant } = input;
-  const { key, certificate } = paws.identity();
-  const outgoing = request(new URL(input.path, paws.origin), {
-    method: input.method,
-    agent: false,
-    rejectUnauthorized: true,
-    minVersion: "TLSv1.3",
-    key,
-    cert: certificate,
-    signal: input.signal,
-    ...(paws.serverCa ? { ca: paws.serverCa } : {}),
-    headers: {
-      ...input.headers,
-      ...(grant === null ? {} : { authorization: `Bearer ${grant}` }),
-      ...(body ? { "content-length": body.length } : {}),
+  const outgoing = pawsRequest(
+    {
+      origin: paws.origin,
+      path: input.path,
+      method: input.method,
+      token: paws.token(),
+      ...(paws.serverCa ? { serverCa: paws.serverCa } : {}),
+      ...(grant === null ? {} : { runGrant: grant }),
     },
-  });
+    {
+      agent: false,
+      signal: input.signal,
+      headers: { ...input.headers, ...(body ? { "content-length": body.length } : {}) },
+    },
+  );
   outgoing.setTimeout(ANSWER_IDLE_MS, () => outgoing.destroy(new Error("Paws sent nothing.")));
   const answered = once(outgoing, "response") as Promise<[IncomingMessage]>;
   outgoing.end(body);

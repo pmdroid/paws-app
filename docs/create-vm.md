@@ -66,13 +66,13 @@ Hetzner is for short-lived **issue VMs**. A workspace admin sets it up on the He
 
 When you save, Paws checks the token, server type and location with Hetzner, reads the VM's CPU, memory and disk from the server type, reads the hourly price of the server type and of its public IPv4 address in that location from Hetzner's price list, and pins the runner release it installs: the version this Paws runs, or the latest release from a source checkout, with the checksum that release publishes for the server type's architecture. It generates the installation ID that labels its servers once and keeps it. The token is stored in the encrypted credential store and is never shown again; leave the field blank to keep it. Save again after updating Paws to move Hetzner VMs to the new runner release, or to read Hetzner's current prices. Paws counts the price with VAT, and converts a project that bills in euros to US dollars at the European Central Bank's reference rate of that day, rounded up.
 
-A Hetzner VM boots on the public internet without a tailnet, so this Paws needs runner control and a public HTTPS address (`PAWS_RUNNER_ENROLLMENT_URL`, or `PAWS_PUBLIC_URL` without it, and `PAWS_RUNNER_URL` when the runner listener has its own name), as every remote runner does. The page says when one is missing, and Paws creates no Hetzner VMs until it is there. Paws does not create a Cloud Network: [Hetzner Cloud Firewalls don't cover private Network traffic](https://docs.hetzner.com/cloud/firewalls/faq/#can-firewalls-secure-traffic-to-my-private-hetzner-cloud-networks).
+A Hetzner VM boots on the public internet without a tailnet, so this Paws needs a public HTTPS address (`PAWS_RUNNER_ENROLLMENT_URL`, or `PAWS_PUBLIC_URL` without it), as every remote runner does. The page says when one is missing, and Paws creates no Hetzner VMs until it is there. Paws does not create a Cloud Network: [Hetzner Cloud Firewalls don't cover private Network traffic](https://docs.hetzner.com/cloud/firewalls/faq/#can-firewalls-secure-traffic-to-my-private-hetzner-cloud-networks).
 
 The token, location, server type and firewall can't change while a Hetzner VM is open, because Paws deletes each VM with the account and firewall it was created with. Turn off **Allow new Hetzner issue VMs** and restart to stop new VMs; Paws still deletes the existing ones. The switch can change at any time.
 
 The canary accepts only work that fits the server type and needs no extra repository packages, and Paws permits one unresolved Hetzner allocation per installation. The scheduler prefers eligible self-hosted VMs, exe.dev and Boat. Paws verifies the firewall and owned addresses before boot. Stock Ubuntu 24.04 cloud-init installs the pinned runner with a short-lived enrollment; provider power-on alone is not runner readiness. Hetzner VMs are retired by verified deletion, not suspended for reuse.
 
-Operators who set `PAWS_HETZNER_ISSUE_VM` to a JSON profile keep that path: it takes precedence over the page, which then only installs the first token. The profile names the stock Ubuntu `image`, `serverType`, `location`, `installationId`, `size` (`vcpus`, `memoryGb`, `diskGb`), optional `firewallId`, `runnerVersion` with `runnerSha256` by architecture, `controlPlaneUrl`, `runnerApiUrl` and an optional `serverCaFile`. Paws reads the hourly prices from Hetzner's price list each time it starts, as a dashboard save does, and makes no new Hetzner VMs while it can't read them; a `quote` left in the profile is ignored. The provider token goes in `$PAWS_HOME/secrets/hetzner-token`. Paws starts without Hetzner when the profile is wrong: Doctor says that the plugin failed to start, and the log says why.
+Operators who set `PAWS_HETZNER_ISSUE_VM` to a JSON profile keep that path: it takes precedence over the page, which then only installs the first token. The profile names the stock Ubuntu `image`, `serverType`, `location`, `installationId`, `size` (`vcpus`, `memoryGb`, `diskGb`), optional `firewallId`, `runnerVersion` with `runnerSha256` by architecture, `controlPlaneUrl` and an optional `serverCaFile`. Paws reads the hourly prices from Hetzner's price list each time it starts, as a dashboard save does, and makes no new Hetzner VMs while it can't read them; a `quote` left in the profile is ignored. The provider token goes in `$PAWS_HOME/secrets/hetzner-token`. Paws starts without Hetzner when the profile is wrong: Doctor says that the plugin failed to start, and the log says why.
 
 To check the Hetzner plugin on its own, offline from a source checkout, run `bun run test:area vm`, or just `bun test test/hetzner-ui-setup.test.ts test/issue-vm-hetzner-runtime.test.ts test/vm-provider-hetzner.test.ts test/issue-vm-first-boot.test.ts test/issue-vm-enrollment.test.ts test/hetzner-issue-vm-allocation.test.ts`. The tests use fake provider responses and simulated guest commands. They create no servers and cannot measure package installation time on stock Ubuntu.
 
@@ -84,15 +84,15 @@ The Paws-managed firewall is retained when individual VMs are deleted. It is not
 
 ## Choose how VMs reach Paws
 
-**Workspace › Runner VMs › Network** starts on **Direct**. The VM needs a route to both the enrollment address (`PAWS_RUNNER_ENROLLMENT_URL` or `PAWS_PUBLIC_URL`, normally port 8787) and runner control (`PAWS_RUNNER_URL`, normally port 8788). A loopback address points back to the VM itself. Use a reachable address on the internet, a LAN or a VPN you already manage. Direct installs no VPN software. Before enrollment the VM checks `/health` and name resolution.
+**Workspace › Runner VMs › Network** starts on **Direct**. The VM needs a route to one address: `PAWS_RUNNER_ENROLLMENT_URL`, or `PAWS_PUBLIC_URL` without it, normally on port 8787. A loopback address points back to the VM itself. Use a reachable address on the internet, a LAN or a VPN you already manage. Direct installs no VPN software. Before enrollment the VM checks `/health` and name resolution.
 
-For example, on a WireGuard network, use an image with WireGuard already connected, set the enrollment address to `https://paws.wg.internal:8787` and runner control to `https://paws.wg.internal:8788`. Add `10.8.0.0/24` and `*.wg.internal` as private networks. Save and restart Paws. The Network row shows the active choice, the last VM reach check and the last preview that opened. [Live previews](closeout-policy.md#review-a-live-preview) can bind to a listed address.
+For example, on a WireGuard network, use an image with WireGuard already connected, set that address to `https://paws.wg.internal:8787`. Add `10.8.0.0/24` and `*.wg.internal` as private networks. Save and restart Paws. The Network row shows the active choice, the last VM reach check and the last preview that opened. [Live previews](closeout-policy.md#review-a-live-preview) can bind to a listed address.
 
 Only list networks you trust. With local sign-in, devices that can reach your published HTTPS address from these networks can use Paws as its owner.
 
 ## Paws reachable only on Tailscale
 
-Install the Tailscale network plugin under **Workspace › Plugins**. Choose **Tailscale** on **Workspace › Runner VMs › Network**, save and restart Paws. On startup with the plugin installed, Paws moves an existing `secrets/tailscale-authkey` into the plugin credential and selects Tailscale if you have not already chosen a network. Allow the VM to reach both ports above. If you use a [private enrollment address](runner-enrollment.md#a-private-enrollment-address), substitute its port for 8787 below.
+Install the Tailscale network plugin under **Workspace › Plugins**. Choose **Tailscale** on **Workspace › Runner VMs › Network**, save and restart Paws. On startup with the plugin installed, Paws moves an existing `secrets/tailscale-authkey` into the plugin credential and selects Tailscale if you have not already chosen a network. Allow the VM to reach the port above. If you use a [private enrollment address](runner-enrollment.md#a-private-enrollment-address), substitute its port for 8787 below.
 
 1. In the Tailscale admin console, under **Settings > Trust credentials**, create an OAuth client for the tag `tag:paws-runner` with these scopes:
 
@@ -104,7 +104,7 @@ Install the Tailscale network plugin under **Workspace › Plugins**. Choose **T
 
    An auth key still works in the same field. Under **Settings > Keys**, make it reusable, pre-approved, tagged `tag:paws-runner` and not ephemeral. Every VM then shares that key, Paws can't remove deleted VMs from the tailnet, and only the next VM join tests it.
 
-2. In the tailnet policy file, declare the tag and let `tag:paws-runner` reach only the Paws host on ports 8787 and 8788. Replace `100.x.y.z` with the Paws machine's Tailscale IP, and keep your existing rules:
+2. In the tailnet policy file, declare the tag and let `tag:paws-runner` reach only the Paws host on port 8787. Replace `100.x.y.z` with the Paws machine's Tailscale IP, and keep your existing rules:
 
    ```json
    {
@@ -114,11 +114,11 @@ Install the Tailscale network plugin under **Workspace › Plugins**. Choose **T
      "hosts": {
        "paws": "100.x.y.z"
      },
-     "acls": [{ "action": "accept", "src": ["tag:paws-runner"], "dst": ["paws:8787,8788"] }]
+     "acls": [{ "action": "accept", "src": ["tag:paws-runner"], "dst": ["paws:8787"] }]
    }
    ```
 
-   With grants instead of ACLs, the rule is `{ "src": ["tag:paws-runner"], "dst": ["paws"], "ip": ["tcp:8787", "tcp:8788"] }`. Nothing else should accept `tag:paws-runner` as a source.
+   With grants instead of ACLs, the rule is `{ "src": ["tag:paws-runner"], "dst": ["paws"], "ip": ["tcp:8787"] }`. Nothing else should accept `tag:paws-runner` as a source.
 
 3. With an OAuth client saved, Workspace › Runner VMs checks the setup every 6 hours and when you press **Check now** on the Network row. It tests that the client signs in and has its scopes, makes a test key tagged `tag:paws-runner` and deletes it, reads the devices, looks in the policy file for an owner of the tag, a rule that lets it reach other machines and a rule that lets people reach it for previews, and checks that MagicDNS is on. A missing read scope or rule shows as something to fix and doesn't stop VMs. Tailscale has no way to report HTTPS certificates, so each VM join tests them when it reaches Paws.
 

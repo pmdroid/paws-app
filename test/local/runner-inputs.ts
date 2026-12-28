@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   mkdirSync,
@@ -24,21 +24,18 @@ import {
   recordLinearInstallation,
 } from "../../src/db";
 import { createRunnerControl } from "../../src/runner-control";
-import {
-  createRunnerKey,
-  initializeRunnerAuthority,
-  startRunnerListener,
-} from "../../src/runner-identity";
 import { createRunnerWork } from "../../src/runner-work";
 import {
   RunnerCommandSchema,
   RunnerInputFilesSchema,
   RUNNER_INPUT_CHUNK_BYTES,
+  RUNNER_TOKEN_HEADER,
   type RunnerCommand,
 } from "../../src/runner-protocol";
 import { createRunnerInputStore } from "../../src/runner-inputs";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import { pgliteServer } from "../pglite";
+import { serveRunners, storedRunners } from "../runner-address";
 import { and, eq } from "drizzle-orm";
 import { seed } from "../pglite-fixtures";
 import { repositoryBinding } from "../repository-binding";
@@ -47,7 +44,6 @@ export async function probeRunnerInputs(
   root: string,
   observe: (name: string, passed: boolean, observed: unknown) => void,
   contextPrompt?: string,
-  initializeAuthority = initializeRunnerAuthority,
 ) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const postgres = await pgliteServer();
@@ -68,17 +64,13 @@ export async function probeRunnerInputs(
     tokenHash: workspaceTokenHash(bootstrap),
     now,
   });
-  const authorityRoot = join(root, "issuer");
-  const authority = await initializeAuthority(authorityRoot);
   now = Date.now();
   const control = createRunnerControl({
     store: db,
-    authority,
     disconnect() {},
     now: () => now,
   });
-  const client = await createRunnerKey(join(root, "client"));
-  const pending = { name: "VM", csr: client.csr };
+  const pending = { name: "VM" };
   const principal = {
     workspaceId: workspace.id,
     userId,
@@ -98,12 +90,8 @@ export async function probeRunnerInputs(
     );
   });
   assert.equal(identity.status, "approved");
-  if (identity.status !== "approved") throw new Error("Enrollment must be approved");
-  const keys = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: keys.privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
@@ -206,25 +194,12 @@ export async function probeRunnerInputs(
   const tls = {
     key: readFileSync(serverKey, "utf8"),
     cert: readFileSync(serverCert, "utf8"),
-    ca: authority.certificate,
   };
-  const listener = await startRunnerListener({
+  const listener = await serveRunners({
     tls,
-    hostname: "127.0.0.1",
-    async authorize(peer) {
-      try {
-        await control.authenticate(peer);
-        return true;
-      } catch {
-        return false;
-      }
-    },
-    async fetch(input, peer) {
-      return (
-        (await inputs.fetch(input, (await control.authenticate(peer)).id)) ??
-        new Response(null, { status: 404 })
-      );
-    },
+    ...storedRunners(db),
+    route: async (input, runner) =>
+      (await inputs.fetch(input, runner.id)) ?? new Response(null, { status: 404 }),
   });
   const payload = { commandId: command.id, generation: 1, fileId: 0, offset: 0 };
   const send = (
@@ -239,12 +214,11 @@ export async function probeRunnerInputs(
           port: listener.port,
           path: `/v1/runs/${override.runId ?? run.id}/${override.channel ?? "inputs"}/read`,
           ca: tls.cert,
-          cert: identity.certificate,
-          key: readFileSync(client.keyPath, "utf8"),
           agent: false,
           method: "POST",
           headers: {
             "content-type": "application/json",
+            [RUNNER_TOKEN_HEADER]: identity.runnerToken,
             authorization: `Bearer ${override.token ?? token}`,
             "content-length": Buffer.byteLength(raw),
           },
@@ -280,7 +254,7 @@ export async function probeRunnerInputs(
     assert.deepEqual(Buffer.concat(chunks), original);
     assert.equal((await send({ ...payload, fileId: 1 })).body.data, "");
     observe(
-      "real mTLS transfers binary and Unicode-named inputs over bounded digest-bound chunks with exact immutable retry",
+      "one HTTPS address transfers binary and Unicode-named inputs over bounded digest-bound chunks with exact immutable retry",
       true,
       { bytes: original.length, chunks: chunks.length, sha256: command.inputFiles![0]!.sha256 },
     );
@@ -406,7 +380,7 @@ export async function probeRunnerInputs(
       const restarted = JSON.parse(stdout);
       assert.deepEqual(restarted, command.promptContext);
       observe(
-        "restored large UTF-8 prompt transfers exactly over real mTLS and survives fresh-process store/database reopen",
+        "restored large UTF-8 prompt transfers exactly over HTTPS and survives fresh-process store/database reopen",
         true,
         { ...restarted, characters: contextPrompt.length, chunks: contextChunks.length },
       );

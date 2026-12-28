@@ -1,5 +1,4 @@
 import { codexSignIn } from "./runner-account-home";
-import { serverIdentity } from "./local/runner-daemon";
 import { afterEach, expect, test } from "bun:test";
 import {
   existsSync,
@@ -83,9 +82,7 @@ async function check(
   roots.push(script);
   const job: RunnerJob = {
     executionId: `01J0000000000000000000000${++checks}`,
-    ...(managed
-      ? { credentials: { certificate: (await serverIdentity(join(root, "keys"))).cert } }
-      : {}),
+    ...(managed ? { returnsSignIn: true as const } : {}),
     command: {
       id: "check",
       runnerId: "runner",

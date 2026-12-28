@@ -31,7 +31,6 @@ import {
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { createRunnerPlacement, type RunnerPlacement } from "../src/runner-placement";
 import { type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
@@ -83,13 +82,11 @@ async function fixture(
     tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(db, "org", now)),
     now,
   });
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
   });
-  const enrollment = { name: "fixture", csr: (await createRunnerKey(join(root, "client"))).csr };
+  const enrollment = { name: "fixture" };
   const { runnerId } = await control.enroll({
     ...enrollment,
     token: (
@@ -140,7 +137,6 @@ async function fixture(
     return "";
   };
 
-  const keys = generateKeyPairSync("ed25519");
   let downloads = 0;
   let reads = 0;
   await boundPlacementAccounts(db);
@@ -158,8 +154,6 @@ async function fixture(
     const instanceId = await runnerFixtureInstance(db);
     const work = createRunnerWork({
       store: db,
-      keyId: "fixture",
-      privateKey: keys.privateKey,
       eventKey: Buffer.alloc(32, 7),
     });
     boundHeartbeat(db, work);
@@ -195,9 +189,7 @@ async function fixture(
     const { work } = services;
     await work.heartbeat(runnerId);
     for (const envelope of await work.commands(runnerId)) {
-      const command = JSON.parse(
-        Buffer.from(envelope.payload, "base64url").toString(),
-      ) as RunnerCommand;
+      const command = envelope.payload as RunnerCommand;
       if (handled.has(command.id)) continue;
       handled.add(command.id);
       await work.acknowledge(runnerId, command.id);

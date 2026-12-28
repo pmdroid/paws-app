@@ -1,6 +1,5 @@
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { beginImplementRun, insertQueuedItem } from "../src/db";
 import { createRunnerWork } from "../src/runner-work";
 import { createRunnerResults } from "../src/runner-results";
@@ -15,8 +14,6 @@ test("unavailable placement names the saved agent and why no runner can take it"
     const { item, run } = await beginImplementRun(db, queued.id, Date.now());
     const work = createRunnerWork({
       store: db,
-      keyId: "fixture",
-      privateKey: generateKeyPairSync("ed25519").privateKey,
       eventKey: Buffer.alloc(32, 7),
     });
     const backend = createRemoteAgentRunner({

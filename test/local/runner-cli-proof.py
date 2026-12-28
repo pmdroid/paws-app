@@ -141,12 +141,12 @@ try:
     assert restarted.returncode == 0, errors
     assert http("/fixture/count")["enrollmentRequests"] == 1
     observe("real CLI enrolls once and preserves its identity on retry")
-    private_key = pathlib.Path("/var/lib/paws-runner/identity/runner-key.pem")
-    assert private_key.is_file() and private_key.stat().st_size > 0
-    denied = actor(["/bin/cat", str(private_key)], 17002)
+    token = pathlib.Path("/var/lib/paws-runner/token")
+    assert token.is_file() and stat.S_IMODE(token.stat().st_mode) == 0o600
+    denied = actor(["/bin/cat", str(token)], 17002)
     denied.communicate(timeout=5)
     assert denied.returncode != 0
-    observe("agent UID cannot read daemon identity")
+    observe("agent UID cannot read the runner token")
     publisher = actor(["/proof/bun", "--no-env-file", "/proof/instance.js", "job"], 17001)
     output, errors = publisher.communicate(timeout=10)
     assert publisher.returncode == 0, errors
@@ -226,7 +226,7 @@ try:
         database = sqlite3.connect(pathlib.Path("/var/lib/paws-runner") / directory / name)
         assert database.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == count
         database.close()
-    observe("installed daemon receives signed commands over real mTLS and publishes health receipts")
+    observe("installed daemon receives commands over real HTTPS and publishes health receipts")
     restarted_daemon = actor(daemon_arguments, 17001)
     time.sleep(2.5)
     assert restarted_daemon.poll() is None, restarted_daemon.stderr.read().decode()

@@ -1,7 +1,6 @@
 import { ownAgents } from "./plugin-sources";
 import { runnerAccessFiles } from "../src/agent-auth";
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -14,7 +13,6 @@ import {
   readdirSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { accountHomeEnv } from "../src/acp";
@@ -34,22 +32,20 @@ import {
   runnerAgentCredentials,
   writeReturnedCredentials,
 } from "../src/runner-execution";
-import { initializeRunnerAuthority, startRunnerListener } from "../src/runner-identity";
 import {
-  agentCredentialContext,
   providerAccessFiles,
-  agentCredentialReturnContext,
-  sealForRunner,
-  signRunnerCommand,
+  runnerCommandEnvelope,
   RunnerCredentialRefreshRequestSchema,
   rotatingRunnerCredential,
   type RunnerAgentCredentialFiles,
   type RunnerCommand,
 } from "../src/runner-protocol";
-import { serverIdentity } from "./local/runner-daemon";
+import { SERVER_TLS } from "./fixtures/server-tls";
+import { runnerToken, serveRunners } from "./runner-address";
+import { workspaceTokenHash } from "../src/workspace";
 
 const account = { accountId: "account-1", bindingId: "binding-1" };
-const urls = { controlPlaneUrl: "https://localhost:1", runnerApiUrl: "https://localhost:2" };
+const urls = { controlPlaneUrl: "https://localhost:1" };
 const shmTmpfs = existsSync("/dev/shm") && onTmpfs("/dev/shm");
 const stored = [
   {
@@ -86,7 +82,7 @@ async function withRunner(
       runnerId: string;
       revoke: () => void;
       version: number;
-      sealed: boolean;
+      delivered: boolean;
       files: typeof stored;
       now: number;
       pulls: number;
@@ -97,7 +93,7 @@ async function withRunner(
   issueVm = false,
   refresh?: {
     provider: NonNullable<RunnerDaemonOptions["refreshAgentCredential"]>;
-    request(request: Request, certificate: string): Promise<Response>;
+    request(request: Request): Promise<Response>;
   },
   pluginBinding = false,
 ) {
@@ -107,12 +103,8 @@ async function withRunner(
   mkdirSync(home, { mode: 0o770 });
   const store = memory ? join(memory, "credentials") : undefined;
   if (store) mkdirSync(store, { mode: 0o700 });
-  const authority = await initializeRunnerAuthority(join(root, "issuer"));
-  const server = await serverIdentity(join(root, "server"));
-  const signingKey = generateKeyPairSync("ed25519");
-  const publicKeyPem = signingKey.publicKey.export({ type: "spki", format: "pem" }).toString();
   const active = new Set<string>();
-  let certificate = "";
+  let joins = 0;
   const uploads: unknown[] = [];
   const plane = {
     files: stored,
@@ -127,31 +119,21 @@ async function withRunner(
     version: 3,
     beforeUpload: () => Promise.resolve(),
     beforeCurrent: () => Promise.resolve(),
-    sealed: true,
+    delivered: true,
   };
-  const enrollment = createServer(server, async (request, response) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of request) chunks.push(Buffer.from(chunk));
-    const issued = await authority.issue(JSON.parse(Buffer.concat(chunks).toString()).csr);
-    active.add(issued.fingerprint);
-    certificate = issued.pem;
-    response.writeHead(200, { "content-type": "application/json" });
-    response.end(
-      JSON.stringify({
+  const address = await serveRunners({
+    authorize: async (tokenHash) => (active.has(tokenHash) ? { id: plane.runnerId } : null),
+    async enroll() {
+      const joined = runnerToken("abc"[joins++]);
+      active.add(workspaceTokenHash(joined));
+      return Response.json({
         runnerId: plane.runnerId,
         workspaceId: "workspace-local",
         status: "approved",
-        certificate: issued.pem,
-        authority: authority.certificate,
-        signingKeys: [{ keyId: "coordinator", publicKeyPem }],
-      }),
-    );
-  });
-  await new Promise<void>((resolve) => enrollment.listen(0, "127.0.0.1", resolve));
-  const listener = await startRunnerListener({
-    tls: { ...server, ca: authority.certificate },
-    authorize: (peer) => active.has(peer.fingerprint),
-    async fetch(request) {
+        runnerToken: joined,
+      });
+    },
+    async route(request) {
       const path = new URL(request.url).pathname;
       if (path === "/v1/heartbeat") {
         const sent = (await request.json()) as { accounts?: { protocol: number } };
@@ -161,37 +143,24 @@ async function withRunner(
       if (path === "/v1/commands")
         return Response.json({
           commands: plane.commands().map((command) => ({
-            ...signRunnerCommand({
-              keyId: "coordinator",
-              privateKey: signingKey.privateKey,
-              command,
-            }),
+            ...runnerCommandEnvelope(command),
             credential: {
               version: plane.version,
-              ...(plane.sealed
+              ...(plane.delivered
                 ? {
-                    sealed: sealForRunner(
-                      certificate,
-                      JSON.stringify(plane.files),
-                      agentCredentialContext(command.id, account.accountId, plane.version),
-                    ),
+                    files: plane.files,
                   }
                 : {}),
             },
           })),
         });
       if (path.endsWith("/ack")) return Response.json({ ok: true });
-      if (refresh && path === "/v1/agent-credentials/refresh")
-        return refresh.request(request, certificate);
+      if (refresh && path === "/v1/agent-credentials/refresh") return refresh.request(request);
       if (path === "/v1/agent-credentials/current") {
         plane.pulls++;
         const response = Response.json({
           version: plane.version,
-          sealed: sealForRunner(
-            certificate,
-            JSON.stringify(plane.files),
-            agentCredentialContext("current", account.accountId, plane.version),
-          ),
+          files: plane.files,
         });
         await plane.beforeCurrent();
         return response;
@@ -205,14 +174,11 @@ async function withRunner(
       return Response.json({ error: "unknown" }, { status: 404 });
     },
   });
-  const address = enrollment.address();
-  if (!address || typeof address === "string") throw new Error("Enrollment has no port");
   const open = (provider = refresh?.provider) =>
     openRunnerDaemon({
       root: join(root, "daemon"),
-      controlPlaneUrl: `https://localhost:${address.port}`,
-      runnerApiUrl: `https://localhost:${listener.port}`,
-      serverCa: server.cert,
+      controlPlaneUrl: address.origin,
+      serverCa: SERVER_TLS.cert,
       agentCredentials: runnerAgentCredentials(home, undefined, issueVm),
       refreshAgentCredential: provider,
       accountBindings: () =>
@@ -233,8 +199,7 @@ async function withRunner(
     await run({ daemon, restart, home, root, uploads, plane, ...(store ? { store } : {}) });
   } finally {
     daemon.close();
-    await listener.stop();
-    enrollment.close();
+    await address.stop();
     rmSync(root, { recursive: true, force: true });
     if (memory) rmSync(memory, { recursive: true, force: true });
   }
@@ -252,16 +217,9 @@ function agentTurn(daemon: ReturnType<typeof openRunnerDaemon>, home: string, co
     "claude",
     EXECUTION,
     (files) => {
-      returned = Buffer.from(
-        sealForRunner(
-          daemon.credentialRecipient(),
-          JSON.stringify(files),
-          agentCredentialReturnContext(EXECUTION),
-        ),
-      );
+      returned = Buffer.from(JSON.stringify(files));
     },
   );
-  expect(String(returned)).not.toContain("refreshToken");
   daemon.returnCredentials(commandId, EXECUTION, returned);
 }
 
@@ -307,15 +265,7 @@ test.each(["claude", "codex", "opencode"] as const)(
       const dir = openRunnerAccountHome(home, account, agent);
       const stage = () =>
         returnRunnerAgentCredentials(dir, agent, EXECUTION, (files) =>
-          writeReturnedCredentials(
-            dir,
-            EXECUTION,
-            sealForRunner(
-              daemon.credentialRecipient(),
-              JSON.stringify(files),
-              agentCredentialReturnContext(EXECUTION),
-            ),
-          ),
+          writeReturnedCredentials(dir, EXECUTION, JSON.stringify(files)),
         );
       stage();
       plane.version++;
@@ -358,15 +308,7 @@ test.each(["claude", "codex", "legacy"] as const)(
       const file = join(dir, path);
       writeFileSync(file, JSON.stringify({ id: "renewal" }));
       returnRunnerAgentCredentials(dir, agent, EXECUTION, (files) =>
-        writeReturnedCredentials(
-          dir,
-          EXECUTION,
-          sealForRunner(
-            daemon.credentialRecipient(),
-            JSON.stringify(files),
-            agentCredentialReturnContext(EXECUTION),
-          ),
-        ),
+        writeReturnedCredentials(dir, EXECUTION, JSON.stringify(files)),
       );
       if (kind === "legacy") {
         const db = new Database(join(root, "daemon", "commands.db"));
@@ -392,13 +334,7 @@ test.each(["claude", "codex", "legacy"] as const)(
       writeFileSync(file, JSON.stringify({ id: "valid-renewal" }));
       let result: Buffer | null = null;
       returnRunnerAgentCredentials(dir, agent, EXECUTION, (files) => {
-        result = Buffer.from(
-          sealForRunner(
-            daemon.credentialRecipient(),
-            JSON.stringify(files),
-            agentCredentialReturnContext(EXECUTION),
-          ),
-        );
+        result = Buffer.from(JSON.stringify(files));
       });
       daemon.returnCredentials("latest", EXECUTION, result);
       await sync(daemon);
@@ -422,12 +358,8 @@ test("a late renewal from the same delivery cannot restore an older sign-in", as
     plane.commands = () => ["first", "second", "pending"].map((id) => command(id, "login_check"));
     expect((await daemon.pollCommands()).rejected).toEqual([]);
     const finish = (id: string, expiry: number) => {
-      const sealed = sealForRunner(
-        daemon.credentialRecipient(),
-        JSON.stringify(files(expiry)),
-        agentCredentialReturnContext(EXECUTION),
-      );
-      daemon.returnCredentials(id, EXECUTION, Buffer.from(sealed));
+      const returned = JSON.stringify(files(expiry));
+      daemon.returnCredentials(id, EXECUTION, Buffer.from(returned));
     };
     finish("second", 300);
     await sync(daemon);
@@ -572,7 +504,7 @@ test("a stored sign-in is written for the run, an agent-owned 0600 refresh reach
   });
 }, 30_000);
 
-test("plugin sign-in stays sealed until preparation, refetches after restart and rotates during work", async () => {
+test("plugin sign-in stays off the disk until preparation, refetches after restart and rotates during work", async () => {
   const calls: (number | undefined)[] = [];
   const tokenFiles = (accessToken: string, now: number) =>
     providerAccessFiles(
@@ -643,10 +575,8 @@ test("plugin sign-in stays sealed until preparation, refetches after restart and
       async provider() {
         throw Error("Must never call a vendor");
       },
-      async request(request, certificate) {
-        const { commandId, accountId, afterVersion } = RunnerCredentialRefreshRequestSchema.parse(
-          await request.json(),
-        );
+      async request(request) {
+        const { afterVersion } = RunnerCredentialRefreshRequestSchema.parse(await request.json());
         calls.push(afterVersion);
         if (calls.length === 1) return Response.json({ state: "wait" });
         if (fault)
@@ -660,11 +590,7 @@ test("plugin sign-in stays sealed until preparation, refetches after restart and
         return Response.json({
           state: "ready",
           version,
-          sealed: sealForRunner(
-            certificate,
-            JSON.stringify(tokenFiles(afterVersion === undefined ? "recovered" : "rotated", at)),
-            agentCredentialContext(commandId, accountId, version),
-          ),
+          files: tokenFiles(afterVersion === undefined ? "recovered" : "rotated", at),
         });
       },
     },
@@ -722,17 +648,11 @@ test("the runner installs access-only credentials and refetches once after an un
         calls.push("provider");
         throw new Error("Rotated by an earlier holder");
       },
-      async request(request, certificate) {
-        const { commandId, accountId, afterVersion } = RunnerCredentialRefreshRequestSchema.parse(
-          await request.json(),
-        );
+      async request(request) {
+        const { afterVersion } = RunnerCredentialRefreshRequestSchema.parse(await request.json());
         const reply = (version: number, files: RunnerAgentCredentialFiles) => ({
           version,
-          sealed: sealForRunner(
-            certificate,
-            JSON.stringify(files),
-            agentCredentialContext(commandId, accountId, version),
-          ),
+          files: files,
         });
         if (!calls.length) {
           calls.push("lease");
@@ -764,7 +684,7 @@ test("the runner installs access-only credentials and refetches once after an un
   );
 });
 
-test("re-enrolling forgets the sign-ins sealed for the retired identity", async () => {
+test("re-enrolling forgets the sign-ins of the retired identity", async () => {
   await withRunner(async ({ daemon, home, plane }) => {
     plane.commands = () => [command("check-20", "login_check")];
     await daemon.pollCommands();
@@ -795,12 +715,8 @@ test("a returned sign-in for a different profile never reaches the account", asy
     expect((await daemon.pollCommands()).rejected).toEqual([]);
     const dir = openRunnerAccountHome(home, account, "claude");
     const files = [{ path: ".codex/auth.json", data: Buffer.from("{}").toString("base64") }];
-    const sealed = sealForRunner(
-      daemon.credentialRecipient(),
-      JSON.stringify(files),
-      agentCredentialReturnContext(EXECUTION),
-    );
-    writeReturnedCredentials(dir, EXECUTION, sealed);
+    const returned = JSON.stringify(files);
+    writeReturnedCredentials(dir, EXECUTION, returned);
     daemon.returnCredentials("other-profile", EXECUTION, null);
     await daemon.acknowledgeCommand("other-profile");
     await sync(daemon);
@@ -813,9 +729,8 @@ const accessOnly = () =>
     claudeAiOauth: { accessToken: "fixture", refreshToken: null, expiresAt: Date.now() + 60000 },
   });
 
-function returnedFiles(daemon: ReturnType<typeof openRunnerDaemon>, files: typeof stored) {
-  const context = agentCredentialReturnContext(EXECUTION);
-  return sealForRunner(daemon.credentialRecipient(), JSON.stringify(files), context);
+function returnedFiles(files: typeof stored) {
+  return JSON.stringify(files);
 }
 
 test.each(["late", "replaced"])(
@@ -833,7 +748,7 @@ test.each(["late", "replaced"])(
       const dir = openRunnerAccountHome(home, account, "claude");
       expect(existsSync(join(dir, stored[0]!.path))).toBe(false);
       if (mode === "late") {
-        writeReturnedCredentials(dir, EXECUTION, returnedFiles(daemon, stored));
+        writeReturnedCredentials(dir, EXECUTION, returnedFiles(stored));
         await sync(daemon);
       } else plane.version++;
       expect((await daemon.pollCommands()).rejected).toEqual([]);
@@ -857,15 +772,15 @@ test.each([true, false])(
       await sync(daemon);
       if (paused) {
         plane.commands = () => [command("after-upgrade", "login_check")];
-        plane.sealed = false;
+        plane.delivered = false;
         const { commands } = await daemon.pollCommands();
         expect(commands.map((c) => c.id)).not.toContain("after-upgrade");
-        plane.sealed = true;
+        plane.delivered = true;
         plane.commands = () => [command("next-upgrade", "login_check")];
         expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
       }
       const files = [{ ...stored[0]!, data: token("synthetic-upgrade") }];
-      const renewed = returnedFiles(daemon, files);
+      const renewed = returnedFiles(files);
       daemon.returnCredentials("upgrade", EXECUTION, Buffer.from(renewed));
       await sync(daemon);
       expect(uploads).toHaveLength(1);
@@ -937,8 +852,8 @@ test.each(["worker", "upload", "sibling", "delayed", "queued"])(
         plane.commands = () => [command("older", "login_check")];
         expect((await daemon.pollCommands()).rejected).toEqual([]);
         plane.version++;
-        const sealed = returnedFiles(daemon, stored);
-        daemon.returnCredentials("before-reboot", EXECUTION, Buffer.from(sealed));
+        const returned = returnedFiles(stored);
+        daemon.returnCredentials("before-reboot", EXECUTION, Buffer.from(returned));
       } else if (stage !== "worker") agentTurn(daemon, home, "before-reboot");
       if (sibling) daemon.returnCredentials("unresolved", EXECUTION, null);
       if (stage === "queued")
@@ -981,8 +896,8 @@ test("a second renewal cannot settle another turn's unverified account return", 
     plane.commands = () => [request("one"), request("two")];
     expect((await daemon.pollCommands()).rejected).toEqual([]);
     const send = (id: string, values: typeof stored) => {
-      const sealed = returnedFiles(daemon, values);
-      daemon.returnCredentials(id, EXECUTION, Buffer.from(sealed));
+      const returned = returnedFiles(values);
+      daemon.returnCredentials(id, EXECUTION, Buffer.from(returned));
     };
     send("one", device("original", 200));
     daemon.returnCredentials("two", EXECUTION, null);
@@ -1112,12 +1027,12 @@ test("an unchanged sign-in the agent removed is written again for the next comma
   });
 }, 30_000);
 
-test("a command without a sealed sign-in cannot use another command's held sign-in", async () => {
+test("a command without a sign-in cannot use another command's held sign-in", async () => {
   await withRunner(async ({ daemon, plane }) => {
     plane.commands = () => [command("check-8", "login_check")];
     await daemon.pollCommands();
     expect(daemon.carriesCredential("check-8")).toBe(true);
-    plane.sealed = false;
+    plane.delivered = false;
     plane.commands = () => [command("check-9", "login_check")];
     const { commands } = await daemon.pollCommands();
     expect(commands.map(({ id }) => id)).toContain("check-9");
@@ -1283,15 +1198,7 @@ test.skipIf(!shmTmpfs)(
       expect(disk.cache).toBe(join(root, ".paws-account-caches", account.bindingId));
       expect(accountHomeEnv(accountHome, disk)).toMatchObject({ XDG_CACHE_HOME: disk.cache });
       returnRunnerAgentCredentials(accountHome, "claude", EXECUTION, (files) =>
-        writeReturnedCredentials(
-          accountHome,
-          EXECUTION,
-          sealForRunner(
-            daemon.credentialRecipient(),
-            JSON.stringify(files),
-            agentCredentialReturnContext(EXECUTION),
-          ),
-        ),
+        writeReturnedCredentials(accountHome, EXECUTION, JSON.stringify(files)),
       );
       expect(existsSync(credentials)).toBe(false);
       const returned = join(accountHome, ".paws-returned", EXECUTION);
@@ -1507,13 +1414,13 @@ test("a busy binding admits a concurrent command using the identical access gran
   });
 });
 
-test("the sealed refresh path rejects duplicate and cross-profile files before accepting work", async () => {
+test("the refresh path rejects duplicate and cross-profile files before accepting work", async () => {
   const unexpected = async (): Promise<never> => {
     throw new Error("Unexpected refresh");
   };
   await withRunner(
     async ({ daemon, plane }) => {
-      const login = command("sealed-check", "login_check");
+      const login = command("refresh-check", "login_check");
       plane.commands = () => [login];
       for (const payload of [
         [],

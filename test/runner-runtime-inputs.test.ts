@@ -83,9 +83,6 @@ async function fixture(type: "run" | "review", context: boolean) {
     async postResult() {
       throw new Error("No worker result");
     },
-    async renewCertificate() {
-      return paired;
-    },
     async uploadArtifact() {
       throw new Error("No worker result");
     },

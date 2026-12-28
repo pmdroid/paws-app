@@ -68,7 +68,7 @@ async function relayTo(
   const relay = createCodeHostRelay({
     origin: options.origin ?? paws.origin,
     serverCa: paws.serverCa,
-    identity: () => paws.identity,
+    token: () => paws.token,
     ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
     async grant(turn) {
       grants.push(turn);

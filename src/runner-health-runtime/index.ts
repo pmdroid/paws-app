@@ -104,7 +104,6 @@ export async function openRunnerHealthRuntime(options: {
         | "gitRelay"
         | "postHelperResult"
         | "carriesCredential"
-        | "credentialRecipient"
         | "restoreCredentials"
         | "prepareCredentials"
         | "returnCredentials"
@@ -671,9 +670,7 @@ export async function openRunnerHealthRuntime(options: {
           {
             executionId: id,
             command,
-            ...(options.daemon.credentialRecipient && options.daemon.carriesCredential?.(command.id)
-              ? { credentials: { certificate: options.daemon.credentialRecipient() } }
-              : {}),
+            ...(options.daemon.carriesCredential?.(command.id) ? { returnsSignIn: true } : {}),
           },
           bundle ? { repositoryBundle: bundle } : {},
         );

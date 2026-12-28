@@ -105,14 +105,13 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/runner-backend`             | Remote execution backend, helper turns and failover                   |
 | `src/runner-bundles`             | Encrypted bundles of a runner's commits, their checks and publication |
 | `src/runner-cli`                 | Runner command line entry point and daemon startup                    |
-| `src/runner-control`             | Runner control HTTP routes and enrollment                             |
-| `src/runner-coordinator`         | Runner authority initialization and service composition               |
+| `src/runner-control`             | Runner HTTP routes, enrollment and runner tokens                      |
+| `src/runner-coordinator`         | Runner service composition and the private enrollment address         |
 | `src/runner-daemon`              | Runner connection, durable state and work dispatch                    |
 | `src/runner-execution`           | Execution broker, jobs, processes, skills, spool and supervisor       |
 | `src/runner-health`              | Runner health commands and observations                               |
 | `src/runner-health-runtime`      | Runtime health probes on the runner                                   |
 | `src/runner-helpers`             | Runner helper commands and their lifecycle                            |
-| `src/runner-identity`            | Runner certificates, identity authority and listener                  |
 | `src/runner-inputs`              | Runner input storage                                                  |
 | `src/runner-journal`             | Runner journal storage and delivery                                   |
 | `src/runner-mise`                | Runner tool installation and mise locking                             |

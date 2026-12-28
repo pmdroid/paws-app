@@ -182,7 +182,7 @@ export function createDirectWorkerSupervisor(options: {
     const job = readRunnerJob(options.spool, executionId);
     const named = executionAccount(job.command);
     const provider = externalProvider(job.command);
-    if (!named || (!provider && !job.credentials)) return undefined;
+    if (!named || (!provider && !job.returnsSignIn)) return undefined;
     return openRunnerAccountHome(agentHome, named.account, named.agent, {
       folders: !asAgent,
       provider,

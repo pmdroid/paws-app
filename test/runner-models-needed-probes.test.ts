@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import type { AgentProfiles } from "../src/config";
 import { insertIssueVmSteps, setIssueVmRunnerSteps, syncSteps, type ProbeProfile } from "../src/db";
@@ -36,8 +35,6 @@ async function newRunner() {
   const work = createRunnerWork({
     store: db,
     now: () => now,
-    keyId: "needed",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32),
   });
   const models = createRunnerModels({

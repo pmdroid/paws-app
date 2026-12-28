@@ -42,7 +42,6 @@ const MISE_SHA = "e97c38973336aa2ff350fea50f47b412b266fe263b102b7200ff1e9b118c69
 const INSTALLER = '#!/bin/sh\nset -eu\necho "installing $1"\n';
 const CONFIG = JSON.stringify({
   controlPlaneUrl: "https://paws.example.com",
-  runnerApiUrl: "https://paws.example.com:8788",
 });
 const CONFIG_SHA = createHash("sha256").update(`${CONFIG}\n`).digest("hex");
 
@@ -178,7 +177,7 @@ const ENROLL =
 
 const START_RUNNER = "sudo systemctl enable --now paws-runner.service";
 const RESET_IDENTITY =
-  "sudo systemctl stop paws-runner.service && sudo rm -rf /var/lib/paws-runner/identity /var/lib/paws-runner/commands.db /var/lib/paws-runner/commands.db-wal /var/lib/paws-runner/commands.db-shm";
+  "sudo systemctl stop paws-runner.service && sudo rm -rf /var/lib/paws-runner/identity /var/lib/paws-runner/token /var/lib/paws-runner/commands.db /var/lib/paws-runner/commands.db-wal /var/lib/paws-runner/commands.db-shm";
 
 function probe(state: {
   active?: string;
@@ -210,7 +209,6 @@ function options(exeDev: RunnerBootstrapOptions["provider"] | FakeExeDev): Runne
     runnerVersion: RUNNER_VERSION,
     installer: INSTALLER,
     mise: { version: MISE_VERSION, sha256: MISE_SHA },
-    runnerApiUrl: "https://paws.example.com:8788/",
     controlPlaneUrl: "https://paws.example.com",
     serverCa: null,
   };
@@ -642,7 +640,7 @@ test("unpinned or invalid inputs are refused before any command runs", () => {
     { mise: { version: MISE_VERSION } as never },
     { mise: { version: MISE_VERSION, sha256: MISE_SHA, platform: "darwin-arm64" as never } },
     { installer: "" },
-    { runnerApiUrl: "http://paws.example.com:8788" },
+    { controlPlaneUrl: "http://paws.example.com" },
     { controlPlaneUrl: "not a url" },
     { serverCa: "secret" },
   ];
@@ -672,7 +670,6 @@ test("the config carries the server CA but no repository list or secret", async 
   }).startInstall(VM, TOKEN);
   const config = JSON.stringify({
     controlPlaneUrl: "https://paws.example.com",
-    runnerApiUrl: "https://paws.example.com:8788",
     serverCa: ca,
   });
   expect(commands(exe)[1]).toContain(

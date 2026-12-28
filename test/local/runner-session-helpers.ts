@@ -15,13 +15,15 @@ import {
   type Db,
   type Q,
 } from "../../src/db";
-import { writeSecretFile } from "../../src/credentials";
 import { openRunnerCoordinator } from "../../src/runner-coordinator";
-import { describeRunnerCertificate } from "../../src/runner-identity";
-import { verifyRunnerCommand, type RunnerHelperResult } from "../../src/runner-protocol";
-import { createHash, createPublicKey, generateKeyPairSync } from "node:crypto";
+import {
+  checkRunnerCommand,
+  RUNNER_TOKEN_HEADER,
+  type RunnerHelperResult,
+} from "../../src/runner-protocol";
 import { request as https } from "node:https";
-import { RUNNER_AUTHORITY, RUNNER_IDENTITIES, SERVER_TLS } from "../fixtures/runner-identity";
+import { SERVER_TLS } from "../fixtures/server-tls";
+import { runnerToken, runnerTokenHash } from "../runner-address";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import { tempStore } from "../pglite";
 import { repositoryBinding } from "../repository-binding";
@@ -35,18 +37,6 @@ export async function probeRunnerSessionHelpers(
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const identity = join(root, "identity");
   mkdirSync(identity, { mode: 0o700 });
-  writeSecretFile(join(identity, "runner-authority.json"), JSON.stringify(RUNNER_AUTHORITY), true);
-  const { privateKey } = generateKeyPairSync("ed25519");
-  writeSecretFile(
-    join(identity, "runner-command-key.pem"),
-    privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-    true,
-  );
-  const signingKey = createPublicKey(privateKey).export({ type: "spki", format: "pem" }).toString();
-  const trustedKeys = new Map([
-    [createHash("sha256").update(signingKey).digest("hex"), createPublicKey(signingKey)],
-  ]);
-  const tls = SERVER_TLS;
   const { db, close } = await tempStore();
   let now = Date.now();
   const userId = await putWorkspaceUser(db, {
@@ -73,8 +63,10 @@ export async function probeRunnerSessionHelpers(
   const errors: unknown[] = [];
   const options = {
     root: identity,
-    tls,
-    hostname: "127.0.0.1",
+    enrollment: {
+      url: "https://localhost",
+      listener: { hostname: "127.0.0.1", port: 0, tls: SERVER_TLS },
+    },
     onError: (error: unknown) => errors.push(error),
     now: () => now,
   };
@@ -82,17 +74,15 @@ export async function probeRunnerSessionHelpers(
     eventKey: Buffer.alloc(32, 7),
     ...options,
     db,
-    port: 0,
   });
-  const runnerPort = coordinator.port;
-  async function pair(name: string, runner: (typeof RUNNER_IDENTITIES)[number]) {
+  async function pair(name: string, letter: string) {
     const { token } = await coordinator.control.createEnrollment(principal, { name });
     const runnerId = workspaceId(now);
     await enrollRunner(db, {
       tokenHash: workspaceTokenHash(token),
       runnerId,
       name,
-      certificate: describeRunnerCertificate(runner.certificate),
+      runnerTokenHash: runnerTokenHash(letter),
       now,
     });
     await coordinator.control.setStatus(principal, runnerId, "active");
@@ -100,22 +90,22 @@ export async function probeRunnerSessionHelpers(
     return runnerId;
   }
   try {
-    const runnerId = await pair("Session helper runner", RUNNER_IDENTITIES[0]);
-    const { key, certificate } = RUNNER_IDENTITIES[0];
+    const runnerId = await pair("Session helper runner", "a");
     async function call(path: string, value?: unknown) {
       return await new Promise<{ status: number; body: Record<string, unknown> }>(
         (resolve, reject) => {
           const request = https(
             {
               hostname: "127.0.0.1",
-              port: coordinator.port,
+              port: coordinator.enrollmentPort,
               path,
               method: value === undefined ? "GET" : "POST",
-              ca: tls.cert,
-              key,
-              cert: certificate,
+              ca: SERVER_TLS.cert,
               agent: false,
-              headers: value === undefined ? {} : { "content-type": "application/json" },
+              headers: {
+                [RUNNER_TOKEN_HEADER]: runnerToken("a"),
+                ...(value === undefined ? {} : { "content-type": "application/json" }),
+              },
             },
             (response) => {
               const chunks: Buffer[] = [];
@@ -162,8 +152,7 @@ export async function probeRunnerSessionHelpers(
     assert.equal(queued.status, 200);
     assert(Array.isArray(queued.body.commands));
     assert.equal(queued.body.commands.length, 1);
-    const verified = verifyRunnerCommand(queued.body.commands[0], {
-      trustedKeys,
+    const verified = checkRunnerCommand(queued.body.commands[0], {
       runnerId: runnerId,
       workspaceId: workspace.id,
       now,
@@ -172,11 +161,10 @@ export async function probeRunnerSessionHelpers(
     });
     assert(verified.ok);
     assert.deepEqual(verified.command, first.command);
-    observe("signed helper work is authorized before any task run or repository exists", true, {
+    observe("helper work is authorized before any task run or repository exists", true, {
       workItems: 0,
       purpose: first.command.purpose,
       sessionGeneration: first.command.sessionGeneration,
-      mTLS: true,
     });
     await assert.rejects(coordinator.helpers.dispatch(input), /busy/);
     assert.equal((await call(`/v1/helper-commands/${first.command.id}/ack`, {})).status, 200);
@@ -223,7 +211,6 @@ export async function probeRunnerSessionHelpers(
       eventKey: Buffer.alloc(32, 7),
       ...options,
       db,
-      port: runnerPort,
     });
     assert.deepEqual(await coordinator.helpers.result(first.command.id), result);
     assert.deepEqual((await call("/v1/helper-commands")).body.commands, []);
@@ -358,7 +345,7 @@ export async function probeRunnerSessionHelpers(
       },
     );
     await coordinator.helpers.finish(removed.command.id);
-    const replacement = await pair("Revoked helper runner", RUNNER_IDENTITIES[1]);
+    const replacement = await pair("Revoked helper runner", "b");
     const pending = await coordinator.helpers.dispatch({ ...input, runnerId: replacement });
     await coordinator.control.setStatus(principal, replacement, "revoked");
     await assert.rejects(

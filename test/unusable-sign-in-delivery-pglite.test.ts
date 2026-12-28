@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeAgentCredentialSteps } from "../src/credentials";
@@ -12,14 +12,11 @@ import {
 } from "../src/db";
 import { openRunnerAccountHome, RunnerAccountHomeError } from "../src/runner-execution";
 import { createRunnerHelpers } from "../src/runner-helpers";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import {
-  agentCredentialContext,
-  openForRunner,
-  signRunnerCommand,
+  runnerCommandEnvelope,
   type RunnerAccount,
   type RunnerCommand,
-  type SignedRunnerCommand,
+  type RunnerCommandEnvelope,
 } from "../src/runner-protocol";
 import { createRunnerWork, createRunnerWorkHttp } from "../src/runner-work";
 import {
@@ -43,9 +40,7 @@ afterEach(async () => {
 const files = (data: string) => [
   { path: ".codex/auth.json", data: Buffer.from(data).toString("base64") },
 ];
-const signing = generateKeyPairSync("ed25519");
-const sign = (command: RunnerCommand) =>
-  signRunnerCommand({ keyId: "coordinator", privateKey: signing.privateKey, command });
+const sign = (command: RunnerCommand) => runnerCommandEnvelope(command);
 const common = (id: string) => ({
   id,
   runnerId: "R",
@@ -70,20 +65,15 @@ const helper = (id: string, account: RunnerAccount): RunnerCommand => ({
   conversation: { itemId: "item", runId: "run", resumeSessionId: "resume" },
   account,
 });
-const payload = (envelope: SignedRunnerCommand) =>
-  JSON.parse(Buffer.from(envelope.payload, "base64url").toString()) as { id: string };
 
 describePglite((connect) => {
-  test("an unsealable sign-in fails only its own command on every delivery path", async () => {
+  test("an unusable sign-in fails only its own command on every delivery path", async () => {
     const handle = await connect();
     open.push(handle);
     const { db } = handle;
     await withoutForeignKeys(db);
-    const root = mkdtempSync(join(tmpdir(), "paws-unsealable-"));
+    const root = mkdtempSync(join(tmpdir(), "paws-unusable-"));
     dirs.push(root);
-    const authority = await initializeRunnerAuthority(join(root, "issuer"));
-    const key = await createRunnerKey(root);
-    const issued = await authority.issue(key.csr);
     await seed(
       db,
       (q) =>
@@ -113,17 +103,6 @@ describePglite((connect) => {
       teamId: "team",
       observedAtMs: NOW,
     });
-    await seed(db, (q) =>
-      q.orm.insert(q.t.runnerCertificate).values({
-        fingerprint: issued.fingerprint,
-        serial: issued.serial,
-        runnerId: "R",
-        pem: issued.pem,
-        notBefore: 0,
-        notAfter: NOW * 2,
-        acceptedUntil: NOW * 2,
-      }),
-    );
     const secretsDir = join(root, "secrets");
     const account = async (label: string, blob: string, central: boolean) => {
       const { id } = await db.transaction((q) =>
@@ -152,22 +131,18 @@ describePglite((connect) => {
     };
     const first = await account("first", '{"token":"first"}', false);
     const second = await account("second", '{"token":"second"}', false);
-    const unsealable = await account("unsealable", "{}", true);
+    const unusable = await account("unusable", "{}", true);
 
     const work = createRunnerWork({
       store: db,
-      keyId: "coordinator",
-      privateKey: signing.privateKey,
       eventKey: randomBytes(32),
       secretsDir,
       now: () => NOW,
     });
-    const credentials = (runnerId: string, envelopes: SignedRunnerCommand[]) =>
+    const credentials = (runnerId: string, envelopes: RunnerCommandEnvelope[]) =>
       work.attachCredentials(runnerId, envelopes);
     const helpers = createRunnerHelpers({
       store: db,
-      keyId: "coordinator",
-      privateKey: signing.privateKey,
       now: () => NOW,
       credentials,
     });
@@ -177,7 +152,7 @@ describePglite((connect) => {
       const response = (await helpers.fetch(get("/v1/helper-commands"), "R"))!;
       return {
         status: response.status,
-        commands: ((await response.json()) as { commands?: SignedRunnerCommand[] }).commands,
+        commands: ((await response.json()) as { commands?: RunnerCommandEnvelope[] }).commands,
       };
     };
 
@@ -187,11 +162,14 @@ describePglite((connect) => {
     mkdirSync(join(plantedHome, ".codex"));
     writeFileSync(join(plantedHome, ".codex", "auth.json"), '{"token":"ambient"}');
 
-    const expectBatch = (delivered: SignedRunnerCommand[], expected: [string, RunnerAccount][]) => {
-      expect(delivered.map((envelope) => payload(envelope).id)).toEqual(expected.map(([id]) => id));
-      for (const [index, [id, owner]] of expected.entries()) {
+    const expectBatch = (
+      delivered: RunnerCommandEnvelope[],
+      expected: [string, RunnerAccount][],
+    ) => {
+      expect(delivered.map((envelope) => envelope.payload.id)).toEqual(expected.map(([id]) => id));
+      for (const [index, [, owner]] of expected.entries()) {
         const envelope = delivered[index]!;
-        if (owner === unsealable) {
+        if (owner === unusable) {
           expect(envelope.credential).toBeUndefined();
           expect(() => openRunnerAccountHome(plantedHome, owner, "codex")).toThrow(
             RunnerAccountHomeError,
@@ -199,19 +177,14 @@ describePglite((connect) => {
           continue;
         }
         expect(envelope.credential?.version).toBe(1);
-        const opened = openForRunner(
-          readFileSync(key.keyPath, "utf8"),
-          envelope.credential!.sealed!,
-          agentCredentialContext(id, owner.accountId, 1),
-        );
         const token = owner === first ? "first" : "second";
-        expect(JSON.parse(opened)).toEqual(files(`{"token":"${token}"}`));
+        expect(envelope.credential!.files).toEqual(files(`{"token":"${token}"}`));
       }
     };
 
     for (const position of [0, 1, 2]) {
       const owners = [first, second];
-      owners.splice(position, 0, unsealable);
+      owners.splice(position, 0, unusable);
       const batch = (path: string) =>
         owners.map((owner, index): [string, RunnerAccount] => [
           `${path}${position}x${index}`,
@@ -257,20 +230,15 @@ describePglite((connect) => {
         id: "routine",
         runnerId: "R",
         kind: "login_check",
-        envelope: json(db, sign(loginCheck("routine", unsealable))),
+        envelope: json(db, sign(loginCheck("routine", unusable))),
         expiresAt: NOW + 60_000,
       }),
     );
     const polled = (await workHttp(get("/v1/commands"), "R"))!;
     expect(polled.status).toBe(200);
-    expectBatch(((await polled.json()) as { commands: SignedRunnerCommand[] }).commands, [
-      ["routine", unsealable],
+    expectBatch(((await polled.json()) as { commands: RunnerCommandEnvelope[] }).commands, [
+      ["routine", unusable],
     ]);
-
-    await seed(db, (q) => q.orm.update(q.t.runnerCertificate).set({ acceptedUntil: NOW }));
-    expect((await workHttp(get("/v1/commands"), "R"))!.status).toBe(409);
-    expect((await helperCommands()).status).toBe(403);
-    await seed(db, (q) => q.orm.update(q.t.runnerCertificate).set({ acceptedUntil: NOW * 2 }));
 
     await seed(db, (q) => q.orm.update(q.t.runner).set({ fence: 1 }));
     expect((await helperCommands()).commands).toEqual([]);

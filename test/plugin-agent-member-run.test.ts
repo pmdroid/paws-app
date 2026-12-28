@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { expect, test } from "bun:test";
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -51,13 +51,10 @@ import {
   runnerSignInsLeft,
 } from "../src/runner-execution";
 import { bindingReadinessSteps, createRunnerPlacement } from "../src/runner-placement";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import {
-  agentCredentialContext,
-  openForRunner,
   providerAccessFiles,
-  verifyRunnerCommand,
-  signRunnerCommand,
+  checkRunnerCommand,
+  runnerCommandEnvelope,
   withoutJournalTime,
   type RunnerCommand,
   type RunnerInstalledAgent,
@@ -245,12 +242,9 @@ for (const [kind, program] of [
         providers: [],
         plugins: (id) => (id === AGENT ? provider : undefined),
       });
-      const keys = generateKeyPairSync("ed25519");
       const work = createRunnerWork({
         store: db,
         secretsDir,
-        keyId: "fixture",
-        privateKey: keys.privateKey,
         eventKey: Buffer.alloc(32, 7),
         now,
         providerPilot: {
@@ -347,20 +341,6 @@ for (const [kind, program] of [
           accountId,
           now: time,
         });
-        const authority = await initializeRunnerAuthority(join(root, "issuer"));
-        const key = await createRunnerKey(root);
-        const issued = await authority.issue(key.csr);
-        await seed(db, (q) =>
-          q.orm.insert(q.t.runnerCertificate).values({
-            fingerprint: issued.fingerprint,
-            serial: issued.serial,
-            runnerId: "box",
-            pem: issued.pem,
-            notBefore: 0,
-            notAfter: time * 2,
-            acceptedUntil: time * 2,
-          }),
-        );
         await db.transaction((q) =>
           recordRunnerHostStatusSteps(q, "box", { runnerVersion: "1.0.0" }, time),
         );
@@ -468,12 +448,11 @@ for (const [kind, program] of [
           runnerId: "box",
           workspaceId: "ws",
           now: time,
-          trustedKeys: new Map([["fixture", keys.publicKey]]),
           claimCommand: () => true,
           providerBindings: program ? [] : [held],
           installedPrograms,
         };
-        const checked = verifyRunnerCommand(delivery!, verifier);
+        const checked = checkRunnerCommand(delivery!, verifier);
         if (program && checked.ok && checked.command.type === "run")
           expect(checked.command.resumeSessionId).toBeUndefined();
         if (!checked.ok || checked.command.type !== "run") throw new Error("Command was refused");
@@ -494,12 +473,11 @@ for (const [kind, program] of [
           const claims = new Set<string>();
           const claimCommand = (id: string) => !claims.has(id) && !!claims.add(id);
           function verify(payload: RunnerCommand, pin?: typeof implementation) {
-            const { privateKey } = keys;
-            const fresh = signRunnerCommand({ keyId: "fixture", privateKey, command: payload });
+            const fresh = runnerCommandEnvelope(payload);
             const envelope = { ...fresh, credential: delivery!.credential };
             const row = { ...installedPrograms[0]!, agent, implementation: pin };
             const context = { ...verifier, claimCommand, installedPrograms: [row] };
-            return verifyRunnerCommand(envelope, context);
+            return checkRunnerCommand(envelope, context);
           }
           expect(verify(packaged).ok).toBe(false);
           expect(verify(packaged, { ...implementation, sha256: "b".repeat(64) }).ok).toBe(false);
@@ -509,13 +487,7 @@ for (const [kind, program] of [
             reason: "replayed",
           });
         }
-        const files = JSON.parse(
-          openForRunner(
-            readFileSync(key.keyPath, "utf8"),
-            delivery!.credential!.sealed!,
-            agentCredentialContext(command.id, accountId, delivery!.credential!.version),
-          ),
-        );
+        const files = delivery!.credential!.files!;
 
         const { version } = delivery!.credential!;
         const again = await work.refreshCredential("box", {
@@ -542,9 +514,9 @@ for (const [kind, program] of [
           // Why: An installed program needs its access up front, so its command waits for the renewal.
           if (program) expect(waiting).toBeUndefined();
           else {
-            expect(waiting?.payload).toBe(delivery!.payload);
+            expect(waiting?.payload).toEqual(delivery!.payload);
             expect(waiting?.credential).toBeUndefined();
-            expect(verifyRunnerCommand(waiting!, verifier).ok).toBe(true);
+            expect(checkRunnerCommand(waiting!, verifier).ok).toBe(true);
           }
           const renewed = await work.refreshCredential("box", { accountId, commandId: command.id });
           expect(renewed).toMatchObject({ state: "ready", version: version + 1 });

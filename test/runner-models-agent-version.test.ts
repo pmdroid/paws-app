@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import {
   bindAgentAccount,
@@ -79,8 +78,6 @@ async function modelRunner(agent: "codex" | "opencode" = "codex", initial = ["gp
   await reportFixtureBindings(db, workspace, runnerId, now);
   const work = createRunnerWork({
     store: db,
-    keyId: "version",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });

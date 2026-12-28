@@ -49,7 +49,6 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
         runnerVersion: boot.runnerVersion,
         runnerSha256: boot.runnerSha256,
         controlPlaneUrl: boot.controlPlaneUrl,
-        runnerApiUrl: boot.runnerApiUrl,
         serverCa: boot.serverCaFile
           ? readFileSync(boot.serverCaFile, "utf8")
           : (host?.serverCa ?? null),
@@ -72,7 +71,7 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
 
   const saved = await openHetznerSetup(
     host,
-    hetznerEndpoints(host.publicUrl, host.runner.address, host.isPrivateAddress),
+    hetznerEndpoints(host.publicUrl, host.isPrivateAddress),
   );
   const { legacy } = saved;
   let { config, problem } = saved;

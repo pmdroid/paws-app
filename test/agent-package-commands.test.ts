@@ -1,17 +1,15 @@
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import {
   commandAgentPackage,
   RunnerCommandSchema,
-  signRunnerCommand,
-  verifyRunnerCommand,
+  runnerCommandEnvelope,
+  checkRunnerCommand,
   type RunnerInstalledAgent,
 } from "../src/runner-protocol";
 import { packaged, withReview } from "./agent-package";
 import { RUNNER_ACCOUNT } from "./runner-account-home";
 
 const NOW = 1_000;
-const keys = generateKeyPairSync("ed25519");
 const target = withReview(packaged("codex"));
 const common = {
   id: "command-1",
@@ -57,22 +55,14 @@ test.each(Object.entries(commands))(
   "a %s starts only an installed, approved package",
   (_n, base) => {
     const verify = (value: unknown, installedPrograms: RunnerInstalledAgent[]) =>
-      verifyRunnerCommand(
-        signRunnerCommand({
-          keyId: "key",
-          privateKey: keys.privateKey,
-          command: RunnerCommandSchema.parse(value),
-        }),
-        {
-          trustedKeys: new Map([["key", keys.publicKey]]),
-          runnerId: "runner",
-          workspaceId: "acme",
-          now: NOW,
-          accountBindings: new Set([RUNNER_ACCOUNT.bindingId]),
-          installedPrograms,
-          claimCommand: () => true,
-        },
-      );
+      checkRunnerCommand(runnerCommandEnvelope(RunnerCommandSchema.parse(value)), {
+        runnerId: "runner",
+        workspaceId: "acme",
+        now: NOW,
+        accountBindings: new Set([RUNNER_ACCOUNT.bindingId]),
+        installedPrograms,
+        claimCommand: () => true,
+      });
     const command = { ...base, agentPackage: target };
     expect(commandAgentPackage(RunnerCommandSchema.parse(base))).toBeUndefined();
     expect(verify(base, []).ok).toBe(true);

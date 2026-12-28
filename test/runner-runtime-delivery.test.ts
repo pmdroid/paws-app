@@ -203,9 +203,6 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
           posted.push({ runId, result });
           return { duplicate: false };
         },
-        async renewCertificate() {
-          return paired;
-        },
         async uploadArtifact() {
           return { ok: true };
         },
@@ -381,9 +378,6 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
         },
         async postResult() {
           return { duplicate: false };
-        },
-        async renewCertificate() {
-          return paired;
         },
         async uploadArtifact() {
           return { ok: true };

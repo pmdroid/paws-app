@@ -8,7 +8,6 @@ import { migratedHome } from "../helpers";
 import assert from "node:assert/strict";
 import { and, eq, inArray, isNotNull, type SQL } from "drizzle-orm";
 import { offerFixtureModels, seed } from "../pglite-fixtures";
-import { generateKeyPairSync } from "node:crypto";
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spyOn } from "bun:test";
@@ -34,7 +33,6 @@ import { createFakeGitHub } from "../../packages/plugin-github/src/github";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { createRunnerControl } from "../../src/runner-control";
 import { createRunnerHealth } from "../../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../../src/runner-identity";
 import { createRunnerPlacement } from "../../src/runner-placement";
 import { RunnerRequestError } from "../../src/runner-daemon";
 import { readRunnerJob } from "../../src/runner-execution";
@@ -120,7 +118,6 @@ mkdirSync(home, { recursive: true });
 await migratedHome(home);
 
 const github = createFakeGitHub();
-const signing = generateKeyPairSync("ed25519");
 let services!: {
   work: ReturnType<typeof createRunnerWork>;
   results: ReturnType<typeof createRunnerResults>;
@@ -132,8 +129,6 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
   const { store, jobs, outbox } = options;
   const work = createRunnerWork({
     store: store,
-    keyId: "fixture",
-    privateKey: signing.privateKey,
     eventKey: Buffer.alloc(32, 7),
   });
   const results = createRunnerResults({ store: store, work });
@@ -222,13 +217,11 @@ await seed(paws.store, (q) =>
     .values({ workspaceId: workspace.id, repository: "pmdroid/paws-demo", teamId: "team" }),
 );
 readUpstreamFrom(remoteUrl, origin);
-const issuer = join(root, "issuer");
 const control = createRunnerControl({
   store: paws.store,
-  authority: await initializeRunnerAuthority(issuer),
   disconnect() {},
 });
-const enrollment = { name: "fixture", csr: (await createRunnerKey(join(root, "client"))).csr };
+const enrollment = { name: "fixture" };
 const { runnerId } = await control.enroll({
   ...enrollment,
   token: (
@@ -394,9 +387,7 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
     async pollCommands() {
       reachable();
       for (const envelope of await services.work.commands(runnerId)) {
-        const command = JSON.parse(
-          Buffer.from(envelope.payload, "base64url").toString(),
-        ) as RunnerCommand;
+        const command = envelope.payload as RunnerCommand;
         commands.set(command.id, command);
         if (command.type === "probe") {
           await services.work.acknowledge(runnerId, command.id);
@@ -451,10 +442,6 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
       if (!receipt.duplicate) accepted.push(value);
       if (!receipt.duplicate) throw new RunnerRequestError(503, "POST", "/result");
       return receipt;
-    },
-    async renewCertificate() {
-      reachable();
-      return paired;
     },
     async uploadArtifact() {
       throw new Error("Unexpected artifact");

@@ -257,12 +257,9 @@ async function fixture(input: {
         wall += input.publishMs ?? 0;
         return bundles.bundlePublication(owner, id);
       },
-      async renewCertificate() {
-        return paired;
-      },
       codeHostRelay: createCodeHostRelay({
         origin: "https://localhost:1",
-        identity: () => ({ key: "", certificate: "" }),
+        token: () => "",
         grant: async () => "grant",
       }),
       async uploadArtifact(_runId, _chunk, token) {

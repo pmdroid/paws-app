@@ -4,8 +4,8 @@ const modes = (agent: string) =>
   agent === "grok" ? (["central", "api_key"] as const) : runnerAgentSignIns(ownAgent(agent));
 import { SUPPORTED_AGENTS } from "../src/core";
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { accountAgentEnv } from "../src/acp";
@@ -24,11 +24,8 @@ import {
   runnerAgentCredentials,
   runnerSignInsLeft,
 } from "../src/runner-execution";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { resolveRunnerAccountSteps } from "../src/runner-placement";
 import {
-  agentCredentialContext,
-  openForRunner,
   RUNNER_AGENT_CREDENTIAL_FILES,
   RUNNER_CODING_AGENTS,
   RUNNER_MEMORY_ACCOUNT_PROTOCOL,
@@ -36,14 +33,14 @@ import {
   RunnerCommandSchema,
   runnerAccountAgentUnsupported,
   runnerCommandAccount,
-  signRunnerCommand,
-  verifyRunnerCommand,
+  runnerCommandEnvelope,
+  checkRunnerCommand,
   type RunnerAccountCapability,
   type RunnerAgentSignIn,
   type RunnerCodingAgent,
   type RunnerCommand,
   type RunnerInstalledAgent,
-  type SignedRunnerCommand,
+  type RunnerCommandEnvelope,
 } from "../src/runner-protocol";
 import { createRunnerWork } from "../src/runner-work";
 import { describePglite, seed, withoutForeignKeys, type PgliteTestDb } from "./pglite-fixtures";
@@ -190,38 +187,20 @@ describePglite((connect) => {
     await withoutForeignKeys(db);
     const root = mkdtempSync(join(tmpdir(), "paws-sign-in-matrix-"));
     dirs.push(root);
-    const authority = await initializeRunnerAuthority(join(root, "issuer"));
-    const key = await createRunnerKey(root);
-    const issued = await authority.issue(key.csr);
     await seed(db, (q) =>
       q.orm
         .insert(q.t.workspace)
         .values({ id: "acme", linearOrganizationId: "acme", name: "acme", createdAt: 0 }),
     );
     await seedRunner(db, "runner", { lastSeenAt: NOW });
-    await seed(db, (q) =>
-      q.orm.insert(q.t.runnerCertificate).values({
-        fingerprint: issued.fingerprint,
-        serial: issued.serial,
-        runnerId: "runner",
-        pem: issued.pem,
-        notBefore: 0,
-        notAfter: NOW * 2,
-        acceptedUntil: NOW * 2,
-      }),
-    );
     const secretsDir = join(root, "secrets");
-    const signing = generateKeyPairSync("ed25519");
     const host = createRunnerWork({
       store: db,
-      keyId: "coordinator",
-      privateKey: signing.privateKey,
       eventKey: randomBytes(32),
       secretsDir,
       now: () => NOW,
       agents: ownAgents(),
     });
-    const privateKey = readFileSync(key.keyPath, "utf8");
     const cells: {
       agent: RunnerCodingAgent;
       mode: RunnerAgentSignIn;
@@ -301,30 +280,24 @@ describePglite((connect) => {
       expect(await resolve("run", "claude")).toMatchObject({ account: { accountId: order[0] } });
     }
 
-    const trustedKeys = new Map([["coordinator", signing.publicKey]]);
     const verify = (
-      envelope: SignedRunnerCommand,
+      envelope: RunnerCommandEnvelope,
       installedPrograms: RunnerInstalledAgent[] = [],
       providerBindings: RunnerAccountCapability["bindings"] = [],
     ) =>
-      verifyRunnerCommand(envelope, {
+      checkRunnerCommand(envelope, {
         installedPrograms,
         providerBindings,
-        trustedKeys,
         runnerId: "runner",
         workspaceId: "acme",
         now: NOW,
         accountBindings: new Set<string>(),
         claimCommand: () => true,
       });
-    const sign = (command: Record<string, unknown>): SignedRunnerCommand =>
-      signRunnerCommand({
-        keyId: "coordinator",
-        privateKey: signing.privateKey,
-        command: command as unknown as RunnerCommand,
-      });
+    const sign = (command: Record<string, unknown>): RunnerCommandEnvelope =>
+      runnerCommandEnvelope(command as unknown as RunnerCommand);
 
-    const pending: SignedRunnerCommand[] = [];
+    const pending: RunnerCommandEnvelope[] = [];
     for (const [row, path] of launchPaths.entries())
       for (const { agent, mode, accountId, bindingId } of cells) {
         const cell = `${path} ${agent} ${mode}`;
@@ -360,17 +333,9 @@ describePglite((connect) => {
             writeAgentAuthSteps(q, accountId, JSON.stringify({ state: "signed-in", version: 0 })),
           );
         const [sent] = await host.attachCredentials("runner", [envelope]);
-        expect(sent?.credential?.sealed, cell).toBeDefined();
+        expect(sent?.credential?.files, cell).toBeDefined();
         if (mode === "api_key" && (agent === "claude" || agent === "codex")) pending.push(envelope);
-        const delivered = RunnerAgentCredentialFilesSchema.parse(
-          JSON.parse(
-            openForRunner(
-              privateKey,
-              sent!.credential!.sealed!,
-              agentCredentialContext(command.id, accountId, sent!.credential!.version),
-            ),
-          ),
-        );
+        const delivered = RunnerAgentCredentialFilesSchema.parse(sent!.credential!.files);
         if (path === "run") {
           const program = packaged(agent, agent === "opencode" ? ["acp"] : []);
           const fromPackage = {
@@ -379,9 +344,7 @@ describePglite((connect) => {
             provider: launchOf(program),
           };
           const [packageRun] = await host.attachCredentials("runner", [sign(fromPackage)]);
-          const { sealed, version } = packageRun!.credential!;
-          const context = agentCredentialContext(fromPackage.id, accountId, version);
-          expect(JSON.parse(openForRunner(privateKey, sealed!, context)), cell).toEqual(delivered);
+          expect(packageRun!.credential!.files, cell).toEqual(delivered);
           const pin = { agent, version: program.version, implementation: program.implementation };
           const current = { ...pin, status: "current" as const, target: program.id };
           expect(verify(packageRun!, [current]).ok, cell).toBe(true);
@@ -403,14 +366,6 @@ describePglite((connect) => {
         const text = delivered.map((file) => Buffer.from(file.data, "base64").toString()).join();
         expect(text, cell).toContain(ACCESS);
         if (mode === "central") expect(text, cell).not.toContain(REFRESH);
-        for (const other of cells.filter((entry) => entry.accountId !== accountId).slice(0, 1))
-          expect(() =>
-            openForRunner(
-              privateKey,
-              sent!.credential!.sealed!,
-              agentCredentialContext(command.id, other.accountId, sent!.credential!.version),
-            ),
-          ).toThrow();
 
         const agentHome = join(root, "agents", `${row}-${agent}-${mode}`);
         expect(() => runnerAgentCredentials(agentHome).write(account, agent, delivered)).toThrow();
