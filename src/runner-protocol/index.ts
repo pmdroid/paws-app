@@ -289,12 +289,6 @@ export {
 export { RunnerTerminationSchema, type RunnerTermination } from "./teardown";
 
 export {
-  RUNNER_HOST_METRICS_INTERVAL_MS,
-  RunnerHostMetricsSchema,
-  type RunnerHostMetrics,
-} from "./host-metrics";
-
-export {
   formatToolchainQuestion,
   parseToolchainQuestion,
   type ToolchainEntry,
