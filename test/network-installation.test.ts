@@ -62,7 +62,7 @@ test("a key saved on Tailscale's page and the chosen network take effect after a
       const entry = entries.find((e: { id: string }) => e.id === "network:tailscale")!;
       expect(entry).toMatchObject({
         scope: "installation",
-        bindings: [{ id: "credential", version: 0 }],
+        bindings: [{ id: "credential", version: 1 }],
       });
       const rejected = {
         name: entry.id,
@@ -81,9 +81,9 @@ test("a key saved on Tailscale's page and the chosen network take effect after a
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ id: entry.id, slot: "credential", version, secret }),
         });
-      expect((await bind(0, "invalid")).status).toBe(400);
+      expect((await bind(1, "invalid")).status).toBe(400);
       expect(await check()).toMatchObject(rejected);
-      const updated = await bind(0, "tskey-auth-replacement-fixture");
+      const updated = await bind(1, "tskey-auth-replacement-fixture");
       expect(updated.status).toBe(200);
       expect(await check()).toBeNull();
       expect(
@@ -93,9 +93,9 @@ test("a key saved on Tailscale's page and the chosen network take effect after a
           provider: "exe-dev",
         }),
       ).toBe("tskey-auth-replacement-fixture");
-      expect((await bind(1, "tskey-client-kAbC1CNTRL-s3cr3t")).status).toBe(200);
+      expect((await bind(2, "tskey-client-kAbC1CNTRL-s3cr3t")).status).toBe(200);
       await record();
-      expect((await bind(2)).status).toBe(200);
+      expect((await bind(3)).status).toBe(200);
       expect(await check()).toBeNull();
       expect(await networkFor(instance.store)?.plugin?.join?.configured()).toBe(false);
       const put = (path: string, body: unknown) =>
