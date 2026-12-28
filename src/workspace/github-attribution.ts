@@ -11,22 +11,34 @@ import {
   type AttributionBinding,
   type Db,
 } from "../db";
-import { readWorkspaceJson } from "./administration";
 import { type GitHubAppClient, exchangeGitHubUser, githubNoreplyEmail } from "./github-identity";
 import { GITHUB_ATTRIBUTION_CALLBACK, gitHubAppMissing } from "./github-callbacks";
 import { createGitHubUserGrants } from "./github-user-grant";
 import {
   cookieValue,
   requestWorkspaceSession,
-  validWorkspaceCsrf,
   workspaceSecret,
   workspaceTokenHash,
 } from "./session";
 
-const PATH = "/api/workspaces/github-attribution";
 const CALLBACK = GITHUB_ATTRIBUTION_CALLBACK;
-const AS_MEMBER = ".pr";
 const NOT_CONFIGURED = "Ask a workspace admin to set up the GitHub App in Settings.";
+
+export type AccountMember = Readonly<{ workspaceId: string; userId: string }>;
+
+/* Security: One person's own link, for the browser that sent the request. Nothing in it is a token. */
+export type GitHubAccount = Readonly<{
+  read(): Promise<{
+    /* Invariant: What an admin has to do first, or null when people can link. */
+    notConfigured: string | null;
+    identity: { login: string; name: string } | null;
+    /* Invariant: Paws holds an authorization that still works for opening pull requests. */
+    authorized: boolean;
+  }>;
+  link(): Promise<{ authorizeUrl: string; cookie: string } | { notConfigured: string }>;
+  unlink(): Promise<void>;
+  forgetGrant(): Promise<void>;
+}>;
 
 export function createGitHubAttributionLink(options: {
   store: Db;
@@ -35,6 +47,7 @@ export function createGitHubAttributionLink(options: {
   local?: boolean;
   refresh: (workspaceId: string, userId: string) => Promise<void>;
   secretsDir?: string;
+  pullRequestsAsMember: (workspaceId: string, userId: string) => Promise<boolean>;
   fetch?: typeof fetch;
   now?: () => number;
 }) {
@@ -56,7 +69,6 @@ export function createGitHubAttributionLink(options: {
   async function begin(
     client: { clientId: string; clientSecret: string },
     binding: AttributionBinding,
-    pullRequestsAsMember = false,
   ) {
     const state = workspaceSecret();
     const browser = workspaceSecret();
@@ -76,102 +88,82 @@ export function createGitHubAttributionLink(options: {
     }).toString();
     return {
       authorizeUrl: target.href,
-      cookie: `${cookieName}=${browser}${pullRequestsAsMember ? AS_MEMBER : ""}; ${cookieAttributes}; Max-Age=600`,
+      cookie: `${cookieName}=${browser}; ${cookieAttributes}; Max-Age=600`,
     };
   }
+  const wanted = options.pullRequestsAsMember;
+  // Security: The session, its member and the membership are checked again right before each use.
+  async function bind(request: Request, member?: AccountMember): Promise<AttributionBinding> {
+    const session = async () => {
+      const access = await requestWorkspaceSession(options.store, request, now());
+      if (
+        !access ||
+        (member &&
+          (access.principal.workspaceId !== member.workspaceId ||
+            access.principal.userId !== member.userId))
+      )
+        throw new Error("Session changed.");
+      return {
+        workspaceId: access.principal.workspaceId,
+        userId: access.principal.userId,
+        sessionHash: access.session.tokenHash,
+      };
+    };
+    const binding = await session();
+    await options.refresh(binding.workspaceId, binding.userId);
+    if ((await session()).sessionHash !== binding.sessionHash) throw new Error("Session changed.");
+    await requireAttributionSession(options.store, binding, now());
+    return binding;
+  }
   return {
-    githubUserToken: (workspaceId: string, userId: string) =>
-      grants?.token(workspaceId, userId) ?? Promise.resolve(null),
+    // Security: A person who turned "Open pull requests as me" off is never used, whatever is still stored.
+    githubUserToken: async (workspaceId: string, userId: string) =>
+      grants && (await wanted(workspaceId, userId)) ? grants.token(workspaceId, userId) : null,
+    account(request: Request, member: AccountMember): GitHubAccount {
+      const { workspaceId, userId } = member;
+      return {
+        async read() {
+          await bind(request, member);
+          const identity = await githubAttribution(options.store, workspaceId, userId);
+          return {
+            notConfigured: options.client() ? null : notConfigured,
+            identity: identity && { login: identity.login, name: identity.name },
+            authorized: (await grants?.enabled(workspaceId, userId)) ?? false,
+          };
+        },
+        async link() {
+          const binding = await bind(request, member);
+          const client = options.client();
+          return client ? begin(client, binding) : { notConfigured };
+        },
+        async unlink() {
+          await revokeGitHubAttribution(options.store, await bind(request, member), now());
+          await grants?.clear(workspaceId, userId);
+        },
+        forgetGrant: async () => grants?.clear(workspaceId, userId),
+      };
+    },
     async handle(request: Request): Promise<Response | null> {
       const url = new URL(request.url);
-      if (![PATH, CALLBACK].includes(url.pathname)) return null;
+      if (url.pathname !== CALLBACK) return null;
       if (
         url.origin !== origin ||
         (request.headers.has("host") &&
           request.headers.get("host")?.toLowerCase() !== url.host.toLowerCase())
       )
         return reply({ error: "Use the configured Paws origin." }, 403);
-      if (
-        (url.pathname === CALLBACK && request.method !== "GET") ||
-        (url.pathname === PATH && !["GET", "POST", "DELETE"].includes(request.method))
-      )
-        return reply({ error: "Method not allowed" }, 405);
+      if (request.method !== "GET") return reply({ error: "Method not allowed" }, 405);
       const client = options.client();
-      let access = await requestWorkspaceSession(options.store, request, now());
+      const access = await requestWorkspaceSession(options.store, request, now());
       if (!access) return reply({ error: "Sign in to Paws." }, 401);
       const selected =
         url.searchParams.get("workspaceId") ?? request.headers.get("x-paws-workspace");
       if (selected !== null && selected !== access.principal.workspaceId)
         return reply({ error: "Workspace access denied." }, 403);
-      const binding: AttributionBinding = {
-        workspaceId: access.principal.workspaceId,
-        userId: access.principal.userId,
-        sessionHash: access.session.tokenHash,
-      };
-      if (
-        url.pathname === PATH &&
-        request.method !== "GET" &&
-        (request.headers.get("origin") !== origin || !validWorkspaceCsrf(request, access.session))
-      )
-        return reply({ error: "CSRF token required." }, 403);
       try {
-        await options.refresh(binding.workspaceId, binding.userId);
-        access = await requestWorkspaceSession(options.store, request, now());
-        if (
-          !access ||
-          access.session.tokenHash !== binding.sessionHash ||
-          access.principal.workspaceId !== binding.workspaceId
-        )
-          throw new Error("Session changed.");
-        if (url.pathname === PATH && request.method === "GET")
-          return reply({
-            configured: client !== undefined,
-            identity: await githubAttribution(options.store, binding.workspaceId, binding.userId),
-            pullRequestsAsMember: {
-              available: client !== undefined && grants !== undefined,
-              enabled:
-                client !== undefined &&
-                ((await grants?.enabled(binding.workspaceId, binding.userId)) ?? false),
-            },
-          });
-        await requireAttributionSession(options.store, binding, now());
-        if (url.pathname === PATH) {
-          if (request.method === "DELETE") {
-            await revokeGitHubAttribution(options.store, binding, now());
-            await grants?.clear(binding.workspaceId, binding.userId);
-            return reply({ ok: true });
-          }
-          if (!client) return reply({ error: notConfigured }, 503);
-          const body = await readWorkspaceJson(request);
-          const asMember = record(body) ? body["pullRequestsAsMember"] : undefined;
-          if (asMember === false && Object.keys(body as object).length === 1) {
-            await grants?.clear(binding.workspaceId, binding.userId);
-            return reply({ ok: true });
-          }
-          if (
-            !record(body) ||
-            Object.keys(body).length !== (asMember === undefined ? 1 : 2) ||
-            body["consent"] !== true ||
-            (asMember !== undefined && typeof asMember !== "boolean")
-          )
-            return reply(
-              {
-                error:
-                  "Explicit consent to public commit and pull request attribution is required.",
-              },
-              400,
-            );
-          if (asMember === true && grants === undefined)
-            return reply({ error: notConfigured }, 503);
-          const started = await begin(client, binding, asMember === true);
-          return reply({ authorizeUrl: started.authorizeUrl }, 200, {
-            "set-cookie": started.cookie,
-          });
-        }
+        const binding = await bind(request);
         const state = url.searchParams.get("state");
-        const cookie = cookieValue(request, cookieName);
-        const asMember = cookie?.endsWith(AS_MEMBER) === true;
-        const browser = asMember ? cookie!.slice(0, -AS_MEMBER.length) : cookie;
+        const browser = cookieValue(request, cookieName);
         if (
           !state ||
           !browser ||
@@ -205,8 +197,10 @@ export function createGitHubAttributionLink(options: {
             revision,
             now(),
           );
-        await (asMember && grants
-          ? grants.link(binding.workspaceId, binding.userId, id, grant, saveIdentity)
+        await (grants
+          ? grants.link(binding.workspaceId, binding.userId, id, grant, saveIdentity, () =>
+              wanted(binding.workspaceId, binding.userId),
+            )
           : saveIdentity());
         return new Response(null, {
           status: 303,
@@ -237,17 +231,13 @@ function verifier(browser: string, state: string) {
   return createHmac("sha256", browser).update(state).digest("base64url");
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function reply(body: unknown, status = 200, headers: Record<string, string> = {}) {
+function reply(body: unknown, status: number) {
   return Response.json(body, {
     status,
     headers: {
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
-      ...headers,
     },
   });
 }

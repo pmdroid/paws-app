@@ -35,9 +35,23 @@ export const PLUGIN_VALUES_PATH = "/api/settings/plugins/values";
 const ACTION_TIMEOUT_MS = 20_000;
 const STATUS_TIMEOUT_MS = 5_000;
 
+/* Security: A person links their own account at another site. Core does it, because it keeps their authorization and has to find the same browser again. So the plugin gets neither the request nor the cookie. */
+export type AccountLink = {
+  settingsStatus: NonNullable<PluginActions["settingsStatus"]>;
+  runAction(
+    id: string,
+    context: PluginActionContext,
+    setCookie: (cookie: string) => void,
+  ): Promise<PluginActionResult>;
+  /* Invariant: Runs after the member's own values are saved. */
+  saved(member: { workspaceId: string; memberId: string; values: PluginValues }): Promise<void>;
+};
+
 export type PluginButtons = {
   /* Why: Most plugins answer their own buttons. Core puts its own function here where it does the work, such as a tracker's sign-in. */
   actions?: ReadonlyMap<string, Partial<PluginActions>>;
+  /* Why: These answer the buttons with the scope "member" in place of the plugin. */
+  accountLinks?: (request: Request) => ReadonlyMap<string, AccountLink>;
   addresses?: (
     workspaceId: string,
     pluginId: string,
@@ -67,6 +81,7 @@ export type PluginParts = {
   userId: string;
   admin: boolean;
   off: readonly string[];
+  accountLinks: ReadonlyMap<string, AccountLink>;
   definition(id: string): PluginDefinition | undefined;
   slots(id: string): readonly PluginSecretSlot[];
   savedSecrets(id: string): Promise<Map<string, string>>;
@@ -165,9 +180,13 @@ export async function readPluginParts(parts: PluginParts, id: string) {
   const { settings } = definition;
   if (!settings) return {};
   const off = parts.off.includes(id);
-  const plugin = plugins.actions?.get(id);
+  const functions = {
+    workspace: plugins.actions?.get(id),
+    member: parts.accountLinks.get(id) ?? plugins.actions?.get(id),
+  };
 
   async function status(scope: "workspace" | "member") {
+    const plugin = functions[scope];
     if (off || !plugin?.settingsStatus) return;
     const asked = await ask(`plugin_status plugin=${id}`, STATUS_TIMEOUT_MS, async (signal) => {
       const secrets = await parts.savedSecrets(id);
@@ -181,7 +200,7 @@ export async function readPluginParts(parts: PluginParts, id: string) {
     return asked.answer ?? null;
   }
   const buttons = (scope: "workspace" | "member", connected?: boolean) =>
-    off || !plugin?.runAction
+    off || !functions[scope]?.runAction
       ? []
       : (settings.actions ?? [])
           .filter(
@@ -288,6 +307,10 @@ export async function savePluginValues(parts: PluginParts, body: unknown): Promi
     ),
   );
   if (repository !== undefined) parts.plugins.saved?.(pluginId);
+  else
+    await parts.accountLinks
+      .get(pluginId)
+      ?.saved({ workspaceId, memberId: userId, values: saved.values });
   await parts.audit(
     repository === undefined
       ? `Updated own settings of ${pluginId}`
@@ -323,7 +346,8 @@ export async function pressPluginButton(parts: PluginParts, body: unknown): Prom
   const { store, plugins, workspaceId, userId } = parts;
   const definition = parts.definition(id);
   const action = definition?.settings?.actions?.find((entry) => entry.id === wanted);
-  const plugin = plugins.actions?.get(id);
+  const link = action && scopeOf(action) === "member" ? parts.accountLinks.get(id) : undefined;
+  const plugin: Partial<AccountLink> | undefined = link ?? plugins.actions?.get(id);
   if (!definition || !action || !plugin?.runAction)
     return json({ error: "This plugin has no such button. Reload and try again." }, 404);
   const scope = scopeOf(action);
@@ -360,12 +384,13 @@ export async function pressPluginButton(parts: PluginParts, body: unknown): Prom
     return json({ error: `"${action.label}" is still running. Wait until it is done.` }, 409);
   try {
     await parts.audit(`Used "${action.label}" of ${id}`);
+    const cookies: string[] = [];
     const asked = await ask(`plugin_action plugin=${id} action=${wanted}`, timeoutMs, (signal) =>
-      plugin.runAction!(wanted, {
-        ...context,
-        secrets: new Map(used),
-        signal,
-      } satisfies PluginActionContext),
+      plugin.runAction!(
+        wanted,
+        { ...context, secrets: new Map(used), signal } satisfies PluginActionContext,
+        (cookie) => cookies.push(cookie),
+      ),
     );
     if ("failed" in asked)
       return asked.failed === "late"
@@ -379,7 +404,9 @@ export async function pressPluginButton(parts: PluginParts, body: unknown): Prom
     const result = shownResult(asked.answer, action, definition, cleaner(used));
     if ("error" in result) return json(result, 502);
     if (scope === "workspace" && action.kind !== "check") plugins.saved?.(id);
-    return json({ result });
+    const response = json({ result });
+    for (const cookie of cookies) response.headers.append("set-cookie", cookie);
+    return response;
   } finally {
     await release();
   }

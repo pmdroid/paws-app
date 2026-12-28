@@ -815,7 +815,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       (path === "/api/workspaces/github-app" ||
         path === "/api/workspaces/github-app/webhook-secret" ||
         path === "/api/workspaces/github-connect" ||
-        path === "/api/workspaces/github-setup" ||
+        path === "/api/workspaces/repository-setup" ||
         path === "/auth/github-app/callback") &&
       secrets.store
     ) {

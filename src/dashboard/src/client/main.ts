@@ -301,7 +301,7 @@ async function boot(): Promise<void> {
   try {
     const destination = sessionStorage.getItem("paws.settingsReturn");
     sessionStorage.removeItem("paws.settingsReturn");
-    if (destination === "/workspace/integrations")
+    if (destination?.startsWith("/workspace/"))
       await router.navigate(destination, { replace: true });
     else {
       const back = signInReturn();

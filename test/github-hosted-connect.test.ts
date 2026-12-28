@@ -17,7 +17,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { count as countRows, eq, sql } from "drizzle-orm";
 import {
-  createGitHubRepositorySetup,
+  createRepositorySetup,
+  gitHubUserSignIn,
   createGitHubStatusCache,
   createHostedGitHubConnect,
   createInstallationRepositoryCache,
@@ -26,7 +27,12 @@ import {
   type InstallationRepositoryCache,
 } from "../src/server";
 import { createCodeHostContext, createWorkspaceGitHubActivation } from "../src/auth";
-import { createGitHubCodeHost, createGitHubSetupCalls } from "../packages/plugin-github/src/host";
+import type { HostRepositorySetup } from "../src/plugins";
+import {
+  createGitHubCodeHost,
+  createGitHubRepositorySetup,
+  createGitHubSetupCalls,
+} from "../packages/plugin-github/src/host";
 import {
   consumeWorkspaceBootstrap,
   deleteWorkspaceSession,
@@ -58,6 +64,7 @@ const key = generateKeyPairSync("rsa", {
   publicKeyEncoding: { type: "spki", format: "pem" },
 }).privateKey;
 
+const PLUGIN_PAGE = "/workspace/plugins/code-host/github";
 const rows = <R>(db: Db, query: (q: Q) => PromiseLike<R[]>) => db.run((q) => q.all(query(q)));
 const write = (db: Db, query: (q: Q) => PromiseLike<unknown>) => db.run((q) => q.exec(query(q)));
 const oauthCount = async (db: Db) =>
@@ -190,6 +197,8 @@ async function fixture({
     listStatus: 200,
     installationId: 22,
     suspended: false,
+    /* Why: A repository whose installation still has older permissions than the App asks for. */
+    granted: {} as Record<string, object>,
     installed: [
       { id: 1, full_name: "acme/widgets", private: true },
       { id: 4, full_name: "acme/old", archived: true },
@@ -272,7 +281,7 @@ async function fixture({
             id: github.installationId,
             app_id: 99,
             suspended_at: github.suspended ? "2026-11-13T00:00:00Z" : null,
-            permissions: INSTALLATION_PERMISSIONS,
+            permissions: github.granted[url.pathname.split("/")[3]!] ?? INSTALLATION_PERMISSIONS,
           },
           { status: installationStatus },
         );
@@ -353,6 +362,8 @@ async function fixture({
       now: () => now,
       fetch: scriptedFetch,
       github: createGitHubSetupCalls(scriptedFetch),
+      repositories: createGitHubRepositorySetup(scriptedFetch),
+      page: PLUGIN_PAGE,
       cache,
     });
   function request(role: string, url: string, init: RequestInit = {}) {
@@ -395,15 +406,19 @@ async function fixture({
     handler,
     installations,
     setup: (cache?: GitHubStatusCache, listed: InstallationRepositoryCache = installations()) =>
-      createGitHubRepositorySetup({
+      createRepositorySetup({
         cache,
         installations: listed,
-        github: createGitHubSetupCalls(scriptedFetch),
+        host: {
+          label: "GitHub",
+          repositorySetup: createGitHubRepositorySetup(scriptedFetch),
+        },
+        signIn: gitHubUserSignIn(scriptedFetch),
+        page: PLUGIN_PAGE,
         store: db,
         home,
         origin: "https://paws.example",
         now: () => now,
-        fetch: scriptedFetch,
         teams: async () => [{ id: "team", name: "Engineering", key: "ENG" }],
       }),
     request,
@@ -551,6 +566,8 @@ test("hosted connection reports missing server credentials as JSON without chang
       store: f.db,
       home: f.home,
       github: createGitHubSetupCalls(),
+      repositories: createGitHubRepositorySetup(),
+      page: PLUGIN_PAGE,
       origin: "https://paws.example",
     });
     const response = await handler(
@@ -631,6 +648,155 @@ test("GitHub setup discovers the approved installation and exposes status withou
   }
 });
 
+test("GitHub status names the repository whose installation lacks a permission", async () => {
+  const f = await fixture();
+  try {
+    await replaceWorkspaceRepositories(f.db, {
+      workspaceId: "ws",
+      actorId: "owner",
+      repositories: ["acme/gadgets", "acme/widgets"].map((repository) => ({
+        repository,
+        teamId: "team",
+      })),
+      now: Date.now(),
+    });
+    f.github.granted["gadgets"] = { ...INSTALLATION_PERMISSIONS, checks: "read" };
+    const status = await f.handler()(automaticRequest(f, "GET"));
+    expect(await status?.json()).toMatchObject({
+      status: "needs_access",
+      repositoryCount: 2,
+      withoutAccess: [{ repository: "acme/gadgets", missingPermissions: ["Checks"] }],
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+/* Why: A code host that isn't GitHub. It knows its own words, sites and repositories, and nothing of GitHub's API. */
+function forgeSetup(verified: string[][]): HostRepositorySetup {
+  const installationUrl = "https://forge.example/apps/paws";
+  const repositories = [{ repository: "acme/looms", private: true }];
+  return {
+    text: {
+      app: "Forge connection",
+      steps: {
+        connect: { title: "Connect Forge", hint: "Forge lets Paws in." },
+        repositories: { title: "Choose projects", hint: "Paws works on them." },
+      },
+      permissionsUrl: "https://forge.example/permissions",
+    },
+    discover: async () => ({
+      installationId: "7",
+      installationUrl,
+      installed: true,
+      withoutAccess: [],
+    }),
+    async verify(_app, names) {
+      verified.push([...names]);
+      return null;
+    },
+    choices: async () => ({
+      installations: [{ id: "7", account: "acme", missingPermissions: [] }],
+      installationId: "7",
+      repositories,
+      missingPermissions: [],
+    }),
+  };
+}
+
+test("a code host with another name offers its repositories, and Paws saves the choice with an audit entry", async () => {
+  const f = await fixture();
+  try {
+    await clearRepositories(f.db);
+    const verified: string[][] = [];
+    const setup = createRepositorySetup({
+      installations: f.installations(),
+      host: { label: "Forge", repositorySetup: forgeSetup(verified) },
+      signIn: {
+        authorizationUrl: ({ state }) => `https://forge.example/authorize?state=${state}`,
+        user: async () => ({ id: 7, login: "ada", token: "forge-user-token" }),
+      },
+      page: "/workspace/plugins/code-host/forge",
+      store: f.db,
+      home: f.home,
+      origin: "https://paws.example",
+      now: f.clock,
+      teams: async () => [{ id: "team", name: "Engineering", key: "" }],
+    });
+    const ask = async (role: string, method = "GET", body?: object) => {
+      const { csrfToken } = f.sessions[role]!.session;
+      const response = await setup(
+        f.request(role, "https://paws.example/api/workspaces/repository-setup", {
+          method,
+          headers: {
+            origin: "https://paws.example",
+            "content-type": "application/json",
+            "x-paws-csrf": csrfToken,
+          },
+          ...(body && { body: JSON.stringify(body) }),
+        }),
+      );
+      return {
+        status: response!.status,
+        body: (await response!.json()) as Record<string, string>,
+      };
+    };
+    expect(await ask("member")).toEqual({
+      status: 403,
+      body: {
+        code: "admin_required",
+        error: "Ask a workspace admin to set up Forge repositories.",
+      },
+    });
+    const { authorizationUrl } = (await ask("owner", "POST", {})).body;
+    const state = new URL(authorizationUrl!).searchParams.get("state");
+    const back = await setup(
+      f.request("owner", `https://paws.example/auth/github-app/callback?state=${state}&code=forge`),
+    );
+    expect(back?.headers.get("location")).toBe(
+      "https://paws.example/dashboard/workspace/plugins/code-host/forge",
+    );
+    const offered = await ask("owner");
+    expect(offered.body).toMatchObject({
+      signedIn: true,
+      login: "ada",
+      repositories: [{ repository: "acme/looms", private: true }],
+    });
+    expect(JSON.stringify(offered.body)).not.toContain("forge-user-token");
+    const { setupId, installationId } = offered.body;
+    const save = (repository: string) =>
+      ask("owner", "PUT", {
+        setupId,
+        installationId,
+        mappings: [{ repository, teamId: "team" }],
+      });
+    const refused = await save("acme/private");
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toContain("Forge connection");
+    expect(refused.body.error).not.toContain("GitHub");
+    expect((await save("acme/looms")).status).toBe(200);
+    expect(verified).toEqual([["acme/looms"]]);
+    expect(
+      await rows(f.db, (q) =>
+        q.orm
+          .select({ repository: q.t.workspaceRepository.repository })
+          .from(q.t.workspaceRepository),
+      ),
+    ).toEqual([{ repository: "acme/looms" }]);
+    expect(
+      await rows(f.db, (q) =>
+        q.orm
+          .select({ action: q.t.workspaceAccessAudit.action })
+          .from(q.t.workspaceAccessAudit)
+          .where(eq(q.t.workspaceAccessAudit.action, "github.connect.activated")),
+      ),
+    ).toHaveLength(1);
+    expect(f.calls).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
 test("GitHub status checks repositories concurrently and serves a minute-long cache only to signed-in callers", async () => {
   const f = await fixture();
   try {
@@ -672,7 +838,7 @@ test("GitHub status checks repositories concurrently and serves a minute-long ca
       "x-paws-csrf": f.sessions.owner!.session.csrfToken,
     };
     await f.setup(cache)(
-      f.request("owner", "https://paws.example/api/workspaces/github-setup", {
+      f.request("owner", "https://paws.example/api/workspaces/repository-setup", {
         method: "PUT",
         headers,
         body: "{}",
@@ -799,7 +965,7 @@ for (const repository of [
 
 async function signInForRepositorySetup(f: Awaited<ReturnType<typeof fixture>>) {
   const response = await f.setup()(
-    f.request("owner", "https://paws.example/api/workspaces/github-setup", {
+    f.request("owner", "https://paws.example/api/workspaces/repository-setup", {
       method: "POST",
       headers: {
         origin: "https://paws.example",
@@ -825,11 +991,11 @@ async function saveSetup(
   installationId = "22",
 ) {
   const catalog = await f.setup()(
-    f.request("owner", "https://paws.example/api/workspaces/github-setup"),
+    f.request("owner", "https://paws.example/api/workspaces/repository-setup"),
   );
   const setupId = ((await catalog!.json()) as { setupId?: string }).setupId;
   return f.setup()(
-    f.request("owner", "https://paws.example/api/workspaces/github-setup", {
+    f.request("owner", "https://paws.example/api/workspaces/repository-setup", {
       method: "PUT",
       headers: {
         origin: "https://paws.example",
@@ -852,7 +1018,7 @@ for (const permissions of [
       f.setCatalogPermissions(permissions);
       await signInForRepositorySetup(f);
       const response = await f.setup()(
-        f.request("owner", "https://paws.example/api/workspaces/github-setup"),
+        f.request("owner", "https://paws.example/api/workspaces/repository-setup"),
       );
       expect(response?.status).toBe(200);
       const body = (await response!.json()) as { missingPermissions: string[] };
@@ -868,7 +1034,7 @@ for (const permissions of [
       const denied = await saveSetup(f);
       expect(denied?.status).toBe(409);
       expect(await denied!.json()).toMatchObject({
-        code: "github_permissions_required",
+        code: "permissions_required",
       });
       expect(await repositoryCount(f.db)).toBe(0);
       expect(await connectionCount(f.db)).toBe(0);
@@ -890,7 +1056,7 @@ test("GitHub sign-in precedes repository approval and activates selected matches
     expect((await f.setup()(f.request("owner", callback.href)))?.status).toBe(403);
     await f.restart();
     const catalog = await f.setup()(
-      f.request("owner", "https://paws.example/api/workspaces/github-setup"),
+      f.request("owner", "https://paws.example/api/workspaces/repository-setup"),
     );
     expect(catalog?.status).toBe(200);
     const body = await catalog!.json();
@@ -930,7 +1096,7 @@ test("GitHub sign-in precedes repository approval and activates selected matches
       (await createWorkspaceGitHubActivation(f.db, f.home).resolve("acme/widgets")).installationId,
     ).toBe("22");
     expect(
-      (await f.setup()(f.request("owner", "https://paws.example/api/workspaces/github-setup")))
+      (await f.setup()(f.request("owner", "https://paws.example/api/workspaces/repository-setup")))
         ?.status,
     ).toBe(200);
     expect((await saveSetup(f, []))?.status).toBe(200);
@@ -964,11 +1130,11 @@ for (const scenario of [
       let response: Response | null;
       if (scenario === "member")
         response = await f.setup()(
-          f.request("member", "https://paws.example/api/workspaces/github-setup"),
+          f.request("member", "https://paws.example/api/workspaces/repository-setup"),
         );
       else if (scenario === "csrf")
         response = await f.setup()(
-          f.request("owner", "https://paws.example/api/workspaces/github-setup", {
+          f.request("owner", "https://paws.example/api/workspaces/repository-setup", {
             method: "PUT",
             body: "{}",
           }),
@@ -1010,7 +1176,7 @@ test("repository choices read every user-accessible page and reject duplicate pa
     await signInForRepositorySetup(f);
     f.setCatalogPages(true);
     const response = await f.setup()(
-      f.request("owner", "https://paws.example/api/workspaces/github-setup"),
+      f.request("owner", "https://paws.example/api/workspaces/repository-setup"),
     );
     expect(response?.status).toBe(200);
     const data = (await response!.json()) as {
@@ -1020,7 +1186,7 @@ test("repository choices read every user-accessible page and reject duplicate pa
     expect(data.repositories[100]?.repository).toBe("acme/widget100");
     f.setCatalogPages("duplicate");
     expect(
-      (await f.setup()(f.request("owner", "https://paws.example/api/workspaces/github-setup")))
+      (await f.setup()(f.request("owner", "https://paws.example/api/workspaces/repository-setup")))
         ?.status,
     ).toBe(409);
   } finally {
@@ -1075,7 +1241,7 @@ test("after first setup an org member who can read a repository adds it", async 
   try {
     await signInForRepositorySetup(f);
     const catalog = await f.setup()(
-      f.request("owner", "https://paws.example/api/workspaces/github-setup"),
+      f.request("owner", "https://paws.example/api/workspaces/repository-setup"),
     );
     expect(
       ((await catalog!.json()) as { repositories: { repository: string }[] }).repositories.map(
@@ -1145,7 +1311,7 @@ async function connectedWorkspace() {
     const response = await f.setup(
       undefined,
       installations,
-    )(f.request(role, "https://paws.example/api/workspaces/github-setup"));
+    )(f.request(role, "https://paws.example/api/workspaces/repository-setup"));
     return { status: response!.status, body: (await response!.json()) as Record<string, unknown> };
   };
   const listed = async () =>
@@ -1155,7 +1321,7 @@ async function connectedWorkspace() {
       undefined,
       installations,
     )(
-      f.request("admin", "https://paws.example/api/workspaces/github-setup", {
+      f.request("admin", "https://paws.example/api/workspaces/repository-setup", {
         method: "PUT",
         headers: {
           origin: "https://paws.example",
@@ -1259,7 +1425,7 @@ test("after first setup an admin lists and saves cached repositories without Git
     await clearRepositories(f.db);
     expect(await get()).toEqual({ status: 200, body: { signedIn: false, mappings: [] } });
     expect(await (await put(["acme/widgets"]))!.json()).toMatchObject({
-      code: "github_signin_required",
+      code: "signin_required",
     });
   } finally {
     await f.close();

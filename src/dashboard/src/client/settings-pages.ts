@@ -26,7 +26,7 @@ export const USER_SETTINGS_PAGES = [
     name: "Connections",
     description: "Your own accounts in other services, and the clients you let into Paws.",
 
-    sections: ["Tracker accounts", "Linear updates", "GitHub credit", "MCP connections"],
+    sections: ["Tracker accounts", "Linear updates", "GitHub", "MCP connections"],
   },
 ] as const;
 

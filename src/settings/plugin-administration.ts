@@ -255,6 +255,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       workspaceId,
       userId,
       admin,
+      accountLinks: plugins.accountLinks?.(request) ?? new Map(),
       off: switches.entries.flatMap(({ id, enabled }) => (enabled ? [] : [id])),
       definition: (id) => definitions.get(id),
       slots: slotsOf,

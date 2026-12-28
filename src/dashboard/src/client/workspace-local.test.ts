@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
+import { gitHubEntry } from "../../../../test/dashboard-screens/code-host";
 import { localSessionResponse } from "../../../../test/local-session";
 import { waitFor } from "../../../../test/wait-for";
 import { unmountReactRoots } from "./react-roots";
@@ -57,7 +58,6 @@ test("a local Paws opens for its owner, offers GitHub and no sign-in", async () 
   answerSession(() => localSessionResponse("csrf-local"));
   expect(await initializeWorkspaceAccess(() => "integrations")).toBe(true);
   const text = window.document.body.textContent;
-  expect(text).toContain("Link GitHub to start work from your GitHub issues");
   expect(window.document.querySelector('[data-settings-page="integrations"]')).not.toBeNull();
   expect(text).not.toContain("Sign out");
   expect(window.document.querySelector('meta[name="paws-csrf"]')!.getAttribute("content")).toBe(
@@ -170,13 +170,12 @@ for (const role of ["admin", "member"] as const)
     expect(sections("#connections-settings")).toEqual([
       "Tracker accounts",
       "Linear updates",
-      "GitHub credit",
       "MCP connections",
     ]);
     expect(document.querySelector("#linear-updates-workspace")).toBeNull();
     expect(document.querySelector<HTMLElement>("#account-settings")!.hidden).toBe(true);
     expect(sections("#account-settings")).toEqual(
-      expect.not.arrayContaining(["Tracker accounts", "GitHub credit", "MCP connections"]),
+      expect.not.arrayContaining(["Tracker accounts", "MCP connections"]),
     );
     showWorkspaceSettingsPage("integrations");
     expect(document.querySelector<HTMLElement>("#connections-settings")!.hidden).toBe(true);
@@ -213,14 +212,20 @@ test("Connections says when there is nothing to connect yet", async () => {
   expect(page.textContent).toBe("Nothing to connect yet. Add a tracker or GitHub plugin first.");
 });
 
-test("Connections shows only GitHub credit without a tracker", async () => {
-  globalThis.fetch = (async (input: string) =>
-    input === "/api/auth/session"
-      ? localSessionResponse()
-      : Response.json({ sources: [], configured: true })) as unknown as typeof fetch;
+test("Connections shows only the account at the code host without a tracker", async () => {
+  globalThis.fetch = (async (input: string) => {
+    if (input === "/api/auth/session") return localSessionResponse();
+    return Response.json(
+      input === "/api/settings/plugins" ? { entries: [gitHubEntry()] } : { sources: [] },
+    );
+  }) as unknown as typeof fetch;
   expect(await initializeWorkspaceAccess(() => "connections")).toBe(true);
-  await waitFor(() => document.body.textContent!.includes("Not linked."));
-  expect(sections("#connections-settings section:not([hidden])")).toEqual(["GitHub credit"]);
+  await waitFor(() => document.querySelector("[data-personal-plugin]") !== null);
+  const page = document.querySelector("#connections-settings")!;
+  expect(sections("#connections-settings section:not([hidden])")).toEqual(["GitHub"]);
+  expect(page.textContent).toContain("Link GitHub account");
+  expect(page.textContent).toContain("Open pull requests as me");
+  expect(page.textContent).not.toContain("Unlink");
 });
 
 test("GitHub sign-in works without a Linear plugin and leaves its settings hidden", async () => {

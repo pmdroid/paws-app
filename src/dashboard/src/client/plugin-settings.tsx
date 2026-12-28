@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { journalCaught } from "../journal";
+import { CodeHostRepositories } from "./code-host-page";
 import { PluginLog, PluginRemoval } from "./plugin-log";
 import {
   PluginActionBar,
@@ -347,7 +348,7 @@ function PluginSettings({
   const values = changes ?? plugin.workspace;
   const canChange = admin && plugin.canEdit;
   const [kind] = plugin.id.split(":");
-  const connects = kind === "issue-provider" || kind === "code-host";
+  const connects = kind === "issue-provider";
   return (
     <section aria-label="Settings">
       <SettingsSection>Settings</SettingsSection>
@@ -675,6 +676,7 @@ function PluginPage({
               setSecrets(keys);
             }}
           />
+          {admin && <CodeHostRepositories id={id} />}
           {plugin.repository && (
             <RepositoryValues
               engine={engine}

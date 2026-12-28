@@ -6,7 +6,6 @@ import { mountPersonalPlugins } from "./plugin-personal";
 import { loadWhenShown } from "./settings-loads";
 import { renderMarkup } from "./theme";
 import { settingsRow, settingsSection } from "./ui/design-markup";
-import { initializeWorkspaceAttribution } from "./workspace-attribution";
 
 const SOURCES_PATH = "/api/settings/issue-sources";
 
@@ -37,15 +36,16 @@ export type ConnectionsOptions = {
 
 export function initializeConnections(root: HTMLElement, options: ConnectionsOptions): void {
   const { csrfToken, local } = options;
-  const credit = !local || !options.codeHostMissing;
   initializeTrackers(root, csrfToken, {
     updates: !local,
-    empty: credit ? "" : "Nothing to connect yet. Add a tracker or GitHub plugin first.",
+    empty:
+      local && options.codeHostMissing
+        ? "Nothing to connect yet. Add a tracker or GitHub plugin first."
+        : "",
   });
   const plugins = document.createElement("div");
   root.append(plugins);
   loadWhenShown("connections", () => mountPersonalPlugins(plugins));
-  if (credit) initializeWorkspaceAttribution(root, csrfToken, local ? "owner" : "operator");
   if (!local) initializeMcpConnections(root, csrfToken);
 }
 

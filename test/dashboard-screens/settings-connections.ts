@@ -1,12 +1,15 @@
+import { gitHubEntry } from "./code-host";
 import { localSession, statusApi, type Screen } from "./screen";
 import { beacon } from "./workspace-plugins";
+
+const PERSONAL = '[data-personal-plugin="code-host:github"] button';
 
 const api = {
   ...statusApi(),
   "/api/settings/issue-sources/identities": {
     sources: [{ source: "linear", label: "Linear", linked: true }],
   },
-  "/api/workspaces/github-attribution": { configured: false, identity: null },
+  "/api/settings/plugins": { admin: true, entries: [gitHubEntry()] },
   "/api/settings/linear-session": {
     detail: null,
     workspaceDefault: "standard",
@@ -46,19 +49,18 @@ const api = {
 
 const linked = {
   ...api,
-  "/api/workspaces/github-attribution": {
-    configured: true,
-    identity: { login: "aisha-khan" },
-    pullRequestsAsMember: { available: true, enabled: true },
-  },
-};
-
-const consent = {
-  ...api,
-  "/api/workspaces/github-attribution": {
-    configured: true,
-    identity: null,
-    pullRequestsAsMember: { available: true, enabled: false },
+  "/api/settings/plugins": {
+    admin: true,
+    entries: [
+      gitHubEntry({
+        connected: true,
+        facts: [
+          { name: "Linked account", text: "@aisha-khan" },
+          { name: "Public name for credit", text: "Aisha Khan" },
+          { name: "Pull requests as you", text: "On" },
+        ],
+      }),
+    ],
   },
 };
 
@@ -73,8 +75,10 @@ export default [
     name: "settings-connections-credit",
     path: "/settings/connections",
     api: linked,
+    ready: PERSONAL,
+    widths: [1440, 390],
     async act(page) {
-      await page.locator("#mcp-connections").scrollIntoViewIfNeeded();
+      await page.getByRole("button", { name: "Unlink GitHub account" }).scrollIntoViewIfNeeded();
     },
   },
   {
@@ -89,8 +93,13 @@ export default [
   {
     name: "settings-connections-unlinked",
     path: "/settings/connections",
-    api: consent,
+    api,
+    ready: PERSONAL,
     widths: [1440, 500],
+    async act(page) {
+      await page.getByRole("button", { name: "Link GitHub account" }).click();
+      await page.getByRole("button", { name: "Cancel" }).scrollIntoViewIfNeeded();
+    },
   },
   {
     name: "settings-connections-local",
@@ -100,7 +109,7 @@ export default [
       "/api/settings/issue-sources/identities": {
         sources: [{ source: "linear", label: "Linear", linked: false }],
       },
-      "/api/workspaces/github-attribution": { configured: true, identity: null, version: 0 },
+      "/api/settings/plugins": { admin: true, entries: [gitHubEntry()] },
     },
   },
   {
@@ -110,6 +119,7 @@ export default [
       ...local,
       "/api/auth/session": { ...localSession, linearMissing: true, codeHostMissing: true },
       "/api/settings/issue-sources/identities": { sources: [] },
+      "/api/settings/plugins": { admin: true, entries: [] },
     },
     widths: [1440, 390],
   },

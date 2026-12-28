@@ -12,6 +12,7 @@ import {
 } from "../src/dashboard/test/fixtures";
 import { createProvider as createAnthropicProvider } from "../packages/plugin-anthropic/src/plugin";
 import { startDashboardFixture } from "../test/dashboard-fixture";
+import { gitHubEntry } from "../test/dashboard-screens/code-host";
 import { pluginEntry } from "../test/dashboard-screens/screen";
 import { seed } from "../test/pglite-fixtures";
 import {
@@ -103,7 +104,7 @@ async function open(width: number, cookie = f.cookie, timezoneId?: string) {
       },
     }),
   );
-  await context.route("**/api/workspaces/github-setup*", (route) =>
+  await context.route("**/api/workspaces/repository-setup*", (route) =>
     route.fulfill({ json: { signedIn: false, mappings: [] } }),
   );
   const page = await context.newPage();
@@ -200,7 +201,7 @@ async function prepareDashboard() {
           json: { status: "needs_repositories", canManage: true, requiresSignIn: false },
         }),
       );
-      await page.route("**/api/workspaces/github-setup*", (route) =>
+      await page.route("**/api/workspaces/repository-setup*", (route) =>
         route.request().method() === "PUT"
           ? route.fulfill({ status: 409, json: { error: REFUSAL } })
           : route.fulfill({
@@ -1327,7 +1328,7 @@ async function verifyIntegrations(admin: Page, width: number) {
       },
     }),
   );
-  await admin.route("**/api/workspaces/github-setup*", (route) =>
+  await admin.route("**/api/workspaces/repository-setup*", (route) =>
     route.fulfill({
       json: {
         signedIn: true,
@@ -1343,6 +1344,13 @@ async function verifyIntegrations(admin: Page, width: number) {
       },
     }),
   );
+  await admin.route("**/api/settings/plugins*", (route) =>
+    route.fulfill({
+      json: route.request().url().includes("?")
+        ? { health: {}, log: [] }
+        : { admin: true, entries: [gitHubEntry()] },
+    }),
+  );
   await visit(
     admin,
     width,
@@ -1350,14 +1358,18 @@ async function verifyIntegrations(admin: Page, width: number) {
     "/dashboard/workspace/integrations",
     "Integrations",
   );
-  const github = admin.locator("#workspace-github-integration");
-  await expect(github.locator("[data-status] .ds-status")).toHaveText("Connected · acme");
-  await expect(github.getByRole("button", { name: /Sign in|Refresh/ })).toHaveCount(0);
-  await expect(github.getByLabel("Match acme/app to Team")).toBeChecked();
-  await expect(github.getByLabel("Match acme/site to Team")).not.toBeChecked();
-  await expect(github.getByRole("button", { name: "Save repository access" })).toBeVisible();
+  await admin.getByRole("link", { name: "Choose repositories" }).click();
+  const repositories = admin.locator("#code-host-repositories");
+  await expect(repositories.locator("[data-status] .ds-status")).toHaveText("Connected · acme");
+  await expect(repositories.getByRole("button", { name: /Sign in|Refresh/ })).toHaveCount(0);
+  await expect(repositories.getByLabel("Match acme/app to Team")).toBeChecked();
+  await expect(repositories.getByLabel("Match acme/site to Team")).not.toBeChecked();
+  await expect(repositories.getByRole("button", { name: "Save repository access" })).toBeVisible();
+  await admin.screenshot({ path: join(out, `plugin-github-${width}.png`), fullPage: true });
+  await admin.goBack();
+  await admin.unroute("**/api/settings/plugins*");
   await admin.unroute("**/api/workspaces/github-connect");
-  await admin.unroute("**/api/workspaces/github-setup*");
+  await admin.unroute("**/api/workspaces/repository-setup*");
 }
 
 async function verifyDashboard() {

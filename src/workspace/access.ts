@@ -22,7 +22,11 @@ import type { GitHubAppClient } from "./github-identity";
 import { journalCaught } from "../journal";
 import { ADMIN_LINK_PATH } from "./admin-link";
 import { handleDecisions } from "./decisions";
-import { createGitHubAttributionLink } from "./github-attribution";
+import {
+  createGitHubAttributionLink,
+  type AccountMember,
+  type GitHubAccount,
+} from "./github-attribution";
 import {
   type FirstSetup,
   saveGitHubAppSteps,
@@ -49,6 +53,7 @@ import {
   workspaceTokenHash,
 } from "./session";
 import { dashboardPath } from "../dashboard-links";
+import type { CodeHostGuide } from "../plugins";
 
 const GITHUB_SIGN_IN_PATHS = ["/setup", "/auth/github", GITHUB_SIGN_IN_CALLBACK];
 const GITHUB_NOT_CONFIGURED = "Open the private setup link to configure the GitHub App.";
@@ -60,6 +65,7 @@ export type WorkspaceAccessOptions = {
   linearMissing?: boolean;
   /* Invariant: Without a code host nobody can connect repositories, so admins get in to install its plugin. */
   codeHostMissing?: boolean;
+  codeHost?: CodeHostGuide;
   publicUrl: string;
   clientId: string | (() => Promise<string>);
   /* Invariant: Set for a local Paws: one owner and no sign-in. Only `startLocalWorkspaceAccess` sets it. */
@@ -74,6 +80,8 @@ export type WorkspaceAccessOptions = {
   fetch?: typeof fetch;
   now?: () => number;
   githubAttributionClient?: GitHubAppClient | (() => GitHubAppClient | undefined);
+  /* Invariant: The member's own saved choice. Without it Paws keeps no authorization of a member. */
+  pullRequestsAsMember?: (workspaceId: string, userId: string) => Promise<boolean>;
   secretsDir?: string;
   interruptItem?: (itemId: string) => Promise<void>;
   onMemberRevoked?: () => Promise<void>;
@@ -136,6 +144,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     client: githubClient,
     local,
     secretsDir: options.secretsDir,
+    pullRequestsAsMember: options.pullRequestsAsMember ?? (async () => false),
     refresh: async (workspaceKey, userId) => {
       if (!workspaceMemberUsable(await memberOf(workspaceKey, userId)))
         throw new Error("Current permitted workspace membership is required for attribution.");
@@ -255,7 +264,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         if (client === undefined) {
           if (!options.setup?.configure || !options.secretsDir)
             return json({ error: GITHUB_NOT_CONFIGURED }, 503);
-          if (!posting) return githubSetupPage(origin, expected);
+          if (!posting) return githubSetupPage(origin, expected, options.codeHost);
           let fields: GitHubAppFields;
           try {
             fields = githubSetupFields(form);
@@ -263,6 +272,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
             return githubSetupPage(
               origin,
               expected,
+              options.codeHost,
               "Enter the numeric App ID, client ID, client secret, webhook secret and an RSA private key in PEM format.",
             );
           }
@@ -275,6 +285,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
               return githubSetupPage(
                 origin,
                 expected,
+                options.codeHost,
                 "GitHub could not verify this App. Check the App ID, client ID and private key, then try again.",
               );
           }
@@ -495,6 +506,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         ...access.principal,
         ...(options.linearMissing ? { linearMissing: true } : {}),
         ...(options.codeHostMissing ? { codeHostMissing: true } : {}),
+        ...(options.codeHost ? { codeHost: options.codeHost } : {}),
         user: member ? { name: member.name, email: member.email } : null,
         csrfToken: access.session.csrfToken,
         workspaces: await userWorkspaces(access.principal.userId),
@@ -503,7 +515,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           complete:
             local ||
             repositories > 0 ||
-            (options.codeHostMissing === true && access.principal.role === "admin"),
+            (options.codeHost === undefined && access.principal.role === "admin"),
         },
         mode: (local ? "local" : "connected") satisfies WorkspaceMode,
         signIn,
@@ -564,6 +576,15 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     clientId,
     githubUserToken: (workspaceKey: string, userId: string) =>
       track(() => attribution.githubUserToken(workspaceKey, userId)),
+    githubAccount: (request: Request, member: AccountMember): GitHubAccount => {
+      const account = attribution.account(request, member);
+      return {
+        read: () => track(account.read),
+        link: () => track(account.link),
+        unlink: () => track(account.unlink),
+        forgetGrant: () => track(account.forgetGrant),
+      };
+    },
     async stop() {
       closed = true;
       await Promise.allSettled([...operations]);

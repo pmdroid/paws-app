@@ -69,6 +69,7 @@ async function fixture(configured = true) {
     userId: "alice",
     now,
   });
+  let asMember = false;
   let clientSecret = "fixture-client-secret";
   let tokenScope = "";
   let accountType = "User";
@@ -127,6 +128,7 @@ async function fixture(configured = true) {
       clientId: "",
       now: () => now + clock,
       secretsDir: join(root, "secrets"),
+      pullRequestsAsMember: async () => asMember,
       githubAttributionClient: () =>
         configured ? { clientId: "app-client", clientSecret } : undefined,
       fetch: ((input, init) => {
@@ -138,32 +140,26 @@ async function fixture(configured = true) {
     });
   }
   reconstruct();
-  const attributionRequest = (
-    method: string,
-    session = alice,
-    body?: unknown,
-    csrf = session.session.csrfToken,
-  ) =>
-    new Request(`${origin}/api/workspaces/github-attribution`, {
-      method,
-      headers: {
-        cookie: `${WORKSPACE_COOKIE}=${session.token}`,
-        origin,
-        "x-paws-csrf": csrf,
-        "content-type": "application/json",
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-  const request = (...args: Parameters<typeof attributionRequest>) =>
-    fetch(attributionRequest(...args));
-  async function begin(body: Record<string, boolean> = { consent: true }) {
-    const response = await request("POST", alice, body);
-    expect(response.status).toBe(200);
-    const target = new URL(((await response.json()) as { authorizeUrl: string }).authorizeUrl);
+  const account = (session = alice) =>
+    access.githubAccount(
+      new Request(`${origin}/api/settings/plugins/actions`, {
+        headers: { cookie: `${WORKSPACE_COOKIE}=${session.token}` },
+      }),
+      { workspaceId: session.session.workspaceId, userId: session.session.userId },
+    );
+  async function begin(chosen = false) {
+    asMember = chosen;
+    const started = await account().link();
+    if ("notConfigured" in started) throw new Error(started.notConfigured);
+    const target = new URL(started.authorizeUrl);
     expect(target.searchParams.has("scope")).toBe(false);
     expect(target.pathname).toBe("/login/oauth/authorize");
-    const cookie = response.headers.get("set-cookie")!.split(";")[0]!;
-    return { target, cookie };
+    return { target, cookie: started.cookie.split(";")[0]! };
+  }
+  /* Why: What core does when a member saves "Open pull requests as me" as off. */
+  async function optOut() {
+    asMember = false;
+    await account().forgetGrant();
   }
   const callback = (pending: Awaited<ReturnType<typeof begin>>, session = alice, overrides = "") =>
     fetch(
@@ -180,9 +176,9 @@ async function fixture(configured = true) {
     alice,
     bob,
     other,
-    request,
-    attributionRequest,
+    account,
     begin,
+    optOut,
     callback,
     get db() {
       return db;
@@ -239,8 +235,6 @@ async function fixture(configured = true) {
 test("self-link persists verified consent over HTTP and a database restart with single-use PKCE and no token storage", async () => {
   const f = await fixture();
   try {
-    expect((await f.request("POST", f.alice, { consent: false })).status).toBe(400);
-    expect((await f.request("POST", f.alice, { consent: true }, "wrong")).status).toBe(403);
     const pending = await f.begin();
     await f.restart();
     expect((await f.callback(pending)).status).toBe(303);
@@ -262,7 +256,7 @@ test("self-link persists verified consent over HTTP and a database restart with 
     expect(f.calls).toBe(2);
     await f.restart();
     expect((await githubAttribution(f.db, "workspace", "alice"))?.id).toBe(12345);
-    expect((await f.request("DELETE")).status).toBe(200);
+    await f.account().unlink();
     expect(await githubAttribution(f.db, "workspace", "alice")).toBeNull();
     const audit = await f.db.run((q) =>
       q.all(
@@ -340,7 +334,7 @@ for (const scenario of [
       if (scenario === "bot") f.type = "Bot";
       if (scenario === "revoke-inflight")
         f.beforeUser = async () => {
-          expect((await f.request("DELETE")).status).toBe(200);
+          await f.account().unlink();
         };
       if (scenario === "logout-inflight")
         f.beforeUser = async () => {
@@ -368,21 +362,11 @@ for (const scenario of [
 test("missing App credentials keep attribution readable and revocable without starting OAuth", async () => {
   const f = await fixture(false);
   try {
-    const response = await f.request("GET");
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      configured: false,
-      identity: null,
-      pullRequestsAsMember: { available: false, enabled: false },
-    });
-    const start = await f.request("POST", f.alice, { consent: true });
-    expect(start.status).toBe(503);
-    expect(await start.json()).toEqual({
-      error: "Ask a workspace admin to set up the GitHub App in Settings.",
-    });
-    expect((await f.request("POST", f.alice, { consent: true }, "wrong")).status).toBe(403);
-    expect((await f.request("GET", f.other)).status).toBe(401);
-    expect((await f.request("GET", { ...f.alice, token: "invalid" })).status).toBe(401);
+    const notConfigured = "Ask a workspace admin to set up the GitHub App in Settings.";
+    expect(await f.account().read()).toEqual({ notConfigured, identity: null, authorized: false });
+    expect(await f.account().link()).toEqual({ notConfigured });
+    for (const session of [f.other, { ...f.alice, token: "invalid" }])
+      await expect(f.account(session).read()).rejects.toThrow("Session changed.");
     expect(f.calls).toBe(0);
     expect(
       await f.db.run((q) => q.one(q.orm.select({ n: count() }).from(q.t.githubAttributionRequest))),
@@ -396,12 +380,11 @@ test("missing App credentials keep attribution readable and revocable without st
     const pending = await f.begin();
     expect((await f.callback(pending)).status).toBe(303);
     await f.restart(false);
-    const saved = await f.request("GET");
-    expect(await saved.json()).toMatchObject({
-      configured: false,
+    expect(await f.account().read()).toMatchObject({
+      notConfigured,
       identity: { login: "verified-human" },
     });
-    expect((await f.request("DELETE")).status).toBe(200);
+    await f.account().unlink();
     expect(await githubAttribution(f.db, "workspace", "alice")).toBeNull();
     expect((await f.callback(pending)).status).toBe(403);
   } finally {
@@ -417,16 +400,16 @@ test("an older sign-in can still change its own attribution while the session is
     await seed(f.db, (q) =>
       q.orm.update(q.t.workspaceSession).set({ authenticatedAt: f.now - 2 * 24 * 60 * 60_000 }),
     );
-    const status = await f.request("GET");
-    expect(status.status).toBe(200);
-    const body = await status.json();
-    expect(body).toMatchObject({ configured: true, identity: { login: "verified-human" } });
-    expect(body).not.toHaveProperty("requiresSignIn");
-    expect((await f.request("DELETE")).status).toBe(200);
+    expect(await f.account().read()).toEqual({
+      notConfigured: null,
+      identity: { login: "verified-human", name: "Human Injected" },
+      authorized: false,
+    });
+    await f.account().unlink();
     expect(await githubAttribution(f.db, "workspace", "alice")).toBeNull();
-    expect((await f.request("GET", f.other)).status).toBe(401);
+    await expect(f.account(f.other).read()).rejects.toThrow("Session changed.");
     await seed(f.db, (q) => q.orm.update(q.t.workspaceMember).set({ revokedAt: f.now }));
-    expect((await f.request("GET")).status).toBe(401);
+    await expect(f.account().read()).rejects.toThrow("Session changed.");
   } finally {
     await f.close();
   }
@@ -478,15 +461,15 @@ test("opting in seals the user grant, refreshes it near expiry and clears it whe
     f.exchangeGrant = GRANT;
     expect((await f.callback(await f.begin())).status).toBe(303);
     expect(grantFiles(f.root)).toEqual([]);
-    const pending = await f.begin({ consent: true, pullRequestsAsMember: true });
+    const pending = await f.begin(true);
     expect((await f.callback(pending)).status).toBe(303);
     const [name] = grantFiles(f.root);
     const sealed = readFileSync(join(f.root, "secrets", name!), "utf8");
     expect(sealed).toStartWith("paws-envelope-v1\n");
     expect(sealed).not.toMatch(/gh[ur]_/);
-    expect(await (await f.request("GET")).json()).toMatchObject({
-      pullRequestsAsMember: { available: true, enabled: true },
-    });
+    const read = await f.account().read();
+    expect(read).toMatchObject({ authorized: true });
+    expect(JSON.stringify(read)).not.toMatch(/gh[ur]_/);
     expect(await f.access.githubUserToken("workspace", "alice")).toBe("ghu_fixtureUserToken");
 
     f.clientSecret = "rotated-client-secret";
@@ -523,7 +506,7 @@ test("repairing the GitHub App secret lets the owner refresh the same grant", as
   const f = await fixture();
   try {
     f.exchangeGrant = GRANT;
-    const pending = await f.begin({ consent: true, pullRequestsAsMember: true });
+    const pending = await f.begin(true);
     expect((await f.callback(pending)).status).toBe(303);
     f.clock = 28_800 * 1000;
     f.clientSecret = "mistyped";
@@ -550,7 +533,7 @@ test("a refresh in flight across App secret rotation cannot undo an opt-out", as
   const release = Promise.withResolvers<Response>();
   try {
     f.exchangeGrant = GRANT;
-    const pending = await f.begin({ consent: true, pullRequestsAsMember: true });
+    const pending = await f.begin(true);
     expect((await f.callback(pending)).status).toBe(303);
 
     f.clock = GRANT.expires_in * 1000;
@@ -558,12 +541,10 @@ test("a refresh in flight across App secret rotation cannot undo an opt-out", as
     const refreshing = f.access.githubUserToken("workspace", "alice");
     await waitFor(() => f.refreshes.length === 1);
     f.clientSecret = "rotated-client-secret";
-    const request = f.attributionRequest("POST", f.alice, { pullRequestsAsMember: false });
-    const optingOut = f.access.handle(request);
-    await waitFor(() => request.bodyUsed);
+    const optingOut = f.optOut();
     release.resolve(Response.json({ ...GRANT, access_token: "ghu_refreshed" }));
     expect(await refreshing).toBe("ghu_refreshed");
-    expect((await optingOut)?.status).toBe(200);
+    await optingOut;
     expect(grantFiles(f.root)).toEqual([]);
     expect(await f.access.githubUserToken("workspace", "alice")).toBeNull();
   } finally {
@@ -572,40 +553,43 @@ test("a refresh in flight across App secret rotation cannot undo an opt-out", as
   }
 });
 
-test("opting out and revoking delete the grant; re-linking without the opt-in keeps it", async () => {
+test("opting out and unlinking delete the grant; linking again without the opt-in keeps none", async () => {
   const f = await fixture();
   try {
     f.exchangeGrant = GRANT;
     const optIn = async () => {
-      const pending = await f.begin({ consent: true, pullRequestsAsMember: true });
+      const pending = await f.begin(true);
       expect((await f.callback(pending)).status).toBe(303);
       expect(grantFiles(f.root)).toHaveLength(1);
     };
     await optIn();
-    expect((await f.request("POST", f.alice, { pullRequestsAsMember: "yes" })).status).toBe(400);
-    expect((await f.request("POST", f.alice, { pullRequestsAsMember: false })).status).toBe(200);
+    await f.optOut();
     expect(grantFiles(f.root)).toEqual([]);
     expect(await f.access.githubUserToken("workspace", "alice")).toBeNull();
     expect((await githubAttribution(f.db, "workspace", "alice"))?.id).toBe(12345);
 
     await optIn();
     expect((await f.callback(await f.begin())).status).toBe(303);
-    expect(grantFiles(f.root)).toHaveLength(1);
+    expect(grantFiles(f.root)).toEqual([]);
+
+    const changedMind = await f.begin(true);
+    await f.optOut();
+    expect((await f.callback(changedMind)).status).toBe(303);
+    expect(grantFiles(f.root)).toEqual([]);
 
     for (const damaged of ["not an envelope", "paws-envelope-v1\n{"]) {
       if (grantFiles(f.root).length === 0) await optIn();
       writeFileSync(join(f.root, "secrets", grantFiles(f.root)[0]!), damaged);
-      const status = await (await f.request("GET")).json();
-      expect(status).toMatchObject({ pullRequestsAsMember: { enabled: false } });
+      expect(await f.account().read()).toMatchObject({ authorized: false });
       expect(grantFiles(f.root)).toEqual([]);
     }
 
     await optIn();
-    expect((await f.request("DELETE")).status).toBe(200);
+    await f.account().unlink();
     expect(grantFiles(f.root)).toEqual([]);
 
     f.exchangeGrant = { ...GRANT, refresh_token: "not-a-refresh-token" };
-    const unkept = await f.begin({ consent: true, pullRequestsAsMember: true });
+    const unkept = await f.begin(true);
     expect((await f.callback(unkept)).status).toBe(303);
     expect(grantFiles(f.root)).toEqual([]);
     expect((await githubAttribution(f.db, "workspace", "alice"))?.id).toBe(12345);

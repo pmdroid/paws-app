@@ -108,7 +108,12 @@ export {
   gitHubAppBot,
 } from "./auth";
 export type { GitHubTokenProvider, TokenPurpose, TokenSignIn } from "./auth";
-export { INSTALLATION_PERMISSIONS, MAX_TOKEN_TTL_MS, TOKEN_TTL_SKEW_MS } from "./types";
+export {
+  INSTALLATION_PERMISSIONS,
+  MAX_TOKEN_TTL_MS,
+  missingPermissions,
+  TOKEN_TTL_SKEW_MS,
+} from "./types";
 export type { GitHubClient, CiCheckState } from "./types";
 export type { GitHubDelivery } from "./webhook";
 export type { GitHubBinding } from "./binding";

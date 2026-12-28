@@ -1,4 +1,9 @@
-import { createNetworkHost, pluginButtonsOf } from "./settings";
+import {
+  codeHostAccountLink,
+  createNetworkHost,
+  opensPullRequestsAsMember,
+  pluginButtonsOf,
+} from "./settings";
 import { createExtensions } from "./extensions";
 import {
   createIssueVmBootstrap,
@@ -230,6 +235,7 @@ import {
 } from "./doctor";
 import {
   agentFacts,
+  codeHostGuide,
   runSettingsOf,
   vmKeyOf,
   type AgentProvider,
@@ -1001,6 +1007,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       store,
       home: runtime.env.home,
       github: codeHostEngine.setup(),
+      host: () => codeHost,
       repositories: (connection, call) =>
         codeHost!.host(hostContext, connection).repositories(call),
       workspace: async () => {
@@ -1229,6 +1236,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   });
   const webhooks = runtime.webhooks;
   let workspace: ReturnType<typeof startWorkspaceAccess> | undefined;
+  const pullRequestsAsMember = (workspaceId: string, userId: string) =>
+    opensPullRequestsAsMember(store, codeHost, workspaceId, userId);
   const vmSizeSettings = () => loadSettings(paths.home).vmSizes;
   if (githubSignIn) {
     try {
@@ -1241,6 +1250,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       workspace = startWorkspaceAccess({
         linearMissing: !hasLinear,
         codeHostMissing: codeHost === null,
+        codeHost: codeHostGuide(codeHost),
+        pullRequestsAsMember,
         store,
         publicUrl: runtime.publicUrl!,
         clientId: "",
@@ -1281,6 +1292,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     workspace = startLocalWorkspaceAccess({
       linearMissing: !hasLinear,
       codeHostMissing: codeHost === null,
+      codeHost: codeHostGuide(codeHost),
+      pullRequestsAsMember,
       githubAttributionClient: githubAppClient,
       store,
       secretsDir: paths.secretsDir,
@@ -2424,7 +2437,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ...installedVms,
             ...installedAgents(),
             issueTracker,
+            codeHost ?? undefined,
           ]),
+          accountLinks: (request) =>
+            codeHostAccountLink(codeHost, async (workspaceId, userId) =>
+              (await workspace!.access).githubAccount(request, { workspaceId, userId }),
+            ),
           addresses: async (workspaceId, id) => {
             const [kind, name] = id.split(":");
             const origin = localWebhooks?.url ?? runtime.publicUrl;
