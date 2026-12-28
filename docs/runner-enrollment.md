@@ -4,9 +4,19 @@ The apt installer, `deploy/linux/install.sh`, served at `https://get.paws.boo`, 
 
 The **Add a machine** command runs this installer: see [Add the host](#add-the-host). The installer removes `/etc/apt/sources.list.d/paws.sources` when that file names the same repository, because apt refuses two entries for one repository with different keyrings. Paws does not upgrade runners through the control plane. To upgrade a runner, wait for active work to finish and run the installer again as shown there. This also brings the versions of Claude, Codex and OpenCode that the release pins; Paws doesn't update them on its own. A host that already has a newer version of one keeps it. Upgrade Paws before its runners: a runner hands each finished candidate to Paws as an encrypted Git bundle and Paws publishes the branch, so a runner newer than its Paws keeps the commits, retries that handoff and doesn't report the turn.
 
-Enrollment connects a Linux host to your Paws workspace. The runner daemon runs as the non-root `paws-runner` user, and the coding agents (Claude, Codex, OpenCode) and everything they start run as `paws-agent`, which can't read the runner's token. Install the languages, browsers and other tools your repositories need on the VM. Each task receives its own workspace. Run the host commands over SSH on the VM. Paws gives you one command with a single-use token to run on the VM.
+Enrollment connects a Linux host to your Paws workspace. The runner daemon, the coding agents (Claude, Codex, OpenCode) and the checks all run as one non-root user, `paws-runner`. Read [what an agent can read on its VM](#what-an-agent-can-read-on-its-vm) for what that means. Install the languages, browsers and other tools your repositories need on the VM. Each task receives its own workspace. Run the host commands over SSH on the VM. Paws gives you one command with a single-use token to run on the VM.
 
 Paws uses a VM host to run microVMs for individual issues. Without KVM, use [cloud issue VMs](create-vm.md#issue-vms).
+
+### What an agent can read on its VM
+
+Each issue has a VM of its own, and that VM is what separates one agent from another. Inside it, no second user account protects the runner from the agent:
+
+- An agent can read what its runner holds during that turn: the VM's token, the sign-in of the account it works with, and the reviewer's sign-in when both work on that VM.
+- It can also change its own results, which it can already do through the checks.
+- It can't reach another issue, write to a repository or keep access after the VM is deleted.
+
+An agent isn't root. It can start and stop turns on its own VM, and no other system service. A VM host runs no agents, so its token and its KVM access stay out of their reach.
 
 ## Prepare Paws and the host
 
@@ -14,7 +24,7 @@ Set up [HTTPS workspace access](workspace-access.md) on the Paws machine and sig
 
 Runners join and work through the address of the dashboard, `PAWS_PUBLIC_URL`. They need no port or certificate of their own. The machine must reach that address over HTTPS. On Tailscale, use the Tailscale DNS hostname of the Paws machine.
 
-When a runner joins, Paws gives it one token. The runner sends it with every request and keeps it in `/var/lib/paws-runner/token`, which only `paws-runner` can read. Paws stores only a hash of it. The token works until you revoke the runner, or, on an issue VM, until Paws deletes the VM.
+When a runner joins, Paws gives it one token. The runner sends it with every request and keeps it in `/var/lib/paws-runner/token`, which only `paws-runner` can read. On an issue VM the agent runs as that user, so it can read the token too. Paws stores only a hash of it. The token works until you revoke the runner, or, on an issue VM, until Paws deletes the VM.
 
 ### A private enrollment address
 
@@ -48,16 +58,11 @@ Set Closeout log retention in Settings. The default is 14 days for finished item
 
 ### Docker access for runner work
 
-Runner work never uses the root Docker daemon at `/var/run/docker.sock`. When you opt in, the package gives agent jobs a rootless Docker daemon that runs as the account agents run as ([`agentUser`](#configure-the-runner)), so a container can bind-mount the worker's checkout (`docker run -v "$PWD":/workspace`, Compose volumes):
+Runner work never uses the root Docker daemon at `/var/run/docker.sock`. When you opt in, the package gives agent jobs a rootless Docker daemon that runs as `paws-runner`, the user agents run as, so a container can bind-mount the worker's checkout (`docker run -v "$PWD":/workspace`, Compose volumes). Its unit is `paws-agent-docker.service`, its socket `/run/paws-agent-docker/docker.sock`, and its images and containers are in `/var/lib/paws-runner-docker`.
 
-| `agentUser`              | Daemon                      | Runs as       | Socket                               | Data                          |
-| ------------------------ | --------------------------- | ------------- | ------------------------------------ | ----------------------------- |
-| `"paws-agent"` (default) | `paws-agent-docker.service` | `paws-agent`  | `/run/paws-agent-docker/docker.sock` | `/var/lib/paws-agent-docker`  |
-| `"runner"`               | `paws-docker.service`       | `paws-runner` | `/run/paws-docker/docker.sock`       | `/var/lib/paws-runner-docker` |
+`paws-agent-docker.service` is a user unit in `/etc/systemd/user` (with `ConditionUser=paws-runner`) that `paws-runner`'s own systemd user manager, `user@<uid>.service`, runs. Rootless Docker gets cgroups only through the systemd cgroup driver, which talks to that manager, so the daemon runs with `native.cgroupdriver=systemd` and its containers get memory, CPU and pids limits; kind needs them.
 
-`paws-agent-docker.service` is a user unit in `/etc/systemd/user` (with `ConditionUser=paws-agent`) that `paws-agent`'s own systemd user manager, `user@<uid>.service`, runs. Rootless Docker gets cgroups only through the systemd cgroup driver, which talks to that manager, so the daemon runs with `native.cgroupdriver=systemd` and its containers get memory, CPU and pids limits; kind needs them. `paws-docker.service` is still a system unit with the cgroupfs driver, so its containers get no limits.
-
-Only the account a daemon runs as can reach its socket: the socket's directory is mode 0700. `paws-agent` never gets access to `paws-runner`'s daemon, whose containers could mount the runner's token and spool. Package configuration reads `agentUser` from `/etc/paws-runner/config.json` and sets up only that account's daemon; when the value changed, it stops and removes the other account's unit. Its report (`docker.agentJobs` in the install output) names the daemon that serves agent jobs and whether its account reached it, and it fails with `not-isolated` when the other account can open the socket too. While the daemon runs, the runner gives each worker the `DOCKER_HOST` of its own account's socket; the agent and the Closeout checks inherit it. After changing `agentUser`, run `sudo PAWS_RUNNER_DOCKER_ACCESS=grant dpkg-reconfigure paws-runner` to move Docker to the new account. An agent only ever gets a `DOCKER_HOST` that names a local `unix://` socket. When the installer asks on a terminal, the default answer is no. For scripted installs, pass the choice:
+Only `paws-runner` can reach the socket: its directory is mode 0700. The install output reports in `docker.agentJobs` whether `paws-runner` reached the daemon. While the daemon runs, the runner gives each worker its `DOCKER_HOST`; the agent and the Closeout checks inherit it. An agent only ever gets a `DOCKER_HOST` that names a local `unix://` socket. When the installer asks on a terminal, the default answer is no. For scripted installs, pass the choice:
 
 ```sh
 curl -fsSL https://get.paws.boo | sudo sh -s -- --runner --docker-access
@@ -70,17 +75,17 @@ Package configuration never prompts. It reads `PAWS_RUNNER_DOCKER_ACCESS=grant` 
 
 On a grant, package configuration:
 
-1. Checks for `rootlesskit`, `newuidmap`, `newgidmap` and `slirp4netns`, and for `paws-agent`'s daemon also `dbus-user-session`, which gives its user manager the D-Bus the systemd cgroup driver talks to. If any is missing, it names the package, sets nothing up and finishes the install.
-2. Adds a 65536-id range for the account to `/etc/subuid` and `/etc/subgid` where it has none, after the highest existing range.
-3. Creates the data directory (owned by the account, mode 0700) for images and containers.
-4. Writes the daemon's unit, which runs the `dockerd-rootless.sh` launcher the package ships: `paws-docker.service` in `/etc/systemd/system`, or `paws-agent-docker.service` in `/etc/systemd/user`. For the user unit it also writes `/etc/systemd/system/user@.service.d/delegate.conf` (`Delegate=cpu cpuset io memory pids`) and `/etc/tmpfiles.d/paws-agent-docker.conf`, which keeps `/run/paws-agent-docker` owned by `paws-agent`, mode 0700.
-5. Enables and starts the daemon, and reports whether its account can reach it and the other account can't. It reports `no-cgroups` when the daemon answers with `CgroupDriver: none`.
+1. Checks for `rootlesskit`, `newuidmap`, `newgidmap`, `slirp4netns` and `dbus-user-session`, which gives the user manager the D-Bus the systemd cgroup driver talks to. If any is missing, it names the package, sets nothing up and finishes the install.
+2. Adds a 65536-id range for `paws-runner` to `/etc/subuid` and `/etc/subgid` where it has none, after the highest existing range.
+3. Creates the data directory (owned by `paws-runner`, mode 0700) for images and containers.
+4. Writes the daemon's unit, which runs the `dockerd-rootless.sh` launcher the package ships. It also writes `/etc/systemd/system/user@.service.d/delegate.conf` (`Delegate=cpu cpuset io memory pids`) and `/etc/tmpfiles.d/paws-agent-docker.conf`, which keeps `/run/paws-agent-docker` owned by `paws-runner`, mode 0700.
+5. Enables and starts the daemon, and reports whether `paws-runner` can reach it. It reports `no-cgroups` when the daemon answers with `CgroupDriver: none`.
 
-An upgrade from a release that ran `paws-agent-docker.service` as a system unit stops, disables and removes that unit, then starts the user unit on the same data directory, so images and volumes stay.
+An upgrade from a release whose daemon ran as `paws-agent` starts the new daemon with an empty image store. The old images stay in `/var/lib/paws-agent-docker` until you purge the package or delete that folder yourself.
 
-`deny`, or a host without Docker Engine, stops both daemons and removes their units. The data directories and the subordinate ids stay, so a later grant finds its images. Removing the package does the same; purging it also deletes both data directories and the `paws-runner` and `paws-agent` lines in `/etc/subuid` and `/etc/subgid`.
+`deny`, or a host without Docker Engine, stops the daemon and removes its unit. The data directory and the subordinate ids stay, so a later grant finds its images. Removing the package does the same; purging it also deletes the data directory and the ids in `/etc/subuid` and `/etc/subgid`.
 
-Whether or not Docker access is granted, package configuration runs `loginctl enable-linger` for the account agents run as (`paws-agent`, or `paws-runner` with `agentUser = "runner"`), so its systemd user manager starts at boot, and turns linger off for the other account. Sandboxed helper turns start with `systemd-run --user` and need that manager. Removing the package turns linger off for both accounts.
+Whether or not Docker access is granted, package configuration runs `loginctl enable-linger paws-runner`, so its systemd user manager starts at boot. Sandboxed helper turns start with `systemd-run --user` and need that manager. Removing the package turns linger off.
 
 Package configuration also checks these kernel settings. Where AppArmor restricts unprivileged user namespaces, it writes `kernel.apparmor_restrict_unprivileged_userns = 0` to `/etc/sysctl.d/60-paws-runner-userns.conf` and loads it. Removal deletes this file. If the setting cannot be loaded, installation continues with a warning explaining the host fix.
 
@@ -88,23 +93,19 @@ The runner checks on every heartbeat that this user manager runs and that the ke
 
 An earlier release added `paws-runner` to the `docker` group instead. An upgrade removes that membership when the install state in `/var/lib/paws-runner-install/docker-group.json` records that Paws added it. A membership Paws did not record adding stays, and the install prints a warning.
 
-To check the daemon with the default `agentUser`:
+To check the daemon:
 
 ```sh
-D="sudo -u paws-agent env DOCKER_HOST=unix:///run/paws-agent-docker/docker.sock docker"
+D="sudo -u paws-runner env DOCKER_HOST=unix:///run/paws-agent-docker/docker.sock docker"
 $D info --format '{{.SecurityOptions}}'                       # includes name=rootless
 $D info --format '{{.CgroupDriver}}'                           # systemd
 sudo python3 -I -B /usr/lib/paws-runner-package/install.py docker-check  # reachable, and no-cgroups when CgroupDriver is none
 $D run --rm alpine echo ok
-$D run --rm -v /var/lib/paws-agent:/w alpine ls /w             # a checkout's parent is readable
-$D run -d --rm alpine sleep 20; ps -eo user,cmd | grep '[s]leep 20'  # host user is paws-agent
-sudo -u paws-agent docker -H unix:///run/paws-docker/docker.sock ps          # permission denied
-sudo -u paws-runner docker -H unix:///run/paws-agent-docker/docker.sock ps   # permission denied
-sudo -u paws-agent docker -H unix:///var/run/docker.sock ps    # permission denied
+$D run --rm -v /var/lib/paws-agent:/w alpine ls /w             # the agents' home is readable
+$D run -d --rm alpine sleep 20; ps -eo user,cmd | grep '[s]leep 20'  # host user is paws-runner
+sudo -u paws-runner docker -H unix:///var/run/docker.sock ps    # permission denied
 sudo journalctl _SYSTEMD_USER_UNIT=paws-agent-docker.service   # when it does not start
 ```
-
-With `"agentUser": "runner"`, use `sudo -u paws-runner`, `/run/paws-docker/docker.sock` and `paws-docker.service` instead.
 
 ### Network rules for issue VMs
 
@@ -154,9 +155,7 @@ The runner sizes the most simultaneous tasks this host accepts from its resource
 
 `conversationConcurrency` sets simultaneous conversation turns, from 0 to 16, with a default of 2. These turns answer a person without taking a work slot. `0` disables them. Change it in `/etc/paws-runner/config.json` and restart `paws-runner.service`.
 
-`agentUser` defaults to `"paws-agent"`, which separates agent work from the runner's identity. Keep that default for normal installations. Restart `paws-runner.service` after changing the configuration.
-
-An agent's state belongs to the user agents run as. With `"agentUser": "paws-agent"` (the default) usage probes and account sign-ins start through `paws-agent@<executionId>.service` like any agent turn, so they run as `paws-agent`. Each package install or upgrade with `"paws-agent"` hands existing agent state in `/var/lib/paws-agent` and in each account home under `.paws-accounts` to `paws-agent:paws-agent`, recursively: `.codex`, `.claude`, `.claude.json`, `.grok`, `.bun`, `.config`, `.local` and `.cache` (OpenCode's config, data and cache are under the last three). Modes and the setgid bit stay as they are, and running the installer again changes nothing. `work/`, `.paws-skills`, `.paws-accounts` itself and each account home's `account.json` and holds stay `paws-runner`'s. Codex and OpenCode change the modes of their own state, which only its owner may, so they fail with `Operation not permitted` when it belongs to `paws-runner`. Run the installer again (`sudo dpkg-reconfigure paws-runner`) after switching an existing host to `"paws-agent"`. With `"agentUser": "runner"` the installer leaves ownership as it is and everything runs as `paws-runner`, as in runner 0.1.72; to go back to it on a host that was already handed over, give the folders above back to `paws-runner:paws-agent` (`chown -R`) before restarting.
+Agents keep their state in `/var/lib/paws-agent` and in the account homes under `.paws-accounts` there. Every turn, usage probe and account sign-in runs in a unit of its own, `paws-agent@<executionId>.service`, as `paws-runner`. The first upgrade from a release that ran agents as `paws-agent` gives these folders to `paws-runner` and closes them to other users. It leaves the `paws-agent` user on the host, where nothing uses it any more. That upgrade also removes settings from `/etc/paws-runner/config.json` that the runner no longer reads, such as `agentUser`, and prints their names.
 
 ## Sign in to agent accounts
 
@@ -177,7 +176,7 @@ An agent can read the key it runs with. Create a separate key for Paws and set a
 
 1. As a workspace admin, open **Runners**. Verify that the Linux machine has a usable `/dev/kvm` device. Paws displays **KVM: not known** because the runner does not report KVM availability.
 2. Select **Add a machine**, enter a name and the size of each microVM, then select **Create command**.
-3. Copy the command and run it on the VM. It installs the runner, writes `/etc/paws-runner/config.json` for this Paws, stores a single-use enrollment token in a root-owned mode 0600 file, enrolls, and starts `paws-runner.service`. When `/etc/paws-runner/config.json` already exists, the command sets only its `controlPlaneUrl` and, with `PAWS_RUNNER_CA_PATH`, `serverCa`, and keeps every other key, such as `allowedRepositories`, `concurrency` and `agentUser`.
+3. Copy the command and run it on the VM. It installs the runner, writes `/etc/paws-runner/config.json` for this Paws, stores a single-use enrollment token in a root-owned mode 0600 file, enrolls, and starts `paws-runner.service`. When `/etc/paws-runner/config.json` already exists, the command sets only its `controlPlaneUrl` and, with `PAWS_RUNNER_CA_PATH`, `serverCa`, and keeps every other key, such as `allowedRepositories` and `concurrency`.
 
 The command downloads the installer from `https://get.paws.boo`, which installs the newest `paws-runner` from the Paws apt repository without Docker access for agent jobs. Nothing comes from GitHub. The host needs `curl` and `apt-get`. To install the same package by hand:
 
@@ -234,7 +233,7 @@ Browser check plugins need a root-installed compatible runner, working system Ch
 Before enabling browser checks on a new runner release, run this on a disposable Linux runner installed from that release:
 
 ```sh
-sudo -u paws-agent env PAWS_VERIFY_BROWSER_SANDBOX=1 /opt/paws-runner/bin/bun --no-env-file --config=/dev/null test /opt/paws-runner/current/src/runner-worker/browser/browser.test.ts
+sudo -u paws-runner env PAWS_VERIFY_BROWSER_SANDBOX=1 /opt/paws-runner/bin/bun --no-env-file --config=/dev/null test /opt/paws-runner/current/src/runner-worker/browser/browser.test.ts
 ```
 
 Expect five tests passing and none skipped. The browser fixture starts two synthetic app versions in succession, checks their distinct output, obtains PNG screenshots, and proves that the app cannot read a synthetic account marker or driver files and that the page cannot reach another loopback origin. The normal CI run does not qualify a real browser sandbox. Repeat with one disposable Paws issue, the exact released runner and the installed check plugin before enabling this capability.
