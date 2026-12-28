@@ -74,6 +74,9 @@ export function checkedAgentRead(asked: HostReadRequest): HostAnswer<AgentRead> 
     return { state: "ready", value: { method, url, headers } };
   if (method !== "POST" || url.pathname !== "/graphql")
     return refused("Paws lets the agent read GitHub, not change it.");
+  // Security: Only the body is checked, so a query in the address must not reach GitHub.
+  if (url.search !== "")
+    return refused("Paws takes a GraphQL request only in its body, not in its address.");
   const body = graphqlRead(asked.body);
   if (typeof body !== "string") return body;
   return {
@@ -146,8 +149,8 @@ function before<T>(signal: AbortSignal, work: T | Promise<T>): Promise<T> {
     if (signal.aborted) stopped();
     signal.addEventListener("abort", stopped, { once: true });
     void Promise.resolve(work)
-      .then(resolve, reject)
-      .finally(() => signal.removeEventListener("abort", stopped));
+      .finally(() => signal.removeEventListener("abort", stopped))
+      .then(resolve, reject);
   });
 }
 

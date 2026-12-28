@@ -138,6 +138,7 @@ test("a write and a request that isn't a readable query get a reason and never r
   const unread = "Paws can't read this GraphQL request.";
   const mutation = 'mutation Close { closeIssue(input: { issueId: "1" }) { clientMutationId } }';
   const both = `query Look { viewer { login } } ${mutation}`;
+  const address = "Paws takes a GraphQL request only in its body, not in its address.";
   const refusals: [string, string, Parameters<typeof f.ask>[2], string][] = [
     ["POST", "/repos/acme/widgets/issues", { body: '{"title":"private words"}' }, only],
     ["DELETE", "/installation/token", {}, only],
@@ -152,6 +153,7 @@ test("a write and a request that isn't a readable query get a reason and never r
     ["POST", "/graphql", graphql("{a".repeat(80_000)), unread],
     ["POST", "/graphql", { body: `[${graphql("{ a }").body}]` }, unread],
     ["POST", "/graphql", {}, unread],
+    ["POST", `/graphql?query=${encodeURIComponent(mutation)}`, graphql("{ a }"), address],
   ];
   for (const [method, path, options, reason] of refusals) {
     const answer = await f.ask(method, path, options);
