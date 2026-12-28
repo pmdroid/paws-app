@@ -76,6 +76,14 @@ export default function contract(plugin: VmProviderPlugin): VmProviderContract {
 }
 `;
 
+const ISSUE_SOURCE = `
+import { IssueSourceRateLimit, isIssueSourceRateLimit, type IssueSource, type SessionUpdate, type SourceIssue } from "@pmdroid/paws-plugin";
+export const receive: IssueSource["receive"] = async () => ({accountId:"workspace", session:true});
+export const retry = (err:unknown) => isIssueSourceRateLimit(err) ? err.retryAfterMs : 0;
+export const delay = retry(new IssueSourceRateLimit(1234));
+export type Update = {issue:SourceIssue, update:SessionUpdate};
+`;
+
 const CODE_HOST = `
 import { CONTRACT_BRANCH, runCodeHostContract, type CodeHostFixture, type HostAnswer, type GitAccess } from "@pmdroid/paws-plugin";
 
@@ -101,6 +109,7 @@ test("an author outside this repository writes, builds and checks a VM plugin wi
   writeFileSync(join(folder, "index.ts"), PLUGIN);
   writeFileSync(join(folder, "contract.ts"), CONTRACT);
   writeFileSync(join(folder, "code-host.ts"), CODE_HOST);
+  writeFileSync(join(folder, "issue-source.ts"), ISSUE_SOURCE);
   writeFileSync(
     join(folder, "package.json"),
     JSON.stringify({
