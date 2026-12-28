@@ -18,6 +18,8 @@ const installation = z.strictObject({
     .refine(({ amd64, arm64 }) => amd64 !== undefined || arm64 !== undefined),
   controlPlaneUrl: z.url(),
   serverCaFile: z.string().min(1).optional(),
+  // Why: Runners had an address of their own before. A profile that still has it must keep its servers deletable, so it is ignored.
+  runnerApiUrl: z.unknown().optional(),
   // Why: Paws builds this from Hetzner's price list. A quote in an operator's profile is read and ignored.
   quote: z
     .strictObject({

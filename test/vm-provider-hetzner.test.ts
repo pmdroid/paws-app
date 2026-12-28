@@ -1254,6 +1254,7 @@ test("the operator's own settings start a server and delete it after a restart",
     runnerSha256: { amd64: rest.runnerSha256 },
     architecture: undefined,
     controlPlaneUrl: "https://paws.example.com",
+    runnerApiUrl: "https://paws.example.com:8788",
     quote: {
       currency: "USD",
       location: "hel1",
