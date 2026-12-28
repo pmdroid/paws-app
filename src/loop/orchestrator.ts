@@ -943,7 +943,7 @@ import {
   UNCHANGING_ERROR_STOP,
   savedWorkNotOnBranchIn,
   savedWorkQuestion,
-  refusedKeyQuestion,
+  unusableKeyQuestion,
   signedOutQuestion,
   unchangingErrorQuestion,
   databaseUnavailableQuestion,
@@ -4010,7 +4010,7 @@ export class Orchestrator {
         const { agent, provider } = profiles.implementer;
         const name = runnerAgentName(agent);
         const body = provider
-          ? refusedKeyQuestion(finished.key, name, providerLabel(this.store, provider), message)
+          ? unusableKeyQuestion(finished.key, name, providerLabel(this.store, provider))
           : signedOutQuestion(finished.key, name, message);
         if (!(await this.askUnchangingError(finished, body)))
           await this.fail(finished, "auth", message);

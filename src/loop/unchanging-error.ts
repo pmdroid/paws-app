@@ -64,13 +64,8 @@ export function signedOutQuestion(identifier: string, agent: string, message: st
   return `${identifier} can't continue: ${agent} reported its sign-in is missing or expired. ${message.trim()} Waiting won't change this. Choose Retry once it's signed in, or stop.`;
 }
 
-export function refusedKeyQuestion(
-  identifier: string,
-  agent: string,
-  provider: string,
-  message: string,
-): string {
-  return `${identifier} can't continue: ${agent} couldn't use its ${provider} API key. ${message.trim()} Waiting won't change this. Choose Retry once a working key is saved, or stop.`;
+export function unusableKeyQuestion(identifier: string, agent: string, provider: string): string {
+  return `${identifier} can't continue: ${agent} couldn't use its ${provider} API key. The key was refused, or the runner has none. Save a new key under Settings › Agent accounts. Waiting won't change this. Choose Retry once it's saved, or stop.`;
 }
 
 export function databaseUnavailableQuestion(identifier: string, message: string): string {
