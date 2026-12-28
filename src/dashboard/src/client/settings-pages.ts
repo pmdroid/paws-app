@@ -42,8 +42,8 @@ export const WORKSPACE_PAGES = [
     id: "helpers",
     name: "Background helpers",
     description:
-      "A model key that chooses the kind of work and repository, and groups findings. It never writes or reviews code.",
-    sections: ["Provider", "Model", "API key", "Monthly token limit"],
+      "A model that chooses the kind of work and repository, and groups findings. It never writes or reviews code.",
+    sections: ["Provider", "Model", "Monthly token limit"],
   },
   {
     id: "merging",

@@ -160,11 +160,13 @@ When implementation reaches its limit, Paws stops the agent and asks in the Line
 
 Work takes its agents from [paws.yaml](#choose-the-agents-in-pawsyaml), not from a setting. Extra usage is a setting of each account under Settings › Agent accounts. When work moves to another agent, for example after a runner failure, the new agent starts fresh with a short recovery note: why the last attempt stopped, the work-in-progress commit and the latest checks.
 
-### Background helper key
+### Background helpers
 
-Admins can save a separate key for background helpers under **Workspace › Background helpers**. Choose Anthropic (default model `claude-haiku-5-5`), OpenAI or OpenRouter. Pick a model for OpenAI or OpenRouter. The key stays on the Paws server and never pays for coding or review. Set a monthly token limit and check this month’s use here. Turn helpers off to keep the key, or choose **Remove** to delete it. Changing providers requires a replacement key. Without one, new work defaults to a code task and Paws asks which repository to use.
+Background helpers choose the kind of work and the repository, describe repositories, group findings and suggest rules. An admin sets them up under **Workspace › Background helpers**: choose a provider, one of its models and a monthly token limit. The page offers each [provider](plugins.md) that is on and has a key of the workspace under **Workspace › Agent accounts**. That key pays for the helpers, also when each member pays for their own work. Helpers never use a member's key.
 
-The default limit is 10 million tokens per workspace per UTC month. Calls already in progress can take usage over the limit. Set a spending limit at the provider too.
+Until an admin chooses a provider and a model, helpers don't run, and a saved key alone doesn't start them. They also stop when the provider is off or removed, or when its key is missing, refused or used up. The page then says why. Work goes on without them: it starts as a code task and Paws asks which repository to use. A provider that refuses the key from a helper marks it as refused for coding work too, and Paws checks it again every 10 minutes.
+
+The default limit is 10 million tokens per workspace per UTC month. It counts only what helpers use and stops only helpers. Calls already in progress can take usage over the limit. Set a spending limit at the provider too.
 
 ### Closeout
 
@@ -203,7 +205,7 @@ Paws reads repositories through the GitHub API and keeps no local repository mir
 
 On the Findings page, an admin sets **Daily grouping time (UTC)**, `06:00` by default; a save moves the next run without a restart. **Group similar findings into suggested fixes once a day** turns grouping off for the workspace; while it is off, the daily job skips the workspace and **Run now** is refused.
 
-Each workspace spends at most one helper turn per UTC day, including **Run now**; failed or interrupted attempts consume it. Unchanged findings skip the helper. Grouping uses the workspace helper key. A member chooses **File as one issue**, **Add to** the suggested issue, or **Dismiss group** with a reason. Filing creates an undelegated Triage issue with the `review finding` label.
+Each workspace spends at most one helper turn per UTC day, including **Run now**; failed or interrupted attempts consume it. Unchanged findings skip the helper. Grouping uses the workspace's [background helpers](#background-helpers). A member chooses **File as one issue**, **Add to** the suggested issue, or **Dismiss group** with a reason. Filing creates an undelegated Triage issue with the `review finding` label.
 
 ### VM providers
 

@@ -74,7 +74,10 @@ export function createProbeCollection(
       if (action === "collect" && !(await helperReady(store, workspaceId)))
         return {
           status: 409,
-          body: { error: "Suggesting rules needs an active workspace helper key." },
+          body: {
+            error:
+              "Suggesting rules needs background helpers. Set them up under Workspace › Background helpers.",
+          },
         };
       const reply = await retryRacedWrite<{ status: number; body: unknown }>(store, function* (q) {
         if (!(yield* probeCollectionAllowedSteps(q, actor))) return denied;
@@ -118,7 +121,7 @@ export function createProbeCollection(
               collection,
               message:
                 status === "dead"
-                  ? "Collection failed. Check the helper key and try again."
+                  ? "Collection failed. Check Workspace › Background helpers and try again."
                   : collection
                     ? `${collection.candidates.length} suggestions. Sources omitted for length: ${collection.omitted}.`
                     : "No saved suggestions.",

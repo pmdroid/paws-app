@@ -305,7 +305,6 @@ export function createAgentProviderRegistry(options: {
 
 /* Why: Only the runner uses it, to renew the sign-in of the one agent whose access it can renew. */
 export { createCodexProvider } from "../../packages/plugin-codex/src/plugin";
-export { defineKeyCheck } from "./key-check";
 
 export {
   runVmProviderContract,

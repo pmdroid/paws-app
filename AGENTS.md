@@ -68,7 +68,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/follow-ups`                 | Follow-up work kept in Paws: plan steps and findings, start, dismiss  |
 | `src/git`                        | Git commands, credentials, temporary repositories and push transport  |
 | `src/git-proxy`                  | Clones and fetches of runners, streamed from the repository host      |
-| `src/helper-models`              | Workspace helper key, model calls and monthly token budget            |
+| `src/helper-models`              | Background helpers: provider choice, model calls, monthly token limit |
 | `src/host`                       | Sleep, wake and process supervision                                   |
 | `src/host-operation`             | Tracking which host operation runs, for the event-loop lag watchdog   |
 | `src/infra-costs`                | The daily issue VM cost ledger, priced by each VM plugin              |

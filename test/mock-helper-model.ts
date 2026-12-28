@@ -2,6 +2,7 @@ import { MockLanguageModelV4 } from "ai/test";
 import { manageHelpers } from "../src/helper-models";
 import type { Db } from "../src/db";
 import { tempHome } from "./helpers";
+import { savedProviderKey } from "./saved-provider-key";
 
 export function mockHelperModel(store: Db, workspaceId: string) {
   const answers: string[] = [];
@@ -28,12 +29,17 @@ export function mockHelperModel(store: Db, workspaceId: string) {
       };
     },
   });
-  const host = { store, model, secretsDir: tempHome(), check: async () => true };
+  const host = { store, model, secretsDir: tempHome() };
   async function enable() {
+    await savedProviderKey(store, host.secretsDir, {
+      workspaceId,
+      provider: "north",
+      key: "test-key",
+    });
     const res = await manageHelpers(
       new Request("http://localhost/api/settings/helpers", {
         method: "PUT",
-        body: JSON.stringify({ revision: 0, key: "test-key" }),
+        body: JSON.stringify({ revision: 0, provider: "north", model: "north-small" }),
       }),
       { workspaceId, userId: "admin", role: "admin", teamIds: [], authenticatedAt: 1 },
       host,
