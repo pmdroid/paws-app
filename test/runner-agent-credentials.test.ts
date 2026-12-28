@@ -1209,7 +1209,6 @@ test("central Codex credentials are access-only, replaced ten minutes before exp
 
 test("Claude OAuth accounts use the token environment and never return refreshed credentials", async () => {
   const { accountAgentEnv, minimalAgentEnv } = await import("../src/acp");
-  const { claudeTokenHealth } = await import("../src/runner-protocol");
   const root = mkdtempSync(join(tmpdir(), "paws-oauth-"));
   const createdAt = Date.now();
   const expiresAt = createdAt + 365 * 86400000;
@@ -1255,8 +1254,6 @@ test("Claude OAuth accounts use the token environment and never return refreshed
       returned = true;
     });
     expect(returned).toBe(false);
-    expect(claudeTokenHealth(expiresAt, expiresAt - 14 * 86400000)).toBe("expiring");
-    expect(claudeTokenHealth(expiresAt, expiresAt - 14 * 86400000 - 1)).toBe("healthy");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

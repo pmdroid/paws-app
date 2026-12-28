@@ -190,26 +190,6 @@ export function currentRequest(prompt: string): string {
   return lead === REPLAY_LEAD && marker === "Current user request:" ? rest.join("\n\n") : prompt;
 }
 
-export function requestText(prompt: string): string {
-  const [lead, , context, marker, ...rest] = prompt.split("\n\n");
-  if (lead !== REPLAY_LEAD || marker !== "Current user request:" || context === undefined)
-    return prompt;
-  let entries: unknown;
-  try {
-    entries = JSON.parse(context);
-  } catch (caughtError1) {
-    journalCaught(caughtError1, "lifecycle.requestText.parse", null);
-    return prompt;
-  }
-  if (!Array.isArray(entries)) return prompt;
-  return [
-    ...entries
-      .filter((entry: AcpConversationEntry) => entry?.kind === "request")
-      .map((entry: AcpConversationEntry) => String(entry.body)),
-    rest.join("\n\n"),
-  ].join("\n\n");
-}
-
 export async function recoverAcpConversation(
   path: string,
   offset = 0,

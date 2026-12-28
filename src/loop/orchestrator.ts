@@ -1185,7 +1185,6 @@ export class Orchestrator {
   private readonly askedRuns = new Set<string>();
   private readonly collaboratorPermission = cachedRepositoryPermission();
   private readonly preparationFailures = new WeakSet<object>();
-  private readonly pullRequestReads = new Set<string>();
   private readonly itemIdentifiers = new Map<string, string>();
   private readonly runStartHeads = new Map<string, string>();
   private releasingBlocks: Promise<void> | null = null;
@@ -7933,7 +7932,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const live = this.live.get(`operation:${item.id}`);
     if (!live) throw new Error("GitHub publication has no owned operation.");
     run.publicationCandidate = mergeCandidate(item, run.payload);
-    const freshReads = new Set<string>();
     const asserted = new Set<string>();
     let state: Promise<WorkItemRecord | null> | undefined;
     const read = (fresh = false) => {
@@ -7962,10 +7960,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         const key = `${purpose}:${merging === true}`;
         if (!mutation && asserted.has(key)) return;
         await this.assertPublicationReady(current, live.controller.signal);
-        const fresh = (purpose === "pr" || purpose === "merge") && !freshReads.has(purpose);
-        const firstPullRequest = purpose === "pr" && !this.pullRequestReads.has(item.id);
-        if (firstPullRequest) this.pullRequestReads.add(item.id);
-        if (fresh) freshReads.add(purpose);
         asserted.add(key);
       },
     });
@@ -9571,7 +9565,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async forgetEndedItems(): Promise<void> {
     const remembered = new Set([
-      ...this.pullRequestReads,
       ...this.notedRunnerTests,
       ...this.runStartHeads.keys(),
       ...this.authRetries.keys(),
@@ -9584,7 +9577,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const state = states.get(itemId) as WorkItemState | undefined;
       if (state !== undefined && state !== "failed" && !isTerminalWorkItemState(state)) continue;
       if (this.jobContexts.has(itemId) || this.liveItem(itemId)) continue;
-      this.pullRequestReads.delete(itemId);
       this.notedRunnerTests.delete(itemId);
       this.runStartHeads.delete(itemId);
       this.authRetries.delete(itemId);

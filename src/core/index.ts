@@ -90,7 +90,7 @@ export {
   isBlockerSatisfied,
   isTerminalWorkItemState,
 } from "./states";
-export type { Blocker, DelegationState, WorkItemEvent, WorkItemState } from "./states";
+export type { WorkItemEvent, WorkItemState } from "./states";
 export {
   COMPLETE_WITHOUT_CHANGE,
   NOTHING_TO_PUBLISH_REASON,
@@ -101,8 +101,8 @@ export {
 } from "./delivery";
 export { RESTART_REASONS, type RestartReason, type WorkItemEventKind } from "./item-events";
 export { WORK_ITEM_EDGES, transition } from "./transition";
-export type { Checkpoint, Delegation, Run, RunKind, RunStatus } from "./types";
-export { FakeClock, sharedMono, systemClock, type Clock } from "./clock";
+export type { Checkpoint, RunKind, RunStatus } from "./types";
+export { FakeClock, systemClock, type Clock } from "./clock";
 export { sleep } from "./sleep";
 export {
   DEFAULT_BACKOFF_BASE_MS,
@@ -156,7 +156,6 @@ export { repositoryIdOf } from "./repository-access";
 export type {
   CommitBot,
   GitAccess,
-  GitAccessOptions,
   HostAnswer,
   RepositoryAccess,
   RepositoryId,
@@ -262,14 +261,12 @@ export {
   HIGH_RISK_GLOBS_MAX,
   HIGH_RISK_PATHS_FILE,
   HIGH_RISK_PATHS_FILE_MAX_BYTES,
-  classifyRisk,
   classifyRiskByList,
   highRiskGlobError,
   parseHighRiskPathsFile,
   riskCarryOverReason,
   riskLine,
   type RiskClassification,
-  type RiskList,
   type RiskMatch,
   type RiskTier,
 } from "./risk";
@@ -316,7 +313,6 @@ export {
   MAX_WORK_ITEM_PROJECT_LENGTH,
   workItemLabels,
   workItemProject,
-  workItemScopeProblem,
   workItemSourceLabels,
   workItemSourceRef,
   type WorkItemProject,

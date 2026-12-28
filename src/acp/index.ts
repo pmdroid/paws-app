@@ -42,7 +42,6 @@ export {
   recoverAcpConversation,
   createAcpPromptLifecycle,
   reconstructAcpPrompt,
-  requestText,
   currentRequest,
   type AcpConversationEntry,
 } from "./lifecycle";

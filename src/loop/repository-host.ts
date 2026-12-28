@@ -40,8 +40,6 @@ export type MergeCheckout = {
 export interface RepositoryHost {
   readonly appId: string;
   readonly installationId: string;
-  /* Security: Text from the host never shows these. */
-  readonly secrets: readonly string[];
   /* Why: The changes, checks and merges that every code host offers. */
   readonly host: CodeHost;
   /* Invariant: Checks before every write that this publication may go on. */
@@ -60,7 +58,6 @@ export interface RepositoryHost {
     signal?: AbortSignal,
   ): Promise<boolean>;
 
-  canPush(call?: Call): Promise<boolean>;
   pushBranch(input: {
     worktree: string;
     ref?: string;
@@ -79,9 +76,6 @@ export interface RepositoryHost {
     contains: boolean;
     commits: { sha: string; author: string; subject: string }[];
   }>;
-  branchWork(
-    input: OnBranch,
-  ): Promise<{ pull: "open" | "closed" | "merged" | null; commits: number }>;
   memberCommit(
     input: OnBranch & { sha: string },
     members: readonly MemberGitHubIdentity[],
@@ -93,7 +87,6 @@ export interface RepositoryHost {
     input: Call & { issue: string; files: readonly { bytes: Uint8Array; extension: string }[] },
   ): Promise<string[]>;
 
-  openPullOnPrefix(input: Call & { prefix: string }): Promise<boolean>;
   openPullHead(input: OnPull): Promise<string | null>;
   mergedPullHeads(input: OnBranch): Promise<string[]>;
   pullMerge(

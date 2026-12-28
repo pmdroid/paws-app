@@ -8,7 +8,7 @@ export const systemClock: Clock = {
   mono: () => sharedMono(performance.timeOrigin, performance.now()),
 };
 
-export function sharedMono(timeOrigin: number, sinceStart: number): number {
+function sharedMono(timeOrigin: number, sinceStart: number): number {
   return Math.floor(timeOrigin + sinceStart);
 }
 

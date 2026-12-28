@@ -24,12 +24,6 @@ const BINS: Record<AgentRole, string> = {
   reviewer: CODEX_ACP_BIN,
 };
 
-export type OpencodeCommand = {
-  command: string;
-  args: string[];
-  error: string | null;
-};
-
 export function pawsPackageRoot(start: string = import.meta.dir): string {
   if (compiled()) return assetPath(".");
   let dir = start;
@@ -86,11 +80,7 @@ export function resolveAdapter(
   if (override?.command) return { command: override.command, args: override.args ?? [] };
   const implementer =
     selected ?? (role === "reviewer" ? "codex" : (agents?.implementer ?? "claude"));
-  if (implementer === "opencode") {
-    const resolved = resolveOpencodeCommand(root);
-    if (resolved.error) throw new Error(resolved.error);
-    return { command: resolved.command, args: resolved.args };
-  }
+  if (implementer === "opencode") return resolveOpencodeCommand(root);
   if (implementer === "codex") return fromPinnedOrEnv(env, "PAWS_CODEX_ACP", "reviewer", root);
   return fromPinnedOrEnv(env, "PAWS_CLAUDE_ACP", "implementer", root);
 }
@@ -107,12 +97,11 @@ export function rejectAutoApprove(args: readonly string[]): void {
 export function resolveOpencodeCommand(
   packageRoot: string = pawsPackageRoot(),
   runnerBase: string = RUNNER_BASE,
-): OpencodeCommand {
+): AdapterCommand {
   const args = [...OPENCODE_AGENT_ARGS];
   rejectAutoApprove(args);
   const launcher = installedLauncher(packageRoot, OPENCODE_ACP_BIN, runnerBase);
-  if (launcher) return { command: launcher, args, error: null };
-  return { command: OPENCODE_ACP_BIN, args, error: null };
+  return { command: launcher ?? OPENCODE_ACP_BIN, args };
 }
 
 function fromPinnedOrEnv(
