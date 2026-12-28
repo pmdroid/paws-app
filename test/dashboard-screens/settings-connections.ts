@@ -1,4 +1,5 @@
 import { localSession, statusApi, type Screen } from "./screen";
+import { beacon } from "./workspace-plugins";
 
 const api = {
   ...statusApi(),
@@ -110,6 +111,13 @@ export default [
       "/api/auth/session": { ...localSession, linearMissing: true, codeHostMissing: true },
       "/api/settings/issue-sources/identities": { sources: [] },
     },
+    widths: [1440, 390],
+  },
+  {
+    name: "settings-connections-plugin",
+    path: "/settings/connections",
+    api: { ...api, "/api/settings/plugins": { admin: true, entries: [beacon] } },
+    ready: "[data-personal-plugin] [aria-label=Language]",
     widths: [1440, 390],
   },
 ] satisfies Screen[];
