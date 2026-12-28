@@ -38,7 +38,7 @@ The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.
 | `LINEAR_ORGANIZATION_ID`                      | The only Linear workspace this Paws accepts an installation from.                                                                                                                                                                                                                                                                                                                                                                                                   | Any                          |
 | `LINEAR_ACCESS_TOKEN`, `LINEAR_REFRESH_TOKEN` | A Linear app token and refresh token that connect the Linear plugin without the browser.                                                                                                                                                                                                                                                                                                                                                                            | None                         |
 
-[Workspace access](workspace-access.md) and [runner enrollment](runner-enrollment.md) describe the variables for a public dashboard and the runner listener.
+[Workspace access](workspace-access.md) and [runner enrollment](runner-enrollment.md) describe the variables for a public dashboard and the runners' own address.
 
 ### `paws install secrets`
 
@@ -48,9 +48,11 @@ Install the control plane from the package ([README](../README.md#install-the-co
 
 Set the [Linear plugin](setup-without-an-issue-source.md#connect-linear-later) OAuth client ID, OAuth client secret and webhook signing secret in **Workspace › Integrations › Linear**. Paws reads these three values only from the saved settings.
 
-A public dashboard also needs `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH`. Paws checks the pair at startup against the public URL hostname. The runner listener on `PAWS_RUNNER_PORT` uses the same certificate unless `PAWS_RUNNER_TLS_KEY_PATH` and `PAWS_RUNNER_TLS_CERT_PATH` give it its own; `PAWS_RUNNER_HOST` is only its bind address, and `PAWS_RUNNER_URL` sets the origin runners connect to ([A separate runner address and certificate](runner-enrollment.md#a-separate-runner-address-and-certificate)). `PAWS_RUNNER_ENROLLMENT_HOST` and `PAWS_RUNNER_ENROLLMENT_URL` let runners join without reaching the dashboard ([A private enrollment address](runner-enrollment.md#a-private-enrollment-address)). On SIGHUP Paws checks the new pair: a valid pair is served without a restart, and a broken one keeps the current certificate and writes one journal line naming the problem.
+A public dashboard also needs `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH`. Paws checks the pair at startup against the public URL hostname. Runners use this address too. `PAWS_RUNNER_ENROLLMENT_HOST` and `PAWS_RUNNER_ENROLLMENT_URL` give them an address of their own, so they join and work without reaching the dashboard ([A private enrollment address](runner-enrollment.md#a-private-enrollment-address)). On SIGHUP Paws checks the new pair: a valid pair is served without a restart, and a broken one keeps the current certificate and writes one journal line naming the problem.
 
-`PAWS_PUBLIC_TLS=proxy` is for a public dashboard behind a proxy that terminates HTTPS. Paws then serves plain HTTP, takes no `PAWS_TLS_KEY_PATH` or `PAWS_TLS_CERT_PATH`, runs runner control only with `PAWS_RUNNER_URL`, `PAWS_RUNNER_TLS_KEY_PATH` and `PAWS_RUNNER_TLS_CERT_PATH`, and reads the client address for the sign-in limits from the last `X-Forwarded-For` entry. Any other value fails startup. See [Behind a proxy](workspace-access.md#behind-a-proxy).
+`PAWS_PUBLIC_TLS=proxy` is for a public dashboard behind a proxy that terminates HTTPS. Paws then serves plain HTTP, takes `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH` only for a private enrollment address, and reads the client address for the sign-in limits from the last `X-Forwarded-For` entry. Any other value fails startup. See [Behind a proxy](workspace-access.md#behind-a-proxy).
+
+Paws no longer uses `PAWS_RUNNER_HOST`, `PAWS_RUNNER_PORT`, `PAWS_RUNNER_URL`, `PAWS_RUNNER_TLS_KEY_PATH` and `PAWS_RUNNER_TLS_CERT_PATH`. If one is still set, Paws starts and names it in its log. Remove them.
 
 ## Deployment defaults
 

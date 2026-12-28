@@ -34,7 +34,7 @@ These downloads, and Bun's own installer, are the only steps that use GitHub. Ev
 
 ## Make a certificate for the issue VMs
 
-The dashboard listens on `127.0.0.1` unless `PAWS_HOST` names another address for your tailnet. The computer and its issue VMs reach Paws through two other addresses, which need HTTPS. Pick a name for them, `paws.home.arpa` here, and point it at the computer's own network address in `/etc/hosts`. Don't use `127.0.0.1` or `127.0.1.1`: an issue VM can't reach those. Give the computer a fixed address, or update this line when the address changes.
+The dashboard listens on `127.0.0.1` unless `PAWS_HOST` names another address for your tailnet. The computer and its issue VMs reach Paws through another address, which needs HTTPS. Pick a name for it, `paws.home.arpa` here, and point it at the computer's own network address in `/etc/hosts`. Don't use `127.0.0.1` or `127.0.1.1`: an issue VM can't reach those. Give the computer a fixed address, or update this line when the address changes.
 
 ```sh
 echo "192.168.1.20 paws.home.arpa" | sudo tee -a /etc/hosts
@@ -63,14 +63,11 @@ Save these settings as `~/paws.env`, with your own folder in the last three line
 
 ```sh
 PAWS_SIGN_IN=local
-PAWS_RUNNER_HOST=0.0.0.0
-PAWS_RUNNER_PORT=8788
-PAWS_RUNNER_URL=https://paws.home.arpa:8788
 PAWS_RUNNER_ENROLLMENT_HOST=0.0.0.0
 PAWS_RUNNER_ENROLLMENT_PORT=8789
 PAWS_RUNNER_ENROLLMENT_URL=https://paws.home.arpa:8789
-PAWS_RUNNER_TLS_KEY_PATH=/home/you/paws-tls/runner.key
-PAWS_RUNNER_TLS_CERT_PATH=/home/you/paws-tls/runner.crt
+PAWS_TLS_KEY_PATH=/home/you/paws-tls/runner.key
+PAWS_TLS_CERT_PATH=/home/you/paws-tls/runner.crt
 PAWS_RUNNER_CA_PATH=/home/you/paws-tls/ca.crt
 ```
 

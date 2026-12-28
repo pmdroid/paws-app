@@ -38,7 +38,7 @@ bun install --frozen-lockfile
 bun run build:dashboard
 ```
 
-Choose the address that people open, such as `https://paws.example.com:8787`. It must use HTTPS. The browsers of the people who sign in must reach it, and GitHub must reach `/webhooks/github` on it. Your VMs must reach it too, and the runner port, 8788 below.
+Choose the address that people open, such as `https://paws.example.com:8787`. It must use HTTPS. The browsers of the people who sign in must reach it, and GitHub must reach `/webhooks/github` on it. Your VMs must reach it too.
 
 Create a [GitHub App](github-app.md#create-the-app) for that address, with its three callback addresses, its webhook and a private key. Install it on the repositories that Paws will work on.
 
@@ -51,8 +51,6 @@ PAWS_HOST=0.0.0.0
 PAWS_PORT=8787
 PAWS_TLS_KEY_PATH=/home/you/paws-tls/tls.key
 PAWS_TLS_CERT_PATH=/home/you/paws-tls/tls.crt
-PAWS_RUNNER_HOST=0.0.0.0
-PAWS_RUNNER_PORT=8788
 ```
 
 - Run `chmod 600` on this file and the TLS key. Paws refuses to start when other users can read the TLS key.
