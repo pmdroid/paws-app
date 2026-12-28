@@ -425,7 +425,8 @@ export async function probeRunnerWorker(
     true,
     { artifact: snapshots[0], response: fake.artifact.text },
   );
-  assert.deepEqual(fake.env, {
+  const { names: _names, ...credentials } = fake.env!;
+  assert.deepEqual(credentials, {
     xaiApiKey: false,
     ghToken: false,
     githubToken: false,
@@ -437,7 +438,7 @@ export async function probeRunnerWorker(
   observe(
     "actual ACP receives no repository or cloud credentials and produces bounded group-readable results",
     true,
-    fake.env,
+    credentials,
   );
   const retainedJournal = readFileSync(join(firstOutput, "events.jsonl"));
   assert(!retainedJournal.toString().includes(screenshot));

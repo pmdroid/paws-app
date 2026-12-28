@@ -57,7 +57,9 @@ function sent(command: RunnerCommand = run) {
 }
 
 const route = {
-  method: "openrouter",
+  provider: "acme",
+  protocol: "openai-responses",
+  baseUrl: "https://acme.example/v1",
   agent: "codex",
   accountId: "account-ada",
   model: "recursive/flint-v1.1:free",
@@ -96,10 +98,13 @@ test("routed commands require a delivered sign-in and results echo the pin", () 
     expect(runnerAccountEchoed(routed, { account: { ...account, route: changed } })).toBe(false);
 });
 
-test("only fresh Claude and Codex implementation turns and native Codex reviews accept routes", () => {
+test("Claude and Codex take a route only for fresh turns, and OpenCode for any run or review", () => {
   const claude = {
     ...routed,
-    account: { ...account, route: { ...route, agent: "claude" } },
+    account: {
+      ...account,
+      route: { ...route, agent: "claude", protocol: "anthropic-messages" },
+    },
     profile: { agent: "claude", model: route.model },
   } as const;
   const provider = {
@@ -116,31 +121,41 @@ test("only fresh Claude and Codex implementation turns and native Codex reviews 
   const sample = { ...own, profile: { agent: "sample-agent", model: null } };
   const launch = { ...provider, providerId: "sample-agent" };
   expect(RunnerCommandSchema.safeParse({ ...sample, provider: launch }).success).toBe(true);
-  for (const command of [claude, routed, routedReview])
-    expect(RunnerCommandSchema.parse(command)).toEqual(command);
+  const openCode = {
+    ...routed,
+    account: { ...account, route: { ...route, agent: "opencode", protocol: "openai-chat" } },
+    profile: { agent: "opencode", model: route.model },
+  } as const;
+  const hook = {
+    id: "shell",
+    event: "stop",
+    matcher: null,
+    command: "true",
+    timeoutSeconds: 1,
+    agents: ["codex"],
+    skill: null,
+  };
+  for (const command of [
+    claude,
+    routed,
+    routedReview,
+    openCode,
+    { ...openCode, hooks: [hook], resumeSessionId: "native" },
+    { ...openCode, type: "review" },
+  ])
+    expect(RunnerCommandSchema.parse(command) as unknown).toEqual(command);
   for (const command of [
     { ...routed, profile: { ...routed.profile, effort: "high" } },
     { ...routed, profile: { ...routed.profile, model: null } },
     { ...routed, profile: { ...routed.profile, model: "other/model:free" } },
     { ...routed, profile: claude.profile },
     { ...routed, account: { ...account, accountId: "other" } },
-    {
-      ...routed,
-      hooks: [
-        {
-          id: "shell",
-          event: "stop",
-          matcher: null,
-          command: "true",
-          timeoutSeconds: 1,
-          agents: ["codex"],
-          skill: null,
-        },
-      ],
-    },
+    { ...routed, hooks: [hook] },
     { ...routed, resumeSessionId: "native" },
     { ...routed, provider },
     { ...routedReview, version: "1.0.0" },
+    { ...openCode, profile: { ...openCode.profile, effort: "high" } },
+    { ...openCode, type: "review", reviewCommand: routedReview.reviewCommand },
     { ...claude, type: "review", reviewCommand: routedReview.reviewCommand },
     { ...routedReview, reviewCommand: undefined },
     { ...common, type: "probe", account, profile: routed.profile },
@@ -149,21 +164,26 @@ test("only fresh Claude and Codex implementation turns and native Codex reviews 
     expect(RunnerCommandSchema.safeParse(command).success).toBe(false);
 });
 
-test("the signed route has one exact free model and no provider settings", () => {
+test("a route names one model and one plain https address", () => {
   for (const patch of [
     { method: "api-key" },
-    { baseUrl: "https://example.invalid" },
+    { provider: "Acme" },
+    { provider: "acme/other" },
+    { protocol: "openai-chat" },
+    ...[
+      "http://acme.example/v1",
+      "https://someone@acme.example/v1",
+      "https://someone:secret@acme.example/v1",
+      "https://acme.example/v1?to=other",
+      "https://acme.example/v1#other",
+      "https://acme.example/v1/",
+      "https://acme.example/v1 ",
+      "HTTPS://acme.example/v1",
+      "acme.example/v1",
+    ].map((baseUrl) => ({ baseUrl })),
     { revision: 0 },
     { revision: 1.5 },
-    ...[
-      "vendor/paid",
-      "openrouter/free:free",
-      "openrouter/auto:free",
-      "../x:free",
-      "x/y/z:free",
-      "x/y:free:free",
-      'x/y"\n:free',
-    ].map((model) => ({ model })),
+    ...["", "vendor/model name", 'x/y"\n', "m".repeat(201)].map((model) => ({ model })),
   ]) {
     const invalid = { ...route, ...patch };
     expect(

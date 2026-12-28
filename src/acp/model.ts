@@ -4,10 +4,13 @@ import {
   type NewSessionResponse,
   type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
-import type { OpenRouterRoute } from "../runner-protocol";
+import type { InferenceRoute } from "../runner-protocol";
 import type { AgentProfile, ImplementerName } from "../config";
 
 export type SessionModelChoice = { id: string; name: string; description?: string };
+// Why: OpenCode names a model after its provider entry, and `openCodeRouteEnv` calls that one `paws`.
+export const openCodeModel = (route: Pick<InferenceRoute, "model">) => `paws/${route.model}`;
+
 type ModelSelection = { model: string | null; models: SessionModelChoice[] };
 
 function concreteModel(model: string): boolean {
@@ -83,7 +86,7 @@ export async function selectSessionProfile(
   ctx: ClientContext,
   session: NewSessionResponse,
   profile: AgentProfile,
-  route?: OpenRouterRoute,
+  route?: InferenceRoute,
 ): Promise<
   ModelSelection & {
     effort: string | null;
@@ -95,6 +98,9 @@ export async function selectSessionProfile(
   if (route) {
     if (route.agent === "codex")
       await ctx.request("session/set_title", { sessionId: session.sessionId, title: "Paws" });
+    // Why: A restored OpenCode session keeps the model it last ran with.
+    if (route.agent === "opencode")
+      await selectSessionProfile(ctx, session, { agent: "opencode", model: openCodeModel(route) });
     return {
       model: route.model,
       models: [{ id: route.model, name: route.model }],

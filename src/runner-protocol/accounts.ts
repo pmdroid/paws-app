@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { INFERENCE_PROTOCOLS, isInferenceAddress } from "../core";
 import { legacyAgent, RunnerAgentIdSchema, type RunnerCodingAgent } from "./agents";
 import type { RunnerCommand } from "./commands";
 
@@ -9,21 +10,32 @@ export const RUNNER_OPENCODE_MEMORY_PROTOCOL = 3;
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 
-export const OpenRouterRouteSchema = z.strictObject({
-  accountId: id,
-  agent: z.enum(["claude", "codex"]),
-  method: z.literal("openrouter"),
-  revision: z.int().positive(),
-  model: z
-    .string()
-    .max(256)
-    .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.+-]*:free$/)
-    .refine((model) => !model.includes("..") && !/\/(?:auto|free):free$/i.test(model)),
-});
-export type OpenRouterRoute = z.infer<typeof OpenRouterRouteSchema>;
+export const InferenceRouteSchema = z
+  .strictObject({
+    accountId: id,
+    agent: z.enum(["claude", "codex", "opencode"]),
+    provider: z
+      .string()
+      .max(64)
+      .regex(/^[a-z][a-z0-9-]*$/),
+    protocol: z.enum(INFERENCE_PROTOCOLS),
+    baseUrl: z.string().refine(isInferenceAddress),
+    model: z
+      .string()
+      .min(1)
+      .max(200)
+      .regex(/^[^\s\p{Cc}]+$/u),
+    revision: z.int().positive(),
+  })
+  .refine(
+    ({ agent, protocol }) =>
+      agent === "opencode" ||
+      protocol === (agent === "claude" ? "anthropic-messages" : "openai-responses"),
+  );
+export type InferenceRoute = z.infer<typeof InferenceRouteSchema>;
 
 export const RunnerAccountSchema = z
-  .strictObject({ accountId: id, bindingId: id, route: OpenRouterRouteSchema.optional() })
+  .strictObject({ accountId: id, bindingId: id, route: InferenceRouteSchema.optional() })
   .refine(({ accountId, route }) => !route || route.accountId === accountId);
 
 export const ProviderCapabilitySchema = z.strictObject({

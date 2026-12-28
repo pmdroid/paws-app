@@ -28,6 +28,7 @@ import {
   externalProvider,
   RUNNER_AGENT_CREDENTIAL_FILES,
   PROVIDER_ACCESS_FILE,
+  ROUTED_TURN_FOLDER,
   providerAccess,
   type ProviderAccessPolicy,
   RUNNER_CODING_AGENTS,
@@ -175,6 +176,7 @@ export function markRunnerAccountSignedIn(
 }
 
 const CREDENTIAL_LIMIT = 196_608;
+const KEY_FOLDER = ".paws";
 const SIGN_IN_FILES = [
   PROVIDER_ACCESS_FILE,
   ...new Set(Object.values(RUNNER_AGENT_CREDENTIAL_FILES).flat()),
@@ -273,6 +275,7 @@ export function runnerSignInsLeft(agentHome: string) {
     for (const { name } of entries(home)) {
       if (name.startsWith(".paws-codex-")) left.push(entry.name + "/" + name);
     }
+    for (const name of turnKeys(home)) left.push(`${entry.name}/${KEY_FOLDER}/${name}`);
     for (const path of SIGN_IN_FILES) {
       if (withCredentialPath(join(home, path), present)) left.push(`${entry.name}/${path}`);
       for (const staged of entries(dirname(join(home, path)))) {
@@ -342,7 +345,7 @@ export function runnerAgentCredentials(
           throw invalid;
         }
         if (
-          !Bun.deepEquals(value?.route, account.route, true) ||
+          value?.provider !== account.route?.provider ||
           (account.route &&
             (written.length !== 1 ||
               account.route.agent !== agent ||
@@ -391,6 +394,7 @@ export function runnerAgentCredentials(
       if (agent === "codex" && !activeExecutions(home).length) retireCodexTurns(home);
       for (const path of RUNNER_AGENT_CREDENTIAL_FILES[agent])
         if (path !== claudeCredentials.state) removeSignInFile(home, path);
+      if (agent === "opencode" && !activeExecutions(home).length) removeTurnKeys(home);
     },
     /* Why: A runner that restarts no longer knows which turns had a sign-in. */
     removeIdle(keep) {
@@ -404,12 +408,26 @@ export function runnerAgentCredentials(
           if (activeExecutions(home).length) continue;
           for (const path of SIGN_IN_FILES) removeSignInFile(home, path);
           retireCodexTurns(home);
+          removeTurnKeys(home);
         } catch (error) {
           journalCaught(error, "accounts.removeIdle", null);
         }
       }
     },
   };
+}
+
+const turnKeys = (home: string) =>
+  (withCredentialPath(join(home, KEY_FOLDER) + "/.", (folder) => readdirSync(folder)) ?? []).filter(
+    (name) => name.startsWith(ROUTED_TURN_FOLDER),
+  );
+
+// Security: A turn that was killed leaves its copy of the provider's key behind.
+function removeTurnKeys(home: string): void {
+  for (const name of turnKeys(home))
+    withCredentialPath(join(home, KEY_FOLDER, name), (entry) =>
+      rmSync(entry, { recursive: true, force: true }),
+    );
 }
 
 /* Invariant: Turns of one account share its files. The last one removes them. */

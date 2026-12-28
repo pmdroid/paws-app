@@ -23,6 +23,7 @@ export type FakeStep =
       delayMs?: number;
     }
   | { type: "permission"; toolCall: FakeToolCall; options?: FakePermissionOption[] }
+  | { type: "inference" }
   | { type: "fs_read"; path: string }
   | { type: "fs_write"; path: string; content: string }
   | { type: "codex_rotation"; content: string }
@@ -105,6 +106,7 @@ export interface FakeScript {
 export interface FakeResult {
   route?: Record<string, string | boolean | undefined>;
   methods: string[];
+  inference?: number;
   prompts?: unknown[];
   modelSelection?: unknown;
   sessionTitle?: unknown;
@@ -129,7 +131,7 @@ export interface FakeResult {
     };
     sshAuthSock: boolean;
     aws: boolean;
-    openRouterApiKey?: string;
+    names: string[];
     openCodeConfig?: string;
   };
   mcpServers: Array<{

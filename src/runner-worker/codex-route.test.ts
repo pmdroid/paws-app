@@ -25,7 +25,9 @@ afterEach(() => {
 const model = "recursive/flint-v1.1:free";
 const route = {
   agent: "codex",
-  method: "openrouter",
+  provider: "acme",
+  protocol: "openai-responses",
+  baseUrl: "https://acme.example/v1",
   model,
   revision: 1,
   accountId: RUNNER_ACCOUNT.accountId,
@@ -54,7 +56,7 @@ async function fixture(config?: string) {
   mkdirSync(join(user, ".paws"), { recursive: true });
   writeFileSync(
     join(user, ".paws/api-key.json"),
-    JSON.stringify({ kind: "api_key", agent: "codex", key, route }),
+    JSON.stringify({ kind: "api_key", agent: "codex", key, provider: route.provider }),
   );
   writeFileSync(join(user, ".codex/config.toml"), 'model="gpt-5.6-luna"\nmodel_provider="openai"');
   const { path, head: base } = await ownersFolder(
@@ -160,18 +162,19 @@ for (const type of ["run", "review"] as const)
         type === "run" ? ["acp"] : ["review", "resume"],
       );
       for (const call of calls) {
-        expect(call.provider).toBe("openrouter");
+        expect(call.provider).toBe("paws");
         expect(call.keyPresent).toBe(true);
         expect(call.override).toBe(false);
         expect(call.config).toMatchObject({
           model,
           review_model: model,
-          model_provider: "openrouter",
+          model_provider: "paws",
           agents: { default_subagent_model: model },
           memories: { extract_model: model, consolidation_model: model, generate_memories: false },
           model_providers: {
-            openrouter: {
-              base_url: "https://openrouter.ai/api/v1",
+            paws: {
+              name: "acme",
+              base_url: route.baseUrl,
               wire_api: "responses",
               env_key: "OPENAI_API_KEY",
             },
@@ -191,7 +194,7 @@ for (const type of ["run", "review"] as const)
     20_000,
   );
 
-test("routed Codex rejects probes, other models and alternate endpoints before launch", async () => {
+test("routed Codex rejects probes, other models and plain http addresses before launch", async () => {
   const f = await fixture();
   const probe = { ...common, type: "probe", expiresAt: f.run.expiresAt } as const;
   for (const command of [
@@ -200,8 +203,7 @@ test("routed Codex rejects probes, other models and alternate endpoints before l
     { ...f.review, profile: { ...profile, model: "other/one:free" } },
     {
       ...f.review,
-      profile: { ...profile, model: "other/one" },
-      account: { ...account, route: { ...route, model: "other/one" } },
+      account: { ...account, route: { ...route, baseUrl: "http://acme.example/v1" } },
     },
     { ...f.run, account: { ...account, route: { ...route, base_url: "https://example.invalid" } } },
   ]) {
@@ -219,6 +221,7 @@ for (const type of ["run", "review"] as const)
       const result = await f.execute(f[type]);
       expect(result.run.stopReason).toBe("error");
       expect(result.run.errorMessage).toContain("Repository agent settings");
+      expect(result.run.authRequired).toBeFalsy();
       expect(runnerSignInsLeft(f.home)).toEqual([]);
       expect(existsSync(f.log)).toBe(false);
     },

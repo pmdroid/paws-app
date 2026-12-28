@@ -1,7 +1,9 @@
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { journal, journalCaught } from "../journal";
 import { isAbsolute, join, sep } from "node:path";
-import { OpenRouterRouteSchema, type OpenRouterRoute } from "../runner-protocol";
+import { InferenceRouteSchema, ROUTED_TURN_FOLDER, type InferenceRoute } from "../runner-protocol";
+import { openCodeModel } from "./model";
 import {
   ACCOUNT_SECRET_VARIABLES,
   agentAccessProfile,
@@ -224,11 +226,11 @@ export function accountSecretValues(env: Record<string, string>): string[] {
 export function accountAgentEnv(
   agent: string,
   home: string,
-  route?: OpenRouterRoute,
+  route?: InferenceRoute,
 ): Record<string, string> {
   if (
     route !== undefined &&
-    (!OpenRouterRouteSchema.safeParse(route).success || route.agent !== agent)
+    (!InferenceRouteSchema.safeParse(route).success || route.agent !== agent)
   )
     throw unreadable(keyFile);
   const profile = agentAccessProfile(agent);
@@ -240,7 +242,8 @@ export function accountAgentEnv(
   }
   try {
     const credential = readCredential(directory, keyFile);
-    if (!Bun.deepEquals(credential?.route, route, true)) throw unreadable(keyFile);
+    // Security: The file names the provider of a key that isn't its agent's own, so no turn sends it to the agent's maker or to another provider.
+    if (credential?.provider !== route?.provider) throw unreadable(keyFile);
     if (!route && profile.oauthVariable) {
       const oauth = readCredential(directory, setup);
       if (oauth) {
@@ -266,11 +269,11 @@ export function accountAgentEnv(
       journal(`agent account API key in ${join(home, keyFile)} is malformed; no key set`);
       return {};
     }
-    if (route && "openRouterKeyVariable" in profile)
+    if (route && "routeKeyVariable" in profile)
       return {
-        [profile.openRouterKeyVariable]: credential.key,
+        [profile.routeKeyVariable]: credential.key,
         [profile.keyVariable]: "",
-        ANTHROPIC_BASE_URL: "https://openrouter.ai/api",
+        ANTHROPIC_BASE_URL: route.baseUrl,
         ANTHROPIC_MODEL: route.model,
         ANTHROPIC_DEFAULT_MODEL: route.model,
         ANTHROPIC_DEFAULT_FABLE_MODEL: route.model,
@@ -288,12 +291,56 @@ export function accountAgentEnv(
   }
 }
 
-export function openCodeModelEnv(agent: string, model: string | null): Record<string, string> {
-  if (agent !== "opencode" || !model?.startsWith("openrouter/")) return {};
-  const models = { [model.slice("openrouter/".length)]: {} };
-  return {
-    OPENCODE_CONFIG_CONTENT: JSON.stringify({ model, provider: { openrouter: { models } } }),
+const OPENCODE_PACKAGES = {
+  "anthropic-messages": "anthropic",
+  "openai-responses": "openai/responses",
+  "openai-chat": "openai-compatible",
+} as const;
+
+/* Security: OpenCode hands its whole environment to each command it runs, so the key goes in a
+ * private file that only its configuration names. The repository's own OpenCode settings and
+ * plugins stay unread, because either could send the key somewhere else. That also turns off the
+ * search for the repository's instructions, so the configuration names that file itself.
+ */
+export async function openCodeRouteEnv(
+  route: InferenceRoute,
+  account: Record<string, string>,
+  { parent, worktree }: { parent: string; worktree: string },
+): Promise<{ folder: string; env: Record<string, string> }> {
+  const key = account[agentAccessProfile("opencode")!.keyVariable];
+  if (!key) throw unreadable(keyFile);
+  const turn = await mkdtemp(join(parent, ROUTED_TURN_FOLDER));
+  const file = join(turn, "key");
+  await writeFile(file, key, { mode: 0o600, flag: "wx" });
+  const config = join(turn, "config");
+  await mkdir(config, { mode: 0o700 });
+  const instructions = ["AGENTS.md", "CLAUDE.md"]
+    .map((name) => join(worktree, name))
+    .filter((path) => existsSync(path))
+    .slice(0, 1);
+  const env = {
+    OPENCODE_CONFIG_DIR: config,
+    OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+    OPENCODE_DISABLE_MODELS_FETCH: "1",
+    OPENCODE_CONFIG_CONTENT: JSON.stringify({
+      model: openCodeModel(route),
+      instructions,
+      providers: {
+        paws: {
+          package: `@opencode/ai/providers/${OPENCODE_PACKAGES[route.protocol]}`,
+          name: route.provider,
+          settings: {
+            // Why: Claude adds `/v1` to an Anthropic address by itself, and OpenCode doesn't.
+            baseURL:
+              route.protocol === "anthropic-messages" ? `${route.baseUrl}/v1` : route.baseUrl,
+            apiKey: `{file:${file}}`,
+          },
+          models: { [route.model]: {} },
+        },
+      },
+    }),
   };
+  return { folder: turn, env };
 }
 
 // Security: Read only the active profile's fixed files for masking. Never add these values to the environment.

@@ -18,6 +18,11 @@ export {
   type LockedPackage,
 } from "./agent-lockfile";
 export type { IssueBrief, WorkBrief } from "./brief";
+export {
+  INFERENCE_PROTOCOLS,
+  isInferenceAddress,
+  type InferenceProtocol,
+} from "./inference-protocol";
 export { fixesLine, publishedPullRequestBody, pullRequestBody } from "./change-text";
 export { isIssueKey, isClosingLine, LINEAR_PROVIDER, type IssueRef } from "./identity";
 export {

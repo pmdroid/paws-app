@@ -506,14 +506,16 @@ export const RunnerCommandSchema = z
     if (!("account" in command) || !command.account?.route) return true;
     const route = command.account.route;
     if (command.type !== "run" && command.type !== "review") return false;
-    if (command.profile.agent !== route.agent || command.profile.model !== route.model)
+    if (
+      command.profile.agent !== route.agent ||
+      command.profile.model !== route.model ||
+      command.profile.effort
+    )
       return false;
+    if (command.type === "run" && command.provider) return false;
+    if (route.agent === "opencode") return command.type === "run" || !command.reviewCommand;
     return command.type === "run"
-      ? !command.provider &&
-          !command.hooks?.length &&
-          !command.resumeSessionId &&
-          !command.restoreSession &&
-          !command.profile.effort
+      ? !command.hooks?.length && !command.resumeSessionId && !command.restoreSession
       : route.agent === "codex" && !!command.reviewCommand;
   })
   .refine(
