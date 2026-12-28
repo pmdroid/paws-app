@@ -37,7 +37,7 @@ import { workspaceAdmission } from "./fake-workspace";
 import { workspaceWithRunners, REPOSITORY, NOW } from "./runner-slot-fixture";
 import { tempStore } from "./pglite";
 import { queriesDuring } from "./query-log";
-import { json, reportFixtureBindings, seed } from "./pglite-fixtures";
+import { json, reportFixtureBindings, seed, shareIssueVmRunners } from "./pglite-fixtures";
 
 const closeStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -398,6 +398,7 @@ test("a successful background sign-in check wakes parked work", async () => {
   const id = await pair("agentbox", 1, [REPOSITORY]);
   await queue("parked");
   const { jobId } = await parkedRun(db, "parked", [id], [id]);
+  await shareIssueVmRunners(db);
   const at = NOW + 1;
   const work = createRunnerWork({
     store: db,

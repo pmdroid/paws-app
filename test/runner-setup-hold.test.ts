@@ -44,7 +44,7 @@ import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { dispatch } from "../src/scheduler";
 import { workspaceId } from "../src/workspace";
-import { seed, seedCredential } from "./pglite-fixtures";
+import { seed, seedCredential, shareIssueVmRunners } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
@@ -202,6 +202,7 @@ async function holdFixture(starterRunner: StarterRunner) {
     if (starterRunner === "offline")
       await exec(sql`UPDATE runner SET last_seen_at=${now - 10 * 60_000} WHERE id=${memberRunner}`);
     else await work.heartbeat(memberRunner, 1);
+    await shareIssueVmRunners(db);
   }
   if (starterRunner === "busy") {
     const other = await insertQueuedItem(db, { id: "other", now });

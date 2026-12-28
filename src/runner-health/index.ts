@@ -13,6 +13,7 @@ import {
   healthCommandEnvelopeSteps,
   healthResultJsonSteps,
   insertHealthResultSteps,
+  issueVmItemAgentsSteps,
   lockAgentAccountSteps,
   LOGIN_CHECK_KINDS,
   pendingHealthChecksSteps,
@@ -88,6 +89,13 @@ class NoSignedInAccountError extends Error {
     super(
       `No signed-in ${agent} account on ${runner}. Sign one in under Settings › Agent accounts.`,
     );
+  }
+}
+
+class AgentNotUsedError extends Error {
+  override readonly name = "AgentNotUsedError";
+  constructor(agent: string, runner: string) {
+    super(`The issue of ${runner} doesn't use ${agent}, so its sign-in isn't sent to that VM.`);
   }
 }
 
@@ -208,6 +216,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
     agent: Agent,
     at: number,
   ) {
+    if (!((yield* issueVmItemAgentsSteps(q, runner.id))?.has(agent) ?? true)) return false;
     const account = yield* accountSteps(q, runner, agent, false);
     if (!account) return false;
     yield* work.enqueueSteps(q, {
@@ -233,6 +242,8 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
         if ((yield* pendingHealthChecksSteps(q, runnerId, at)) >= 4)
           throw new Error("Runner health checks are already pending");
         const agent = parsed.type === "probe" ? parsed.profile.agent : parsed.agent;
+        if (!((yield* issueVmItemAgentsSteps(q, runnerId))?.has(agent) ?? true))
+          throw new AgentNotUsedError(agent, runner.name);
         const account = yield* accountSteps(q, runner, agent, parsed.type === "probe");
         if (!account) throw new NoSignedInAccountError(agent, runner.name);
         const commandId = randomUUID();
@@ -475,7 +486,10 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
           ),
         );
       } catch (caughtError1) {
-        if (caughtError1 instanceof NoSignedInAccountError)
+        if (
+          caughtError1 instanceof NoSignedInAccountError ||
+          caughtError1 instanceof AgentNotUsedError
+        )
           return jsonResponse({ error: caughtError1.message }, 409);
         journalCaught(caughtError1, "runner-health.browser.json", null);
         return jsonResponse({ error: "Runner health request is unavailable." }, 403);

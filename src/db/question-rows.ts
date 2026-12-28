@@ -130,6 +130,8 @@ export function* itemQuestionStatusSteps(q: Q, itemId: string, reason: string) {
   );
 }
 
+export const REVIEWER_MODEL_REASON = "reviewer_model_conflict";
+
 export function* answeredItemQuestionSteps(q: Q, itemId: string, reason: string, since = 0) {
   const { question: x } = q.t;
   const answered = and(

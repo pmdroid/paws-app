@@ -17,9 +17,12 @@ import {
   assignRunnerWorkSteps,
   bindAgentAccountSteps,
   createAgentAccountSteps,
+  insertIssueVmSteps,
   nextRoutineHealthCommandSteps,
   putWorkspaceUser,
   recordRunnerAccountCapabilitySteps,
+  setIssueVmProbesSteps,
+  setIssueVmRunnerSteps,
 } from "../src/db";
 import { setJournalSink } from "../src/journal";
 import { onTmpfs, runnerAgentCredentials, runnerAccountHome } from "../src/runner-execution";
@@ -36,7 +39,13 @@ import {
   type RunnerCommand,
 } from "../src/runner-protocol";
 import { createRunnerWork, createRunnerWorkHttp } from "../src/runner-work";
-import { describePglite, seed, withoutForeignKeys, type PgliteTestDb } from "./pglite-fixtures";
+import {
+  describePglite,
+  insertWorkItemSteps,
+  seed,
+  withoutForeignKeys,
+  type PgliteTestDb,
+} from "./pglite-fixtures";
 import { createCodexProvider, ownAgent, ownAgents } from "./plugin-sources";
 import { seedRunner, seedCommand } from "./runner-rows";
 import { waitFor } from "./wait-for";
@@ -136,6 +145,46 @@ async function fixture(db: PgliteTestDb["db"]) {
         }),
         runnerId,
       ),
+    async issueVm(runnerId: string, ...agents: string[]) {
+      const spec = { vcpus: 2, memoryGb: 4, diskGb: null, packages: [] };
+      const id = await db.transaction(function* (q) {
+        yield* insertWorkItemSteps(q, "item", NOW);
+        yield* q.exec(
+          q.orm
+            .update(q.t.runner)
+            .set({ isolation: "issue_vm" })
+            .where(eq(q.t.runner.id, runnerId)),
+        );
+        yield* recordRunnerAccountCapabilitySteps(
+          q,
+          runnerId,
+          { protocol: RUNNER_MEMORY_ACCOUNT_PROTOCOL, bindings: [] },
+          NOW,
+        );
+        const vm = yield* insertIssueVmSteps(q, {
+          workspaceId: "acme",
+          itemId: "item",
+          memberUserId: "owner",
+          provider: "host",
+          spec: {
+            ...spec,
+            probeAgent: agents[0]!,
+            probeProfiles: agents.map((agent) => ({ agent, model: null })),
+          },
+          now: NOW,
+        });
+        yield* setIssueVmRunnerSteps(q, { id: vm, runnerId });
+        return vm;
+      });
+      return (...next: string[]) =>
+        db.transaction((q) =>
+          setIssueVmProbesSteps(q, {
+            id,
+            probeAgent: next[0]!,
+            probeProfiles: next.map((agent) => ({ agent, model: null })),
+          }),
+        );
+    },
     renewals: () => fake.calls.filter((path) => path === "/oauth/token").length,
     /** An account that both runners have, each with a live command of it. */
     async account(agent: "claude" | "codex", files: Files) {
@@ -261,8 +310,11 @@ describePglite((connect) => {
   test("an issue VM gets a sign-in only while it keeps sign-ins in memory", async () => {
     const s = await opened();
     const [one] = await s.account("codex", codexSignIn(NOW + HOUR));
+    await s.issueVm("one", "codex");
     await seed(s.db, (q) =>
-      q.orm.update(q.t.runner).set({ isolation: "issue_vm" }).where(eq(q.t.runner.id, "one")),
+      q.orm
+        .delete(q.t.runnerAccountCapability)
+        .where(eq(q.t.runnerAccountCapability.runnerId, "one")),
     );
     expect(await one.poll()).toEqual([]);
     await expect(one.ask()).rejects.toThrow(RunnerWorkFencedError);
@@ -277,6 +329,30 @@ describePglite((connect) => {
     const [sent] = await one.poll();
     expect(sent!.credential?.version).toBe(1);
     expect(await one.ask()).toEqual({ state: "ready", ...sent!.credential! } as never);
+  });
+
+  test("an issue VM gets sign-ins only of its item's implementer and reviewer", async () => {
+    const s = await opened();
+    const key = (agent: string) =>
+      file(".paws/api-key.json", { kind: "api_key", agent, key: "fake" });
+    const [claude] = await s.account("claude", key("claude"));
+    const [codex, elsewhere] = await s.account("codex", key("codex"));
+    const [fallback] = await s.account("claude", key("claude"));
+    const changeAgents = await s.issueVm("one", "claude", "claude");
+
+    for (const account of [claude, fallback]) {
+      expect((await account.poll())[0]?.credential?.version).toBe(1);
+      expect(await account.ask()).toMatchObject({ state: "ready" });
+    }
+    expect(await codex.poll()).toEqual([]);
+    await expect(codex.ask()).rejects.toThrow(RunnerWorkFencedError);
+    expect((await s.ask("one", codex.input))?.status).toBe(409);
+    expect((await elsewhere.poll())[0]?.credential?.version).toBe(1);
+    expect(await elsewhere.ask()).toMatchObject({ state: "ready" });
+
+    await changeAgents("claude", "codex");
+    expect((await codex.poll())[0]?.credential?.version).toBe(1);
+    expect(await codex.ask()).toMatchObject({ state: "ready" });
   });
 
   test("a runner can't send a sign-in back", async () => {

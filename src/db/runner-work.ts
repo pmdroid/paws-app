@@ -459,6 +459,12 @@ export function* runnerCommandAuthorityUntilSteps(q: Q, commandId: string): Step
   return row?.until ?? 0;
 }
 
+export function* runnerCommandKindSteps(q: Q, commandId: string) {
+  const { runnerCommand: c } = q.t;
+  const row = yield* q.one(q.orm.select({ kind: c.kind }).from(c).where(eq(c.id, commandId)));
+  return row?.kind ?? null;
+}
+
 export function* runnerCommandEnvelopeSteps(q: Q, commandId: string) {
   const { runnerCommand: c } = q.t;
   const row = yield* q.one(

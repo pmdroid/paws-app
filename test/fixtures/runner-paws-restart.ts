@@ -7,7 +7,7 @@ import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account"
 import { migratedHome } from "../helpers";
 import assert from "node:assert/strict";
 import { and, eq, inArray, isNotNull, type SQL } from "drizzle-orm";
-import { offerFixtureModels, seed } from "../pglite-fixtures";
+import { offerFixtureModels, seed, shareIssueVmRunners } from "../pglite-fixtures";
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spyOn } from "bun:test";
@@ -250,6 +250,7 @@ await seed(
       { runnerId, agent: "codex" },
     ]),
 );
+await shareIssueVmRunners(paws.store);
 
 let down = false;
 let offlineCalls = 0;

@@ -39,6 +39,7 @@ import {
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   insertRunnerCommandSteps,
+  issueVmItemAgentsSteps,
   parkRunnerTurnWaitSteps,
   wakeRunnerTurnWaitSteps,
   insertRunnerEventSteps,
@@ -70,6 +71,7 @@ import {
   runnerCommandAcknowledgedBySteps,
   runnerCommandAuthorityUntilSteps,
   runnerCommandEnvelopeSteps,
+  runnerCommandKindSteps,
   runnerFinishedRunsSteps,
   runnerHasCapacitySteps,
   runnerSlotsHeldBetweenCommandsSteps,
@@ -429,7 +431,15 @@ export function createRunnerWork(options: {
     yield* providerAccountSteps(q, { ...command, provider: reference }, recordAt, delivered);
     return reference;
   }
+  // Why: A turn or a review names an agent that its item uses. Only a check or a probe can name another one.
+  function* itemUsesAgentSteps(q: Q, runnerId: string, kind: string | null, agent?: string) {
+    if (!agent || (kind !== "probe" && kind !== "login_check")) return true;
+    return (yield* issueVmItemAgentsSteps(q, runnerId))?.has(agent) ?? true;
+  }
   function* queueSteps(q: Q, command: RunnerCommand) {
+    const agent = runnerCommandAccount(command)?.agent;
+    if (!(yield* itemUsesAgentSteps(q, command.runnerId, command.type, agent)))
+      throw new RunnerWorkFencedError("The issue of this VM doesn't use this agent.");
     if (command.type === "run") {
       if (!legacyAgent(command.profile.agent))
         command.provider = yield* providerSteps(q, command, now());
@@ -717,6 +727,9 @@ export function createRunnerWork(options: {
     const read = () =>
       store.transaction(function* (q) {
         yield* runnerSteps(q, runnerId);
+        const kind = yield* runnerCommandKindSteps(q, commandId);
+        if (!(yield* itemUsesAgentSteps(q, runnerId, kind, agent)))
+          throw new RunnerWorkFencedError();
         const route = yield* runnerAccountRouteSteps(q, accountId);
         const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
         const at = now();
@@ -920,6 +933,7 @@ export function createRunnerWork(options: {
           }
           const named = runnerCommandAccount(command);
           if (named && onDisk) continue;
+          if (!(yield* itemUsesAgentSteps(q, runnerId, command.type, named?.agent))) continue;
           const route = named && (yield* runnerAccountRouteSteps(q, named.account.accountId));
           if (named && route?.agent !== named.agent) continue;
           const stored = named

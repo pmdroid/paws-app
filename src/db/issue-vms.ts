@@ -428,6 +428,18 @@ export function* releaseIssueVmSteps(q: Q, input: { id: string; now: number }) {
   return rows.length > 0;
 }
 
+/* Invariant: The agents that a live VM's item needs now. The rest of its spec stays as it was made. */
+export function* setIssueVmProbesSteps(
+  q: Q,
+  { id, ...probes }: { id: string } & Required<Pick<IssueVmSpec, "probeAgent" | "probeProfiles">>,
+) {
+  const { issueVm: v } = q.t;
+  const row = yield* q.one(q.orm.select({ spec: v.spec }).from(v).where(eq(v.id, id)));
+  const spec = row?.spec && { ...row.spec, ...probes };
+  if (!spec || Bun.deepEquals(spec, row.spec)) return;
+  yield* q.exec(q.orm.update(v).set({ spec }).where(eq(v.id, id)));
+}
+
 export function* setIssueVmWantSteps(
   q: Q,
   input: { id: string; want: IssueVm["want"]; now: number },

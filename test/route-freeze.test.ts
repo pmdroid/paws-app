@@ -21,6 +21,7 @@ import {
 import type { AgentPresets, AgentProfile } from "../src/config";
 import { setJournalSink } from "../src/journal";
 import { Orchestrator } from "../src/loop";
+import type { IssueVmPlacementState } from "../src/loop/issue-vm-placement";
 import { parseRepositoryConfig } from "../src/repository-config";
 
 const implementer = { agent: "claude", model: "opus" } as const;
@@ -77,6 +78,7 @@ async function fixture(
     outbox: new OutboxDispatcher(db, clock),
     clock,
     ...(options.catalogs ? { modelCatalogs: () => syncSteps(() => options.catalogs!) } : {}),
+    itemRunners: () => syncSteps(() => ({ missing: "discard" })),
     readRepositoryConfig: async () => parseRepositoryConfig(file()),
     repositoryProfile: (_q, _id, _role, profile) =>
       syncSteps(() =>
@@ -110,6 +112,8 @@ async function fixture(
   const internal = orchestrator as unknown as {
     ensureRun(item: WorkItemRecord, fresh?: boolean): Promise<{ id: string }>;
     saveProfileSnapshot(runId: string, snapshot: object): Promise<void>;
+    readRepositoryAdmission(item: WorkItemRecord): Promise<void>;
+    admissionProfilesSteps: IssueVmPlacementState["admissionProfilesSteps"];
   };
   const start = async (fresh = false) => {
     const run = await internal.ensureRun((await getWorkItem(db, item.id))!, fresh);
@@ -125,6 +129,11 @@ async function fixture(
   };
   return {
     start,
+    async admission() {
+      const queued = (await getWorkItem(db, item.id))!;
+      await internal.readRepositoryAdmission(queued);
+      return db.run((q) => internal.admissionProfilesSteps(q, queued));
+    },
     save: (runId: string, snapshot: object) => internal.saveProfileSnapshot(runId, snapshot),
     lines: () => lines.filter((line) => /^(route|repository profile)/.test(line)),
   };
@@ -146,6 +155,14 @@ test("a confident small estimate routes the implementer and leaves the reviewer"
   expect(again.id).toBe(id);
   expect(again.snapshot.profiles.implementer).toMatchObject(small);
   expect(f.lines()).toEqual(["route item=item-1 rule=infra preset=small review=full"]);
+});
+
+test("a VM checks a routing rule's agent that Paws couldn't use yet", async () => {
+  const refused = await fixture({ refuse: "no usable agent account" });
+  expect(await refused.admission()).toMatchObject({ implementer, reviewer, refusedRoute: small });
+  const routed = await (await fixture()).admission();
+  expect(routed).toMatchObject({ implementer: small, reviewer });
+  expect(routed).not.toHaveProperty("refusedRoute");
 });
 
 test("a scope restart keeps the unrouted pair after main drops it", async () => {
