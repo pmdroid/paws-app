@@ -2,6 +2,7 @@ import { workspaceSettingsBody } from "./workspace-settings";
 import { ArrowRight, Search, Users } from "lucide-react";
 import { actionStyle, heading, icon, pageOwner } from "./work-pages";
 import { esc } from "./format";
+import { PLUGIN_GROUPS } from "./plugin-groups";
 import { routeHref, routePath, type Route } from "./route";
 import { workspaceGroups } from "./workspace-groups";
 
@@ -222,7 +223,7 @@ export const WORKSPACE_PAGES = [
     name: "Plugins",
     description:
       "Trackers, coding agents and cloud VMs that Paws can use. Admins can add more from npm.",
-    sections: ["Install a plugin", "Included with Paws"],
+    sections: ["Install a plugin", "Update or remove", ...PLUGIN_GROUPS],
   },
   {
     id: "experimental",
@@ -459,7 +460,8 @@ export function renderSettingsPage(requested: SettingsPage = "account", plugin?:
       mountPoint("plugin-head") +
       workspaceSettingsBody(
         page,
-        (settingsAdmin ? mountPoint("plugin-connection", "agent-settings") : "") +
+        mountPoint("plugin-status", "agent-settings") +
+          (settingsAdmin ? mountPoint("plugin-connection", "agent-settings") : "") +
           `<div id="plugin-page" class="agent-settings" data-plugin="${esc(plugin)}"></div>`,
       )
     );

@@ -180,7 +180,10 @@ const evidencePage = lazyPage(async () =>
   (await import("./evidence-media")).createEvidenceMedia(paint),
 );
 const settingsPage = lazyPage(async () =>
-  (await import("./settings-mounts")).createSettingsMounts(paint),
+  (await import("./settings-mounts")).createSettingsMounts(
+    paint,
+    (path) => void router.navigate(path, { replace: true }),
+  ),
 );
 
 const loader = createPageLoader({ reader: workspaceReader, signedIn });

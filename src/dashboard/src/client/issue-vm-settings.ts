@@ -17,6 +17,7 @@ import {
   issueVmProviderLabel,
   type IssueVmRow,
 } from "./issue-vms";
+import { pluginLink } from "./plugin-requests";
 import { routeHref } from "./route";
 import {
   paintSettingsActions,
@@ -658,7 +659,7 @@ export function createIssueVmSettings() {
                 ? `Usual size for issue VMs on ${plugin.label}. Paws picks the smallest one that fits the repository.`
                 : `Issue VMs on ${plugin.label}.`,
         },
-        `<div data-vm-provider="${esc(plugin.id)}">${providerState(plugin)}${lines ? list(lines) : ""}${plugin.installed === false ? "" : `<p><a href="${routeHref({ view: "workspace", page: "plugins", plugin: `vm-provider:${plugin.id}` })}" aria-label="Settings of ${esc(plugin.label)}">Settings</a></p>`}</div>`,
+        `<div data-vm-provider="${esc(plugin.id)}">${providerState(plugin)}${lines ? list(lines) : ""}${plugin.installed === false ? "" : `<p>${pluginLink({ id: `vm-provider:${plugin.id}`, label: plugin.label })}</p>`}</div>`,
       );
     });
     return `<section id="vm-sizes" class="scroll-mt-28">${settingsSection("Cloud providers")}${orderRow()}${rows.join("")}${notes.plugins ? settingsRow({ label: "Providers" }, note("plugins")) : ""}</section>`;

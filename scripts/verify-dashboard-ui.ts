@@ -12,6 +12,7 @@ import {
 } from "../src/dashboard/test/fixtures";
 import { createProvider as createAnthropicProvider } from "../packages/plugin-anthropic/src/plugin";
 import { startDashboardFixture } from "../test/dashboard-fixture";
+import { pluginEntry } from "../test/dashboard-screens/screen";
 import { seed } from "../test/pglite-fixtures";
 import {
   applyWorkItemEvent,
@@ -1663,6 +1664,21 @@ async function verifyDashboard() {
     await expect(admin.locator("[data-provider-state]")).toHaveCount(3);
     await admin.screenshot({ path: join(out, `runner-vms-dark-${width}.png`), fullPage: true });
     await admin.emulateMedia({ colorScheme: "light" });
+    const noSettings = { schemaVersion: 1, scope: "workspace", schema: {}, defaults: {} } as const;
+    await admin.route("**/api/settings/plugins*", (route) => {
+      const entries = ["exe-dev", "boat"].map((id) =>
+        pluginEntry({
+          id,
+          label: id === "boat" ? "Boat" : "exe.dev",
+          settings: { ...noSettings, repoOverrideKeys: [] },
+        }),
+      );
+      return route.fulfill({
+        json: route.request().url().includes("?")
+          ? { health: {}, log: [] }
+          : { admin: true, entries },
+      });
+    });
     const providerPage = async (id: string) => {
       await admin.goto(`${f.origin}/dashboard/workspace/plugins/vm-provider/${id}`);
       await expect(admin.locator(`[data-vm-provider="${id}"]`)).toBeVisible();
@@ -1691,6 +1707,7 @@ async function verifyDashboard() {
     const scroll = await admin.evaluate(() => document.documentElement.scrollWidth);
     if (scroll > admin.viewportSize()!.width)
       throw new Error(`The Boat plugin page scrolls sideways (${scroll}px)`);
+    await admin.unroute("**/api/settings/plugins*");
     await admin.setViewportSize({ width, height: 900 });
 
     let merging = { ...mergingFixture };

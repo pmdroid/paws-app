@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { formatCount } from "./costs";
 import { readCsrfToken } from "./csrf";
+import { pluginHref } from "./plugin-requests";
+import { loadPlugins } from "./plugin-search";
 import { routeHref } from "./route";
 import { Button } from "./ui/button";
 import { SettingsChoice, SettingsRow, SettingsSection } from "./ui/design";
@@ -16,7 +18,7 @@ const BUDGET = "/api/settings/cost-budget";
 const DESTINATIONS = "/api/settings/alert-destinations";
 const DAY_MS = 86_400_000;
 
-type ExportSettings = { enabled: boolean; available?: boolean };
+type ExportSettings = { enabled: boolean; available?: boolean; plugin?: string };
 type ExportRun = {
   id: string;
   trigger: "schedule" | "manual";
@@ -662,6 +664,18 @@ function StoppedExport() {
 
 function ExportToS3() {
   const { data, message, retry } = useResource(loadExport);
+  const plugin = data?.[0].plugin;
+  const [label, setLabel] = useState<string>();
+  useEffect(() => {
+    if (!plugin) return;
+    let active = true;
+    void loadPlugins().then((plugins) => {
+      if (active) setLabel(plugins.find(({ id }) => id === plugin)?.label);
+    });
+    return () => {
+      active = false;
+    };
+  }, [plugin]);
   const missing = data?.[0].available === false;
   if (missing && !data[0].enabled) return null;
   return (
@@ -677,6 +691,14 @@ function ExportToS3() {
         />
       ) : (
         <ResourceFeedback message={message} retry={retry} />
+      )}
+      {plugin && label && (
+        <p className="ds-hint" data-plugin-links="">
+          Plugin:{" "}
+          <a className="text-[var(--accent)] underline" href={pluginHref(plugin)}>
+            {label}
+          </a>
+        </p>
       )}
     </section>
   );

@@ -1,5 +1,5 @@
 import { ago, esc } from "./format";
-import { routeHref } from "./route";
+import { pluginLink } from "./plugin-requests";
 import { settingsStatus } from "./settings-markup";
 import { settingsButtons } from "./settings-forms";
 import { renderMarkup } from "./theme";
@@ -85,8 +85,7 @@ function pluginSection(plugin: DoctorPlugin, checks: readonly DoctorCheck[], now
     plugin.checkedAt === null
       ? ""
       : ` · checked ${ago(new Date(plugin.checkedAt).toISOString(), new Date(now).toISOString())}`;
-  const href = routeHref({ view: "workspace", page: "plugins", plugin: plugin.id });
-  return `<div data-doctor-plugin="${esc(plugin.id)}">${settingsSection(plugin.label)}<p class="ds-hint">Version ${esc(plugin.version)}${esc(checked)} · <a href="${esc(href)}" aria-label="Settings of ${esc(plugin.label)}">Settings</a></p>${rows(
+  return `<div data-doctor-plugin="${esc(plugin.id)}">${settingsSection(plugin.label)}<p class="ds-hint">Version ${esc(plugin.version)}${esc(checked)} · ${pluginLink(plugin)}</p>${rows(
     [...checks.filter(needsLook), ...checks.filter((check) => !needsLook(check))],
   )}</div>`;
 }

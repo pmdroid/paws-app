@@ -2,6 +2,8 @@ import { workspaceGroups } from "./workspace-groups";
 import { journalCaught } from "../journal";
 import { latestDoctorChecks } from "./doctor-checks";
 import { esc } from "./format";
+import { pluginHref } from "./plugin-requests";
+import { loadPlugins, searchPlugins, type PluginMatch } from "./plugin-search";
 import { routeHref } from "./route";
 import {
   onSettingsRoleChange,
@@ -60,7 +62,12 @@ function overviewRow(page: Page, summaries: Summaries): string {
   return `<li class="settings-overview-row" data-overview-page="${page.id}"><a class="adm-row" href="${esc(routeHref(settingsPageRoute(page.id)))}" data-overview-link="${page.id}">${icon(glyph)}<div class="adm-copy"><b>${esc(page.name)}</b><p>${esc(firstSentence(page.description))}</p></div>${state && `<div class="settings-overview-state">${state}</div>`}${icon(ChevronRight)}</a></li>`;
 }
 
-export function renderOverview(summaries: Summaries): string {
+function pluginRow({ id, label, section }: PluginMatch): string {
+  const { plugins: glyph } = workspaceIcons;
+  return `<li class="settings-overview-row"><a class="adm-row" href="${esc(pluginHref(id))}" data-overview-plugin="${esc(id)}">${icon(glyph)}<div class="adm-copy"><b>${esc(label)}</b>${section ? `<p>${esc(section)}</p>` : ""}</div>${icon(ChevronRight)}</a></li>`;
+}
+
+export function renderOverview(summaries: Summaries, plugins: readonly PluginMatch[] = []): string {
   if (!settingsAreEditable()) return "";
   const pages = new Map(openableSettingsPages().map((page) => [page.id, page]));
   return `<div data-design-primitive><div>${workspaceGroups
@@ -70,7 +77,9 @@ export function renderOverview(summaries: Summaries): string {
         .map((page) => overviewRow(page, summaries));
       return `<section data-overview-group="${esc(title)}"><h2>${esc(title)}</h2><ul role="list">${rows.join("")}</ul></section>`;
     })
-    .join("")}<p role="status" hidden>No matching settings</p></div></div>`;
+    .join(
+      "",
+    )}${plugins.length ? `<section data-overview-plugins><h2>Plugin settings</h2><ul role="list">${plugins.map(pluginRow).join("")}</ul></section>` : ""}<p role="status" hidden>No matching settings</p></div></div>`;
 }
 
 async function read<T>(engine: string, path: string): Promise<T> {
@@ -93,6 +102,8 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
 
   let changes: AuditEntry[] | null = null;
   let repos: string[] | null = null;
+  let plugins: PluginMatch[] = [];
+  let searching = false;
   const field = () => root?.ownerDocument.querySelector<HTMLInputElement>("#workspace-query");
   const filter = () => {
     if (!root) return;
@@ -102,7 +113,9 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
     for (const group of root.querySelectorAll<HTMLElement>("[data-overview-group]"))
       group.hidden = !group.querySelector("[data-overview-page]:not([hidden])");
     const notice = root.querySelector<HTMLElement>('p[role="status"]');
-    if (notice) notice.hidden = !!root.querySelector("[data-overview-group]:not([hidden])");
+    if (notice)
+      notice.hidden =
+        plugins.length > 0 || !!root.querySelector("[data-overview-group]:not([hidden])");
   };
   const paintSummary = () => {
     const aside = root?.ownerDocument.getElementById("workspace-summary");
@@ -131,14 +144,27 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
       ?.overviewLink;
     renderMarkup(
       root,
-      renderOverview({
-        ...summaries,
-        doctor: doctor && doctor.reader === reader ? doctor : null,
-      }),
+      renderOverview(
+        { ...summaries, doctor: doctor && doctor.reader === reader ? doctor : null },
+        plugins,
+      ),
     );
     filter();
     paintSummary();
     if (selected) root.querySelector<HTMLElement>(`[data-overview-link="${selected}"]`)?.focus();
+  };
+  const search = () => {
+    const show = () => {
+      const next = searchPlugins(field()?.value ?? "");
+      if (JSON.stringify(next) === JSON.stringify(plugins)) return;
+      plugins = next;
+      paint();
+    };
+    filter();
+    show();
+    const started = (field()?.value ?? "").trim() !== "";
+    if (started && !searching) void loadPlugins().then(show);
+    searching = started;
   };
   const load = () => {
     const current = ++generation;
@@ -174,6 +200,8 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
     generation++;
     changes = null;
     repos = null;
+    plugins = [];
+    searching = false;
     summaries = empty();
   };
   const changed = () => {
@@ -236,7 +264,7 @@ export function createSettingsOverview(currentReader: () => string = workspaceRe
       reader = nextReader;
       roleWatch?.abort();
       roleWatch = new AbortController();
-      field()?.addEventListener("input", filter, { signal: roleWatch.signal });
+      field()?.addEventListener("input", search, { signal: roleWatch.signal });
       onSettingsRoleChange(changed, roleWatch.signal);
       if (moved) reset();
       paint();

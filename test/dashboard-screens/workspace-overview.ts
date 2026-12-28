@@ -23,6 +23,28 @@ const api = {
 export default [
   { name: "workspace-overview", path: "/workspace/overview", api },
   {
+    name: "workspace-overview-search",
+    path: "/workspace/overview",
+    widths: [1440, 390],
+    api: {
+      ...api,
+      "/api/settings/plugins": {
+        admin: true,
+        entries: [
+          {
+            id: "vm-provider:harbor",
+            label: "Harbor Cloud",
+            schema: { properties: { image: { title: "Machine image" } } },
+          },
+        ],
+      },
+    },
+    async act(page) {
+      await page.locator("#workspace-query").fill("machine");
+      await page.locator("[data-overview-plugins]").waitFor();
+    },
+  },
+  {
     name: "workspace-overview-more",
     path: "/workspace/overview",
     api,

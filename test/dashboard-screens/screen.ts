@@ -124,7 +124,10 @@ export function pluginEntry(
   const workspace = { ...(own.workspace as Record<string, unknown> | undefined) };
   return {
     id: `vm-provider:${id}`,
+    package: `@acme/paws-${id}`,
     version: "1.0.0",
+    state: "running",
+    runningVersion: "1.0.0",
     label,
     schemaVersion: settings.schemaVersion,
     schema: settings.schema,

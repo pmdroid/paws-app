@@ -29,7 +29,7 @@ import { createItemLimitSettings } from "./item-limit-settings";
 import { createLimitSettings } from "./limit-settings";
 import { createWebhookSettings } from "./webhook-settings";
 
-export function createSettingsMounts(paint: () => void) {
+export function createSettingsMounts(paint: () => void, open: (path: string) => void) {
   const webhooks = createWebhookSettings();
   const skillSettings = createSkillSettings();
   const mergeSettings = createMergeSettings(paint);
@@ -76,7 +76,7 @@ export function createSettingsMounts(paint: () => void) {
       if (accountsRoot) agentAccountSettings.mount(accountsRoot, engine);
       limitSettings.mount(document.querySelector<HTMLElement>("#limit-settings"), engine);
       const pluginRoot = document.querySelector<HTMLElement>("#plugin-page");
-      if (pluginRoot) mountPluginPage(pluginRoot, engine, pluginVms);
+      if (pluginRoot) mountPluginPage(pluginRoot, engine, pluginVms, open);
       const packageRoot = document.querySelector<HTMLElement>("#plugin-packages");
       if (packageRoot) mountPluginPackages(packageRoot, engine);
       const experimentalRoot = document.querySelector<HTMLElement>("#experimental-settings");

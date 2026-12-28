@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { journalCaught } from "../journal";
-import { readCsrfToken } from "./csrf";
-import { pluginSettingsRequest } from "./plugin-settings";
-import { routeHref } from "./route";
+import { pluginKindLabel } from "./plugin-groups";
+import { removedNote } from "./plugin-log";
+import { PluginList, type PluginSettingsListing } from "./plugin-list";
+import { pluginPackagesRequest, pluginSettingsRequest, takePluginsNote } from "./plugin-requests";
 import { renderMarkup } from "./theme";
 import { Button } from "./ui/button";
 import { RestartPaws } from "./restart-paws";
-import { SettingsChoice, SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
+import { SettingsFold, SettingsRow, SettingsSection } from "./ui/design";
 import { workspaceReader } from "./workspace-identity";
 
 type Manifest = {
@@ -39,58 +40,18 @@ export type PluginListing = {
   available: Moved[];
 };
 
-const kinds: Record<string, string> = {
-  "issue-provider": "Tracker",
-  "agent-provider": "Coding agent",
-  "agent-tool": "Agent tool",
-  "event-source": "Event source",
-  network: "Network",
-  "secrets-provider": "Secrets provider",
-  "inference-provider": "Inference provider",
-  "vm-provider": "Cloud VMs",
-  "code-host": "Code host",
-  "connected-app": "Connected app",
-  exporter: "Export",
-  stage: "Check",
-};
-/* Why: A Paws newer than this dashboard can list a kind it has no name for. "undefined" would show in its place. */
-export const pluginKindLabel = (kind: string) =>
-  Object.hasOwn(kinds, kind) ? kinds[kind]! : "Plugin";
-
-type WorkspaceSwitches = {
-  revision: number;
-  entries: { id: string; label: string; enabled: boolean }[];
-};
-
-const states = {
-  running: ["completed", "Running"],
-  waiting_for_restart: ["queued", "Waiting for restart"],
-  failed: ["needs_human", "Failed to start"],
-  off: ["stopped", "Off"],
-} as const;
-
 /* Why: An update keeps the version before it until the new one has started, so one package can have two rows. */
-function byPackage(plugins: readonly Installed[]): Installed[][] {
-  const groups = new Map<string, Installed[]>();
-  for (const plugin of plugins.toSorted((a, b) => b.installedAt - a.installedAt))
-    groups.set(plugin.package, [...(groups.get(plugin.package) ?? []), plugin]);
-  return [...groups.values()].toSorted((a, b) => a[0]!.label.localeCompare(b[0]!.label));
+function newestPackages(plugins: readonly Installed[]): Installed[] {
+  const newest = new Map<string, Installed>();
+  for (const plugin of plugins.toSorted((a, b) => a.installedAt - b.installedAt))
+    newest.set(plugin.package, plugin);
+  return [...newest.values()].toSorted((a, b) => a.label.localeCompare(b.label));
 }
 
-function detail([newest, ...older]: Installed[]): string {
-  const running = older.find((entry) => entry.state === "running");
-  const parts = [pluginKindLabel(newest!.kind), newest!.package, `version ${newest!.version}`];
-  if (newest!.source === "file") parts.push("installed from a file");
-  if (newest!.source === "clone") parts.push("built from this Paws’ source");
-  const kept = running ? ` Version ${running.version} is running until then.` : "";
-  if (newest!.state === "waiting_for_restart")
-    return `${parts.join(" · ")}. Restart Paws to start it.${kept}`;
-  if (newest!.state === "failed")
-    return `${parts.join(" · ")}. ${newest!.problem ?? "Ask a workspace admin for the reason."}${
-      running ? ` Version ${running.version} is running instead.` : ""
-    }`;
-  if (newest!.state === "off")
-    return `${parts.join(" · ")}. Paws was started with PAWS_PLUGINS=off.`;
+function detail(plugin: Installed): string {
+  const parts = [plugin.package, `version ${plugin.version}`];
+  if (plugin.source === "file") parts.push("installed from a file");
+  if (plugin.source === "clone") parts.push("built from this Paws’ source");
   return `${parts.join(" · ")}.`;
 }
 
@@ -122,36 +83,20 @@ function agentsHint(agents: readonly Offered[], canInstall: boolean): string {
 
 function PluginPackages({ engine }: { engine: string }) {
   const [data, setData] = useState<PluginListing>();
-  const [pagesFailed, setPagesFailed] = useState(false);
-  const [switches, setSwitches] = useState<WorkspaceSwitches>();
-  const [switchAdmin, setSwitchAdmin] = useState(false);
-  const [switchError, setSwitchError] = useState<{ id: string; message: string }>();
-  const [pages, setPages] = useState<{ id: string; label: string }[]>([]);
+  const [settings, setSettings] = useState<PluginSettingsListing>();
+  const [listError, setListError] = useState("");
   const [name, setName] = useState("");
   const [version, setVersion] = useState("");
   const [preview, setPreview] = useState<Preview>();
   const [removing, setRemoving] = useState("");
   const [busy, setBusy] = useState("");
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState(takePluginsNote);
   const [error, setError] = useState("");
   const pending = useRef(false);
   const versionField = useRef<HTMLInputElement>(null);
 
-  const request = async (method: string, body?: unknown, query = "") => {
-    const file = body instanceof ArrayBuffer;
-    const response = await fetch(new URL(`/api/settings/plugin-packages${query}`, engine), {
-      method,
-      cache: "no-store",
-      headers: {
-        "content-type": file ? "application/gzip" : "application/json",
-        "x-paws-csrf": readCsrfToken(document),
-      },
-      body: file ? body : body ? JSON.stringify(body) : undefined,
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "Paws could not load the plugins.");
-    return result;
-  };
+  const request = (method: string, body?: unknown, query = "") =>
+    pluginPackagesRequest(engine, method, body, query);
   const run = async (what: string, action: () => Promise<void>) => {
     if (pending.current) return;
     pending.current = true;
@@ -168,23 +113,27 @@ function PluginPackages({ engine }: { engine: string }) {
       setBusy("");
     }
   };
+  // Why: The list keeps its place and its last content while its answer fails, and the install form still works.
+  const loadList = async () => {
+    try {
+      setSettings(await pluginSettingsRequest(engine, "GET"));
+      setListError("");
+    } catch (caught) {
+      journalCaught(caught, "plugin-packages.settings", null);
+      setListError(caught instanceof Error ? caught.message : "Try again.");
+    }
+  };
   const load = async () => {
-    const [listing, settings] = await Promise.all([
-      request("GET"),
-      // Why: The list and its install form still work when the settings can't be read.
-      pluginSettingsRequest(engine, "GET").catch((caught) => {
-        journalCaught(caught, "plugin-packages.settings", null);
-        return null;
-      }),
-    ]);
-    setPages(settings?.entries ?? []);
-    setSwitches(settings?.switches);
-    setSwitchAdmin(settings?.admin === true);
-    setPagesFailed(settings === null);
-    setData(listing);
+    const list = loadList();
+    try {
+      setData(await request("GET"));
+    } finally {
+      await list;
+    }
   };
   useEffect(() => {
-    void run("Loading plugins…", load);
+    const arrived = note;
+    void run("Loading plugins…", load).then(() => setNote(arrived));
   }, [engine]);
 
   const look = () =>
@@ -241,80 +190,15 @@ function PluginPackages({ engine }: { engine: string }) {
       setRemoving("");
       await request("DELETE", { package: plugin.package });
       await load();
-      setNote(
-        plugin.state === "running"
-          ? `${plugin.label} is removed. It keeps running until Paws restarts.`
-          : `${plugin.label} is removed.`,
-      );
+      setNote(removedNote(plugin.label, plugin.state === "running"));
     });
 
   const agents = (data?.moved ?? []).filter(
     (plugin): plugin is Offered => plugin.kind === "agent-provider" && plugin.version !== null,
   );
   const agentNames = names(agents);
-  const groups = byPackage(data?.plugins ?? []);
-  const settingsLink = (id: string, label: string) =>
-    pages.some((page) => page.id === id) && (
-      <a
-        className="btn compact"
-        href={routeHref({ view: "workspace", page: "plugins", plugin: id })}
-        aria-label={`Settings of ${label}`}
-      >
-        Settings
-      </a>
-    );
-  const toggle = (id: string, enabled: boolean) =>
-    run("Saving workspace settings…", async () => {
-      if (!switches) return;
-      setSwitchError(undefined);
-      try {
-        await pluginSettingsRequest(engine, "PUT", {
-          id,
-          enabled,
-          expectedRevision: switches.revision,
-        });
-        await load();
-      } catch (caught) {
-        journalCaught(caught, "plugin-packages.switch", null);
-        setSwitchError({ id, message: caught instanceof Error ? caught.message : "Try again." });
-        await load();
-      }
-    });
-  const workspaceSwitch = (id: string) => {
-    const entry = switches?.entries.find((row) => row.id === id);
-    if (!entry)
-      return (
-        id.startsWith("vm-provider:") && (
-          <a className="btn compact" href={routeHref({ view: "workspace", page: "runner-vms" })}>
-            Runner VMs
-          </a>
-        )
-      );
-    return (
-      <div>
-        {switchAdmin ? (
-          <SettingsChoice
-            kind="toggle"
-            label={entry.enabled ? "On" : "Off"}
-            aria-label={"Use " + entry.label + " in this workspace"}
-            checked={entry.enabled}
-            disabled={!!busy}
-            onChange={(event) => void toggle(id, event.currentTarget.checked)}
-          />
-        ) : (
-          <span className="settings-tag">
-            {entry.enabled ? "On for this workspace" : "Off for this workspace"}
-          </span>
-        )}
-        {switchError?.id === id && <p role="alert">{switchError.message}</p>}
-      </div>
-    );
-  };
-  const rows = new Set((data?.plugins ?? []).map(({ kind, id }) => `${kind}:${id}`));
-  const others = [
-    ...new Map([...pages, ...(switches?.entries ?? [])].map((entry) => [entry.id, entry])).values(),
-  ].filter(({ id }) => !rows.has(id));
-  const current = preview && groups.find(([entry]) => entry!.package === preview.package)?.[0];
+  const installed = newestPackages(data?.plugins ?? []);
+  const current = preview && installed.find((entry) => entry.package === preview.package);
   const restart = data?.canInstall && (
     <RestartPaws
       engine={engine}
@@ -335,12 +219,32 @@ function PluginPackages({ engine }: { engine: string }) {
   return (
     <div data-design-primitive="">
       {error && <p role="alert">{error}</p>}
-      {pagesFailed && (
+      {(busy || note) && <p role="status">{busy || note}</p>}
+      {data?.needsRestart && restart}
+      {listError && (
         <p role="alert">
-          Paws can’t read the plugins’ settings, so their links are missing. Reload to try again.
+          Paws can’t load the plugin list. {listError}{" "}
+          <Button
+            variant="neutral"
+            size="sm"
+            type="button"
+            onClick={() => void run("Loading plugins…", loadList)}
+          >
+            Try again
+          </Button>
         </p>
       )}
-      {(busy || note) && <p role="status">{busy || note}</p>}
+      {data && !settings && !listError && <p className="settings-empty">Loading the list…</p>}
+      {settings && (
+        <PluginList
+          engine={engine}
+          listing={settings}
+          disabled={!!busy}
+          reload={async () => {
+            await run("Loading plugins…", load);
+          }}
+        />
+      )}
       {!data && error && (
         <Button
           variant="neutral"
@@ -353,7 +257,6 @@ function PluginPackages({ engine }: { engine: string }) {
       )}
       {data && (
         <>
-          {data.needsRestart && restart}
           {data.moved.length > 0 && <SettingsSection>Needs its own package</SettingsSection>}
           {agents.length > 0 && (
             <SettingsRow label={agentNames} hint={agentsHint(agents, data.canInstall)}>
@@ -393,74 +296,72 @@ function PluginPackages({ engine }: { engine: string }) {
               </SettingsRow>
             );
           })}
-          <SettingsSection>Installed</SettingsSection>
-          {groups.length === 0 && <p className="settings-empty">No plugins installed yet.</p>}
-          {groups.map((versions) => {
-            const plugin = versions[0]!;
-            const [glyph, label] = states[plugin.state];
-            return (
-              <SettingsRow key={plugin.package} label={plugin.label} hint={detail(versions)}>
-                <div className="settings-panel-actions">
-                  <StatusGlyph state={glyph} label={label} />
-                  {settingsLink(`${plugin.kind}:${plugin.id}`, plugin.label)}
-                  {workspaceSwitch(`${plugin.kind}:${plugin.id}`)}
-                  {data.canInstall && removing !== plugin.package && (
-                    <>
-                      <Button
-                        variant="neutral"
-                        size="sm"
-                        type="button"
-                        disabled={!!busy}
-                        aria-label={`Update ${plugin.label}`}
-                        onClick={() => {
-                          if (plugin.rebuildable) {
-                            void install({ ...plugin, source: "clone" });
-                            return;
-                          }
-                          setPreview(undefined);
-                          setName(plugin.package);
-                          setVersion("");
-                          versionField.current?.focus();
-                        }}
-                      >
-                        Update
-                      </Button>
-                      <Button
-                        variant="neutral"
-                        size="sm"
-                        type="button"
-                        disabled={!!busy}
-                        aria-label={`Remove ${plugin.label}`}
-                        onClick={() => setRemoving(plugin.package)}
-                      >
-                        Remove
-                      </Button>
-                    </>
-                  )}
-                  {removing === plugin.package && (
-                    <>
-                      <Button
-                        size="sm"
-                        type="button"
-                        disabled={!!busy}
-                        onClick={() => void remove(plugin)}
-                      >
-                        Remove {plugin.label}
-                      </Button>
-                      <Button
-                        variant="neutral"
-                        size="sm"
-                        type="button"
-                        onClick={() => setRemoving("")}
-                      >
-                        Cancel
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </SettingsRow>
-            );
-          })}
+          {data.canInstall && installed.length > 0 && (
+            <SettingsFold
+              label="Update or remove"
+              value={`${installed.length} ${installed.length === 1 ? "plugin" : "plugins"}`}
+            >
+              {installed.map((plugin) => (
+                <SettingsRow key={plugin.package} label={plugin.label} hint={detail(plugin)}>
+                  <div className="settings-panel-actions">
+                    {removing !== plugin.package && (
+                      <>
+                        <Button
+                          variant="neutral"
+                          size="sm"
+                          type="button"
+                          disabled={!!busy}
+                          aria-label={`Update ${plugin.label}`}
+                          onClick={() => {
+                            if (plugin.rebuildable) {
+                              void install({ ...plugin, source: "clone" });
+                              return;
+                            }
+                            setPreview(undefined);
+                            setName(plugin.package);
+                            setVersion("");
+                            versionField.current?.focus();
+                          }}
+                        >
+                          Update
+                        </Button>
+                        <Button
+                          variant="neutral"
+                          size="sm"
+                          type="button"
+                          disabled={!!busy}
+                          aria-label={`Remove ${plugin.label}`}
+                          onClick={() => setRemoving(plugin.package)}
+                        >
+                          Remove
+                        </Button>
+                      </>
+                    )}
+                    {removing === plugin.package && (
+                      <>
+                        <Button
+                          size="sm"
+                          type="button"
+                          disabled={!!busy}
+                          onClick={() => void remove(plugin)}
+                        >
+                          Remove {plugin.label}
+                        </Button>
+                        <Button
+                          variant="neutral"
+                          size="sm"
+                          type="button"
+                          onClick={() => setRemoving("")}
+                        >
+                          Cancel
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                </SettingsRow>
+              ))}
+            </SettingsFold>
+          )}
           {data.available.length > 0 && <SettingsSection>Available</SettingsSection>}
           {data.available.map((plugin) => (
             <SettingsRow
@@ -613,15 +514,6 @@ function PluginPackages({ engine }: { engine: string }) {
               )}
             </>
           )}
-          {others.length > 0 && <SettingsSection>Other plugins</SettingsSection>}
-          {others.map(({ id, label }) => (
-            <SettingsRow key={id} label={label} hint={pluginKindLabel(id.split(":")[0]!)}>
-              <div className="settings-panel-actions">
-                {settingsLink(id, label)}
-                {workspaceSwitch(id)}
-              </div>
-            </SettingsRow>
-          ))}
           {!data.needsRestart && restart}
         </>
       )}

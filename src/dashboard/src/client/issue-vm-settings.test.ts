@@ -745,7 +745,7 @@ test("admins can change placement order without editing provider configuration",
   expect(root.querySelector("ol li")?.textContent).toContain("1. harbor");
   expect(root.querySelector("[data-note=order]")?.textContent).toContain("moved to position 1");
   expect(providers.querySelector('[data-vm-provider="harbor"]')?.textContent).toBe(
-    "On for new VMsSettings",
+    "On for new VMsharbor",
   );
   expect(calls.some(({ path }) => path.endsWith("/vm-sizes"))).toBe(false);
   const memberView = await mount(false);

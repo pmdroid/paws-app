@@ -1,0 +1,150 @@
+import { useEffect, useState } from "react";
+import { ago } from "./format";
+import { journalCaught } from "../journal";
+import { pluginSettingsRequest } from "./plugin-requests";
+import { SettingsChoice, StatusGlyph } from "./ui/design";
+
+export type PluginSummary = {
+  id: string;
+  label: string;
+  version?: string;
+  package?: string;
+  state?: "running" | "waiting_for_restart" | "failed" | "off";
+  reason?: string;
+  runningVersion?: string | null;
+};
+export type WorkspaceSwitches = {
+  revision: number;
+  entries: { id: string; label: string; enabled: boolean }[];
+};
+type PluginHealth = {
+  state: "working" | "attention" | "failing";
+  checkedAt: number | null;
+  text?: string;
+};
+export type PluginHealthList = Record<string, PluginHealth>;
+
+const states = {
+  running: ["completed", "Running"],
+  waiting_for_restart: ["queued", "Starts after a restart"],
+  failed: ["needs_human", "Failed to start"],
+  off: ["stopped", "Off"],
+} as const;
+const healths = {
+  working: ["completed", "Working"],
+  attention: ["needs_human", "Needs attention"],
+  failing: ["needs_human", "Not working"],
+} as const;
+
+/* Why: One plugin is off for every workspace, for this one, or not at all. Only the last one does any work here. */
+export function pluginState(plugin: PluginSummary, switches: WorkspaceSwitches | undefined) {
+  const state = plugin.state ?? "running";
+  const { runningVersion } = plugin;
+  const enabled = switches?.entries.find(({ id }) => id === plugin.id)?.enabled !== false;
+  const [glyph, label] = states[state === "running" && !enabled ? "off" : state];
+  const kept = (until: string) =>
+    runningVersion ? ` Version ${runningVersion} is running ${until}.` : "";
+  const reason =
+    state === "failed"
+      ? (plugin.reason ?? "Ask a workspace admin for the reason.") + kept("instead")
+      : state === "waiting_for_restart"
+        ? kept("until then").trim()
+        : state === "off"
+          ? "Paws was started with PAWS_PLUGINS=off."
+          : enabled
+            ? ""
+            : "Off for this workspace.";
+  return { glyph, label, reason, works: enabled && (state === "running" || !!runningVersion) };
+}
+
+/* Why: The checks can take a while, so the list and the page show before them. */
+export function usePluginHealth(engine: string, revision: unknown) {
+  const [health, setHealth] = useState<PluginHealthList | null>();
+  useEffect(() => {
+    if (!revision) return;
+    let active = true;
+    pluginSettingsRequest(engine, "GET", undefined, "?health=1")
+      .then((answer) => active && setHealth(answer.health ?? {}))
+      .catch((error) => {
+        journalCaught(error, "plugin-state.health", null);
+        if (active) setHealth(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [engine, revision]);
+  return health;
+}
+
+export function PluginHealthState({
+  id,
+  works,
+  health,
+}: {
+  id: string;
+  works: boolean;
+  health: PluginHealthList | null | undefined;
+}) {
+  if (!works) return <span className="ds-hint">Not checked</span>;
+  if (health === undefined) return <span className="ds-hint">Checking…</span>;
+  const own = health?.[id];
+  if (!own) return <span className="ds-hint">Not checked yet</span>;
+  const [glyph, label] = healths[own.state];
+  return <StatusGlyph state={glyph} label={label} />;
+}
+
+export function healthDetail(id: string, health: PluginHealthList | null | undefined): string {
+  const own = health?.[id];
+  if (!own) return "";
+  const checked = own.checkedAt
+    ? `Checked ${ago(new Date(own.checkedAt).toISOString(), new Date().toISOString())}.`
+    : "";
+  return [own.text, checked].filter(Boolean).join(" ");
+}
+
+export function WorkspaceSwitch({
+  id,
+  engine,
+  switches,
+  admin,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  engine: string;
+  switches: WorkspaceSwitches | undefined;
+  admin: boolean;
+  disabled?: boolean;
+  onChange: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const entry = switches?.entries.find((row) => row.id === id);
+  if (!entry || !admin) return null;
+  const toggle = async (enabled: boolean) => {
+    setBusy(true);
+    setError("");
+    try {
+      const { revision: expectedRevision } = switches!;
+      await pluginSettingsRequest(engine, "PUT", { id, enabled, expectedRevision });
+    } catch (caught) {
+      journalCaught(caught, "plugin-state.switch", null);
+      setError(caught instanceof Error ? caught.message : "Try again.");
+    }
+    await onChange();
+    setBusy(false);
+  };
+  return (
+    <div>
+      <SettingsChoice
+        kind="toggle"
+        label={entry.enabled ? "On" : "Off"}
+        aria-label={"Use " + entry.label + " in this workspace"}
+        checked={entry.enabled}
+        disabled={busy || disabled}
+        onChange={(event) => void toggle(event.currentTarget.checked)}
+      />
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}

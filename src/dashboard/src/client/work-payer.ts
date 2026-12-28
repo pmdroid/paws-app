@@ -2,7 +2,12 @@ import type { InstalledAgent } from "../agents";
 import { addAgentNotice, loadAgents } from "./agents";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
-import { providerKeyInput, providerKeyRow, type ProviderKey } from "./provider-keys";
+import {
+  accountPlugins,
+  providerKeyInput,
+  providerKeyRow,
+  type ProviderKey,
+} from "./provider-keys";
 import { routeHref } from "./route";
 import { settingsStatus } from "./settings-markup";
 import { settingsAreEditable } from "./settings-pages";
@@ -54,7 +59,7 @@ function markup(view: View, editing: string | null) {
       : `${settingsStatus("attention", "Not set up")} <a class="btn compact" href="${routeHref({ view: "workspace", page: "virtual-machines" })}">Set up VMs</a>`,
   )}
   ${settingsSection("Providers")}
-  ${view.agents?.length === 0 ? addAgentNotice(true) : ""}${view.keys.map((key) => providerKeyRow(key, key.name === editing)).join("")}${view.keys.length ? "" : NO_PROVIDER}
+  ${view.agents?.length === 0 ? addAgentNotice(true) : ""}${view.keys.map((key) => providerKeyRow(key, key.name === editing)).join("")}${view.keys.length ? "" : NO_PROVIDER}${accountPlugins(view.agents, view.keys)}
   </fieldset>`;
 }
 

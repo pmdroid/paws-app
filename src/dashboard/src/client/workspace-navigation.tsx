@@ -37,6 +37,7 @@ import {
   WORKSPACE_PAGES,
   type WorkspacePage,
 } from "./settings-pages";
+import { usePluginMatches } from "./plugin-search";
 import { routePath } from "./route";
 import { typing } from "./shortcuts";
 import { workspaceGroups } from "./workspace-groups";
@@ -88,6 +89,7 @@ export function WorkspaceNavigation({ page }: { page: WorkspacePage }) {
         isUserSettingsPage(id) ? [{ id, name }] : [],
       )
     : [];
+  const plugins = usePluginMatches(query);
   useEffect(() => {
     setQuery(initial);
   }, [page, initial]);
@@ -177,7 +179,23 @@ export function WorkspaceNavigation({ page }: { page: WorkspacePage }) {
             })}
           </section>
         )}
-        {!filtered.length && !own.length && <p role="status">No matching settings</p>}
+        {plugins.length > 0 && (
+          <section>
+            <h3>Plugins</h3>
+            {plugins.map(({ id, label, section }) => (
+              <Link
+                key={id}
+                to={`${routePath({ view: "workspace", page: "plugins", plugin: id })}?q=${encodeURIComponent(query)}`}
+              >
+                <Plug />
+                {section ? `${label} · ${section}` : label}
+              </Link>
+            ))}
+          </section>
+        )}
+        {!filtered.length && !own.length && !plugins.length && (
+          <p role="status">No matching settings</p>
+        )}
       </nav>
     </aside>
   );
