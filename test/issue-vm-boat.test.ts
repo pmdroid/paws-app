@@ -79,7 +79,7 @@ describe("boat issue VMs", () => {
       "installStatus",
       "installStatus",
       "stageToken",
-      "joinTailnet",
+      "joinNetwork",
       "enroll",
       "startRunner",
     ]);
@@ -146,7 +146,7 @@ describe("boat issue VMs", () => {
       "installStatus",
       "installStatus",
       "stageToken",
-      "joinTailnet",
+      "joinNetwork",
       "enroll",
       "startRunner",
     ]);
@@ -175,7 +175,7 @@ describe("boat issue VMs", () => {
       "installStatus",
       "installStatus",
       "stageToken",
-      "joinTailnet",
+      "joinNetwork",
       "enroll",
       "startRunner",
     ]);

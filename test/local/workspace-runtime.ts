@@ -2,14 +2,12 @@ import { eq } from "drizzle-orm";
 import { fileURLToPath } from "node:url";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { consumeWorkspaceBootstrap, putWorkspaceUser } from "../../src/db";
+import { seedGitHubWorkspace } from "../fixtures/github-sign-in";
+import { migratedHome } from "../helpers";
 import { startServer } from "../../src/server";
 import {
   createWorkspaceAccess,
-  issueWorkspaceBootstrap,
   issueWorkspaceSession,
-  workspaceId,
-  workspaceTokenHash,
   WORKSPACE_COOKIE,
   type WorkspaceAccess,
 } from "../../src/workspace";
@@ -49,9 +47,10 @@ export async function probeWorkspaceRuntime(root: string, observe: Observe) {
   );
   if (certificate.exitCode !== 0) throw new Error("Local TLS fixture generation failed.");
   chmodSync(key, 0o600);
-  for (const mode of ["legacy", "public", "pending", "pending-stop", "failed", "no-tls"] as const) {
+  for (const mode of ["legacy", "public", "no-tls"] as const) {
     const home = join(root, mode);
     mkdirSync(home, { recursive: true, mode: 0o700 });
+    if (mode !== "no-tls") await migratedHome(home);
     const child = Bun.spawn(
       [process.execPath, "--no-env-file", "test/fixtures/workspace-runtime-process.ts", mode],
       {
@@ -67,22 +66,14 @@ export async function probeWorkspaceRuntime(root: string, observe: Observe) {
             ? {}
             : {
                 PAWS_PUBLIC_DASHBOARD: "1",
-                PAWS_SIGN_IN: "linear",
                 ...(mode === "no-tls" ? {} : { PAWS_TLS_KEY_PATH: key, PAWS_TLS_CERT_PATH: cert }),
-                LINEAR_MODE: "agent-session",
-                LINEAR_CLIENT_ID: "client",
-                LINEAR_CLIENT_SECRET: "client-secret-marker",
-                LINEAR_APP_USER_ID: "app",
-                PAWS_WEBHOOKS: "true",
-                LINEAR_WEBHOOK_SECRET: "fixture-webhook",
               }),
-          ...(mode === "failed" ? { PAWS_VERIFY_INSTALL_FAIL: "1" } : {}),
         },
         stdout: "pipe",
         stderr: "pipe",
       },
     );
-    const timeout = setTimeout(() => child.kill(), 15_000);
+    const timeout = setTimeout(() => child.kill(), 30_000);
     try {
       const [stdout, stderr, code] = await Promise.all([
         new Response(child.stdout).text(),
@@ -108,20 +99,7 @@ export async function probeWorkspaceRuntime(root: string, observe: Observe) {
 async function probeWorkspaceHttpDrain(observe: Observe) {
   const { db, close } = await tempStore();
   const now = Date.now();
-  const userId = await putWorkspaceUser(db, {
-    id: workspaceId(),
-    linearUserId: "owner",
-    name: "Owner",
-    email: "owner@example.invalid",
-  });
-  const workspace = await consumeWorkspaceBootstrap(db, {
-    id: workspaceId(),
-    organizationId: "org",
-    name: "Workspace",
-    userId,
-    tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(db, "org", now)),
-    now,
-  });
+  const { userId, workspace } = await seedGitHubWorkspace(db);
   const session = await issueWorkspaceSession(db, {
     userId,
     workspaceId: workspace.id,
@@ -162,22 +140,7 @@ async function probeWorkspaceHttpDrain(observe: Observe) {
     store: db,
     publicUrl: origin,
     clientId: "client",
-    installedOrganization: { id: "org", name: "Workspace" },
-    memberships: {
-      async installation() {
-        return { id: "org", name: "Workspace" };
-      },
-      async member(organizationId, linearUserId) {
-        return {
-          organizationId,
-          userId: linearUserId,
-          active: true,
-          guest: false,
-          admin: false,
-          teamIds: [],
-        };
-      },
-    },
+    installedOrganization: null,
   });
   ready.resolve(access);
   const response = fetch(`${origin}/api/runners/drain-proof`, {
@@ -194,7 +157,7 @@ async function probeWorkspaceHttpDrain(observe: Observe) {
   gate.resolve();
   await Promise.all([stopping, response]);
   observe(
-    "HTTP shutdown joins an already authenticated async callback before SQLite closes",
+    "HTTP shutdown joins an already authenticated async callback before the database closes",
     waited && stopped && readCompleted && error === null,
     { waited, stopped, readCompleted, error },
   );

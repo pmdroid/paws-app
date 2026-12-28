@@ -15,10 +15,7 @@ export type PawsEnv = {
   host: string;
   port: number;
   publicUrl: string | null;
-  linearWebhookSecret: string | null;
   githubAppId: string | null;
-  githubAppInstallationId: string | null;
-  githubAppPrivateKeyPath: string | null;
   githubWebhookSecret: string | null;
 };
 
@@ -29,11 +26,8 @@ export function loadEnv(source: EnvSource = process.env): PawsEnv {
     host: optional(source, "PAWS_HOST") ?? DEFAULT_HOST,
     port: readPort(source["PAWS_PORT"]),
     publicUrl: optional(source, "PAWS_PUBLIC_URL"),
-    linearWebhookSecret: envSetting(source, "linear", "webhookSecret") ?? null,
-    githubAppId: envSetting(source, "github", "appId") ?? null,
-    githubAppInstallationId: optional(source, "GITHUB_APP_INSTALLATION_ID"),
-    githubAppPrivateKeyPath: envSetting(source, "github", "privateKeyPath") ?? null,
-    githubWebhookSecret: envSetting(source, "github", "webhookSecret") ?? null,
+    githubAppId: null,
+    githubWebhookSecret: null,
   };
 }
 

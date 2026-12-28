@@ -60,7 +60,7 @@ export type InstalledPlugins = Readonly<{
   }[];
   issueSources: readonly IssueSource[];
   repositoryTracker?: RepositoryTracker;
-  /* Why: Linear also signs people in, so it is kept apart instead of joining as one more tracker. */
+  /* Why: The host wires the installed tracker through its engine. */
   linear?: IssueSource;
   codeHost?: CodeHostPlugin;
   agentProviders: readonly AgentProvider[];
@@ -96,7 +96,7 @@ export async function startInstalledPlugins(options: {
   codeHost?: boolean;
   /* Why: Says whether this Paws can deliver code with the installed GitHub package. */
   runsCodeHost?: (plugin: object) => boolean;
-  /* Why: Says whether this Paws can sign people in with the installed Linear package. */
+  /* Why: Checks the installed tracker engine before starting it. */
   runsLinear?: (plugin: object) => boolean;
   timeoutMs?: number;
 }): Promise<InstalledPlugins> {

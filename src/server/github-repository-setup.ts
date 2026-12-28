@@ -63,7 +63,6 @@ type Secret = {
 export function createGitHubRepositorySetup(options: {
   store: Db;
   home: string;
-  env: Record<string, string | undefined>;
   origin: string;
   mode?: WorkspaceMode;
   github: GitHubSetupCalls;
@@ -79,7 +78,7 @@ export function createGitHubRepositorySetup(options: {
   const { store } = options;
   const now = options.now ?? Date.now;
   const http = options.fetch ?? fetch;
-  const activation = createWorkspaceGitHubActivation(store, options.home, options.env);
+  const activation = createWorkspaceGitHubActivation(store, options.home);
   const origin = gitHubSetupOrigin(options.origin, options.mode);
   return async (request: Request): Promise<Response | null> => {
     const url = new URL(request.url);

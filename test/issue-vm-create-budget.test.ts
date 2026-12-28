@@ -183,7 +183,7 @@ test("a create that finishes in time enrolls, starts the runner and records it o
     "installStatus",
     "installStatus",
     "stageToken",
-    "joinTailnet",
+    "joinNetwork",
     "enroll",
     "startRunner",
   ]);
@@ -306,7 +306,7 @@ test("time spent installing packages comes out of the runner install budget", as
 
 test("a failed create keeps its failure with secrets redacted", async () => {
   const subject = await world();
-  subject.fake.fail("joinTailnet", "tailscale up refused auth_token=tskey-auth-k1234567890abcdef");
+  subject.fake.fail("joinNetwork", "tailscale up refused auth_token=tskey-auth-k1234567890abcdef");
   await subject.lifecycle().sweep();
   const { state, failure } = await subject.row();
   expect(state).toBe("failed");

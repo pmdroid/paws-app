@@ -35,6 +35,7 @@ function outside() {
       return Response.json({ access_token: "ghu_fixture", scope: "", token_type: "bearer" });
     if (url === "https://api.github.com/user")
       return Response.json({ id: 7, login: "ada", name: "Ada", type: "User" });
+    if (url === "https://api.linear.app/oauth/revoke") return Response.json({});
     if (url === "https://api.linear.app/oauth/token")
       return Response.json({
         access_token: "fake-access",
@@ -59,8 +60,6 @@ const { privateKey } = generateKeyPairSync("rsa", {
 
 async function start(home: string, env: Record<string, string> = {}) {
   const options: StartOptions = { linearPlugin: true };
-  const key = join(home, "app.pem");
-  await Bun.write(key, privateKey, { mode: 0o600 });
   const paws = await startPaws(
     {
       PAWS_HOME: home,
@@ -69,10 +68,6 @@ async function start(home: string, env: Record<string, string> = {}) {
       PAWS_PUBLIC_DASHBOARD: "1",
       PAWS_PUBLIC_TLS: "proxy",
       PAWS_PUBLIC_URL: ORIGIN,
-      GITHUB_APP_ID: "1",
-      GITHUB_APP_PRIVATE_KEY_PATH: key,
-      PAWS_GITHUB_CLIENT_ID: "app-client",
-      PAWS_GITHUB_CLIENT_SECRET: "fixture-secret",
       ...env,
     },
     options,
@@ -98,7 +93,20 @@ async function start(home: string, env: Record<string, string> = {}) {
     json,
     session: (cookie = "") => json("/api/auth/session", cookie),
     async signIn(path = "/auth/github") {
-      const begun = await send(path);
+      const begun = path.startsWith("/setup?")
+        ? await send("/setup", "", {
+            method: "POST",
+            headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              token: new URL(path, ORIGIN).searchParams.get("token")!,
+              appId: "1",
+              clientId: "app-client",
+              clientSecret: "fixture-secret",
+              privateKeyPem: privateKey,
+              webhookSecret: "fixture-webhook",
+            }).toString(),
+          })
+        : await send(path);
       const state = new URL(begun.headers.get("location")!).searchParams.get("state");
       const cookie = begun.headers.getSetCookie()[0]!.split(";")[0]!;
       return cookieOf(await send(`/auth/github/callback?state=${state}&code=fixture`, cookie));
@@ -192,29 +200,15 @@ test("a new Paws opens without Linear, installs it from a file and connects it",
 
   paws = await start(home);
   expect(await paws.trackers(cookie)).toMatchObject([{ state: "connected" }]);
-  expect(await paws.session(await paws.signIn())).toMatchObject({ role: "admin" });
-}, 120_000);
-
-test("giving up on Linear sign-in leaves a new Paws open to GitHub", async () => {
-  outside();
-  const home = tempHome();
-  const linear = { PAWS_SIGN_IN: "linear" };
-  await expect(start(home, linear)).rejects.toThrow('"paws plugin install <file>"');
-  await installFromFile(home);
-  let paws = await start(home, linear);
-  const saved = await paws.send(link(home), "", {
-    method: "POST",
-    headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
-    body: "clientId=client&clientSecret=fake-secret&webhookSecret=fake-webhook",
-  });
-  expect(saved.headers.get("location")).toContain("https://linear.app/oauth/authorize");
-  await paws.stop();
-
-  paws = await start(home, { PAWS_SIGN_IN: "github" });
-  const cookie = await paws.signIn(link(home));
+  for (const path of ["/auth/linear", "/auth/linear/callback", "/auth/linear/install/callback"])
+    expect((await paws.send(path)).status).toBe(404);
+  await paws.tracker(cookie, "disconnect");
+  expect(await paws.trackers(cookie)).toMatchObject([{ state: "disconnected" }]);
   expect(await paws.session(cookie)).toMatchObject({ role: "admin" });
-  await paws.stop();
-  paws = await start(home);
+  const reconnect = new URL((await paws.tracker(cookie, "connect")).redirect);
+  const newState = reconnect.searchParams.get("state");
+  await paws.send(`${callback.pathname}?state=${newState}&code=fixture`, cookie);
+  expect(await paws.trackers(cookie)).toMatchObject([{ state: "connected" }]);
   expect(await paws.session(cookie)).toMatchObject({ role: "admin" });
   expect(await paws.session(await paws.signIn())).toMatchObject({ role: "admin" });
 }, 120_000);

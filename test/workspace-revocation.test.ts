@@ -22,12 +22,7 @@ import {
   WORKSPACE_REVOKED_SIGN_IN,
   type Db,
 } from "../src/db";
-import {
-  createWorkspaceAccess,
-  issueWorkspaceSession,
-  requestWorkspaceSession,
-  WORKSPACE_COOKIE,
-} from "../src/workspace";
+import { issueWorkspaceSession, requestWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { createExecutionControlsFixturePg } from "./local/execution-controls";
 
@@ -462,74 +457,6 @@ test("revoke returns after durable Stop while all interrupts are still pending",
   } finally {
     gate.resolve();
   }
-});
-
-test("a forced attribution refresh corrects an inactive snapshot after joining an earlier read", async () => {
-  await fixtureTest(async (f) => {
-    const gate = Promise.withResolvers<void>();
-    const started = Promise.withResolvers<void>();
-    let reads = 0;
-    let at = Date.now() + 100;
-    let calls = 0;
-    let inFlight = 0;
-    const track = <T>(work: Promise<T>) => {
-      calls++;
-      inFlight++;
-      return work.finally(() => inFlight--);
-    };
-    const store = {
-      ...f.db,
-      run: (body) => track(f.db.run(body)),
-      transaction: (body) => track(f.db.transaction(body)),
-    } as Db;
-    const access = createWorkspaceAccess({
-      store,
-      publicUrl: f.origin,
-      clientId: "client",
-      installedOrganization: { id: "org", name: "Workspace" },
-      now: () => ++at,
-      memberships: {
-        async installation() {
-          return { id: "org", name: "Workspace" };
-        },
-        async member(organizationId, userId) {
-          const n = userId === "member" ? ++reads : 0;
-          if (n === 1) {
-            started.resolve();
-            await gate.promise;
-          }
-          return {
-            organizationId,
-            userId,
-            active: n !== 1,
-            guest: false,
-            admin: false,
-            teamIds: ["team"],
-          };
-        },
-      },
-    });
-    try {
-      const refresh = access.refreshMemberships();
-      await started.promise;
-      const before = calls;
-      const attribution = access.handle(
-        new Request(`${f.origin}/api/workspaces/github-attribution`, {
-          headers: f.headers("member"),
-        }),
-      );
-      for (let idle = 0; idle < 5; idle = calls > before && inFlight === 0 ? idle + 1 : 0)
-        await Bun.sleep(1);
-      gate.resolve();
-      await refresh;
-      await attribution;
-      expect(reads).toBe(2);
-      expect((await workspaceMember(f.db, "workspace", "member"))?.active).toBe(true);
-    } finally {
-      gate.resolve();
-      await access.stop();
-    }
-  });
 });
 
 test("revocation stops explicit owners and delegators without session metadata", async () => {

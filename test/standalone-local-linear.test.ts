@@ -107,13 +107,17 @@ function outside() {
   const answer = async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     if (new URL(url).hostname === "127.0.0.1") return realFetch(input, init);
-    if (url === "https://api.linear.app/oauth/token")
+    if (url === "https://api.linear.app/oauth/token") {
+      const form = new URLSearchParams(String(init?.body));
+      if (form.get("client_id") !== "client" || form.get("client_secret") !== "fake-secret")
+        return Response.json({ error: "invalid_client" }, { status: 401 });
       return Response.json({
         access_token: "fake-access",
         refresh_token: "fake-refresh",
         expires_in: 3600,
         scope: "read write",
       });
+    }
     if (url !== "https://api.linear.app/graphql") return Response.json({}, { status: 503 });
     const { query, variables } = JSON.parse(String(init?.body));
     const data = answers.find(([name]) => query.includes(name))?.[1](variables ?? {});
@@ -134,6 +138,11 @@ async function start(home: string, env: Record<string, string> = {}) {
     },
     /* Why: Linear sends the browser back from its own site, so the owner's cookie doesn't come along. */
     async comeBack(redirect: unknown) {
+      const { searchParams } = new URL(String(redirect));
+      expect(new URL(searchParams.get("redirect_uri")!).pathname).toBe(
+        SOURCES + "/linear/callback",
+      );
+      expect(searchParams.get("client_id")).toBe("client");
       const done = await paws.sentBack(String(redirect));
       return done.headers.get("location");
     },
@@ -148,6 +157,7 @@ async function connectLinear(paws: Paws) {
     "PUT",
   );
   expect(saved.status).toBe(200);
+  expect(JSON.stringify(saved.body)).not.toMatch(/fake-secret|fake-webhook-secret/);
   const { body } = await paws.act(`${SOURCES}/linear/connect`);
   expect(await paws.comeBack(body.redirect)).toContain("connect=connected");
 }
@@ -207,7 +217,7 @@ test("a local Paws connects Linear, and only its linked owner starts work throug
   await connectLinear(paws);
   await paws.stop();
 
-  paws = await start(home);
+  paws = await start(home, { LINEAR_WEBHOOK_SECRET: "ignored-env-secret" });
   expect(paws.session).toMatchObject({ mode: "local", signIn: null });
   const linear = await paws.linear();
   expect(linear).toMatchObject({ state: "connected" });
@@ -220,7 +230,7 @@ test("a local Paws connects Linear, and only its linked owner starts work throug
     (await fetch(`${paws.webhooks}${linear.webhookPath}`, delegation(session, creator, secret)))
       .status;
 
-  expect(await deliver("forged", person.id, "another-secret")).toBe(401);
+  expect(await deliver("forged", person.id, "ignored-env-secret")).toBe(401);
   expect(await outcome(paws.store, "forged")).toBeUndefined();
 
   expect(await deliver("unlinked", person.id)).toBe(200);

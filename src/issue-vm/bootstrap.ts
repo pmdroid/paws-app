@@ -68,7 +68,7 @@ export function createIssueVmBootstrap(
         startInstall: (name, token) => guard(name, () => bootstrap.startInstall(name, token)),
         installStatus: (name, mode) => guard(name, () => bootstrap.installStatus(name, mode)),
         stageToken: (name, token) => guard(name, () => bootstrap.stageToken(name, token)),
-        joinTailnet: (name) => guard(name, () => bootstrap.joinTailnet(name)),
+        joinNetwork: (name) => guard(name, () => bootstrap.joinNetwork(name)),
         enroll: (name) => guard(name, () => bootstrap.enroll(name)),
         resetIdentity: (name) => guard(name, () => bootstrap.resetIdentity(name)),
         startRunner: (name, mode) => guard(name, () => bootstrap.startRunner(name, mode)),

@@ -26,6 +26,7 @@ export type RemoteVmAdapter = {
   bootstrap: Extract<VmRunnerBootstrap, { kind: "remote-exec" }> & {
     start<Runner>(runner: {
       stageToken(): Promise<void>;
+      // Invariant: Published VM packages call this name, so it stays although the network is now any network.
       joinTailnet(): Promise<unknown>;
       enroll(): Promise<Runner>;
       start(): Promise<void>;
@@ -175,7 +176,7 @@ export function createRemoteIssueVms({
         },
         joinTailnet() {
           budget.check("checking the network");
-          return bootstrap.joinTailnet(input.name);
+          return bootstrap.joinNetwork(input.name);
         },
         async enroll() {
           budget.check("enrolling the runner");

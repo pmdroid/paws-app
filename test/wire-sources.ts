@@ -19,7 +19,6 @@ export async function wireSources(db: Db, options: Options) {
     issueSources: [],
     linearWebhooks: false,
     activityDetail,
-    linearClient: async () => ({ clientId: null, clientSecret: null }),
     ...options,
   });
   if (!wiring.issueIntake) throw new Error("Give the wiring a provider or a source.");

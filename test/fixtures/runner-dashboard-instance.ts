@@ -1,16 +1,13 @@
-import "../linear-engine";
 import { asc } from "drizzle-orm";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { putWorkspaceUser, syncWorkspaceMember } from "../../src/db";
 import { startPaws } from "../../src/index";
 import { initializeRunnerCoordinator } from "../../src/runner-coordinator";
 import { createRunnerKey } from "../../src/runner-identity";
 import { issueWorkspaceSession, workspaceId, WORKSPACE_COOKIE } from "../../src/workspace";
-import { addLinearAdministrator, signedInLinearHome } from "./linear-sign-in";
-import "./workspace-runtime-linear";
+import { seedGitHubWorkspace } from "./github-sign-in";
 
 const root = process.env.PAWS_VERIFY_ROOT;
 assert(root);
@@ -56,7 +53,6 @@ const port = await reserve(),
 mkdirSync(join(home, "secrets"), { recursive: true, mode: 0o700 });
 await initializeRunnerCoordinator(join(home, "secrets", "runner-identity"));
 const origin = `https://127.0.0.1:${port}`;
-await signedInLinearHome(home);
 const paws = await startPaws({
   ...process.env,
   PAWS_HOME: home,
@@ -66,33 +62,16 @@ const paws = await startPaws({
   PAWS_PORT: String(port),
   PAWS_PUBLIC_URL: origin,
   PAWS_PUBLIC_DASHBOARD: "1",
-  PAWS_SIGN_IN: "linear",
+  PAWS_SIGN_IN: "github",
   PAWS_TLS_KEY_PATH: keyPath,
   PAWS_TLS_CERT_PATH: certPath,
   PAWS_RUNNER_HOST: "127.0.0.1",
   PAWS_RUNNER_PORT: String(runnerPort),
-  LINEAR_MODE: "agent-session",
-  LINEAR_CLIENT_ID: "client",
-  LINEAR_APP_USER_ID: "app",
   PAWS_WEBHOOKS: "false",
 });
 await paws.ready;
 const now = Date.now();
-const { userId: owner, workspace } = await addLinearAdministrator(paws.store, now);
-const member = await putWorkspaceUser(paws.store, {
-  id: workspaceId(),
-  linearUserId: "member",
-  name: "Member",
-  email: "member@example.invalid",
-});
-await syncWorkspaceMember(paws.store, {
-  workspaceId: workspace.id,
-  userId: member,
-  role: "member",
-  active: true,
-  teamIds: ["team"],
-  now,
-});
+const { userId: owner, workspace, memberId: member } = await seedGitHubWorkspace(paws.store);
 const sessions: Record<string, string> = {};
 for (const [name, userId, authenticatedAt] of [
   ["owner", owner, now],

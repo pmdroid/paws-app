@@ -42,7 +42,7 @@ export async function handleWorkspaceInvites(
   const workspace = await store.run((q) => getWorkspaceSteps(q, principal.workspaceId));
   if (workspace === null) return reply({ error: "Workspace no longer exists." }, 404);
   if (workspace.organizationId !== null)
-    return reply({ error: "This workspace's members come from Linear." }, 409);
+    return reply({ error: "This workspace does not accept GitHub invites." }, 409);
   if (request.method === "GET")
     return reply({ invites: await listWorkspaceInvites(store, principal.workspaceId) });
   if (request.method !== "POST" && request.method !== "PUT")

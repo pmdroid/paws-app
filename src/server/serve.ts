@@ -56,7 +56,7 @@ import type { DoctorCheck } from "../doctor";
 import { recordDuration } from "../metrics";
 import { observeRequest, type RequestMetrics } from "./request-metrics";
 import { COST_BUDGET_PATH, handleCostBudgetRequest, type createCostsHandler } from "../costs";
-import { ALERTS_PATH, readAlerts, type Alert, type DeployLagCheck } from "../alerts";
+import { ALERTS_PATH, readAlerts, type DeployLagCheck } from "../alerts";
 import { ALERT_DESTINATIONS_PATH, handleAlertDestinationsRequest } from "../alert-destinations";
 import type { PublicTls } from "../deployment";
 import {
@@ -124,10 +124,6 @@ import {
   EXPERIMENTAL_SETTINGS_PATH,
   handleRunnerVmKeysSettingsRequest,
   RUNNER_VM_KEYS_SETTINGS_PATH,
-  handleLinearWebhookSecretSettingsRequest,
-  LINEAR_WEBHOOK_SECRET_SETTINGS_PATH,
-  handleLinearClientSettingsRequest,
-  LINEAR_CLIENT_SETTINGS_PATH,
   handleVmProvidersSettingsRequest,
   VM_PROVIDERS_CHECK_PATH,
   VM_PROVIDERS_SETTINGS_PATH,
@@ -188,7 +184,6 @@ import {
   requestWorkspaceSessionSteps,
   validWorkspaceCsrf,
   type WorkspaceAccess,
-  type WorkspaceClient,
   type WorkspacePrincipal,
 } from "../workspace";
 import { createNotebookHttp } from "../notebook";
@@ -236,16 +231,9 @@ import {
   VM_HOSTS_PATH,
 } from "../vm-hosts";
 
-const LINEAR_SETTINGS_PATHS = [
-  LINEAR_CLIENT_SETTINGS_PATH,
-  LINEAR_WEBHOOK_SECRET_SETTINGS_PATH,
-  LINEAR_SESSION_SETTINGS_PATH,
-];
-
 export type ServerOptions = {
   metrics?: RequestMetrics;
   server?: Bun.Server<undefined>;
-  onboarding?: (request: Request, client: WorkspaceClient) => Promise<Response | null>;
   tls?: PublicTls;
   proxy?: boolean;
   /* Invariant: `startPaws` always gives the access or says with `closed` why there is none. Only tests serve without both. */
@@ -278,8 +266,6 @@ export type ServerOptions = {
   vmPluginCatalogue?: VmPluginCatalogue;
   doctor?: (scope?: { workspaceId: string | null }) => Promise<readonly DoctorCheck[]>;
   deployLag?: DeployLagCheck;
-  /* Invariant: What an admin must do before Linear works again. */
-  linearAlerts?: () => Promise<Alert[]>;
   costs?: ReturnType<typeof createCostsHandler>;
   costExportStorage?: CostExportStorage | null;
   costExporter?: Exporter | null;
@@ -337,7 +323,7 @@ export type ServerOptions = {
   linearUsage?: () => Promise<LinearUsage>;
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   riskSettingsChanged?: () => void;
-  webhooks?: boolean;
+  webhooks?: boolean | (() => boolean);
   db?: Db;
   store?: Db;
   healthNow?: () => number;
@@ -436,13 +422,14 @@ export function startServer(options: ServerOptions = {}): TlsServer {
   const linearWebhookSecret =
     typeof linearSecret === "function" ? linearSecret : async () => linearSecret;
   const codeHost = options.codeHost;
-  const webhooks = options.webhooks ?? webhookChecksNeeded();
+  const enabled = options.webhooks ?? webhookChecksNeeded();
+  const webhooks = typeof enabled === "function" ? enabled : () => enabled;
   const db = options.db;
   const store = serverStore(options);
   const health = createHealthReport({
     ...(store ? { store } : {}),
     linearWebhook: async () =>
-      webhooks &&
+      webhooks() &&
       Boolean(
         await linearWebhookSecret().catch((error: unknown) => {
           journalCaught(error, "serve.health.linearWebhookSecret", null);
@@ -450,7 +437,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
         }),
       ),
     githubWebhook: async () =>
-      webhooks &&
+      webhooks() &&
       Boolean(
         await codeHost?.context.shared.secret("webhook-secret").catch((error: unknown) => {
           journalCaught(error, "serve.health.codeHostWebhookSecret", null);
@@ -503,7 +490,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
       const control = workControl();
       mcpEndpoint = createMcpEndpoint({
         store,
-        signInPath: workspaceAccess.signIn === "github" ? "/auth/github" : "/auth/linear",
+        signInPath: "/auth/github",
         ...(control ? { control } : {}),
         origin: () => access.origin,
         reader: createLiveRuntimeReader({
@@ -568,10 +555,8 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           : null) ??
         (await (options.connectedApp ?? routeApp)(request)) ??
         (await routeHootIntegration(request, options.hootIntegration)) ??
-        (await options.onboarding?.(request, { ip })) ??
         route(request, {
           health,
-          linearWebhookSecret,
           ...(codeHost ? { codeHost } : {}),
           eventWebhook: options.eventWebhook,
           ...(options.issueIntake ? { issueIntake: options.issueIntake } : {}),
@@ -605,7 +590,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           costExporter: options.costExporter,
           hootInstalled: options.hootInstalled,
           ...(options.deployLag ? { deployLag: options.deployLag } : {}),
-          linearAlerts: options.linearAlerts,
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
           ...(options.executionControls ? { executionControls: options.executionControls } : {}),
           ...(options.readRepositoryAccess
@@ -742,7 +726,6 @@ type Secrets = {
   vmPluginCatalogue?: ServerOptions["vmPluginCatalogue"];
   doctor?: ServerOptions["doctor"];
   deployLag?: ServerOptions["deployLag"];
-  linearAlerts?: ServerOptions["linearAlerts"];
   costs?: ServerOptions["costs"];
   costExportStorage?: ServerOptions["costExportStorage"];
   costExporter?: ServerOptions["costExporter"];
@@ -757,7 +740,6 @@ type Secrets = {
   sessionMessages?: ServerOptions["sessionMessages"];
   needsInput?: ServerOptions["needsInput"];
   findingIssues?: ServerOptions["findingIssues"];
-  linearWebhookSecret: () => Promise<string | null>;
   codeHost?: ServerCodeHost;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: ServerOptions["issueSources"];
@@ -768,8 +750,8 @@ type Secrets = {
   pluginSetup?: ServerOptions["pluginSetup"];
   riskApproval?: ServerOptions["riskApproval"];
   riskSettingsChanged?: ServerOptions["riskSettingsChanged"];
+  webhooks: () => boolean;
   eventWebhook?: (workspace: string, name: string, request: Request) => Promise<Response>;
-  webhooks: boolean;
   csrfToken: string;
   readLinearArtifact?: ReadLinearArtifact;
   startLinearSession?: StartLinearSession;
@@ -1392,7 +1374,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     const home = secrets.agentSettings?.home;
     const agents = home === undefined ? undefined : resolveAgentProfiles(loadSettings(home));
     return Response.json([
-      ...((await secrets.linearAlerts?.()) ?? []),
       ...(await readAlerts(
         secrets.store,
         Date.now(),
@@ -1411,34 +1392,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       checks: await secrets.doctor({ workspaceId: principal?.workspaceId ?? null }),
     });
   }
-  if (secrets.linearMissing && LINEAR_SETTINGS_PATHS.includes(path))
+  if (secrets.linearMissing && path === LINEAR_SESSION_SETTINGS_PATH)
     return Response.json({ error: "This Paws has no Linear plugin." }, { status: 404 });
-  if (
-    (path === LINEAR_WEBHOOK_SECRET_SETTINGS_PATH || path === LINEAR_CLIENT_SETTINGS_PATH) &&
-    secrets.store
-  ) {
-    const store = secrets.store;
-    const handler =
-      path === LINEAR_CLIENT_SETTINGS_PATH
-        ? handleLinearClientSettingsRequest
-        : handleLinearWebhookSecretSettingsRequest;
-    return (await handler(request, {
-      store,
-      home: loadRuntime(secrets.statusEnv ?? process.env).env.home,
-      csrfToken,
-      env: secrets.statusEnv ?? process.env,
-      ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
   if (path === RUNNER_VM_KEYS_SETTINGS_PATH && secrets.store) {
     const store = secrets.store;
     return (await handleRunnerVmKeysSettingsRequest(request, {
@@ -1771,7 +1726,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === "/webhooks" || path.startsWith("/webhooks/")) {
     const answered = await answerWebhook(request, path, secrets);
     if (answered !== null) return answered;
-    if (!secrets.webhooks) return new Response("not found", { status: 404 });
+    if (!secrets.webhooks()) return new Response("not found", { status: 404 });
     if (request.method === "POST" && path === "/webhooks/linear" && secrets.linearPath) {
       try {
         return await secrets.linearPath.route(request);

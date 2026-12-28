@@ -3,9 +3,9 @@ import { afterEach } from "bun:test";
 import { createHash } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { copyLinearStateToPluginSteps, type Db } from "../src/db";
+import { type Db } from "../src/db";
 import { startPaws, type PawsProcess, type StartOptions } from "../src/index";
-import { linearSignInSecrets, saveLinearSignInSteps } from "../src/linear";
+import { githubSignIn } from "./github-sign-in";
 import { createAdminLink, issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
 import { migratedHome, withHomeStore } from "./helpers";
 import { packagedPlugin, storePlugin } from "./packaged-plugin";
@@ -18,71 +18,19 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-export const TOKEN = {
-  accessToken: "fake-access",
-  refreshToken: "fake-refresh",
-  scope: "read,write",
-  actor: "app",
-} as const;
-const PEOPLE = [
-  ["ada", "admin"],
-  ["cy", "member"],
-] as const;
-
-/* Why: A Paws that already signs in with Linear: an admin, a member and the session of each. */
-export async function linearInstallation(
-  options: {
-    change?: (db: Db) => Promise<unknown>;
-    expiresAtMs?: number;
-    /* Why: Edits the built code of the installed package. Null installs none. */
-    linear?: ((code: string) => string) | null;
-  } = {},
-) {
+export async function linearInstallation(linear: ((code: string) => string) | null) {
   const home = await migratedHome();
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
-  const now = Date.now();
   const cookies = await withHomeStore(home, async (db) => {
-    await db.transaction(function* (q) {
-      const { workspace, workspaceUser, workspaceMember } = q.t;
-      yield* q.exec(
-        q.orm
-          .insert(workspace)
-          .values({ id: "ws", linearOrganizationId: "org", name: "Org", createdAt: 1 }),
-      );
-      for (const [id, role] of PEOPLE) {
-        const email = `${id}@example.com`;
-        yield* q.exec(
-          q.orm.insert(workspaceUser).values({ id, linearUserId: `linear-${id}`, name: id, email }),
-        );
-        const member = { workspaceId: "ws", userId: id, role, source: "manual" as const };
-        yield* q.exec(
-          q.orm.insert(workspaceMember).values({ ...member, active: 1, checkedAt: now }),
-        );
-      }
-      const installId = yield* copyLinearStateToPluginSteps(q, "ws", 1);
-      yield* saveLinearSignInSteps(q, {
-        installId: installId!,
-        token: { ...TOKEN, expiresAtMs: options.expiresAtMs ?? 0 },
-        installation: { organizationId: "org", organizationName: "Org", appUserId: "app" },
-        secrets: linearSignInSecrets(join(home, "secrets")),
-        now: 1,
-      });
-    });
-    if (options.linear !== null) await installLinear(db, options.linear);
-    await options.change?.(db);
-    const session = async (userId: string) => {
-      const { token } = await issueWorkspaceSession(db, { workspaceId: "ws", userId, now });
+    const { principal, member } = await githubSignIn(db, home);
+    if (linear !== null) await installLinear(db, linear);
+    const session = async ({ workspaceId, userId }: typeof principal) => {
+      const { token } = await issueWorkspaceSession(db, { workspaceId, userId, now: Date.now() });
       return `${WORKSPACE_COOKIE}=${token}`;
     };
-    return { ada: await session("ada"), cy: await session("cy") };
+    return { admin: await session(principal), member: await session(member) };
   });
   return { home, cookies };
-}
-
-export function linearAnswers(status: number, body: unknown = {}) {
-  globalThis.fetch = Object.assign(async () => Response.json(body, { status }), {
-    preconnect: () => undefined,
-  });
 }
 
 export async function installLinear(db: Db, change = (code: string) => code) {

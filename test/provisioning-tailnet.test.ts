@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { constants, generateKeyPairSync, privateDecrypt } from "node:crypto";
 import {
   BOOTSTRAP_AUTHKEY_FILE,
-  BOOTSTRAP_TAILNET_KEY,
+  BOOTSTRAP_NETWORK_KEY,
   BootstrapError,
   createRunnerBootstrap,
   type RunnerBootstrapOptions,
@@ -20,7 +20,7 @@ const PUBLIC_PEM = KEY.publicKey.export({ type: "spki", format: "pem" }).toStrin
 
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const JOIN = new RegExp(
-  `^printf '%s' '([A-Za-z0-9+/=]+)' \\| sudo bash -c 'set -o pipefail; umask 077; rm -f ${escape(BOOTSTRAP_AUTHKEY_FILE)}\\.part && base64 -d \\| openssl pkeyutl -decrypt -inkey ${escape(BOOTSTRAP_TAILNET_KEY)} `,
+  `^printf '%s' '([A-Za-z0-9+/=]+)' \\| sudo bash -c 'set -o pipefail; umask 077; rm -f ${escape(BOOTSTRAP_AUTHKEY_FILE)}\\.part && base64 -d \\| openssl pkeyutl -decrypt -inkey ${escape(BOOTSTRAP_NETWORK_KEY)} `,
 );
 
 type Vm = {
@@ -72,8 +72,8 @@ function simulate(state: Partial<Vm> = {}): { exe: FakeExeDev; vm: Vm } {
       stderr: `${"tailscaled[812]: wgengine: router: ".repeat(30)}\n${STOPPED}\n`,
     };
   });
-  exe.scriptExec(VM, new RegExp(`${escape(BOOTSTRAP_TAILNET_KEY)} -pubout$`), (command) => {
-    if (command.includes(`rm -f ${BOOTSTRAP_TAILNET_KEY} ${BOOTSTRAP_AUTHKEY_FILE}`))
+  exe.scriptExec(VM, new RegExp(`${escape(BOOTSTRAP_NETWORK_KEY)} -pubout$`), (command) => {
+    if (command.includes(`rm -f ${BOOTSTRAP_NETWORK_KEY} ${BOOTSTRAP_AUTHKEY_FILE}`))
       vm.authFile = false;
     return { stdout: PUBLIC_PEM };
   });
@@ -154,17 +154,17 @@ test("preview VMs join with the chosen tag, including when Paws has a public URL
   const config = options(exe);
   config.controlPlaneUrl = "https://paws.example.test";
   config.previewTag = async (vm) => (vm === VM ? "tag:paws-vm" : null);
-  expect(await createRunnerBootstrap(config).joinTailnet(VM)).toBe("joined");
+  expect(await createRunnerBootstrap(config).joinNetwork(VM)).toBe("joined");
   expect(commands(exe).some((line) => line.includes("--advertise-tags=tag:paws-vm"))).toBe(true);
   const missing = options(exe, () => null);
   missing.previewTag = config.previewTag;
-  expect((await bootstrapError(createRunnerBootstrap(missing).joinTailnet(VM))).message).toContain(
+  expect((await bootstrapError(createRunnerBootstrap(missing).joinNetwork(VM))).message).toContain(
     "preauthorized",
   );
 });
 test("a fresh VM installs the pinned Tailscale, sets up systemd-resolved, joins, then checks it reaches Paws", async () => {
   const { exe, vm } = simulate();
-  expect(await createRunnerBootstrap(options(exe)).joinTailnet(VM)).toBe("joined");
+  expect(await createRunnerBootstrap(options(exe)).joinNetwork(VM)).toBe("joined");
   const sent = commands(exe);
   expect(sent).toHaveLength(8);
   expect(sent[0]).toContain("tailscale version");
@@ -209,7 +209,7 @@ test("a boat VM keeps its own systemd-resolved: the join skips the exe.dev resol
   const { exe, vm } = simulate();
   const boat = options(exe);
   const bootstrap = createRunnerBootstrap({ ...boat, provider: { ...boat.provider, id: "boat" } });
-  expect(await bootstrap.joinTailnet(VM)).toBe("joined");
+  expect(await bootstrap.joinNetwork(VM)).toBe("joined");
   const sent = commands(exe);
   expect(sent).toHaveLength(7);
   expect(sent.some((command) => command.includes("169.254.169.254"))).toBe(false);
@@ -219,7 +219,7 @@ test("a boat VM keeps its own systemd-resolved: the join skips the exe.dev resol
 
 test("a VM that cannot resolve probe.localhost fails the tailnet step with the check's output", async () => {
   const { exe } = simulate({ resolveExit: 3 });
-  const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinTailnet(VM));
+  const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinNetwork(VM));
   expect(error.step).toBe("network");
   expect(error.message).toBe(
     "ada-paws: network: the VM cannot resolve *.localhost names (exit 3): probe.localhost resolved to nothing, not loopback",
@@ -228,7 +228,7 @@ test("a VM that cannot resolve probe.localhost fails the tailnet step with the c
 
 test("the auth key crosses no command line, only its ciphertext for the VM's key", async () => {
   const { exe, vm } = simulate();
-  await createRunnerBootstrap(options(exe)).joinTailnet(VM);
+  await createRunnerBootstrap(options(exe)).joinNetwork(VM);
   const sent = commands(exe);
   expect(sent.filter((command) => command.includes(AUTHKEY))).toEqual([]);
   expect(sent.filter((command) => command.includes("tskey-"))).toEqual([]);
@@ -239,12 +239,12 @@ test("the auth key crosses no command line, only its ciphertext for the VM's key
 
 test("the auth key file is removed after the join, whether it succeeded or failed", async () => {
   const ok = simulate();
-  await createRunnerBootstrap(options(ok.exe)).joinTailnet(VM);
+  await createRunnerBootstrap(options(ok.exe)).joinNetwork(VM);
   expect(ok.vm.joins).toHaveLength(1);
   expect(ok.vm.authFile).toBe(false);
 
   const failed = simulate({ upExit: 1 });
-  const error = await bootstrapError(createRunnerBootstrap(options(failed.exe)).joinTailnet(VM));
+  const error = await bootstrapError(createRunnerBootstrap(options(failed.exe)).joinNetwork(VM));
   expect(failed.vm.joins).toHaveLength(1);
   expect(failed.vm.authFile).toBe(false);
   expect(error.step).toBe("network");
@@ -259,7 +259,7 @@ test("an expired or revoked auth key fails the tailnet step with how to replace 
     upExit: 1,
     upOutput: `backend error: invalid key: API key does not exist ${AUTHKEY}\n`,
   });
-  const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinTailnet(VM));
+  const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinNetwork(VM));
   expect(error.step).toBe("network");
   expect(error.message).toBe(
     "ada-paws: network credential rejected. Replace it on Workspace › Plugins.",
@@ -273,7 +273,7 @@ test("a key that is not pre-approved fails the tailnet step with how to approve 
     upOutput:
       "To approve your machine, visit (as admin):\n\n\thttps://login.tailscale.com/admin\n\nbackend error: Machine is not yet approved by tailnet admin\n",
   });
-  const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinTailnet(VM));
+  const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinNetwork(VM));
   expect(error.step).toBe("network");
   expect(error.message).toBe("ada-paws: the VM is waiting for network approval.");
   expect(error.join).toBe("unapproved");
@@ -282,7 +282,7 @@ test("a key that is not pre-approved fails the tailnet step with how to approve 
 test("Direct only checks reach and names and never invokes a network client", async () => {
   const { exe } = simulate();
   const { network: _, ...direct } = options(exe);
-  expect(await createRunnerBootstrap(direct).joinTailnet(VM)).toBe("skipped");
+  expect(await createRunnerBootstrap(direct).joinNetwork(VM)).toBe("skipped");
   expect(commands(exe)).toHaveLength(2);
   expect(commands(exe)[0]).toContain("/health");
   expect(commands(exe)[1]).toContain("probe.localhost");
@@ -297,16 +297,16 @@ test("a plugin cannot inline the credential in its command", async () => {
       { name: "unsafe", timeoutMs: 100, command: "unsafe " + AUTHKEY, usesSecret: true },
     ],
   };
-  const error = await bootstrapError(createRunnerBootstrap(config).joinTailnet(VM));
+  const error = await bootstrapError(createRunnerBootstrap(config).joinNetwork(VM));
   expect(error.message).toContain("Refusing");
   expect(JSON.stringify(exe.calls) + error.message).not.toContain(AUTHKEY);
 });
 test("a re-run on a joined VM only checks that it still reaches Paws", async () => {
   const { exe, vm } = simulate();
   const bootstrap = createRunnerBootstrap(options(exe));
-  expect(await bootstrap.joinTailnet(VM)).toBe("joined");
+  expect(await bootstrap.joinNetwork(VM)).toBe("joined");
   const before = commands(exe).length;
-  expect(await bootstrap.joinTailnet(VM)).toBe("member");
+  expect(await bootstrap.joinNetwork(VM)).toBe("member");
   const again = commands(exe).slice(before);
   expect(again).toHaveLength(4);
   expect(again[0]).toContain("tailscale version");
@@ -318,7 +318,7 @@ test("a re-run on a joined VM only checks that it still reaches Paws", async () 
 
 test("a pinned Tailscale with a stopped daemon starts tailscaled, then joins, without reinstalling", async () => {
   const { exe, vm } = simulate({ version: PINNED_TAILSCALE.amd64.version, backend: "NeedsLogin" });
-  expect(await createRunnerBootstrap(options(exe)).joinTailnet(VM)).toBe("joined");
+  expect(await createRunnerBootstrap(options(exe)).joinNetwork(VM)).toBe("joined");
   const sent = commands(exe);
   expect(sent.filter((command) => command.includes("pkgs.tailscale.com"))).toEqual([]);
   expect(sent).toHaveLength(7);
@@ -337,7 +337,7 @@ test("a pinned Tailscale with a stopped daemon starts tailscaled, then joins, wi
 
 test("a daemon that comes back logged in after a reboot is a member and gets no join", async () => {
   const { exe, vm } = simulate({ version: PINNED_TAILSCALE.amd64.version, backend: "Running" });
-  expect(await createRunnerBootstrap(options(exe)).joinTailnet(VM)).toBe("member");
+  expect(await createRunnerBootstrap(options(exe)).joinNetwork(VM)).toBe("member");
   expect(vm.starts).toBe(1);
   expect(vm.joins).toEqual([]);
   expect(commands(exe).at(-2)).toContain("/health'");
@@ -345,7 +345,7 @@ test("a daemon that comes back logged in after a reboot is a member and gets no 
 
 test("a tailscaled that never answers fails clearly and the auth key is never staged", async () => {
   const { exe, vm } = simulate({ version: PINNED_TAILSCALE.amd64.version, startable: false });
-  const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinTailnet(VM));
+  const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinNetwork(VM));
   expect(error.step).toBe("network");
   const prefix = "ada-paws: network: tailscaled-start failed (exit 4): ";
   expect(error.message.startsWith(prefix)).toBe(true);
@@ -355,14 +355,14 @@ test("a tailscaled that never answers fails clearly and the auth key is never st
   expect(error.message).not.toContain(AUTHKEY);
   const sent = commands(exe);
   expect(sent).toHaveLength(3);
-  expect(sent.filter((command) => command.includes(BOOTSTRAP_TAILNET_KEY))).toEqual([]);
+  expect(sent.filter((command) => command.includes(BOOTSTRAP_NETWORK_KEY))).toEqual([]);
   expect(vm.joins).toEqual([]);
   expect(vm.authFile).toBe(false);
 });
 
 test("a VM that cannot reach Paws after the join is a clear tailnet failure", async () => {
   const { exe } = simulate({ reachExit: 2 });
-  const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinTailnet(VM));
+  const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinNetwork(VM));
   expect(error.step).toBe("network");
   expect(error.message).toBe(
     "ada-paws: network: the VM cannot reach this Paws at https://agentbox.wg.internal:8787 (exit 2): cannot resolve agentbox.wg.internal",
@@ -373,7 +373,7 @@ test("an auth key that is not a Tailscale key is refused before staging", async 
   for (const key of ["not-a-key", `${AUTHKEY}'; reboot`, `${AUTHKEY}\n`]) {
     const { exe } = simulate();
     const error = await bootstrapError(
-      createRunnerBootstrap(options(exe, () => key)).joinTailnet(VM),
+      createRunnerBootstrap(options(exe, () => key)).joinNetwork(VM),
     );
     expect(error.step).toBe("network");
     expect(error.message).toContain("network credential");
@@ -385,7 +385,7 @@ test("an auth key that is not a Tailscale key is refused before staging", async 
 test("a private Paws CA is trusted by the reach check rather than skipped", async () => {
   const { exe } = simulate();
   const ca = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----";
-  await createRunnerBootstrap({ ...options(exe), serverCa: ca }).joinTailnet(VM);
+  await createRunnerBootstrap({ ...options(exe), serverCa: ca }).joinNetwork(VM);
   const reach = commands(exe).find((command) => command.includes("/health'"))!;
   expect(reach).toContain('--cacert "$ca"');
   expect(reach).not.toContain("--insecure");
@@ -412,10 +412,10 @@ test("with a key source that mints, the join asks for a key for this VM only whe
     backend: "Running",
     daemon: true,
   });
-  expect(await createRunnerBootstrap(minting(member.exe)).joinTailnet(VM)).toBe("member");
+  expect(await createRunnerBootstrap(minting(member.exe)).joinNetwork(VM)).toBe("member");
   expect(asked).toEqual([]);
   const fresh = simulate();
-  expect(await createRunnerBootstrap(minting(fresh.exe)).joinTailnet(VM)).toBe("joined");
+  expect(await createRunnerBootstrap(minting(fresh.exe)).joinNetwork(VM)).toBe("joined");
   expect(asked).toEqual([VM]);
   expect(decrypt(commands(fresh.exe).find((command) => JOIN.test(command))!)).toBe(AUTHKEY);
 });
@@ -427,7 +427,7 @@ test("a key source that is not configured skips joining and still checks reach",
     ...given,
     network: { ...given.network!, configured: async () => false, credential: async () => AUTHKEY },
   });
-  expect(await bootstrap.joinTailnet(VM)).toBe("skipped");
+  expect(await bootstrap.joinNetwork(VM)).toBe("skipped");
   expect(commands(exe)).toHaveLength(2);
 });
 
@@ -446,7 +446,7 @@ test("a refusal from the key source fails the tailnet step with its message and 
       credential: () => Promise.reject(refusal),
     },
   });
-  const error = await bootstrapError(bootstrap.joinTailnet(VM));
+  const error = await bootstrapError(bootstrap.joinNetwork(VM));
   expect(error.message).toBe("Could not obtain a network credential.");
   expect(error.join).toBe("rejected");
 });

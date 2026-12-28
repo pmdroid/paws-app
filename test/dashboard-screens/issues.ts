@@ -312,7 +312,7 @@ export default [
     widths: [1440, 1024, 390],
     act: async (page) => {
       for (const id of ["ENG-107", "ENG-106"])
-        await page.locator(`input[data-issue-pick="${id}"]`).check();
+        await page.getByRole("checkbox", { name: `Select ${id}`, exact: true }).check();
     },
   },
   { name: "issues-empty", path: "/issues", api: issuesApi([]) },

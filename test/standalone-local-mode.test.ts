@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { saveGitHubAppFields } from "../src/config";
 import { writeSecretFile } from "../src/credentials";
-import type { Db } from "../src/db";
+import { claimStandaloneWorkspace, type Db } from "../src/db";
 import { startPaws } from "../src/index";
 import {
   decideWorkspaceMode,
   issueWorkspaceSession,
+  issueWorkspaceBootstrap,
+  workspaceTokenHash,
   LOCAL_WORKSPACE_COOKIE,
   startLocalWorkspaceAccess,
   WORKSPACE_COOKIE,
@@ -161,11 +164,11 @@ describe("the mode at start", () => {
     expect(await count(db, "workspace_user")).toBe(0);
   });
 
-  test("a saved credential refuses local and is named, and nothing is stored", async () => {
+  test("a saved sign-in is named and prevents local startup before anything is stored", async () => {
     const db = await store();
-    expect(await decide(db, { credential: async () => "github-app.json" })).toEqual({
+    expect(await decide(db, { credential: async () => "linear-oauth.json" })).toEqual({
       refused: "already_connected",
-      message: expect.stringContaining("github-app.json"),
+      message: expect.stringContaining("linear-oauth.json"),
     } as never);
     expect(await modes(db)).toEqual([]);
     expect(await owners(db)).toEqual([]);
@@ -216,6 +219,37 @@ describe("the mode at start", () => {
 });
 
 describe.skipIf(!process.env.PAWS_TEST_DATABASE_URL)("on a Postgres server", () => {
+  test("two setup callbacks can create only one GitHub workspace and admin", async () => {
+    const server = await serverPostgres(process.env.PAWS_TEST_DATABASE_URL!);
+    closers.push(server.close);
+    const other = secondConnection(server.url);
+    closers.push(other.close);
+    const now = Date.now();
+    const tokens = await Promise.all(
+      [1, 2].map(() => issueWorkspaceBootstrap(server.store, null, now)),
+    );
+    const claims = await Promise.allSettled(
+      [server.store, other.db].map((db, index) =>
+        claimStandaloneWorkspace(db, {
+          tokenHash: workspaceTokenHash(tokens[index]!),
+          workspaceId: "workspace-" + index,
+          newUserId: "admin-" + index,
+          name: "Paws",
+          github: {
+            id: index + 1,
+            login: "user-" + index,
+            name: "Admin",
+            email: "admin" + index + "@example.invalid",
+          },
+          now,
+        }),
+      ),
+    );
+    expect(claims.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(await count(server.store, "workspace")).toBe(1);
+    expect(await owners(server.store)).toHaveLength(1);
+  });
+
   test("two processes starting at once end with one mode and one owner", async () => {
     const server = await serverPostgres(process.env.PAWS_TEST_DATABASE_URL!);
     closers.push(server.close);
@@ -312,6 +346,31 @@ describe("a local Paws", () => {
     expect(await answer!.json()).toMatchObject({ mode: "local", role: "admin" });
   });
 
+  test("a local Paws ignores retired App variables and reopens with saved GitHub settings", async () => {
+    const home = await migratedHome();
+    const env = {
+      ...localEnv(home),
+      LINEAR_CLIENT_ID: "client",
+      LINEAR_CLIENT_SECRET: "fixture-secret",
+      PAWS_GITHUB_CLIENT_ID: "client",
+      GITHUB_WEBHOOK_SECRET: "ignored-secret",
+    };
+    const first = await startPaws(env);
+    try {
+      expect(first.env.githubWebhookSecret).toBeNull();
+      await saveGitHubAppFields(home, { webhookSecret: "saved-secret" });
+    } finally {
+      await first.stop();
+    }
+    const reopened = await startPaws(env);
+    try {
+      expect(reopened.env.githubWebhookSecret).toBe("saved-secret");
+      expect(await modes(reopened.store)).toEqual([{ mode: "local" }]);
+    } finally {
+      await reopened.stop();
+    }
+  }, 60_000);
+
   test("invites nobody and has no sign-in pages", async () => {
     const paws = await started(localEnv(await migratedHome()));
     const { request } = await openLocalPaws(paws.server);
@@ -345,14 +404,6 @@ describe("a start that is refused", () => {
     writeSecretFile(join(secrets, "linear-oauth.json"), "{}");
     expect(await startError(localEnv(home))).toContain("linear-oauth.json is saved from one");
     await withHomeStore(home, async (db) => expect(await modes(db)).toEqual([]));
-  }, 60_000);
-
-  test("a GitHub App or an issue source's client opens as local, because neither is a sign-in", async () => {
-    const env = localEnv(await migratedHome());
-    const linear = { LINEAR_CLIENT_ID: "client", LINEAR_CLIENT_SECRET: "fixture-secret" };
-    const github = { PAWS_GITHUB_CLIENT_ID: "client", GITHUB_WEBHOOK_SECRET: "fixture-secret" };
-    expect(await startError({ ...env, ...linear })).toBe("started");
-    expect(await startError({ ...env, ...github })).toBe("started");
   }, 60_000);
 
   test("a webhook port without the local setting is refused", async () => {

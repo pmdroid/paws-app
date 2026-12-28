@@ -1,6 +1,6 @@
 # Paws agent guide
 
-Paws runs as a single Bun process by default. Web and worker processes can share a Postgres server. It takes work started from the dashboard's New work form (`POST /api/work`) and, when Linear is connected, delegated Linear issues. It places that work on a paired remote runner, verifies with Closeout, asks questions in the item's Paws session and, for Linear issues, through Linear elicitations, and opens or merges pull requests with a GitHub App token. People sign in with GitHub ([Set up Paws with no issue source](docs/setup-without-an-issue-source.md)), or with Linear when `PAWS_SIGN_IN=linear` or when they already did. `PAWS_SIGN_IN=local` opens a new Paws for one owner on this computer, without sign-in.
+Paws runs as a single Bun process by default. Web and worker processes can share a Postgres server. It takes work started from the dashboard's New work form (`POST /api/work`) and, when Linear is connected, delegated Linear issues. It places that work on a paired remote runner, verifies with Closeout, asks questions in the item's Paws session and, for Linear issues, through Linear elicitations, and opens or merges pull requests with a GitHub App token. People sign in with GitHub ([Set up Paws with no issue source](docs/setup-without-an-issue-source.md)). Members link their Linear accounts to delegate issues. `PAWS_SIGN_IN=local` opens a new Paws for one owner on this computer, without sign-in.
 
 The product is Paws. Do not rename it, and do not describe it as a factory.
 
@@ -42,8 +42,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `packages/plugin-*`              | The plugins: agents, issue trackers, VMs, exporters and Hoot          |
 | `packages/plugin-github`         | GitHub App API, repository access, pull requests, checks and merging  |
 | `packages/plugin-tailscale`      | Tailscale setup, keys, joining, previews and device cleanup           |
-| `packages/plugin-linear`         | Linear API, tracker, sessions, sign-in and the issue plugin           |
-| `src/onboarding-start.ts`        | Onboarding startup                                                    |
+| `packages/plugin-linear`         | Linear API, tracker, sessions, account links and issue plugin         |
 | `src/account-management`         | Dashboard agent accounts, runner bindings and eligibility preview     |
 | `src/acp`                        | ACP agents, permissions, worktrees, checkpoints and tool servers      |
 | `src/alert-destinations`         | Where alerts of a workspace go: chat and email settings and sending   |
@@ -89,7 +88,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/live-preview`               | Runner live preview: start, owner check, network exposure and stop    |
 | `src/metrics`                    | Metrics recorder, per-minute rollups, flush job and series reads      |
 | `src/merge`                      | Merge lane: `mergeable(S)`, squash at head S, rebase returns, CI      |
-| `src/onboarding`                 | Onboarding routes and reconnection                                    |
+| `src/onboarding`                 | GitHub setup links                                                    |
 | `src/probe-collector`            | Helper rule suggestions and code task creation                        |
 | `src/plugin-packages`            | Plugin package format: build, check and load a package from outside   |
 | `src/plugin-settings`            | Saved plugin settings: rows, revisions and the move from old places   |

@@ -1021,7 +1021,8 @@ export function* queuedModelWaitsSteps(q: Q) {
           inArray(job.status, ["pending", "running"]),
           isNotNull(jsonField(job.payload, "capacityWait", "modelProbe")),
         ),
-      ),
+      )
+      .orderBy(workItem.createdAt, job.id),
   );
 }
 

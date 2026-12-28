@@ -1,3 +1,4 @@
+import { GITHUB_APP_RECORD } from "./names";
 import { journalCaught } from "../journal";
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import {
@@ -129,6 +130,7 @@ export function readSecretFile(path: string, migrate = true): string | null {
   if (!existsSync(path)) return null;
   const text = readFileSync(path, "utf8");
   if (!text.startsWith(PREFIX)) {
+    if (basename(path) === GITHUB_APP_RECORD) return null;
     if (migrate) writeSecretFile(path, text);
     return text;
   }

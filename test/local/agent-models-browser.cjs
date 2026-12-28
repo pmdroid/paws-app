@@ -1,3 +1,4 @@
+const signInRoute = require("./github-sign-in.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -80,24 +81,13 @@ let browser;
           body: JSON.stringify({ catalogs }),
         });
       }
-      if (url.pathname !== "/auth/linear") return route.continue();
-      const response = await route.fetch({ maxRedirects: 0 });
-      const provider = new URL(response.headers().location);
-      const callback = new URL(provider.searchParams.get("redirect_uri"));
-      callback.searchParams.set("state", provider.searchParams.get("state"));
-      callback.searchParams.set("code", "owner");
-      return route.fulfill({
-        response,
-        headers: { ...response.headers(), location: callback.href },
-      });
+      return url.pathname === "/auth/github" ? signInRoute(route, "owner") : route.continue();
     });
     const page = await context.newPage();
     page.on("pageerror", (error) => errors.push(String(error)));
     await page.clock.install();
     await page.goto(fixture.origin + "/dashboard/");
-    await page.getByText("Set up your first workspace", { exact: true }).click();
-    await page.locator("input[name=bootstrap]").fill(fixture.bootstrap);
-    await page.getByRole("button", { name: "Connect workspace" }).click();
+    await page.getByRole("link", { name: "Sign in with GitHub" }).click();
     await page.getByRole("navigation", { name: "Main navigation" }).waitFor();
     await page.goto(fixture.origin + "/dashboard/workspace/agents");
     await page.getByRole("button", { name: "Save settings", exact: true }).waitFor();

@@ -7,7 +7,6 @@ import {
 } from "../src/linear";
 import { join } from "node:path";
 import { linearFromSource } from "./linear-engine";
-import { linearAnswers, linearInstallation, openInstallation } from "./linear-installation";
 import { packagedPlugin } from "./packaged-plugin";
 
 afterAll(() => useLinearEngine(linearFromSource));
@@ -29,18 +28,6 @@ test("Paws knows the errors of the installed package, and refuses one made for a
   const partial = { ...engine, createLinearSource: undefined };
   expect(linearEngineOf({ ...plugin, engine: partial })).toBeNull();
   expect(linearEngineOf({ ...plugin, engineVersion: 2 })).toBeNull();
-});
-
-test("Paws signs people in with the code of the installed package", async () => {
-  const own = "https://linear.example/oauth/authorize";
-  const linear = (code: string) => code.replaceAll("https://linear.app/oauth/authorize", own);
-  const { home, cookies } = await linearInstallation({ linear });
-  linearAnswers(400, { error: "invalid_grant" });
-  const paws = await openInstallation(home);
-  expect(await paws.session(cookies.ada)).toMatchObject({ userId: "ada" });
-  expect(await paws.session(cookies.cy)).toMatchObject({ userId: "cy" });
-  const signIn = await paws.get("/auth/linear", cookies.ada);
-  expect(signIn.headers.get("location")).toContain(own);
 });
 
 test("Paws ships no Linear client, sign-in or tracker of its own", async () => {

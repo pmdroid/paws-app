@@ -1,3 +1,4 @@
+const signInRoute = require("./github-sign-in.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -26,27 +27,16 @@ async function openSettings(page) {
       if (url.origin === "https://github.com" && url.pathname === "/login/oauth/authorize") {
         const callback = new URL(url.searchParams.get("redirect_uri"));
         callback.searchParams.set("state", url.searchParams.get("state"));
-        callback.searchParams.set("code", "synthetic-human-code");
+        callback.searchParams.set("code", "owner");
         return route.fulfill({ status: 302, headers: { location: callback.href } });
       }
       if (url.origin !== fixture.origin) return route.abort();
-      if (url.pathname !== "/auth/linear") return route.continue();
-      const response = await route.fetch({ maxRedirects: 0 });
-      const provider = new URL(response.headers().location);
-      const callback = new URL(provider.searchParams.get("redirect_uri"));
-      callback.searchParams.set("state", provider.searchParams.get("state"));
-      callback.searchParams.set("code", "owner");
-      return route.fulfill({
-        response,
-        headers: { ...response.headers(), location: callback.href },
-      });
+      return url.pathname === "/auth/github" ? signInRoute(route, "owner") : route.continue();
     });
     const page = await context.newPage();
     await page.goto(`${fixture.origin}/dashboard/`);
-    await page.locator("summary").filter({ hasText: "Set up your first workspace" }).click();
-    await page.locator("input[name=bootstrap]").fill(fixture.bootstrap);
-    await page.getByRole("button", { name: "Connect workspace" }).click();
-    await page.getByRole("button", { name: "Sign out" }).waitFor();
+    await page.getByRole("link", { name: "Sign in with GitHub" }).click();
+    await page.getByRole("navigation", { name: "Main navigation" }).waitFor();
     await openSettings(page);
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 1000 });
@@ -56,10 +46,10 @@ async function openSettings(page) {
       await section.getByRole("checkbox").check();
       await section.getByRole("button", { name: "Link GitHub identity" }).click();
       await page.waitForURL((url) => url.pathname === "/dashboard" && !url.search);
-      await page.getByRole("button", { name: "Sign out" }).waitFor();
+      await page.getByRole("navigation", { name: "Main navigation" }).waitFor();
       await openSettings(page);
       await page.locator("#workspace-github-attribution summary").click();
-      await page.getByText("Public attribution is enabled for @fixture-human.").waitFor();
+      await page.getByText("Public attribution is enabled for @owner.").waitFor();
       await page.locator("#workspace-github-integration summary").click();
       await page.getByRole("button", { name: "Connect or reconnect GitHub App" }).waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

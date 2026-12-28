@@ -52,8 +52,15 @@ function outside() {
   const answer = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
     if (url.hostname === "127.0.0.1") return realFetch(input, init);
-    if (url.href === "https://github.com/login/oauth/access_token")
+    if (url.href === "https://github.com/login/oauth/access_token") {
+      const form = new URLSearchParams(String(init?.body));
+      if (
+        form.get("redirect_uri")?.endsWith("/auth/github-attribution/callback") &&
+        form.get("client_secret") !== "edited-secret"
+      )
+        return Response.json({ error: "invalid_client" }, { status: 401 });
       return Response.json({ access_token: "ghu_fixture", scope: "", token_type: "bearer" });
+    }
     if (url.origin !== "https://api.github.com") return Response.json({}, { status: 503 });
     const path = url.pathname;
     if (path === "/user") return Response.json(OWNER);
@@ -152,7 +159,26 @@ async function connectGitHub(paws: Paws) {
     privateKeyPem: key,
     webhookSecret: SECRET,
   };
+  expect((await paws.act(APP, { ...app, clientId: "other" })).status).toBe(400);
+  expect((await paws.read(APP)).body).toMatchObject({ configured: false });
   expect(await paws.act(APP, app)).toMatchObject({ status: 200, body: { configured: true } });
+  const edit = { appId: app.appId, clientId: app.clientId };
+  expect((await paws.act(APP, { ...edit, webhookSecret: "different" })).status).toBe(409);
+  expect((await paws.act(APP, { ...edit, clientId: "other" })).status).toBe(409);
+  const saved = await paws.act(APP, { ...edit, clientSecret: "edited-secret" });
+  expect(saved.body).toEqual({ configured: true });
+  expect(saved.cookies).toEqual([]);
+  const status = (await paws.read(APP)).body;
+  expect(status).toMatchObject({
+    ...edit,
+    configured: true,
+    needsPrivateKey: false,
+    needsWebhookSecret: false,
+  });
+  expect(JSON.stringify(status)).not.toMatch(
+    /fake-secret|edited-secret|fake-webhook-secret|PRIVATE KEY/,
+  );
+  expect((await paws.request("/auth/github", { redirect: "manual" })).status).toBe(404);
   const { body } = await paws.act(SETUP);
   expect(await paws.comeBack(body.authorizationUrl)).toEqual({
     status: 303,

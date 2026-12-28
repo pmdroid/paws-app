@@ -4,7 +4,7 @@ import { pawsPaths } from "../config";
 import { openSecret, sealSecret } from "../credentials";
 import {
   auditWorkspaceAccess,
-  releaseTailnetIssueVmHoldsSteps,
+  releaseNetworkIssueVmHoldsSteps,
   deleteVmProviderCheckSteps,
   PluginSwitch,
   workspacePluginSwitchesSteps,
@@ -402,7 +402,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     if (id.startsWith("network:"))
       await store.run(function* (q) {
         yield* deleteVmProviderCheckSteps(q, id);
-        if (secret) yield* releaseTailnetIssueVmHoldsSteps(q);
+        if (secret) yield* releaseNetworkIssueVmHoldsSteps(q);
       });
     await audit((secret ? "Saved" : "Removed") + " credential for " + id + " " + slot);
     return json({ saved: true });
