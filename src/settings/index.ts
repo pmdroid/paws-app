@@ -6,7 +6,12 @@ export {
   bindingName,
   type PluginAdministration,
 } from "./plugin-administration";
-export { PLUGIN_ACTIONS_PATH, PLUGIN_VALUES_PATH, pluginButtonsOf } from "./plugin-parts";
+export {
+  PLUGIN_ACTIONS_PATH,
+  PLUGIN_VALUES_PATH,
+  pluginButtonsOf,
+  type PluginCaller,
+} from "./plugin-parts";
 export { BRIEF_SETTINGS_PATH, handleBriefSettingsRequest } from "./brief";
 export type { BriefSettingsOptions } from "./brief";
 export type { QueueSettingsOptions } from "./handler";

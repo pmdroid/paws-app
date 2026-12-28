@@ -237,7 +237,7 @@ export default () => ({ costs: { extension: "csv", export() {} }, definition: { 
     const write = (folder: string, name: string, rest: string, kind = "issue-provider") =>
       writeFileSync(
         join(folder, "src/index.ts"),
-        `export default () => ({ definition: { kind: "${kind}", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: []${kind === "issue-provider" ? ", configSchema: true" : ""} }${rest} });`,
+        `export default () => ({ definition: { kind: "${kind}", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: [] }${rest} });`,
       );
     const reserved = sample();
     write(

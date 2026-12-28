@@ -108,7 +108,7 @@ export type PluginSettingsDeclaration = Readonly<{
   secrets?: readonly PluginSecretSlot[];
   // Why: Order, labels, help and scope for the settings page. The schema's own title and description are used without it.
   fields?: readonly PluginSettingsField[];
-  // Invariant: A plugin with buttons has the function `runAction`.
+  // Invariant: A plugin with buttons has the function `runAction`. Paws answers a tracker's "connect", "check", "disconnect", "link" and "unlink" itself.
   actions?: readonly PluginAction[];
   // Invariant: Fills these fields of the workspace's form. Nothing is saved until Save.
   presets?: readonly Readonly<{
@@ -138,7 +138,7 @@ export type PluginDefinition = Readonly<{
       label: string;
       member?: boolean;
     }>;
-  // Why: Not settings. An issue source describes its connection here, and a check what the Closeout policy passes to it. Other kinds can't use it.
+  // Why: Not settings. A check describes here what the Closeout policy passes to it. Other kinds can't use it.
   configSchema?: boolean | Readonly<Record<string, JsonValue>>;
 }>;
 

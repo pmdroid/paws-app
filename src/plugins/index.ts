@@ -21,9 +21,10 @@ export {
   settingNames,
   settingScope,
   settingsPart,
+  TRACKER_BUTTONS,
   vmKeyOf,
 } from "./settings";
-export { vmSettingsOf, vmSettingValues } from "./vm-settings";
+export { vmSettingsOf, vmSettingValues, wrongSetting } from "./vm-settings";
 export { isPluginSettingsError } from "./settings-schema";
 export { validSettings } from "./settings-check";
 
@@ -159,7 +160,7 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
         return compiled;
       };
       validate = compile(schema);
-      // Why: Beside its settings, an issue source describes its connection and a check its input. Paws would stop later on a broken one.
+      // Why: Beside its settings, a check describes its input. Paws would stop later on a broken one.
       validateInput = definition.settings ? compile(definition.configSchema ?? schema) : validate;
     } catch (error) {
       throw new Error(`Plugin "${name}" has an invalid config schema.`, { cause: error });

@@ -1284,35 +1284,35 @@ async function verifyGitHubAppSettings(admin: Page, width: number) {
 }
 
 async function verifyTrackerSettings(admin: Page, width: number) {
-  const section = admin.locator("[data-issue-source]");
-  const form = section.getByRole("form");
-  const id = form.locator('input[name="clientId"]');
-  const client = form.locator('input[name="clientSecret"]');
-  const webhook = form.locator('input[name="webhookSecret"]');
+  await admin.locator("[data-issue-source]").getByRole("link").click();
+  await admin.waitForURL(/\/workspace\/plugins\/issue-provider\//);
+  const page = admin.locator("#plugin-page");
+  const id = page.getByLabel("OAuth client ID");
   const clientId = `fixture-app-${width}`;
-  const clientSecret = `fixture-client-secret-${width}`;
-  const signingSecret = `fixture-signing-secret-${width}`;
   await id.fill(clientId);
-  await expect(client).toHaveAttribute("type", "password");
-  await expect(webhook).toHaveAttribute("type", "password");
-  await client.fill(clientSecret);
-  await webhook.fill(signingSecret);
   const [saved] = await Promise.all([
-    admin.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith("/settings")),
-    form.getByRole("button", { name: "Save settings" }).click(),
+    admin.waitForResponse((r) => r.request().method() === "PUT"),
+    page.getByRole("button", { name: "Save settings" }).click(),
   ]);
   expect(saved.ok()).toBe(true);
-  const response = await saved.text();
-  expect(response).not.toContain(clientSecret);
-  expect(response).not.toContain(signingSecret);
-  await expect(section.locator("[data-source-notice]")).toContainText("Saved");
+  for (const label of ["OAuth client secret", "Webhook signing secret"]) {
+    const field = page.getByLabel(label, { exact: true });
+    const secret = `fixture-secret-${width}`;
+    await expect(field).toHaveAttribute("type", "password");
+    await expect(field).toBeEnabled();
+    await field.fill(secret);
+    const [bound] = await Promise.all([
+      admin.waitForResponse((r) => r.request().method() === "POST"),
+      field.press("Enter"),
+    ]);
+    expect(bound.ok()).toBe(true);
+    expect(await bound.text()).not.toContain(secret);
+    await expect(field).toHaveValue("");
+  }
   await admin.reload();
   await expect(id).toHaveValue(clientId);
-  for (const field of [client, webhook]) {
-    await expect(field).toHaveValue("");
-    await expect(field).toHaveAttribute("placeholder", "Saved");
-  }
-  await section.screenshot({ path: join(out, `tracker-settings-${width}.png`) });
+  await page.screenshot({ path: join(out, `tracker-settings-${width}.png`) });
+  await admin.goBack();
 }
 
 async function verifyIntegrations(admin: Page, width: number) {

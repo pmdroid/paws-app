@@ -25,12 +25,6 @@ export const fakeIssueProviderDefinition = definePlugin({
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "1",
   needs: [],
-  configSchema: {
-    type: "object",
-    properties: { webhookSecret: { type: "string", minLength: 1 } },
-    required: ["webhookSecret"],
-    additionalProperties: false,
-  },
 });
 
 export const FAKE_SIGNATURE_HEADER = "x-fake-signature";

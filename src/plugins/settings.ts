@@ -13,16 +13,23 @@ type OldFields = Readonly<{
   vm?: Readonly<{ settings?: unknown; secret?: unknown }>;
 }>;
 
-/* Why: A plugin built for an older Paws would otherwise start without the settings it declares. An issue source describes its connection in `configSchema`, and a check what the Closeout policy passes to it. */
+/* Why: Paws keeps a tracker's connection and account links, so it answers these buttons of a tracker itself. */
+export const TRACKER_BUTTONS: readonly string[] = [
+  "connect",
+  "check",
+  "disconnect",
+  "link",
+  "unlink",
+];
+
+/* Why: A plugin built for an older Paws would otherwise start without the settings it declares. Only a check still uses `configSchema`, for what the Closeout policy passes to it. */
 export function oldSettingsField(definition: PluginDefinition): string | null {
   const { configuration, vm } = definition as OldFields;
   if (configuration !== undefined) return "configuration";
   if (vm?.settings !== undefined) return "vm.settings";
   if (vm?.secret !== undefined) return "vm.secret";
   const { kind, configSchema } = definition;
-  return configSchema !== undefined && kind !== "issue-provider" && kind !== "stage"
-    ? "configSchema"
-    : null;
+  return configSchema !== undefined && kind !== "stage" ? "configSchema" : null;
 }
 
 export function vmKeyOf({ settings }: PluginDefinition): PluginSecretSlot | null {

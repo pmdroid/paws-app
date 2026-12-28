@@ -26,7 +26,7 @@ export const USER_SETTINGS_PAGES = [
     name: "Connections",
     description: "Your own accounts in other services, and the clients you let into Paws.",
 
-    sections: ["Tracker accounts", "Linear updates", "GitHub credit", "MCP connections"],
+    sections: ["Linear updates", "GitHub credit", "MCP connections"],
   },
 ] as const;
 
@@ -167,7 +167,7 @@ export const WORKSPACE_PAGES = [
     name: "Integrations",
     description: "Connections to trackers and GitHub.",
 
-    sections: ["Linear", "Linear updates", "GitHub", "GitHub App"],
+    sections: ["Trackers", "Linear updates", "GitHub", "GitHub App"],
   },
   {
     id: "webhooks",

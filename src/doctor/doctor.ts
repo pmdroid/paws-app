@@ -70,6 +70,8 @@ const FIX = {
 
 const LOCAL_WITHOUT_WEBHOOK =
   "no signed GitHub webhook has arrived; without webhooks no work starts from GitHub issues, and comments on pull requests don't reach the agent (docs/standalone.md)";
+const TRACKER_NOT_CONNECTED =
+  "not connected; connect it on its page in Workspace › Plugins if you use it";
 const SOURCE_NOT_CONNECTED = "not connected; connect it in Workspace › Integrations if you use it";
 
 export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): DoctorCheck[] {
@@ -95,7 +97,7 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
     checks.push(check("config", false, facts.configError, FIX.config));
   if (facts.local)
     checks.push(localWorkspaceCheck(facts), {
-      ...note("linear", SOURCE_NOT_CONNECTED),
+      ...note("linear", TRACKER_NOT_CONNECTED),
       owned: true,
     });
   else checks.push(workspaceCheck(facts));

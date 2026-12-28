@@ -1,6 +1,9 @@
 import type { Page } from "@playwright/test";
 import { boatVmDefinition } from "../../packages/plugin-boat/src/plugin";
 import { hetznerVmDefinition } from "../../packages/plugin-hetzner/src/plugin";
+import { jiraIssueSourceDefinition } from "../../packages/plugin-jira/src/plugin";
+import { linearSourceDefinition } from "../../packages/plugin-linear/src/linear/source";
+import { settingsPart, type PluginDefinition } from "../../src/plugins";
 import { pluginEntry, SCREEN_NOW, statusApi, type Screen } from "./screen";
 import { boat, hetzner, providers, rejected } from "./workspace-runner-vms";
 
@@ -122,6 +125,65 @@ const hetznerEntry = pluginEntry(
   { id: "hetzner", label: "Hetzner Cloud", settings: hetznerVmDefinition.settings! },
   { secrets: hetznerVmDefinition.settings!.secrets },
 );
+/* Why: Draws a tracker's own page and its member's part under Connections from what its plugin declares. */
+function trackerEntry(
+  { name, settings }: PluginDefinition,
+  label: string,
+  own: {
+    workspace: Record<string, unknown>;
+    saved: readonly string[];
+    facts: { name: string; text: string }[];
+    webhook: string;
+    connected: boolean;
+    linked: boolean;
+  },
+) {
+  const { actions = [], secrets = [], copy = [], links = [] } = settings!;
+  const buttons = (member: boolean, connected: boolean) =>
+    actions.filter(
+      ({ scope, when }) =>
+        (scope === "member") === member && when !== (connected ? "disconnected" : "connected"),
+    );
+  const addresses = {
+    "webhook-url": own.webhook,
+    "callback-url": `https://paws.example.com/api/settings/issue-sources/${name}/callback`,
+  };
+  return pluginEntry(
+    { id: name, label, settings: settingsPart(settings!, "workspace") },
+    {
+      id: `issue-provider:${name}`,
+      workspace: own.workspace,
+      status: { connected: own.connected, facts: own.facts },
+      bindings: secrets.map((slot) => ({ ...slot, version: own.saved.includes(slot.id) ? 1 : 0 })),
+      actions: buttons(false, own.connected),
+      links,
+      copy: copy.map((entry) => ({ ...entry, value: addresses[entry.id] })),
+      member: {
+        ...settingsPart(settings!, "member"),
+        revision: 0,
+        values: {},
+        status: { connected: own.linked, facts: [] },
+        actions: buttons(true, own.linked),
+      },
+    },
+  );
+}
+export const linearEntry = trackerEntry(linearSourceDefinition, "Linear", {
+  workspace: { clientId: "paws-example", webhooks: true },
+  saved: ["clientSecret", "webhookSecret"],
+  facts: [{ name: "Account", text: "Acme" }],
+  webhook: "https://paws.example.com/webhooks/issues/linear",
+  connected: true,
+  linked: true,
+});
+export const jiraEntry = trackerEntry(jiraIssueSourceDefinition, "Jira", {
+  workspace: { site: "acme", email: "paws@example.com", startLabel: "paws", projects: "PLT, PRD" },
+  saved: ["apiToken"],
+  facts: [{ name: "Problem", text: "Jira could not connect: Jira refused the API token." }],
+  webhook: "https://paws.example.com/webhooks/issues/jira",
+  connected: false,
+  linked: false,
+});
 const FOLDER = {
   schemaVersion: 1,
   scope: "workspace",
@@ -188,6 +250,8 @@ const list = {
     }),
     boatEntry,
     hetznerEntry,
+    linearEntry,
+    jiraEntry,
     ...listed,
   ],
 };
@@ -225,9 +289,17 @@ const member = {
   [LIST]: {
     ...list,
     admin: false,
-    entries: list.entries.map((plugin) => ({ ...plugin, canEdit: false, reason: undefined })),
+    entries: list.entries.map((plugin) => ({
+      ...plugin,
+      canEdit: false,
+      reason: undefined,
+      status: undefined,
+      copy: [],
+      actions: [],
+    })),
   },
 };
+const trackerPageOf = (name: string) => `${path}/issue-provider/${name}`;
 const pageOf = (name: string) => `${path}/vm-provider/${name}`;
 
 const manage = async (page: Page) => {
@@ -406,5 +478,25 @@ export default [
     widths: [1440, 390],
     ready: "#plugin-page [aria-label=Location]",
     api,
+  },
+  {
+    name: "workspace-plugin-linear",
+    path: trackerPageOf("linear"),
+    widths: [1440, 390],
+    ready: "#plugin-page [aria-label='OAuth client ID']",
+    api,
+  },
+  {
+    name: "workspace-plugin-jira",
+    path: trackerPageOf("jira"),
+    widths: [1440, 390],
+    ready: "#plugin-page [aria-label='Jira site']",
+    api,
+  },
+  {
+    name: "workspace-plugin-linear-member",
+    path: trackerPageOf("linear"),
+    ready: "[data-plugin-value=clientId]",
+    api: member,
   },
 ] satisfies Screen[];

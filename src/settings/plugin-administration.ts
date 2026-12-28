@@ -85,6 +85,8 @@ export type PluginAdministration = PluginButtons & {
   };
   // Why: The Prerequisites page keeps check results for a while; a save makes them old.
   saved?: (pluginId: string) => void;
+  // Why: A connected tracker uses new settings and secrets at once.
+  changed?: (workspaceId: string, pluginId: string) => Promise<void>;
   checks?: ReadonlyMap<
     string,
     (
@@ -255,6 +257,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       workspaceId,
       userId,
       admin,
+      origin: options.trustedOrigin ?? new URL(request.url).origin,
       off: switches.entries.flatMap(({ id, enabled }) => (enabled ? [] : [id])),
       definition: (id) => definitions.get(id),
       slots: slotsOf,
@@ -453,6 +456,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         await plugins.checks?.get(id)?.(workspaceId, AbortSignal.timeout(20000), new Map());
       if (id.startsWith("network:")) await store.run((q) => deleteVmProviderCheckSteps(q, id));
       plugins.saved?.(id);
+      await plugins.changed?.(workspaceId, id);
       await audit("Updated settings of " + id);
       return json({ saved: true, revision });
     }
@@ -502,6 +506,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         yield* deleteVmProviderCheckSteps(q, id);
         if (secret) yield* releaseNetworkIssueVmHoldsSteps(q);
       });
+    await plugins.changed?.(workspaceId, id);
     await audit((secret ? "Saved" : "Removed") + " credential for " + id + " " + slot);
     return json({ saved: true });
   } catch (error) {

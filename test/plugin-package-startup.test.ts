@@ -55,8 +55,7 @@ function folder(path: string) {
 }
 
 const NAME = "@acme/paws-tracker";
-const connectedApp = (code: string) =>
-  code.replace("issue-provider", "connected-app").replace(/configSchema: .*,/, "");
+const connectedApp = (code: string) => code.replace("issue-provider", "connected-app");
 
 const tracker = (version: string, before = "", id = "acme-tracker") => `
   ${before}
@@ -66,7 +65,6 @@ const tracker = (version: string, before = "", id = "acme-tracker") => `
     definition: {
       kind: "issue-provider", name: "${id}", apiVersion: 1,
       implementationVersion: "${version}", needs: [],
-      configSchema: { type: "object", additionalProperties: false },
     },
   });`;
 
@@ -75,7 +73,7 @@ const checkPlugin = (id: string, change = "", needs: string[] = []) => `
     phase: "verify", run: async () => ({ kind: "pass", evidence: [] }),
     definition: {
       kind: "stage", name: "${id}", apiVersion: 1, implementationVersion: "1.0.0",
-      needs: ${JSON.stringify(needs)}, configSchema: { type: "object" },
+      needs: ${JSON.stringify(needs)},
     }, ${change}
   });`;
 
@@ -91,6 +89,7 @@ async function store(
     needs?: string[];
     label?: string;
     settings?: unknown;
+    hosts?: string[];
   } = {},
   installedAt = NOW,
   stored = code,
@@ -466,6 +465,7 @@ test("Paws starts with an installed sample tracker, and without it when plugins 
       package: "@acme/paws-sample-tracker",
       version: "1.2.0",
       id: "sample-tracker",
+      hosts: ["issues.example.test"],
     }),
   );
   const env = localEnv(home);

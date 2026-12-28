@@ -19,6 +19,7 @@ import {
 } from "../src/db";
 import { createEvidenceStore } from "../src/evidence";
 import { createLinearSource } from "../packages/plugin-linear/src/linear";
+import { trackerAdministration } from "./trackers";
 import { wireSourceHost } from "./wire-sources";
 
 import { handleQuestionAnswer, type QuestionAnswer } from "../src/questions";
@@ -182,6 +183,8 @@ export async function startDashboardFixture(
         publicUrl: origin,
       })
     : undefined;
+  const plugins =
+    options.plugins?.(db, home) ?? (tracker && trackerAdministration(db, tracker.host));
   const server = startServer({
     issueSources: tracker?.host,
     port,
@@ -212,11 +215,11 @@ export async function startDashboardFixture(
         sessionIds,
         submit: async (input) => (answers.push(input), "answered"),
       }),
-    ...(options.agentSettings || options.readRepositoryConfig
+    ...(options.agentSettings || options.readRepositoryConfig || plugins
       ? {
           agentSettings: {
             home,
-            plugins: options.plugins?.(db, home),
+            plugins,
             readRepositoryConfig: options.readRepositoryConfig,
           },
         }

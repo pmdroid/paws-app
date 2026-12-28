@@ -1,10 +1,15 @@
 import { localSession, statusApi, type Screen } from "./screen";
+import { jiraEntry, linearEntry } from "./workspace-plugins";
 
 const api = {
   ...statusApi(),
   "/api/settings/issue-sources/identities": {
-    sources: [{ source: "linear", label: "Linear", linked: true }],
+    sources: [
+      { source: "linear", label: "Linear", linked: true },
+      { source: "jira", label: "Jira", linked: false },
+    ],
   },
+  "/api/settings/plugins": { admin: true, entries: [linearEntry, jiraEntry] },
   "/api/workspaces/github-attribution": { configured: false, identity: null },
   "/api/settings/linear-session": {
     detail: null,
@@ -97,8 +102,9 @@ export default [
     api: {
       ...local,
       "/api/settings/issue-sources/identities": {
-        sources: [{ source: "linear", label: "Linear", linked: false }],
+        sources: [{ source: "jira", label: "Jira", linked: false }],
       },
+      "/api/settings/plugins": { admin: true, entries: [jiraEntry] },
       "/api/workspaces/github-attribution": { configured: true, identity: null, version: 0 },
     },
   },

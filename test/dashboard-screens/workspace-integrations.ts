@@ -7,48 +7,7 @@ const jira = {
   label: "Jira",
   state: "connected",
   account: { id: "acme", name: "acme.atlassian.net" },
-  connectedAt: now - 86_400_000,
   problem: null,
-  webhookPath: "/webhooks/sources/jira",
-  webhookUrl: "https://paws.example.com/webhooks/sources/jira",
-  settings: {
-    schema: {
-      type: "object",
-      required: ["site", "email", "apiToken", "startLabel"],
-      properties: {
-        site: {
-          type: "string",
-          title: "Jira site",
-          description: "Your Jira Cloud site, such as acme or acme.atlassian.net.",
-        },
-        email: {
-          type: "string",
-          title: "Account email",
-          description: "The email of the Jira account Paws acts as.",
-        },
-        apiToken: {
-          type: "string",
-          title: "API token",
-          description: "An API token of that account, made at id.atlassian.com.",
-          writeOnly: true,
-        },
-        startLabel: {
-          type: "string",
-          title: "Start label",
-          description: "Adding this label to an issue asks Paws to start work on it.",
-        },
-        projects: {
-          type: "string",
-          title: "Projects",
-          description:
-            "Project keys to take work from, separated by commas. Empty takes every project.",
-        },
-      },
-    },
-    values: { site: "acme", email: "paws@example.com", startLabel: "paws", projects: "PLT, PRD" },
-    secretsSet: ["apiToken"],
-    problem: null,
-  },
 };
 
 const api = {
@@ -112,23 +71,7 @@ const local = {
         label: "Linear",
         state: "connected",
         account: { id: "acme", name: "Acme" },
-        connectedAt: now - 86_400_000,
         problem: null,
-        webhookPath: "/webhooks/issues/linear",
-        webhookUrl: "https://agentbox.example.test/webhooks/issues/linear",
-        settings: {
-          schema: {
-            type: "object",
-            properties: {
-              clientId: { type: "string", title: "OAuth client ID" },
-              clientSecret: { type: "string", title: "OAuth client secret", writeOnly: true },
-              webhookSecret: { type: "string", title: "Webhook signing secret", writeOnly: true },
-            },
-          },
-          values: { clientId: "paws-example" },
-          secretsSet: ["clientSecret", "webhookSecret"],
-          problem: null,
-        },
       },
     ],
   },

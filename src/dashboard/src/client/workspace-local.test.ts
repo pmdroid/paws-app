@@ -116,23 +116,6 @@ test("a local owner saves the GitHub App in Integrations without signing in to P
   }
 });
 
-test("the owner of a local Paws links their account in a connected issue source", async () => {
-  const sent: [string, string | null][] = [];
-  globalThis.fetch = (async (input: string, init?: RequestInit) => {
-    if (init?.method === "POST") sent.push([input, new Headers(init.headers).get("x-paws-csrf")]);
-    if (!input.startsWith("/api/settings/issue-sources")) return localSessionResponse("csrf-local");
-    if (init?.method === "POST") return Response.json({ error: "Try again." }, { status: 503 });
-    return Response.json({ sources: [{ source: "tracker", label: "Tracker", linked: false }] });
-  }) as unknown as typeof fetch;
-  expect(await initializeWorkspaceAccess(() => "connections")).toBe(true);
-  const button = () =>
-    document.querySelector<HTMLButtonElement>('#connections-settings [data-tracker="tracker"]');
-  await waitFor(() => button() !== null);
-  button()!.click();
-  await waitFor(() => sent.length > 0);
-  expect(sent).toEqual([["/api/settings/issue-sources/tracker/link", "csrf-local"]]);
-});
-
 function answerHosted(role: "admin" | "member") {
   const sent: [string, string][] = [];
   const updates = { detail: null, workspaceDefault: "standard", mirrorQuestions: true };
@@ -168,7 +151,6 @@ for (const role of ["admin", "member"] as const)
     expect(await initializeWorkspaceAccess(() => "connections")).toBe(true);
     await waitFor(() => document.querySelector("#linear-updates-default") !== null);
     expect(sections("#connections-settings")).toEqual([
-      "Tracker accounts",
       "Linear updates",
       "GitHub credit",
       "MCP connections",
@@ -176,7 +158,7 @@ for (const role of ["admin", "member"] as const)
     expect(document.querySelector("#linear-updates-workspace")).toBeNull();
     expect(document.querySelector<HTMLElement>("#account-settings")!.hidden).toBe(true);
     expect(sections("#account-settings")).toEqual(
-      expect.not.arrayContaining(["Tracker accounts", "GitHub credit", "MCP connections"]),
+      expect.not.arrayContaining(["GitHub credit", "MCP connections"]),
     );
     showWorkspaceSettingsPage("integrations");
     expect(document.querySelector<HTMLElement>("#connections-settings")!.hidden).toBe(true);

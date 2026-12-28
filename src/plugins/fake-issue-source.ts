@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
@@ -7,6 +8,7 @@ import {
   type IssueSourceAccount,
   type IssueSourceContext,
 } from "./api";
+import { pluginSettings } from "./settings-schema";
 import { createFakeIssueProvider, type FakeIssueProvider } from "./fake-issue-provider";
 
 export const fakeIssueSourceDefinition = definePlugin({
@@ -15,15 +17,26 @@ export const fakeIssueSourceDefinition = definePlugin({
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "1",
   needs: [],
-  configSchema: {
-    type: "object",
-    properties: {
-      site: { type: "string", minLength: 1 },
-      apiToken: { type: "string", minLength: 1, writeOnly: true },
-    },
-    required: ["site"],
-    additionalProperties: false,
-  },
+  hosts: ["issues.example.test"],
+  settings: pluginSettings({
+    schemaVersion: 1,
+    scope: "workspace",
+    values: z.strictObject({ site: z.string().min(1).meta({ title: "Site" }) }),
+    secrets: z.strictObject({
+      apiToken: z.string().meta({ title: "API token", credentialKind: "fake-token" }),
+    }),
+    actions: [
+      { id: "connect", label: "Connect", kind: "connect", when: "disconnected" },
+      { id: "check", label: "Check", kind: "check", when: "connected" },
+      { id: "disconnect", label: "Disconnect", kind: "run", when: "connected" },
+      { id: "link", label: "Link", kind: "connect", scope: "member", when: "disconnected" },
+      { id: "unlink", label: "Unlink", kind: "run", scope: "member", when: "connected" },
+    ],
+    copy: [
+      { id: "callback-url", label: "Callback URL" },
+      { id: "webhook-url", label: "Webhook URL" },
+    ],
+  }),
 });
 
 export type FakeIssueSourceGrant = {

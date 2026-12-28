@@ -30,6 +30,7 @@ import {
   startAgain,
   watchForRestart,
 } from "./restart";
+import { trackerButtons } from "./issue-sources";
 import { shutdownPaws, stopPawsComponents } from "./shutdown";
 import { journalCaught } from "./journal";
 import { workScheduleJobHandler } from "./work-start";
@@ -1873,6 +1874,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const forWorkspace = (id: string, stopped: readonly PluginInstallation[] = []) =>
     pluginSettings(store, async () => id, {
       installations: [...vmPlugins.installations, ...stopped],
+      saving: issueSources.savingSteps,
     });
   const githubIssues =
     (githubSignIn || local) && codeHostEngine && issueTracker
@@ -2416,6 +2418,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             : {}),
           checks: new Map([...extensions.checks, ...(options?.pluginChecks ?? [])]),
           saved: () => doctorCache.forget(),
+          changed: issueSources.settingsChanged,
           actions: pluginButtonsOf([
             ...(installedPlugins.extensions ?? []),
             ...(installedPlugins.networks ?? []),
@@ -2424,9 +2427,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ...installedVms,
             ...installedAgents(),
             issueTracker,
+            ...trackerButtons(issueSources),
           ]),
-          addresses: async (workspaceId, id) => {
+          addresses: async (workspaceId, id, dashboard) => {
             const [kind, name] = id.split(":");
+            if (kind === "issue-provider")
+              return issueSources.addresses(workspaceId, name!, dashboard);
             const origin = localWebhooks?.url ?? runtime.publicUrl;
             return kind === "event-source" && origin && webhookReceivers.webhooks()
               ? { "webhook-url": new URL(`/webhooks/events/${workspaceId}/${name}`, origin).href }

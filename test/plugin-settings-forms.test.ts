@@ -21,7 +21,7 @@ async function definitionOf(id: string): Promise<PluginDefinition> {
   return (await module.default(host)).definition;
 }
 
-function accepts(id: string, { settings, configSchema }: PluginDefinition) {
+function accepts(id: string, { settings, hosts, configSchema }: PluginDefinition) {
   const [kind, name] = id.replace(/ .*/, "").split(":") as [PluginDefinition["kind"], string];
   const definition = definePlugin({
     kind,
@@ -29,6 +29,7 @@ function accepts(id: string, { settings, configSchema }: PluginDefinition) {
     apiVersion: PLUGIN_API_VERSION,
     implementationVersion: "1.0.0",
     needs: [],
+    ...(hosts ? { hosts } : {}),
     ...(settings ? { settings } : { configSchema }),
     ...(kind === "vm-provider" ? { vm: { label: name } } : {}),
   } as PluginDefinition);
@@ -48,6 +49,7 @@ const project = (more: object) => ({
   ...sentry,
   projects: { "web app": { repository: "acme/web", ...more } },
 });
+const jira = { site: "acme", email: "paws@example.test", startLabel: "paws" };
 const hetzner = { location: "fsn1", serverType: "cpx31" };
 const tools = Array.from({ length: 7 }, (_, at) => `tool-${at}`);
 const paths = (count: number) => Array.from({ length: count }, (_, at) => `/page-${at}`);
@@ -131,6 +133,32 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { startLabel: "a".repeat(51) },
       { startLabel: 1 },
       { label: "go" },
+    ],
+  },
+  "issue-provider:jira": {
+    accepted: [
+      jira,
+      { ...jira, site: "https://acme.atlassian.net/", projects: "PAS, OPS", statusDone: "Done" },
+      { ...jira, projects: "", statusStarted: "", signInClientId: "" },
+    ],
+    refused: [
+      {},
+      { ...jira, site: "https://jira.example.test" },
+      { ...jira, email: "paws" },
+      { ...jira, startLabel: "two words" },
+      { ...jira, startLabel: "" },
+      { ...jira, projects: "PAS;OPS" },
+      { ...jira, apiToken: "x" },
+    ],
+  },
+  "issue-provider:linear": {
+    accepted: [{}, { clientId: "" }, { clientId: "client", webhooks: true, team: "ENG" }],
+    refused: [
+      { clientId: "two words" },
+      { webhooks: "yes" },
+      { team: 1 },
+      { clientSecret: "x" },
+      { webhookSecret: "x" },
     ],
   },
   "vm-provider:hetzner": {

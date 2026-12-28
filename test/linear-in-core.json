@@ -51,7 +51,7 @@
   "src/dashboard/src/client/render.ts": 34,
   "src/dashboard/src/client/results.ts": 4,
   "src/dashboard/src/client/session-start.ts": 14,
-  "src/dashboard/src/client/settings-pages.ts": 12,
+  "src/dashboard/src/client/settings-pages.ts": 10,
   "src/dashboard/src/client/setup-checklist.ts": 6,
   "src/dashboard/src/client/shell.tsx": 2,
   "src/dashboard/src/client/shortcuts.ts": 1,

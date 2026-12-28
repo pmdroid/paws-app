@@ -69,11 +69,10 @@ test("a plugin that declares settings in an old field is refused", () => {
       ).toThrow(
         `Plugin "sample" declares its settings in "${field}", which this Paws doesn't read. Declare them in "settings" and build the plugin again.`,
       );
-  // Why: These two kinds use `configSchema` for something else than their settings.
-  for (const kind of ["issue-provider", "stage"] as const)
-    expect(() =>
-      createPluginRegistry([{ definition: { ...base, kind, configSchema: schema } }]),
-    ).not.toThrow();
+  // Why: A check uses `configSchema` for something else than its settings.
+  expect(() =>
+    createPluginRegistry([{ definition: { ...base, kind: "stage", configSchema: schema } }]),
+  ).not.toThrow();
 });
 
 test("a VM provider's own key and settings stay out of runs", () => {

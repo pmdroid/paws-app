@@ -8,6 +8,7 @@ import {
   inferenceProviderProblem,
   isPluginSettingsError,
   PLUGIN_API_VERSION,
+  TRACKER_BUTTONS,
   type AgentProvider,
   type AgentToolPlugin,
   type EventSource,
@@ -126,10 +127,10 @@ export async function startPlugin(
     ),
     ...(tracker ? [] : FIELDS[definition.kind]).filter((name) => members[name] == null),
   ];
-  if (
-    (definition.settings?.actions?.length || members.runAction !== undefined) &&
-    typeof members.runAction !== "function"
-  )
+  const own = (definition.settings?.actions ?? []).filter(
+    ({ id }) => definition.kind !== "issue-provider" || tracker || !TRACKER_BUTTONS.includes(id),
+  );
+  if ((own.length || members.runAction !== undefined) && typeof members.runAction !== "function")
     missing.push("runAction");
   if (members.settingsStatus !== undefined && typeof members.settingsStatus !== "function")
     missing.push("settingsStatus");

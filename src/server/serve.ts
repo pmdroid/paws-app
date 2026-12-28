@@ -218,7 +218,7 @@ import {
   workFormFiles,
   type WorkFileStorage,
 } from "../work-files";
-import { dashboardPath, isDashboardPage, isDashboardPath } from "../dashboard-links";
+import { isDashboardPage, isDashboardPath } from "../dashboard-links";
 import {
   handleVmHostRequest,
   handleVmHostsListRequest,
@@ -316,10 +316,7 @@ export type ServerOptions = {
   linearMissing?: boolean;
   eventWebhook?: (workspace: string, name: string, request: Request) => Promise<Response>;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
-  issueSources?: Pick<
-    IssueSources,
-    "list" | "saveSettings" | "connect" | "callback" | "disconnect" | "identity" | "identities"
-  >;
+  issueSources?: Pick<IssueSources, "list" | "callback" | "identity" | "identities">;
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   riskSettingsChanged?: () => void;
   webhooks?: boolean | (() => boolean);
@@ -871,9 +868,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           ) &&
           !(
             path.startsWith(ISSUE_SOURCES_PATH + "/") &&
-            /^\/[a-z][a-z0-9-]*\/(link|unlink|callback)$/.test(
-              path.slice(ISSUE_SOURCES_PATH.length),
-            )
+            /^\/[a-z][a-z0-9-]*\/callback$/.test(path.slice(ISSUE_SOURCES_PATH.length))
           ) &&
           path !== PLUGIN_ACTIONS_PATH &&
           path !== PLUGIN_VALUES_PATH &&
@@ -1261,9 +1256,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       sources: secrets.issueSources,
       workspaceId,
       userId,
-      csrfToken,
       origin: workspace.origin,
-      integrationsPath: dashboardPath("/workspace/integrations"),
       audit: (action, subject) =>
         auditWorkspaceAccess(store, {
           workspaceId,

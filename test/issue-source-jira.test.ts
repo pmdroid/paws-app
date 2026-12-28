@@ -17,7 +17,6 @@ import { refreshWorkFromIssue, startWorkFromIssue } from "../src/work-start";
 import { getWorkItem, listItemBlockerNodesSteps } from "../src/db";
 import type { Db, IssueSourceUpdate, OutboxDeliveryContext, OutboxRow, Q } from "../src/db";
 import { type IssueIntake, type IssueStartRequest } from "../src/issue-intake";
-import type { IssueSources } from "../src/issue-sources";
 import { runPluginCli } from "../src/plugin-packages";
 import {
   createPluginRegistry,
@@ -28,7 +27,8 @@ import {
 } from "../src/plugins";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
-import { wireSourceHost } from "./wire-sources";
+import { savePastSiteCheck } from "./trackers";
+import { wireSourceHost, type TestSourceHost } from "./wire-sources";
 
 const NOW = Date.parse("2026-12-21T12:00:00.000Z");
 const HOST = "acme.atlassian.net";
@@ -381,14 +381,14 @@ async function boot(jira: FakeJira, publicUrl: string | null = "https://paws.exa
   return { intake, host, starts, deliverIssueUpdate };
 }
 
-async function connect(host: IssueSources, settings: Record<string, unknown> = SETTINGS) {
+async function connect(host: TestSourceHost, settings: Record<string, unknown> = SETTINGS) {
   expect(await host.saveSettings("workspace", "jira", settings)).toMatchObject({ ok: true });
   expect(
     await host.connect("workspace", "jira", { userId: "admin", callbackUrl: CALLBACK }),
   ).toEqual({ ok: true, kind: "connected" });
 }
 
-async function connectLinked(host: IssueSources, settings: Record<string, unknown> = SETTINGS) {
+async function connectLinked(host: TestSourceHost, settings: Record<string, unknown> = SETTINGS) {
   await connect(host, {
     ...settings,
     signInClientId: "client",
@@ -516,9 +516,7 @@ describe.each([
   });
 
   test("its definition registers and its settings schema compiles", () => {
-    const registry = createPluginRegistry([
-      { definition: jiraIssueSourceDefinition, config: SETTINGS },
-    ]);
+    const registry = createPluginRegistry([{ definition: jiraIssueSourceDefinition }]);
     expect(registry.resolveInstalled("issue-provider", "jira")?.name).toBe("jira");
   });
 
@@ -530,7 +528,10 @@ describe.each([
     expect((await host.list("workspace"))[0]).toMatchObject({
       state: "connected",
       account: { id: HOST, name: "Acme Jira" },
-      webhookUrl: WEBHOOK_URL,
+    });
+    expect(await host.addresses("workspace", "jira", "https://paws.example.test")).toEqual({
+      "callback-url": CALLBACK,
+      "webhook-url": WEBHOOK_URL,
     });
     const [hook] = [...jira.webhooks.values()];
     expect(hook).toMatchObject({
@@ -732,9 +733,8 @@ describe.each([
     const { host, intake } = await boot(jira);
     await connect(host);
     await host.stop();
-    await store.db.run((q) =>
-      q.exec(q.orm.update(q.t.issueSourceInstall).set({ config: { ...SETTINGS, site: "other" } })),
-    );
+    const { apiToken: _, ...values } = SETTINGS;
+    await savePastSiteCheck(store.db, host, "workspace", "jira", { ...values, site: "other" });
     await host.start();
     expect(intake.provider(INSTANCE)).toBeUndefined();
     await host.disconnect("workspace", "jira");
@@ -791,9 +791,15 @@ describe.each([
     await host.disconnect("workspace", "jira");
     await store.db.run((q) => q.exec(q.orm.update(q.t.outbox).set({ status: "dead" })));
     const { apiToken: _, ...noToken } = SETTINGS;
-    expect(
-      await host.saveSettings("workspace", "jira", { ...noToken, site: "other" }),
-    ).toMatchObject({ ok: false });
+    // Security: The new site never gets the old site's token.
+    expect(await host.saveSettings("workspace", "jira", { ...noToken, site: "other" })).toEqual({
+      ok: true,
+    });
+    const target = { userId: "admin", callbackUrl: CALLBACK };
+    expect(await host.connect("workspace", "jira", target)).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("Save the Jira account email and API token first."),
+    });
     await connectLinked(host, { ...SETTINGS, site: "other" });
     await host.stop();
     await host.start();
@@ -803,13 +809,11 @@ describe.each([
     expect(await startWorkFromIssue(store.db, { ...start, eventKey: "delayed" })).toMatchObject({
       kind: "refused",
     });
-    const listing = (await host.list("workspace"))[0]!;
-    const instance = listing.webhookPath!.split("/").at(-1)!;
+    const shown = await host.addresses("workspace", "jira", "https://paws.example.test");
+    const webhookUrl = shown["webhook-url"]!;
+    const instance = webhookUrl.split("/").at(-1)!;
     expect(instance).not.toBe(INSTANCE);
-    await intake.handleWebhook(
-      instance,
-      delivery(second.secret(listing.webhookUrl!), label).request,
-    );
+    await intake.handleWebhook(instance, delivery(second.secret(webhookUrl), label).request);
     await intake.drain();
     expect(starts).toHaveLength(2);
     expect(await startWorkFromIssue(store.db, starts[1]!)).toEqual({ kind: "started" });
@@ -1123,7 +1127,7 @@ describe.each([
     const { host } = await boot(jira);
     expect(
       await host.saveSettings("workspace", "jira", { ...SETTINGS, site: "jira.evil.test" }),
-    ).toMatchObject({ ok: false, reason: "invalid_settings" });
+    ).toMatchObject({ ok: false });
     expect(jira.calls).toEqual([]);
   });
 
