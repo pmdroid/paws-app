@@ -175,3 +175,8 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     release: null,
   },
 ];
+
+/* Why: A plugin that isn't installed can't say its own name. */
+export function shippedPluginLabel(kind: MovedPlugin["kind"], id: string): string {
+  return MOVED_PLUGINS.find((plugin) => plugin.kind === kind && plugin.id === id)?.label ?? id;
+}

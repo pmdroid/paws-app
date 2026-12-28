@@ -16,7 +16,6 @@ import {
 } from "./plugin-state";
 import { RestartPaws } from "./restart-paws";
 import { routeHref } from "./route";
-import type { createRunnerVmKeys } from "./runner-vm-keys";
 import { settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
 import { SettingsChoice, SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
@@ -342,7 +341,6 @@ function valueText(schema: Schema, value: unknown): string {
   return String(value);
 }
 
-type Connection = ReturnType<typeof createRunnerVmKeys>;
 type Run = (action: () => Promise<void>) => Promise<void>;
 
 function PluginHead({ plugin, name }: { plugin: Entry | undefined; name: string }) {
@@ -652,14 +650,12 @@ function PluginPage({
   id,
   head,
   status,
-  connection,
   open,
 }: {
   engine: string;
   id: string;
   head: HTMLElement;
   status: HTMLElement;
-  connection: Connection;
   open: (path: string) => void;
 }) {
   const [data, setData] = useState<Listing>();
@@ -717,7 +713,6 @@ function PluginPage({
       setSecrets({});
       await load();
       setChecked(undefined);
-      if (kind === "vm-provider") connection.reload();
       setNote(
         current.restartRequired ? "Settings saved. Restart Paws to apply them." : "Settings saved.",
       );
@@ -806,20 +801,11 @@ function PluginPage({
   );
 }
 
-/* Why: The VM provider's connection paints its own markup between the status and the settings, so each part has its own place on the page. */
-export function mountPluginPage(
-  root: HTMLElement,
-  engine: string,
-  connection: Connection,
-  open: (path: string) => void,
-) {
+export function mountPluginPage(root: HTMLElement, engine: string, open: (path: string) => void) {
   const id = root.dataset.plugin!;
-  const [kind, name] = id.split(":");
   const head = document.querySelector<HTMLElement>("#plugin-head");
   const status = document.querySelector<HTMLElement>("#plugin-status");
   if (!head || !status) return;
-  const provider = document.querySelector<HTMLElement>("#plugin-connection");
-  if (provider && kind === "vm-provider") connection.mount(provider, engine, name);
   renderMarkup(
     root,
     <PluginPage
@@ -827,7 +813,6 @@ export function mountPluginPage(
       id={id}
       head={head}
       status={status}
-      connection={connection}
       open={open}
       key={`${workspaceReader()} ${id}`}
     />,

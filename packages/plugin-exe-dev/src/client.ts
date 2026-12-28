@@ -170,7 +170,7 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
       throw new VmProviderError(
         operation,
         "unauthorized",
-        `exe.dev didn't let Paws check who can open ${vm}. Its API token must also be allowed to run "share show". Save one that is on Workspace › Runner VMs.`,
+        `exe.dev didn't let Paws check who can open ${vm}. Its API token must also be allowed to run "share show". Save one that is on the exe.dev page under Workspace › Plugins.`,
         error.status,
       );
     }

@@ -16,11 +16,11 @@ Generate an exe.dev API token that may run `new`, `ls`, `ssh`, `rm`, `pause`, `r
 
 Paws runs `share show` before and after it creates a VM, and each time it wakes one. Paws gives the VM work only if exe.dev says that it is private and has no share links. Access you gave to people or teams in exe.dev, or through single sign-on, doesn't stop it. If the token may not run `share show`, Paws creates and wakes no exe.dev VM. A sleeping one stays asleep until you save a token that may.
 
-Each provider has its own page under **Workspace › Plugins**, with its key and its settings. **Workspace › Runner VMs** shows the state of every provider and links to its page.
+Each provider has its own page under **Workspace › Plugins**, with its key, its settings and a check. **Workspace › Virtual machines** shows the state of every provider and links to its page.
 
 ## Choose the provider
 
-Select a provider for issue VMs in **Workspace › Virtual machines**.
+Under **Workspace › Virtual machines › Cloud providers**, turn **Make new VMs here** on for each provider that Paws may use. Turned off, a provider gets no new VMs, and Paws still stops and deletes the ones it made there. The Hetzner page has its own switch.
 
 ## boat
 
@@ -84,15 +84,15 @@ The Paws-managed firewall is retained when individual VMs are deleted. It is not
 
 ## Choose how VMs reach Paws
 
-**Workspace › Runner VMs › Network** starts on **Direct**. The VM needs a route to one address: `PAWS_RUNNER_ENROLLMENT_URL`, or `PAWS_PUBLIC_URL` without it, normally on port 8787. A loopback address points back to the VM itself. Use a reachable address on the internet, a LAN or a VPN you already manage. Direct installs no VPN software. Before enrollment the VM checks `/health` and name resolution.
+**Workspace › Virtual machines › Network** starts on **Direct**. The VM needs a route to one address: `PAWS_RUNNER_ENROLLMENT_URL`, or `PAWS_PUBLIC_URL` without it, normally on port 8787. A loopback address points back to the VM itself. Use a reachable address on the internet, a LAN or a VPN you already manage. Direct installs no VPN software. Before enrollment the VM checks `/health` and name resolution.
 
-For example, on a WireGuard network, use an image with WireGuard already connected, set that address to `https://paws.wg.internal:8787`. Add `10.8.0.0/24` and `*.wg.internal` as private networks. Save and restart Paws. The Network row shows the active choice, the last VM reach check and the last preview that opened. [Live previews](closeout-policy.md#review-a-live-preview) can bind to a listed address.
+For example, on a WireGuard network, use an image with WireGuard already connected, set that address to `https://paws.wg.internal:8787`. Add `10.8.0.0/24` and `*.wg.internal` as private networks. Save and restart Paws. The Network section shows the choice, the last VM reach check and the last preview that opened. [Live previews](closeout-policy.md#review-a-live-preview) can bind to a listed address.
 
 Only list networks you trust. With local sign-in, devices that can reach your published HTTPS address from these networks can use Paws as its owner.
 
 ## Paws reachable only on Tailscale
 
-Install the Tailscale network plugin under **Workspace › Plugins**. Choose **Tailscale** on **Workspace › Runner VMs › Network**, save and restart Paws. On startup with the plugin installed, Paws moves an existing `secrets/tailscale-authkey` into the plugin credential and selects Tailscale if you have not already chosen a network. Allow the VM to reach the port above. If you use a [private enrollment address](runner-enrollment.md#a-private-enrollment-address), substitute its port for 8787 below.
+Install the Tailscale network plugin under **Workspace › Plugins**. Choose **Tailscale** under **Workspace › Virtual machines › Network**, save and restart Paws. Allow the VM to reach the port above. If you use a [private enrollment address](runner-enrollment.md#a-private-enrollment-address), substitute its port for 8787 below.
 
 1. In the Tailscale admin console, under **Settings > Trust credentials**, create an OAuth client for the tag `tag:paws-runner` with these scopes:
 
@@ -120,7 +120,7 @@ Install the Tailscale network plugin under **Workspace › Plugins**. Choose **T
 
    With grants instead of ACLs, the rule is `{ "src": ["tag:paws-runner"], "dst": ["paws"], "ip": ["tcp:8787"] }`. Nothing else should accept `tag:paws-runner` as a source.
 
-3. With an OAuth client saved, Workspace › Runner VMs checks the setup every 6 hours and when you press **Check now** on the Network row. It tests that the client signs in and has its scopes, makes a test key tagged `tag:paws-runner` and deletes it, reads the devices, looks in the policy file for an owner of the tag, a rule that lets it reach other machines and a rule that lets people reach it for previews, and checks that MagicDNS is on. A missing read scope or rule shows as something to fix and doesn't stop VMs. Tailscale has no way to report HTTPS certificates, so each VM join tests them when it reaches Paws.
+3. With an OAuth client saved, Paws checks the setup every 6 hours and when you press **Check now** on the Tailscale page. It tests that the client signs in and has its scopes, makes a test key tagged `tag:paws-runner` and deletes it, reads the devices, looks in the policy file for an owner of the tag, a rule that lets it reach other machines and a rule that lets people reach it for previews, and checks that MagicDNS is on. A missing read scope or rule shows as something to fix and doesn't stop VMs. Tailscale has no way to report HTTPS certificates, so each VM join tests them when it reaches Paws.
 
 With the key saved, provisioning runs the `network` step after the install and before enrollment. The VM installs a pinned Tailscale static release whose SHA-256 Paws checks before unpacking. No install script runs. On an exe.dev VM, before the join it installs and enables `systemd-resolved` with exe.dev's resolver (`169.254.169.254`) as its upstream in `/etc/systemd/resolved.conf.d/paws-upstream.conf`, and links `/etc/resolv.conf` to its stub. A boat VM keeps its own systemd-resolved, which already works with Tailscale. tailscaled then configures MagicDNS through resolved, and `*.localhost` names resolve to loopback as on Ubuntu CI. The VM then joins with `tailscale up --hostname=<vm name>` and waits until it resolves the Paws host and `/health` answers. Last, it checks that it resolves github.com, the Paws host and `probe.localhost` (to a loopback address); a failure ends the step with "the VM cannot resolve *.localhost names" and the check's output. A VM that is already on the tailnet repeats the resolved setup, which changes nothing once in place, and both checks.
 
@@ -130,7 +130,7 @@ If Paws uses a tailnet address, save the credential before creating a VM. A fail
 
 ## Provider settings and installation permissions
 
-Each provider's page under Workspace › Plugins shows the settings the provider declares. Any admin of the workspace can edit them: the Boat issue VM snapshot, the exe.dev runner-image and standalone options, and the Hetzner settings above. Members see the values but can't change them, and never see a key. The exe.dev and Boat pages also save, check, replace and remove the provider's key, and turn it off for new VMs. If someone else saved the settings after you opened the page, Paws refuses your save and asks you to reload. A Hetzner save that Hetzner refuses, or that can't be checked, shows the reason and saves nothing.
+Each provider's page under Workspace › Plugins shows the settings the provider declares. Any admin of the workspace can edit them: the Boat issue VM snapshot, the exe.dev runner-image and standalone options, and the Hetzner settings above. Members see the values but can't change them, and never see a key. The exe.dev and Boat pages also save, check, replace and remove the provider's key. If you remove a plugin, Paws keeps its key and settings for when you install it again. To stop or delete a VM that is still open, Paws needs the plugin. If someone else saved the settings after you opened the page, Paws refuses your save and asks you to reload. A Hetzner save that Hetzner refuses, or that can't be checked, shows the reason and saves nothing.
 
 Paws estimates Hetzner costs from the saved server and primary IPv4 prices. It rounds each allocation up to whole hours within each UTC month, including time powered off or waiting for deletion. The estimate does not apply invoice caps.
 

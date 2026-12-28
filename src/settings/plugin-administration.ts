@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
+import { basename } from "node:path";
 import { z } from "zod";
-import { pawsPaths } from "../config";
-import { openSecret, sealSecret } from "../credentials";
+import { pawsPaths, vmProviderTokenPath } from "../config";
+import { openSecret, refreshStoredSecrets, sealSecret } from "../credentials";
 import {
   auditWorkspaceAccess,
   listPluginAuditSteps,
@@ -57,6 +58,11 @@ type Health = {
   state: VmProviderCheckState;
   facts: readonly { name: string; text: string; level?: "ok" | "warn" | "error" }[];
 };
+export type PluginCheckRun = (
+  workspaceId: string,
+  signal: AbortSignal,
+  bindings: ReadonlyMap<string, string>,
+) => Promise<Health>;
 type Values = Record<string, unknown>;
 export type PluginAdministration = PluginButtons & {
   inspectRepository?: (workspaceId: string, repository: string) => Promise<unknown>;
@@ -85,14 +91,9 @@ export type PluginAdministration = PluginButtons & {
   };
   // Why: The Prerequisites page keeps check results for a while; a save makes them old.
   saved?: (pluginId: string) => void;
-  checks?: ReadonlyMap<
-    string,
-    (
-      workspaceId: string,
-      signal: AbortSignal,
-      bindings: ReadonlyMap<string, string>,
-    ) => Promise<Health>
-  >;
+  // Why: A new or removed VM key makes the saved check result old, so Paws checks again at once.
+  vmKeyChanged?: (provider: string) => Promise<unknown>;
+  checks?: ReadonlyMap<string, PluginCheckRun>;
 };
 type RequestOptions = {
   home: string;
@@ -178,13 +179,12 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     const spec = definitions.get(id)?.settings;
     return spec ? settingsPart(spec, "workspace") : null;
   };
-  // Why: A VM provider's key is saved with the other VM keys or by the provider itself.
   const mcpServers = definitions.has("agent-tool:mcp")
     ? ((await settings.current())["agent-tool:mcp"]?.values.servers as
         | { id: string; url: string }[]
         | undefined)
     : undefined;
-  const slotsOf = (id: string): PluginSecretSlot[] =>
+  const slotsOf = (id: string): readonly PluginSecretSlot[] =>
     id === "agent-tool:mcp"
       ? (mcpServers ?? []).map(({ id: serverId }) => ({
           id: "server-" + serverId,
@@ -192,9 +192,28 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
           label: serverId + " API key",
           help: "Paste a key or an op:// reference.",
         }))
-      : (forms.get(id)?.secrets.length ? [] : (settingsOf(id)?.secrets ?? [])).filter(
-          (slot) => !forms.has(id) || slot.id !== VM_KEY_SLOT,
-        );
+      : // Why: A VM provider that takes its key with its settings has it in its form.
+        forms.get(id)?.secrets.length
+        ? []
+        : (settingsOf(id)?.secrets ?? []);
+  const usedSlots = (id: string) => [...slotsOf(id), ...(forms.get(id)?.secrets ?? [])];
+  const vmKeyOwner = (id: string, slot: string) =>
+    forms.has(id) && slot === VM_KEY_SLOT ? forms.get(id)!.definition.name : null;
+  // Invariant: Paws starts, stops and deletes VMs with the key under this name, also while the provider's plugin is off or gone.
+  const secretName = (id: string, { id: slot, credentialKind }: PluginSecretSlot) => {
+    const provider = vmKeyOwner(id, slot);
+    return provider === null
+      ? bindingName(workspaceId, id, slot, credentialKind)
+      : basename(vmProviderTokenPath(home, provider));
+  };
+  async function vmKeyChanged(provider: string) {
+    await refreshStoredSecrets();
+    try {
+      await plugins!.vmKeyChanged?.(provider);
+    } catch (error) {
+      journalCaught(error, "plugin-administration.vmKeyChanged", null);
+    }
+  }
   const audit = (subject: string) =>
     auditWorkspaceAccess(store, {
       workspaceId,
@@ -206,8 +225,8 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
   const dir = pawsPaths(home).secretsDir;
   async function savedSecrets(id: string) {
     const found = new Map<string, string>();
-    for (const slot of slotsOf(id)) {
-      const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
+    for (const slot of usedSlots(id)) {
+      const name = secretName(id, slot);
       const row = await store.run((q) => readSecretSteps(q, name));
       if (row?.value) found.set(slot.id, openSecret(dir, name, row.value));
     }
@@ -257,7 +276,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       admin,
       off: switches.entries.flatMap(({ id, enabled }) => (enabled ? [] : [id])),
       definition: (id) => definitions.get(id),
-      slots: slotsOf,
+      slots: usedSlots,
       savedSecrets,
       async savedValues(id) {
         const saved = (await forms.get(id)?.read(workspaceId)) ?? (await settings.current())[id];
@@ -340,7 +359,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
             );
             const bindings = await Promise.all(
               slotsOf(id).map(async (slot) => {
-                const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
+                const name = secretName(id, slot);
                 const row = await store.run((q) => readSecretSteps(q, name));
                 const { label, help, input } = slot;
                 return { id: slot.id, label, help, input, version: row?.value ? row.version : 0 };
@@ -452,6 +471,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       if (id === "agent-tool:mcp")
         await plugins.checks?.get(id)?.(workspaceId, AbortSignal.timeout(20000), new Map());
       if (id.startsWith("network:")) await store.run((q) => deleteVmProviderCheckSteps(q, id));
+      if (form && secrets[VM_KEY_SLOT] !== undefined) await vmKeyChanged(form.definition.name);
       plugins.saved?.(id);
       await audit("Updated settings of " + id);
       return json({ saved: true, revision });
@@ -488,15 +508,22 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     if (!binding || (request.method === "DELETE") !== (given === undefined)) return invalid();
     const secret = given === undefined ? undefined : secretText(binding, given);
     if (secret === null) return invalid();
+    const provider = vmKeyOwner(id, slot);
+    if (provider !== null && secret && /\s/.test(secret))
+      return json({ error: "Enter a key without spaces." }, 400);
     const network = plugins.networks?.find((p) => pluginIdOf(p.definition) === id);
     if (secret && network?.acceptsSecret?.(slot, secret) === false)
       return json({ error: "Enter a valid " + binding.label + "." }, 400);
-    const name = bindingName(workspaceId, id, slot, binding.credentialKind);
+    const name = secretName(id, binding);
     const value = secret ? sealSecret(dir, name, secret) : null;
     if ((await store.run((q) => replaceSecretSteps(q, name, value, version))) === null)
       return stale();
     if (id === "agent-tool:mcp")
       await plugins.checks?.get(id)?.(workspaceId, AbortSignal.timeout(20000), new Map());
+    if (provider !== null) {
+      await vmKeyChanged(provider);
+      plugins.saved?.(id);
+    }
     if (id.startsWith("network:"))
       await store.run(function* (q) {
         yield* deleteVmProviderCheckSteps(q, id);

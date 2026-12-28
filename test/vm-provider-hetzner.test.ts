@@ -27,12 +27,14 @@ import { createIssueVmSweep, recordIssueVmSteps } from "../src/issue-vm";
 import { createCloudIssueVmDrivers } from "../src/issue-vm/cloud";
 import { vmSetupKey } from "../src/issue-vm/plugin-setup";
 import { startInstalledPlugins, takeInstalledVms } from "../src/plugin-packages";
+import type { SetupVmPlugin } from "../src/plugins";
 import { createHetznerVmPlugin as sourceHetzner } from "../packages/plugin-hetzner/src/plugin";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { workspaceId, workspaceTokenHash } from "../src/workspace";
 import { hetznerHost } from "./hetzner-setup";
 import { packagedPlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
+import { pluginPage } from "./plugin-page";
 import { seed } from "./pglite-fixtures";
 import { workspaceWithRunners } from "./runner-slot-fixture";
 
@@ -60,6 +62,7 @@ type Server = {
   };
 };
 type FixtureOptions = {
+  token?: string;
   name?: string;
   onPowerOn?(startupData: string): Promise<void>;
   missingFirewall?: boolean;
@@ -91,7 +94,7 @@ beforeAll(async () => {
 });
 
 function hetznerApi(fail: FixtureOptions = {}, kind: Kind = "source") {
-  const { name: vmName = vm } = fail;
+  const { name: vmName = vm, token = "fixture-only-token" } = fail;
   let startupData = "";
   const calls: Array<{ path: string; method: string | undefined; body?: unknown }> = [];
   let server: Server | null = null;
@@ -102,9 +105,11 @@ function hetznerApi(fail: FixtureOptions = {}, kind: Kind = "source") {
 
   async function fetch(url: string, init: RequestInit): Promise<Response> {
     const parsed = new URL(url);
+    const checksum = /\/releases\/download\/.+\/(.+\.deb)\.sha256$/.exec(parsed.pathname);
+    if (checksum) return new Response(`${"b".repeat(64)}  ${checksum[1]}`);
     expect(parsed.origin).toBe("https://api.hetzner.cloud");
     expect(init.redirect).toBe("error");
-    expect(new Headers(init.headers).get("authorization")).toBe("Bearer fixture-only-token");
+    expect(new Headers(init.headers).get("authorization")).toBe(`Bearer ${token}`);
     const path = parsed.pathname.replace(/^\/v1/, "") + parsed.search;
     const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     calls.push({ path, method: init.method, body });
@@ -175,7 +180,14 @@ function hetznerApi(fail: FixtureOptions = {}, kind: Kind = "source") {
           },
         });
       case "GET /server_types?name=cpx22":
-        return Response.json({ server_types: [{ name: "cpx22", cores: 2, memory: 4, disk: 80 }] });
+        return Response.json({
+          server_types: [
+            {
+              ...{ name: "cpx22", cores: 2, memory: 4, disk: 80, architecture: "x86" },
+              prices: [{ location: "hel1" }],
+            },
+          ],
+        });
       case "POST /servers": {
         if (fail.createError) {
           return Response.json(
@@ -342,7 +354,11 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     const config = { ...options, firewallId: undefined };
     const plugin = w.open(config);
     const { adapter } = plugin;
-    expect(await plugin.checkKey()).toMatchObject({ state: "limited" });
+    // Why: Paws makes this firewall with the first server, so a key without one is fine.
+    expect(await plugin.checkKey()).toMatchObject({
+      state: "working",
+      facts: [{ name: "key" }, { text: "Paws creates it with the first server" }],
+    });
     expect(await adapter.status(vm)).toBe("missing");
     expect(w.count("POST", "/firewalls")).toBe(0);
     await adapter.create(vm, { startupData: cloudInit }, "slot-1");
@@ -1032,7 +1048,7 @@ async function switching(
 
   const source = { PAWS_HETZNER_ISSUE_VM: operatorProfile };
   const host = hetznerHost(db, { home, runnerVersion, source });
-  await host("hetzner").setup!.saveKey("fixture-only-token");
+  if (fail.token === undefined) await host("hetzner").setup!.saveKey("fixture-only-token");
   const install = async (change: (code: string) => string = asBuilt) => {
     const dist = join(import.meta.dir, "../packages/plugin-hetzner/dist");
     const manifest = await Bun.file(join(dist, "paws-plugin.json")).json();
@@ -1097,6 +1113,7 @@ async function switching(
     api,
     db,
     host,
+    page: (plugin: SetupVmPlugin) => pluginPage(db, home, workspace.id, () => ({ vms: [plugin] })),
     install,
     start,
     row: () => db.run((q) => issueVmByIdSteps(q, vmId)),
@@ -1153,6 +1170,39 @@ test("a server stays known and keeps its cost record without the package, which 
   expect(w.api.count("DELETE", "/servers/75")).toBe(1);
   expect(await w.setting("vm-provider.hetzner.setup")).toBe(savedSetup);
   expect(await w.setting("hetzner.firewall.claim.paws-0123456789abcdef")).toBe(claim);
+});
+
+test("the key saved on Hetzner's page makes the next server, which is booked until it is deleted, also with Hetzner off", async () => {
+  const w = await switching({ token: "page-token" }, null);
+  await w.install();
+  const first = await w.start();
+  const page = await w.page(first.plugin);
+  const id = "vm-provider:hetzner";
+  const form = { location: "hel1", serverType: "cpx22", placement: true };
+  const unchecked = await page.save(id, form);
+  expect(await unchecked.json()).toEqual({ error: expect.stringContaining("token") });
+  const saved = await page.save(id, form, { token: "page-token" });
+  expect({ status: saved.status, body: await saved.text() }).toMatchObject({ status: 200 });
+  expect(JSON.stringify(await page.entry(id))).not.toContain("page-token");
+
+  const now = await w.start();
+  await now.sweep();
+  expect((await w.row())?.state).toBe("awake");
+  expect(await w.bill()).toMatchObject({
+    ...{ serverId: "75", hourlyUsdMicros: 42_000 },
+    ...{ startedAt: expect.any(Number), endedAt: null },
+  });
+
+  const replaced = await page.save(id, form, { token: "second-token" });
+  expect(await replaced.json()).toEqual({ error: expect.stringContaining("still open") });
+  expect((await page.save(id, { ...form, placement: false })).status).toBe(200);
+  const off = await w.start();
+  expect(off.plugin.canPlace()).toBe(false);
+  expect(await w.release()).toBe(true);
+  for (let pass = 1; pass < 4; pass++) await off.sweep(() => Date.now() + pass * 600_000);
+  expect((await w.row())?.state).toBe("deleted");
+  expect(await w.bill()).toMatchObject({ cleanup: "deleted", endedAt: expect.any(Number) });
+  expect(w.api.count("DELETE", "/servers/75")).toBe(1);
 });
 
 test("a server whose create reply was lost is found and deleted after a restart", async () => {

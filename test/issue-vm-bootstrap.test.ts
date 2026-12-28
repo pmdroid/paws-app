@@ -3,7 +3,11 @@ import { tailscalePlugin } from "./network-fixture";
 import { PINNED_TAILSCALE } from "../packages/plugin-tailscale/src/join";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { createIssueVmBootstrap, type IssueVmBootstrapSource } from "../src/issue-vm";
+import {
+  createIssueVmBootstrap,
+  guardVmBootstrap,
+  type IssueVmBootstrapSource,
+} from "../src/issue-vm";
 import {
   createFakeBoat,
   createFakeBootstrap,
@@ -227,8 +231,7 @@ test("Boat's install guard is used again after the bootstrap is reconstructed", 
   const { value } = source({
     providers: [boat],
     bootstrap,
-    guardBootstrap: (id, name, action) =>
-      id === "boat" ? plugin.adapter.bootstrap.withBootstrapFirewall(name, action) : action(),
+    guardBootstrap: guardVmBootstrap([plugin]),
   });
   const first = await createIssueVmBootstrap(value)("boat");
   expect(await first.startInstall(VM, "synthetic-token")).toBe("started");

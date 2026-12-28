@@ -1,25 +1,8 @@
-import { KNOWN_VMS } from "../plugins";
 import type { SettingSections } from "./settings-store";
-import { withoutLegacyMemberVm } from "./vm-options-migration";
 
-export const MEMBER_VM_PROVIDERS = KNOWN_VMS.flatMap((p) => ("member" in p ? [p.id] : []));
-export type MemberVmProviderName = (typeof MEMBER_VM_PROVIDERS)[number];
-
-export type VmSizes = {
-  // Why: Read only so that an old saved value still loads; it is dropped from storage at startup.
-  provider?: MemberVmProviderName;
-  offProviders?: string[];
-};
+export type VmSizes = { offProviders?: string[] };
 
 export function assignMemberVmKey(settings: VmSizes, key: string, value: unknown): void {
-  if (key === "provider") {
-    if (!(MEMBER_VM_PROVIDERS as readonly unknown[]).includes(value))
-      throw new Error(
-        `Saved settings vm_sizes.provider must be ${MEMBER_VM_PROVIDERS.join(" or ")}`,
-      );
-    settings.provider = value as MemberVmProviderName;
-    return;
-  }
   if (key === "off_providers") {
     if (
       !Array.isArray(value) ||
@@ -34,9 +17,7 @@ export function assignMemberVmKey(settings: VmSizes, key: string, value: unknown
     settings.offProviders = [...new Set(value as string[])];
     return;
   }
-  throw new Error(
-    `Saved settings have an unknown key: vm_sizes.${key} (use provider, off_providers)`,
-  );
+  throw new Error(`Saved settings have an unknown key: vm_sizes.${key} (use off_providers)`);
 }
 
 export function memberVmSection(
@@ -51,10 +32,6 @@ export function memberVmSection(
 const RETIRED_MEMBER_VM_PROVIDERS: readonly unknown[] = ["instabox"];
 
 export function upgradeSettingSections(sections: SettingSections): SettingSections {
-  return withoutRetiredProvidersOff(withoutLegacyMemberVm(sections));
-}
-
-function withoutRetiredProvidersOff(sections: SettingSections): SettingSections {
   const vmSizes = sections["vm_sizes"] as Record<string, unknown> | undefined;
   const off = vmSizes?.["off_providers"];
   if (!Array.isArray(off) || !off.some((id) => RETIRED_MEMBER_VM_PROVIDERS.includes(id)))

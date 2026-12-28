@@ -69,7 +69,14 @@ export const exeDevVmDefinition = definePlugin({
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
   needs: [],
-  settings: pluginSettings({ schemaVersion: 2, scope: "installation", values, secrets }),
+  hosts: ["exe.dev"],
+  settings: pluginSettings({
+    schemaVersion: 2,
+    scope: "installation",
+    values,
+    secrets,
+    links: [{ label: "Open exe.dev", url: "https://exe.dev" }],
+  }),
 });
 
 type ExeDevImageChoice = {
@@ -223,6 +230,10 @@ export function createExeDevVmPlugin(
       ...adapter,
       bootstrap,
       createIssueVm,
+      imageOptions: (saved: Readonly<Record<string, unknown>>) => ({
+        runnerImage: saved.exeDevImage === true,
+        standalone: saved.exeDevStandalone === true,
+      }),
       inspect,
       listVms: () => client.listVms(),
       verifyInbound: client.verifyInbound?.bind(client),

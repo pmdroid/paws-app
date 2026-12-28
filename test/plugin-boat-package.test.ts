@@ -10,7 +10,7 @@ import {
   pluginVmId,
   recordIssueVmSteps,
   WakeCheckError,
-  type BoatVm,
+  type PreparedVm,
 } from "../src/issue-vm";
 import { startInstalledPlugins, takeInstalledVms } from "../src/plugin-packages";
 import { createExeDevVmPlugin } from "../packages/plugin-exe-dev/src/plugin";
@@ -59,7 +59,7 @@ async function installedBoat(db: Db) {
   );
 }
 
-function boatDriver(db: Db, plugin: Pick<BoatVm, "adapter">) {
+function boatDriver(db: Db, plugin: Pick<PreparedVm, "adapter">) {
   const exeDev = createExeDevVmPlugin(createExeDev({ readToken: () => null }), () => false);
   return createIssueVmDrivers(db, undefined, {
     ...testOwnVms({ exeDev: exeDev.adapter, boat: plugin.adapter }),
@@ -101,10 +101,10 @@ test("a VM that Paws' earlier copy made sleeps, and the installed copy wakes and
   const call = { generation: 1, signal: new AbortController().signal };
   await boatDriver(db, earlier).sleep(id, call);
 
-  const { boat, vmProviders } = await installedBoat(db);
-  expect(boat).not.toBeNull();
+  const { preparedVms, vmProviders } = await installedBoat(db);
+  expect(preparedVms).toHaveLength(1);
   expect(vmProviders).toEqual([]);
-  const driver = boatDriver(db, boat!);
+  const driver = boatDriver(db, preparedVms[0]!);
   expect(await driver.reconcile(id, call)).toBe("asleep");
   api.allow = ["192.0.2.1/32"];
   await expect(driver.wake(id, call)).rejects.toThrow("inbound allowlist");
@@ -124,7 +124,7 @@ test("a VM that Paws' earlier copy made sleeps, and the installed copy wakes and
 
 test("Paws recognises the errors of an installed copy, which has its own error class", async () => {
   const { db, id } = await world();
-  const { boat } = await installedBoat(db);
+  const [boat] = (await installedBoat(db)).preparedVms;
   const spy = spyOn(globalThis, "fetch").mockImplementation((async () =>
     Response.json(
       { code: "slow_down" },
@@ -150,11 +150,11 @@ test("an incomplete installed Boat is not used", () => {
     apiVersion: 1,
     vm: { readKey: async () => null, vmId: async () => null },
   });
-  expect(takeInstalledVms({ vmProviders: [plugin] }).boat).toBe(plugin as BoatVm);
+  expect(takeInstalledVms({ vmProviders: [plugin] }).preparedVms).toEqual([plugin as PreparedVm]);
   const adapter = { ...plugin.adapter, inspect: undefined };
   expect(takeInstalledVms({ vmProviders: [{ ...plugin, adapter }] })).toEqual({
-    boat: null,
-    exeDev: null,
+    imageVms: [],
+    preparedVms: [],
     setupVms: [],
     vmProviders: [],
   });
@@ -162,12 +162,12 @@ test("an incomplete installed Boat is not used", () => {
 
 test("only the plugin's own code calls Boat's API", async () => {
   const root = join(import.meta.dir, "..");
-  const { host } = new URL(BOAT_ENDPOINT);
+  const { host, pathname } = new URL(BOAT_ENDPOINT);
   const callers = [...new Bun.Glob("{src,packages}/**/*.{ts,tsx}").scanSync(root)].filter(
     (file) =>
       !file.includes("node_modules") &&
       !file.includes("/dist/") &&
-      readFileSync(join(root, file), "utf8").includes(host),
+      readFileSync(join(root, file), "utf8").includes(host + pathname),
   );
   expect(callers).toEqual(["packages/plugin-boat/src/client.ts"]);
 });

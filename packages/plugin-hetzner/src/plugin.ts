@@ -69,6 +69,13 @@ const secrets = (description: string) =>
     }),
   });
 
+const LINKS = [
+  {
+    label: "Create an API token",
+    url: "https://docs.hetzner.com/cloud/api/getting-started/generating-api-token/",
+  },
+];
+
 export const hetznerVmSettings = {
   ...pluginSettings({
     schemaVersion: 1,
@@ -77,6 +84,7 @@ export const hetznerVmSettings = {
     secrets: secrets(
       "A read and write token from a Hetzner Cloud project used only by this Paws. Paws checks it with Hetzner when you save.",
     ),
+    links: LINKS,
   }),
   restartRequired: true,
 };
@@ -220,11 +228,13 @@ export const hetznerVmDefinition = definePlugin({
     recheckWake: false,
     reuseSleeping: false,
     label: "Hetzner Cloud",
+    onlyAdminServers: true,
   },
   name: "hetzner",
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.2.0",
   needs: [],
+  hosts: ["docs.hetzner.com"],
   settings: hetznerVmSettings,
 });
 
@@ -240,6 +250,7 @@ export const hetznerVmTokenDefinition = definePlugin({
     secrets: secrets(
       "Install the first token for the operator profile. Rotate existing credentials through the operator's secret store.",
     ),
+    links: LINKS,
   }),
 });
 
@@ -863,18 +874,32 @@ export function createHetznerVmPlugin(
     message: string;
     facts: Array<{ name: string; text: string; level: "ok" | "error" }>;
   }> {
+    const working = (message: string, rules: string) => ({
+      state: "working" as const,
+      message,
+      facts: [
+        { name: "key", text: "Hetzner Cloud accepted the key", level: "ok" as const },
+        { name: "firewall", text: rules, level: "ok" as const },
+      ],
+    });
     try {
       await within("firewall", firewall);
-      return {
-        state: "working",
-        message: "Hetzner accepted the key and the approved firewall has no rules.",
-        facts: [
-          { name: "key", text: "Hetzner Cloud accepted the key", level: "ok" },
-          { name: "firewall", text: "Empty rules: deny new inbound traffic", level: "ok" },
-        ],
-      };
+      return working(
+        "Hetzner accepted the key and the approved firewall has no rules.",
+        "Empty rules: deny new inbound traffic",
+      );
     } catch (error) {
       const code = error instanceof HetznerVmError ? error.code : "provider";
+      // Why: Paws creates its own firewall with the first server, so a new key has none yet.
+      if (
+        code === "missing" &&
+        config.firewallId === undefined &&
+        (await options.firewallClaims?.read()) === null
+      )
+        return working(
+          "Hetzner accepted the key. Paws creates its firewall with the first server.",
+          "Paws creates it with the first server",
+        );
       const state =
         code === "no_token" || code === "unauthorized"
           ? "rejected"

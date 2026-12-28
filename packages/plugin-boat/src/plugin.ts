@@ -93,12 +93,27 @@ export const boatVmDefinition = definePlugin({
     reuseSleeping: true,
     label: "Boat",
     member: true,
+    deletedOnStop: "Turn zero data retention off for the boat account, then try again.",
+    bareSnapshotScope: true,
   },
   name: "boat",
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.1",
   needs: [],
-  settings: pluginSettings({ schemaVersion: 2, scope: "workspace", values, secrets }),
+  hosts: ["boat.dev", "docs.boat.dev"],
+  settings: pluginSettings({
+    schemaVersion: 2,
+    scope: "workspace",
+    values,
+    secrets,
+    links: [
+      { label: "Open Boat", url: "https://boat.dev" },
+      {
+        label: "Boat documentation",
+        url: "https://docs.boat.dev/api/reference/sandboxes/create-sandbox",
+      },
+    ],
+  }),
 });
 
 export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unknown) => boolean) {

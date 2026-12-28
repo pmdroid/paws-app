@@ -14,7 +14,6 @@ import {
   type VmState,
 } from "../provisioning";
 import {
-  knownVm,
   type VmLifecycleReporter,
   type VmProviderPlugin,
   type VmRunnerBootstrap,
@@ -35,6 +34,7 @@ export type PreparedSnapshots = {
 
 type PreparedIssueVmOptions = {
   provider: string;
+  deletedOnStop?: string | undefined;
   adapter: PreparedVmAdapter;
   bootstrap: Omit<RunnerBootstrap, "installKey">;
   prepared?: PreparedSnapshots;
@@ -218,7 +218,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
       budget.check("stopping");
       await stop(name, options.sleepMs ?? 60_000, budget);
     } catch (error) {
-      const deletedOnStop = knownVm(options.provider)?.deletedOnStop;
+      const { deletedOnStop } = options;
       if (deletedOnStop && error instanceof IssueVmLifecycleError && error.code === "lost")
         throw new IssueVmLifecycleError(
           "retention",

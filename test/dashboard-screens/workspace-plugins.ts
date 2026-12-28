@@ -1,8 +1,10 @@
 import type { Page } from "@playwright/test";
 import { boatVmDefinition } from "../../packages/plugin-boat/src/plugin";
+import { exeDevVmDefinition } from "../../packages/plugin-exe-dev/src/plugin";
 import { hetznerVmDefinition } from "../../packages/plugin-hetzner/src/plugin";
+import { tailscaleDefinition } from "../../packages/plugin-tailscale/src/plugin";
+import type { PluginSettingsDeclaration } from "../../src/plugins";
 import { pluginEntry, SCREEN_NOW, statusApi, type Screen } from "./screen";
-import { boat, hetzner, providers, rejected } from "./workspace-runner-vms";
 
 const PACKAGES = "/api/settings/plugin-packages";
 const RESTART = { refusal: null, instance: "one", live: ["one"], working: 2 };
@@ -114,9 +116,21 @@ const sample = {
     repoOverrideKeys: ["count"],
   },
 } as const;
+const connected = (settings: PluginSettingsDeclaration, version: number) => ({
+  canCheck: true,
+  bindings: (settings.secrets ?? []).map(({ id, label, help }) => ({ id, label, help, version })),
+});
 const boatEntry = pluginEntry(
   { id: "boat", label: "Boat", settings: boatVmDefinition.settings! },
-  { workspace: { snapshot: "runner-base-12" } },
+  { ...connected(boatVmDefinition.settings!, 1), workspace: { snapshot: "runner-base-12" } },
+);
+const exeDevEntry = pluginEntry(
+  { id: "exe-dev", label: "exe.dev", settings: exeDevVmDefinition.settings! },
+  connected(exeDevVmDefinition.settings!, 0),
+);
+const tailscaleEntry = pluginEntry(
+  { id: "tailscale", label: "Tailscale", settings: tailscaleDefinition.settings! },
+  { ...connected(tailscaleDefinition.settings!, 1), id: "network:tailscale" },
 );
 const hetznerEntry = pluginEntry(
   { id: "hetzner", label: "Hetzner Cloud", settings: hetznerVmDefinition.settings! },
@@ -160,6 +174,7 @@ const health = {
   },
   "vm-provider:sample": { state: "working", checkedAt },
   "vm-provider:boat": { state: "working", checkedAt },
+  "network:tailscale": { state: "working", checkedAt },
 };
 const entry = (id: number, action: string, subject: string, hours: number) => ({
   id,
@@ -187,7 +202,9 @@ const list = {
       canCheck: true,
     }),
     boatEntry,
+    exeDevEntry,
     hetznerEntry,
+    tailscaleEntry,
     ...listed,
   ],
 };
@@ -207,7 +224,6 @@ const api = {
   [`${LIST}?log=${encodeURIComponent("agent-provider:quill")}`]: {
     log: [entry(4, "plugin.installed", "paws-quill@2.0.0", 1)],
   },
-  "/api/settings/vm-providers": providers([boat, hetzner]),
 };
 const member = {
   ...api,
@@ -381,24 +397,40 @@ export default [
     name: "workspace-plugin-boat",
     path: pageOf("boat"),
     widths: [1440, 390],
-    ready: '[data-vm-provider="boat"]',
+    ready: '#plugin-page [aria-label="Boat API token"]',
     api,
-    act: (tab) => tab.locator("#runner-vm-details-boat").click(),
   },
   {
     name: "workspace-plugin-boat-rejected",
     path: pageOf("boat"),
-    ready: '[data-vm-provider="boat"]',
+    ready: '#plugin-page [aria-label="Boat API token"]',
     api: {
       ...api,
-      "/api/settings/vm-providers": providers([
-        { ...boat, status: { ...boat.status, check: rejected } },
-      ]),
+      [`${LIST}?health=1`]: {
+        health: {
+          ...health,
+          "vm-provider:boat": {
+            state: "failing",
+            checkedAt,
+            text: "boat refused the key. Save a new one.",
+          },
+        },
+      },
     },
-    async act(tab) {
-      await tab.locator("#runner-vm-details-boat").click();
-      await tab.locator("#runner-vm-replace-boat").click();
-    },
+  },
+  {
+    name: "workspace-plugin-exe-dev",
+    path: pageOf("exe-dev"),
+    widths: [1440, 390],
+    ready: '#plugin-page [aria-label="exe.dev API token"]',
+    api,
+  },
+  {
+    name: "workspace-plugin-tailscale",
+    path: `${path}/network/tailscale`,
+    widths: [1440, 390],
+    ready: "#plugin-page input[type=password]",
+    api,
   },
   {
     name: "workspace-plugin-hetzner",

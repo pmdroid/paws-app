@@ -10,6 +10,6 @@ export type {
   VmProviderChecksOptions,
   VmProviderKeyCheck,
 } from "./checks";
-export { bundledKeyCheck, vmPluginKeyChecks } from "./plugins";
+export { bundledKeyCheck, vmPluginKeyChecks, vmPluginPageChecks } from "./plugins";
 export { recordNetworkJoin } from "./network";
 export type { NetworkJoinRecord } from "./network";

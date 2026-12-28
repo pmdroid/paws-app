@@ -15,6 +15,7 @@ import { journal } from "../journal";
 export const VM_PROVIDER_CHECK_JOB = "vm-provider.check";
 export const VM_PROVIDER_CHECK_EVERY_MS = 21_600_000;
 export const VM_PROVIDER_CHECK_TIMEOUT_MS = 10_000;
+const VM_PROVIDER_CHECK_REUSE_MS = 30_000;
 
 export type VmProviderCheckResult = {
   state: VmProviderCheckState;
@@ -41,7 +42,9 @@ export type VmProviderChecksOptions = {
 };
 
 export type VmProviderChecks = {
-  canCheck(name: string): boolean;
+  names: readonly VmProviderKeyName[];
+  // Why: People who press "Check now" together ask the provider once, and a result from just now is reused.
+  checkNow(name: VmProviderKeyName, signal?: AbortSignal): Promise<VmProviderCheckRow | null>;
   checkVmProviderKey(
     name: VmProviderKeyName,
     signal: AbortSignal,
@@ -113,7 +116,26 @@ export function createVmProviderChecks(options: VmProviderChecksOptions): VmProv
     }
   }
 
-  return { canCheck, checkVmProviderKey, runVmProviderCheck, runVmProviderChecks };
+  const running = new Map<VmProviderKeyName, Promise<VmProviderCheckRow | null>>();
+  function checkNow(name: VmProviderKeyName, signal?: AbortSignal) {
+    const same = running.get(name);
+    if (same) return same;
+    const check = (async () => {
+      const stored = await options.db.run((q) => vmProviderCheckSteps(q, name));
+      if (stored !== null && now() - stored.checkedAt < VM_PROVIDER_CHECK_REUSE_MS) return stored;
+      return runVmProviderCheck(name, signal);
+    })().finally(() => running.delete(name));
+    running.set(name, check);
+    return check;
+  }
+
+  return {
+    names: Object.keys(options.checks),
+    checkNow,
+    checkVmProviderKey,
+    runVmProviderCheck,
+    runVmProviderChecks,
+  };
 }
 
 export async function saveVmProviderCheck(

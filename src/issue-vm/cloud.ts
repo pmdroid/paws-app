@@ -258,6 +258,7 @@ export function createCloudIssueVmDrivers(
     const machines = createPreparedIssueVms({
       ...vms(provider),
       provider,
+      deletedOnStop: definition.vm?.deletedOnStop,
       adapter,
       rememberedId: (name) => issueVmProviderVmId(store, name),
       bootstrap: lazyBootstrap(() => options.bootstrap(provider)),
@@ -280,7 +281,8 @@ export function createCloudIssueVmDrivers(
   ];
   for (const { plugin, own } of plugins) {
     const id = plugin.definition.name;
-    if (id === "host" || (id === "hetzner" && !own) || id in drivers) continue;
+    if (id === "host" || (plugin.definition.vm?.onlyAdminServers && !own) || id in drivers)
+      continue;
     try {
       const billing = pluginBilling(plugin, store, now, own);
       const driver = installedVmDriver(plugin, {
@@ -300,7 +302,8 @@ export function createCloudIssueVmDrivers(
           return recordingJoins(store, now, await installed.bootstrap(plugin));
         },
       });
-      if (driver) drivers[id] = billing.guard(driver);
+      if (driver)
+        drivers[id] = { ...billing.guard(driver), ...(own ? { onlyAdminServers: true } : {}) };
     } catch {
       journal(`Could not initialize the issue VM driver for ${id}.`);
     }

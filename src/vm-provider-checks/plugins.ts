@@ -1,7 +1,7 @@
 import { readVmProviderToken } from "../config";
-import { knownVm, vmKeyOf, type VmProviderPlugin } from "../plugins";
+import { vmKeyOf, type VmProviderPlugin } from "../plugins";
 import { isProvisioningError } from "../provisioning";
-import type { VmProviderCheckResult, VmProviderKeyCheck } from "./checks";
+import type { VmProviderCheckResult, VmProviderChecks, VmProviderKeyCheck } from "./checks";
 
 type Bundled = {
   definition: { name: string; vm?: { label: string } };
@@ -40,7 +40,7 @@ export function vmPluginKeyChecks(
     if (
       typeof plugin.checkKey !== "function" ||
       !vmKeyOf(plugin.definition) ||
-      knownVm(id) ||
+      Object.hasOwn(checks, id) ||
       ["host", "constructor"].includes(id)
     )
       continue;
@@ -66,6 +66,23 @@ export function vmPluginKeyChecks(
     };
   }
   return checks;
+}
+
+/* Why: "Check now" on a plugin's page runs the check that Paws also runs every 6 hours, and saves its result, so the page and Health always say the same. */
+export function vmPluginPageChecks(checks: VmProviderChecks) {
+  return checks.names.map((name) => {
+    const id = name.includes(":") ? name : `vm-provider:${name}`;
+    const run = async (_workspaceId: string, signal: AbortSignal) => {
+      const row = await checks.checkNow(name, signal);
+      return row
+        ? { state: row.state, facts: row.facts }
+        : {
+            state: "limited" as const,
+            facts: [{ name: "key", text: "There is no saved key that Paws can check now." }],
+          };
+    };
+    return [id, run] as const;
+  });
 }
 
 function failedKeyCheck(provider: string, error: unknown): VmProviderCheckResult {

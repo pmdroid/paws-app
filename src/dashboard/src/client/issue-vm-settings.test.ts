@@ -41,6 +41,8 @@ let others: Record<string, unknown>[];
 let failingDeletes: Record<string, unknown>[];
 let vms: Record<string, unknown>[];
 let providerKeySet: boolean;
+let providers: Record<string, unknown>[] | null;
+let network: Record<string, unknown> | undefined;
 let debug: ((body: unknown) => Response | Promise<Response>) | null;
 
 const member = () => ({
@@ -85,6 +87,8 @@ beforeEach(() => {
   failingDeletes = [];
   vms = [];
   providerKeySet = true;
+  providers = null;
+  network = undefined;
   host = {
     runnerId: RUNNER,
     vmHost: true,
@@ -124,13 +128,20 @@ beforeEach(() => {
     }
     if (path === "/api/settings/issue-vm/provider-order")
       return Response.json(method === "PUT" ? body : ["acme-vm", "harbor", "hetzner"]);
-    if (path === "/api/settings/vm-providers")
-      return Response.json({
-        plugins: [
-          { id: "acme-vm", label: "Acme VMs", canPlace: true, status: { set: providerKeySet } },
-          { id: "harbor", label: "harbor", canPlace: true, status: { set: providerKeySet } },
-        ],
-      });
+    if (path === "/api/settings/vm-providers") {
+      const plugins = providers ?? [
+        { id: "acme-vm", label: "Acme VMs", canPlace: true, status: { set: providerKeySet } },
+        { id: "harbor", label: "harbor", canPlace: true, status: { set: providerKeySet } },
+      ];
+      if (method === "PUT" && body.direct) network = { ...network, settings: body };
+      if (method === "PUT" && body.provider)
+        providers = plugins.map((plugin) =>
+          plugin.id === body.provider
+            ? { ...plugin, status: { ...(plugin.status as object), off: body.off } }
+            : plugin,
+        );
+      return Response.json({ plugins: providers ?? plugins, network });
+    }
     if (path === "/api/settings/issue-vm/spend") {
       if (method === "PUT")
         spend = {
@@ -729,11 +740,11 @@ test("a search for a collapsed grant field opens Add grant", async () => {
 
 test("admins can change placement order without editing provider configuration", async () => {
   const root = await mount();
-  const providers = root.querySelector("#vm-sizes")!;
-  expect(providers.querySelector('[data-vm-provider="harbor"] a')?.getAttribute("href")).toEndWith(
+  const cards = root.querySelector("#vm-sizes")!;
+  expect(cards.querySelector('[data-vm-provider="harbor"] a')?.getAttribute("href")).toEndWith(
     "/workspace/plugins/vm-provider/harbor",
   );
-  expect(providers.querySelector("select, input")).toBeNull();
+  expect(cards.querySelector("select, input:not([type=checkbox])")).toBeNull();
   await press(root, '[aria-label="Move harbor up"]');
   expect(puts()).toEqual([
     {
@@ -744,14 +755,98 @@ test("admins can change placement order without editing provider configuration",
   ]);
   expect(root.querySelector("ol li")?.textContent).toContain("1. harbor");
   expect(root.querySelector("[data-note=order]")?.textContent).toContain("moved to position 1");
-  expect(providers.querySelector('[data-vm-provider="harbor"]')?.textContent).toBe(
-    "On for new VMsharbor",
+  expect(cards.querySelector('[data-vm-provider="harbor"]')?.textContent).toBe(
+    "On for new VMsMake new VMs hereharbor",
   );
   expect(calls.some(({ path }) => path.endsWith("/vm-sizes"))).toBe(false);
   const memberView = await mount(false);
   expect(memberView.querySelector("#vm-sizes")).toBeNull();
   expect(memberView.querySelector("ol li")?.textContent).toBe("1. Acme VMs");
   expect(memberView.querySelector("[data-move]")).toBeNull();
+});
+
+test("an admin turns a provider off and on, and sees why one can't be used", async () => {
+  providers = [
+    { id: "acme-vm", label: "Acme VMs", canPlace: true, status: { set: true } },
+    {
+      ...{ id: "harbor", label: "harbor", canPlace: true },
+      status: { set: true, check: { state: "rejected", message: "harbor refused the key." } },
+    },
+    {
+      ...{ id: "hetzner", label: "Hetzner Cloud", canPlace: false, managed: true },
+      ...{ note: "Restart Paws to apply the settings.", status: { set: true, off: false } },
+    },
+    {
+      ...{ id: "lagoon", label: "Lagoon", canPlace: false, installed: false },
+      status: { set: true, off: false },
+    },
+  ];
+  const root = await mount();
+  const card = (id: string) => root.querySelector(`[data-vm-provider="${id}"]`)!;
+  const toggle = (id: string) => root.querySelector<HTMLInputElement>(`[data-provider-on="${id}"]`);
+  expect(card("harbor").querySelector('[role="alert"]')?.textContent).toBe(
+    "harbor refused the key.",
+  );
+  expect(card("hetzner").textContent).toContain("Restart Paws to apply the settings.");
+  expect(card("lagoon").closest(".ds-setting")?.textContent).toContain(
+    "Its key and settings are kept.",
+  );
+  expect([toggle("hetzner"), toggle("lagoon")]).toEqual([null, null]);
+  const turn = async (checked: boolean) => {
+    toggle("acme-vm")!.checked = checked;
+    change(toggle("acme-vm"));
+    await settle();
+  };
+  await turn(false);
+  expect(card("acme-vm").textContent).toContain("Off for new VMs");
+  expect(card("acme-vm").textContent).toContain(
+    "Paws still cleans up the VMs it already made here.",
+  );
+  expect(toggle("acme-vm")!.checked).toBe(false);
+  await turn(true);
+  expect(card("acme-vm").textContent).toContain("On for new VMs");
+  expect(puts().map(({ body }) => body)).toEqual([
+    { provider: "acme-vm", off: true },
+    { provider: "acme-vm", off: false },
+  ]);
+  failing.add("PUT /api/settings/vm-providers");
+  await turn(false);
+  expect(toggle("acme-vm")!.checked).toBe(true);
+  expect(card("acme-vm").querySelector('[role="alert"]')?.textContent).toContain(
+    "Paws is restarting.",
+  );
+});
+
+test("an admin chooses the network, its private networks and the preview host", async () => {
+  network = {
+    ...{ active: "example", choices: ["direct", "example"] },
+    settings: { network: "direct", direct: { private: ["10.8.0.0/24"], preview_host: null } },
+    check: { ok: true, detail: "Direct" },
+    reach: { vm: "paws-vm-1", ok: true, at: 1 },
+    ...{ setup: null, preview: null },
+  };
+  const root = await mount();
+  expect(sections(root).at(-1)).toBe("Network");
+  expect(row(root, "Network")).toContain("paws-vm-1 reached Paws");
+  expect(root.querySelector('a[href$="/workspace/plugins/network/example"]')).not.toBeNull();
+  type(root, "#issue-vm-network", "example");
+  type(root, "#issue-vm-network-private", "10.8.0.0/24, *.wg.example");
+  type(root, "#issue-vm-network-preview", " 10.8.0.12 ");
+  await save(root);
+  expect(puts()).toEqual([
+    {
+      method: "PUT",
+      path: "/api/settings/vm-providers",
+      body: {
+        network: "example",
+        direct: { private: ["10.8.0.0/24", "*.wg.example"], preview_host: "10.8.0.12" },
+      },
+    },
+  ]);
+  expect(feedback()).toBe("Issue VM settings saved. Restart Paws to apply the network.");
+  expect(root.querySelector<HTMLInputElement>("#issue-vm-network-preview")!.value).toBe(
+    "10.8.0.12",
+  );
 });
 
 test("the VM test is off when it isn't set up, and a member's page neither has nor asks for it", async () => {

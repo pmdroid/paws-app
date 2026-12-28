@@ -390,14 +390,6 @@ export async function jobStatusByKey(store: Db, jobKey: string): Promise<string 
   return store.run((q) => jobStatusByKeySteps(q, jobKey));
 }
 
-export function* jobRunAtByKeySteps(q: Q, jobKey: string) {
-  const { job } = q.t;
-  const row = yield* q.one(
-    q.orm.select({ runAt: job.runAt }).from(job).where(eq(job.jobKey, jobKey)),
-  );
-  return row?.runAt ?? null;
-}
-
 export function* listJobsSteps(q: Q, jobKeys?: readonly string[]) {
   if (jobKeys?.length === 0) return [];
   const { job } = q.t;

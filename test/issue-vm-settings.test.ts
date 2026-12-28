@@ -125,13 +125,13 @@ test("values outside the ranges are refused", async () => {
   expect(await savedSettingsText(db)).not.toContain("issue_vm");
 });
 
-test("the old VM limits route cannot change provider settings", async () => {
+test("the VM limits route cannot change provider settings", async () => {
   const { db, options } = await instance();
   for (const body of [{ exeDevImage: true }, { exeDevStandalone: true }]) {
     const response = await handleIssueVmSettingsRequest(put(body), options("admin"));
     expect(response?.status).toBe(400);
     expect(await response?.json()).toEqual({
-      error: "Change provider options in Workspace › Plugins.",
+      error: expect.stringContaining("issue_vm has an unknown field"),
     });
   }
   const patch = new Request(url, {

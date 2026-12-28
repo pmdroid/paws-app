@@ -220,9 +220,9 @@ function cloudChoices(
   input: IssueVmDispatchInput,
   spec: IssueVmSpec,
 ) {
-  return providers.flatMap(({ id, catalogue, firstBoot, allocationLedger }) => {
-    // Invariant: Hetzner uses only the separately admitted operator-owned allocation.
-    if (id === "hetzner") {
+  return providers.flatMap(({ id, catalogue, firstBoot, allocationLedger, onlyAdminServers }) => {
+    // Invariant: Such a provider uses only the server that an admin set up and priced.
+    if (onlyAdminServers) {
       const size = input.ownSizes?.[id];
       return size && !spec.packages.length
         ? [{ id, sizes: [size], fits: !!smallestIssueVmSize([size], spec) }]
@@ -355,14 +355,14 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
     !q.vmProviders?.some((p) => p.id === latest?.provider)
   )
     return { wait: "The plugin for this VM is missing" };
-  if (
-    latest?.provider === "hetzner" &&
-    latest.deletedAt === null &&
-    !given.providers.includes("hetzner")
-  )
-    return { wait: "Waiting for its Hetzner VM to drain" };
-  if (latest && latest.deletedAt === null && !given.providers.includes(latest.provider))
-    return { wait: "Waiting for its issue VM provider to be enabled" };
+  if (latest && latest.deletedAt === null && !given.providers.includes(latest.provider)) {
+    const own = q.vmProviders?.find((p) => p.id === latest?.provider);
+    return {
+      wait: own?.onlyAdminServers
+        ? `Waiting for its ${own.label} VM to drain`
+        : "Waiting for its issue VM provider to be enabled",
+    };
+  }
   const providers = hasLiveIssueVm(latest)
     ? given.providers
     : yield* availableProvidersSteps(q, given.workspaceId, given.providers, given.now);
@@ -522,7 +522,7 @@ export type IssueVmDrivers = Partial<Record<IssueVmProvider, IssueVmDriver>>;
 export function enabledIssueVmProviders(drivers: IssueVmDrivers, home: string, sizes?: VmSizes) {
   return (Object.keys(drivers) as IssueVmProvider[]).filter((provider) => {
     if (provider === "host") return true;
-    if (provider === "hetzner") return false; // Invariant: Requires separate operator-owned, metered admission.
+    if (drivers[provider]?.onlyAdminServers) return false; // Invariant: An admin sets up and prices its server first.
     if (drivers[provider]?.placementProblem || sizes?.offProviders?.includes(provider))
       return false;
     try {

@@ -9,12 +9,12 @@ import {
   type StoredPluginPackage,
 } from "../db";
 import {
-  isBoatVm,
-  isExeDevVm,
-  isHetznerVm,
+  isImageVm,
+  isPreparedVm,
+  isSetupVm,
   lacksOwnVmParts,
-  type BoatVm,
-  type ExeDevVm,
+  type ImageVm,
+  type PreparedVm,
 } from "../issue-vm";
 import { journal, journalCaught } from "../journal";
 import {
@@ -281,15 +281,19 @@ export async function startInstalledPlugins(options: {
   return result;
 }
 
-/* Why: Paws drives exe.dev, Boat and Hetzner itself, so they aren't among the other providers. */
+/* Why: Paws drives its own providers itself, so they aren't among the other ones. */
 export function takeInstalledVms<T extends Pick<InstalledPlugins, "vmProviders">>(
   installed: T,
-): T & { boat: BoatVm | null; exeDev: ExeDevVm | null; setupVms: readonly SetupVmPlugin[] } {
+): T & {
+  imageVms: readonly ImageVm[];
+  preparedVms: readonly PreparedVm[];
+  setupVms: readonly SetupVmPlugin[];
+} {
   return {
     ...installed,
-    boat: installed.vmProviders.find(isBoatVm) ?? null,
-    exeDev: installed.vmProviders.find(isExeDevVm) ?? null,
-    setupVms: installed.vmProviders.filter(isHetznerVm),
+    imageVms: installed.vmProviders.filter(isImageVm),
+    preparedVms: installed.vmProviders.filter(isPreparedVm),
+    setupVms: installed.vmProviders.filter(isSetupVm),
     vmProviders: installed.vmProviders.filter(({ definition }) => !knownVm(definition.name)),
   };
 }

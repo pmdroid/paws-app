@@ -137,6 +137,12 @@ export type PluginDefinition = Readonly<{
     Readonly<{
       label: string;
       member?: boolean;
+      // Why: Paws uses only the servers that an admin set up in the plugin's own form, and books each one's cost.
+      onlyAdminServers?: true;
+      // Why: What an admin can do when the provider deletes a VM that Paws only stopped.
+      deletedOnStop?: string;
+      // Security: Two installations can share an account. A plugin's snapshots are named after this Paws alone, without the provider.
+      bareSnapshotScope?: true;
     }>;
   // Why: Not settings. An issue source describes its connection here, and a check what the Closeout policy passes to it. Other kinds can't use it.
   configSchema?: boolean | Readonly<Record<string, JsonValue>>;
@@ -338,6 +344,8 @@ export type VmRunnerBootstrap =
       kind: "remote-exec";
       prepare?(name: string, timeoutMs: number): Promise<void>;
       install(context: VmRemoteInstall): Promise<void>;
+      // Security: Runs a step only while the VM's firewall is closed. Paws calls it around each step of the runner's install.
+      withBootstrapFirewall?<T>(name: string, action: () => Promise<T>): Promise<T>;
     }>
   | Readonly<{
       kind: "first-boot";

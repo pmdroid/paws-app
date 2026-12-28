@@ -138,7 +138,13 @@ test("un-enrolled, stopped, and deleting VMs accrue at the persisted rate until 
   };
   expect(await ledger()).toEqual([]);
   const record = (generation: number) =>
-    recordIssueVmAllocation(db, { vmId: "vm", generation, now: DEC + 1, identity });
+    recordIssueVmAllocation(db, {
+      provider: "hetzner",
+      vmId: "vm",
+      generation,
+      now: DEC + 1,
+      identity,
+    });
   expect(await record(0)).toBe(false);
   expect(await record(1)).toBe(true);
   expect(await spent(DEC + 1)).toBe(0.015);
@@ -161,7 +167,7 @@ test("un-enrolled, stopped, and deleting VMs accrue at the persisted rate until 
   await deleting("vm", now, 3);
   expect(await spent(now)).toBe(0.045);
   const finish = (proof: Parameters<typeof finishIssueVmAllocation>[1]["proof"], generation = 3) =>
-    finishIssueVmAllocation(db, { vmId: "vm", generation, now, proof });
+    finishIssueVmAllocation(db, { provider: "hetzner", vmId: "vm", generation, now, proof });
   expect(await finish({ kind: "not_allocated" })).toBe(false);
   expect(await finish({ kind: "deleted", ...identity, primaryIpv4Id: "99" })).toBe(false);
   expect(await finish({ kind: "deleted", ...identity }, 2)).toBe(false);
@@ -184,6 +190,7 @@ test("lost create remains reserved until authoritative absence proof", async () 
   expect(await spent(now)).toBe(0.075);
   expect(
     await finishIssueVmAllocation(db, {
+      provider: "hetzner",
       vmId: "vm",
       generation: 2,
       now,

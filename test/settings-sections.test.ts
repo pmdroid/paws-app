@@ -134,23 +134,6 @@ test("a blob that does not parse stops the conversion with its line and stays in
   expect(Object.keys(await rows(db))).toEqual([CONFIG_SETTINGS_KEY]);
 });
 
-test("an old single VM size converts to the provider it names, which is then dropped", async () => {
-  const db = await database();
-  const legacy =
-    '[member_vm]\nprovider = "boat"\ncpu = 8\nmemory_gb = 16\n\n[queue]\nstart_timeout_hours = 12\n';
-  await updateSetting(db, CONFIG_SETTINGS_KEY, () => legacy, 1);
-  expect(await convert(db)).toBe(true);
-  expect(JSON.parse((await rows(db))["settings.vm_sizes"]!.value)).toEqual({
-    boat: { cpu: 8, memory_gb: 16 },
-  });
-  expect(loadSettings(await open(db)).vmSizes).toBeUndefined();
-  const row = await database();
-  await updateSetting(row, "settings.member_vm", () => '{"cpu":4,"pool":"build"}', 1);
-  expect(await convert(row)).toBe(false);
-  expect(Object.keys(await rows(row))).toEqual(["settings.vm_sizes"]);
-  expect(loadSettings(await open(row)).vmSizes).toBeUndefined();
-});
-
 test("startup without a blob writes nothing", async () => {
   const db = await database();
   expect(await convert(db)).toBe(false);
@@ -217,24 +200,21 @@ test("a string with a DEL character reads back after a save", async () => {
   });
 });
 
-test("two startups keep the older VM switches where they were and copy them for their plugins", async () => {
+test("older VM settings stay saved, are not read and don't stop Paws from starting", async () => {
   const db = await database();
-  const issue_vm = { exe_dev_image: true, exe_dev_standalone: true, boat_prepare_snapshot: false };
+  const issue_vm = { exe_dev_image: true, boat_prepare_snapshot: false };
+  const vm_sizes = { boat: { cpu: 8, memory_gb: 16 }, off_providers: ["boat"] };
+  const member_vm = { cpu: 4 };
   await db.transaction((q) =>
-    updateSettingSectionsSteps(q, SETTINGS_SECTIONS, () => ({
-      issue_vm,
-      vm_options: { installation: { "exe-dev": { retired: "keep" } } },
-    })),
+    updateSettingSectionsSteps(q, SETTINGS_SECTIONS, () => ({ issue_vm, vm_sizes })),
   );
-  await Promise.all([convert(db), convert(db)]);
+  await updateSetting(db, "settings.member_vm", () => JSON.stringify(member_vm), 1);
+  await convert(db);
   const home = await open(db);
+  expect(loadSettings(home)).toMatchObject({ issueVm: {}, vmSizes: { offProviders: ["boat"] } });
   await writeIssueVmSettings(home, { perMember: 4 });
   const sections = await sectionSettings(db).read();
-  expect(sections.issue_vm).toEqual({ ...issue_vm, per_member: 4 });
-  expect(sections.vm_options).toMatchObject({
-    installation: {
-      "exe-dev": { retired: "keep", exeDevImage: true, exeDevStandalone: true },
-      boat: { prepareSnapshot: false },
-    },
-  });
+  expect(sections).toMatchObject({ issue_vm: { ...issue_vm, per_member: 4 }, vm_sizes });
+  expect(sections.vm_options).toBeUndefined();
+  expect(JSON.parse((await rows(db))["settings.member_vm"]!.value)).toEqual(member_vm);
 });

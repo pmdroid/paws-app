@@ -39,7 +39,6 @@ export const routes: readonly string[] = `
 /api/settings/queue
 /api/settings/required-accounts
 /api/settings/restart
-/api/settings/runner-vm-keys
 /api/settings/skills
 /api/settings/storage
 /api/settings/storage-usage
@@ -49,7 +48,6 @@ export const routes: readonly string[] = `
 /api/settings/telemetry/check
 /api/settings/time-limits
 /api/settings/vm-providers
-/api/settings/vm-providers/check
 /api/settings/webhooks
 /api/settings/webhooks/:id
 /api/settings/webhooks/:id/:action

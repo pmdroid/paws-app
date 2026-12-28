@@ -94,14 +94,8 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   api("DELETE", "/api/settings/issue-vm/grants/:id", "preserved", "src/issue-vm", {
     sample: "/api/settings/issue-vm/grants/01HZY",
   }),
-  api("GET PUT DELETE", "/api/settings/runner-vm-keys", "preserved", "src/settings", {
-    sample: "/api/settings/runner-vm-keys",
-  }),
   api("GET PUT", "/api/settings/vm-providers", "preserved", "src/settings", {
     sample: "/api/settings/vm-providers",
-  }),
-  api("POST", "/api/settings/vm-providers/check", "preserved", "src/settings", {
-    sample: "/api/settings/vm-providers/check",
   }),
   api("GET", "/api/settings/doctor", "canonical", "src/doctor", {
     sample: "/api/settings/doctor",

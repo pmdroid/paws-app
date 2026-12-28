@@ -11,7 +11,6 @@ const WORKSPACE_PAGE_IDS = [
   "alerts",
   "telemetry",
   "virtual-machines",
-  "runner-vms",
   "brief",
   "integrations",
   "webhooks",

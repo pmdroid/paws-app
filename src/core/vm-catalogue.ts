@@ -20,5 +20,6 @@ export type VmProviderCatalogue = Readonly<{
   firstBoot?: boolean;
   verifiesInbound?: boolean;
   allocationLedger?: true;
+  onlyAdminServers?: true;
   catalogue: VmCatalogue;
 }>;

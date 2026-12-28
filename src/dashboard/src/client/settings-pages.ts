@@ -135,15 +135,9 @@ export const WORKSPACE_PAGES = [
       "Extra usage",
       "VM hosts",
       "Cloud providers",
+      "Network",
       "Test a VM",
     ],
-  },
-  {
-    id: "runner-vms",
-    name: "Runner VMs",
-    description:
-      "Choose VM providers and a network. Connect directly or install a plugin to join a tailnet.",
-    sections: ["VM providers", "Network"],
   },
   {
     id: "brief",
@@ -435,7 +429,6 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, UserSettingsPage>, () => str
   alerts: () => mountPoint("alert-settings"),
   "virtual-machines": () =>
     mountPoint("issue-vm-settings", "settings-vms") + (settingsAdmin ? mountPoint("test-vm") : ""),
-  "runner-vms": () => mountPoint("runner-vm-keys", "agent-settings"),
   plugins: () => mountPoint("plugin-packages", "agent-settings"),
   experimental: () => mountPoint("experimental-settings"),
   health: () => mountPoint("doctor-checks") + mountPoint("performance-settings"),
@@ -461,7 +454,6 @@ export function renderSettingsPage(requested: SettingsPage = "account", plugin?:
       workspaceSettingsBody(
         page,
         mountPoint("plugin-status", "agent-settings") +
-          (settingsAdmin ? mountPoint("plugin-connection", "agent-settings") : "") +
           `<div id="plugin-page" class="agent-settings" data-plugin="${esc(plugin)}"></div>`,
       )
     );

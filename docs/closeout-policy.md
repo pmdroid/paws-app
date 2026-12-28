@@ -175,7 +175,7 @@ preview:
 
 Use fixtures for non-sensitive settings. For [test credentials](plugins.md#give-a-run-test-credentials), declare a `preview` target and optionally list the permitted names in `preview.secrets`. Configure the app to listen on the runner's `HOST` and `PORT`. Avoid wildcard binds. The runner checks that the app owns the port before serving it. The preview ends when the app exits, the run ends or its time limit expires. Choose 1 to 240 minutes.
 
-With **Direct**, open **Open live preview** on the work item. A local runner serves the app at `http://127.0.0.1:3000/` in this example. A VM uses its address toward Paws. On **Workspace › Runner VMs › Network**, list the private subnet, such as `10.8.0.0/24`, and optionally set the preview host to a particular VM address. The runner refuses a public address. Reviewers need a route to the VM and access to the configured port. Direct uses plain HTTP, so use a trusted network.
+With **Direct**, open **Open live preview** on the work item. A local runner serves the app at `http://127.0.0.1:3000/` in this example. A VM uses its address toward Paws. Under **Workspace › Virtual machines › Network**, list the private subnet, such as `10.8.0.0/24`, and optionally set the preview host to a particular VM address. The runner refuses a public address. Reviewers need a route to the VM and access to the configured port. Direct uses plain HTTP, so use a trusted network.
 
 ### Optional Tailscale previews
 

@@ -125,11 +125,29 @@ const admin = {
   "/api/settings/vm-providers": {
     plugins: [
       plugin("exe-dev", "exe.dev", { set: true }),
-      plugin("boat", "boat", { set: true }),
-      plugin("hetzner", "Hetzner Cloud", { set: false }, false),
+      plugin("boat", "Boat", {
+        set: true,
+        check: { state: "rejected", message: "boat refused the key.", facts: [] },
+      }),
+      {
+        ...plugin("hetzner", "Hetzner Cloud", { set: false, off: true }, false),
+        managed: true,
+        note: "Enter a Hetzner Cloud token, location and server type, then restart Paws.",
+      },
+      { ...plugin("archive", "Archive Cloud", { set: true }, false), installed: false },
     ],
-    tailscale: { set: false },
-    nextCheckAt: null,
+    network: {
+      active: "direct",
+      choices: ["direct", "tailscale"],
+      settings: {
+        network: "direct",
+        direct: { private: ["10.8.0.0/24", "*.wg.example"], preview_host: null },
+      },
+      check: { ok: true, detail: "Direct" },
+      setup: null,
+      reach: { vm: "paws-vm-1", ok: true, at: minutesAgo(3) },
+      preview: null,
+    },
   },
 };
 const path = "/workspace/virtual-machines";
@@ -159,6 +177,14 @@ export default [
     ready,
     api: admin,
     act: (page) => page.locator("#vm-sizes > :last-child").scrollIntoViewIfNeeded(),
+  },
+  {
+    name: "workspace-issue-vms-network",
+    path,
+    now,
+    ready,
+    api: admin,
+    act: (page) => page.locator("#issue-vm-network-preview").scrollIntoViewIfNeeded(),
   },
   {
     name: "workspace-issue-vms-editing",

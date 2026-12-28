@@ -1,4 +1,3 @@
-import { migrateVmOptions } from "./vm-options-migration";
 import { upgradeSettingSections } from "./member-vm";
 import { RETIRED_SETTINGS_SECTIONS, type SettingSections } from "./settings-store";
 
@@ -77,11 +76,8 @@ function retireKeys(sections: SettingSections): SettingSections {
 }
 
 export function upgradeStoredSettings(sections: SettingSections): SettingSections {
-  return [
-    retireLimitSwitches,
-    retireVmSettings,
-    migrateVmOptions,
-    retireMergeSettings,
-    retireKeys,
-  ].reduce((current, retire) => retire(current), upgradeSettingSections(sections));
+  return [retireLimitSwitches, retireVmSettings, retireMergeSettings, retireKeys].reduce(
+    (current, retire) => retire(current),
+    upgradeSettingSections(sections),
+  );
 }

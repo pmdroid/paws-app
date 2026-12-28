@@ -5,9 +5,9 @@ import {
   canCreateIssueVmSteps,
   createVmPluginHost,
   ownVms,
+  guardVmBootstrap,
 } from "./issue-vm";
 import { mcpConnectionLive } from "./mcp-oauth";
-import { vmProviderKeyName } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { alertDeliverer } from "./alert-destinations";
 import { costExportEnabled, readCostSettings, registerCostExport } from "./cost-export";
@@ -49,6 +49,7 @@ import { hostname, tmpdir } from "node:os";
 import {
   createVmProviderChecks,
   vmPluginKeyChecks,
+  vmPluginPageChecks,
   VM_PROVIDER_CHECK_EVERY_MS,
   VM_PROVIDER_CHECK_JOB,
 } from "./vm-provider-checks";
@@ -170,7 +171,6 @@ import {
   whileJobSlotReleased,
   shortenRecurringJob,
   maintainPglite,
-  jobRunAtByKeySteps,
   getPullRequestDraftSteps,
   issueVmByIdSteps,
   getWorkItemRepositorySteps,
@@ -237,7 +237,7 @@ import {
   type IssueSource,
   type PluginInstallation,
 } from "./plugins";
-import { movePluginSettingsSteps, pluginIdOf, startupPluginSettingsSteps } from "./plugin-settings";
+import { pluginIdOf, startupPluginSettingsSteps } from "./plugin-settings";
 import {
   costExporter,
   monitoringExporter,
@@ -770,13 +770,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   /* Invariant: Null when Paws has no code host. Everything that needs one says so. */
   const codeHostEngine =
     options?.gitHub ?? (startedPlugins.codeHost ? codeHostEngineOf(startedPlugins.codeHost) : null);
-  const {
-    boat: boatVm,
-    exeDev: exeDevVm,
-    setupVms,
-    ownAgents,
-    ...installedPlugins
-  } = takeInstalledVms(takeOwnAgents(startedPlugins, options?.ownAgents));
+  const { imageVms, preparedVms, setupVms, ownAgents, ...installedPlugins } = takeInstalledVms(
+    takeOwnAgents(startedPlugins, options?.ownAgents),
+  );
   const agentProviders = installedPlugins.agentProviders.length
     ? {
         installed: () => [
@@ -810,7 +806,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const { config: hootConfig } = hoot;
   const exporter = costExporter(installedPlugins);
   const monitoring = monitoringExporter(installedPlugins);
-  const ownVmPlugins = [exeDevVm, boatVm, ...setupVms].filter((plugin) => plugin !== null);
+  const ownVmPlugins = [...imageVms, ...preparedVms, ...setupVms];
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders, ownVmPlugins);
   const installedAgents = () => [
     ...ownAgents,
@@ -912,7 +908,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   try {
     await store.transaction(function* (q) {
       yield* convertConfigSettingsSteps(q, SETTINGS_CONVERSION);
-      yield* movePluginSettingsSteps(q);
     });
   } catch (error) {
     await database.close();
@@ -1485,8 +1480,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     checks: {
       ...vmPluginKeyChecks(
         paths.home,
-        [exeDevVm, boatVm].filter((plugin) => plugin !== null),
-        installedPlugins.vmProviders,
+        [...imageVms, ...preparedVms],
+        [...setupVms.filter(({ setup }) => setup.ready), ...installedPlugins.vmProviders],
       ),
       ...(network?.check
         ? {
@@ -1500,7 +1495,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   });
   const installedVms = installedPlugins.vmProviders;
   const startupPlugins = await store.run(startupPluginSettingsSteps);
-  for (const plugin of [...(boatVm ? [boatVm] : []), ...installedVms]) {
+  for (const plugin of [...preparedVms, ...installedVms]) {
     const id = plugin.definition.name;
     const job = createVmSnapshots({
       startupSettings: startupPlugins,
@@ -1517,7 +1512,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     if (job && !snapshotJobs.has(id)) snapshotJobs.set(id, job);
   }
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
-    ...ownVms({ exeDev: exeDevVm, boat: boatVm }),
+    ...ownVms({ imageVms, preparedVms }),
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: (provider) => issueVmBootstrap(provider),
     installed: {
@@ -1556,19 +1551,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return file.preview ? (envSource.PAWS_PREVIEW_VM_TAG ?? "tag:paws-vm") : null;
     },
     providers: [
-      ...(exeDevVm ? [{ id: "exe-dev", execVm: exeDevVm.adapter.exec }] : []),
-      ...(boatVm ? [{ id: "boat", execVm: boatVm.adapter.exec }] : []),
-      ...installedVms.flatMap(({ definition, adapter }) =>
+      ...[...imageVms, ...preparedVms, ...installedVms].flatMap(({ definition, adapter }) =>
         typeof adapter.exec === "function"
           ? [{ id: definition.name, execVm: adapter.exec.bind(adapter) }]
           : [],
       ),
     ],
-    guardBootstrap: async (id, name, action) => {
-      if (id !== "boat") return action();
-      if (!boatVm) throw new Error("The Boat plugin is missing.");
-      return boatVm.adapter.bootstrap.withBootstrapFirewall(name, action);
-    },
+    guardBootstrap: guardVmBootstrap([...ownVmPlugins, ...installedVms]),
     installer: () => {
       try {
         return readFileSync(assetPath("deploy/linux/install.sh"), "utf8");
@@ -2209,8 +2198,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           const definition = builtin ?? vmPlugins.installed.resolveInstalled(kind, id);
           const vm = definition?.vm;
           const plugin = installedVms.find((p) => p.definition.name === id);
-          const key = definition && vmKeyOf(definition);
-          if (!key) continue;
+          if (!definition || !vmKeyOf(definition)) continue;
           const label = vm?.label ?? id;
           const own = setupVms.find((entry) => entry.definition.name === id);
           if (own) {
@@ -2238,19 +2226,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             label,
             canPlace: !!driver && !note,
             note,
-            credential: {
-              key: vmProviderKeyName(id),
-              label: key.label,
-              help: key.help ?? "Connect this VM provider.",
-            },
           });
         }
         return entries;
-      },
-      vmProviderChecks: {
-        canCheck: vmProviderChecks.canCheck,
-        run: (name, signal) => vmProviderChecks.runVmProviderCheck(name, signal),
-        nextCheckAt: () => store.run((q) => jobRunAtByKeySteps(q, VM_PROVIDER_CHECK_JOB)),
       },
       probeCollection: (request, context) =>
         handleProbeCollectionRequest(request, { ...context, collection: probeCollection }),
@@ -2414,8 +2392,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   ),
               }
             : {}),
-          checks: new Map([...extensions.checks, ...(options?.pluginChecks ?? [])]),
+          checks: new Map<string, import("./settings").PluginCheckRun>([
+            ...extensions.checks,
+            ...vmPluginPageChecks(vmProviderChecks),
+            ...(options?.pluginChecks ?? []),
+          ]),
           saved: () => doctorCache.forget(),
+          vmKeyChanged: (provider) => vmProviderChecks.runVmProviderCheck(provider),
           actions: pluginButtonsOf([
             ...(installedPlugins.extensions ?? []),
             ...(installedPlugins.networks ?? []),

@@ -1,4 +1,3 @@
-import { MOVED_VM_OPTIONS } from "./vm-options-migration";
 import { saveSettingsSections } from "./file";
 
 export type IssueVmSettings = {
@@ -36,9 +35,8 @@ export function assignIssueVmKey(
   key: string,
   value: string | number | boolean | string[],
 ): void {
-  if (key === "delete_after_days" || MOVED_VM_OPTIONS.some((entry) => entry.key === key)) return;
-  if (!isIssueVmKey(key))
-    throw new Error(`Saved settings have an unknown key: issue_vm.${key} (use ${KEYS.join(", ")})`);
+  // Why: A key this Paws doesn't use stays saved and must not keep Paws from starting.
+  if (!isIssueVmKey(key)) return;
   try {
     assignIssueVmValue(settings, key, value);
   } catch (error) {
@@ -57,8 +55,6 @@ export function issueVmSettings(stored: StoredIssueVmSettings | undefined): Issu
 export function parseIssueVmSettings(value: unknown): StoredIssueVmSettings {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new Error("issue_vm must be an object");
-  if (MOVED_VM_OPTIONS.some(({ field }) => Object.hasOwn(value, field)))
-    throw new Error("Change provider options in Workspace › Plugins.");
   const fields: string[] = KEYS.map((key) => ISSUE_VM_KEYS[key].field);
   const unknown = Object.keys(value).find((name) => !fields.includes(name));
   if (unknown !== undefined)
@@ -73,20 +69,17 @@ export function parseIssueVmSettings(value: unknown): StoredIssueVmSettings {
 }
 
 export function writeIssueVmSettings(path: string, settings: StoredIssueVmSettings): Promise<void> {
-  const section: Record<string, number | boolean> = Object.fromEntries(
+  const section: Record<string, number> = Object.fromEntries(
     KEYS.flatMap((key) => {
       const value = settings[ISSUE_VM_KEYS[key].field];
       return value === undefined ? [] : [[key, value]];
     }),
   );
   return saveSettingsSections(path, (stored) => {
-    const previous = stored["issue_vm"];
-    if (previous !== null && typeof previous === "object" && !Array.isArray(previous)) {
-      for (const [key, value] of Object.entries(previous)) {
-        const moved = MOVED_VM_OPTIONS.find((entry) => entry.key === key.toLowerCase());
-        if (moved && typeof value === "boolean") section[moved.key] = value;
-      }
-    }
-    return { issue_vm: Object.keys(section).length ? section : undefined };
+    const unused = Object.entries((stored["issue_vm"] as object | undefined) ?? {}).filter(
+      ([key]) => !isIssueVmKey(key.toLowerCase()) && key.toLowerCase() !== "delete_after_days",
+    );
+    const next = { ...Object.fromEntries(unused), ...section };
+    return { issue_vm: Object.keys(next).length ? next : undefined };
   });
 }

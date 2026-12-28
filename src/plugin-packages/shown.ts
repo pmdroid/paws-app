@@ -51,7 +51,7 @@ export function shownPlugins(
     newest.set(manifest.package, manifest);
   const plugins = [...newest.values()].map((manifest) => {
     const { kind, id, package: name, label, version, sha256 } = manifest;
-    const ownSettings = kind === "vm-provider" && knownVm(id)?.ownSettings === true;
+    const ownSettings = kind === "vm-provider" && knownVm(id)?.allocationLedger === true;
     const running = installed.starts.get(name)?.find(({ problem }) => problem === null);
     return {
       id: `${kind}:${id}`,

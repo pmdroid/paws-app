@@ -702,9 +702,7 @@ test("installed VM cards explain unsupported billing and missing inbound checks"
         export default () => {
           const { plugin } = fakeVmProvider();
           return { ...plugin, catalogue: { ...boatCatalogue, billedWhile: "${id === "metered" ? "exists" : "awake"}" },
-            definition: { ...plugin.definition, name: "${id}",
-              settings: { ...plugin.definition.settings,
-                secrets: [{ id: "token", credentialKind: "api-token", label: "${id} key", help: "From its site." }] } },
+            definition: { ...plugin.definition, name: "${id}" },
             adapter: { ...plugin.adapter, ${id !== "unverified" ? "async verifyInbound() {}" : ""} },
           };
         };`;
@@ -720,7 +718,6 @@ test("installed VM cards explain unsupported billing and missing inbound checks"
         expect.objectContaining({
           id: "safe",
           canPlace: true,
-          credential: { key: "safe", label: "safe key", help: "From its site." },
         }),
         expect.objectContaining({
           id: "metered",

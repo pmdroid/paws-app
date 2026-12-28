@@ -12,7 +12,7 @@ import {
   type VmProviderTokenStatus,
   type RuntimeConfig,
 } from "../config";
-import { KNOWN_VMS } from "../plugins";
+import { KNOWN_VMS, shippedPluginLabel } from "../plugins";
 import {
   distinctWorkspaceRepositoriesSteps,
   latestGitHubDeliverySteps,
@@ -102,9 +102,11 @@ export async function realProbeFacts(
 }
 export function vmProviderKeyFacts(home: string): Pick<ProbeFacts, "vmKeys"> {
   return {
-    vmKeys: KNOWN_VMS.flatMap(({ id, label }) => {
+    vmKeys: KNOWN_VMS.flatMap(({ id }) => {
       const status = vmProviderTokenStatus(home, id);
-      return status === "absent" ? [] : [{ id, label, status }];
+      return status === "absent"
+        ? []
+        : [{ id, label: shippedPluginLabel("vm-provider", id), status }];
     }),
   };
 }

@@ -1,4 +1,3 @@
-import { isLegacyVmSizeSection, migrateVmOptions } from "./vm-options-migration";
 import type { DeploymentDefaults } from "./env";
 
 export type SettingSections = Record<string, unknown>;
@@ -171,8 +170,7 @@ export function knownConfigSection(section: string): boolean {
     /^(github_access|merge|queue|findings|agents|member_vm|vm_sizes|issue_vm|brief|time_limits|item_limits|skills|splits|planning|experimental|linear_session)$/.test(
       section,
     ) ||
-    isLegacyVmSizeSection(section) ||
-    /^vm_options(\.|$)/.test(section) ||
+    /^(vm_options|vm_sizes)(\.|$)/.test(section) ||
     /^(merge|checkout|skills|brief|time_limits)\./.test(section) ||
     /^agents\.(allowed|defaults|projects|presets)(\.|$)/.test(section)
   );
@@ -202,7 +200,7 @@ export function settingsSectionsOf(text: string): SettingSections {
     if (typeof value === "object" && value !== null && !Array.isArray(value))
       sections[name] = { ...(sections[name] as object | undefined), ...value };
   }
-  return migrateVmOptions(sections);
+  return sections;
 }
 
 type Keep = (section: string) => boolean;

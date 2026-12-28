@@ -1581,128 +1581,69 @@ async function verifyDashboard() {
     const checked = (state: string, message: string, facts: unknown[]) => ({
       ...{ state, message, facts, checkedAt: Date.now() - 600_000, lastWorkingAt: null },
     });
-    let providers: Record<string, unknown> = {
-      "exe-dev": {
-        set: true,
-        off: false,
-        vms: [{ vmName: "paws-vm-1", runnerId: null, step: "ready" }],
-        check: checked("working", "exe.dev accepted the token.", [
-          fact("key", "exe.dev accepted the token"),
-          fact("vms", "2 VMs, 0 not running"),
-        ]),
-      },
-      boat: {
-        set: true,
-        off: false,
-        vms: [],
-        check: checked("rejected", "boat answered 401: the key was revoked.", [
-          fact("key", "boat answered 401", "error"),
-        ]),
-      },
-      tailscale: {
-        set: true,
-        check: checked("working", "runner-1 joined.", [fact("join", "runner-1 joined at 09:12")]),
-      },
-      nextCheckAt: Date.now() + 3_600_000,
-    };
-    const restoredBoat = checked("working", "boat accepted the key.", [
-      fact("key", "boat accepted the key"),
+    let exeDevOff = false;
+    let boatVersion = 1;
+    let boatCheck = checked("rejected", "boat answered 401: the key was revoked.", [
+      fact("key", "boat answered 401", "error"),
     ]);
-    await admin.route("**/api/settings/vm-providers**", async (route) => {
-      const body = route.request().postDataJSON();
-      if (route.request().url().endsWith("/check"))
-        providers = {
-          ...providers,
-          [body.key]: {
-            ...(providers[body.key] as object),
-            check: checked("working", "boat accepted the key.", [
-              fact("key", "boat accepted the key"),
-            ]),
-          },
-        };
-      else if (route.request().method() === "PUT")
-        providers = {
-          ...providers,
-          [body.provider]: { ...(providers[body.provider] as object), off: body.off },
-        };
-      const plugins = ["exe-dev", "boat"].map((id) => ({
-        id,
-        label: id === "boat" ? "Boat" : "exe.dev",
-        credential: {
-          key: id === "boat" ? "boat" : "exeDev",
-          label: `${id} key`,
-          help: "Paste the key.",
+    const working = checked("working", "The key works.", [fact("key", "The key works")]);
+    await admin.route("**/api/settings/vm-providers", async (route) => {
+      if (route.request().method() === "PUT") exeDevOff = route.request().postDataJSON().off;
+      const plugin = (id: string, label: string, status: object) => ({
+        ...{ id, label, canPlace: true, status },
+      });
+      await route.fulfill({
+        json: {
+          plugins: [
+            plugin("exe-dev", "exe.dev", { set: true, off: exeDevOff, check: working }),
+            plugin("boat", "Boat", { set: true, off: false, check: boatCheck }),
+          ],
         },
-        canCheck: true,
-        canPlace: true,
-        status: providers[id],
-      }));
-      await route.fulfill({ json: { ...providers, plugins } });
-    });
-    await admin.route("**/api/settings/runner-vm-keys*", async (route) => {
-      if (route.request().method() === "DELETE") {
-        providers = { ...providers, boat: { set: false, off: false, vms: [], check: null } };
-        await route.fulfill({ json: {} });
-        return;
-      }
-      providers = { ...providers, boat: { set: true, off: false, vms: [], check: restoredBoat } };
-      await route.fulfill({ json: { check: restoredBoat } });
+      });
     });
     await admin.setViewportSize({ width: width === 1440 ? 1280 : width, height: 900 });
-    await visit(admin, width, "runner-vms", "/dashboard/workspace/runner-vms", "Runner VMs");
-    await expect(admin.locator("[data-provider-state]")).toHaveText([
-      /^Working/,
-      /^Key rejected/,
-      /^Working/,
-    ]);
-    await expect(admin.locator('[data-vm-provider="boat"] [role="alert"]')).toHaveText(
+    const machines = ["/dashboard/workspace/virtual-machines", "Virtual machines"] as const;
+    await visit(admin, width, "vm-providers", ...machines);
+    const vmProvider = (id: string) => admin.locator(`[data-vm-provider="${id}"]`);
+    await expect(vmProvider("exe-dev")).toContainText("On for new VMs");
+    await expect(vmProvider("boat").getByRole("alert")).toHaveText(
       "boat answered 401: the key was revoked.",
     );
-    await admin.screenshot({ path: join(out, `runner-vms-light-${width}.png`), fullPage: true });
+    await admin.screenshot({ path: join(out, `vm-providers-light-${width}.png`), fullPage: true });
     await admin.emulateMedia({ colorScheme: "dark" });
     await admin.reload();
-    await expect(admin.locator("[data-provider-state]")).toHaveCount(3);
-    await admin.screenshot({ path: join(out, `runner-vms-dark-${width}.png`), fullPage: true });
+    await expect(admin.locator("[data-vm-provider]")).toHaveCount(2);
+    await admin.screenshot({ path: join(out, `vm-providers-dark-${width}.png`), fullPage: true });
     await admin.emulateMedia({ colorScheme: "light" });
-    const noSettings = { schemaVersion: 1, scope: "workspace", schema: {}, defaults: {} } as const;
+    await admin.locator('[data-provider-on="exe-dev"]').press("Space");
+    await expect(vmProvider("exe-dev")).toContainText("Paws still cleans up the VMs");
     await admin.route("**/api/settings/plugins*", (route) => {
-      const entries = ["exe-dev", "boat"].map((id) =>
-        pluginEntry({
-          id,
-          label: id === "boat" ? "Boat" : "exe.dev",
-          settings: { ...noSettings, repoOverrideKeys: [] },
-        }),
+      const { id, secret } = route.request().postDataJSON() ?? {};
+      if (route.request().method() === "DELETE") boatVersion = 0;
+      if (secret) {
+        boatVersion++;
+        boatCheck = working;
+      } else if (id && route.request().method() === "POST")
+        return route.fulfill({ json: { state: boatCheck.state, facts: boatCheck.facts } });
+      const settings = { schemaVersion: 1, scope: "workspace", schema: {}, defaults: {} } as const;
+      const entry = pluginEntry(
+        { id: "boat", label: "Boat", settings: { ...settings, repoOverrideKeys: [] } },
+        { canCheck: true, bindings: [{ id: "token", label: "Boat key", version: boatVersion }] },
       );
       return route.fulfill({
         json: route.request().url().includes("?")
           ? { health: {}, log: [] }
-          : { admin: true, entries },
+          : { admin: true, entries: [entry] },
       });
     });
-    const providerPage = async (id: string) => {
-      await admin.goto(`${f.origin}/dashboard/workspace/plugins/vm-provider/${id}`);
-      await expect(admin.locator(`[data-vm-provider="${id}"]`)).toBeVisible();
-    };
-    await providerPage("boat");
-    await admin.locator("#runner-vm-details-boat").click();
-    await admin.locator('[data-check="boat"]').click();
-    await expect(admin.locator('[data-vm-provider="boat"] [data-provider-state]')).toHaveText(
-      /^Working/,
-    );
-    await providerPage("exe-dev");
-    await admin.locator('[data-provider-on="exe-dev"]').press("Space");
-    await expect(admin.locator('[data-vm-provider="exe-dev"] [data-provider-state]')).toHaveText(
-      /^Off/,
-    );
-    await providerPage("boat");
-    await admin.locator("#runner-vm-details-boat").click();
-    await admin.locator('[data-clear="boat"]').click();
-    await admin.locator("#runner-vm-connect-boat").click();
-    await admin.locator("#runner-vm-boat").fill("boat-synthetic");
-    await admin.locator('[data-runner-vm-key="boat"] button[type="submit"]').click();
-    await expect(admin.locator('[data-vm-provider="boat"] [role="status"]')).toHaveText(
-      "boat accepted the key.",
-    );
+    await vmProvider("boat").getByRole("link", { name: "Boat" }).click();
+    const pluginPage = admin.locator("#plugin-page");
+    await pluginPage.getByRole("button", { name: "Remove", exact: true }).click();
+    await pluginPage.getByLabel("Boat key").fill("boat-synthetic");
+    await pluginPage.getByRole("button", { name: "Connect" }).click();
+    await expect(pluginPage.getByRole("button", { name: "Replace" })).toBeVisible();
+    await admin.getByRole("button", { name: "Check now" }).click();
+    await expect(admin.locator("#plugin-status")).toContainText("The key works");
     await admin.screenshot({ path: join(out, `plugin-boat-connect-${width}.png`), fullPage: true });
     const scroll = await admin.evaluate(() => document.documentElement.scrollWidth);
     if (scroll > admin.viewportSize()!.width)

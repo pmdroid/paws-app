@@ -21,7 +21,7 @@ async function definitionOf(id: string): Promise<PluginDefinition> {
   return (await module.default(host)).definition;
 }
 
-function accepts(id: string, { settings, configSchema }: PluginDefinition) {
+function accepts(id: string, { settings, configSchema, hosts }: PluginDefinition) {
   const [kind, name] = id.replace(/ .*/, "").split(":") as [PluginDefinition["kind"], string];
   const definition = definePlugin({
     kind,
@@ -30,6 +30,7 @@ function accepts(id: string, { settings, configSchema }: PluginDefinition) {
     implementationVersion: "1.0.0",
     needs: [],
     ...(settings ? { settings } : { configSchema }),
+    ...(hosts ? { hosts } : {}),
     ...(kind === "vm-provider" ? { vm: { label: name } } : {}),
   } as PluginDefinition);
   const registry = createPluginRegistry([{ definition }]);

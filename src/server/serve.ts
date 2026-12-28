@@ -117,10 +117,7 @@ import {
   PLUGIN_VALUES_PATH,
   type PluginAdministration,
   EXPERIMENTAL_SETTINGS_PATH,
-  handleRunnerVmKeysSettingsRequest,
-  RUNNER_VM_KEYS_SETTINGS_PATH,
   handleVmProvidersSettingsRequest,
-  VM_PROVIDERS_CHECK_PATH,
   VM_PROVIDERS_SETTINGS_PATH,
   handleTimeLimitSettingsRequest,
   handleItemLimitSettingsRequest,
@@ -146,7 +143,6 @@ import {
   type BriefSettingsOptions,
   type StorageUsageSettingsOptions,
   type SkillSettingsOptions,
-  type VmProviderCheckService,
   type VmPluginCatalogue,
   type OverlapHoldView,
 } from "../settings";
@@ -259,7 +255,6 @@ export type ServerOptions = {
       [key in "role" | "userId" | "trustedOrigin"]?: string;
     },
   ) => Promise<Response>;
-  vmProviderChecks?: VmProviderCheckService;
   vmPluginCatalogue?: VmPluginCatalogue;
   doctor?: (scope?: {
     workspaceId: string | null;
@@ -582,7 +577,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(options.runnerControl ? { runnerControl: options.runnerControl } : {}),
           ...(options.storageUsage ? { storageUsage: options.storageUsage } : {}),
           ...(options.telemetry ? { telemetry: options.telemetry } : {}),
-          ...(options.vmProviderChecks ? { vmProviderChecks: options.vmProviderChecks } : {}),
           ...(options.vmPluginCatalogue ? { vmPluginCatalogue: options.vmPluginCatalogue } : {}),
           ...(options.doctor ? { doctor: options.doctor } : {}),
           ...(options.costs ? { costs: options.costs } : {}),
@@ -722,7 +716,6 @@ type Secrets = {
   storageUsage?: ServerOptions["storageUsage"];
   telemetry?: ServerOptions["telemetry"];
   probeCollection?: ServerOptions["probeCollection"];
-  vmProviderChecks?: ServerOptions["vmProviderChecks"];
   vmPluginCatalogue?: ServerOptions["vmPluginCatalogue"];
   doctor?: ServerOptions["doctor"];
   deployLag?: ServerOptions["deployLag"];
@@ -1394,37 +1387,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (secrets.linearMissing && path === LINEAR_SESSION_SETTINGS_PATH)
     return Response.json({ error: "This Paws has no Linear plugin." }, { status: 404 });
-  if (path === RUNNER_VM_KEYS_SETTINGS_PATH && secrets.store) {
-    const store = secrets.store;
-    return (await handleRunnerVmKeysSettingsRequest(request, {
-      ...(secrets.vmPluginCatalogue ? { pluginCatalogue: secrets.vmPluginCatalogue } : {}),
-      home: loadRuntime(secrets.statusEnv ?? process.env).env.home,
-      csrfToken,
-      store,
-      ...(secrets.vmProviderChecks ? { checks: secrets.vmProviderChecks } : {}),
-      ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
-  if (
-    (path === VM_PROVIDERS_SETTINGS_PATH || path === VM_PROVIDERS_CHECK_PATH) &&
-    secrets.agentSettings &&
-    secrets.store &&
-    secrets.vmProviderChecks
-  ) {
+  if (path === VM_PROVIDERS_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
     const store = secrets.store;
     return (await handleVmProvidersSettingsRequest(request, {
       home: secrets.agentSettings.home,
       store,
-      checks: secrets.vmProviderChecks,
       ...(secrets.vmPluginCatalogue ? { pluginCatalogue: secrets.vmPluginCatalogue } : {}),
       csrfToken,
       ...(principal === undefined

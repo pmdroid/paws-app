@@ -21,7 +21,7 @@ import {
   type VmTokenReader,
 } from "../provisioning";
 import { workspaceSecret } from "../workspace";
-import { knownVm, type JsonValue, type VmProviderPlugin } from "../plugins";
+import type { JsonValue, VmProviderPlugin } from "../plugins";
 import { createRemoteVmLifecycle, type PreparedSnapshots } from "./prepared-vms";
 import { createStartQueue } from "./start-queue";
 
@@ -70,7 +70,7 @@ export function createVmSnapshots(options: SnapshotOptions) {
     snapshots,
     adapter,
     runnerBootstrap,
-    definition: { name: provider },
+    definition: { name: provider, vm: declared },
   } = plugin;
   if (!snapshots || runnerBootstrap?.kind !== "remote-exec" || !adapter.verifyInbound) return null;
   const api = snapshots;
@@ -80,7 +80,7 @@ export function createVmSnapshots(options: SnapshotOptions) {
   const ids = new Map<string, string>();
   // Security: Two installations can share an account, and their snapshots keep the origin hash they were named with.
   const origin = options.controlPlaneUrl;
-  const scope = knownVm(provider)?.bareSnapshotScope ? origin : `${provider}:${origin}`;
+  const scope = declared?.bareSnapshotScope ? origin : `${provider}:${origin}`;
   const prefix = `paws-runner-${digest(scope).slice(0, 8)}-`;
 
   const idKey = (vm: string) =>
