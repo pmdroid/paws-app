@@ -20,7 +20,7 @@ export function agents() {
 }
 
 /* Why: Paws doesn't depend on the agents, so the trial installs the versions a runner installs. */
-export function installAgent(root: string, agent: "claude" | "codex") {
+export function installAgent(root: string, agent: "claude" | "codex", env: Record<string, string>) {
   const folder = join(root, `${agent}-program`);
   mkdirSync(folder, { mode: 0o700 });
   const { lockfile } = pinned[agent];
@@ -29,7 +29,7 @@ export function installAgent(root: string, agent: "claude" | "codex") {
   writeFileSync(join(folder, "bun.lock"), JSON.stringify(lockfile));
   const { exitCode, stderr } = Bun.spawnSync(
     [process.execPath, "install", "--frozen-lockfile", "--ignore-scripts", "--linker=hoisted"],
-    { cwd: folder },
+    { cwd: folder, env },
   );
   assert.equal(exitCode, 0, stderr.toString());
 }
