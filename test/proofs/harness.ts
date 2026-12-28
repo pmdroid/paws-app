@@ -814,6 +814,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       workFiles: { root: join(pawsRoot, "work-files"), secrets: async () => false },
       repositories,
       githubForRepository: forGitHub(() => binding),
+      codeHostLabel: "GitHub",
       codeHostForRepository: () =>
         boundGitHubHost(binding, {
           gitAccess: (...input) => remote.gitAccess(...input),

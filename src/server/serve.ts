@@ -1367,7 +1367,13 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     if (principal !== undefined && !isWorkspaceAdmin(principal.role))
       return Response.json({ error: "Workspace admin required." }, { status: 403 });
     return Response.json([
-      ...(await readAlerts(secrets.store, Date.now(), secrets.deployLag, principal?.workspaceId)),
+      ...(await readAlerts(
+        secrets.store,
+        Date.now(),
+        secrets.deployLag,
+        principal?.workspaceId,
+        secrets.codeHost?.plugin.label,
+      )),
     ]);
   }
   if (path === "/api/settings/doctor" && secrets.doctor) {

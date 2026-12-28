@@ -2786,6 +2786,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         githubForRepository: (selected) => gitHub?.repository(selected) ?? null,
         codeHostForRepository: (selected) => hostFor(selected),
         codeHostMissing: codeHost === null,
+        codeHostLabel: codeHost?.label,
         githubMirrors: false,
         caps: {
           maxAwakeMs: runtime.maxAwakeMs,
@@ -2862,7 +2863,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       created.jobs.register(ALERTS_EXPORT_JOB, async () => {
         const workspaceId = await readAlertExportWorkspaceId(store);
-        await exportAlerts(store, telemetry, Date.now(), { workspaceId });
+        await exportAlerts(store, telemetry, Date.now(), {
+          workspaceId,
+          codeHost: codeHost?.label,
+        });
       });
       await enqueueJobOnce(store, {
         queue: ALERTS_EXPORT_JOB,

@@ -101,6 +101,7 @@ export {
   type Delivery,
   type LocalRepositoryId,
 } from "./delivery";
+export { policyOutageCause, type PolicyOutageReason } from "./policy-outage";
 export { RESTART_REASONS, type RestartReason, type WorkItemEventKind } from "./item-events";
 export { WORK_ITEM_EDGES, transition } from "./transition";
 export type { Checkpoint, RunKind, RunStatus } from "./types";

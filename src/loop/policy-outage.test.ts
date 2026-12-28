@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
 import { createFakeGitReader, readMainPolicy, type GitReader } from "../closeout-spec";
-import { systemClock } from "../core";
+import { FakeClock, systemClock } from "../core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -13,6 +13,7 @@ import {
   insertQueuedItem,
   syncSteps,
   type Db,
+  type WorkItemRecord,
 } from "../db";
 import { cancelItemQuestionsSteps, getQuestion } from "../questions";
 import { readMirrorRepositoryConfig, createFakeRepositoryConfigReader } from "../repository-config";
@@ -25,6 +26,7 @@ import {
   type MainPolicyError,
 } from "./policy-outage";
 import { tempStore } from "../../test/pglite";
+import { seed } from "../../test/pglite-fixtures";
 import { waitFor } from "../../test/wait-for";
 
 const REPOSITORY = "acme/monorepo";
@@ -342,6 +344,119 @@ describe("settings that break just as work starts", () => {
     const second = asked.find((question) => question.id !== first!.id)!;
     expect(second.itemId).toBe(other);
     expect((await getQuestion(db, second.id))?.status).toBe("open");
+  });
+});
+
+describe("a repository that can't be read for 30 minutes", () => {
+  const FOLDER = "local:01J00000000000000000000000";
+
+  async function unanswered(repository: { owner: string; repo: string; remoteUrl: string }) {
+    const { db, close } = await tempStore();
+    open.push(close);
+    const clock = new FakeClock(1_000_000);
+    await insertQueuedItem(db, { id: "queued", sessionKey: "ses-queued", now: clock.now() });
+    await bindWorkItemRepository(db, "queued", repository);
+    const git = { answers: false, yaml: "version: [" };
+    const lines: string[] = [];
+    const orchestrator = attachOrchestrator({
+      store: db,
+      clock,
+      jobs: new JobLoop(db, clock),
+      outbox: new OutboxDispatcher(db, clock),
+      pawsRoot: "/tmp/paws-unanswered-policy-test",
+      repositories: [repository],
+      codeHostLabel: "Example Host",
+      readRepositoryConfig: async (mirror) =>
+        git.answers
+          ? readMirrorRepositoryConfig(
+              mirror,
+              createFakeGitReader({ ".agents/paws.yaml": git.yaml }),
+            )
+          : { vm: { packages: [] }, kind: "unavailable", error: "HTTP 500" },
+      itemRunners: () => syncSteps(() => null),
+      journal: (line) => lines.push(line),
+    });
+    open.unshift(() => orchestrator.shutdown());
+    const internal = orchestrator as unknown as {
+      readRepositoryAdmission(item: WorkItemRecord): Promise<void>;
+    };
+    const look = async () => internal.readRepositoryAdmission((await getWorkItem(db, "queued"))!);
+    for (let minute = 0; minute <= 32; minute++) {
+      await look();
+      clock.advance(60_000);
+    }
+    return { db, clock, git, lines, orchestrator };
+  }
+
+  test("work waits for the code host by its own name, then for the broken file", async () => {
+    const { db, clock, git, lines, orchestrator } = await unanswered({
+      ...{ owner: "acme", repo: "monorepo", remoteUrl: "https://host.example/acme/monorepo" },
+    });
+    expect(await getPolicyOutage(db, REPOSITORY)).toMatchObject({
+      reason: "no-answer",
+      error: "HTTP 500",
+      questionId: null,
+    });
+    await orchestrator.reconcileExecution();
+    await waitFor(() => lines.some((line) => line.includes("is waiting for Example Host")));
+    expect(lines.join("\n")).not.toContain("GitHub");
+    expect(await questions(db)).toEqual([]);
+
+    git.answers = true;
+    clock.advance(120_000);
+    await orchestrator.checkPolicyBlocks();
+    const outage = await getPolicyOutage(db, REPOSITORY);
+    expect(outage).toMatchObject({ reason: "unreadable", path: ".agents/paws.yaml" });
+    expect(outage?.error).toContain("invalid YAML");
+    clock.advance(60_000);
+    await orchestrator.reconcileExecution();
+    await waitFor(async () => (await questions(db)).length > 0);
+    const [question] = await questions(db);
+    expect(question?.body).toContain("invalid YAML");
+    expect(question?.body).not.toContain("HTTP 500");
+    await orchestrator.reconcileExecution();
+    await waitFor(() => lines.some((line) => line.includes("has no usable `.agents/paws.yaml`")));
+
+    git.yaml = "version: 1\n" + AGENTS;
+    await orchestrator.checkPolicyBlocks();
+    expect(await getPolicyOutage(db, REPOSITORY)).toBeNull();
+  });
+
+  test("work in a folder names no code host", async () => {
+    const { db, lines, orchestrator } = await unanswered({
+      ...{ owner: FOLDER, repo: "", remoteUrl: "" },
+    });
+    expect(await getPolicyOutage(db, FOLDER)).toMatchObject({ reason: "folder" });
+    await orchestrator.reconcileExecution();
+    await waitFor(() => lines.some((line) => line.includes("Paws could not read its copy")));
+    expect(lines.join("\n")).not.toMatch(/Example Host|GitHub|code host/);
+  });
+});
+
+test("an outage saved without a reason gets one with the next read", async () => {
+  const db = await queue("ENG-1");
+  await seed(db, (q) =>
+    q.orm.insert(q.t.closeoutPolicyOutage).values({
+      ...{ repository: REPOSITORY, startedAt: 1, error: BROKEN.message },
+      ...{ policyPath: BROKEN.path, mainSha: BROKEN.main, changedBySha: BROKEN.commit },
+    }),
+  );
+  expect(await getPolicyOutage(db, REPOSITORY)).toMatchObject({ reason: "unreadable" });
+  await holdForPolicyOutage(db, {
+    repository: REPOSITORY,
+    unreadable: { ...BROKEN, message: "HTTP 500" },
+    reason: "no-answer",
+    now: 20,
+  });
+  expect(await getPolicyOutage(db, REPOSITORY)).toMatchObject({
+    reason: "no-answer",
+    startedAt: 20,
+  });
+  await hold(db, "ENG-1", 30);
+  expect(await getPolicyOutage(db, REPOSITORY)).toMatchObject({
+    reason: "unreadable",
+    error: BROKEN.message,
+    questionItemId: "ENG-1",
   });
 });
 

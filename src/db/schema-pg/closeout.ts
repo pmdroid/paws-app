@@ -9,6 +9,7 @@ import {
   text,
   unique,
 } from "drizzle-orm/pg-core";
+import type { PolicyOutageReason } from "../../core";
 import { jsonb } from "./types";
 import { sql } from "drizzle-orm";
 import { question } from "./asks";
@@ -636,6 +637,7 @@ export const closeoutPolicyOutage = pgTable("closeout_policy_outage", {
   repository: text().primaryKey(),
   startedAt: bigint("started_at", { mode: "number" }).notNull(),
   error: text().notNull(),
+  reason: text().$type<PolicyOutageReason>().notNull().default("unreadable"),
   policyPath: text("policy_path").notNull(),
   path: text().notNull().default(".agents/closeout.yaml"),
   mainSha: text("main_sha").notNull(),

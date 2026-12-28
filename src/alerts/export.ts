@@ -56,11 +56,11 @@ export async function exportAlerts(
   db: Db,
   telemetry: Telemetry,
   now = Date.now(),
-  options?: { workspaceId?: string },
+  options?: { workspaceId?: string; codeHost?: string },
 ): Promise<void> {
   const open = new Map<string, ExportedAlertRow>();
   const workspaceId = options?.workspaceId;
-  for (const alert of await readAlerts(db, now, undefined, workspaceId)) {
+  for (const alert of await readAlerts(db, now, undefined, workspaceId, options?.codeHost)) {
     // Security: Only workspace admins may see the budget, and the export has no workspace role.
     if (alert.id.startsWith("cost_budget:")) continue;
     open.set(alert.id, {

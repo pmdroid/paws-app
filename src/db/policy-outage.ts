@@ -1,4 +1,5 @@
 import { and, count, eq, sql } from "drizzle-orm";
+import type { PolicyOutageReason } from "../core";
 import { repositoryIdSql } from "./repository-id";
 import { type Q, type Steps, type Db } from "./db";
 
@@ -6,6 +7,7 @@ export type PolicyOutage = {
   repository: string;
   startedAt: number;
   error: string;
+  reason: PolicyOutageReason;
   policyPath: string;
   path: string;
   main: string;
@@ -20,6 +22,7 @@ function columns(q: Q) {
     repository: outage.repository,
     startedAt: outage.startedAt,
     error: outage.error,
+    reason: outage.reason,
     policyPath: outage.policyPath,
     path: outage.path,
     main: outage.mainSha,
@@ -53,6 +56,7 @@ export function* policyOutageAlertFactsSteps(q: Q) {
         repository: outage.repository,
         since: outage.startedAt,
         error: outage.error,
+        reason: outage.reason,
         path: outage.path,
         waiting: count(item.id),
       })
@@ -62,7 +66,7 @@ export function* policyOutageAlertFactsSteps(q: Q) {
         item,
         and(eq(item.id, repo.itemId), eq(item.state, "queued"), eq(item.cancelRequested, 0)),
       )
-      .groupBy(outage.repository, outage.startedAt, outage.error, outage.path),
+      .groupBy(outage.repository, outage.startedAt, outage.error, outage.reason, outage.path),
   );
 }
 
@@ -84,6 +88,7 @@ export async function getPolicyOutage(store: Db, repository: string): Promise<Po
 type PolicyOutageInput = {
   repository: string;
   error: string;
+  reason: PolicyOutageReason;
   policyPath: string;
   path?: string;
   main: string;
@@ -99,6 +104,7 @@ export function* recordPolicyOutageSteps(q: Q, input: PolicyOutageInput): Steps<
     repository: input.repository,
     startedAt: input.now,
     error: input.error,
+    reason: input.reason,
     policyPath: input.policyPath,
     path,
     mainSha: input.main,
@@ -110,10 +116,18 @@ export function* recordPolicyOutageSteps(q: Q, input: PolicyOutageInput): Steps<
     yield* q.exec(q.orm.insert(outage).values(row).onConflictDoNothing());
   } else if (current.path === path && path === ".agents/closeout.yaml") {
     const changes =
-      current.error === input.error && current.changedBy === input.changedBy
+      current.reason === input.reason &&
+      current.error === input.error &&
+      current.changedBy === input.changedBy
         ? { mainSha: input.main }
         : row;
     yield* q.exec(q.orm.update(outage).set(changes).where(eq(outage.repository, input.repository)));
+  } else if (
+    current.path === path &&
+    current.reason !== input.reason &&
+    current.questionId === null
+  ) {
+    yield* q.exec(q.orm.update(outage).set(row).where(eq(outage.repository, input.repository)));
   }
   return (yield* getPolicyOutageSteps(q, input.repository, true))!;
 }

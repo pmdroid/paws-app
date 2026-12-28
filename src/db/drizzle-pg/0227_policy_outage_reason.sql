@@ -1,0 +1,1 @@
+ALTER TABLE "closeout_policy_outage" ADD COLUMN "reason" text DEFAULT 'unreadable' NOT NULL;

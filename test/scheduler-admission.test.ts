@@ -19,6 +19,7 @@ import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src
 import { JOB_KIND } from "../src/core";
 import { confirmFakeMergePg, workspaceDispatchPg as workspaceDispatch } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
 import { saveSchedulingContext } from "./scheduling-context";
 import { postedTexts, startTestWork, testIssue } from "./start-work";
 
@@ -67,6 +68,52 @@ test("while no code host runs, only work without a GitHub repository is admitted
     assert.equal((await getWorkItem(db, "github"))?.state, "queued");
     // Invariant: It starts by itself once a code host runs.
     assert.deepEqual(await workspaceDispatch(db, { now: 2000 }), ["github"]);
+  } finally {
+    await close();
+  }
+});
+
+test.each([
+  [
+    "a code host that has not answered",
+    "no-answer",
+    "owner/repo's Closeout policy read is waiting for Example Host (Example Host has not answered for 30 min (HTTP 500)).",
+  ],
+  [
+    "a folder that can't be read",
+    "folder",
+    "owner/repo's Closeout policy can't be read (Paws could not read its copy of the folder for 30 min (HTTP 500)); Paws starts it once it can read the folder",
+  ],
+  [
+    "a broken file",
+    "unreadable",
+    "owner/repo has no usable Closeout policy on main (HTTP 500); Paws starts it once main has one",
+  ],
+  [
+    "an outage saved without a reason",
+    undefined,
+    "owner/repo has no usable Closeout policy on main (HTTP 500); Paws starts it once main has one",
+  ],
+] as const)("%s holds queued work and says why", async (_, reason, why) => {
+  const { db, close } = await tempStore();
+  try {
+    await insertQueuedItem(db, { id: "held", now: 0 });
+    await bindWorkItemRepository(db, "held", repository);
+    await seed(db, (q) =>
+      q.orm.insert(q.t.closeoutPolicyOutage).values({
+        ...{ repository: "owner/repo", startedAt: 0, error: "HTTP 500", reason },
+        ...{ policyPath: ".agents/closeout.yaml", mainSha: "" },
+      }),
+    );
+    const lines: string[] = [];
+    const options = {
+      now: 1000,
+      codeHostLabel: "Example Host",
+      log: (line: string) => lines.push(line),
+    };
+    assert.deepEqual(await workspaceDispatch(db, options), []);
+    assert.deepEqual(lines, [`item held held: ${why}`]);
+    assert.equal((await getWorkItem(db, "held"))?.state, "queued");
   } finally {
     await close();
   }
