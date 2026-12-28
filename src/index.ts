@@ -60,7 +60,6 @@ import {
   storeSecretKeys,
   useDatabaseSecrets,
   completeSecretStart,
-  migrateAgentCredentials,
 } from "./credentials";
 import { ArtifactRejectedError, mirrorPath } from "./acp";
 import { createRunnerModelCatalog, repositoryProfileSteps } from "./runner-models";
@@ -107,7 +106,6 @@ import {
   resolveTimeLimits,
   loadRunnerRoles,
   loadRunnerControl,
-  removedRunnerSettings,
   pawsPaths,
   readMergeSettings,
   readQueueSettings,
@@ -175,7 +173,6 @@ import {
   issueVmByIdSteps,
   getWorkItemRepositorySteps,
   listSkillsSteps,
-  openOldPathLinearItemsSteps,
   type AgentUse,
   type Db,
   clearUsagePausesSteps,
@@ -193,7 +190,6 @@ import {
   vmProviderChecksSteps,
   workspacePluginSwitchesSteps,
   githubBlobCache,
-  leftoverMachinesSteps,
   postgresDb,
   observeDb,
   onCommittedTransition,
@@ -675,18 +671,9 @@ async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
 export async function startPaws(source?: EnvSource, options?: StartOptions): Promise<PawsProcess> {
   const envSource = source ?? process.env;
   const issueVmDebugScope = parseIssueVmDebugScope(envSource.PAWS_ISSUE_VM_DEBUG);
-  const ignoredVmSizes = Object.keys(envSource).filter((key) => key.startsWith("PAWS_MEMBER_VM_"));
-  if (ignoredVmSizes.length)
-    journal(`member_vm_settings_ignored variables=${ignoredVmSizes.sort().join(",")}`);
   const execution = envSource.PAWS_EXECUTION;
-  if (execution === "local") throw new Error("Paws places work on a remote runner.");
   if (execution !== undefined && execution !== "remote")
     throw new Error("PAWS_EXECUTION must be remote.");
-  const ignoredRunnerSettings = removedRunnerSettings(envSource);
-  if (ignoredRunnerSettings.length)
-    journal(
-      `${ignoredRunnerSettings.join(", ")} ${ignoredRunnerSettings.length === 1 ? "is" : "are"} no longer used: runners connect to PAWS_PUBLIC_URL or PAWS_RUNNER_ENROLLMENT_URL`,
-    );
   const startup = checkStartup(envSource, execution);
   const { publicDashboard, proxy, tls, runnerConfig, runnerDispatch, enrollmentTls } = startup;
   const { runnerAddress, runnerCa } = startup;
@@ -853,21 +840,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     recordDuration("db.transaction", {}, ms);
     recordDbCall(ms, site);
   });
-  // Why: The Linear plugin finds work by its install, so work the removed old Linear path started hears nothing more from Linear. Startup names it and goes on, so nobody is locked out.
-  const oldPathWork = await store.run((q) => openOldPathLinearItemsSteps(q, 10));
-  if (oldPathWork.length > 0)
-    console.warn(
-      `The old Linear path started this open work, and this release no longer has it, so Linear updates no longer reach it. Finish or stop it in Paws: ${oldPathWork.join(", ")}.`,
-    );
-  const leftover = await store.transaction((q) => leftoverMachinesSteps(q, Date.now()));
-  if (leftover.vms.length > 0)
-    console.warn(
-      `Paws no longer manages VMs made for single members. Delete these at their provider if they still exist, because they can cost money: ${leftover.vms.join(", ")}.`,
-    );
-  if (leftover.runners.length > 0)
-    console.warn(
-      `Personal runners take no work and Paws no longer lists them. Turn one into a VM host under Workspace › Issue VMs, or remove it on its page: ${leftover.runners.map(({ id, name }) => `${name} (/dashboard/runners/${id})`).join(", ")}.`,
-    );
   const activeNetwork = await networks.activate(store, installedPlugins.networks ?? [], [
     runnerAddress?.enrollment?.url ?? runtime.publicUrl,
   ]);
@@ -1054,7 +1026,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const runnerAccess: RunnerRepositoryAccessOptions = {
     ...(options?.runnerRepositoryAccess ?? {
       agentRead: gitHub?.access.agentRead,
-      revokeToken: gitHub?.revokeToken,
     }),
     granted: repositoryGrant({ store, codeHost: repositoryHost }),
     listed: listedRepository(store),
@@ -3409,7 +3380,6 @@ async function withDatabaseSecrets(
       await secrets.close();
       throw error;
     });
-    await migrateAgentCredentials(opened.store, secretsDir);
     return {
       store: opened.store,
       close: async () => {

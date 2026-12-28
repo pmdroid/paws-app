@@ -81,7 +81,6 @@ export type { SettingSource } from "./env-settings";
 export {
   agentPresetsSchema,
   agentProfileSchema,
-  noteRetiredProfiles,
   presetNamed,
   profilesProblem,
   sharesModel,
@@ -137,7 +136,7 @@ export {
 } from "./queue";
 export type { QueueSettings } from "./queue";
 
-export { loadRunnerControl, loadRunnerRoles, removedRunnerSettings } from "./runner-control";
+export { loadRunnerControl, loadRunnerRoles } from "./runner-control";
 
 export {
   savedVmProviderKeys,

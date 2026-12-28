@@ -3,13 +3,7 @@ import Ajv2020 from "ajv/dist/2020";
 import type { ErrorObject } from "ajv/dist/2020";
 import { parse } from "yaml";
 import { z } from "zod";
-import {
-  agentPresetsSchema,
-  agentProfileSchema,
-  noteRetiredProfiles,
-  presetNamed,
-  profilesProblem,
-} from "../config";
+import { agentPresetsSchema, agentProfileSchema, presetNamed, profilesProblem } from "../config";
 import { highRiskGlobError } from "../core";
 import { repositoryMergeSchema, repositorySplitsSchema, type SuggestedFindingsMode } from "./merge";
 import schema from "./schema/paws.schema.json" with { type: "json" };
@@ -213,7 +207,6 @@ export function parseRepositoryConfig(
     if ((pinned?.[key] ?? 0) > (max?.[key] ?? Infinity))
       return invalidRepositoryConfig(`/vm/pinned/${key} must not exceed /vm/max/${key}`);
   }
-  if (value.agents && typeof value.agents === "object") noteRetiredProfiles(value.agents);
   const agents = agentsSchema.optional().safeParse(value.agents);
   if (!agents.success) {
     const issue = agents.error.issues[0]!;
