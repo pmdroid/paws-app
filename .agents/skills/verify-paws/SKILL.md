@@ -21,6 +21,25 @@ Use fake Linear and GitHub providers and the scripted ACP agent for automated te
 
 Run `bun run verify:issue-contract --list` for the adapters, `bun run verify:issue-contract jira` for one, or omit the name for all. The tests use synthetic deliveries and credentials. For the host checks, run `bun --no-env-file test test/issue-intake.test.ts test/issue-sources.test.ts test/source-wiring.test.ts`. Use `bun run verify:proof fake-issue-provider` to trace an issue through a question answered in Paws and a simulated pull request.
 
+## Core recovery
+
+Run the [core checks](core.md) from the checkout root. The focused run uses a throwaway home and requires every selected suite to pass without skips. F18 checks the transition table. F45 checks startup decisions. F57 checks desired power for every work state with each stored VM state and with no VM, using two sweeps with the driver unavailable. Reopening the store checks all 15 VM progress phases and stale progress.
+
+```sh
+bun --no-env-file .agents/skills/verify-paws/matrix.ts --core
+bun --no-env-file .agents/skills/verify-paws/matrix.ts --core F07 F09 F45 F57
+```
+
+For the local delivery journey, use a simulated VM host with real Paws runners, Git and a browser. Run each command in a fresh evidence directory. The first accepts through the dashboard. The second interrupts acceptance after the branch write and before the database receipt. Paws must recover the receipt on startup before anyone opens the change.
+
+```sh
+bun --no-env-file run build:dashboard
+PAWS_EVIDENCE_DIR=$(mktemp -d) bun --no-env-file .agents/skills/verify-paws/live.ts --scripted --lifecycle
+PAWS_EVIDENCE_DIR=$(mktemp -d) bun --no-env-file .agents/skills/verify-paws/live.ts --scripted --recover
+```
+
+Inspect the printed directory for `submitted.png`, `diff.png`, `accepted.png` and `accepted.json`. The first VM must sleep and pass the retention sweep before acceptance. Compare the reviewed head with the accepted branch and the fresh checkout. Check that the dependent ran once, both VMs were deleted, both runners were revoked and each VM had one closed usage interval. The receipt must survive two Paws restarts.
+
 ## Workflow matrix
 
 Choose a [workflow](matrix.md) by stable ID. Keep IDs when revising rows. Append a new ID for new behavior. Link each runnable proof under `test/proofs` to at least one row. The catalog tests check those links, all state and event pairs, dashboard labels and startup decisions.
