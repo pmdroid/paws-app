@@ -21,15 +21,14 @@ import { workspaceMemberUsableWhere } from "./workspace";
 import { boundAgentAccountWhere } from "./agent-accounts";
 import { wakeReviewerWaitsSteps } from "./runner-capacity";
 import { runnerAgentCurrentVersionSteps } from "./runner-agents";
+import type { RunnerCodingAgent } from "../runner-protocol";
 import { answeredItemQuestionSteps, REVIEWER_MODEL_REASON } from "./question-rows";
-
-type Agent = "claude" | "codex" | "grok" | "opencode";
 
 export type AgentModelSource = {
   runnerId: string;
   workspaceId: string;
   userId: string;
-  agent: Agent;
+  agent: RunnerCodingAgent;
 };
 
 type CatalogPrincipal = Pick<AgentModelSource, "workspaceId" | "userId">;
@@ -61,7 +60,7 @@ export function* agentModelSourcesSteps(
         runnerId: r.id,
         workspaceId: r.workspaceId,
         userId: r.ownerUserId,
-        agent: sql<Agent>`${p.agent}`,
+        agent: sql<RunnerCodingAgent>`${p.agent}`,
       })
       .from(r)
       .innerJoin(p, eq(p.runnerId, r.id))
@@ -213,7 +212,7 @@ export function* newestAgentModelsSteps(q: Q, sources: readonly ProbeOwner[]) {
   return yield* q.all(
     q.orm
       .selectDistinctOn([m.agent, m.model], {
-        agent: sql<Agent>`${m.agent}`,
+        agent: sql<RunnerCodingAgent>`${m.agent}`,
         model: m.model,
         resultJson: sql<string>`(case when ${m.model} = '' then ${m.resultJson} else jsonb_strip_nulls(jsonb_build_object('efforts', ${m.resultJson}->'efforts', 'effort', ${m.resultJson}->'effort', 'fast', ${m.resultJson}->'fast')) end)::text`,
         updatedAt: m.updatedAt,
@@ -242,7 +241,7 @@ export function* pendingAgentModelProbesSteps(q: Q) {
         commandId: p.commandId,
         runnerId: p.runnerId,
         userId: p.userId,
-        agent: sql<Agent>`${p.agent}`,
+        agent: sql<RunnerCodingAgent>`${p.agent}`,
         model: p.model,
         resultJson: h.resultJson,
         expiresAt: c.expiresAt,

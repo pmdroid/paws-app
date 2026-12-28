@@ -59,7 +59,7 @@ function runners() {
           checkedAt: now - 60_000,
           limits: [{ window: "Weekly", usedPercent: 100, resetsAt: now + 6 * 86_400_000 }],
         },
-        { agent: "grok", status: "signed_out", checkedAt: now - 60_000 },
+        { agent: "opencode", status: "signed_out", checkedAt: now - 60_000 },
       ],
       running: [
         {

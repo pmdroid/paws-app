@@ -11,6 +11,7 @@ import { z } from "zod";
 import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
 import { oldSettingsField, VM_KEY_SLOT, vmKeyOf } from "./settings";
 import { validSettings } from "./settings-check";
+import { SHIPPED_PLUGIN_IDS } from "./shipped";
 
 export { runSettingsOf, VM_KEY_SLOT, settingNames, settingScope, vmKeyOf } from "./settings";
 export { vmSettingsOf, vmSettingValues } from "./vm-settings";
@@ -243,8 +244,8 @@ export function createAgentProviderRegistry(options: {
     if (
       name.length > 64 ||
       name === "constructor" ||
-      name === "grok" ||
-      builtin !== SUPPORTED_AGENTS.some((id) => id === name)
+      builtin !== SUPPORTED_AGENTS.some((id) => id === name) ||
+      (!builtin && SHIPPED_PLUGIN_IDS["agent-provider"].includes(name))
     )
       throw new Error(`Invalid or reserved agent provider "${name}".`);
     if (builtin || options.allowed.has(name)) available.set(name, provider);

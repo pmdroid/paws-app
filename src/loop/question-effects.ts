@@ -59,7 +59,12 @@ import {
 import { retriesMerge } from "../merge";
 import { worktreeBranch } from "./sources";
 import { answerRunnerRepositorySteps } from "./runner-repository";
-import { CONTINUE_FROM_TIP, SAVED_WORK_REASON, UNCHANGING_ERROR_REASON } from "./unchanging-error";
+import {
+  CONTINUE_FROM_TIP,
+  GONE_AGENT_REASON,
+  SAVED_WORK_REASON,
+  UNCHANGING_ERROR_REASON,
+} from "./unchanging-error";
 import {
   FOREIGN_COMMITS_REASON,
   KEEP_FOREIGN_COMMITS,
@@ -441,11 +446,12 @@ export function questionEffects(
         yield* outOfMemory(q, question, "the branch no longer held the saved work");
         return;
       }
-      if (question.reason === "retired_agent") {
+      if (question.reason === GONE_AGENT_REASON) {
         const answer = question.answer?.trim().toLowerCase();
         const agent = IMPLEMENTERS.find((name) => name === answer);
         if (agent) yield* resume(q, question, [], "", true, agent);
-        else if (answer === "stop") yield* outOfMemory(q, question, "Grok is no longer supported");
+        else if (answer === "retry" || answer === "stop")
+          yield* outOfMemory(q, question, "its agent was no longer installed");
         else
           yield* askSteps(
             q,

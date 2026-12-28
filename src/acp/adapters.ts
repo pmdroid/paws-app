@@ -76,7 +76,6 @@ export function resolveAdapter(
   root?: string,
   selected?: ImplementerName,
 ): AdapterCommand {
-  if (selected === "grok") throw new Error("Grok is no longer supported by this runner.");
   if (override?.command) return { command: override.command, args: override.args ?? [] };
   const implementer = selected ?? (role === "reviewer" ? "codex" : "claude");
   if (implementer === "opencode") return resolveOpencodeCommand(root);

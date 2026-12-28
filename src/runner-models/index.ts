@@ -95,7 +95,7 @@ const modelRefreshMs = 24 * 60 * 60_000;
 const recentUsageMs = 7 * 24 * 60 * 60_000;
 const retryMs = 10 * 60_000;
 const concrete = (id: string) =>
-  !["default", "auto", "claude", "codex", "grok", "opencode"].includes(id.toLowerCase());
+  !["default", "auto", "claude", "codex", "opencode"].includes(id.toLowerCase());
 
 function compareVersions(left: bigint[], right: bigint[]): number {
   for (let i = 0; i < Math.max(left.length, right.length); i++) {

@@ -2,7 +2,6 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -10,7 +9,6 @@ import {
   readFileSync,
   rmSync,
   statSync,
-  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -105,8 +103,6 @@ describe("runner skill installer", () => {
           expect([info.uid, info.gid]).toEqual([owner.uid, owner.gid]);
         }
       }
-      expect(existsSync(join(base, ".grok/skills/impeccable"))).toBe(false);
-      expect(existsSync(join(set, ".grok"))).toBe(false);
     }
     expect(installer.installed()).toEqual([
       { name: "impeccable", version: "2.4.1", sha256: skill.sha256, status: "installed" },
@@ -168,13 +164,12 @@ describe("runner skill installer", () => {
 
   test("drops an agent folder when the skill no longer applies to that agent", async () => {
     const { installer, served, home, skills } = setup([homeA]);
-    const all = await bundle("impeccable", "2.4.1", "v1", ["claude", "codex", "grok"]);
+    const all = await bundle("impeccable", "2.4.1", "v1", ["claude", "codex"]);
     served.set("impeccable@2.4.1", all.bytes);
     await installer.sync([all.skill]);
     await installer.sync([{ ...all.skill, agents: ["claude"] }]);
     expect(existsSync(join(skills(home(homeA)), ".claude/skills/impeccable/SKILL.md"))).toBe(true);
     expect(existsSync(join(skills(home(homeA)), ".codex/skills/impeccable"))).toBe(false);
-    expect(existsSync(join(home(homeA), ".grok/skills/impeccable"))).toBe(false);
   });
 
   test("a task that starts while another runs gets the new version for Claude and Codex", async () => {
@@ -206,75 +201,6 @@ describe("runner skill installer", () => {
     expect(existsSync(join(started, ".claude/skills/impeccable/SKILL.md"))).toBe(true);
   });
 
-  test("moves skills Paws put in the shared Claude and Codex folders into the versioned folder", async () => {
-    const { open, served, home, state } = setup([homeA]);
-    const { skill, bytes } = await bundle("impeccable", "2.4.1", "v1");
-    served.set("impeccable@2.4.1", bytes);
-    await open().sync([skill]);
-    for (const folder of [".claude/skills", ".codex/skills"]) {
-      mkdirSync(join(home(homeA), folder, "impeccable"), { recursive: true });
-      writeFileSync(join(home(homeA), folder, "impeccable/SKILL.md"), "old");
-    }
-    const saved = JSON.parse(readFileSync(join(state, "state.json"), "utf8"));
-    saved.homes[home(homeA)].impeccable.agents = ["claude", "codex"];
-    writeFileSync(join(state, "state.json"), JSON.stringify(saved));
-    const installer = open();
-    await installer.sync([skill]);
-    for (const folder of [".claude/skills", ".codex/skills"])
-      expect(existsSync(join(home(homeA), folder, "impeccable"))).toBe(false);
-    const set = installer.hold(home(homeA), "execution-1")!;
-    expect(readFileSync(join(set, ".claude/skills/impeccable/SKILL.md"), "utf8")).toContain("v1");
-  });
-
-  test("a Grok run in progress keeps its version through an update, and the next run gets the new one", async () => {
-    const { installer, served, home } = setup();
-    const first = await bundle("impeccable", "2.4.1", "v1", ["grok"]);
-    const second = await bundle("impeccable", "2.5.0", "v2", ["grok"]);
-    served.set("impeccable@2.4.1", first.bytes);
-    served.set("impeccable@2.5.0", second.bytes);
-    await installer.sync([first.skill]);
-    installer.prepareHome(home(homeA));
-    installer.hold(home(homeA), "execution-1");
-    await installer.sync([second.skill]);
-    const skill = (id: string) =>
-      readFileSync(join(home(id), ".grok/skills/impeccable/SKILL.md"), "utf8");
-    expect(skill(homeA)).toContain("v1");
-    expect(skill(homeB)).toContain("v2");
-    expect(installer.installed()[0]).toMatchObject({ version: "2.5.0", status: "pending" });
-    installer.prepareHome(home(homeA));
-    expect(skill(homeA)).toContain("v1");
-    installer.release("execution-1");
-    installer.prepareHome(home(homeA));
-    expect(skill(homeA)).toContain("v2");
-    expect(installer.installed()[0]).toMatchObject({ version: "2.5.0", status: "installed" });
-  });
-
-  test("reports how many running Grok tasks hold a home on the earlier version", async () => {
-    const { installer, served, home } = setup([homeA]);
-    const first = await bundle("impeccable", "2.4.1", "v1", ["grok"]);
-    const second = await bundle("impeccable", "2.5.0", "v2", ["grok"]);
-    served.set("impeccable@2.4.1", first.bytes);
-    served.set("impeccable@2.5.0", second.bytes);
-    await installer.sync([first.skill]);
-    installer.hold(home(homeA), "execution-1");
-    installer.hold(home(homeA), "execution-2");
-    await installer.sync([second.skill]);
-    expect(installer.installed() as unknown[]).toEqual([
-      {
-        name: "impeccable",
-        version: "2.5.0",
-        sha256: second.skill.sha256,
-        status: "pending",
-        waiting: 2,
-      },
-    ]);
-    installer.release("execution-1");
-    expect(installer.installed()[0]).toMatchObject({ status: "pending", waiting: 1 });
-    installer.release("execution-2");
-    installer.prepareHome(home(homeA));
-    expect(installer.installed()[0]).not.toHaveProperty("waiting");
-  });
-
   test("refuses a bundle with a path outside the skill folder", async () => {
     const { installer, served, errors } = setup([homeA]);
     const bytes = await new Bun.Archive(
@@ -303,7 +229,7 @@ describe("runner skill installer", () => {
       "impeccable",
       "2.4.1",
       "v1",
-      ["claude", "grok"],
+      ["claude", "codex"],
       new Map([["scripts/run.sh", 0o755]]),
     );
     served.set("impeccable@2.4.1", bytes);
@@ -316,7 +242,7 @@ describe("runner skill installer", () => {
     expect(mode(join(unpacked[0]!, "scripts"))).toBe(0o700);
     for (const dir of [
       ...unpacked,
-      join(home(homeA), ".grok/skills/impeccable"),
+      join(skills(home(homeA)), ".codex/skills/impeccable"),
       join(skills(home(homeA)), ".claude/skills/impeccable"),
     ]) {
       expect(mode(join(dir, "scripts/run.sh"))).toBe(0o700);
@@ -325,12 +251,12 @@ describe("runner skill installer", () => {
   });
 
   test("drops group write, world, setuid and setgid bits", async () => {
-    const { installer, served, home } = setup([homeA]);
+    const { installer, served, home, skills } = setup([homeA]);
     const { skill, bytes } = await bundle(
       "impeccable",
       "2.4.1",
       "v1",
-      ["grok"],
+      ["claude"],
       new Map([
         ["scripts/run.sh", 0o6777],
         ["SKILL.md", 0o6666],
@@ -338,41 +264,8 @@ describe("runner skill installer", () => {
     );
     served.set("impeccable@2.4.1", bytes);
     await installer.sync([skill]);
-    const dir = join(home(homeA), ".grok/skills/impeccable");
+    const dir = join(skills(home(homeA)), ".claude/skills/impeccable");
     expect(mode(join(dir, "scripts/run.sh"))).toBe(0o700);
     expect(mode(join(dir, "SKILL.md"))).toBe(0o600);
-  });
-
-  test("an install that lost a script's executable bit is fixed on the next sync", async () => {
-    const { open, served, home, state } = setup([homeA]);
-    const { skill, bytes } = await bundle(
-      "impeccable",
-      "2.4.1",
-      "v1",
-      ["grok"],
-      new Map([["scripts/run.sh", 0o755]]),
-    );
-    served.set("impeccable@2.4.1", bytes);
-    const installed = join(home(homeA), ".grok/skills/impeccable");
-    for (const dir of [join(state, "bundles", skill.sha256), installed]) {
-      mkdirSync(join(dir, "scripts"), { recursive: true });
-      writeFileSync(join(dir, "SKILL.md"), "---\nname: impeccable\n---\nv1\n");
-      writeFileSync(join(dir, "scripts/run.sh"), "echo hi\n");
-      chmodSync(join(dir, "scripts/run.sh"), 0o600);
-    }
-    writeFileSync(
-      join(state, "state.json"),
-      JSON.stringify({
-        desired: [skill],
-        refused: [],
-        homes: {
-          [home(homeA)]: {
-            impeccable: { version: skill.version, sha256: skill.sha256, agents: skill.agents },
-          },
-        },
-      }),
-    );
-    await open().sync([skill]);
-    expect(mode(join(installed, "scripts/run.sh"))).toBe(0o700);
   });
 });

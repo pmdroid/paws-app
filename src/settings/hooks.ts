@@ -12,7 +12,14 @@ import {
   type HookEvent,
   type WorkspaceHook,
 } from "../core";
-import { deleteHookSteps, listHooksSteps, listSkillsSteps, saveHookSteps, type Db } from "../db";
+import {
+  deleteHookSteps,
+  listHooksSteps,
+  listSkillsSteps,
+  runnerAgentName,
+  saveHookSteps,
+  type Db,
+} from "../db";
 import {
   addUploadedSkill,
   SKILL_BUNDLE_LIMIT,
@@ -36,8 +43,6 @@ export type HookSettingsOptions = {
   limit?: number;
   now?: () => number;
 };
-
-const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", grok: "Grok" };
 
 type UploadedHook = { skill: string; path: string; command: string };
 
@@ -190,5 +195,5 @@ export function describeHook(hook: WorkspaceHook): string {
 }
 
 export function agentNames(agents: readonly string[]): string {
-  return agents.map((agent) => AGENT_NAMES[agent] ?? agent).join(", ");
+  return agents.map(runnerAgentName).join(", ");
 }

@@ -31,7 +31,7 @@ const SUBSCRIPTIONS: Readonly<Record<string, string>> = {
 
 export function legacySignInMethod(agent: string, files: { path: string }[]) {
   const path = files[0]?.path;
-  if (agent === "grok" || files.length !== 1 || !path || !legacyAgent(agent)) return undefined;
+  if (files.length !== 1 || !path || !legacyAgent(agent)) return undefined;
   if (!RUNNER_AGENT_CREDENTIAL_FILES[agent].includes(path)) return undefined;
   return agentCredentialAuth(files) === "api_key" ? "api-key" : SUBSCRIPTIONS[path];
 }

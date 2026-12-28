@@ -711,7 +711,7 @@ test.skipIf(!linux)(
 test("generic access cannot enter a built-in, upload or harness refresh path", () => {
   const files = providerAccessFiles(policy, subscription, now);
   expect(RunnerAgentCredentialFilesSchema.safeParse(files).success).toBe(false);
-  for (const agent of ["claude", "codex", "grok", "opencode"]) {
+  for (const agent of ["claude", "codex", "opencode"]) {
     expect(() =>
       providerAccessFiles(
         { ...policy, provider: { ...provider, providerId: agent } },

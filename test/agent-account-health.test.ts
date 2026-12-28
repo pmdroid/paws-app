@@ -470,7 +470,7 @@ test("an unsupported model backs off from 15 minutes and check now or ok makes i
   expect(await ready(at + 3)).toBe(true);
 });
 
-test("a central Claude account without a stored credential needs sign-in; a legacy Grok binding cannot place work", async () => {
+test("a central Claude account without a stored credential needs sign-in", async () => {
   const { db, accounts, bindings } = await fixture();
   const runners = () =>
     db.run((q) =>
@@ -508,24 +508,6 @@ test("a central Claude account without a stored credential needs sign-in; a lega
     q.orm.delete(credential(q)).where(eq(credential(q).accountId, accounts.b)),
   );
   expect((await runners()).some((runner) => runner.eligible)).toBe(false);
-  const grok = await createAgentAccount(db, {
-    ownerUserId: "U1",
-    workspaceId: "W1",
-    agent: "grok",
-    label: "G",
-    now: NOW,
-  });
-  const g3 = await bindAgentAccount(db, {
-    userId: "U1",
-    workspaceId: "W1",
-    accountId: grok.id,
-    runnerId: "R3",
-    now: NOW,
-  });
-  expect(await bindingReadiness(db, { bindingId: g3.id, now: NOW })).toMatchObject({
-    ready: false,
-    reason: "disabled",
-  });
 });
 
 test("a provider restriction cannot be bypassed by rotating to another account", async () => {

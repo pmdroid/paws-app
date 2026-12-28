@@ -15,7 +15,6 @@ export type RunnerCommandRejection =
   | "invalid_payload"
   | "unsupported_closeout_checks"
   | "unknown_agent"
-  | "grok_no_longer_supported"
   | "noncanonical_payload"
   | "identity_mismatch"
   | "not_yet_valid"
@@ -84,12 +83,6 @@ export function checkRunnerCommand(
     )
   )
     return { ok: false, reason: "repository_denied", repository };
-  if (
-    ("profile" in command && command.profile?.agent === "grok") ||
-    (command.type === "login_check" && command.agent === "grok") ||
-    (command.type === "run" && command.restoreSession?.agent === "grok")
-  )
-    return { ok: false, reason: "grok_no_longer_supported" };
   const agent = commandAgent(command);
   if (agent && !legacyAgent(agent)) {
     const installed = context.installedPrograms?.some(

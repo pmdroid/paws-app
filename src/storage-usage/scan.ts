@@ -157,7 +157,7 @@ function runnerRoots(root: string): Record<Exclude<RunnerStorageCategory, "other
       ? [executions, `${executions}-wal`, `${executions}-shm`]
       : [],
     health: [join(root, "health")],
-    tool_caches: [".bun", ".nvm", ".claude", ".grok", ".cache"].map((name) => join(root, name)),
+    tool_caches: [".bun", ".nvm", ".claude", ".cache"].map((name) => join(root, name)),
   };
 }
 

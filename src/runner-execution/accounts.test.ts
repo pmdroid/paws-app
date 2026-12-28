@@ -101,7 +101,7 @@ test("two bindings get separate private homes, held only after a published sign-
   const homeB = openRunnerAccountHome(root, b, "codex", { signIn: true });
   expect(homeA).toBe(join(root, ".paws-accounts", a.bindingId));
   expect(homeB).not.toBe(homeA);
-  for (const folder of [".", ".claude", ".codex/sessions", ".grok", ".local/share", ".config"])
+  for (const folder of [".", ".claude", ".codex/sessions", ".local/share", ".config"])
     expect(statSync(join(homeA, folder)).mode & 0o7777).toBe(0o700);
   expect(runnerAccountBindings(root)).toEqual([]);
   expect(() => openRunnerAccountHome(root, a, "codex")).toThrow(/not signed in/);

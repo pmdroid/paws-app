@@ -504,7 +504,7 @@ test("a review command names a Claude or Codex model and a base other than the c
   };
   expect(RunnerCommandSchema.safeParse(review).success).toBe(true);
   for (const refused of [
-    { ...review, profile: { agent: "grok", model: "grok-4" } },
+    { ...review, profile: { agent: "opencode", model: "opencode/model" } },
     { ...review, profile: { agent: "claude", model: null } },
     { ...review, reviewCommand: { base: repository.baseSha } },
     { ...review, reviewCommand: { base: "main" } },

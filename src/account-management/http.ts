@@ -3,7 +3,7 @@ import { z } from "zod";
 import {
   AgentAccountError,
   workspacePluginSwitchesSteps,
-  AGENT_ACCOUNT_NAMES,
+  runnerAgentName,
   type AgentAccountOverview,
   agentCredentialCiphertextSteps,
   agentAccountRouteSteps,
@@ -55,8 +55,6 @@ const CENTRAL =
   /^\/api\/runners\/agent-accounts(?:\/(order)|\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})(?:\/(extra-usage|enabled|sign-in|credential|device|token|api-key|google-sign-in|google-terms))?)?$/;
 
 const builtins = z.enum(SUPPORTED_AGENTS);
-const retired = (id: string) =>
-  legacyAgent(id) && !builtins.safeParse(id).success ? AGENT_ACCOUNT_NAMES[id] : undefined;
 const TokenHealth = z.object({
   health: z.enum(["healthy", "expiring"]),
   expiresAt: z.int().nonnegative(),
@@ -125,7 +123,7 @@ export function createAccountManagement(
     const provider = plugin ? guardedProvider(plugin) : own(id);
     if (!provider)
       throw new PluginSignInError(
-        `The plugin for ${AGENT_ACCOUNT_NAMES[id as keyof typeof AGENT_ACCOUNT_NAMES] ?? id} isn't running. An admin can install it under Workspace › Plugins.`,
+        `The plugin for ${runnerAgentName(id)} isn't running. An admin can install it under Workspace › Plugins.`,
       );
     return provider;
   };
@@ -201,9 +199,6 @@ export function createAccountManagement(
           if (action && !PLUGIN_ACTIONS.has(action))
             throw new AgentAccountError("removed", "This agent doesn't support that sign-in.");
         }
-        const removed = retired(account.agent);
-        if (removed && (action || method !== "DELETE"))
-          throw new AgentAccountError("removed", `${removed} is no longer supported`);
       };
       if (action === "google-terms" && method === "POST") {
         if (!isWorkspaceAdmin(principal.role))
@@ -236,8 +231,7 @@ export function createAccountManagement(
             });
             const installed = () => legacyAgent(agent) || q.agentProviders?.()?.has(agent);
             if (!installed()) return unavailable();
-            if (retired(agent) || !account.credential || !options.secretsDir || !account.enabled)
-              return account;
+            if (!account.credential || !options.secretsDir || !account.enabled) return account;
             const stored = yield* readAgentCredentialSteps(q, options.secretsDir, id, true);
             const live = yield* lockUsageAccountSteps(q, id);
             if (
@@ -310,7 +304,7 @@ export function createAccountManagement(
           );
           const plugins = Array.from(ids, (id) => ({
             id,
-            label: installed?.get(id) ?? id,
+            label: installed?.get(id) ?? runnerAgentName(id),
             installed: installed?.has(id) ?? false,
             ...(installed?.has(id) ? pluginSignIns(id) : {}),
           }));

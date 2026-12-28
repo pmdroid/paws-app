@@ -1357,7 +1357,7 @@ export type RunnerExecutionStart = {
 };
 
 export function* insertRunnerExecutionUsageSteps(q: Q, input: RunnerExecutionStart) {
-  if (input.agent !== null) requireAgentId(q, input.agent, "active");
+  if (input.agent !== null) requireAgentId(q, input.agent);
   yield* q.exec(q.orm.insert(q.t.runnerExecutionUsage).values(input));
 }
 

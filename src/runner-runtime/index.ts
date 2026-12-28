@@ -2276,8 +2276,6 @@ export async function openRunnerRuntime(options: {
       report(error);
       return { commands: [], rejected: [], deniedRepositories: [] };
     });
-    if (polled.rejected.some((reason) => reason === "grok_no_longer_supported"))
-      report(new Error("Runner refused a command because Grok is no longer supported."));
     if (
       !unsupportedCloseoutChecksReported &&
       polled.rejected.some((reason) => reason === "unsupported_closeout_checks")

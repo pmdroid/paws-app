@@ -111,7 +111,7 @@ test("replaces an existing OpenCode row and leaves other integrations alone", as
 });
 
 test("writes nothing for other agents or without a delivered credential", async () => {
-  for (const agent of ["claude", "codex", "grok"] as const) {
+  for (const agent of ["claude", "codex"] as const) {
     const root = home();
     const calls: string[] = [];
     expect(await placeOpenCodeCredential(root, agent, migrate(root, calls))).toBeNull();

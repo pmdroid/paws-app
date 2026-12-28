@@ -163,7 +163,10 @@ describe("hook settings", () => {
         "Only a hook that runs before a tool call takes a tool matcher.",
       ],
       [{ action: "add", event: "stop", command: "true", timeoutSeconds: 0 }, "Set a timeout"],
-      [{ action: "add", event: "stop", command: "true", agents: ["grok"] }, "Choose the agents"],
+      [
+        { action: "add", event: "stop", command: "true", agents: ["opencode"] },
+        "Choose the agents",
+      ],
       [{ action: "add", event: "stop", command: "a\nb" }, "Put the command on one line."],
       [{ action: "add", event: "stop", command: "x", skill: "missing" }, "No registered skill"],
     ];
@@ -277,7 +280,7 @@ describe("hook settings", () => {
     expect((await read(multiple)).body.error).toBe("Choose one hook script to upload.");
 
     const unsupported = await handleHookSettingsRequest(
-      await upload([["one.sh", "#!/bin/sh\n"]], ["grok"]),
+      await upload([["one.sh", "#!/bin/sh\n"]], ["opencode"]),
       options("admin"),
     );
     expect(unsupported!.status).toBe(400);

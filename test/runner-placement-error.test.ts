@@ -31,13 +31,13 @@ test("unavailable placement names the saved agent and why no runner can take it"
         itemId: item.id,
         runId: run.id,
         role: "implementer",
-        profile: { agent: "grok", model: "grok-4.7" },
+        profile: { agent: "opencode", model: "opencode/model" },
         pawsRoot: "/unused",
         worktreePath: "/unused",
         prompt: "Continue",
       }),
     ).rejects.toThrow(
-      "No available paired runner can access this task's repository with agent grok (no paired runners in the task workspace)",
+      "No available paired runner can access this task's repository with agent opencode (no paired runners in the task workspace)",
     );
   } finally {
     await close();

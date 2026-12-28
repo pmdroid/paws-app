@@ -1,7 +1,6 @@
 import { ownAgent, ownAgents } from "./plugin-sources";
 import { runnerAgentSignInRefusal, runnerAgentSignIns } from "../src/agent-auth";
-const modes = (agent: string) =>
-  agent === "grok" ? (["central", "api_key"] as const) : runnerAgentSignIns(ownAgent(agent));
+const modes = (agent: string) => runnerAgentSignIns(ownAgent(agent));
 import { SUPPORTED_AGENTS } from "../src/core";
 import { afterEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
@@ -58,7 +57,6 @@ const codexAuth = encode({
   auth_mode: "chatgpt",
   tokens: { access_token: jwt, id_token: "id", refresh_token: REFRESH, account_id: "a" },
 });
-const grokAuth = encode({ key: ACCESS, refresh_token: REFRESH, user_id: "u", email: "e@x.io" });
 const opencodeAuth = encode({
   type: "oauth",
   access: ACCESS,
@@ -87,10 +85,6 @@ const SIGN_INS: Record<
   codex: {
     central: [{ path: ".codex/auth.json", data: codexAuth }],
     api_key: apiKey("codex"),
-  },
-  grok: {
-    central: [{ path: ".grok/auth.json", data: grokAuth }],
-    api_key: apiKey("grok"),
   },
   opencode: {
     central: [{ path: ".paws/opencode-credential.json", data: opencodeAuth }],

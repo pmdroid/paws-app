@@ -2,7 +2,7 @@ import { z } from "zod";
 import { SUPPORTED_AGENTS } from "../core";
 import { API_KEY_FILE, readAgentCredentialSteps, writeAgentCredentialSteps } from "../credentials";
 import {
-  AGENT_ACCOUNT_NAMES,
+  runnerAgentName,
   agentAccountSignInMethodSteps,
   agentCredentialCiphertextSteps,
   bindToOwnerRunnersSteps,
@@ -77,7 +77,7 @@ async function check(
   key: string,
   storedId?: string | null,
 ) {
-  const name = AGENT_ACCOUNT_NAMES[agent];
+  const name = runnerAgentName(agent);
   try {
     const current = provider?.(agent);
     const method = current?.definition.name === agent && agentSignIn(current, "api_key", storedId);
@@ -149,9 +149,7 @@ export async function workspaceKeys(
     if (missing.length)
       return json(
         {
-          error:
-            "Missing workspace API keys for " +
-            missing.map((a) => AGENT_ACCOUNT_NAMES[a]).join(", "),
+          error: "Missing workspace API keys for " + missing.map(runnerAgentName).join(", "),
           missing,
         },
         409,
@@ -160,7 +158,7 @@ export async function workspaceKeys(
       const row = accounts.find((a) => a.agent === agent)!;
       const saved = await store.transaction((q) => savedKeySteps(q, secretsDir, row.id, agent));
       if (!saved)
-        return json({ error: `Missing workspace API key for ${AGENT_ACCOUNT_NAMES[agent]}.` }, 409);
+        return json({ error: `Missing workspace API key for ${runnerAgentName(agent)}.` }, 409);
       const checked = await check(provider, agent, saved.key, saved.method);
       if (typeof checked !== "string") return checked;
     }

@@ -45,7 +45,7 @@ const BODIES: Record<string, string> = {
   "agents.defaults.implementer": 'agent = "claude"',
   "agents.defaults.reviewer": 'agent = "codex"',
   "agents.allowed": 'agents = ["claude", "codex"]',
-  "agents.allowed.models": 'grok = ["grok-4"]',
+  "agents.allowed.models": 'codex = ["gpt-6.1-sol"]',
   "agents.presets.fast.implementer": 'agent = "claude"',
   "agents.presets.fast.reviewer": 'agent = "codex"',
   [`skills.projects.${PROJECT}`]: 'root = ".agents/skills"',
@@ -69,14 +69,11 @@ async function storedSettings(initial: SettingSections) {
 
 test("every section the startup conversion keeps parses as typed sections", () => {
   const sections = settingsSectionsOf(
-    [...WRITER_SECTIONS.map((name) => `[${name}]\n${BODIES[name] ?? ""}`), "[agents.grok]"].join(
-      "\n\n",
-    ),
+    WRITER_SECTIONS.map((name) => `[${name}]\n${BODIES[name] ?? ""}`).join("\n\n"),
   );
   expect(Object.keys(sections).sort()).toEqual(
     [...new Set(WRITER_SECTIONS.map((name) => name.replace(/\..*/, "")))].sort(),
   );
-  expect(sections["agents"]).not.toHaveProperty("grok");
   expect(configFromSections(sections)).not.toHaveProperty("agents");
 });
 

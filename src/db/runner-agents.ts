@@ -1,3 +1,4 @@
+import { RETIRED_AGENT_NAMES } from "../core";
 import { pluginAgentLabel, requireAgentId } from "./agent-id";
 import { and, eq } from "drizzle-orm";
 import type { Q, Db, Steps } from "./db";
@@ -24,8 +25,8 @@ export type RunnerAgentView = {
 const NAMES: Record<string, string> = {
   claude: "Claude",
   codex: "Codex",
-  grok: "Grok",
   opencode: "OpenCode",
+  ...RETIRED_AGENT_NAMES,
 };
 export const runnerAgentName = (agent: string) => NAMES[agent] ?? agent;
 /* Invariant: A plugin's own label goes first. */

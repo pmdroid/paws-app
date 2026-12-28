@@ -3,6 +3,7 @@ import type { RunExtensions } from "../extensions";
 import { assertReviewerInstalledSteps, ReviewerNotInstalled } from "./missing-reviewer";
 import {
   itemAgentSteps,
+  type GoneAgent,
   itemAgentWaitSteps,
   itemPluginProfilesWaitSteps,
   itemProfilesSteps,
@@ -923,6 +924,7 @@ import { questionEffects } from "./question-effects";
 import { keepLeftForLaterSteps } from "./left-for-later";
 import {
   CONTINUE_FROM_TIP,
+  GONE_AGENT_REASON,
   SAVED_WORK_REASON,
   UNCHANGING_ERROR_REASON,
   UNCHANGING_ERROR_RETRY,
@@ -3020,8 +3022,8 @@ export class Orchestrator {
     if (loaded.state === "recovering" && loaded.currentRunId) {
       const choice = await this.store.run((q) => itemAgentSteps(q, loaded.id));
       if (choice && choice.reason !== null) {
-        const held = choice.retired
-          ? await this.askRetiredAgent(loaded)
+        const held = choice.gone
+          ? await this.askGoneAgent(loaded, choice.gone)
           : await this.askUnchangingError(loaded, choice.reason);
         if (held) return;
       }
@@ -9821,11 +9823,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const item = await this.store.run((q) => getWorkItemSteps(q, id));
       if (!item || item.cancelRequested) continue;
       const missing = missingAccounts.get(id);
-      if (
-        (missing?.agent === "grok" && !("forReviews" in missing && missing.forReviews)) ||
-        (item.currentRunId && (await this.implementerAgent(item)) === "grok")
-      ) {
-        await this.askRetiredAgent(item);
+      const gone = await this.goneAgent(item);
+      if (gone) {
+        await this.askGoneAgent(item, gone);
         continue;
       }
       if (missing && item.state === "running") {
@@ -10243,12 +10243,18 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     };
   }
 
-  private askRetiredAgent(item: WorkItemRecord) {
+  private async goneAgent(item: WorkItemRecord): Promise<GoneAgent | undefined> {
+    if (!item.currentRunId) return undefined;
+    const choice = await this.store.run((q) => itemAgentSteps(q, item.id));
+    return choice?.reason ? choice.gone : undefined;
+  }
+
+  private askGoneAgent(item: WorkItemRecord, { agent, installed }: GoneAgent) {
     return this.askUnchangingError(
       item,
-      "Grok is no longer supported. Which agent should continue in a fresh session?",
-      "retired_agent",
-      [...IMPLEMENTERS, UNCHANGING_ERROR_STOP],
+      `${runnerAgentName(agent)} is no longer installed. Which agent should continue in a fresh session?`,
+      GONE_AGENT_REASON,
+      [...installed, UNCHANGING_ERROR_RETRY, UNCHANGING_ERROR_STOP],
     );
   }
 
@@ -10285,13 +10291,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       itemPluginProfilesWaitSteps(q, item.id, saved.profiles),
     );
     if (blocked) throw new ReviewerNotInstalled(blocked);
+    let gone: GoneAgent | undefined;
     try {
       const working =
         (await this.store.run((q) =>
           runnerHoldsRunWorkSteps(q, runId, this.now(), item.cancelRequested),
         )) ||
         (!item.cancelRequested && (await this.heldByPublication(item)));
-      await this.updatePluginInputs(item.id, runId, saved, working);
+      if (!working) gone = await this.goneAgent(item);
+      if (!gone) await this.updatePluginInputs(item.id, runId, saved, working);
     } catch (error) {
       await this.fail(
         item,
@@ -10300,11 +10308,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       );
       return false;
     }
-    const { implementer, reviewer } = saved.profiles;
-    if (implementer.agent === "grok") {
-      await this.askRetiredAgent(item);
+    if (gone) {
+      await this.askGoneAgent(item, gone);
       return false;
     }
+    const { implementer, reviewer } = saved.profiles;
     if (
       saved.sources?.reviewer === "override" &&
       implementer.agent === reviewer.agent &&
