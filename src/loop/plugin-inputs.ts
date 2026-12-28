@@ -24,6 +24,8 @@ import { isWorkspaceAdmin } from "../workspace";
 
 export type PluginHost = {
   installations: readonly PluginInstallation[];
+  /* Why: Agents with a sign-in that one of their settings allows. Every run stores these settings, because such an agent can also review the work or take it over. */
+  everyRun?: ReadonlySet<PluginId>;
   granted?: (itemId: string, pluginId: string, slot: string, kind: string) => Promise<boolean>;
 };
 
@@ -54,8 +56,9 @@ export function pluginSettings(
     if (!isWorkspaceAdmin(role)) throw new PluginConfigError("Plugin settings unavailable");
   }
   /* Invariant: Only installed plugins with settings for runs. A removed plugin's values stay stored and hold nothing up. */
-  async function saved(wanted: readonly PluginInstallation[]) {
-    const id = await workspaceId();
+  async function saved(wanted: readonly PluginInstallation[], workspaceIsOptional = false) {
+    const id = workspaceIsOptional ? await workspace() : await workspaceId();
+    if (!id) return {};
     return store.run(function* (q) {
       const found: Record<PluginId, SavedPluginSettings> = {};
       for (const { definition } of wanted) {
@@ -73,6 +76,33 @@ export function pluginSettings(
         Object.keys(values).length ? [[id, values]] : [],
       ),
     );
+  /* Security: Settings that don't fit are left out of the list, never replaced by a default. Placement then refuses the sign-ins that need them. */
+  async function everyRunInputs(
+    trusted: ReturnType<typeof trustedPluginOverrides>,
+    selected: (id: string) => boolean,
+  ): Promise<PluginInputs[] | undefined> {
+    const kept = installations.filter(({ definition }) => {
+      const id = pluginIdOf(definition);
+      return host?.everyRun?.has(id) && !selected(id);
+    });
+    if (!kept.length) return;
+    const stored = await saved(kept, true);
+    return kept.flatMap((installation) => {
+      const id = pluginIdOf(installation.definition);
+      const only = (values: Record<string, unknown>) =>
+        Object.hasOwn(values, id) ? { [id]: values[id] } : {};
+      try {
+        return resolvePluginInputs(
+          createPluginRegistry([installation]),
+          only(valuesOf(stored)),
+          trusted && { ...trusted, values: only(trusted.values), source: "trusted-main" },
+        );
+      } catch (error) {
+        if (!(error instanceof PluginConfigError)) throw error;
+        return [];
+      }
+    });
+  }
   async function updatedInput(old: PluginInputs, installation: PluginInstallation) {
     const { pluginId, mainCommit, provenanceByKey } = old;
     // Security: The repository's values were read from its trusted main branch when the run started.
@@ -148,17 +178,18 @@ export function pluginSettings(
       const required = (id: string) => selected(id) || Object.hasOwn(trusted?.values ?? {}, id);
       const wanted = installations.filter(({ definition }) => required(pluginIdOf(definition)));
       const installed = createPluginRegistry(wanted);
+      const others = agent ? await everyRunInputs(trusted, selected) : undefined;
       if (!installed.list().length) {
         if (trusted) resolvePluginInputs(installed, {}, { ...trusted, source: "trusted-main" });
-        return;
+        return others;
       }
       const inputs = resolvePluginInputs(
         installed,
-        valuesOf(await saved(wanted)),
+        valuesOf(await saved(wanted, true)),
         trusted && { ...trusted, source: "trusted-main" },
       );
       const frozen = inputs.filter(({ pluginId }) => selected(pluginId));
-      return frozen.length ? frozen : undefined;
+      return frozen.length || others ? [...frozen, ...(others ?? [])] : undefined;
     },
     async launch(
       itemId: string,

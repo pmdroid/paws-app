@@ -22,7 +22,7 @@ import {
   renameAgentAccountSteps,
   signOutAgentAccountSteps,
   emitJobReady,
-  acceptGoogleTermsSteps,
+  acceptSignInNoticeSteps,
   type Db,
 } from "../db";
 import { journalCaught } from "../journal";
@@ -39,7 +39,7 @@ import {
 } from "../runner-protocol";
 import { agentSignIn, type AgentProvider } from "../plugins";
 import {
-  googlePlan,
+  browserSignIns,
   legacySignInMethod,
   guardedProvider,
   runnerAgentSignInRefusal,
@@ -52,7 +52,7 @@ import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { PastedKey, saveApiKeySteps, workspaceKeys, workspacePayer } from "./workspace-keys";
 
 const CENTRAL =
-  /^\/api\/runners\/agent-accounts(?:\/(order)|\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})(?:\/(extra-usage|enabled|sign-in|credential|device|token|api-key|google-sign-in|google-terms))?)?$/;
+  /^\/api\/runners\/agent-accounts(?:\/(order)|\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})(?:\/(extra-usage|enabled|sign-in|credential|device|token|api-key|browser-sign-in|notice))?)?$/;
 
 const builtins = z.enum(SUPPORTED_AGENTS);
 const TokenHealth = z.object({
@@ -115,8 +115,7 @@ export function createAccountManagement(
 ) {
   const now = options.now ?? Date.now;
   const { providers = [] } = options;
-  const plan = googlePlan(providers);
-  const googleNotice = plan?.method.notice;
+  const browsers = browserSignIns(providers);
   const own = (id: string) => providers.find(({ definition }) => definition.name === id);
   const resolve = (id: string) => {
     const plugin = legacyAgent(id) ? undefined : options.plugins?.(id);
@@ -200,15 +199,13 @@ export function createAccountManagement(
             throw new AgentAccountError("removed", "This agent doesn't support that sign-in.");
         }
       };
-      if (action === "google-terms" && method === "POST") {
+      if (action === "notice" && method === "POST") {
         if (!isWorkspaceAdmin(principal.role))
-          return json({ error: "Only a workspace admin can accept Google's notice." }, 403);
+          return json({ error: "Only a workspace admin can accept this sign-in's notice." }, 403);
         await store.transaction((q) =>
-          acceptGoogleTermsSteps(
-            q,
-            { workspaceId, accountId: accountId!, userId, now: now() },
-            plan?.agent,
-          ),
+          acceptSignInNoticeSteps(q, { workspaceId, accountId: accountId!, userId, now: now() }, [
+            ...browsers.keys(),
+          ]),
         );
         return json({ ok: true, acceptedBy: userId, acceptedAt: now() });
       }
@@ -278,7 +275,7 @@ export function createAccountManagement(
             try {
               if (
                 signIn.kind === "browser" &&
-                account.signInMethod === signIn.id &&
+                account.signIn?.id === signIn.id &&
                 legacyAgent(agent)
               ) {
                 const email = signIn.accountName?.(credential);
@@ -316,7 +313,6 @@ export function createAccountManagement(
         return json({
           canManage: true,
           admin: isWorkspaceAdmin(principal.role),
-          googleNotice,
           ...metadata,
         });
       }
@@ -327,14 +323,15 @@ export function createAccountManagement(
         return json(await options.agentAuth.device(workspaceId, accountId!, method === "POST"));
       }
       if (method === "GET") return json({ error: "Unsupported agent account request." }, 405);
-      if (action === "google-sign-in" && (method === "POST" || method === "PUT")) {
+      if (action === "browser-sign-in" && (method === "POST" || method === "PUT")) {
         const { browserStart, browserFinish } = options.agentAuth ?? {};
         if (!browserStart || !browserFinish)
-          return json({ error: "Google sign-in is unavailable." }, 503);
+          return json({ error: "This sign-in is unavailable." }, 503);
+        const { agent } = await store.run((q) => getAgentAccountSteps(q, workspaceId, accountId!));
         const refused = json(
           {
-            error: "A workspace admin must accept Google's notice first.",
-            notice: googleNotice,
+            error: "A workspace admin must accept this sign-in's notice first.",
+            notice: browsers.get(agent)?.notice,
           },
           409,
         );

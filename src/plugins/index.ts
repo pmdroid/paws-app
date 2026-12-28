@@ -1,4 +1,5 @@
 import { SUPPORTED_AGENTS } from "../core";
+import { openCodeRunner } from "../../packages/plugin-opencode/src/runner";
 import { opencodeSession } from "../../packages/plugin-opencode/src/session";
 import { claudeSession } from "../../packages/plugin-claude/src/session";
 import { codexSession } from "../../packages/plugin-codex/src/session";
@@ -217,6 +218,8 @@ export { agentProgramTarget, agentSignIn, validateAgentProvider } from "./agent-
 export { createFakeAgentProvider } from "./fake-agent-provider";
 export { createFakeExporter, type FakeExporter } from "./fake-exporter";
 export type * from "./exporter-api";
+
+export { openCodeRunner };
 
 const agentSessions = { claude: claudeSession, codex: codexSession, opencode: opencodeSession };
 export const sessionAgents = Object.keys(agentSessions) as (keyof typeof agentSessions)[];

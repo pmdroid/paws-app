@@ -455,9 +455,9 @@ describe("the import check of the packed runner", () => {
     expect(result.code).toBe(0);
     expect(result.stdout.trim().split("\n")).toEqual([
       "node_modules/playwright-core/index.js",
+      "packages/plugin-opencode/src/turn.ts",
       "packages/plugin-tailscale/src/index.ts",
       "src/acp/ask-team-mcp.ts",
-      "src/acp/opencode-turn.ts",
       "src/process/process-anchor.ts",
       "src/runner-cli/main.ts",
       "src/runner-worker/browser/child.ts",

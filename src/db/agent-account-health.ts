@@ -62,7 +62,6 @@ export type AccountObservationOutcome = "applied" | "stale" | "duplicate" | "rem
 export const ACCOUNT_RECHECK_BASE_MS = 15 * 60_000;
 export const ACCOUNT_RECHECK_MAX_MS = 4 * 60 * 60_000;
 export const ACCOUNT_RESET_SLACK_MS = 60_000;
-const GOOGLE_AI_PLAN_RECHECK_MS = 24 * 60 * 60_000;
 
 export function accountRecheckDelay(scopeId: string, failures: number): number {
   const exponent = Math.min(Math.max(failures, 1) - 1, 16);
@@ -88,18 +87,12 @@ type Binding = {
 };
 
 function policy(q: Q, binding: Pick<Binding, "agent" | "signInMethod" | "auth">) {
-  if (q.signInPolicy)
-    return q.signInPolicy(
-      binding.agent,
-      binding.signInMethod ?? null,
-      binding.auth ?? "subscription",
-    );
-  // Why: Maintenance stores without a catalog still need to respect an existing plan's cooldown.
-  return {
-    renewable: true,
-    quotaRecheckMs:
-      binding.signInMethod === "google-ai-plan" ? GOOGLE_AI_PLAN_RECHECK_MS : undefined,
-  };
+  // Why: Maintenance stores have no catalog of agents.
+  if (!q.signIns) return { renewable: true, quotaRecheckMs: undefined };
+  const { agent, signInMethod: id, auth } = binding;
+  const methods = q.signIns(agent)?.filter((m) => m.billing === (auth ?? "subscription")) ?? [];
+  if (id) return methods.find((m) => m.id === id);
+  return methods.length === 1 ? methods[0] : undefined;
 }
 
 function* bindingForSteps(q: Q, bindingId: string) {

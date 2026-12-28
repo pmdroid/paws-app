@@ -1,1 +1,1 @@
-export default ["journal", "runner-protocol", "process"];
+export default ["journal", "runner-protocol", "plugins", "process"];

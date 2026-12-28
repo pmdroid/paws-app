@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createOpencodeProvider } from "../../test/plugin-sources";
 import { savePluginValues } from "../../test/plugin-values";
 import { tempStore } from "../../test/pglite";
 import { createFakeGitReader } from "../closeout-spec";
@@ -388,6 +389,52 @@ test("a value a VM provider no longer declares stays out of runs and survives a 
     await host.update("admin", own, revision, { mode: "fast" });
     expect((await host.prepare())?.[0]?.values).toEqual({ mode: "fast" });
     expect(await host.stored(own)).toEqual({ retired: "x", mode: "fast" });
+  } finally {
+    await close();
+  }
+});
+
+test("every run stores the settings of an agent whose sign-in needs one", async () => {
+  const { db, close } = await tempStore();
+  const { definition: opencode } = createOpencodeProvider();
+  const plugin = "agent-provider:opencode";
+  const settings = (installed: boolean, workspace: string | null = "team") =>
+    pluginSettings(db, async () => workspace, {
+      installations: installed ? [{ definition: opencode }, { definition: agent }] : [],
+      everyRun: new Set([plugin]),
+    });
+  const read = (yaml: string) =>
+    readMirrorRepositoryConfig(
+      "sample",
+      createFakeGitReader({ ".agents/paws.yaml": `version: 1\n${yaml}\n` }),
+    );
+  const file = (value: unknown) =>
+    read(`plugins: { "${plugin}": { googleAiPlan: ${String(value)} } }`);
+  const plain = await read("description: x");
+  try {
+    const host = settings(true);
+    const used = async (config: Awaited<ReturnType<typeof read>>, chosen: string) => {
+      const inputs = await host.prepare(config, chosen);
+      expect(inputs?.map((input) => input.pluginId)).toEqual([plugin]);
+      await host.launch("task", inputs, chosen);
+      const { values, provenanceByKey } = inputs![0]!;
+      return [values["googleAiPlan"], provenanceByKey["googleAiPlan"]];
+    };
+    // Why: A reviewer can run on OpenCode while another agent writes the code.
+    for (const chosen of ["opencode", "claude"]) {
+      expect(await used(plain, chosen)).toEqual([true, "default"]);
+      for (const value of [true, false])
+        expect(await used(await file(value), chosen)).toEqual([value, "trusted-main"]);
+      await expect(host.prepare(await file("maybe"), chosen)).rejects.toThrow("invalid");
+    }
+    const local = await settings(true, null).prepare(await file(false), "claude");
+    expect(local?.[0]?.values).toEqual({ googleAiPlan: false });
+    await host.update("admin", plugin, 0, { googleAiPlan: false });
+    expect(await used(plain, "claude")).toEqual([false, "workspace"]);
+    expect(await used(await file(true), "claude")).toEqual([true, "trusted-main"]);
+    const removed = settings(false);
+    expect(await removed.prepare(plain, "claude")).toBeUndefined();
+    await expect(removed.prepare(await file(false), "claude")).rejects.toThrow("isn't installed");
   } finally {
     await close();
   }

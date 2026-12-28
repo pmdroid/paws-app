@@ -180,6 +180,7 @@ export {
   openRouterModel,
   runnerModelCatalogSteps,
   resolveRunnerAccountSteps,
+  signInsForModel,
   type AccountRefusal,
 } from "./fit";
 export { createRunnerHostRefusals } from "./host-refusals";

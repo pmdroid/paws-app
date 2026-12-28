@@ -128,11 +128,11 @@ export function* agentAuthFailureSteps(q: Q, id: string) {
   const problem = yield* agentAuthProblemSteps(q, id);
   return problem?.kind === "failure" ? problem : null;
 }
-export function* googleSignInAccountSteps(
+export function* noticeAccountSteps(
   q: Q,
   workspaceId: string,
   id: string,
-  provider: string | undefined,
+  agents: readonly string[],
 ) {
   const a = q.t.agentAccount;
   const row = yield* q.one(
@@ -143,21 +143,21 @@ export function* googleSignInAccountSteps(
         and(
           eq(a.id, id),
           eq(a.workspaceId, workspaceId),
-          eq(a.agent, provider ?? ""),
+          inArray(a.agent, [...agents]),
           isNull(a.removedAt),
         ),
       ),
   );
   if (!row)
-    throw new AgentAccountError("not_found", "This account does not support a Google AI plan");
+    throw new AgentAccountError("not_found", "This account has no sign-in through the browser");
   return row;
 }
-export function* acceptGoogleTermsSteps(
+export function* acceptSignInNoticeSteps(
   q: Q,
   input: { workspaceId: string; accountId: string; userId: string; now: number },
-  provider: string | undefined,
+  agents: readonly string[],
 ) {
-  yield* googleSignInAccountSteps(q, input.workspaceId, input.accountId, provider);
+  yield* noticeAccountSteps(q, input.workspaceId, input.accountId, agents);
   const a = q.t.agentAccount;
   yield* q.exec(
     q.orm

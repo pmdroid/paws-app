@@ -197,13 +197,7 @@ export {
   type RunnerStrayProcess,
 } from "./host";
 
-export {
-  catalogModelId,
-  GOOGLE_AI_PLAN_MODELS,
-  googleAiPlanModel,
-  labelModels,
-  longContextModel,
-} from "./models";
+export { catalogModelId, labelModels, longContextModel } from "./models";
 
 export {
   RUNNER_SKILL_BUNDLE_LIMIT,
@@ -287,7 +281,6 @@ export {
   providerAccess,
   providerAccessFiles,
   type ProviderAccessPolicy,
-  GOOGLE_AI_PLAN_CREDENTIAL_FILE,
   RunnerAgentCredentialSchema,
   accessCredentialExpiry,
   unrenewableAccess,

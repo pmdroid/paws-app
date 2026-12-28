@@ -1,7 +1,16 @@
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { AgentBrowserSignIn } from "../../../src/plugins/api";
-const GOOGLE_AI_PLAN_FILE = ".paws/opencode-google-ai-plan.json";
+import { GOOGLE_AI_PLAN, GOOGLE_AI_PLAN_FILE } from "./sign-in-files";
+
+export const GOOGLE_AI_PLAN_SETTING = "googleAiPlan";
+export const GOOGLE_AI_PLAN_MODELS = [
+  "gemini-4-hydrogen",
+  "gemini-4-neon",
+  "gemini-4-carbon",
+  "gemini-3.5-flash-lite",
+  "gemini-flash-lite-latest",
+].map((id) => `${GOOGLE_AI_PLAN}/${id}`);
 
 export const GOOGLE_AI_PLAN_NOTICE = {
   text: "Requests on your Google AI Ultra plan follow Google's Unpaid Services Terms: Google logs prompts, code and responses to improve its models, including through human review.",
@@ -229,7 +238,7 @@ export function createGoogleAiPlanProvider(
     credentialFiles(value: GoogleTokens) {
       const json = JSON.stringify({
         type: "oauth",
-        methodID: "google-ai-plan",
+        methodID: GOOGLE_AI_PLAN,
         access: value.access,
         refresh: value.refresh,
         expires: value.expiresAt,
@@ -248,7 +257,10 @@ export function googlePlan(oauth: GoogleAiPlanProvider): AgentBrowserSignIn {
   });
   return {
     kind: "browser",
-    id: "google-ai-plan",
+    id: GOOGLE_AI_PLAN,
+    label: "Google AI plan",
+    models: GOOGLE_AI_PLAN_MODELS,
+    neededSetting: GOOGLE_AI_PLAN_SETTING,
     quotaRecheckMs: 24 * 60 * 60_000,
     billing: "subscription",
     notice: GOOGLE_AI_PLAN_NOTICE,

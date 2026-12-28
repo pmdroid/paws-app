@@ -18,7 +18,7 @@ import {
   startTime,
 } from "../runner-execution";
 import { withFileLock } from "../runner-mise";
-import { OPENCODE_DATABASE } from "./opencode-credential";
+import { openCodeRunner } from "../plugins";
 
 export const FULL =
   "The shared 256 MiB temporary storage on this issue VM is full. OpenCode cannot start a fresh turn.";
@@ -77,7 +77,7 @@ export async function prepareOpenCodeExecution(
   });
   if (!directory) return;
   chmodSync(directory, 0o700);
-  const database = join(directory, OPENCODE_DATABASE);
+  const database = join(directory, openCodeRunner.database);
   const clean = () => {
     if (live(scope, id)) throw new Error("OpenCode execution processes have not exited");
   };

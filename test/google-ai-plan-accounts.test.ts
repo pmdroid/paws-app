@@ -1,13 +1,13 @@
-import { createGoogleAiPlanProvider, createOpencodeProvider } from "./plugin-sources";
+import { createGoogleAiPlanProvider, createOpencodeProvider, ownAgent } from "./plugin-sources";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAccountManagement } from "../src/account-management";
-import { createAgentAuth } from "../src/agent-auth";
+import { createAgentAuth, createSignInFacts } from "../src/agent-auth";
 
 import { writeAgentCredentialSteps } from "../src/credentials";
-import { agentCredentialCiphertextSteps } from "../src/db";
+import { agentCredentialCiphertextSteps, postgresDb } from "../src/db";
 import type { WorkspacePrincipal } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
@@ -26,7 +26,8 @@ const as = (userId: string, role: WorkspacePrincipal["role"]): WorkspacePrincipa
 });
 
 test("Google sign-in needs an admin's recorded acceptance and shows the Google email and method", async () => {
-  const { db, close } = await tempStore();
+  const { db: plain, close } = await tempStore();
+  const db = postgresDb(plain.orm, undefined, undefined, createSignInFacts(ownAgent));
   cleanup.push(close);
   const secretsDir = mkdtempSync(join(tmpdir(), "google-accounts-"));
   cleanup.push(() => rmSync(secretsDir, { recursive: true, force: true }));
@@ -85,19 +86,19 @@ test("Google sign-in needs an admin's recorded acceptance and shows the Google e
   const member = as("bea", "member");
   const admin = as("ada", "admin");
   const { id } = (await send(member, "POST", "", { agent: "opencode", label: "Plan" })).body;
-  const refused = await send(member, "POST", `/${id}/google-sign-in`);
+  const refused = await send(member, "POST", `/${id}/browser-sign-in`);
   expect(refused.status).toBe(409);
   expect(JSON.stringify(refused.body)).toContain("Unpaid Services Terms");
-  expect((await send(member, "POST", `/${id}/google-terms`)).status).toBe(403);
-  expect((await send(member, "POST", `/${id}/google-sign-in`)).status).toBe(409);
-  expect(await send(admin, "POST", `/${id}/google-terms`)).toEqual({
+  expect((await send(member, "POST", `/${id}/notice`)).status).toBe(403);
+  expect((await send(member, "POST", `/${id}/browser-sign-in`)).status).toBe(409);
+  expect(await send(admin, "POST", `/${id}/notice`)).toEqual({
     status: 200,
     body: { ok: true, acceptedBy: "ada", acceptedAt: NOW },
   });
-  const started = await send(member, "POST", `/${id}/google-sign-in`);
+  const started = await send(member, "POST", `/${id}/browser-sign-in`);
   expect(String(started.body.url)).toStartWith("https://accounts.google.com/o/oauth2/v2/auth?");
   expect(
-    await send(member, "PUT", `/${id}/google-sign-in`, {
+    await send(member, "PUT", `/${id}/browser-sign-in`, {
       address: "http://127.0.0.1:8085/oauth2callback?state=s&code=c",
     }),
   ).toEqual({ status: 200, body: { ok: true } });
@@ -105,7 +106,7 @@ test("Google sign-in needs an admin's recorded acceptance and shows the Google e
     accounts: Record<string, unknown>[];
   };
   expect(accounts[0]).toMatchObject({
-    signInMethod: "google-ai-plan",
+    signIn: { id: "google-ai-plan", label: "Google AI plan" },
     email: "plan@test.invalid",
   });
   expect(JSON.stringify(accounts)).not.toContain("refresh-secret");
@@ -115,7 +116,7 @@ test("Google sign-in needs an admin's recorded acceptance and shows the Google e
   });
   expect(revoked).toEqual(["refresh-secret"]);
   expect((await db.run((q) => agentCredentialCiphertextSteps(q, String(id))))!.ciphertext).toBe("");
-  const write = (files: { path: string; data: string }[]) =>
+  const write = (files: { path: string; data: string }[], signInMethod: string) =>
     db.transaction(function* (q) {
       const stored = yield* agentCredentialCiphertextSteps(q, String(id));
       return yield* writeAgentCredentialSteps(q, secretsDir, {
@@ -124,27 +125,30 @@ test("Google sign-in needs an admin's recorded acceptance and shows the Google e
         version: (stored?.version ?? 0) + 1,
         blob: JSON.stringify(files),
         now: NOW,
+        signInMethod,
       });
     });
   const sealed = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64");
   const googleFile = (data: string) => [{ path: ".paws/opencode-google-ai-plan.json", data }];
-  await write(googleFile(Buffer.from("not json").toString("base64")));
+  await write(googleFile(Buffer.from("not json").toString("base64")), "google-ai-plan");
   const listed = (await send(member, "GET", "")).body as { accounts: Record<string, unknown>[] };
-  expect(listed.accounts[0]).toMatchObject({ signInMethod: "google-ai-plan" });
+  expect(listed.accounts[0]).toMatchObject({
+    signIn: { id: "google-ai-plan", label: "Google AI plan" },
+  });
   expect(listed.accounts[0]!.email).toBeUndefined();
-  await write([{ path: ".paws/api-key.json", data: sealed({ key: "k" }) }]);
+  await write([{ path: ".paws/api-key.json", data: sealed({ key: "k" }) }], "api-key");
   const switched = (await send(member, "GET", "")).body as { accounts: Record<string, unknown>[] };
-  expect(switched.accounts[0]!.signInMethod).toBeUndefined();
+  expect(switched.accounts[0]!.signIn).toBeUndefined();
   expect((await send(member, "DELETE", `/${id}/credential`)).status).toBe(200);
   expect(revoked).toEqual(["refresh-secret"]);
-  await write(googleFile(sealed({ access: "a", refresh: "fail", metadata: {} })));
+  await write(googleFile(sealed({ access: "a", refresh: "fail", metadata: {} })), "google-ai-plan");
   expect(await send(member, "DELETE", `/${id}/credential`)).toEqual({
     status: 200,
     body: { ok: true, revoked: false },
   });
   expect(revoked).toEqual(["refresh-secret"]);
   expect((await db.run((q) => agentCredentialCiphertextSteps(q, String(id))))!.ciphertext).toBe("");
-  await write(googleFile(sealed({ access: "a", refresh: "kept", metadata: {} })));
+  await write(googleFile(sealed({ access: "a", refresh: "kept", metadata: {} })), "google-ai-plan");
   const missing = createAgentAuth({ store: db, secretsDir, providers: [], now: () => NOW });
   expect(await missing.signOut("acme", String(id))).toBeInstanceOf(Error);
 });

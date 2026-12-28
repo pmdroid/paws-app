@@ -13,6 +13,17 @@ export type Steps<T> = Generator<Step, T, unknown>;
 
 type Body<T> = (q: Q) => Steps<T>;
 
+/* Why: What an installed agent declares about one of its sign-ins, for the code that places work and reads accounts. */
+export type SignInFacts = {
+  id: string;
+  billing: "api_key" | "subscription";
+  renewable: boolean;
+  label?: string;
+  models?: readonly string[];
+  neededSetting?: string;
+  quotaRecheckMs?: number;
+};
+
 type AgentProviders = () => ReadonlyMap<string, string> | undefined;
 export type Q = {
   readonly agentProviders?: AgentProviders;
@@ -23,11 +34,7 @@ export type Q = {
     program?: RunnerPluginAgentTarget | null;
   }[];
   readonly vmProviders?: readonly VmProviderCatalogue[];
-  readonly signInPolicy?: (
-    agent: string,
-    id: string | null,
-    billing: "api_key" | "subscription",
-  ) => { renewable: boolean; quotaRecheckMs?: number } | undefined;
+  readonly signIns?: (agent: string) => readonly SignInFacts[] | undefined;
   readonly orm: PgOrm;
   readonly t: typeof pgSchema;
   all<R>(query: PromiseLike<R[]>): Steps<R[]>;
@@ -53,10 +60,7 @@ export function afterCommit(q: Q, hook: () => void): void {
   else hooks.push(hook);
 }
 
-type ProviderContext = Pick<
-  Q,
-  "workspaceAgents" | "agentProviders" | "vmProviders" | "signInPolicy"
->;
+type ProviderContext = Pick<Q, "workspaceAgents" | "agentProviders" | "vmProviders" | "signIns">;
 function queries(handle: unknown, hooks: (() => void)[], providers: ProviderContext): Q {
   const q: Q = {
     ...providers,
@@ -129,10 +133,10 @@ export function postgresDb(
   pg: PgOrm,
   agentProviders?: AgentProviders,
   vmProviders?: Q["vmProviders"],
-  signInPolicy?: Q["signInPolicy"],
+  signIns?: Q["signIns"],
   workspaceAgents?: Q["workspaceAgents"],
 ): Db {
-  const providers = { agentProviders, vmProviders, signInPolicy, workspaceAgents };
+  const providers = { agentProviders, vmProviders, signIns, workspaceAgents };
   return {
     orm: pg,
     run: (body) => committed((hooks) => drivePg(pg, body, hooks, providers), true),

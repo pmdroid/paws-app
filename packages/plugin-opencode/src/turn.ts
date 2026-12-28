@@ -1,12 +1,11 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { basename } from "node:path";
+import { GOOGLE_AI_PLAN, GOOGLE_AI_PLAN_FILE } from "./sign-in-files";
 
 const MIGRATE_MS = 120_000;
 const CURRENT = `SELECT id, value, time_created FROM credential WHERE integration_id = ?
   ORDER BY active DESC, time_created DESC, id DESC LIMIT 1`;
-const GOOGLE_AI_PLAN = "google-ai-plan";
 
 export function readOpenCodeCredential(file: string): string {
   const value = readFileSync(file, "utf8");
@@ -66,7 +65,7 @@ async function main(argv: readonly string[]): Promise<number> {
   const [credential, database, cwd, command, ...args] = argv;
   if (!credential || !database || !cwd || !command) return 2;
   if (existsSync(credential)) {
-    const google = basename(credential) === "opencode-google-ai-plan.json";
+    const google = credential.endsWith(`/${GOOGLE_AI_PLAN_FILE}`);
     const value = google
       ? readGoogleAiPlanCredential(credential)
       : readOpenCodeCredential(credential);

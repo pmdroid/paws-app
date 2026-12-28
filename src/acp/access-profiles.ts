@@ -1,3 +1,4 @@
+import { openCodeRunner } from "../plugins";
 import { OPENCODE_AGENT_ARGS } from "./adapters";
 
 /* Security: These limits ship with the runner. A package is matched to them by its reserved agent
@@ -25,11 +26,7 @@ const profiles = {
     args: OPENCODE_AGENT_ARGS,
     keyVariable: "PAWS_INFERENCE_API_KEY",
     oauthVariable: null,
-    credentials: [
-      ".paws/opencode-credential.json",
-      ".paws/opencode-google-ai-plan.json",
-      ".local/share/opencode/auth.json",
-    ],
+    credentials: [...openCodeRunner.signInFiles, ".local/share/opencode/auth.json"],
     folders: [".local/share/opencode", ".config/opencode"],
     // Why: OpenCode keeps its sessions in a database, which gets a private folder instead.
     sessions: null,

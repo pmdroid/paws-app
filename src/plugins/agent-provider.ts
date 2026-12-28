@@ -66,6 +66,17 @@ export function validateAgentProvider(provider: AgentProvider) {
         method.quotaRecheckMs > 86_400_000)
     )
       throw new Error(`Invalid quota recheck interval for "${name}".`);
+    if (method.kind === "browser") {
+      const { label, models, neededSetting } = method;
+      if (typeof label !== "string" || !label.trim() || models?.some((model) => !model.trim()))
+        throw new Error(`Incomplete sign-in "${method.id}" of "${name}".`);
+      const { properties } = provider.definition.settings?.schema ?? {};
+      const setting = (properties as Record<string, { type?: unknown }> | undefined)?.[
+        neededSetting ?? ""
+      ];
+      if (neededSetting !== undefined && setting?.type !== "boolean")
+        throw new Error(`Sign-in "${method.id}" of "${name}" needs a boolean setting.`);
+    }
     ids.add(method.id);
   }
   for (const billing of ["subscription", "api_key"] as const) {

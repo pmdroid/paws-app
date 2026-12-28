@@ -8,7 +8,7 @@ import {
 } from "./agent-account-credentials";
 import { enqueueJobSteps } from "./jobs";
 import { wakeRunnerSlotWaitsSteps } from "./runner-capacity";
-import type { Q, Steps } from "./db";
+import type { Q, SignInFacts, Steps } from "./db";
 import type { RunnerAgentLimit } from "./runners";
 
 export type AgentAccountOverview = {
@@ -19,8 +19,8 @@ export type AgentAccountOverview = {
   extraUsage: boolean;
   enabled: boolean;
   signingIn: boolean;
-  signInMethod?: "google-ai-plan";
-  googleTermsAccepted?: true;
+  signIn?: { id: string; label: string };
+  noticeAccepted?: true;
   credential: { refreshedAt: number; runner: string | null } | null;
   usage: {
     limits: RunnerAgentLimit[];
@@ -30,6 +30,13 @@ export type AgentAccountOverview = {
   } | null;
   allowance?: { reached: boolean; resetsAt: number | null; recheckAt: number | null };
 };
+
+function signInView(signIn: SignInFacts | undefined, reached: AgentAccountOverview["allowance"]) {
+  if (!signIn?.label) return {};
+  const { id, label, quotaRecheckMs } = signIn;
+  const allowance = reached ?? { reached: false, resetsAt: null, recheckAt: null };
+  return { signIn: { id, label }, ...(quotaRecheckMs === undefined ? {} : { allowance }) };
+}
 
 export function* agentAccountOverviewSteps(
   q: Q,
@@ -50,7 +57,7 @@ export function* agentAccountOverviewSteps(
         extraUsage: a.extraUsage,
         enabled: a.enabled,
         signInMethod: a.signInMethod,
-        googleTermsAcceptedAt: a.googleTermsAcceptedAt,
+        noticeAcceptedAt: a.googleTermsAcceptedAt,
         signedOut: s.ciphertext,
         refreshedAt: c.updatedAt,
         refreshedBy: c.runnerId,
@@ -126,6 +133,8 @@ export function* agentAccountOverviewSteps(
       });
   const expired = new Set<string>();
   for (const row of accounts) if (yield* agentAuthFailureSteps(q, row.id)) expired.add(row.id);
+  const signInOf = ({ agent, signInMethod }: (typeof accounts)[number]) =>
+    q.signIns?.(agent)?.find(({ id }) => id === signInMethod);
   return accounts.map((row) => ({
     id: row.id,
     agent: row.agent,
@@ -134,13 +143,8 @@ export function* agentAccountOverviewSteps(
     extraUsage: row.extraUsage === 1,
     enabled: row.enabled === 1,
     signingIn: signingIn.has(row.id),
-    ...(row.googleTermsAcceptedAt === null ? {} : { googleTermsAccepted: true as const }),
-    ...(row.signInMethod === "google-ai-plan"
-      ? {
-          signInMethod: "google-ai-plan" as const,
-          allowance: allowances.get(row.id) ?? { reached: false, resetsAt: null, recheckAt: null },
-        }
-      : {}),
+    ...(row.noticeAcceptedAt === null ? {} : { noticeAccepted: true as const }),
+    ...signInView(signInOf(row), allowances.get(row.id)),
     credential:
       row.refreshedAt === null || !row.signedOut || expired.has(row.id)
         ? null

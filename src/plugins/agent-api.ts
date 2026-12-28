@@ -98,7 +98,12 @@ export interface AgentBrowserSignIn extends AgentRenewal {
   kind: "browser";
   quotaRecheckMs?: number;
   id: string;
+  label: string;
   billing: "subscription";
+  /* Invariant: Accounts signed in this way run only these models, and no other account runs them. */
+  models?: readonly string[];
+  /* Invariant: A boolean setting of this agent. Accounts signed in this way take a run only while it is on for the run. */
+  neededSetting?: string;
   /* Invariant: An admin must accept this before a member can use the sign-in. */
   notice?: Readonly<{ text: string; url: string }>;
   start(
