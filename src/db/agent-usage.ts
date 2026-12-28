@@ -5,6 +5,7 @@ import {
   gte,
   inArray,
   isNotNull,
+  isNull,
   lt,
   ne,
   notExists,
@@ -40,6 +41,7 @@ type AgentTurnUsage = {
   agent: string;
   model: string | null;
   identity?: { provider: string; model: string };
+  route?: { provider: string; model: string };
   accountId: string | null;
   observedAt: number;
   review?: boolean;
@@ -129,7 +131,7 @@ export function* recordAgentUsageSteps(
             .from(workItem)
             .where(eq(workItem.id, turn.itemId)),
         );
-  const model = evidenceModel(turn.identity, turn.model);
+  const model = turn.route?.model ?? evidenceModel(turn.identity, turn.model);
   const usage = turn.usage;
   const sessionId = usage?.sessionId ?? null;
   const cost = usage?.cost;
@@ -164,6 +166,7 @@ export function* recordAgentUsageSteps(
         repository: turn.repository,
         agent: turn.agent,
         model,
+        provider: turn.route?.provider ?? null,
         accountId: turn.accountId,
         billing: yield* billingSteps(q, turn),
         sessionId,
@@ -261,8 +264,8 @@ export function* listItemAgentUsageSteps(
   itemIds: readonly string[],
 ): Steps<ItemAgentUsageRow[]> {
   if (itemIds.length === 0) return [];
-  const { agentUsage: u, modelsDevPrice: price, runnerCommand: c } = q.t;
-  const { canEstimate, estimate } = agentEstimate(u, price);
+  const { agentUsage: u, modelsDevPrice: maker, inferenceModel: offer, runnerCommand: c } = q.t;
+  const { canEstimate, estimate, makerPrice, offerPrice } = agentEstimate(q);
   const other = q.orm
     .select({ id: c.id })
     .from(c)
@@ -288,31 +291,42 @@ export function* listItemAgentUsageSteps(
         ),
       })
       .from(u)
-      .leftJoin(price, and(eq(price.agent, u.agent), eq(price.model, u.model)))
+      .leftJoin(maker, makerPrice)
+      .leftJoin(offer, offerPrice)
       .where(inArray(u.itemId, [...itemIds]))
       .orderBy(u.observedAt, u.id),
   );
 }
 
-function agentEstimate(
-  u: Q["t"]["agentUsage"],
-  price: Q["t"]["modelsDevPrice"],
-): { canEstimate: SQLWrapper; estimate: SQLWrapper } {
-  const canEstimate = sql`${u.costMicros} is null and ${price.inputMicros} is not null
+/* Invariant: Work through a provider takes that provider's price and all other work its maker's, so
+ * the two joins never both find a row.
+ */
+function agentEstimate({ t: { agentUsage: u, modelsDevPrice: maker, inferenceModel: offer } }: Q) {
+  const price = (
+    column: "inputMicros" | "cachedReadMicros" | "cachedWriteMicros" | "outputMicros",
+  ) => sql`coalesce(${maker[column]}, ${offer[column]})`;
+  const input = price("inputMicros");
+  const canEstimate = sql`${u.costMicros} is null and ${input} is not null
     and num_nonnulls(${u.inputTokens}, ${u.cachedReadTokens}, ${u.cachedWriteTokens}, ${u.outputTokens}) > 0`;
   const estimate = sql`case when ${canEstimate} then (
-      coalesce(${u.inputTokens}, 0)::numeric * ${price.inputMicros}
-      + coalesce(${u.cachedReadTokens}, 0)::numeric * ${price.cachedReadMicros}
-      + coalesce(${u.cachedWriteTokens}, 0)::numeric * coalesce(${price.cachedWriteMicros}, ${price.inputMicros})
-      + coalesce(${u.outputTokens}, 0)::numeric * ${price.outputMicros}
+      coalesce(${u.inputTokens}, 0)::numeric * ${input}
+      + coalesce(${u.cachedReadTokens}, 0)::numeric * coalesce(${price("cachedReadMicros")}, ${input})
+      + coalesce(${u.cachedWriteTokens}, 0)::numeric * coalesce(${price("cachedWriteMicros")}, ${input})
+      + coalesce(${u.outputTokens}, 0)::numeric * ${price("outputMicros")}
     ) / 1000000 end`;
-  return { canEstimate, estimate };
+  return {
+    canEstimate,
+    estimate,
+    makerPrice: and(isNull(u.provider), eq(maker.agent, u.agent), eq(maker.model, u.model)),
+    offerPrice: and(eq(offer.provider, u.provider), eq(offer.model, u.model)),
+  };
 }
 
 export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
   const {
     agentUsage: u,
-    modelsDevPrice: price,
+    modelsDevPrice: maker,
+    inferenceModel: offer,
     runnerExecutionUsage: execution,
     runner,
     workItem,
@@ -345,7 +359,7 @@ export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
     item: query.group === "item" ? costItemLabel(q) : noCostDimension,
   };
   const label = labels[query.group] ?? noCostDimension;
-  const { canEstimate, estimate } = agentEstimate(u, price);
+  const { canEstimate, estimate, makerPrice, offerPrice } = agentEstimate(q);
   const amount = sql`coalesce(${u.costMicros}, ${estimate})`;
   const paid = inArray(u.billing, ["extra_usage", "pay_per_use"]);
   const micros = sql`round(sum(${amount}))`;
@@ -385,7 +399,8 @@ export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
           ),
       })
       .from(u)
-      .leftJoin(price, and(eq(price.agent, u.agent), eq(price.model, u.model)))
+      .leftJoin(maker, makerPrice)
+      .leftJoin(offer, offerPrice)
       .leftJoin(workItem, eq(workItem.id, u.itemId))
       .leftJoin(workspaceUser, eq(workspaceUser.id, u.ownerUserId))
       .leftJoin(
