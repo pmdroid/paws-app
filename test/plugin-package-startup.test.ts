@@ -428,7 +428,8 @@ test("Paws starts with an installed sample tracker, and without it when plugins 
     "PAWS_PLUGINS=off keeps these plugins from running: ",
   );
   await expect(startPaws({ ...env, PAWS_PLUGINS: "no" })).rejects.toThrow("PAWS_PLUGINS");
-});
+  // Why: Paws starts three times here, which takes over 20 seconds on a busy CI machine.
+}, 60_000);
 
 test("Paws starts with an installed agent package", async () => {
   const home = await migratedHome();
