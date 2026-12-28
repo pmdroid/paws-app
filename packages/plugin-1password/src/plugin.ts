@@ -75,7 +75,7 @@ const NOT_FOUND: readonly ResolveReferenceError["type"][] = [
   "noMatchingSections",
 ];
 
-/* Why: The SDK takes no signal, so a cancelled call stops waiting and sends nothing more.
+/* Why: The SDK takes no signal, so a cancelled call returns at once and starts no further SDK call. One already under way can finish unseen.
  * Security: An SDK error can quote what it was given, so it stays here and only "no answer" leaves. */
 async function ask<T>(
   connect: (token: string) => Promise<Reader>,
