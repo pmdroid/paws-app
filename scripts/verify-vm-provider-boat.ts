@@ -151,9 +151,19 @@ export async function verifyBoat(
         if (
           current === null ||
           !path.startsWith(`/sandboxes/${sandbox}`) ||
-          !new RegExp(`^/sandboxes/${sandbox}(?:/(?:resume|stop|commands))?$`).test(path)
+          !new RegExp(`^/sandboxes/${sandbox}(?:/(?:resume|stop|commands|network))?$`).test(path)
         )
           throw new Error("Cannot mutate an unverified sandbox.");
+        if (path.endsWith("/network")) {
+          const policy = row(JSON.parse(String(init.body)));
+          if (
+            init.method !== "PUT" ||
+            policy.inbound !== "boat-only" ||
+            !Array.isArray(policy.inboundAllow) ||
+            policy.inboundAllow.length !== 0
+          )
+            throw new Error("Unexpected Boat network policy.");
+        }
         if (path.endsWith("/resume"))
           return send(url, { ...init, body: JSON.stringify({ type: "small", ttlSeconds: TTL }) });
       }
