@@ -4008,9 +4008,10 @@ export class Orchestrator {
         )
           throw new AgentServiceError(message);
         const { agent, provider } = profiles.implementer;
+        const name = runnerAgentName(agent);
         const body = provider
-          ? refusedKeyQuestion(finished.key, providerLabel(this.store, provider))
-          : signedOutQuestion(finished.key, runnerAgentName(agent), message);
+          ? refusedKeyQuestion(finished.key, name, providerLabel(this.store, provider), message)
+          : signedOutQuestion(finished.key, name, message);
         if (!(await this.askUnchangingError(finished, body)))
           await this.fail(finished, "auth", message);
         return;

@@ -152,7 +152,7 @@ export const errorRows: [string, Row][] = [
     {
       fault: { ...{ error: () => null, times: 0, authErrors: Infinity }, provider: "acme" },
       state: "awaiting_input",
-      asks: /acme refused the API key\. Save a new key under Settings › Agent accounts\./,
+      asks: /Claude couldn't use its acme API key\. .+ Choose Retry once a working key is saved/,
       faults: 0,
     },
   ],
