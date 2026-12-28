@@ -38,7 +38,7 @@
         "test/roles.test.ts": 4,
         "test/runner-capacity-wait.test.ts": 2,
         "test/runner-checkout-cleanup.test.ts": 1,
-        "test/runner-cleanup-responsive.test.ts": 4,
+        "test/runner-cleanup-responsive.test.ts": 1,
         "test/runner-closeout-restart.test.ts": 3,
         "test/runner-fault-matrix.test.ts": 2,
         "test/runner-follow-up.test.ts": 1,

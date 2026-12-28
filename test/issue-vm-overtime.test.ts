@@ -462,6 +462,7 @@ test.each(["queued", "running", "verifying"])(
       ]);
     }
 
+    w.clock.t += 1;
     await place(w);
     await w.sweep();
     const [, next] = await vms(w.db);

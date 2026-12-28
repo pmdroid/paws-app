@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { RunnerCommand, RunnerTermination } from "../src/runner-protocol";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import { sourceRepository } from "./local/source-repository";
+import { waitFor } from "./wait-for";
 
 for (const failure of ["hung", "rejected"] as const)
   test(`a ${failure} broker stop leaves commands and heartbeats responsive and confirms teardown once`, async () => {
@@ -138,13 +139,14 @@ for (const failure of ["hung", "rejected"] as const)
     let runtime = await openRunnerRuntime(options);
     try {
       await runtime.tick();
-      for (let i = 0; i < 100 && !calls.includes("start"); i++) await Bun.sleep(5);
+      await waitFor(() => calls.includes("start"), { what: "the broker start" });
       expect(calls.filter((call) => call === "start")).toHaveLength(1);
       commands = [cancel("cancel-first", "run-a"), work("second", "run-b")];
       leased = ["run-b"];
       await runtime.tick();
-      for (let i = 0; i < 100 && !runtime.status().cleanup.some((entry) => entry.degraded); i++)
-        await Bun.sleep(5);
+      await waitFor(() => runtime.status().cleanup.some((entry) => entry.degraded), {
+        what: "the degraded cleanup",
+      });
 
       commands = [...commands, cancel("cancel-other", "run-z")];
       const before = heartbeats;
@@ -178,10 +180,13 @@ for (const failure of ["hung", "rejected"] as const)
 
       confirmed = true;
       release();
-      for (let i = 0; i < 100 && !calls.includes("ack:second"); i++) {
-        await Bun.sleep(5);
-        await runtime.tick();
-      }
+      await waitFor(
+        async () => {
+          await runtime.tick();
+          return calls.includes("ack:second");
+        },
+        { what: "the second command" },
+      );
       expect(calls).toContain("ack:second");
       await runtime.tick();
       await runtime.tick();
