@@ -16,13 +16,13 @@ import {
   type VmPluginSetupHost,
   type VmProviderPlugin,
 } from "../plugins";
-import { latestRunnerRelease, runnerPackageSha256 } from "../provisioning";
-import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../runner-protocol";
+import { runnerPackageSha256 } from "../provisioning";
+import type { NewVmRunnerRelease } from "./runner-release";
 
 export type VmPluginHostOptions = Pick<VmPluginSetupHost, "publicUrl" | "serverCa"> & {
   store: Db;
   home: string;
-  runnerVersion: string | null;
+  runnerRelease: NewVmRunnerRelease;
   vmId(provider: string, name: string): Promise<string | null>;
 };
 
@@ -41,14 +41,18 @@ export function* vmSetupCurrentSteps(q: Q, { definition, setup }: VmProviderPlug
 }
 
 function setupHost(provider: string, options: VmPluginHostOptions): VmPluginSetupHost {
-  const { store, home, runnerVersion } = options;
+  const { store, home, runnerRelease } = options;
   return {
     isPrivateAddress: (host) => isPrivateAddress(host, networkFor(store)?.addresses),
     publicUrl: options.publicUrl,
     serverCa: options.serverCa,
     runner: {
-      accepts: (version) => runnerReleaseAtLeast(version, MINIMUM_RUNNER_VERSION),
-      latest: async () => runnerVersion ?? (await latestRunnerRelease()),
+      // Why: Paws replaces a VM whose runner is another release than its own at the next turn.
+      accepts: (version) => {
+        const current = runnerRelease.current();
+        return current === null || version === current.version;
+      },
+      latest: () => runnerRelease.resolve(),
       sha256: (version, architecture) => runnerPackageSha256(version, architecture),
     },
     report: (error) => journalCaught(error, `issueVm.setup.${provider}`, null),

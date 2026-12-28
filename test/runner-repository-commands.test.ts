@@ -9,7 +9,7 @@ import {
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
-import { MINIMUM_RUNNER_VERSION, checkRunnerCommand } from "../src/runner-protocol";
+import { checkRunnerCommand } from "../src/runner-protocol";
 import {
   createRepositoryCommandsHttp,
   enqueueRepositoryCommand,
@@ -21,7 +21,7 @@ import {
 } from "../src/runner-repository-commands";
 import { createRunnerWork, createRunnerWorkHttp } from "../src/runner-work";
 import { workspaceId } from "../src/workspace";
-import { seed } from "./pglite-fixtures";
+import { CURRENT_RUNNER_RELEASE, seed } from "./pglite-fixtures";
 import { pgliteServer, tempStore } from "./pglite";
 import { repositoryBinding } from "./repository-binding";
 
@@ -89,7 +89,7 @@ async function fixture(store?: Db) {
       (q) =>
         q.orm
           .insert(q.t.runnerHostStatus)
-          .values({ runnerId, runnerVersion: MINIMUM_RUNNER_VERSION.join("."), reportedAt: now }),
+          .values({ runnerId, runnerVersion: CURRENT_RUNNER_RELEASE, reportedAt: now }),
     );
   const item = await insertQueuedItem(db, { id: "item-1", now, branchName: "paws/item-1" });
   await bindWorkItemRepository(

@@ -221,7 +221,6 @@ type RunnerListView = {
   now: number;
   serverVersion: string | null;
   latestRunnerVersion?: string | null;
-  minimumRunnerVersion?: string | null;
   issueVms?: readonly IssueVmRow[] | null;
   selected?: string | null;
 };
@@ -294,21 +293,14 @@ function runnerAgentNotes(runner: Runner): RowTag[] {
   });
 }
 
-function runnerNotes(runner: Runner, view: RunnerListView): RowTag[] {
+function runnerNotes(runner: Runner): RowTag[] {
   if (runner.status === "revoked") return [];
-  const minimum = view.minimumRunnerVersion;
-  const old =
-    minimum &&
-    runner.status === "active" &&
-    runnerOnline(runner, view.now) &&
-    (runner.version === null || (compareVersions(runner.version, minimum) ?? -1) < 0);
   return [
     ...runnerAgentNotes(runner),
     ...(runner.skills?.some((skill) => skill.state === "failed")
       ? [["bad", "Skill install failed"] as RowTag]
       : []),
     ...(runner.hostWarnings ?? []).map((line): RowTag => ["warn", line]),
-    ...(old ? [["warn", `Upgrade this runner to ${minimum}`] as RowTag] : []),
   ];
 }
 
@@ -327,7 +319,7 @@ function runnerLine(runner: Runner, view: RunnerListView): RunnerLine {
       runner.ownerName ?? "",
       runnerAgentNames(runner),
     ].filter(Boolean),
-    notes: runnerNotes(runner, view),
+    notes: runnerNotes(runner),
     capacity: slots ? { ...slots, label: runnerSlotsLabel(runner.running ?? [], slots) } : null,
     current: (runner.running ?? []).map((session) => session.identifier),
   };
@@ -1270,7 +1262,6 @@ export function createRunners() {
   let runners: Runner[] = [];
   let serverVersion: string | null = null;
   let latestRunnerVersion: string | null = null;
-  let minimumRunnerVersion: string | null = null;
   let session: Session | null = null;
   let setupRequired = false;
   let workspaceReady = false;
@@ -1396,7 +1387,6 @@ export function createRunners() {
         runners: Runner[];
         serverVersion?: string | null;
         latestRunnerVersion?: string | null;
-        minimumRunnerVersion?: string;
         setupRequired?: boolean;
         workspaceReady?: boolean;
       }>("/api/runners");
@@ -1480,7 +1470,6 @@ export function createRunners() {
       loaded = true;
       serverVersion = list.serverVersion ?? null;
       latestRunnerVersion = list.latestRunnerVersion ?? null;
-      minimumRunnerVersion = list.minimumRunnerVersion ?? null;
       session = identity;
       usage = activity.usage;
       usageRunner = target;
@@ -1560,7 +1549,6 @@ export function createRunners() {
       now,
       serverVersion,
       latestRunnerVersion,
-      minimumRunnerVersion,
       issueVms,
       tab,
       selected: highlighted,

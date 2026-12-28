@@ -17,7 +17,6 @@ import {
   type HetznerConfig,
   type HetznerSetupDeps,
 } from "../packages/plugin-hetzner/src/setup";
-import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { workspaceId, workspaceTokenHash } from "../src/workspace";
 import {
   hasOpenHetznerAllocationSteps,
@@ -25,10 +24,11 @@ import {
   openHetznerUiSetup,
   withHetznerSetup,
 } from "./hetzner-setup";
+import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
-const runnerVersion = MINIMUM_RUNNER_VERSION.join(".");
+const runnerVersion = CURRENT_RUNNER_RELEASE;
 const input: HetznerConfig = {
   placement: true,
   serverType: "cpx31",

@@ -1,5 +1,7 @@
 import { insertPluginPackageSteps, openVmAllocationsSteps, type Db, type Q } from "../src/db";
+import { createNewVmRunnerRelease } from "../src/issue-vm";
 import { createVmPluginHost, vmSetupCurrentSteps } from "../src/issue-vm/plugin-setup";
+import { latestRunnerRelease } from "../src/provisioning";
 import type { SetupVmPlugin, VmProviderPlugin } from "../src/plugins";
 import { hetznerVmSettings } from "../packages/plugin-hetzner/src/plugin";
 import { openHetznerSetup, type HetznerEndpoints } from "../packages/plugin-hetzner/src/setup";
@@ -14,7 +16,10 @@ export function hetznerHost(
     home: "/nonexistent",
     publicUrl: "https://paws.example.com",
     serverCa: null,
-    runnerVersion: null,
+    runnerRelease: createNewVmRunnerRelease({
+      installed: null,
+      latest: () => latestRunnerRelease(),
+    }),
     vmId: async () => null,
     ...options,
   });
