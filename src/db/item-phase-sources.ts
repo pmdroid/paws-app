@@ -42,6 +42,8 @@ export type ItemPhaseSources = {
       runnerName: string | null;
       since: number;
       workspacePays: boolean;
+      // Invariant: True when the work needs a provider's API key and not the agent's own sign-in.
+      needsKey: boolean;
     }
   >;
   holds: Map<string, ItemPhaseHold>;
@@ -173,6 +175,7 @@ export function* itemPhaseSourcesSteps(
           ...hold,
           key: provider ? providerLabel(q, provider) : runnerAgentName(hold.agent ?? "agent"),
           workspacePays: workspacePays.has(itemId),
+          needsKey: provider !== null,
         },
       ]),
     ),

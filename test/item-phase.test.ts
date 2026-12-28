@@ -4,6 +4,7 @@ import { WORK_ITEM_STATES, ulid } from "../src/core";
 import { PHASE_KINDS as CONTRACT_KINDS } from "../src/dashboard/src/contract";
 import {
   beginImplementRun,
+  holdForRunnerSetup,
   itemPhaseOperation,
   itemPhaseObservationsSteps,
   saveItemHolds,
@@ -120,6 +121,21 @@ test("a blocked hold names only visible blockers, and Linear gets none", async (
     "Blocked by PAS-2 and another issue",
   );
   expect((await phase("held", linear))?.text).toBe("Blocked by 2 other issues");
+});
+
+test("work held by a refused provider key asks for a new key and not for a sign-in", async () => {
+  const { db, queue, phase } = await world();
+  const hold = (itemId: string, provider?: string) =>
+    holdForRunnerSetup(db, {
+      ...{ itemId, ownerUserId: null, reason: "sign-in-expired", agent: "claude", now: NOW },
+      provider,
+    });
+  await queue("key");
+  await hold("key", "acme");
+  await queue("sign-in");
+  await hold("sign-in");
+  expect((await phase("key"))?.text).toBe("Save a new acme key");
+  expect((await phase("sign-in"))?.text).toBe("Sign in again");
 });
 
 test("a capacity wait keeps its start time across reads and admit passes", async () => {

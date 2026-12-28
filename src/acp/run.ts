@@ -37,7 +37,7 @@ import { resolveAdapter, type AgentRole } from "./adapters";
 import { startAskTeamBridge, type AskTeamBridge, type AskTeamHook } from "./ask-team";
 import { installCloseoutStopHook, prepareAgentTurn } from "./closeout-hook";
 import { watchHookFailures } from "./workspace-hooks";
-import { AUTH_REQUIRED_MESSAGE, isAuthRequired, summarizeAuth } from "./auth";
+import { AUTH_REQUIRED_MESSAGE, isAuthRequired, KEY_REFUSED_MESSAGE, summarizeAuth } from "./auth";
 import { sessionModel, selectSessionProfile, providerFor, standardWindowNotice } from "./model";
 import { accountSecretValues, accountAgentEnv, minimalAgentEnv, privateRouteEnv } from "./env";
 import { TerminalRegistry, readGuarded, writeGuarded } from "./host-tools";
@@ -181,6 +181,10 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   const { env: turnEnv, sessionMeta } = stopHook ?? (await prepareAgentTurn(turnInput));
   const baseEnv = route ? routedBaseEnv(sourceEnv) : minimalAgentEnv(sourceEnv);
   const accountEnv = sourceEnv.HOME ? accountAgentEnv(profile.agent, sourceEnv.HOME, route) : {};
+  const authMessage =
+    route || (side && accountEnv[side.access.keyVariable])
+      ? KEY_REFUSED_MESSAGE
+      : AUTH_REQUIRED_MESSAGE;
   const redaction = options.accountRedaction ?? new AccountRedaction();
   redaction.remember(accountSecretValues(accountEnv));
   redaction.remember(Object.values(options.agentSecretEnv ?? {}));
@@ -584,14 +588,14 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
                 : model.model;
         } catch (error) {
           if (isAuthRequired(error)) {
-            await emit({ type: "error", message: AUTH_REQUIRED_MESSAGE });
+            await emit({ type: "error", message: authMessage });
 
             journalCaught(redaction.caught(error), "run.runAgent.assertRunning", options.itemId);
             return baseResult(options.role, child, {
               stopReason: "error",
               auth,
               authRequired: true,
-              errorMessage: AUTH_REQUIRED_MESSAGE,
+              errorMessage: authMessage,
             });
           }
           throw error;
@@ -630,6 +634,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           });
         const outcome = await runPrompt({
           agent: profile.agent,
+          authMessage,
           redaction,
           ctx,
           child,
@@ -899,6 +904,7 @@ const usageFields = [
 
 async function runPrompt(options: {
   agent: string;
+  authMessage: string;
   redaction: AccountRedaction;
   ctx: ClientContext;
   child: OwnedProcess;
@@ -955,7 +961,7 @@ async function runPrompt(options: {
     journalCaught(options.redaction.caught(error), "run.runPrompt.request", null);
     if (isAuthRequired(error)) {
       authRequired = true;
-      errorMessage = AUTH_REQUIRED_MESSAGE;
+      errorMessage = options.authMessage;
     } else if (!state.cancelling) {
       errorMessage = [
         error instanceof Error ? error.message : String(error),

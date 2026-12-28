@@ -943,6 +943,7 @@ import {
   UNCHANGING_ERROR_STOP,
   savedWorkNotOnBranchIn,
   savedWorkQuestion,
+  refusedKeyQuestion,
   signedOutQuestion,
   unchangingErrorQuestion,
   databaseUnavailableQuestion,
@@ -4006,11 +4007,10 @@ export class Orchestrator {
           await this.retryAuthError(finished, run.id, profiles.implementer.agent, controller.signal)
         )
           throw new AgentServiceError(message);
-        const body = signedOutQuestion(
-          finished.key,
-          runnerAgentName(profiles.implementer.agent),
-          message,
-        );
+        const { agent, provider } = profiles.implementer;
+        const body = provider
+          ? refusedKeyQuestion(finished.key, providerLabel(this.store, provider))
+          : signedOutQuestion(finished.key, runnerAgentName(agent), message);
         if (!(await this.askUnchangingError(finished, body)))
           await this.fail(finished, "auth", message);
         return;
