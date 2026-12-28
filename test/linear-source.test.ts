@@ -862,7 +862,6 @@ describe("Linear source in the source host", () => {
           brief: "Sort by colour",
           acceptanceCriteria: "Grey last",
           repository: "acme/widgets",
-          mode: "answer",
           idempotencyKey,
           now: Date.now(),
         });

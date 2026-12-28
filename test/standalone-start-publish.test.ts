@@ -63,7 +63,6 @@ async function standaloneWorkspace(db: Db) {
       title: "Sort widgets by colour",
       brief: "Sort the widget list by colour.",
       repository: "acme/widgets",
-      mode: "code",
     }),
   );
   if (!started.ok) throw new Error(started.refusal.message);

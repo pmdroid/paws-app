@@ -310,7 +310,6 @@ async function checkPrivacy(path: "session" | "plugin") {
   async function follow(parent: string) {
     const saved = await saveWork(db, {
       actor,
-      mode: "code",
       title: "Private " + parent,
       brief: "Private steps",
       repository: "acme/app",
@@ -442,19 +441,12 @@ test("the private team hides saved plans, started split parts and remaining work
       splitId: "private",
       repository: "acme/app",
     });
-    const plan = yield* saveFollowUpsSteps(q, {
-      ...common,
-      key: "plan:private",
-      kind: "plan",
-      answeredBy: "paws:other",
-    });
     const remaining = yield* saveFollowUpsSteps(q, {
       ...common,
       key: "left:private",
       kind: "left_for_later",
-      answeredBy: "paws:other",
     });
-    return [parts, plan, remaining];
+    return [parts, remaining];
   });
   const check = async (userId: string, allowed: boolean) => {
     for (const result of saved) {

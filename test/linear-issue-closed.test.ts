@@ -34,7 +34,6 @@ async function fixture() {
     actor: { workspaceId: TEST_WORKSPACE, userId: TEST_STARTER },
     title: "Task",
     brief: "Task",
-    mode: "code",
     source: { provider: "linear", externalId: "issue", key: "ENG-1" },
     idempotencyKey: "start:issue",
   });

@@ -34,7 +34,6 @@ import {
   recoverOnStartup,
   saveCheckpoint,
   saveRunResult,
-  saveTaskMode,
   submitCommand,
   syncClockSteps,
   TransitionRejectedError,
@@ -148,7 +147,6 @@ describe("restart recovery", () => {
       branchName: "paws/eng-2",
       now: clock.now(),
     });
-    await saveTaskMode(db, item.id, "code", 0);
     const { run } = await beginImplementRun(db, item.id, clock.now());
     expect(await recoverOnStartup(db, clock.now())).toEqual([
       { type: "resume", freshSession: true, checkpoint: null },

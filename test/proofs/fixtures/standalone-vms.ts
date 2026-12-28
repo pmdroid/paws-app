@@ -127,8 +127,6 @@ export async function startVm(input: {
       const job = readRunnerJob(spool, executionId);
       const { command } = job;
       input.ran(command);
-      // Why: On a VM the root supervisor makes this folder before the agent's user starts.
-      if (command.type === "task") privateFolder(join(workRoot, executionId), 0o770);
       const programs = input.programs?.(command, home);
       const model = "profile" in command ? (command.profile.model ?? "test-model") : "test-model";
       const script = join(scripts, `${executionId}.json`);

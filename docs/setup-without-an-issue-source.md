@@ -65,7 +65,7 @@ Each piece of work runs in a VM of its own. Add a VM host or a cloud provider in
 
 ## Start the first work item
 
-Open **New work** on the Issues page. Fill in a title and a brief, and optionally acceptance criteria. Choose a repository, or leave it on **Choose later** and Paws asks which repository to use. Pick a mode, then select **Start work**. Paws gives the item a Paws key and opens its page.
+Open **New work** on the Issues page. Fill in a title and a brief, and optionally acceptance criteria. Choose a repository, or leave it on **Choose later** and Paws asks which repository to use. Then select **Start work**. Paws gives the item a Paws key and opens its page.
 
 The person who started an item and the workspace's admins decide on its questions; other members cannot.
 

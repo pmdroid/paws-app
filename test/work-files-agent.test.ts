@@ -66,7 +66,6 @@ async function started(db: Db): Promise<string> {
     actor: { workspaceId: "workspace", userId: "ada" },
     title: "Summarise the report",
     brief: "Read the attached report and write a summary.",
-    mode: "artifact",
     idempotencyKey: "start-ada",
     now: 1_000,
   });
@@ -367,7 +366,6 @@ test("issue files share the work's input count limit with personal attachments",
     sourceInstance: "files-demo",
     title: "Read these files",
     brief: description,
-    mode: "code",
     idempotencyKey: "count",
   });
   if (!result.ok) throw new Error(result.refusal.message);

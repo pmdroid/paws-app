@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   linkSync,
@@ -16,6 +17,7 @@ import { join, relative } from "node:path";
 import {
   publishRunnerJob,
   readRunnerJob,
+  readRunnerJobInputs,
   runnerRepositoryBundlePath,
   type RunnerJob,
 } from "../src/runner-execution";
@@ -168,6 +170,61 @@ describe("Linux execution spool", () => {
       expect(() => publishRunnerJob(files, work, { repositoryBundle: source })).toThrow();
     },
   );
+  test.skipIf(!nonRootLinux)("stored attachments and prompts are read back only unchanged", () => {
+    const files = spool("inputs");
+    const bundle = join(root, "inputs.bundle");
+    writeFileSync(bundle, "synthetic git bundle", { mode: 0o600 });
+    const attachment = Buffer.from("Private attachment 日本語");
+    const prompt = Buffer.from("Full prepared prompt");
+    const describeBytes = (bytes: Buffer) => ({
+      sizeBytes: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    });
+    const path = ".paws-linear-inputs/task/input.txt";
+    const work: RunnerJob = {
+      executionId: id,
+      command: {
+        ...probe.command,
+        type: "run",
+        runId: "run",
+        itemId: "item",
+        generation: 1,
+        repository: { id: "owner/repo", baseSha: "a".repeat(40) },
+        profile: { agent: "codex", model: null },
+        prompt: "Run synthetic task",
+        inputFiles: [{ id: 0, path, mimeType: "text/plain", ...describeBytes(attachment) }],
+        promptContext: describeBytes(prompt),
+      },
+    };
+    publishRunnerJob(files, work, {
+      repositoryBundle: bundle,
+      inputFiles: [attachment],
+      promptContext: prompt,
+    });
+    const read = () => readRunnerJobInputs(files, id);
+    expect(read().prompt).toBe(prompt.toString());
+    expect(read().inputFiles[0]!.path).toBe(path);
+    expect(Buffer.from(read().inputFiles[0]!.bytes).equals(attachment)).toBe(true);
+    for (const [name, bytes] of [
+      ["input-0.bytes", attachment],
+      ["prompt.bytes", prompt],
+    ] as const) {
+      const stored = join(files.root, id, name);
+      expect(statSync(stored).mode & 0o7777).toBe(0o640);
+      chmodSync(stored, 0o660);
+      expect(read).toThrow();
+      chmodSync(stored, 0o640);
+      writeFileSync(stored, Buffer.alloc(bytes.length, 120));
+      expect(read).toThrow();
+      rmSync(stored);
+      symlinkSync("/etc/passwd", stored);
+      expect(read).toThrow();
+      rmSync(stored);
+      writeFileSync(stored, bytes, { mode: 0o640 });
+      chmodSync(stored, 0o640);
+      read();
+    }
+  });
   test.skipIf(!nonRootLinux)(
     "refuses a retro job an older runner left in the spool and still serves other jobs",
     () => {

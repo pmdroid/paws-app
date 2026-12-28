@@ -1935,13 +1935,12 @@ class StateDirectories(unittest.TestCase):
         shared = {path: (owner, group, mode) for path, owner, group, mode in self.installer.STATE_DIRECTORIES if path in self.installer.SHARED_DIRECTORIES}
         self.assertEqual(shared, {
             "/var/lib/paws-agent": ("paws-runner", "paws-agent", 0o2770),
-            "/var/lib/paws-agent-tasks": ("paws-runner", "paws-agent", 0o2770),
             "/var/lib/paws-agent-results": ("paws-runner", "paws-results", 0o2770),
         })
         self.validate()
 
     def test_validation_refuses_the_earlier_private_layout_and_other_access(self):
-        for path, mode in (("/var/lib/paws-agent", 0o700), ("/var/lib/paws-agent-tasks", 0o711), ("/var/lib/paws-agent-results", 0o750), ("/var/lib/paws-agent", 0o2777), ("/var/lib/paws-agent", 0o770)):
+        for path, mode in (("/var/lib/paws-agent", 0o700), ("/var/lib/paws-agent-results", 0o750), ("/var/lib/paws-agent", 0o2777), ("/var/lib/paws-agent", 0o770)):
             with self.subTest(path=path, mode=oct(mode)):
                 before = self.layout[path]
                 self.layout[path] = SimpleNamespace(st_mode=stat.S_IFDIR | mode, st_uid=before.st_uid, st_gid=before.st_gid)

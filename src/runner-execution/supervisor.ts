@@ -12,7 +12,7 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { dirname, join } from "node:path";
 import { externalProvider, type RunnerAgentUser } from "../runner-protocol";
 import { ExecutionIdSchema } from "./jobs";
 import { executionScope, executionTag, startTime, stopExecutionProcesses } from "./processes";
@@ -20,7 +20,6 @@ import { readRunnerJob, type RunnerSpool } from "./spool";
 import { readRunnerResultFile, type RunnerResults } from "./results";
 import type { RunnerBrokerClient } from "./broker";
 import type { RunnerSkillInstaller } from "./skills";
-import { openSharedDirectory } from "./shared";
 import {
   confirmRunnerAccountHold,
   holdRunnerAccountHome,
@@ -45,41 +44,6 @@ import {
 } from "./agent-unit";
 
 export const RUNNER_SKILLS_ENV = "PAWS_AGENT_SKILLS";
-
-function openDirectory(path: string): number {
-  if (!isAbsolute(path) || path.split("/").some((part) => part === "." || part === ".."))
-    throw new Error("Invalid runner directory");
-  let fd = openSync("/", constants.O_RDONLY | constants.O_DIRECTORY);
-  try {
-    for (const part of path.split("/").filter(Boolean)) {
-      const next = openSync(
-        `/proc/self/fd/${fd}/${part}`,
-        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-      );
-      closeSync(fd);
-      fd = next;
-    }
-    return fd;
-  } catch (error) {
-    closeSync(fd);
-    throw error;
-  }
-}
-
-function ensureDirectory(path: string, gid: number, mode: number): void {
-  const parent = openDirectory(dirname(path));
-  try {
-    const directory = openSharedDirectory(parent, basename(path), gid, mode);
-    try {
-      fsyncSync(directory);
-    } finally {
-      closeSync(directory);
-    }
-    fsyncSync(parent);
-  } finally {
-    closeSync(parent);
-  }
-}
 
 function syncDirectory(path: string): void {
   const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY);
@@ -182,7 +146,6 @@ export function createDirectWorkerSupervisor(options: {
   stateRoot: string;
   spool?: RunnerSpool;
   results?: RunnerResults;
-  taskRoot?: string;
   agentUser?: RunnerAgentUser;
   systemctl?: RunnerSystemctl;
   agentEnvRoot?: string;
@@ -204,7 +167,6 @@ export function createDirectWorkerSupervisor(options: {
     on?(event: "exit", listener: (code: number | null, signal: string | null) => void): unknown;
   };
 }): RunnerBrokerClient {
-  const taskRoot = options.taskRoot ?? "/var/lib/paws-agent-tasks";
   const agentHome = options.agentHome ?? "/var/lib/paws-agent";
   const workRoot = options.workRoot ?? join(agentHome, "work");
   const launch = options.launch ?? workerLaunch;
@@ -219,8 +181,6 @@ export function createDirectWorkerSupervisor(options: {
     if (!options.spool || !options.results) return process.env.HOME ?? "/var/lib/paws-agent";
     const job = readRunnerJob(options.spool, executionId);
     const named = executionAccount(job.command);
-    if (job.command.type === "task")
-      ensureDirectory(join(taskRoot, executionId), options.spool.agentGid, 0o770);
     const provider = externalProvider(job.command);
     if (!named || (!provider && !job.credentials)) return undefined;
     return openRunnerAccountHome(agentHome, named.account, named.agent, {

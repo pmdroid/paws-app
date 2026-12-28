@@ -11,7 +11,6 @@ export {
   runnerRepositoryBlobsPath,
   runnerRepositoryBundlePath,
   runnerSessionBundlePath,
-  runnerTaskRepositoryPath,
   publishRunnerHelperRepository,
   runnerHelperRepositories,
   runnerJobDirectory,

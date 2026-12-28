@@ -1,13 +1,12 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentsYaml } from "./fixture-agents";
 import { CODE_NEEDS_REPOSITORY } from "../src/core";
 import { createHash } from "node:crypto";
 import { createAgentAccount, insertPluginPackageSteps, syncSteps, type Db } from "../src/db";
 import { startPaws } from "../src/index";
-import { itemAgentWaitSteps, itemProfilesSteps } from "../src/loop/workspace-agent";
+import { itemAgentWaitSteps } from "../src/loop/workspace-agent";
 import { openRunnerDaemon } from "../src/runner-daemon";
 import { migratedHome, withHomeStore } from "./helpers";
 import { installPackagedPlugin } from "./packaged-plugin";
@@ -47,16 +46,15 @@ async function started(env: Record<string, string>, options?: Parameters<typeof 
   return { store: paws.store, session: opened.session, read, send, stop };
 }
 
-const question = {
-  clientToken: "question-1",
-  title: "Which database should a small shop use?",
-  brief: "Compare two options.",
+const work = {
+  clientToken: "work-1",
+  title: "Sort widgets by colour",
+  brief: "Add a colour sort to the widget list.",
   acceptanceCriteria: "",
   repository: null,
-  mode: "answer",
 };
 
-test("an empty local Paws offers New work without code, and says what is missing to run it", async () => {
+test("an empty local Paws says that work needs a repository, and what is missing to run it", async () => {
   const { read } = await started(localEnv(await migratedHome()));
   expect(await read("/api/work")).toEqual({
     status: 200,
@@ -64,9 +62,8 @@ test("an empty local Paws offers New work without code, and says what is missing
       canStart: true,
       reason: null,
       repositories: [],
-      modes: ["answer", "artifact", "plan"],
       local: {
-        codeRefusal: CODE_NEEDS_REPOSITORY,
+        refusal: CODE_NEEDS_REPOSITORY,
         missing: ["agent", "machine"],
         empty: true,
         folders: [],
@@ -80,10 +77,11 @@ test("an empty local Paws offers New work without code, and says what is missing
   });
 }, 60_000);
 
-test("a draft saved with nothing connected survives a restart and starts once an agent is signed in", async () => {
+test("a draft saved before an agent is signed in survives a restart and starts afterwards", async () => {
   const env = localEnv(await migratedHome());
   const first = await started(env);
-  const saved = await first.send("/api/work/proposals", question);
+  await connectRepository(first.store, first.session.workspaceId);
+  const saved = await first.send("/api/work/proposals", work);
   expect(saved.status).toBe(201);
   const itemId = saved.body.itemId as string;
   await first.stop();
@@ -92,7 +90,7 @@ test("a draft saved with nothing connected survives a restart and starts once an
   const { proposals } = (await again.read("/api/work/proposals")).body as {
     proposals: { itemId: string; title: string; version: number }[];
   };
-  expect(proposals).toMatchObject([{ itemId, title: question.title }]);
+  expect(proposals).toMatchObject([{ itemId, title: work.title }]);
   const { workspaceId, userId } = again.session;
   const account = await createAgentAccount(again.store, {
     workspaceId,
@@ -181,13 +179,9 @@ test("work saved in a Paws without a coding agent waits, and the first installed
     body: { admin: true, agents: [] },
   });
   await connectRepository(first.store, first.session.workspaceId);
-  const work = await first.send("/api/work", {
-    ...question,
-    mode: "code",
-    repository: "acme/widgets",
-  });
-  expect(work.status).toBe(201);
-  const itemId = work.body.itemId as string;
+  const saved = await first.send("/api/work", { ...work, repository: "acme/widgets" });
+  expect(saved.status).toBe(201);
+  const itemId = saved.body.itemId as string;
   await installSampleAgent(first.store);
   expect(await setup(first)).toBe("restart");
   await first.stop();
@@ -214,46 +208,6 @@ test("work saved in a Paws without a coding agent waits, and the first installed
 
 const agentIds = (store: Db, workspaceId: string) =>
   store.run((q) => syncSteps(() => q.workspaceAgents?.(workspaceId).map(({ id }) => id)));
-
-test("a question uses the agent that the installation's paws.yaml names, not another installed one", async () => {
-  const home = await migratedHome();
-  await withHomeStore(home, (db) => installPackagedPlugin(db, "claude"));
-  const env = localEnv(home);
-  const path = join(home, "paws.yaml");
-  const first = await started(env);
-  const { workspaceId } = first.session;
-  expect((await first.read("/api/setup")).body.agentsFile).toMatchObject({
-    path,
-    problem: expect.stringContaining("that file does not exist"),
-    example: expect.stringContaining("implementer:"),
-  });
-  const work = await first.send("/api/work", question);
-  const agents = ({ store }: typeof first) =>
-    store.run((q) =>
-      itemProfilesSteps(q, work.body.itemId as string, undefined, {
-        home,
-        readsRepositories: true,
-      }),
-    );
-  expect(await agents(first)).toContain("that file does not exist");
-  writeFileSync(path, agentsYaml({ implementer: { agent: "sample-agent", model: null } }));
-  expect((await first.read("/api/setup")).body.agentsFile).toEqual({ path });
-  expect(await agents(first)).toContain(
-    "names sample-agent as the implementer, and that agent isn't installed",
-  );
-  await installSampleAgent(first.store);
-  await first.stop();
-
-  const again = await started(env);
-  expect(await agentIds(again.store, workspaceId)).toEqual(["claude", "sample-agent"]);
-  expect(await agents(again)).toMatchObject({
-    profiles: { implementer: { agent: "sample-agent" } },
-  });
-  await again.stop();
-
-  const off = await started({ ...env, PAWS_PLUGINS: "off" });
-  expect(await agentIds(off.store, workspaceId)).toEqual([]);
-}, 90_000);
 
 test("our package for Claude or Codex leaves one agent per ID and no agent that was gone", async () => {
   const home = await migratedHome();
@@ -285,23 +239,15 @@ test("our package for Claude or Codex leaves one agent per ID and no agent that 
   expect((await without.read("/api/agents")).body.agents).toEqual([]);
 }, 90_000);
 
-test("code work without a repository is refused with the sentence New work shows", async () => {
+test("work in a Paws without a repository is refused with the sentence New work shows", async () => {
   const { read, send, store, session } = await started(localEnv(await migratedHome()));
   const refusal = { status: 400, body: { error: CODE_NEEDS_REPOSITORY } };
-  const code = { ...question, clientToken: "code-1", mode: "code" };
-  expect(await send("/api/work", code)).toEqual(refusal);
-  expect(await send("/api/work/proposals", code)).toEqual(refusal);
-  const { body } = await send("/api/work/proposals", question);
-  const revise = (fields: Record<string, unknown>) =>
-    send("/api/work/proposals", { itemId: body.itemId, version: 0, action: "revise", fields });
-  expect(await revise({ mode: "code" })).toEqual(refusal);
+  expect(await send("/api/work", work)).toEqual(refusal);
+  expect(await send("/api/work/proposals", work)).toEqual(refusal);
 
   await connectRepository(store, session.workspaceId);
-  expect((await read("/api/work")).body).toMatchObject({
-    modes: ["code", "answer", "artifact", "plan"],
-    local: { codeRefusal: null },
-  });
-  expect((await revise({ mode: "code" })).status).toBe(200);
+  expect((await read("/api/work")).body).toMatchObject({ local: { refusal: null } });
+  expect((await send("/api/work/proposals", work)).status).toBe(201);
 }, 60_000);
 
 test("Doctor passes on an empty local Paws and shows no row for plugins that aren't installed", async () => {

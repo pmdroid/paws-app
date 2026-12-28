@@ -373,10 +373,10 @@
   display: grid;
   align-items: center;
   text-align: left;
-  grid-template-columns: 72px minmax(0, 1fr) minmax(112px, 13%) minmax(82px, 9%) minmax(
-      105px,
-      11%
-    ) minmax(126px, 13%) 58px 14px;
+  grid-template-columns: 72px minmax(0, 1fr) minmax(112px, 13%) minmax(105px, 11%) minmax(
+      126px,
+      13%
+    ) 58px 14px;
   column-gap: 14px;
   padding: 0 12px 0 32px;
 }
@@ -432,7 +432,6 @@
 }
 .il-key,
 .il-repo,
-.il-mode,
 .il-agent {
   color: var(--g7);
   font-size: var(--t-meta);
@@ -463,16 +462,12 @@
 .il-row[data-picked="true"] .il-title b {
   font-weight: 600;
 }
-.il-row .il-mode svg,
 .il-row .il-arrow {
   width: 14px;
   height: 14px;
 }
-.il-mode,
 .il-state {
   gap: 6px;
-}
-.il-state {
   font-size: var(--t-meta);
   color: var(--g8);
   font-weight: 500;
@@ -650,7 +645,7 @@
 }
 @container (max-width:1170px) {
   .il-grid {
-    grid-template-columns: 67px minmax(0, 1fr) minmax(95px, 14%) 82px 126px 48px 14px;
+    grid-template-columns: 67px minmax(0, 1fr) minmax(95px, 14%) 126px 48px 14px;
     column-gap: 12px;
   }
   .il-agent {
@@ -659,7 +654,7 @@
 }
 @container (max-width:864px) {
   .il-grid {
-    grid-template-columns: 63px minmax(0, 1fr) 82px 124px 45px 14px;
+    grid-template-columns: 63px minmax(0, 1fr) 124px 45px 14px;
     column-gap: 10px;
   }
   .il-repo {
@@ -671,7 +666,6 @@
     grid-template-columns: 62px minmax(0, 1fr) 117px 42px;
     column-gap: 8px;
   }
-  .il-grid .il-mode,
   .il-arrow {
     display: none;
   }

@@ -13,7 +13,6 @@ test("with a workspace and no paired runner a delegated task retries, then asks 
   const { db, close } = await tempStore();
   const issues: TestIssue[] = [
     {
-      mode: "answer",
       id: "issue",
       identifier: "ENG-1",
       title: "Explain the queue",

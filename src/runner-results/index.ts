@@ -39,8 +39,6 @@ import {
   RunnerResultSchema,
   RUNNER_QUESTION_EVENT_TYPES,
   runnerAccountEchoed,
-  runnerReleaseAtLeast,
-  MINIMUM_RUNNER_VERSION,
   withRejectedFields,
   StoredRunnerResultSchema,
   type RunnerCommand,
@@ -68,7 +66,7 @@ function followUpsSupported(version: string | null): boolean {
 
 const QUESTION_TYPES = RUNNER_QUESTION_EVENT_TYPES;
 
-type ResultCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" | "task" }>;
+type ResultCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" }>;
 
 export function* recordRunnerResultSteps(
   q: Q,
@@ -180,17 +178,12 @@ export function createRunnerResults(options: {
       const receipt = await store.transaction(function* (q) {
         const { command } = yield* work.authorizeSteps(q, input);
         if (
-          (command.type !== "run" &&
-            command.type !== "checks" &&
-            command.type !== "review" &&
-            command.type !== "task") ||
+          (command.type !== "run" && command.type !== "checks" && command.type !== "review") ||
           result.commandId !== command.id ||
           !(command.type === "checks"
             ? result.account === undefined
             : runnerAccountEchoed(command, result)) ||
           result.role !== (command.type === "review" ? "reviewer" : "implementer") ||
-          (command.type === "task" &&
-            (result.candidateSha !== undefined || result.reviewText !== undefined)) ||
           (command.type === "checks" &&
             (result.candidateSha !== undefined || result.reviewText !== undefined)) ||
           (result.toolReport !== undefined &&
@@ -367,13 +360,8 @@ export function createRunnerResults(options: {
           journalCaught(caughtError1, "runner-results.deliverFollowUp.current", itemId);
           return false;
         }
-        if (type !== "run" && type !== "task") return false;
-        if (
-          type === "task"
-            ? !runnerReleaseAtLeast(row.version, MINIMUM_RUNNER_VERSION)
-            : !followUpsSupported(row.version)
-        )
-          return false;
+        if (type !== "run") return false;
+        if (!followUpsSupported(row.version)) return false;
         yield* insertRunnerFollowUpSteps(q, {
           runId: row.runId,
           generation: row.generation,

@@ -139,7 +139,6 @@ export default {
       brief: "Write the shelf count to widgets.txt.",
       acceptanceCriteria: "",
       repository,
-      mode: "code",
     };
     const started = await handleWorkRequest(
       new Request(ORIGIN + WORK_API_PATH, {

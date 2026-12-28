@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe } from "bun:test";
 import { and, asc, eq, is, sql } from "drizzle-orm";
 import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
-import type { TaskMode } from "../src/core";
 import {
   bindAgentAccount,
   createAgentAccount,
@@ -67,20 +66,25 @@ export function* insertWorkItemSteps(q: Q, id: string, now = 0) {
 export function* insertWorkStartSteps(
   q: Q,
   itemId: string,
-  input: { workspaceId: string; userId: string; mode?: TaskMode },
+  input: { workspaceId: string; userId: string },
 ) {
   yield* q.exec(
     q.orm.insert(q.t.workStart).values({
       itemId,
       workspaceId: input.workspaceId,
       idempotencyKey: `start:${itemId}`,
-      mode: input.mode ?? "code",
+      mode: "code",
       proposedBy: input.userId,
       proposedAt: 0,
       startedBy: input.userId,
       startedAt: 0,
     }),
   );
+}
+
+/* Why: Paws once did work that changed no code, and those rows stay in the database. */
+export function* savedWithoutCode(q: Q, itemId: string, mode = "answer") {
+  yield* q.exec(q.orm.insert(q.t.workItemTask).values({ itemId, mode }));
 }
 
 export function insertWorkItem(db: Db, id: string, now = 0): Promise<void> {

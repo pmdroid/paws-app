@@ -111,7 +111,6 @@ async function seed(withWork = false) {
       actor: { workspaceId: "ws", userId: "ada" },
       title: "Fix timing comparisons",
       brief: "Compare time",
-      mode: "code",
       repository: "acme/app",
       idempotencyKey: "suggestion",
     });
@@ -1307,7 +1306,6 @@ test.each([true, false])("file one proposal without Linear, mixed sources %s", a
         actor,
         title,
         brief: title,
-        mode: "code",
         repository: "acme/app",
         idempotencyKey: title,
         ...(title === "plugin"

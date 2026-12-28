@@ -1,10 +1,6 @@
 import { expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import {
   createAgentAccount,
-  saveTaskMode,
-  insertRunSteps,
-  setCurrentRunSteps,
   postgresDb,
   setWorkspacePluginSwitchSteps,
   workspacePluginSwitchesSteps,
@@ -177,37 +173,10 @@ test("new work holds for disabled reviewers and repo profiles while a previous p
     expect(queueWaitingFor(outcome, false, "").text).toContain(
       "name another reviewer in paws.yaml",
     );
-    await saveTaskMode(store, "newer", "answer");
-    expect(await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile))).toBeNull();
-    expect(
-      await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile, true)),
-    ).toContain("name another reviewer in paws.yaml");
-    for (const mode of ["plan", "artifact"] as const) {
-      await queue(mode);
-      await saveTaskMode(store, mode, mode);
-      await store.transaction((q) => itemAgentSteps(q, mode));
-      expect(await store.run((q) => itemPluginProfilesWaitSteps(q, mode, profile))).toBeNull();
-    }
-    await store.transaction(function* (q) {
-      const run = yield* insertRunSteps(q, { itemId: "newer", agent: "opencode", now: NOW });
-      yield* setCurrentRunSteps(q, "newer", run.id);
-    });
-    await store.transaction((q) =>
-      q.exec(
-        q.orm
-          .update(q.t.workItemTask)
-          .set({ mode: "code" })
-          .where(eq(q.t.workItemTask.itemId, "newer")),
-      ),
-    );
-    expect(await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile))).toContain(
-      "name another reviewer in paws.yaml",
-    );
-
     expect(await switchCodex(true, 1)).toMatchObject({ status: 200 });
     expect(await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile))).toBeNull();
     expect(
-      await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile, false, true)),
+      await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile, true)),
     ).toBeNull();
     expect(await switchCodex(false, 2)).toMatchObject({ status: 200 });
     expect(await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile))).toBeNull();

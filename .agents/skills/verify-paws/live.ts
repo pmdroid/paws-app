@@ -22,7 +22,6 @@ import {
   addVmHost,
   machineEnv,
   reachable,
-  say,
 } from "../../../test/proofs/fixtures/standalone-paws";
 import { refuseNetwork } from "../../../test/proofs/fixtures/refused-network";
 import { getWorkItem } from "../../../src/db";
@@ -152,12 +151,7 @@ async function drive(
           signIn: "sk-ant-oat01-local",
           limit: 1,
           machines: guest?.machines,
-          steps: (command) =>
-            lifecycle && command.type === "task"
-              ? [say("Delivery confirmed.")]
-              : !relay && command.type === "run"
-                ? repair
-                : [],
+          steps: (command) => (!relay && command.type === "run" ? repair : []),
           ...(guest
             ? {}
             : relay
@@ -194,7 +188,6 @@ async function drive(
         "Implementer: First Read add.py in the current working directory. Next use Edit on that same file to change the subtraction operator to addition. Only edit add.py. Then list_checks and run_check with id 'arithmetic' once. Finish with one sentence. Paws commits and requests review. Reviewer: inspect the Git diff and read add.py and check.py in one read-only command, then report findings.",
       );
     await page.locator("#new-work-acceptanceCriteria").fill("Both assertions pass.");
-    await page.locator("#new-work-mode").selectOption("code");
     const start = post("/api/work");
     await page.getByRole("button", { name: "Start work", exact: true }).click();
     const { itemId, key } = z
@@ -202,7 +195,7 @@ async function drive(
       .parse(await (await start).json());
     console.log("Work", itemId);
     const follow =
-      lifecycle && localHost ? await followLocalChange(app, localHost, itemId, key) : undefined;
+      lifecycle && localHost ? await followLocalChange(app, localHost, itemId, key, id) : undefined;
     await page.goto(origin() + "/dashboard/issues/" + key);
     await page.getByText("Fix integer addition", { exact: true }).first().waitFor();
     await page.screenshot({ path: join(evidence, "submitted.png") });

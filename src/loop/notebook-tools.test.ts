@@ -46,9 +46,7 @@ const SOURCE = {
 };
 const repoScope = { workspaceId: "ws", kind: "repository", id: "acme/widgets" } as const;
 
-async function setup(
-  options: { mode?: string | null; project?: string | null; now?: () => number } = {},
-) {
+async function setup(options: { project?: string | null; now?: () => number } = {}) {
   const handle = await tempStore();
   stores.push(handle);
   const db: Db = handle.db;
@@ -66,8 +64,6 @@ async function setup(
         .set({ projectId: options.project ?? null, ...SOURCE })
         .where(eq(q.t.workItem.id, "item")),
     );
-    const mode = options.mode === undefined ? "code" : options.mode;
-    if (mode) yield* q.exec(q.orm.insert(q.t.workItemTask).values({ itemId: "item", mode }));
     for (const itemId of ["item", "item-2"])
       yield* insertWorkStartSteps(q, itemId, { workspaceId: "ws", userId: "ann" });
     yield* q.exec(
@@ -237,10 +233,6 @@ test("the tool's description and parameter descriptions are the reviewed texts",
   expect(NOTEBOOK_PARAMETER_DESCRIPTIONS.content).toStartWith(
     "Required for add, edit and patch; at most 1,000 characters, ideally 200–400. One observation per entry:",
   );
-});
-
-test("no tool is offered for an answer task", async () => {
-  expect((await setup({ mode: "answer" })).tools).toBeUndefined();
 });
 
 async function orchestratorFor(

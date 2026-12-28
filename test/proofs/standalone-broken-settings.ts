@@ -64,7 +64,7 @@ export default {
       await commit("version: [");
       const { itemId } = await paws.send("/api/work", {
         ...{ clientToken: "waits", title: "Change a file", brief: "Change it." },
-        ...{ acceptanceCriteria: "", repository: added.id, mode: "code" },
+        ...{ acceptanceCriteria: "", repository: added.id },
       });
 
       const outage = () => getPolicyOutage(store, added.id);

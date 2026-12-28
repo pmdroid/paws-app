@@ -5,11 +5,11 @@ import {
   COMPLETE_WITHOUT_CHANGE,
   NOTHING_TO_PUBLISH_REASON,
   type Delivery,
-  type TaskMode,
   type WorkItemState,
 } from "../core";
 import { type Q } from "./db";
 import { jsonText } from "./json-text";
+import { CODE } from "./tasks";
 import { ITEM_DEPENDENCY, listItemBlockerNodesSteps, type DependencyNode } from "./task-blocks";
 
 export type ItemDependencyTarget = {
@@ -18,12 +18,11 @@ export type ItemDependencyTarget = {
   key: string;
   state: WorkItemState;
   cancelRequested: number;
-  mode: TaskMode | null;
   issue: DependencyNode | null;
 };
 
 export function* readItemDependencyTargetSteps(q: Q, itemId: string) {
-  const { workItem, workItemSpecification, workItemTask } = q.t;
+  const { workItem, workItemSpecification } = q.t;
   const row = yield* q.one(
     q.orm
       .select({
@@ -32,12 +31,10 @@ export function* readItemDependencyTargetSteps(q: Q, itemId: string) {
         key: itemKeySql(workItem),
         state: workItem.state,
         cancelRequested: workItem.cancelRequested,
-        mode: workItemTask.mode,
         issueProvider: workItem.issueProvider,
         issueExternalId: workItem.issueExternalId,
       })
       .from(workItem)
-      .leftJoin(workItemTask, eq(workItemTask.itemId, workItem.id))
       .leftJoin(workItemSpecification, eq(workItemSpecification.itemId, workItem.id))
       .where(and(eq(workItem.id, itemId), sql`COALESCE(${workItemSpecification.present},1)=1`)),
   );
@@ -46,7 +43,6 @@ export function* readItemDependencyTargetSteps(q: Q, itemId: string) {
   return {
     ...item,
     state: item.state as WorkItemState,
-    mode: item.mode as TaskMode | null,
     issue:
       issueProvider !== null && issueExternalId !== null
         ? { kind: issueProvider, ref: issueExternalId }
@@ -58,7 +54,7 @@ export type DependencyBlockerItem = {
   id: string;
   key: string;
   state: WorkItemState;
-  mode: TaskMode | null;
+  withoutCode: boolean;
   cancelRequested: number;
   mergeSha: string | null;
   delivery: Delivery;
@@ -168,11 +164,11 @@ export function* listDependencyBlockerItemsSteps(
         );
   const splitClosed = new Set(closedSplits.map((row) => row.itemId));
   const wanted = new Set(itemIds);
-  for (const { issueProvider, issueExternalId, ...row } of rows) {
+  for (const { issueProvider, issueExternalId, mode, ...row } of rows) {
     const item: DependencyBlockerItem = {
       ...row,
       state: row.state as WorkItemState,
-      mode: row.mode as TaskMode | null,
+      withoutCode: mode !== null && mode !== CODE,
       splitClosed: splitClosed.has(row.id),
     };
     const keys = [

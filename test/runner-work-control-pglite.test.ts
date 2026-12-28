@@ -28,7 +28,6 @@ import {
   runnerWorkStillReportedSteps,
   setRunnerWorkLastSequenceSteps,
   storedRunnerEventSteps,
-  workspaceInLinearOrganizationSteps,
   workspaceSessionRepositoryAllowedSteps,
   type Db,
 } from "../src/db";
@@ -423,20 +422,6 @@ describeSharedPglite((store) => {
       liveReportedAt: 4,
       terminationsSince: 5,
     });
-  });
-
-  test("a workspace matches only its Linear organization", async () => {
-    const db = store();
-    await seed(db, (q) =>
-      q.orm
-        .insert(q.t.workspace)
-        .values({ id: "acme", linearOrganizationId: "org", name: "Acme", createdAt: 0 }),
-    );
-    const matches = (organizationId: string | null) =>
-      db.run((q) => workspaceInLinearOrganizationSteps(q, "acme", organizationId));
-    expect(await matches("org")).toBe(true);
-    expect(await matches("other")).toBe(false);
-    expect(await matches(null)).toBe(false);
   });
 
   test("a session's repository is allowed by its team's links, or the catalog without links", async () => {

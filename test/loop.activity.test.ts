@@ -80,8 +80,6 @@ describe("streamed activity", () => {
   test("agent narration stays out of the session and the final message stays the result", () => {
     const posted: Omit<ProgressUpdate, "sessionId">[] = [];
     const reporter = createAcpActivityReporter((activity) => posted.push(activity));
-    for (const text of ["Set", "ting", " ", "up."])
-      reporter.onEvent({ type: "progress", text, messageChunk: true });
     reporter.onEvent(chunk("I"));
     reporter.onEvent(chunk(" will check."));
     reporter.onEvent({

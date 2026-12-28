@@ -151,13 +151,7 @@ function freshSourceModeSafe(info: Stats, runnerGid: number): boolean {
   return (info.mode & 0o7002) === 0 && ((info.mode & 0o020) === 0 || info.gid === runnerGid);
 }
 
-function snapshotTree(
-  directory: number,
-  spool: RunnerSpool,
-  stored: boolean,
-  destination?: number,
-): string {
-  const hash = createHash("sha256");
+function snapshotTree(directory: number, spool: RunnerSpool, destination: number): void {
   const repositoryRoot = realpathSync(`/proc/self/fd/${directory}`);
   const ancestors = new Set<string>();
   const runnerGid = spool.runnerGid ?? process.getgid?.() ?? -1;
@@ -168,7 +162,7 @@ function snapshotTree(
     try {
       return openSync(path, flags);
     } catch (error) {
-      if (stored || (error as NodeJS.ErrnoException).code !== "ELOOP") throw error;
+      if ((error as NodeJS.ErrnoException).code !== "ELOOP") throw error;
 
       const target = realpathSync(path);
       if (
@@ -178,7 +172,7 @@ function snapshotTree(
           .split("/")
           .some((part) => part.toLowerCase() === ".git")
       )
-        throw new Error("Task repository link escapes its source snapshot", { cause: error });
+        throw new Error("Source repository link escapes its source snapshot", { cause: error });
       journalCaught(error, "spool.openSource.openSync", null);
       const parts = target.slice(repositoryRoot.length + 1).split("/");
       let parent = openDirectory(`/proc/self/fd/${directory}/.`);
@@ -194,63 +188,53 @@ function snapshotTree(
       }
     }
   }
-  function visit(fd: number, target: number | undefined, prefix: string) {
+  function visit(fd: number, target: number, prefix: string) {
     const info = fstatSync(fd);
     if (
       !info.isDirectory() ||
       info.uid !== spool.runnerUid ||
-      (stored
-        ? info.gid !== spool.agentGid || (info.mode & 0o7777) !== 0o750
-        : !freshSourceModeSafe(info, runnerGid))
+      !freshSourceModeSafe(info, runnerGid)
     )
       throw new Error(
         `Unsafe task repository directory: ${prefix.slice(0, -1) || "."} (${info.uid}:${info.gid} ${(info.mode & 0o7777).toString(8)})`,
       );
     const identity = `${info.dev}:${info.ino}`;
-    if (ancestors.has(identity)) throw new Error("Task repository contains a directory cycle");
+    if (ancestors.has(identity)) throw new Error("Source repository contains a directory cycle");
     ancestors.add(identity);
     for (const name of readdirSync(`/proc/self/fd/${fd}`).sort()) {
       const relative = `${prefix}${name}`;
       total += 512 + Buffer.byteLength(name);
       if (name.toLowerCase() === ".git" || Buffer.byteLength(relative) > 4096)
         throw new Error("Unsafe task repository path");
-      if (total > 536_870_912) throw new Error("Task repository exceeds size limit");
+      if (total > 536_870_912) throw new Error("Source repository exceeds size limit");
       const source = openSource(fd, name);
       let output: number | undefined;
       try {
         const stat = fstatSync(source);
         if (stat.isDirectory()) {
-          hash.update(JSON.stringify([relative, "directory"]));
-          if (target !== undefined) {
-            const path = `/proc/self/fd/${target}/${name}`;
-            mkdirSync(path, { mode: 0o750 });
-            output = openDirectory(path);
-            fchownSync(output, spool.runnerUid, spool.agentGid);
-            fchmodSync(output, 0o750);
-          }
+          const path = `/proc/self/fd/${target}/${name}`;
+          mkdirSync(path, { mode: 0o750 });
+          output = openDirectory(path);
+          fchownSync(output, spool.runnerUid, spool.agentGid);
+          fchmodSync(output, 0o750);
           visit(source, output, `${relative}/`);
         } else {
           if (
             !stat.isFile() ||
             stat.nlink !== 1 ||
             stat.uid !== spool.runnerUid ||
-            (stored
-              ? stat.gid !== spool.agentGid || (stat.mode & 0o7777) !== 0o640
-              : !freshSourceModeSafe(stat, runnerGid))
+            !freshSourceModeSafe(stat, runnerGid)
           )
             throw new Error("Unsafe task repository file");
           total += stat.size;
-          if (total > 536_870_912) throw new Error("Task repository exceeds size limit");
-          hash.update(JSON.stringify([relative, "file", stat.size]));
-          if (target !== undefined) {
-            output = openSync(
-              `/proc/self/fd/${target}/${name}`,
-              constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-              0o600,
-            );
-            fchownSync(output, spool.runnerUid, spool.agentGid);
-            fchmodSync(output, 0o640);
-          }
+          if (total > 536_870_912) throw new Error("Source repository exceeds size limit");
+          output = openSync(
+            `/proc/self/fd/${target}/${name}`,
+            constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+            0o600,
+          );
+          fchownSync(output, spool.runnerUid, spool.agentGid);
+          fchmodSync(output, 0o640);
           const chunk = Buffer.alloc(65_536);
           let offset = 0;
           while (offset < stat.size) {
@@ -261,12 +245,9 @@ function snapshotTree(
               Math.min(chunk.length, stat.size - offset),
               offset,
             );
-            if (count === 0) throw new Error("Task repository file changed");
-            hash.update(chunk.subarray(0, count));
-            if (output !== undefined) {
-              let written = 0;
-              while (written < count) written += writeSync(output, chunk, written, count - written);
-            }
+            if (count === 0) throw new Error("Source repository file changed");
+            let written = 0;
+            while (written < count) written += writeSync(output, chunk, written, count - written);
             offset += count;
           }
           const after = fstatSync(source);
@@ -275,9 +256,9 @@ function snapshotTree(
             after.mtimeMs !== stat.mtimeMs ||
             after.ctimeMs !== stat.ctimeMs
           )
-            throw new Error("Task repository file changed");
+            throw new Error("Source repository file changed");
         }
-        if (output !== undefined) fsyncSync(output);
+        fsyncSync(output);
       } finally {
         closeSync(source);
         if (output !== undefined) closeSync(output);
@@ -286,16 +267,6 @@ function snapshotTree(
     ancestors.delete(identity);
   }
   visit(directory, destination, "");
-  return hash.digest("hex");
-}
-
-function taskRepository(directory: number, spool: RunnerSpool): string {
-  const fd = openDirectory(`/proc/self/fd/${directory}/repository`);
-  try {
-    return snapshotTree(fd, spool, true);
-  } finally {
-    closeSync(fd);
-  }
 }
 
 export type RunnerJobInputs = {
@@ -303,7 +274,7 @@ export type RunnerJobInputs = {
   prompt?: string;
 };
 function inputDescriptors(job: RunnerJob) {
-  return job.command.type === "run" || job.command.type === "review" || job.command.type === "task"
+  return job.command.type === "run" || job.command.type === "review"
     ? { files: job.command.inputFiles ?? [], context: job.command.promptContext }
     : {
         files: job.command.type === "checks" ? (job.command.inputFiles ?? []) : [],
@@ -402,7 +373,6 @@ function readJob(fd: number, spool: RunnerSpool, executionId: string): RunnerJob
           closeSync(blobs);
         }
     }
-    if (job.command.type === "task" && job.command.repository) taskRepository(fd, spool);
     readInputContents(fd, spool, job);
     return job;
   } finally {
@@ -489,13 +459,6 @@ function openOptional(path: string): number | undefined {
   }
 }
 
-export function runnerTaskRepositoryPath(spool: RunnerSpool, executionId: string): string {
-  const job = readRunnerJob(spool, executionId);
-  if (job.command.type !== "task" || !job.command.repository)
-    throw new Error("Job has no task repository");
-  return join(spool.root, executionId, "repository");
-}
-
 function helperRepositoryJob(spool: RunnerSpool, executionId: string, repository?: string) {
   const job = readRunnerJob(spool, executionId);
   if (
@@ -575,7 +538,7 @@ export function publishRunnerHelperRepository(
       target = openDirectory(`/proc/self/fd/${parent}/${staging}`);
       fchownSync(target, spool.runnerUid, spool.agentGid);
       fchmodSync(target, 0o750);
-      snapshotTree(source, spool, false, target);
+      snapshotTree(source, spool, target);
       fsyncSync(target);
       renameSync(`/proc/self/fd/${parent}/${staging}`, `/proc/self/fd/${parent}/${input.commit}`);
     } catch (error) {
@@ -633,7 +596,6 @@ export function publishRunnerJob(
   options: {
     repositoryBundle?: string;
     repositoryBlobs?: string;
-    repositorySnapshot?: string;
     inputFiles?: readonly Uint8Array[];
     promptContext?: Uint8Array;
     sessionBundle?: string;
@@ -667,9 +629,6 @@ export function publishRunnerJob(
     throw new Error("Repository bundle must match job type");
   if (options.repositoryBlobs !== undefined && options.repositoryBundle === undefined)
     throw new Error("Repository blobs need a repository bundle");
-  const needsSnapshot = job.command.type === "task" && job.command.repository !== undefined;
-  if (needsSnapshot !== (options.repositorySnapshot !== undefined))
-    throw new Error("Repository snapshot must match task context");
   if (
     options.sessionBundle !== undefined &&
     (job.command.type !== "run" || !job.command.restoreSession)
@@ -729,15 +688,6 @@ export function publishRunnerJob(
             if (stored !== undefined) closeSync(stored);
           }
         }
-        if (options.repositorySnapshot !== undefined) {
-          const source = openAbsoluteDirectory(options.repositorySnapshot);
-          try {
-            if (snapshotTree(source, spool, false) !== taskRepository(existingDirectory, spool))
-              throw new Error("Task repository already exists with different content");
-          } finally {
-            closeSync(source);
-          }
-        }
         return existing;
       } finally {
         closeSync(existingDirectory);
@@ -789,22 +739,6 @@ export function publishRunnerJob(
       );
     if (options.sessionBundle !== undefined)
       copy(options.sessionBundle, SESSION_BUNDLE_FILE, SESSION_BUNDLE_MAX_BYTES, () => undefined);
-    if (options.repositorySnapshot !== undefined) {
-      const source = openAbsoluteDirectory(options.repositorySnapshot);
-      let target: number | undefined;
-      try {
-        const snapshotPath = `/proc/self/fd/${directory}/repository`;
-        mkdirSync(snapshotPath, { mode: 0o750 });
-        target = openDirectory(snapshotPath);
-        fchownSync(target, spool.runnerUid, spool.agentGid);
-        fchmodSync(target, 0o750);
-        snapshotTree(source, spool, false, target);
-        fsyncSync(target);
-      } finally {
-        closeSync(source);
-        if (target !== undefined) closeSync(target);
-      }
-    }
     const blobs = inputFiles.map((bytes, id) => ({ name: `input-${id}.bytes`, bytes }));
     if (promptContext !== undefined) blobs.push({ name: "prompt.bytes", bytes: promptContext });
     for (const [index, blob] of blobs.entries()) {

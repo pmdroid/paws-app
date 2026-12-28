@@ -520,7 +520,6 @@ async function startWorkWithoutIssue(w: Awaited<ReturnType<typeof workspace>>, r
     title: "Work with no issue",
     brief: "Started in Paws.",
     repository,
-    mode: "code",
   });
   if (!started.ok) throw new Error(started.refusal.message);
   return started.item.id;
@@ -580,7 +579,6 @@ test("work saved in Paws but not started still has no owner scope", async () => 
       title: "Later",
       brief: "Not started yet.",
       repository: "acme/later",
-      mode: "code",
     });
     if (!saved.ok) throw new Error(saved.refusal.message);
     expect(await w.db.run((q) => itemOwnerScopeSteps(q, saved.item.id))).toBeNull();

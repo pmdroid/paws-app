@@ -1,11 +1,4 @@
-import {
-  PROPOSED_PRIORITIES,
-  TASK_MODES,
-  ulid,
-  type ProposedPriority,
-  type TaskMode,
-  repositoryIdOf,
-} from "../core";
+import { PROPOSED_PRIORITIES, ulid, type ProposedPriority, repositoryIdOf } from "../core";
 import {
   auditWorkspaceAccessSteps,
   connectedRepositoriesSteps,
@@ -40,7 +33,7 @@ import { journalCaught } from "../journal";
 import { createBodyReader, jsonResponse, readBoundedJson } from "../webhook-body";
 import { canAct, validWorkspaceCsrf, type WorkspacePrincipal } from "../workspace";
 import {
-  codeWorkRefusalSteps,
+  missingRepositorySteps,
   dismissWork,
   reviseWork,
   saveAndStartWork,
@@ -57,7 +50,7 @@ import {
   updateWorkSchedule,
 } from "./schedules";
 
-/* Why: `GET /api/work`: whether the signed-in person may start work, and the repositories and modes the New work form offers. `POST /api/work`: save and start one work item from the form, sent as JSON, or as a multipart form with the fields as JSON in `work` and the attached files in `file`. A form with files answers 429 as `POST /api/work/files` does: with `retry-after` in seconds and `{ error: "Too many uploads. Try again later." }` when its files would take the member past 120 in an hour, and with `retry-after: 5` and `{ error: "Too many uploads at once. Try again in a few seconds." }` while 4 uploads are being read. Neither saves or starts work. `/api/work/proposals` lists, saves, revises, starts and dismisses saved proposals. `/api/work/templates` lists and saves the caller's brief templates and `/api/work/templates/:id` updates and removes them. */
+/* Why: `GET /api/work`: whether the signed-in person may start work, and the repositories the New work form offers. `POST /api/work`: save and start one work item from the form, sent as JSON, or as a multipart form with the fields as JSON in `work` and the attached files in `file`. A form with files answers 429 as `POST /api/work/files` does: with `retry-after` in seconds and `{ error: "Too many uploads. Try again later." }` when its files would take the member past 120 in an hour, and with `retry-after: 5` and `{ error: "Too many uploads at once. Try again in a few seconds." }` while 4 uploads are being read. Neither saves or starts work. `/api/work/proposals` lists, saves, revises, starts and dismisses saved proposals. `/api/work/templates` lists and saves the caller's brief templates and `/api/work/templates/:id` updates and removes them. */
 export const WORK_API_PATH = "/api/work";
 export const WORK_PROPOSALS_PATH = "/api/work/proposals";
 export const WORK_TEMPLATES_PATH = "/api/work/templates";
@@ -76,10 +69,9 @@ export type WorkFormOptions = {
   canStart: boolean;
   reason: string | null;
   repositories: string[];
-  modes: readonly TaskMode[];
-  /* Invariant: Only on a local Paws. `codeRefusal` says why code work can't be offered, `missing` what the work still needs to run, and `empty` whether nothing was ever saved or started. */
+  /* Invariant: Only on a local Paws. `refusal` says why no work can start yet, `missing` what the work still needs to run, and `empty` whether nothing was ever saved or started. */
   local?: {
-    codeRefusal: string | null;
+    refusal: string | null;
     missing: readonly WorkRunNeed[];
     empty: boolean;
     /* Security: Without the path, which only Paws itself needs. */
@@ -222,7 +214,6 @@ async function proposalView(store: Db, item: WorkItemRecord, start: WorkStartRec
     brief: brief?.description ?? "",
     acceptanceCriteria: brief?.acceptanceCriteria ?? null,
     repository: start.repository,
-    mode: start.mode,
     proposedPriority:
       item.proposedPriority === "high" || item.proposedPriority === "low"
         ? item.proposedPriority
@@ -234,10 +225,7 @@ async function proposalView(store: Db, item: WorkItemRecord, start: WorkStartRec
 }
 
 type ProposalFields = Partial<
-  Pick<
-    SaveWorkInput,
-    "title" | "brief" | "acceptanceCriteria" | "repository" | "mode" | "proposedPriority"
-  >
+  Pick<SaveWorkInput, "title" | "brief" | "acceptanceCriteria" | "repository" | "proposedPriority">
 >;
 
 function proposalFields(raw: unknown): ProposalFields | string {
@@ -250,17 +238,12 @@ function proposalFields(raw: unknown): ProposalFields | string {
     "brief",
     "acceptanceCriteria",
     "repository",
-    "mode",
     "proposedPriority",
   ] as const) {
     if (!(key in value)) continue;
     const entry = value[key];
     if (entry !== null && typeof entry !== "string") return `The ${key} must be text.`;
-    if (key === "mode") {
-      if (!(TASK_MODES as readonly string[]).includes(entry as string))
-        return `Paws has no ${entry} mode.`;
-      fields.mode = entry as TaskMode;
-    } else if (key === "proposedPriority") {
+    if (key === "proposedPriority") {
       if (entry === null) {
         fields.proposedPriority = null;
         continue;
@@ -409,7 +392,6 @@ function templateView(row: WorkTemplateRecord, connected: ReadonlySet<string>) {
       row.repository !== null && connected.has(row.repository.toLowerCase())
         ? row.repository
         : null,
-    mode: (TASK_MODES as readonly string[]).includes(row.mode) ? row.mode : "code",
   };
 }
 
@@ -437,11 +419,7 @@ function templateFields(raw: unknown): WorkTemplateFields | string {
   if (rawRepository !== null && typeof rawRepository !== "string")
     return "The repository must be text.";
   const repository = typeof rawRepository === "string" ? rawRepository.trim() || null : null;
-  if (value["mode"] !== undefined && value["mode"] !== null && typeof value["mode"] !== "string")
-    return "The mode must be text.";
-  const mode = text("mode") ?? "code";
-  if (!(TASK_MODES as readonly string[]).includes(mode)) return `Paws has no ${mode} mode.`;
-  return { name, title, brief, acceptanceCriteria, repository, mode: mode as TaskMode };
+  return { name, title, brief, acceptanceCriteria, repository };
 }
 
 async function handleTemplatesRequest(
@@ -704,20 +682,19 @@ function* workFormOptionsSteps(
   machineReady: WorkRequestOptions["machineReady"],
 ): Steps<WorkFormOptions> {
   const reason = yield* startAllowedSteps(q, principal);
-  if (reason !== null) return { canStart: false, reason, repositories: [], modes: TASK_MODES };
+  if (reason !== null) return { canStart: false, reason, repositories: [] };
   const repositories = yield* connectedRepositoriesSteps(q, principal.workspaceId);
   const offered = { canStart: true, reason: null, repositories };
-  if ((yield* storedWorkspaceModeSteps(q)) !== "local") return { ...offered, modes: TASK_MODES };
+  if ((yield* storedWorkspaceModeSteps(q)) !== "local") return offered;
   const { workspaceId, userId } = principal;
-  const codeRefusal = yield* codeWorkRefusalSteps(q, workspaceId);
+  const refusal = yield* missingRepositorySteps(q, workspaceId);
   const facts = yield* viewerSetupFactsSteps(q, workspaceId, userId, true);
   const missing: WorkRunNeed[] = facts.agent ? [] : ["agent"];
   if (machineReady && !(yield* machineReady(q, { workspaceId, userId }))) missing.push("machine");
   return {
     ...offered,
-    modes: codeRefusal === null ? TASK_MODES : TASK_MODES.filter((mode) => mode !== "code"),
     local: {
-      codeRefusal,
+      refusal,
       missing,
       empty: !facts.delegated,
       folders: (yield* listLocalRepositoriesSteps(q, workspaceId)).map(({ id, name, branch }) => ({
@@ -735,7 +712,6 @@ type WorkInput = {
   brief: string;
   acceptanceCriteria: string | null;
   repository: string | null;
-  mode: TaskMode;
   proposedPriority: ProposedPriority | null;
 };
 
@@ -753,18 +729,16 @@ function workInput(body: unknown): WorkInput | string {
   const brief = text("brief");
   const acceptanceCriteria = text("acceptanceCriteria");
   const repository = text("repository");
-  const mode = text("mode") ?? "code";
   const proposedPriority = text("proposedPriority");
   if (!clientToken) return "Reload the dashboard and try again.";
   if (title === undefined || brief === undefined || acceptanceCriteria === undefined)
     return "Title, brief and acceptance criteria must be text.";
-  if (repository === undefined || mode === undefined || proposedPriority === undefined)
-    return "Choose a repository, a mode and a priority.";
+  if (repository === undefined || proposedPriority === undefined)
+    return "Choose a repository and a priority.";
   if ((brief ?? "").length > MAX_TEXT)
     return `Keep the brief under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
   if ((acceptanceCriteria ?? "").length > MAX_TEXT)
     return `Keep the acceptance criteria under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
-  if (!(TASK_MODES as readonly string[]).includes(mode)) return `Paws has no ${mode} mode.`;
   if (
     proposedPriority !== null &&
     !(PROPOSED_PRIORITIES as readonly string[]).includes(proposedPriority)
@@ -776,7 +750,6 @@ function workInput(body: unknown): WorkInput | string {
     brief: brief ?? "",
     acceptanceCriteria: acceptanceCriteria?.trim() ? acceptanceCriteria : null,
     repository: repository?.trim() ? repository.trim() : null,
-    mode: mode as TaskMode,
     proposedPriority: proposedPriority as ProposedPriority | null,
   };
 }

@@ -245,32 +245,6 @@ test.each<RunnerCommand>([
   checks,
   { ...run, type: "review" },
   {
-    ...run,
-    type: "task",
-    purpose: "answer",
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-  },
-  {
-    ...run,
-    type: "task",
-    purpose: "plan",
-    publishArtifacts: true,
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-  },
-  {
-    ...run,
-    type: "task",
-    purpose: "plan",
-    tools: [{ name: "consult_agent", description: "Ask another agent.", inputSchema: {} }],
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-  },
-  {
     ...common,
     type: "helper",
     expiresAt: common.issuedAt + 900_000,
@@ -853,27 +827,18 @@ test("run commands accept optional Closeout skip lists", () => {
   expect(RunnerCommandSchema.safeParse({ ...run, carried: "lint" }).success).toBe(false);
 });
 
-test("a task carries offered tools under the host tool rules, and refuses any other key", () => {
-  const task = {
-    ...common,
-    type: "task",
-    runId: "run-1",
-    itemId: "item-1",
-    generation: 2,
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-    purpose: "plan",
-    profile,
-    prompt: "Plan the project.",
+test("work carries offered tools under the host tool rules, and refuses any other key", () => {
+  const review = {
+    ...run,
+    type: "review",
     tools: [{ name: "consult_agent", description: "Ask another agent.", inputSchema: {} }],
   };
-  expect(RunnerCommandSchema.safeParse(task).success).toBe(true);
-  expect(RunnerCommandSchema.parse(task)).toEqual(task as RunnerCommand);
+  expect(RunnerCommandSchema.safeParse(review).success).toBe(true);
+  expect(RunnerCommandSchema.parse(review)).toEqual(review as RunnerCommand);
   for (const refused of [
-    { ...task, offeredTools: task.tools },
-    { ...task, tools: [{ name: "ask_team", description: "", inputSchema: {} }] },
-    { ...task, tools: [{ name: "Bad Name", description: "", inputSchema: {} }] },
+    { ...review, offeredTools: review.tools },
+    { ...review, tools: [{ name: "ask_team", description: "", inputSchema: {} }] },
+    { ...review, tools: [{ name: "Bad Name", description: "", inputSchema: {} }] },
   ]) {
     expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
     const claimCommand = mock(() => true);

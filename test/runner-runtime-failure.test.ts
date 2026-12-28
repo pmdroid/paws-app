@@ -4,6 +4,8 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { openRunnerRuntime } from "../src/runner-runtime";
+import { sourceRepository } from "./local/source-repository";
+import { waitFor } from "./wait-for";
 import {
   RUNNER_LEASE_GRACE_MS,
   type RunnerCommand,
@@ -24,6 +26,7 @@ async function fixture(
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-failure-"));
+  const { repository, networkGit } = sourceRepository(root);
   const now = Date.now();
   let clock = 0;
   const spool = {
@@ -45,13 +48,10 @@ async function fixture(
     profile: { agent: "claude" as const, model: null },
     prompt: "signed prompt",
   };
-  const command: Extract<RunnerCommand, { type: "task" }> = {
+  const command: RunnerCommand = {
     ...shared,
-    type: "task",
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-    purpose: "answer",
+    type: "run",
+    repository,
   };
   const paired = {
     phase: "paired" as const,
@@ -60,7 +60,6 @@ async function fixture(
     fingerprint: "fixture",
     expiresAt: now + 3_600_000,
   };
-  const repository = { id: "acme/widgets", baseSha: "a".repeat(40) };
   const commands: RunnerCommand[] = [
     options.plugin
       ? {
@@ -76,9 +75,7 @@ async function fixture(
             settingsSnapshotId: "a".repeat(64),
           },
         }
-      : options.gitError
-        ? { ...shared, type: "run", repository }
-        : command,
+      : command,
   ];
   const results: RunnerResult[] = [];
   const errors: string[] = [];
@@ -98,14 +95,11 @@ async function fixture(
     now: () => now,
     monotonic: () => clock,
     onError: (error) => errors.push(error.message),
-    ...(options.gitError
-      ? {
-          async networkGit() {
-            gitCalls++;
-            throw new Error(options.gitError);
-          },
-        }
-      : {}),
+    async networkGit(input) {
+      gitCalls++;
+      if (options.gitError) throw new Error(options.gitError);
+      await networkGit(input);
+    },
     broker: {
       async start(id) {
         if (options.phase) {
@@ -172,8 +166,9 @@ async function fixture(
     },
   });
   await runtime.tick();
-  const launched = () => starts.length > 0 || gitCalls > 0;
-  for (let i = 0; i < 200 && !launched(); i++) await Bun.sleep(1);
+  await waitFor(
+    () => starts.length > 0 || results.length > 0 || (gitCalls > 0 && !!options.gitError),
+  );
   return {
     runtime,
     starts,

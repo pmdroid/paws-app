@@ -41,7 +41,7 @@ import {
 } from "../src/session-controls";
 import { dismissWork, saveAndStartWork, saveWork } from "../src/work-start";
 import { openLinkAskPg, openQuestionPg } from "./questions";
-import { seed } from "./pglite-fixtures";
+import { savedWithoutCode, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { sessionTimeline } from "./session-timeline";
 
@@ -347,7 +347,6 @@ test("fresh native session starts once", async () => {
       brief: "Sort widgets by colour.",
       acceptanceCriteria: "Grey sorts last.",
       repository: "acme/widgets",
-      mode: "code",
       idempotencyKey: "native-origin",
       now: NOW - 10,
     });
@@ -404,7 +403,6 @@ test("fresh native session starts once", async () => {
       proposedBy: PAT.userId,
       startedBy: PAT.userId,
       repository: "acme/widgets",
-      mode: "code",
       needsApproval: false,
       approvedBy: null,
     });
@@ -545,7 +543,6 @@ test("a queued fresh native start rechecks the repository on the worker", async 
       title: "Sort widgets",
       brief: "Sort widgets by colour.",
       repository: "acme/widgets",
-      mode: "code",
       idempotencyKey: "queued-origin",
       now: NOW - 10,
     });
@@ -613,7 +610,6 @@ test("fresh native start refuses a dismissed proposal that never started", async
       title: "Sort widgets",
       brief: "Sort widgets by colour.",
       repository: null,
-      mode: "code",
       idempotencyKey: "dismissed-proposal",
       needsApproval: true,
       now: NOW - 10,
@@ -658,12 +654,21 @@ test("fresh native start ignores New work keys that only look like fresh starts"
   const { db, close } = await tempStore();
   try {
     await workspace(db);
+    await seed(db, (q) =>
+      q.orm.insert(q.t.repositoryCatalog).values({
+        repository: "acme/widgets",
+        owner: "acme",
+        repo: "widgets",
+        remoteUrl: "https://github.com/acme/widgets.git",
+        defaultBranch: "main",
+        refreshedAt: NOW,
+      }),
+    );
     const origin = await saveAndStartWork(db, {
       actor: { workspaceId: "ws", userId: "user-1" },
       title: "Sort widgets",
       brief: "Sort widgets by colour.",
-      repository: null,
-      mode: "answer",
+      repository: "acme/widgets",
       idempotencyKey: "collision-origin",
       now: NOW - 10,
     });
@@ -678,8 +683,7 @@ test("fresh native start ignores New work keys that only look like fresh starts"
       actor: { workspaceId: "ws", userId: "user-1" },
       title: "Unrelated work",
       brief: "Does not come from the finished session.",
-      repository: null,
-      mode: "answer",
+      repository: "acme/widgets",
       idempotencyKey: `session.start_fresh:${origin.item.id}:not-this-request`,
       now: NOW - 8,
     });
@@ -713,8 +717,7 @@ test("fresh native start ignores New work keys that only look like fresh starts"
       actor: { workspaceId: "ws", userId: "user-1" },
       title: "Sort more widgets",
       brief: "Sort more widgets by colour.",
-      repository: null,
-      mode: "answer",
+      repository: "acme/widgets",
       idempotencyKey: "collision-origin-2",
       now: NOW - 9,
     });
@@ -729,8 +732,7 @@ test("fresh native start ignores New work keys that only look like fresh starts"
       actor: { workspaceId: "ws", userId: "user-1" },
       title: "Already took the key",
       brief: "Does not come from the second finished session.",
-      repository: null,
-      mode: "answer",
+      repository: "acme/widgets",
       idempotencyKey: `session.start_fresh:${second.item.id}:taken`,
       now: NOW - 7,
     });
@@ -776,7 +778,6 @@ test("fresh native start rolls back a proposal refused at admission", async () =
       title: "Sort widgets",
       brief: "Sort widgets by colour.",
       repository: "acme/widgets",
-      mode: "code",
       idempotencyKey: "rollback-origin",
       now: NOW - 10,
     });
@@ -843,7 +844,6 @@ test("fresh native start rolls back a proposal refused at admission", async () =
       title: "Sort more widgets",
       brief: "Sort more widgets by colour.",
       repository: "acme/widgets",
-      mode: "code",
       idempotencyKey: "rollback-origin-2",
       now: NOW - 9,
     });
@@ -1288,6 +1288,35 @@ test("an expired guidance claim cannot settle or release its replacement", async
       updatedAt: fresh,
     });
     expect(await finishSessionMessage(db, row.id, "delivered", null, fresh + 3, fresh)).toBe(true);
+  } finally {
+    await close();
+  }
+});
+
+test("a question from before Paws only made code changes can't start fresh", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await workspace(db);
+    const origin = await saveAndStartWork(db, {
+      actor: { workspaceId: "ws", userId: "user-1" },
+      title: "Sort widgets",
+      brief: "How are widgets sorted?",
+      idempotencyKey: "native-question",
+      now: NOW - 10,
+    });
+    if (!origin.ok) throw new Error(origin.refusal.message);
+    const { id } = origin.item;
+    await db.run((q) => savedWithoutCode(q, id));
+    await seed(db, (q) =>
+      q.orm.update(q.t.workItem).set({ state: "completed" }).where(eq(q.t.workItem.id, id)),
+    );
+    const answer = await handleSessionMessage(
+      message({ itemId: id, message: "Again", requestId: "fresh-old", startFresh: true }),
+      { store: db, principal: PAT, sessionIds: [], send: async () => "sent", now: () => NOW },
+    );
+    expect(answer?.status).toBe(409);
+    expect(((await answer!.json()) as { error: string }).error).toContain("code changes");
+    expect(await db.run((q) => q.all(q.orm.select().from(q.t.workItem)))).toHaveLength(1);
   } finally {
     await close();
   }

@@ -90,7 +90,6 @@ export function createProbeCollection(
           const result = yield* saveAndStartWorkSteps(q, {
             actor,
             repository,
-            mode: "code",
             title: "Add Closeout rule checks for " + repository,
             brief: probeBrief(collection.main, rules),
             idempotencyKey:

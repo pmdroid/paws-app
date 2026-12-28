@@ -755,7 +755,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       brief: issue.description || issue.title,
       acceptanceCriteria: issue.acceptanceCriteria ?? null,
       repository: issue.repository ?? null,
-      mode: issue.mode ?? "code",
       source: { provider: "tracker", externalId: issue.id, key: issue.identifier },
       sourceInstance: "tracker",
       idempotencyKey: `start:${issue.id}`,
@@ -1001,7 +1000,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
               .set({ taskKey: item.id })
               .where(eq(q.t.workItem.id, item.id)),
           );
-          yield* saveTaskClassificationSteps(q, item.id, { mode: issue.mode ?? "code", estimate });
+          yield* saveTaskClassificationSteps(q, item.id, { mode: "code", estimate });
         });
       await orchestrator.reconcileExecution();
       return item;

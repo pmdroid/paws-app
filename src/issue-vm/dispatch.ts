@@ -21,7 +21,6 @@ import {
   reuseIssueVmSteps,
   runnerStandingSteps,
   runnerOccupancySteps,
-  taskNeedsNoRepositorySteps,
   undeletedFailedIssueVmsSteps,
   workPayerSteps,
   workspaceVmHostsSteps,
@@ -102,7 +101,6 @@ export function* itemIssueVmRepositorySteps(
   const { itemId, source, admitted } = input;
   const bound = yield* getWorkItemRepositorySteps(q, itemId);
   if (bound) return { kind: "repository", source: source(bound) };
-  if (yield* taskNeedsNoRepositorySteps(q, itemId)) return { kind: "none" };
   if (admitted) return { kind: "repository", source: source(admitted) };
   if (admitted === undefined) return { kind: "choosing", candidates: [] };
   const item = yield* getWorkItemSteps(q, itemId);

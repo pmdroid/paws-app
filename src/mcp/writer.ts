@@ -11,7 +11,6 @@ export type AddWorkRequest = {
   brief: string;
   acceptanceCriteria?: string | undefined;
   repository?: string | undefined;
-  mode: "code" | "answer" | "artifact" | "plan";
   project?: string | undefined;
   labels?: string[] | undefined;
   idempotencyKey: string;

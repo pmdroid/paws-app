@@ -88,7 +88,7 @@ async function reviewed(text = "labels\n") {
   };
   const started = await saveAndStartWork(store, {
     ...{ actor, title: "Label the shelves", brief: "Add labels.", acceptanceCriteria: null },
-    ...{ repository: id, mode: "code", idempotencyKey: `start-${made}`, now: 1 },
+    ...{ repository: id, idempotencyKey: `start-${made}`, now: 1 },
   });
   if (!started.ok) throw new Error(started.refusal.message);
   const head = await commit(text);

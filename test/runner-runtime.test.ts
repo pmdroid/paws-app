@@ -7,6 +7,7 @@ import { openDatabase } from "../src/runner-journal";
 import { openExecutionJournal } from "../src/runner-journal";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import type { RunnerCommand } from "../src/runner-protocol";
+import { sourceRepository } from "./local/source-repository";
 
 test("shutdown during a cancellation acknowledgment cannot admit another pending run", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-stop-"));
@@ -147,6 +148,7 @@ test("shutdown during a cancellation acknowledgment cannot admit another pending
 for (const failure of ["hung", "rejected"] as const)
   test(`a ${failure} stop holds capacity and heartbeat ownership across restart until termination`, async () => {
     const root = mkdtempSync(join(tmpdir(), "paws-runtime-stuck-"));
+    const source = sourceRepository(root);
     const now = Date.now();
     const paired = {
       phase: "paired" as const,
@@ -157,7 +159,7 @@ for (const failure of ["hung", "rejected"] as const)
     };
     const run = (id: string, runId: string): RunnerCommand => ({
       id,
-      type: "task",
+      type: "run",
       runId,
       itemId: `item-${runId}`,
       generation: 1,
@@ -165,10 +167,7 @@ for (const failure of ["hung", "rejected"] as const)
       workspaceId: "workspace",
       issuedAt: now,
       expiresAt: now + 60_000,
-      sessionId: "session",
-      sessionGeneration: 1,
-      taskModeGeneration: 1,
-      purpose: "answer",
+      repository: source.repository,
       profile: { agent: "claude", model: null },
       prompt: "Implement the assigned issue",
     });
@@ -194,6 +193,7 @@ for (const failure of ["hung", "rejected"] as const)
       root,
       repositoryRoot: join(root, "repositories"),
       home: root,
+      networkGit: source.networkGit,
       concurrency: 1,
       stopWaitMs: 50,
       cleanupRetryMs: 1,
@@ -528,7 +528,7 @@ test("an execution an older release ended is confirmed only after the broker sto
   };
   const historical: RunnerCommand = {
     id: "old-work",
-    type: "task",
+    type: "run",
     runId: "old-run",
     itemId: "item-old",
     generation: 1,
@@ -536,12 +536,9 @@ test("an execution an older release ended is confirmed only after the broker sto
     workspaceId: "workspace",
     issuedAt: now,
     expiresAt: now + 60_000,
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-    purpose: "answer",
+    repository: { id: "fixture/repository", baseSha: "0".repeat(40) },
     profile: { agent: "claude", model: null },
-    prompt: "Answer",
+    prompt: "Implement the assigned issue",
   };
   const seeded = openExecutionJournal(root);
   seeded.phase(seeded.admit(historical, now)!.id, "interrupted");
@@ -656,23 +653,6 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
       fingerprint: "fixture",
       expiresAt: now + 3_600_000,
     };
-    const run = (id: string, runId: string): RunnerCommand => ({
-      id,
-      type: "task",
-      runId,
-      itemId: `item-${runId}`,
-      generation: 1,
-      runnerId: "runner",
-      workspaceId: "workspace",
-      issuedAt: now,
-      expiresAt: now + 60_000,
-      sessionId: "session",
-      sessionGeneration: 1,
-      taskModeGeneration: 1,
-      purpose: "answer",
-      profile: { agent: "claude", model: null },
-      prompt: "Implement the assigned issue",
-    });
     const git = async (...args: string[]) => {
       const proc = Bun.spawnSync(["git", ...args]);
       if (proc.exitCode) throw new Error(proc.stderr.toString());
@@ -693,16 +673,21 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
       "fixture",
     );
     const sha = await git("-C", source, "rev-parse", "HEAD");
-    const review = {
-      ...run("first", "run-a"),
+    const review: RunnerCommand = {
+      id: "first",
       type: "review",
+      runId: "run-a",
+      itemId: "item-run-a",
+      generation: 1,
+      runnerId: "runner",
+      workspaceId: "workspace",
+      issuedAt: now,
+      expiresAt: now + 60_000,
       repository: { id: "fixture/repository", baseSha: sha },
+      profile: { agent: "claude", model: null },
+      prompt: "Review the assigned issue",
     };
-    delete (review as Record<string, unknown>).sessionId;
-    delete (review as Record<string, unknown>).sessionGeneration;
-    delete (review as Record<string, unknown>).taskModeGeneration;
-    delete (review as Record<string, unknown>).purpose;
-    let commands: RunnerCommand[] = [review as RunnerCommand];
+    let commands: RunnerCommand[] = [review];
     let leased = ["run-a"];
     const calls: string[] = [];
     const spool = {

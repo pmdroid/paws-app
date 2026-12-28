@@ -108,7 +108,6 @@ export function createHootWork(options: {
           title: input.title,
           brief: input.description,
           repository: input.repository,
-          mode: "code",
           idempotencyKey,
           now,
         });

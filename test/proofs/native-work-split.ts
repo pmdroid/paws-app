@@ -67,7 +67,6 @@ export default {
         title: "Count widgets",
         brief: "Split the widget count into two smaller changes.",
         repository: "acme/widgets",
-        mode: "code",
       }),
     );
     proof.expect("the work starts on the connected repository", started.ok, started);

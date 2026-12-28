@@ -1,10 +1,4 @@
-import {
-  isTerminalWorkItemState,
-  TERMINAL_WORK_ITEM_STATES,
-  ulid,
-  type TaskMode,
-  repositoryIdOf,
-} from "../core";
+import { isTerminalWorkItemState, TERMINAL_WORK_ITEM_STATES, ulid, repositoryIdOf } from "../core";
 import {
   auditWorkspaceAccess,
   auditWorkspaceAccessSteps,
@@ -14,7 +8,6 @@ import {
   finishedLocalChangeSteps,
   finishSessionMessage,
   getSessionMessageByKey,
-  getTaskModesSteps,
   getWorkItem,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
@@ -29,6 +22,7 @@ import {
   recordSessionAction,
   recordSessionActionSteps,
   releaseSessionMessageSteps,
+  savedWithoutCodeSteps,
   workspaceMember,
   workspaceMemberUsable,
   workspaceReachesItemSteps,
@@ -75,6 +69,8 @@ export const START_FRESH_NEEDS_SESSION =
   "Start fresh needs a Linear agent session on this work for now.";
 const START_FRESH_SUPERSEDED =
   "This work already started fresh. Continue on the new session instead.";
+const START_FRESH_WITHOUT_CODE =
+  "Paws only makes code changes now, and this was a question, a plan or a file. Start new work for the change instead.";
 const START_FRESH_NOT_STARTED = "Start fresh begins from work that has started.";
 const START_FRESH_KEY_TAKEN =
   "That request id is already used by other work. Try Start fresh again.";
@@ -228,10 +224,10 @@ function* freshNativeWorkSteps(
     ? (yield* moreWorkSteps(q, current.id)) !== null
     : earlier.some((row) => linkedChildren.has(row.itemId));
   if (superseded) return { outcome: "conflict", error: START_FRESH_SUPERSEDED };
+  if ((yield* savedWithoutCodeSteps(q, [current.id])).size)
+    return { outcome: "conflict", error: START_FRESH_WITHOUT_CODE };
   const bound = yield* getWorkItemRepositorySteps(q, current.id);
-  const modes = yield* getTaskModesSteps(q, [current.id]);
   const repository = bound ? repositoryIdOf(bound) : (start?.repository ?? null);
-  const mode: TaskMode = start?.mode ?? modes.get(current.id) ?? "code";
   const original = current.brief?.issue;
   const title = (current.title.trim() || current.key).slice(0, 200);
   const description = original?.description?.trim() || title;
@@ -241,7 +237,6 @@ function* freshNativeWorkSteps(
     brief: `${description}\n\nFollow-up instructions:\n${message.message}${continued ? `\n\n${NEWEST_COMMITS}` : ""}`,
     acceptanceCriteria: original?.acceptanceCriteria ?? null,
     repository,
-    mode,
     source: null,
     idempotencyKey: key,
     createOnly: true,

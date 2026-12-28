@@ -971,13 +971,7 @@ export async function openRunnerRuntime(options: {
   async function fail(execution: Execution, reason: string, failureReason?: FailureReason) {
     const { command } = execution;
     if (journal.hasResult(execution.id)) return deliverResult(execution);
-    if (
-      command.type !== "run" &&
-      command.type !== "review" &&
-      command.type !== "task" &&
-      command.type !== "checks"
-    )
-      return;
+    if (command.type !== "run" && command.type !== "review" && command.type !== "checks") return;
     const authRequired = command.type === "run" && !!command.provider && reason === PLUGIN_SIGN_IN;
     const tail = (authRequired || reason === PLUGIN_RETRY ? "" : (broker.log?.(execution.id) ?? ""))
       .replace(/gh[opsu]_[A-Za-z0-9]{10,}/g, "[redacted]")
@@ -1044,9 +1038,7 @@ export async function openRunnerRuntime(options: {
     if (
       worker.executionId !== execution.id ||
       worker.commandId !== execution.command.id ||
-      worker.run.role !== (execution.command.type === "review" ? "reviewer" : "implementer") ||
-      (execution.command.type === "task" &&
-        (worker.candidateSha !== undefined || worker.reviewText !== undefined))
+      worker.run.role !== (execution.command.type === "review" ? "reviewer" : "implementer")
     )
       throw new Error("Runner result identity mismatch");
     return worker;
@@ -1790,7 +1782,6 @@ export async function openRunnerRuntime(options: {
     let bundle: string | undefined;
     let blobs: string | undefined;
     let sessionBundle: string | undefined;
-    let snapshotWorkspace: string | undefined;
     try {
       await grant(entry);
       check(entry);
@@ -1804,48 +1795,9 @@ export async function openRunnerRuntime(options: {
         });
         check(entry);
       }
-      let repositorySnapshot: string | undefined;
-      if (command.type === "task") {
-        if (command.repository) {
-          const repository = command.repository;
-          const [owner = repository.id, repo = owner] = repository.id.split("/");
-          const env = snapshotEnv(options.home);
-          const remoteUrl = await codeAddress(entry);
-          snapshotWorkspace = join(options.repositoryRoot, `task-${entry.execution.id}`);
-          const prepared = await prepareRepositorySnapshot({
-            ...repository,
-            owner,
-            repo,
-            remoteUrl,
-            workspace: snapshotWorkspace,
-            commit: repository.baseSha,
-            maxArchiveBytes: 536_870_912,
-            signal: entry.abort.signal,
-            env,
-            async networkGit(args) {
-              await remote(
-                () =>
-                  (options.networkGit ?? runGitHubGit)({
-                    operation: "clone",
-                    remoteUrl,
-                    token: null,
-                    cwd: options.repositoryRoot,
-                    dest: args.at(-1)!,
-                    env,
-                    signal: entry.abort.signal,
-                  }),
-                GITHUB_UNAVAILABLE,
-              );
-              return "";
-            },
-          });
-          repositorySnapshot = prepared.path;
-        }
-      } else {
-        const prepared = await repositories.prepare(command, entry.abort.signal);
-        bundle = prepared.bundle;
-        blobs = prepared.blobs;
-      }
+      const prepared = await repositories.prepare(command, entry.abort.signal);
+      bundle = prepared.bundle;
+      blobs = prepared.blobs;
       check(entry);
       if (entry.execution.command.expiresAt <= now())
         throw new Error("Runner command expired before dispatch");
@@ -1877,7 +1829,6 @@ export async function openRunnerRuntime(options: {
         {
           repositoryBundle: bundle,
           ...(blobs ? { repositoryBlobs: blobs } : {}),
-          repositorySnapshot,
           sessionBundle,
           ...inputs,
         },
@@ -1930,10 +1881,6 @@ export async function openRunnerRuntime(options: {
       if (bundle) rmSync(bundle, { force: true });
       if (blobs) rmSync(blobs, { force: true });
       if (sessionBundle) rmSync(sessionBundle, { force: true });
-      if (snapshotWorkspace) {
-        rmSync(snapshotWorkspace, { recursive: true, force: true });
-        rmSync(`${snapshotWorkspace}.repository.json`, { force: true });
-      }
     }
   }
   function prepare(entry: Active) {
@@ -2146,11 +2093,7 @@ export async function openRunnerRuntime(options: {
       publishRunnerAnswer(options.spool, entry.execution.id, { requestId, answer: answer.answer });
       journal.answered(entry.execution.id, answer.sequence);
     }
-    if (
-      (entry.execution.command.type !== "run" && entry.execution.command.type !== "task") ||
-      !options.daemon.followUps
-    )
-      return;
+    if (entry.execution.command.type !== "run" || !options.daemon.followUps) return;
     const followUps = await withGrant(entry, (token) =>
       options.daemon.followUps!(
         entry.execution.command.runId,
@@ -2345,7 +2288,6 @@ export async function openRunnerRuntime(options: {
     if (publication.publishedSha) result.candidateSha = publication.publishedSha;
     else if (
       result.candidateSha &&
-      entry.execution.command.type !== "task" &&
       result.candidateSha !== entry.execution.command.repository.baseSha
     ) {
       if (entry.execution.command.type !== "run" || result.cancelled || !result.agentExited)

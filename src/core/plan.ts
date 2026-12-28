@@ -10,10 +10,6 @@ export type SubIssueDraft = {
 
 export type FiledSubIssue = { id: string; identifier: string; url: string | null };
 
-export type PlanProject = { name: string; description: string; mocks: string[] };
-
-export type PlanProjectFiled = { id: string; url: string | null; issues: FiledSubIssue[] };
-
 export const MAX_SUB_ISSUE_DRAFTS = 12;
 
 /* Why: Check drafts from a plan run or from storage. Titles are one line, every draft names at

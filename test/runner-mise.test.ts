@@ -8,7 +8,6 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +23,7 @@ import {
 } from "../src/runner-mise";
 import { executeRunnerCommand } from "../src/runner-worker";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
+import { sourceRepository } from "./local/source-repository";
 import { waitFor } from "./wait-for";
 
 const FAKE_MISE = `#!/bin/sh
@@ -101,19 +101,18 @@ const log = () =>
 
 function command(
   runtimes: Array<{ tool: string; version: string }>,
-): Extract<RunnerCommand, { type: "task" }> {
+  repository: { id: string; baseSha: string },
+): Extract<RunnerCommand, { type: "run" }> {
   return {
     id: "command",
-    type: "task",
+    type: "run",
     runnerId: "runner",
     workspaceId: "workspace",
     runId: "run",
     itemId: "item",
     generation: 1,
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-    purpose: "artifact",
+    checkpoint: false,
+    repository,
     issuedAt: Date.now(),
     expiresAt: Date.now() + 60_000,
     profile: { agent: "claude", model: "fixture-model" },
@@ -130,10 +129,10 @@ async function runTask(
 ) {
   const task = join(root, name);
   const workRoot = join(task, "work");
-  const worktree = join(workRoot, executionId);
+  const worktree = join(workRoot, "run");
   const outputDirectory = join(task, "output");
-  for (const path of [worktree, outputDirectory]) mkdirSync(path, { recursive: true, mode: 0o700 });
-  chmodSync(worktree, 0o770);
+  mkdirSync(outputDirectory, { recursive: true, mode: 0o700 });
+  const source = sourceRepository(task);
   const { dataDir } = runnerMiseDirectories(home);
   const script = join(task, "script.json");
   const recorded = join(task, "agent.json");
@@ -155,7 +154,8 @@ async function runTask(
     }),
   );
   const result = await executeRunnerCommand({
-    job: { executionId, command: command(runtimes) },
+    job: { executionId, command: command(runtimes, source.repository) },
+    repositoryBundle: source.bundle,
     outputDirectory,
     workRoot,
     home,
@@ -291,39 +291,17 @@ test("concurrent tasks on one runner wait on the data dir lock", async () => {
 async function runPathTask(
   name: string,
   runtimes: Array<{ tool: string; version: string }>,
-  paths: { base?: string; workerExtra?: string; resumeSessionId?: string; workTurn?: boolean } = {},
+  paths: { base?: string; workerExtra?: string; resumeSessionId?: string } = {},
 ) {
   const task = join(root, name);
   const workRoot = join(task, "work");
-  const worktree = join(workRoot, executionId);
   const outputDirectory = join(task, paths.resumeSessionId ? "resumed-output" : "output");
   const system = join(task, "system");
-  for (const path of [worktree, outputDirectory, system])
-    mkdirSync(path, { recursive: true, mode: 0o700 });
-  chmodSync(worktree, 0o770);
+  for (const path of [outputDirectory, system]) mkdirSync(path, { recursive: true, mode: 0o700 });
   writeFileSync(join(system, "node"), `#!/bin/sh\necho ${join(system, "node")}\n`);
   chmodSync(join(system, "node"), 0o755);
-  const git = (...args: string[]) => {
-    const done = spawnSync("git", ["-C", worktree, ...args], { encoding: "utf8" });
-    if (done.status !== 0) throw new Error(done.stderr);
-  };
-  git("init", "-q", "-b", "main");
-  git(
-    "-c",
-    "user.email=t@example.test",
-    "-c",
-    "user.name=T",
-    "commit",
-    "-q",
-    "--allow-empty",
-    "-m",
-    "init",
-  );
-  git("update-ref", "refs/remotes/origin/main", "HEAD");
-  mkdirSync(join(worktree, ".agents"), { recursive: true });
-  writeFileSync(
-    join(worktree, ".agents", "closeout.yaml"),
-    [
+  const source = sourceRepository(task, {
+    ".agents/closeout.yaml": [
       'specVersion: "0.1"',
       "items:",
       "  - id: which-node",
@@ -333,42 +311,7 @@ async function runPathTask(
       "    timeoutSeconds: 30",
       "",
     ].join("\n"),
-  );
-  const bundle = join(task, "repository.bundle");
-  let workCommand: Extract<RunnerCommand, { type: "run" }> | undefined;
-  if (paths.workTurn) {
-    git("add", ".agents/closeout.yaml");
-    git(
-      "-c",
-      "user.email=t@example.test",
-      "-c",
-      "user.name=T",
-      "commit",
-      "--allow-empty",
-      "-qm",
-      "check",
-    );
-    git("bundle", "create", bundle, "--all");
-    const {
-      purpose: _purpose,
-      sessionId: _session,
-      sessionGeneration: _generation,
-      taskModeGeneration: _mode,
-      ...base
-    } = command(runtimes);
-    workCommand = {
-      ...base,
-      type: "run",
-      checkpoint: false,
-      repository: {
-        id: "fixture/repo",
-        baseSha: spawnSync("git", ["-C", worktree, "rev-parse", "HEAD"], {
-          encoding: "utf8",
-        }).stdout.trim(),
-      },
-      ...(paths.resumeSessionId ? { resumeSessionId: paths.resumeSessionId } : {}),
-    };
-  }
+  });
   const script = join(task, "script.json");
   const recorded = join(task, "agent.json");
   writeFileSync(
@@ -399,8 +342,14 @@ async function runPathTask(
   process.env.PATH = [system, paths.workerExtra, inherited].filter(Boolean).join(":");
   try {
     const result = await executeRunnerCommand({
-      job: { executionId, command: workCommand ?? command(runtimes) },
-      ...(workCommand ? { repositoryBundle: bundle } : {}),
+      job: {
+        executionId,
+        command: {
+          ...command(runtimes, source.repository),
+          ...(paths.resumeSessionId ? { resumeSessionId: paths.resumeSessionId } : {}),
+        },
+      },
+      repositoryBundle: source.bundle,
       outputDirectory,
       workRoot,
       home,
@@ -416,16 +365,8 @@ async function runPathTask(
         ],
         env: { PATH: agentPath },
       },
-      ...(workCommand
-        ? {}
-        : {
-            async answer() {
-              return { answer: "Yes" };
-            },
-          }),
     });
-    const read = (file: string) =>
-      readFileSync(join(paths.workTurn ? join(workRoot, "run") : worktree, file), "utf8").trim();
+    const read = (file: string) => readFileSync(join(workRoot, "run", file), "utf8").trim();
     const trace = JSON.parse(readFileSync(recorded, "utf8")) as {
       closeouts?: string[];
       loaded?: { sessionId: string };
@@ -509,7 +450,7 @@ test("bun resolves for the agent and a Closeout check only when the job's runtim
 for (const reason of ["question answer", "start_work"]) {
   test(`Closeout PATH matches a fresh turn after ${reason} resumes the session`, async () => {
     const runtimes = [{ tool: "bun", version: "1.4.2" }];
-    const paths = { base: "/usr/bin:/bin", workTurn: true };
+    const paths = { base: "/usr/bin:/bin" };
     const fresh = await runPathTask(reason, runtimes, paths);
     const resumed = await runPathTask(reason, runtimes, {
       ...paths,

@@ -42,7 +42,6 @@ test("setup facts require a signed-in viewer", async () => {
 test("setup facts use configured providers and the viewer's VM allowance", async () => {
   expect(await readSetup(f.adminCookie)).toMatchObject({
     role: "admin",
-    helperKey: false,
     github: false,
     issueVms: false,
   });
@@ -78,7 +77,6 @@ test("setup facts use configured providers and the viewer's VM allowance", async
   expect((await readSetup(f.cookie)).issueVms).toBe(true);
 
   await seedSettings(f.db, "[issue_vm]\nper_member = 0\n");
-  expect(await readSetup(f.cookie)).not.toHaveProperty("helperKey");
   expect(await readSetup(f.cookie)).toMatchObject({
     role: "member",
     issueVms: false,

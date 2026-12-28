@@ -296,6 +296,10 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   const memorySignIns = options.credentialStore ? options.memorySignIns : undefined;
   const store = sqliteDb(db);
   const q = drizzle(db);
+  // Why: Question, plan and file jobs from before Paws only made code changes have no use here.
+  q.delete(pendingCommand)
+    .where(eq(sql`json_extract(${pendingCommand.payload},'$.type')`, "task"))
+    .run();
   const changes = (query: { run(): unknown }) => (query.run() as Changes).changes;
   const storedCommand = (id: string) =>
     q
@@ -501,7 +505,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         and(
           eq(field("$.runId"), runId),
           eq(field("$.generation"), generation),
-          inArray(field("$.type"), ["run", "review", "task", "checks"]),
+          inArray(field("$.type"), ["run", "review", "checks"]),
         ),
       )
       .orderBy(desc(sql`rowid`))
@@ -1622,12 +1626,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     async readInputs(command: RunnerCommand, getGrant: () => Promise<string>, signal: AbortSignal) {
       ensureOpen();
       const input = RunnerCommandSchema.parse(command);
-      if (
-        input.type !== "run" &&
-        input.type !== "review" &&
-        input.type !== "task" &&
-        input.type !== "checks"
-      )
+      if (input.type !== "run" && input.type !== "review" && input.type !== "checks")
         throw new Error("Runner input command is invalid");
       const stored = storedCommand(input.id);
       if (

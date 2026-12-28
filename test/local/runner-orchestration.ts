@@ -858,9 +858,7 @@ export async function probeRunnerOrchestration(
         }
         if (mergeDependencyYield) {
           blockerId = (
-            await startTestWork(db, testIssue("ENG-43", { title: "New blocker", mode: "answer" }), [
-              repository,
-            ])
+            await startTestWork(db, testIssue("ENG-43", { title: "New blocker" }), [repository])
           ).id;
           await saveSchedulingContext(db, {
             itemId: blockerId,

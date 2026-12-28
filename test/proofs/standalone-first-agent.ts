@@ -297,7 +297,7 @@ export default {
       const { itemId } = await first.send("/api/work", {
         ...{ clientToken: "first", title: "Count widgets per shelf", acceptanceCriteria: "" },
         brief: "Write the shelf count to widgets.txt.",
-        ...{ repository: "acme/widgets", mode: "code" },
+        ...{ repository: "acme/widgets" },
       });
       const itemOf = async (paws: Opened) =>
         (await paws.store.run((q) => getWorkItemSteps(q, itemId)))!;

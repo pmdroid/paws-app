@@ -1417,7 +1417,6 @@ describe("MCP endpoint over direct requests", () => {
         title: "Fix the count",
         brief: "It is off by one.",
         repository: REPO,
-        mode: "code",
         idempotencyKey: "k1",
       });
       if ("refused" in added) throw new Error(added.message);

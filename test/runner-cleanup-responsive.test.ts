@@ -5,10 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RunnerCommand, RunnerTermination } from "../src/runner-protocol";
 import { openRunnerRuntime } from "../src/runner-runtime";
+import { sourceRepository } from "./local/source-repository";
 
 for (const failure of ["hung", "rejected"] as const)
   test(`a ${failure} broker stop leaves commands and heartbeats responsive and confirms teardown once`, async () => {
     const root = mkdtempSync(join(tmpdir(), "paws-cleanup-responsive-"));
+    const { repository, networkGit } = sourceRepository(root);
     const now = Date.now();
     const paired = {
       phase: "paired" as const,
@@ -19,7 +21,7 @@ for (const failure of ["hung", "rejected"] as const)
     };
     const work = (id: string, runId: string): RunnerCommand => ({
       id,
-      type: "task",
+      type: "run",
       runId,
       itemId: `item-${runId}`,
       generation: 1,
@@ -27,10 +29,7 @@ for (const failure of ["hung", "rejected"] as const)
       workspaceId: "workspace",
       issuedAt: now,
       expiresAt: now + 600_000,
-      sessionId: "session",
-      sessionGeneration: 1,
-      taskModeGeneration: 1,
-      purpose: "answer",
+      repository,
       profile: { agent: "claude", model: null },
       prompt: "Implement the assigned issue",
     });
@@ -68,6 +67,7 @@ for (const failure of ["hung", "rejected"] as const)
       root,
       repositoryRoot: join(root, "repositories"),
       home: root,
+      networkGit,
       concurrency: 1,
       stopWaitMs: 2_000,
       cleanupAttemptMs: 40,

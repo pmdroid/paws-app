@@ -1,8 +1,7 @@
 import { itemAgentSteps, itemAgentWaitSteps } from "./workspace-agent";
 import { loadSettings, type AgentProfile, type AgentProfiles } from "../config";
-import { isResponseTaskMode, type RepositoryBinding } from "../core";
+import type { RepositoryBinding } from "../core";
 import {
-  getTaskModeSteps,
   getWorkItemSteps,
   hasLiveIssueVm,
   itemQuestionStatusSteps,
@@ -92,24 +91,6 @@ async function noteMissingAccount(
   await state.noteRunnerSetup([itemId], new Map([[itemId, missing]]), handoff);
 }
 
-/* Why: A question starts with only its implementer signed in, and its live VM skips the usual
- * account check. Work that turns into code is therefore checked here.
- */
-export async function heldForCodeAccounts(
-  state: IssueVmPlacementState,
-  item: WorkItemRecord,
-  handoff?: string,
-): Promise<boolean> {
-  const missing = await state.store.transaction(function* (q: Q) {
-    if (yield* itemAgentWaitSteps(q, item.id)) return "unavailable";
-    const profiles = yield* state.admissionProfilesSteps(q, item);
-    return profiles ? yield* missingAgentAccountSteps(q, item.id, profiles) : null;
-  });
-  if (missing === "unavailable") return true;
-  if (missing) await noteMissingAccount(state, item.id, missing, handoff);
-  return missing !== null;
-}
-
 export function* placeAndReportIssueVmSteps(
   state: IssueVmPlacementState,
   q: Q,
@@ -182,8 +163,7 @@ export function* itemRunnersSteps(
     const vm = yield* latestItemIssueVmSteps(q, itemId);
     if (
       vm?.state === "awake" &&
-      verdicts.runners.some((r) => r.id === vm.runnerId && r.rejection === null) &&
-      !isResponseTaskMode(yield* getTaskModeSteps(q, itemId))
+      verdicts.runners.some((r) => r.id === vm.runnerId && r.rejection === null)
     ) {
       const review = runnerVerdictsOnly(
         yield* itemRunners(q, itemId, { ...reviewer, role: "reviewer" }, now, repository),

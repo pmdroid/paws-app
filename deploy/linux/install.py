@@ -179,13 +179,12 @@ def service_groups():
 STATE_DIRECTORIES = (
     ("/var/lib/paws-runner", "paws-runner", "paws-runner", 0o700),
     ("/var/lib/paws-agent", "paws-runner", "paws-agent", 0o2770),
-    ("/var/lib/paws-agent-tasks", "paws-runner", "paws-agent", 0o2770),
     ("/var/lib/paws-runner-spool", "paws-runner", "paws-agent", 0o2750),
     ("/var/lib/paws-agent-results", "paws-runner", "paws-results", 0o2770),
 )
 POLKIT_RULE = pathlib.Path("/etc/polkit-1/rules.d/50-paws-runner.rules")
 RUNNER_CONFIG = pathlib.Path("/etc/paws-runner/config.json")
-SHARED_DIRECTORIES = {"/var/lib/paws-agent": group_shared, "/var/lib/paws-agent-tasks": group_shared, "/var/lib/paws-agent-results": group_inherited}
+SHARED_DIRECTORIES = {"/var/lib/paws-agent": group_shared, "/var/lib/paws-agent-results": group_inherited}
 UNWALKED = frozenset(pathlib.Path("/var/lib/paws-agent", name) for name in ("work", ".cache"))
 # Security: Only the agent account may chmod its state. Keep account metadata owned by paws-runner.
 AGENT_STATE = (".bun", ".cache", ".claude", ".claude.json", ".codex", ".config", ".grok", ".local")

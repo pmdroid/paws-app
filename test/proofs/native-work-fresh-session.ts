@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import {
   getWorkItemSteps,
   itemFiledIssuesSteps,
@@ -9,7 +10,6 @@ import { saveAndStartWorkSteps } from "../../src/work-start";
 import { ADMIN, seedStandaloneWorkspace, WORKSPACE } from "./fixtures/standalone-workspace";
 import type { Proof } from "./harness";
 
-const ANSWER = "The shelf count is ready.";
 const FOLLOW_UP = "Also add the tests.";
 
 export default {
@@ -23,12 +23,14 @@ export default {
   summary:
     "Start fresh on a finished work item with no issue starts a new Paws work item once, with a fresh key, branch and session, linked to the earlier work and keeping the earlier session and its response.",
   agent(input) {
-    if (input.purpose !== "answer") return [];
+    if (input.purpose !== "implement") return [];
+    const file = `${input.itemId}.txt`;
+    const git = (...args: string[]) =>
+      ({ type: "terminal", command: "git", args, cwd: input.worktree }) as const;
     return [
-      {
-        type: "update",
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: ANSWER } },
-      },
+      { type: "fs_write", path: join(input.worktree, file), content: "12\n" },
+      git("add", file),
+      git("commit", "-q", "-m", "Count widgets"),
     ];
   },
   async run(proof) {
@@ -37,9 +39,9 @@ export default {
       saveAndStartWorkSteps(q, {
         actor: { workspaceId: WORKSPACE, userId: ADMIN },
         idempotencyKey: "native-work-fresh-origin",
-        title: "Explain the retry policy",
-        brief: "How often does Paws retry a failed check?",
-        mode: "answer",
+        title: "Sort widgets by colour",
+        brief: "Sort the widget list by colour.",
+        repository: "acme/widgets",
       }),
     );
     proof.expect("the earlier native work starts", started.ok, started);
@@ -50,17 +52,17 @@ export default {
       (await proof.store.run((q) => getWorkItemSteps(q, itemId)))?.state ?? null;
     await proof.waitFor(
       "the earlier work finishes",
-      async () => (await stateOf(originId)) === "completed",
-      60_000,
+      async () => (await stateOf(originId)) === "merged",
+      120_000,
     );
     const origin = (await proof.store.run((q) => getWorkItemSteps(q, originId)))!;
-    proof.expect("the earlier work completed", origin.state === "completed", origin.state);
+    proof.expect("the earlier work merged", origin.state === "merged", origin.state);
     const originSession = await proof.store.run((q) =>
       sessionActivitySteps(q, { itemId: originId, sessionIds: [origin.sessionId] }),
     );
     proof.expect(
       "the earlier session kept its response",
-      originSession.some((entry) => entry.kind === "response" && entry.body.includes(ANSWER)),
+      originSession.some((entry) => entry.kind === "response"),
       originSession,
     );
 
@@ -119,17 +121,17 @@ export default {
     await proof.dispatch();
     await proof.waitFor(
       "the fresh work finishes",
-      async () => (await stateOf(fresh.id)) === "completed",
-      60_000,
+      async () => (await stateOf(fresh.id)) === "merged",
+      120_000,
     );
     const freshItem = (await proof.store.run((q) => getWorkItemSteps(q, fresh.id)))!;
-    proof.expect("the fresh work completed", freshItem.state === "completed", freshItem.state);
+    proof.expect("the fresh work merged", freshItem.state === "merged", freshItem.state);
     const freshLaunch = proof.launches.find((launch) => launch.prompt.includes(FOLLOW_UP));
     proof.expect(
       "the fresh turn gets the follow-up instructions and original brief",
       freshLaunch !== undefined &&
         freshLaunch.prompt.includes(FOLLOW_UP) &&
-        freshLaunch.prompt.includes("How often does Paws retry a failed check?"),
+        freshLaunch.prompt.includes("Sort the widget list by colour."),
       freshLaunch?.prompt.slice(0, 500),
     );
     const freshSession = await proof.store.run((q) =>
@@ -166,7 +168,11 @@ export default {
       late?.status === 409 && (await listWorkItems(proof.store)).length === 2,
       late?.status,
     );
-    proof.expect("no pull request opened", proof.github.opened.length === 0, proof.github.opened);
+    proof.expect(
+      "each piece of work got its own pull request",
+      proof.github.opened.length === 2,
+      proof.github.opened,
+    );
     await proof.flushPosts();
     proof.expect(
       "nothing was posted to Linear",

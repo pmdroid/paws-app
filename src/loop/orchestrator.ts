@@ -8,7 +8,7 @@ import {
   itemProfilesSteps,
   repositoryAgents,
   repositoryAgentsProblemSteps,
-  unsupportedProviderCommand,
+  unverifiableModel,
 } from "./workspace-agent";
 import { vmRetryQuestionSteps } from "./vm-retry";
 import { questionSession, type MissingAgentAccount, type ProfileRole } from "./item-reads";
@@ -178,7 +178,6 @@ import {
   canReportProgressSteps,
   flushPosts,
   post as postActivity,
-  postKeepalive,
   postPreparingSteps,
   postSteps,
   postWhileReporting,
@@ -235,7 +234,6 @@ import {
   workspaceAgentRunnersSteps,
   latestModelCatalogSteps,
   unsupportedModelsSteps,
-  getTaskModeSteps,
   getCloseoutProgressSteps,
   getWorkItemSteps,
   openSpendLinkAsksSteps,
@@ -252,7 +250,7 @@ import { readsPublishable } from "./connection-tools";
 import { pullRequestLabelTools } from "./pull-request-label-tool";
 import { suggestDecisionsSteps } from "../decisions";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
@@ -292,7 +290,6 @@ import {
   FOLLOW_UP_INTERRUPTION,
   type RunAgentOptions,
   type RunAgentResult,
-  prepareRepositorySnapshot,
 } from "../acp";
 import {
   DEFAULT_QUEUE_START_TIMEOUT_HOURS,
@@ -410,9 +407,6 @@ import {
 import {
   createWorkFileArtifactPublisher,
   createWorkFileInputLoader,
-  reportRefusedFiles,
-  WORK_FILE_RULES,
-  workFileLinks,
   type McpConnectionLive,
   type IssueFileReader,
   type WorkFileStorage,
@@ -422,6 +416,7 @@ import {
   riskLine,
   type RiskClassification,
   policyCoauthors,
+  CODE_CHANGES_ONLY,
   commitIdentityEnv,
   policyPullRequestCredit,
   commitPolicyMessage,
@@ -432,11 +427,8 @@ import {
   type RepositoryAccess,
   isTerminalWorkItemState,
   type WorkItemState,
-  isReadOnlyTaskMode,
-  isResponseTaskMode,
   type Clock,
   type StageLimits,
-  type ResponseTaskMode,
   type RepositoryBinding,
   PawsShutdown,
   RunnerSlotsBusyError,
@@ -492,9 +484,6 @@ import {
   syncSteps,
   applyWorkCommand,
   type ConfirmedRemoteMerge,
-  completeAnswerTaskSteps,
-  completePlanResponseTaskSteps,
-  completeArtifactTaskSteps,
   clearQueueWait,
   artifactPublicationReadySteps,
   closeoutHeadsStartedSteps,
@@ -523,13 +512,12 @@ import {
   recordItemBranchStateSteps,
   releaseRunnerSetupHoldSteps,
   replaceLeasedJobPayloadSteps,
+  queuedWithoutCodeSteps,
+  savedWithoutCodeSteps,
   restartHoldSteps,
   saveRunResultSteps,
-  getTaskSteps,
   readSettingSectionsSteps,
   setItemBranchNameSteps,
-  taskNeedsNoRepositorySteps,
-  taskRequiresRepositorySteps,
   emitJobReady,
   fixRoundsSteps,
   restartsSinceHumanTurnSteps,
@@ -768,7 +756,6 @@ import {
   type RunnerWaitState,
 } from "./runner-waits";
 import {
-  heldForCodeAccounts,
   itemRunnersSteps,
   ownerHasRunnerSteps,
   placeAndReportIssueVmSteps,
@@ -804,7 +791,7 @@ import {
   type PullCi,
   type PullMergeable,
 } from "../merge";
-import { createAcpActivityReporter, KEEPALIVE_MS, LIVE_LINE_MS, publicToolText } from "./activity";
+import { createAcpActivityReporter, LIVE_LINE_MS, publicToolText } from "./activity";
 import {
   NO_SESSION_MODEL,
   PREPARATION_FAILED,
@@ -844,15 +831,13 @@ import {
 import {
   createAcpReviewer,
   createReviewCommandReviewer,
-  hiddenPathsPrompt,
   GITHUB_READ_PROMPT,
-  POST_UPDATE_PROMPT,
   type AgentLaunch,
   type AcpAgentDeps,
 } from "./agents";
 import { durableConversation } from "./conversation";
 import { type LinearSessionProgress } from "./session-progress";
-import { renderWorkContext, ulid, withLeftForLater, type WorkContextInput } from "../core";
+import { renderWorkContext, withLeftForLater, type WorkContextInput } from "../core";
 import {
   createEvidenceArtifactPublisher,
   evidenceThoughts,
@@ -865,7 +850,6 @@ import { createReviewMarkLoader } from "./input-files";
 import { createIntakeHelper, type IntakeHelper } from "./intake-helper";
 import { boundRunnerError } from "./prompt-fit";
 import { withPullRequestTemplate } from "./pull-request-template";
-import { pawsPlanPrompt, planSessionResponse } from "./plan-proposal";
 import { guardCodeHost, publicationGuard } from "./publication";
 import { ForeignPullError, publishChange, type ChangeMember } from "./publish-change";
 import { draftLabelsLine } from "./pull-request-labels";
@@ -3029,6 +3013,10 @@ export class Orchestrator {
     )
       return;
     if ((await this.store.run((q) => restartHoldSteps(q, loaded))) !== null) return;
+    if ((await this.store.run((q) => savedWithoutCodeSteps(q, [loaded.id]))).has(loaded.id)) {
+      await this.fail(loaded, "not_code_work", CODE_CHANGES_ONLY);
+      return;
+    }
     if (loaded.state === "recovering" && loaded.currentRunId) {
       const choice = await this.store.run((q) => itemAgentSteps(q, loaded.id));
       if (choice && choice.reason !== null) {
@@ -3038,10 +3026,7 @@ export class Orchestrator {
         if (held) return;
       }
     }
-    const taskMode = (await this.store.run((q) => getTaskSteps(q, loaded.id)))?.mode ?? null;
-    const response = isResponseTaskMode(taskMode);
-    if (loaded.state === "recovering" && !response && (await this.heldAtSpend(loaded, payload)))
-      return;
+    if (loaded.state === "recovering" && (await this.heldAtSpend(loaded, payload))) return;
     if (loaded.state === "recovering")
       await this.store.transaction((q) => applyWorkItemEventSteps(q, loaded.id, "recovered"));
     let item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
@@ -3063,27 +3048,6 @@ export class Orchestrator {
         throw new Error("ACP process cleanup could not be verified");
       item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
       if (!item || (item.state !== "queued" && item.state !== "running") || item.cancelRequested)
-        return;
-      const task = await this.store.run((q) => getTaskSteps(q, loaded.id));
-      const mode = task?.mode ?? null;
-      if (isResponseTaskMode(mode)) {
-        if (await this.store.run((q) => taskRequiresRepositorySteps(q, loaded.id))) {
-          if (!(await this.selectRepository(item, "read"))) return;
-          if (await this.heldForCodeHost(job, context)) return;
-          if (!(await this.queuedRepositoryConfigReady(item))) return;
-        }
-        if (!this.options.remoteExecution?.dispatchOnAssignment) {
-          item = await this.beginQueuedItem(item);
-          if (!item) return;
-        }
-        await this.runResponse(item, { mode }, handoff, freshRun(item));
-        return;
-      }
-      if (
-        issueVm &&
-        isResponseTaskMode(taskMode) &&
-        (await heldForCodeAccounts(this.issueVmPlacementState(), item, handoff))
-      )
         return;
       if (item.state === "queued") {
         const repository = await this.repositoryBeforeSelection(item);
@@ -3117,8 +3081,7 @@ export class Orchestrator {
         return;
       }
       if (!(await this.queuedRepositoryConfigReady(item))) return;
-      if ((loaded.state !== "recovering" || response) && (await this.heldAtSpend(item, payload)))
-        return;
+      if (loaded.state !== "recovering" && (await this.heldAtSpend(item, payload))) return;
       const prepared = await placeIssueVm?.(item);
       if (prepared === false) return;
       if (!this.options.remoteExecution?.dispatchOnAssignment) {
@@ -3552,7 +3515,6 @@ export class Orchestrator {
   private async repositoryBeforeSelection(item: WorkItemRecord): Promise<RepositoryBinding | null> {
     const bound = await this.repositoryForItem(item);
     if (bound) return bound;
-    if (await this.store.run((q) => taskNeedsNoRepositorySteps(q, item.id))) return null;
     const candidates = await listRepositoryCandidates(
       this.store,
       item,
@@ -3620,7 +3582,6 @@ export class Orchestrator {
   }
 
   private async suggestedRepository(item: WorkItemRecord): Promise<RepositoryBinding | null> {
-    if (await this.store.run((q) => taskNeedsNoRepositorySteps(q, item.id))) return null;
     const suggest = await this.repositorySuggester(item);
     if (suggest === null) return null;
     const candidates = await listRepositoryCandidates(
@@ -3649,229 +3610,6 @@ export class Orchestrator {
     }
     const choice = chooseRepository(candidates, suggestions ?? []);
     return "bind" in choice ? choice.bind : null;
-  }
-
-  private async runResponse(
-    item: WorkItemRecord,
-    task: { mode: ResponseTaskMode },
-    handoff: string | undefined,
-    freshRun: boolean,
-  ): Promise<void> {
-    const { mode } = task;
-    const run = await this.ensureRun(item, freshRun);
-    if (!(await this.checkRunProfiles(item, run.id))) return;
-    item = (await this.store.run((q) => getWorkItemSteps(q, item.id)))!;
-    const profile = (await this.profileSnapshot(run.id)).implementer;
-    // Why: Classification can select a response mode after scheduler admission.
-    const reason = unsupportedProviderCommand(profile.agent, mode);
-    if (reason) {
-      await this.askUnchangingError(item, reason);
-      return;
-    }
-    const live = await this.beginLive(item.id, run.id);
-    await this.deliverPendingSessionMessages(item.id);
-    const controller = live.controller;
-    const workspace = join(this.options.pawsRoot, "tasks", item.id, mode);
-    mkdirSync(workspace, { recursive: true, mode: 0o700 });
-    const sessionProgress = await openSessionProgress(this.sessionActivityState(), item, mode);
-    await sessionProgress?.phase("working");
-    const activity = createAcpActivityReporter(
-      (update, origin) => {
-        if (!controller.signal.aborted && update.kind !== "elicitation")
-          void postWhileReporting(
-            this.progressPostState(),
-            item,
-            update.kind,
-            update.body,
-            activityKey(this.sessionActivityState(), item.id, `${run.id}:answer`, origin),
-            update,
-          );
-      },
-      (steps) => {
-        if (!controller.signal.aborted) this.reportPlan(item, sessionProgress, steps);
-      },
-    );
-    const posts = this.progressPostState();
-    const keepAlive = setInterval(() => {
-      const progress = live.progress;
-      void postKeepalive(posts, item, `${run.id}:keep:${this.now()}`, function* (q) {
-        return [
-          sessionProgress ? yield* sessionProgress.steps.keepalive(q, progress) : undefined,
-          sessionProgress ? yield* sessionProgress.steps.keepalive(q, null) : undefined,
-          "Preparing the requested answer.",
-        ];
-      }).then((posted) => (posted ? this.flush() : undefined));
-    }, KEEPALIVE_MS);
-    keepAlive.unref?.();
-    let starting = true;
-    let toolCalled = false;
-    try {
-      const promptRunner = await this.prepareConversation(item);
-      let repositoryContext = "";
-      const withRepository = await this.store.run((q) => taskRequiresRepositorySteps(q, item.id));
-      if (withRepository) {
-        const repository = await this.store.run((q) => getWorkItemRepositorySteps(q, item.id));
-        if (repository === null) throw new Error("The requested repository has not been selected");
-        if (!(await this.localFolderReady(item, repository, controller.signal))) return;
-        const hidden = (await this.runCheckout(item)).agent;
-        const source = await prepareRepositorySnapshot({
-          ...repository,
-          checkoutExclusions: hidden,
-          workspace,
-          ...(await this.snapshotSource(item, repository, controller.signal)),
-          signal: controller.signal,
-          onCleanupFailure: () => this.blockConversation(item.id),
-        });
-        controller.signal.throwIfAborted();
-        repositoryContext = [
-          `The selected repository ${await this.store.run((q) => repositoryNameSteps(q, repository))} is available in ./repository at commit ${source.commit}. Use this private source snapshot for the requested explanation or deliverable. Publish deliverable paths relative to this workspace and return the complete answer or file links.`,
-          ...(hidden.length ? [hiddenPathsPrompt(hidden)] : []),
-        ].join("\n");
-      }
-
-      const prompt = [
-        pawsSessionPrompt(mode, withRepository),
-        "Use ask_team when a product decision is required.",
-        "Call update_plan with the full working checklist whenever the steps or their statuses change. Statuses are pending, inProgress, completed, and canceled.",
-        POST_UPDATE_PROMPT,
-        repositoryContext,
-        await this.workContext(item),
-        handoff ?? "",
-      ]
-        .filter(Boolean)
-        .join("\n\n");
-      const launched = this.options.remoteExecution
-        ? {}
-        : this.launchAgent({
-            role: "implementer",
-            profile,
-            purpose: mode,
-            itemId: itemPathId(item),
-            worktree: workspace,
-            prompt,
-          });
-      const storage = mode === "artifact" ? await this.workFilePublisher(item) : undefined;
-      const publisher = storage
-        ? reportRefusedFiles(storage, (message) =>
-            postWhileReporting(posts, item, "error", message, `${run.id}:refused:${ulid()}`),
-          )
-        : storage;
-      const turn = async (text: string) => {
-        const result = await promptRunner({
-          ...launched,
-          role: "implementer",
-          profile,
-          itemId: itemPathId(item),
-          runId: run.id,
-          worktreePath: workspace,
-          pawsRoot: this.options.pawsRoot,
-          home: this.options.home,
-          prompt: text,
-          readOnly: isReadOnlyTaskMode(mode),
-          publishArtifact: publisher,
-          checkpoint: false,
-          signal: controller.signal,
-          askTeam: this.askHook(item, run.id),
-          updatePlan: planHook(this.planStepState(), item, sessionProgress),
-          postUpdate: this.updateHook(item),
-          prepareInputFiles: this.prepareInputFiles(item, run.id),
-          onEvent: (event, origin) => {
-            if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
-              if (!toolCalled) probeStarted(this.sessionActivityState(), item.id);
-              toolCalled = true;
-            }
-            activity.onEvent(event, origin);
-          },
-        });
-        controller.signal.throwIfAborted();
-        if ((await this.stopped(item.id)) || this.askedRuns.has(run.id)) return false;
-        if (
-          result.stopReason !== "end_turn" ||
-          result.authRequired ||
-          !result.agentExited ||
-          result.errorMessage
-        )
-          throw new Error(result.errorMessage ?? `Answer stopped (${result.stopReason})`);
-        return true;
-      };
-      if (!(await turn(prompt))) return;
-      starting = false;
-      activity.flush();
-      const finish = {
-        runId: run.id,
-        announce: function* (q: Q): Steps<void> {
-          if (sessionProgress) yield* sessionProgress.steps.phase(q, "completed");
-        },
-      };
-      if (mode === "plan") {
-        const body = planSessionResponse(item.key, activity.resultBody());
-        await this.store.transaction((q) =>
-          completePlanResponseTaskSteps(q, item.id, body, this.now(), finish),
-        );
-      } else if (mode === "artifact") {
-        const files = await workFileLinks(this.store, item.id, this.options.publicUrl ?? null);
-        if (files.length === 0)
-          throw new Error(
-            [
-              `The agent published no file, so this work isn't finished. ${WORK_FILE_RULES}`,
-              activity.resultBody() && `The agent's last message:\n\n${activity.resultBody()}`,
-            ]
-              .filter(Boolean)
-              .join("\n\n"),
-          );
-        const body = [activity.resultBody(), `Files:\n${files.join("\n")}`]
-          .filter(Boolean)
-          .join("\n\n");
-        await this.store.transaction((q) =>
-          completeArtifactTaskSteps(q, item.id, body, this.now(), finish),
-        );
-      } else {
-        const body = activity.resultBody();
-        await this.store.transaction((q) =>
-          completeAnswerTaskSteps(q, item.id, body, this.now(), finish),
-        );
-      }
-      await this.dispatch();
-    } catch (error) {
-      if (error instanceof StaleQuestionOwner) return;
-      if (recoveryBudgetIn(error) || spendSplitIn(error)) throw error;
-      if (
-        !this.askedRuns.has(run.id) &&
-        !(await this.stopped(item.id)) &&
-        !controller.signal.aborted &&
-        (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state !== "awaiting_input"
-      ) {
-        if (
-          starting &&
-          !toolCalled &&
-          (await startupFailure(this.sessionActivityState(), item.id, error))
-        ) {
-          this.preparationFailures.add(error as object);
-          throw error;
-        }
-        if (error instanceof RunnerSetupRequired || capacityWaitIn(error) || isTransient(error))
-          throw error;
-        await this.fail(
-          item,
-          "answer_error",
-          error instanceof Error ? error.message : String(error),
-          error,
-        );
-      }
-
-      journalCaught(
-        error,
-        "orchestrator.runResponse.assert",
-        live.itemId,
-        undefined,
-        this.options.journal,
-      );
-    } finally {
-      clearInterval(keepAlive);
-      await this.releaseAskedRun(run.id);
-      this.endLive(run.id, live);
-      await this.flush();
-    }
   }
 
   private async runItem(item: WorkItemRecord, handoff?: string, freshRun = false): Promise<void> {
@@ -6248,7 +5986,7 @@ export class Orchestrator {
   private async checkReviewerModel(item: WorkItemRecord, runId: string): Promise<void> {
     const profiles = await this.profileSnapshot(runId);
     const blocked = await this.store.run((q) =>
-      itemPluginProfilesWaitSteps(q, item.id, profiles, true, true),
+      itemPluginProfilesWaitSteps(q, item.id, profiles, true),
     );
     if (blocked) throw new ReviewerNotInstalled(blocked);
     await this.store.run((q) => assertReviewerInstalledSteps(q, item.id, profiles));
@@ -9805,8 +9543,20 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return completedDependencies(yield* landedItemBlockersSteps(q, itemId));
   }
 
+  /* Why: Work saved before Paws only made code changes ends here, so it never waits for a runner,
+   * an account or a repository first.
+   */
+  private async endWorkWithoutCode(): Promise<void> {
+    for (const id of await this.store.run((q) => queuedWithoutCodeSteps(q))) {
+      const item = await this.store.run((q) => getWorkItemSteps(q, id));
+      if (item?.state === "queued" && !item.cancelRequested)
+        await this.fail(item, "not_code_work", CODE_CHANGES_ONLY);
+    }
+  }
+
   private async dispatch(): Promise<void> {
     if (this.options.executes === false) return;
+    await this.endWorkWithoutCode();
     const { ownerHasRunner, itemRunners, issueVm } = this.options;
     const placement = {
       ...this.issueVmPlacementState(),
@@ -10054,11 +9804,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (recoveryAgent && isImplementer(recoveryAgent))
       profiles.implementer = { agent: recoveryAgent, model: null };
     const resolved = yield* applyModelAnswersSteps(q, item.id, profiles);
-    const mode = yield* getTaskModeSteps(q, item.id);
-    const blocked =
-      (isResponseTaskMode(mode)
-        ? unsupportedProviderCommand(resolved.implementer.agent, mode)
-        : null) ?? (yield* itemPluginProfilesWaitSteps(q, item.id, resolved));
+    const blocked = yield* itemPluginProfilesWaitSteps(q, item.id, resolved);
     if (blocked) {
       onBlocked?.(blocked);
       return undefined;
@@ -10244,7 +9990,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (selection.route) selection.route = { none: "a person chose the implementer" };
     }
     const blocked = await this.store.run((q) =>
-      itemPluginProfilesWaitSteps(q, item.id, selection.profiles, false, true),
+      itemPluginProfilesWaitSteps(q, item.id, selection.profiles),
     );
     if (blocked) throw new ReviewerNotInstalled(blocked);
     const pluginInputs =
@@ -10544,7 +10290,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const saved = await this.readProfileSnapshot(runId);
     if (!saved) return true;
     const blocked = await this.store.run((q) =>
-      itemPluginProfilesWaitSteps(q, item.id, saved.profiles, false, true),
+      itemPluginProfilesWaitSteps(q, item.id, saved.profiles),
     );
     if (blocked) throw new ReviewerNotInstalled(blocked);
     try {
@@ -12085,9 +11831,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const backend = this.remoteAgentForItem(item.id) ?? runAgent;
     const runner = await durableConversation(this.store, item.id, async (input) => {
       const policy =
-        (await this.store.run((q) => getTaskModeSteps(q, item.id))) === "code" &&
-        input.role === "implementer" &&
-        !input.prepareOnly
+        input.role === "implementer" && !input.prepareOnly
           ? await this.commitPolicy(item)
           : undefined;
       return backend({
@@ -12456,7 +12200,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         !(check.minChangedLines !== undefined && check.minChangedLines > 0),
     );
     if (!requirements.length) return;
-    const reason = unsupportedProviderCommand(profiles.implementer.agent, "probe");
+    const reason = unverifiableModel(profiles.implementer.agent);
     if (reason) throw new Error(reason);
     await this.store.run((q) => assertReviewerInstalledSteps(q, item.id, profiles));
     const identities: AgentIdentity[] = [];
@@ -12693,12 +12437,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     item: WorkItemRecord,
     repository: RepositoryBinding,
   ): Promise<HostTools | undefined> {
-    const mode = await this.store.run((q) => getTaskModeSteps(q, item.id));
-    if (
-      (mode !== null && mode !== "code") ||
-      !experimentalSettings(this.options.pawsRoot).prLabelTool
-    )
-      return undefined;
+    if (!experimentalSettings(this.options.pawsRoot).prLabelTool) return undefined;
     const github = this.githubForRepository(repository);
     if (!github) return undefined;
     return pullRequestLabelTools({
@@ -13145,9 +12884,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               current.currentRunId !== item.currentRunId
             )
               return false;
-            const localCode =
-              current.delivery === "local_branch" &&
-              (yield* getTaskModeSteps(q, current.id)) === "code";
+            const localCode = current.delivery === "local_branch";
             if (!localCode && closed === undefined && !(yield* getItemPullRequestSteps(q, item.id)))
               return (yield* completeWithoutPullSteps(q, current.id, help.now, current.state))
                 ? "completed"
@@ -13291,15 +13028,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
   }
 
-  private async selectRepository(
-    item: WorkItemRecord,
-    access: "read" | "write" = "write",
-  ): Promise<boolean> {
+  private async selectRepository(item: WorkItemRecord): Promise<boolean> {
     const waits = this.runnerWaitState();
     if ((await this.store.run((q) => getConversationSteps(q, item.id))).blocked)
       throw new Error("Prior ACP process cleanup could not be verified");
     const bound = await this.store.run((q) => getWorkItemRepositorySteps(q, item.id));
-    if (bound !== null && access === "write") return true;
+    if (bound !== null) return true;
     const failSelection = async () => {
       const running = await this.beginQueuedItem(item);
       if (running)
@@ -13313,15 +13047,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const reaches = async (repository: RepositoryBinding) =>
       !this.options.repositoryAccess ||
       this.lacksCodeHost(repository) ||
-      (await this.options.repositoryAccess(repository, controller.signal, access));
+      (await this.options.repositoryAccess(repository, controller.signal, "write"));
     try {
-      if (bound !== null) {
-        const allowed = await reaches(bound);
-        controller.signal.throwIfAborted();
-        if (await this.stopped(item.id)) return false;
-        if (!allowed) throw new Error("The selected repository is no longer accessible");
-        return true;
-      }
       const catalog = (await this.store.run((q) => listRepositoryCatalogSteps(q))).map(
         ({ owner, repo, remoteUrl }) => ({
           owner,
@@ -13718,18 +13445,6 @@ const STALE_ADMISSION_KEEP_MS = 10 * 60_000;
 const AUTH_RETRIES = 3;
 const AUTH_RETRY_WINDOW_MS = 15 * 60_000;
 const OUTBOX_WAIT_MS = 30_000;
-
-/* Why: The first line of a response turn for work with no source: the result is the final message, shown on the Paws session, and Paws lists the published files under it. */
-function pawsSessionPrompt(mode: ResponseTaskMode, repository: boolean): string {
-  switch (mode) {
-    case "answer":
-      return "Answer the user's request in this Paws session. Provide the complete answer in your final message.";
-    case "plan":
-      return pawsPlanPrompt(repository);
-    case "artifact":
-      return `Create the requested deliverable as files in this workspace and publish each one with publish_artifact. The work is finished only once at least one file is published. ${WORK_FILE_RULES} If a file is refused, publish it in a form Paws keeps, or say in your final message which file is missing and why. End with a short final message about the result; Paws lists the published files under it.`;
-  }
-}
 
 export function attachOrchestrator(options: OrchestratorOptions): Orchestrator {
   return new Orchestrator(options);

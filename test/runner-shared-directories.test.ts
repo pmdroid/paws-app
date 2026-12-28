@@ -60,7 +60,7 @@ function chowns() {
   );
 }
 
-test("the supervisor makes a task directory the agent group can write, without a chown", async () => {
+test("the supervisor starts a worker without a chown, and leaves the result directory to it", async () => {
   const root = temporary();
   mkdirSync(join(root, "agent"), { mode: 0o770 });
   const spool = {
@@ -77,22 +77,16 @@ test("the supervisor makes a task directory the agent group can write, without a
   };
   mkdirSync(results.root, { mode: 0o770 });
   chmodSync(results.root, 0o770);
-  const taskRoot = join(root, "tasks");
-  mkdirSync(taskRoot, { mode: 0o770 });
   publishRunnerJob(spool, {
     executionId,
     command: {
       id: "command",
-      type: "task",
+      type: "helper",
       runnerId: "runner",
       workspaceId: "workspace",
-      runId: "run",
-      itemId: "item",
-      generation: 1,
       sessionId: "session",
       sessionGeneration: 1,
-      taskModeGeneration: 1,
-      purpose: "answer",
+      purpose: "classify",
       issuedAt: Date.now(),
       expiresAt: Date.now() + 60_000,
       profile: { agent: "claude", model: "fixture-model" },
@@ -105,7 +99,6 @@ test("the supervisor makes a task directory the agent group can write, without a
       stateRoot: join(root, "workers"),
       spool,
       results,
-      taskRoot,
       agentHome: join(root, "agent"),
       launch: () => ({ pid: process.pid, unref() {} }),
     });
@@ -114,65 +107,8 @@ test("the supervisor makes a task directory the agent group can write, without a
   } finally {
     for (const spy of spies) spy.mockRestore();
   }
-  const task = statSync(join(taskRoot, executionId));
-  expect([task.uid, task.gid, task.mode & 0o777]).toEqual([spool.runnerUid, spool.agentGid, 0o770]);
   expect(existsSync(join(results.root, executionId))).toBe(false);
 });
-
-setgidTest(
-  "a task directory under a setgid root carries no setgid bit, so copying its checkout keeps working",
-  async () => {
-    const root = temporary();
-    mkdirSync(join(root, "agent"), { mode: 0o770 });
-    const spool = {
-      root: join(root, "spool"),
-      runnerUid: process.getuid!(),
-      agentGid: process.getgid!(),
-    };
-    mkdirSync(spool.root, { mode: 0o750 });
-    chmodSync(spool.root, 0o750);
-    const results = {
-      root: join(root, "results"),
-      agentUid: process.getuid!(),
-      resultsGid: process.getgid!(),
-    };
-    mkdirSync(results.root, { mode: 0o770 });
-    chmodSync(results.root, 0o770);
-    const taskRoot = join(root, "tasks");
-    mkdirSync(taskRoot, { mode: 0o770 });
-    chmodSync(taskRoot, 0o2770);
-    publishRunnerJob(spool, {
-      executionId,
-      command: {
-        id: "command",
-        type: "task",
-        runnerId: "runner",
-        workspaceId: "workspace",
-        runId: "run",
-        itemId: "item",
-        generation: 1,
-        sessionId: "session",
-        sessionGeneration: 1,
-        taskModeGeneration: 1,
-        purpose: "answer",
-        issuedAt: Date.now(),
-        expiresAt: Date.now() + 60_000,
-        profile: { agent: "claude", model: "fixture-model" },
-        prompt: "Answer",
-      },
-    });
-    const supervisor = createDirectWorkerSupervisor({
-      stateRoot: join(root, "workers"),
-      spool,
-      results,
-      taskRoot,
-      agentHome: join(root, "agent"),
-      launch: () => ({ pid: process.pid, unref() {} }),
-    });
-    await supervisor.start(executionId);
-    expect(statSync(join(taskRoot, executionId)).mode & 0o7777).toBe(0o770);
-  },
-);
 
 setgidTest(
   "a work root created under a setgid home loses the inherited setgid bit, and keeps its other bits",

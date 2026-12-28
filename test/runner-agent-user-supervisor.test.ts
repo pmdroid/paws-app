@@ -160,7 +160,6 @@ function setup(
   const launched: unknown[][] = [];
   const supervisor = createDirectWorkerSupervisor({
     stateRoot: join(root, "workers"),
-    taskRoot: root,
     agentEnvRoot: root,
     agentUser,
     ...(shared?.jobs ?? {}),

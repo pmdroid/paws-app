@@ -121,7 +121,6 @@ async function propose(db: Db, key: string, title: string, needsApproval: boolea
     title,
     brief: "Add a colour sort to the widget list.",
     repository: "acme/widgets",
-    mode: "code",
     idempotencyKey: key,
     needsApproval,
     now: NOW - 10_000,
@@ -340,7 +339,6 @@ test("the issue list offers archive only to eligible viewers and finished groups
     actor: CY,
     title: "Work Cy started",
     brief: "A member's own finished work.",
-    mode: "answer",
     idempotencyKey: "cy-finished",
     now: NOW - 10_000,
   });
@@ -548,7 +546,6 @@ test("bulk archive keeps partial success", async () => {
       actor: CY,
       title,
       brief: "A member's own finished work.",
-      mode: "answer",
       idempotencyKey: key,
       now: NOW - 10_000,
     });

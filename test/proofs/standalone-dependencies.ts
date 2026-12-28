@@ -33,7 +33,7 @@ export default {
     "src/db/local-acceptance.ts",
   ],
   summary:
-    "Completing without a change, accepting a branch and finishing an answer each release dependent work once, even across a restart.",
+    "Completing without a change and accepting a branch each release dependent work once, even across a restart.",
   agent: () => [],
   async run(proof) {
     const root = join(process.env.PAWS_VERIFY_ROOT!, "standalone");
@@ -55,7 +55,6 @@ export default {
         signIn: "sk-ant-oat01-local",
         limit: 1,
         steps(command) {
-          if (command.type === "task") return [say("There are two widgets.")];
           if (command.type !== "run") return [];
           if (command.itemId !== edit) return [say("No changes are necessary.")];
           return [{ type: "terminal", command: "sh", args: ["-c", LABEL] }];
@@ -66,11 +65,10 @@ export default {
       const read = async (itemId: string) =>
         (await paws.paws.store.run((q) => getWorkItemSteps(q, itemId)))!;
       const dispatches = (itemId: string) =>
-        host.ran.filter(({ command: c }) => c.type === "task" && c.itemId === itemId).length;
-      const start = async (title: string, mode = "answer"): Promise<string> => {
-        const work = { clientToken: title, title, brief: title, acceptanceCriteria: "", mode };
-        const repository = mode === "code" ? id : null;
-        return (await paws.send("/api/work", { ...work, repository })).itemId;
+        host.ran.filter(({ command: c }) => c.type === "run" && c.itemId === itemId).length;
+      const start = async (title: string): Promise<string> => {
+        const work = { clientToken: title, title, brief: title, acceptanceCriteria: "" };
+        return (await paws.send("/api/work", { ...work, repository: id })).itemId;
       };
       const follow = async (blocker: string) => {
         const first = await read(blocker);
@@ -102,7 +100,7 @@ export default {
         if (!response.ok) throw new Error(await response.text());
         return response.json();
       };
-      const empty = await start("Check the labels", "code");
+      const empty = await start("Check the labels");
       const waiting = await follow(empty);
       const { sessionId, key: blocker } = await read(empty);
       const { key } = await read(waiting);
@@ -111,8 +109,19 @@ export default {
         if (!page.ok) throw new Error(page.error);
         return page.response.issue;
       };
-      const question = () => findOpenQuestion(paws.paws.store, sessionId);
-      await wait("the owner can complete without changes", async () => !!(await question()));
+      const answer = "Complete without a change";
+      const question = (session: string) => findOpenQuestion(paws.paws.store, session);
+      const leaveUnchanged = async (itemId: string) => {
+        const session = (await read(itemId)).sessionId;
+        await wait(itemId + " asks its owner", async () => !!(await question(session)));
+        const questionId = (await question(session))!.id;
+        await paws.send("/api/questions/answer", { questionId, answer });
+        await complete(itemId);
+      };
+      await wait(
+        "the owner can complete without changes",
+        async () => !!(await question(sessionId)),
+      );
       const before = await detail();
       proof.expect(
         "the empty turn holds its dependent until the owner decides",
@@ -123,10 +132,8 @@ export default {
           Bun.deepEquals(before.relations.blocking, [blocker]),
         before.relations,
       );
-      const answer = "Complete without a change";
-      await paws.send("/api/questions/answer", { questionId: (await question())!.id, answer });
-      await complete(empty);
-      await complete(waiting);
+      await leaveUnchanged(empty);
+      await leaveUnchanged(waiting);
       const { state: terminal, deliveredHead } = await read(empty);
       const decisions = await paws.paws.store.run((q) => {
         const t = q.t.question;
@@ -146,7 +153,7 @@ export default {
         { terminal, deliveredHead, branch, branches, decisions },
       );
 
-      edit = await start("Label the widgets", "code");
+      edit = await start("Label the widgets");
       const afterEdit = await follow(edit);
       await complete(edit);
       const branchView = z.object({ baseSha: z.string(), headSha: z.string() });
@@ -158,20 +165,16 @@ export default {
         review,
       );
       await paws.send("/api/work/local-change", { itemId: edit, ...review, newBranch: "labels" });
-      await complete(afterEdit);
-      const response = await start("Count the widgets");
-      const afterAnswer = await follow(response);
-      await complete(afterAnswer);
+      await leaveUnchanged(afterEdit);
       await wait("the host retires its last VM", async () => host.idle());
       const check = async (when: string) => {
         const { relations, held } = await detail();
         const state = (await read(waiting)).state;
-        const counts = [waiting, afterEdit, afterAnswer].map(dispatches);
+        const counts = [waiting, afterEdit].map(dispatches);
         proof.expect(
           "each dependent ran once " + when,
           (await read(edit)).deliveredHead === review.headSha &&
-            (await read(response)).state === "completed" &&
-            Bun.deepEquals(counts, [1, 1, 1]) &&
+            Bun.deepEquals(counts, [1, 1]) &&
             state === "completed" &&
             !held &&
             relations?.readiness === "finished" &&

@@ -104,7 +104,6 @@ const work: AddWorkRequest = {
   title: "Fix the widget count",
   brief: "The count is off by one.",
   repository: "Acme/Widgets",
-  mode: "code",
   idempotencyKey: "client-key-1",
 };
 

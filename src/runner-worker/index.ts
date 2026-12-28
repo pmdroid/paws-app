@@ -157,7 +157,6 @@ import {
   runnerRepositoryBlobsPath,
   runnerRepositoryBundlePath,
   runnerSessionBundlePath,
-  runnerTaskRepositoryPath,
   runnerHelperRepositories,
   RunnerJobSchema,
   sharedDirectoryAllowed,
@@ -262,7 +261,6 @@ export interface RunnerWorkerOptions {
   job: RunnerJob;
   repositoryBundle?: string;
   repositoryBlobs?: string;
-  repositorySnapshot?: string;
   sessionBundle?: string;
   openCodeExecution?: OpenCodeExecution;
   inputs?: RunnerJobInputs;
@@ -598,12 +596,7 @@ export function commandTools(
   answer: Parameters<typeof remoteTools>[2] | undefined,
   signal: AbortSignal | undefined,
 ): Pick<RunAgentOptions, "hostTools"> {
-  if (
-    (command.type !== "run" && command.type !== "review" && command.type !== "task") ||
-    !command.tools ||
-    !answer
-  )
-    return {};
+  if ((command.type !== "run" && command.type !== "review") || !command.tools || !answer) return {};
   return {
     hostTools: remoteTools(
       command.tools,
@@ -1279,12 +1272,11 @@ export async function executeRunnerCommand(
     };
   }
   const repository = command.type === "run" || command.type === "review" || checks;
-  const task = command.type === "task";
   const talk = command.type === "helper" ? command.conversation : undefined;
   const probeWrite = command.type === "helper" ? command.probe : undefined;
   let probeMain: string | undefined;
   const phase =
-    (repository || task) && options.resume !== true
+    repository && options.resume !== true
       ? startPhaseClock({
           ids: {
             item: command.itemId,
@@ -1307,8 +1299,7 @@ export async function executeRunnerCommand(
     !Number.isSafeInteger(options.resultsGid) ||
     options.resultsGid < 0 ||
     (repository || probeWrite !== undefined) !== (options.repositoryBundle !== undefined) ||
-    (options.repositoryBlobs !== undefined && !repository) ||
-    (task && command.repository !== undefined) !== (options.repositorySnapshot !== undefined)
+    (options.repositoryBlobs !== undefined && !repository)
   )
     throw new Error("Invalid runner worker configuration");
   const provider = externalProvider(command);
@@ -1630,51 +1621,15 @@ export async function executeRunnerCommand(
       if (temporary) options = { ...options, openCodeExecution: temporary };
     }
     options.signal?.throwIfAborted();
-    if (!task) {
-      shareRunnerWorkRoot(options.workRoot, options.owners);
-      if (!checks && options.owners && process.env.HOME)
-        shareAgentConfigFolders(process.env.HOME, options.owners, { report: false });
-    }
+    shareRunnerWorkRoot(options.workRoot, options.owners);
+    if (!checks && options.owners && process.env.HOME)
+      shareAgentConfigFolders(process.env.HOME, options.owners, { report: false });
     const worktree = join(
       options.workRoot,
       command.type === "run" ? command.runId : (talk?.runId ?? job.executionId),
     );
     if (checks || (command.type === "run" && !resumed)) removeLeftoverCheckout(worktree);
-    if (!task) checkout = worktree;
-    if (task) {
-      const directory = openSync(
-        worktree,
-        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-      );
-      try {
-        const owners = options.owners ?? {
-          runnerUid: process.getuid!(),
-          agentGid: process.getgid!(),
-        };
-        const rule = { owners: [owners.runnerUid], gid: owners.agentGid, mode: 0o770 };
-        if (!sharedDirectoryAllowed(fstatSync(directory), rule))
-          throw new Error("Unsafe runner task workspace");
-      } finally {
-        closeSync(directory);
-      }
-      if (options.repositorySnapshot && !resumed) {
-        const repositoryPath = join(worktree, "repository");
-        cpSync(options.repositorySnapshot, repositoryPath, {
-          recursive: true,
-          force: false,
-          errorOnExist: true,
-        });
-        function makeWritable(path: string): void {
-          const info = lstatSync(path);
-          if (info.isDirectory()) {
-            chmodSync(path, 0o700);
-            for (const name of readdirSync(path)) makeWritable(join(path, name));
-          } else if (info.isFile()) chmodSync(path, 0o600 | (info.mode & 0o111));
-          else throw new Error("Invalid runner repository entry");
-        }
-        makeWritable(repositoryPath);
-      }
-    }
+    checkout = worktree;
     const env = {
       PATH: "/usr/bin:/bin",
       HOME: home,
@@ -1787,7 +1742,7 @@ export async function executeRunnerCommand(
         throw new Error("The item's checkout is not on this runner", { cause: error });
       }
       if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Unsafe runner workspace");
-    } else if (!task) {
+    } else {
       mkdirSync(worktree, { mode: 0o700 });
     }
     if (repository) await excludeInputs(worktree, INPUT_DIRECTORY);
@@ -1805,7 +1760,7 @@ export async function executeRunnerCommand(
       journalCaught(error, "runner-worker.preload", null);
     }
     let inputFiles = options.inputs?.inputFiles ?? [];
-    if (command.type === "run" || command.type === "review" || command.type === "task") {
+    if (command.type === "run" || command.type === "review") {
       const descriptors = command.inputFiles ?? [];
       const preparedPrompt = options.inputs?.prompt ?? command.prompt;
       const promptBytes = Buffer.from(preparedPrompt);
@@ -2110,7 +2065,7 @@ export async function executeRunnerCommand(
       MISE_CACHE_DIR: mise.cacheDir,
     });
     agentEnv.PATH = withoutRunnerBin(agentEnv.PATH);
-    runTemp = join(task ? worktree : options.workRoot, ".paws", "runs", job.executionId, "tmp");
+    runTemp = join(options.workRoot, ".paws", "runs", job.executionId, "tmp");
     mkdirSync(runTemp, { recursive: true, mode: 0o700 });
     Object.assign(agentEnv, { TMPDIR: runTemp, TMP: runTemp, TEMP: runTemp }, temporary?.env);
     if (codexTurn && command.type === "review" && command.reviewCommand)
@@ -2154,7 +2109,7 @@ export async function executeRunnerCommand(
         ? missingToolchainQuestion(worktree, agentEnv.PATH ?? "")
         : undefined;
     const given =
-      repository || task || command.type === "helper"
+      repository || command.type === "helper"
         ? (options.inputs?.prompt ?? command.prompt)
         : "Check agent connection.";
     const prompt = readDelivered ? given : withoutGitHubReadPrompt(given);
@@ -2307,7 +2262,7 @@ export async function executeRunnerCommand(
       ...(command.type === "helper" && command.purpose === "probe_distill" ? { sandbox: {} } : {}),
       ...(probeWrite ? { sandbox: { writable: RUNNER_PROBE_DIRECTORY } } : {}),
       skillsRoot,
-      ...(options.skills && (repository || task)
+      ...(options.skills && repository
         ? {
             agentSkills: {
               claude: options.skills,
@@ -2349,10 +2304,7 @@ export async function executeRunnerCommand(
                 agent: provider ? "codex" : requireRunnerAgent(command.profile.agent),
               },
       role: command.type === "review" ? "reviewer" : "implementer",
-      readOnly:
-        command.type === "task"
-          ? command.purpose !== "artifact"
-          : command.type !== "run" && !probeWrite,
+      readOnly: command.type !== "run" && !probeWrite,
       checkpoint: command.type === "run" && command.checkpoint !== false,
       closeoutStopLimits: command.type === "run" ? command.closeoutStopLimits : undefined,
       ...(command.type === "run" && command.closeoutCheckResults
@@ -2405,8 +2357,8 @@ export async function executeRunnerCommand(
       ...commandTools(command, emit, options.answer, options.signal),
       ...(repositories.addRepository ? { addRepository: repositories.addRepository } : {}),
       captureReply: command.type === "review" || command.type === "helper",
-      prepareOnly: !repository && command.type !== "helper" && !task,
-      itemId: repository || task ? command.itemId : (talk?.itemId ?? job.executionId),
+      prepareOnly: !repository && command.type !== "helper",
+      itemId: repository ? command.itemId : (talk?.itemId ?? job.executionId),
       runId: job.executionId,
       prompt:
         resumed && !temporary
@@ -2436,7 +2388,7 @@ export async function executeRunnerCommand(
         : {}),
       inputFiles: inputFiles.map((file) => ({ ...file, path: join(worktree, file.path) })),
       worktreePath: worktree,
-      pawsRoot: join(task ? worktree : options.workRoot, ".paws"),
+      pawsRoot: join(options.workRoot, ".paws"),
       home,
       signal: options.signal,
       onEvent(event) {
@@ -2491,7 +2443,7 @@ export async function executeRunnerCommand(
             const parsed = RunnerEventSchema.safeParse(event);
             if (parsed.success && parsed.data.type === "hook_failed") emit(parsed.data);
           }
-          if (event.type === "progress" && !event.messageChunk) {
+          if (event.type === "progress") {
             const parsed = RunnerEventSchema.safeParse({ type: "progress", text: event.text });
             if (
               parsed.success &&
@@ -2505,9 +2457,7 @@ export async function executeRunnerCommand(
           throw error;
         }
       },
-      publishArtifact: (
-        task ? command.purpose === "artifact" || command.publishArtifacts === true : repository
-      )
+      publishArtifact: repository
         ? {
             async publish(snapshot, context) {
               if (!options.answer) throw new Error("Runner artifact publication is unavailable");
@@ -2567,7 +2517,7 @@ export async function executeRunnerCommand(
           }
         : undefined,
       updatePlan:
-        command.type === "run" || command.type === "task"
+        command.type === "run"
           ? {
               async update(steps) {
                 const parsed = RunnerEventSchema.safeParse({ type: "plan", steps });
@@ -2594,7 +2544,7 @@ export async function executeRunnerCommand(
             }
           : undefined,
       postUpdate:
-        command.type === "run" || command.type === "task"
+        command.type === "run"
           ? {
               async post(text) {
                 const parsed = RunnerEventSchema.safeParse({ type: "progress", text });
@@ -3128,7 +3078,7 @@ export async function executeRunnerCommand(
             authRequired: false,
             agentExited: false,
           }
-        : (runCommand || task) && (options.followUp || runCommand?.closeoutCheckResults)
+        : runCommand && (options.followUp || runCommand.closeoutCheckResults)
           ? await runWithFollowUps(current, options.followUp ?? noFollowUp, runner).finally(endTurn)
           : await runner(current).finally(endTurn);
     rememberAccount();
@@ -3575,7 +3525,7 @@ export async function executeRunnerCommand(
       !checks &&
       !full &&
       !installFailure &&
-      ((!repository && !task) || failurePhase === "checkout" || failurePhase === "mise")
+      (!repository || failurePhase === "checkout" || failurePhase === "mise")
     )
       throw error;
     const result: RunnerWorkerResult = {
@@ -3633,10 +3583,7 @@ async function installCommandRuntimes(
   emit: (event: RunnerWorkerEvent) => void,
 ): Promise<{ failure?: string; binPaths: string[] }> {
   const runtimes =
-    command.type === "run" ||
-    command.type === "review" ||
-    command.type === "task" ||
-    command.type === "checks"
+    command.type === "run" || command.type === "review" || command.type === "checks"
       ? (command.runtimes ?? [])
       : [];
   if (!runtimes.length) return { binPaths: [] };
@@ -3818,15 +3765,13 @@ export async function runRunnerWorker(options: {
             ? { helperRepositories: () => runnerHelperRepositories(spool, options.executionId) }
             : {}),
         }
-      : job.command.type === "task" && job.command.repository
-        ? { repositorySnapshot: runnerTaskRepositoryPath(spool, options.executionId) }
-        : job.command.type === "helper" && job.command.repositories
-          ? { helperRepositories: () => runnerHelperRepositories(spool, options.executionId) }
-          : job.command.type === "helper" && job.command.purpose === "probe_write"
-            ? { repositoryBundle: runnerRepositoryBundlePath(spool, options.executionId) }
-            : {}),
+      : job.command.type === "helper" && job.command.repositories
+        ? { helperRepositories: () => runnerHelperRepositories(spool, options.executionId) }
+        : job.command.type === "helper" && job.command.purpose === "probe_write"
+          ? { repositoryBundle: runnerRepositoryBundlePath(spool, options.executionId) }
+          : {}),
     outputDirectory,
-    workRoot: job.command.type === "task" ? "/var/lib/paws-agent-tasks" : options.workRoot,
+    workRoot: options.workRoot,
     home: options.home,
     resultsGid: options.results.resultsGid,
     owners,

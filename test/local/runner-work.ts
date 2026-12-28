@@ -10,6 +10,7 @@ import {
   applyWorkItemEvent,
   bindLinearSessionTask,
   bindWorkItemRepository,
+  changeLinearTeamAccess,
   consumeWorkspaceBootstrap,
   getWorkItem,
   insertQueuedItem,
@@ -17,6 +18,7 @@ import {
   putWorkspaceUser,
   recordLinearInstallation,
   recordRunnerSkills,
+  revokeLinearInstallation,
   runAgentSetupSteps,
   saveSkill,
   type Db,
@@ -32,7 +34,9 @@ import {
   recoverRunnerWorkStall,
   createRunnerWorkHttp,
   createRunnerWork,
+  RunnerWorkFencedError,
 } from "../../src/runner-work";
+import { CODE_CHANGES_ONLY } from "../../src/core";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { createRunnerHealth } from "../../src/runner-health";
 import { createRunnerResults } from "../../src/runner-results";
@@ -416,6 +420,60 @@ export async function probeRunnerWork(
         .set({ repo: "repository", remoteUrl: "https://github.com/fixture/repository.git" })
         .where(eq(q.t.workItemRepository.itemId, item.id)),
     );
+    let linearAt = now;
+    const linearChange = () => ({
+      organizationId: "fixture-work",
+      oauthClientId: "fixture-app",
+      eventKey: workspaceId(),
+      createdAtMs: ++linearAt,
+    });
+    const teamChange = (addedTeamIds: string[], removedTeamIds: string[]) =>
+      changeLinearTeamAccess(db, {
+        ...linearChange(),
+        appUserId: "fixture-app-user",
+        canAccessAllPublicTeams: false,
+        addedTeamIds,
+        removedTeamIds,
+      });
+    const losses: [() => Promise<unknown>, () => Promise<unknown>][] = [
+      [
+        () => revokeLinearInstallation(db, linearChange()),
+        () =>
+          seed(db, (q) => q.orm.update(q.t.linearAppRevocation).set({ restoredAfter: ++linearAt })),
+      ],
+      [() => teamChange([], ["fixture-team"]), () => teamChange(["fixture-team"], [])],
+    ];
+    for (const [lose, restore] of losses) {
+      await lose();
+      for (const claim of [
+        () => work.assign(command),
+        () => work.issueGrant(grantInput),
+        () => work.authorizeAsync(event),
+        () => work.event({ ...event, sequence: 2 }),
+      ])
+        await assert.rejects(claim, /Linear task access is unavailable/);
+      await restore();
+      assert.equal((await work.authorizeAsync(event)).command.id, command.id);
+    }
+    observe("lost Linear access stops grants, events and assignment until it returns", true, {
+      revokedDenied: true,
+      removedTeamDenied: true,
+    });
+    const setMember = (active: number) =>
+      seed(db, (q) =>
+        q.orm
+          .update(q.t.workspaceMember)
+          .set({ active })
+          .where(eq(q.t.workspaceMember.userId, userId)),
+      );
+    await setMember(0);
+    await assert.rejects(work.heartbeat(firstRunner), /Runner identity is unavailable/);
+    await assert.rejects(work.authorizeAsync(event), /Runner identity is unavailable/);
+    await setMember(1);
+    observe("removing the member who enrolled a runner fences the runner", true, {
+      heartbeatDenied: true,
+      grantDenied: true,
+    });
     observe(
       "repository credentials and events remain bound to the exact assigned repository after configuration changes",
       true,
@@ -534,6 +592,46 @@ export async function probeRunnerWork(
       generation: 2,
     };
     const currentGrant = await work.issueGrant(current);
+    const storedEnvelope = await db.run((q) =>
+      q.one(
+        q.orm
+          .select({ envelope: q.t.runnerCommand.envelope })
+          .from(q.t.runnerCommand)
+          .where(eq(q.t.runnerCommand.id, secondCommand.id)),
+      ),
+    );
+    const saveEnvelope = (envelope: unknown) =>
+      seed(db, (q) =>
+        q.orm
+          .update(q.t.runnerCommand)
+          .set({ envelope })
+          .where(eq(q.t.runnerCommand.id, secondCommand.id)),
+      );
+    const payload = { ...secondCommand, type: "task", purpose: "answer" };
+    await saveEnvelope({
+      ...(storedEnvelope!.envelope as { payload: string }),
+      payload: Buffer.from(JSON.stringify(payload)).toString("base64url"),
+    });
+    assert.deepEqual(await work.commands(secondRunner), []);
+    const removedKind = (error: unknown) =>
+      error instanceof RunnerWorkFencedError && error.message === CODE_CHANGES_ONLY;
+    await assert.rejects(work.issueGrant(current), removedKind);
+    await assert.rejects(
+      work.event({
+        ...current,
+        token: currentGrant.token,
+        sequence: 1,
+        event: { type: "completed" },
+      }),
+      removedKind,
+    );
+    await saveEnvelope(storedEnvelope!.envelope);
+    assert.equal((await work.commands(secondRunner)).length, 1);
+    observe("a stored job of the removed `task` kind is never delivered or served", true, {
+      delivered: 0,
+      grantDenied: true,
+      eventDenied: true,
+    });
     const previousCancellationId = workspaceId();
     await work.enqueue({
       id: previousCancellationId,

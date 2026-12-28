@@ -5,7 +5,6 @@ import {
   applyWorkItemEvent,
   beginImplementRun,
   bindWorkItemRepository,
-  saveTaskMode,
   enqueueJob,
   enqueueOutbox,
   enterMergeQueue,
@@ -173,7 +172,6 @@ describe("overview resource", () => {
       repo: "dashboard",
       remoteUrl: "https://github.com/acme/dashboard.git",
     });
-    await saveTaskMode(db, "ENG-2", "plan");
     const live = createLiveStatusProvider(db, { now: () => new Date(NOW), env: {} });
     const parsed = parseOverviewResponse(JSON.parse(JSON.stringify(await live.overview())));
     if (!parsed.ok) throw new Error(parsed.error);
@@ -187,10 +185,9 @@ describe("overview resource", () => {
     ]);
     expect(parsed.response.mergeQueueCount).toBe(1);
     expect(parsed.response.issues.find((item) => item.id === "ENG-2")).toMatchObject({
-      mode: "plan",
       repository: "acme/dashboard",
     });
-    expect(overviewHtml(parsed.response)).toContain("acme/dashboard · Plan");
+    expect(overviewHtml(parsed.response)).toContain("acme/dashboard");
     expect(parsed.response.issues.find((issue) => issue.id === "ENG-2")?.verdict?.decision).toBe(
       (await live.issue("ENG-2"))?.verdicts[0]?.decision,
     );

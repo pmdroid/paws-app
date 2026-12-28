@@ -111,7 +111,7 @@ agents:
     agent: codex
 ```
 
-1. Save it as `~/.paws/paws.yaml` on the computer that runs Paws, or as `paws.yaml` in your `PAWS_HOME`. Work without a repository uses it: questions, plans and files. It needs no restart.
+1. Save it as `~/.paws/paws.yaml` on the computer that runs Paws, or as `paws.yaml` in your `PAWS_HOME`. It needs no restart.
 2. Commit it as `.agents/paws.yaml` on the main branch of each repository where Paws changes code. That file can hold [more settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml).
 
 To set a model or an effort, or to use only one agent, see [Choose the agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml). Overview lists this step until the first file is there. Work that finds no agents, or one that isn't installed, waits and says what to change.
@@ -138,9 +138,8 @@ Once cloud VMs have cost $50 in a month, Paws starts no new ones for work. The t
 ## Check that it works
 
 1. **Integrations:** in **Workspace › Integrations**, no check under **Prerequisites** is missing. The one for GitHub webhooks passes after the first delivery. Push a commit to a chosen repository to cause one.
-2. **A question:** select **New work**, choose **Answer a question** and start it without a repository. A VM appears in **Workspace › Issue VMs**, and the answer appears on the page of the work.
-3. **A change:** start a small code change in one repository. Paws opens a pull request for it.
-4. **The VMs:** after the work is finished, its VM sleeps for an hour. Then it is gone from **Issue VMs in use** and from your provider's account.
+2. **A change:** select **New work**, choose a repository and start a small code change. A VM appears in **Workspace › Issue VMs**, and Paws opens a pull request for the change.
+3. **The VMs:** after the work is finished, its VM sleeps for an hour. Then it is gone from **Issue VMs in use** and from your provider's account.
 
 ## Add Linear later
 

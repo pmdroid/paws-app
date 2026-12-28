@@ -13,7 +13,7 @@ import {
   type IssueVmPlacementState,
 } from "./issue-vm-placement";
 import { queueWaitingFor } from "./queue-waiting-for";
-import { itemAgentSteps, itemProfilesSteps, unsupportedProviderCommand } from "./workspace-agent";
+import { itemAgentSteps, itemProfilesSteps } from "./workspace-agent";
 import { tempStore } from "../../test/pglite";
 import { workspaceWithRunners, NOW } from "../../test/runner-slot-fixture";
 
@@ -38,10 +38,7 @@ async function installed(...agents: string[]) {
     home,
     agents,
     broken,
-    async queue(id: string, mode?: "answer" | "plan" | "artifact") {
-      await queue(id);
-      if (mode) await records.saveTaskMode(store, id, mode);
-    },
+    queue: (id: string) => queue(id),
     profiles: (id: string, file?: RepositoryConfig, placing = false) =>
       store.transaction((q) =>
         itemProfilesSteps(q, id, file, { home, readsRepositories: true, placing }),
@@ -114,33 +111,7 @@ test("an agent that isn't installed stops the work and is named, also in a prese
   });
 });
 
-test("work without a repository takes the installation's agents, read on each use", async () => {
-  await using paws = await installed("claude", "codex");
-  await paws.queue("question", "answer");
-  expect(await paws.profiles("question")).toMatchObject({
-    profiles: { implementer: { agent: "claude", model: null } },
-    source: "workspace",
-  });
-  const path = join(paws.home, "paws.yaml");
-  await Bun.write(path, agentsYaml({ implementer: { agent: "codex", model: "gpt" } }));
-  expect(await paws.profiles("question")).toMatchObject({
-    profiles: { implementer: { agent: "codex", model: "gpt" } },
-  });
-  await Bun.write(path, agentsYaml({ implementer: { agent: "opencode", model: null } }));
-  expect(await paws.profiles("question")).toBe(
-    `The installation's \`paws.yaml\` names OpenCode as the implementer, and that agent isn't installed. Add it under Plugins, or name another agent in the file.`,
-  );
-  // Why: A question has no review, so an absent reviewer doesn't stop it.
-  await Bun.write(path, agentsYaml({ reviewer: { agent: "opencode", model: null } }));
-  expect(await paws.profiles("question")).toMatchObject({ source: "workspace" });
-  rmSync(path);
-  const missing = await paws.profiles("question");
-  expect(missing).toStartWith("Work without a repository takes its agents from the installation's");
-  expect(missing).toContain("agents: {implementer: {agent: claude}");
-  expect(missing).not.toContain(paws.home);
-});
-
-test("code work without a known repository gets a stand-in for placement only", async () => {
+test("work without a known repository gets a stand-in for placement only", async () => {
   await using paws = await installed("claude", "codex");
   await paws.queue("code");
   expect(await paws.profiles("code")).toBe(
@@ -239,7 +210,7 @@ test("the queue shows why an item has no agent", async () => {
 
 test("work without agents gets no new VM", async () => {
   await using paws = await installed("claude", "codex");
-  await paws.queue("question", "answer");
+  await paws.queue("waiting");
   type Asked = { probeAgent?: string };
   const requested: Array<string | undefined> = [];
   const place = () =>
@@ -268,20 +239,12 @@ test("work without agents gets no new VM", async () => {
           },
         } as unknown as IssueVmPlacementState,
         q,
-        "question",
+        "waiting",
       ),
     );
   await place();
   expect(requested).toEqual(["claude"]);
-  rmSync(join(paws.home, "paws.yaml"));
+  paws.agents.splice(0);
   await place();
   expect(requested).toEqual(["claude"]);
-});
-
-test("a plugin agent runs code tasks only", () => {
-  expect(unsupportedProviderCommand("sample", "answer")).toContain(
-    "cannot use sample for answer tasks",
-  );
-  expect(unsupportedProviderCommand("sample", "probe")).toContain("independent review");
-  expect(unsupportedProviderCommand("codex", "probe")).toBeNull();
 });
