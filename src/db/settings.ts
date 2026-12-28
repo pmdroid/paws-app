@@ -3,8 +3,6 @@ import { JOB_KIND } from "../core";
 import { type Q, type Db } from "./db";
 import { enqueueJobSteps } from "./jobs";
 
-export const CONFIG_SETTINGS_KEY = "config.toml";
-
 export function* readSettingSteps(q: Q, key: string) {
   const { setting } = q.t;
   const row = yield* q.one(
@@ -139,15 +137,6 @@ export function* updateSettingSectionsSteps(
   now = Date.now(),
 ) {
   yield* lockSettingSectionsSteps(q);
-  yield* writeLockedSectionsSteps(q, names, change, now);
-}
-
-function* writeLockedSectionsSteps(
-  q: Q,
-  names: readonly string[],
-  change: (stored: Sections) => Sections,
-  now: number,
-) {
   const stored = yield* readSettingSectionsSteps(q, names);
   const next = change(stored);
   for (const name of names) {
@@ -166,31 +155,6 @@ function sectionJson(value: unknown): string | null {
       ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
       : entry,
   );
-}
-
-export type SettingsConversion = {
-  names: readonly string[];
-  sectionsOf: (text: string) => Sections;
-  upgrade: (sections: Sections) => Sections;
-};
-
-export function* convertConfigSettingsSteps(
-  q: Q,
-  conversion: SettingsConversion,
-  now = Date.now(),
-) {
-  yield* lockSettingSectionsSteps(q);
-  const text = yield* readSettingSteps(q, CONFIG_SETTINGS_KEY);
-  const sections = text === null ? null : conversion.sectionsOf(text);
-  yield* writeLockedSectionsSteps(
-    q,
-    conversion.names,
-    (stored) => conversion.upgrade(sections ?? stored),
-    now,
-  );
-  if (text === null) return false;
-  yield* deleteSettingSteps(q, CONFIG_SETTINGS_KEY);
-  return true;
 }
 
 export function settingSectionsStore(store: Db, names: readonly string[]) {

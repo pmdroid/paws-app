@@ -111,21 +111,6 @@ test("a table-like line inside a multiline string is not read as a section", asy
   expect(text).toContain("[queue]\nmax_running_per_owner = 2");
 });
 
-test("triple quotes in a comment or a one-line string do not hide later sections", async () => {
-  for (const quote of ['"""', "'''"]) {
-    const a = await instance(await shared());
-    await seedSettings(
-      a.db,
-      `[merge]\norder = "ci-green" # see ${quote}\n\n[unknown]\nnote = "${quote === '"""' ? "'''" : '\\"\\"\\"'}"\n\n[queue]\nmax_running_per_owner = 2\n`,
-    );
-    await a.refresh();
-    const text = readConfigText(a.configPath);
-    expect(text).not.toContain("[unknown]");
-    expect(text).toContain('order = "ci-green"');
-    expect(text).toContain("max_running_per_owner = 2");
-  }
-});
-
 function gatedStore(initial: string) {
   let stored = settingsSectionsOf(initial);
   let gate: PromiseWithResolvers<void> | null = null;

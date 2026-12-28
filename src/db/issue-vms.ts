@@ -811,11 +811,6 @@ export function* recentIssueVmWorkspacesSteps(
   return rows.map((row) => row.workspaceId);
 }
 
-export function* issueVmSnapshotSettingsSteps(q: Q) {
-  const { issueVmSpend: s } = q.t;
-  return yield* q.all(q.orm.select({ workspaceId: s.workspaceId, snapshots: s.snapshots }).from(s));
-}
-
 export function* saveIssueVmSpendSettingsSteps(
   q: Q,
   input: {

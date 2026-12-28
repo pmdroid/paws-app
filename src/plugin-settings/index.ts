@@ -9,4 +9,3 @@ export {
   type StartupPluginSettings,
   type StoredPluginSettings,
 } from "./rows";
-export { movePluginSettingsSteps } from "./move";
