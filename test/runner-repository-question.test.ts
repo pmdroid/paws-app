@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { bindFixtureAccounts } from "./pglite-fixtures";
 import { expect, test } from "bun:test";
 import { FakeClock, JOB_KIND, RunnerCapacityWait } from "../src/core";
@@ -114,6 +115,7 @@ function orchestrator(db: Db, clock: FakeClock, jobs: JobLoop, remote: boolean) 
     throw new Error("Repository refusal should precede agent execution");
   };
   return new Orchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     store: db,
     admission: workspaceAdmission(db),
     jobs,

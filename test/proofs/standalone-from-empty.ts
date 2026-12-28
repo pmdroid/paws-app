@@ -11,7 +11,7 @@ import {
   issueVmPlacementSteps,
 } from "../../src/issue-vm";
 import { findOpenQuestion } from "../../src/questions";
-import { itemOwnerScopeSteps } from "../../src/runner-placement";
+import { itemOwnerScopeSteps, itemRunnerVerdictsOutcomeSteps } from "../../src/runner-placement";
 import { handleWorkRequest, WORK_API_PATH } from "../../src/work-start";
 import { cloneRunnerPg } from "../e2e-harness";
 import { githubSignIn, ORIGIN } from "../github-sign-in";
@@ -35,7 +35,9 @@ export default {
     "From an empty GitHub workspace, answer a question after restart and merge on an issue VM.",
   env: { PAWS_SIGN_IN: "github" },
   admission: merged.admission,
-  runnerSetup: () => ({
+  runnerSetup: (db) => ({
+    itemRunners: (q, itemId, profile, now, target) =>
+      itemRunnerVerdictsOutcomeSteps(q, db, { itemId, ...profile, now, repository: target }),
     eligibleRunner: async () => null,
     issueVm: function* (q, itemId, now, options) {
       const scope = yield* itemOwnerScopeSteps(q, itemId);

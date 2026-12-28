@@ -3,10 +3,13 @@ import { and, asc, eq, is, sql } from "drizzle-orm";
 import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import {
   bindAgentAccount,
+  bindWorkItemRepository,
   createAgentAccount,
   listAgentBindings,
   latestModelCatalogSteps,
+  postgresDb,
   recordRunnerAccountCapability,
+  runnerAgentName,
   saveAgentModelCatalog,
   pgSchema,
   type Db,
@@ -18,6 +21,7 @@ import {
   type RunnerCodingAgent,
 } from "../src/runner-protocol";
 import { rows, tempStore } from "./pglite";
+import { TEST_VMS } from "./vm-providers";
 
 export type PgliteTestDb = { db: Db; close(): Promise<void> };
 
@@ -347,4 +351,20 @@ export function blockIssues(db: Db, ...edges: (readonly [blocker: string, blocke
       })),
     ),
   );
+}
+
+/* Why: Work whose repository isn't known yet is placed with any installed agent. */
+export function withInstalledAgents(db: Db, ids = ["claude", "codex"]): Db {
+  return postgresDb(db.orm, undefined, TEST_VMS, undefined, () =>
+    ids.map((id) => ({ id, label: runnerAgentName(id), version: "1.0.0" })),
+  );
+}
+
+/* Why: Paws takes the agents from a repository, so a run can't start without one. */
+export async function bindFixtureRepository(db: Db, itemId: string): Promise<void> {
+  await bindWorkItemRepository(db, itemId, {
+    owner: "acme",
+    repo: "widgets",
+    remoteUrl: "https://github.com/acme/widgets.git",
+  });
 }

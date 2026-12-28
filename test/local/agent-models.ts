@@ -101,6 +101,19 @@ export async function probeAgentModels(
   });
   await seedCredential(db, account.id, "codex", now);
   await signInFixtureRunner(db, runnerId, "codex");
+  await exec((q) =>
+    q.orm.insert(q.t.runnerExecutionUsage).values({
+      commandId: workspaceId(),
+      runnerId,
+      ownerUserId: userId,
+      agent: "codex",
+      model: "model-b",
+      role: "implementer",
+      purpose: "work",
+      startedAt: now - 1,
+      endedAt: now,
+    }),
+  );
   const [binding] = await listAgentBindings(db, workspace, account.id);
   const named = { accountId: account.id, bindingId: binding!.id };
   const connected = (enabled: boolean) =>
@@ -130,10 +143,6 @@ export async function probeAgentModels(
       agents: ownAgents,
       work: work(),
       now: () => now,
-      defaultProfiles: () => ({
-        implementer: { agent: "codex", model: "model-b" },
-        reviewer: { agent: "claude", model: null },
-      }),
     });
   let catalog = openCatalog();
   const principal = { workspaceId: workspace, userId };

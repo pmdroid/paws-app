@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { FakeClock, JOB_KIND } from "../../src/core";
 import { getWorkItem, JobLoop, listJobs, OutboxDispatcher, saveCheckpoint } from "../../src/db";
 import type { RunAgentOptions, RunAgentResult } from "../../src/acp";
-import { writeInstallationAgents } from "../fixture-agents";
 import { tempStore } from "../pglite";
 import { attachTestWork, testIssue } from "../start-work";
 import { waitFor } from "../wait-for";
@@ -14,7 +13,6 @@ export async function probeExecutionChanges(
   observe: (name: string, passed: boolean, observed: unknown) => void,
 ) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
-  writeInstallationAgents(root);
   const store = await tempStore();
   const db = store.db;
   const clock = new FakeClock(1000);

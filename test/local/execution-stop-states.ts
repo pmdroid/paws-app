@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "../fixture-agents";
 import { requireRunnerAgent } from "../../src/runner-protocol";
 import { runnerFixtureInstance } from "../runner-instance-fixture";
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
@@ -325,6 +326,7 @@ export async function probeExecutionStopStates(root: string) {
       if (state === "running" || state === "awaiting_input" || state === "verifying")
         remote = await remoteFixture(fixture, directory, state);
       const options: OrchestratorOptions = {
+        readRepositoryConfig: fixtureRepositoryConfig,
         store: db,
         clock: systemClock,
         jobs: new JobLoop(db, systemClock),

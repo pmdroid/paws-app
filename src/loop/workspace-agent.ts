@@ -1,14 +1,12 @@
-import {
-  AGENTS_EXAMPLE_LINE,
-  isImplementer,
-  readInstallationAgents,
-  type AgentProfile,
-  type AgentProfiles,
-} from "../config";
+import { isImplementer, type AgentProfile, type AgentProfiles } from "../config";
 import { legacyAgent } from "../runner-protocol";
 import * as db from "../db";
 import { REPOSITORY_CONFIG_PATH, type RepositoryConfig } from "../repository-config";
 import { missingAgentAccountSteps } from "./item-reads";
+
+// Why: One line, so that it reads the same inside a sentence, a question and a note.
+const AGENTS_EXAMPLE =
+  "`{version: 1, agents: {implementer: {agent: claude}, reviewer: {agent: codex}}}`";
 
 type ItemAgent =
   | { override?: AgentProfile; reason: null }
@@ -61,12 +59,12 @@ export function* itemAgentSteps(q: db.Q, itemId: string): db.Steps<ItemAgent | n
 // Why: What a person has to add before code work can start, or the agents that the file names.
 export function repositoryAgents(file: RepositoryConfig): AgentProfiles | string {
   if (file.missing)
-    return `\`${REPOSITORY_CONFIG_PATH}\` is not committed on the branch that work starts from. Paws takes its agents from this file. Add it, for example with ${AGENTS_EXAMPLE_LINE}.`;
+    return `\`${REPOSITORY_CONFIG_PATH}\` is not committed on the branch that work starts from. Paws takes its agents from this file. Add it, for example with ${AGENTS_EXAMPLE}.`;
   if (file.error) return file.error;
   const { implementer, reviewer } = file.agents ?? {};
   if (implementer && reviewer) return { implementer, reviewer };
   const missing = implementer ? "reviewer" : reviewer ? "implementer" : "agents";
-  return `\`${REPOSITORY_CONFIG_PATH}\` names no ${missing}. Name an implementer and a reviewer, for example ${AGENTS_EXAMPLE_LINE}.`;
+  return `\`${REPOSITORY_CONFIG_PATH}\` names no ${missing}. Name an implementer and a reviewer, for example ${AGENTS_EXAMPLE}.`;
 }
 
 export function agentNotInstalled(
@@ -109,13 +107,13 @@ export function* repositoryAgentsProblemSteps(
 
 export type ItemProfiles = { profiles: AgentProfiles; source: "repository" | "workspace" };
 
-/* Why: Work in a repository or folder uses the agents of its paws.yaml, and work without one uses
- * those of the installation's paws.yaml. A string says why there are none. */
+/* Why: Work uses the agents that the paws.yaml of its repository or folder names. A string says
+ * why there are none. */
 export function* itemProfilesSteps(
   q: db.Q,
   itemId: string,
   file: RepositoryConfig | undefined,
-  options: { home: string; readsRepositories: boolean; placing?: boolean },
+  options: { placing?: boolean } = {},
 ): db.Steps<ItemProfiles | string> {
   if (file) {
     const profiles = repositoryAgents(file);
@@ -125,20 +123,6 @@ export function* itemProfilesSteps(
     );
   }
   const workspaceId = (yield* db.itemOwnerScopeRowSteps(q, itemId))?.workspaceId;
-  const installation = readInstallationAgents(options.home);
-  const uses = !options.readsRepositories;
-  if (uses || (options.placing && installation.profiles)) {
-    if (!installation.profiles) return installation.error;
-    const { implementer, reviewer } = installation.profiles;
-    const problem =
-      workspaceId &&
-      agentNotInstalled(q, workspaceId, "The installation's `paws.yaml`", [
-        ["the implementer", implementer.agent],
-        ["the reviewer", reviewer.agent],
-      ]);
-    if (!problem) return { profiles: installation.profiles, source: "workspace" };
-    if (uses) return problem;
-  }
   if (!options.placing || !workspaceId)
     return `Paws reads the agents from \`${REPOSITORY_CONFIG_PATH}\` once this work has a repository.`;
   return yield* standInProfilesSteps(q, itemId, workspaceId);

@@ -100,7 +100,7 @@ Then set up the rest in the dashboard:
 
 ## Choose the agents
 
-Paws takes its agents from files, not from a setting in the dashboard. For Claude as the implementer and Codex as the reviewer, both files can hold the same text:
+Paws takes its agents from each repository, not from a setting in the dashboard. Commit a file `.agents/paws.yaml` on the main branch of each repository where Paws changes code. For Claude as the implementer and Codex as the reviewer, it holds:
 
 ```yaml
 version: 1
@@ -111,10 +111,7 @@ agents:
     agent: codex
 ```
 
-1. Save it as `~/.paws/paws.yaml` on the computer that runs Paws, or as `paws.yaml` in your `PAWS_HOME`. It needs no restart.
-2. Commit it as `.agents/paws.yaml` on the main branch of each repository where Paws changes code. That file can hold [more settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml).
-
-To set a model or an effort, or to use only one agent, see [Choose the agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml). Overview lists this step until the first file is there. Work that finds no agents, or one that isn't installed, waits and says what to change.
+The file can hold [more settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml). To set a model or an effort, or to use only one agent, see [Choose the agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml). Work that finds no agents, or one that isn't installed, waits and says what to change.
 
 ## Give Paws somewhere to run
 

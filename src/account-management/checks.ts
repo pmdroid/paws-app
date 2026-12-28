@@ -37,7 +37,6 @@ export async function agentAccountChecks(options: {
   workspaceId: string;
   now: number;
   agents: readonly { id: string; label: string; provider: AgentProvider | null }[];
-  chosen: ReadonlySet<string>;
 }): Promise<AgentAccountCheck[]> {
   const { store, workspaceId, now } = options;
   const accounts = await store.run((q) => agentAccountOverviewSteps(q, workspaceId, now));
@@ -46,30 +45,23 @@ export async function agentAccountChecks(options: {
     (await store.run((q) => usageAccountsSteps(q))).map((row) => [row.id, row] as const),
   );
   const rows: AgentAccountCheck[] = [];
+  const none = !accounts.some(
+    (account) => account.enabled && options.agents.some(({ id }) => id === account.agent),
+  );
   for (const { id: agent, label, provider } of options.agents) {
     const owner = `agent-provider:${agent}`;
     const mine = accounts.filter((account) => account.agent === agent && account.enabled);
     const signedIn = mine.filter((account) => account.credential !== null);
     if (mine.length === 0)
-      rows.push(
-        options.chosen.has(agent)
-          ? {
-              name: `${agent}-accounts`,
-              label: "Accounts",
-              owner,
-              ok: false,
-              detail: `the installation's paws.yaml names ${label}, and Paws has no ${label} account`,
-              fix: `Add a ${label} account under ${ACCOUNTS_PAGE}.`,
-            }
-          : {
-              name: `${agent}-accounts`,
-              label: "Accounts",
-              owner,
-              ok: true,
-              note: true,
-              detail: `no ${label} account yet; work that names ${label} waits until one is added`,
-            },
-      );
+      rows.push({
+        name: `${agent}-accounts`,
+        label: "Accounts",
+        owner,
+        ...(none
+          ? { ok: false, fix: `Add an account under ${ACCOUNTS_PAGE}.` }
+          : { ok: true, note: true }),
+        detail: `no ${label} account yet; work that names ${label} waits until one is added`,
+      });
     else
       rows.push({
         name: `${agent}-accounts`,

@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -911,6 +912,7 @@ describe("the Linear plugin in Paws", () => {
     const followUps: { itemId: string; body: string }[] = [];
     const fake = new FakeClock(NOW + 1_000);
     const orchestrator = attachOrchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
       store: db,
       jobs: new JobLoop(db, fake),
       outbox: new OutboxDispatcher(db, fake),

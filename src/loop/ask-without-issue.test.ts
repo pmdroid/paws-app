@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "../../test/fixture-agents";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../core";
@@ -97,6 +98,7 @@ async function noIssueItem(state: "running" | "verifying" = "verifying") {
 function orchestratorFor(db: Db, extra: Partial<Parameters<typeof attachOrchestrator>[0]> = {}) {
   const clock = new FakeClock(NOW + 1_000);
   return attachOrchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     store: db,
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),

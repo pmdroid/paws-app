@@ -1,4 +1,4 @@
-import { useFixtureAgents } from "./fixture-agents";
+import { fixtureRepositoryConfig, useFixtureAgents } from "./fixture-agents";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,7 +23,7 @@ import { useMemorySettings } from "../src/config";
 import { Orchestrator, backfillRunProfiles } from "../src/loop";
 import { tempStore } from "./pglite";
 import { workspaceWithRunners, NOW } from "./runner-slot-fixture";
-import { seed } from "./pglite-fixtures";
+import { bindFixtureRepository, seed } from "./pglite-fixtures";
 import { eq } from "drizzle-orm";
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -88,6 +88,7 @@ function worker(
 ): Internals {
   const clock = new FakeClock(now);
   return new Orchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     store: db,
     pawsRoot: root,
     jobs: new JobLoop(db, clock),
@@ -103,6 +104,7 @@ test("a second worker whose paws.yaml names other agents goes on with the saved 
   useFixtureAgents(one, first);
   useFixtureAgents(two, changed);
   const queued = await insertQueuedItem(db, { id: "item-1", now: 1000 });
+  await bindFixtureRepository(db, queued.id);
   const a = worker(db, one);
   const run = await a.ensureRun((await getWorkItem(db, queued.id))!);
   await a.saveCandidate(run.id, candidate);

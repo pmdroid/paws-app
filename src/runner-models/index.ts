@@ -49,7 +49,7 @@ import {
   resolveRunnerAccountSteps,
   type RunnerPlacement,
 } from "../runner-placement";
-import { versionedModel, type AgentProfile, type AgentProfiles } from "../config";
+import { versionedModel, type AgentProfile } from "../config";
 import {
   GOOGLE_AI_PLAN_MODELS,
   RunnerHealthResultSchema,
@@ -211,7 +211,6 @@ type CatalogOptions = {
 export function createRunnerModels(
   options: CatalogOptions & {
     work: RunnerWork;
-    defaultProfiles?: () => AgentProfiles | undefined;
     catalog?: ReturnType<typeof createRunnerModelCatalog>;
   },
 ) {
@@ -249,10 +248,9 @@ export function createRunnerModels(
     const add = (id: string, profiles: ProbeProfile[]) =>
       needs.set(id, [...(needs.get(id) ?? []), ...profiles]);
     for (const vm of yield* issueVmModelTargetsSteps(q, runnerId)) {
-      const agent = vm.agent ?? options.defaultProfiles?.()?.implementer.agent;
       if (!vm.runnerId) continue;
       if (vm.profiles.length) add(vm.runnerId, vm.profiles);
-      else if (agent) add(vm.runnerId, [{ agent, model: null }]);
+      else if (vm.agent) add(vm.runnerId, [{ agent: vm.agent, model: null }]);
     }
     if (runnerId === undefined)
       for (const { payload } of yield* queuedModelWaitsSteps(q)) {
@@ -333,12 +331,7 @@ export function createRunnerModels(
     function* modelsInUse(workspaceId: string) {
       const cached = byWorkspace.get(workspaceId);
       if (cached) return cached;
-      const defaults = options.defaultProfiles?.();
-      const profiles = defaults ? [defaults.implementer, defaults.reviewer] : [];
-      const models = [
-        ...profiles,
-        ...(yield* recentAgentModelsSteps(q, workspaceId, now() - recentUsageMs)),
-      ];
+      const models = yield* recentAgentModelsSteps(q, workspaceId, now() - recentUsageMs);
       byWorkspace.set(workspaceId, models);
       return models;
     }

@@ -32,7 +32,6 @@ export function loadEnv(source: EnvSource = process.env): PawsEnv {
 }
 
 export type DeploymentDefaults = {
-  agentsFile?: string;
   ciFixAttempts: number;
   env?: EnvSource;
 };
@@ -45,12 +44,7 @@ export function loadDeploymentDefaults(source: EnvSource = process.env): Deploym
       `${ENV_SETTINGS.merge.ciFixAttempts} must be an integer from 1 to ${MAX_CI_FIX_ATTEMPTS}`,
     );
   noteIgnoredAgentVariables(source);
-  const agentsFile = optional(source, "PAWS_YAML_PATH");
-  return {
-    ...(agentsFile === null ? {} : { agentsFile }),
-    ciFixAttempts,
-    env: deploymentEnv(source),
-  };
+  return { ciFixAttempts, env: deploymentEnv(source) };
 }
 
 function readPort(value: string | undefined): number {

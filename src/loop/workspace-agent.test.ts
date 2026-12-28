@@ -1,7 +1,6 @@
-import { agentsYaml, useFixtureAgents } from "../../test/fixture-agents";
+import { agentsYaml } from "../../test/fixture-agents";
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { join } from "node:path";
 import * as records from "../db";
 import { JOB_KIND } from "../core";
 import { loadSettings, type AgentProfile, type AgentProfiles } from "../config";
@@ -13,7 +12,7 @@ import {
   type IssueVmPlacementState,
 } from "./issue-vm-placement";
 import { queueWaitingFor } from "./queue-waiting-for";
-import { itemAgentSteps, itemProfilesSteps } from "./workspace-agent";
+import { itemAgentSteps, itemProfilesSteps, repositoryAgents } from "./workspace-agent";
 import { tempStore } from "../../test/pglite";
 import { workspaceWithRunners, NOW } from "../../test/runner-slot-fixture";
 
@@ -32,7 +31,6 @@ async function installed(...agents: string[]) {
       : [];
   const store = records.postgresDb(db.orm, undefined, undefined, undefined, registry);
   const home = tempHome();
-  const settings = useFixtureAgents(home);
   return {
     store,
     home,
@@ -40,11 +38,8 @@ async function installed(...agents: string[]) {
     broken,
     queue: (id: string) => queue(id),
     profiles: (id: string, file?: RepositoryConfig, placing = false) =>
-      store.transaction((q) =>
-        itemProfilesSteps(q, id, file, { home, readsRepositories: true, placing }),
-      ),
+      store.transaction((q) => itemProfilesSteps(q, id, file, { placing })),
     async [Symbol.asyncDispose]() {
-      settings.release();
       rmSync(home, { recursive: true, force: true });
       await close();
     },
@@ -88,6 +83,11 @@ test("a paws.yaml that is missing or names no agents says what to add", async ()
     "`.agents/paws.yaml` is not committed on the branch that work starts from. Paws takes its agents",
   );
   expect(missing).toContain(example);
+  const copied = /`(\{version: 1.*\})`/.exec(missing as string)![1]!;
+  expect(repositoryAgents(parseRepositoryConfig(copied))).toMatchObject({
+    implementer: { agent: "claude" },
+    reviewer: { agent: "codex" },
+  });
 });
 
 test("an agent that isn't installed stops the work and is named, also in a preset", async () => {
@@ -118,11 +118,7 @@ test("work without a known repository gets a stand-in for placement only", async
     "Paws reads the agents from `.agents/paws.yaml` once this work has a repository.",
   );
   expect(await paws.profiles("code", undefined, true)).toMatchObject({
-    profiles: { implementer: { agent: "claude" }, reviewer: { agent: "codex" } },
-  });
-  rmSync(join(paws.home, "paws.yaml"));
-  expect(await paws.profiles("code", undefined, true)).toMatchObject({
-    profiles: { implementer: { agent: "claude", model: null } },
+    profiles: { implementer: { agent: "claude" }, reviewer: { agent: "claude" } },
   });
   paws.agents.splice(0);
   expect(await paws.profiles("code", undefined, true)).toBe("Add a coding agent under Plugins.");
@@ -187,10 +183,7 @@ test("the queue shows why an item has no agent", async () => {
         repositoryAdmissions: new Map(),
         now: () => NOW,
         admissionProfilesSteps: function* (tx, item, onBlocked) {
-          const found = yield* itemProfilesSteps(tx, item.id, file, {
-            home: paws.home,
-            readsRepositories: true,
-          });
+          const found = yield* itemProfilesSteps(tx, item.id, file);
           if (typeof found !== "string") return found.profiles;
           onBlocked?.(found);
           return undefined;
@@ -231,8 +224,6 @@ test("work without agents gets no new VM", async () => {
             item: { id: string },
           ) {
             const found = yield* itemProfilesSteps(tx, item.id, undefined, {
-              home: paws.home,
-              readsRepositories: true,
               placing: true,
             });
             return typeof found === "string" ? undefined : found.profiles;

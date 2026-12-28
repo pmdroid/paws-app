@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "../fixture-agents";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -166,6 +167,7 @@ async function executionControlsFixture(
   const run = (await beginImplementRun(db, item.id, now)).run;
   const clock = new FakeClock(now);
   const orchestrator = new Orchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     store: db,
     clock,
     jobs: new JobLoop(db, clock),

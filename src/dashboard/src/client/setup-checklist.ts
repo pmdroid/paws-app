@@ -7,7 +7,7 @@ import { routeHref } from "./route";
 type Step = {
   title: string;
   hint: string | ((setup: SetupResponse) => string);
-  example?: (setup: SetupResponse) => string | undefined;
+  example?: string;
   done: (setup: SetupResponse) => boolean;
   result: (setup: SetupResponse) => string;
   action?: { label: string; href: string };
@@ -29,18 +29,13 @@ const STANDALONE_AGENT_STEP: Step = {
   hint: "The Claude or Codex account your work runs on.",
 };
 
-const AGENTS_FILE_STEP: Step = {
-  title: "Choose your agents",
-  hint: ({ agentsFile }) =>
-    agentsFile?.example
-      ? `Create ${agentsFile.path} and name the agent that does the work and the agent that reviews it.`
-      : agentsFile?.problem
-        ? `${agentsFile.problem} Its path is ${agentsFile.path}.`
-        : "",
-  example: ({ agentsFile }) => agentsFile?.example,
-  done: ({ agentsFile }) => agentsFile?.problem === undefined,
-  result: () => "Named in paws.yaml",
-};
+const AGENTS_EXAMPLE = `version: 1
+agents:
+  implementer:
+    agent: claude
+  reviewer:
+    agent: codex
+`;
 
 const GITHUB_STEP: Step = {
   title: "Connect the GitHub App",
@@ -150,6 +145,7 @@ const STEPS: readonly Step[] = [
     ...FIRST_WORK_DONE,
     title: "Delegate your first issue in Linear",
     hint: "Assign an issue to Paws. Its repository needs a .agents/paws.yaml that names the agents. The issue appears on this page within seconds.",
+    example: AGENTS_EXAMPLE,
   },
 ];
 
@@ -173,11 +169,11 @@ const STANDALONE_STEPS: readonly Step[] = [
         : NO_ALLOWANCE,
   },
   STANDALONE_AGENT_STEP,
-  AGENTS_FILE_STEP,
   {
     ...FIRST_WORK_DONE,
     title: "Start your first work",
     hint: "Open New work on the Issues page, describe the change and pick a repository. Its .agents/paws.yaml names the agents.",
+    example: AGENTS_EXAMPLE,
     action: { label: "Start work", href: routeHref({ view: "issues", id: null }) },
   },
 ];
@@ -185,11 +181,11 @@ const STANDALONE_STEPS: readonly Step[] = [
 const LOCAL_STEPS: readonly Step[] = [
   ISSUE_VM_STEP,
   STANDALONE_AGENT_STEP,
-  AGENTS_FILE_STEP,
   {
     ...FIRST_WORK_DONE,
     title: "Start your first work",
     hint: "Open New work on the Issues page, choose a Git folder and describe the change. The folder needs a committed .agents/paws.yaml that names the agents.",
+    example: AGENTS_EXAMPLE,
     action: { label: "Start work", href: routeHref({ view: "issues", id: null }) },
   },
 ];
@@ -257,7 +253,7 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
       state: current ? "next" : "todo",
       title: step.title,
       hint: esc(typeof step.hint === "string" ? step.hint : step.hint(setup)),
-      code: step.example?.(setup) ?? "",
+      code: step.example ?? "",
       side:
         step.action && (current || index < last)
           ? `<a class="btn${current ? " primary" : ""}" href="${step.action.href}">${esc(step.action.label)}</a>`

@@ -1,4 +1,5 @@
-import { bindFixtureAccounts } from "./pglite-fixtures";
+import { fixtureRepositoryConfig } from "./fixture-agents";
+import { bindFixtureAccounts, withInstalledAgents } from "./pglite-fixtures";
 import { expect, test } from "bun:test";
 import { FakeClock, JOB_KIND } from "../src/core";
 import {
@@ -160,7 +161,8 @@ function orchestrator(
   extra: Partial<ConstructorParameters<typeof Orchestrator>[0]> & { tracker?: FakeTracker } = {},
 ) {
   return new Orchestrator({
-    store: db,
+    readRepositoryConfig: fixtureRepositoryConfig,
+    store: withInstalledAgents(db),
     admission: workspaceAdmission(db),
     jobs,
     outbox: new OutboxDispatcher(db, clock),
@@ -258,6 +260,7 @@ test("an issue-VM item whose only sign-in expired is held before any VM is creat
   const clock = new FakeClock(START);
   const requested: (boolean | undefined)[] = [];
   const paws = orchestrator(db, clock, new JobLoop(db, clock), {
+    store: withInstalledAgents(db, ["claude"]),
     issueVm: (_q, _itemId, _now, options) =>
       syncSteps(() => {
         requested.push(options?.create);

@@ -59,10 +59,7 @@ export async function prepareIssueVm(
   item: WorkItemRecord,
   issueVm: NonNullable<Options["issueVm"]>,
 ) {
-  if (
-    (state.options.readRepositoryConfig || item.brief?.issueVmIntake) &&
-    state.repositoryAdmissions.get(item.id)?.version !== item.version
-  )
+  if (state.repositoryAdmissions.get(item.id)?.version !== item.version)
     await state.readRepositoryAdmission(item);
   const now = state.now();
   const prepared = await state.store.transaction(function* (q: Q) {

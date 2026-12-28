@@ -330,8 +330,6 @@ export function githubBudgetLow(rows: readonly MetricMinuteRow[], now: number): 
   });
 }
 
-type AgentRoles = { implementer?: { agent: string } };
-
 export function agentQuotaExhausted(facts: QuotaExhaustionFacts, now: number): Alert[] {
   return facts.accounts.map((account) => {
     const waiting = [
@@ -726,7 +724,6 @@ async function setupAndQuotaAlerts(
   db: Db,
   now: number,
   quota: QuotaExhaustionFacts["accounts"],
-  implementer?: string,
   workspaceId?: string,
 ) {
   const hourAgo = now - 60 * MINUTE_MS;
@@ -737,15 +734,9 @@ async function setupAndQuotaAlerts(
     const vms = yield* issueVmSetupFactsSteps(q, id, hourAgo, stalled);
     const stops = yield* agentQuotaStopsSteps(q, id, now - 15 * MINUTE_MS, now);
     const { paysAs } = yield* workAccountPolicySteps(q, { workspaceId: id, requesterId: null });
-    const accounts = implementer
-      ? (yield* listAgentAccountsSteps(q, id)).filter(
-          (account) =>
-            account.agent === implementer &&
-            paysAs(account) &&
-            account.enabled &&
-            account.removedAt === null,
-        )
-      : [];
+    const accounts = (yield* listAgentAccountsSteps(q, id)).filter(
+      (account) => paysAs(account) && account.enabled && account.removedAt === null,
+    );
     return { vms, stops, accounts };
   });
   if (!facts) return [];
@@ -782,15 +773,16 @@ async function setupAndQuotaAlerts(
     ({ accountId, resetsAt }) =>
       (resetsAt === null || resetsAt > now) && facts.accounts.some(({ id }) => id === accountId),
   );
-  const blocked =
-    paused.length > 0 && paused.length === facts.accounts.length ? paused[0]!.agent : null;
   const groups = Map.groupBy(facts.stops, (stop) => stop.agent);
-  if (blocked && !groups.has(blocked)) groups.set(blocked, []);
+  for (const { agent } of paused) if (!groups.has(agent)) groups.set(agent, []);
   for (const [agent, stops] of groups) {
-    if (!agent || (agent !== blocked && stops.length < 2)) continue;
-    const critical = agent === blocked;
-    const name = (critical ? paused : stops)[0]?.agentLabel ?? agent;
-    const accounts = (critical ? paused : stops).map(
+    const out = paused.filter((account) => account.agent === agent);
+    const critical =
+      out.length > 0 &&
+      out.length === facts.accounts.filter((account) => account.agent === agent).length;
+    if (!agent || (!critical && stops.length < 2)) continue;
+    const name = (critical ? out : stops)[0]?.agentLabel ?? agent;
+    const accounts = (critical ? out : stops).map(
       ({ label, resetsAt }) =>
         `${label ?? "Unknown account"}${resetsAt === null ? "" : ` resets ${utcWhen(resetsAt)}`}`,
     );
@@ -798,11 +790,11 @@ async function setupAndQuotaAlerts(
       id: `agent_quota_stops:${agent}`,
       severity: critical ? "critical" : "warning",
       title: critical
-        ? `All ${name} implementer accounts are paused by quota`
+        ? `All ${name} accounts are paused by quota`
         : `${name} stopped repeatedly at its usage limit`,
       detail: [...new Set(accounts)].join(", "),
       since: critical
-        ? Math.min(...paused.map((account) => account.since))
+        ? Math.min(...out.map((account) => account.since))
         : (stops.at(-1)!.at ?? now),
       count: stops.length,
     });
@@ -814,7 +806,6 @@ export async function readAlerts(
   db: Db,
   now = Date.now(),
   deployLag?: DeployLagCheck,
-  agents?: AgentRoles,
   workspaceId?: string,
 ): Promise<Alert[]> {
   const from = Math.floor((now - RUNNER_4XX_WINDOW_MS) / MINUTE_MS) * MINUTE_MS;
@@ -882,13 +873,7 @@ export async function readAlerts(
     }),
   );
   const running = await db.run((q) => runningAlertFactsSteps(q, now));
-  const setup = await setupAndQuotaAlerts(
-    db,
-    now,
-    quota.accounts,
-    agents?.implementer?.agent,
-    workspaceId,
-  );
+  const setup = await setupAndQuotaAlerts(db, now, quota.accounts, workspaceId);
   const questions = await db.run((q) =>
     questionAlertFactsSteps(q, now - QUESTION_BURST_WINDOW_MS, now, QUESTION_INFRA_REASONS),
   );

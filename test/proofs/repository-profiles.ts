@@ -29,7 +29,6 @@ export default {
   covers: ["src/repository-config/**", "src/runner-models/index.ts", "src/loop/orchestrator.ts"],
   summary:
     "The agents of a trusted paws.yaml survive a retry, and the next issue takes those of the updated file.",
-  agents: { implementer: { agent: "opencode", model: null } },
   itemRunners: (_q, _id, profile) =>
     syncSteps(() => ({
       repository: ACME.repository,
@@ -83,11 +82,6 @@ export default {
         Bun.deepEquals(second?.sources, fromRepository) &&
         second?.mainCommit === updated,
       { reads, second },
-    );
-    proof.expect(
-      "the installation's own agents are never used for work in a repository",
-      proof.launches.every(({ profile }) => profile?.agent !== "opencode"),
-      proof.launches.map(({ profile }) => profile),
     );
   },
 } satisfies Proof;

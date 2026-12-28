@@ -1,6 +1,6 @@
 import { createEvidenceStore } from "../../src/evidence";
 import { createExecutionControls, type ExecutionControlCore } from "../../src/execution-controls";
-import { useFixtureAgents } from "../fixture-agents";
+import { fixtureRepositoryConfig, useFixtureAgents } from "../fixture-agents";
 import {
   createCloseoutGate,
   type CloseoutGate,
@@ -651,7 +651,7 @@ export type Proof = {
   ownerHasRunner?: OrchestratorOptions["ownerHasRunner"];
   runnerSetup?: (
     db: Db,
-  ) => Pick<OrchestratorOptions, "runnerSetupNeed" | "eligibleRunner" | "issueVm">;
+  ) => Pick<OrchestratorOptions, "runnerSetupNeed" | "eligibleRunner" | "issueVm" | "itemRunners">;
   gitFault?: (args: string[], itemState: string | null) => string | null;
   agent(input: LaunchInput): FakeStep[];
   agentOptions?(input: LaunchInput): Partial<FakeScript>;
@@ -792,7 +792,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       modelCatalogs: proof.modelCatalogs,
       remoteExecution: proof.remoteExecution?.(db),
       ...(proof.remoteFollowUp ? { remoteFollowUp: proof.remoteFollowUp } : {}),
-      readRepositoryConfig: proof.readRepositoryConfig,
+      readRepositoryConfig: proof.readRepositoryConfig ?? fixtureRepositoryConfig,
       repositoryProfile: proof.repositoryProfile,
       itemRunners: proof.itemRunners,
       ownerHasRunner: proof.ownerHasRunner,

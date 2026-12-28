@@ -1,4 +1,3 @@
-import { readInstallationAgents } from "../config";
 import {
   RequiredAccountsChange,
   requiredAccountsViewSteps,
@@ -15,14 +14,13 @@ export async function handleRequiredAccountsRequest(
   request: Request,
   options: {
     store: Db;
-    home: string;
     installed?: () => readonly string[];
     csrfToken: string;
     principal: { workspaceId: string; userId: string; role: string };
     trustedOrigin?: string;
   },
 ) {
-  const { store, home, principal } = options;
+  const { store, principal } = options;
   const denied = () => json({ error: "Workspace administration is required." }, 403);
   if (!isWorkspaceAdmin(principal.role) || !localRequest(request, options.trustedOrigin))
     return denied();
@@ -33,10 +31,7 @@ export async function handleRequiredAccountsRequest(
     if (!parsed.success) return json({ error: "Invalid account requirements." }, 400);
     change = parsed.data.requirements;
   } else if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
-  const { profiles } = readInstallationAgents(home);
-  const suggested = profiles
-    ? [...new Set([profiles.implementer.agent, profiles.reviewer.agent])]
-    : SUPPORTED_AGENTS.filter((agent) => options.installed?.().includes(agent));
+  const suggested = SUPPORTED_AGENTS.filter((agent) => options.installed?.().includes(agent));
   const view = await store.transaction((q) =>
     requiredAccountsViewSteps(q, principal, suggested, change),
   );

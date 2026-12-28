@@ -232,7 +232,7 @@ test("work and accounts of an agent without its package wait, and go on once it 
   const review = { ...codex, model: "review-model" };
   const file = parseRepositoryConfig(agentsYaml({ implementer: codex, reviewer: review }));
   const agents = ({ paws }: typeof first) =>
-    paws.store.run((q) => itemProfilesSteps(q, itemId, file, { home, readsRepositories: true }));
+    paws.store.run((q) => itemProfilesSteps(q, itemId, file));
   const accounts = ({ paws }: typeof first) =>
     paws.store.run((q) =>
       q.all(

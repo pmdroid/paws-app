@@ -44,11 +44,22 @@ async function newRunner() {
     store: db,
     work,
     now: () => now,
-    defaultProfiles: () => ({
-      implementer: { agent: "claude", model: "opus" },
-      reviewer: { agent: "codex", model: "gpt-6.2-sol" },
-    }),
   });
+  await seed(db, (q) =>
+    q.orm.insert(q.t.runnerExecutionUsage).values(
+      [OPUS, SOL].map(({ agent, model }) => ({
+        commandId: workspaceId(),
+        runnerId,
+        ownerUserId: userId,
+        agent,
+        model,
+        role: "implementer" as const,
+        purpose: "work" as const,
+        startedAt: NOW - 1,
+        endedAt: NOW,
+      })),
+    ),
+  );
   return {
     async waits(itemId: string, probeProfiles?: ProbeProfile[], createdAt = NOW) {
       await queue(itemId);

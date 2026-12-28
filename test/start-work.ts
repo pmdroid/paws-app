@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { asc, eq } from "drizzle-orm";
 import type { RepositoryBinding } from "../src/core";
 import {
@@ -186,10 +187,15 @@ export type TestWorkOrchestrator = ReturnType<typeof attachOrchestrator> & {
 };
 
 export function attachTestWork(
-  options: OrchestratorOptions & { issues?: readonly TestIssue[] },
+  options: Omit<OrchestratorOptions, "readRepositoryConfig"> &
+    Partial<Pick<OrchestratorOptions, "readRepositoryConfig">> & { issues?: readonly TestIssue[] },
 ): TestWorkOrchestrator {
   const { issues = [], ...attached } = options;
-  const orchestrator = attachOrchestrator({ intakeHelper: async () => null, ...attached });
+  const orchestrator = attachOrchestrator({
+    intakeHelper: async () => null,
+    readRepositoryConfig: fixtureRepositoryConfig,
+    ...attached,
+  });
   return Object.assign(orchestrator, {
     async startIssue(id?: string) {
       const issue =

@@ -1,4 +1,5 @@
-import { agentsYaml, PINNED_AGENTS, writeInstallationAgents } from "../fixture-agents";
+import { agentsYaml, PINNED_AGENTS } from "../fixture-agents";
+import { parseRepositoryConfig } from "../../src/repository-config";
 import { readUpstreamFrom } from "./upstream-reads";
 import { acceptedBundles, directGitRelay, publishingTo } from "../run-bundle-fake";
 import { bindFixtureAccounts } from "../pglite-fixtures";
@@ -117,7 +118,6 @@ const head = await git(["-C", source, "rev-parse", "HEAD"]);
 await git(["-C", source, "bundle", "create", join(root, "candidate.bundle"), "HEAD", `^${base}`]);
 mkdirSync(home, { recursive: true });
 await migratedHome(home);
-writeInstallationAgents(home, PINNED_AGENTS);
 
 const github = createFakeGitHub();
 const signing = generateKeyPairSync("ed25519");
@@ -160,6 +160,7 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
     },
   });
   orchestrator = attach({
+    readRepositoryConfig: async () => parseRepositoryConfig(agentsYaml(PINNED_AGENTS)),
     store: store,
     jobs,
     outbox,
