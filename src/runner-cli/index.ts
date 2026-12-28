@@ -37,6 +37,7 @@ export { hostSlots, runnerConcurrency, type HostResources } from "./slots";
 export { runnerSleepLeftovers } from "./sleep-check";
 
 const PRIVATE_UMASK = 0o077;
+const VM_HOST_MARKER = "/etc/paws-runner/vm-host";
 
 const configuration = z.strictObject({
   controlPlaneUrl: z.string().max(2048),
@@ -323,6 +324,8 @@ export async function runRunnerCli(
       throw new RunnerCliFailure("identity", "Runner service identity is invalid.");
     const config = loadConfig(args[1]!, ids.runnerUid);
     const issueVm = existsSync(ISSUE_VM_MARKER);
+    // Why: The package gives a VM host no linger and no user namespaces, because it runs no helper turns.
+    const vmHost = existsSync(VM_HOST_MARKER);
     const accountHomes = join("/var/lib/paws-agent", RUNNER_ACCOUNT_HOMES);
     const sampleHost = createRunnerHostSampler({ workRoot: "/var/lib/paws-runner" });
     let healthFailure: string | null | undefined;
@@ -336,7 +339,9 @@ export async function runRunnerCli(
       sampleFilesystems: () =>
         sampleRunnerFilesystems([RUNNER_WORK_ROOT, "/tmp", "/dev/shm", "/var/lib/paws-agent"]),
       sampleHost: () => {
-        const sandbox = helperSandboxFailure({ name: "paws-runner", uid: ids.runnerUid });
+        const sandbox = vmHost
+          ? null
+          : helperSandboxFailure({ name: "paws-runner", uid: ids.runnerUid });
         return { ...sampleHost(), healthFailure: heartbeatHealthFailure(sandbox, healthFailure) };
       },
       accountBindings: () => runnerAccountBindings("/var/lib/paws-agent"),

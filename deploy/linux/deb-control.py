@@ -200,6 +200,8 @@ def configure():
         return
     docker = installer.docker_access_choice()
     applying = installer.applying_configure()
+    # Why: A VM host runs no agents, so it gets no Docker for them, no linger, no user namespaces and no agent installer.
+    agents = installer.machine_role() == installer.release.ISSUE_VM
     try:
         bind_node_exporter()
     except (OSError, ValueError) as error:
@@ -221,18 +223,21 @@ def configure():
         if installed.get("pending"):
             print(json.dumps(installed))
             return
-        # Why: Before the runner starts again, so it comes back without a docker group membership Paws removed.
-        installed["docker"] = installer.configure_docker_access(docker)
-        installed["linger"] = installer.configure_runner_linger()
-        configure_user_namespaces()
-    try:
-        installer.release.command(["/usr/bin/systemctl", "enable", "--now", "--", "paws-runner-packages.path"])
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f"Warning: Could not enable paws-runner-packages.path: {error}", file=sys.stderr)
+        if agents:
+            # Why: Before the runner starts again, so it comes back without a docker group membership Paws removed.
+            installed["docker"] = installer.configure_docker_access(docker)
+            installed["linger"] = installer.configure_runner_linger()
+            configure_user_namespaces()
+    if agents:
+        try:
+            installer.release.command(["/usr/bin/systemctl", "enable", "--now", "--", "paws-runner-packages.path"])
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"Warning: Could not enable paws-runner-packages.path: {error}", file=sys.stderr)
     restore()
     installer.clear_pending_configure(applying)
     journal.end("stop-to-start")
-    installer.release.command(["/usr/bin/systemctl", "enable", "--now", "--", "paws-runner-agents.path"])
+    if agents:
+        installer.release.command(["/usr/bin/systemctl", "enable", "--now", "--", "paws-runner-agents.path"])
     try:
         with journal.phase("prune"):
             installed["pruned"] = installer.prune()
