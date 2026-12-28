@@ -17,12 +17,9 @@ import {
   liveHostIssueVmsSteps,
   liveIssueVmItemsSteps,
   fixWorkPayerSteps,
-  reusableIssueVmSteps,
-  reuseIssueVmSteps,
   runnerStandingSteps,
   runnerOccupancySteps,
   undeletedFailedIssueVmsSteps,
-  workPayerSteps,
   workspaceVmHostsSteps,
   type Db,
   type IssueVm,
@@ -52,7 +49,6 @@ import {
   heldIssueVmProvidersSteps,
   issueVmAdmissionSteps,
   issueVmAllowanceSteps,
-  issueVmWakeAdmissionSteps,
   type IssueVmAdmission,
 } from "./admission";
 import {
@@ -65,7 +61,8 @@ import {
 import { issueVmAgentSteps } from "./agent-ready";
 import { createHostIssueVmDriver } from "./host";
 import { createCloudIssueVmDrivers, type CloudIssueVmDriverOptions } from "./cloud";
-import { createIssueVmDeleter, issueVmIdleCutoffSteps } from "./delete";
+import { createIssueVmDeleter } from "./delete";
+import { createIssueVmOvertime } from "./overtime";
 import { createIssueVmReplacer } from "./replace";
 
 export const ISSUE_VM_SWEEP_JOB = "issue-vm.sweep";
@@ -419,38 +416,8 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
     }
   }
   if (chosen === null) return yield* noIssueVmSteps(q, given);
-  if (!hasLiveIssueVm(latest) && chosen.provider !== undefined) {
-    const request = { workspaceId, memberUserId, itemId, provider: chosen.provider, spec, now };
-    const paidBy = write
-      ? yield* fixWorkPayerSteps(q, workspaceId, itemId)
-      : yield* workPayerSteps(q, workspaceId, itemId);
-    const candidate =
-      (q.vmProviders ?? []).find((p) => p.id === chosen.provider)?.reuseSleeping === false
-        ? null
-        : yield* reusableIssueVmSteps(q, {
-            ...request,
-            asleepAfter: yield* issueVmIdleCutoffSteps(q, now),
-            claim: write,
-            paidBy,
-          });
-    const { probeAgent, probeProfiles } = input;
-    if (candidate) {
-      const admission = yield* issueVmWakeAdmissionSteps(q, {
-        ...request,
-        provisionedSize: candidate.provisionedSize,
-        at: now,
-      });
-      if (!admission.ok) return { wait: refusalLine(admission) };
-      if (!write) return { prepare: true };
-      if (yield* reuseIssueVmSteps(q, { ...request, probeAgent, probeProfiles }, candidate)) {
-        afterCommit(q, () =>
-          journal(`issue_vm_reused vm=${candidate.id} from=${candidate.itemId} item=${itemId}`),
-        );
-        yield* requestIssueVmAwakeSteps(q, request);
-        return { wait: "Waiting for its issue VM to wake" };
-      }
-    }
-  }
+  if (write && !hasLiveIssueVm(latest) && chosen.provider !== undefined)
+    yield* fixWorkPayerSteps(q, workspaceId, itemId);
   if ("wait" in chosen) return { wait: chosen.wait };
   const { provider, hostRunnerId } = chosen;
   if (input.create === false) {
@@ -543,7 +510,7 @@ function* followIssueVmItemsSteps(
         )
           continue;
       }
-      if (yield* requestIssueVmAsleepSteps(q, { itemId: vm.itemId }))
+      if (yield* requestIssueVmAsleepSteps(q, { itemId: vm.itemId, now }))
         journal(`issue_vm_sleep_requested vm=${vm.id} item=${vm.itemId} state=${itemState}`);
     } else if (itemState !== "queued" && vm.want === "asleep")
       yield* requestIssueVmAwakeSteps(q, { ...vm, now });
@@ -591,6 +558,7 @@ export function createIssueVmSweep(
   const lifecycle = createIssueVmLifecycle(store, options);
   const replacer = createIssueVmReplacer(store, options);
   const deleter = createIssueVmDeleter(store, options);
+  const overtime = createIssueVmOvertime(store, options);
   let stopping: Promise<void> | undefined;
   const sweep = async () => {
     if (stopping) return;
@@ -598,6 +566,8 @@ export function createIssueVmSweep(
     await store.transaction((q) =>
       followIssueVmItemsSteps(q, now(), options.onPhase, options.canPlace),
     );
+    if (stopping) return;
+    await overtime.sweep();
     if (stopping) return;
     await Promise.all([lifecycle.sweep(), deleter.sweep()]);
     if (stopping) return;

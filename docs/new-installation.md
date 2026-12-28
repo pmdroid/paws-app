@@ -136,7 +136,7 @@ Once cloud VMs have cost $50 in a month, Paws starts no new ones for work. The t
 
 1. **Integrations:** in **Workspace › Integrations**, no check under **Prerequisites** is missing. The one for GitHub webhooks passes after the first delivery. Push a commit to a chosen repository to cause one.
 2. **A change:** select **New work**, choose a repository and start a small code change. A VM appears in **Workspace › Issue VMs**, and Paws opens a pull request for the change.
-3. **The VMs:** after the work is finished, its VM sleeps for an hour. Then it is gone from **Issue VMs in use** and from your provider's account.
+3. **The VMs:** after the work is finished, its VM goes to sleep and is deleted a few seconds later. Then it is gone from **Issue VMs in use** and from your provider's account.
 
 ## Add Linear later
 

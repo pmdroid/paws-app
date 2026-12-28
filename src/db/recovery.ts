@@ -625,7 +625,11 @@ export async function requeueOrphanedWork(store: Db, now: number): Promise<strin
  * their own runner failures; delivered results remain available for import. The item follows its
  * existing lease-expiry transition atomically with the run and slot cleanup.
  */
-export function* closeExpiredRunnerLeasesSteps(q: Q, now: number): Steps<RecoveryResult> {
+export function* closeExpiredRunnerLeasesSteps(
+  q: Q,
+  now: number,
+  runId?: string,
+): Steps<RecoveryResult> {
   const { runnerWork, runnerWorkGrant } = q.t;
   const cutoff = runnerLeaseCutoff(now);
   const rows = yield* q.all(
@@ -636,7 +640,7 @@ export function* closeExpiredRunnerLeasesSteps(q: Q, now: number): Steps<Recover
       })
       .from(sql`runner_work w JOIN run r ON r.id = w.run_id`)
       .where(
-        sql`w.ended_at IS NULL AND w.lease_until <= ${cutoff}
+        sql`w.ended_at IS NULL AND w.lease_until <= ${cutoff}${runId === undefined ? sql`` : sql` AND w.run_id = ${runId}`}
            AND NOT EXISTS (SELECT 1 FROM job j WHERE ${jobPayloadText(q, "j", "itemId")}=r.item_id
              AND j.status='running' AND (j.locked_until IS NULL OR j.locked_until> ${now}))
            AND r.status IN ('active', 'provisioning')

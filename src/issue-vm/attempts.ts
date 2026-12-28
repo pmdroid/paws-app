@@ -16,7 +16,6 @@ export type IssueVmAttempt = {
   packagesAt: number | null;
   runnerInstallAt: number | null;
   runnerOnlineAt: number | null;
-  reusedAt: number | null;
   endedAt: number | null;
   failure: string | null;
 };
@@ -38,7 +37,6 @@ export function* itemIssueVmAttemptsSteps(q: Q, itemId: string): Steps<IssueVmAt
     packagesAt: row.packagesAt,
     runnerInstallAt: row.tokenMintedAt,
     runnerOnlineAt: row.runnerEnrolledAt,
-    reusedAt: row.reusedAt,
     endedAt:
       row.state === "failed"
         ? row.stateAt

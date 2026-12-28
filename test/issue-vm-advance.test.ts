@@ -144,7 +144,7 @@ describePglite((connect) => {
     await waitFor(settled(w.db, "item-a", "awake"));
     await waitFor(settled(w.db, "item-b", "awake"));
     for (const itemId of ["item-a", "item-b"])
-      await w.db.transaction((q) => requestIssueVmAsleepSteps(q, { itemId }));
+      await w.db.transaction((q) => requestIssueVmAsleepSteps(q, { itemId, now: w.clock.now() }));
     await createIssueVmSweep(w.db, { drivers: { host: w.driver }, now: () => w.clock.now() })();
     expect(await vmOf(w.db, "item-a")).toMatchObject({ state: "asleep", operation: null });
     expect(await vmOf(w.db, "item-b")).toMatchObject({ state: "asleep", operation: null });

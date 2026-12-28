@@ -722,7 +722,7 @@ test("a refused sleep reaches Paws, which fails the host VM's sleep with the rea
     }),
   );
   await vm(db, A, "awake");
-  await db.run((q) => setIssueVmWantSteps(q, { id: A, want: "asleep" }));
+  await db.run((q) => setIssueVmWantSteps(q, { id: A, want: "asleep", now: 100 }));
   let clock = 100;
   const bodies: unknown[] = [];
   const daemon = {

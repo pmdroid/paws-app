@@ -22,7 +22,7 @@ const MAX_FAILURE = 500;
 
 type IssueVmDeleter = { claim(): Promise<string[]>; sweep(): Promise<void> };
 
-export function* issueVmIdleCutoffSteps(q: Q, at: number) {
+function* issueVmIdleCutoffSteps(q: Q, at: number) {
   const sections = yield* readSettingSectionsSteps(q, ["issue_vm"]);
   const { deleteAfterHours } = issueVmSettings(configFromSections(sections).issueVm);
   return at - deleteAfterHours * HOUR;

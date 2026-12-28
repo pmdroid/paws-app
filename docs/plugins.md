@@ -134,6 +134,8 @@ Start Paws with [`PAWS_PLUGINS=off`](configuration.md#environment-variables). No
 3. Run `paws plugin check <folder>` to check the result the way Paws does, and [install it from a file](#install-a-plugin-from-a-file) to try it.
 4. Publish the `dist` folder to npm with `npm publish ./dist --access public`. Paws installs public packages only.
 
+In a VM plugin, `vm.reuseSleeping` says what happens to an issue's VM while the issue waits. With `true` the VM sleeps and wakes for the next turn of the same issue. With `false` Paws deletes it, and the next turn gets a new one. A VM never works for another issue.
+
 ## Give a run test credentials
 
 Install the 1Password plugin and the 1Password CLI (`op`) on the machine that runs Paws. Give a service account read access to a dedicated test vault. In **Workspace › Plugins › 1password**, add a vault by its exact name and list the repositories allowed to read it. Save the service account token in the credential field and test the connection.

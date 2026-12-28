@@ -24,7 +24,6 @@ function vm(overrides: Partial<StartupVmRow>): StartupVmRow {
     packagesAt: null,
     tokenMintedAt: null,
     enrolledAt: null,
-    reusedAt: null,
     awakeAt: [],
     ...overrides,
   };
@@ -91,7 +90,6 @@ describe("reconstructStartup", () => {
       packages: 35 * S,
       runnerInstall: 40 * S,
       connection: 10 * S,
-      wake: null,
       dispatchQueue: 10 * S,
       placement: 10 * S,
       agentStart: 20 * S,
@@ -102,18 +100,15 @@ describe("reconstructStartup", () => {
     expect(sample.dispatchRetries).toBe(0);
   });
 
-  test("a reused VM records its wake and leaves the create phases missing", () => {
+  test("an old record of a VM that was made for an earlier issue still opens", () => {
     const sample = reconstructStartup(
       record({
-        vms: [vm({ createdAt: at(-9000), reusedAt: at(4), awakeAt: [at(-9000), at(47)] })],
+        vms: [vm({ createdAt: at(-9000), awakeAt: [at(-9000), at(47)] })],
         events: [{ at: at(50), event: "dispatched" }],
         runs: [{ createdAt: at(50), commandAt: at(52), firstEventAt: at(60) }],
       }),
     );
-    expect(sample.route).toBe("reused_vm/exe-dev");
-    expect(sample.phasesMs.wake).toBe(43 * S);
-    expect(sample.phasesMs.create).toBeNull();
-    expect(sample.phasesMs.runnerInstall).toBeNull();
+    expect(sample.route).toBe("cold_vm/exe-dev");
     expect(sumOfPhases(sample.phasesMs)).toBe(60 * S);
   });
 

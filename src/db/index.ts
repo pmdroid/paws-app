@@ -175,6 +175,7 @@ export * from "./runner-health";
 export * from "./agent-models";
 export * from "./leftover-machines";
 export * from "./issue-vms";
+export * from "./issue-vm-overtime";
 export * from "./vm-provider";
 export * from "./vm-allocations";
 export * from "./issue-vm-oversize";

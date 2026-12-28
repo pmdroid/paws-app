@@ -19,7 +19,6 @@ export type IssueVmStepId =
   | "packages"
   | "runner_install"
   | "runner_online"
-  | "reused"
   | "waking"
   | "agent";
 
@@ -89,7 +88,6 @@ const DONE: Record<IssueVmStepId, string> = {
   packages: "Package install started",
   runner_install: "Runner install started",
   runner_online: "Runner online",
-  reused: "Reused a VM from an earlier issue",
   waking: "VM woke",
   agent: "Agent started",
 };
@@ -154,24 +152,16 @@ function attemptSteps(
   run: Pick<StatusRun, "startedAt"> | undefined,
   generatedAt: string,
 ): IssueVmStep[] {
-  const reused = attempt.reusedAt !== null;
   const agentAt = agentStartedOn(attempt, run);
-  const recorded: [IssueVmStepId, string | null][] = reused
-    ? [
-        ["reused", attempt.reusedAt],
-        ["waking", null],
-        ["runner_online", null],
-        ["agent", agentAt],
-      ]
-    : [
-        ["requested", attempt.requestedAt],
-        ["created", attempt.createdAt],
-        ["packages", attempt.packagesAt],
-        ["runner_install", attempt.runnerInstallAt],
-        ["runner_online", attempt.runnerOnlineAt],
-        ["agent", agentAt],
-        ["waking", null],
-      ];
+  const recorded: [IssueVmStepId, string | null][] = [
+    ["requested", attempt.requestedAt],
+    ["created", attempt.createdAt],
+    ["packages", attempt.packagesAt],
+    ["runner_install", attempt.runnerInstallAt],
+    ["runner_online", attempt.runnerOnlineAt],
+    ["agent", agentAt],
+    ["waking", null],
+  ];
   const live = current !== undefined && attempt.endedAt === null;
   const phase = live ? current.phase : undefined;
   const agentDone =
@@ -179,7 +169,7 @@ function attemptSteps(
     (phase === "ready" && AGENT_STATES.includes(item.state)) ||
     phase === "asleep" ||
     phase === "sleeping" ||
-    (phase === "waking" && !reused);
+    phase === "waking";
   let active = phase ? ACTIVE_STEP[phase] : undefined;
   if (active === "agent" && agentDone) active = undefined;
   const activeIndex = active ? recorded.findIndex(([id]) => id === active) : -1;
@@ -395,8 +385,7 @@ export type IssueVmPhaseStatus =
   | "waiting"
   | "pending"
   | "failed"
-  | "skipped"
-  | "reused";
+  | "skipped";
 
 const PHASE_STATUS: Record<IssueVmPhaseStatus, string> = {
   done: "Done",
@@ -405,7 +394,6 @@ const PHASE_STATUS: Record<IssueVmPhaseStatus, string> = {
   pending: "Pending",
   failed: "Failed",
   skipped: "Skipped",
-  reused: "Reused",
 };
 
 const WAITING_PHASES: readonly number[] = [0, 5, 6];
@@ -492,8 +480,6 @@ function phaseStarts(
   waitStart: string | null,
 ): (string | null)[] {
   if (!attempt) return [waitStart, null, null, null, null, null, null, null];
-  if (attempt.reusedAt !== null)
-    return [waitStart, null, null, null, null, attempt.reusedAt, null, null];
   return [
     waitStart,
     attempt.requestedAt,
@@ -513,7 +499,6 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
   const waiting = issueVm?.phase === "waiting";
   const latest = waiting ? undefined : attempts.at(-1);
   const failed = latest?.state === "failed";
-  const reused = (latest?.reusedAt ?? null) !== null;
   const starts = phaseStarts(latest, null);
   const recorded = starts.findLastIndex((start) => start !== null);
   const index = waiting
@@ -538,11 +523,9 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
   const rows: IssueVmPhaseRow[] = ISSUE_VM_PHASES.map(([id, name], i) => {
     const status: IssueVmPhaseStatus =
       i < index
-        ? reused && i >= 1 && i <= 4
-          ? "reused"
-          : i === 3 && starts[3] === null
-            ? "skipped"
-            : "done"
+        ? i === 3 && starts[3] === null
+          ? "skipped"
+          : "done"
         : i > index
           ? "pending"
           : failed
@@ -557,7 +540,7 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
       id,
       name,
       status,
-      ms: status === "skipped" || status === "reused" ? null : ms(from ?? null, to),
+      ms: status === "skipped" ? null : ms(from ?? null, to),
     };
   });
   const provider = latest ? issueVmProviderLabel(latest) : "";
@@ -571,7 +554,7 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
     "Allocating the server",
     "Installing repository packages",
     "Setting up the runner",
-    reused ? "Waking the issue VM" : "Connecting to Paws",
+    "Connecting to Paws",
     "Waiting for the scheduler",
     "Starting the agent",
   ];
@@ -592,9 +575,7 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
     latest?.packagesAt
       ? "The repository packages are installed. Paws is setting up the runner on this VM."
       : "The server is running. Paws is setting up the runner on this VM.",
-    reused
-      ? "Paws is waking a VM from an earlier issue. The agent starts once its runner connects."
-      : "The runner is installed. Paws is waiting for its first connection before starting the agent.",
+    "The runner is installed. Paws is waiting for its first connection before starting the agent.",
     `The runner is connected. The scheduler will start the agent automatically.${
       issueVm?.phase === "online" && issueVm.detail ? ` ${sentence(issueVm.detail)}` : ""
     }`,
@@ -616,7 +597,6 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
           label: index === 5 ? "Connection log" : "Setup log",
           lines: [
             [latest.requestedAt, "VM requested"],
-            [latest.reusedAt, "Reused a VM from an earlier issue"],
             [latest.createdAt, "VM created"],
             [latest.packagesAt, "Package install started"],
             [latest.runnerInstallAt, "Runner install started"],
@@ -687,7 +667,6 @@ const ROW_GLYPH: Record<IssueVmPhaseStatus, ItemState> = {
   pending: "queued",
   failed: "needs_human",
   skipped: "queued",
-  reused: "merged",
 };
 
 function phaseRow(row: IssueVmPhaseRow): string {

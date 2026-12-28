@@ -130,7 +130,7 @@ async function world(agent: string = AGENT) {
   };
   const sleep = async () => {
     const { id } = await vm();
-    await db.transaction((q) => setIssueVmWantSteps(q, { id, want: "asleep" }));
+    await db.transaction((q) => setIssueVmWantSteps(q, { id, want: "asleep", now: clock.t }));
   };
   const replace = () =>
     createIssueVmReplacer(db, { drivers: { host: driver }, now: () => clock.t }).sweep();
