@@ -109,7 +109,6 @@ import {
   listDependencyBlockerItemsSteps,
   managedRelationsSteps,
   openQuestionKindsSteps,
-  resolveDashboardAliasSteps,
   runnerCapacityWait,
   sessionRepositoriesAllowedSteps,
   type Db,
@@ -205,7 +204,6 @@ import {
   type StatusWorkRelations,
   type VerdictDecision,
 } from "../contract";
-import type { AliasKind } from "../aliases";
 
 export const WORK_ITEM_STATES = [
   "planning",
@@ -276,7 +274,6 @@ export function createLiveStatusProvider(
   mergeQueue(): Promise<MergeQueueResponse>;
   questions(): Promise<QuestionListResponse>;
   question(id: string): Promise<QuestionDetailResponse | null>;
-  alias(kind: AliasKind, id: string): Promise<string | null>;
   evidence(): Promise<EvidenceListResponse>;
   evidenceMetadata(id: string): Promise<EvidenceMetadataResponse | null>;
 } {
@@ -309,9 +306,6 @@ export function createLiveStatusProvider(
     async issue(id) {
       const detail = await readItemDetail(store, id, options);
       return detail === null ? null : toIssueDetail(detail);
-    },
-    alias(kind, id) {
-      return store.run((q) => resolveDashboardAliasSteps(q, kind, id, options.sessionIds));
     },
     checkLog(request) {
       return readCheckLog(store, request, options);

@@ -1,4 +1,4 @@
-export type Surface = "spa" | "settings" | "html" | "legacy" | "http";
+export type Surface = "spa" | "settings" | "html" | "http";
 
 export type Disposition = "canonical" | "alias" | "preserved" | "delegated" | "removed";
 

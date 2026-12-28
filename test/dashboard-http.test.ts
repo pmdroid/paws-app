@@ -26,9 +26,6 @@ const DETAILS = (item: string) => [
   `/api/issues/${item}`,
   `/api/questions/q-${item}`,
   `/api/evidence/${f.evidence[item]}/metadata`,
-  `/api/aliases/runs/${f.runs[item]}`,
-  `/api/aliases/sessions/session-${item === "PAS-1" ? "mine" : "other"}`,
-  `/api/aliases/verdicts/${item}`,
 ];
 
 const MINE = ["PAS-1", "PAS-3"];
@@ -57,9 +54,6 @@ test("lists and details show only the member's sessions; a hidden item is an unk
     "/api/issues/PAS-404",
     "/api/questions/q-404",
     "/api/evidence/01JEV1DENCE0000000000000AB/metadata",
-    "/api/aliases/runs/run-404",
-    "/api/aliases/sessions/session-404",
-    "/api/aliases/verdicts/PAS-404",
   ];
   const hidden = DETAILS("PAS-2");
   for (const [index, path] of hidden.entries()) {
