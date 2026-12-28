@@ -227,5 +227,7 @@ test("an answer that breaks off doesn't look complete", async () => {
     return { state: "ready", value: new Response(body) };
   });
   const { socketPath } = await open();
-  await expect(ask(socketPath, "/repos/acme/widgets/actions/jobs/1/logs")).rejects.toThrow();
+  // Why: The cut can come before the first bytes left Paws. Then the socket still answers, with a refusal.
+  const said = await ask(socketPath, "/repos/acme/widgets/actions/jobs/1/logs").catch(() => null);
+  expect(said?.status ?? 503).toBe(503);
 });

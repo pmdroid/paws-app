@@ -14,7 +14,6 @@ import {
 } from "../../src/db";
 import { createRunnerControl } from "../../src/runner-control";
 import {
-  runnerReleaseAtLeast,
   checkRunnerCommand,
   RunnerResultSchema,
   type RunnerCommand,
