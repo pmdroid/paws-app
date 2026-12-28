@@ -1541,6 +1541,20 @@
       "when": 1798350592414,
       "tag": "0219_agent_account_route",
       "breakpoints": true
+    },
+    {
+      "idx": 220,
+      "version": "7",
+      "when": 1798416124080,
+      "tag": "0220_drop_price_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 221,
+      "version": "7",
+      "when": 1798416129798,
+      "tag": "0221_models_dev_price",
+      "breakpoints": true
     }
   ]
 }

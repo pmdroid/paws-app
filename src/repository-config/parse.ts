@@ -3,7 +3,13 @@ import Ajv2020 from "ajv/dist/2020";
 import type { ErrorObject } from "ajv/dist/2020";
 import { parse } from "yaml";
 import { z } from "zod";
-import { noteRetiredProfiles, repositoryAgentProfileSchema, withoutFast } from "../config";
+import {
+  agentPresetsSchema,
+  agentProfileSchema,
+  noteRetiredProfiles,
+  presetNamed,
+  profilesProblem,
+} from "../config";
 import { highRiskGlobError } from "../core";
 import { repositoryMergeSchema, repositorySplitsSchema, type SuggestedFindingsMode } from "./merge";
 import schema from "./schema/paws.schema.json" with { type: "json" };
@@ -140,13 +146,26 @@ const routingSchema = z
     })),
   );
 
-const profile = repositoryAgentProfileSchema.transform(withoutFast);
-const agentsSchema = z.object({
-  implementer: profile.optional(),
-  reviewer: profile.optional(),
-  routing: routingSchema.optional(),
-  google_ai_plan: z.boolean().optional(),
-});
+const agentsSchema = z
+  .object({
+    implementer: agentProfileSchema.optional(),
+    reviewer: agentProfileSchema.optional(),
+    presets: agentPresetsSchema.optional(),
+    routing: routingSchema.optional(),
+    google_ai_plan: z.boolean().optional(),
+  })
+  .superRefine(({ presets, routing, ...profiles }, context) => {
+    const problem = profilesProblem(profiles);
+    if (problem) context.addIssue({ code: "custom", message: problem });
+    routing?.forEach((route, index) => {
+      if (!presetNamed(presets, route.preset))
+        context.addIssue({
+          code: "custom",
+          path: ["routing", index, "preset"],
+          message: `names ${route.preset}, which /agents/presets does not define`,
+        });
+    });
+  });
 
 const validate = new Ajv2020({ allErrors: true, strict: true }).compile<ConfigDocument>(schema);
 

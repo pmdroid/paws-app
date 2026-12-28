@@ -13,7 +13,6 @@ import {
   gte,
   ilike,
   inArray,
-  isNotNull,
   isNull,
   lte,
   max,
@@ -1764,26 +1763,6 @@ export function* reviewerAlertedSinceSteps(q: Q, reviewer: string, since: number
       .limit(1),
   );
   return row !== undefined;
-}
-
-export function* releaseReviewerFaultHoldsSteps(q: Q, itemId: string, now: number) {
-  const { job } = q.t;
-  const released = sql`${job.payload} - 'closeoutFaults' - 'reviewerFault'`;
-  const rows = yield* q.all(
-    q.orm
-      .update(job)
-      .set({ runAt: now, payload: released })
-      .where(
-        and(
-          eq(job.queue, JOB_KIND.reverify),
-          eq(job.status, "pending"),
-          eq(jsonField(job.payload, "itemId"), itemId),
-          isNotNull(jsonField(job.payload, "reviewerFault")),
-        ),
-      )
-      .returning({ id: job.id }),
-  );
-  return rows.length;
 }
 
 export type RunnerCapacityWaitState = {

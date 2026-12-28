@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { useMemorySettings } from "../src/config";
 import { readConfigText } from "../test/saved-settings";
-import { handleAgentSettingsRequest, handleTimeLimitSettingsRequest } from "../src/settings";
+import { handleQueueSettingsRequest, handleTimeLimitSettingsRequest } from "../src/settings";
 import { handleStatusRequest } from "../src/dashboard";
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
 import { localSessionResponse } from "../test/local-session";
@@ -34,7 +34,7 @@ const server = Bun.serve({
     if (path === "/api/settings/skills")
       return Response.json({ skills: [], rollouts: [], limitBytes: 1 });
     return (
-      (await handleAgentSettingsRequest(request, { home: configPath, csrfToken: "fixture" })) ??
+      (await handleQueueSettingsRequest(request, { home: configPath, csrfToken: "fixture" })) ??
       (await handleTimeLimitSettingsRequest(request, {
         home: configPath,
         csrfToken: "fixture",
@@ -63,15 +63,6 @@ try {
       const page = await browser.newPage({ viewport: { width, height: 1000 } });
       page.on("pageerror", (error) => errors.push(error.message));
       await page.emulateMedia({ colorScheme: scheme });
-
-      await page.goto(`${base}/agents`);
-      await expect(page.getByRole("heading", { name: "Global defaults" })).toBeVisible();
-      await expect(page.getByRole("heading", { name: "Queue", exact: true })).toHaveCount(0);
-      await expect(page.locator("#limit-settings")).toHaveCount(0);
-      await page.screenshot({
-        path: join(directory, `agents-${width}-${scheme}.png`),
-        fullPage: true,
-      });
 
       await page.goto(`${base}/limits`);
       await expect(

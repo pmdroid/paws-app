@@ -60,7 +60,6 @@ test.each([
 
 test("an unknown preset on the first fitting rule gives no route", () => {
   expect(choose({ rules: [rule("yaml", ["**"], "tiny"), rule("all", ["**"])] })).toEqual({
-    none: "`.agents/paws.yaml` routing rule yaml names no workspace preset tiny",
-    unknownPreset: true,
+    none: "rule yaml names the undefined preset tiny",
   });
 });

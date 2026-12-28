@@ -198,14 +198,14 @@ describeSharedPglite((db) => {
     await spend(db(), 0, DEC, { costMicros: null, currency: null });
     await spend(db(), 70, DEC, { currency: "EUR" });
     await seed(db(), (q) =>
-      q.orm.insert(q.t.modelPrice).values({
-        workspaceId,
+      q.orm.insert(q.t.modelsDevPrice).values({
         agent: "codex",
         model: "priced",
         inputMicros: 10_000_000,
         cachedReadMicros: 0,
         cachedWriteMicros: null,
         outputMicros: 0,
+        fetchedAt: 0,
       }),
     );
     await spend(db(), 0, DEC, { costMicros: null, model: "priced", inputTokens: 10 });

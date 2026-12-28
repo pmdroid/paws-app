@@ -1,6 +1,7 @@
 import { getWorkItemSteps } from "../../src/db";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { agentsYaml, CLAUDE_ONLY } from "../fixture-agents";
 import { ownersFolder } from "../local-folder";
 import { refuseNetwork } from "./fixtures/refused-network";
 import {
@@ -34,8 +35,7 @@ export default {
       const port = probe.port;
       await probe.stop(true);
       const folder = await ownersFolder(join(root, "widgets"), {
-        ".agents/paws.yaml": `version: 1
-preview:
+        ".agents/paws.yaml": `${agentsYaml(CLAUDE_ONLY)}preview:
   command: python3 -m http.server "$PORT" --bind "$HOST"
   port: ${port}
 `,
@@ -50,11 +50,7 @@ items:
         "index.html": "Preview from the local work item",
       });
       const home = await homeWithClaude(root);
-      const paws = await openPaws({
-        ...machineEnv(root, home, network.path),
-        PAWS_DEFAULT_REVIEWER_AGENT: "claude",
-        PAWS_DEFAULT_REVIEWER_MODEL: "claude-sonnet-5-6",
-      });
+      const paws = await openPaws(machineEnv(root, home, network.path));
       closers.push(paws.paws.stop);
       const status = async () =>
         (

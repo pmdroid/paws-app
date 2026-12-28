@@ -5,11 +5,7 @@ Paws has two kinds of configuration:
 - [Environment variables](#environment-variables), read once at startup, usually from `PAWS_HOME/https.env`. Change one and restart Paws.
 - [Settings](#settings), saved in the database and changed on the Settings pages of the dashboard by a workspace admin. Every Paws process that shares the database reads a save on its next use.
 
-Every repository needs a valid `.agents/paws.yaml` on `origin/main` before Paws starts work. Paws holds new work in that repository until the file is present and valid. This is the smallest valid file.
-
-```yaml
-version: 1
-```
+Every repository needs a valid `.agents/paws.yaml` on `origin/main` before Paws starts work. Paws holds new work in that repository until the file is present and valid. It also [names the agents](#choose-the-agents-in-pawsyaml) that work there.
 
 The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.yaml` on `origin/main`, sets the checks and the [fix budgets](#closeout-retry).
 
@@ -22,6 +18,7 @@ The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.
 | `PAWS_PORT`                                   | Their port, a whole number from 0 to 65535; anything else stops startup.                                                                                                                                                                                                                                                                                                                                                                                            | `8787`                       |
 | `PAWS_PUBLIC_URL`                             | The public HTTPS origin people and webhooks reach Paws on, used in setup links, sign-in callbacks and links Paws posts.                                                                                                                                                                                                                                                                                                                                             | None                         |
 | `PAWS_SIGN_IN`                                | `github` opens the [public dashboard](workspace-access.md) for invited GitHub accounts and requires `PAWS_PUBLIC_DASHBOARD=1`. `local` opens a new Paws [for one owner on this computer](workspace-access.md#open-paws-on-your-own-computer) without sign-in or the public dashboard. Any other value stops startup.                                                                                                                                                | `github`                     |
+| `PAWS_YAML_PATH`                              | The full path of the [file with the agents](#choose-the-agents-in-pawsyaml) for work without a repository.                                                                                                                                                                                                                                                                                                                                                          | `PAWS_HOME/paws.yaml`        |
 | `PAWS_DATABASE_URL`                           | A Postgres server ([Database](postgres.md)).                                                                                                                                                                                                                                                                                                                                                                                                                        | PGlite in `PAWS_HOME/pglite` |
 | `PAWS_ROLE`                                   | What this process starts when several share a database ([role](postgres.md#web-and-worker-processes)): `web` serves the HTTP, webhooks and runners; `worker` runs intake, admission, runs, recovery and delivery, with only a loopback `/health`; `all` does both. A `worker` opens no runner listener and signs runner commands with the key `web` or `all` created, read from the shared database. Any other value stops startup.                                 | `all`                        |
 | `PAWS_STORAGE`                                | `shared` makes Paws check for a Postgres server, `PAWS_SECRET_KEY` and an S3-compatible bucket before it starts, and never falls back to PGlite or a key file in `PAWS_HOME` ([Shared storage](postgres.md#shared-storage)). `local` keeps the key and files in `PAWS_HOME`. Any other value stops startup.                                                                                                                                                         | `local`                      |
@@ -57,23 +54,40 @@ A public dashboard also needs `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH`. Paws
 
 ## Deployment defaults
 
-Set these variables in the Paws service environment and restart Paws to apply them. On Render, deploy the service after changing an environment variable. While a variable is set, the Settings API refuses a change to the field it sets with HTTP 409 (`Set by <VARIABLE>. Change it in the service environment.`) and accepts the value it shows.
+Set `PAWS_DEFAULT_CI_FIX_ATTEMPTS`, from 1 to 10, in the Paws service environment to change how often Paws asks an agent to fix red CI, and restart Paws to apply it. The default is `3`, and Paws reports an invalid value at startup. On Render, deploy the service after changing an environment variable. It isn't a saved setting, so the Settings API refuses to change it. [Repository settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml) override it.
 
-| Variable                          | Default                    |
-| --------------------------------- | -------------------------- |
-| `PAWS_DEFAULT_IMPLEMENTER_AGENT`  | `claude`                   |
-| `PAWS_DEFAULT_IMPLEMENTER_MODEL`  | The agent's default model  |
-| `PAWS_DEFAULT_IMPLEMENTER_EFFORT` | The agent's default effort |
-| `PAWS_DEFAULT_REVIEWER_AGENT`     | `codex`                    |
-| `PAWS_DEFAULT_REVIEWER_MODEL`     | The agent's default model  |
-| `PAWS_DEFAULT_REVIEWER_EFFORT`    | The agent's default effort |
-| `PAWS_DEFAULT_CI_FIX_ATTEMPTS`    | `3`, from 1 to 10          |
+## Choose the agents in paws.yaml
 
-Paws ignores the retired `PAWS_DEFAULT_REVIEWER_FALLBACK_*` and `PAWS_DEFAULT_HELPER_*` variables. Set the corresponding `_AGENT` whenever you set a `_MODEL` or `_EFFORT`. The implementer and reviewer must differ in agent or model. When the reviewer reaches its usage limit, reviews wait until it is available again. Paws reports invalid values at startup. [Repository settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml) override deployment defaults. On upgrade, Paws ignores saved reviewer fallback and helper settings, journals their previous agents and models, and removes them from the saved settings.
+Paws takes every agent from a `paws.yaml` file. There is no setting for it in the dashboard, and **New work** has no agent to choose. Two agents have a part in each piece of work: the implementer does it, and the reviewer reviews changes to code.
+
+| Work                                             | File                                                                                                                                                |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| In a repository, or in a folder on this computer | [`.agents/paws.yaml`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) in it, as committed on its main branch or on the folder's branch |
+| Without a repository: questions, plans and files | `paws.yaml` in `PAWS_HOME`, so `~/.paws/paws.yaml` by default. `PAWS_YAML_PATH` names another file                                                  |
+
+The file of the installation holds the agents and nothing else:
+
+```yaml
+version: 1
+agents:
+  implementer:
+    agent: claude
+  reviewer:
+    agent: codex
+```
+
+- `agent` is the ID of an [installed](plugins.md) coding agent: `claude`, `codex` or `opencode`. `model` and `effort` are optional; without them the agent uses its own default.
+- The implementer and the reviewer must differ in agent or model. With only Claude, give the reviewer another model, such as `claude-sonnet-5-6`.
+- Paws reads the installation's file each time it needs it, so an edit applies to new work without a restart. A change to a repository's file applies once it is on the main branch.
+- Paws doesn't pick another agent when something is wrong. If the file is missing or invalid, names no agents or names one that isn't installed, work that needs it waits and says what to change.
+- When the reviewer reaches its usage limit, reviews wait until it is available again.
+- When several servers run one Paws, put the same file on each.
+
+Paws ignores `PAWS_DEFAULT_IMPLEMENTER_*`, `PAWS_DEFAULT_REVIEWER_*` and `PAWS_DEFAULT_HELPER_*`, and agents and presets that an earlier version saved in its settings.
 
 ## Settings
 
-Workspace admins change settings under **Workspace** in the dashboard. Invalid saved settings stop startup with what to change. A saved section this Paws does not know, such as one a newer or older build wrote, does not stop startup: Paws ignores it, journals its name, and Workspace › Agents lists it with a **Remove** button that deletes it.
+Workspace admins change settings under **Workspace** in the dashboard. Invalid saved settings stop startup with what to change. A saved section this Paws does not know, such as one a newer or older build wrote, does not stop startup: Paws ignores it and journals its name.
 
 A setting without a control on its page is described by what it does and marked "set through the Settings API": an admin's `PUT` to the page's `/api/settings/…` endpoint saves it.
 
@@ -129,16 +143,11 @@ When implementation reaches its limit, Paws stops the agent and asks in the Line
 
 ### Agents
 
-Workspace › Agents. Repositories inherit the [deployment defaults](#deployment-defaults) unless they specify their own profiles.
-
-- **Global defaults** shows the effective implementer and reviewer. They come only from the [service environment](#deployment-defaults), so the Settings API refuses a change to them with HTTP 409. Extra usage is a setting of each account under Settings › Agent accounts.
-- **Presets**: each has a **Name** (1–40 letters, digits, spaces, dots, underscores or hyphens; matching ignores case) and its own implementer and reviewer. A routing rule in a repository's [`.agents/paws.yaml`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) names a preset to run matching changes with its implementer. Linear labels don't choose a preset.
-- When work moves to another agent, for example after a runner failure or a usage limit, the new agent starts fresh with a short recovery note: why the last attempt stopped, the work-in-progress commit and the latest checks.
-- Only workspace admins can read and change these settings.
+Work takes its agents from [paws.yaml](#choose-the-agents-in-pawsyaml), not from a setting. Extra usage is a setting of each account under Settings › Agent accounts. When work moves to another agent, for example after a runner failure, the new agent starts fresh with a short recovery note: why the last attempt stopped, the work-in-progress commit and the latest checks.
 
 ### Background helper key
 
-Admins can save a separate key for background helpers under **Workspace › Agents › Background helpers**. Choose Anthropic (default model `claude-haiku-5-5`), OpenAI or OpenRouter. Pick a model for OpenAI or OpenRouter. The key stays on the Paws server and never pays for coding or review. Set a monthly token limit and check this month’s use here. Turn helpers off to keep the key, or choose **Remove** to delete it. Changing providers requires a replacement key. Without one, new work defaults to a code task and Paws asks which repository to use.
+Admins can save a separate key for background helpers under **Workspace › Background helpers**. Choose Anthropic (default model `claude-haiku-5-5`), OpenAI or OpenRouter. Pick a model for OpenAI or OpenRouter. The key stays on the Paws server and never pays for coding or review. Set a monthly token limit and check this month’s use here. Turn helpers off to keep the key, or choose **Remove** to delete it. Changing providers requires a replacement key. Without one, new work defaults to a code task and Paws asks which repository to use.
 
 The default limit is 10 million tokens per workspace per UTC month. Calls already in progress can take usage over the limit. Set a spending limit at the provider too.
 

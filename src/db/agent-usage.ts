@@ -261,7 +261,7 @@ export function* listItemAgentUsageSteps(
   itemIds: readonly string[],
 ): Steps<ItemAgentUsageRow[]> {
   if (itemIds.length === 0) return [];
-  const { agentUsage: u, modelPrice: price, runnerCommand: c } = q.t;
+  const { agentUsage: u, modelsDevPrice: price, runnerCommand: c } = q.t;
   const { canEstimate, estimate } = agentEstimate(u, price);
   const other = q.orm
     .select({ id: c.id })
@@ -288,14 +288,7 @@ export function* listItemAgentUsageSteps(
         ),
       })
       .from(u)
-      .leftJoin(
-        price,
-        and(
-          eq(price.workspaceId, u.workspaceId),
-          eq(price.agent, u.agent),
-          eq(price.model, u.model),
-        ),
-      )
+      .leftJoin(price, and(eq(price.agent, u.agent), eq(price.model, u.model)))
       .where(inArray(u.itemId, [...itemIds]))
       .orderBy(u.observedAt, u.id),
   );
@@ -303,7 +296,7 @@ export function* listItemAgentUsageSteps(
 
 function agentEstimate(
   u: Q["t"]["agentUsage"],
-  price: Q["t"]["modelPrice"],
+  price: Q["t"]["modelsDevPrice"],
 ): { canEstimate: SQLWrapper; estimate: SQLWrapper } {
   const canEstimate = sql`${u.costMicros} is null and ${price.inputMicros} is not null
     and num_nonnulls(${u.inputTokens}, ${u.cachedReadTokens}, ${u.cachedWriteTokens}, ${u.outputTokens}) > 0`;
@@ -319,7 +312,7 @@ function agentEstimate(
 export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
   const {
     agentUsage: u,
-    modelPrice: price,
+    modelsDevPrice: price,
     runnerExecutionUsage: execution,
     runner,
     workItem,
@@ -392,14 +385,7 @@ export function* aggregateAgentCostsSteps(q: Q, query: CostQuery) {
           ),
       })
       .from(u)
-      .leftJoin(
-        price,
-        and(
-          eq(price.workspaceId, u.workspaceId),
-          eq(price.agent, u.agent),
-          eq(price.model, u.model),
-        ),
-      )
+      .leftJoin(price, and(eq(price.agent, u.agent), eq(price.model, u.model)))
       .leftJoin(workItem, eq(workItem.id, u.itemId))
       .leftJoin(workspaceUser, eq(workspaceUser.id, u.ownerUserId))
       .leftJoin(

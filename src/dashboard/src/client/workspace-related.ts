@@ -121,8 +121,8 @@ export function createWorkspaceRelated() {
             );
         });
     }
-    if (page === "agents" || page === "required-accounts") {
-      const title = page === "agents" ? "Agent accounts" : "Workspace accounts";
+    if (page === "required-accounts") {
+      const title = "Workspace accounts";
       const link = contextLink("Manage accounts", { view: "settings", page: "agent-accounts" });
       show(contextSection(title, link));
       void accountSummary()

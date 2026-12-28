@@ -961,7 +961,7 @@ export async function readAlerts(
       id: `reviewer_failure:${Bun.hash(JSON.stringify([agent, model, message])).toString(16)}`,
       severity: "warning",
       title: `Reviews are failing with ${agent} ${model}: ${message}`,
-      detail: "Change the reviewer in Workspace › Agents, then retry.",
+      detail: "Name another reviewer in the repository's `.agents/paws.yaml`, then retry.",
       since: since ?? now,
       count,
     })),

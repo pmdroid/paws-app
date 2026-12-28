@@ -59,21 +59,10 @@ export function* setWorkspacePluginSwitchSteps(
     return { status: 409, error: "Settings changed. Reload before saving again." };
   const [kind, name] = input.id.split(":") as [string, string];
   if (!input.enabled) {
-    if (kind === "issue-provider") {
-      const install = yield* issueSourceInstallSteps(q, workspaceId, name, true);
-      if (install && install.state !== "disconnected")
-        return { status: 409, error: "Disconnect " + name + " before turning it off." };
-    } else if (kind === "agent-provider") {
-      const choice = yield* readSettingSteps(q, "workspace-implementer:" + workspaceId);
-      if (choice && JSON.parse(choice).profile?.agent === name)
-        return {
-          status: 409,
-          error:
-            "Choose a different coding agent in Workspace › Agents before turning off " +
-            name +
-            ".",
-        };
-    }
+    const install =
+      kind === "issue-provider" && (yield* issueSourceInstallSteps(q, workspaceId, name, true));
+    if (install && install.state !== "disconnected")
+      return { status: 409, error: "Disconnect " + name + " before turning it off." };
   }
   const off = new Set(current.off);
   if (input.enabled) off.delete(input.id);

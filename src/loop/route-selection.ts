@@ -1,4 +1,4 @@
-import type { AgentProfile, AgentSettings } from "../config";
+import { presetNamed, type AgentPresets, type AgentProfile } from "../config";
 import { routeFits } from "../core";
 import {
   getTaskClassificationSteps,
@@ -13,12 +13,12 @@ import type { RepositoryRoute } from "../repository-config";
 
 type RouteChoice =
   | { rule: RepositoryRoute; profile: AgentProfile; reasons: string[] }
-  | { none: string; unknownPreset?: true };
+  | { none: string };
 
 export function chooseRoute(input: {
   rules: readonly RepositoryRoute[];
   estimate: TaskScopeEstimate | undefined;
-  presets: AgentSettings["presets"];
+  presets: AgentPresets | undefined;
   highRiskGlobs: readonly string[];
   siblings: number;
 }): RouteChoice {
@@ -37,18 +37,11 @@ export function chooseRoute(input: {
       reasons.push(`${rule.name}: ${fit.reason}`);
       continue;
     }
-    const key = (name: string) => name.trim().toLowerCase();
-    const name = Object.keys(input.presets ?? {}).find(
-      (preset) => key(preset) === key(rule.preset),
-    );
-    if (name === undefined)
-      return {
-        none: `\`.agents/paws.yaml\` routing rule ${rule.name} names no workspace preset ${rule.preset}`,
-        unknownPreset: true,
-      };
+    const preset = presetNamed(input.presets, rule.preset);
+    if (!preset) return { none: `rule ${rule.name} names the undefined preset ${rule.preset}` };
     const paths = new Set(estimate.paths).size;
     reasons.push(`${rule.name}: ${paths} files and ${estimate.lines} lines fit.`);
-    return { rule, profile: input.presets![name]!.implementer, reasons };
+    return { rule, profile: preset.implementer, reasons };
   }
   return { none: reasons.join(" ") };
 }
@@ -57,7 +50,7 @@ export function* routeChoiceSteps(
   q: Q,
   itemId: string,
   rules: readonly RepositoryRoute[],
-  presets: AgentSettings["presets"],
+  presets: AgentPresets | undefined,
   highRiskGlobs: readonly string[],
 ): Steps<RouteChoice> {
   const taskKey = yield* itemParentTaskKeySteps(q, itemId);

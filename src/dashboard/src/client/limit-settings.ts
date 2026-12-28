@@ -1,18 +1,18 @@
 import { journalCaught } from "../journal";
-import type { AgentSettings } from "../agent-settings";
-import { loadDetail, loadFailed, settingsRequest } from "./agent-settings";
-import { readCsrfToken } from "./csrf";
 import {
   focusFirstProblem,
   limitRequest,
   limitRow,
   limitText,
+  loadDetail,
+  loadFailed,
   showLimitProblems,
 } from "./limit-fields";
 import { paintSaveBar, type SaveBarState } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
 import { settingsChoice, settingsSection } from "./ui/design-markup";
 
+const QUEUE_PATH = "/api/settings/queue";
 const TIME_LIMITS_PATH = "/api/settings/time-limits";
 const START_TIMEOUT_DEFAULT = 24;
 const START_TIMEOUT_MAX = 720;
@@ -181,12 +181,7 @@ export function limitSaveBar(view: LimitView): SaveBarState | null {
   return { busy: view.busy, error: view.error, saved: view.saved };
 }
 
-const readQueue = ({ queue }: AgentSettings): QueueSettings => ({
-  startTimeoutHours: queue?.startTimeoutHours ?? START_TIMEOUT_DEFAULT,
-  maxRunningPerOwner: queue?.maxRunningPerOwner ?? null,
-});
-
-export function createLimitSettings(onQueueSaved: () => void = () => {}): {
+export function createLimitSettings(): {
   mount(root: HTMLElement | null, engine: string | null): void;
 } {
   let root: HTMLElement | null = null;
@@ -206,7 +201,7 @@ export function createLimitSettings(onQueueSaved: () => void = () => {}): {
 
   const read = async (part: Part, from: string): Promise<Stored[Part]> =>
     part === "queue"
-      ? readQueue(await settingsRequest<AgentSettings>(from, "GET"))
+      ? (await limitRequest<{ queue: QueueSettings }>(from, QUEUE_PATH)).queue
       : await limitRequest<TimeLimitSettings>(from, TIME_LIMITS_PATH);
 
   const write = async (part: Part, draft: Draft, to: string): Promise<Stored[Part]> => {
@@ -214,19 +209,11 @@ export function createLimitSettings(onQueueSaved: () => void = () => {}): {
       return await limitRequest<TimeLimitSettings>(to, TIME_LIMITS_PATH, {
         default: { implementationMinutes: draft.unlimited ? 0 : Number(draft.minutes) },
       });
-    const { merge: _merge, ...agents } = await settingsRequest<AgentSettings>(to, "GET");
     const queue: QueueSettings = {
       startTimeoutHours: Number(draft.startTimeout),
       maxRunningPerOwner: draft.ownerCap === "" ? null : Number(draft.ownerCap),
     };
-    const saved = await settingsRequest<AgentSettings>(
-      to,
-      "PUT",
-      { ...agents, queue },
-      readCsrfToken(document),
-    );
-    onQueueSaved();
-    return readQueue(saved);
+    return (await limitRequest<{ queue: QueueSettings }>(to, QUEUE_PATH, { queue })).queue;
   };
 
   const load = async (part: Part) => {

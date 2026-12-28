@@ -2,11 +2,11 @@ import { afterEach, expect, mock, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
 import {
   itemAgentSpendSteps,
-  listModelPricesSteps,
   listItemAgentUsageSteps,
   postgresDb,
   recordAgentUsageSteps,
   saveProviderUsageSteps,
+  seenAgentModelsSteps,
   type Db,
 } from "../src/db";
 import type { MetricsRecorder } from "../src/metrics";
@@ -112,13 +112,13 @@ describePglite((connect) => {
   test("an OpenRouter alias cannot borrow a native price or turn a missing charge into zero", async () => {
     const { db, submit } = await fixture(connect);
     await seed(db, (q) =>
-      q.orm.insert(q.t.modelPrice).values({
-        workspaceId: "workspace",
+      q.orm.insert(q.t.modelsDevPrice).values({
         agent: "claude",
         model: "opus",
         inputMicros: 1_000_000,
         cachedReadMicros: 0,
         outputMicros: 0,
+        fetchedAt: 0,
       }),
     );
     const tokens = { input: 32, output: 0, total: 32 };
@@ -343,9 +343,8 @@ describePglite((connect) => {
     expect(await store.run((q) => itemAgentSpendSteps(q, "item"))).toMatchObject({
       micros: 200_000,
     });
-    const { seenModels } = await store.run((q) => listModelPricesSteps(q, "workspace"));
-    expect<object[]>(seenModels).toEqual([
-      { agent: "sample-agent", model: "sample", agentLabel: "Sample agent" },
+    expect(await store.run(seenAgentModelsSteps)).toEqual([
+      { agent: "sample-agent", model: "sample" },
     ]);
   });
 

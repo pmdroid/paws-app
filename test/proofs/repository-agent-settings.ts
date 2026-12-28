@@ -1,4 +1,4 @@
-import { writeAgentSettings } from "../fixture-agent-defaults";
+import { agentsYaml } from "../fixture-agents";
 import { type AgentProfile } from "../../src/config";
 import { AgentServiceError } from "../../src/core";
 import {
@@ -19,15 +19,18 @@ let file: ReturnType<typeof parseRepositoryConfig>;
 const OPUS = "claude-opus-5-5";
 const implementer: AgentProfile = { agent: "claude", model: "opus", effort: "high" };
 const reviewer: AgentProfile = { agent: "codex", model: "gpt-6.1-sol" };
-const presetImplementer: AgentProfile = { agent: "opencode", model: null };
-const override: AgentProfile = { agent: "opencode", model: null };
 export default {
   covers: ["src/loop/orchestrator.ts", "src/repository-config/**"],
   summary:
-    "Repository profiles override the workspace and environment defaults. Omitted roles inherit.",
+    "Work in a repository runs only with the agents that its paws.yaml names, and waits when it names none.",
+  agents: { implementer: { agent: "opencode", model: null } },
   ownerHasRunner: () => syncSteps(() => true),
   readRepositoryConfig: async () => file,
-  modelCatalogs: () => syncSteps(() => []),
+  modelCatalogs: () =>
+    syncSteps(() => [
+      { agent: "claude", models: [{ id: OPUS }] },
+      { agent: "codex", models: [{ id: "gpt-6.1-sol" }, { id: "gpt-6.2-sol" }] },
+    ]),
   repositoryProfile: (q, itemId, role, profile, repository) =>
     profile.agent === "opencode"
       ? syncSteps(() => "no usable agent account")
@@ -65,17 +68,7 @@ export default {
         ],
       }),
     });
-    await writeAgentSettings(process.env.PAWS_HOME!, {
-      defaults: { implementer: override, reviewer },
-      presets: { preset: { implementer: presetImplementer, reviewer } },
-    });
-    file = parseRepositoryConfig(`version: 1
-agents:
-  implementer: { agent: claude, model: opus, effort: high }
-  reviewer: { agent: codex, model: gpt-6.1-sol }
-  reviewer_fallback: { agent: claude, model: haiku }
-  helper: { agent: opencode, model: fast }
-`);
+    file = parseRepositoryConfig(agentsYaml({ implementer, reviewer }));
     await proof.start();
     const snapshot = async (issue: typeof ACME) => {
       const item = await proof.item(issue);
@@ -99,23 +92,31 @@ agents:
         (first.profileThoughts ?? []).length === 0,
       first,
     );
-    file = parseRepositoryConfig(`version: 1
-agents:
-  reviewer: { agent: codex, model: gpt-6.2-sol }
-`);
+    file = parseRepositoryConfig("version: 1\nmerge: { high_risk_paths: [docs/**] }\n");
     await proof.start(ACME_B);
-    await proof.waitFor("second issue starts", async () => !!(await snapshot(ACME_B)));
-    const second = await snapshot(ACME_B);
+    await proof.waitFor("second issue asks for agents", async () =>
+      (await proof.questions()).some(({ body }) => body.includes("names no agents")),
+    );
+    const asked = await proof.questions();
     proof.expect(
-      "the YAML reviewer replaces the workspace reviewer and the other roles inherit",
-      Bun.deepEquals((second as { profiles: { reviewer: unknown } }).profiles.reviewer, {
-        agent: "codex",
-        model: "gpt-6.2-sol",
-      }) &&
-        Bun.deepEquals((second as { sources: unknown }).sources, {
-          implementer: "workspace",
-          reviewer: "repository",
-        }),
+      "a file without agents stops the second issue with an example to copy",
+      (await proof.itemState(ACME_B)) === "queued" &&
+        asked.some(({ body }) => body.includes("implementer: {agent: claude}")),
+      asked,
+    );
+    file = parseRepositoryConfig(
+      agentsYaml({ implementer, reviewer: { agent: "codex", model: "gpt-6.2-sol" } }),
+    );
+    await proof.checkPolicyBlocks();
+    await proof.waitFor("second issue starts", async () => !!(await snapshot(ACME_B)));
+    const second = (await snapshot(ACME_B)) as {
+      profiles: { reviewer: unknown };
+      sources: unknown;
+    };
+    proof.expect(
+      "the second issue starts with the agents that the file then names",
+      Bun.deepEquals(second.profiles.reviewer, { agent: "codex", model: "gpt-6.2-sol" }) &&
+        Bun.deepEquals(second.sources, { implementer: "repository", reviewer: "repository" }),
       second,
     );
   },

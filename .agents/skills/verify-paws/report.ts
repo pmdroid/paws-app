@@ -62,10 +62,11 @@ function verifiedGuest(file: string) {
 
 export function report(
   directory: string,
-  groups: { id: string; tests: string[]; proofs: string[] }[],
+  groups: { id: string; decision?: string | undefined; tests: string[]; proofs: string[] }[],
   revision: string,
   browser: Status = "Not run",
   guest: Status | "Workflow" = "Not run",
+  scope: "core" | "workflow" = "workflow",
 ) {
   if (
     browser === "Pass" &&
@@ -82,17 +83,27 @@ export function report(
     guest = "Fail";
   const tests = testFiles(join(directory, "tests.xml"));
   const date = new Date().toISOString();
-  const lines = [
-    "# Paws verification results",
-    "",
-    `Run at ${date} on ${revision}.`,
-    "",
-    "Each result covers the linked checks that ran. A family may require additional observations. Skipped means at least one focused case was skipped. Unlinked means this row has no check of that kind.",
-    "",
-    "| ID | Automated tests | Scripted E2E | Real agents | Real KVM | Browser evidence | Tracking | Last run |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- |",
-  ];
-  const results = groups.map(({ id, tests: files, proofs }) => {
+  const lines =
+    scope === "core"
+      ? [
+          "# Paws core verification",
+          "",
+          `Run at ${date} on ${revision}.`,
+          "",
+          "| ID | Paws decision | Focused tests | Source |",
+          "| --- | --- | --- | --- |",
+        ]
+      : [
+          "# Paws verification results",
+          "",
+          `Run at ${date} on ${revision}.`,
+          "",
+          "Each result covers the linked checks that ran. A family may require additional observations. Skipped means at least one focused case was skipped. Unlinked means this row has no check of that kind.",
+          "",
+          "| ID | Automated tests | Scripted E2E | Real agents | Real KVM | Browser evidence | Tracking | Last run |",
+          "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        ];
+  const results = groups.map(({ id, tests: files, proofs, decision }) => {
     const checks = files.map((file) => ({ file, status: tests.get(file) ?? "Missing" }));
     const scripts = proofs.map((name) => {
       const path = join(directory, `proof-${name}.json`);
@@ -115,6 +126,15 @@ export function report(
     });
     const automated = checks.length ? summarize(checks.map((check) => check.status)) : "Unlinked";
     const scripted = scripts.length ? summarize(scripts.map((check) => check.status)) : "Unlinked";
+    if (scope === "core") {
+      const links = files.map((file) =>
+        /^[a-f0-9]{40}$/.test(revision)
+          ? `[${file}](https://github.com/pmdroid/paws-app/blob/${revision}/${file})`
+          : file,
+      );
+      lines.push(`| ${id} | ${decision} | ${automated} | ${links.join(", ")} |`);
+      return { id, decision, automated, checks, scripts };
+    }
     const screenshots = id === "F66" ? browser : "Not run";
     const kvm = id === "F57" ? guest : "Not run";
     const guestCheck =
@@ -159,7 +179,11 @@ export function report(
   const failures = new Set<string>();
   for (const row of results) {
     for (const check of row.checks)
-      if (check.status === "Missing" || check.status === "Fail")
+      if (
+        check.status === "Missing" ||
+        check.status === "Fail" ||
+        (scope === "core" && check.status === "Skipped")
+      )
         failures.add(check.status + " " + check.file);
     for (const script of row.scripts)
       if (script.status !== "Pass") failures.add(script.status + " " + script.name);
@@ -170,7 +194,7 @@ export function report(
     lines.push("", "## Check details", "", ...Array.from(failures, (f) => "- " + f));
   writeFileSync(
     join(directory, "matrix-results.json"),
-    JSON.stringify({ date, revision, results }, null, 2) + "\n",
+    JSON.stringify({ date, revision, scope, results }, null, 2) + "\n",
   );
   writeFileSync(join(directory, "matrix-results.md"), lines.join("\n") + "\n");
   return failures.size === 0;

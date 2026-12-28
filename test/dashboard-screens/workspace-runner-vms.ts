@@ -60,7 +60,7 @@ export const hetzner = {
   id: "hetzner",
   label: "Hetzner Cloud",
   canPlace: false,
-  note: "Enter a Hetzner Cloud token, location, server type and prices, then restart Paws.",
+  note: "Enter a Hetzner Cloud token, location and server type, then restart Paws.",
   status: { set: false, off: true, check: null },
 };
 export const providers = (plugins: object[]) => ({
@@ -83,12 +83,6 @@ const api = {
     runners: [{ id: "01JRUNNER0000000000000000C", name: "boat-runner-1", status: "active" }],
   },
   "/api/settings/vm-providers": providers([exeDev, boat, hetzner]),
-  "/api/settings/runner-prices": {
-    runners: [
-      { runnerId: "01JRUNNER0000000000000000A", name: "agentbox", monthlyUsd: 89 },
-      { runnerId: "01JRUNNER0000000000000000B", name: "mac-mini", monthlyUsd: null },
-    ],
-  },
   "/api/settings/issue-vm/spend": {
     month: "2026-10",
     spentUsd: 12.4,
@@ -135,7 +129,7 @@ export default [
     api,
     ready,
     act: async (page: Page) =>
-      await page.locator("[data-runner-price]").last().scrollIntoViewIfNeeded(),
+      await page.locator("[data-vm-provider]").last().scrollIntoViewIfNeeded(),
   },
   {
     name: "workspace-runner-vms-problems",

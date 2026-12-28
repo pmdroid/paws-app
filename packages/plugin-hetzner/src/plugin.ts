@@ -35,7 +35,6 @@ const IMAGE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/;
 const CLOUD_INIT_LIMIT = 32 * 1024;
 
 const cloudName = { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,62}$" } as const;
-const usdPrice = { type: "string", pattern: "^(?:0|[1-9][0-9]{0,3})(?:\\.[0-9]{1,6})?$" } as const;
 
 export const hetznerVmSettings = {
   schemaVersion: 1,
@@ -47,12 +46,10 @@ export const hetznerVmSettings = {
     properties: {
       location: cloudName,
       serverType: cloudName,
-      serverHourlyUsd: usdPrice,
-      ipv4HourlyUsd: usdPrice,
       firewallId: { type: "string", pattern: "^(?:[1-9][0-9]{0,15})?$" },
       placement: { type: "boolean" },
     },
-    required: ["location", "serverType", "serverHourlyUsd", "ipv4HourlyUsd"],
+    required: ["location", "serverType"],
   },
   secrets: [
     {
@@ -71,17 +68,7 @@ export const hetznerVmSettings = {
     {
       id: "serverType",
       label: "Server type",
-      help: "The Hetzner server type for each issue VM, such as cpx31. Paws reads its CPU, memory and disk from Hetzner.",
-    },
-    {
-      id: "serverHourlyUsd",
-      label: "Server price per hour in USD",
-      help: "What one server of this type costs per hour in this location, such as 0.03. Paws counts it against the monthly issue VM limit.",
-    },
-    {
-      id: "ipv4HourlyUsd",
-      label: "Public IPv4 price per hour in USD",
-      help: "What Hetzner charges per hour for each server's public IPv4 address, from its price list.",
+      help: "The Hetzner server type for each issue VM, such as cpx31. Paws reads its CPU, memory, disk and hourly price from Hetzner each time you save.",
     },
     {
       id: "firewallId",
@@ -143,6 +130,89 @@ export async function inspectHetznerServerType(
       architecture: architecture === "arm" ? "arm64" : "amd64",
     };
   });
+}
+
+export type HetznerPrices = Readonly<{
+  serverHourlyUsdMicros: number;
+  primaryIpv4HourlyUsdMicros: number;
+}>;
+
+const DECIMAL = /^(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,16})?$/;
+
+function hourly(entries: unknown, location: string): number | null {
+  const entry = (Array.isArray(entries) ? entries : [])
+    .map(object)
+    .find((price) => price?.location === location);
+  // Why: Gross includes the VAT that Hetzner adds to the bill, so the ledger never shows less than it.
+  const gross = object(entry?.price_hourly)?.gross;
+  return typeof gross === "string" && DECIMAL.test(gross) ? Number(gross) : null;
+}
+
+/* Why: Paws counts issue VM spend in USD. Hetzner bills a project in the currency of its account,
+ * EUR or USD, and lists every price in it.
+ */
+export async function readHetznerPrices(
+  options: HetznerTransportOptions,
+  serverType: string,
+  location: string,
+  usdPer: (currency: string) => Promise<number | null>,
+): Promise<HetznerPrices> {
+  const pricing = await createHetznerTransport(options)("get", async (http) =>
+    object(object(await http.request("GET", "/pricing"))?.pricing),
+  );
+  const types = Array.isArray(pricing?.server_types) ? pricing.server_types.map(object) : [];
+  const ips = Array.isArray(pricing?.primary_ips) ? pricing.primary_ips.map(object) : [];
+  const server = hourly(types.find((type) => type?.name === serverType)?.prices, location);
+  const ipv4 = hourly(ips.find((ip) => ip?.type === "ipv4")?.prices, location);
+  const currency = pricing?.currency;
+  if (
+    server === null ||
+    ipv4 === null ||
+    typeof currency !== "string" ||
+    !/^[A-Z]{3}$/.test(currency)
+  )
+    throw new HetznerVmError(
+      "get",
+      "missing",
+      `Hetzner lists no hourly price for ${serverType} and a public IPv4 address in ${location}.`,
+    );
+  const rate = currency === "USD" ? 1 : await usdPer(currency);
+  if (rate === null || !Number.isFinite(rate) || rate <= 0)
+    // Why: "missing" carries this message to the admin who saved the form.
+    throw new HetznerVmError(
+      "get",
+      "missing",
+      `Paws could not convert Hetzner's ${currency} prices to USD. Try again.`,
+    );
+  // Invariant: Rounded up, so a converted price is never below what the account pays.
+  const micros = (amount: number) => Math.ceil(Number((amount * rate * 1_000_000).toFixed(3)));
+  const prices = {
+    serverHourlyUsdMicros: micros(server),
+    primaryIpv4HourlyUsdMicros: micros(ipv4),
+  };
+  if (!(prices.serverHourlyUsdMicros > 0) || prices.primaryIpv4HourlyUsdMicros < 0)
+    throw invalid("get");
+  return prices;
+}
+
+export const ECB_RATES_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml";
+
+/* Why: The European Central Bank publishes one euro reference rate per working day, with no key. */
+export async function ecbUsdPer(
+  currency: string,
+  request: (url: string, init: RequestInit) => Promise<Response> = fetch,
+): Promise<number | null> {
+  if (currency !== "EUR") return null;
+  try {
+    const response = await request(ECB_RATES_URL, { signal: AbortSignal.timeout(20_000) });
+    if (!response.ok) return null;
+    const rate = /<Cube\s+currency=['"]USD['"]\s+rate=['"]([0-9]+\.[0-9]+)['"]/.exec(
+      await response.text(),
+    )?.[1];
+    return rate ? Number(rate) : null;
+  } catch {
+    return null;
+  }
 }
 
 export const hetznerVmDefinition = definePlugin({

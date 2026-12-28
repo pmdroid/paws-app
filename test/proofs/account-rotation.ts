@@ -20,8 +20,8 @@ export default {
     "src/db/account-provider-usage.ts",
   ],
   summary:
-    "After a usage limit, the admin saves a new Claude credential: the account is eligible at once, a late limit from the old credential is ignored, the Sonnet default resolves to a concrete model, and the Fast implementer's next item reaches its first turn.",
-  config: `[agents.defaults.implementer]\nagent = "claude"\nfast = true\n`,
+    "After a usage limit, the admin saves a new Claude credential: the account is eligible at once, a late limit from the old credential is ignored, the Sonnet default resolves to a concrete model, and the implementer's next item reaches its first turn.",
+  agents: { implementer: { agent: "claude", model: null } },
   policy: `specVersion: "0.1"
 retry:
   maxFailedAttemptsPerItem: 3
@@ -49,7 +49,6 @@ items:
             { value: "sonnet", name: "Sonnet 5.5" },
             { value: "opus", name: "Opus 5.5" },
           ],
-          fast: "boolean",
         }
       : {},
   agent: () => [],
@@ -187,13 +186,12 @@ items:
     const runId = await proof.itemRunId();
     const profile = runId
       ? ((await db.run((q) => getRunProfileSteps(q, runId))) as {
-          profiles: { implementer: { model: string | null; fast?: boolean } };
+          profiles: { implementer: { model: string | null } };
         } | null)
       : null;
     proof.expect(
-      "preparation records the concrete Sonnet model for the Fast implementer",
-      profile?.profiles.implementer.model === "sonnet" &&
-        profile.profiles.implementer.fast === true,
+      "preparation records the concrete Sonnet model for the implementer",
+      profile?.profiles.implementer.model === "sonnet",
       profile,
     );
     proof.expect(

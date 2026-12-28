@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { configFromSections, loadSettings, saveSettingsSection } from "./file";
+import { configFromSections, saveSettingsSection } from "./file";
 import {
   readSettingSections,
   useMemorySettings,
@@ -77,7 +77,7 @@ test("every section the startup conversion keeps parses as typed sections", () =
     [...new Set(WRITER_SECTIONS.map((name) => name.replace(/\..*/, "")))].sort(),
   );
   expect(sections["agents"]).not.toHaveProperty("grok");
-  expect(configFromSections(sections).agentSettings).not.toHaveProperty("allowed");
+  expect(configFromSections(sections)).not.toHaveProperty("agents");
 });
 
 test("a settings file in the home is never read or written", async () => {
@@ -127,11 +127,10 @@ test("a save that fails its section's checks keeps the stored sections", async (
   expect(readSettingSections(home)).toEqual({ merge: { ci_fix_attempts: 4 } });
 });
 
-test("memory settings seed loadSettings with no file on disk and keep a save", async () => {
+test("memory settings need no file on disk and keep a save", async () => {
   const home = join(tmpdir(), `paws-memory-${crypto.randomUUID()}`);
   const settings = useMemorySettings(home, '[agents]\nimplementer = "codex"\n');
   cleanups.push(() => settings.release());
-  expect(loadSettings(home).agents.implementer).toBe("claude");
   await saveSettingsSection(home, "queue", { start_timeout_hours: 12 });
   expect(readSettingSections(home)).toEqual({
     agents: { implementer: "codex" },
@@ -145,7 +144,6 @@ test("releasing memory settings removes the registration", () => {
   const settings = useMemorySettings(home, '[agents]\nimplementer = "codex"\n');
   settings.release();
   expect(readSettingSections(home)).toEqual({});
-  expect(loadSettings(home).agents.implementer).not.toBe("codex");
 });
 
 test("memory settings without text start empty", () => {

@@ -745,10 +745,9 @@ export async function probeRunnerOrchestration(
         });
       if (scenario === "resume-lease") {
         const pending = (await listWorkItems(db))[0]!;
-        await beginImplementRun(db, pending.id, clock.now(), {
-          phase: "running",
-          baseSha: await git(["-C", source, "rev-parse", "HEAD"]),
-        });
+        const baseSha = await git(["-C", source, "rev-parse", "HEAD"]);
+        const checkpoint = { phase: "running" as const, baseSha };
+        await beginImplementRun(db, pending.id, clock.now(), checkpoint, "claude");
         await applyWorkItemEvent(db, pending.id, "lease_expired");
         await enqueueJob(db, {
           queue: JOB_KIND.resume,

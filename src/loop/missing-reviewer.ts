@@ -17,6 +17,6 @@ export function* assertReviewerInstalledSteps(
   if (!workspaceId) return;
   if (workspaceAgent(q, workspaceId, reviewer.agent)) return;
   throw new ReviewerNotInstalled(
-    `the reviewer is set to ${runnerAgentName(reviewer.agent)}, which this workspace can't start. Add it under Plugins, or choose another one: set PAWS_DEFAULT_REVIEWER_AGENT and restart Paws, or set the reviewer in .agents/paws.yaml.`,
+    `the reviewer is set to ${runnerAgentName(reviewer.agent)}, which this workspace can't start. Add it under Plugins, or name another reviewer in .agents/paws.yaml.`,
   );
 }

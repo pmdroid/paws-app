@@ -11,7 +11,6 @@ import {
   oldestWorkspaceNameSteps,
   recordWakeSteps,
   releaseFindingGroupActionSteps,
-  runnerAgentReadinessSteps,
   runnerNameAndOwnerSteps,
   workspaceOrganizationIdsSteps,
   type Db,
@@ -160,11 +159,6 @@ describePglite((open) => {
       expect(await db.run((q) => runnerNameAndOwnerSteps(q, "none"))).toBeNull();
       const enabled = await db.run((q) => enabledRunnerIdsSteps(q));
       expect(enabled.map((row) => row.id).sort()).toEqual(["r1", "r2", "r3"]);
-      expect(await db.run((q) => runnerAgentReadinessSteps(q, "codex"))).toEqual([
-        { name: "alpha", ready: false },
-        { name: "beta", ready: true },
-        { name: "gamma", ready: false },
-      ]);
     } finally {
       await close();
     }

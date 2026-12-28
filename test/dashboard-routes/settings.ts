@@ -2,7 +2,7 @@ import { api, type RouteEntry } from "./entry";
 
 export const SETTINGS_ROUTES: RouteEntry[] = [
   api("GET PUT POST DELETE", "/api/settings/helpers", "canonical", "src/helper-models", {
-    view: "agents",
+    view: "helpers",
     sample: "/api/settings/helpers",
     member: 403,
   }),
@@ -28,7 +28,7 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   }),
   api("*", "/api/settings/*", "preserved", "src/settings"),
   ...[
-    "agents",
+    "queue",
     "brief",
     "brief/preview",
     "findings",
@@ -127,20 +127,12 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   api("POST", "/api/settings/storage-usage/refresh", "preserved", "src/settings", {
     sample: "/api/settings/storage-usage/refresh",
   }),
-  api("GET PUT", "/api/settings/model-prices", "canonical", "src/infra-costs", {
-    sample: "/api/settings/model-prices",
-    member: 403,
-  }),
   api("GET PUT", "/api/settings/cost-budget", "canonical", "src/costs", {
     sample: "/api/settings/cost-budget",
     member: 403,
   }),
   api("GET POST PUT", "/api/settings/alert-destinations", "canonical", "src/alert-destinations", {
     sample: "/api/settings/alert-destinations",
-    member: 403,
-  }),
-  api("GET PUT", "/api/settings/runner-prices", "canonical", "src/infra-costs", {
-    sample: "/api/settings/runner-prices",
     member: 403,
   }),
   ...(

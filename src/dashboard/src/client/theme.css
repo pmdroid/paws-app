@@ -1774,6 +1774,17 @@ a.visual-review-frame:focus-visible {
 .setup-step-hint a {
   color: var(--accent-fg);
 }
+.setup-step-code {
+  width: fit-content;
+  max-width: 100%;
+  margin-top: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  overflow-x: auto;
+  border-radius: 6px;
+  background: var(--g1);
+  color: var(--g9);
+  font: 12px/18px var(--font-mono);
+}
 .setup-step-side {
   color: var(--g8);
   text-align: right;
@@ -2673,16 +2684,8 @@ a.visual-review-frame:focus-visible {
 .runner-version [data-runner-version-behind] {
   color: var(--wait-text);
 }
-.runner-price {
-  color: var(--g9);
-  font-weight: 500;
-  white-space: nowrap;
-}
-:is(.runner-seen, .runner-price) {
+.runner-seen {
   text-align: right;
-}
-.ds-column-head > .runner-price {
-  color: inherit;
 }
 .runner-blank {
   color: var(--g6);
@@ -3100,7 +3103,7 @@ a.visual-review-frame:focus-visible {
   }
 }
 @media (max-width: 767px) {
-  .runner-list :is(.ds-column-head, .runner-current, .runner-seen, .runner-price) {
+  .runner-list :is(.ds-column-head, .runner-current, .runner-seen) {
     display: none;
   }
   .runner-list .runner-row,

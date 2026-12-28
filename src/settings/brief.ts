@@ -10,13 +10,13 @@ import {
   defaultBriefTemplate,
   renderWorkContext,
 } from "../core";
-import type { AgentSettingsOptions } from "./handler";
+import type { QueueSettingsOptions } from "./handler";
 import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
 
 export const BRIEF_SETTINGS_PATH = "/api/settings/brief";
 export const BRIEF_PREVIEW_PATH = "/api/settings/brief/preview";
 
-export type BriefSettingsOptions = AgentSettingsOptions & {
+export type BriefSettingsOptions = QueueSettingsOptions & {
   readRunValues: (identifier: string) => Promise<WorkContextInput | null>;
 };
 
