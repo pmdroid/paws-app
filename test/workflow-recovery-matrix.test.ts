@@ -7,8 +7,6 @@ import {
   FIXTURES,
   HOUR,
   MINUTE,
-  ORPHANED_MERGE_CALL,
-  STARTUP_RESUME_DUPLICATE,
   SETTLE_MS,
   World,
   allowWrites,
@@ -16,7 +14,6 @@ import {
   factsOf,
   failWrites,
   injectedWriteFailure,
-  unexpectedViolations,
   violations,
   type Fixture,
 } from "./workflow-world";
@@ -200,10 +197,10 @@ describe("every combined state through every recovery entry", () => {
           initial.set(id, { facts: await factsOf(w.db, id), jobs, jobIds: merge });
         }
         await entry.run(w);
-        expect(await unexpectedViolations(w.db, w.now)).toEqual([]);
+        expect(await violations(w.db, w.now)).toEqual([]);
         await expectations(w, entry, initial);
         await w.settle();
-        expect(await unexpectedViolations(w.db, w.now)).toEqual([]);
+        expect(await violations(w.db, w.now)).toEqual([]);
         await expectations(w, entry, initial);
       } finally {
         await w.close();
@@ -211,32 +208,53 @@ describe("every combined state through every recovery entry", () => {
     });
 });
 
-describe("preserved reproducers for open gaps", () => {
-  test.failing(
-    `${STARTUP_RESUME_DUPLICATE} (fix pending; remove .failing when it lands)`,
-    async () => {
-      const w = await World.seeded(["recovering"]);
-      try {
-        await w.crash();
-        await w.start();
-        expect(await violations(w.db, w.now)).toEqual([]);
-      } finally {
-        await w.close();
-      }
-    },
-  );
-
-  test.failing(`${ORPHANED_MERGE_CALL} (fix pending; remove .failing when it lands)`, async () => {
-    const w = await World.seeded(["merge_inflight"]);
-    try {
-      await w.db.orm
-        .update(pgSchema.job)
-        .set({ status: "dead", lastError: "attempts exhausted", finishedAt: w.now })
-        .where(eq(pgSchema.job.queue, JOB_KIND.merge));
-      await w.settle();
+test("startup preserves one pending orphan resume without consuming another recovery", async () => {
+  const w = await World.seeded(["recovering"]);
+  try {
+    const before = live(await itemJobs(w, "recovering"));
+    expect(before).toHaveLength(1);
+    for (const delay of [0, MINUTE, HOUR]) {
+      await w.crash();
+      w.advance(delay);
+      await w.start();
+      expect(live(await itemJobs(w, "recovering"))).toEqual(before);
+      expect((await factsOf(w.db, "recovering")).recoveryAttempts).toBe(0);
       expect(await violations(w.db, w.now)).toEqual([]);
-    } finally {
-      await w.close();
     }
-  });
+  } finally {
+    await w.close();
+  }
+});
+
+test("orphan recovery sends an unconfirmed merge back to the lane exactly once", async () => {
+  const w = await World.seeded(["merge_inflight"]);
+  try {
+    await w.db.orm
+      .update(pgSchema.job)
+      .set({ status: "dead", lastError: "attempts exhausted", finishedAt: w.now })
+      .where(eq(pgSchema.job.queue, JOB_KIND.merge));
+    await w.settle();
+    const check = async () => {
+      expect(await factsOf(w.db, "merge_inflight")).toMatchObject({
+        state: "merge_queue",
+        mergeCall: true,
+        acceptedHead: "head",
+      });
+      const jobs = live(await itemJobs(w, "merge_inflight"));
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0]).toMatchObject({
+        queue: JOB_KIND.merge,
+        payload: { itemId: "merge_inflight", head: "head", mergeCallInFlight: true },
+      });
+      expect(await violations(w.db, w.now)).toEqual([]);
+      return jobs[0]!.id;
+    };
+    const recovered = await check();
+    await w.crash();
+    await w.start();
+    await w.settle();
+    expect(await check()).toBe(recovered);
+  } finally {
+    await w.close();
+  }
 });
