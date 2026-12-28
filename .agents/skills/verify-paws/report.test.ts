@@ -124,7 +124,7 @@ test("core results require every selected suite and show the decision under test
     const groups = [
       { id: "F57", tests: ["vm.test.ts"], proofs: [], decision: "Wait for readiness" },
     ];
-    const run = () => report(directory, groups, "abc", "Not run", "Not run", "core");
+    const run = () => report(directory, groups, "a".repeat(40), "Not run", "Not run", "core");
     expect(run()).toBe(false);
     for (const attrs of [
       'tests="0"',
@@ -145,6 +145,7 @@ test("core results require every selected suite and show the decision under test
     expect(run()).toBe(true);
     const md = readFileSync(join(directory, "matrix-results.md"), "utf8");
     expect(md).toContain("Wait for readiness");
+    expect(md).toContain("blob/" + "a".repeat(40) + "/vm.test.ts");
     expect(md).not.toContain("Real KVM");
     expect(JSON.parse(readFileSync(join(directory, "matrix-results.json"), "utf8"))).toMatchObject({
       scope: "core",

@@ -17,7 +17,7 @@ function readRows(file: string) {
     );
 }
 export const rows = readRows("matrix.md");
-export const core = readRows("core.md").filter(([id]) => /^F\d+$/.test(id!));
+export const core = readRows("SKILL.md").filter(([id]) => /^F\d+$/.test(id!));
 export const families = rows.filter(([id]) => /^F\d+$/.test(id!));
 
 export function checksFor(ids: string[], scope: "workflow" | "core" = "workflow") {
@@ -90,7 +90,7 @@ if (import.meta.main) {
     return result.exitCode === 0 ? result.stdout.toString().trim() : "unknown";
   };
   const revision =
-    git("rev-parse", "--short=12", "HEAD") +
+    (scope === "core" ? git("rev-parse", "HEAD") : git("rev-parse", "--short=12", "HEAD")) +
     (git("status", "--porcelain", "--untracked-files=no") ? " (modified)" : "");
   const run = async (...command: string[]) => {
     const isolated = scope === "core" ? throwawayEnvironment() : undefined;

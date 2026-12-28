@@ -90,8 +90,8 @@ export function report(
           "",
           `Run at ${date} on ${revision}.`,
           "",
-          "| ID | Paws decision | Focused tests |",
-          "| --- | --- | --- |",
+          "| ID | Paws decision | Focused tests | Source |",
+          "| --- | --- | --- | --- |",
         ]
       : [
           "# Paws verification results",
@@ -127,7 +127,12 @@ export function report(
     const automated = checks.length ? summarize(checks.map((check) => check.status)) : "Unlinked";
     const scripted = scripts.length ? summarize(scripts.map((check) => check.status)) : "Unlinked";
     if (scope === "core") {
-      lines.push(`| ${id} | ${decision} | ${automated} |`);
+      const links = files.map((file) =>
+        /^[a-f0-9]{40}$/.test(revision)
+          ? `[${file}](https://github.com/pmdroid/paws-app/blob/${revision}/${file})`
+          : file,
+      );
+      lines.push(`| ${id} | ${decision} | ${automated} | ${links.join(", ")} |`);
       return { id, decision, automated, checks, scripts };
     }
     const screenshots = id === "F66" ? browser : "Not run";
