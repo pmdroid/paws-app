@@ -14,16 +14,11 @@ import {
   runnerFailureLine,
   journalRunnerFailure,
 } from "../src/runner-cli";
-import {
-  openRunnerDaemon,
-  RunnerRequestError,
-  RunnerTransportError,
-  transportFailure,
-} from "../src/runner-daemon";
+import { RunnerRequestError, RunnerTransportError, transportFailure } from "../src/runner-daemon";
 
 const TOKEN = "Q2xvc2VvdXRUb2tlbl9mb3JfdGVzdHNfMDEyMzQ1Njc4OQ";
 const CONTROL = new URL("https://paws.example.com/api/runner-enrollments");
-const RUNNER_API = new URL("https://runners.example.com:8788/api/runner/heartbeat");
+const RUNNER_API = new URL("https://runners.example.com:8443/api/runner/heartbeat");
 
 function systemError(code: string, extra: Record<string, unknown> = {}): Error {
   return Object.assign(new Error(`${code} while sending token=${TOKEN}`), { code, ...extra });
@@ -77,7 +72,7 @@ describe("runner failure causes", () => {
       "Connection refused by paws.example.com:443.",
     );
     expect(describeRunnerFailure(transport(RUNNER_API, "ECONNREFUSED"))).toBe(
-      "Connection refused by runners.example.com:8788.",
+      "Connection refused by runners.example.com:8443.",
     );
     const timedOut = transportFailure(
       new Error("Runner request timed out."),
@@ -88,7 +83,7 @@ describe("runner failure causes", () => {
       true,
     );
     expect(describeRunnerFailure(timedOut)).toBe(
-      "Connection to runners.example.com:8788 timed out.",
+      "Connection to runners.example.com:8443 timed out.",
     );
     expect(describeRunnerFailure(transport(CONTROL, "ETIMEDOUT"))).toBe(
       "Connection to paws.example.com:443 timed out.",
@@ -109,7 +104,7 @@ describe("runner failure causes", () => {
       "ERR_SSL_WRONG_VERSION_NUMBER",
     ])
       expect(describeRunnerFailure(transport(RUNNER_API, code))).toBe(
-        `TLS or certificate verification failed for runners.example.com:8788 (${code}).`,
+        `TLS or certificate verification failed for runners.example.com:8443 (${code}).`,
       );
   });
 
@@ -157,7 +152,7 @@ describe("runner failure causes", () => {
     const cases: [string, string][] = [
       [tempFile(`{ ${secret}, oops }`), "Runner configuration is not valid JSON."],
       [
-        tempFile(JSON.stringify({ controlPlaneUrl: 1, runnerApiUrl: "x", [TOKEN]: TOKEN })),
+        tempFile(JSON.stringify({ controlPlaneUrl: 1, [TOKEN]: TOKEN })),
         "Runner configuration has invalid fields: controlPlaneUrl, an unknown key.",
       ],
       [
@@ -174,16 +169,13 @@ describe("runner failure causes", () => {
     }
   });
 
-  test("a configuration without agentUser runs agents as paws-agent; an explicit value stays", () => {
+  test("a configuration with a key this version does not know is refused", () => {
     const base = {
       controlPlaneUrl: "https://paws.example",
-      runnerApiUrl: "https://runners.example",
     };
-    const load = (value: object) =>
-      loadConfig(tempFile(JSON.stringify(value)), process.getuid!()).agentUser;
-    expect(load(base)).toBe("paws-agent");
-    expect(load({ ...base, agentUser: "runner" })).toBe("runner");
-    expect(load({ ...base, agentUser: "paws-agent" })).toBe("paws-agent");
+    const load = (value: object) => loadConfig(tempFile(JSON.stringify(value)), process.getuid!());
+    expect(load(base).controlPlaneUrl).toBe(base.controlPlaneUrl);
+    expect(() => load({ ...base, retiredSetting: "value" })).toThrow("an unknown key");
   });
 
   test("the token value never appears in any cause", () => {
@@ -232,7 +224,7 @@ describe("runner failure causes", () => {
   test("transport failures keep the cause and endpoint for callers", () => {
     const error = transport(RUNNER_API, "ECONNREFUSED");
     expect(error).toBeInstanceOf(RunnerTransportError);
-    expect(error.host).toBe("runners.example.com:8788");
+    expect(error.host).toBe("runners.example.com:8443");
     expect(error.code).toBe("ECONNREFUSED");
     expect((error.cause as Error).message).toContain("ECONNREFUSED");
   });
@@ -248,24 +240,6 @@ test("runner journal applies the file-token redactor before its only write", () 
   expect(lines[0]).toContain("operation=runner-cli.runRunnerCli");
   expect(lines[0]).toContain(RUNNER_FAILURE);
   expect(lines[0]).not.toContain(token);
-});
-
-test("the runner CLI journal names the missing private credential store", () => {
-  const root = mkdtempSync(join(tmpdir(), "paws-runner-cause-"));
-  roots.push(root);
-  const lines: string[] = [];
-  try {
-    openRunnerDaemon({
-      root,
-      controlPlaneUrl: CONTROL.origin,
-      runnerApiUrl: RUNNER_API.origin,
-      credentialStore: join(root, "missing"),
-    }).close();
-  } catch (error) {
-    journalRunnerFailure(error, [], (line) => lines.push(line));
-  }
-  expect(lines).toHaveLength(1);
-  expect(lines[0]).toContain("Cause: Runner credential store must be a private tmpfs folder.");
 });
 
 test("a refused request names the request, its status and Paws' reason", () => {

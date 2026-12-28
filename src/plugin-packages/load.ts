@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   createPluginRegistry,
+  validateAgentProvider,
   vmCapabilityProblem,
   PLUGIN_API_VERSION,
   type AgentProvider,
@@ -150,6 +151,12 @@ export async function startPlugin(
     const problem = vmCapabilityProblem(plugin as VmProviderPlugin);
     if (problem) throw new PluginPackageError(problem);
   }
+  if (definition.kind === "agent-provider")
+    try {
+      validateAgentProvider(plugin as AgentProvider);
+    } catch (error) {
+      throw new PluginPackageError((error as Error).message, { cause: error });
+    }
   return plugin as LoadedPlugin;
 }
 

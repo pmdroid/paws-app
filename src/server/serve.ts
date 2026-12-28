@@ -1,5 +1,5 @@
 import { networkFor } from "../network";
-import { manageHelpers, hasHelperKeySteps } from "../helper-models";
+import { manageHelpers } from "../helper-models";
 import { repositoryIdOf } from "../core";
 import type { IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
@@ -59,15 +59,9 @@ import { COST_BUDGET_PATH, handleCostBudgetRequest, type createCostsHandler } fr
 import { ALERTS_PATH, readAlerts, type DeployLagCheck } from "../alerts";
 import { ALERT_DESTINATIONS_PATH, handleAlertDestinationsRequest } from "../alert-destinations";
 import type { PublicTls } from "../deployment";
-import {
-  DEFAULT_HOST,
-  DEFAULT_PORT,
-  loadRuntime,
-  readInstallationAgents,
-  pawsPaths,
-} from "../config";
+import { DEFAULT_HOST, DEFAULT_PORT, loadRuntime, pawsPaths } from "../config";
 import { createFollowUpRoute, saveFindingGroupSteps } from "../follow-ups";
-import { webhookChecksNeeded } from "../linear";
+import { webhookChecksNeeded } from "../config";
 import {
   AGENTS_API_PATH,
   FINDING_ISSUE_PATH,
@@ -240,6 +234,8 @@ export type ServerOptions = {
   /* Security: Why this Paws opens nothing. Every request but the health check gets a 503. */
   closed?: string | null;
   runnerHostEnrollment?: (request: Request) => Promise<Response>;
+  /* Security: Answers every `/v1/` request by the runner's token alone, before any cookie or dashboard route. */
+  runnerApi?: (request: Request, timeout: (seconds: number) => void) => Promise<Response>;
   agentAccounts?: (request: Request, principal: WorkspacePrincipal) => Promise<Response | null>;
   /* Invariant: Lists, registers and removes the Git folders of the computer that runs Paws. */
   localRepositories?: Pick<
@@ -263,7 +259,10 @@ export type ServerOptions = {
   ) => Promise<Response>;
   vmProviderChecks?: VmProviderCheckService;
   vmPluginCatalogue?: VmPluginCatalogue;
-  doctor?: (scope?: { workspaceId: string | null }) => Promise<readonly DoctorCheck[]>;
+  doctor?: (scope?: {
+    workspaceId: string | null;
+    fresh?: boolean;
+  }) => Promise<readonly DoctorCheck[]>;
   deployLag?: DeployLagCheck;
   costs?: ReturnType<typeof createCostsHandler>;
   costExportStorage?: CostExportStorage | null;
@@ -309,7 +308,7 @@ export type ServerOptions = {
   ) => Promise<Response | null>;
   hostname?: string;
   port?: number;
-  linearWebhookSecret?: string | null | (() => Promise<string | null>);
+  linearWebhookReady?: () => Promise<boolean>;
   codeHost?: ServerCodeHost;
   linearPath?: { route(request: Request): Promise<Response> };
   linearMissing?: boolean;
@@ -416,9 +415,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
     );
   const hostname = options.hostname ?? DEFAULT_HOST;
   const port = options.port ?? DEFAULT_PORT;
-  const linearSecret = options.linearWebhookSecret ?? null;
-  const linearWebhookSecret =
-    typeof linearSecret === "function" ? linearSecret : async () => linearSecret;
   const codeHost = options.codeHost;
   const enabled = options.webhooks ?? webhookChecksNeeded();
   const webhooks = typeof enabled === "function" ? enabled : () => enabled;
@@ -429,8 +425,8 @@ export function startServer(options: ServerOptions = {}): TlsServer {
     linearWebhook: async () =>
       webhooks() &&
       Boolean(
-        await linearWebhookSecret().catch((error: unknown) => {
-          journalCaught(error, "serve.health.linearWebhookSecret", null);
+        await options.linearWebhookReady?.().catch((error: unknown) => {
+          journalCaught(error, "serve.health.linearWebhookReady", null);
           return null;
         }),
       ),
@@ -524,6 +520,11 @@ export function startServer(options: ServerOptions = {}): TlsServer {
         : undefined;
       const ip = forwarded || peer;
       const request = options.proxy ? publicRequest(received) : received;
+      if (options.runnerApi && new URL(request.url).pathname.startsWith("/v1/")) {
+        const answer = options.runnerApi(request, (seconds) => current?.timeout(received, seconds));
+        requests.add(answer);
+        return answer.finally(() => requests.delete(answer));
+      }
       // Why: Building or downloading a plugin can take longer than the server waits for an answer.
       if (
         request.method === "POST" &&
@@ -688,15 +689,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
     draining,
   });
   return withReloadTls(server, reloadTls);
-}
-
-function setupAgentsFile(home: string): NonNullable<SetupResponse["agentsFile"]> {
-  const { path, error, example } = readInstallationAgents(pawsPaths(home).home);
-  return {
-    path,
-    ...(error === undefined ? {} : { problem: error }),
-    ...(example === undefined ? {} : { example }),
-  };
 }
 
 function closedResponse(request: Request, reason: string): Response | null {
@@ -966,14 +958,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
               : yield* viewerAccountNeedsSteps(q, workspaceId, userId)),
             issueVms: yield* canCreateIssueVmSteps(q, { ...viewer, providers }),
             issueVmAllowance: (yield* issueVmAllowanceSteps(q, viewer)) > 0,
-            ...(admin
-              ? {
-                  helperKey: yield* hasHelperKeySteps(q, workspaceId),
-                  agentsFile: setupAgentsFile(
-                    loadRuntime(secrets.statusEnv ?? process.env).env.home,
-                  ),
-                }
-              : {}),
           };
         });
         return Response.json(setup, { headers: setupHeaders });
@@ -1382,16 +1366,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       return Response.json({ error: "Method not allowed" }, { status: 405 });
     if (principal !== undefined && !isWorkspaceAdmin(principal.role))
       return Response.json({ error: "Workspace admin required." }, { status: 403 });
-    const home = secrets.agentSettings?.home;
-    const agents = home === undefined ? undefined : readInstallationAgents(home).profiles;
     return Response.json([
-      ...(await readAlerts(
-        secrets.store,
-        Date.now(),
-        secrets.deployLag,
-        agents,
-        principal?.workspaceId,
-      )),
+      ...(await readAlerts(secrets.store, Date.now(), secrets.deployLag, principal?.workspaceId)),
     ]);
   }
   if (path === "/api/settings/doctor" && secrets.doctor) {
@@ -1400,7 +1376,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     if (principal !== undefined && !isWorkspaceAdmin(principal.role))
       return Response.json({ error: "Workspace admin required." }, { status: 403 });
     return Response.json({
-      checks: await secrets.doctor({ workspaceId: principal?.workspaceId ?? null }),
+      checks: await secrets.doctor({
+        workspaceId: principal?.workspaceId ?? null,
+        fresh: new URL(request.url).searchParams.get("fresh") === "1",
+      }),
     });
   }
   if (secrets.linearMissing && path === LINEAR_SESSION_SETTINGS_PATH)
@@ -1481,7 +1460,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === REQUIRED_ACCOUNTS_PATH && principal && secrets.agentSettings && secrets.store) {
     return handleRequiredAccountsRequest(request, {
       store: secrets.store,
-      home: secrets.agentSettings.home,
       ...(secrets.installedAgents
         ? {
             installed: () => secrets.installedAgents!().map(({ definition }) => definition.name),

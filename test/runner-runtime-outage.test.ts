@@ -7,6 +7,10 @@ import { tmpdir } from "node:os";
 import { RunnerRequestError } from "../src/runner-daemon";
 import { openExecutionJournal } from "../src/runner-journal";
 import { openRunnerRuntime } from "../src/runner-runtime";
+import { requestJson } from "../src/runner-daemon/transport";
+import { SERVER_TLS } from "./fixtures/server-tls";
+import { sourceRepository } from "./local/source-repository";
+import { runnerToken, serveRunners } from "./runner-address";
 import {
   PAWS_ALIVE_LEASE_SKEW_MS,
   RUNNER_AUTHORITY_STOP_MS,
@@ -27,6 +31,7 @@ async function fixture(
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-outage-"));
+  const { repository, networkGit } = sourceRepository(root);
   const now = Date.now();
   let clock = 0;
   let wall = now;
@@ -53,29 +58,24 @@ async function fixture(
   const spool = {
     root: join(root, "spool"),
     runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
   };
   const results = {
     root: join(root, "results"),
-    agentUid: process.getuid!(),
-    resultsGid: process.getgid!(),
+    runnerUid: process.getuid!(),
   };
   for (const directory of [spool.root, results.root]) {
     mkdirSync(directory);
-    chmodSync(directory, directory === results.root ? 0o770 : 0o750);
+    chmodSync(directory, 0o700);
   }
   const command: RunnerCommand = {
     id: "command",
-    type: "task",
+    type: "run",
     runnerId: "runner",
     workspaceId: "workspace",
     runId: "run",
     itemId: "item",
     generation: 1,
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-    purpose: "answer",
+    repository,
     issuedAt: now,
     expiresAt: now + (options.expiresMs ?? 3_600_000),
     profile: { agent: "claude", model: null },
@@ -92,7 +92,17 @@ async function fixture(
   let execution = "";
   const posted: RunnerResult[] = [];
   const errors: string[] = [];
-  const reachable = () => {
+  let behind: { origin: string; only?: "result" } | null = null;
+  const reachable = async (call?: "result") => {
+    if (behind && (!behind.only || behind.only === call))
+      await requestJson({
+        origin: behind.origin,
+        path: "/v1/heartbeat",
+        method: "POST",
+        body: {},
+        serverCa: SERVER_TLS.cert,
+        token: runnerToken(),
+      });
     if (down && options.connectionError) throw new Error("ECONNREFUSED");
     if (down) throw new RunnerRequestError(503, "POST", "/v1/heartbeat", 7);
   };
@@ -105,6 +115,7 @@ async function fixture(
     results,
     repositoryRoot: join(root, "repositories"),
     home: root,
+    networkGit,
     now: () => wall,
     monotonic: () => clock,
     onError: (error) => errors.push(error.message),
@@ -113,9 +124,9 @@ async function fixture(
         execution = id;
         const directory = join(results.root, id);
         mkdirSync(directory);
-        chmodSync(directory, 0o750);
+        chmodSync(directory, 0o700);
         writeFileSync(join(directory, "events.jsonl"), "");
-        chmodSync(join(directory, "events.jsonl"), 0o640);
+        chmodSync(join(directory, "events.jsonl"), 0o600);
         return { alreadyAdmitted: false };
       },
       async stop() {
@@ -128,7 +139,7 @@ async function fixture(
       ...acceptedBundles(),
       status: () => paired,
       async heartbeat(_skills, _runtimes, _agents, live) {
-        reachable();
+        await reachable();
         renewed = live?.some(({ runId, renew }) => runId === "run" && renew !== false) ?? false;
         reports.push((live ?? []).map((value) => value.runId));
         if (!pending.length && !posted.length && !live?.some((value) => value.runId === "run"))
@@ -149,7 +160,7 @@ async function fixture(
             };
       },
       async pollCommands() {
-        reachable();
+        await reachable();
         return { commands: pending, rejected: [], deniedRepositories: [] };
       },
       pendingCommands: () => pending,
@@ -157,18 +168,18 @@ async function fixture(
         pending = pending.filter((entry) => entry.id !== id);
       },
       async issueRunGrant() {
-        reachable();
+        await reachable();
         grantAttempts++;
         if (serverEnded) throw new RunnerRequestError(409, "POST", "/grant", 1);
         return { token: "token", expiresAt: now + 60_000 };
       },
       async sendEvent(event) {
-        reachable();
+        await reachable();
         events.push(event);
         return { duplicate: false };
       },
       async answers() {
-        reachable();
+        await reachable();
         if (refusal.times > refusal.sent) {
           refusal.sent += 1;
           throw new RunnerRequestError(refusal.status, "POST", "/v1/runs/run/answers", 9_000);
@@ -176,7 +187,7 @@ async function fixture(
         return { answers: [] };
       },
       async postResult(_runId, _generation, result) {
-        reachable();
+        await reachable("result");
         postAttempts++;
         if (postGate) await postGate;
         if (serverEnded || permanentStatus)
@@ -191,18 +202,15 @@ async function fixture(
         posted.push(result);
         return { duplicate: false };
       },
-      async renewCertificate() {
-        return paired;
-      },
       async uploadArtifact() {
         return { ok: true };
       },
       async uploadTranscript(_runId, chunk) {
-        reachable();
+        await reachable();
         return { offset: chunk.offset, duplicate: false };
       },
       async finishTranscript() {
-        reachable();
+        await reachable();
         if (seals && rejectSealed) throw new RunnerRequestError(409, "POST", "/finish", 1);
         seals++;
         return { uri: "transcript" };
@@ -229,10 +237,10 @@ async function fixture(
     renewed: () => renewed,
     exitWorker: () => (finished = true),
     agentExited: () =>
-      writeFileSync(join(results.root, execution, "agent-state.txt"), "exited:1", { mode: 0o640 }),
+      writeFileSync(join(results.root, execution, "agent-state.txt"), "exited:1", { mode: 0o600 }),
     agentCloseout: () =>
       writeFileSync(join(results.root, execution, "agent-state.txt"), "closeout:1", {
-        mode: 0o640,
+        mode: 0o600,
       }),
     seals: () => seals,
     grantAttempts: () => grantAttempts,
@@ -278,6 +286,9 @@ async function fixture(
     stopWorks: () => (stopFailure = false),
     goDown: () => (down = true),
     comeBack: () => (down = false),
+    answeredBy: (origin: string | null, only?: "result") => {
+      behind = origin === null ? null : { origin, ...(only ? { only } : {}) };
+    },
     fence: () => (fenced = true),
     refuse: (status: number, times: number) => (refusal = { status, times, sent: 0 }),
     refused: () => refusal.sent,
@@ -299,7 +310,7 @@ async function fixture(
           },
         }),
       );
-      chmodSync(join(results.root, execution, "result.json"), 0o640);
+      chmodSync(join(results.root, execution, "result.json"), 0o600);
       finished = true;
     },
     async cleanup() {
@@ -404,6 +415,73 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
     }
   },
 );
+
+const proxyAnswering = (status: number) =>
+  Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    tls: SERVER_TLS,
+    fetch: () => new Response("<html>Not here</html>", { status }),
+  });
+
+test.each([401, 403, 404])(
+  "a proxy that answers %i while Paws restarts neither stops a turn nor loses its result",
+  async (status) => {
+    const f = await fixture({ retryMs: 1 });
+    const proxy = proxyAnswering(status);
+    const origin = `https://localhost:${proxy.port}`;
+    const ticks = async () => {
+      for (let i = 0; i < 4; i++) {
+        f.advance(20_000);
+        await f.tick();
+      }
+    };
+    try {
+      f.answeredBy(origin);
+      await ticks();
+      expect(f.stopped()).toBe(0);
+      f.answeredBy(null);
+      f.event({ type: "progress", text: "After the proxy" });
+      await f.tickUntil(() => {
+        f.advance(1_000);
+        return f.events.length > 0;
+      });
+      f.answeredBy(origin, "result");
+      f.finish();
+      await f.tickUntil(() => f.errors.some((error) => error.includes("from a proxy")));
+      f.answeredBy(origin);
+      await ticks();
+      expect(f.posted).toEqual([]);
+      f.answeredBy(null);
+      await f.tickUntil(() => {
+        f.advance(1_000);
+        return f.posted.length > 0;
+      });
+      expect(f.posted.map((result) => result.stopReason)).toEqual(["end_turn"]);
+      expect(f.errors.join("\n")).toContain(`got HTTP ${status} from a proxy`);
+      expect(f.errors.join("\n")).not.toContain("Runner interrupted");
+    } finally {
+      await f.cleanup();
+      await proxy.stop(true);
+    }
+  },
+);
+
+test.each([401, 403, 404])("a %i that Paws itself answers still ends the turn", async (status) => {
+  const f = await fixture();
+  const paws = await serveRunners({
+    authorize: async () => ({ id: "runner" }),
+    route: async () => new Response(null, { status }),
+  });
+  try {
+    f.answeredBy(paws.origin);
+    await f.tickUntil(() => f.errors.some((error) => error.includes("Runner interrupted")));
+    expect(f.stopped()).toBeGreaterThan(0);
+  } finally {
+    await f.cleanup();
+    await paws.stop();
+  }
+});
 
 test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0)(
   "a runner told the offline budget keeps the same deadline Paws credits for 20 minutes",

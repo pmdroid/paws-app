@@ -1,3 +1,5 @@
+import { fixtureRepositoryConfig } from "../../test/fixture-agents";
+import { boundGitHubHost, type GitHubClient } from "../../test/github-fixture";
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -13,13 +15,12 @@ import {
   beginImplementRun,
   bindWorkItemRepository,
   insertQueuedItem,
+  getWorkItem,
   listOpenPolicyBlocks,
   saveCheckpoint,
   type Db,
 } from "../db";
-import { boundGitHubHost } from "../../packages/plugin-github/src/host";
 import { createFakeRepositoryAccess, createRepositoryReader } from "../git";
-import type { GitHubClient } from "../../packages/plugin-github/src/github";
 import { getQuestion } from "../questions";
 import { askCloseoutHelp } from "./closeout-help";
 import { attachOrchestrator } from "./orchestrator";
@@ -63,16 +64,31 @@ function githubRepository(root: string) {
   git("-c", "user.name=Acme", "-c", "user.email=acme@example.com", "commit", "-qm", "policy");
   const main = git("rev-parse", "HEAD").trim();
   const calls: string[] = [];
+  const updates: unknown[] = [];
   const client: GitHubClient = {
-    async request({ method, path }) {
+    async request({ method, path, body }) {
       calls.push(`${method} ${path}`);
-      if (method === "DELETE") return { status: 204, body: null };
+      if (path === "/repos/acme/app") return { status: 200, body: { node_id: "app-id" } };
+      if (path === "/repos/acme/app/git/ref/heads/paws-ci/eng-3")
+        return { status: 200, body: { object: { sha: main } } };
+      if (path === "/graphql") {
+        const {
+          variables: {
+            input: { refUpdates },
+          },
+        } = body as { variables: { input: { refUpdates: unknown[] } } };
+        updates.push(...refUpdates);
+        return {
+          status: 200,
+          body: { data: { updateRefs: { clientMutationId: "0".repeat(40) } } },
+        };
+      }
       if (path === "/repos/acme/app/git/ref/heads/main")
         return { status: 200, body: { object: { sha: main, type: "commit" } } };
       return { status: 404, body: { message: "Not Found" } };
     },
   };
-  return { main, calls, client, access: createFakeRepositoryAccess({ "acme/app": work }) };
+  return { main, calls, updates, client, access: createFakeRepositoryAccess({ "acme/app": work }) };
 }
 
 async function mirrorsOff() {
@@ -97,28 +113,39 @@ async function mirrorsOff() {
     client: github.client,
     tokenProvider: TOKEN,
   };
-  const orchestrator = attachOrchestrator({
-    store: db,
-    admission: workspaceAdmission(db),
-    jobs: new JobLoop(db, systemClock),
-    outbox: new OutboxDispatcher(db, systemClock),
-    pawsRoot,
-    home: join(root, "home"),
-    repositories: [REPOSITORY],
-    githubMirrors: false,
-    githubForRepository: forGitHub(() => binding),
-    codeHostForRepository: () => boundGitHubHost(binding, github.access),
-    remoteExecution: {
-      agentForSession() {
-        throw new Error("This fixture runs no agent");
+  const start = () => {
+    const orchestrator = attachOrchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
+      store: db,
+      admission: workspaceAdmission(db),
+      jobs: new JobLoop(db, systemClock),
+      outbox: new OutboxDispatcher(db, systemClock),
+      pawsRoot,
+      home: join(root, "home"),
+      repositories: [REPOSITORY],
+      githubMirrors: false,
+      githubForRepository: forGitHub(() => binding),
+      codeHostForRepository: () => boundGitHubHost(binding, github.access),
+      remoteExecution: {
+        agentForSession() {
+          throw new Error("This fixture runs no agent");
+        },
+        agentForItem() {
+          throw new Error("This fixture runs no agent");
+        },
       },
-      agentForItem() {
-        throw new Error("This fixture runs no agent");
-      },
-    },
-  });
-  cleanups.push(() => orchestrator.shutdown().catch(() => undefined));
-  return { db, orchestrator, mirror, ...github };
+    });
+    cleanups.push(() => orchestrator.shutdown().catch(() => undefined));
+    return orchestrator;
+  };
+  return {
+    db,
+    start,
+    orchestrator: start(),
+    mirror,
+    host: forGitHub(() => binding)(REPOSITORY)!,
+    ...github,
+  };
 }
 
 async function parked(db: Db, id: string) {
@@ -172,16 +199,50 @@ test("with mirrors off, a fixed policy on main retries the item it blocked", asy
   expect(existsSync(s.mirror)).toBe(false);
 });
 
-test("with mirrors off, a stopped item's paws-ci branch is deleted", async () => {
+test("with mirrors off, stopping an item without a known CI push preserves the branch", async () => {
   const s = await mirrorsOff();
   await parked(s.db, "ENG-2");
   await applyWorkItemEvent(s.db, "ENG-2", "answer_stopped");
 
   s.orchestrator.bus.emit({ type: "stop", itemId: "ENG-2", source: "linear", requestedAt: NOW });
 
-  await waitFor(() => s.calls.some((call) => call.startsWith("DELETE ")));
-  expect(s.calls.filter((call) => call.startsWith("DELETE "))).toEqual([
-    "DELETE /repos/acme/app/git/refs/heads/paws-ci/eng-2",
+  await s.orchestrator["deleteCiBranch"]("ENG-2");
+  expect(s.calls.filter((call) => !call.startsWith("GET "))).toEqual([]);
+  expect(existsSync(s.mirror)).toBe(false);
+});
+
+test("after restart, CI replacement and cleanup use only the tip Paws published", async () => {
+  const s = await mirrorsOff();
+  const id = "ENG-3";
+  await parked(s.db, id);
+  const item = (await getWorkItem(s.db, id))!;
+  const branch = "paws-ci/eng-3";
+  const first = "a".repeat(40);
+  const leases: (string | null)[] = [];
+  const ci = {
+    repository: REPOSITORY,
+    github: {
+      ...s.host,
+      pushBranch: async (input: { expected: string | null; candidate?: string }) => {
+        leases.push(input.expected);
+        return { branch, head: input.candidate! };
+      },
+    },
+  };
+  expect(await s.orchestrator["publishCiBranch"](item, ci, s.mirror, first, first)).toBe(true);
+  await saveCheckpoint(s.db, id, {
+    phase: "awaiting_input",
+    ciPublication: { repository: "acme/app", branch, head: "d".repeat(40) },
+  });
+  const restarted = s.start();
+  expect(await restarted["publishCiBranch"](item, ci, s.mirror, s.main, s.main)).toBe(true);
+  expect(leases).toEqual([null, first]);
+  await applyWorkItemEvent(s.db, id, "answer_stopped");
+  restarted.bus.emit({ type: "stop", itemId: id, source: "linear", requestedAt: NOW });
+  await waitFor(() => s.updates.length > 0);
+  expect(s.updates).toEqual([
+    { name: "refs/heads/" + branch, beforeOid: s.main, afterOid: "0".repeat(40), force: false },
   ]);
+  expect(s.calls.filter((call) => !call.startsWith("GET "))).toEqual(["POST /graphql"]);
   expect(existsSync(s.mirror)).toBe(false);
 });

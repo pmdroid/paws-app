@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { generateKeyPairSync } from "node:crypto";
 import {
   bindWorkItemRepository,
   insertQueuedItem,
@@ -9,7 +8,7 @@ import {
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
-import { MINIMUM_RUNNER_VERSION, verifyRunnerCommand } from "../src/runner-protocol";
+import { MINIMUM_RUNNER_VERSION, checkRunnerCommand } from "../src/runner-protocol";
 import {
   createRepositoryCommandsHttp,
   enqueueRepositoryCommand,
@@ -97,11 +96,8 @@ async function fixture(store?: Db) {
     item.id,
     repositoryBinding({ id: repository, baseSha: "a".repeat(40) }),
   );
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
@@ -136,8 +132,7 @@ async function fixture(store?: Db) {
     const response = await workHttp(new Request("https://paws.invalid/v1/commands"), runnerId);
     const { commands } = (await response!.json()) as { commands: unknown[] };
     return commands.map((envelope) => {
-      const verified = verifyRunnerCommand(envelope, {
-        trustedKeys: new Map([["fixture", publicKey]]),
+      const verified = checkRunnerCommand(envelope, {
         runnerId,
         workspaceId: workspace,
         now,

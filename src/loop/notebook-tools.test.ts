@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "../../test/fixture-agents";
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,9 +47,7 @@ const SOURCE = {
 };
 const repoScope = { workspaceId: "ws", kind: "repository", id: "acme/widgets" } as const;
 
-async function setup(
-  options: { mode?: string | null; project?: string | null; now?: () => number } = {},
-) {
+async function setup(options: { project?: string | null; now?: () => number } = {}) {
   const handle = await tempStore();
   stores.push(handle);
   const db: Db = handle.db;
@@ -66,8 +65,6 @@ async function setup(
         .set({ projectId: options.project ?? null, ...SOURCE })
         .where(eq(q.t.workItem.id, "item")),
     );
-    const mode = options.mode === undefined ? "code" : options.mode;
-    if (mode) yield* q.exec(q.orm.insert(q.t.workItemTask).values({ itemId: "item", mode }));
     for (const itemId of ["item", "item-2"])
       yield* insertWorkStartSteps(q, itemId, { workspaceId: "ws", userId: "ann" });
     yield* q.exec(
@@ -239,10 +236,6 @@ test("the tool's description and parameter descriptions are the reviewed texts",
   );
 });
 
-test("no tool is offered for an answer task", async () => {
-  expect((await setup({ mode: "answer" })).tools).toBeUndefined();
-});
-
 async function orchestratorFor(
   db: Db,
   sourceProjectOverview: () => Promise<string> = async () => "",
@@ -250,6 +243,7 @@ async function orchestratorFor(
   journal: string[] = [],
 ) {
   const orchestrator = new Orchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     store: db,
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),

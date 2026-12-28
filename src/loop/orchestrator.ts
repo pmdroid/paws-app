@@ -8,7 +8,7 @@ import {
   itemProfilesSteps,
   repositoryAgents,
   repositoryAgentsProblemSteps,
-  unsupportedProviderCommand,
+  unverifiableModel,
 } from "./workspace-agent";
 import { vmRetryQuestionSteps } from "./vm-retry";
 import { questionSession, type MissingAgentAccount, type ProfileRole } from "./item-reads";
@@ -41,6 +41,8 @@ import { pluginSettings, type PluginHost } from "./plugin-inputs";
 import { hostPart, NO_CODE_HOST } from "../code-host";
 import {
   PluginConfigError,
+  CodeHostError,
+  isCodeHostError,
   reviewStage,
   type CodeHost,
   type ImplementTask,
@@ -96,6 +98,7 @@ import {
   markJobAwakeWait,
   clearCiWait,
   recordLocalTestSteps,
+  recordCiPublicationSteps,
   recentRepositoryNamesSteps,
   recordAgentCloseout,
   applyRunnerCloseoutStepSteps,
@@ -175,7 +178,6 @@ import {
   canReportProgressSteps,
   flushPosts,
   post as postActivity,
-  postKeepalive,
   postPreparingSteps,
   postSteps,
   postWhileReporting,
@@ -225,6 +227,7 @@ import {
   type FixRound,
   type RestartHandoff,
   answeredItemQuestionSteps,
+  REVIEWER_MODEL_REASON,
   itemQuestionStatusSteps,
   missingModelOptions,
   runnerRejectionsLine,
@@ -232,7 +235,6 @@ import {
   workspaceAgentRunnersSteps,
   latestModelCatalogSteps,
   unsupportedModelsSteps,
-  getTaskModeSteps,
   getCloseoutProgressSteps,
   getWorkItemSteps,
   openSpendLinkAsksSteps,
@@ -249,7 +251,7 @@ import { readsPublishable } from "./connection-tools";
 import { pullRequestLabelTools } from "./pull-request-label-tool";
 import { suggestDecisionsSteps } from "../decisions";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
@@ -289,7 +291,6 @@ import {
   FOLLOW_UP_INTERRUPTION,
   type RunAgentOptions,
   type RunAgentResult,
-  prepareRepositorySnapshot,
 } from "../acp";
 import {
   DEFAULT_QUEUE_START_TIMEOUT_HOURS,
@@ -312,7 +313,6 @@ import {
 } from "../config";
 import {
   probesError,
-  readMirrorRepositoryConfig,
   REPOSITORY_CONFIG_PATH,
   resolveRepositoryMergeSettings,
   resolveRepositorySplitSettings,
@@ -407,9 +407,6 @@ import {
 import {
   createWorkFileArtifactPublisher,
   createWorkFileInputLoader,
-  reportRefusedFiles,
-  WORK_FILE_RULES,
-  workFileLinks,
   type McpConnectionLive,
   type IssueFileReader,
   type WorkFileStorage,
@@ -419,6 +416,7 @@ import {
   riskLine,
   type RiskClassification,
   policyCoauthors,
+  CODE_CHANGES_ONLY,
   commitIdentityEnv,
   policyPullRequestCredit,
   commitPolicyMessage,
@@ -429,11 +427,8 @@ import {
   type RepositoryAccess,
   isTerminalWorkItemState,
   type WorkItemState,
-  isReadOnlyTaskMode,
-  isResponseTaskMode,
   type Clock,
   type StageLimits,
-  type ResponseTaskMode,
   type RepositoryBinding,
   PawsShutdown,
   RunnerSlotsBusyError,
@@ -489,9 +484,6 @@ import {
   syncSteps,
   applyWorkCommand,
   type ConfirmedRemoteMerge,
-  completeAnswerTaskSteps,
-  completePlanResponseTaskSteps,
-  completeArtifactTaskSteps,
   clearQueueWait,
   artifactPublicationReadySteps,
   closeoutHeadsStartedSteps,
@@ -520,13 +512,12 @@ import {
   recordItemBranchStateSteps,
   releaseRunnerSetupHoldSteps,
   replaceLeasedJobPayloadSteps,
+  queuedWithoutCodeSteps,
+  savedWithoutCodeSteps,
   restartHoldSteps,
   saveRunResultSteps,
-  getTaskSteps,
   readSettingSectionsSteps,
   setItemBranchNameSteps,
-  taskNeedsNoRepositorySteps,
-  taskRequiresRepositorySteps,
   emitJobReady,
   fixRoundsSteps,
   restartsSinceHumanTurnSteps,
@@ -614,21 +605,20 @@ import {
   BranchMovedError,
   createRepositoryReader,
   gitEnv,
-  pushOutageCause,
   readyValue,
   type GitExec,
   type RepositorySource,
   isMissingWorkingFolder,
+} from "../git";
+import { pushOutageCause } from "./push-outage";
+import {
   GITHUB_WORKSPACE_RETRY_MS,
   gitHubReadFault,
   isGitHubWorkspaceFault,
   UPSTREAM_MAIN_REF,
-  GitHubHttpError,
-  GitHubNetworkError,
-  GitHubTokenError,
-  githubRateLimitResetAt,
-} from "../git";
-import type { CiRerunTarget, RepositoryHost } from "./repository-host";
+  hostRetryAt,
+} from "./host-fault";
+import type { CiRerunTarget, RepositoryHost } from "../plugins";
 import { checkHoldParkedSteps, holdForCheckSteps } from "./check-hold";
 import { openStageReview } from "./stage-review";
 import { blockingIssuesSteps, startupFailedSteps, startupPausedSteps } from "../intake";
@@ -640,7 +630,7 @@ import {
   type ItemWait,
   type SchedulerOptions,
 } from "../scheduler";
-import { LinearRateLimitError, linearItem } from "../linear";
+import { isIssueSourceRateLimit } from "../core";
 import {
   ASK_TEAM_REASON,
   answerSteps,
@@ -766,11 +756,11 @@ import {
   type RunnerWaitState,
 } from "./runner-waits";
 import {
-  heldForCodeAccounts,
   itemRunnersSteps,
   ownerHasRunnerSteps,
   placeAndReportIssueVmSteps,
   prepareIssueVm,
+  type AdmissionProfiles,
   type IssueVmPlacementState,
 } from "./issue-vm-placement";
 import { mergePublication, mergePull } from "./merge-host";
@@ -802,7 +792,7 @@ import {
   type PullCi,
   type PullMergeable,
 } from "../merge";
-import { createAcpActivityReporter, KEEPALIVE_MS, LIVE_LINE_MS, publicToolText } from "./activity";
+import { createAcpActivityReporter, LIVE_LINE_MS, publicToolText } from "./activity";
 import {
   NO_SESSION_MODEL,
   PREPARATION_FAILED,
@@ -842,15 +832,13 @@ import {
 import {
   createAcpReviewer,
   createReviewCommandReviewer,
-  hiddenPathsPrompt,
   GITHUB_READ_PROMPT,
-  POST_UPDATE_PROMPT,
   type AgentLaunch,
   type AcpAgentDeps,
 } from "./agents";
 import { durableConversation } from "./conversation";
 import { type LinearSessionProgress } from "./session-progress";
-import { renderWorkContext, ulid, withLeftForLater, type WorkContextInput } from "../core";
+import { renderWorkContext, withLeftForLater, type WorkContextInput } from "../core";
 import {
   createEvidenceArtifactPublisher,
   evidenceThoughts,
@@ -863,7 +851,6 @@ import { createReviewMarkLoader } from "./input-files";
 import { createIntakeHelper, type IntakeHelper } from "./intake-helper";
 import { boundRunnerError } from "./prompt-fit";
 import { withPullRequestTemplate } from "./pull-request-template";
-import { pawsPlanPrompt, planSessionResponse } from "./plan-proposal";
 import { guardCodeHost, publicationGuard } from "./publication";
 import { ForeignPullError, publishChange, type ChangeMember } from "./publish-change";
 import { draftLabelsLine } from "./pull-request-labels";
@@ -906,7 +893,6 @@ import {
   AGENT_HUNG_STOP,
   KEEP_WAITING,
   MOVE_TO_ANOTHER_RUNNER,
-  REVIEWER_MODEL_REASON,
   missingModelReason,
   applyModelAnswersSteps,
   reviewerModelAlternatives,
@@ -1081,7 +1067,7 @@ export type OrchestratorOptions = {
     agent: string,
     now: number,
   ) => Steps<boolean | "no-agent-account" | null>;
-  readRepositoryConfig?: RepositoryConfigReader;
+  readRepositoryConfig: RepositoryConfigReader;
   readDescriptionConfig?: RepositoryConfigReader;
   repositoryProfile?: (
     q: Q,
@@ -1183,8 +1169,6 @@ export class Orchestrator {
   private readonly askedRuns = new Set<string>();
   private readonly collaboratorPermission = cachedRepositoryPermission();
   private readonly preparationFailures = new WeakSet<object>();
-  private readonly pullRequestReads = new Set<string>();
-  private readonly itemIdentifiers = new Map<string, string>();
   private readonly runStartHeads = new Map<string, string>();
   private releasingBlocks: Promise<void> | null = null;
   private readonly live = new Map<string, LiveOperation>();
@@ -1346,35 +1330,19 @@ export class Orchestrator {
     if (failure?.status === "rejected") throw failure.reason;
   }
 
-  private async forItem<T>(payload: unknown, run: () => T | Promise<T>): Promise<T> {
-    const itemId = readString(payload, "itemId");
-    const known = itemId ? this.itemIdentifiers.get(itemId) : undefined;
-    if (itemId && known !== undefined) return linearItem(known, run, itemId);
-    const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
-    if (item) {
-      if (this.itemIdentifiers.size >= 1_000) this.itemIdentifiers.clear();
-      this.itemIdentifiers.set(item.id, item.key);
-      return linearItem(item.key, run, item.id);
-    }
-    const identifier = readString(payload, "linearIdentifier");
-    return identifier ? linearItem(identifier, run) : run();
-  }
-
   private register(): void {
     const waits = this.runnerWaitState();
     const loop = this.options.jobs;
     const jobs: Pick<typeof loop, "register"> = {
       register: (queue, handler) =>
-        loop.register(queue, (job, context) =>
-          this.forItem(job.payload, async () =>
-            queue === JOB_KIND.command ||
-            queue === JOB_KIND.reverify ||
-            (await this.store.run((q) => jobVersionCurrentSteps(q, job)))
-              ? (await this.heldForCodeHost(job, context))
-                ? undefined
-                : handler(job, context)
-              : undefined,
-          ),
+        loop.register(queue, async (job, context) =>
+          queue === JOB_KIND.command ||
+          queue === JOB_KIND.reverify ||
+          (await this.store.run((q) => jobVersionCurrentSteps(q, job)))
+            ? (await this.heldForCodeHost(job, context))
+              ? undefined
+              : handler(job, context)
+            : undefined,
         ),
     };
     jobs.register("item.ask", async (job, context) => {
@@ -1706,8 +1674,11 @@ export class Orchestrator {
         signal: context.signal,
         ...(comment ? { comment } : {}),
       });
-      if (completed && github)
+      const published =
+        completed && github ? await this.store.run((q) => getPublishedHeadSteps(q, item.id)) : null;
+      if (published && github)
         await github.deleteBranch({
+          expected: published,
           branch,
           signal: context.signal,
         });
@@ -1980,7 +1951,7 @@ export class Orchestrator {
   ): Promise<boolean> {
     const serverError =
       (error instanceof MergeCallError && error.retryAfterMs === undefined) ||
-      (error instanceof GitHubHttpError && error.status >= 500);
+      (isCodeHostError(error) && error.code === "unavailable" && (error.status ?? 0) >= 500);
     if (!serverError || !(await context.isCurrent())) return false;
     const itemId = readString(payload, "itemId");
     const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
@@ -2948,7 +2919,8 @@ export class Orchestrator {
   }
 
   private async holdForMissingInstallation(job: Job, error: unknown): Promise<boolean> {
-    if (!(error instanceof GitHubTokenError) || error.status !== 404) return false;
+    if (!isCodeHostError(error) || error.code !== "unavailable" || error.status !== 404)
+      return false;
     const itemId = readString(job.payload, "itemId");
     const firstHold = !readBoolean(job.payload, "missingInstallationLogged");
     const heldJob = {
@@ -3041,6 +3013,10 @@ export class Orchestrator {
     )
       return;
     if ((await this.store.run((q) => restartHoldSteps(q, loaded))) !== null) return;
+    if ((await this.store.run((q) => savedWithoutCodeSteps(q, [loaded.id]))).has(loaded.id)) {
+      await this.fail(loaded, "not_code_work", CODE_CHANGES_ONLY);
+      return;
+    }
     if (loaded.state === "recovering" && loaded.currentRunId) {
       const choice = await this.store.run((q) => itemAgentSteps(q, loaded.id));
       if (choice && choice.reason !== null) {
@@ -3050,10 +3026,7 @@ export class Orchestrator {
         if (held) return;
       }
     }
-    const taskMode = (await this.store.run((q) => getTaskSteps(q, loaded.id)))?.mode ?? null;
-    const response = isResponseTaskMode(taskMode);
-    if (loaded.state === "recovering" && !response && (await this.heldAtSpend(loaded, payload)))
-      return;
+    if (loaded.state === "recovering" && (await this.heldAtSpend(loaded, payload))) return;
     if (loaded.state === "recovering")
       await this.store.transaction((q) => applyWorkItemEventSteps(q, loaded.id, "recovered"));
     let item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
@@ -3076,34 +3049,18 @@ export class Orchestrator {
       item = await this.store.run((q) => getWorkItemSteps(q, loaded.id));
       if (!item || (item.state !== "queued" && item.state !== "running") || item.cancelRequested)
         return;
-      const task = await this.store.run((q) => getTaskSteps(q, loaded.id));
-      const mode = task?.mode ?? null;
-      if (isResponseTaskMode(mode)) {
-        if (await this.store.run((q) => taskRequiresRepositorySteps(q, loaded.id))) {
-          if (!(await this.selectRepository(item, "read"))) return;
-          if (await this.heldForCodeHost(job, context)) return;
-          if (!(await this.queuedRepositoryConfigReady(item))) return;
-        }
-        if (!this.options.remoteExecution?.dispatchOnAssignment) {
-          item = await this.beginQueuedItem(item);
-          if (!item) return;
-        }
-        await this.runResponse(item, { mode }, handoff, freshRun(item));
-        return;
-      }
-      if (
-        issueVm &&
-        isResponseTaskMode(taskMode) &&
-        (await heldForCodeAccounts(this.issueVmPlacementState(), item, handoff))
-      )
-        return;
       if (item.state === "queued") {
         const repository = await this.repositoryBeforeSelection(item);
         const github = repository && this.githubForRepository(repository);
         if (github) {
           await github.checkAccess().catch((error: unknown) => {
             if (isGitHubWorkspaceFault(error)) throw error;
-            if (isGitHubWorkspaceFault(error, true)) throw new GitHubNetworkError(error);
+            if (isGitHubWorkspaceFault(error, true))
+              throw new CodeHostError(
+                "unavailable",
+                error instanceof Error ? error.message : String(error),
+                { cause: error },
+              );
             journalCaught(
               error,
               "orchestrator.executeQueued.github",
@@ -3124,8 +3081,7 @@ export class Orchestrator {
         return;
       }
       if (!(await this.queuedRepositoryConfigReady(item))) return;
-      if ((loaded.state !== "recovering" || response) && (await this.heldAtSpend(item, payload)))
-        return;
+      if (loaded.state !== "recovering" && (await this.heldAtSpend(item, payload))) return;
       const prepared = await placeIssueVm?.(item);
       if (prepared === false) return;
       if (!this.options.remoteExecution?.dispatchOnAssignment) {
@@ -3425,7 +3381,7 @@ export class Orchestrator {
   }
 
   private async queuedRepositoryConfigReady(item: WorkItemRecord): Promise<boolean> {
-    if (item.state !== "queued" || !this.options.readRepositoryConfig) return true;
+    if (item.state !== "queued") return true;
     const repository = await this.repositoryForItem(item);
     if (!repository) return true;
     if (this.admissionExpired(item.id)) await this.refreshFolder(item.id, repository);
@@ -3559,7 +3515,6 @@ export class Orchestrator {
   private async repositoryBeforeSelection(item: WorkItemRecord): Promise<RepositoryBinding | null> {
     const bound = await this.repositoryForItem(item);
     if (bound) return bound;
-    if (await this.store.run((q) => taskNeedsNoRepositorySteps(q, item.id))) return null;
     const candidates = await listRepositoryCandidates(
       this.store,
       item,
@@ -3627,7 +3582,6 @@ export class Orchestrator {
   }
 
   private async suggestedRepository(item: WorkItemRecord): Promise<RepositoryBinding | null> {
-    if (await this.store.run((q) => taskNeedsNoRepositorySteps(q, item.id))) return null;
     const suggest = await this.repositorySuggester(item);
     if (suggest === null) return null;
     const candidates = await listRepositoryCandidates(
@@ -3656,229 +3610,6 @@ export class Orchestrator {
     }
     const choice = chooseRepository(candidates, suggestions ?? []);
     return "bind" in choice ? choice.bind : null;
-  }
-
-  private async runResponse(
-    item: WorkItemRecord,
-    task: { mode: ResponseTaskMode },
-    handoff: string | undefined,
-    freshRun: boolean,
-  ): Promise<void> {
-    const { mode } = task;
-    const run = await this.ensureRun(item, freshRun);
-    if (!(await this.checkRunProfiles(item, run.id))) return;
-    item = (await this.store.run((q) => getWorkItemSteps(q, item.id)))!;
-    const profile = (await this.profileSnapshot(run.id)).implementer;
-    // Why: Classification can select a response mode after scheduler admission.
-    const reason = unsupportedProviderCommand(profile.agent, mode);
-    if (reason) {
-      await this.askUnchangingError(item, reason);
-      return;
-    }
-    const live = await this.beginLive(item.id, run.id);
-    await this.deliverPendingSessionMessages(item.id);
-    const controller = live.controller;
-    const workspace = join(this.options.pawsRoot, "tasks", item.id, mode);
-    mkdirSync(workspace, { recursive: true, mode: 0o700 });
-    const sessionProgress = await openSessionProgress(this.sessionActivityState(), item, mode);
-    await sessionProgress?.phase("working");
-    const activity = createAcpActivityReporter(
-      (update, origin) => {
-        if (!controller.signal.aborted && update.kind !== "elicitation")
-          void postWhileReporting(
-            this.progressPostState(),
-            item,
-            update.kind,
-            update.body,
-            activityKey(this.sessionActivityState(), item.id, `${run.id}:answer`, origin),
-            update,
-          );
-      },
-      (steps) => {
-        if (!controller.signal.aborted) this.reportPlan(item, sessionProgress, steps);
-      },
-    );
-    const posts = this.progressPostState();
-    const keepAlive = setInterval(() => {
-      const progress = live.progress;
-      void postKeepalive(posts, item, `${run.id}:keep:${this.now()}`, function* (q) {
-        return [
-          sessionProgress ? yield* sessionProgress.steps.keepalive(q, progress) : undefined,
-          sessionProgress ? yield* sessionProgress.steps.keepalive(q, null) : undefined,
-          "Preparing the requested answer.",
-        ];
-      }).then((posted) => (posted ? this.flush() : undefined));
-    }, KEEPALIVE_MS);
-    keepAlive.unref?.();
-    let starting = true;
-    let toolCalled = false;
-    try {
-      const promptRunner = await this.prepareConversation(item);
-      let repositoryContext = "";
-      const withRepository = await this.store.run((q) => taskRequiresRepositorySteps(q, item.id));
-      if (withRepository) {
-        const repository = await this.store.run((q) => getWorkItemRepositorySteps(q, item.id));
-        if (repository === null) throw new Error("The requested repository has not been selected");
-        if (!(await this.localFolderReady(item, repository, controller.signal))) return;
-        const hidden = (await this.runCheckout(item)).agent;
-        const source = await prepareRepositorySnapshot({
-          ...repository,
-          checkoutExclusions: hidden,
-          workspace,
-          ...(await this.snapshotSource(item, repository, controller.signal)),
-          signal: controller.signal,
-          onCleanupFailure: () => this.blockConversation(item.id),
-        });
-        controller.signal.throwIfAborted();
-        repositoryContext = [
-          `The selected repository ${await this.store.run((q) => repositoryNameSteps(q, repository))} is available in ./repository at commit ${source.commit}. Use this private source snapshot for the requested explanation or deliverable. Publish deliverable paths relative to this workspace and return the complete answer or file links.`,
-          ...(hidden.length ? [hiddenPathsPrompt(hidden)] : []),
-        ].join("\n");
-      }
-
-      const prompt = [
-        pawsSessionPrompt(mode, withRepository),
-        "Use ask_team when a product decision is required.",
-        "Call update_plan with the full working checklist whenever the steps or their statuses change. Statuses are pending, inProgress, completed, and canceled.",
-        POST_UPDATE_PROMPT,
-        repositoryContext,
-        await this.workContext(item),
-        handoff ?? "",
-      ]
-        .filter(Boolean)
-        .join("\n\n");
-      const launched = this.options.remoteExecution
-        ? {}
-        : this.launchAgent({
-            role: "implementer",
-            profile,
-            purpose: mode,
-            itemId: itemPathId(item),
-            worktree: workspace,
-            prompt,
-          });
-      const storage = mode === "artifact" ? await this.workFilePublisher(item) : undefined;
-      const publisher = storage
-        ? reportRefusedFiles(storage, (message) =>
-            postWhileReporting(posts, item, "error", message, `${run.id}:refused:${ulid()}`),
-          )
-        : storage;
-      const turn = async (text: string) => {
-        const result = await promptRunner({
-          ...launched,
-          role: "implementer",
-          profile,
-          itemId: itemPathId(item),
-          runId: run.id,
-          worktreePath: workspace,
-          pawsRoot: this.options.pawsRoot,
-          home: this.options.home,
-          prompt: text,
-          readOnly: isReadOnlyTaskMode(mode),
-          publishArtifact: publisher,
-          checkpoint: false,
-          signal: controller.signal,
-          askTeam: this.askHook(item, run.id),
-          updatePlan: planHook(this.planStepState(), item, sessionProgress),
-          postUpdate: this.updateHook(item),
-          prepareInputFiles: this.prepareInputFiles(item, run.id),
-          onEvent: (event, origin) => {
-            if (event.type === "session_update" && event.update.sessionUpdate === "tool_call") {
-              if (!toolCalled) probeStarted(this.sessionActivityState(), item.id);
-              toolCalled = true;
-            }
-            activity.onEvent(event, origin);
-          },
-        });
-        controller.signal.throwIfAborted();
-        if ((await this.stopped(item.id)) || this.askedRuns.has(run.id)) return false;
-        if (
-          result.stopReason !== "end_turn" ||
-          result.authRequired ||
-          !result.agentExited ||
-          result.errorMessage
-        )
-          throw new Error(result.errorMessage ?? `Answer stopped (${result.stopReason})`);
-        return true;
-      };
-      if (!(await turn(prompt))) return;
-      starting = false;
-      activity.flush();
-      const finish = {
-        runId: run.id,
-        announce: function* (q: Q): Steps<void> {
-          if (sessionProgress) yield* sessionProgress.steps.phase(q, "completed");
-        },
-      };
-      if (mode === "plan") {
-        const body = planSessionResponse(item.key, activity.resultBody());
-        await this.store.transaction((q) =>
-          completePlanResponseTaskSteps(q, item.id, body, this.now(), finish),
-        );
-      } else if (mode === "artifact") {
-        const files = await workFileLinks(this.store, item.id, this.options.publicUrl ?? null);
-        if (files.length === 0)
-          throw new Error(
-            [
-              `The agent published no file, so this work isn't finished. ${WORK_FILE_RULES}`,
-              activity.resultBody() && `The agent's last message:\n\n${activity.resultBody()}`,
-            ]
-              .filter(Boolean)
-              .join("\n\n"),
-          );
-        const body = [activity.resultBody(), `Files:\n${files.join("\n")}`]
-          .filter(Boolean)
-          .join("\n\n");
-        await this.store.transaction((q) =>
-          completeArtifactTaskSteps(q, item.id, body, this.now(), finish),
-        );
-      } else {
-        const body = activity.resultBody();
-        await this.store.transaction((q) =>
-          completeAnswerTaskSteps(q, item.id, body, this.now(), finish),
-        );
-      }
-      await this.dispatch();
-    } catch (error) {
-      if (error instanceof StaleQuestionOwner) return;
-      if (recoveryBudgetIn(error) || spendSplitIn(error)) throw error;
-      if (
-        !this.askedRuns.has(run.id) &&
-        !(await this.stopped(item.id)) &&
-        !controller.signal.aborted &&
-        (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state !== "awaiting_input"
-      ) {
-        if (
-          starting &&
-          !toolCalled &&
-          (await startupFailure(this.sessionActivityState(), item.id, error))
-        ) {
-          this.preparationFailures.add(error as object);
-          throw error;
-        }
-        if (error instanceof RunnerSetupRequired || capacityWaitIn(error) || isTransient(error))
-          throw error;
-        await this.fail(
-          item,
-          "answer_error",
-          error instanceof Error ? error.message : String(error),
-          error,
-        );
-      }
-
-      journalCaught(
-        error,
-        "orchestrator.runResponse.assert",
-        live.itemId,
-        undefined,
-        this.options.journal,
-      );
-    } finally {
-      clearInterval(keepAlive);
-      await this.releaseAskedRun(run.id);
-      this.endLive(run.id, live);
-      await this.flush();
-    }
   }
 
   private async runItem(item: WorkItemRecord, handoff?: string, freshRun = false): Promise<void> {
@@ -4430,12 +4161,12 @@ export class Orchestrator {
         const rewritten = savedWorkRewrittenIn(error);
         const notOnBranch = savedWorkNotOnBranchIn(error);
         if (
-          (error instanceof LinearRateLimitError || LINEAR_RATE_LIMITED.test(message)) &&
+          (isIssueSourceRateLimit(error) || LINEAR_RATE_LIMITED.test(message)) &&
           (current.state === "running" || current.state === "verifying")
         )
           await this.continueAfterRateLimit(
             current,
-            error instanceof LinearRateLimitError ? error.retryAfterMs : 0,
+            isIssueSourceRateLimit(error) ? error.retryAfterMs : 0,
           );
         else if (error instanceof AgentHungError) {
           if (current.state === "running") await this.askAgentHung(current, run.id, error);
@@ -5573,10 +5304,7 @@ export class Orchestrator {
     const reportDir = `${this.options.pawsRoot}/runs/${itemPathId(item)}`;
     const browserConfig =
       stageBrowserEnabled() && deps.agentRunner && mirror
-        ? await (
-            this.options.readRepositoryConfig ??
-            ((path, commit) => readMirrorRepositoryConfig(path, undefined, commit))
-          )(mirror.path, base)
+        ? await this.options.readRepositoryConfig(mirror.path, base)
         : undefined;
     const preview =
       browserConfig?.mainCommit === base && !browserConfig.error
@@ -6255,7 +5983,7 @@ export class Orchestrator {
   private async checkReviewerModel(item: WorkItemRecord, runId: string): Promise<void> {
     const profiles = await this.profileSnapshot(runId);
     const blocked = await this.store.run((q) =>
-      itemPluginProfilesWaitSteps(q, item.id, profiles, true, true),
+      itemPluginProfilesWaitSteps(q, item.id, profiles, true),
     );
     if (blocked) throw new ReviewerNotInstalled(blocked);
     await this.store.run((q) => assertReviewerInstalledSteps(q, item.id, profiles));
@@ -6281,7 +6009,7 @@ export class Orchestrator {
   private async takeNamedReviewer(item: WorkItemRecord, runId: string): Promise<void> {
     const snapshot = await this.readProfileSnapshot(runId);
     if (!snapshot || snapshot.sources?.reviewer === "override") return;
-    const repository = this.options.readRepositoryConfig && (await this.repositoryForItem(item));
+    const repository = await this.repositoryForItem(item);
     if (!repository) return;
     if (isLocalRepository(repository.owner)) await this.refreshFolder(item.id, repository);
     // Why: No item, so a folder's newest commit names the reviewer and not the one its work started from.
@@ -7883,7 +7611,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private rateLimitResetAt(error: unknown): number | null {
     if (error instanceof MergeCallError || error instanceof HostReadError)
       return error.retryAfterMs === undefined ? null : this.now() + error.retryAfterMs;
-    return githubRateLimitResetAt(error, this.now());
+    return hostRetryAt(error);
   }
 
   private async openPullForMerge(item: WorkItemRecord, run: MergeRun): Promise<MergePull | null> {
@@ -7920,7 +7648,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const live = this.live.get(`operation:${item.id}`);
     if (!live) throw new Error("GitHub publication has no owned operation.");
     run.publicationCandidate = mergeCandidate(item, run.payload);
-    const freshReads = new Set<string>();
     const asserted = new Set<string>();
     let state: Promise<WorkItemRecord | null> | undefined;
     const read = (fresh = false) => {
@@ -7949,10 +7676,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         const key = `${purpose}:${merging === true}`;
         if (!mutation && asserted.has(key)) return;
         await this.assertPublicationReady(current, live.controller.signal);
-        const fresh = (purpose === "pr" || purpose === "merge") && !freshReads.has(purpose);
-        const firstPullRequest = purpose === "pr" && !this.pullRequestReads.has(item.id);
-        if (firstPullRequest) this.pullRequestReads.add(item.id);
-        if (fresh) freshReads.add(purpose);
         asserted.add(key);
       },
     });
@@ -8583,30 +8306,50 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const named = !this.storedCandidates() && at.ref !== "HEAD" && at.repo === worktree;
       if (named && (await git(["-C", worktree, "rev-parse", at.ref])).trim() !== head)
         throw new Error(`push failed: ${at.ref} no longer names ${head.slice(0, 7)}`);
-      if (!(await this.cancelSupersededCi(item, ci, head))) return deferred;
-      const push = (expected: string | null) =>
-        ci.github.pushBranch({
-          worktree,
-          ...(this.storedCandidates() ? { candidate: head } : { ref: named ? at.ref : head }),
-          expected,
-          ci: true,
-          issue: item.key,
-          branchKey: taskBranchKey(item),
-          ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
-        });
-      await push(null).catch((error: unknown) => {
-        if (error instanceof BranchMovedError) return push(error.tip);
-        throw error;
-      });
-      return true;
+      return await this.publishCiBranch(item, ci, worktree, head, named ? at.ref : head);
     } catch (error) {
       this.options.journal?.(
         `item ${item.key} ci_candidate_push_failed at ${head.slice(0, 7)}: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );
+      if (
+        error instanceof BranchMovedError ||
+        (isCodeHostError(error) && error.code === "branch_moved")
+      )
+        return false;
       return broad && deferred;
     }
+  }
+
+  private async publishCiBranch(
+    item: WorkItemRecord,
+    ci: { repository: RepositoryBinding; github: RepositoryHost },
+    worktree: string,
+    head: string,
+    ref: string,
+  ): Promise<boolean> {
+    const previous = (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.checkpoint
+      ?.ciPublication;
+    const repository = repositoryIdOf(ci.repository);
+    const expected =
+      previous?.repository === repository && previous.branch === ciBranch(item)
+        ? previous.head
+        : null;
+    if (!(await this.cancelSupersededCi(item, ci, head, expected))) return false;
+    const published = await ci.github.pushBranch({
+      worktree,
+      ...(this.storedCandidates() ? { candidate: head } : { ref }),
+      expected,
+      ci: true,
+      issue: item.key,
+      branchKey: taskBranchKey(item),
+      ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
+    });
+    await this.store.transaction((q) =>
+      recordCiPublicationSteps(q, item.id, { repository, ...published }),
+    );
+    return true;
   }
 
   private async candidateTest(
@@ -8677,10 +8420,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     item: WorkItemRecord,
     ci: { repository: RepositoryBinding; github: RepositoryHost },
     head: string,
+    previous: string | null,
   ): Promise<boolean> {
     const short = head.slice(0, 7);
     return ci.github
       .cancelSupersededCi({
+        previous,
         branch: ciBranch(item),
         sha: head,
       })
@@ -8709,11 +8454,19 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async deleteCiBranch(itemId: string): Promise<void> {
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
     if (!item || !["merged", "completed", "cancelled", "failed"].includes(item.state)) return;
+    const published = item.checkpoint?.ciPublication;
+    if (!published) return;
     const ci = await this.candidateCiRepository(item).catch(() => null);
-    if (!ci) return;
+    if (
+      !ci ||
+      published.repository !== repositoryIdOf(ci.repository) ||
+      published.branch !== ciBranch(item)
+    )
+      return;
     await ci.github
       .deleteBranch({
-        branch: ciBranch(item),
+        expected: published.head,
+        branch: published.branch,
       })
       .catch((error: unknown) =>
         journalCaught(
@@ -9558,7 +9311,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async forgetEndedItems(): Promise<void> {
     const remembered = new Set([
-      ...this.pullRequestReads,
       ...this.notedRunnerTests,
       ...this.runStartHeads.keys(),
       ...this.authRetries.keys(),
@@ -9571,7 +9323,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const state = states.get(itemId) as WorkItemState | undefined;
       if (state !== undefined && state !== "failed" && !isTerminalWorkItemState(state)) continue;
       if (this.jobContexts.has(itemId) || this.liveItem(itemId)) continue;
-      this.pullRequestReads.delete(itemId);
       this.notedRunnerTests.delete(itemId);
       this.runStartHeads.delete(itemId);
       this.authRetries.delete(itemId);
@@ -9789,8 +9540,20 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return completedDependencies(yield* landedItemBlockersSteps(q, itemId));
   }
 
+  /* Why: Work saved before Paws only made code changes ends here, so it never waits for a runner,
+   * an account or a repository first.
+   */
+  private async endWorkWithoutCode(): Promise<void> {
+    for (const id of await this.store.run((q) => queuedWithoutCodeSteps(q))) {
+      const item = await this.store.run((q) => getWorkItemSteps(q, id));
+      if (item?.state === "queued" && !item.cancelRequested)
+        await this.fail(item, "not_code_work", CODE_CHANGES_ONLY);
+    }
+  }
+
   private async dispatch(): Promise<void> {
     if (this.options.executes === false) return;
+    await this.endWorkWithoutCode();
     const { ownerHasRunner, itemRunners, issueVm } = this.options;
     const placement = {
       ...this.issueVmPlacementState(),
@@ -9891,7 +9654,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private repositoryAdmission(q: Q, item: WorkItemRecord) {
-    if (!this.options.readRepositoryConfig || !this.options.itemRunners) return null;
+    if (!this.options.itemRunners) return null;
     const entry = this.repositoryAdmissions.get(item.id);
     const current = entry?.version === item.version ? entry : undefined;
     if (current && current.expires > this.now()) return current;
@@ -9993,7 +9756,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private tickProfilesSteps(): IssueVmPlacementState["admissionProfilesSteps"] {
-    const read = new Map<string, AgentProfiles>();
+    const read = new Map<string, AdmissionProfiles>();
     const admissionProfilesSteps = this.admissionProfilesSteps.bind(this);
     return function* (q, item, onBlocked) {
       const key = `${item.id}:${item.version}`;
@@ -10009,7 +9772,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     q: Q,
     item: WorkItemRecord,
     onBlocked?: (reason: string) => void,
-  ): Steps<AgentProfiles | undefined> {
+  ): Steps<AdmissionProfiles | undefined> {
     if (yield* itemAgentWaitSteps(q, item.id)) return undefined;
     const { recoveryAgent } = yield* pendingRestartHandoffSteps(q, item.id);
     const current = item.currentRunId ? yield* getRunSteps(q, item.currentRunId) : null;
@@ -10023,11 +9786,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         : this.repositoryAdmissions.get(item.id);
     if (item.state === "queued" && entry === undefined) return undefined;
     let profiles = saved && { ...saved.profiles };
+    let refusedRoute: AgentProfile | undefined;
     if (!profiles || saved?.routeExceeded?.runId === current?.id) {
       const selection = yield* this.selectRunProfileSteps(q, item.id, entry?.file, {
         previous: saved ?? undefined,
         binding: entry?.repository ?? undefined,
         placing: true,
+        onRouteRefused: (implementer) => (refusedRoute = implementer),
       });
       if (typeof selection === "string") {
         onBlocked?.(selection);
@@ -10038,16 +9803,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (recoveryAgent && isImplementer(recoveryAgent))
       profiles.implementer = { agent: recoveryAgent, model: null };
     const resolved = yield* applyModelAnswersSteps(q, item.id, profiles);
-    const mode = yield* getTaskModeSteps(q, item.id);
-    const blocked =
-      (isResponseTaskMode(mode)
-        ? unsupportedProviderCommand(resolved.implementer.agent, mode)
-        : null) ?? (yield* itemPluginProfilesWaitSteps(q, item.id, resolved));
+    const blocked = yield* itemPluginProfilesWaitSteps(q, item.id, resolved);
     if (blocked) {
       onBlocked?.(blocked);
       return undefined;
     }
-    return resolved;
+    return refusedRoute ? { ...resolved, refusedRoute } : resolved;
   }
 
   private async noteRunnerSetup(
@@ -10228,7 +9989,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (selection.route) selection.route = { none: "a person chose the implementer" };
     }
     const blocked = await this.store.run((q) =>
-      itemPluginProfilesWaitSteps(q, item.id, selection.profiles, false, true),
+      itemPluginProfilesWaitSteps(q, item.id, selection.profiles),
     );
     if (blocked) throw new ReviewerNotInstalled(blocked);
     const pluginInputs =
@@ -10276,7 +10037,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async readRunRepositoryConfig(
     item: WorkItemRecord,
   ): Promise<RepositoryConfig | undefined> {
-    if (!this.options.readRepositoryConfig) return undefined;
     const repository = await this.repositoryForItem(item);
     const admission = this.repositoryAdmissions.get(item.id);
     this.repositoryAdmissions.delete(item.id);
@@ -10319,10 +10079,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     try {
       const readAt = this.now();
       const path = mirrorPath(this.options.pawsRoot, repository.owner, repository.repo);
-      const read =
-        this.options.readRepositoryConfig ??
-        ((mirror: string, at?: string) => readMirrorRepositoryConfig(mirror, undefined, at));
-      const file = await read(path, commit);
+      const file = await this.options.readRepositoryConfig(path, commit);
       const main = commit === undefined ? file.mainCommit : undefined;
       if (itemId && main) {
         const record = () => this.recordMirrorPolicy(itemId, repository, path, main, readAt, false);
@@ -10359,16 +10116,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     q: Q,
     itemId: string,
     repository: RepositoryConfig | undefined,
-    { previous, binding, placing, refusals }: ProfileChoice,
+    { previous, binding, placing, refusals, onRouteRefused }: ProfileChoice,
   ): Steps<ProfileSnapshot | string> {
     refusals?.splice(0);
     const agent = yield* itemAgentSteps(q, itemId);
     if (agent && agent.reason !== null) return agent.reason;
-    const named = yield* itemProfilesSteps(q, itemId, repository, {
-      home: this.options.pawsRoot,
-      readsRepositories: this.options.readRepositoryConfig !== undefined,
-      placing,
-    });
+    const named = yield* itemProfilesSteps(q, itemId, repository, { placing });
     if (typeof named === "string") return named;
     let route: ProfileSnapshot["route"];
     const sources = { implementer: named.source, reviewer: named.source } as NonNullable<
@@ -10411,6 +10164,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           : "no usable agent account";
         if (typeof checked === "string") {
           route = { none: checked };
+          onRouteRefused?.(profile);
           thoughts.push(
             `\`.agents/paws.yaml\` routing rule ${rule.name} asks for implementer ${profileDescription(profile)}; ${checked}. Using ${profileDescription(unrouted)}.`,
           );
@@ -10483,7 +10237,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...(current?.snapshot?.reviewerNamedAt
         ? { reviewerNamedAt: current.snapshot.reviewerNamedAt }
         : {}),
-      mainCommit: this.options.readRepositoryConfig ? (repository?.mainCommit ?? null) : undefined,
+      mainCommit: repository?.mainCommit ?? null,
       profileThoughts: thoughts.length ? thoughts : undefined,
       repositoryConfig: repository,
     };
@@ -10528,7 +10282,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const saved = await this.readProfileSnapshot(runId);
     if (!saved) return true;
     const blocked = await this.store.run((q) =>
-      itemPluginProfilesWaitSteps(q, item.id, saved.profiles, false, true),
+      itemPluginProfilesWaitSteps(q, item.id, saved.profiles),
     );
     if (blocked) throw new ReviewerNotInstalled(blocked);
     try {
@@ -12069,9 +11823,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const backend = this.remoteAgentForItem(item.id) ?? runAgent;
     const runner = await durableConversation(this.store, item.id, async (input) => {
       const policy =
-        (await this.store.run((q) => getTaskModeSteps(q, item.id))) === "code" &&
-        input.role === "implementer" &&
-        !input.prepareOnly
+        input.role === "implementer" && !input.prepareOnly
           ? await this.commitPolicy(item)
           : undefined;
       return backend({
@@ -12440,7 +12192,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         !(check.minChangedLines !== undefined && check.minChangedLines > 0),
     );
     if (!requirements.length) return;
-    const reason = unsupportedProviderCommand(profiles.implementer.agent, "probe");
+    const reason = unverifiableModel(profiles.implementer.agent);
     if (reason) throw new Error(reason);
     await this.store.run((q) => assertReviewerInstalledSteps(q, item.id, profiles));
     const identities: AgentIdentity[] = [];
@@ -12577,10 +12329,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (input.role !== "implementer") return runtimes;
     const working =
       !input.readOnly && input.checksCommand === undefined && input.closeoutChecks === undefined;
-    const file =
-      !input.readOnly && this.options.readRepositoryConfig
-        ? await this.readRepositoryFile(item.id, repository)
-        : undefined;
+    const file = input.readOnly ? undefined : await this.readRepositoryFile(item.id, repository);
     const refusals = file?.limits?.stop_hook_refusals;
     const unavailable = file?.limits?.closeout_unavailable;
     const repositories = working
@@ -12677,12 +12426,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     item: WorkItemRecord,
     repository: RepositoryBinding,
   ): Promise<HostTools | undefined> {
-    const mode = await this.store.run((q) => getTaskModeSteps(q, item.id));
-    if (
-      (mode !== null && mode !== "code") ||
-      !experimentalSettings(this.options.pawsRoot).prLabelTool
-    )
-      return undefined;
+    if (!experimentalSettings(this.options.pawsRoot).prLabelTool) return undefined;
     const github = this.githubForRepository(repository);
     if (!github) return undefined;
     return pullRequestLabelTools({
@@ -13129,9 +12873,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               current.currentRunId !== item.currentRunId
             )
               return false;
-            const localCode =
-              current.delivery === "local_branch" &&
-              (yield* getTaskModeSteps(q, current.id)) === "code";
+            const localCode = current.delivery === "local_branch";
             if (!localCode && closed === undefined && !(yield* getItemPullRequestSteps(q, item.id)))
               return (yield* completeWithoutPullSteps(q, current.id, help.now, current.state))
                 ? "completed"
@@ -13233,12 +12975,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async branchMoved(item: WorkItemRecord, error: unknown): Promise<null> {
-    if (!(error instanceof BranchMovedError)) throw error;
+    if (
+      !(error instanceof BranchMovedError) &&
+      !(isCodeHostError(error) && error.code === "branch_moved")
+    )
+      throw error;
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (current)
       await restart(this.store, current, {
         reason: "follow_up",
-        body: branchMovedHandoff(error.branch),
+        body: branchMovedHandoff(error.branch ?? "the branch"),
         now: this.now(),
       });
     return null;
@@ -13271,15 +13017,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
   }
 
-  private async selectRepository(
-    item: WorkItemRecord,
-    access: "read" | "write" = "write",
-  ): Promise<boolean> {
+  private async selectRepository(item: WorkItemRecord): Promise<boolean> {
     const waits = this.runnerWaitState();
     if ((await this.store.run((q) => getConversationSteps(q, item.id))).blocked)
       throw new Error("Prior ACP process cleanup could not be verified");
     const bound = await this.store.run((q) => getWorkItemRepositorySteps(q, item.id));
-    if (bound !== null && access === "write") return true;
+    if (bound !== null) return true;
     const failSelection = async () => {
       const running = await this.beginQueuedItem(item);
       if (running)
@@ -13293,15 +13036,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const reaches = async (repository: RepositoryBinding) =>
       !this.options.repositoryAccess ||
       this.lacksCodeHost(repository) ||
-      (await this.options.repositoryAccess(repository, controller.signal, access));
+      (await this.options.repositoryAccess(repository, controller.signal, "write"));
     try {
-      if (bound !== null) {
-        const allowed = await reaches(bound);
-        controller.signal.throwIfAborted();
-        if (await this.stopped(item.id)) return false;
-        if (!allowed) throw new Error("The selected repository is no longer accessible");
-        return true;
-      }
       const catalog = (await this.store.run((q) => listRepositoryCatalogSteps(q))).map(
         ({ owner, repo, remoteUrl }) => ({
           owner,
@@ -13699,18 +13435,6 @@ const AUTH_RETRIES = 3;
 const AUTH_RETRY_WINDOW_MS = 15 * 60_000;
 const OUTBOX_WAIT_MS = 30_000;
 
-/* Why: The first line of a response turn for work with no source: the result is the final message, shown on the Paws session, and Paws lists the published files under it. */
-function pawsSessionPrompt(mode: ResponseTaskMode, repository: boolean): string {
-  switch (mode) {
-    case "answer":
-      return "Answer the user's request in this Paws session. Provide the complete answer in your final message.";
-    case "plan":
-      return pawsPlanPrompt(repository);
-    case "artifact":
-      return `Create the requested deliverable as files in this workspace and publish each one with publish_artifact. The work is finished only once at least one file is published. ${WORK_FILE_RULES} If a file is refused, publish it in a form Paws keeps, or say in your final message which file is missing and why. End with a short final message about the result; Paws lists the published files under it.`;
-  }
-}
-
 export function attachOrchestrator(options: OrchestratorOptions): Orchestrator {
   return new Orchestrator(options);
 }
@@ -13927,6 +13651,7 @@ type ProfileChoice = {
   binding?: RepositoryBinding;
   placing?: boolean;
   refusals?: string[];
+  onRouteRefused?: (implementer: AgentProfile) => void;
 };
 
 function feedbackWaitOf(wait: CommentWait): PullFeedbackWait {

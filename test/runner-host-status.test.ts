@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +16,6 @@ import {
 } from "../src/db";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
 import { createRunnerHostSampler, sampleRunnerFilesystems } from "../src/runner-daemon";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { miseVersionFromOutput, releaseVersionFromPath } from "../src/runner-protocol";
 import { filesystemAlmostFull } from "../src/runner-protocol";
 import { setJournalSink } from "../src/journal";
@@ -72,16 +70,13 @@ async function fixture(skillObjects?: ReturnType<typeof createFakeRunFileObjects
     authenticatedAt: now,
     teamIds: [],
   };
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
     now: () => now,
     serverVersion: "2.3.4",
   });
-  const client = await createRunnerKey(join(root, "client"));
-  const pending = { name: "Host VM", csr: client.csr };
+  const pending = { name: "Host VM" };
   const { runnerId } = await control.enroll({
     ...pending,
     token: (await control.createEnrollment(principal, pending)).token,
@@ -91,8 +86,6 @@ async function fixture(skillObjects?: ReturnType<typeof createFakeRunFileObjects
   );
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
@@ -127,7 +120,6 @@ async function fixture(skillObjects?: ReturnType<typeof createFakeRunFileObjects
           metrics: unknown;
           os: unknown;
           version: unknown;
-          agentUser?: string | null;
           unhealthy?: string | null;
           idle: boolean;
         }[];
@@ -213,19 +205,6 @@ test("a heartbeat stores host metrics and the runner list returns them", async (
   expect(await upgradingTo()).toEqual({ to: "1.4.1" });
   expect((await runner.heartbeat({ runnerVersion: "1.4.0" }))!.status).toBe(200);
   expect(await upgradingTo()).toEqual({ to: null });
-});
-
-test("the runner list says who a runner starts agents as", async () => {
-  const runner = await fixture();
-  expect((await runner.heartbeat({ runnerVersion: "0.1.84" }))!.status).toBe(200);
-  expect((await runner.list()).runners[0]!.agentUser).toBeNull();
-  expect(
-    (await runner.heartbeat({ runnerVersion: "0.1.84", agentUser: "paws-agent" }))!.status,
-  ).toBe(200);
-  expect((await runner.list()).runners[0]!.agentUser).toBe("paws-agent");
-  expect((await runner.heartbeat({ runnerVersion: "0.1.84", agentUser: "root" }))!.status).toBe(
-    403,
-  );
 });
 
 test("a failed health check is kept until a heartbeat reports a passing one", async () => {
@@ -612,6 +591,33 @@ test("the host sampler reports processes of the runner user outside the runner's
     ageSeconds: 810,
     cpuPercent: 160,
   });
+  const cgroup = (pid: number, path: string) =>
+    writeFileSync(join(proc, String(pid), "cgroup"), `0::${path}\n`);
+  const manager = "/user.slice/user-990.slice/user@990.service";
+  const seen = () => sampleHost().strayProcesses?.map(({ pid }) => pid);
+  cgroup(
+    200,
+    "/system.slice/system-paws\\x2dagent.slice/paws-agent@01K00000000000000000000000.service",
+  );
+  expect(seen()).toEqual([201]);
+  for (const path of [
+    "/system.slice/paws-runner.service",
+    `/system.slice/docker-${"a".repeat(64)}.scope`,
+    `${manager}/init.scope`,
+    `${manager}/app.slice/paws-agent-docker.service`,
+    `${manager}/session.slice/dbus.service`,
+  ]) {
+    cgroup(201, path);
+    expect(seen()).toEqual([]);
+  }
+  for (const path of [
+    `${manager}/app.slice/left-over.service`,
+    "/user.slice/user-990.slice/session-2.scope",
+    "/system.slice/paws-agent@not-a-turn.service",
+  ]) {
+    cgroup(201, path);
+    expect(seen()).toEqual([201]);
+  }
   const otherUser = createRunnerHostSampler({
     workRoot: root,
     procRoot: proc,

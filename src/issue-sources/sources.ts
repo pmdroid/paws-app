@@ -37,6 +37,7 @@ import type {
   IssueSourceAccount,
   IssueSourceConnected,
   IssueSourceContext,
+  IssueSourceHost,
   JsonValue,
   ResolvedIssueActor,
 } from "../plugins";
@@ -52,6 +53,7 @@ const SOURCE_NAME = /^[a-z][a-z0-9-]*$/;
 export type IssueSourcesOptions = {
   db: Db;
   sources: readonly IssueSource[];
+  host?: (source: string) => IssueSourceHost | undefined;
   intake: Pick<IssueIntake, "register" | "unregister">;
   mirror: Pick<ReturnType<typeof createSessionMirror>, "register" | "unregister">;
   /* Security: Without it a plugin can't keep a secret, and says so when it tries. */
@@ -111,7 +113,10 @@ export type IssueSourceHealthRow = {
   ok: boolean;
   detail: string | null;
   fix: string | null;
+  level?: "note" | "warn";
 };
+
+const SOURCE_HEALTH_TIMEOUT_MS = 10_000;
 
 export type IssueSources = ReturnType<typeof createIssueSources>;
 
@@ -189,7 +194,9 @@ export function createIssueSources(options: IssueSourcesOptions) {
     webhookOrigin === null ? null : webhookOrigin + webhookPath(instance);
 
   function contextOf(install: IssueSourceInstallRecord): IssueSourceContext {
+    const host = options.host?.(install.source);
     return {
+      ...(host ? { host } : {}),
       install: {
         id: install.id,
         workspaceId: install.workspaceId,
@@ -486,6 +493,10 @@ export function createIssueSources(options: IssueSourcesOptions) {
       for (const instance of [...active.keys()]) deactivate(instance);
     },
 
+    activeFor: (workspaceId: string, name: string) =>
+      [...active.values()].find(
+        ({ install }) => install.workspaceId === workspaceId && install.source === name,
+      ) ?? null,
     available: () =>
       [...sources.values()].map((source) => ({
         id: "issue-provider:" + source.definition.name,
@@ -710,12 +721,34 @@ export function createIssueSources(options: IssueSourcesOptions) {
         if (workspaceId != null && install.workspaceId !== workspaceId) continue;
         const base = { workspaceId: install.workspaceId, source: source.definition.name };
         try {
-          for (const row of (await provider.health?.()) ?? [])
+          const late = Symbol("late");
+          let timer: Timer | undefined;
+          const answer = await Promise.race([
+            provider.health?.() ?? Promise.resolve([]),
+            new Promise<typeof late>((resolve) => {
+              timer = setTimeout(() => resolve(late), SOURCE_HEALTH_TIMEOUT_MS);
+            }),
+          ]).finally(() => clearTimeout(timer));
+          // Invariant: A source that answers late is slow, not broken, so its row passes with a warning.
+          if (answer === late) {
+            rows.push({
+              ...base,
+              id: `${install.instance}.health`,
+              label: `${source.label} health`,
+              ok: true,
+              level: "warn",
+              detail: `${source.label} didn't answer within ${SOURCE_HEALTH_TIMEOUT_MS / 1000} seconds.`,
+              fix: null,
+            });
+            continue;
+          }
+          for (const row of answer)
             rows.push({
               ...base,
               id: row.id,
               label: row.label,
               ok: row.ok,
+              ...(row.ok && row.level ? { level: row.level } : {}),
               detail: row.detail ?? null,
               fix: row.ok ? null : (row.fix ?? null),
             });

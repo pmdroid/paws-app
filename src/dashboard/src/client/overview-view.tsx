@@ -160,11 +160,7 @@ export function viewOverview(
   selection?: string,
   tools?: OverviewTools,
 ) {
-  const helperNotice =
-    setup?.role === "admin" && setup.helperKey === false && !setup.local
-      ? '<p class="muted">New requests default to code. Choose a mode in New work or <a href="/workspace/helpers">add a helper key</a> for automatic selection.</p>'
-      : "";
-  const warnings = `${renderSetupChecklist(setup)}${helperNotice}${renderPushOutages(overview)}${renderIntakeAlerts(overview)}`;
+  const warnings = `${renderSetupChecklist(setup)}${renderPushOutages(overview)}${renderIntakeAlerts(overview)}`;
   return (
     <div className="overview-home">
       <Toolbar
@@ -271,7 +267,6 @@ function OverviewWork({
       item?.title,
       item?.project?.name,
       item?.repository,
-      item?.mode,
       item?.currentPhase?.text,
       need?.title,
       need?.reason,

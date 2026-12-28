@@ -14,7 +14,6 @@ import {
   syncWorkspaceMember,
 } from "../src/db";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
-import { initializeRunnerAuthority } from "../src/runner-identity";
 import { startServer } from "../src/server";
 import {
   createWorkspaceAccess,
@@ -137,7 +136,6 @@ test("GET /api/runners lists only tasks in the caller's authorized sessions", as
   await mapping(true);
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(join(root, "issuer")),
     disconnect() {},
     serverVersion: "2.3.4",
   });

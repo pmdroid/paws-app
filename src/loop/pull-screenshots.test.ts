@@ -1,9 +1,3 @@
-import { afterEach, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { beginImplementRun, insertQueuedItem, saveEvidence, type EvidenceMediaType } from "../db";
 import {
   createFakeGitData,
   createFakePullRequestArtifactAttachments,
@@ -11,7 +5,13 @@ import {
   uploadPullRequestArtifactAttachment,
   type FakeGitData,
   type GitHubClient,
-} from "../../packages/plugin-github/src/github";
+} from "../../test/github-fixture";
+import { afterEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { beginImplementRun, insertQueuedItem, saveEvidence, type EvidenceMediaType } from "../db";
 import { EVIDENCE_INLINE_LIMITS } from "./artifacts";
 import {
   artifactScreenshots,

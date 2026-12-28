@@ -33,6 +33,8 @@ export {
   type VmErrorCode,
   type VmExecResult,
   type VmOperation,
+  CodeHostError,
+  isCodeHostError,
   isVmProviderError,
   VmProviderError,
   type VmLifecycleReporter,
@@ -53,6 +55,10 @@ export {
   type IssuePullRequestLink,
   type IssueRequestOptions,
   type IssueSource,
+  type IssueSourceHost,
+  type IssueSessionTarget,
+  type StartedIssueSession,
+  type IssueProjectScope,
   type IssueSourceAccount,
   type IssueSourceBudget,
   type IssueSourceCallback,
@@ -163,13 +169,7 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
 
 export { checksStage } from "./builtins/checks";
 export { implementStage } from "./builtins/implement";
-export {
-  closeoutFocusPrompt,
-  closeoutPrompt,
-  hiddenPathsPrompt,
-  implementPrompt,
-  POST_UPDATE_PROMPT,
-} from "./builtins/implement/prompt";
+export { closeoutFocusPrompt, closeoutPrompt, implementPrompt } from "./builtins/implement/prompt";
 export { reviewStage } from "./builtins/review";
 
 export {
@@ -208,7 +208,8 @@ export { createFakeCodeHost, fakeCodeHostContext, type FakeHostCheck } from "./f
 
 export type * from "./agent-api";
 export type * from "./code-host-api";
-export { agentSignIn } from "./agent-provider";
+export type * from "./code-host-parts";
+export { agentProgramTarget, agentSignIn, validateAgentProvider } from "./agent-provider";
 export { createFakeAgentProvider } from "./fake-agent-provider";
 export { createFakeExporter, type FakeExporter } from "./fake-exporter";
 export type * from "./exporter-api";

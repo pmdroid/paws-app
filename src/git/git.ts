@@ -103,11 +103,9 @@ export async function withCredential<T>(
         ...(token === null ? [] : ["-c", `credential.helper=${helperPath}`]),
       ],
       env: gitEnv(tokenInFile ? undefined : (token ?? undefined)),
-      exec: retryGitTransport(
-        publicationExec(
-          scrubErrors(token ?? "", gitExec),
-          tokenInFile && token !== null ? { path: tokenPath, token } : undefined,
-        ),
+      exec: publicationGitExec(
+        gitExec,
+        tokenInFile && token !== null ? { path: tokenPath, token } : undefined,
         options.sleep,
         (text) => redact(token ?? "", text),
       ),
@@ -118,12 +116,21 @@ export async function withCredential<T>(
 }
 
 // Security: Git's own output is an error's text and cause, so the token leaves it here.
-function scrubErrors(token: string, gitExec: GitExec): GitExec {
+export function publicationGitExec(
+  gitExec: GitExec,
+  credential: { path: string; token: string } | undefined,
+  sleep: ((ms: number) => Promise<void>) | undefined,
+  scrub: (text: string) => string,
+): GitExec {
+  return retryGitTransport(publicationExec(scrubErrors(scrub, gitExec), credential), sleep, scrub);
+}
+
+function scrubErrors(scrub: (text: string) => string, gitExec: GitExec): GitExec {
   return (args, options) =>
     gitExec(args, options).catch((error: unknown) => {
       if (!(error instanceof GitCommandError)) throw error;
-      const stderr = redact(token, error.stderr);
-      const message = redact(token, error.message);
+      const stderr = scrub(error.stderr);
+      const message = scrub(error.message);
       if (stderr === error.stderr && message === error.message) throw error;
       throw new GitCommandError(error.args, stderr, message);
     });

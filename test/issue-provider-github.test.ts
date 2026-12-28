@@ -770,7 +770,7 @@ test.each([...sourceCases])("GitHub Issues keeps work in Paws for a %s", async (
     await checkSourceFollowUps(db, scenario, deliverIssueUpdate);
     expect(github.creates).toEqual([]);
     expect(github.comments).toHaveLength(1);
-    if (scenario.startsWith("split")) expect(github.row.state).toBe("open");
+    expect(github.row.state).toBe("open");
   } finally {
     await intake.stop();
     await close();

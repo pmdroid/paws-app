@@ -1,5 +1,5 @@
 [Unit]
-Description=Paws coding agent versions sent to this runner
+Description=List of coding agents that Paws sent to this runner
 
 [Path]
 PathChanged=/var/lib/paws-runner/agent-requests.json

@@ -143,6 +143,7 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
         expiresAt,
         deadlineAt,
         size: selected,
+        agentsSha256,
       } = await store.transaction(function* (q) {
         const vm = yield* current(q, id, call);
         const spec = vm.spec ?? DEFAULT_ISSUE_VM;
@@ -201,6 +202,7 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
           issuanceId: newIssuanceId,
           expiresAt: tokenExpiresAt,
           deadlineAt: claimDeadlineAt,
+          agentsSha256: vm.agentsSha256 ?? null,
         };
       });
       const startupData = bootstrap.render({
@@ -209,6 +211,7 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
         operationId,
         runnerVersion: options.runnerVersion,
         enrollment: { token, expiresAt },
+        agentsSha256,
       });
       const progress = reporter(id, "create", call);
       call.signal.throwIfAborted();

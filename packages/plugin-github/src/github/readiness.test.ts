@@ -1,6 +1,6 @@
-import type { GitHubResponse } from "../../../../src/git";
+import type { GitHubResponse } from "../host-fault";
 import { expect, spyOn, test } from "bun:test";
-import { logTail } from "../../../../src/core";
+import { logTail } from "../helpers";
 import { setJournalSink } from "../../../../src/journal";
 import { fakeMergeReadiness, fakeRequiredChecks, type FakeCheckContext } from "./fake";
 import { createFetchGitHubClient } from "./client";
@@ -917,8 +917,8 @@ test("a malformed 200 logs the invalid path and top-level keys without response 
 
 test("a failed read logs the error message with GitHub tokens redacted", async () => {
   const token = `ghs_${"a".repeat(36)}`;
-  const f = fixture(() => {
-    throw new Error(`The Linear publication was superseded. ${token}`);
+  const f = fixture((_, poll) => {
+    throw new Error(`The Linear publication was superseded. ${token} synthetic-token-${poll}`);
   });
   const logged: string[] = [];
   const restore = setJournalSink((line) => logged.push(line));
@@ -929,6 +929,7 @@ test("a failed read logs the error message with GitHub tokens redacted", async (
   }
   expect(logged[0]).toContain("The Linear publication was superseded.");
   expect(logged.join("\n")).not.toContain(token);
+  expect(logged.join("\n")).not.toContain("synthetic-token-");
 });
 
 test("a Linear rate limit while minting the token waits instead of blocking the merge", async () => {
@@ -1039,6 +1040,31 @@ test("a failing Actions check carries the tail of its job log; another falls bac
     startedAt: "2026-10-22T10:00:00Z",
     completedAt: "2026-10-22T10:04:51Z",
   });
+});
+
+test("a saved check contains neither the Actions log token nor a token from a check summary", async () => {
+  const f = fixture(() =>
+    withChecks([
+      { ...actions("build", "FAILURE"), databaseId: 1 },
+      { ...run("external", "FAILURE"), summary: "expired ghs_example_token" },
+    ]),
+  );
+  const result = await readMergeReadiness({
+    ...f.input,
+    client: {
+      request: async (request) =>
+        request.path.includes("/actions/jobs/")
+          ? { status: 200, body: `access failed with ${request.token}` }
+          : f.input.client.request(request),
+    },
+  });
+  expect(result.outcome).toBe("ci_failed");
+  expect(JSON.stringify(result)).not.toContain("synthetic-token-1");
+  expect(JSON.stringify(result)).not.toContain("ghs_example_token");
+  expect(result.failedChecks?.map((check) => check.logTail)).toEqual([
+    "access failed with [redacted]",
+    "expired [redacted]",
+  ]);
 });
 
 test("an unreadable Actions log falls back to the check's summary, or none", async () => {

@@ -16,7 +16,6 @@ import { seed } from "../../test/pglite-fixtures";
 import {
   agentAccountSignInMethodSteps,
   setAgentAccountSignInMethodSteps,
-  setAgentCredentialRefreshLeaseSteps,
   readAgentAuthSteps,
   writeAgentAuthSteps,
   providerUsageSteps,
@@ -122,7 +121,7 @@ test("the token method reports the renewal window without inspecting a CLI login
   expect(method.tokenHealth!({ files, expiresAt: 0 }, NOW)).toBeNull();
 });
 
-test("usage skips missing methods, methods removed mid-read and runner refresh leases", async () => {
+test("usage skips missing methods, and methods removed mid-read", async () => {
   const s = await setup(true);
   const raw = () => s.db.run((q) => readAgentAuthSteps(q, s.id));
   const before = await raw();
@@ -166,13 +165,6 @@ test("usage skips missing methods, methods removed mid-read and runner refresh l
   expect(calls).toBe(1);
   const row = await s.db.run((q) => providerUsageSteps(q, s.id));
   expect(JSON.parse(row!.limitsJson!).unavailable).toBe("Sign in again to see usage");
-  provider.signIns = base.signIns;
-  for (const expiresAt of [s.now() + 1, s.now() - 1]) {
-    const lease = { id: "l", runnerId: "r", commandId: "c", expiresAt, version: 1 };
-    await s.db.transaction((q) => setAgentCredentialRefreshLeaseSteps(q, s.id, lease));
-    await usage.tick();
-    expect(calls).toBe(1);
-  }
   expect(await raw()).toBe(before);
 });
 
@@ -196,9 +188,11 @@ test("device approval encrypts CLI credentials and refreshes once across concurr
   );
   s.advance(2_999_000);
   await s.auth.tick();
+  await s.auth.renew(s.id);
   expect(s.fake.calls.filter((p) => p === "/oauth/token")).toHaveLength(1);
   s.advance(1000);
-  await Promise.all([s.auth.tick(), s.auth.tick()]);
+  await Promise.all([s.auth.tick(), s.auth.tick(), s.auth.renew(s.id), s.auth.renew(s.id)]);
+  await s.auth.renew(s.id);
   expect(s.fake.calls.filter((p) => p === "/oauth/token")).toHaveLength(2);
 });
 test("device sign-in binds the account to every active runner its owner has", async () => {
@@ -322,6 +316,57 @@ test("refresh persists rotated tokens from a bound runner and health gates every
   s.advance(60_000);
   await s.auth.tick();
   expect(await s.db.run((q) => centralAgentAccountsSteps(q, "workspace", "codex"))).toHaveLength(1);
+});
+test("an outage of the provider keeps the sign-in, and work waits only once its access ends", async () => {
+  const s = await setup();
+  const runner = {
+    id: "runner",
+    workspaceId: "workspace",
+    ownerUserId: "user",
+    name: "Runner",
+    status: "active" as const,
+    createdAt: s.now(),
+  };
+  await seed(s.db, (q) => q.orm.insert(q.t.runner).values(runner));
+  const holder = { workspaceId: "workspace", accountId: s.id, runnerId: "runner", now: s.now() };
+  const binding = await s.db.transaction((q) =>
+    bindAgentAccountSteps(q, { userId: "user", ...holder }),
+  );
+  await s.auth.device("workspace", s.id, true);
+  s.fake.approve();
+  s.advance(5000);
+  await s.auth.device("workspace", s.id, false);
+  const signedIn = await storedBlob(s);
+  const health = () => s.db.run((q) => bindingAccountHealthSteps(q, binding.id));
+  const state = async () => JSON.parse((await s.db.run((q) => readAgentAuthSteps(q, s.id)))!);
+
+  s.fake.failRefresh(503);
+  s.advance(3_000_000);
+  await s.auth.tick();
+  expect(await state()).toMatchObject({ health: "ok", failures: 1, retryAt: s.now() + 60_000 });
+  expect(await health()).toEqual([]);
+
+  s.advance(600_000);
+  await s.auth.tick();
+  const { retryAt } = await state();
+  const [waiting, ...others] = await health();
+  expect(others).toEqual([]);
+  expect(waiting).toMatchObject({ kind: "provider", state: "restricted" });
+  expect(waiting!.nextCheckAt).toBeGreaterThan(retryAt);
+  expect((await overview(s)).credential).not.toBeNull();
+  expect(await s.db.run((q) => centralAgentAccountsSteps(q, "workspace", "codex"))).toHaveLength(1);
+  expect(await storedBlob(s)).toMatchObject({ version: 1, blob: signedIn.blob });
+
+  s.advance(25 * 3_600_000);
+  await s.auth.tick();
+  expect(await health()).toMatchObject([{ kind: "auth", state: "auth_required" }]);
+  expect(await storedBlob(s)).toMatchObject({ version: 1, blob: signedIn.blob });
+
+  s.fake.failRefresh(false);
+  s.advance((await state()).retryAt - s.now());
+  await s.auth.tick();
+  expect(await health()).toEqual([]);
+  expect(await state()).toMatchObject({ health: "ok", failures: 0, version: 2 });
 });
 test("a replaced in-flight device poll cannot report sign-in success", async () => {
   const s = await setup();
@@ -937,4 +982,86 @@ test("a late device refresh cannot expire a replacement API key", async () => {
   expect(
     (await s.db.run((q) => agentAccountOverviewSteps(q, "workspace", s.now())))[0]!.credential,
   ).not.toBeNull();
+});
+
+async function storeSignIn(
+  s: Awaited<ReturnType<typeof setup>>,
+  path: string,
+  value: object,
+  version = 1,
+) {
+  const data = Buffer.from(JSON.stringify(value)).toString("base64");
+  const blob = JSON.stringify([{ path, data }]);
+  const written = await s.db.transaction((q) =>
+    writeAgentCredentialSteps(q, s.dir, {
+      accountId: s.id,
+      runnerId: null,
+      version,
+      now: s.now(),
+      blob,
+    }),
+  );
+  expect(written).toBe("written");
+  return blob;
+}
+const storedBlob = async (s: Awaited<ReturnType<typeof setup>>) =>
+  (await s.db.run((q) => readAgentCredentialSteps(q, s.dir, s.id)))!;
+const overview = async (s: Awaited<ReturnType<typeof setup>>) =>
+  (await s.db.run((q) => agentAccountOverviewSteps(q, "workspace", s.now())))[0]!;
+
+test("Paws renews a Codex sign-in that a runner used to renew", async () => {
+  const s = await setup();
+  const claims = Buffer.from(JSON.stringify({ exp: s.now() / 1000 + 3600 })).toString("base64url");
+  const tokens = {
+    access_token: `e30.${claims}.x`,
+    id_token: "e30.e30.x",
+    refresh_token: "refresh-secret",
+  };
+  const before = await storeSignIn(s, ".codex/auth.json", { auth_mode: "chatgpt", tokens });
+  await s.auth.tick();
+  expect(JSON.parse((await s.db.run((q) => readAgentAuthSteps(q, s.id)))!)).toMatchObject({
+    state: "signed-in",
+    health: "ok",
+    version: 1,
+    expiresAt: s.now() + 3_600_000,
+  });
+  expect(await storedBlob(s)).toMatchObject({ version: 1, blob: before });
+  s.advance(3_000_000);
+  await s.auth.tick();
+  const renewed = await storedBlob(s);
+  expect(renewed.version).toBe(2);
+  expect(renewed.blob).not.toBe(before);
+});
+
+test("an ended Claude browser sign-in needs a new one, and Paws keeps what is stored", async () => {
+  const s = await setup(false, "claude");
+  const claudeAiOauth = {
+    accessToken: "access",
+    refreshToken: "renewal",
+    expiresAt: s.now() + 3_600_000,
+  };
+  const before = await storeSignIn(s, ".claude/.credentials.json", { claudeAiOauth });
+  await s.auth.tick();
+  expect(await s.db.run((q) => readAgentAuthSteps(q, s.id))).toBeNull();
+  expect((await overview(s)).credential).toBeTruthy();
+  s.advance(3_600_000);
+  await s.auth.tick();
+  await s.auth.tick();
+  expect((await overview(s)).credential).toBeNull();
+  expect(await storedBlob(s)).toMatchObject({ version: 1, blob: before });
+  expect(s.fake.calls).toEqual([]);
+
+  const token = await claudeTokenMethod(s.now).check("sk-ant-oat01-fake");
+  await s.db.transaction((q) =>
+    writeAgentCredentialSteps(q, s.dir, {
+      accountId: s.id,
+      runnerId: null,
+      version: 2,
+      now: s.now(),
+      replaced: true,
+      blob: JSON.stringify(token!.files),
+    }),
+  );
+  await s.auth.tick();
+  expect((await overview(s)).credential).toBeTruthy();
 });

@@ -1,13 +1,16 @@
 import { afterAll, beforeAll, beforeEach, describe } from "bun:test";
 import { and, asc, eq, is, sql } from "drizzle-orm";
 import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
-import type { TaskMode } from "../src/core";
 import {
   bindAgentAccount,
+  bindWorkItemRepository,
   createAgentAccount,
+  insertIssueVmSteps,
   listAgentBindings,
   latestModelCatalogSteps,
+  postgresDb,
   recordRunnerAccountCapability,
+  runnerAgentName,
   saveAgentModelCatalog,
   pgSchema,
   type Db,
@@ -19,6 +22,7 @@ import {
   type RunnerCodingAgent,
 } from "../src/runner-protocol";
 import { rows, tempStore } from "./pglite";
+import { TEST_VMS } from "./vm-providers";
 
 export type PgliteTestDb = { db: Db; close(): Promise<void> };
 
@@ -67,20 +71,25 @@ export function* insertWorkItemSteps(q: Q, id: string, now = 0) {
 export function* insertWorkStartSteps(
   q: Q,
   itemId: string,
-  input: { workspaceId: string; userId: string; mode?: TaskMode },
+  input: { workspaceId: string; userId: string },
 ) {
   yield* q.exec(
     q.orm.insert(q.t.workStart).values({
       itemId,
       workspaceId: input.workspaceId,
       idempotencyKey: `start:${itemId}`,
-      mode: input.mode ?? "code",
+      mode: "code",
       proposedBy: input.userId,
       proposedAt: 0,
       startedBy: input.userId,
       startedAt: 0,
     }),
   );
+}
+
+/* Why: Paws once did work that changed no code, and those rows stay in the database. */
+export function* savedWithoutCode(q: Q, itemId: string, mode = "answer") {
+  yield* q.exec(q.orm.insert(q.t.workItemTask).values({ itemId, mode }));
 }
 
 export function insertWorkItem(db: Db, id: string, now = 0): Promise<void> {
@@ -266,6 +275,45 @@ export async function bindFixtureAccounts(db: Db, runnerId?: string, agent?: str
   }
 }
 
+/* Why: Some tests share an issue VM's runner between items, which Paws never does. The runner gets the
+ * sign-ins that its VM's row names, so each such runner needs a row that names every agent.
+ */
+export async function shareIssueVmRunners(db: Db) {
+  await db.transaction(function* (q) {
+    const { runner, issueVm, workItem } = q.t;
+    const runners = yield* q.all(
+      q.orm.select().from(runner).where(eq(runner.isolation, "issue_vm")),
+    );
+    for (const { id: runnerId, workspaceId, ownerUserId } of runners) {
+      const own = q.orm.select().from(issueVm).where(eq(issueVm.runnerId, runnerId));
+      if ((yield* q.all(own)).length) continue;
+      const itemId = `vm-of-${runnerId}`;
+      // Why: Tests take the first item as their own, so this one is the newest.
+      yield* insertWorkItemSteps(q, itemId, 9_000_000_000_000);
+      yield* q.exec(
+        q.orm.update(workItem).set({ state: "cancelled" }).where(eq(workItem.id, itemId)),
+      );
+      const id = yield* insertIssueVmSteps(q, {
+        workspaceId,
+        itemId,
+        memberUserId: ownerUserId,
+        provider: "host",
+        spec: {
+          vcpus: 1,
+          memoryGb: 1,
+          diskGb: null,
+          packages: [],
+          probeProfiles: ["claude", "codex", "opencode"].map((agent) => ({ agent, model: null })),
+        },
+        now: 0,
+      });
+      yield* q.exec(
+        q.orm.update(issueVm).set({ runnerId, state: "deleted" }).where(eq(issueVm.id, id)),
+      );
+    }
+  });
+}
+
 export async function reportFixtureBindings(
   db: Db,
   workspaceId: string,
@@ -343,4 +391,20 @@ export function blockIssues(db: Db, ...edges: (readonly [blocker: string, blocke
       })),
     ),
   );
+}
+
+/* Why: Work whose repository isn't known yet is placed with any installed agent. */
+export function withInstalledAgents(db: Db, ids = ["claude", "codex"]): Db {
+  return postgresDb(db.orm, undefined, TEST_VMS, undefined, () =>
+    ids.map((id) => ({ id, label: runnerAgentName(id), version: "1.0.0" })),
+  );
+}
+
+/* Why: Paws takes the agents from a repository, so a run can't start without one. */
+export async function bindFixtureRepository(db: Db, itemId: string): Promise<void> {
+  await bindWorkItemRepository(db, itemId, {
+    owner: "acme",
+    repo: "widgets",
+    remoteUrl: "https://github.com/acme/widgets.git",
+  });
 }

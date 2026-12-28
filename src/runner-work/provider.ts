@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
 import {
+  agentProgramTarget,
   createPluginRegistry,
   type createAgentProviderRegistry,
   pluginInputOutdated,
@@ -8,8 +8,7 @@ import {
   type AgentProvider,
 } from "../plugins";
 import {
-  RunnerAgentTargetsSchema,
-  RunnerPluginAgentTargetSchema,
+  agentListText,
   ProviderLaunchRefSchema,
   type RunnerCommand,
   type RunnerPluginAgentTarget,
@@ -26,61 +25,20 @@ export type ProviderPilot = {
   ): Pick<ReturnType<typeof createAgentProviderRegistry>, "resolve"> | undefined;
 };
 
-function targetFor(provider: AgentProvider) {
-  const target = RunnerPluginAgentTargetSchema.parse(provider.program);
-  return { ...target, id: programId(target) };
+/* Invariant: Null for an agent that can't launch. A provider launch has one frozen configuration and cannot accept secret slots. */
+export function providerProgramPin(provider: AgentProvider): {
+  program?: RunnerPluginAgentTarget | null;
+} {
+  if (provider.definition.settings?.secrets?.length) return { program: null };
+  return provider.program ? { program: agentProgramTarget(provider) } : {};
 }
 
-function programId(target: RunnerPluginAgentTarget) {
-  return createHash("sha256").update(JSON.stringify(target)).digest("hex");
-}
-
-export function providerProgramPin(provider: AgentProvider) {
-  // Invariant: Provider launches require one frozen configuration and cannot accept secret slots.
-  const { settings } = provider.definition;
-  if (!legacyAgent(provider.definition.name) && (!settings || settings.secrets?.length))
-    return { program: null };
-  if (!provider.program) return {};
-  const result = RunnerPluginAgentTargetSchema.safeParse(provider.program);
-  if (
-    !result.success ||
-    result.data.agent !== provider.definition.name ||
-    result.data.implementation
-  )
-    return { program: null };
-  return { program: { id: programId(result.data), version: result.data.version } };
-}
-
-/* Invariant: The programs that runners install for plugin agents. Our own agents come with the runner. */
-export function programTargets(
-  pilot: ProviderPilot | undefined,
-  workspace: string,
-  names: readonly string[],
-): RunnerPluginAgentTarget[] {
-  const registry = pilot?.forWorkspace(workspace);
-  return names.flatMap((name) => {
-    if (legacyAgent(name)) return [];
-    const provider = registry?.resolve(name);
-    if (provider?.runnerIntegrationId !== "plugin") return [];
-    // Invariant: An agent that can't launch must not keep the other agents from their programs.
-    if (!providerProgramPin(provider).program) return [];
-    const target = targetFor(provider);
-    return target.agent === name ? [target] : [];
-  });
-}
-
-/* Invariant: The same bytes per agent as the file a runner writes from a heartbeat. The installer
- * refuses a known request ID whose content changed.
- */
-export function agentRequestFile(pilot: ProviderPilot, names: readonly string[]): string | null {
-  const parsed = RunnerAgentTargetsSchema.safeParse(programTargets(pilot, "", names.toSorted()));
-  if (!parsed.success || parsed.data.length === 0) return null;
-  const requests = parsed.data.map((target) => {
-    if (!("program" in target)) return target;
-    const { package: name, command } = target.program;
-    return { ...target, program: { package: name, command } };
-  });
-  return JSON.stringify({ format: 1, requests });
+/* Invariant: The list for a snapshot of the VMs, in no particular order of need. A VM made from it gets its own list. */
+export function agentRequestFile(providers: readonly AgentProvider[]): string | null {
+  const agents = providers.flatMap((provider) => providerProgramPin(provider).program ?? []);
+  return agents.length
+    ? agentListText(agents.toSorted((a, b) => a.agent.localeCompare(b.agent)))
+    : null;
 }
 
 export function resolveProviderLaunch(
@@ -105,8 +63,7 @@ export function resolveProviderLaunch(
       ? provider.program?.agent !== providerId
       : !legacyAgent(provider.runnerIntegrationId)) ||
     saved?.profiles?.implementer?.agent !== providerId ||
-    inputs?.length !== 1 ||
-    !settings ||
+    (provider.definition.settings ? inputs?.length !== 1 : settings) ||
     provider.definition.settings?.secrets?.length
   )
     throw new Error("Provider or saved settings unavailable.");
@@ -116,25 +73,24 @@ export function resolveProviderLaunch(
   if (
     started?.providerId === providerId &&
     (provider.definition.implementationVersion !== started.implementationVersion ||
-      settings.implementationVersion !== started.implementationVersion ||
-      pluginInputOutdated(installed, settings) ||
-      started.program?.id !== (provider.program && targetFor(provider).id))
+      (settings
+        ? settings.implementationVersion !== started.implementationVersion ||
+          pluginInputOutdated(installed, settings)
+        : started.settingsSnapshotId !== undefined))
   )
     return started;
-  validatePluginInput(installed, settings);
+  if (settings) validatePluginInput(installed, settings);
   if (provider.program && !provider.program.program.restoresSessions) {
     delete command.resumeSessionId;
     delete command.restoreSession;
   }
   if (command.resumeSessionId && !provider.restoresSessions)
     throw new Error("Provider cannot resume this session.");
-  const program = provider.program && targetFor(provider);
   const ref = ProviderLaunchRefSchema.parse({
     providerId,
     runnerIntegrationId: provider.runnerIntegrationId,
     implementationVersion: provider.definition.implementationVersion,
-    ...(program ? { program } : {}),
-    settingsSnapshotId: settings.digest,
+    ...(settings ? { settingsSnapshotId: settings.digest } : {}),
   });
   if (command.provider && !Bun.deepEquals(command.provider, ref))
     throw new Error("Provider launch changed.");

@@ -11,9 +11,8 @@ import {
   putWorkspaceUser,
   recordLinearInstallation,
 } from "../../src/db";
-import { initializeRunnerCoordinator, openRunnerCoordinator } from "../../src/runner-coordinator";
+import { openRunnerCoordinator } from "../../src/runner-coordinator";
 import { openRunnerDaemon, RunnerRequestError } from "../../src/runner-daemon";
-import { openRunnerAuthority, startRunnerListener } from "../../src/runner-identity";
 import { createRunnerArtifactStore, RUNNER_ARTIFACT_CHUNK_BYTES } from "../../src/runner-artifacts";
 import {
   createFakeRunnerTranscriptObjects,
@@ -25,6 +24,7 @@ import { createRunnerWorkHttp } from "../../src/runner-work";
 import { RUNNER_LEASE_GRACE_MS, type RunnerCommand } from "../../src/runner-protocol";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import { tempStore } from "../pglite";
+import { serveRunners, storedRunners } from "../runner-address";
 import { eq } from "drizzle-orm";
 import { seed } from "../pglite-fixtures";
 import { repositoryBinding } from "../repository-binding";
@@ -89,25 +89,20 @@ export async function probeRunnerEvidenceRelays(
   assert.equal(generated.exitCode, 0, generated.stderr.toString());
   const tls = { key: readFileSync(key, "utf8"), cert: readFileSync(cert, "utf8") };
   const issuer = join(root, "issuer");
-  await initializeRunnerCoordinator(issuer);
   const coordinator = await openRunnerCoordinator({
     eventKey: Buffer.alloc(32, 7),
     db,
     root: issuer,
-    tls,
-    port: 0,
+    enrollment: {
+      url: "https://localhost",
+      listener: { tls, hostname: "127.0.0.1", port: 0 },
+    },
     now: () => now,
     onError(error) {
       throw error;
     },
   });
   now = Date.now();
-  const enrollment = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    tls,
-    fetch: (request) => coordinator.hostEnrollment(request),
-  });
   const artifacts = createRunnerArtifactStore({
     root: join(root, "artifacts"),
     work: coordinator.work,
@@ -127,21 +122,14 @@ export async function probeRunnerEvidenceRelays(
   let release: (() => void) | undefined;
   let entered: (() => void) | undefined;
   let gate: Promise<void> | undefined;
-  const peers = new Set<string>();
-  const listener = await startRunnerListener({
-    tls: { ...tls, ca: openRunnerAuthority(issuer).certificate },
-    async authorize(peer) {
-      try {
-        await coordinator.control.authenticate(peer);
-        return true;
-      } catch {
-        return false;
-      }
-    },
-    async fetch(request, peer) {
+  const runners = new Set<string>();
+  const listener = await serveRunners({
+    tls,
+    ...storedRunners(db),
+    enroll: coordinator.hostEnrollment,
+    async route(request, { id: runnerId }) {
       requests++;
-      peers.add(peer.fingerprint);
-      const runnerId = (await coordinator.control.authenticate(peer)).id;
+      runners.add(runnerId);
       const response =
         (await artifacts.fetch(request, runnerId)) ??
         (await transcriptHttp(request, runnerId)) ??
@@ -161,8 +149,7 @@ export async function probeRunnerEvidenceRelays(
   });
   const options = {
     root: join(root, "daemon"),
-    controlPlaneUrl: `https://localhost:${enrollment.port}`,
-    runnerApiUrl: `https://localhost:${listener.port}`,
+    controlPlaneUrl: listener.origin,
     serverCa: tls.cert,
     allowedRepositories: ["fixture/repository"],
     now: () => now,
@@ -284,7 +271,7 @@ export async function probeRunnerEvidenceRelays(
         error.reason === "Paws keeps at most 20 artifacts per run",
     );
     observe(
-      "mTLS artifact delivery survives a lost receipt and daemon reopen with immutable private disk bytes",
+      "artifact delivery survives a lost receipt and daemon reopen with immutable private disk bytes",
       true,
       {
         bytes: bytes.length,
@@ -335,7 +322,7 @@ export async function probeRunnerEvidenceRelays(
     assert.equal((await daemon.finishTranscript(run.id, finish, grant.token)).uri, receipt.uri);
     assert.deepEqual(await transcripts.download(run.id, 1, executionId), transcriptBytes);
     observe(
-      "mTLS transcript chunks and finish retry preserve canonical metadata and exact object bytes",
+      "transcript chunks and finish retry preserve canonical metadata and exact object bytes",
       true,
       {
         bytes: transcriptBytes.length,
@@ -425,14 +412,13 @@ export async function probeRunnerEvidenceRelays(
       {
         heldResponseRejected: true,
         expiredRelayStatuses: [409, 409, 409],
-        verifiedMtlsPeers: peers.size,
+        verifiedRunners: runners.size,
       },
     );
   } finally {
     release?.();
     daemon.close();
     await listener.stop();
-    await enrollment.stop(true);
     await coordinator.stop();
     await close();
   }

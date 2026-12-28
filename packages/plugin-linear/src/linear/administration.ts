@@ -1,4 +1,3 @@
-import { journalCaught } from "../../../../src/plugins/bundled-host";
 import type { AcceptedLinearEvent } from "./events";
 import { isRecord, readString } from "./read";
 
@@ -164,8 +163,7 @@ export function parsePolledUndelegation(
   let payload: unknown;
   try {
     payload = JSON.parse(event.payload);
-  } catch (error) {
-    journalCaught(error, "administration.parsePolledUndelegation.parse", null);
+  } catch {
     return null;
   }
   if (!isRecord(payload) || readString(payload, "kind") !== UNDELEGATED_ISSUE_EVENT) return null;
@@ -283,8 +281,7 @@ function polledIssueClosed(event: AcceptedLinearEvent): LinearIssueClosed | null
   let payload: unknown;
   try {
     payload = JSON.parse(event.payload);
-  } catch (caughtError1) {
-    journalCaught(caughtError1, "administration.polledIssueClosed.parse", null);
+  } catch {
     return null;
   }
   if (!isRecord(payload) || readString(payload, "kind") !== CLOSED_ISSUE_EVENT) return null;
@@ -306,8 +303,7 @@ function verifiedPayload(event: AcceptedLinearEvent): Record<string, unknown> | 
   try {
     const parsed: unknown = JSON.parse(event.payload);
     return isRecord(parsed) ? parsed : null;
-  } catch (caughtError2) {
-    journalCaught(caughtError2, "administration.verifiedPayload.parse", null);
+  } catch {
     return null;
   }
 }

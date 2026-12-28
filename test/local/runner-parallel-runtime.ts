@@ -6,6 +6,8 @@ import { openDatabase } from "../../src/runner-journal";
 import { readRunnerJob } from "../../src/runner-execution";
 import { openRunnerRuntime } from "../../src/runner-runtime";
 import type { RunnerCommand } from "../../src/runner-protocol";
+import { waitFor } from "../wait-for";
+import { sourceRepository } from "./source-repository";
 
 export async function probeParallelRuntime(root: string) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -16,10 +18,10 @@ export async function probeParallelRuntime(root: string) {
     const spool = {
       root: join(home, "spool"),
       runnerUid: process.getuid!(),
-      agentGid: process.getgid!(),
     };
-    mkdirSync(spool.root, { mode: 0o750 });
-    chmodSync(spool.root, 0o750);
+    mkdirSync(spool.root, { mode: 0o700 });
+    chmodSync(spool.root, 0o700);
+    const source = sourceRepository(home);
     const now = Date.now();
     const paired = {
       phase: "paired" as const,
@@ -30,7 +32,7 @@ export async function probeParallelRuntime(root: string) {
     };
     const commands: RunnerCommand[] = Array.from({ length: concurrency + 1 }, (_, i) => ({
       id: `command-${i}`,
-      type: "task",
+      type: "run",
       runId: `run-${i}`,
       itemId: `item-${i}`,
       generation: 1,
@@ -38,10 +40,7 @@ export async function probeParallelRuntime(root: string) {
       workspaceId: "workspace",
       issuedAt: now,
       expiresAt: now + 60_000,
-      sessionId: `session-${i}`,
-      sessionGeneration: 0,
-      taskModeGeneration: 0,
-      purpose: "answer",
+      repository: source.repository,
       profile: { agent: "claude", model: null },
       prompt: `Independent request ${i}`,
     }));
@@ -53,11 +52,11 @@ export async function probeParallelRuntime(root: string) {
       repositoryRoot: join(home, "repositories"),
       home,
       spool,
+      networkGit: source.networkGit,
       concurrency,
       results: {
         root: join(home, "results"),
-        agentUid: process.getuid!(),
-        resultsGid: process.getgid!(),
+        runnerUid: process.getuid!(),
       },
       broker: {
         async start(id) {
@@ -102,9 +101,6 @@ export async function probeParallelRuntime(root: string) {
         async postResult() {
           throw new Error("A held worker cannot complete");
         },
-        async renewCertificate() {
-          return paired;
-        },
         async uploadTranscript() {
           throw new Error("A held worker has no transcript");
         },
@@ -118,14 +114,14 @@ export async function probeParallelRuntime(root: string) {
     });
     try {
       await runtime.tick();
-      for (let i = 0; starts.size < concurrency && i < 100; i++) await Bun.sleep(1);
+      await waitFor(() => starts.size >= concurrency, { what: "every slot to start" });
       assert.equal(starts.size, concurrency);
       assert.equal(pending.length, 1);
       const paths = readdirSync(spool.root);
       assert.equal(paths.length, concurrency);
       const runIds = paths.map((id) => {
         const command = readRunnerJob(spool, id).command;
-        assert.equal(command.type, "task");
+        assert.equal(command.type, "run");
         return "runId" in command ? command.runId : "";
       });
       assert.equal(new Set(runIds).size, concurrency);
@@ -141,7 +137,7 @@ export async function probeParallelRuntime(root: string) {
       });
       barrier.resolve();
       await runtime.tick();
-      for (let i = 0; starts.size < concurrency + 1 && i < 100; i++) await Bun.sleep(1);
+      await waitFor(() => starts.size > concurrency, { what: "the freed slot to start" });
       assert.equal(starts.size, concurrency + 1);
       assert.deepEqual(stopped, [firstId]);
       const db = openDatabase(join(home, "executions.db"));
@@ -169,7 +165,7 @@ export async function probeParallelRuntime(root: string) {
         concurrency,
         simultaneousAdmissions: paths.length,
         distinctJobs: true,
-        unrelatedTaskPreserved: true,
+        unrelatedRunPreserved: true,
         cancelledSlotReused: true,
       });
     } finally {

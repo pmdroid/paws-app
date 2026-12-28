@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import {
   bindAgentAccount,
@@ -79,20 +78,13 @@ async function modelRunner(agent: "codex" | "opencode" = "codex", initial = ["gp
   await reportFixtureBindings(db, workspace, runnerId, now);
   const work = createRunnerWork({
     store: db,
-    keyId: "version",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
-  let configured: string | null = null;
   const models = createRunnerModels({
     store: db,
     work,
     now: () => now,
-    defaultProfiles: () => ({
-      implementer: { agent, model: configured },
-      reviewer: { agent: "claude", model: null },
-    }),
   });
   const later = (ms: number) => {
     now += ms;
@@ -106,9 +98,6 @@ async function modelRunner(agent: "codex" | "opencode" = "codex", initial = ["gp
     probes,
     offer(next: string[]) {
       ids = next;
-    },
-    pick(model: string) {
-      configured = model;
     },
     catalog: () => models.read({ workspaceId: workspace, userId }),
     usage: (model: string, age: number, resolvedModel: string | null) =>
@@ -207,7 +196,7 @@ test("a catalog probed under an older agent version is due again once the runner
 test("a new agent version is probed at once, and its failed probe waits ten minutes", async () => {
   const minute = 60_000;
   const runner = await modelRunner("codex", ["gpt-6-luna", "gpt-6.2-sol"]);
-  runner.pick("gpt-6.2-sol");
+  await runner.usage("gpt-6.2-sol", 0, null);
   await runner.reports("0.118.1");
   await runner.probeAnswered();
   await runner.probeAnswered("gpt-6.2-sol");
@@ -247,18 +236,18 @@ test("a catalog saved without an agent version waits out the usual six hours", a
   expect(await runner.stored()).toEqual([{ model: "", agent_version: "2.12.1" }]);
 });
 
-test("OpenCode probes configured and recent models daily and refreshes the header every six hours", async () => {
+test("OpenCode probes recent models daily and refreshes the header every six hours", async () => {
   const ids = Array.from({ length: 85 }, (_, i) => `provider/model-${i}`);
-  const configured = ids[1]!,
+  const latest = ids[1]!,
     used = ids[3]!,
     selected = ids[5]!;
   const runner = await modelRunner("opencode", ids);
-  runner.pick(configured);
+  await runner.usage(latest, 0, null);
   await runner.usage(ids[2]!, 4 * hours, used);
   await runner.usage(ids[4]!, 29 * hours, null);
 
   await runner.probeAnswered();
-  await runner.probeAnswered(configured);
+  await runner.probeAnswered(latest);
   await runner.probeAnswered(used);
   await runner.refresh();
   expect(await runner.probes()).toBe(3);
@@ -272,12 +261,12 @@ test("OpenCode probes configured and recent models daily and refreshes the heade
   expect(await runner.probes()).toBe(4);
   await runner.later(3 * hours);
   await runner.probeAnswered();
-  await runner.probeAnswered(configured);
+  await runner.probeAnswered(latest);
   await runner.probeAnswered(used);
   await runner.refresh();
   expect(await runner.probes()).toBe(7);
 
-  runner.pick(selected);
+  await runner.usage(selected, 0, null);
   await runner.probeAnswered(selected);
   await runner.refresh();
   expect(await runner.probes()).toBe(8);
@@ -323,7 +312,7 @@ test("three failed probes in a row journal once and name the last error until a 
 
 test("a list lacking a model in use is probed again ten minutes after the last header probe", async () => {
   const runner = await modelRunner("codex", ["gpt-6-luna", "gpt-5.6-luna"]);
-  runner.pick("gpt-6.2-sol");
+  await runner.usage("gpt-6.2-sol", 0, null);
   await runner.probeAnswered();
   expect(JSON.stringify(await runner.refusal("gpt-6.2-sol"))).toContain(
     "codex doesn't offer gpt-6.2-sol",
@@ -341,7 +330,7 @@ test("a list lacking a model in use is probed again ten minutes after the last h
 
 test("a list with every model in use is not probed again before six hours", async () => {
   const runner = await modelRunner("codex", ["gpt-6-luna", "gpt-6.2-sol"]);
-  runner.pick("sol");
+  await runner.usage("sol", 0, null);
   await runner.probeAnswered();
   await runner.probeAnswered("gpt-6.2-sol");
   await runner.later(hours - 60_000);

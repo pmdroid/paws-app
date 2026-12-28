@@ -21,6 +21,7 @@ import {
   type RunnerCommand,
   type RunnerResult,
 } from "../src/runner-protocol";
+import { sourceRepository } from "./local/source-repository";
 import { waitFor } from "./wait-for";
 
 test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0)(
@@ -32,34 +33,15 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
     const spool = {
       root: join(root, "spool"),
       runnerUid: process.getuid!(),
-      agentGid: process.getgid!(),
     };
     const results = {
       root: join(root, "results"),
-      agentUid: process.getuid!(),
-      resultsGid: process.getgid!(),
+      runnerUid: process.getuid!(),
     };
     for (const directory of [spool.root, results.root]) {
       mkdirSync(directory);
-      chmodSync(directory, directory === results.root ? 0o770 : 0o750);
+      chmodSync(directory, 0o700);
     }
-    const task = (runId: string): RunnerCommand => ({
-      id: `command-${runId}`,
-      type: "task",
-      runnerId: "runner",
-      workspaceId: "workspace",
-      runId,
-      itemId: `item-${runId}`,
-      generation: 1,
-      sessionId: `session-${runId}`,
-      sessionGeneration: 1,
-      taskModeGeneration: 1,
-      purpose: "answer",
-      issuedAt: now,
-      expiresAt: now + 600_000,
-      profile: { agent: "claude", model: null },
-      prompt: "signed prompt",
-    });
     const paired = {
       phase: "paired" as const,
       runnerId: "runner",
@@ -67,25 +49,21 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       fingerprint: "fixture",
       expiresAt: now + 3_600_000,
     };
-    const source = join(root, "source");
-    const git = (...args: string[]) => {
-      const result = Bun.spawnSync(["git", ...args]);
-      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
-      return result.stdout.toString().trim();
+    const source = sourceRepository(root);
+    const run: RunnerCommand = {
+      id: "command-run-a",
+      type: "run",
+      runnerId: "runner",
+      workspaceId: "workspace",
+      runId: "run-a",
+      itemId: "item-run-a",
+      generation: 1,
+      issuedAt: now,
+      expiresAt: now + 600_000,
+      repository: source.repository,
+      profile: { agent: "claude", model: null },
+      prompt: "signed prompt",
     };
-    git("init", "-b", "main", source);
-    git(
-      "-C",
-      source,
-      "-c",
-      "user.name=Fixture",
-      "-c",
-      "user.email=fixture@example.invalid",
-      "commit",
-      "--allow-empty",
-      "-m",
-      "fixture",
-    );
     const checks: RunnerCommand = {
       id: "command-run-b",
       type: "checks",
@@ -96,11 +74,11 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       generation: 1,
       issuedAt: now,
       expiresAt: now + 600_000,
-      repository: { id: "fixture/repository", baseSha: git("-C", source, "rev-parse", "HEAD") },
+      repository: source.repository,
       closeoutRulesFirst: true,
       rulecheckMode: "shadow",
     };
-    let pending: RunnerCommand[] = [task("run-a"), checks];
+    let pending: RunnerCommand[] = [run, checks];
     let limit = 1;
     const closeoutReport = '{"required":[],"pending":[],"blocked":null}';
     const checksReported: number[] = [];
@@ -127,23 +105,21 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       now: () => now,
       monotonic: () => now - startedAt,
       deliveryWaitMs: 20,
-      networkGit: async (input) => {
-        git("clone", "--mirror", source, input.dest!);
-      },
+      networkGit: source.networkGit,
       repositoryRoot: join(root, "repositories"),
       home: root,
       broker: {
         async start(id) {
           const command = readRunnerJob(spool, id).command;
-          if (command.type !== "task" && command.type !== "checks")
+          if (command.type !== "run" && command.type !== "checks")
             throw new Error("Unexpected command");
           executions.set(command.runId, id);
-          if (command.type === "checks")
-            expect(existsSync(join(spool.root, id, "repository.bundle"))).toBe(true);
-          else writeFileSync(join(spool.root, id, "repository-blobs.pack"), "blobs");
+          expect(existsSync(join(spool.root, id, "repository.bundle"))).toBe(true);
+          if (command.type === "run")
+            writeFileSync(join(spool.root, id, "repository-blobs.pack"), "blobs");
           const directory = join(results.root, id);
           mkdirSync(directory);
-          chmodSync(directory, 0o750);
+          chmodSync(directory, 0o700);
           for (const [name, body] of [
             [
               "events.jsonl",
@@ -169,7 +145,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
             ],
           ] as const) {
             writeFileSync(join(directory, name), body);
-            chmodSync(join(directory, name), 0o640);
+            chmodSync(join(directory, name), 0o600);
           }
           return { alreadyAdmitted: false };
         },
@@ -224,9 +200,6 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
         async postResult(runId, _generation, result) {
           posted.push({ runId, result });
           return { duplicate: false };
-        },
-        async renewCertificate() {
-          return paired;
         },
         async uploadArtifact() {
           return { ok: true };
@@ -309,40 +282,36 @@ test("every leased command enters the runtime that reports active work in heartb
 });
 
 test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0)(
-  "a task command polls follow-ups while its agent runs",
+  "a run command polls follow-ups while its agent runs",
   async () => {
-    const root = mkdtempSync(join(tmpdir(), "paws-runtime-task-follow-up-"));
+    const root = mkdtempSync(join(tmpdir(), "paws-runtime-run-follow-up-"));
     const now = Date.now();
     const spool = {
       root: join(root, "spool"),
       runnerUid: process.getuid!(),
-      agentGid: process.getgid!(),
     };
     const results = {
       root: join(root, "results"),
-      agentUid: process.getuid!(),
-      resultsGid: process.getgid!(),
+      runnerUid: process.getuid!(),
     };
     for (const directory of [spool.root, results.root]) {
       mkdirSync(directory);
-      chmodSync(directory, directory === results.root ? 0o770 : 0o750);
+      chmodSync(directory, 0o700);
     }
-    const command: Extract<RunnerCommand, { type: "task" }> = {
-      id: "command-task",
-      type: "task",
+    const source = sourceRepository(root);
+    const command: Extract<RunnerCommand, { type: "run" }> = {
+      id: "command-run",
+      type: "run",
       runnerId: "runner",
       workspaceId: "workspace",
-      runId: "run-task",
-      itemId: "item-task",
+      runId: "run-follow-up",
+      itemId: "item-follow-up",
       generation: 1,
-      sessionId: "session-task",
-      sessionGeneration: 1,
-      taskModeGeneration: 1,
-      purpose: "answer",
+      repository: source.repository,
       issuedAt: now,
       expiresAt: now + 600_000,
       profile: { agent: "claude", model: null },
-      prompt: "Explain the retry policy",
+      prompt: "Fix the retry policy",
     };
     const paired = {
       phase: "paired" as const,
@@ -360,14 +329,15 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       results,
       repositoryRoot: join(root, "repositories"),
       home: root,
+      networkGit: source.networkGit,
       onError: (error) => errors.push(error.message),
       broker: {
         async start(id) {
           const directory = join(results.root, id);
           mkdirSync(directory);
-          chmodSync(directory, 0o750);
+          chmodSync(directory, 0o700);
           writeFileSync(join(directory, "events.jsonl"), "");
-          chmodSync(join(directory, "events.jsonl"), 0o640);
+          chmodSync(join(directory, "events.jsonl"), 0o600);
           return { alreadyAdmitted: false };
         },
         async stop() {},
@@ -404,9 +374,6 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
         },
         async postResult() {
           return { duplicate: false };
-        },
-        async renewCertificate() {
-          return paired;
         },
         async uploadArtifact() {
           return { ok: true };

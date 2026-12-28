@@ -52,6 +52,7 @@ export {
   roleOf,
   installedPluginsOff,
   integrationEnvironment,
+  webhookChecksNeeded,
   linearOrGitHubCredential,
   signInModeOf,
   startupSettings,
@@ -89,7 +90,6 @@ export {
   versionedModel,
 } from "./agents";
 export type { AgentPresets, AgentProfile, AgentProfiles } from "./agents";
-export { AGENTS_EXAMPLE_LINE, readInstallationAgents } from "./installation-agents";
 
 export {
   DEFAULT_CONFLICT_PRONE_AFTER,
@@ -140,7 +140,7 @@ export {
 } from "./queue";
 export type { QueueSettings } from "./queue";
 
-export { loadRunnerControl, loadRunnerRoles } from "./runner-control";
+export { loadRunnerControl, loadRunnerRoles, removedRunnerSettings } from "./runner-control";
 
 export {
   savedVmProviderKeys,

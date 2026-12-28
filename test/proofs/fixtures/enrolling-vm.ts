@@ -32,13 +32,7 @@ export function enrollingVmDriver(
           yield* data.enrollRunnerSteps(q, {
             ...enrollment,
             runnerId,
-            certificate: {
-              fingerprint: "fake",
-              serial: "1",
-              pem: "pem",
-              notBefore: now,
-              notAfter: now + 600000,
-            },
+            runnerTokenHash: "fake",
           });
           yield* data.noteRunnerSeenSteps(q, runnerId, now);
           yield* q.exec(currentRunnerHost(q, runnerId, now));

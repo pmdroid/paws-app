@@ -200,3 +200,8 @@ function positiveInt(value: string | null): number | null {
   if (!Number.isSafeInteger(parsed) || parsed < 0) return null;
   return parsed;
 }
+
+export function webhookChecksNeeded(source: EnvSource = process.env): boolean {
+  const value = source["PAWS_WEBHOOKS"];
+  return value === "1" || value === "true";
+}

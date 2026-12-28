@@ -37,8 +37,11 @@ export const runner = pgTable(
     testCpus: doublePrecision("test_cpus"),
     testMemoryGb: doublePrecision("test_memory_gb"),
     isolation: text().default("none").notNull(),
+    /* Security: Only the hash of the runner's token. A runner without one can't connect. */
+    tokenHash: text("token_hash"),
   },
   (table) => [
+    unique().on(table.tokenHash),
     foreignKey({
       columns: [table.workspaceId, table.ownerUserId],
       foreignColumns: [workspaceMember.workspaceId, workspaceMember.userId],
@@ -360,7 +363,8 @@ export const runnerHostStatus = pgTable(
     cpuCount: bigint("cpu_count", { mode: "number" }),
     strayProcesses: text("stray_processes"),
     miseVersion: text("mise_version"),
-    agentUser: text("agent_user"),
+    // Why: No longer written. Existing databases keep the column.
+    unusedAgentAccount: text("agent_user"),
     healthFailure: text("health_failure"),
     upgradingTo: text("upgrading_to"),
     filesystems: text("filesystems"),

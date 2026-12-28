@@ -7,7 +7,17 @@ import type {
   PluginDefinition,
 } from "./api";
 
-export type { CommitBot, GitAccess, HostAnswer, RepositoryId } from "../core";
+export type {
+  RepositoryAccess,
+  RepositoryBinding,
+  RepositoryPermission,
+  AppBotIdentity,
+  MemberGitHubIdentity,
+  CommitBot,
+  GitAccess,
+  HostAnswer,
+  RepositoryId,
+} from "../core";
 
 /* Invariant: One account that one workspace connected. On GitHub: one installation of the app. */
 export type HostConnection = Readonly<{
@@ -111,7 +121,14 @@ export interface CodeHost extends RepositoryAccess {
     file: HostAttachment,
     call?: HostCall,
   ): Promise<HostAnswer<Readonly<{ url: string }>>>;
-  agentReadToken?(repository: RepositoryId, call?: HostCall): Promise<HostAnswer<AgentReadToken>>;
+  /* Security: One read that the agent's command line tool asked for. The host decides what counts as a
+   * read and refuses the rest, and its sign-in stays out of the answer.
+   */
+  agentRead?(
+    repository: RepositoryId,
+    request: HostReadRequest,
+    call?: HostCall,
+  ): Promise<HostAnswer<Response>>;
   health?(call?: HostCall): Promise<readonly IssueProviderHealthRow[]>;
 }
 
@@ -399,8 +416,12 @@ export type HostThread = Readonly<{
 
 export type HostAttachment = Readonly<{ name: string; contentType: string; bytes: Uint8Array }>;
 
-/* Security: For the host's command line tool inside the VM. Read only, and short-lived. */
-export type AgentReadToken = Readonly<{ hostname: string; token: string; expiresAt: number }>;
+export type HostReadRequest = Readonly<{
+  method: string;
+  path: string;
+  headers: Headers;
+  body: Uint8Array | null;
+}>;
 
 /* Security: A webhook only says what to read again. Its content never decides a merge. */
 export type CodeHostEvent =

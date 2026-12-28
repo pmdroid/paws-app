@@ -10,7 +10,11 @@ import {
   recordConfirmedRemoteMerge,
   setJournalSink,
 } from "../src/db";
-import { linearIssueClosedEvent, parseAgentEvent, parseLinearIssueClosed } from "../src/linear";
+import {
+  linearIssueClosedEvent,
+  parseAgentEvent,
+  parseLinearIssueClosed,
+} from "../packages/plugin-linear/src/linear";
 import { closeClosedIssueTasks, issueClosedResponse } from "../src/loop";
 import { saveAndStartWork } from "../src/work-start";
 import { tempStore } from "./pglite";
@@ -30,7 +34,6 @@ async function fixture() {
     actor: { workspaceId: TEST_WORKSPACE, userId: TEST_STARTER },
     title: "Task",
     brief: "Task",
-    mode: "code",
     source: { provider: "linear", externalId: "issue", key: "ENG-1" },
     idempotencyKey: "start:issue",
   });

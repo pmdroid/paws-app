@@ -1,3 +1,5 @@
+import { CodeHostError } from "./code-host-error";
+import { IssueSourceRateLimit } from "./issue-source-rate-limit";
 import { describe, expect, test } from "bun:test";
 import {
   AgentServiceError,
@@ -17,7 +19,7 @@ function named(name: string, message = name): Error {
 
 describe("isTransient", () => {
   test.each([
-    ["a Linear rate limit", named("LinearRateLimitError", "Linear GraphQL: RATELIMITED")],
+    ["a Linear rate limit", new IssueSourceRateLimit(5_000)],
     ["a runner that restarted or lost its lease", named("RunnerWorkFencedError")],
     ["a runner failover that ran out of runners", named("RetryableRunnerError")],
     ["an agent usage limit", named("UsageLimitPause")],
@@ -28,6 +30,8 @@ describe("isTransient", () => {
     ],
     ["Paws restarting", new PawsShutdown()],
     ["a request timeout", new DOMException("The operation timed out.", "TimeoutError")],
+    ["a host outage", new CodeHostError("unavailable", "temporary")],
+    ["a host rate limit", new CodeHostError("rate_limited", "temporary")],
     ["a reset connection", Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })],
     [
       "a failed fetch with a network cause",
@@ -89,7 +93,7 @@ describe("HTTP statuses and rate-limit bodies", () => {
     [403, { message: "Forbidden", documentation_url: "https://docs/rate-limits" }, false],
   ])("status %d, body %j is transient: %s", (status, body, expected) => {
     const error = Object.assign(new Error("GitHub request failed"), {
-      name: "GitHubHttpError",
+      name: "LinearHttpError",
       status,
       body,
     });

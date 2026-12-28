@@ -60,7 +60,11 @@ export type { HostIssueVmDriverOptions } from "./host";
 export { createFirstBootIssueVmDriver } from "./first-boot";
 export { createProviderIssueVmDriver, issueVmName } from "./driver";
 export type { IssueVmDriverOptions } from "./driver";
-export { createIssueVmReplacer, requestIssueVmReplacementSteps } from "./replace";
+export {
+  createIssueVmReplacer,
+  replaceIssueVmWithoutAgentSteps,
+  requestIssueVmReplacementSteps,
+} from "./replace";
 export type {
   IssueVmReplacement,
   IssueVmReplacementResult,

@@ -52,7 +52,6 @@ export default {
         title: "Sort widgets by colour",
         brief: "Sort the widget list by colour.",
         repository: "acme/widgets",
-        mode: "code",
       }),
     );
     proof.expect("the work starts on the connected repository", started.ok, started);

@@ -73,10 +73,10 @@ for (const [index, args] of commands.entries()) {
   process.on("SIGTERM", stop);
   const deadline = setTimeout(
     stop,
-    mode === "check" && args[0] === "test"
-      ? 600_000
-      : mode === "serve" || mode === "workspace-serve"
-        ? 360_000
+    mode === "serve" || mode === "workspace-serve"
+      ? 360_000
+      : args[0] === "test" || args[0] === "test/local/instance.ts"
+        ? 600_000
         : 300_000,
   );
   async function copy(stream: ReadableStream<Uint8Array>) {

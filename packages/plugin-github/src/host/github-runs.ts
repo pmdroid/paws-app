@@ -1,4 +1,4 @@
-import { GitHubHttpError } from "../../../../src/plugins/bundled-host";
+import { GitHubHttpError } from "../host-fault";
 import { z } from "zod";
 import { repoApiPath, rerunFailedCi, splitRepository } from "../github";
 import type {

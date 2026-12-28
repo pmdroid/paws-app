@@ -10,26 +10,20 @@ import {
   ISSUE_VM_MARKER,
   onTmpfs,
   RUNNER_ACCOUNT_HOMES,
-  RUNNER_AGENT_USER_ENV,
   RUNNER_WORK_ROOT,
-  RUNNER_AGENT_USERS,
-  type RunnerAgentUser,
   RUNNER_SKILLS_ENV,
   runnerAccountBindings,
-  runAgentSweep,
-  collectRetiredCodexTurns,
   runnerAgentCredentials,
 } from "../runner-execution";
 import { loadRunnerNetwork } from "./network";
 export { loadRunnerNetwork };
 import { runRunnerWorker } from "../runner-worker";
-import { agentProgramReady } from "../runner-runtime";
+import { installedAgent } from "../runner-runtime";
 import { heartbeatHealthFailure, helperSandboxFailure } from "../runner-health-runtime";
 import { describeRunnerFailure, RunnerCliFailure, journalRunnerFailure } from "../runner-failure";
 import { runPairedDaemon } from "./daemon";
-import { refreshAgentCredential } from "./credential-refresh";
 import { hostResources, runnerConcurrency } from "./slots";
-import { ISSUE_VM_CREDENTIALS, runnerSleepLeftovers } from "./sleep-check";
+import { runnerSleepLeftovers } from "./sleep-check";
 
 export {
   CAUSE_LIMIT,
@@ -42,11 +36,10 @@ export {
 export { hostSlots, runnerConcurrency, type HostResources } from "./slots";
 export { runnerSleepLeftovers } from "./sleep-check";
 
-const SHARED_UMASK = 0o007;
+const PRIVATE_UMASK = 0o077;
 
 const configuration = z.strictObject({
   controlPlaneUrl: z.string().max(2048),
-  runnerApiUrl: z.string().max(2048),
   allowedRepositories: z
     .array(z.string().regex(/^(?:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+|local:[0-9A-HJKMNP-TV-Z]{26})$/))
     .max(256)
@@ -54,7 +47,6 @@ const configuration = z.strictObject({
   serverCa: z.string().max(32768).optional(),
   concurrency: z.number().int().min(1).max(16).optional(),
   conversationConcurrency: z.number().int().min(0).max(16).default(2),
-  agentUser: z.enum(RUNNER_AGENT_USERS).default("paws-agent"),
 });
 
 function account(kind: "user" | "group", name: string): number {
@@ -76,34 +68,13 @@ function account(kind: "user" | "group", name: string): number {
   return id;
 }
 
-function accounts(agentUser: RunnerAgentUser = "runner") {
+function accounts() {
   if (process.platform !== "linux")
     throw new RunnerCliFailure("identity", "Runner commands require Linux.");
-  const runnerUid = account("user", "paws-runner");
-  const agentUid = account("user", "paws-agent");
-  if (runnerUid === 0 || agentUid === 0)
-    throw new RunnerCliFailure("identity", "Runner identities must be non-root.");
   return {
-    runnerUid,
-    agentUid: agentUser === "paws-agent" ? agentUid : runnerUid,
-    pawsAgentUid: agentUid,
-    agentUser,
+    runnerUid: account("user", "paws-runner"),
     runnerGid: account("group", "paws-runner"),
-    agentGid: account("group", "paws-agent"),
-    resultsGid: account("group", "paws-results"),
   };
-}
-
-export function workerAgentUser(
-  value: string | undefined,
-  uid: number | undefined,
-  ids: { runnerUid: number; pawsAgentUid: number },
-): RunnerAgentUser {
-  const agentUser = RUNNER_AGENT_USERS.find((user) => user === (value ?? "runner"));
-  const expected = agentUser === "paws-agent" ? ids.pawsAgentUid : ids.runnerUid;
-  if (!agentUser || uid !== expected)
-    throw new RunnerCliFailure("identity", "Worker identity is invalid.");
-  return agentUser;
 }
 
 function openFailure(what: string, error: unknown): string {
@@ -268,13 +239,7 @@ export async function runRunnerCli(
     const [operation, ...args] = argv;
     const ids = accounts();
     abort.signal.throwIfAborted();
-    if (operation === "worker" || operation === "daemon") process.umask(SHARED_UMASK);
-    if (operation === "agent-sweep" && args.length === 1) {
-      workerAgentUser("paws-agent", process.getuid?.(), ids);
-      collectRetiredCodexTurns("/var/lib/paws-agent", ids.runnerUid);
-      runAgentSweep(args[0]!);
-      return 0;
-    }
+    if (operation === "worker" || operation === "daemon") process.umask(PRIVATE_UMASK);
     if (operation === "worker") {
       if (
         args[0] !== "--execution-id" ||
@@ -282,28 +247,13 @@ export async function runRunnerCli(
       )
         throw new RunnerCliFailure("usage", "Invalid worker command.");
       const executionId = ExecutionIdSchema.parse(args[1]);
-      const agentUser = workerAgentUser(
-        process.env[RUNNER_AGENT_USER_ENV],
-        process.getuid?.(),
-        ids,
-      );
-      if (agentUser === "paws-agent")
-        collectRetiredCodexTurns("/var/lib/paws-agent", ids.runnerUid);
+      if (process.getuid?.() !== ids.runnerUid)
+        throw new RunnerCliFailure("identity", "Worker identity is invalid.");
       await runRunnerWorker({
         loadNetwork: loadRunnerNetwork,
         executionId,
-        spool: {
-          root: "/var/lib/paws-runner-spool",
-          runnerUid: ids.runnerUid,
-          agentGid: ids.agentGid,
-        },
-        results: {
-          root: "/var/lib/paws-agent-results",
-          runnerUid: ids.runnerUid,
-          agentUid: agentUser === "paws-agent" ? ids.pawsAgentUid : ids.runnerUid,
-          pawsAgentUid: ids.pawsAgentUid,
-          resultsGid: ids.resultsGid,
-        },
+        spool: { root: "/var/lib/paws-runner-spool", runnerUid: ids.runnerUid },
+        results: { root: "/var/lib/paws-agent-results", runnerUid: ids.runnerUid },
         workRoot: RUNNER_WORK_ROOT,
         home: process.env.HOME ?? "/var/lib/paws-agent",
         signal: abort.signal,
@@ -359,11 +309,7 @@ export async function runRunnerCli(
       if (args.length !== 0) throw new RunnerCliFailure("usage", "Invalid sleep check command.");
       if (process.getuid?.() !== ids.runnerUid)
         throw new RunnerCliFailure("identity", "Runner service identity is invalid.");
-      const left = runnerSleepLeftovers(
-        "/var/lib/paws-agent",
-        ISSUE_VM_CREDENTIALS,
-        existsSync(ISSUE_VM_MARKER),
-      );
+      const left = runnerSleepLeftovers("/var/lib/paws-agent", existsSync(ISSUE_VM_MARKER));
       if (left.length === 0) {
         write("No agent sign-ins remain.");
         return 0;
@@ -378,53 +324,32 @@ export async function runRunnerCli(
     const config = loadConfig(args[1]!, ids.runnerUid);
     const issueVm = existsSync(ISSUE_VM_MARKER);
     const accountHomes = join("/var/lib/paws-agent", RUNNER_ACCOUNT_HOMES);
-    const daemonIds = accounts(config.agentUser);
     const sampleHost = createRunnerHostSampler({ workRoot: "/var/lib/paws-runner" });
     let healthFailure: string | null | undefined;
     const daemon = openRunnerDaemon({
       root: "/var/lib/paws-runner",
       ...config,
       concurrency: runnerConcurrency(config.concurrency, hostResources, error),
-      manageSystemPackages: !issueVm && config.agentUser === "paws-agent",
+      manageSystemPackages: !issueVm,
       packageManifest: "/usr/lib/paws-runner-package/manifest.json",
       log: error,
       sampleFilesystems: () =>
         sampleRunnerFilesystems([RUNNER_WORK_ROOT, "/tmp", "/dev/shm", "/var/lib/paws-agent"]),
       sampleHost: () => {
-        const sandbox = helperSandboxFailure({
-          name: config.agentUser === "paws-agent" ? "paws-agent" : "paws-runner",
-          uid: daemonIds.agentUid,
-        });
+        const sandbox = helperSandboxFailure({ name: "paws-runner", uid: ids.runnerUid });
         return { ...sampleHost(), healthFailure: heartbeatHealthFailure(sandbox, healthFailure) };
       },
-      accountBindings: () =>
-        runnerAccountBindings("/var/lib/paws-agent", {
-          runnerUid: ids.runnerUid,
-          agentGid: ids.agentGid,
-        }),
-      programReady: (program) => agentProgramReady(program),
-      refreshAgentCredential: (agent, files) =>
-        refreshAgentCredential(ISSUE_VM_CREDENTIALS, agent, files),
-      agentCredentials: runnerAgentCredentials(
-        "/var/lib/paws-agent",
-        {
-          runnerUid: ids.runnerUid,
-          agentGid: ids.agentGid,
-          agentUid: issueVm ? daemonIds.agentUid : ids.pawsAgentUid,
-        },
-        issueVm,
-      ),
+      accountBindings: () => runnerAccountBindings("/var/lib/paws-agent"),
+      programReady: (agent) => installedAgent(agent) !== null,
+      agentCredentials: runnerAgentCredentials("/var/lib/paws-agent", issueVm),
       ...(issueVm
-        ? {
-            credentialStore: ISSUE_VM_CREDENTIALS,
-            memorySignIns: () => existsSync(accountHomes) && onTmpfs(accountHomes),
-          }
+        ? { memorySignIns: () => existsSync(accountHomes) && onTmpfs(accountHomes) }
         : {}),
     });
     try {
       await runPairedDaemon(
         daemon,
-        daemonIds,
+        ids.runnerUid,
         abort.signal,
         (failure) => error(`Runner operation failed: ${describeRunnerFailure(failure)}`),
         (failure) => {

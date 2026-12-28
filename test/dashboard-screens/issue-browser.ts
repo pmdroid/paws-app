@@ -20,7 +20,6 @@ const question = detail.questions[0]!;
 const rows: IssueListItem[] = [
   {
     ...detail.issue,
-    mode: "code",
     repository: detail.project.repo,
     currentPhase: {
       code: "awaiting_input",
@@ -46,7 +45,6 @@ const issues: IssueListItem[] = rows.map((row, index) => {
     project: { id: "notes", name: "Notebooks" },
     blockers: row.blockers,
     agent: "claude",
-    mode: row.mode,
     repository: row.repository,
     currentPhase: row.currentPhase && {
       ...row.currentPhase,

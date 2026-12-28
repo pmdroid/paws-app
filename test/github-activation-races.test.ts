@@ -12,7 +12,7 @@ const repository = {
   remoteUrl: "https://github.com/acme/widgets.git",
 };
 
-for (const operation of ["token", "botIdentity", "runner", "installation"] as const) {
+for (const operation of ["token", "botIdentity", "agentRead", "installation"] as const) {
   test(`activated installation replacement fences held ${operation} and permits current generation`, async () => {
     let active: ActiveGitHubApp = {
       appId: "99",
@@ -45,6 +45,7 @@ for (const operation of ["token", "botIdentity", "runner", "installation"] as co
           { status: 201 },
         );
       }
+      if (url.pathname === "/repos/acme/widgets") return Response.json({ name: "widgets" });
       if (url.pathname === "/app")
         return Response.json({ id: 99, slug: "paws-test", client_id: "client" });
       if (url.pathname.endsWith("/installation"))
@@ -62,8 +63,13 @@ for (const operation of ["token", "botIdentity", "runner", "installation"] as co
         fetch: http,
       });
       const invoke = () =>
-        operation === "runner"
-          ? access.access.agentReadToken("acme/widgets")
+        operation === "agentRead"
+          ? access.access.agentRead("acme/widgets", {
+              method: "GET",
+              path: "/repos/acme/widgets",
+              headers: new Headers(),
+              body: null,
+            })
           : operation === "installation"
             ? check("acme/widgets", "write", new AbortController().signal)
             : provider[operation]!();

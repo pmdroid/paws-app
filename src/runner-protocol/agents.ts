@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
+import { AGENT_LOCKFILE_LIMIT, readAgentLockfile, type LockedPackage } from "../core";
 
 export const RUNNER_CODING_AGENTS = ["claude", "codex", "grok", "opencode"] as const;
 export type RunnerCodingAgent = (typeof RUNNER_CODING_AGENTS)[number];
@@ -18,161 +20,122 @@ export const RunnerAgentVersionSchema = z
   .string()
   .max(64)
   .regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/);
-const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 
-export const RunnerAgentTargetSchema = z.strictObject({
-  id,
-  agent: z.enum(RUNNER_CODING_AGENTS),
-  version: RunnerAgentVersionSchema,
-  integrity: z.string().regex(/^sha512-[A-Za-z0-9+/]{86}==$/),
-  nativeVersion: RunnerAgentVersionSchema.nullable(),
-  packages: z
-    .array(
-      z.strictObject({
-        name: z
-          .string()
-          .max(214)
-          .regex(/^(?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*$/),
-        version: RunnerAgentVersionSchema,
-        integrity: z.string().regex(/^sha512-[A-Za-z0-9+/]{86}==$/),
-      }),
-    )
-    .min(1)
-    .max(64),
-});
+export const AGENT_PLATFORMS = ["linux-x64", "linux-arm64"] as const;
+export type AgentPlatform = (typeof AGENT_PLATFORMS)[number];
+export type PerPlatform = string | Record<AgentPlatform, string>;
+export const onPlatform = (value: PerPlatform, platform: AgentPlatform) =>
+  typeof value === "string" ? value : value[platform];
 
+const perPlatform = (value: z.ZodString) =>
+  z.union([value, z.strictObject({ "linux-x64": value, "linux-arm64": value })]);
+const packageName = z
+  .string()
+  .max(214)
+  .regex(/^(?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*$/);
 const command = z
   .string()
   .max(256)
   .regex(/^[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/);
-const reviewTool = RunnerAgentTargetSchema.pick({ version: true, integrity: true, packages: true })
-  .extend({
-    program: z.strictObject({
-      package: RunnerAgentTargetSchema.shape.packages.element.shape.name,
-      command,
-    }),
-  })
-  .refine((tool) =>
-    tool.packages.some(
-      (pin) =>
-        pin.name === tool.program.package &&
-        pin.version === tool.version &&
-        pin.integrity === tool.integrity,
-    ),
-  );
-
-const packageName = RunnerAgentTargetSchema.shape.packages.element.shape.name;
 /* Security: Everything here is data. `command` is a file inside `package`, never a shell line,
  * and the installer refuses one that leaves the package or is a shell script.
- * Invariant: Runners up to 0.1.149 refuse a `package` per platform and every target sent with it.
  */
-const RunnerPluginProgramSchema = z.strictObject({
-  package: z.union([
-    packageName,
-    z.strictObject({ "linux-x64": packageName, "linux-arm64": packageName }),
-  ]),
-  command: z.union([command, z.strictObject({ "linux-x64": command, "linux-arm64": command })]),
-  args: z
-    .array(
-      z
-        .string()
-        .max(256)
-        .refine((arg) => ![...arg].some((char) => char.charCodeAt(0) < 0x20 || char === "\x7f")),
-    )
-    .max(16),
-  limitPhrases: z.array(z.string().trim().min(3).max(80)).max(8),
-  restoresSessions: z.boolean(),
-  sessionVersions: z.array(RunnerAgentVersionSchema).max(32).optional(),
+const executable = z.strictObject({
+  package: perPlatform(packageName),
+  command: perPlatform(command),
 });
 
-export const AgentPackageSchema = z.strictObject({
-  kind: z.literal("package"),
-  package: RunnerAgentTargetSchema.shape.packages.element.shape.name,
-  version: RunnerAgentVersionSchema,
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
-});
+const AgentProgramSchema = z
+  .strictObject({
+    agent: RunnerAgentIdSchema,
+    version: RunnerAgentVersionSchema,
+    program: executable.extend({
+      args: z
+        .array(
+          z
+            .string()
+            .max(256)
+            .refine(
+              (arg) => ![...arg].some((char) => char.charCodeAt(0) < 0x20 || char === "\x7f"),
+            ),
+        )
+        .max(16),
+      limitPhrases: z.array(z.string().trim().min(3).max(80)).max(8),
+      restoresSessions: z.boolean(),
+      sessionVersions: z.array(RunnerAgentVersionSchema).max(32).optional(),
+    }),
+    review: executable.optional(),
+    lockfile: z.string().max(AGENT_LOCKFILE_LIMIT),
+  })
+  .superRefine(({ program, review, version, lockfile }, context) => {
+    const problem = (message: string) => context.addIssue({ code: "custom", message });
+    let packages: ReadonlyMap<string, LockedPackage>;
+    try {
+      packages = readAgentLockfile(lockfile);
+    } catch (error) {
+      return problem((error as Error).message);
+    }
+    for (const platform of AGENT_PLATFORMS) {
+      const name = onPlatform(program.package, platform);
+      const found = packages.get(name)?.version;
+      if (found !== version)
+        problem(
+          found
+            ? `The lockfile has ${name} ${found}, but the program's version is ${version}`
+            : `The lockfile doesn't contain the program's package ${name}`,
+        );
+      const tool = review && onPlatform(review.package, platform);
+      if (tool && !packages.has(tool))
+        problem(`The lockfile doesn't contain the review program's package ${tool}`);
+    }
+  });
 
-export function validAgentPackage(agent: string, pin?: z.infer<typeof AgentPackageSchema>) {
-  return legacyAgent(agent)
-    ? agent !== "grok" && pin?.package === `@pmdroid/paws-plugin-${agent}`
-    : !pin;
+/* Invariant: What a plugin declares, and `id`, the sha256 of it. */
+export const RunnerPluginAgentTargetSchema = AgentProgramSchema.safeExtend({
+  id: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export type RunnerPluginAgentTarget = z.infer<typeof RunnerPluginAgentTargetSchema>;
+
+export function agentTarget(declared: unknown): RunnerPluginAgentTarget {
+  const program = AgentProgramSchema.parse(declared);
+  return { id: createHash("sha256").update(JSON.stringify(program)).digest("hex"), ...program };
 }
 
-const pluginTarget = RunnerAgentTargetSchema.extend({
-  agent: RunnerAgentIdSchema,
-  implementation: AgentPackageSchema.optional(),
-  nativeVersion: z.null(),
-  program: RunnerPluginProgramSchema,
-  review: z
-    .strictObject({ "linux-x64": reviewTool.optional(), "linux-arm64": reviewTool.optional() })
-    .refine((tools) => !!(tools["linux-x64"] || tools["linux-arm64"]))
-    .optional(),
-}).refine((target) => {
-  const pinned = (name: string) =>
-    target.packages.find((pin) => pin.name === name && pin.version === target.version)?.integrity;
-  const { package: names } = target.program;
-  if (typeof names === "string") return pinned(names) === target.integrity;
-  // Invariant: With a package per platform, the target carries the integrity of the x64 one.
-  return pinned(names["linux-x64"]) === target.integrity && !!pinned(names["linux-arm64"]);
+export const PLUGIN_AGENT_LIMIT = 8;
+/* Invariant: The installer reads at most this many bytes too. */
+export const AGENT_LIST_LIMIT = 1024 * 1024;
+
+const AgentListSchema = z.strictObject({
+  format: z.literal(1),
+  agents: z
+    .array(RunnerPluginAgentTargetSchema)
+    .max(PLUGIN_AGENT_LIMIT)
+    .refine((agents) => new Set(agents.map(({ agent }) => agent)).size === agents.length),
 });
 
-export const RunnerPluginAgentTargetSchema = pluginTarget.refine(
-  (t) =>
-    validAgentPackage(t.agent, t.implementation) &&
-    (t.implementation ||
-      (!t.review &&
-        typeof t.program.command === "string" &&
-        typeof t.program.package === "string")),
-);
-
-/* Invariant: Each agent reports at most two inventory rows and the heartbeat takes 16, so the
- * three built-ins leave room for five plugins. The installer reads at most 65,536 bytes.
- */
-const PLUGIN_AGENT_LIMIT = 5;
-const REQUEST_FILE_BUDGET = 60_000;
-
-export const RunnerAgentTargetsSchema = z
-  .array(z.union([RunnerAgentTargetSchema, RunnerPluginAgentTargetSchema]))
-  .max(16)
-  .refine((targets) => new Set(targets.map((target) => target.agent)).size === targets.length)
-  .refine(
-    (targets) =>
-      targets.filter((target) => !legacyAgent(target.agent)).length <= PLUGIN_AGENT_LIMIT,
-  )
-  .refine(
-    (targets) => new TextEncoder().encode(JSON.stringify(targets)).length <= REQUEST_FILE_BUDGET,
+/* Invariant: The list of agents is one text from here to the installer, which compares its checksum. Nothing on the way writes it again from its parts. It takes the first eight agents. */
+export function agentListText(agents: readonly RunnerPluginAgentTarget[]): string {
+  const text = JSON.stringify(
+    AgentListSchema.parse({ format: 1, agents: agents.slice(0, PLUGIN_AGENT_LIMIT) }),
   );
+  readAgentList(text);
+  return text;
+}
 
-const builtin = z.strictObject({
-  kind: z.literal("builtin"),
-  integrity: RunnerAgentTargetSchema.shape.integrity,
-});
-const installed = z.object({
-  implementation: z.discriminatedUnion("kind", [builtin, AgentPackageSchema]).optional(),
+export function readAgentList(text: string): RunnerPluginAgentTarget[] {
+  if (new TextEncoder().encode(text).length > AGENT_LIST_LIMIT)
+    throw new Error("The list of agents is larger than 1 MB");
+  return AgentListSchema.parse(JSON.parse(text)).agents;
+}
+
+export const RunnerInstalledAgentSchema = z.object({
   agent: RunnerAgentIdSchema,
   version: RunnerAgentVersionSchema,
-  status: z.enum(["current", "installing", "waiting", "failed"]),
-  target: id.optional(),
-  sessions: z.number().int().min(0).max(1024).optional(),
+  status: z.enum(["current", "installing", "failed"]),
+  target: RunnerPluginAgentTargetSchema.shape.id.optional(),
   error: z.string().min(1).max(500).optional(),
 });
-export const RunnerInstalledAgentSchema = installed.refine(
-  ({ agent, implementation, target }) =>
-    !implementation ||
-    (implementation.kind === "builtin"
-      ? legacyAgent(agent) && agent !== "grok"
-      : !!target && validAgentPackage(agent, implementation)),
-);
-
-export function agentInventory(rows: RunnerInstalledAgent[], requested: boolean) {
-  if (requested) return rows;
-  return rows
-    .filter((row) => row.implementation?.kind !== "package")
-    .map(({ implementation: _, ...row }) => row);
-}
-
-export const RunnerInstalledAgentsSchema = z.array(RunnerInstalledAgentSchema).max(16);
-
-export type RunnerAgentTarget = z.infer<typeof RunnerAgentTargetSchema>;
-export type RunnerPluginAgentTarget = z.infer<typeof RunnerPluginAgentTargetSchema>;
+export const RunnerInstalledAgentsSchema = z
+  .array(RunnerInstalledAgentSchema)
+  .max(PLUGIN_AGENT_LIMIT);
 export type RunnerInstalledAgent = z.infer<typeof RunnerInstalledAgentSchema>;

@@ -12,7 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, test } from "bun:test";
-import { createDirectWorkerSupervisor } from "../src/runner-execution";
+import { createWorkerSupervisor } from "../src/runner-execution";
+import { agentSystemctl } from "./agent-systemctl";
 import { signInRunnerAccount } from "./runner-account-home";
 
 const roots: string[] = [];
@@ -66,7 +67,7 @@ function fixture(final: "end" | "hang") {
   const executionId = "01K00000000000000000000001";
   for (const path of ["output", "home", join("work", executionId)])
     mkdirSync(join(root, path), { recursive: true, mode: 0o700 });
-  chmodSync(join(root, "work", executionId), 0o770);
+  chmodSync(join(root, "work", executionId), 0o700);
   signInRunnerAccount(join(root, "home"), "claude");
   const sandboxes = { tagged: join(root, "tagged.pid"), orphan: join(root, "orphan.pid") };
   writeFileSync(
@@ -93,18 +94,19 @@ function fixture(final: "end" | "hang") {
     }),
   );
   let workerPid = 0;
-  const supervisor = createDirectWorkerSupervisor({
+  const supervisor = createWorkerSupervisor({
     stateRoot: join(root, "workers"),
-    launch(id, _home, log, _resume, tag) {
+    agentEnvRoot: root,
+    systemctl: agentSystemctl(root, (id, env) => {
       const child = spawn(process.execPath, [worker, root, id], {
         detached: true,
-        stdio: ["ignore", log, log],
-        env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: join(root, "home"), ...tag },
+        stdio: "ignore",
+        env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: join(root, "home"), ...env },
       });
       workerPid = child.pid!;
       pids.push(workerPid);
       return child;
-    },
+    }),
   });
   return {
     root,
@@ -162,9 +164,10 @@ test.skipIf(process.platform !== "linux")(
     roots.push(root);
     const stateRoot = join(root, "workers");
     const launch = (exit: boolean) =>
-      createDirectWorkerSupervisor({
+      createWorkerSupervisor({
         stateRoot,
-        launch(id, _home, log, _resume, tag) {
+        agentEnvRoot: root,
+        systemctl: agentSystemctl(root, (id, env) => {
           const pidFile = join(root, `${id}.pid`);
           const child = spawn(
             process.execPath,
@@ -174,13 +177,13 @@ test.skipIf(process.platform !== "linux")(
             ],
             {
               detached: true,
-              stdio: ["ignore", log, log],
-              env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...tag },
+              stdio: "ignore",
+              env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...env },
             },
           );
           pids.push(child.pid!);
           return child;
-        },
+        }),
       });
     const gone = "01K00000000000000000000002";
     const live = "01K00000000000000000000003";

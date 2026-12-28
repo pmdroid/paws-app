@@ -1,9 +1,6 @@
-import { spyOn } from "bun:test";
 import assert from "node:assert/strict";
-import { createPublicKey } from "node:crypto";
-import { mkdirSync, readFileSync, statSync } from "node:fs";
-import { Agent, request } from "node:https";
-import type { Socket } from "node:net";
+import { mkdirSync, readFileSync } from "node:fs";
+import { request } from "node:https";
 import { join } from "node:path";
 import {
   beginImplementRun,
@@ -17,9 +14,12 @@ import {
   runnerNamedBindings,
   syncWorkspaceMember,
 } from "../../src/db";
-import { createRunnerKey } from "../../src/runner-identity";
-import { initializeRunnerCoordinator, openRunnerCoordinator } from "../../src/runner-coordinator";
-import { verifyRunnerCommand, type SignedRunnerCommand } from "../../src/runner-protocol";
+import { openRunnerCoordinator } from "../../src/runner-coordinator";
+import {
+  checkRunnerCommand,
+  RUNNER_TOKEN_HEADER,
+  type RunnerCommandEnvelope,
+} from "../../src/runner-protocol";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import { tempStore } from "../pglite";
 import { eq } from "drizzle-orm";
@@ -33,23 +33,6 @@ export async function probeRunnerCoordinator(
 ) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const identityRoot = join(root, "identity");
-  const initialized = await initializeRunnerCoordinator(identityRoot);
-  assert.equal(initialized.length, 1);
-  assert.equal(statSync(identityRoot).mode & 0o777, 0o700);
-  assert.equal(statSync(join(identityRoot, "runner-command-key.pem")).mode & 0o777, 0o600);
-  assert(
-    !readFileSync(join(identityRoot, "runner-command-key.pem"), "utf8").includes("PRIVATE KEY"),
-  );
-  await assert.rejects(initializeRunnerCoordinator(identityRoot));
-  observe(
-    "explicit initialization creates encrypted exclusive issuer and command identities",
-    true,
-    {
-      directoryMode: "0700",
-      keyMode: "0600",
-      duplicateInitializationDenied: true,
-    },
-  );
   const { db, close } = await tempStore();
   const now = Date.now();
   const userId = await putWorkspaceUser(db, {
@@ -129,61 +112,48 @@ export async function probeRunnerCoordinator(
     db,
     eventKey: Buffer.alloc(32, 7),
     root: identityRoot,
-    tls,
-    port: 0,
     onError: (error: unknown) => errors.push(error),
   };
-  await assert.rejects(openRunnerCoordinator({ ...options, root: join(root, "missing") }));
-  let coordinator = await openRunnerCoordinator(options);
-  assert.deepEqual(coordinator.signingKeys, initialized);
+  const address = (port = 0) => ({
+    url: "https://localhost",
+    listener: { tls, hostname: "127.0.0.1", port },
+  });
+  let coordinator = await openRunnerCoordinator({ ...options, enrollment: address() });
   const browser = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     tls,
     async fetch(input) {
-      if (new URL(input.url).pathname === "/api/runner-enrollments")
-        return coordinator.hostEnrollment(input);
       return (
         (await coordinator.browser(input, principal, [])) ?? new Response(null, { status: 404 })
       );
     },
   });
-  let keepAlive: Agent | undefined;
   try {
-    const client = await createRunnerKey(join(root, "client"));
     const enrollment = await coordinator.control.createEnrollment(principal, {
       name: "Fixture VM",
     });
     const identity = await exchange<{
-      certificate: string;
+      runnerToken: string;
       runnerId: string;
       workspaceId: string;
-      signingKeys: unknown;
-    }>(browser.port!, "/api/runner-enrollments", tls.cert, {
+    }>(coordinator.enrollmentPort!, "/api/runner-enrollments", tls.cert, {
       token: enrollment.token,
       name: enrollment.name,
-      csr: client.csr,
     });
     await coordinator.control.setStatus(principal, identity.runnerId, "active");
-    assert.deepEqual(identity.signingKeys, initialized);
-    assert(!JSON.stringify(identity).includes("PRIVATE KEY"));
-    const peer = { cert: identity.certificate, key: readFileSync(client.keyPath, "utf8") };
-    const renewed = await exchange(
-      coordinator.port,
-      "/v1/certificate",
-      tls.cert,
-      { csr: client.csr },
-      peer,
+    const peer = identity.runnerToken;
+    assert.deepEqual(
+      await exchange(coordinator.enrollmentPort!, "/v1/identity", tls.cert, undefined, peer),
+      { runnerId: identity.runnerId },
     );
-    assert.deepEqual(renewed.signingKeys, initialized);
-    observe(
-      "verified HTTPS enrollment and actual mTLS renewal advertise only the persistent public command key",
-      true,
-      {
-        keyId: initialized[0].keyId,
-        renewalHasSamePublicKey: true,
-      },
+    await assert.rejects(
+      exchange(coordinator.enrollmentPort!, "/v1/identity", tls.cert, undefined, enrollment.token),
+      /HTTP 403/,
     );
+    observe("a runner joins over verified HTTPS and works with its token", true, {
+      joinCodeDenied: true,
+    });
     const item = await insertQueuedItem(db, {
       id: "coordinator-item",
       now,
@@ -222,16 +192,15 @@ export async function probeRunnerCoordinator(
       profile: { agent: "codex", model: "scripted" },
       prompt: "Implement fixture.",
     });
-    const commands = await exchange<{ commands: SignedRunnerCommand[] }>(
-      coordinator.port,
+    const commands = await exchange<{ commands: RunnerCommandEnvelope[] }>(
+      coordinator.enrollmentPort!,
       "/v1/commands",
       tls.cert,
       undefined,
       peer,
     );
     assert.equal(commands.commands.length, 1);
-    const verified = verifyRunnerCommand(commands.commands[0], {
-      trustedKeys: new Map([[initialized[0].keyId, createPublicKey(initialized[0].publicKeyPem)]]),
+    const verified = checkRunnerCommand(commands.commands[0], {
       runnerId: identity.runnerId,
       workspaceId: workspace.id,
       now: Date.now(),
@@ -240,14 +209,13 @@ export async function probeRunnerCoordinator(
     });
     assert(verified.ok);
     const command = verified.command;
-    const firstPort = coordinator.port;
+    const firstPort = coordinator.enrollmentPort!;
     await coordinator.stop();
-    coordinator = await openRunnerCoordinator({ ...options, port: firstPort });
-    assert.deepEqual(coordinator.signingKeys, initialized);
+    coordinator = await openRunnerCoordinator({ ...options, enrollment: address(firstPort) });
     assert.equal(
       (
-        await exchange<{ commands: SignedRunnerCommand[] }>(
-          coordinator.port,
+        await exchange<{ commands: RunnerCommandEnvelope[] }>(
+          coordinator.enrollmentPort!,
           "/v1/commands",
           tls.cert,
           undefined,
@@ -256,12 +224,11 @@ export async function probeRunnerCoordinator(
       ).commands.length,
       1,
     );
-    observe("reopening preserves signing keys and durable command delivery over mTLS", true, {
-      keyId: initialized[0].keyId,
-      samePort: coordinator.port === firstPort,
+    observe("reopening preserves the runner token and durable command delivery", true, {
+      samePort: coordinator.enrollmentPort === firstPort,
     });
     const heartbeat = await exchange<{ leases: { runId: string }[] }>(
-      coordinator.port,
+      coordinator.enrollmentPort!,
       "/v1/heartbeat",
       tls.cert,
       {},
@@ -269,7 +236,7 @@ export async function probeRunnerCoordinator(
     );
     assert.equal(heartbeat.leases[0]?.runId, run.id);
     const grant = await exchange<{ token: string }>(
-      coordinator.port,
+      coordinator.enrollmentPort!,
       `/v1/runs/${run.id}/grant`,
       tls.cert,
       { commandId: command.id, generation: 1 },
@@ -290,7 +257,7 @@ export async function probeRunnerCoordinator(
     const resultPath = `/v1/runs/${run.id}/result`;
     await assert.rejects(
       exchange(
-        coordinator.port,
+        coordinator.enrollmentPort!,
         resultPath,
         tls.cert,
         { generation: 1, result },
@@ -301,7 +268,7 @@ export async function probeRunnerCoordinator(
     );
     await assert.rejects(
       exchange(
-        coordinator.port,
+        coordinator.enrollmentPort!,
         resultPath,
         tls.cert,
         { generation: 2, result },
@@ -313,7 +280,7 @@ export async function probeRunnerCoordinator(
     assert.equal(
       (
         await exchange(
-          coordinator.port,
+          coordinator.enrollmentPort!,
           resultPath,
           tls.cert,
           { generation: 1, result },
@@ -326,7 +293,7 @@ export async function probeRunnerCoordinator(
     assert.equal(
       (
         await exchange(
-          coordinator.port,
+          coordinator.enrollmentPort!,
           resultPath,
           tls.cert,
           { generation: 1, result },
@@ -338,7 +305,7 @@ export async function probeRunnerCoordinator(
     );
     assert.equal((await getRun(db, run.id))?.status, "active");
     observe(
-      "mTLS heartbeat and result routes preserve grants, generations and untrusted-result status",
+      "heartbeat and result routes preserve grants, generations and untrusted-result status",
       true,
       {
         wrongGrantDenied: true,
@@ -372,8 +339,8 @@ export async function probeRunnerCoordinator(
     const pendingHealth = await coordinator.browser(healthRequest, principal, []);
     assert.equal(pendingHealth?.status, 200);
     const healthCommand = (await pendingHealth!.json()) as { commandId: string };
-    const delivered = await exchange<{ commands: SignedRunnerCommand[] }>(
-      coordinator.port,
+    const delivered = await exchange<{ commands: RunnerCommandEnvelope[] }>(
+      coordinator.enrollmentPort!,
       "/v1/commands",
       tls.cert,
       undefined,
@@ -388,15 +355,23 @@ export async function probeRunnerCoordinator(
     };
     delete (healthResult as { candidateSha?: string }).candidateSha;
     assert.equal(
-      (await exchange(coordinator.port, "/v1/health", tls.cert, healthResult, peer)).duplicate,
+      (await exchange(coordinator.enrollmentPort!, "/v1/health", tls.cert, healthResult, peer))
+        .duplicate,
       false,
     );
     assert.equal(
-      (await exchange(coordinator.port, "/v1/health", tls.cert, healthResult, peer)).duplicate,
+      (await exchange(coordinator.enrollmentPort!, "/v1/health", tls.cert, healthResult, peer))
+        .duplicate,
       true,
     );
     await assert.rejects(
-      exchange(coordinator.port, "/v1/health", tls.cert, { ...healthResult, models: [] }, peer),
+      exchange(
+        coordinator.enrollmentPort!,
+        "/v1/health",
+        tls.cert,
+        { ...healthResult, models: [] },
+        peer,
+      ),
       /HTTP 403/,
     );
     const healthList = await coordinator.browser(
@@ -411,13 +386,13 @@ export async function probeRunnerCoordinator(
     assert(healthBody.lastSeenAt >= now);
     assert.deepEqual(healthBody.checks[0]!.result, healthResult);
     await coordinator.stop();
-    coordinator = await openRunnerCoordinator({ ...options, port: firstPort });
+    coordinator = await openRunnerCoordinator({ ...options, enrollment: address(firstPort) });
     assert.deepEqual(
       await coordinator.health.read(identity.runnerId, healthCommand.commandId),
       healthResult,
     );
     observe(
-      "composed health routes enforce persisted roles and preserve immutable mTLS receipts across reopen",
+      "composed health routes enforce persisted roles and preserve immutable receipts across reopen",
       true,
       {
         memberMutationDenied: true,
@@ -426,13 +401,12 @@ export async function probeRunnerCoordinator(
         reopenReceiptPreserved: true,
       },
     );
-    const advertised = async (runnerUrl?: string) => {
+    const advertised = async (url?: string) => {
       await coordinator.stop();
       coordinator = await openRunnerCoordinator({
         ...options,
-        port: firstPort,
+        enrollment: url ? { ...address(firstPort), url } : null,
         publicUrl: "https://paws.example.invalid",
-        runnerUrl,
       });
       const response = await coordinator.browser(
         new Request("https://localhost/api/runners/enrollments", {
@@ -443,51 +417,20 @@ export async function probeRunnerCoordinator(
         principal,
         [],
       );
-      const { config } = (await response!.json()) as {
-        config: { controlPlaneUrl: string; runnerApiUrl: string };
-      };
-      return { controlPlaneUrl: config.controlPlaneUrl, runnerApiUrl: config.runnerApiUrl };
+      return ((await response!.json()) as { config: unknown }).config;
     };
     const derived = await advertised();
-    const separate = await advertised("https://paws.example.test:8788");
-    assert.deepEqual(derived, {
-      controlPlaneUrl: "https://paws.example.invalid",
-      runnerApiUrl: `https://paws.example.invalid:${firstPort}`,
-    });
-    assert.deepEqual(separate, {
-      controlPlaneUrl: "https://paws.example.invalid",
-      runnerApiUrl: "https://paws.example.test:8788",
-    });
-    await coordinator.stop();
-    coordinator = await openRunnerCoordinator({ ...options, port: firstPort });
-    observe("Add a host advertises PAWS_RUNNER_URL when set and the public host otherwise", true, {
-      derived,
-      separate,
-    });
-    const sweep = spyOn(coordinator.control, "expireConnections").mockRejectedValueOnce(
-      new Error("terminating connection due to administrator command"),
+    const separate = await advertised("https://paws.example.test:8443");
+    assert.deepEqual(derived, { controlPlaneUrl: "https://paws.example.invalid" });
+    assert.deepEqual(separate, { controlPlaneUrl: "https://paws.example.test:8443" });
+    observe(
+      "Add a host advertises the runner address when set and the public host otherwise",
+      true,
+      {
+        derived,
+        separate,
+      },
     );
-    while (sweep.mock.calls.length < 2) await Bun.sleep(50);
-    const sweeps = sweep.mock.calls.length;
-    sweep.mockRestore();
-    await exchange(coordinator.port, "/v1/commands", tls.cert, undefined, peer);
-    observe("a failed expiry sweep leaves the runner listener serving", true, { sweeps });
-    keepAlive = new Agent({ keepAlive: true, maxSockets: 1, ca: tls.cert, ...peer });
-    let retained: Socket | undefined;
-    keepAlive.on("free", (socket: Socket) => {
-      retained = socket;
-    });
-    await exchange(
-      coordinator.port,
-      "/v1/commands",
-      tls.cert,
-      undefined,
-      peer,
-      undefined,
-      keepAlive,
-    );
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    assert(retained && !retained.destroyed);
     const at = Date.now();
     await db.run(function* (q) {
       yield* q.exec(
@@ -497,21 +440,15 @@ export async function probeRunnerCoordinator(
           .where(eq(q.t.runner.id, identity.runnerId)),
       );
     });
-    while (!retained.destroyed && Date.now() - at < 4500) await Bun.sleep(25);
-    assert(retained.destroyed);
-    await assert.rejects(exchange(coordinator.port, "/v1/commands", tls.cert, undefined, peer));
-    observe(
-      "the coordinator revocation sweep rejects a previously paired runner within five seconds",
-      true,
-      {
-        elapsedMs: Date.now() - at,
-        retainedSocketDestroyed: true,
-        denied: true,
-      },
+    await assert.rejects(
+      exchange(coordinator.enrollmentPort!, "/v1/commands", tls.cert, undefined, peer),
+      /HTTP 403/,
     );
+    observe("a runner revoked in the database is refused at its next request", true, {
+      denied: true,
+    });
     assert.deepEqual(errors, []);
   } finally {
-    keepAlive?.destroy();
     await browser.stop(true);
     await coordinator.stop();
     await close();
@@ -523,9 +460,8 @@ function exchange<T = Record<string, unknown>>(
   path: string,
   ca: string,
   body?: unknown,
-  peer?: { cert: string; key: string },
+  runnerToken?: string,
   token?: string,
-  agent?: Agent,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const bytes = body === undefined ? undefined : JSON.stringify(body);
@@ -535,8 +471,7 @@ function exchange<T = Record<string, unknown>>(
         port,
         path,
         ca,
-        ...peer,
-        agent: agent ?? false,
+        agent: false,
         minVersion: "TLSv1.3",
         method: bytes ? "POST" : "GET",
         headers: {
@@ -546,6 +481,7 @@ function exchange<T = Record<string, unknown>>(
                 "content-length": String(Buffer.byteLength(bytes)),
               }
             : {}),
+          ...(runnerToken ? { [RUNNER_TOKEN_HEADER]: runnerToken } : {}),
           ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
       },

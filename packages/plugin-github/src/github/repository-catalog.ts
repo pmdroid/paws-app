@@ -1,4 +1,4 @@
-import { GitHubTokenError } from "../../../../src/plugins/bundled-host";
+import { GitHubTokenError } from "../host-fault";
 import { rememberInstallationToken } from "./call-metrics";
 import { signAppJwt } from "./jwt";
 import { MAX_TOKEN_TTL_MS, TOKEN_TTL_SKEW_MS, type GitHubClient } from "./types";

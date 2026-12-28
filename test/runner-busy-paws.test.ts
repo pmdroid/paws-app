@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +13,6 @@ import {
   recordLinearInstallation,
 } from "../src/db";
 import { createRunnerControl } from "../src/runner-control";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { RUNNER_LEASE_GRACE_MS, RUNNER_LEASE_MS, type RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork, createRunnerWorkHttp, type RunnerWork } from "../src/runner-work";
@@ -50,14 +48,12 @@ async function fixture(checks = false) {
       .insert(q.t.workspaceRepository)
       .values({ workspaceId: workspace.id, repository: "fixture/repository", teamId: "team" }),
   );
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
     now,
   });
-  const pending = { name: "Runner", csr: (await createRunnerKey(join(root, "client"))).csr };
+  const pending = { name: "Runner" };
   const { runnerId } = await control.enroll({
     ...pending,
     token: (
@@ -82,11 +78,8 @@ async function fixture(checks = false) {
   });
   await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
   await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
-  const keys = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: keys.privateKey,
     eventKey: Buffer.alloc(32, 7),
     now,
   });

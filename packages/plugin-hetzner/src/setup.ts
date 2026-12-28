@@ -30,7 +30,7 @@ const setupSchema = z.object({
 });
 
 export type HetznerUiSetup = z.infer<typeof setupSchema>;
-export type HetznerEndpoints = Readonly<{ controlPlaneUrl: string; runnerApiUrl: string }>;
+export type HetznerEndpoints = Readonly<{ controlPlaneUrl: string }>;
 type RuntimeConfig = NonNullable<ReturnType<typeof loadHetznerIssueVmConfig>>;
 
 /* Why: Its message is meant for the admin who saved the form, so the settings route shows it
@@ -62,7 +62,7 @@ function fromProfile(raw: string): HetznerUiSetup | null {
     const { config } = JSON.parse(raw) as { config: unknown };
     const old = loadHetznerIssueVmConfig({ PAWS_HETZNER_ISSUE_VM: JSON.stringify(config) });
     const runnerSha256 = old?.runnerSha256.amd64 ?? old?.runnerSha256.arm64;
-    if (!old || !runnerSha256) return null;
+    if (!old?.quote || !runnerSha256) return null;
     return {
       installationId: old.installationId,
       serverType: old.serverType,
@@ -132,7 +132,6 @@ function runtimeConfig(
       runnerSha256: { [setup.architecture]: setup.runnerSha256 },
       // Why: Cleanup needs no runner endpoints; placement stays off without them.
       controlPlaneUrl: endpoints?.controlPlaneUrl ?? "https://paws.invalid",
-      runnerApiUrl: endpoints?.runnerApiUrl ?? "https://paws.invalid",
       quote: {
         currency: "USD",
         location: setup.location,
@@ -189,27 +188,21 @@ function publicOrigin(
 }
 
 /* Why: A Hetzner VM boots on the public internet with no private network, so it enrolls only with a Paws
- * whose dashboard and runner listener have public HTTPS names. Returns why not, otherwise.
+ * that has a public HTTPS name. Returns why not, otherwise.
  */
 export function hetznerEndpoints(
   publicUrl: string | null,
-  runner: Readonly<{ url: string | null; port: number }> | null,
   privateAddress?: (name: string) => boolean,
 ): HetznerEndpoints | string {
   const controlPlaneUrl = publicOrigin(publicUrl, privateAddress);
   if (controlPlaneUrl === null)
     return "Hetzner VMs reach Paws over the internet, so Paws needs a public HTTPS address, outside localhost and private networks.";
-  if (runner === null)
-    return "Hetzner VMs need this Paws to accept runner connections (PAWS_RUNNER_HOST), as every remote runner does.";
-  let runnerApiUrl = publicOrigin(runner.url, privateAddress);
-  if (runner.url === null) {
-    const url = new URL(controlPlaneUrl);
-    url.port = String(runner.port);
-    runnerApiUrl = url.origin;
-  }
-  if (runnerApiUrl === null)
-    return "Hetzner VMs need the runner address of this Paws to be a public HTTPS name, outside private networks.";
-  return { controlPlaneUrl, runnerApiUrl };
+  return { controlPlaneUrl };
+}
+
+function withoutQuote<T extends { quote?: unknown }>(profile: T): T {
+  const { quote: _ignored, ...rest } = profile;
+  return rest as T;
 }
 
 export async function openHetznerSetup(
@@ -217,7 +210,12 @@ export async function openHetznerSetup(
   endpoints: HetznerEndpoints | string,
 ) {
   const { accepts } = host.runner;
-  const legacy = loadHetznerIssueVmConfig({ PAWS_HETZNER_ISSUE_VM: host.operatorProfile }, accepts);
+  const profile = loadHetznerIssueVmConfig(
+    { PAWS_HETZNER_ISSUE_VM: host.operatorProfile },
+    accepts,
+  );
+  // Why: An operator's profile is priced from Hetzner's price list at start, never from its own quote.
+  const legacy = profile && withoutQuote(profile);
   const stored = legacy ? null : await readStoredSetup(host);
   const setup = stored?.setup ?? null;
   const reachable = typeof endpoints === "string" ? null : endpoints;

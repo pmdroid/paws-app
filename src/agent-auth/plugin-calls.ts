@@ -9,6 +9,7 @@ const Credential = z.object({
     .max(4),
   expiresAt: z.number().finite().nonnegative(),
 }) satisfies z.ZodType<AgentCredential, unknown>;
+const Renewed = z.union([z.object({ state: z.literal("refused") }), Credential]);
 const Prompt = z.object({
   deviceId: z.string().min(1).max(4096),
   userCode: z.string().min(1).max(100),
@@ -57,7 +58,7 @@ export function guardedProvider(provider: AgentProvider, limitMs?: number): Agen
       return { ...method, check: (token) => run(() => method.check(token), Credential.nullable()) };
     const { revoke } = method;
     const renewal = {
-      refresh: (credential: AgentCredential) => run(() => method.refresh(credential), Credential),
+      refresh: (credential: AgentCredential) => run(() => method.refresh(credential), Renewed),
       ...(revoke
         ? {
             revoke: (credential: AgentCredential) =>

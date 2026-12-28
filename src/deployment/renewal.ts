@@ -2,12 +2,14 @@ import { loadRunnerControl, loadRuntime, type EnvSource } from "../config";
 import {
   certificateCovers,
   loadPublicTls,
+  loadEnrollmentTls,
+  loadLocalDashboardTls,
   loadRunnerCa,
-  loadRunnerTls,
   publicTlsProxy,
   type PublicTls,
 } from "./tls";
 
+/* Invariant: `runnerTls` is the pair of the private address for runners, when there is one. */
 export type TlsRenewal = { publicTls: PublicTls | undefined; runnerTls: PublicTls | undefined };
 
 export function validatePublicTls(source: EnvSource): PublicTls {
@@ -43,11 +45,11 @@ export function validateTlsRenewal(source: EnvSource): TlsRenewal {
   const publicTls = proxy
     ? undefined
     : localDashboard
-      ? loadPublicTls(source)
+      ? loadLocalDashboardTls(source)
       : validatePublicTls(source);
   if (control === null) return { publicTls, runnerTls: undefined };
-  const runnerTls = loadRunnerTls(control, publicTls, proxy);
-  loadRunnerCa(control.caPath, runnerTls);
+  const runnerTls = loadEnrollmentTls(source, control.enrollment);
+  loadRunnerCa(control.caPath, runnerTls ?? publicTls);
   return { publicTls, runnerTls };
 }
 

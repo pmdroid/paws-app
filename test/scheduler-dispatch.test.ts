@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { expect, spyOn, test } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -103,6 +104,7 @@ test("the orchestrator dispatches after the transition's transaction has resolve
   try {
     const clock = new FakeClock(1_000);
     const orchestrator = new Orchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
       store,
       clock,
       jobs: new JobLoop(db, clock),

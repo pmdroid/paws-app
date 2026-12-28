@@ -1,8 +1,7 @@
-import { RunnerAgentCredentialSchema } from "./agent-credentials";
 import { RUNNER_ARTIFACT_LIMITS } from "./artifacts";
 import { z } from "zod";
 import { storedCommitBot, storedCommitPolicy } from "../core";
-import { RunnerAgentIdSchema, RunnerPluginAgentTargetSchema } from "./agents";
+import { legacyAgent, RunnerAgentIdSchema } from "./agents";
 import { ProviderLaunchRefSchema, RunnerAccountSchema } from "./accounts";
 import { RUN_SECRET_MIME, RunnerInputFilesSchema, RunnerPromptContextSchema } from "./inputs";
 import { HostToolDefinitionsSchema } from "./host-tools";
@@ -240,9 +239,6 @@ const closeoutFields = {
     .optional(),
 };
 
-/* Invariant: A run names its package in `provider`. Every other command that starts an agent uses this. */
-const agentPackage = RunnerPluginAgentTargetSchema.optional();
-
 const RunnerRebaseFields = {
   type: z.literal("rebase"),
   itemId: id,
@@ -423,7 +419,6 @@ export const RunnerCommandSchema = z
       type: z.literal("review"),
       tools: HostToolDefinitionsSchema.optional(),
       ...agentWork,
-      agentPackage,
       reviewCommand: z
         .strictObject({
           base: z.string().regex(/^[a-f0-9]{40}$/),
@@ -445,27 +440,6 @@ export const RunnerCommandSchema = z
     }),
     z.strictObject({
       ...common,
-      type: z.literal("task"),
-      runId: id,
-      itemId: id,
-      generation,
-      sessionId: id,
-      sessionGeneration: generation,
-      taskModeGeneration: generation,
-      purpose: z.enum(["answer", "artifact", "plan"]),
-      publishArtifacts: z.literal(true).optional(),
-      tools: HostToolDefinitionsSchema.optional(),
-      repository: RunnerRepositorySchema.optional(),
-      profile: RunnerProfileSchema,
-      prompt: agentWork.prompt,
-      inputFiles: agentWork.inputFiles,
-      promptContext: agentWork.promptContext,
-      runtimes: work.runtimes,
-      account: agentWork.account,
-      agentPackage,
-    }),
-    z.strictObject({
-      ...common,
       type: z.literal("helper"),
       sessionId: id,
       sessionGeneration: generation,
@@ -482,7 +456,6 @@ export const RunnerCommandSchema = z
       profile: RunnerProfileSchema,
       prompt: z.string().min(1).max(393_216),
       account: agentWork.account,
-      agentPackage,
       conversation: z.strictObject({ itemId: id, runId: id, resumeSessionId: id }).optional(),
       summary: z.strictObject({ repository: ownerRepository }).optional(),
       probe: z
@@ -499,14 +472,12 @@ export const RunnerCommandSchema = z
       type: z.literal("probe"),
       profile: RunnerProfileSchema,
       account: agentWork.account,
-      agentPackage,
     }),
     z.strictObject({
       ...common,
       type: z.literal("login_check"),
       agent,
       account: agentWork.account,
-      agentPackage,
     }),
     z.strictObject({ ...common, type: z.literal("cancel"), runId: id, generation }),
     z.strictObject({ ...common, type: z.literal("storage.report") }),
@@ -543,24 +514,16 @@ export const RunnerCommandSchema = z
           !command.resumeSessionId &&
           !command.restoreSession &&
           !command.profile.effort
-      : route.agent === "codex" && !!command.reviewCommand && !command.agentPackage;
-  })
-  .refine((command) => {
-    const pin = "agentPackage" in command ? command.agentPackage : undefined;
-    if (!pin) return true;
-    const starts =
-      "agent" in command ? command.agent : "profile" in command && command.profile.agent;
-    return (
-      !!pin.implementation && pin.agent === starts && "account" in command && !!command.account
-    );
+      : route.agent === "codex" && !!command.reviewCommand;
   })
   .refine(
     (command) =>
       command.type !== "run" ||
       !command.provider ||
-      (command.profile.agent === command.provider.providerId &&
+      (!legacyAgent(command.provider.providerId) &&
+        command.profile.agent === command.provider.providerId &&
         command.account &&
-        (!command.restoreSession || !!command.provider.implementation)),
+        !command.restoreSession),
   )
   .refine(
     (command) =>
@@ -723,26 +686,15 @@ export function runnerHelperLifetime(purpose: HelperPurpose): number {
 export const RUNNER_CONVERSATION_MS = 900_000;
 export const RUNNER_LONG_HELPER_PROMPT_BYTES = 393_216;
 
-export const SignedRunnerCommandSchema = z.strictObject({
-  keyId: id,
-  payload: z
-    .string()
-    .regex(/^[A-Za-z0-9_-]+$/)
-    .max(524_288),
-  signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
-  credential: RunnerAgentCredentialSchema.optional(),
-});
-
 export type RunnerCommand = z.infer<typeof RunnerCommandSchema>;
 
 export function isLeasedRunnerCommand(
   command: Pick<RunnerCommand, "type">,
-): command is Extract<RunnerCommand, { type: "run" | "review" | "task" | "checks" }> {
-  return ["run", "review", "task", "checks"].includes(command.type);
+): command is Extract<RunnerCommand, { type: "run" | "review" | "checks" }> {
+  return ["run", "review", "checks"].includes(command.type);
 }
 export type RunnerProfile = z.infer<typeof RunnerProfileSchema>;
 export type RunnerRuntime = z.infer<typeof RunnerRuntimeSchema>;
 export type RunnerInstalledRuntime = z.infer<typeof RunnerInstalledRuntimeSchema>;
-export type SignedRunnerCommand = z.infer<typeof SignedRunnerCommandSchema>;
 export type RunnerRepositoryCommand = Extract<RunnerCommand, { type: "rebase" }>;
 export type RunnerRepositoryCommandResult = z.infer<typeof RunnerRepositoryCommandResultSchema>;

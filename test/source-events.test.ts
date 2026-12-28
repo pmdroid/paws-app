@@ -5,7 +5,7 @@ import {
   linearConnectionChangedEvent,
   linearIssueClosedEvent,
   type LinearAdministration,
-} from "../src/linear";
+} from "../packages/plugin-linear/src/linear";
 import { closeClosedIssueTasks, issueClosedResponse } from "../src/loop";
 import { saveAndStartWork, type SaveWorkInput, type StartActor } from "../src/work-start";
 import { tempStore } from "./pglite";
@@ -59,7 +59,6 @@ function request(overrides: Partial<SaveWorkInput>): SaveWorkInput {
     title: "Sort widgets by colour",
     brief: "Add a colour sort to the widget list.",
     repository: "acme/widgets",
-    mode: "code",
     idempotencyKey: "key-1",
     now: 10,
     ...overrides,

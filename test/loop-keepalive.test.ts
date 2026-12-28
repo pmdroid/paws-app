@@ -105,14 +105,7 @@ test("the running keepalive names the agent's current plan step and leaves no li
     const item = await orchestrator.startIssue();
     const line = async () =>
       (
-        await createLinearSessionProgress(
-          db,
-          item.sessionId!,
-          item.key,
-          () => clock.now(),
-          "code",
-          item.id,
-        )
+        await createLinearSessionProgress(db, item.sessionId!, item.key, () => clock.now(), item.id)
       ).keepalive(null);
     running = tickWithRestartsPg(jobs, orchestrator, db);
     await waitUntil(() => ticks.length > 0, { timeoutMs: 10_000, what: "the keepalive timer" });

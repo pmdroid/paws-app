@@ -1,4 +1,4 @@
-import { GitHubTokenError } from "../src/git";
+import { GitHubTokenError } from "../packages/plugin-github/src/host-fault";
 import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import {

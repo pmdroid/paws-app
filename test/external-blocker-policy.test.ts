@@ -5,7 +5,7 @@ import { createDeployLagCheck, runningDeployIncludes } from "../src/alerts";
 import { registerInstance, stopInstance, type Db } from "../src/db";
 import { blockingIssuesSteps, checkBlockerHolds, itemReadiness } from "../src/intake";
 import { tempStore } from "./pglite";
-import { seed } from "./pglite-fixtures";
+import { savedWithoutCode, seed } from "./pglite-fixtures";
 import {
   startTestWork,
   TEST_STARTER,
@@ -88,10 +88,11 @@ test("a blocker started in Paws releases its dependent only with a confirmed mer
   }
 });
 
-test("a response blocker releases its dependent once its answer is complete", async () => {
+test("a saved blocker without code releases its dependent once it is complete", async () => {
   const f = await fixture();
   try {
-    const blocker = await f.start({ mode: "answer" });
+    const blocker = await f.start({});
+    await f.db.run((q) => savedWithoutCode(q, blocker.id));
     expect(await f.ready()).toBe(false);
     await setItem(f.db, blocker.id, { state: "completed" });
     expect(await f.ready()).toBe(true);
@@ -121,7 +122,7 @@ test("a blocker started again follows its latest active work", async () => {
 });
 
 test("Linear blocker links require complete attachment pagination and exact issue identity", async () => {
-  const { createLinearTracker } = await import("../src/linear");
+  const { createLinearTracker } = await import("../packages/plugin-linear/src/linear");
   let page = 0;
   let wrong = false;
   const tracker = createLinearTracker({

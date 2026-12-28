@@ -48,7 +48,14 @@ import {
 const LOAD_TIMEOUT_MS = 10_000;
 
 /* Why: A file can be rebuilt with the same version, so the checksum says which build was started. */
-export type PluginStart = Readonly<{ version: string; sha256: string; problem: string | null }>;
+export type PluginStart = Readonly<{
+  version: string;
+  sha256: string;
+  problem: string | null;
+  kind: string;
+  pluginId: string;
+  label: string;
+}>;
 type InstalledStage = Readonly<{ plugin: StagePlugin<StageNeed>; displayName: string }>;
 export type InstalledPlugins = Readonly<{
   off: boolean;
@@ -60,8 +67,6 @@ export type InstalledPlugins = Readonly<{
   }[];
   issueSources: readonly IssueSource[];
   repositoryTracker?: RepositoryTracker;
-  /* Why: The host wires the installed tracker through its engine. */
-  linear?: IssueSource;
   codeHost?: CodeHostPlugin;
   agentProviders: readonly AgentProvider[];
   vmProviders: readonly VmProviderPlugin[];
@@ -96,8 +101,6 @@ export async function startInstalledPlugins(options: {
   codeHost?: boolean;
   /* Why: Says whether this Paws can deliver code with the installed GitHub package. */
   runsCodeHost?: (plugin: object) => boolean;
-  /* Why: Checks the installed tracker engine before starting it. */
-  runsLinear?: (plugin: object) => boolean;
   timeoutMs?: number;
 }): Promise<InstalledPlugins> {
   const { store, folder, off, timeoutMs = LOAD_TIMEOUT_MS } = options;
@@ -169,6 +172,8 @@ export async function startInstalledPlugins(options: {
       b.installedAt - a.installedAt,
   );
   for (const { package: name, version, pluginId, ...listed } of rows) {
+    const label = labelOf(listed.manifest, name);
+    const about = { kind: listed.kind, pluginId, label };
     const tried = starts.get(name) ?? [];
     if (tried.some(({ problem }) => problem === null)) continue;
     starts.set(name, tried);
@@ -195,11 +200,26 @@ export async function startInstalledPlugins(options: {
       } else if (kind === "issue-provider") {
         if ("codeHost" in plugin)
           throw new PluginPackageError("Only GitHub Issues can work through GitHub's connection.");
-        if (plugin.definition.name === "linear") {
-          if (!options.runsLinear?.(plugin))
-            throw new PluginPackageError("This Paws can't use this version of Linear.");
-          result.linear = plugin as IssueSource;
-        } else issueSources.push(plugin as IssueSource);
+        const source = plugin as IssueSource;
+        // Security: An old tracker without fixed-address verification cannot receive signed deliveries.
+        if (
+          source.definition.name === "linear" &&
+          ([
+            source.receive,
+            source.startSession,
+            source.identify?.start,
+            source.identify?.callback,
+          ].some((part) => typeof part !== "function") ||
+            [
+              source.member,
+              source.testIssues,
+              source.webhookReady,
+              source.identify?.ready,
+              source.sessionMirror,
+            ].some((part) => part !== undefined && typeof part !== "function"))
+        )
+          throw new PluginPackageError("This Paws can't use this version of Linear.");
+        issueSources.push(source);
       } else if (kind === "connected-app")
         connectedApps.push({
           app: plugin as ConnectedApp,
@@ -240,7 +260,7 @@ export async function startInstalledPlugins(options: {
           throw new PluginPackageError("This Paws can't use this version of GitHub.");
         result.codeHost = plugin as CodeHostPlugin;
       } else throw new PluginPackageError("Paws can't run plugins of this kind yet.");
-      tried.push({ version, sha256, problem: null });
+      tried.push({ version, sha256, problem: null, ...about });
       journal(`plugin started: ${name}@${version}`);
       await store.run((q) => deleteOlderPluginPackagesSteps(q, name, row.installedAt));
     } catch (error) {
@@ -248,6 +268,7 @@ export async function startInstalledPlugins(options: {
       tried.push({
         version,
         sha256,
+        ...about,
         problem:
           error instanceof PluginPackageError ? error.message : "The plugin failed to start.",
       });
@@ -269,7 +290,7 @@ export function takeInstalledVms<T extends Pick<InstalledPlugins, "vmProviders">
   };
 }
 
-/* Invariant: Each of Paws' own agents has one provider, from its package. Sign-ins, models and usage come from it, and a runner starts the copy that its own package installed. */
+/* Invariant: Each of Paws' own agents has one provider, from its package. Sign-ins, models, usage and the program that a runner installs come from it. */
 export function takeOwnAgents<T extends Pick<InstalledPlugins, "agentProviders">>(
   installed: T,
   others: readonly AgentProvider[] = [],
@@ -282,13 +303,7 @@ export function takeOwnAgents<T extends Pick<InstalledPlugins, "agentProviders">
   return {
     ...installed,
     agentProviders: installed.agentProviders.filter((provider) => !own.includes(provider)),
-    ownAgents: [
-      ...own.map(({ program: _program, ...provider }): AgentProvider => ({
-        ...provider,
-        runnerIntegrationId: provider.definition.name,
-      })),
-      ...others.filter(({ definition }) => !names.has(definition.name)),
-    ],
+    ownAgents: [...own, ...others.filter(({ definition }) => !names.has(definition.name))],
   };
 }
 
@@ -436,12 +451,7 @@ export function pluginsOffChecks(
   ];
 }
 
-export function installedPluginChecks(installed: InstalledPlugins) {
-  return [...installed.starts].flatMap(([name, tried]) =>
-    tried.map(({ version, problem }) => ({
-      name: `Plugin ${name}`,
-      ok: problem === null,
-      detail: `Version ${version}${problem === null ? " is running." : `: ${problem}`}`,
-    })),
-  );
+function labelOf(manifest: unknown, name: string): string {
+  const label = (manifest as Partial<PluginManifest> | null)?.label;
+  return typeof label === "string" && label.trim() !== "" ? label : name;
 }

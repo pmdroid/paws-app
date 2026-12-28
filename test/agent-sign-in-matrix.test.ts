@@ -4,8 +4,8 @@ const modes = (agent: string) =>
   agent === "grok" ? (["central", "api_key"] as const) : runnerAgentSignIns(ownAgent(agent));
 import { SUPPORTED_AGENTS } from "../src/core";
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { accountAgentEnv } from "../src/acp";
@@ -20,15 +20,12 @@ import {
 import {
   openRunnerAccountHome,
   onTmpfs,
-  returnRunnerAgentCredentials,
+  removeRunnerSignIn,
   runnerAgentCredentials,
   runnerSignInsLeft,
 } from "../src/runner-execution";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { resolveRunnerAccountSteps } from "../src/runner-placement";
 import {
-  agentCredentialContext,
-  openForRunner,
   RUNNER_AGENT_CREDENTIAL_FILES,
   RUNNER_CODING_AGENTS,
   RUNNER_MEMORY_ACCOUNT_PROTOCOL,
@@ -36,14 +33,12 @@ import {
   RunnerCommandSchema,
   runnerAccountAgentUnsupported,
   runnerCommandAccount,
-  signRunnerCommand,
-  verifyRunnerCommand,
-  type RunnerAccountCapability,
+  runnerCommandEnvelope,
+  checkRunnerCommand,
   type RunnerAgentSignIn,
   type RunnerCodingAgent,
   type RunnerCommand,
-  type RunnerInstalledAgent,
-  type SignedRunnerCommand,
+  type RunnerCommandEnvelope,
 } from "../src/runner-protocol";
 import { createRunnerWork } from "../src/runner-work";
 import { describePglite, seed, withoutForeignKeys, type PgliteTestDb } from "./pglite-fixtures";
@@ -64,7 +59,12 @@ const codexAuth = encode({
   tokens: { access_token: jwt, id_token: "id", refresh_token: REFRESH, account_id: "a" },
 });
 const grokAuth = encode({ key: ACCESS, refresh_token: REFRESH, user_id: "u", email: "e@x.io" });
-const opencodeAuth = encode({ type: "oauth", access: ACCESS, refresh: REFRESH, expires: NOW });
+const opencodeAuth = encode({
+  type: "oauth",
+  access: ACCESS,
+  refresh: REFRESH,
+  expires: NOW + 3_600_000,
+});
 
 const SIGN_INS: Record<
   RunnerCodingAgent,
@@ -124,14 +124,6 @@ const LAUNCH_PATHS: Record<
 > = {
   run: (agent) => ({ type: "run", ...work(agent) }),
   review: (agent) => ({ type: "review", ...work(agent) }),
-  task: (agent) => ({
-    type: "task",
-    ...work(agent),
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-    purpose: "answer",
-  }),
   "helper classify": helper("classify"),
   "helper select_repository": helper("select_repository"),
   "helper finding_groups": helper("finding_groups"),
@@ -198,38 +190,20 @@ describePglite((connect) => {
     await withoutForeignKeys(db);
     const root = mkdtempSync(join(tmpdir(), "paws-sign-in-matrix-"));
     dirs.push(root);
-    const authority = await initializeRunnerAuthority(join(root, "issuer"));
-    const key = await createRunnerKey(root);
-    const issued = await authority.issue(key.csr);
     await seed(db, (q) =>
       q.orm
         .insert(q.t.workspace)
         .values({ id: "acme", linearOrganizationId: "acme", name: "acme", createdAt: 0 }),
     );
     await seedRunner(db, "runner", { lastSeenAt: NOW });
-    await seed(db, (q) =>
-      q.orm.insert(q.t.runnerCertificate).values({
-        fingerprint: issued.fingerprint,
-        serial: issued.serial,
-        runnerId: "runner",
-        pem: issued.pem,
-        notBefore: 0,
-        notAfter: NOW * 2,
-        acceptedUntil: NOW * 2,
-      }),
-    );
     const secretsDir = join(root, "secrets");
-    const signing = generateKeyPairSync("ed25519");
     const host = createRunnerWork({
       store: db,
-      keyId: "coordinator",
-      privateKey: signing.privateKey,
       eventKey: randomBytes(32),
       secretsDir,
       now: () => NOW,
       agents: ownAgents(),
     });
-    const privateKey = readFileSync(key.keyPath, "utf8");
     const cells: {
       agent: RunnerCodingAgent;
       mode: RunnerAgentSignIn;
@@ -309,30 +283,18 @@ describePglite((connect) => {
       expect(await resolve("run", "claude")).toMatchObject({ account: { accountId: order[0] } });
     }
 
-    const trustedKeys = new Map([["coordinator", signing.publicKey]]);
-    const verify = (
-      envelope: SignedRunnerCommand,
-      installedPrograms: RunnerInstalledAgent[] = [],
-      providerBindings: RunnerAccountCapability["bindings"] = [],
-    ) =>
-      verifyRunnerCommand(envelope, {
-        installedPrograms,
-        providerBindings,
-        trustedKeys,
+    const verify = (envelope: RunnerCommandEnvelope) =>
+      checkRunnerCommand(envelope, {
         runnerId: "runner",
         workspaceId: "acme",
         now: NOW,
         accountBindings: new Set<string>(),
         claimCommand: () => true,
       });
-    const sign = (command: Record<string, unknown>): SignedRunnerCommand =>
-      signRunnerCommand({
-        keyId: "coordinator",
-        privateKey: signing.privateKey,
-        command: command as unknown as RunnerCommand,
-      });
+    const sign = (command: Record<string, unknown>): RunnerCommandEnvelope =>
+      runnerCommandEnvelope(command as unknown as RunnerCommand);
 
-    const pending: SignedRunnerCommand[] = [];
+    const pending: RunnerCommandEnvelope[] = [];
     for (const [row, path] of launchPaths.entries())
       for (const { agent, mode, accountId, bindingId } of cells) {
         const cell = `${path} ${agent} ${mode}`;
@@ -368,69 +330,25 @@ describePglite((connect) => {
             writeAgentAuthSteps(q, accountId, JSON.stringify({ state: "signed-in", version: 0 })),
           );
         const [sent] = await host.attachCredentials("runner", [envelope]);
-        expect(sent?.credential?.sealed, cell).toBeDefined();
+        expect(sent?.credential?.files, cell).toBeDefined();
         if (mode === "api_key" && (agent === "claude" || agent === "codex")) pending.push(envelope);
-        const delivered = RunnerAgentCredentialFilesSchema.parse(
-          JSON.parse(
-            openForRunner(
-              privateKey,
-              sent!.credential!.sealed!,
-              agentCredentialContext(command.id, accountId, sent!.credential!.version),
-            ),
-          ),
-        );
+        const delivered = RunnerAgentCredentialFilesSchema.parse(sent!.credential!.files);
         if (path === "run") {
-          const program = packaged(agent, agent === "opencode" ? ["acp"] : []);
-          const fromPackage = {
-            ...command,
-            id: `${command.id}-package`,
-            provider: launchOf(program),
-          };
-          const [packageRun] = await host.attachCredentials("runner", [sign(fromPackage)]);
-          const { sealed, version } = packageRun!.credential!;
-          const context = agentCredentialContext(fromPackage.id, accountId, version);
-          expect(JSON.parse(openForRunner(privateKey, sealed!, context)), cell).toEqual(delivered);
-          const pin = { agent, version: program.version, implementation: program.implementation };
-          const current = { ...pin, status: "current" as const, target: program.id };
-          expect(verify(packageRun!, [current]).ok, cell).toBe(true);
-          expect(verify(sign(fromPackage), [current]), cell).toEqual({
-            ok: false,
-            reason: "account_unavailable",
-          });
-          const provider = {
-            ...launchOf(program),
-            program: undefined,
-            settingsSnapshotId: undefined,
-          };
-          const held = [{ bindingId, agent, provider: JSON.parse(JSON.stringify(provider)) }];
-          expect(verify(packageRun!, [current], held), cell).toEqual({
-            ok: false,
-            reason: "unknown_agent",
-          });
+          // Invariant: A job names one of Paws' own agents by its id alone. The runner starts the program that it installed.
+          const provider = launchOf(packaged(agent));
+          expect(RunnerCommandSchema.safeParse({ ...command, provider }).success, cell).toBe(false);
         }
         const text = delivered.map((file) => Buffer.from(file.data, "base64").toString()).join();
         expect(text, cell).toContain(ACCESS);
         if (mode === "central") expect(text, cell).not.toContain(REFRESH);
-        for (const other of cells.filter((entry) => entry.accountId !== accountId).slice(0, 1))
-          expect(() =>
-            openForRunner(
-              privateKey,
-              sent!.credential!.sealed!,
-              agentCredentialContext(command.id, other.accountId, sent!.credential!.version),
-            ),
-          ).toThrow();
 
         const agentHome = join(root, "agents", `${row}-${agent}-${mode}`);
         expect(() => runnerAgentCredentials(agentHome).write(account, agent, delivered)).toThrow();
         expect(existsSync(agentHome), cell).toBe(false);
-        mkdirSync(join(agentHome, ".paws-accounts", account.bindingId), {
-          recursive: true,
-          mode: 0o770,
-        });
-        chmodSync(agentHome, 0o770);
-        chmodSync(join(agentHome, ".paws-accounts", account.bindingId), 0o777);
+        mkdirSync(join(agentHome, ".paws-accounts"), { recursive: true, mode: 0o700 });
+        symlinkSync(root, join(agentHome, ".paws-accounts", account.bindingId));
         expect(() => runnerAgentCredentials(agentHome).write(account, agent, delivered)).toThrow(
-          "open to other users",
+          "private directory",
         );
         rmSync(join(agentHome, ".paws-accounts"), { recursive: true });
         const store = runnerAgentCredentials(agentHome);
@@ -444,18 +362,16 @@ describePglite((connect) => {
           expect(env, cell).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: `sk-ant-oat01-${ACCESS}` });
         else expect(env, cell).toEqual({});
 
-        const returned: string[] = [];
-        returnRunnerAgentCredentials(home, agent, "01J0000000000000000000EXE1", (files) =>
-          returned.push(...files.map((file) => Buffer.from(file.data, "base64").toString())),
-        );
-        if (mode === "central") expect(returned.join(), cell).not.toContain(REFRESH);
+        removeRunnerSignIn(home, agent, "01J0000000000000000000EXE1");
+        expect(runnerSignInsLeft(agentHome), cell).toEqual([]);
+        store.write(account, agent, delivered);
         store.remove(account, agent);
         expect(runnerSignInsLeft(agentHome), cell).toEqual([]);
         if (row === 0 && existsSync("/dev/shm") && onTmpfs("/dev/shm")) {
           const vmHome = mkdtempSync("/dev/shm/paws-sign-in-matrix-");
           dirs.push(vmHome);
-          chmodSync(vmHome, 0o770);
-          const vmStore = runnerAgentCredentials(vmHome, undefined, true);
+          chmodSync(vmHome, 0o700);
+          const vmStore = runnerAgentCredentials(vmHome, true);
           {
             vmStore.write(account, agent, delivered);
             const bindingHome = openRunnerAccountHome(vmHome, account, agent);

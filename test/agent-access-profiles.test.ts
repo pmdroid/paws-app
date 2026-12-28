@@ -15,8 +15,7 @@ import { publishRunnerAnswer } from "../src/runner-answers";
 import { publishRunnerJob, runnerAgentCredentials } from "../src/runner-execution";
 import { RunnerCommandSchema, RunnerPluginAgentTargetSchema } from "../src/runner-protocol";
 import { executeRunnerCommand, runRunnerWorker } from "../src/runner-worker";
-import { installPackage, launchOf, packaged, withReview } from "./agent-package";
-import { serverIdentity } from "./local/runner-daemon";
+import { installPackage, packaged, withReview } from "./agent-package";
 import { RUNNER_ACCOUNT } from "./runner-account-home";
 import { waitFor } from "./wait-for";
 
@@ -99,12 +98,11 @@ async function turn(
 ) {
   const root = directory();
   const uid = process.getuid!();
-  const gid = process.getgid!();
-  const spool = { root: join(root, "spool"), runnerUid: uid, agentGid: gid };
-  const results = { root: join(root, "results"), agentUid: uid, resultsGid: gid };
+  const spool = { root: join(root, "spool"), runnerUid: uid };
+  const results = { root: join(root, "results"), runnerUid: uid };
   for (const [path, mode] of [
-    [spool.root, 0o750],
-    [results.root, 0o770],
+    [spool.root, 0o700],
+    [results.root, 0o700],
     [join(root, "home"), 0o700],
   ] as const) {
     mkdirSync(path);
@@ -129,7 +127,8 @@ async function turn(
     writeFileSync(join(skills, folder, "SKILL.md"), "Deploy");
   }
   const { review } = options;
-  const target = review ? withReview(packaged(agent, options.args)) : packaged(agent, options.args);
+  const plain = packaged(agent, options.args);
+  const target = review?.tool ? withReview(plain) : plain;
   installPackage(root, target, review?.tool ? reviewTool(root) : undefined);
   if (review) writeFileSync(join(root, "events.txt"), review.events);
   writeFileSync(
@@ -172,7 +171,7 @@ async function turn(
     repository: { id: "fixture/repository", baseSha },
     account: RUNNER_ACCOUNT,
     profile: { agent, model: review ? "review-model" : null },
-    ...(review ? { agentPackage: target, reviewCommand: { base } } : {}),
+    ...(review ? { reviewCommand: { base } } : {}),
     ...(review
       ? {}
       : {
@@ -189,19 +188,13 @@ async function turn(
           ],
           checkpoint: false,
         }),
-    ...(options.package && !review
-      ? {
-          provider: launchOf(target),
-        }
-      : {}),
     prompt: "Implement the issue",
   });
   if (command.type !== "run" && command.type !== "review") throw new Error("Expected agent work");
-  const credentials = { certificate: (await serverIdentity(join(root, "keys"))).cert };
   const job = {
     executionId: EXECUTION,
     command,
-    ...(options.signedIn === false ? {} : { credentials }),
+    ...(options.signedIn === false ? {} : { managedSignIn: true as const }),
   };
   const shared = { home, workRoot: join(root, "work"), skills };
   let run;
@@ -235,13 +228,12 @@ async function turn(
     run = await running;
   } else {
     const outputDirectory = join(results.root, EXECUTION);
-    mkdirSync(outputDirectory, { mode: 0o770 });
+    mkdirSync(outputDirectory, { mode: 0o700 });
     run = await executeRunnerCommand({
       ...shared,
       job,
       outputDirectory,
       repositoryBundle,
-      resultsGid: gid,
       launch: { command: join(root, "opt/plugin-bin", agent), args: [...options.args] },
     });
   }

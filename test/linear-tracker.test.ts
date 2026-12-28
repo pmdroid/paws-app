@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createLinearTracker, type LinearClient } from "../src/linear";
+import { createLinearTracker, type LinearClient } from "../packages/plugin-linear/src/linear";
 
 describe("linear tracker", () => {
   test("reads the blockers of several issues in one request", async () => {

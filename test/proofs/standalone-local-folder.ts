@@ -99,7 +99,6 @@ export default {
         brief: "Count them.",
         acceptanceCriteria: "",
         repository: added.id,
-        mode: "code",
       });
       const { itemId } = await paws.send("/api/work", work("first"));
       const read = () =>

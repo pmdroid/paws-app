@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { writeAgentCredentialSteps } from "../src/credentials";
@@ -12,7 +11,7 @@ import {
   writeAgentAuthSteps,
 } from "../src/db";
 import { createRunnerWork } from "../src/runner-work";
-import { SignedRunnerCommandSchema } from "../src/runner-protocol";
+import { RunnerCommandEnvelopeSchema } from "../src/runner-protocol";
 import { tempHome } from "./helpers";
 import { ownAgents } from "./plugin-sources";
 import { seed, signInFixtureRunner, CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
@@ -32,6 +31,7 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
     command.account = { accountId, bindingId: binding.id };
     const secretsDir = join(tempHome(), "secrets");
     const now = () => f.clock.at;
+    const lasting = Buffer.from(JSON.stringify({ exp: now() / 1000 + 3600 })).toString("base64url");
     const rotate = (version: number) =>
       db.transaction((q) =>
         writeAgentCredentialSteps(q, secretsDir, {
@@ -43,14 +43,13 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
             {
               path: ".codex/auth.json",
               data: Buffer.from(
-                JSON.stringify({ tokens: { access_token: String(version) } }),
+                JSON.stringify({ tokens: { access_token: `e30.${lasting}.${version}` } }),
               ).toString("base64"),
             },
           ]),
         }),
       );
     await rotate(2);
-    const keys = generateKeyPairSync("ed25519");
     const row = { id: agent, version: "1.0.0", label: "Codex" };
     let agents: (typeof row)[] = [];
     const restart = () =>
@@ -58,8 +57,6 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
         store: postgresDb(db.orm, undefined, undefined, undefined, (id) =>
           id === workspaceId ? agents : [],
         ),
-        keyId: "fixture",
-        privateKey: keys.privateKey,
         eventKey: Buffer.alloc(32, 7),
         now,
         secretsDir,
@@ -88,7 +85,7 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
     const { envelope } = await work.assign(command);
     const receive = () => restart().commands(runnerId);
     const [sent] = await receive();
-    expect(SignedRunnerCommandSchema.safeParse(sent).success).toBe(true);
+    expect(RunnerCommandEnvelopeSchema.safeParse(sent).success).toBe(true);
     expect(sent?.credential?.version).toBe(2);
     expect(await f.work.commands(runnerId)).toEqual([]);
     await save("claude");
@@ -97,12 +94,9 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
     agents = [];
     expect(await receive()).toEqual([]);
     expect(await restart().attachCredentials(runnerId, [envelope])).toEqual([]);
+    // Why: A job names the agent and no version, so an update of the plugin changes nothing.
     agents = [{ ...row, version: "1.1.0" }];
-    expect(await receive()).toEqual([]);
-    agents = [row];
-    await report("2.1.0");
-    expect(await receive()).toEqual([]);
-    await report("2.0.0");
+    expect(await receive()).toHaveLength(1);
     const host = (runnerVersion: string) =>
       seed(db, (q) =>
         q.orm
@@ -164,8 +158,9 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
       }),
     );
     expect((await receive())[0]?.credential?.version).toBe(2);
+    // Why: Paws renews a sign-in while its work waits, and the work then gets the new one.
     await rotate(3);
-    expect(await receive()).toEqual([]);
+    expect((await receive())[0]?.credential?.version).toBe(3);
   } finally {
     await f.close();
   }

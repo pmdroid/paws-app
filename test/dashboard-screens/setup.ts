@@ -7,7 +7,6 @@ const api = statusApi();
 const overview = { ...emptyOverview(), generatedAt: SCREEN_NOW };
 
 const setup: SetupResponse = {
-  helperKey: false,
   role: "admin",
   linear: true,
   workspace: "Acme",
@@ -93,27 +92,6 @@ export default [
       "/api/setup": { ...setup, linear: false, local: true },
     },
     ready: "[data-setup-checklist]",
-  },
-  {
-    name: "setup-overview-no-agents-file",
-    path: "/",
-    widths: [1440, 390],
-    api: {
-      ...api,
-      "/api/overview": overview,
-      "/api/setup": {
-        ...setup,
-        linear: false,
-        local: true,
-        agentsFile: {
-          path: "/home/aisha/.paws/paws.yaml",
-          problem: "Work without a repository takes its agents from this file.",
-          example:
-            "version: 1\nagents:\n  implementer:\n    agent: claude\n  reviewer:\n    agent: codex\n",
-        },
-      },
-    },
-    ready: "[data-setup-checklist] pre",
   },
   {
     name: "setup-overview-no-plugins",

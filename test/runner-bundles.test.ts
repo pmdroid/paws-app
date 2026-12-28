@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
@@ -12,7 +12,6 @@ import {
   RepositoryUnavailableError,
 } from "../src/git";
 import { createRunnerControl } from "../src/runner-control";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import {
   RUN_BUNDLE_CHUNK_BYTES as CHUNK,
   RUN_BUNDLE_MAX_BYTES,
@@ -75,9 +74,7 @@ describe("run bundles", () => {
   let workspaces: string[], enroll: (name: string, workspace?: number) => Promise<string>;
   let work: RunnerWork, objects: ReturnType<typeof createFakeRunFileObjects>, key: Buffer;
   const now = () => clock;
-  const privateKey = generateKeyPairSync("ed25519").privateKey;
-  const workFor = () =>
-    createRunnerWork({ store: db, keyId: "k", privateKey, eventKey: Buffer.alloc(32, 7), now });
+  const workFor = () => createRunnerWork({ store: db, eventKey: Buffer.alloc(32, 7), now });
   beforeEach(async () => {
     ({ db, close } = await tempStore());
     root = tempHome();
@@ -101,10 +98,9 @@ describe("run bundles", () => {
     workspaces = principals.map((principal) => principal.workspaceId);
     const repo = { workspaceId: workspaces[0]!, repository: "fixture/repository", teamId: "team" };
     await seed(db, (q) => q.orm.insert(q.t.workspaceRepository).values(repo));
-    const authority = await initializeRunnerAuthority(join(root, "issuer"));
-    const control = createRunnerControl({ store: db, authority, disconnect() {}, now });
+    const control = createRunnerControl({ store: db, disconnect() {}, now });
     enroll = async (name, workspace = 0) => {
-      const pending = { name, csr: (await createRunnerKey(join(root, name))).csr };
+      const pending = { name };
       const { token } = await control.createEnrollment(principals[workspace]!, pending);
       const { runnerId } = await control.enroll({ ...pending, token });
       await seed(db, (q) =>
@@ -590,11 +586,8 @@ describe("run bundles", () => {
 
   async function patchCommand(commandId: string, edit: (command: EditableCommand) => void) {
     const envelope = await db.run((q) => store.runnerCommandEnvelopeSteps(q, commandId));
-    const signed = JSON.parse(envelope!) as { payload: string };
-    const command = JSON.parse(Buffer.from(signed.payload, "base64url").toString("utf8"));
-    edit(command);
-    signed.payload = Buffer.from(JSON.stringify(command)).toString("base64url");
-    const patched = { envelope: signed };
+    const patched = { envelope: JSON.parse(envelope!) as { payload: EditableCommand } };
+    edit(patched.envelope.payload);
     const where = (q: store.Q) => eq(q.t.runnerCommand.id, commandId);
     await seed(db, (q) => q.orm.update(q.t.runnerCommand).set(patched).where(where(q)));
   }

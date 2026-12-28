@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { checkGitHubSignature, hasGitHubSignatureFormat, type GitHubDelivery } from "../github";
-import { journalCaught } from "../../../../src/plugins/bundled-host";
+import { journalCaught } from "../runtime";
 import type {
   CodeHostContext,
   CodeHostEvent,

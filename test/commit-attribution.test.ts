@@ -1,6 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { memberGitHubCommit } from "../src/core";
+import { memberGitHubCommit } from "../packages/plugin-github/src/helpers";
 import {
   beginGitHubAttribution,
   consumeGitHubAttributionRequest,
@@ -81,7 +81,6 @@ async function fixture() {
     actor: { workspaceId: "workspace", userId: "steerer" },
     title: "Fix sorting",
     brief: "Sort the list.",
-    mode: "code",
     source: { provider: "linear", externalId: "issue-1", key: "ENG-1" },
     sourceInstance: "linear",
     idempotencyKey: "start:issue-1",

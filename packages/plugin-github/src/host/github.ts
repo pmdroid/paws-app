@@ -1,4 +1,4 @@
-import { GitHubTokenError } from "../../../../src/plugins/bundled-host";
+import { GitHubTokenError } from "../host-fault";
 import { z } from "zod";
 import {
   createFetchGitHubClient,
@@ -36,14 +36,14 @@ const definition = definePlugin({
   kind: "code-host",
   name: "github",
   apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.1.0",
+  implementationVersion: "0.2.0",
   needs: [],
 });
 
 const repositorySchema = z.object({ default_branch: z.string() });
 const blobSchema = z.object({ content: z.string(), encoding: z.literal("base64") });
 
-type RepositoryAccess = Pick<CodeHost, "gitAccess" | "bot" | "agentReadToken">;
+type RepositoryAccess = Pick<CodeHost, "gitAccess" | "bot" | "agentRead">;
 type HostOptions = Readonly<{ now: () => number; sleep?: (ms: number) => Promise<void> }>;
 
 export function createGitHubCodeHost(
@@ -72,6 +72,10 @@ export function createGitHubCodeHost(
               purpose,
             ),
           botIdentity: () => account.bot(repository),
+          connection: async () => {
+            const { appId, installationId } = await account.app();
+            return `${appId}/${installationId}`;
+          },
         }),
       });
       return {

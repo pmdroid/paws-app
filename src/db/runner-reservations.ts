@@ -174,12 +174,3 @@ export function* unassignedRunnerReservationsSteps(
   );
   return new Map(rows.map((row) => [row.runnerId, row.count]));
 }
-
-export function unassignedRunnerReservations(
-  db: Db,
-  now: number,
-  exceptInstanceId: string | null,
-  excludeRunId = "",
-): Promise<Map<string, number>> {
-  return db.run((q) => unassignedRunnerReservationsSteps(q, now, exceptInstanceId, excludeRunId));
-}

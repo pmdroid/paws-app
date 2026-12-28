@@ -1,6 +1,8 @@
-import { createLinearWebhookRoute } from "../src/linear";
+import { createSourceWebhookRoute } from "../src/source-wiring";
+import { receiver } from "./source-context";
 import { createHmac } from "node:crypto";
 import { describe, expect, test } from "bun:test";
+import { createLinearSource } from "../packages/plugin-linear/src/linear";
 import { startPaws } from "../src/index";
 import { migratedHome } from "./helpers";
 import { localEnv, ownPage } from "./local-paws";
@@ -14,8 +16,9 @@ describe("linear webhooks", () => {
       "https://paws.example/webhooks/linear",
       signedInit(agentBody(now, "session", "issue"), SECRET, "del-wait"),
     );
-    const route = createLinearWebhookRoute({
-      webhookSecrets: async () => [SECRET],
+    const route = createSourceWebhookRoute({
+      source: "linear",
+      receive: receiver(SECRET, now),
       workspaceFor: async () => null,
       plugin: async () => {
         throw new Error("No workspace is connected");
@@ -30,19 +33,22 @@ describe("linear webhooks", () => {
 
   test("an environment secret cannot authorize a delivery before configuration", async () => {
     const home = await migratedHome();
-    const paws = await startPaws({
-      ...localEnv(home),
-      LINEAR_WEBHOOK_SECRET: SECRET,
-      PAWS_WEBHOOKS: "true",
-    });
+    const paws = await startPaws(
+      {
+        ...localEnv(home),
+        LINEAR_WEBHOOK_SECRET: SECRET,
+        PAWS_WEBHOOKS: "true",
+      },
+      { issueSources: [createLinearSource({})] },
+    );
     try {
       const now = Date.now();
       const body = agentBody(now, "ses_http", "iss_http");
       const base = `http://${paws.server.hostname}:${paws.server.port}`;
       const waiting = await send(base, signedInit(body, SECRET, "del-http"));
-      expect(waiting.status).toBe(401);
+      expect(waiting.status).toBe(503);
       const bad = await send(base, signedInit(body, "other-secret", "del-bad"));
-      expect(bad.status).toBe(401);
+      expect(bad.status).toBe(503);
       expect(await paws.store.run((q) => q.all(q.orm.select().from(q.t.inboxEvent)))).toEqual([]);
     } finally {
       await paws.stop();

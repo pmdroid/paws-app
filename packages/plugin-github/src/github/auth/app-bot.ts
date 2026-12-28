@@ -1,4 +1,5 @@
-import { GitHubHttpError, type AppBotIdentity } from "../../../../../src/plugins/bundled-host";
+import { GitHubHttpError } from "../../host-fault";
+import { type AppBotIdentity } from "../../../../../src/plugins/api";
 import { signAppJwt } from "../jwt";
 import { type GitHubClient } from "../types";
 

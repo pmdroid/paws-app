@@ -1,4 +1,3 @@
-import { generateKeyPairSync } from "node:crypto";
 import { openPawsStore } from "../../src/db";
 import { createRunnerHealth } from "../../src/runner-health";
 import { createRunnerWork } from "../../src/runner-work";
@@ -9,8 +8,6 @@ const { store, close } = await openPawsStore({ url, pgliteDir: "" });
 try {
   const work = createRunnerWork({
     store,
-    keyId: "read-only-fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
   });
   const health = createRunnerHealth({ store, work, now: () => Number(timestamp) });

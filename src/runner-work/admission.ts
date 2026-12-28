@@ -26,11 +26,11 @@ export function* runnerAccountRouteSteps(q: Q, accountId: string) {
 
 function isAgentWork(
   command: RunnerCommand,
-): command is Extract<RunnerCommand, { type: "run" | "task" | "review" }> {
-  return command.type === "run" || command.type === "task" || command.type === "review";
+): command is Extract<RunnerCommand, { type: "run" | "review" }> {
+  return command.type === "run" || command.type === "review";
 }
 
-export function* workAdmissionSteps(q: Q, command: RunnerCommand, now: number) {
+export function* workAdmissionSteps(q: Q, command: RunnerCommand) {
   if (!isAgentWork(command)) return undefined;
   if (command.account?.route) return null;
   if (!q.workspaceAgents) return undefined;
@@ -69,20 +69,11 @@ export function* workAdmissionSteps(q: Q, command: RunnerCommand, now: number) {
   const route = yield* runnerAccountRouteSteps(q, account.accountId);
   if (route?.agent !== agent) return null;
   const credential = yield* agentCredentialCiphertextSteps(q, account.accountId, true);
-  if (
-    credential &&
-    (!credential.ciphertext || credential.agent !== agent || credential.refreshLease)
-  )
-    return null;
-  const health = yield* bindingAccountHealthSteps(q, account.bindingId, undefined, now);
+  if (credential && (!credential.ciphertext || credential.agent !== agent)) return null;
+  const health = yield* bindingAccountHealthSteps(q, account.bindingId);
   if (health.some((row) => row.state === "auth_required")) return null;
-  return JSON.stringify([
-    pin,
-    account.accountId,
-    account.bindingId,
-    route.method,
-    credential?.version,
-  ]);
+  // Why: Paws can renew the sign-in while the command waits. That changes nothing about what was checked.
+  return JSON.stringify([pin, account.accountId, account.bindingId, route.method]);
 }
 
 export function* currentWorkAdmissionSteps(
@@ -98,7 +89,7 @@ export function* currentWorkAdmissionSteps(
   const { admission } = JSON.parse(raw) as { admission?: string };
   // Invariant: A pending assignment from a previous version has no proof of which program was checked.
   if (!q.workspaceAgents) return admission === undefined;
-  if (!admission || !command.account || admission !== (yield* workAdmissionSteps(q, command, now)))
+  if (!admission || !command.account || admission !== (yield* workAdmissionSteps(q, command)))
     return false;
   return yield* activeAccountRunnerWorkSteps(
     q,

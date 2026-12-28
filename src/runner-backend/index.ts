@@ -11,10 +11,6 @@ import {
   rmSync,
   existsSync,
   writeFileSync,
-  openSync,
-  closeSync,
-  fstatSync,
-  constants,
 } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { relative, sep } from "node:path";
@@ -54,7 +50,6 @@ import {
   runWaitsOnQuestionSteps,
   setRunnerWorkCursorSteps,
   usageLimitResetSteps,
-  getTaskModeSteps,
   closeFallbackAttemptsSteps,
   fallbackHistorySteps,
   getPublishedHeadSteps,
@@ -110,7 +105,6 @@ import {
   git,
   mirrorPath,
   NO_HOST_READ_PROMPT,
-  recoverAcpConversation,
   snapshotAgentInputs,
   snapshotImplementationSkills,
   runDir,
@@ -137,7 +131,6 @@ import {
   REVIEW_EXPLANATION_LIMIT,
   REVIEW_LOCATION_LIMIT,
   RUNNER_LEASE_GRACE_MS,
-  redactedJson,
   runnerReleaseAtLeast,
   withSignedOutAuth,
   type HostToolDefinitions,
@@ -145,6 +138,7 @@ import {
   type RunnerEvent,
   type RunnerResult,
   StoredRunnerCommandSchema,
+  savedRunnerCommand,
 } from "../runner-protocol";
 
 import type { RunnerTranscripts } from "../runner-transcripts";
@@ -195,8 +189,6 @@ import {
   checkpointRef,
   checkpointStart,
   isLocalRepository,
-  isReadOnlyTaskMode,
-  isResponseTaskMode,
   PawsShutdown,
   RunnerCapacityWait,
   RunnerModelUnavailable,
@@ -315,7 +307,7 @@ type WorkPlacement = Parameters<RunnerPlacement["candidates"]>[0] & {
   requiredRunnerId?: string;
   testNeed?: RunAgentOptions["testNeed"];
 };
-type WorkCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" | "task" }>;
+type WorkCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" }>;
 
 function commandAccount(account: PlacementAccount | undefined) {
   return account?.named
@@ -328,36 +320,6 @@ function failedBinding(
   result: { authRequired?: boolean },
 ): string | undefined {
   return account?.named && result.authRequired ? account.bindingId : undefined;
-}
-
-function snapshotCommit(workspace: string, repository: { owner: string; repo: string }) {
-  const fd = openSync(`${workspace}.repository.json`, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try {
-    const info = fstatSync(fd);
-    if (
-      !info.isFile() ||
-      info.nlink !== 1 ||
-      info.uid !== process.getuid?.() ||
-      (info.mode & 0o077) !== 0 ||
-      info.size > 65536
-    )
-      throw new Error("Repository snapshot metadata is unsafe");
-    const saved = JSON.parse(readFileSync(fd, "utf8")) as {
-      owner?: unknown;
-      repo?: unknown;
-      commit?: unknown;
-    };
-    if (
-      saved.owner !== repository.owner ||
-      saved.repo !== repository.repo ||
-      typeof saved.commit !== "string" ||
-      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(saved.commit)
-    )
-      throw new Error("Repository snapshot binding changed");
-    return saved.commit;
-  } finally {
-    closeSync(fd);
-  }
 }
 
 export function createRemoteAgentRunner(options: {
@@ -396,16 +358,8 @@ export function createRemoteAgentRunner(options: {
   hungRunMs?: number;
   placement?: RunnerPlacement;
   instanceId: string;
-  agentRead?: {
-    open(input: {
-      commandId: string;
-      itemId: string;
-      runId: string;
-      repository: string | null;
-    }): Promise<boolean>;
-    tokens(commandId: string): readonly string[];
-    close(commandId: string): Promise<void>;
-  };
+  /* Invariant: Whether the code host answers what the agent reads with its command line tool. */
+  agentRead?: boolean;
 }) {
   const { store, work, results, health } = options;
   const now = options.now ?? Date.now;
@@ -851,16 +805,7 @@ export function createRemoteAgentRunner(options: {
             ))
           )
             return ALREADY_PLACING;
-          const mode = yield* getTaskModeSteps(q, itemId);
-          if (isResponseTaskMode(mode))
-            yield* work.scopeTaskSteps(
-              q,
-              item.currentRunId!,
-              runner.workspaceId,
-              (yield* work.identitySteps(q, runner.id)).userId,
-              true,
-            );
-          else yield* work.scopeSteps(q, item.currentRunId!, runner.workspaceId, true);
+          yield* work.scopeSteps(q, item.currentRunId!, runner.workspaceId, true);
           yield* releasePrioritySlotSteps(q, itemId);
           yield* clearCiWaitSteps(q, itemId, mono(), now());
           return null;
@@ -871,7 +816,7 @@ export function createRemoteAgentRunner(options: {
         }
         return { ...runner, runId: item.currentRunId, testMoved: Boolean(moved) };
       } catch (error) {
-        journalCaught(error, "runner-backend.place.getTaskMode", itemId);
+        journalCaught(error, "runner-backend.place.scope", itemId);
         refuse({
           code: "other",
           detail: error instanceof Error ? error.message : String(error),
@@ -896,12 +841,7 @@ export function createRemoteAgentRunner(options: {
     const row = await store.run((q) => attachableRunnerWorkCommandSteps(q, runId, now()));
     if (!row) return undefined;
     const command = StoredRunnerCommandSchema.parse(
-      JSON.parse(
-        Buffer.from(
-          (JSON.parse(row.envelope) as { payload: string }).payload,
-          "base64url",
-        ).toString("utf8"),
-      ),
+      savedRunnerCommand(row.envelope),
     ) as WorkCommand;
     const sameCloseout =
       command.type === "checks"
@@ -959,8 +899,8 @@ export function createRemoteAgentRunner(options: {
           : {}),
       },
       assigned: command,
-      baseSha: command.repository?.baseSha,
-      mainSha: command.type === "task" ? undefined : command.repository.mainSha,
+      baseSha: command.repository.baseSha,
+      mainSha: command.repository.mainSha,
       deadline:
         wait?.generation === row.generation
           ? wait.deadline
@@ -1008,11 +948,8 @@ export function createRemoteAgentRunner(options: {
         }
         if (!input.profile && !isChecks) throw new Error("Remote agent profile is required");
         const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
-        const mode = await store.run((q) => getTaskModeSteps(q, itemId));
-        const responseTask = isResponseTaskMode(mode);
         const closeoutWork =
-          !responseTask &&
-          (isChecks || turnNeeds(input).workspace === "read-only" || input.checkpoint === false);
+          isChecks || turnNeeds(input).workspace === "read-only" || input.checkpoint === false;
         const sessionMoveRunId =
           !closeoutWork &&
           !input.prepareOnly &&
@@ -1042,32 +979,13 @@ export function createRemoteAgentRunner(options: {
             await git(["--git-dir", mirror, "rev-parse", "--verify", `${ref}^{commit}`])
           ).trim();
         };
-        if (
-          responseTask &&
-          (turnNeeds(input).workspace === "read-only" ||
-            (!input.prepareOnly && Boolean(input.readOnly) !== isReadOnlyTaskMode(mode)))
-        )
-          throw new Error("Remote response task role or access changed");
-        if (responseTask && !options.transcripts)
-          throw new Error("Remote response task transcript is unavailable");
-        if (
-          !responseTask &&
-          !input.prepareOnly &&
-          input.readOnly &&
-          turnNeeds(input).workspace === "branch"
-        )
+        if (!input.prepareOnly && input.readOnly && turnNeeds(input).workspace === "branch")
           throw new Error("Read-only remote work requires the reviewer role");
-        if (
-          isChecks &&
-          (responseTask || input.prepareOnly || turnNeeds(input).workspace === "read-only")
-        )
+        if (isChecks && (input.prepareOnly || turnNeeds(input).workspace === "read-only"))
           throw new Error("A checks command runs only as implementer work");
         if (
           input.reviewCommand &&
-          (responseTask ||
-            input.prepareOnly ||
-            turnNeeds(input).workspace === "branch" ||
-            !input.readOnly)
+          (input.prepareOnly || turnNeeds(input).workspace === "branch" || !input.readOnly)
         )
           throw new Error("A review command runs only as read-only reviewer work");
         if (
@@ -1087,11 +1005,7 @@ export function createRemoteAgentRunner(options: {
           ? { ...input.profile, model: input.profile.model ?? null }
           : undefined;
         const continuesSession =
-          !isChecks &&
-          !responseTask &&
-          !input.prepareOnly &&
-          turnNeeds(input).resume &&
-          input.checkpoint !== false;
+          !isChecks && !input.prepareOnly && turnNeeds(input).resume && input.checkpoint !== false;
         const holder = continuesSession
           ? await store.run((q) => sessionHolderSteps(q, itemId))
           : undefined;
@@ -1140,13 +1054,7 @@ export function createRemoteAgentRunner(options: {
           ? undefined
           : await attachedWork(
               itemId,
-              isChecks
-                ? "checks"
-                : responseTask
-                  ? "task"
-                  : turnNeeds(input).workspace === "read-only"
-                    ? "review"
-                    : "run",
+              isChecks ? "checks" : turnNeeds(input).workspace === "read-only" ? "review" : "run",
               closeoutWork && !isChecks ? input.prompt : undefined,
               input.githubRead?.prompt,
               isChecks
@@ -1254,13 +1162,6 @@ export function createRemoteAgentRunner(options: {
         let transcriptBytes = 0;
         let previousTranscript = Buffer.alloc(0);
         const transcript = `${runDir(input.pawsRoot, input.runId)}/acp.jsonl`;
-        let readCommand: string | undefined;
-        const readFailures = new Set<string>();
-        const scrub = <T>(value: T): T =>
-          readCommand && options.agentRead
-            ? (JSON.parse(redactedJson(value, options.agentRead.tokens(readCommand))) as T)
-            : value;
-        const reattached = attached?.assigned;
         const ownershipLost = new RunnerCapacityWait([selected.id]);
         let claimLost = false;
         let retrying = false;
@@ -1305,22 +1206,17 @@ export function createRemoteAgentRunner(options: {
           });
         }, RUNNER_RESERVATION_MS / 4).unref();
         const releaseClaim = async () => {
-          try {
-            if (readCommand) await options.agentRead?.close(readCommand);
-          } finally {
-            clearInterval(timer);
-            await renewing;
-            await releaseRunnerReservation(store, selected.runId, instanceId);
-          }
+          clearInterval(timer);
+          await renewing;
+          await releaseRunnerReservation(store, selected.runId, instanceId);
           if (claimLost) throw ownershipLost;
         };
         const recordCandidate = (sha: string, branch: string) =>
           owned((q) => recordItemCandidateSteps(q, { itemId, sha, branch, recordedAt: now() }));
         const answerOwned = (value: Parameters<typeof results.answer>[0]) =>
           results.answer(value, ownedStore);
-        const emit = async (raw: AcpEvent, origin?: AcpEventOrigin) => {
+        const emit = async (event: AcpEvent, origin?: AcpEventOrigin) => {
           await check();
-          const event = scrub(raw);
           const line = `${JSON.stringify({ t: new Date(now()).toISOString(), event })}\n`;
           transcriptBytes += Buffer.byteLength(line);
           if (transcriptBytes > 16_777_216) throw new Error("Remote transcript exceeds limit");
@@ -1345,24 +1241,7 @@ export function createRemoteAgentRunner(options: {
             !(await store.run((q) =>
               runnerHasCapacitySteps(q, session.runnerId, now(), selected.runId),
             ));
-          if (reattached?.type === "run" && reattached.githubRead && options.agentRead) {
-            readCommand = reattached.id;
-            await options.agentRead.open({
-              commandId: reattached.id,
-              itemId,
-              runId: reattached.runId,
-              repository: reattached.repository.id,
-            });
-          }
           chargePlacement(selected.account?.accountId ?? selected.id);
-          const taskScope = responseTask
-            ? await work.scopeTask(
-                selected.runId,
-                selected.workspaceId,
-                (await work.identity(selected.id)).userId,
-                true,
-              )
-            : undefined;
           mkdirSync(runDir(input.pawsRoot, input.runId), { recursive: true, mode: 0o700 });
           signal.throwIfAborted();
           if (options.transcripts && existsSync(transcript))
@@ -1419,14 +1298,7 @@ export function createRemoteAgentRunner(options: {
               if (at >= issuedAt + PREPARATION_QUEUE_MS)
                 throw new RunnerSlotsBusyError(HELPER_LANE_BUSY);
               signal.throwIfAborted();
-              if (taskScope)
-                await work.scopeTask(
-                  selected.runId,
-                  selected.workspaceId,
-                  (await work.identity(selected.id)).userId,
-                  true,
-                );
-              else await work.scope(selected.runId, selected.workspaceId, true);
+              await work.scope(selected.runId, selected.workspaceId, true);
               const result = await health.read(selected.id, id);
               if (result) {
                 const disposition = await owned(function* (q) {
@@ -1758,20 +1630,19 @@ export function createRemoteAgentRunner(options: {
             attached ??
             (await (async () => {
               await lane(false);
-              const scoped =
-                taskScope ?? (await work.scope(selected.runId, selected.workspaceId, true));
+              const scoped = await work.scope(selected.runId, selected.workspaceId, true);
               /* Invariant: A runner's saved WIP comes first; then the head it gives must be on
                * GitHub.
                */
               let restoreCheckpoint =
-                !taskScope && turnNeeds(input).workspace === "branch" && input.networkGit
+                turnNeeds(input).workspace === "branch" && input.networkGit
                   ? await importCheckpoint(input.networkGit)
                   : undefined;
               const lostNote =
-                !taskScope && turnNeeds(input).workspace === "branch" && input.networkGit
+                turnNeeds(input).workspace === "branch" && input.networkGit
                   ? await remoteStart(scoped, input.networkGit)
                   : undefined;
-              if (!taskScope && scoped.repository && scoped.item.branchName) {
+              if (scoped.item.branchName) {
                 const candidate = {
                   itemId,
                   sha: await candidateHead(scoped.repository),
@@ -1788,7 +1659,6 @@ export function createRemoteAgentRunner(options: {
                 (await store.run((q) => isIssueVmTargetSteps(q, selected.id)));
               let restorePlan: SessionRestorePlan | undefined =
                 !isChecks &&
-                !taskScope &&
                 profile &&
                 turnNeeds(input).resume &&
                 input.checkpoint !== false &&
@@ -1803,10 +1673,9 @@ export function createRemoteAgentRunner(options: {
                       }),
                     )
                   : undefined;
-              const mirror = taskScope ? undefined : itemCandidate(scoped.repository!).mirror;
-              const head = taskScope ? undefined : await candidateHead(scoped.repository!);
-              const github =
-                !taskScope && storedCandidates ? storedCandidates(scoped.repository!) : undefined;
+              const mirror = itemCandidate(scoped.repository).mirror;
+              const head = await candidateHead(scoped.repository);
+              const github = storedCandidates ? storedCandidates(scoped.repository) : undefined;
               const descends = (ancestor: string, tip: string) =>
                 github
                   ? github.contains(tip, ancestor, signal).catch((caughtError) => {
@@ -1822,12 +1691,8 @@ export function createRemoteAgentRunner(options: {
                */
               if (restorePlan?.eligible && head && !(await descends(restorePlan.commitSha, head)))
                 restorePlan = { eligible: false, failure: "no_snapshot" };
-              const baseSha = taskScope
-                ? taskScope.repository
-                  ? snapshotCommit(input.worktreePath, taskScope.repository)
-                  : undefined
-                : head;
-              if (!taskScope && !scoped.item.checkpoint && turnNeeds(input).workspace === "branch")
+              const baseSha = head;
+              if (!scoped.item.checkpoint && turnNeeds(input).workspace === "branch")
                 await owned((q) =>
                   saveCheckpointSteps(q, itemId, { phase: "running", baseSha, wipCommit: baseSha }),
                 );
@@ -1841,8 +1706,7 @@ export function createRemoteAgentRunner(options: {
                * asked for it to bring the change up to date.
                */
               const upstreamMain =
-                taskScope ||
-                (isLocalRepository(scoped.repository!.owner) && !scoped.item.continuesBranch)
+                isLocalRepository(scoped.repository.owner) && !scoped.item.continuesBranch
                   ? undefined
                   : github
                     ? ((await github.ref("refs/heads/main", signal).catch((caughtError1) => {
@@ -1868,10 +1732,7 @@ export function createRemoteAgentRunner(options: {
                   ? undefined
                   : upstreamMain;
               const mainCandidate = input.mainSha ?? fetchedMain ?? checkpointBase;
-              let mainSha =
-                !taskScope && baseSha && mainCandidate && mainCandidate !== baseSha
-                  ? mainCandidate
-                  : undefined;
+              let mainSha = mainCandidate && mainCandidate !== baseSha ? mainCandidate : undefined;
               if (
                 restoreCheckpoint &&
                 (await store.run((q) => getWorkItemSteps(q, itemId)))?.checkpoint?.wipCommit !==
@@ -1932,7 +1793,6 @@ export function createRemoteAgentRunner(options: {
                 profile &&
                 !excluded.includes(selected.id) &&
                 (!previousRunnerId || previousRunnerId === selected.id) &&
-                !taskScope &&
                 turnNeeds(input).resume &&
                 input.checkpoint !== false
                   ? await earlierSession(
@@ -1949,20 +1809,14 @@ export function createRemoteAgentRunner(options: {
               const commandId = Bun.randomUUIDv7();
               const wantsHostRead =
                 !isChecks &&
-                !taskScope &&
                 turnNeeds(input).tools &&
                 input.readOnly !== true &&
                 input.githubRead !== undefined;
+              // Why: A local folder has nothing on the code host that the agent could read.
               const githubRead =
                 wantsHostRead &&
-                options.agentRead !== undefined &&
-                (await options.agentRead.open({
-                  commandId,
-                  itemId,
-                  runId: selected.runId,
-                  repository: scoped.repository ? repositoryIdOf(scoped.repository) : null,
-                }));
-              if (githubRead) readCommand = commandId;
+                options.agentRead === true &&
+                !isLocalRepository(scoped.repository!.owner);
               for (const note of input.extensionNotes ?? [])
                 await emit({ type: "progress", text: note + "\n", visible: true });
               const dedicated =
@@ -2020,17 +1874,16 @@ export function createRemoteAgentRunner(options: {
                       ...suppliedInputs,
                       ...prepared.inputFiles,
                     ]);
-                    const skillBundle =
-                      !taskScope && turnNeeds(input).tools
-                        ? await snapshotImplementationSkills({
-                            pawsRoot: input.pawsRoot,
-                            worktree: storedCandidates
-                              ? input.worktreePath
-                              : itemCandidate(scoped.repository!).mirror,
-                            repository: repositoryIdOf(scoped.repository!),
-                            signal,
-                          })
-                        : undefined;
+                    const skillBundle = turnNeeds(input).tools
+                      ? await snapshotImplementationSkills({
+                          pawsRoot: input.pawsRoot,
+                          worktree: storedCandidates
+                            ? input.worktreePath
+                            : itemCandidate(scoped.repository).mirror,
+                          repository: repositoryIdOf(scoped.repository),
+                          signal,
+                        })
+                      : undefined;
                     const skillsInputId = skillBundle ? files.length : undefined;
                     if (skillBundle)
                       files.push({
@@ -2085,8 +1938,8 @@ export function createRemoteAgentRunner(options: {
               const issuedAt = now();
               const deadline = issuedAt + (input.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS);
               const checkpointBot =
-                !isChecks && !taskScope && turnNeeds(input).checkpoint
-                  ? await options.checkpointBot?.(repositoryIdOf(scoped.repository!))
+                !isChecks && turnNeeds(input).checkpoint
+                  ? await options.checkpointBot?.(repositoryIdOf(scoped.repository))
                   : undefined;
               if (
                 input.commitPolicy &&
@@ -2094,27 +1947,25 @@ export function createRemoteAgentRunner(options: {
                 !Bun.deepEquals(input.commitPolicy.bot, checkpointBot)
               )
                 throw new Error("Run attribution App bot authority changed");
-              const boundRepository = taskScope?.repository ?? scoped.repository;
               /* Why: The command schema refuses a trailing slash, so a folder entry goes as its
                * path.
                */
               const checkoutExclusions = input.checkoutExclusions?.map((entry) =>
                 entry.replace(/\/$/, ""),
               );
-              const runtimeList =
-                input.runtimes && (!taskScope || taskScope.repository)
-                  ? await input.runtimes().catch((error: unknown) => {
-                      journalCaught(error, "runner-backend.forItem.runtimes", itemId);
-                      return {
-                        runtimes: [],
-                        notices: [
-                          `Paws could not read the repository's runtime list: ${error instanceof Error ? error.message : String(error)}.`,
-                        ],
-                      };
-                    })
-                  : undefined;
+              const runtimeList = input.runtimes
+                ? await input.runtimes().catch((error: unknown) => {
+                    journalCaught(error, "runner-backend.forItem.runtimes", itemId);
+                    return {
+                      runtimes: [],
+                      notices: [
+                        `Paws could not read the repository's runtime list: ${error instanceof Error ? error.message : String(error)}.`,
+                      ],
+                    };
+                  })
+                : undefined;
               const hooks =
-                isChecks || taskScope || !turnNeeds(input).tools || !profile
+                isChecks || !turnNeeds(input).tools || !profile
                   ? undefined
                   : await runHooks(profile.agent);
               signal.throwIfAborted();
@@ -2161,7 +2012,7 @@ export function createRemoteAgentRunner(options: {
                   itemId,
                   generation,
                   repository: {
-                    id: repositoryIdOf(scoped.repository!),
+                    id: repositoryIdOf(scoped.repository),
                     baseSha: baseSha!,
                     checkoutExclusions,
                     ...(mainSha ? { mainSha } : {}),
@@ -2197,7 +2048,7 @@ export function createRemoteAgentRunner(options: {
                     : {}),
                 };
               else {
-                const agentCommand: Extract<WorkCommand, { type: "run" | "review" | "task" }> = {
+                const agentCommand: Extract<WorkCommand, { type: "run" | "review" }> = {
                   id: commandId,
                   runnerId: selected.id,
                   workspaceId: selected.workspaceId,
@@ -2214,143 +2065,120 @@ export function createRemoteAgentRunner(options: {
                   inputFiles,
                   promptContext,
                   ...(runtimes ? { runtimes } : {}),
-                  ...(taskScope
+                  type:
+                    turnNeeds(input).workspace === "read-only"
+                      ? ("review" as const)
+                      : ("run" as const),
+                  ...(turnNeeds(input).workspace === "read-only" && input.reviewCommand
                     ? {
-                        type: "task" as const,
-                        sessionId: taskScope.sessionId,
-                        sessionGeneration: taskScope.sessionGeneration,
-                        taskModeGeneration: taskScope.taskModeGeneration,
-                        purpose: taskScope.purpose,
-                        ...(taskScope.repository
-                          ? {
-                              repository: {
-                                id: repositoryIdOf(taskScope.repository),
-                                baseSha: baseSha!,
-                                checkoutExclusions,
-                              },
-                            }
-                          : {}),
+                        reviewCommand: reviewContext(input.reviewCommand),
                       }
-                    : {
-                        type:
-                          turnNeeds(input).workspace === "read-only"
-                            ? ("review" as const)
-                            : ("run" as const),
-                        ...(turnNeeds(input).workspace === "read-only" && input.reviewCommand
-                          ? {
-                              reviewCommand: reviewContext(input.reviewCommand),
-                            }
-                          : {}),
-                        ...(secrets ? { secrets } : {}),
-                        ...((dedicated || options.local) && input.livePreview
-                          ? {
-                              livePreview: {
-                                ...input.livePreview,
-                                expose: input.livePreview.expose ?? ("node_port" as const),
-                              },
-                            }
-                          : {}),
-                        ...(skillsInputId !== undefined ? { skillsInputId } : {}),
-                        ...(hooks ?? {}),
-                        repository: {
-                          id: repositoryIdOf(scoped.repository!),
-                          baseSha: baseSha!,
-                          checkoutExclusions,
-                          ...(mainSha ? { mainSha } : {}),
+                    : {}),
+                  ...(secrets ? { secrets } : {}),
+                  ...((dedicated || options.local) && input.livePreview
+                    ? {
+                        livePreview: {
+                          ...input.livePreview,
+                          expose: input.livePreview.expose ?? ("node_port" as const),
                         },
-                        ...(turnNeeds(input).workspace === "branch" &&
-                        (input.checkpoint === false || !turnNeeds(input).checkpoint)
-                          ? { checkpoint: false as const }
-                          : {}),
-                        ...(turnNeeds(input).tools && input.fromCi?.length
-                          ? { fromCi: [...input.fromCi] }
-                          : {}),
-                        ...(turnNeeds(input).tools && input.carried?.length
-                          ? { carried: [...input.carried] }
-                          : {}),
-                        ...(turnNeeds(input).tools && input.closeoutRulesFirst
-                          ? { closeoutRulesFirst: true as const }
-                          : {}),
-                        ...(turnNeeds(input).tools && input.closeoutStopLimits
-                          ? { closeoutStopLimits: input.closeoutStopLimits }
-                          : {}),
-                        ...(turnNeeds(input).tools &&
-                        !input.readOnly &&
-                        input.closeoutCheckResults === "notify"
-                          ? { closeoutCheckResults: "notify" as const }
-                          : {}),
-                        ...(turnNeeds(input).tools && input.closeoutFocus
-                          ? {
-                              closeoutFocus: {
-                                scope: input.closeoutFocus.scope,
-                                head: input.closeoutFocus.head,
-                                policyDigest: input.closeoutFocus.policyDigest,
-                                passed: [...input.closeoutFocus.passed],
-                                ...(input.closeoutFocus.since
-                                  ? { since: [...input.closeoutFocus.since] }
-                                  : {}),
-                              },
-                            }
-                          : {}),
-                        ...(turnNeeds(input).tools && input.closeoutRoute
-                          ? { closeoutRoute: routeFields(input.closeoutRoute) }
-                          : {}),
-                        ...(turnNeeds(input).tools && input.pullRequestDraft
-                          ? {
-                              pullRequestDraft: {
-                                title: input.pullRequestDraft.title,
-                                body: input.pullRequestDraft.body,
-                              },
-                            }
-                          : {}),
-                        ...(turnNeeds(input).tools && input.suggestedFindings?.length
-                          ? { suggestedFindings: input.suggestedFindings.slice(0, 50) }
-                          : {}),
-                        ...(turnNeeds(input).tools && input.reviewFindings?.length
-                          ? {
-                              reviewFindings: input.reviewFindings.slice(0, 20).map((group) => ({
-                                reviewId: group.reviewId,
-                                lines: group.lines.slice(0, 21).map((line) => line.slice(0, 4000)),
-                              })),
-                            }
-                          : {}),
-                        ...(githubRead ? { githubRead: true as const } : {}),
-                        ...(turnNeeds(input).tools && input.ciRerun && input.readOnly !== true
-                          ? { ciRerun: true as const }
-                          : {}),
-                        ...(turnNeeds(input).tools && input.remember && input.readOnly !== true
-                          ? { remember: true as const }
-                          : {}),
-                        ...(turnNeeds(input).tools && input.recall && input.readOnly !== true
-                          ? { recall: true as const }
-                          : {}),
-                        ...((turnNeeds(input).tools || input.role === "reviewer") &&
-                        input.hostTools?.definitions.length
-                          ? {
-                              tools: [...input.hostTools.definitions] as HostToolDefinitions,
-                            }
-                          : {}),
-                        ...(turnNeeds(input).tools &&
-                        input.addRepositories &&
-                        input.readOnly !== true
-                          ? { addRepositories: true }
-                          : {}),
-                        ...(turnNeeds(input).tools && input.askTeam && input.readOnly !== true
-                          ? { questionEndsTurn: true as const }
-                          : {}),
-                        ...(resumeSessionId ? { resumeSessionId } : {}),
-                        ...(restoreCheckpoint ? { restoreCheckpoint } : {}),
-                        ...(restorePlan?.eligible
-                          ? { restoreSession: restorePlan.restoreSession }
-                          : {}),
-                        ...(checkpointBot ? { checkpointBot } : {}),
-                        ...(input.commitPolicy
-                          ? {
-                              commitPolicy: input.commitPolicy,
-                              checkpointBot: input.commitPolicy.bot,
-                            }
-                          : {}),
-                      }),
+                      }
+                    : {}),
+                  ...(skillsInputId !== undefined ? { skillsInputId } : {}),
+                  ...(hooks ?? {}),
+                  repository: {
+                    id: repositoryIdOf(scoped.repository),
+                    baseSha: baseSha!,
+                    checkoutExclusions,
+                    ...(mainSha ? { mainSha } : {}),
+                  },
+                  ...(turnNeeds(input).workspace === "branch" &&
+                  (input.checkpoint === false || !turnNeeds(input).checkpoint)
+                    ? { checkpoint: false as const }
+                    : {}),
+                  ...(turnNeeds(input).tools && input.fromCi?.length
+                    ? { fromCi: [...input.fromCi] }
+                    : {}),
+                  ...(turnNeeds(input).tools && input.carried?.length
+                    ? { carried: [...input.carried] }
+                    : {}),
+                  ...(turnNeeds(input).tools && input.closeoutRulesFirst
+                    ? { closeoutRulesFirst: true as const }
+                    : {}),
+                  ...(turnNeeds(input).tools && input.closeoutStopLimits
+                    ? { closeoutStopLimits: input.closeoutStopLimits }
+                    : {}),
+                  ...(turnNeeds(input).tools &&
+                  !input.readOnly &&
+                  input.closeoutCheckResults === "notify"
+                    ? { closeoutCheckResults: "notify" as const }
+                    : {}),
+                  ...(turnNeeds(input).tools && input.closeoutFocus
+                    ? {
+                        closeoutFocus: {
+                          scope: input.closeoutFocus.scope,
+                          head: input.closeoutFocus.head,
+                          policyDigest: input.closeoutFocus.policyDigest,
+                          passed: [...input.closeoutFocus.passed],
+                          ...(input.closeoutFocus.since
+                            ? { since: [...input.closeoutFocus.since] }
+                            : {}),
+                        },
+                      }
+                    : {}),
+                  ...(turnNeeds(input).tools && input.closeoutRoute
+                    ? { closeoutRoute: routeFields(input.closeoutRoute) }
+                    : {}),
+                  ...(turnNeeds(input).tools && input.pullRequestDraft
+                    ? {
+                        pullRequestDraft: {
+                          title: input.pullRequestDraft.title,
+                          body: input.pullRequestDraft.body,
+                        },
+                      }
+                    : {}),
+                  ...(turnNeeds(input).tools && input.suggestedFindings?.length
+                    ? { suggestedFindings: input.suggestedFindings.slice(0, 50) }
+                    : {}),
+                  ...(turnNeeds(input).tools && input.reviewFindings?.length
+                    ? {
+                        reviewFindings: input.reviewFindings.slice(0, 20).map((group) => ({
+                          reviewId: group.reviewId,
+                          lines: group.lines.slice(0, 21).map((line) => line.slice(0, 4000)),
+                        })),
+                      }
+                    : {}),
+                  ...(githubRead ? { githubRead: true as const } : {}),
+                  ...(turnNeeds(input).tools && input.ciRerun && input.readOnly !== true
+                    ? { ciRerun: true as const }
+                    : {}),
+                  ...(turnNeeds(input).tools && input.remember && input.readOnly !== true
+                    ? { remember: true as const }
+                    : {}),
+                  ...(turnNeeds(input).tools && input.recall && input.readOnly !== true
+                    ? { recall: true as const }
+                    : {}),
+                  ...((turnNeeds(input).tools || input.role === "reviewer") &&
+                  input.hostTools?.definitions.length
+                    ? {
+                        tools: [...input.hostTools.definitions] as HostToolDefinitions,
+                      }
+                    : {}),
+                  ...(turnNeeds(input).tools && input.addRepositories && input.readOnly !== true
+                    ? { addRepositories: true }
+                    : {}),
+                  ...(turnNeeds(input).tools && input.askTeam && input.readOnly !== true
+                    ? { questionEndsTurn: true as const }
+                    : {}),
+                  ...(resumeSessionId ? { resumeSessionId } : {}),
+                  ...(restoreCheckpoint ? { restoreCheckpoint } : {}),
+                  ...(restorePlan?.eligible ? { restoreSession: restorePlan.restoreSession } : {}),
+                  ...(checkpointBot ? { checkpointBot } : {}),
+                  ...(input.commitPolicy
+                    ? {
+                        commitPolicy: input.commitPolicy,
+                        checkpointBot: input.commitPolicy.bot,
+                      }
+                    : {}),
                 };
                 assigned = agentCommand;
               }
@@ -2416,11 +2244,7 @@ export function createRemoteAgentRunner(options: {
               phase("issue");
               for (const notice of runtimeNotices)
                 await emit({ type: "progress", text: `${notice}\n` });
-              const where = `${await runnerName(selected.id)}${
-                boundRepository
-                  ? ` in ${await store.run((q) => repositoryNameSteps(q, boundRepository))}`
-                  : ""
-              }${runtimes ? `, ${runtimes.map((runtime) => `${runtime.tool} ${runtime.version}`).join(", ")}` : ""}`;
+              const where = `${await runnerName(selected.id)} in ${await store.run((q) => repositoryNameSteps(q, scoped.repository))}${runtimes ? `, ${runtimes.map((runtime) => `${runtime.tool} ${runtime.version}`).join(", ")}` : ""}`;
               const restoreNotice =
                 restorePlan && previousRunnerId && profile
                   ? {
@@ -2500,7 +2324,7 @@ export function createRemoteAgentRunner(options: {
             })());
           const { assigned, baseSha, mainSha, deadline } = placed;
           let restore = "restore" in placed ? placed.restore : undefined;
-          const scoped = taskScope ?? (await work.scope(selected.runId, selected.workspaceId));
+          const scoped = await work.scope(selected.runId, selected.workspaceId);
           let cursor = attached?.cursor ?? 0;
           const replayTo = input.closeoutProgress ? cursor : 0;
           let replayed = 0;
@@ -2700,7 +2524,7 @@ export function createRemoteAgentRunner(options: {
               for (const row of consumed) {
                 if (row.event.type === "closeout") {
                   await check();
-                  await input.closeoutProgress!.record(scrub(row.event.progress));
+                  await input.closeoutProgress!.record(row.event.progress);
                 }
                 replayed = row.sequence;
               }
@@ -2760,23 +2584,14 @@ export function createRemoteAgentRunner(options: {
             if (pendingEvents === FENCED) continue;
             for (const row of pendingEvents) {
               await check();
-              const event = scrub(row.event);
+              const event = row.event;
               const origin = {
                 runId: assigned.runId,
                 generation: assigned.generation,
                 sequence: row.sequence,
               };
               if (event.type === "activity") {
-                if (event.update.sessionUpdate === "agent_message_chunk" && taskScope)
-                  await emit(
-                    {
-                      type: "progress",
-                      text: event.update.content.text,
-                      messageChunk: true,
-                    },
-                    origin,
-                  );
-                else if (event.update.sessionUpdate === "agent_message_chunk")
+                if (event.update.sessionUpdate === "agent_message_chunk")
                   await emit(
                     {
                       type: "session_update",
@@ -2835,16 +2650,6 @@ export function createRemoteAgentRunner(options: {
                 );
               }
               if (event.type === "hook_failed") await emit(event, origin);
-              if (event.type === "github_read_failed") {
-                const key = `${assigned.runId} ${event.reason}`;
-                if (!readFailures.has(key)) {
-                  readFailures.add(key);
-                  journal(
-                    `agent-read item=${itemId} run=${assigned.runId} not delivered: ${event.reason}`,
-                  );
-                  await emit(event, origin);
-                }
-              }
               const waitRun = { itemId, runId: assigned.runId, generation: assigned.generation };
               if (event.type === "agent_wait_started")
                 await startAgentWait(ownedStore, waitRun, mono(), now());
@@ -3276,7 +3081,7 @@ export function createRemoteAgentRunner(options: {
                     unansweredRunnerQuestionsSteps(q, currentCommand, ["question"]),
                   );
                   for (const pending of unanswered) {
-                    const replay = scrub(await work.openEvent(pending));
+                    const replay = await work.openEvent(pending);
                     if (replay.type !== "question" || replay.text !== event.text) continue;
                     await answerOwned({
                       runId: currentCommand.runId,
@@ -3424,8 +3229,6 @@ export function createRemoteAgentRunner(options: {
             if (questionError) throw questionError;
             if (question) throw new Error("Remote run completed with an unanswered question");
           }
-          if (assigned.type === "task" && (complete.candidateSha || complete.reviewText))
-            throw new Error("Remote response task returned code work");
           const lost = (await liveness())?.lostAt != null;
           if (assigned.type !== "checks" && options.transcripts && !lost) {
             await work.currentAsync(assigned.runId, assigned.generation);
@@ -3536,10 +3339,10 @@ export function createRemoteAgentRunner(options: {
             if (assigned.type !== "run" || !input.networkGit)
               throw new Error("Runner candidate requires an authorized implementation import.");
             if (storedCandidates) {
-              const head = await candidateHead(scoped.repository!);
+              const head = await candidateHead(scoped.repository);
               if (head !== baseSha && head !== complete.candidateSha)
                 throw new Error("Runner candidate base changed.");
-              const github = storedCandidates(scoped.repository!);
+              const github = storedCandidates(scoped.repository);
               const bases = mainSha ? [baseSha!, mainSha] : [baseSha!];
               if (complete.candidateSha !== baseSha) {
                 const tip = await github.ref(`refs/heads/${scoped.item.branchName}`, signal);
@@ -3555,7 +3358,7 @@ export function createRemoteAgentRunner(options: {
               }
               signal.throwIfAborted();
             } else {
-              const imported = itemCandidate(scoped.repository!);
+              const imported = itemCandidate(scoped.repository);
               await check();
               await options.fetchCandidate({
                 itemId,
@@ -3564,13 +3367,13 @@ export function createRemoteAgentRunner(options: {
                 ...(mainSha ? { mainSha } : {}),
                 candidateSha: complete.candidateSha,
                 branch: scoped.item.branchName,
-                remoteUrl: scoped.repository!.remoteUrl,
+                remoteUrl: scoped.repository.remoteUrl,
                 networkGit: input.networkGit,
                 signal,
               });
               signal.throwIfAborted();
               await work.currentAsync(assigned.runId, assigned.generation);
-              if ((await candidateHead(scoped.repository!)) !== complete.candidateSha)
+              if ((await candidateHead(scoped.repository)) !== complete.candidateSha)
                 throw new Error("Fetched runner candidate HEAD does not match");
               await assertDescendsFromAny(
                 (args) => git(["--git-dir", imported.mirror, ...args]),
@@ -3698,24 +3501,6 @@ export function createRemoteAgentRunner(options: {
               true,
             );
           }
-          if (assigned.type === "task") {
-            const history = await recoverAcpConversation(transcript, previousTranscript.length);
-            signal.throwIfAborted();
-            await work.currentAsync(assigned.runId, assigned.generation);
-            const text = history
-              .filter((entry) => entry.kind === "response")
-              .map((entry) => entry.body)
-              .join("\n\n");
-            await check();
-            if (text)
-              await input.onEvent?.({
-                type: "session_update",
-                sessionId: complete.sessionId ?? assigned.id,
-                update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
-              });
-            signal.throwIfAborted();
-            await work.currentAsync(assigned.runId, assigned.generation);
-          }
           /* Invariant: Keep the handoff through cancellation, lost runners and failed candidate
            * imports. Only a successfully completed implementer command proves the agent received
            * it.
@@ -3749,7 +3534,7 @@ export function createRemoteAgentRunner(options: {
           await work.finish(assigned.runId, assigned.generation, ownedStore);
           command = undefined;
           await emit({ type: "prompt_complete", stopReason: complete.stopReason });
-          const { usage: _usage, ...run } = scrub(complete);
+          const { usage: _usage, ...run } = complete;
           return {
             ...run,
             ...(checkToolOutput ? { checkToolOutput: checkToolOutput.bytes } : {}),
@@ -3813,9 +3598,7 @@ export function createRemoteAgentRunner(options: {
                 command !== undefined &&
                 (closeoutWork
                   ? state === "verifying"
-                  : ((command.type === "run" && command.checkpoint !== false) ||
-                      command.type === "task") &&
-                    state === "running"));
+                  : command.type === "run" && command.checkpoint !== false && state === "running"));
             if (!detached)
               await phaseStep(async () => {
                 await restoring.end();

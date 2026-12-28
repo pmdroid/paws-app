@@ -4,7 +4,7 @@ import {
   parseLinearAdministration,
   parseLinearSessionInstallation,
   parseLinearUndelegation,
-} from "../src/linear";
+} from "../packages/plugin-linear/src/linear";
 
 const scope = {
   organizationId: "organization",

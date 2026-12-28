@@ -10,7 +10,7 @@ import { mcpConnectionLive } from "./mcp-oauth";
 import { vmProviderKeyName } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { alertDeliverer } from "./alert-destinations";
-import { costExportEnabled, registerCostExport } from "./cost-export";
+import { costExportEnabled, readCostSettings, registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
 import { registerModelPrices } from "./model-prices";
 import { revokeTokensInText } from "./mcp-oauth";
@@ -36,7 +36,11 @@ import { workScheduleJobHandler } from "./work-start";
 import { handleUnhandledRejection } from "./process";
 import { runRunnerCli } from "./runner-cli";
 import { installedRunnerVersion } from "./runner-control";
-import { createAccountManagement, recheckWorkspaceKeys } from "./account-management";
+import {
+  agentAccountChecks,
+  createAccountManagement,
+  recheckWorkspaceKeys,
+} from "./account-management";
 import { X509Certificate } from "node:crypto";
 import { join } from "node:path";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -98,13 +102,13 @@ import {
   startupSettings,
   loadEnv,
   loadSettings,
-  readInstallationAgents,
   isImplementer,
   savedVmProviderKeys,
   readVmProviderToken,
   resolveTimeLimits,
   loadRunnerRoles,
   loadRunnerControl,
+  removedRunnerSettings,
   pawsPaths,
   readMergeSettings,
   readQueueSettings,
@@ -186,6 +190,9 @@ import {
   takeOverGoneRuns,
   enqueueRunnerSetupChecks,
   failedWorkspaceKeysSteps,
+  lastScheduledCostExportSteps,
+  vmProviderChecksSteps,
+  workspacePluginSwitchesSteps,
   githubBlobCache,
   leftoverMachinesSteps,
   postgresDb,
@@ -206,7 +213,22 @@ import {
   recordQueueDepths,
   setGauge,
 } from "./metrics";
-import { doctorChecks, realProbe, withSourceChecks } from "./doctor";
+import {
+  checkStoredAt,
+  codeHostEventRows,
+  costExportRows,
+  createPluginCheckCache,
+  doctorChecks,
+  groupPluginChecks,
+  pluginHealthRows,
+  telemetryRows,
+  realProbe,
+  runningPlugins,
+  storedPluginCheckRows,
+  withSourceChecks,
+  type DoctorCheck,
+  type InstalledPlugin,
+} from "./doctor";
 import {
   runSettingsOf,
   vmKeyOf,
@@ -222,7 +244,6 @@ import {
   createNpmRegistry,
   createPluginPackages,
   handlePluginPackages,
-  installedPluginChecks,
   takeOwnAgents,
   missingStage,
   movedPluginChecks,
@@ -256,6 +277,7 @@ import {
 import {
   activeCodeHost,
   codeHostEngineOf,
+  codeHostRuntime,
   NO_CODE_HOST,
   noRepositoryAccess,
   type CodeHostEngine,
@@ -274,7 +296,6 @@ import {
 } from "./git";
 import { startHost, createLagWatchdog, createProcessMetrics } from "./host";
 import { agentRequestFile, providerProgramPin, recoverRunnerWorkStall } from "./runner-work";
-import { hasLinearEngine, linearEngineOf, useLinearEngine } from "./linear";
 import {
   activityDetail,
   acceptGitHubDelivery,
@@ -406,9 +427,9 @@ import {
   SKILL_UPDATE_INTERVAL,
 } from "./skills";
 import {
-  loadPublicTls,
+  loadEnrollmentTls,
+  loadLocalDashboardTls,
   loadRunnerCa,
-  loadRunnerTls,
   publicTlsProxy,
   validatePublicTls,
   reloadPublicTls,
@@ -425,7 +446,6 @@ import {
   type WorkspacePrincipal,
 } from "./workspace";
 import {
-  ensureRunnerCoordinator,
   openRunnerCoordinator,
   openRunnerServices,
   type RunnerHttp,
@@ -531,8 +551,6 @@ export type StartOptions = {
   gitHub?: CodeHostEngine;
   issueSources?: readonly IssueSource[];
   verifyStages?: OrchestratorOptions["verifyStages"];
-  /* Invariant: Run Linear from its installed package, and without Linear when there is none. Paws always starts this way; a test without it keeps the engine that it set. */
-  linearPlugin?: boolean;
   pluginChecks?: import("./settings").PluginAdministration["checks"];
   pluginGrant?: NonNullable<OrchestratorOptions["pluginHost"]>["granted"];
   server?: Bun.Server<undefined>;
@@ -562,7 +580,7 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
       ? undefined
       : publicDashboard
         ? validatePublicTls(envSource)
-        : loadPublicTls(envSource);
+        : loadLocalDashboardTls(envSource);
   const { listener: runnerConfig, dispatch: runnerDispatch } = loadRunnerRoles(
     envSource,
     settings.env,
@@ -571,13 +589,9 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
   );
   if (execution === "remote" && runnerDispatch === null)
     throw new Error("Remote execution requires runner HTTPS.");
-  if (runnerConfig !== null && !publicDashboard && runnerConfig.enrollment === null)
-    throw new Error(
-      "Runner control requires the public HTTPS dashboard or PAWS_RUNNER_ENROLLMENT_HOST.",
-    );
-  const runnerTls = runnerConfig === null ? undefined : loadRunnerTls(runnerConfig, tls, proxy);
+  const enrollmentTls = loadEnrollmentTls(envSource, runnerConfig?.enrollment ?? null);
   const runnerAddress = loadRunnerControl(envSource, settings.env);
-  const runnerCa = loadRunnerCa(runnerAddress?.caPath ?? null, runnerTls);
+  const runnerCa = loadRunnerCa(runnerAddress?.caPath ?? null, enrollmentTls ?? tls);
   if (publicDashboard) {
     const origin = settings.publicUrl === null ? null : new URL(settings.publicUrl);
     if (
@@ -599,7 +613,7 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
     tls,
     runnerConfig,
     runnerDispatch,
-    runnerTls,
+    enrollmentTls,
     runnerAddress,
     runnerCa,
   };
@@ -668,8 +682,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   if (execution === "local") throw new Error("Paws places work on a remote runner.");
   if (execution !== undefined && execution !== "remote")
     throw new Error("PAWS_EXECUTION must be remote.");
+  const ignoredRunnerSettings = removedRunnerSettings(envSource);
+  if (ignoredRunnerSettings.length)
+    journal(
+      `${ignoredRunnerSettings.join(", ")} ${ignoredRunnerSettings.length === 1 ? "is" : "are"} no longer used: runners connect to PAWS_PUBLIC_URL or PAWS_RUNNER_ENROLLMENT_URL`,
+    );
   const startup = checkStartup(envSource, execution);
-  const { publicDashboard, proxy, tls, runnerConfig, runnerDispatch, runnerTls } = startup;
+  const { publicDashboard, proxy, tls, runnerConfig, runnerDispatch, enrollmentTls } = startup;
   const { runnerAddress, runnerCa } = startup;
   const { databaseUrl } = startup.settings;
   const components = roleComponents(startup.settings.role);
@@ -708,16 +727,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     throw new Error("PAWS_WEBHOOK_PORT is only for a local Paws, which has no sign-in.");
   }
   const githubSignIn = publicDashboard;
-  if (runnerConfig !== null) {
-    const ensured = await ensureRunnerCoordinator(runnerConfig.root).catch(
-      async (error: unknown) => {
-        await database.close().catch(() => undefined);
-        throw error;
-      },
-    );
-    if (ensured.created)
-      journal(`Runner authority initialized. Command key: ${ensured.signingKeys[0].keyId}`);
-  }
   const env = { ...runtime.env, host: publicDashboard || local ? runtime.env.host : LOOPBACK };
   const placeOnRunner = runnerDispatch !== null;
   const recordDbCall = observeDbCalls({ log: journal });
@@ -728,7 +737,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     source: envSource,
     publicUrl: runnerAddress?.enrollment?.url ?? runtime.publicUrl,
     serverCa: runnerCa,
-    runnerAddress,
     runnerVersion: installedRunnerVersion(),
     vmId: async (provider, name) =>
       snapshotJobs.get(provider)?.vmId(name) ?? (await pluginVmId(database.store, provider, name)),
@@ -750,14 +758,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     githubPeople: githubSignIn || local,
     codeHost: options?.gitHub !== undefined,
     runsCodeHost: (plugin) => codeHostEngineOf(plugin) !== null,
-    runsLinear: (plugin) => linearEngineOf(plugin) !== null,
   }).catch(async (error: unknown) => {
     await database.close().catch(() => undefined);
     throw error;
   });
   const { knownVm } = await import("./plugins");
-  if (options?.linearPlugin) useLinearEngine(startedPlugins.linear ?? null);
-  const hasLinear = hasLinearEngine();
+  const hasLinear = [...startedPlugins.issueSources, ...(options?.issueSources ?? [])].some(
+    ({ definition }) => definition.name === "linear",
+  );
   /* Invariant: Null when Paws has no code host. Everything that needs one says so. */
   const codeHostEngine =
     options?.gitHub ?? (startedPlugins.codeHost ? codeHostEngineOf(startedPlugins.codeHost) : null);
@@ -843,7 +851,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       `Personal runners take no work and Paws no longer lists them. Turn one into a VM host under Workspace › Issue VMs, or remove it on its page: ${leftover.runners.map(({ id, name }) => `${name} (/dashboard/runners/${id})`).join(", ")}.`,
     );
   const activeNetwork = await networks.activate(store, installedPlugins.networks ?? [], [
-    runnerAddress?.url ?? null,
     runnerAddress?.enrollment?.url ?? runtime.publicUrl,
   ]);
   const network = activeNetwork.plugin;
@@ -969,6 +976,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     db: store,
     home: runtime.env.home,
   });
+  const resolveApp = (repository: string) => appActivation.resolve(repository);
+  const gitHub = codeHostEngine?.connect({ resolve: resolveApp, host: codeHostRuntime }) ?? null;
   const setupPages =
     codeHostEngine &&
     createGitHubSetupPages({
@@ -996,8 +1005,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     );
     repositorySweep.unref();
   }
-  const resolveApp = (repository: string) => appActivation.resolve(repository);
-  const gitHub = codeHostEngine?.connect(resolveApp) ?? null;
   const connected = () => {
     if (!gitHub) throw new Error(NO_CODE_HOST);
     return gitHub;
@@ -1030,7 +1037,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   const runnerAccess: RunnerRepositoryAccessOptions = {
     ...(options?.runnerRepositoryAccess ?? {
-      agentReadToken: gitHub?.access.agentReadToken,
+      agentRead: gitHub?.access.agentRead,
       revokeToken: gitHub?.revokeToken,
     }),
     granted: repositoryGrant({ store, codeHost: repositoryHost }),
@@ -1247,7 +1254,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
         onMemberRevoked: async () => {
           await runnerReady;
-          await runnerHttp?.control.expireConnections();
+          await runnerHttp?.endRevokedRequests();
         },
         interruptItem: async (itemId) => {
           await orchestrator?.interruptItem(itemId);
@@ -1383,6 +1390,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     agents: installedAgents,
   });
   const runnerServiceOptions = (root: string): RunnerServiceOptions => ({
+    renewSignIn: (id: string) => agentAuth.renew(id),
     ...(agentPlugins
       ? {
           providerPilot: {
@@ -1395,7 +1403,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     agents: ownAgents,
     discoverModels: false,
     modelCatalog: runnerModels,
-    defaultProfiles: () => readInstallationAgents(paths.home).profiles,
     checkSignIn: false,
     root,
     repositoryAccess: runnerAccess,
@@ -1427,16 +1434,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...runnerServiceOptions(runnerConfig.root),
       hostWarnings: runnerHostRefusals.lines,
       latestRunnerVersion,
-      hostname: runnerConfig.hostname,
-      port: runnerConfig.port,
-      tls: runnerTls!,
       skillsRoot: paths.skillsDir,
       skillObjects: skillRegistry.objects,
       publicUrl: runtime.publicUrl,
-      runnerUrl: runnerConfig.url,
       enrollment: runnerConfig.enrollment && {
         url: runnerConfig.enrollment.url,
-        listener: { ...runnerConfig.enrollment, tls: runnerTls! },
+        listener: { ...runnerConfig.enrollment, tls: enrollmentTls! },
       },
       serverCa: runnerCa,
       storageReports: async (request, runnerId) =>
@@ -1464,6 +1467,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       journalCaught(caughtError1, "index.startPaws", null);
       return undefined;
     });
+  const doctorCache = createPluginCheckCache();
+  const PLUGIN_CHECK_MS = 10_000;
   const vmProviderChecks = createVmProviderChecks({
     networkRevision: networks.revision,
     db: store,
@@ -1494,8 +1499,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       plugin,
       bootstrap: () => issueVmBootstrap(id),
       agents: () => {
-        const names = agentPlugins?.list().map((agent) => agent.name) ?? [];
-        return agentRequestFile(agentPrograms, names);
+        return agentRequestFile(installedAgents());
       },
       readToken: () => readVmProviderToken(paths.home, id),
       enabled: () => issueVmProviders().includes(id),
@@ -1571,13 +1575,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
     publicUrl: runtime.publicUrl,
     enrollmentUrl: runnerAddress?.enrollment?.url ?? null,
-    runnerUrl: runnerAddress?.url ?? null,
     serverCa: runnerCa,
     latestRelease: () => latestRunnerRelease(),
     runnerControl: async () => {
       await runnerReady;
-      if (runnerHttp)
-        return { port: runnerHttp.port, serverVersion: runnerHttp.control.serverVersion() };
+      if (runnerHttp) return { serverVersion: runnerHttp.control.serverVersion() };
       return runnerConfig === null && runnerDispatch?.root
         ? { serverVersion: installedRunnerVersion() }
         : null;
@@ -1635,14 +1637,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           at: Date.now(),
         }),
       ),
-    requiredAgents: () => {
-      const { profiles } = readInstallationAgents(paths.home);
-      return profiles
-        ? [profiles.implementer.agent, profiles.reviewer.agent]
-        : installedAgents()
-            .map(({ definition }) => definition.name)
-            .filter(isImplementer);
-    },
+    requiredAgents: () =>
+      installedAgents()
+        .map(({ definition }) => definition.name)
+        .filter(isImplementer),
   });
   const onlyAt = (expected: string | null): AllowedPositions => ({
     absent: expected === null,
@@ -1826,6 +1824,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearSessionStarterFor,
     sourceRepositorySuggestions,
     linearSource,
+    trackerInstall,
   } = await createSourceWiring({
     store,
     paths,
@@ -1856,8 +1855,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     issueSources: options?.issueSources,
     installedIssueSources: installedPlugins.issueSources,
     repositoryTracker: issueTracker,
-    linearMissing: !hasLinear,
-    linearPlugin: githubSignIn || local || options?.linearPlugin,
     linearWebhooks: true,
   });
   const extensions = createExtensions(store, paths.secretsDir, installedPlugins.extensions ?? []);
@@ -1942,7 +1939,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ? {
             issueVmDebug: createIssueVmDebug({
               scope: issueVmDebugScope,
-              install: (workspaceId) => linearSource.install(workspaceId),
+              install: trackerInstall,
               store,
             }),
           }
@@ -1989,18 +1986,132 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         };
       },
       doctor: async (scope) => {
-        let sourceChecks: { name: string; ok: boolean; detail: string; fix?: string }[] = [];
+        /* Why: The checks of plugins that bring their own (agent tools, secrets, event sources),
+         * the exporters' last results and the agents' accounts, for this workspace.
+         */
+        const doctorPluginRows = async (
+          workspaceId: string | null,
+          fresh: boolean,
+          plugins: readonly InstalledPlugin[],
+          off: ReadonlySet<string>,
+          checkedAt: Map<string, number>,
+        ): Promise<DoctorCheck[]> => {
+          if (workspaceId === null) return [];
+          const running = plugins.filter(
+            (plugin) => plugin.problem === null && !off.has(`${plugin.kind}:${plugin.pluginId}`),
+          );
+          const runs = new Map([...extensions.checks, ...(options?.pluginChecks ?? [])]);
+          const own = await Promise.all(
+            running.map(async (plugin) => {
+              const id = `${plugin.kind}:${plugin.pluginId}`;
+              const run = runs.get(id);
+              if (!run) return [];
+              try {
+                const { value, at } = await doctorCache.read(
+                  `plugin:${workspaceId}:${id}`,
+                  fresh,
+                  () => run(workspaceId, AbortSignal.timeout(PLUGIN_CHECK_MS), new Map()),
+                );
+                checkedAt.set(id, at);
+                return pluginHealthRows(id, value);
+              } catch (error) {
+                journalCaught(error, "index.doctor.pluginCheck", null);
+                return [
+                  {
+                    name: `${plugin.pluginId}-check`,
+                    label: "Setup check",
+                    owner: id,
+                    ok: true,
+                    warn: true,
+                    detail: "the plugin's check didn't finish",
+                  },
+                ];
+              }
+            }),
+          );
+          const rows: DoctorCheck[] = own.flat();
+          if (monitoring) {
+            const status = telemetry.status();
+            rows.push(
+              ...telemetryRows(`exporter:${monitoring.definition.name}`, {
+                enabled: (await readTelemetrySettings(store)).enabled,
+                error: status.error,
+                signals: [status.metrics, status.logs, status.traces],
+              }),
+            );
+          }
+          if (exporter) {
+            let enabled = false;
+            try {
+              enabled = readCostSettings(paths.home, workspaceId).enabled;
+            } catch (error) {
+              journalCaught(error, "index.doctor.costSettings", null);
+            }
+            const last = await store.run((q) => lastScheduledCostExportSteps(q, workspaceId));
+            rows.push(
+              ...costExportRows(`exporter:${exporter.definition.name}`, {
+                enabled,
+                last: last ?? null,
+              }),
+            );
+          }
+          try {
+            rows.push(
+              ...(await agentAccountChecks({
+                store,
+                secretsDir: paths.secretsDir,
+                workspaceId,
+                now: Date.now(),
+                agents: running
+                  .filter((plugin) => plugin.kind === "agent-provider")
+                  .map((plugin) => {
+                    const provider =
+                      installedAgents().find(
+                        (agent) => agent.definition.name === plugin.pluginId,
+                      ) ?? null;
+                    return {
+                      id: plugin.pluginId,
+                      label: provider?.label ?? plugin.label,
+                      provider,
+                    };
+                  }),
+              })),
+            );
+          } catch (error) {
+            journalCaught(error, "index.doctor.agentAccounts", null);
+          }
+          return rows;
+        };
+        const workspaceId = scope?.workspaceId ?? null;
+        const fresh = scope?.fresh === true;
+        const checkedAt = new Map<string, number>();
+        let sourceChecks: DoctorCheck[] = [];
         try {
-          sourceChecks = (await issueSources.health(scope?.workspaceId ?? null)).map((row) => ({
+          const { value, at } = await doctorCache.read(`sources:${workspaceId}`, fresh, () =>
+            issueSources.health(workspaceId),
+          );
+          checkedAt.set("issue-provider", at);
+          sourceChecks = value.map((row) => ({
             name: row.label,
+            owner: `issue-provider:${row.source}`,
             ok: row.ok,
             detail: row.detail ?? (row.ok ? "ok" : "needs attention"),
+            ...(row.level === "warn" ? { warn: true } : row.level === "note" ? { note: true } : {}),
             ...(row.fix === null ? {} : { fix: row.fix }),
           }));
         } catch (error) {
           journalCaught(error, "index.doctor.issueSources", null);
         }
-        const pluginChecks = installedPluginChecks(installedPlugins);
+        const stored = await store.run((q) => vmProviderChecksSteps(q));
+        for (const [id, at] of checkStoredAt(stored)) checkedAt.set(id, at);
+        const storedRows = storedPluginCheckRows(stored);
+        const storedNames = new Set(stored.map(({ name }) => name));
+        const plugins = runningPlugins(installedPlugins.starts);
+        const off = new Set(
+          workspaceId === null
+            ? []
+            : (await store.run((q) => workspacePluginSwitchesSteps(q, workspaceId))).off,
+        );
         const movedChecks = movedPluginChecks(await pluginPackages.moved(scope?.workspaceId));
         const failedKeys = await store.run((q) =>
           failedWorkspaceKeysSteps(q, scope?.workspaceId ?? undefined),
@@ -2020,34 +2131,59 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ...movedChecks,
           ...pluginsOffChecks(installedPlugins, await pluginPackages.list()),
         ];
-        const codeHostHealth = (chosen: readonly string[]) =>
-          codeHostChecks(codeHost && { plugin: codeHost, context: hostContext }, {
-            workspaceId: scope?.workspaceId ?? null,
-            repositories: chosen,
-          });
+        const codeHostHealth = async (chosen: readonly string[]) => {
+          const { value, at } = await doctorCache.read(
+            `code-host:${workspaceId}:${chosen.join(",")}`,
+            fresh,
+            () =>
+              codeHostChecks(codeHost && { plugin: codeHost, context: hostContext }, {
+                workspaceId,
+                repositories: chosen,
+              }),
+          );
+          checkedAt.set("code-host", at);
+          return value;
+        };
+        const ownChecks = await doctorPluginRows(workspaceId, fresh, plugins, off, checkedAt);
+        const codeHostEvents = (installedPlugins.extensions ?? []).flatMap((plugin) =>
+          plugin.definition.kind === "event-source" && "codeHostEvent" in plugin
+            ? [`event-source:${plugin.definition.name}`]
+            : [],
+        );
+        const grouped = (rows: readonly DoctorCheck[]) =>
+          groupPluginChecks({ rows: [...rows, ...ownChecks], plugins, off, checkedAt });
         return realProbe(envSource, store, repositoryReader, codeHostHealth).then(
-          async (probe) => [
-            ...withSourceChecks(
-              [
-                ...doctorChecks(probe, {
-                  deployLagUnavailable: await deployLagUnavailable(deployLag),
-                }),
-                ...keyChecks,
-                ...pluginChecks,
-              ],
-              sourceChecks,
+          async (probe) =>
+            grouped(
+              withSourceChecks(
+                [
+                  // Why: A provider's own key check says more than a key file that is there.
+                  ...doctorChecks(probe, {
+                    deployLagUnavailable: await deployLagUnavailable(deployLag),
+                  }).filter((row) => !(row.ok && storedNames.has(row.name))),
+                  ...keyChecks,
+                  ...storedRows,
+                  ...codeHostEvents.flatMap((owner) =>
+                    codeHostEventRows(owner, {
+                      codeHost: probe.facts.codeHost !== null,
+                      delivery: probe.facts.githubDelivery ?? null,
+                    }),
+                  ),
+                ],
+                sourceChecks,
+              ),
             ),
-          ],
-          (error: unknown) => [
-            {
-              name: "doctor",
-              ok: false,
-              detail: error instanceof Error ? error.message : String(error),
-            },
-            ...keyChecks,
-            ...pluginChecks,
-            ...sourceChecks,
-          ],
+          (error: unknown) =>
+            grouped([
+              {
+                name: "doctor",
+                ok: false,
+                detail: error instanceof Error ? error.message : String(error),
+              },
+              ...keyChecks,
+              ...storedRows,
+              ...sourceChecks,
+            ]),
         );
       },
       vmPluginCatalogue: () => {
@@ -2134,6 +2270,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 : Promise.resolve(
                     Response.json({ error: "Runner control is starting." }, { status: 503 }),
                   ),
+            runnerApi: (request: Request, timeout: (seconds: number) => void) =>
+              runnerHttp
+                ? runnerHttp.api(request, timeout)
+                : Promise.resolve(new Response(null, { status: 503 })),
             runnerControl: async (
               request: Request,
               principal: WorkspacePrincipal,
@@ -2145,7 +2285,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 : Response.json({ error: "Runner control is starting." }, { status: 503 })),
           }),
       port: env.port,
-      linearWebhookSecret: async () => (await linearSource?.webhookSecrets())?.[0] ?? null,
+      linearWebhookReady: async () => (await linearSource?.webhookReady?.()) ?? false,
       ...webhookReceivers,
       db: store,
       store,
@@ -2260,6 +2400,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               }
             : {}),
           checks: new Map([...extensions.checks, ...(options?.pluginChecks ?? [])]),
+          saved: () => doctorCache.forget(),
         },
         readRunValues: async (identifier, workspaceId) =>
           (await orchestrator?.readRunValues(identifier, workspaceId)) ?? null,
@@ -2698,10 +2839,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       created.jobs.register(ALERTS_EXPORT_JOB, async () => {
         const workspaceId = await readAlertExportWorkspaceId(store);
-        await exportAlerts(store, telemetry, Date.now(), {
-          workspaceId,
-          agents: readInstallationAgents(paths.home).profiles,
-        });
+        await exportAlerts(store, telemetry, Date.now(), { workspaceId });
       });
       await enqueueJobOnce(store, {
         queue: ALERTS_EXPORT_JOB,
@@ -2929,11 +3067,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       if (publicPair !== undefined)
         await server.reloadTls(publicPair).catch((error: unknown) => failures.push(error));
       const runnerPair =
-        pairs.runnerTls !== undefined && runnerConfig !== null ? pairs.runnerTls : undefined;
+        pairs.runnerTls !== undefined && enrollmentTls !== undefined ? pairs.runnerTls : undefined;
       if (runnerPair !== undefined) {
         try {
           await runnerReady;
-          if (runnerHttp === undefined) throw new Error("Runner listener is unavailable.");
+          if (runnerHttp === undefined) throw new Error("Runner control is unavailable.");
           await runnerHttp.reloadTls(runnerPair);
         } catch (error) {
           failures.push(error);
@@ -3328,7 +3466,6 @@ if (import.meta.main || compiled()) {
   );
   const starting = startPaws(process.env, {
     refreshRepositories: true,
-    linearPlugin: true,
     restart: canStartAgain() ? () => shutdown(0, true) : undefined,
   });
   const { shutdown, stopping } = createShutdown({

@@ -1,25 +1,20 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import {
   chmodSync,
-  chownSync,
   existsSync,
-  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withTarModes, type RunnerSkill } from "../runner-protocol";
-import { shareRunnerAgentState } from "./accounts";
 import { createRunnerSkillInstaller } from "./skills";
 
 const roots: string[] = [];
@@ -31,15 +26,6 @@ const owner = { uid: process.getuid!(), gid: process.getgid!() };
 const homeA = "agent-a";
 const homeB = "agent-b";
 const mode = (path: string) => statSync(path).mode & 0o7777;
-const keepsSetgid = (() => {
-  const probe = mkdtempSync(join(tmpdir(), "paws-setgid-"));
-  try {
-    chmodSync(probe, 0o2700);
-    return mode(probe) === 0o2700;
-  } finally {
-    rmSync(probe, { recursive: true, force: true });
-  }
-})();
 
 async function bundle(
   name: string,
@@ -180,23 +166,6 @@ describe("runner skill installer", () => {
     expect(installer.installed()).toEqual([]);
   });
 
-  test.skipIf(!keepsSetgid)(
-    "an old 02700 .grok is made group-writable when the home is prepared, and skills apply",
-    async () => {
-      const { installer, served, home, errors } = setup([homeA]);
-      const grok = join(home(homeA), ".grok");
-      mkdirSync(grok);
-      chmodSync(grok, 0o2700);
-      shareRunnerAgentState(home(homeA), { runnerUid: owner.uid, agentGid: owner.gid });
-      expect(mode(grok)).toBe(0o2770);
-      const { skill, bytes } = await bundle("impeccable", "2.4.1", "v1", ["grok"]);
-      served.set("impeccable@2.4.1", bytes);
-      await installer.sync([skill]);
-      expect(errors).toEqual([]);
-      expect(existsSync(join(grok, "skills/impeccable/SKILL.md"))).toBe(true);
-    },
-  );
-
   test("drops an agent folder when the skill no longer applies to that agent", async () => {
     const { installer, served, home, skills } = setup([homeA]);
     const all = await bundle("impeccable", "2.4.1", "v1", ["claude", "codex", "grok"]);
@@ -328,7 +297,7 @@ describe("runner skill installer", () => {
     expect(errors).toEqual(["Skill escape has a file outside its folder."]);
   });
 
-  test("keeps a script executable and every file group-readable, in bundles and the agent home", async () => {
+  test("keeps a script executable and every file private, in bundles and the agent home", async () => {
     const { installer, served, home, skills, state } = setup([homeA]);
     const { skill, bytes } = await bundle(
       "impeccable",
@@ -343,15 +312,15 @@ describe("runner skill installer", () => {
       join(state, "bundles", entry),
     );
     expect(unpacked).toHaveLength(1);
-    expect(mode(unpacked[0]!)).toBe(0o750);
-    expect(mode(join(unpacked[0]!, "scripts"))).toBe(0o750);
+    expect(mode(unpacked[0]!)).toBe(0o700);
+    expect(mode(join(unpacked[0]!, "scripts"))).toBe(0o700);
     for (const dir of [
       ...unpacked,
       join(home(homeA), ".grok/skills/impeccable"),
       join(skills(home(homeA)), ".claude/skills/impeccable"),
     ]) {
-      expect(mode(join(dir, "scripts/run.sh"))).toBe(0o750);
-      expect(mode(join(dir, "SKILL.md"))).toBe(0o640);
+      expect(mode(join(dir, "scripts/run.sh"))).toBe(0o700);
+      expect(mode(join(dir, "SKILL.md"))).toBe(0o600);
     }
   });
 
@@ -370,8 +339,8 @@ describe("runner skill installer", () => {
     served.set("impeccable@2.4.1", bytes);
     await installer.sync([skill]);
     const dir = join(home(homeA), ".grok/skills/impeccable");
-    expect(mode(join(dir, "scripts/run.sh"))).toBe(0o750);
-    expect(mode(join(dir, "SKILL.md"))).toBe(0o640);
+    expect(mode(join(dir, "scripts/run.sh"))).toBe(0o700);
+    expect(mode(join(dir, "SKILL.md"))).toBe(0o600);
   });
 
   test("an install that lost a script's executable bit is fixed on the next sync", async () => {
@@ -404,75 +373,6 @@ describe("runner skill installer", () => {
       }),
     );
     await open().sync([skill]);
-    expect(mode(join(installed, "scripts/run.sh"))).toBe(0o750);
-  });
-  test.skipIf(owner.uid !== 0)("a member of the home's group lists the Codex skills", async () => {
-    const as = { uid: 65534, gid: 65534, encoding: "utf8" } as const;
-    if (spawnSync("true", [], as).error) return;
-    const previous = process.env.TMPDIR;
-    roots.push((process.env.TMPDIR = mkdtempSync("/tmp/paws-skills-user-")));
-    const { installer, served, home, skills } = setup([homeA]);
-    for (const dir of [process.env.TMPDIR, join(home(homeA), ".."), join(home(homeA), "../..")])
-      chmodSync(dir, 0o711);
-    process.env.TMPDIR = previous;
-    chownSync(home(homeA), -1, 65534);
-    chmodSync(home(homeA), 0o750);
-    const { skill, bytes } = await bundle("impeccable", "2.4.1", "v1");
-    served.set("impeccable@2.4.1", bytes);
-    const umask = process.umask(0o077);
-    await installer.sync([skill]).finally(() => process.umask(umask));
-    const codex = join(skills(home(homeA)), ".codex/skills");
-    expect(spawnSync("ls", [codex], as).stdout.trim()).toBe("impeccable");
-    expect(spawnSync("cat", [join(codex, "impeccable/SKILL.md")], as).stdout).toContain("v1");
-  });
-
-  test("repairs every account home at startup without leaving it", async () => {
-    const { installer, open, served, home, skills, state, errors } = setup([homeA]);
-    const { skill, bytes } = await bundle("impeccable", "2.4.1", "v1");
-    served.set("impeccable@2.4.1", bytes);
-    const umask = process.umask(0o077);
-    await installer.sync([skill]).finally(() => process.umask(umask));
-    const set = skills(home(homeA));
-    const entries = ["", ...readdirSync(set, { recursive: true }).map(String)];
-    expect(entries.filter((entry) => (mode(join(set, entry)) & 0o060) !== 0o040)).toEqual([]);
-    const [accounts, outside] = [join(home(homeA), ".paws-accounts"), join(state, "../outside")];
-    const bound = join(accounts, "b1/.paws-skills/versions/x");
-    const execution = join(accounts, ".opencode-leftover/.paws-skills/versions/x");
-    for (const dir of [bound, outside, execution]) {
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "f"), "");
-    }
-    linkSync(join(outside, "f"), join(set, "linked"));
-    symlinkSync(outside, join(accounts, "b2"));
-    writeFileSync(join(set, "stale"), "");
-    const file = join(set, ".codex/skills/impeccable/SKILL.md");
-    const cases = [
-      [join(set, "../.."), 0o2770, keepsSetgid ? 0o2770 : 0o770],
-      [set, 0o700, 0o750],
-      [join(set, "stale"), 0, 0o640],
-      [join(set, ".claude"), 0o2755, 0o750],
-      [file, 0o600, 0o640],
-      [bound, 0o700, 0o750],
-      [execution, 0o700, 0o700],
-      [outside, 0o700, 0o700],
-      [join(outside, "f"), 0o600, 0o600],
-    ] as const;
-    for (const [path, before] of cases) chmodSync(path, before);
-    rmSync(join(state, "state.json"));
-    const original = fs.chmodSync;
-    const chmod = spyOn(fs, "chmodSync").mockImplementation((path, wanted) => {
-      if (Number(wanted) & 0o2000) throw Object.assign(new Error("refused"), { code: "EPERM" });
-      original(path, wanted);
-    });
-    open();
-    chmod.mockRestore();
-    expect(errors).toEqual([]);
-    expect(cases.map(([path]) => mode(path))).toEqual(cases.map(([, , after]) => after));
-    const group = process.getgroups!().find((gid) => gid !== owner.gid);
-    if (group === undefined) return;
-    chownSync(home(homeA), -1, group);
-    rmSync(set, { recursive: true });
-    installer.prepareHome(home(homeA));
-    expect([statSync(file).gid, statSync(join(set, "..")).gid]).toEqual([group, group]);
+    expect(mode(join(installed, "scripts/run.sh"))).toBe(0o700);
   });
 });

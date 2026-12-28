@@ -190,10 +190,11 @@ inspect() {
   [ -z "$(ls -A "$root/var/lib/cloud/instances" 2>/dev/null)" ] || fail "cloud-init instances are left"
   [ ! -e "$root/etc/netplan/50-cloud-init.yaml" ] || fail "the build's network config is left"
   [ ! -e "$root/etc/paws-runner/config.json" ] || fail "a runner enrollment is left"
+  [ ! -e "$root/etc/paws-runner/agents.sha256" ] || fail "the agent list of another VM is left"
   [ -f "$root/etc/paws-runner/issue-vm" ] || fail "the issue VM marker is missing"
   [ -z "$(ls -A "$root/var/lib/paws-runner" 2>/dev/null)" ] || fail "runner state is left in /var/lib/paws-runner"
   [ -z "$(find "$root/root" "$root/home" -name authorized_keys 2>/dev/null)" ] || fail "an authorized_keys file is left"
-  [ -z "$(find "$root/var/lib/docker" "$root/var/lib/paws-agent-docker" "$root/var/lib/paws-runner-docker" -name engine-id 2>/dev/null)" ] || fail "a Docker engine id is left"
+  [ -z "$(find "$root/var/lib/docker" "$root/var/lib/paws-runner-docker" -name engine-id 2>/dev/null)" ] || fail "a Docker engine id is left"
   local release=$root/opt/paws-runner/releases/$PAWS_RUNNER_VERSION/bin/paws-runner
   if [ ! -f "$release" ] || [ -L "$release" ] || [ ! -x "$release" ]; then
     fail "paws-runner $PAWS_RUNNER_VERSION is missing"
@@ -336,9 +337,9 @@ ls /etc/ssh/ssh_host_ed25519_key.pub >/dev/null
 [ -z "$(sudo ls -A /var/lib/paws-runner)" ]
 homes=/var/lib/paws-agent/.paws-accounts
 sudo findmnt -rn --mountpoint "$homes" --types tmpfs >/dev/null
-[ "$(sudo stat -c %u:%g:%a -- "$homes")" = "$(id -u paws-runner):$(id -g paws-agent):770" ]
+[ "$(sudo stat -c %u:%g:%a -- "$homes")" = "$(id -u paws-runner):$(id -g paws-runner):700" ]
 docker run --rm busybox true
-sudo runuser -u paws-agent -- docker --host unix:///run/paws-agent-docker/docker.sock info >/dev/null
+sudo runuser -u paws-runner -- docker --host unix:///run/paws-agent-docker/docker.sock info >/dev/null
 kind create cluster --name paws-check --wait 180s
 docker exec paws-check-control-plane kubectl get nodes
 kind delete cluster --name paws-check

@@ -1,7 +1,7 @@
 import { requireAgentId } from "./agent-id";
 import { updateSettingSteps } from "./settings";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
-import { agentAuthFailureSteps } from "./agent-auth";
+import { agentAuthProblemSteps } from "./agent-auth";
 import { isWorkspaceKeySteps, recordWorkspaceKeyFailureSteps } from "./workspace-key-health";
 import { and, count, eq, gt, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
@@ -290,7 +290,6 @@ export function* bindingAccountHealthSteps(
   q: Q,
   source: string | Omit<Binding, "live" | "id" | "quotaScope">,
   model?: string | null,
-  now = Date.now(),
 ) {
   const binding =
     typeof source === "string"
@@ -298,26 +297,28 @@ export function* bindingAccountHealthSteps(
       : { ...source, id: "", quotaScope: "account" as const };
   if (!binding) return [];
   const found: AccountHealth[] = [];
-  const failure = yield* agentAuthFailureSteps(q, binding.accountId, now);
-  if (failure)
+  const problem = yield* agentAuthProblemSteps(q, binding.accountId);
+  if (problem) {
+    const refused = problem.kind === "failure";
     found.push({
-      kind: "auth",
+      kind: refused ? "auth" : "provider",
       scope: "account",
       scopeId: binding.accountId,
       model: "",
       workspaceId: binding.workspaceId,
       agent: binding.agent,
-      state: "auth_required",
+      state: refused ? "auth_required" : "restricted",
       source: "login_check",
       sourceId: "control-plane-refresh",
       bindingId: binding.id,
       runnerId: binding.runnerId,
-      observedAt: failure.updatedAt,
-      updatedAt: failure.updatedAt,
+      observedAt: problem.updatedAt,
+      updatedAt: problem.updatedAt,
       resetsAt: null,
-      nextCheckAt: policy(q, binding)?.renewable ? (failure.retryAt ?? null) : null,
-      failures: failure.failures,
+      nextCheckAt: policy(q, binding)?.renewable ? problem.nextTryAt : null,
+      failures: problem.failures,
     });
+  }
   for (const kind of ["provider", "auth", "runner", "model", "quota"] as const) {
     if ((kind === "auth" || kind === "runner") && !binding.id) continue;
     if (kind === "model" && !model) continue;
@@ -471,4 +472,37 @@ export function* unsupportedModelsSteps(q: Q, workspaceId: string) {
       .from(h)
       .where(and(eq(h.workspaceId, workspaceId), eq(h.state, "unsupported_model"))),
   );
+}
+
+/* Why: Prerequisites names each account whose quota ran out or runs low, and each agent a runner
+ * could not run, from what Paws already saw. It asks no agent.
+ */
+export function* agentAccountProblemsSteps(q: Q, workspaceId: string, now: number) {
+  const { agentAccountHealth: h, agentAccountBinding: b } = q.t;
+  const quota = yield* q.all(
+    q.orm
+      .select({ accountId: b.accountId, state: h.state, resetsAt: h.resetsAt })
+      .from(h)
+      .innerJoin(b, eq(b.id, h.bindingId))
+      .where(
+        and(
+          eq(h.workspaceId, workspaceId),
+          eq(h.kind, "quota"),
+          inArray(h.state, ["exhausted", "low"]),
+          isNull(b.removedAt),
+          or(isNull(h.nextCheckAt), gt(h.nextCheckAt, now)),
+        ),
+      ),
+  );
+  const runners = yield* q.all(
+    q.orm
+      .select({ agent: h.agent, failures: count() })
+      .from(h)
+      .where(and(eq(h.workspaceId, workspaceId), eq(h.kind, "runner"), eq(h.state, "runner_fault")))
+      .groupBy(h.agent),
+  );
+  return {
+    quota: quota as { accountId: string; state: "exhausted" | "low"; resetsAt: number | null }[],
+    runnerFaults: new Map(runners.map(({ agent, failures }) => [agent, Number(failures)])),
+  };
 }

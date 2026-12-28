@@ -10,16 +10,12 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  CircleHelp,
-  Code2,
   CopyPlus,
   Copy,
   Plus,
-  FileText,
   Folder,
   FolderOpen,
   ListFilter,
-  ListTree,
   PanelRightOpen,
   PanelRightClose,
   Pause,
@@ -55,12 +51,10 @@ import type { createNewWork, ProposedWork } from "./new-work";
 import { journalCaught } from "../journal";
 import type { issueStatusText } from "./render";
 
-const modeNames = { code: "Code", artifact: "File", plan: "Plan", answer: "Answer" } as const;
 type Work = {
   key: string;
   title: string;
   state: ItemState | "draft" | "paused";
-  mode: (typeof modeNames)[keyof typeof modeNames];
   agent: string;
   owner?: string | null;
   mine: boolean;
@@ -138,7 +132,6 @@ function workRows({ list, merge, newWork, viewer, local, describe }: Props): Wor
       mine: viewer !== null && row.ownerId === viewer,
       project: row.project?.name,
       agent: row.agent ? pastAgentName(row.agent) : "Unassigned",
-      mode: modeNames[row.mode ?? "code"],
       repo: row.repository ?? waits.get(row.id)?.repository ?? list.project.repo,
       elapsed,
       age: duration(elapsed),
@@ -154,7 +147,6 @@ function workRows({ list, merge, newWork, viewer, local, describe }: Props): Wor
     title: proposal.title,
     proposal,
     state: "draft",
-    mode: modeNames[proposal.mode as keyof typeof modeNames] ?? "Code",
     agent: "Unassigned",
     owner: proposal.proposedByName ?? undefined,
     mine: viewer !== null && proposal.proposedBy === viewer,
@@ -319,19 +311,13 @@ const glyph = (w: Work) =>
   w.state === "paused" ? "stopped" : w.state === "draft" ? "queued" : w.state;
 const ownerLabel = (w: Work) => w.owner || "Unassigned";
 const agent = (w: Work) => w.agent;
-const modeIcons = {
-  Code: Code2,
-  File: FileText,
-  Plan: ListTree,
-  Answer: CircleHelp,
-};
+const groups = ["Status", "Repository", "None"];
 const defaults = {
   query: "",
   status: "",
   repo: "",
   project: "",
   agent: "",
-  mode: "",
   mine: false,
   group: "Status",
   sort: "Recently updated",
@@ -366,8 +352,7 @@ function initialFilters({ search, savedOwner, list }: Props) {
     agent: parsed.agent,
     status: parsed.state === "ci" ? "Waiting for CI" : (params.get("status") ?? ""),
     repo: params.get("repo") ?? "",
-    mode: params.get("mode") ?? "",
-    group: params.get("group") ?? defaults.group,
+    group: groups.find((group) => group === params.get("group")) ?? defaults.group,
     sort: params.get("sort") ?? defaults.sort,
   };
 }
@@ -401,8 +386,6 @@ function Preview({
   archived: boolean;
   close?: () => void;
 } & PreviewActions) {
-  const mode = w.mode;
-  const Mode = modeIcons[mode];
   const controls: Partial<Record<Work["state"], [string, typeof Play]>> = {
     draft: ["Start work", Play],
     paused: w.canControl ? ["Resume", Play] : undefined,
@@ -481,7 +464,6 @@ function Preview({
           [BookMarked, "Repository", w.repo],
           [Folder, "Project", w.project || "No project"],
           [UserRound, "Owner", ownerLabel(w)],
-          [Mode, "Mode", mode],
           [Bot, "Agent", agent(w)],
           [Server, "Runner", w.runner],
         ].map(([icon, label, value]) => {
@@ -555,7 +537,7 @@ export function IssueBrowser(props: Props) {
     });
     const params = new URLSearchParams(search);
     if (next.tab === "Saved") params.set("state", "saved");
-    for (const k of ["repo", "mode", "status", "group", "sort"] as const) {
+    for (const k of ["repo", "status", "group", "sort"] as const) {
       if (next[k] === defaults[k]) params.delete(k);
       else params.set(k, next[k]);
     }
@@ -584,14 +566,12 @@ export function IssueBrowser(props: Props) {
       (!f.repo || f.repo === w.repo) &&
       (!f.project || f.project === (w.project || "No project")) &&
       (!f.agent || f.agent === agent(w)) &&
-      (!f.mode || f.mode === w.mode) &&
       (!f.mine || w.mine) &&
       [
         w.title,
         w.key,
         w.detail,
         w.repo,
-        w.mode,
         w.project,
         agent(w),
         ownerLabel(w),
@@ -629,11 +609,9 @@ export function IssueBrowser(props: Props) {
   const keyOf = (w: Work) =>
     f.group === "Repository"
       ? w.repo
-      : f.group === "Mode"
-        ? w.mode
-        : f.group === "None"
-          ? "All issues"
-          : categories[category(w)]!;
+      : f.group === "None"
+        ? "All issues"
+        : categories[category(w)]!;
   const titles = f.group === "Status" ? categories : [...new Set(filtered.map(keyOf))].sort();
   const sections = titles
     .map((name) => ({ name, items: filtered.filter((w) => keyOf(w) === name) }))
@@ -646,14 +624,12 @@ export function IssueBrowser(props: Props) {
   const opts = {
     status: [...work.map(status), ...(f.status ? [f.status] : [])],
     repo: work.map((w) => w.repo),
-    mode: work.map((w) => w.mode),
     project: work.map((w) => w.project || "No project"),
     agent: [...work.map(agent), ...(f.agent ? [f.agent] : [])],
   };
   const labels = {
     status: "Status",
     repo: "Repository",
-    mode: "Mode",
     project: "Project",
     agent: "Agent",
   };
@@ -747,13 +723,11 @@ export function IssueBrowser(props: Props) {
   }
   function duplicate(w: Work) {
     showSheet(false);
-    const mode = Object.entries(modeNames).find(([, value]) => value === w.mode)?.[0] ?? "code";
     newWork.reuse({
       title: w.title,
       brief: w.brief ?? "",
       acceptanceCriteria: w.criteria ?? "",
       repository: w.repo,
-      mode,
     });
   }
   function reset() {
@@ -932,7 +906,6 @@ export function IssueBrowser(props: Props) {
                         agent: "",
                         repo: "",
                         project: "",
-                        mode: "",
                       })
                     }
                   >
@@ -963,7 +936,7 @@ export function IssueBrowser(props: Props) {
                       fold([]);
                     }}
                   >
-                    {["Status", "Repository", "Mode", "None"].map((k) => (
+                    {groups.map((k) => (
                       <option key={k}>{k}</option>
                     ))}
                   </select>
@@ -1032,7 +1005,6 @@ export function IssueBrowser(props: Props) {
               <span>ID</span>
               <span>Issue</span>
               <span className="il-repo">Repository</span>
-              <span className="il-mode">Mode</span>
               <span className="il-agent">Agent</span>
               <span className="il-status">Status</span>
               <span className="il-age">Age</span>
@@ -1074,7 +1046,6 @@ export function IssueBrowser(props: Props) {
               )}
               {!folded.includes(name) &&
                 items.map((w) => {
-                  const Mode = modeIcons[w.mode];
                   const chosen = ((preview && !small) || sheet) && current?.key === w.key;
                   return (
                     <div
@@ -1099,10 +1070,6 @@ export function IssueBrowser(props: Props) {
                         </span>
                         <span className="il-repo" title={w.repo}>
                           {w.repo.split("/").at(-1)}
-                        </span>
-                        <span className="line il-mode">
-                          <Mode />
-                          {w.mode}
                         </span>
                         <span className="il-agent">{agent(w)}</span>
                         <span className="il-status">

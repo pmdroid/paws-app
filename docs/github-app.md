@@ -12,7 +12,7 @@ Create a GitHub App under **Settings > Developer settings > GitHub Apps**. Regis
 - `https://YOUR-PAWS-HOST/auth/github-attribution/callback` for the credit link.
 - `https://YOUR-PAWS-HOST/auth/github/callback` for sign-in.
 
-Grant repository **Contents**, **Pull requests**, **Checks**, **Issues**, **Workflows** and **Actions** permissions with **Read and write** access, and **Commit statuses** and **Merge queues** with **Read-only** access. GitHub grants **Metadata** read access automatically. Each agent turn on a runner gets a read-only token for the task's repository, with Contents, Metadata, Actions, Checks, Commit statuses, Pull requests and Issues read, so the agent reads CI with `gh run view --log-failed`; see [The agent's read-only GitHub token](runner-enrollment.md#the-agents-read-only-github-token). Push, pull request and merge tokens also ask for Actions read so Paws can read failed job logs; an installation without Actions gets them without it. **Actions** write lets `rerun_ci` re-run a head commit's failed jobs once, with a token that holds Actions write and Metadata read. The same token cancels an item's older `paws-ci/` candidate run that is still queued or running when Paws pushes a newer candidate for that item; without Actions write the older run keeps going unless the CI workflow cancels it itself, for example with a concurrency group per branch. With only **Read-only** Actions, `rerun_ci` answers that the App lacks Actions write permission, so the agent asks a person instead. Grant **Workflows** only after the release key is set up as described in [Security considerations](security-considerations.md).
+Grant repository **Contents**, **Pull requests**, **Checks**, **Issues**, **Workflows** and **Actions** permissions with **Read and write** access, and **Commit statuses** and **Merge queues** with **Read-only** access. GitHub grants **Metadata** read access automatically. During a turn the agent can read the task's repository through Paws with `gh`, such as failed CI logs with `gh run view --log-failed`. Paws uses only read permissions for this: Contents, Metadata, Actions, Checks, Commit statuses, Pull requests and Issues. See [What the agent can read on GitHub](runner-enrollment.md#what-the-agent-can-read-on-github). Push, pull request and merge tokens also ask for Actions read so Paws can read failed job logs; an installation without Actions gets them without it. **Actions** write lets `rerun_ci` re-run a head commit's failed jobs once, with a token that holds Actions write and Metadata read. The same token cancels an item's older `paws-ci/` candidate run that is still queued or running when Paws pushes a newer candidate for that item; without Actions write the older run keeps going unless the CI workflow cancels it itself, for example with a concurrency group per branch. With only **Read-only** Actions, `rerun_ci` answers that the App lacks Actions write permission, so the agent asks a person instead. Grant **Workflows** only after the release key is set up as described in [Security considerations](security-considerations.md).
 
 Under **Webhook**, check **Active** and set the URL to your HTTPS origin followed by `/webhooks/github`. Choose a webhook secret and keep it for the Paws setup form. Subscribe to **Check runs**, **Check suites**, **Statuses**, **Pull requests**, **Pull request reviews**, **Pull request review comments**, **Issue comments**, **Merge groups**, **Pushes**, **Releases**, **Installations** and **Installation repositories**. For [GitHub Issues](setup-without-an-issue-source.md#start-work-from-github-issues), add **Issues**.
 
@@ -41,7 +41,7 @@ Paws keeps App credentials and temporary authorization tokens on the server. Int
 
 ## Check the setup
 
-Workspace › Integrations shows the prerequisite checks under Prerequisites. These are the GitHub checks:
+Workspace › Integrations shows the prerequisite checks under Prerequisites. These are the GitHub checks, in the GitHub plugin's section. Without the GitHub plugin they don't show, and a chosen repository fails `code-host` instead:
 
 | Check                     | Passes when                                                                 |
 | ------------------------- | --------------------------------------------------------------------------- |
@@ -51,6 +51,7 @@ Workspace › Integrations shows the prerequisite checks under Prerequisites. Th
 | `github-rate`             | The installation has at least 100 core REST calls left.                     |
 | `github-app-events`       | The App subscribes to every webhook event Paws acts on, including comments. |
 | `github-webhook`          | A signed GitHub webhook delivery has arrived. Shown once one is expected.   |
+| `deploy-lag`              | A note when Paws can't compare the running version with `main`.             |
 
 Each failing check prints one fix.
 

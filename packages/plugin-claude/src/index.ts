@@ -1,33 +1,27 @@
-import type { AgentProvider } from "../../../src/plugins/api";
+import { lockedVersion, type AgentProvider } from "../../../src/plugins/api";
 import { createClaudeProvider } from "./plugin";
 import { version } from "../package.json";
-import pins from "./pins.json";
+import lockfile from "./agent.lock" with { type: "text" };
 
-const pinned = (name: string) => pins.packages.find((pin) => pin.name === name)!;
-const review = (platform: string) => {
-  const { name, ...build } = pinned(`${pins.native}-${platform}`);
-  return {
-    ...build,
-    packages: [{ name, ...build }],
-    program: { package: name, command: "claude" },
-  };
-};
-
+const adapter = "@agentclientprotocol/claude-agent-acp";
 const program = {
-  id: "claude",
   agent: "claude",
-  version: pins.version,
-  integrity: pinned(pins.adapter).integrity,
-  nativeVersion: null,
-  packages: pins.packages,
+  version: lockedVersion(lockfile, adapter),
   program: {
-    package: pins.adapter,
+    package: adapter,
     command: "dist/index.js",
     args: [],
     limitPhrases: [],
     restoresSessions: true,
   },
-  review: { "linux-x64": review("linux-x64"), "linux-arm64": review("linux-arm64") },
+  review: {
+    package: {
+      "linux-x64": "@anthropic-ai/claude-agent-sdk-linux-x64",
+      "linux-arm64": "@anthropic-ai/claude-agent-sdk-linux-arm64",
+    },
+    command: "claude",
+  },
+  lockfile,
 } satisfies AgentProvider["program"];
 
 export default function plugin(

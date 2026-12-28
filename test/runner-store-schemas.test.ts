@@ -143,6 +143,34 @@ test("health.db: the Drizzle schema matches the bootstrap, new and upgraded", ()
   upgraded.close();
 });
 
+test("a runner that opens commands.db drops its stored question, plan and file jobs", () => {
+  const fixture = openFixture("commands.db", OLD_COMMANDS_BOOTSTRAP);
+  for (const type of ["task", "run", "review"]) {
+    fixture.run("INSERT INTO command_receipt VALUES (?,?)", [type, DAY]);
+    fixture.run("INSERT INTO pending_command (id,payload) VALUES (?,?)", [
+      type,
+      JSON.stringify({ type, id: type }),
+    ]);
+  }
+  fixture.close();
+
+  openRunnerDaemon({
+    root,
+    controlPlaneUrl: "https://paws.invalid/",
+  }).close();
+
+  const db = openDatabase(join(root, "commands.db"));
+  try {
+    const stored = drizzle(db)
+      .select({ id: commandSchema.pendingCommand.id })
+      .from(commandSchema.pendingCommand)
+      .all();
+    expect(stored.map((row) => row.id).toSorted()).toEqual(["review", "run"]);
+  } finally {
+    db.close();
+  }
+});
+
 test("a commands.db made by the old bootstrap opens, keeps its rows and prunes", async () => {
   const now = 10 * DAY;
   const old = now - 2 * DAY;
@@ -169,18 +197,11 @@ test("a commands.db made by the old bootstrap opens, keeps its rows and prunes",
   const daemon = openRunnerDaemon({
     root,
     controlPlaneUrl: "https://paws.invalid/",
-    runnerApiUrl: "https://runner.paws.invalid/",
     now: () => now,
   });
   const db = openDatabase(join(root, "commands.db"));
   try {
-    const added = definitions(db).filter((line) => !before.includes(line));
-    expect(definitions(db).filter((line) => before.includes(line))).toEqual(before);
-    expect(added).toEqual([
-      expect.stringMatching(/^CREATE TABLE agent_credential /),
-      expect.stringMatching(/^CREATE TABLE credential_return_hold /),
-      expect.stringMatching(/^CREATE TABLE superseded_return /),
-    ]);
+    expect(definitions(db)).toEqual(before);
     expect(await daemon.pruneRetired()).toBe(5);
     const q = drizzle(db);
     expect(q.select().from(commandSchema.commandReceipt).all()).toEqual([

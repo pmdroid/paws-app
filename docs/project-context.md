@@ -1,6 +1,6 @@
 # Project context
 
-Each agent session on a Linear issue receives the issue's Linear project overview and the shared notebooks in its brief ([what a session receives](#what-a-session-receives)). Agents on code tasks can edit those notebooks ([what agents may save](#what-agents-may-save)). Paws never writes any of this back to Linear.
+Each agent session on a Linear issue receives the issue's Linear project overview and the shared notebooks in its brief ([what a session receives](#what-a-session-receives)). Agents that do the work can edit those notebooks ([what agents may save](#what-agents-may-save)). Paws never writes any of this back to Linear.
 
 ## What a session receives
 
@@ -20,7 +20,7 @@ Paws stores no context selection for work items. A brief template that uses `{{p
 
 ## What agents may save
 
-A work turn on a code task (or a task without a mode) whose delegating person is a member of the Paws workspace gets the `notebook` tool, and its project overview ends with a note that explains the shared notebooks. Answer, plan and artifact sessions, read-only turns, reviewers and Closeout checks don't get the tool or the note. They still see the notebooks in their brief.
+A work turn whose delegating person is a member of the Paws workspace gets the `notebook` tool, and its project overview ends with a note that explains the shared notebooks. Read-only turns, reviewers and Closeout checks don't get the tool or the note. They still see the notebooks in their brief.
 
 The tool reads or edits one of two notebooks, chosen by the agent with `notebook`:
 

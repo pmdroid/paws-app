@@ -147,7 +147,7 @@ async function hostSubject(store: Db): Promise<Subject> {
           tokenHash: workspaceTokenHash(token!),
           runnerId: GUEST,
           name: `paws-vm-${id.toLowerCase()}`,
-          certificate: { fingerprint: "guest", serial: "1", pem: "pem", notBefore: 0, notAfter: 1 },
+          runnerTokenHash: "guest",
           now: 1,
         }),
       );
@@ -266,7 +266,9 @@ describePglite((connect) => {
     await awake();
     await lifecycle.sweep();
     const created = await row(db);
-    await db.transaction((q) => requestIssueVmAsleepSteps(q, { itemId: "item-1" }));
+    await db.transaction((q) =>
+      requestIssueVmAsleepSteps(q, { itemId: "item-1", now: Date.now() }),
+    );
     await lifecycle.sweep();
     expect(observed).toEqual(["slept", "asleep", "woke"]);
     expect(await row(db)).toMatchObject({
@@ -291,7 +293,7 @@ describePglite((connect) => {
       });
       const want = (awake: boolean) =>
         db.transaction(function* (q) {
-          if (!awake) return yield* requestIssueVmAsleepSteps(q, { itemId: "item-1" });
+          if (!awake) return yield* requestIssueVmAsleepSteps(q, { itemId: "item-1", now: t });
           return yield* requestIssueVmAwakeSteps(q, {
             workspaceId: "acme",
             itemId: "item-1",

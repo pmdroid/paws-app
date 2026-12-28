@@ -654,8 +654,7 @@ describe.each([
       jira.calls.filter((call) => call.method === "POST" && call.path === "/rest/api/3/issue"),
     ).toEqual([]);
     expect(jira.issues.size).toBe(1);
-    if (scenario.startsWith("split"))
-      expect(jira.issues.get("10001")?.status.name).toBe("In Progress");
+    expect(jira.issues.get("10001")?.status.name).toBe("In Progress");
   });
 
   test("an older connection with changed settings cannot silently reconnect to another site", async () => {

@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mergeLaneKey } from "../src/config";
 import { FakeClock } from "../src/core";
@@ -17,7 +18,7 @@ import {
   createFakeTracker,
   createLinearIssueProvider,
   createLinearRepositoryMethods,
-} from "../src/linear";
+} from "../packages/plugin-linear/src/linear";
 import { attachOrchestrator } from "../src/loop";
 import {
   createFakeIssueProvider,
@@ -111,6 +112,7 @@ async function chosen(
   const clock = new FakeClock(Date.now() + 1_000);
   const jobs = new JobLoop(store.db, clock);
   attachOrchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     store: store.db,
     admission: workspaceAdmission(store.db),
     jobs,
@@ -303,6 +305,7 @@ test("the project's background from the issue's source goes into the agent's bri
   const itemId = await start({ title: "Count the shelves" });
   const clock = new FakeClock(Date.now());
   const orchestrator = attachOrchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     store: store.db,
     jobs: new JobLoop(store.db, clock),
     outbox: new OutboxDispatcher(store.db, clock),

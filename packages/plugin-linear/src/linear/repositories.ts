@@ -1,10 +1,8 @@
 import {
-  isRepositoryName,
-  repositoryMentions,
   type CandidateRepository,
   type RepositoryHints,
   type RepositorySuggestion,
-} from "../../../../src/plugins/bundled-host";
+} from "../../../../src/plugins/api";
 import type { TrackerRequestOptions } from "./adapter";
 import { isNoticeComment } from "./notice-comments";
 import { LinearGraphQLError, type LinearClient } from "./graphql";
@@ -86,6 +84,14 @@ const CREATE_LABEL = `mutation RepositoryLabelCreate($input: IssueLabelCreateInp
 const ADD_LABEL = `mutation RepositoryLabelAdd($id: String!, $labelId: String!) {
   issueAddLabel(id: $id, labelId: $labelId) { success }
 }`;
+
+function isRepositoryName(name: string): boolean {
+  return /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(name);
+}
+
+function repositoryMentions(text: string): string[] {
+  return [...text.matchAll(/\[repo=([a-z0-9_.-]+\/[a-z0-9_.-]+)\]/gi)].map((match) => match[1]!);
+}
 
 function dig(value: unknown, key: string): unknown {
   return isRecord(value) ? value[key] : null;

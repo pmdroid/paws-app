@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { acquireOperationToken } from "./auth/provider";
 import { repoApiPath } from "./client";
 import { repositoryGet, type GitHubGitRepository, type RepositoryGet } from "./compare";
-import { gitEnv } from "../../../../src/plugins/bundled-host";
+import { gitEnv } from "../git";
 import { readBranchTip } from "./pull-head";
 
 type Read = GitHubGitRepository & { signal?: AbortSignal };

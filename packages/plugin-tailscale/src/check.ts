@@ -106,7 +106,7 @@ export async function checkTailnetSetup(
       found.reachesOut ? "ok" : "warn",
       found.reachesOut
         ? `A rule lets ${tag} reach other machines.`
-        : `No rule lets ${tag} reach the Paws host. Allow it on ports 8787 and 8788.`,
+        : `No rule lets ${tag} reach the Paws host. Allow it on the port of the address that runners use, 8787 by default.`,
     );
     add(
       "preview",

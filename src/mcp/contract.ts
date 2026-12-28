@@ -413,8 +413,6 @@ export const WORK_WRITE_LIMITS = {
 
 export const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]+$/;
 
-export const WORK_MODES = ["code", "answer", "artifact", "plan"] as const;
-
 const Repository = z
   .string()
   .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "Name the repository as owner/repo.")
@@ -438,7 +436,6 @@ export const AddWorkInput = z.object({
   brief: z.string().min(1).max(WORK_WRITE_LIMITS.maxBriefChars).describe("What the work is about."),
   acceptanceCriteria: z.string().max(WORK_WRITE_LIMITS.maxAcceptanceChars).optional(),
   repository: Repository.optional().describe("owner/repo of a connected repository."),
-  mode: z.enum(WORK_MODES).default("code"),
   project: z.string().max(WORK_WRITE_LIMITS.maxProjectChars).optional(),
   labels: z
     .array(z.string().min(1).max(WORK_WRITE_LIMITS.maxLabelChars))

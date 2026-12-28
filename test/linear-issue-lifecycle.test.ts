@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { createLinearIssueLifecycle, type LinearClient } from "../src/linear";
+import {
+  createLinearIssueLifecycle,
+  type LinearClient,
+} from "../packages/plugin-linear/src/linear";
 
 function fixture() {
   const issue = {

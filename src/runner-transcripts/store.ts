@@ -51,7 +51,7 @@ export function createRunnerTranscripts(options: {
   });
   function* authorizeSteps(q: Q, access: Access, generation: number) {
     const { command } = yield* work.authorizeSteps(q, { ...access, generation });
-    if (command.type !== "run" && command.type !== "review" && command.type !== "task") denied();
+    if (command.type !== "run" && command.type !== "review") denied();
     return command;
   }
   function read(runId: string, generation: number) {

@@ -1,4 +1,3 @@
-import { serverIdentity } from "./local/runner-daemon";
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -142,9 +141,7 @@ esac
   chmodSync(cli, 0o755);
   const job: RunnerJob = {
     executionId: "01J00000000000000000000009",
-    ...(input.managed
-      ? { credentials: { certificate: (await serverIdentity(join(root, "keys"))).cert } }
-      : {}),
+    ...(input.managed ? { managedSignIn: true as const } : {}),
     command: {
       type: "review",
       id: "review-cmd",
@@ -189,7 +186,6 @@ esac
     outputDirectory,
     workRoot,
     home,
-    resultsGid: process.getgid!(),
     launch: { command: "/forbidden-acp-agent", env: { PATH: `${RUNNER_BIN_DIR}:/usr/bin:/bin` } },
     ...(input.withRuntime ? { mise: { path: mise } } : {}),
     providerCli: () => cli,

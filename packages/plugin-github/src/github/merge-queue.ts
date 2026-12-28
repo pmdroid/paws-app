@@ -1,4 +1,4 @@
-import { journalCaught } from "../../../../src/plugins/bundled-host";
+import { journalCaught } from "../runtime";
 import { z } from "zod";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";

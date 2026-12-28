@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -77,6 +78,7 @@ describe("brief templates", () => {
     const { db, close } = await tempStore();
     const clock = new FakeClock(1);
     const orchestrator = new Orchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
       store: db,
       jobs: new JobLoop(db, clock),
       outbox: new OutboxDispatcher(db, clock),

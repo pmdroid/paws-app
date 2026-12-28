@@ -1,11 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
-import { getWorkItem, insertQueuedItem, listCiReruns, type Db } from "../db";
 import {
   CI_ALREADY_RERUN,
   CI_RERUN_PERMISSION_MISSING,
   rerunFailedCi,
   type GitHubClient,
-} from "../../packages/plugin-github/src/github";
+} from "../../test/github-fixture";
+import { afterEach, expect, test } from "bun:test";
+import { getWorkItem, insertQueuedItem, listCiReruns, type Db } from "../db";
 import { rerunItemCi } from "../merge";
 import { tempStore } from "../../test/pglite";
 

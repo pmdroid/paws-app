@@ -17,7 +17,7 @@ import {
   setWorkGroupParent,
   webhookItemScopeSteps,
 } from "../db";
-import { saveAndStartSplitChildrenSteps, saveFollowUpsSteps } from "../follow-ups";
+import { saveAndStartSplitChildrenSteps } from "../follow-ups";
 import { startWorkFromIssue } from "../work-start";
 import { tempStore } from "../../test/pglite";
 import { seed } from "../../test/pglite-fixtures";
@@ -247,7 +247,7 @@ test("Hoot starts work in a connected repository and refuses one the workspace h
   ).toBe(400);
 });
 
-test("steps, split parts and plugin issues that come from Hoot stay review-only", async () => {
+test("split parts and plugin issues that come from Hoot stay review-only", async () => {
   const handle = route();
   const { grant } = await link(handle);
   const started = await handle(service(HOOT_WORK_PATH, work("6".repeat(64)), grant!));
@@ -256,18 +256,19 @@ test("steps, split parts and plugin issues that come from Hoot stay review-only"
   const drafts = [
     { title: "Part", description: "Do it.", acceptanceCriteria: ["Done."], blockedBy: [] },
   ];
-  const shared = { originItemId, drafts, actor, now: Date.now() };
-  const children = await store.db.transaction(function* (q) {
-    const plan = yield* saveFollowUpsSteps(q, { ...shared, kind: "plan", key: "plan:hoot" });
-    const split = yield* saveAndStartSplitChildrenSteps(q, {
-      ...shared,
+  const split = await store.db.transaction((q) =>
+    saveAndStartSplitChildrenSteps(q, {
+      originItemId,
+      drafts,
+      actor,
+      now: Date.now(),
       splitId: "hoot",
       repository: null,
-    });
-    if (!plan.ok || !split.ok) throw new Error("The children were not saved.");
-    return [...plan.items, ...split.items].map((item) => item.id);
-  });
-  expect(children).toHaveLength(2);
+    }),
+  );
+  if (!split.ok) throw new Error("The parts were not saved.");
+  const children = split.items.map((item) => item.id);
+  expect(children).toHaveLength(1);
   for (const id of children) {
     expect(await readSetting(store.db, `person-merge:${id}`)).toBe("hoot");
     expect(await readSetting(store.db, `integration.hoot.write:${id}`)).not.toBeNull();
@@ -298,7 +299,6 @@ test("steps, split parts and plugin issues that come from Hoot stay review-only"
   });
   expect(verdicts).toEqual({
     [children[0]!]: true,
-    [children[1]!]: true,
     "hoot-filed": true,
     "person-filed": false,
   });

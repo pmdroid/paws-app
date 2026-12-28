@@ -1,9 +1,12 @@
 import { agentSignIn, createAgentProviderRegistry, type AgentProvider } from "../plugins";
 import {
+  accessCredentialExpiry,
   legacyAgent,
-  retiredAgentAccess,
+  unrenewableAccess,
   RunnerAgentCredentialFilesSchema,
+  type RunnerAgentCredentialFiles,
 } from "../runner-protocol";
+import { API_KEY_FILE } from "../credentials";
 import { guardedProvider } from "./plugin-calls";
 
 export type PluginAgents = (agent: string) => AgentProvider | undefined;
@@ -34,16 +37,32 @@ export function agentRegistry(providers: readonly AgentProvider[], plugins?: Plu
   };
 }
 
-export function runnerAccessFiles(
+const CLAUDE_STATE = ".claude/.claude.json";
+const FIXED = [API_KEY_FILE, ".claude/paws-oauth.json"];
+
+/* Security: The token that renews a sign-in stays in Paws. A runner gets only what a turn needs. An `expiresAt` of null means that the sign-in is an API key or a setup token. */
+export function runnerSignIn(
   providers: readonly AgentProvider[],
   agent: string,
   blob: string,
   storedId?: string | null,
-) {
+): { files: RunnerAgentCredentialFiles; expiresAt: number | null; renewable: boolean } {
   const files = RunnerAgentCredentialFilesSchema.parse(JSON.parse(blob));
-  const legacy = retiredAgentAccess(agent, files);
-  if (legacy) return legacy;
-  return RunnerAgentCredentialFilesSchema.parse(
+  if (files.some(({ path }) => FIXED.includes(path))) {
+    const fixed = files.filter(({ path }) => FIXED.includes(path) || path === CLAUDE_STATE);
+    return { files: fixed, expiresAt: null, renewable: false };
+  }
+  const unrenewable = unrenewableAccess(files);
+  if (unrenewable) return { ...unrenewable, renewable: false };
+  const access = RunnerAgentCredentialFilesSchema.parse(
     agentRegistry(providers).renewal(agent, storedId).runnerFiles({ files, expiresAt: 0 }),
   );
+  let expiresAt: number | null;
+  try {
+    expiresAt = accessCredentialExpiry(access);
+  } catch {
+    // Why: Access without a readable end is renewed right away.
+    expiresAt = 0;
+  }
+  return { files: access, expiresAt, renewable: true };
 }

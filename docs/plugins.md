@@ -15,9 +15,11 @@ You need to be an admin, and this Paws must have exactly one workspace.
 
 A tracker then appears under **Workspace › Integrations**, where you connect it. After an admin connects Linear, each member [links their own account](workspace-access.md#link-your-linear-account) before delegating work. GitHub Issues keeps the repositories that you switched on and needs [GitHub](github-app.md). Work uses a coding agent once a [`paws.yaml` names it](configuration.md#choose-the-agents-in-pawsyaml). If an agent has settings of its own, set them on its page under **Workspace › Plugins**. That page shows the plugin's defaults and the workspace's values. A setting that a repository can set for itself in `.agents/paws.yaml` says so, but the page doesn't show the repository's value. Work in a repository waits if that file names a plugin that isn't installed, or sets something that the plugin doesn't let a repository set. Remove the entry then. exe.dev, Boat and Hetzner get their pages under **Workspace › Plugins**. There you save the [exe.dev token](create-vm.md#give-paws-an-exedev-token) or the [Boat key](create-vm.md#boat), or [set up Hetzner](create-vm.md#hetzner-cloud-issue-vms). Work can use them from then on. A cloud VM provider from someone else works the same way: once an admin saves its key, Paws can create VMs there for work. A cost or monitoring export runs on its own after the restart. If you install more than one of a kind, the last one installed runs. Its settings stay on the **Costs** or **Telemetry** page.
 
+During a turn, the agent reads pull requests, issues and logs with `gh` through the plugin of your code host. If you use a code host whose plugin doesn't offer this, the agent works without `gh` and its instructions say so.
+
 A check verifies finished work. It runs once a repository names it in its [Closeout policy](closeout-policy.md#use-a-check-from-a-plugin). For now, Paws can't install a check that runs commands, reads CI results or starts a reviewer. The Plugins page says so when you select **Check package**.
 
-Claude, Codex and OpenCode only come from our own packages, `@pmdroid/paws-plugin-claude`, `-codex` and `-opencode`. The package gives Paws the agent's sign-in, models and usage. The program itself comes with the runner: runners start the version that their own package installed. When Paws names agents under **Needs its own package**, one button installs the packages of all the agents you have accounts for. Another plugin can still choose a similar label, so check the package name before you install it.
+Claude, Codex and OpenCode only come from our own packages, `@pmdroid/paws-plugin-claude`, `-codex` and `-opencode`. The package gives Paws the agent's sign-in, models and usage, and names the program that each new issue VM installs. When Paws names agents under **Needs its own package**, one button installs the packages of all the agents you have accounts for. Another plugin can still choose a similar label, so check the package name before you install it.
 
 ## Install our plugins
 
@@ -70,7 +72,7 @@ bun run paws plugin install packages/plugin-claude packages/plugin-jira
 
 While a package that this Paws uses is missing, Doctor names it. Work for a missing coding agent waits until its package is back. Connections, settings and links stay stored, and running work goes on. Status updates wait, and Paws sends them after you install the package and restart. Nothing has to be connected again.
 
-Without the GitHub package, Paws can't read or change repositories and doesn't take GitHub's webhooks. Work in a repository can't go on, so finish running work before you change this package. Answers and other work without a repository go on. People still sign in with GitHub, and the App and the chosen repositories stay stored. After you install the package and restart, nothing has to be connected again.
+Without the GitHub package, Paws can't read or change repositories and doesn't take GitHub's webhooks. Work in a GitHub repository can't go on, so finish running work before you change this package. People still sign in with GitHub, and the App and the chosen repositories stay stored. After you install the package and restart, nothing has to be connected again.
 
 Without the exe.dev, Boat or Hetzner package, Paws makes, wakes and deletes no VM there. Doctor and the log at the start name each of these VMs that still exists, a VM that is on keeps costing money, and an unfinished one still counts toward its member's VM limit. Paws keeps its record of each one, with your key, the sizes and the times, and goes on with them after you install the package and restart. A VM in which Paws was just preparing a Boat snapshot isn't named. Boat ends it after an hour, and Paws deletes it once the package is back. The cost record of a Hetzner server stays open and counts toward the month until Paws has deleted the server.
 
@@ -83,7 +85,9 @@ What happens in the tracker meanwhile depends on the tracker:
 
 ## Update a plugin
 
-Paws never updates a plugin by itself. Select **Update** next to the plugin, enter the new version and [restart Paws](#restart-paws). For a plugin that was built from the source of this Paws, **Update** builds it again without asking for a version. A build with the same version replaces the one before it, and Paws can't go back to that one. The old version stays until the new one has started. If the new one fails, the old one runs and the page shows the reason. An agent that is working finishes its turn on the old version, and its next turn uses the new one. If the new version can't use the saved settings, the work stops and says so.
+Paws never updates a plugin by itself. Select **Update** next to the plugin, enter the new version and [restart Paws](#restart-paws). For a plugin that was built from the source of this Paws, **Update** builds it again without asking for a version. A build with the same version replaces the one before it, and Paws can't go back to that one. The old version stays until the new one has started. If the new one fails, the old one runs and the page shows the reason. If the new version can't use the saved settings, the work stops and says so.
+
+An update of an agent changes the program on VMs that Paws makes from then on. A VM that exists keeps the program it was made with, also for the next turns of its issue.
 
 ## Install a plugin from a file
 
@@ -98,7 +102,7 @@ On the computer that runs Paws, `paws plugin install <folder>` does steps 1 to 3
 
 The page shows that the plugin was installed from a file, because the package name in a file can be anyone's. A new build doesn't need a new version: it replaces the one with the same version, and Paws can't go back to that one. Enter the package name and version to replace a file with the version on npm.
 
-Raise the version of a check for each new build, because Closeout keeps a check's result until the version changes. A new build of Claude, Codex or OpenCode can keep its version, because runners start the copy that came with them.
+Raise the version of a check for each new build, because Closeout keeps a check's result until the version changes. A new build of an agent can keep its version.
 
 ## Remove a plugin
 
@@ -133,6 +137,35 @@ Start Paws with [`PAWS_PLUGINS=off`](configuration.md#environment-variables). No
 2. Run `paws plugin build <folder>`. It writes one file of at most 10 MB, its manifest and the licenses of the libraries in it to the `dist` folder. A library without a license stops the build.
 3. Run `paws plugin check <folder>` to check the result the way Paws does, and [install it from a file](#install-a-plugin-from-a-file) to try it.
 4. Publish the `dist` folder to npm with `npm publish ./dist --access public`. Paws installs public packages only.
+
+In a coding agent plugin, `program` says what a VM installs and starts:
+
+1. Make an empty folder with a `package.json` whose only dependency is your agent's npm package, at an exact version. Run `bun install --lockfile-only` there.
+2. Put the `bun.lock` file it writes into your plugin as `agent.lock`, next to its entry file, and import it as text.
+3. Return it from your plugin:
+
+   ```ts
+   import lockfile from "./agent.lock" with { type: "text" };
+
+   const program = {
+     agent: "acme-agent",
+     version: "1.2.0",
+     program: {
+       package: "@acme/agent-acp",
+       command: "dist/index.js",
+       args: [],
+       limitPhrases: [],
+       restoresSessions: false,
+     },
+     lockfile,
+   };
+   ```
+
+`agent` is the name of your plugin's agent, and `version` is the version of `package` in the lockfile. `command` is a file in that package: a Node script or a Linux program that speaks the Agent Client Protocol. If the file differs per processor, give `package` and `command` as `{ "linux-x64": …, "linux-arm64": … }`. `limitPhrases` are up to 8 texts with which your agent says that its usage limit is reached. Add `review: { package, command }` if a second program reviews changes.
+
+The lockfile may be 64 KB and may only list packages from npm, each with a sha512. A VM installs exactly these packages, without their install scripts, so an agent that needs one doesn't work. To update the agent, write the lockfile again and raise your plugin's version. Paws sends the first 8 agents to a VM.
+
+In a VM plugin, `vm.reuseSleeping` says what happens to an issue's VM while the issue waits. With `true` the VM sleeps and wakes for the next turn of the same issue. With `false` Paws deletes it, and the next turn gets a new one. A VM never works for another issue.
 
 ## Give a run test credentials
 

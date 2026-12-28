@@ -221,6 +221,40 @@ test("Sentry checks the signature on the original body, severity and count", asy
   expect(await send(4, "fatal")).toEqual([]);
   expect(await send(20, "warning")).toEqual([]);
 });
+test("Sentry's check names a missing secret, an unmapped project and a refused token", async () => {
+  const plugin = sentry();
+  const original = globalThis.fetch;
+  const asked: string[] = [];
+  let status = 200;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    asked.push(String(input));
+    return new Response("{}", { status });
+  }) as typeof fetch;
+  try {
+    const settings = { organization: "acme", projects: { web: { repository: "acme/web" } } };
+    expect(await plugin.check!(context(settings))).toEqual([
+      { label: "Webhook", ok: true, detail: "client secret saved; Paws checks each delivery" },
+      { label: "Projects", ok: true, detail: "1 project mapped to a repository" },
+      { label: "Read token", ok: true, detail: "reads acme" },
+    ]);
+    expect(asked).toEqual(["https://sentry.io/api/0/organizations/acme/"]);
+    status = 401;
+    const unset: ExtensionContext = {
+      ...context({ organization: "acme", projects: {} }),
+      secret: async (slot) => (slot === "token" ? "token" : null),
+    };
+    expect(
+      (await plugin.check!(unset)).map(({ label, ok, warn }) => [label, ok, warn ?? false]),
+    ).toEqual([
+      ["Webhook", false, false],
+      ["Projects", true, true],
+      ["Read token", false, false],
+    ]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("CI ignores unrelated heads and cancelled checks and groups repeated failures", async () => {
   const plugin = ci(),
     ctx = context({ checks: ["test"] });

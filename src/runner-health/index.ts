@@ -6,7 +6,6 @@ import {
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
   bindingAccountHealthSteps,
-  agentCredentialCiphertextSteps,
   commandAccountSteps,
   getRunnerSteps,
   HEALTH_COMMAND_KINDS,
@@ -14,6 +13,7 @@ import {
   healthCommandEnvelopeSteps,
   healthResultJsonSteps,
   insertHealthResultSteps,
+  issueVmItemAgentsSteps,
   lockAgentAccountSteps,
   LOGIN_CHECK_KINDS,
   pendingHealthChecksSteps,
@@ -38,6 +38,7 @@ import { z } from "zod";
 import type { WorkspacePrincipal } from "../workspace";
 import type { RunnerWork } from "../runner-work";
 import {
+  AGENT_SIGNED_OUT,
   runnerFailureStatus,
   StoredRunnerCommandSchema,
   RUNNER_RESULT_BODY_LIMIT,
@@ -45,6 +46,7 @@ import {
   RunnerProfileSchema,
   runnerAccountEchoed,
   type RunnerHealthResult,
+  savedRunnerCommand,
 } from "../runner-protocol";
 
 const requestSchema = z.discriminatedUnion("type", [
@@ -59,8 +61,22 @@ type Agent = "claude" | "codex" | "grok" | "opencode";
 type History = {
   inFlight: boolean;
   issuedAt: number;
-  result: { authenticated: boolean; receivedAt: number } | null;
+  result: { authenticated: boolean; receivedAt: number; runtimeUnavailable: boolean } | null;
 };
+const RUNTIME_UNAVAILABLE = "The agent runtime is unavailable on this runner.";
+const STARTUP_FAILURE =
+  /error while loading shared libraries: [\w.+-]+\.so[\w.-]*: cannot open shared object file|Claude Code could not start: bubblewrap is required/i;
+
+function runtimeUnavailable(result: RunnerHealthResult) {
+  const message = result.errorMessage ?? "";
+  return (
+    result.stopReason === "error" &&
+    !result.authRequired &&
+    !AGENT_SIGNED_OUT.test(message) &&
+    (message === RUNTIME_UNAVAILABLE || STARTUP_FAILURE.test(message))
+  );
+}
+
 const SIGN_IN_INTERVAL_MS = 5 * 60_000;
 const PASSED_CHECK_INTERVAL_MS = 30 * 60_000;
 const RECENT_USE_MS = 24 * 60 * 60_000;
@@ -76,13 +92,20 @@ class NoSignedInAccountError extends Error {
   }
 }
 
+class AgentNotUsedError extends Error {
+  override readonly name = "AgentNotUsedError";
+  constructor(agent: string, runner: string) {
+    super(`The issue of ${runner} doesn't use ${agent}, so its sign-in isn't sent to that VM.`);
+  }
+}
+
 function checkDue(
   entry: History | undefined,
   state: { lastUsedAt: number } | undefined,
   at: number,
 ) {
   if (entry?.inFlight || (entry && entry.issuedAt > at - SIGN_IN_INTERVAL_MS)) return false;
-  if (!entry?.result) return true;
+  if (!entry?.result || entry.result.runtimeUnavailable) return true;
   const signedIn = entry.result.authenticated;
   if (!signedIn && (state?.lastUsedAt ?? 0) <= at - RECENT_USE_MS) return false;
   return entry.result.receivedAt < at - (signedIn ? PASSED_CHECK_INTERVAL_MS : SIGN_IN_INTERVAL_MS);
@@ -111,10 +134,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
   function* commandSteps(q: Q, commandId: string, runnerId: string) {
     const envelopeJson = yield* healthCommandEnvelopeSteps(q, commandId, runnerId);
     if (envelopeJson === null) throw new Error("Runner health command is unavailable");
-    const envelope = JSON.parse(envelopeJson) as { payload: string };
-    const value = StoredRunnerCommandSchema.parse(
-      JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")),
-    );
+    const value = StoredRunnerCommandSchema.parse(savedRunnerCommand(envelopeJson));
     if (
       (value.type !== "probe" && value.type !== "login_check") ||
       value.id !== commandId ||
@@ -131,8 +151,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
     const latest = new Map<string, History>();
     const rows = yield* healthCheckHistorySteps(q, runnerId, LOGIN_CHECK_KINDS, 256);
     for (const row of rows) {
-      const envelope = JSON.parse(row.envelope) as { payload: string };
-      const value = JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")) as {
+      const value = savedRunnerCommand(row.envelope) as {
         id: string;
         type: string;
         runnerId: string;
@@ -150,9 +169,13 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
       if (row.resultJson === null) {
         if (row.expiresAt > at) entry.inFlight = true;
       } else if (!entry.result) {
-        const login = RunnerHealthResultSchema.parse(JSON.parse(row.resultJson)).login;
-        if (login)
-          entry.result = { authenticated: login.authenticated, receivedAt: row.receivedAt! };
+        const result = RunnerHealthResultSchema.parse(JSON.parse(row.resultJson));
+        if (result.login)
+          entry.result = {
+            authenticated: result.login.authenticated,
+            receivedAt: row.receivedAt!,
+            runtimeUnavailable: runtimeUnavailable(result),
+          };
       }
     }
     return (agent: Agent) => latest.get(agent);
@@ -170,7 +193,6 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
       if (
         row.agent === agent &&
         (!enabled || row.enabled === 1) &&
-        !(yield* agentCredentialCiphertextSteps(q, row.accountId))?.refreshLease &&
         !(yield* runnerAccountUnsupportedSteps(q, runner.id, row.bindingId, row.agent))
       )
         ranked.push({
@@ -194,6 +216,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
     agent: Agent,
     at: number,
   ) {
+    if (!((yield* issueVmItemAgentsSteps(q, runner.id))?.has(agent) ?? true)) return false;
     const account = yield* accountSteps(q, runner, agent, false);
     if (!account) return false;
     yield* work.enqueueSteps(q, {
@@ -219,6 +242,8 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
         if ((yield* pendingHealthChecksSteps(q, runnerId, at)) >= 4)
           throw new Error("Runner health checks are already pending");
         const agent = parsed.type === "probe" ? parsed.profile.agent : parsed.agent;
+        if (!((yield* issueVmItemAgentsSteps(q, runnerId))?.has(agent) ?? true))
+          throw new AgentNotUsedError(agent, runner.name);
         const account = yield* accountSteps(q, runner, agent, parsed.type === "probe");
         if (!account) throw new NoSignedInAccountError(agent, runner.name);
         const commandId = randomUUID();
@@ -336,7 +361,10 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
           (result.login && result.login.authenticated === (result.login.method === "none"))
         )
           throw new Error("Runner health result contradicts its command");
-        const value = JSON.stringify(result);
+        const runtimeFailed = runtimeUnavailable(result);
+        const value = JSON.stringify(
+          runtimeFailed ? { ...result, errorMessage: RUNTIME_UNAVAILABLE } : result,
+        );
         const previous = yield* healthResultJsonSteps(q, result.commandId);
         if (previous !== null) {
           if (previous !== value) throw new Error("Runner health result changed");
@@ -346,10 +374,10 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
         const owner =
           assigned.type === "login_check" ? yield* commandAccountSteps(q, assigned.id) : null;
         // Why: Concurrent replies must compare quota under the same lock even if both auth readings are stale.
-        if (owner && result.agentLimits) yield* lockAgentAccountSteps(q, owner.accountId);
+        if (owner) yield* lockAgentAccountSteps(q, owner.accountId);
         function* observe(
-          state: "ok" | "auth_required" | "exhausted" | "low",
-          kind: "auth" | "quota",
+          state: "ok" | "auth_required" | "exhausted" | "low" | "runner_fault",
+          kind: "auth" | "quota" | "runner",
           resetsAt: number | null = null,
         ) {
           if (!owner) return true;
@@ -371,13 +399,26 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
           ))[kind];
           return outcome === "applied";
         }
-        if (
-          assigned.type === "login_check" &&
-          result.login &&
-          (yield* observe(result.login.authenticated ? "ok" : "auth_required", "auth")) &&
-          result.login.authenticated
-        )
-          woke = yield* wakeRunnerSlotWaitsSteps(q, runnerId, at);
+        if (assigned.type === "login_check" && result.login) {
+          const health =
+            owner && (runtimeFailed || result.login.authenticated)
+              ? yield* bindingAccountHealthSteps(q, owner.bindingId, null)
+              : [];
+          const runnerHealth = health.find((row) => row.kind === "runner");
+          if (runtimeFailed) {
+            if (
+              !health.some((row) => row.kind === "auth" && row.observedAt > assigned.issuedAt) &&
+              !(runnerHealth?.state === "runner_fault" && runnerHealth.source !== "login_check")
+            )
+              yield* observe("runner_fault", "runner");
+          } else if (yield* observe(result.login.authenticated ? "ok" : "auth_required", "auth")) {
+            if (result.login.authenticated) {
+              if (runnerHealth?.source === "login_check" && runnerHealth.state === "runner_fault")
+                yield* observe("ok", "runner");
+              woke = yield* wakeRunnerSlotWaitsSteps(q, runnerId, at);
+            }
+          }
+        }
         if (assigned.type === "login_check" && result.login?.authenticated && result.agentLimits) {
           const spent = result.agentLimits.filter((limit) => limit.usedPercent >= 100);
           const until = spent.length
@@ -445,7 +486,10 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
           ),
         );
       } catch (caughtError1) {
-        if (caughtError1 instanceof NoSignedInAccountError)
+        if (
+          caughtError1 instanceof NoSignedInAccountError ||
+          caughtError1 instanceof AgentNotUsedError
+        )
           return jsonResponse({ error: caughtError1.message }, 409);
         journalCaught(caughtError1, "runner-health.browser.json", null);
         return jsonResponse({ error: "Runner health request is unavailable." }, 403);

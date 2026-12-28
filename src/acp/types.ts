@@ -36,9 +36,8 @@ export const FOLLOW_UP_INTERRUPTION = "follow_up";
 export type RunOutcome = StopReason | "timeout" | "error";
 
 export type AcpEvent =
-  | { type: "progress"; text: string; messageChunk?: boolean; visible?: boolean }
+  | { type: "progress"; text: string; visible?: boolean }
   | { type: "hook_failed"; hookId: string; hookEvent: HookEvent; command: string; reason: string }
-  | { type: "github_read_failed"; reason: "format" | "fetch" | "expiry" | "write" }
   | {
       type: "auth_checked";
       role: AgentRole;

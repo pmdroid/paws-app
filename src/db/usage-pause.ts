@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray } from "drizzle-orm";
+import { and, eq, gt, inArray } from "drizzle-orm";
 import { systemClock } from "../core";
 import { resumeAccountHealthNowSteps } from "./agent-account-health";
 import { type Db, type Q, type Steps } from "./db";
@@ -122,28 +122,4 @@ export async function resumeUsagePauseNow(store: Db, runId: string, now: number)
 
 export function* clearUsagePausesSteps(q: Q): Steps<void> {
   yield* q.exec(q.orm.delete(q.t.usagePause));
-}
-
-type CooldownQuery = { agent: string; now: number; runnerIds: readonly string[] };
-
-export function* earliestRunnerCooldownSteps(
-  q: Q,
-  input: CooldownQuery,
-): Steps<{ runnerId: string; until: number } | null> {
-  const { runnerAgentPolicy } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ runnerId: runnerAgentPolicy.runnerId, until: runnerAgentPolicy.cooldownUntil })
-      .from(runnerAgentPolicy)
-      .where(
-        and(
-          eq(runnerAgentPolicy.agent, input.agent),
-          gt(runnerAgentPolicy.cooldownUntil, input.now),
-          inArray(runnerAgentPolicy.runnerId, [...input.runnerIds]),
-        ),
-      )
-      .orderBy(asc(runnerAgentPolicy.cooldownUntil), asc(runnerAgentPolicy.runnerId))
-      .limit(1),
-  );
-  return row ?? null;
 }

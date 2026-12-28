@@ -2,12 +2,27 @@
 
 Changes that need action on upgrade come first in each entry. Settings are in the [configuration reference](docs/configuration.md).
 
+## 2026-12-28: One runner token, agents from their plugins, and one VM per issue
+
+This version of Paws and the runner package released with it work only with each other. Finish or stop running work before you update, then update Paws and every runner.
+
+### Changed
+
+- **Every runner must join again.** Runners now connect to the address of the dashboard, or to `PAWS_RUNNER_ENROLLMENT_URL`, with one token instead of a certificate and signed commands. Runners from before show as offline. Run a new command from **Runners** on each host, then revoke the old entry. Paws deletes an awake issue VM from before at once, and one that sleeps when it wakes. Their issues go on with new VMs.
+- **Port 8788 is gone.** Paws ignores `PAWS_RUNNER_HOST`, `PAWS_RUNNER_PORT`, `PAWS_RUNNER_URL`, `PAWS_RUNNER_TLS_KEY_PATH` and `PAWS_RUNNER_TLS_CERT_PATH` and names the ones still set in its log. Remove them and close the port. With a private enrollment address, set `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH` to its certificate, or Paws doesn't start. Paws ignores a `runnerApiUrl` in `PAWS_HETZNER_ISSUE_VM`.
+- **Save the Hetzner settings again if you use Hetzner servers.** Do it on the Hetzner Cloud page under **Workspace › Plugins** after the update, then restart Paws. Until then new servers install the old runner, which can't connect. With `PAWS_HETZNER_ISSUE_VM`, set `runnerVersion` and `runnerSha256` to the new release instead.
+- **The agent plugins decide which agent versions run.** The runner package no longer holds Claude, Codex and OpenCode. Update the three agent plugins to 1.2.0. Each VM installs the programs they name from npm, so a VM without a snapshot must reach `https://registry.npmjs.org`.
+- **The runner and the agents run as one user, `paws-runner`.** The `agentUser` setting is gone. An agent can read the runner's token and the sign-ins on its VM, and the VM keeps it away from everything else ([what an agent can read](docs/runner-enrollment.md#what-an-agent-can-read-on-its-vm)). A host that lets agents use Docker starts with an empty image store; the old images stay in `/var/lib/paws-agent-docker`. If `agentUser` was `"runner"`, allow Docker again.
+- **An issue VM works for one issue only.** It sleeps while its issue waits and is deleted when the issue is finished. New work always starts on a new VM.
+- **Agents read GitHub through Paws.** No GitHub token goes to a runner. Update the GitHub plugin to 0.2.0, or `gh` doesn't work in a turn. Update the Hetzner plugin to 0.2.0 and the Boat plugin to 0.1.1.
+- **Only Paws renews agent sign-ins.** An older Claude account that was signed in through the browser asks you to sign in again when its access ends. Paste the token that `claude setup-token` prints under **Settings › Agent accounts**. Nothing saved is deleted.
+
 ## 2026-12-28: Prices come from providers, models.dev and VM plugins
 
 ### Changed
 
 - **Runner prices and model prices are no longer settings.** Paws drops the saved monthly price of each runner and the token prices typed under **Costs › Settings**, and `/api/settings/runner-prices` and `/api/settings/model-prices` are gone. Runners have no cost from now on; ledger days already written keep their runner rows. An agent's cost is what its provider reports with the turn, such as OpenRouter or Claude Code. A turn that reports none is estimated from the token prices that [models.dev](https://models.dev) lists for that exact model, read every 6 hours. A model that models.dev doesn't list shows an unknown cost.
-- **Hetzner reads its prices from Hetzner.** The server and public IPv4 price fields are gone from its page. Paws reads both from Hetzner's price list each time you save, and converts a project that bills in euros to US dollars at the European Central Bank's rate of that day. Save the Hetzner settings once after updating so the prices typed earlier are replaced. `PAWS_HETZNER_ISSUE_VM` keeps its `quote`.
+- **Hetzner reads its prices from Hetzner.** The server and public IPv4 price fields are gone from its page. Paws reads both from Hetzner's price list each time you save, and converts a project that bills in euros to US dollars at the European Central Bank's rate of that day. Save the Hetzner settings once after updating so the prices typed earlier are replaced. With `PAWS_HETZNER_ISSUE_VM`, Paws reads the prices from Hetzner each time it starts and ignores the profile's `quote`; while it can't read them, it makes no new Hetzner VMs.
 
 ## 2026-12-27: GitHub no longer ships with Paws
 

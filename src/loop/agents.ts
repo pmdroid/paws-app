@@ -27,9 +27,6 @@ export type AgentPurpose =
   | "review"
   | "prepare"
   | "classify"
-  | "answer"
-  | "artifact"
-  | "plan"
   | "select_repository";
 
 export type AgentLaunch = (input: {
@@ -69,13 +66,7 @@ export type AcpAgentDeps = {
 };
 
 export { GITHUB_READ_PROMPT } from "../acp";
-export {
-  closeoutFocusPrompt,
-  closeoutPrompt,
-  hiddenPathsPrompt,
-  implementPrompt,
-  POST_UPDATE_PROMPT,
-} from "../plugins";
+export { closeoutFocusPrompt, closeoutPrompt, implementPrompt } from "../plugins";
 
 export function createAcpReviewer(deps: AcpAgentDeps): Reviewer {
   let seq = 0;
@@ -139,7 +130,7 @@ export function createAcpReviewer(deps: AcpAgentDeps): Reviewer {
             ...spawnOf(launch),
             onEvent(event, origin) {
               if (event.type === "permission" && event.decision === "deny") refusals.push(event);
-              if (event.type === "progress" && !event.messageChunk)
+              if (event.type === "progress")
                 void deps.postUpdate
                   ?.post(event.text, origin, event.visible)
                   .catch((caughtError1) => {
@@ -254,7 +245,7 @@ export function createReviewCommandReviewer(deps: AcpAgentDeps): Reviewer {
         ...(deps.signal ? { signal: deps.signal } : {}),
         ...spawnOf(launch),
         onEvent(event, origin) {
-          if (event.type === "progress" && !event.messageChunk)
+          if (event.type === "progress")
             void deps.postUpdate?.post(event.text, origin, event.visible).catch((caughtError) => {
               journalCaught(caughtError, "agents.reviewCommand.post", request.itemId);
               return undefined;

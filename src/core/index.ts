@@ -11,6 +11,12 @@ export function evidenceModel(
   if (identity?.provider.trim().toLowerCase() === "openrouter") return null;
   return identity?.model ?? requested ?? null;
 }
+export {
+  AGENT_LOCKFILE_LIMIT,
+  lockedVersion,
+  readAgentLockfile,
+  type LockedPackage,
+} from "./agent-lockfile";
 export type { IssueBrief, WorkBrief } from "./brief";
 export { fixesLine, publishedPullRequestBody, pullRequestBody } from "./change-text";
 export { isIssueKey, isClosingLine, LINEAR_PROVIDER, type IssueRef } from "./identity";
@@ -31,21 +37,11 @@ export {
 } from "./source-events";
 export {
   PROPOSED_PRIORITIES,
-  TASK_MODES,
+  CODE_CHANGES_ONLY,
   CODE_NEEDS_REPOSITORY,
-  isReadOnlyTaskMode,
-  isResponseTaskMode,
   type ProposedPriority,
-  type ResponseTaskMode,
-  type TaskMode,
 } from "./task";
-export {
-  validateSubIssueDrafts,
-  type FiledSubIssue,
-  type PlanProject,
-  type PlanProjectFiled,
-  type SubIssueDraft,
-} from "./plan";
+export { validateSubIssueDrafts, type FiledSubIssue, type SubIssueDraft } from "./plan";
 export {
   checkSubIssueSections,
   parseSubIssue,
@@ -68,8 +64,8 @@ export type {
 export type {
   DependencyEdge,
   EpicSnapshot,
-  LinearSchedulingMetadata,
-  LinearSubIssue,
+  IssueSchedulingMetadata,
+  SubIssue,
 } from "./issue-snapshot";
 export type {
   ActionDetails,
@@ -90,7 +86,7 @@ export {
   isBlockerSatisfied,
   isTerminalWorkItemState,
 } from "./states";
-export type { Blocker, DelegationState, WorkItemEvent, WorkItemState } from "./states";
+export type { WorkItemEvent, WorkItemState } from "./states";
 export {
   COMPLETE_WITHOUT_CHANGE,
   NOTHING_TO_PUBLISH_REASON,
@@ -101,8 +97,8 @@ export {
 } from "./delivery";
 export { RESTART_REASONS, type RestartReason, type WorkItemEventKind } from "./item-events";
 export { WORK_ITEM_EDGES, transition } from "./transition";
-export type { Checkpoint, Delegation, Run, RunKind, RunStatus } from "./types";
-export { FakeClock, sharedMono, systemClock, type Clock } from "./clock";
+export type { Checkpoint, RunKind, RunStatus } from "./types";
+export { FakeClock, systemClock, type Clock } from "./clock";
 export { sleep } from "./sleep";
 export {
   DEFAULT_BACKOFF_BASE_MS,
@@ -149,6 +145,7 @@ export {
   appBotCommitIdentity,
   appCommitBot,
   commitIdentityEnv,
+  type MemberGitHubIdentity,
   type AppBotIdentity,
   type GitCommitIdentity,
 } from "./commit-identity";
@@ -156,7 +153,6 @@ export { repositoryIdOf } from "./repository-access";
 export type {
   CommitBot,
   GitAccess,
-  GitAccessOptions,
   HostAnswer,
   RepositoryAccess,
   RepositoryId,
@@ -171,8 +167,6 @@ export {
   COAUTHOR_REJECTION,
   commitAttributionCheck,
   commitUsesAppBot,
-  memberGitHubCommit,
-  type MemberGitHubIdentity,
   commitCoauthorTrailers,
   IDENTITY_REJECTION,
   commitPolicyMessage,
@@ -255,21 +249,18 @@ export {
   journalRejection,
   setJournalSink,
 } from "./journal";
-export { sharedInstance, sharedWithPlugins } from "./shared";
 export { errorSummary, isTransientDatabaseError, withPostgresReason } from "./error-summary";
 export { startPhaseClock } from "./start-phases";
 export {
   HIGH_RISK_GLOBS_MAX,
   HIGH_RISK_PATHS_FILE,
   HIGH_RISK_PATHS_FILE_MAX_BYTES,
-  classifyRisk,
   classifyRiskByList,
   highRiskGlobError,
   parseHighRiskPathsFile,
   riskCarryOverReason,
   riskLine,
   type RiskClassification,
-  type RiskList,
   type RiskMatch,
   type RiskTier,
 } from "./risk";
@@ -316,7 +307,6 @@ export {
   MAX_WORK_ITEM_PROJECT_LENGTH,
   workItemLabels,
   workItemProject,
-  workItemScopeProblem,
   workItemSourceLabels,
   workItemSourceRef,
   type WorkItemProject,
@@ -325,3 +315,5 @@ export type { VmCapacity, VmRate, VmSize, VmCatalogue, VmProviderCatalogue } fro
 export { branchForIssue, squashCommitMessage } from "./branch-names";
 export { cachedRepositoryPermission, type RepositoryPermission } from "./repository-permission";
 export { githubHttpsUrl, parseGitHubRemote } from "./repository-url";
+export { CodeHostError, isCodeHostError } from "./code-host-error";
+export { IssueSourceRateLimit, isIssueSourceRateLimit } from "./issue-source-rate-limit";

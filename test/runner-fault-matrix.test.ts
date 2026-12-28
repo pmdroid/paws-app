@@ -9,7 +9,7 @@ import {
 import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
-import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,7 +60,6 @@ import { restoredCheckpointNote } from "../src/runner-backend";
 import { workspaceId } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { unownedGitExec } from "./e2e-harness";
-import { createFakeRunnerAuthority, fakeRunnerCsr } from "./runner-authority-fixture";
 import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "./runner-instance-fixture";
 import { CURRENT_RUNNER_RELEASE, offerFixtureModels } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
@@ -324,12 +323,10 @@ async function runRemoteFault(fault: Fault) {
     q.exec(q.orm.update(q.t.runner).set(values).where(eq(q.t.runner.id, runnerId)));
   const control = createRunnerControl({
     store: db,
-    authority: createFakeRunnerAuthority(),
     disconnect() {},
   });
   const enrollment = {
     name: "fixture",
-    csr: fakeRunnerCsr("client"),
   };
   const owner = {
     workspaceId: TEST_WORKSPACE,
@@ -356,8 +353,6 @@ async function runRemoteFault(fault: Fault) {
   const work = createRunnerWork({
     store: db,
     now: clockNow,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
   });
   boundHeartbeat(db, work);
@@ -904,9 +899,7 @@ async function runRemoteFault(fault: Fault) {
         }
       }
       for (const envelope of await work.commands(runnerId)) {
-        const command = JSON.parse(
-          Buffer.from(envelope.payload, "base64url").toString(),
-        ) as RunnerCommand;
+        const command = envelope.payload as RunnerCommand;
         if (handled.has(command.id)) continue;
         handled.add(command.id);
         await work.acknowledge(runnerId, command.id);

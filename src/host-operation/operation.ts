@@ -1,14 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { sharedWithPlugins } from "../core";
 
 type Operation = { name: string; now: () => number; owner?: string };
-const state = sharedWithPlugins("host-operations", () => ({
+const state = {
   context: new AsyncLocalStorage<Operation>(),
   active: new Map<string, number>(),
   stalled: "idle",
   longest: 5000,
   slowest: null as { name: string; ms: number } | null,
-}));
+};
 const { context, active } = state;
 
 function leave(name: string): void {

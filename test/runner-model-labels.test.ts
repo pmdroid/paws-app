@@ -1,6 +1,5 @@
 import { ownAgents } from "./plugin-sources";
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { createRunnerWork } from "../src/runner-work";
 import {
@@ -106,8 +105,6 @@ test("the catalog lists the 1M entry next to its standard model", async () => {
   const { db, principal } = await fixture();
   const work = createRunnerWork({
     store: db,
-    keyId: "labels",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
   });
   const [catalog] = await createRunnerModels({ store: db, work }).read(principal);
@@ -228,8 +225,6 @@ test("the catalog reports the agent's default model and effort", async () => {
   );
   const work = createRunnerWork({
     store: db,
-    keyId: "labels",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
   });
   const [catalog] = await createRunnerModels({ store: db, work }).read(principal);
@@ -241,8 +236,6 @@ test("the catalog reports the agent's default model and effort", async () => {
 function models(db: Awaited<ReturnType<typeof fixture>>["db"], fetch?: typeof globalThis.fetch) {
   const work = createRunnerWork({
     store: db,
-    keyId: "labels",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
   });
   return createRunnerModels({ store: db, work, agents: ownAgents, ...(fetch ? { fetch } : {}) });

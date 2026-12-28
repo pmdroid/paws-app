@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { expect, test } from "bun:test";
 import { sql } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../src/core";
@@ -11,7 +12,7 @@ import {
   listJobs,
   type Db,
 } from "../src/db";
-import { createIntakePollSource, createLinearClient } from "../src/linear";
+import { createIntakePollSource, createLinearClient } from "../packages/plugin-linear/src/linear";
 import { attachOrchestrator } from "../src/loop";
 import { MERGE_REVIEW_REASON } from "../src/merge";
 import {
@@ -43,6 +44,7 @@ test("question handoff preserves selection labels and their values for freeform 
 function attach(db: Db) {
   const clock = new FakeClock(NOW + 1_000);
   return attachOrchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     store: db,
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),

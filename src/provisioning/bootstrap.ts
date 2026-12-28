@@ -16,7 +16,7 @@ export type BootstrapStep =
   | "issue-vm-marker"
   | "account-homes-tmpfs"
   | "swap-file"
-  | "credential-store"
+  | "agent-list"
   | "image"
   | "start";
 
@@ -62,7 +62,6 @@ export type RunnerBootstrapOptions = {
   runnerVersion: string;
   installer: string;
   mise: MiseRelease;
-  runnerApiUrl: string;
   controlPlaneUrl: string;
   serverCa: string | null;
   previewNetwork?: { network: string; direct: import("../network").DirectNetworkSettings };
@@ -103,7 +102,8 @@ export type RunnerBootstrap = {
   stageToken(vm: string, token: string): Promise<void>;
   joinNetwork(vm: string): Promise<JoinNetworkResult>;
   enroll(vm: string): Promise<EnrolledRunner>;
-  startRunner(vm: string, mode?: "issue-vm"): Promise<void>;
+  /* Security: `agentsSha256` names the one list of agents that root installs on this issue VM. */
+  startRunner(vm: string, mode?: "issue-vm", agentsSha256?: string | null): Promise<void>;
   resetIdentity(vm: string): Promise<void>;
   installAgents(vm: string, requests: string, budgetMs: number, check?: () => void): Promise<void>;
   sealImage(vm: string): Promise<void>;
@@ -116,6 +116,7 @@ export const BOOTSTRAP_TOKEN_FILE = `${BOOTSTRAP_STAGE_DIR}/enrollment-token`;
 export const BOOTSTRAP_TOKEN_KEY = `${BOOTSTRAP_STAGE_DIR}/token-key.pem`;
 export const RUNNER_CONFIG_PATH = "/etc/paws-runner/config.json";
 const ISSUE_VM_MARKER = "/etc/paws-runner/issue-vm";
+const AGENTS_SHA256_FILE = "/etc/paws-runner/agents.sha256";
 export const BOOTSTRAP_MISE_PATH = "/usr/local/bin/mise";
 export const BOOTSTRAP_NETWORK_KEY = `${BOOTSTRAP_STAGE_DIR}/tailnet-key.pem`;
 export const BOOTSTRAP_AUTHKEY_FILE = `${BOOTSTRAP_STAGE_DIR}/network-credential`;
@@ -427,7 +428,7 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
       return { runnerId: parsed.runnerId, workspaceId: parsed.workspaceId };
     },
 
-    async startRunner(vm, mode) {
+    async startRunner(vm, mode, agentsSha256) {
       checkVm("start", vm);
       if (mode === "issue-vm") {
         const marker = await exec(
@@ -442,14 +443,9 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
         if (mounted.exitCode !== 0)
           throw failure(step, vm, "could not mount the agent account homes tmpfs", mounted);
         await enableIssueSwap(vm, (command) => exec("swap-file", vm, command));
-        const credentials = await exec("credential-store", vm, CREDENTIAL_STORE_COMMAND);
-        if (credentials.exitCode !== 0)
-          throw failure(
-            "credential-store",
-            vm,
-            "could not prepare the runner credential store",
-            credentials,
-          );
+        const agents = await exec("agent-list", vm, agentsSha256Command(agentsSha256 ?? null));
+        if (agents.exitCode !== 0)
+          throw failure("agent-list", vm, `could not write ${AGENTS_SHA256_FILE}`, agents);
       }
       const result = await detached(
         "start",
@@ -562,7 +558,6 @@ function validate(options: RunnerBootstrapOptions): Pinned {
     Buffer.byteLength(options.installer) > MAX_INSTALLER_BYTES
   )
     refuse("The runner installer must be the install.sh script.");
-  const runnerApiUrl = origin(options.runnerApiUrl) ?? refuse("The runner API URL must be https.");
   const controlPlaneUrl =
     origin(options.controlPlaneUrl) ?? refuse("The control plane URL must be https.");
   const serverCa = options.serverCa;
@@ -584,7 +579,6 @@ function validate(options: RunnerBootstrapOptions): Pinned {
     refuse("Invalid pinned network release.");
   const config = JSON.stringify({
     controlPlaneUrl,
-    runnerApiUrl,
     ...(serverCa !== null ? { serverCa } : {}),
   });
   return {
@@ -597,7 +591,7 @@ function validate(options: RunnerBootstrapOptions): Pinned {
     serverCa,
     config,
     previewNetwork: options.previewNetwork
-      ? JSON.stringify({ ...options.previewNetwork, runnerApiUrl })
+      ? JSON.stringify({ ...options.previewNetwork, controlPlaneUrl })
       : undefined,
     configSha256: createHash("sha256").update(`${config}\n`).digest("hex"),
   };
@@ -734,17 +728,25 @@ const START_INSTALL_COMMAND = [
 const AGENT_REQUEST_PART = 32 * 1024;
 const AGENT_REQUESTS_FILE = `${BOOTSTRAP_STAGE_DIR}/agent-requests.json`;
 
+/* Security: Only root writes this file, and an image never holds one. Without it the installer takes no list from the runner's user. */
+function agentsSha256Command(sha256: string | null): string {
+  if (sha256 === null) return `sudo rm -f ${AGENTS_SHA256_FILE}`;
+  if (!SHA256.test(sha256)) throw new BootstrapError("agent-list", "Invalid agent list checksum.");
+  return `printf '%s\\n' ${sha256} | sudo install -D -o root -g root -m 0644 /dev/stdin ${AGENTS_SHA256_FILE}`;
+}
+
 function stageAgentsCommand(part: string, first: boolean): string {
   const write = `umask 077; cat ${first ? ">" : ">>"} ${AGENT_REQUESTS_FILE}`;
   return `printf '%s' ${shellQuote(part)} | sudo sh -c ${shellQuote(write)}`;
 }
 
 /* Why: The runner's own installer checks and installs the agents, as it does after a heartbeat.
- * The request file stays in the image, because without it the installer removes them again.
+ * Sealing the image removes both files and keeps the agents, so a VM made from it installs only what its own list adds.
  */
 const INSTALL_AGENTS_COMMAND = [
   "set -eu",
   `state=${RUNNER_STATE_DIR}`,
+  `sha256sum ${AGENT_REQUESTS_FILE} | cut -c1-64 | install -D -o root -g root -m 0644 /dev/stdin ${AGENTS_SHA256_FILE}`,
   'install -d -o paws-runner -g paws-runner -m 0700 "$state"',
   `install -o paws-runner -g paws-runner -m 0600 ${AGENT_REQUESTS_FILE} "$state/agent-requests.next"`,
   'mv -f "$state/agent-requests.next" "$state/agent-requests.json"',
@@ -752,10 +754,12 @@ const INSTALL_AGENTS_COMMAND = [
   `/usr/bin/python3 -I - "$state/agent-requests.json" /var/lib/paws-runner-agents/status.json <<'EOF'`,
   "import json, sys",
   "wanted, status = (json.load(open(path)) for path in sys.argv[1:])",
-  'for request in wanted["requests"]:',
-  '    done = (status["agents"].get(request["agent"]) or {}).get("request") or {}',
-  '    if done.get("id") != request["id"] or done.get("status") != "installed":',
-  "        sys.exit(f\"{request['agent']} {request['version']}: {done.get('error') or 'it is not installed'}\")",
+  'if status.get("error"):',
+  '    sys.exit(status["error"])',
+  'for want in wanted["agents"]:',
+  '    done = status["agents"].get(want["agent"]) or {}',
+  '    if done.get("id") != want["id"] or done.get("status") != "installed":',
+  "        sys.exit(f\"{want['agent']} {want['version']}: {done.get('error') or 'it is not installed'}\")",
   "EOF",
 ].join("\n");
 
@@ -768,7 +772,7 @@ function sealImageCommand(commands: readonly string[]) {
       ...commands,
       `systemctl stop ${BOOTSTRAP_UNIT} 2>/dev/null || true`,
       "rm -rf /run/paws-runner/agent/*.secrets",
-
+      `rm -f ${AGENTS_SHA256_FILE} ${RUNNER_STATE_DIR}/agent-requests.json`,
       `rm -rf ${BOOTSTRAP_STAGE_DIR} ${BOOTSTRAP_LOG_DIR}`,
       "rm -rf /var/lib/apt/lists/*",
     ].join("\n"),
@@ -780,12 +784,12 @@ const CHECK_IMAGE_COMMAND = `sudo sh -c ${shellQuote(
     "userns=/etc/sysctl.d/60-paws-runner-userns.conf",
     'if [ -f "$userns" ]; then sysctl -q --load="$userns"; fi',
     "tries=0",
-    `until detail=$(runuser -u paws-agent -- docker --host unix://${AGENT_DOCKER_SOCKET} info 2>&1 >/dev/null); do`,
+    `until detail=$(runuser -u paws-runner -- docker --host unix://${AGENT_DOCKER_SOCKET} info 2>&1 >/dev/null); do`,
     "  tries=$((tries + 1))",
     `  if [ "$tries" -ge 60 ]; then`,
-    `    unit=$(systemctl --user --machine=paws-agent@ show --property=ActiveState,Result,NRestarts --value paws-agent-docker.service 2>&1 | tr '\\n' ' ')`,
-    "    linger=no; [ -e /var/lib/systemd/linger/paws-agent ] && linger=yes",
-    `    last=$(journalctl _SYSTEMD_USER_UNIT=paws-agent-docker.service _UID="$(id -u paws-agent)" --output=cat --lines=3 --no-pager 2>/dev/null | tr '\\n' ' ' | tail -c 160)`,
+    `    unit=$(systemctl --user --machine=paws-runner@ show --property=ActiveState,Result,NRestarts --value paws-agent-docker.service 2>&1 | tr '\\n' ' ')`,
+    "    linger=no; [ -e /var/lib/systemd/linger/paws-runner ] && linger=yes",
+    `    last=$(journalctl _SYSTEMD_USER_UNIT=paws-agent-docker.service _UID="$(id -u paws-runner)" --output=cat --lines=3 --no-pager 2>/dev/null | tr '\\n' ' ' | tail -c 160)`,
     `    printf 'Docker for agent jobs is not working: paws-agent-docker.service is %s(linger %s); last log: %s\\n' "$unit" "$linger" "\${last:-none}" >&2`,
     "    exit 4",
     "  fi",
@@ -830,10 +834,10 @@ export const ACCOUNT_HOMES_TMPFS_COMMAND = `sudo sh -c ${shellQuote(
     "set -eu",
     "homes=/var/lib/paws-agent/.paws-accounts",
     "uid=$(id -u paws-runner)",
-    "gid=$(id -g paws-agent)",
+    "gid=$(id -g paws-runner)",
     '[ ! -L "$homes" ]',
     'mkdir -p "$homes"',
-    'entry="tmpfs $homes tmpfs nosuid,nodev,size=256m,mode=0770,uid=$uid,gid=$gid 0 0"',
+    'entry="tmpfs $homes tmpfs nosuid,nodev,size=256m,mode=0700,uid=$uid,gid=$gid 0 0"',
     'if ! grep -Fxq -- "$entry" /etc/fstab; then',
     "  cp -p /etc/fstab /etc/fstab.paws-backup",
     "  next=$(mktemp /etc/fstab.XXXXXX)",
@@ -847,19 +851,13 @@ export const ACCOUNT_HOMES_TMPFS_COMMAND = `sudo sh -c ${shellQuote(
     "fi",
     'if ! mountpoint -q -- "$homes"; then mount -- "$homes"; fi',
     'findmnt -rn --mountpoint "$homes" --types tmpfs >/dev/null',
-    '[ "$(stat -c %u:%g:%a -- "$homes")" = "$uid:$gid:770" ]',
+    '[ "$(stat -c %u:%g:%a -- "$homes")" = "$uid:$gid:700" ]',
   ].join("\n"),
 )}`;
 const START_RUNNER_COMMAND = `sudo systemctl enable --now ${RUNNER_SERVICE}`;
-const CREDENTIAL_STORE_COMMAND = [
-  "sudo install -d -m 0700 -o paws-runner -g paws-runner /run/paws-runner/credentials",
-  `sudo install -d -m 0755 /etc/systemd/system/${RUNNER_SERVICE}.d`,
-  `printf '%s\\n' '[Service]' 'RuntimeDirectory=paws-runner/credentials' 'RuntimeDirectoryMode=0700' 'RuntimeDirectoryPreserve=no' | sudo tee /etc/systemd/system/${RUNNER_SERVICE}.d/credentials.conf >/dev/null`,
-].join(" && ");
-
 const RESET_IDENTITY_COMMAND = [
   `sudo systemctl stop ${RUNNER_SERVICE}`,
-  `sudo rm -rf ${RUNNER_STATE_DIR}/identity ${RUNNER_STATE_DIR}/commands.db ${RUNNER_STATE_DIR}/commands.db-wal ${RUNNER_STATE_DIR}/commands.db-shm`,
+  `sudo rm -rf ${RUNNER_STATE_DIR}/identity ${RUNNER_STATE_DIR}/token ${RUNNER_STATE_DIR}/commands.db ${RUNNER_STATE_DIR}/commands.db-wal ${RUNNER_STATE_DIR}/commands.db-shm`,
 ].join(" && ");
 
 function enrollCommand(vm: string): string {
@@ -1012,9 +1010,9 @@ function runScript(pinned: Pinned): string {
     'rm -f "$installer_log"',
     "fi",
     "tries=0",
-    `until detail=$(runuser -u paws-agent -- docker ${docker} info 2>&1 >/dev/null); do`,
+    `until detail=$(runuser -u paws-runner -- docker ${docker} info 2>&1 >/dev/null); do`,
     "  tries=$((tries + 1))",
-    `  [ "$tries" -lt 30 ] || fail "Docker for agent jobs is not working: paws-agent could not reach its rootless Docker daemon at ${AGENT_DOCKER_SOCKET} ($(printf '%s' "$detail" | tail -c 200)). Check journalctl _SYSTEMD_USER_UNIT=paws-agent-docker.service on the VM."`,
+    `  [ "$tries" -lt 30 ] || fail "Docker for agent jobs is not working: paws-runner could not reach its rootless Docker daemon at ${AGENT_DOCKER_SOCKET} ($(printf '%s' "$detail" | tail -c 200)). Check journalctl _SYSTEMD_USER_UNIT=paws-agent-docker.service on the VM."`,
     "  sleep 1",
     "done",
     `if [ ! -x ${BOOTSTRAP_MISE_PATH} ] || ! printf '%s  %s\\n' ${shellQuote(sha256)} ${BOOTSTRAP_MISE_PATH} | sha256sum --strict --check --status; then`,

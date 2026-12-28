@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
 import {
@@ -354,12 +353,9 @@ describe("combined recovery scenarios", () => {
 
 async function runnerWorld() {
   const w = await World.open(Date.now());
-  const keys = generateKeyPairSync("ed25519");
   const controller = () =>
     createRunnerWork({
       store: w.db,
-      keyId: "fixture",
-      privateKey: keys.privateKey,
       eventKey: Buffer.alloc(32, 7),
       now: () => w.now,
     });

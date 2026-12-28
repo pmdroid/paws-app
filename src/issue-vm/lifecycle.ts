@@ -159,16 +159,16 @@ export function* requestIssueVmAwakeSteps(q: Q, input: IssueVmRequest) {
       const admission = yield* issueVmWakeAdmissionSteps(q, { ...latest, at: input.now });
       if (!admission.ok) return refused(admission);
     }
-    yield* setIssueVmWantSteps(q, { id: latest.id, want: "awake" });
+    yield* setIssueVmWantSteps(q, { id: latest.id, want: "awake", now: input.now });
     yield* scheduleIssueVmAdvanceSteps(q, { id: latest.id, now: input.now });
   }
   return live({ ...latest, want: "awake" }, latest.state === "awake" && latest.operation === null);
 }
 
-export function* requestIssueVmAsleepSteps(q: Q, input: { itemId: string }) {
+export function* requestIssueVmAsleepSteps(q: Q, input: { itemId: string; now: number }) {
   const latest = yield* latestItemIssueVmSteps(q, input.itemId);
   if (latest === null || !LIVE.includes(latest.state) || latest.want === "asleep") return false;
-  yield* setIssueVmWantSteps(q, { id: latest.id, want: "asleep" });
+  yield* setIssueVmWantSteps(q, { id: latest.id, want: "asleep", now: input.now });
   return true;
 }
 

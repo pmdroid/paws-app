@@ -119,7 +119,7 @@ test("malformed Hetzner operator config stops only the Hetzner plugin", async ()
     await installHetzner(env.PAWS_HOME);
     const paws = await startPaws({ ...env, PAWS_HETZNER_ISSUE_VM: "not JSON" });
     try {
-      const check = await doctor(paws.server, "Plugin @pmdroid/paws-plugin-hetzner");
+      const check = await doctor(paws.server, "plugin:vm-provider:hetzner");
       expect(check).toMatchObject({ ok: false });
       expect(check?.detail).toContain("failed to start");
       expect(await vmCatalogue(paws.server)).toMatchObject({ plugins: [] });
@@ -150,7 +150,6 @@ test.each([4, undefined])(
         runnerVersion: MINIMUM_RUNNER_VERSION.join("."),
         runnerSha256: { amd64: "a".repeat(64) },
         controlPlaneUrl: "https://paws.example.com",
-        runnerApiUrl: "https://runner.example.com",
         serverCaFile,
         quote: {
           currency: "USD",
@@ -373,6 +372,7 @@ test("trusted agent registrations work, also in nested database steps", async ()
         syncSteps(() => q.workspaceAgents?.(owner!.workspaceId)),
       );
       expect(agents?.filter(({ program }) => program !== null)).toMatchObject([
+        { id: "no-config", label: "Sample agent", version: "0.2.0" },
         { id: "sample-agent", label: "Sample agent", version: "0.2.0" },
       ]);
     } finally {

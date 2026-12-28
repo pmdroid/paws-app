@@ -374,7 +374,6 @@ test("work no source plugin started sends its source nothing", async () => {
     actor: { workspaceId: "workspace", userId: "admin" },
     title: "Old path",
     brief: "Old path",
-    mode: "code",
     source: { provider: "linear", externalId: "lin-1", key: "PAS-1" },
     idempotencyKey: "old-path",
   });
@@ -637,7 +636,6 @@ test("another workspace's work on the same issue id doesn't release a blocker", 
       actor: { workspaceId, userId: "admin" },
       title: "Blocker",
       brief: "Blocker",
-      mode: "code",
       source: { provider: "fake-source", externalId: "iss-0", key: "FAKE-0" },
       idempotencyKey: `blocker:${workspaceId}`,
     });

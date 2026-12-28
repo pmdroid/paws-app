@@ -531,7 +531,7 @@ test("agent_quota_exhausted counts the paused items and turns critical a day bef
   );
 });
 
-test("a workspace key cannot mask an exhausted implementer quota", async () => {
+test("a workspace key cannot mask an exhausted quota", async () => {
   const db = await store();
   const scope = { workspaceId: "ws-1", agent: "codex", createdAt: 0, updatedAt: NOW };
   await seed(
@@ -560,9 +560,8 @@ test("a workspace key cannot mask an exhausted implementer quota", async () => {
         resetsAt: NOW + MINUTE,
       }),
   );
-  const roles = { implementer: { agent: "codex" }, reviewer: { agent: "claude" } };
   const critical = async () =>
-    (await readAlerts(db, NOW, undefined, roles, scope.workspaceId)).find(
+    (await readAlerts(db, NOW, undefined, scope.workspaceId)).find(
       ({ id }) => id === "agent_quota_stops:codex",
     );
   expect(await critical()).toMatchObject({

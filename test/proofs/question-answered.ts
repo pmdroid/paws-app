@@ -33,7 +33,7 @@ export default {
     "src/questions/**",
     "src/runner-worker/**",
     "src/runner-backend/**",
-    "src/linear/**",
+    "src/source-wiring/webhook.ts",
     "packages/plugin-linear/src/linear/**",
   ],
   summary:
@@ -140,7 +140,6 @@ export default {
         outputDirectory: output,
         workRoot: join(root, "work"),
         home,
-        resultsGid: process.getgid!(),
         ...(retry ? { mise: { path: join(root, "mise") } } : {}),
         launch: {
           command: process.execPath,

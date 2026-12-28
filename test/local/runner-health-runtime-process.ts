@@ -13,7 +13,7 @@ import {
   recordRunnerAccountCapability,
 } from "../../src/db";
 import { openDatabase } from "../../src/runner-journal";
-import { initializeRunnerCoordinator, openRunnerCoordinator } from "../../src/runner-coordinator";
+import { openRunnerCoordinator } from "../../src/runner-coordinator";
 import { openRunnerDaemon } from "../../src/runner-daemon";
 import { signInRunnerAccount } from "../runner-account-home";
 import { readRunnerJob } from "../../src/runner-execution";
@@ -32,7 +32,6 @@ const tls = () => ({
   cert: readFileSync(join(server, "server.pem"), "utf8"),
 });
 type Fixture = {
-  browserPort: number;
   runnerPort: number;
   commandIds: string[];
   helpers?: boolean;
@@ -43,15 +42,13 @@ const configuration = () => JSON.parse(readFileSync(join(root, "fixture.json"), 
 function daemonOptions(config: Fixture) {
   return {
     root: join(root, "daemon"),
-    controlPlaneUrl: `https://127.0.0.1:${config.browserPort}`,
-    runnerApiUrl: `https://127.0.0.1:${config.runnerPort}`,
+    controlPlaneUrl: `https://127.0.0.1:${config.runnerPort}`,
     serverCa: readFileSync(join(root, "server.pem"), "utf8"),
     allowedRepositories: [],
   };
 }
 if (mode === "prepare") {
   mkdirSync(server, { recursive: true, mode: 0o700 });
-  await initializeRunnerCoordinator(join(server, "identity"));
   const generated = Bun.spawnSync(
     [
       "/usr/bin/openssl",
@@ -108,20 +105,14 @@ if (mode === "prepare") {
     eventKey: Buffer.alloc(32, 7),
     db,
     root: join(server, "identity"),
-    tls: tls(),
-    hostname: "127.0.0.1",
-    port: 0,
+    enrollment: {
+      url: "https://localhost",
+      listener: { tls: tls(), hostname: "127.0.0.1", port: 0 },
+    },
     onError: () => {},
   });
-  const browser = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    tls: tls(),
-    fetch: (request) => coordinator.hostEnrollment(request),
-  });
   const config: Fixture = {
-    browserPort: browser.port!,
-    runnerPort: coordinator.port,
+    runnerPort: coordinator.enrollmentPort!,
     commandIds: [],
   };
   const daemon = openRunnerDaemon(daemonOptions(config));
@@ -205,7 +196,6 @@ if (mode === "prepare") {
     writeFileSync(join(root, "fixture.json"), JSON.stringify(config));
   } finally {
     daemon.close();
-    await browser.stop(true);
     await coordinator.stop();
     await close();
   }
@@ -216,9 +206,10 @@ if (mode === "prepare") {
     eventKey: Buffer.alloc(32, 7),
     db,
     root: join(server, "identity"),
-    tls: tls(),
-    hostname: "127.0.0.1",
-    port: config.runnerPort,
+    enrollment: {
+      url: "https://localhost",
+      listener: { tls: tls(), hostname: "127.0.0.1", port: config.runnerPort },
+    },
     onError: () => process.exit(2),
   });
   let nextHelper: string | undefined;
@@ -298,7 +289,7 @@ if (mode === "prepare") {
   writeFileSync(join(server, "ready"), "ready");
 } else if (mode === "worker") {
   const id = process.argv[4]!;
-  const job = readRunnerJob({ root: join(root, "spool"), runnerUid: 1001, agentGid: 1002 }, id);
+  const job = readRunnerJob({ root: join(root, "spool"), runnerUid: 1001 }, id);
   assert.throws(() => readFileSync(join(root, "daemon", "identity", "state.json")));
   if (
     (job.command.type === "probe" || job.command.type === "helper") &&
@@ -343,7 +334,6 @@ if (mode === "prepare") {
     outputDirectory: join(root, "results", id),
     workRoot: join(root, "agent", "work"),
     home: join(root, "agent"),
-    resultsGid: 1003,
     launch: {
       command: process.execPath,
       args: ["--no-env-file", "/proof/fake-agent.js", agentLog, script],
@@ -412,8 +402,8 @@ if (mode === "prepare") {
             },
           }
         : daemon,
-    spool: { root: join(root, "spool"), runnerUid: 1001, agentGid: 1002 },
-    results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
+    spool: { root: join(root, "spool"), runnerUid: 1001 },
+    results: { root: join(root, "results"), runnerUid: 1001 },
     broker: {
       start: () => Promise.reject(new Error("Runner broker is unavailable")),
       stop: () => Promise.reject(new Error("Runner broker is unavailable")),
@@ -437,7 +427,7 @@ if (mode === "prepare") {
     if (mode === "first") await new Promise(() => {});
     while (current()) {
       assert(Date.now() < deadline, "Helper generation fence did not stop worker");
-      await health.tick(false);
+      await health.tick();
       await Bun.sleep(20);
     }
   }

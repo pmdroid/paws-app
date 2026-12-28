@@ -14,7 +14,6 @@ export const KEEP_WAITING = "Keep waiting";
 export const AGENT_HUNG_REASON = "agent_hung";
 export const AGENT_HUNG_RETRY = "Retry";
 export const AGENT_HUNG_STOP = "Stop";
-export const REVIEWER_MODEL_REASON = "reviewer_model_conflict";
 
 export const MISSING_MODEL_REASON = "missing_model:";
 export const missingModelReason = (role: string, agent: string, model: string) =>

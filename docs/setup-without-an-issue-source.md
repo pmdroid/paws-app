@@ -61,11 +61,11 @@ Admins change roles, revoke access and restore it on Workspace › Members, as d
 
 ## Set up issue VMs
 
-Each piece of work runs in a VM of its own. Add a VM host or a cloud provider in Workspace › Issue VMs ([Issue VMs](create-vm.md#issue-vms)). Until one is set up, work waits and says so. [Install the plugin of a coding agent](plugins.md#install-our-plugins), then add the agent account the work runs on in Settings › Agent accounts, and [choose your agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml). Overview lists these steps until each is done.
+Each piece of work runs in a VM of its own. Add a VM host or a cloud provider in Workspace › Issue VMs ([Issue VMs](create-vm.md#issue-vms)). Until one is set up, work waits and says so. [Install the plugin of a coding agent](plugins.md#install-our-plugins), then add the agent account the work runs on in Settings › Agent accounts. Overview lists these steps until each is done. The repository [names its agents in `.agents/paws.yaml`](configuration.md#choose-the-agents-in-pawsyaml).
 
 ## Start the first work item
 
-Open **New work** on the Issues page. Fill in a title and a brief, and optionally acceptance criteria. Choose a repository, or leave it on **Choose later** and Paws asks which repository to use. Pick a mode, then select **Start work**. Paws gives the item a Paws key and opens its page.
+Open **New work** on the Issues page. Fill in a title and a brief, and optionally acceptance criteria. Choose a repository, or leave it on **Choose later** and Paws asks which repository to use. Then select **Start work**. Paws gives the item a Paws key and opens its page.
 
 The person who started an item and the workspace's admins decide on its questions; other members cannot.
 

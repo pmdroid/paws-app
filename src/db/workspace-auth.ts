@@ -107,10 +107,6 @@ export function* listWorkspaceMembersSteps(q: Q, workspaceId: string) {
   return rows as ((typeof rows)[number] & { role: WorkspaceRole })[];
 }
 
-export async function listWorkspaceMembers(store: Db, workspaceId: string) {
-  return store.run((q) => listWorkspaceMembersSteps(q, workspaceId));
-}
-
 export function* requireWorkspaceAdminSteps(
   q: Q,
   workspaceId: string,
@@ -257,10 +253,6 @@ export function* listWorkspaceRepositoriesSteps(q: Q, workspaceId: string) {
       .where(eq(repository.workspaceId, workspaceId))
       .orderBy(asc(repository.repository), asc(repository.teamId)),
   );
-}
-
-export async function listWorkspaceRepositories(store: Db, workspaceId: string) {
-  return store.run((q) => listWorkspaceRepositoriesSteps(q, workspaceId));
 }
 
 export function* memberRepositoriesSteps(

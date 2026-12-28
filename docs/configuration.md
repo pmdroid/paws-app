@@ -18,7 +18,6 @@ The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.
 | `PAWS_PORT`                                   | Their port, a whole number from 0 to 65535; anything else stops startup.                                                                                                                                                                                                                                                                                                                                                                                            | `8787`                       |
 | `PAWS_PUBLIC_URL`                             | The public HTTPS origin people and webhooks reach Paws on, used in setup links, sign-in callbacks and links Paws posts.                                                                                                                                                                                                                                                                                                                                             | None                         |
 | `PAWS_SIGN_IN`                                | `github` opens the [public dashboard](workspace-access.md) for invited GitHub accounts and requires `PAWS_PUBLIC_DASHBOARD=1`. `local` opens a new Paws [for one owner on this computer](workspace-access.md#open-paws-on-your-own-computer) without sign-in or the public dashboard. Any other value stops startup.                                                                                                                                                | `github`                     |
-| `PAWS_YAML_PATH`                              | The full path of the [file with the agents](#choose-the-agents-in-pawsyaml) for work without a repository.                                                                                                                                                                                                                                                                                                                                                          | `PAWS_HOME/paws.yaml`        |
 | `PAWS_DATABASE_URL`                           | A Postgres server ([Database](postgres.md)).                                                                                                                                                                                                                                                                                                                                                                                                                        | PGlite in `PAWS_HOME/pglite` |
 | `PAWS_ROLE`                                   | What this process starts when several share a database ([role](postgres.md#web-and-worker-processes)): `web` serves the HTTP, webhooks and runners; `worker` runs intake, admission, runs, recovery and delivery, with only a loopback `/health`; `all` does both. A `worker` opens no runner listener and signs runner commands with the key `web` or `all` created, read from the shared database. Any other value stops startup.                                 | `all`                        |
 | `PAWS_STORAGE`                                | `shared` makes Paws check for a Postgres server, `PAWS_SECRET_KEY` and an S3-compatible bucket before it starts, and never falls back to PGlite or a key file in `PAWS_HOME` ([Shared storage](postgres.md#shared-storage)). `local` keeps the key and files in `PAWS_HOME`. Any other value stops startup.                                                                                                                                                         | `local`                      |
@@ -38,7 +37,7 @@ The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.
 | `LINEAR_ORGANIZATION_ID`                      | The only Linear workspace this Paws accepts an installation from.                                                                                                                                                                                                                                                                                                                                                                                                   | Any                          |
 | `LINEAR_ACCESS_TOKEN`, `LINEAR_REFRESH_TOKEN` | A Linear app token and refresh token that connect the Linear plugin without the browser.                                                                                                                                                                                                                                                                                                                                                                            | None                         |
 
-[Workspace access](workspace-access.md) and [runner enrollment](runner-enrollment.md) describe the variables for a public dashboard and the runner listener.
+[Workspace access](workspace-access.md) and [runner enrollment](runner-enrollment.md) describe the variables for a public dashboard and the runners' own address.
 
 ### `paws install secrets`
 
@@ -48,9 +47,11 @@ Install the control plane from the package ([README](../README.md#install-the-co
 
 Set the [Linear plugin](setup-without-an-issue-source.md#connect-linear-later) OAuth client ID, OAuth client secret and webhook signing secret in **Workspace › Integrations › Linear**. Paws reads these three values only from the saved settings.
 
-A public dashboard also needs `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH`. Paws checks the pair at startup against the public URL hostname. The runner listener on `PAWS_RUNNER_PORT` uses the same certificate unless `PAWS_RUNNER_TLS_KEY_PATH` and `PAWS_RUNNER_TLS_CERT_PATH` give it its own; `PAWS_RUNNER_HOST` is only its bind address, and `PAWS_RUNNER_URL` sets the origin runners connect to ([A separate runner address and certificate](runner-enrollment.md#a-separate-runner-address-and-certificate)). `PAWS_RUNNER_ENROLLMENT_HOST` and `PAWS_RUNNER_ENROLLMENT_URL` let runners join without reaching the dashboard ([A private enrollment address](runner-enrollment.md#a-private-enrollment-address)). On SIGHUP Paws checks the new pair: a valid pair is served without a restart, and a broken one keeps the current certificate and writes one journal line naming the problem.
+A public dashboard also needs `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH`. Paws checks the pair at startup against the public URL hostname. Runners use this address too. `PAWS_RUNNER_ENROLLMENT_HOST` and `PAWS_RUNNER_ENROLLMENT_URL` give them an address of their own, so they join and work without reaching the dashboard ([A private enrollment address](runner-enrollment.md#a-private-enrollment-address)). On SIGHUP Paws checks the new pair: a valid pair is served without a restart, and a broken one keeps the current certificate and writes one journal line naming the problem.
 
-`PAWS_PUBLIC_TLS=proxy` is for a public dashboard behind a proxy that terminates HTTPS. Paws then serves plain HTTP, takes no `PAWS_TLS_KEY_PATH` or `PAWS_TLS_CERT_PATH`, runs runner control only with `PAWS_RUNNER_URL`, `PAWS_RUNNER_TLS_KEY_PATH` and `PAWS_RUNNER_TLS_CERT_PATH`, and reads the client address for the sign-in limits from the last `X-Forwarded-For` entry. Any other value fails startup. See [Behind a proxy](workspace-access.md#behind-a-proxy).
+`PAWS_PUBLIC_TLS=proxy` is for a public dashboard behind a proxy that terminates HTTPS. Paws then serves plain HTTP, takes `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH` only for a private enrollment address, and reads the client address for the sign-in limits from the last `X-Forwarded-For` entry. Any other value fails startup. See [Behind a proxy](workspace-access.md#behind-a-proxy).
+
+Paws no longer uses `PAWS_RUNNER_HOST`, `PAWS_RUNNER_PORT`, `PAWS_RUNNER_URL`, `PAWS_RUNNER_TLS_KEY_PATH` and `PAWS_RUNNER_TLS_CERT_PATH`. If one is still set, Paws starts and names it in its log. Remove them.
 
 ## Deployment defaults
 
@@ -58,14 +59,9 @@ Set `PAWS_DEFAULT_CI_FIX_ATTEMPTS`, from 1 to 10, in the Paws service environmen
 
 ## Choose the agents in paws.yaml
 
-Paws takes every agent from a `paws.yaml` file. There is no setting for it in the dashboard, and **New work** has no agent to choose. Two agents have a part in each piece of work: the implementer does it, and the reviewer reviews changes to code.
+Paws takes every agent from the repository that it changes, or from the folder on this computer: from [`.agents/paws.yaml`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) in it, as committed on the repository's main branch or on the folder's branch. There is no setting for it in the dashboard, and **New work** has no agent to choose. Two agents have a part in each piece of work: the implementer does it, and the reviewer reviews its changes.
 
-| Work                                             | File                                                                                                                                                |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| In a repository, or in a folder on this computer | [`.agents/paws.yaml`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) in it, as committed on its main branch or on the folder's branch |
-| Without a repository: questions, plans and files | `paws.yaml` in `PAWS_HOME`, so `~/.paws/paws.yaml` by default. `PAWS_YAML_PATH` names another file                                                  |
-
-The file of the installation holds the agents and nothing else:
+The smallest file names the two agents:
 
 ```yaml
 version: 1
@@ -78,10 +74,9 @@ agents:
 
 - `agent` is the ID of an [installed](plugins.md) coding agent: `claude`, `codex` or `opencode`. `model` and `effort` are optional; without them the agent uses its own default.
 - The implementer and the reviewer must differ in agent or model. With only Claude, give the reviewer another model, such as `claude-sonnet-5-6`.
-- Paws reads the installation's file each time it needs it, so an edit applies to new work without a restart. A change to a repository's file applies once it is on the main branch.
-- Paws doesn't pick another agent when something is wrong. If the file is missing or invalid, names no agents or names one that isn't installed, work that needs it waits and says what to change.
+- A change to the file applies to new work once it is on the main branch or, for a folder, on the folder's branch. Paws needs no restart.
+- Paws doesn't pick another agent for a run when something is wrong. If the file is missing or invalid, names no agents or names one that isn't installed, work that needs it waits and says what to change.
 - When the reviewer reaches its usage limit, reviews wait until it is available again.
-- When several servers run one Paws, put the same file on each.
 
 Paws ignores `PAWS_DEFAULT_IMPLEMENTER_*`, `PAWS_DEFAULT_REVIEWER_*` and `PAWS_DEFAULT_HELPER_*`, and agents and presets that an earlier version saved in its settings.
 
@@ -182,7 +177,7 @@ Workspace › Agent instructions.
 
 ### GitHub access
 
-Paws reads repositories through the GitHub API and keeps no local repository mirrors. Every implementation and fix turn gets a read-only GitHub token for its repository; see [the agent's token](runner-enrollment.md#the-agents-read-only-github-token). There is no setting for either; a saved `[github_access]` section is dropped at startup.
+Paws reads repositories through the GitHub API and keeps no local repository mirrors. In every implementation and fix turn the agent can read its repository's pull requests, issues and logs with `gh`; see [What the agent can read on GitHub](runner-enrollment.md#what-the-agent-can-read-on-github). There is no setting for either; a saved `[github_access]` section is dropped at startup.
 
 ### Findings
 

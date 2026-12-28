@@ -1,10 +1,16 @@
-import { attachTestWork, type TestIssue } from "./start-work";
-import { generateKeyPairSync } from "node:crypto";
+import { attachTestWork, postedTexts, type TestIssue } from "./start-work";
 import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { runAgent, type RunAgentResult } from "../src/acp";
-import { JOB_KIND, repositoryIdOf, RunnerCapacityWait, type Clock } from "../src/core";
+import {
+  CODE_CHANGES_ONLY,
+  JOB_KIND,
+  repositoryIdOf,
+  RunnerCapacityWait,
+  type Clock,
+} from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -26,10 +32,11 @@ import {
 import { createRunnerPlacement, PlacementRaceError } from "../src/runner-placement";
 import { createRunnerWork } from "../src/runner-work";
 import { createAdmission, dispatch } from "../src/scheduler";
-import { tempHome } from "./helpers";
+import { copySeededRepo } from "./e2e-harness";
+import { EMPTY_CLOSEOUT_POLICY, tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
-import { seed } from "./pglite-fixtures";
+import { savedWithoutCode, seed } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -39,14 +46,16 @@ afterEach(async () => {
 
 async function fixture(slots: number, count: number, beforeAssignment?: () => Promise<void>) {
   const pawsRoot = tempHome();
+  const origin = join(tempHome(), "origin.git");
+  await copySeededRepo({ ".agents/closeout.yaml": EMPTY_CLOSEOUT_POLICY }, origin);
   const { db, close } = await tempStore();
   const { pair, workspace } = await workspaceWithRunners(db);
   const runnerId = await pair("agentbox", slots, null, "none");
   const clock: Clock = { now: () => Date.now(), mono: () => performance.now() };
+  const [owner, repo] = REPOSITORY.split("/") as [string, string];
   const jobs = new JobLoop(db, clock, { concurrency: 4, pollMs: 5 });
   const outbox = new OutboxDispatcher(db, clock);
   const issues: TestIssue[] = Array.from({ length: count }, (_, index) => ({
-    mode: "plan",
     id: `issue-${index}`,
     identifier: `ENG-${index + 1}`,
     title: `Task ${index + 1}`,
@@ -85,6 +94,7 @@ async function fixture(slots: number, count: number, beforeAssignment?: () => Pr
     clock,
     pawsRoot,
     issues,
+    repositories: [{ owner, repo, remoteUrl: origin }],
     launch: () => ({ command: "false", args: [], env: process.env }),
     journal: () => {},
     remoteExecution: {
@@ -108,7 +118,7 @@ async function fixture(slots: number, count: number, beforeAssignment?: () => Pr
   });
   for (const issue of issues) await orchestrator.startIssue(issue.id);
   const pass = () => dispatch(db, { now: Date.now(), admission: createAdmission({ db }) });
-  return { db, jobs, runnerId, occupy, states, run, pass };
+  return { db, jobs, orchestrator, runnerId, occupy, states, run, pass };
 }
 
 function dispatchedEvents(db: Db, itemId: string) {
@@ -165,6 +175,19 @@ test("a start that finds its runner full stays queued with the wait reason, then
 
   expect(states).toEqual([1]);
   expect((await dispatchedEvents(db, item.id)).map((row) => row.event)).toContain("dispatched");
+}, 60_000);
+
+test("a queued question from before Paws only made code changes ends without a runner", async () => {
+  const { db, orchestrator, states } = await fixture(1, 2);
+  const [question, change] = await listWorkItems(db);
+  await db.run((q) => savedWithoutCode(q, question!.id));
+
+  await orchestrator.reconcileExecution();
+
+  expect((await getWorkItem(db, question!.id))?.state).toBe("failed");
+  expect((await postedTexts(db, "error")).map(({ body }) => body)).toEqual([CODE_CHANGES_ONLY]);
+  expect((await getWorkItem(db, change!.id))?.state).toBe("queued");
+  expect(states).toEqual([]);
 }, 60_000);
 
 test("with two slots and four ready items at most two are ever running", async () => {
@@ -233,8 +256,6 @@ test("queued assignment commits placement.startedSteps before dispatched without
   const placement = createRunnerPlacement({ store: db, now: () => NOW });
   const work = createRunnerWork({
     store: db,
-    keyId: "k1",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32),
     now: () => NOW,
   });
@@ -316,8 +337,6 @@ test("a placement race during queued assignment rolls back runner work and leave
   const placement = createRunnerPlacement({ store: db, now: () => NOW });
   const work = createRunnerWork({
     store: db,
-    keyId: "k1",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32),
     now: () => NOW,
   });

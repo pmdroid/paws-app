@@ -14,7 +14,7 @@ import {
   type GitHubBinding,
   type GitHubClient,
 } from "../github";
-import { journalCaught } from "../../../../src/plugins/bundled-host";
+import { journalCaught } from "../runtime";
 import type { InstalledApp } from "./github-installation";
 import { boundGitHubHost } from "./github";
 import { createGitHubInstallationCheck } from "./github-installation-check";
@@ -71,7 +71,13 @@ export function createGitHubAccess(resolve: (repository: string) => Promise<Inst
   const reading = (repository: Repository) => ({ ...binding(repository, "read"), ...repository });
   const repositoryAccess = (appOf = resolve) =>
     createGitHubRepositoryAccess({
-      account: (repository, access) => provider(repository, access, appOf),
+      account: (repository, access) => ({
+        ...provider(repository, access, appOf),
+        async connection() {
+          const app = await appOf(`${repository.owner}/${repository.repo}`);
+          return `${app.appId}/${app.installationId}`;
+        },
+      }),
     });
   const access = repositoryAccess();
 

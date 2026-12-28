@@ -1,7 +1,6 @@
 import type { RepositoryBinding } from "../core";
 import { repositoryIdOf } from "../core";
 import {
-  getTaskModeSteps,
   recordNotebookUseSteps,
   type Db,
   type NotebookScope,
@@ -105,8 +104,7 @@ export async function notebookToolsFor(input: NotebookToolsInput): Promise<HostT
   const { store, item } = input;
   const now = input.now ?? Date.now;
   const starter = () => store.run((q) => workStarterSteps(q, item));
-  const mode = await store.run((q) => getTaskModeSteps(q, item.id));
-  if ((mode !== null && mode !== "code") || !(await starter())) return undefined;
+  if (!(await starter())) return undefined;
   const repository = repositoryIdOf(input.repository).toLowerCase();
   return notebookHostTool({
     db: store,

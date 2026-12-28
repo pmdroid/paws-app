@@ -22,7 +22,6 @@ import {
   approvePreview,
   claimNextJob,
   acceptanceSnapshotSteps,
-  getTaskModeSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   itemOwnerUserIdSteps,
@@ -32,8 +31,9 @@ import {
   workScheduleSteps,
   workStartSteps,
   type Db,
+  type Q,
 } from "../src/db";
-import { FakeClock, JOB_KIND } from "../src/core";
+import { CODE_CHANGES_ONLY, FakeClock, JOB_KIND } from "../src/core";
 import { type WorkspacePrincipal } from "../src/workspace";
 import {
   approveWork,
@@ -408,7 +408,6 @@ function request(overrides: Partial<SaveWorkInput> = {}): SaveWorkInput {
     brief: "Add a colour sort to the widget list.",
     acceptanceCriteria: "Grey sorts last.",
     repository: "acme/widgets",
-    mode: "code",
     idempotencyKey: "form-token-1",
     now: 1_000,
     ...overrides,
@@ -440,10 +439,8 @@ test("save stores a proposed item with its key and brief, and no session or queu
   expect(start).toMatchObject({
     proposedBy: "ada",
     repository: "acme/widgets",
-    mode: "code",
     startedAt: null,
   });
-  expect(await db.run((q) => getTaskModeSteps(q, item.id))).toBeNull();
   expect(await db.run((q) => getWorkItemRepositorySteps(q, item.id))).toBeNull();
   const jobs = await db.run((q) => q.all(q.orm.select().from(q.t.job)));
   expect(jobs).toEqual([]);
@@ -500,7 +497,6 @@ test("a saved item started twice at the same moment gets one session and one que
   expect(second.item.sessionId).toBe(item.sessionId);
   const events = await db.run((q) => listWorkItemEventRowsSteps(q, item.id));
   expect(events.filter((event) => event.event === "work_started")).toHaveLength(1);
-  expect(await db.run((q) => getTaskModeSteps(q, item.id))).toBe("code");
   expect(await db.run((q) => getWorkItemRepositorySteps(q, item.id))).toEqual({
     owner: "acme",
     repo: "widgets",
@@ -646,7 +642,6 @@ test("save then revise and start once", async () => {
     brief: "Add a colour sort.",
     acceptanceCriteria: "Grey sorts last.",
     repository: "acme/widgets",
-    mode: "code",
   };
   const saved = await post(bo, draft);
   expect(saved!.status).toBe(201);
@@ -660,7 +655,7 @@ test("save then revise and start once", async () => {
     itemId: created.itemId,
     version: 0,
     action: "revise",
-    fields: { ...draft, title: "Sort widgets by hue", repository: "acme/gadgets", mode: "plan" },
+    fields: { ...draft, title: "Sort widgets by hue", repository: "acme/gadgets" },
   });
   expect(revised!.status).toBe(200);
   expect(await revised!.json()).toMatchObject({
@@ -934,4 +929,45 @@ test("a cancelled proposal does not start", async () => {
   await db.transaction((q) => applyWorkItemEventSteps(q, saved.item.id, "cancel"));
   const start = await startWork(db, { actor: ADA, itemId: saved.item.id });
   expect(!start.ok && start.refusal.reason).toBe("not_proposed");
+});
+
+test("a saved question can't start or repeat until its request is rewritten as a code change", async () => {
+  const db = await openStore();
+  const saved = await saveWork(db, request());
+  if (!saved.ok) throw new Error(saved.refusal.message);
+  const itemId = saved.item.id;
+  const question = (q: Q) =>
+    q.orm.update(q.t.workStart).set({ mode: "answer" }).where(eq(q.t.workStart.itemId, itemId));
+  const schedule = await scheduleFor(db, saved);
+  await seed(db, question, (q) => q.orm.update(q.t.workSchedule).set({ mode: "answer" }));
+  const refused = { ok: false, refusal: { message: CODE_CHANGES_ONLY } };
+  const start = () => startWork(db, { actor: ADA, itemId, now: 2_000 });
+
+  expect(await start()).toMatchObject(refused);
+  expect(
+    await createWorkSchedule(db, {
+      ...{ actor: ADA, itemId, version: saved.start.version, frequency: "daily" },
+      ...{ localTime: "10:00", timeZone: "UTC", now: 2_000 },
+    }),
+  ).toMatchObject(refused);
+  expect(
+    await runWorkScheduleOccurrence(db, {
+      scheduleId: schedule.id,
+      now: schedule.nextOccurrence!,
+    }),
+  ).toEqual({ status: "ended", scheduleId: schedule.id });
+  expect(await db.run((q) => workScheduleSteps(q, schedule.id))).toMatchObject({
+    state: "ended",
+    nextOccurrence: null,
+  });
+
+  const revise = (patch: object) => reviseWork(db, { actor: ADA, itemId, now: 2_000, ...patch });
+  expect(await revise({ title: "Sort widgets", proposedPriority: "high" })).toMatchObject({
+    ok: true,
+  });
+  expect(await start()).toMatchObject(refused);
+  expect(await revise({ brief: "Add a sort by size to the widget list." })).toMatchObject({
+    ok: true,
+  });
+  expect(await start()).toMatchObject({ ok: true });
 });

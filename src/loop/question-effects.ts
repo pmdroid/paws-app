@@ -19,11 +19,8 @@ import { answerSplitSteps } from "./issue-split";
 import {
   agentTurnStageSteps,
   applyWorkItemEventSteps,
-  completePlanTaskSteps,
   enqueueJobOnceSteps,
-  enqueueOutboxOnceSteps,
   failWorkItemSteps,
-  getPlanProposalSteps,
   getPublishedHeadSteps,
   getWorkItemSteps,
   hasLiveJobSteps,
@@ -31,10 +28,10 @@ import {
   listCloseoutRecoveriesSteps,
   listWorkItemEventRowsSteps,
   markHandoffsCarriedSteps,
+  REVIEWER_MODEL_REASON,
   pendingAnswerHandoffsSteps,
   recordReviewRepliesSteps,
   saveCheckpointSteps,
-  savePlanProposalSteps,
   saveVisualReviewMarksSteps,
   setQuestionHandoffVersionSteps,
   setRetryAnswerSteps,
@@ -54,14 +51,6 @@ import {
   type StoredQuestion,
 } from "../questions";
 import {
-  PLAN_DISCARDED,
-  PLAN_EDIT_QUESTION,
-  planDecision,
-  planEditHandoff,
-  planOptions,
-} from "./plan-proposal";
-import { savePlanStepsInPaws } from "./plan-steps";
-import {
   RETRY_CLOSEOUT,
   RETRY_REVIEW,
   retriesCloseout,
@@ -77,12 +66,7 @@ import {
   RESET_FOREIGN_COMMITS,
 } from "./attribution-return";
 import { RECOVERY_BUDGET_REASON, recoveryRetryAgent } from "./recovery-budget";
-import {
-  AGENT_HUNG_REASON,
-  AGENT_HUNG_STOP,
-  MISSING_MODEL_REASON,
-  REVIEWER_MODEL_REASON,
-} from "./runner-wait";
+import { AGENT_HUNG_REASON, AGENT_HUNG_STOP, MISSING_MODEL_REASON } from "./runner-wait";
 import { recordVisualReviewOutcomeSteps, visualReviewHandoffSteps } from "./visual-review";
 import { replyListSection } from "./review-replies";
 import {
@@ -391,57 +375,6 @@ export function questionEffects(
       now: input.now,
     });
   }
-  function* planApproval(q: Q, question: StoredQuestion): Steps<void> {
-    const proposal = yield* getPlanProposalSteps(q, question.id);
-    const item = yield* getWorkItemSteps(q, question.itemId);
-    if (proposal === null || item === null) return;
-    if (item.state !== "awaiting_input" || item.cancelRequested) return;
-    if ((yield* findOpenQuestionSteps(q, question.sessionId))?.itemId === question.itemId) return;
-    const answer = question.answer ?? "";
-    const project = proposal.project !== null;
-    const decision = planDecision(answer, proposal.drafts.length, project);
-    yield* setQuestionHandoffVersionSteps(q, question.id, 0);
-    if (decision === "edit-ask") {
-      const asked = yield* askSteps(
-        q,
-        { itemId: item.id, runId: null, sessionId: question.sessionId, version: item.version },
-        "plan-approval",
-        PLAN_EDIT_QUESTION,
-        { options: planOptions(proposal.drafts.length), now: input.now },
-      );
-      yield* savePlanProposalSteps(q, {
-        ...proposal,
-        questionId: asked.question.id,
-        now: input.now,
-      });
-      return;
-    }
-    if (decision === "edit") {
-      yield* restartSteps(q, item, {
-        reason: "answer",
-        body: planEditHandoff(proposal.drafts, answer, proposal.project),
-        jobKey: `plan-edit:${question.id}`,
-        now: input.now,
-      });
-      return;
-    }
-    yield* completePlanTaskSteps(q, item.id, input.now);
-    if (decision === "discard")
-      yield* enqueueOutboxOnceSteps(q, {
-        target: "linear",
-        op: "activity",
-        orderingKey: question.sessionId,
-        idempotencyKey: `plan-discarded:${question.id}`,
-        payload: {
-          sessionId: question.sessionId,
-          itemId: item.id,
-          kind: "response",
-          body: PLAN_DISCARDED,
-        },
-        now: input.now,
-      });
-    else yield* savePlanStepsInPaws(q, question, proposal, input.now);
-  }
   function* agentHung(q: Q, question: StoredQuestion): Steps<void> {
     if (question.answer?.trim().toLowerCase() !== AGENT_HUNG_STOP.toLowerCase()) {
       yield* resume(q, question);
@@ -482,7 +415,8 @@ export function questionEffects(
     );
   }
   return {
-    "plan-approval": planApproval,
+    // Why: Paws no longer proposes plans. An older one goes back to the queue, which says so.
+    "plan-approval": resume,
     split: function* (q, question) {
       yield* answerSplitSteps(q, question, input.now);
     },

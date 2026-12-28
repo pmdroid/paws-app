@@ -1,4 +1,3 @@
-import { journal, journalCaught } from "../../../../src/plugins/bundled-host";
 import type {
   IssueRequestOptions,
   JsonValue,
@@ -14,7 +13,7 @@ import type { AcceptedLinearEvent } from "./events";
 import { activityKey } from "./events";
 import type { LinearSessionAdapter } from "./sessions";
 import { stableUuid } from "./legacy-ids";
-import type { SelectOption, SessionUrl } from "../../../../src/plugins/bundled-host";
+import type { SelectOption, SessionUrl } from "../../../../src/plugins/api";
 
 export const LINEAR_MIRROR_DETAILS = ["quiet", "standard", "detailed"] as const;
 export type LinearMirrorDetail = (typeof LINEAR_MIRROR_DETAILS)[number];
@@ -100,6 +99,7 @@ export type LinearSessionMirrorOptions = {
   state: LinearMirrorState;
   settings: (target: { itemId: string; issueExternalId: string }) => Promise<LinearMirrorSettings>;
   activityDetail?: LinearActivityDetail;
+  log?: (line: string) => void;
   mirrorQuestions?: () => Promise<boolean>;
   /* Why: Whether a comment thread belongs to a Linear agent session. Linear sends a reply there as a prompt too, so the comment is left out. */
   sessionThread?: (commentId: string) => Promise<boolean>;
@@ -414,7 +414,7 @@ export function createLinearSessionMirror(
     const sessionId = await state.localId(SESSION_KIND, input.linearSessionId);
     if (sessionId === null) return null;
     if (input.actorId === null) {
-      journal(`linear mirror dropped ${input.eventId}: Linear did not say who acted`);
+      options.log?.(`linear mirror dropped ${input.eventId}: Linear did not say who acted`);
       return null;
     }
     const base = {
@@ -520,8 +520,8 @@ export function createLinearSessionMirror(
       await remember(input.issueId, input.linearSessionId, input.createdAtMs);
       try {
         await acknowledge(input.linearSessionId, input.createdAtMs, signal, null);
-      } catch (error) {
-        journalCaught(error, "linearMirror.acknowledge", null);
+      } catch {
+        options.log?.("Linear did not acknowledge the session.");
       }
     },
 

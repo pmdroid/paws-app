@@ -3,7 +3,7 @@ import { journalCaught } from "../journal";
 import type { HostConnection, IssueProviderHealthRow } from "../plugins";
 import type { ServerCodeHost } from "./code-host-webhook";
 
-const HEALTH_TIMEOUT_MS = 20_000;
+const HEALTH_TIMEOUT_MS = 10_000;
 
 /* Invariant: null without a code host, so Doctor names the missing plugin and shows nothing as broken. */
 export async function codeHostChecks(
@@ -47,8 +47,10 @@ export async function codeHostChecks(
 }
 
 /* Why: A row that passes and still names a fix is advice. */
-function doctorRow({ id, ok, detail, fix }: IssueProviderHealthRow): DoctorCheck {
+function doctorRow({ id, ok, detail, fix, level }: IssueProviderHealthRow): DoctorCheck {
   const row = { name: id, ok, detail: detail ?? (ok ? "ok" : "needs attention") };
+  if (ok && level === "warn") return { ...row, warn: true };
+  if (ok && level === "note") return { ...row, note: true };
   if (fix === undefined) return row;
   return ok ? { ...row, note: true } : { ...row, fix };
 }

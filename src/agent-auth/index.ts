@@ -27,7 +27,9 @@ import {
   writeAgentCredentialSteps,
 } from "../credentials";
 import { legacyAgent } from "../runner-protocol";
-export { runnerAccessFiles, type PluginAgents } from "./devices";
+import { takeOverSignIns } from "./stored-sign-ins";
+export { runnerSignIn, type PluginAgents } from "./devices";
+export { expireSignInSteps } from "./stored-sign-ins";
 export { guardedProvider, PluginSignInError } from "./plugin-calls";
 
 export class BrowserSignInError extends Error {}
@@ -45,6 +47,8 @@ type State = {
   health?: "ok" | "auth-expired";
   version?: number;
 };
+// Why: Not every provider says clearly that it refuses a sign-in. After a day without access, a person is asked to sign in again.
+const OUTAGE_LIMIT_MS = 24 * 60 * 60_000;
 export function createAgentAuth(options: {
   store: Db;
   secretsDir: string;
@@ -144,6 +148,14 @@ export function createAgentAuth(options: {
     }
     const locked = await claim(row.id, row.value, state);
     if (!locked) return false;
+    const failed = async (refused: boolean) => {
+      const ended = now() - (state.expiresAt ?? Infinity) > OUTAGE_LIMIT_MS;
+      const health = refused || ended ? "auth-expired" : state.health;
+      const failures = state.failures + 1;
+      const retryAt = now() + Math.min(60_000 * 2 ** Math.min(failures - 1, 10), 3_600_000);
+      await save(row.id, locked, { ...state, health, failures, retryAt });
+      return false;
+    };
     try {
       const credential = await store.transaction(function* (q) {
         const current = yield* readAgentCredentialSteps(q, secretsDir, row.id, true);
@@ -157,6 +169,7 @@ export function createAgentAuth(options: {
       const files = JSON.parse(credential.blob);
       const expiresAt = state.expiresAt!;
       const tokens = await method.refresh({ files, expiresAt });
+      if ("state" in tokens) return await failed(true);
       return await save(
         row.id,
         locked,
@@ -166,14 +179,8 @@ export function createAgentAuth(options: {
         method.id,
       );
     } catch {
-      const failures = state.failures + 1;
-      await save(row.id, locked, {
-        ...state,
-        health: "auth-expired",
-        failures,
-        retryAt: now() + Math.min(60_000 * 2 ** Math.min(failures - 1, 10), 3_600_000),
-      });
-      return false;
+      // Why: An outage of the provider says nothing about the sign-in. The next try can still renew it.
+      return await failed(false);
     }
   }
   return {
@@ -343,7 +350,13 @@ export function createAgentAuth(options: {
       const row = (await store.run(listAgentAuthSteps)).find((entry) => entry.id === id);
       return row ? (await refresh(row, true)) === "signed-in" : false;
     },
+    /* Why: Many turns can ask at once, and a sign-in that Paws renewed a moment ago needs no second renewal. */
+    async renew(id: string) {
+      const row = (await store.run(listAgentAuthSteps)).find((entry) => entry.id === id);
+      if (row) await refresh(row, false);
+    },
     async tick() {
+      await takeOverSignIns(store, secretsDir, providers, now);
       for (const row of await store.run(listDeviceAgentAuthSteps)) await sweep(row);
       const rows = await store.run(listAgentAuthSteps);
       // Why: A plugin that hangs until its limit must not hold up the built-in agents.

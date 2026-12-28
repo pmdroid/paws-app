@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { expect, test } from "bun:test";
 import { systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, enqueueOutbox, listOutbox } from "../src/db";
@@ -9,6 +10,7 @@ test("a transport that ignores abort cannot hold its own workflow step past the 
   const { db, close } = await tempStore();
   const outbox = new OutboxDispatcher(db, systemClock);
   const orchestrator = attachOrchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     store: db,
     pawsRoot: tempHome(),
     jobs: new JobLoop(db, systemClock),

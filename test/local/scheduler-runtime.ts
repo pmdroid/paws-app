@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "../fixture-agents";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -74,6 +75,7 @@ export async function probeSchedulerRuntime(
   const jobs = new JobLoop(db, clock);
   const events: string[] = [];
   const orchestrator = new Orchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     store: db,
     jobs,
     clock,

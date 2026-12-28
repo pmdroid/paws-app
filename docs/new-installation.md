@@ -38,7 +38,7 @@ bun install --frozen-lockfile
 bun run build:dashboard
 ```
 
-Choose the address that people open, such as `https://paws.example.com:8787`. It must use HTTPS. The browsers of the people who sign in must reach it, and GitHub must reach `/webhooks/github` on it. Your VMs must reach it too, and the runner port, 8788 below.
+Choose the address that people open, such as `https://paws.example.com:8787`. It must use HTTPS. The browsers of the people who sign in must reach it, and GitHub must reach `/webhooks/github` on it. Your VMs must reach it too.
 
 Create a [GitHub App](github-app.md#create-the-app) for that address, with its three callback addresses, its webhook and a private key. Install it on the repositories that Paws will work on.
 
@@ -51,8 +51,6 @@ PAWS_HOST=0.0.0.0
 PAWS_PORT=8787
 PAWS_TLS_KEY_PATH=/home/you/paws-tls/tls.key
 PAWS_TLS_CERT_PATH=/home/you/paws-tls/tls.crt
-PAWS_RUNNER_HOST=0.0.0.0
-PAWS_RUNNER_PORT=8788
 ```
 
 - Run `chmod 600` on this file and the TLS key. Paws refuses to start when other users can read the TLS key.
@@ -100,7 +98,7 @@ Then set up the rest in the dashboard:
 
 ## Choose the agents
 
-Paws takes its agents from files, not from a setting in the dashboard. For Claude as the implementer and Codex as the reviewer, both files can hold the same text:
+Paws takes its agents from each repository, not from a setting in the dashboard. Commit a file `.agents/paws.yaml` on the main branch of each repository where Paws changes code. For Claude as the implementer and Codex as the reviewer, it holds:
 
 ```yaml
 version: 1
@@ -111,10 +109,7 @@ agents:
     agent: codex
 ```
 
-1. Save it as `~/.paws/paws.yaml` on the computer that runs Paws, or as `paws.yaml` in your `PAWS_HOME`. Work without a repository uses it: questions, plans and files. It needs no restart.
-2. Commit it as `.agents/paws.yaml` on the main branch of each repository where Paws changes code. That file can hold [more settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml).
-
-To set a model or an effort, or to use only one agent, see [Choose the agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml). Overview lists this step until the first file is there. Work that finds no agents, or one that isn't installed, waits and says what to change.
+The file can hold [more settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml). To set a model or an effort, or to use only one agent, see [Choose the agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml). Work that finds no agents, or one that isn't installed, waits and says what to change.
 
 ## Give Paws somewhere to run
 
@@ -138,9 +133,8 @@ Once cloud VMs have cost $50 in a month, Paws starts no new ones for work. The t
 ## Check that it works
 
 1. **Integrations:** in **Workspace › Integrations**, no check under **Prerequisites** is missing. The one for GitHub webhooks passes after the first delivery. Push a commit to a chosen repository to cause one.
-2. **A question:** select **New work**, choose **Answer a question** and start it without a repository. A VM appears in **Workspace › Issue VMs**, and the answer appears on the page of the work.
-3. **A change:** start a small code change in one repository. Paws opens a pull request for it.
-4. **The VMs:** after the work is finished, its VM sleeps for an hour. Then it is gone from **Issue VMs in use** and from your provider's account.
+2. **A change:** select **New work**, choose a repository and start a small code change. A VM appears in **Workspace › Issue VMs**, and Paws opens a pull request for the change.
+3. **The VMs:** after the work is finished, its VM goes to sleep and is deleted a few seconds later. Then it is gone from **Issue VMs in use** and from your provider's account.
 
 ## Add Linear later
 

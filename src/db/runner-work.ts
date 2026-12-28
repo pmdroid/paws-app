@@ -16,7 +16,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
-import { type Q, type Steps, type Db } from "./db";
+import { type Q, type Steps } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 import { laneHelperSql, runnerSignInWaitingSteps } from "./runner-capacity";
 import { awaitLostPublicationSteps } from "./runner-backend-reads";
@@ -42,31 +42,6 @@ export function* itemOpenRunnerWorkRunsSteps(q: Q, itemId: string) {
         ),
       ),
   );
-}
-
-export function* itemOpenRunnerWorkSteps(q: Q, itemId: string) {
-  const { run, runnerWork } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({
-        runId: runnerWork.runId,
-        runnerId: runnerWork.runnerId,
-        workspaceId: runnerWork.workspaceId,
-        generation: runnerWork.generation,
-      })
-      .from(runnerWork)
-      .innerJoin(run, eq(run.id, runnerWork.runId))
-      .where(
-        and(
-          eq(run.itemId, itemId),
-          isNull(runnerWork.endedAt),
-          sql`NOT EXISTS (SELECT 1 FROM runner r WHERE r.id=${runnerWork.runnerId} AND r.revoked_at IS NOT NULL)`,
-        ),
-      )
-      .orderBy(desc(run.createdAt), desc(run.id))
-      .limit(1),
-  );
-  return row ?? null;
 }
 
 export function* itemRunnerCancelWorkSteps(q: Q, itemId: string) {
@@ -182,24 +157,6 @@ export function* runnerHandoverSentSteps(q: Q, runId: string, generation: number
   return row !== undefined;
 }
 
-export function* runnerWorkEndedSteps(q: Q, runId: string, generation: number) {
-  const { runnerWork } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(runnerWork)
-      .where(
-        and(
-          eq(runnerWork.runId, runId),
-          eq(runnerWork.generation, generation),
-          isNotNull(runnerWork.endedAt),
-        ),
-      )
-      .limit(1),
-  );
-  return row !== undefined;
-}
-
 export function* lastRunnerEventSequenceSteps(q: Q, runId: string, generation: number) {
   const { runnerEvent } = q.t;
   const row = yield* q.one(
@@ -272,23 +229,6 @@ export function* runnerResultPayloadSteps(q: Q, runId: string, generation: numbe
   return row?.payload ?? null;
 }
 
-export function* runnerWorkActiveSteps(q: Q, runId: string) {
-  const { runnerWork } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({
-        agent:
-          sql<number>`CASE WHEN EXISTS(SELECT 1 FROM runner_event e WHERE e.run_id=runner_work.run_id
-          AND e.generation=runner_work.generation AND e.type='activity') THEN 1 ELSE 0 END`.mapWith(
-            Number,
-          ),
-      })
-      .from(runnerWork)
-      .where(eq(runnerWork.runId, runId)),
-  );
-  return row === undefined ? null : row.agent === 1;
-}
-
 export function* runnerWorkActiveForRunsSteps(q: Q, runIds: readonly string[]) {
   const { runnerWork } = q.t;
   const rows = yield* q.all(
@@ -341,7 +281,7 @@ export function* runnerAgentCheckStatesSteps(q: Q, runnerId: string) {
 }
 
 export function* nextRoutineHealthCommandSteps(q: Q, runnerId: string, now: number) {
-  const { runnerCommand, runnerHealthResult, runnerCommandAccount, agentAccountCredential } = q.t;
+  const { runnerCommand, runnerHealthResult } = q.t;
   if (yield* runnerLaneHelperWaitingSteps(q, runnerId, now)) return null;
   if (yield* runnerSignInWaitingSteps(q, runnerId, now)) return null;
   const routine = yield* q.all(
@@ -349,15 +289,9 @@ export function* nextRoutineHealthCommandSteps(q: Q, runnerId: string, now: numb
       .select({
         ordinal: runnerCommand.ordinal,
         acknowledgedAt: runnerCommand.acknowledgedAt,
-        lease: agentAccountCredential.refreshLease,
       })
       .from(runnerCommand)
       .leftJoin(runnerHealthResult, eq(runnerHealthResult.commandId, runnerCommand.id))
-      .leftJoin(runnerCommandAccount, eq(runnerCommandAccount.commandId, runnerCommand.id))
-      .leftJoin(
-        agentAccountCredential,
-        eq(agentAccountCredential.accountId, runnerCommandAccount.accountId),
-      )
       .where(
         and(
           eq(runnerCommand.runnerId, runnerId),
@@ -369,7 +303,7 @@ export function* nextRoutineHealthCommandSteps(q: Q, runnerId: string, now: numb
       .orderBy(runnerCommand.ordinal),
   );
   if (routine.some((row) => row.acknowledgedAt !== null)) return null;
-  return routine.find((row) => row.lease === null)?.ordinal ?? null;
+  return routine[0]?.ordinal ?? null;
 }
 
 export function* runnerAgentOpenWorkCountSteps(q: Q, runnerId: string, agent: string, at: number) {
@@ -523,6 +457,12 @@ export function* runnerCommandAuthorityUntilSteps(q: Q, commandId: string): Step
   const c = q.t.runnerCommand;
   const row = yield* q.one(q.orm.select({ until: c.expiresAt }).from(c).where(eq(c.id, commandId)));
   return row?.until ?? 0;
+}
+
+export function* runnerCommandKindSteps(q: Q, commandId: string) {
+  const { runnerCommand: c } = q.t;
+  const row = yield* q.one(q.orm.select({ kind: c.kind }).from(c).where(eq(c.id, commandId)));
+  return row?.kind ?? null;
 }
 
 export function* runnerCommandEnvelopeSteps(q: Q, commandId: string) {
@@ -682,15 +622,6 @@ export function* loseRunnerWorkSteps(q: Q, runId: string, generation: number, at
       .where(and(eq(w.runId, runId), eq(w.generation, generation))),
   );
   yield* closeRunnerTurnWaitSteps(q, runId, generation, "cancelled", "Runner work was lost", at);
-}
-
-export async function loseRunnerWork(
-  store: Db,
-  runId: string,
-  generation: number,
-  at: number,
-): Promise<void> {
-  await store.run((q) => loseRunnerWorkSteps(q, runId, generation, at));
 }
 
 export function* finishRunnerWorkSteps(q: Q, runId: string, generation: number, at: number) {

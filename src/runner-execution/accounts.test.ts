@@ -3,7 +3,6 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
-  chownSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -22,21 +21,16 @@ import {
   holdRunnerAccountHome,
   markRunnerAccountSignedIn,
   openRunnerAccountHome,
-  prepareRunnerWorkRoot,
+  openRunnerWorkRoot,
   publishRunnerAccountHome,
   releaseRunnerAccountHome,
   runnerAccountBindings,
   runnerAccountHome,
   runnerAgentCredentials,
-  returnRunnerAgentCredentials,
+  removeRunnerSignIn,
   runnerSignInsLeft,
-  writeReturnedCredentials,
-  shareAgentConfigFolders,
-  shareRunnerAgentState,
-  shareRunnerWorkRoot,
 } from "./accounts";
 import { ProviderCapabilitySchema } from "../runner-protocol";
-import { setJournalSink } from "../journal";
 import { executionScope, executionTag, startTime } from "./processes";
 
 const roots: string[] = [];
@@ -64,30 +58,34 @@ function hold(home: string, id: string, root: string, worker: { pid: number; bor
   confirmRunnerAccountHold(home, id, { scope, ...worker });
 }
 
-test("clearing a leased sign-in preserves its sealed return and another account", () => {
+test("idle sign-ins go after a restart, and work, kept homes and Claude's state stay", () => {
   const root = agentHome();
   const store = runnerAgentCredentials(root);
+  const c = { accountId: "01JACCOUNTC000000000000000", bindingId: "01JBINDINGC000000000000000" };
   const path = ".claude/.credentials.json";
-  const file = (refreshToken: string | null) => {
-    const claudeAiOauth = { accessToken: "fixture", refreshToken, expiresAt: Date.now() + 60000 };
-    return { path, data: Buffer.from(JSON.stringify({ claudeAiOauth })).toString("base64") };
-  };
-  store.write(a, "claude", [file(null)]);
-  store.write(b, "claude", [file("fixture-rotation")]);
-  expect(store.leased!(a, "claude")).toBe(true);
-  expect(store.leased!(b, "claude")).toBe(false);
-  const home = runnerAccountHome(root, a);
-  writeReturnedCredentials(home, execution, "sealed-fixture");
-  store.clearSignIn!(a, "claude");
-  expect(store.leased!(a, "claude")).toBe(false);
-  expect(() => readFileSync(join(home, path))).toThrow();
-  expect(store.readReturned!(a, execution)?.toString()).toBe("sealed-fixture");
-  expect(readFileSync(join(runnerAccountHome(root, b), path)).length).toBeGreaterThan(0);
-  symlinkSync(join(runnerAccountHome(root, b), path), join(home, path));
-  expect(() => store.leased!(a, "claude")).toThrow();
-  store.remove(a, "claude");
-  expect(store.readReturned!(a, execution)).toBeNull();
-  expect(readFileSync(join(runnerAccountHome(root, b), path)).length).toBeGreaterThan(0);
+  const file = (name: string) => ({ path: name, data: Buffer.from("fixture").toString("base64") });
+  expect(() => store.removeIdle!(new Set())).not.toThrow();
+  for (const account of [a, b, c])
+    store.write(account, "claude", [file(path), file(".claude/.claude.json")]);
+  hold(runnerAccountHome(root, b), execution, root, live());
+  store.removeIdle!(new Set([c.bindingId]));
+  expect(runnerSignInsLeft(root).toSorted()).toEqual([
+    `${b.bindingId}/${path}`,
+    `${c.bindingId}/${path}`,
+  ]);
+  expect(readFileSync(join(runnerAccountHome(root, a), ".claude/.claude.json"), "utf8")).toBe(
+    "fixture",
+  );
+
+  // Why: One unsafe home must not keep the sign-in of another one here.
+  rmSync(join(runnerAccountHome(root, a), ".claude"), { recursive: true });
+  symlinkSync(
+    join(runnerAccountHome(root, b), ".claude"),
+    join(runnerAccountHome(root, a), ".claude"),
+  );
+  store.removeIdle!(new Set());
+  expect(readFileSync(join(runnerAccountHome(root, b), path), "utf8")).toBe("fixture");
+  expect(() => readFileSync(join(runnerAccountHome(root, c), path))).toThrow();
 });
 
 test("a command without an account opens no home", () => {
@@ -96,7 +94,7 @@ test("a command without an account opens no home", () => {
   expect(runnerAccountBindings(root)).toEqual([]);
 });
 
-test("two bindings get separate group-shared homes, held only after a published sign-in", () => {
+test("two bindings get separate private homes, held only after a published sign-in", () => {
   const root = agentHome();
   expect(() => openRunnerAccountHome(root, a, "codex")).toThrow(/not signed in/);
   const homeA = openRunnerAccountHome(root, a, "codex", { signIn: true });
@@ -104,7 +102,7 @@ test("two bindings get separate group-shared homes, held only after a published 
   expect(homeA).toBe(join(root, ".paws-accounts", a.bindingId));
   expect(homeB).not.toBe(homeA);
   for (const folder of [".", ".claude", ".codex/sessions", ".grok", ".local/share", ".config"])
-    expect(statSync(join(homeA, folder)).mode & 0o777).toBe(0o770);
+    expect(statSync(join(homeA, folder)).mode & 0o7777).toBe(0o700);
   expect(runnerAccountBindings(root)).toEqual([]);
   expect(() => openRunnerAccountHome(root, a, "codex")).toThrow(/not signed in/);
 
@@ -131,7 +129,7 @@ test("a binding never runs as another account or agent", () => {
   );
 });
 
-test("generated paths reject traversal, symlinks and foreign permissions", () => {
+test("generated paths reject traversal and symlinks, and close open folders", () => {
   const root = agentHome();
   expect(() =>
     openRunnerAccountHome(root, { ...a, bindingId: "../escape" }, "claude", { signIn: true }),
@@ -145,36 +143,17 @@ test("generated paths reject traversal, symlinks and foreign permissions", () =>
   expect(readdirSync(elsewhere)).toEqual([]);
   rmSync(join(root, ".paws-accounts"));
 
-  mkdirSync(join(root, ".paws-accounts"), { mode: 0o755 });
-  chmodSync(join(root, ".paws-accounts"), 0o755);
-  expect(() => openRunnerAccountHome(root, b, "claude", { signIn: true })).toThrow(
-    /open to other users/,
-  );
-  chmodSync(join(root, ".paws-accounts"), 0o700);
+  mkdirSync(join(root, ".paws-accounts"));
+  chmodSync(join(root, ".paws-accounts"), 0o2775);
   const victim = openRunnerAccountHome(root, b, "claude", { signIn: true });
   symlinkSync(victim, join(root, ".paws-accounts", a.bindingId));
   expect(() => openRunnerAccountHome(root, a, "claude", { signIn: true })).toThrow(
     /not a private directory/,
   );
-  expect(statSync(join(root, ".paws-accounts")).mode & 0o777).toBe(0o770);
-
-  const loose = openRunnerAccountHome(
-    root,
-    { ...b, bindingId: "01JLOOSE000000000000000000" },
-    "grok",
-    {
-      signIn: true,
-    },
-  );
-  chmodSync(join(loose, ".grok"), 0o755);
-  const reopen = () =>
-    openRunnerAccountHome(root, { ...b, bindingId: "01JLOOSE000000000000000000" }, "grok", {
-      signIn: true,
-    });
-  expect(reopen).toThrow(/open to other users/);
-  chmodSync(join(loose, ".grok"), 0o700);
-  reopen();
-  expect(statSync(join(loose, ".grok")).mode & 0o777).toBe(0o770);
+  expect(statSync(join(root, ".paws-accounts")).mode & 0o7777).toBe(0o700);
+  chmodSync(join(victim, ".claude"), 0o777);
+  openRunnerAccountHome(root, b, "claude", { signIn: true });
+  expect(statSync(join(victim, ".claude")).mode & 0o7777).toBe(0o700);
 });
 
 test("a sign-in waits for live work on its binding and keeps new work out while it publishes", () => {
@@ -245,173 +224,36 @@ test("a hold stays while the execution's processes outlive its worker", async ()
   expect(activeExecutions(home)).toEqual([]);
 });
 
-test("a binding's manifest, holds and sign-in lock are readable by the agent group", () => {
+test("a binding's manifest, holds and sign-in lock are private, and an open manifest is refused", () => {
   const root = agentHome();
   const home = openRunnerAccountHome(root, a, "claude", { signIn: true });
   markRunnerAccountSignedIn(home, a, "claude");
-  const manifest = statSync(join(home, "account.json"));
-  expect([manifest.mode & 0o777, manifest.gid]).toEqual([0o640, process.getgid!()]);
+  expect(statSync(join(home, "account.json")).mode & 0o777).toBe(0o600);
   hold(home, execution, root, live());
-  expect(statSync(join(home, ".paws-active", execution)).mode & 0o777).toBe(0o640);
+  expect(statSync(join(home, ".paws-active", execution)).mode & 0o777).toBe(0o600);
   releaseRunnerAccountHome(home, execution);
   let lock = 0;
   publishRunnerAccountHome(home, execution, () => {
     lock = statSync(join(home, ".paws-publishing")).mode & 0o777;
   });
-  expect(lock).toBe(0o640);
-});
-
-test("a manifest written 0600 before agents ran as paws-agent is shared on the next open", () => {
-  const root = agentHome();
-  const home = openRunnerAccountHome(root, a, "claude", { signIn: true });
-  writeFileSync(join(home, "account.json"), `${JSON.stringify({ ...a, agent: "claude" })}\n`);
-  chmodSync(join(home, "account.json"), 0o600);
-  expect(openRunnerAccountHome(root, a, "claude")).toBe(home);
-  expect(statSync(join(home, "account.json")).mode & 0o777).toBe(0o640);
-  chmodSync(join(home, "account.json"), 0o660);
+  expect(lock).toBe(0o600);
+  chmodSync(join(home, "account.json"), 0o640);
   expect(() => openRunnerAccountHome(root, a, "claude")).toThrow(/manifest is unsafe/);
 });
 
-test("agent state written by the runner is shared with the agent group before paws-agent runs", () => {
-  const root = agentHome();
-  const owners = { runnerUid: process.getuid!(), agentGid: process.getgid!() };
-  mkdirSync(join(root, ".codex/sessions/2026"), { recursive: true, mode: 0o700 });
-  chmodSync(join(root, ".codex"), 0o700);
-  chmodSync(join(root, ".codex/sessions"), 0o700);
-  chmodSync(join(root, ".codex/sessions/2026"), 0o700);
-  writeFileSync(join(root, ".codex/auth.json"), "{}", { mode: 0o600 });
-  chmodSync(join(root, ".codex/auth.json"), 0o600);
-  writeFileSync(join(root, ".codex/sessions/2026/rollout.jsonl"), "", { mode: 0o600 });
-  chmodSync(join(root, ".codex/sessions/2026/rollout.jsonl"), 0o600);
-  const outside = join(agentHome(), "elsewhere");
-  writeFileSync(outside, "", { mode: 0o600 });
-  chmodSync(outside, 0o600);
-  symlinkSync(outside, join(root, ".codex/link"));
-  mkdirSync(join(root, ".local/share/opencode"), { recursive: true, mode: 0o700 });
-  chmodSync(join(root, ".local"), 0o700);
-  for (const folder of [".cache/mise/downloads", "work/run", ".paws-accounts/binding"])
-    mkdirSync(join(root, folder), { recursive: true, mode: 0o700 });
-  for (const folder of [".cache", ".cache/mise", ".cache/mise/downloads", "work", "work/run"])
-    chmodSync(join(root, folder), 0o700);
-  chmodSync(join(root, ".paws-accounts/binding"), 0o700);
-  shareRunnerAgentState(root, owners);
-  const mode = (path: string) => statSync(join(root, path)).mode & 0o7777;
-  expect(mode(".local")).toBe(0o2770);
-  expect([mode(".cache"), mode(".cache/mise"), mode(".cache/mise/downloads")]).toEqual([
-    0o770, 0o700, 0o700,
-  ]);
-  expect([mode("work"), mode("work/run"), mode(".paws-accounts/binding")]).toEqual([
-    0o700, 0o700, 0o700,
-  ]);
-  expect(mode(".codex")).toBe(0o2770);
-  expect(mode(".codex/sessions/2026")).toBe(0o770);
-  expect(mode(".codex/auth.json")).toBe(0o660);
-  expect(mode(".codex/sessions/2026/rollout.jsonl")).toBe(0o660);
-  expect(statSync(outside).mode & 0o777).toBe(0o600);
-  shareRunnerAgentState(root, owners);
-  expect(mode(".codex/auth.json")).toBe(0o660);
-});
-
-test("sharing agent state leaves tool caches unwalked, however many files they hold", () => {
-  const root = agentHome();
-  const owners = { runnerUid: process.getuid!(), agentGid: process.getgid!() };
-  const lines: string[] = [];
-  const restore = setJournalSink((line) => lines.push(line));
-  for (const folder of [".cache/golangci-lint", ".bun/install", ".local/share/mise/installs"])
-    mkdirSync(join(root, folder), { recursive: true, mode: 0o700 });
-  for (let i = 0; i < 1_200; i++) writeFileSync(join(root, ".cache/golangci-lint", `${i}`), "");
-  for (const path of [".cache/golangci-lint", ".bun/install", ".local/share/mise/installs"])
-    chmodSync(join(root, path), 0o700);
-  mkdirSync(join(root, ".codex"), { mode: 0o700 });
-  writeFileSync(join(root, ".codex/auth.json"), "{}", { mode: 0o600 });
-  chmodSync(join(root, ".codex/auth.json"), 0o600);
-  try {
-    shareRunnerAgentState(root, owners, 1_000);
-  } finally {
-    restore();
-  }
-  const mode = (path: string) => statSync(join(root, path)).mode & 0o777;
-  expect(mode(".codex/auth.json")).toBe(0o660);
-  expect([
-    mode(".cache/golangci-lint"),
-    mode(".bun/install"),
-    mode(".local/share/mise/installs"),
-  ]).toEqual([0o700, 0o700, 0o700]);
-  expect(lines).toEqual([]);
-});
-
-test("agent state past the cap is journaled and does not fail the run", () => {
-  const root = agentHome();
-  const owners = { runnerUid: process.getuid!(), agentGid: process.getgid!() };
-  const lines: string[] = [];
-  mkdirSync(join(root, ".claude"), { mode: 0o700 });
-  writeFileSync(join(root, ".claude/.credentials.json"), "{}", { mode: 0o600 });
-  chmodSync(join(root, ".claude/.credentials.json"), 0o600);
-  mkdirSync(join(root, ".claude/projects"), { recursive: true });
-  for (let i = 0; i < 20; i++) writeFileSync(join(root, ".claude/projects", `${i}`), "");
-  mkdirSync(join(root, ".codex"), { mode: 0o700 });
-  writeFileSync(join(root, ".codex/auth.json"), "{}", { mode: 0o600 });
-  chmodSync(join(root, ".codex/auth.json"), 0o600);
-  const restore = setJournalSink((line) => lines.push(line));
-  try {
-    expect(() => shareRunnerAgentState(root, owners, 10)).not.toThrow();
-  } finally {
-    restore();
-  }
-  expect(statSync(join(root, ".claude/.credentials.json")).mode & 0o777).toBe(0o660);
-  expect(statSync(join(root, ".codex/auth.json")).mode & 0o777).toBe(0o660);
-  expect(lines).toEqual([
-    `runner agent state not fully shared folder=${join(root, ".claude")} limit=10`,
-  ]);
-});
-
-test("OpenCode credentials are shared even when .local/share passes the cap", () => {
-  const root = agentHome();
-  const owners = { runnerUid: process.getuid!(), agentGid: process.getgid!() };
-  mkdirSync(join(root, ".local/share/opencode"), { recursive: true });
-  writeFileSync(join(root, ".local/share/opencode/auth.json"), "{}", { mode: 0o600 });
-  chmodSync(join(root, ".local/share/opencode/auth.json"), 0o600);
-  for (const tool of ["aaa", "zzz"]) {
-    mkdirSync(join(root, ".local/share", tool));
-    for (let i = 0; i < 20; i++) writeFileSync(join(root, ".local/share", tool, `${i}`), "");
-  }
-  const restore = setJournalSink(() => {});
-  try {
-    shareRunnerAgentState(root, owners, 10);
-  } finally {
-    restore();
-  }
-  expect(statSync(join(root, ".local/share/opencode/auth.json")).mode & 0o777).toBe(0o660);
-});
-
-test("a .local that links elsewhere is not followed into its state folders", () => {
-  const root = agentHome();
+test("the work root is private, and a link in its place is refused", () => {
+  const work = join(agentHome(), "home", "work");
+  openRunnerWorkRoot(work);
+  expect(statSync(work).mode & 0o7777).toBe(0o700);
+  chmodSync(work, 0o2770);
+  openRunnerWorkRoot(work);
+  expect(statSync(work).mode & 0o7777).toBe(0o700);
   const outside = agentHome();
-  const owners = { runnerUid: process.getuid!(), agentGid: process.getgid!() };
-  mkdirSync(join(outside, "share"));
-  writeFileSync(join(outside, "share/secret"), "", { mode: 0o600 });
-  chmodSync(join(outside, "share/secret"), 0o600);
-  symlinkSync(outside, join(root, ".local"));
-  shareRunnerAgentState(root, owners);
-  expect(statSync(join(outside, "share/secret")).mode & 0o777).toBe(0o600);
-});
-
-test("sharing an account home keeps its binding, holds and sign-in lock at 0640", () => {
-  const root = agentHome();
-  const owners = { runnerUid: process.getuid!(), agentGid: process.getgid!() };
-  const home = openRunnerAccountHome(root, a, "claude", { signIn: true });
-  markRunnerAccountSignedIn(home, a, "claude");
-  hold(home, execution, root, live());
-  writeFileSync(join(home, ".paws-publishing"), "{}", { mode: 0o640 });
-  chmodSync(join(home, ".paws-publishing"), 0o640);
-  shareRunnerAgentState(home, owners);
-  const mode = (path: string) => statSync(join(home, path)).mode & 0o777;
-  expect([
-    mode("account.json"),
-    mode(`.paws-active/${execution}`),
-    mode(".paws-publishing"),
-  ]).toEqual([0o640, 0o640, 0o640]);
-  expect(openRunnerAccountHome(root, a, "claude")).toBe(home);
+  chmodSync(outside, 0o755);
+  rmSync(work, { recursive: true });
+  symlinkSync(outside, work);
+  expect(() => openRunnerWorkRoot(work)).toThrow(/not a private directory/);
+  expect(statSync(outside).mode & 0o777).toBe(0o755);
 });
 
 test("a hold names its worker itself, so no reader follows a path into runner-private state", () => {
@@ -431,281 +273,6 @@ test("a hold names its worker itself, so no reader follows a path into runner-pr
   expect(published).toBe(1);
   expect(readFileSync(join(home, ".paws-active", execution), "utf8")).not.toContain("receipt");
 });
-
-test("sharing agent state skips folders the runner cannot list", () => {
-  const root = agentHome();
-  const owners = { runnerUid: process.getuid!(), agentGid: process.getgid!() };
-  mkdirSync(join(root, ".codex/sessions/private"), { recursive: true });
-  writeFileSync(join(root, ".codex/auth.json"), "{}");
-  chmodSync(join(root, ".codex/auth.json"), 0o600);
-  chmodSync(join(root, ".codex/sessions/private"), 0o000);
-  try {
-    shareRunnerAgentState(root, owners);
-  } finally {
-    chmodSync(join(root, ".codex/sessions/private"), 0o700);
-  }
-  expect(statSync(join(root, ".codex/auth.json")).mode & 0o777).toBe(0o660);
-});
-
-test("a work root the runner made 0700 is shared with the agent group before paws-agent runs", () => {
-  const root = agentHome();
-  const owners = { runnerUid: process.getuid!(), agentGid: process.getgid!() };
-  const work = join(root, "work");
-  const mode = (path: string) => statSync(join(work, path)).mode & 0o777;
-  for (const path of ["", ".paws/runs", "resumed/src", "restarted/src", "other"])
-    mkdirSync(join(work, path), { recursive: true, mode: 0o700 });
-  for (const path of ["", ".paws", ".paws/runs", "resumed", "resumed/src", "other"])
-    chmodSync(join(work, path), 0o700);
-  writeFileSync(join(work, "resumed/src/a.ts"), "", { mode: 0o600 });
-  chmodSync(join(work, "resumed/src/a.ts"), 0o600);
-  prepareRunnerWorkRoot(work, owners);
-  expect([mode(""), mode(".paws/runs")]).toEqual([0o770, 0o770]);
-  expect([mode("resumed/src"), mode("resumed/src/a.ts"), mode("other")]).toEqual([
-    0o700, 0o600, 0o700,
-  ]);
-  prepareRunnerWorkRoot(work, owners, { name: "restarted" });
-  expect(readdirSync(work).sort()).toEqual([".paws", "other", "resumed"]);
-  const fresh = join(root, "fresh");
-  prepareRunnerWorkRoot(fresh, owners);
-  expect(statSync(fresh).isDirectory()).toBe(true);
-});
-
-test("preparing a work root shares .paws/runs without visiting the run folders in it", () => {
-  const work = join(agentHome(), "work");
-  const owners = { runnerUid: process.getuid!(), agentGid: process.getgid!() };
-  const runs = join(work, ".paws", "runs");
-  mkdirSync(runs, { recursive: true, mode: 0o700 });
-  chmodSync(runs, 0o700);
-  for (let index = 0; index < 1_500; index++) {
-    const run = join(runs, String(index));
-    mkdirSync(run, { mode: 0o700 });
-    for (let file = 0; file < 99; file++) writeFileSync(join(run, String(file)), "");
-  }
-  chmodSync(join(runs, "0"), 0o700);
-  prepareRunnerWorkRoot(work, owners);
-  expect(statSync(runs).mode & 0o777).toBe(0o770);
-  expect(statSync(join(runs, "0")).mode & 0o777).toBe(0o700);
-});
-
-function permitted(attempt: (probe: string) => void): boolean {
-  const probe = mkdtempSync(join(tmpdir(), "paws-work-root-probe-"));
-  try {
-    attempt(probe);
-    return true;
-  } catch (error) {
-    if (["EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
-    throw error;
-  } finally {
-    rmSync(probe, { recursive: true, force: true });
-  }
-}
-
-const sharedGroup =
-  process.getgroups!().find((group) => group !== process.getgid!()) ?? process.getgid!();
-const anotherUser = 1;
-const unprivileged = 65534;
-const groupChangeAllowed = permitted((probe) => {
-  chownSync(probe, -1, sharedGroup);
-  chmodSync(probe, 0o770);
-});
-const anotherOwnerAllowed =
-  process.geteuid!() === 0 &&
-  permitted((probe) => {
-    chownSync(probe, anotherUser, anotherUser);
-    process.seteuid!(unprivileged);
-    process.seteuid!(0);
-  });
-
-test.skipIf(!groupChangeAllowed)(
-  "a work root the worker creates first is shared, and the runner can prepare it later",
-  () => {
-    const work = join(agentHome(), "work");
-    const owners = { runnerUid: process.getuid!(), agentGid: sharedGroup };
-    const umask = process.umask(0o077);
-    try {
-      shareRunnerWorkRoot(work, owners);
-    } finally {
-      process.umask(umask);
-    }
-    expect(statSync(work).mode & 0o7777).toBe(0o770);
-    expect(statSync(work).gid).toBe(sharedGroup);
-    mkdirSync(join(work, ".paws"));
-    chmodSync(join(work, ".paws"), 0o700);
-    prepareRunnerWorkRoot(work, owners);
-    expect(statSync(join(work, ".paws")).mode & 0o777).toBe(0o770);
-    expect(statSync(join(work, ".paws")).gid).toBe(sharedGroup);
-  },
-);
-
-test.skipIf(!groupChangeAllowed || sharedGroup === process.getgid!())(
-  "a new account home made in the runner's own group is moved to the agent group and stores the sign-in",
-  () => {
-    const root = agentHome();
-    chownSync(root, -1, sharedGroup);
-    chmodSync(root, 0o770);
-    const owners = { runnerUid: process.getuid!(), agentGid: sharedGroup };
-    const data = Buffer.from('{"claudeAiOauth":{}}').toString("base64");
-    runnerAgentCredentials(root, owners).write(a, "claude", [
-      { path: ".claude/.credentials.json", data },
-    ]);
-    const home = runnerAccountHome(root, a);
-    expect(statSync(join(root, ".paws-accounts")).gid).toBe(sharedGroup);
-    expect(statSync(home).gid).toBe(sharedGroup);
-    expect(statSync(home).mode & 0o7777).toBe(0o770);
-    expect(readFileSync(join(home, ".claude/.credentials.json"), "base64")).toBe(data);
-
-    const stale = runnerAccountHome(root, b);
-    mkdirSync(stale);
-    chownSync(stale, -1, process.getgid!());
-    chmodSync(stale, 0o770);
-    openRunnerAccountHome(root, b, "claude", { signIn: true, owners });
-    expect(statSync(stale).gid).toBe(sharedGroup);
-    expect(statSync(stale).mode & 0o7777).toBe(0o770);
-  },
-);
-
-function expectNamedWorkRootError(work: string, uid: number, mode: string, agentGid: number) {
-  const owners = { runnerUid: process.getuid!(), agentGid };
-  expect(() => prepareRunnerWorkRoot(work, owners)).toThrow(
-    new RegExp(
-      `${work}.*owner uid ${uid},.*mode ${mode}.*chown paws-runner:${agentGid} ${work}.*chmod 0770 ${work}`,
-    ),
-  );
-}
-
-test.skipIf(!anotherOwnerAllowed)(
-  "a 0700 work root owned by another user fails the run with its path, owner and mode",
-  () => {
-    const root = agentHome();
-    chmodSync(root, 0o755);
-    const work = join(root, "work");
-    mkdirSync(work);
-    chownSync(work, anotherUser, anotherUser);
-    chmodSync(work, 0o700);
-    process.seteuid!(unprivileged);
-    try {
-      expectNamedWorkRootError(work, anotherUser, "0700", process.getgid!());
-    } finally {
-      process.seteuid!(0);
-    }
-  },
-);
-
-test.skipIf(process.geteuid!() === 0)("a work root the runner cannot list is not skipped", () => {
-  const work = join(agentHome(), "work");
-  mkdirSync(work);
-  chmodSync(work, 0o000);
-  try {
-    expectNamedWorkRootError(work, process.getuid!(), "0000", process.getgid!());
-  } finally {
-    chmodSync(work, 0o700);
-  }
-});
-
-const folderOwnerChangeAllowed =
-  process.geteuid!() === 0 &&
-  permitted((probe) => {
-    chownSync(probe, anotherUser, process.getgid!());
-    chownSync(probe, anotherUser + 1, process.getgid!());
-  });
-
-function claudeFolderOwnedBy(uid: number) {
-  const root = agentHome();
-  const owners = {
-    runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
-    agentUid: anotherUser,
-  };
-  const home = openRunnerAccountHome(root, a, "claude", { signIn: true, owners });
-  markRunnerAccountSignedIn(home, a, "claude", owners);
-  chownSync(join(home, ".claude"), uid, process.getgid!());
-  chmodSync(join(home, ".claude"), 0o2770);
-  const write = () =>
-    runnerAgentCredentials(root, owners).write(a, "claude", [
-      { path: ".claude/paws-oauth.json", data: Buffer.from("{}").toString("base64") },
-    ]);
-  return { home, write };
-}
-
-test.skipIf(!folderOwnerChangeAllowed)(
-  "a central credential lands in a .claude folder the agent user owns in the agent group",
-  () => {
-    const { home, write } = claudeFolderOwnedBy(anotherUser);
-    write();
-    expect(readFileSync(join(home, ".claude/paws-oauth.json"), "utf8")).toBe("{}");
-  },
-);
-
-test.skipIf(!folderOwnerChangeAllowed)(
-  "a central credential is refused for a .claude folder an unrelated user owns",
-  () => {
-    const { home, write } = claudeFolderOwnedBy(anotherUser + 1);
-    expect(write).toThrow(/belongs to another user/);
-    expect(() => statSync(join(home, ".claude/paws-oauth.json"))).toThrow();
-  },
-);
-
-test("an agent config folder the runner can't fix is journaled once per folder per hour", () => {
-  const root = agentHome();
-  const owners = { runnerUid: process.getuid!(), agentGid: process.getgid!() };
-  for (const folder of [".claude", ".grok"]) {
-    mkdirSync(join(root, folder));
-    chmodSync(join(root, folder), 0o700);
-  }
-  let clock = 0;
-  const lines: string[] = [];
-  const refuse = () => {
-    throw Object.assign(new Error("EPERM"), { code: "EPERM" });
-  };
-  const restore = setJournalSink((line) => lines.push(line));
-  try {
-    for (const at of [0, 60_000, 3_599_999, 3_600_000]) {
-      clock = at;
-      shareAgentConfigFolders(root, owners, { now: () => clock, chmod: refuse });
-      shareAgentConfigFolders(root, owners, { report: false, now: () => clock, chmod: refuse });
-    }
-  } finally {
-    restore();
-  }
-  expect(lines.filter((line) => line.includes(join(root, ".grok")))).toHaveLength(2);
-  expect(lines.filter((line) => line.includes(join(root, ".claude")))).toHaveLength(2);
-  expect(lines[0]).toStartWith("runner agent config folder not shared with the agent group");
-  expect(statSync(join(root, ".grok")).mode & 0o7777).toBe(0o700);
-});
-
-test("an agent home's .local without group access is repaired and gets a shared .local/share", () => {
-  const root = agentHome();
-  const owners = { runnerUid: process.getuid!(), agentGid: process.getgid!() };
-  mkdirSync(join(root, ".local/state/wireplumber"), { recursive: true });
-  chmodSync(join(root, ".local"), 0o2700);
-  expect(shareRunnerAgentState(root, owners)).toEqual([]);
-  const mode = (path: string) => statSync(join(root, path)).mode & 0o7777;
-  expect(mode(".local")).toBe(0o2770);
-  expect(mode(".local/share") & 0o2070).toBe(0o2070);
-  expect(statSync(join(root, ".local/share")).gid).toBe(owners.agentGid);
-});
-
-test.skipIf(process.getuid?.() === 0)(
-  "an agent state folder the runner can't read is named instead of failing",
-  () => {
-    const home = join(agentHome(), ".paws-accounts", b.bindingId);
-    const owners = { runnerUid: process.getuid!(), agentGid: process.getgid!() };
-    mkdirSync(join(home, ".local/share/opencode"), { recursive: true });
-    chmodSync(join(home, ".local"), 0o660);
-    const lines: string[] = [];
-    const restore = setJournalSink((line) => lines.push(line));
-    let problems: string[];
-    try {
-      problems = shareRunnerAgentState(home, owners);
-    } finally {
-      restore();
-      chmodSync(join(home, ".local"), 0o700);
-    }
-    const named = `${join(home, ".local")} is not readable by the runner: mode 0660`;
-    expect(problems).toEqual([named]);
-    expect(lines.some((line) => line.includes(named))).toBe(true);
-  },
-);
 
 test("unknown credential profiles, package overrides and mixed-path deliveries fail before writing", () => {
   const root = agentHome();
@@ -762,31 +329,14 @@ test("Claude setup tokens, keys and rotating state stay in their own account", (
   expect(() => readFileSync(join(ha, stored.path))).toThrow();
   expect(() => store.write(a, "claude", [stored])).toThrow("unsafe");
   expect(() => store.write(b, "claude", [key])).toThrow("unsafe");
-  writeFileSync(join(ha, stored.path), "mixed");
-  expect(() => returnRunnerAgentCredentials(ha, "claude", execution, () => {})).toThrow("unsafe");
-  rmSync(join(ha, stored.path));
-  expect(() =>
-    returnRunnerAgentCredentials(hb, "claude", execution, () => {
-      throw new Error("return failed");
-    }),
-  ).toThrow("return failed");
-  expect(runnerSignInsLeft(root)).toContain(`${b.bindingId}/${stored.path}`);
-  const published: string[] = [];
-  returnRunnerAgentCredentials(hb, "claude", execution, (files) => {
-    published.push(...files.map((entry) => Buffer.from(entry.data, "base64").toString()));
-  });
-  expect(published.map((entry) => JSON.parse(entry))).toEqual([
-    { claudeAiOauth: { accessToken: "synthetic-access" } },
-    { oauthAccount: { emailAddress: "person@example.test" } },
-  ]);
+  removeRunnerSignIn(hb, "claude", execution);
+  expect(runnerSignInsLeft(root)).toEqual([`${a.bindingId}/${key.path}`]);
+  expect(readFileSync(join(hb, state.path)).toString("base64")).toBe(state.data);
   expect(() => store.write(a, "claude", [oauth])).toThrow("unsafe");
   store.write(b, "claude", [oauth, stored]);
   for (const mode of [key, stored])
     expect(() => store.write(b, "claude", [mode])).toThrow("unsafe");
   expect(() => readFileSync(join(hb, stored.path))).toThrow();
-  returnRunnerAgentCredentials(hb, "claude", other, () => {
-    throw new Error("setup token must never be returned");
-  });
   store.remove(a, "claude");
   expect(runnerSignInsLeft(root)).toEqual([`${b.bindingId}/${oauth.path}`]);
   store.remove(b, "claude");
@@ -794,7 +344,7 @@ test("Claude setup tokens, keys and rotating state stay in their own account", (
 });
 
 test.each([".claude", ""])(
-  "a redirected account path %s cannot return or delete another binding's sign-in",
+  "a redirected account path %s cannot delete or replace another binding's sign-in",
   (subdir) => {
     const root = agentHome();
     const store = runnerAgentCredentials(root);
@@ -805,35 +355,30 @@ test.each([".claude", ""])(
     const hb = runnerAccountHome(root, b);
     rmSync(join(ha, subdir), { recursive: true });
     symlinkSync(join(hb, subdir), join(ha, subdir));
-    let published = false;
-    expect(() =>
-      returnRunnerAgentCredentials(ha, "claude", execution, () => {
-        published = true;
-      }),
-    ).toThrow();
-    expect(published).toBe(false);
-    expect(() => store.remove(a, "claude")).toThrow();
     expect(() =>
       store.write(a, "claude", [{ path, data: Buffer.from("wrong").toString("base64") }]),
     ).toThrow();
+    if (subdir) {
+      removeRunnerSignIn(ha, "claude", execution);
+      expect(readdirSync(ha)).not.toContain(subdir);
+      symlinkSync(join(hb, subdir), join(ha, subdir));
+      store.removeIdle!(new Set([b.bindingId]));
+      expect(readdirSync(ha)).not.toContain(subdir);
+      expect(runnerSignInsLeft(root)).toEqual([`${b.bindingId}/${path}`]);
+    } else {
+      expect(() => removeRunnerSignIn(ha, "claude", execution)).toThrow();
+      expect(() => store.remove(a, "claude")).toThrow();
+    }
     expect(readFileSync(join(hb, path), "utf8")).toBe("other");
   },
 );
 
-test("return and sleep cleanup refuse redirected directories", () => {
+test("the sleep check refuses redirected directories", () => {
   const root = agentHome(),
     otherHome = agentHome();
   const store = runnerAgentCredentials(root);
   store.write(a, "claude", []);
   const home = runnerAccountHome(root, a);
-  const returned = join(home, ".paws-returned");
-  symlinkSync(otherHome, returned);
-  expect(() => writeReturnedCredentials(home, execution, "synthetic", true)).toThrow();
-  expect(readdirSync(otherHome)).toEqual([]);
-  expect(() => runnerSignInsLeft(root)).toThrow();
-  rmSync(returned);
-  writeReturnedCredentials(home, execution, "synthetic", true);
-  expect(store.readReturned!(a, execution)?.toString()).toBe("synthetic");
   const staged = join(otherHome, ".credentials.json.old.tmp");
   writeFileSync(staged, "other");
   rmSync(join(home, ".claude"), { recursive: true });
@@ -842,30 +387,20 @@ test("return and sleep cleanup refuse redirected directories", () => {
   expect(readFileSync(staged, "utf8")).toBe("other");
 });
 
-test("only the reserved Codex package gets the runner's fixed sign-in paths", () => {
-  const pin = {
-    kind: "package",
-    package: "@pmdroid/paws-plugin-codex",
-    sha256: "0".repeat(64),
-    version: "1.0.0",
-  };
+test("a job says nothing about a program, and Codex keeps the runner's fixed sign-in paths", () => {
   const capability = {
     providerId: "codex",
-    implementation: pin,
-    implementationVersion: pin.version,
+    implementationVersion: "1.0.0",
     runnerIntegrationId: "plugin",
   };
   expect(ProviderCapabilitySchema.safeParse(capability).success).toBe(true);
   for (const extra of [
     { package: "other" },
-    { profile: "claude" },
+    { program: { package: "other", command: "bin/other", args: [] } },
     { path: ".codex/auth.json" },
     { env: "OPENAI_API_KEY" },
   ])
-    expect(
-      ProviderCapabilitySchema.safeParse({ ...capability, implementation: { ...pin, ...extra } })
-        .success,
-    ).toBe(false);
+    expect(ProviderCapabilitySchema.safeParse({ ...capability, ...extra }).success).toBe(false);
 
   const root = agentHome();
   const store = runnerAgentCredentials(root);
@@ -878,7 +413,7 @@ test("only the reserved Codex package gets the runner's fixed sign-in paths", ()
   expect(readdirSync(root)).toEqual([]);
 });
 
-test("Codex device and API key accounts stay separate through rotation and interrupted return", () => {
+test("Codex device and API key accounts stay separate through a renewal and the end of a turn", () => {
   const root = agentHome();
   const store = runnerAgentCredentials(root);
   const device = (access: string) => ({
@@ -908,27 +443,9 @@ test("Codex device and API key accounts stay separate through rotation and inter
   store.write(a, "codex", [initial]);
   expect(readFileSync(join(home, initial.path)).toString("base64")).toBe(renewed.data);
   releaseRunnerAccountHome(home, other);
-  mkdirSync(join(home, ".paws"), { mode: 0o700 });
-  writeFileSync(join(home, key.path), Buffer.from(key.data, "base64"));
-  expect(() =>
-    returnRunnerAgentCredentials(home, "codex", execution, () => {
-      throw new Error("unexpected publish");
-    }),
-  ).toThrow("unsafe");
-  rmSync(join(home, key.path));
-
-  expect(() =>
-    returnRunnerAgentCredentials(home, "codex", execution, () => {
-      throw new Error("return interrupted");
-    }),
-  ).toThrow("return interrupted");
-  const restarted = runnerAgentCredentials(root);
-  expect(readFileSync(join(home, initial.path)).toString("base64")).toBe(renewed.data);
-  returnRunnerAgentCredentials(home, "codex", execution, (files) =>
-    expect(files).toEqual([renewed]),
-  );
+  removeRunnerSignIn(home, "codex", execution);
   expect(runnerSignInsLeft(root)).toEqual([`${b.bindingId}/${key.path}`]);
   expect(readFileSync(join(otherHome, key.path)).toString("base64")).toBe(key.data);
-  restarted.remove(b, "codex");
+  runnerAgentCredentials(root).remove(b, "codex");
   expect(runnerSignInsLeft(root)).toEqual([]);
 });

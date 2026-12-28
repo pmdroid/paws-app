@@ -15,7 +15,6 @@ export type AgentCredentialCiphertext = {
   version: number;
   updatedAt: number;
   runnerId: string | null;
-  refreshLease: typeof import("./schema-pg/accounts").agentAccountCredential.$inferSelect.refreshLease;
 };
 
 export function agentCredentialSecretName(accountId: string): string {
@@ -48,7 +47,6 @@ export function* agentCredentialCiphertextSteps(
         version: c.version,
         updatedAt: c.updatedAt,
         runnerId: c.runnerId,
-        refreshLease: c.refreshLease,
       })
       .from(c)
       .leftJoin(s, agentCredentialSecretJoin(q))
@@ -57,17 +55,6 @@ export function* agentCredentialCiphertextSteps(
   return row
     ? { ...row, ciphertext: row.ciphertext ?? "", agent: row.agent as RunnerCodingAgent }
     : null;
-}
-
-export function* setAgentCredentialRefreshLeaseSteps(
-  q: Q,
-  accountId: string,
-  refreshLease: NonNullable<AgentCredentialCiphertext["refreshLease"]>,
-): Steps<void> {
-  const credential = q.t.agentAccountCredential;
-  yield* q.exec(
-    q.orm.update(credential).set({ refreshLease }).where(eq(credential.accountId, accountId)),
-  );
 }
 
 export function* setAgentAccountAuthSteps(
@@ -182,7 +169,6 @@ export function* writeAgentCredentialCiphertextSteps(
     version: input.version,
     updatedAt: input.now,
     runnerId: input.runnerId,
-    refreshLease: null,
   };
   const rows = yield* q.all(
     q.orm

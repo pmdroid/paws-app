@@ -100,7 +100,6 @@ function addWorkDigest(input: AddWorkRequest): string {
     input.title,
     input.brief,
     input.acceptanceCriteria ?? null,
-    input.mode,
     input.project ?? null,
     input.labels ?? null,
   ];
@@ -144,7 +143,6 @@ function* addSteps(
     brief: input.brief,
     acceptanceCriteria: input.acceptanceCriteria ?? null,
     repository,
-    mode: input.mode,
     idempotencyKey: key,
     needsApproval: true,
     now,

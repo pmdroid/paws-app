@@ -1,11 +1,6 @@
-import {
-  journalCaught,
-  git,
-  gitEnv,
-  type GitExec,
-  UPSTREAM_MAIN_REF,
-  type GitHubResponse,
-} from "../../../../src/plugins/bundled-host";
+import { journalCaught } from "../runtime";
+import { git, gitEnv, type GitExec } from "../git";
+import { UPSTREAM_MAIN_REF, type GitHubResponse } from "../host-fault";
 import { z } from "zod";
 import { repoApiPath } from "./client";
 import { compareChangedPaths, type RepositoryGet } from "./compare";

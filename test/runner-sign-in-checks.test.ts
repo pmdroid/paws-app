@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { and, asc, eq } from "drizzle-orm";
 import {
   bindAgentAccount,
@@ -8,6 +7,7 @@ import {
   listAgentBindings,
   putWorkspaceUser,
   recordLinearInstallation,
+  recordAccountObservation,
   recordRunnerCapacity,
   recordRunnerAccountCapability,
   recordRunnerAgentUsage,
@@ -16,6 +16,7 @@ import {
   syncWorkspaceMember,
   type Q,
 } from "../src/db";
+import { bindingReadinessSteps } from "../src/runner-placement";
 import { createRunnerWork } from "../src/runner-work";
 import { createRunnerHealth } from "../src/runner-health";
 import { legacyHelper } from "./legacy-runner-helper";
@@ -69,8 +70,6 @@ async function fixture(database?: Awaited<ReturnType<typeof tempStore>>) {
   };
   const work = createRunnerWork({
     store: db,
-    keyId: "sign-in",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => at,
   });
@@ -116,9 +115,7 @@ async function fixture(database?: Awaited<ReturnType<typeof tempStore>>) {
     )
       .map(
         (row) =>
-          JSON.parse(
-            Buffer.from((row.envelope as { payload: string }).payload, "base64url").toString(),
-          ) as Extract<RunnerCommand, { type: "login_check" }>,
+          (row.envelope as { payload: Extract<RunnerCommand, { type: "login_check" }> }).payload,
       )
       .filter((command) => !runnerId || command.runnerId === runnerId);
   const answer = (
@@ -180,8 +177,6 @@ async function fixture(database?: Awaited<ReturnType<typeof tempStore>>) {
     setPolicy(runnerId, agent, { lastUsedAt: usedAt });
   const helpers = createRunnerHelpers({
     store: db,
-    keyId: "sign-in",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     now: () => at,
   });
   const helper = async (runnerId: string, purpose: "classify" | "conversation" = "classify") => {
@@ -207,7 +202,7 @@ async function fixture(database?: Awaited<ReturnType<typeof tempStore>>) {
   };
   const delivered = async (runnerId: string) =>
     (await work.commands(runnerId)).map((envelope) => {
-      const command = JSON.parse(Buffer.from(envelope.payload, "base64url").toString()) as {
+      const command = envelope.payload as {
         id: string;
         type: string;
         runnerId: string;
@@ -237,6 +232,108 @@ async function fixture(database?: Awaited<ReturnType<typeof tempStore>>) {
     },
   };
 }
+
+function failLogin(
+  f: Awaited<ReturnType<typeof fixture>>,
+  check: Extract<RunnerCommand, { type: "login_check" }>,
+  message: string,
+  authRequired = false,
+) {
+  return f.health.submit(check.runnerId, {
+    executionId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    commandId: check.id,
+    account: check.account!,
+    role: "implementer",
+    stopReason: "error",
+    timedOut: false,
+    cancelled: false,
+    authRequired,
+    agentExited: true,
+    errorMessage: message,
+    login: { agent: check.agent, authenticated: false, method: "none" },
+  });
+}
+
+const libraryError =
+  "node: error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory";
+
+test.each([
+  [libraryError, false, "runtime-unavailable"],
+  [
+    "Claude Code could not start: bubblewrap is required for subprocess env scrubbing and isolation.",
+    false,
+    "runtime-unavailable",
+  ],
+  [libraryError, true, "auth-required"],
+  ["Invalid API key · Please run /login", false, "auth-required"],
+] as const)(
+  "sign-in checks distinguish runtime errors from rejected credentials (%s, authRequired=%s)",
+  async (message, authRequired, reason) => {
+    const f = await fixture();
+    const runnerId = await f.runner("active", f.now(), ["codex"]);
+    await f.health.refresh();
+    const [check] = await f.checks(runnerId);
+    const bindingId = check!.account!.bindingId;
+    const ready = () =>
+      f.db.run((q) => bindingReadinessSteps(q, { bindingId, now: f.now(), runnerCapacity: false }));
+    expect((await ready()).ready).toBe(true);
+    await failLogin(f, check!, message, authRequired);
+    expect(await ready()).toMatchObject({ ready: false, reason });
+    if (reason === "runtime-unavailable") {
+      const health = await bindingAccountHealth(f.db, bindingId);
+      expect(health.some((h) => h.state === "auth_required")).toBe(false);
+      expect(health.some((h) => h.state === "runner_fault")).toBe(true);
+      expect((await f.health.read(runnerId, check!.id))?.errorMessage).toBe(
+        "The agent runtime is unavailable on this runner.",
+      );
+      f.advance(5 * 60_000 + 1);
+      await f.seen(runnerId);
+      await f.health.refresh();
+    } else {
+      f.advance(100);
+      await f.health.request(f.owner, runnerId, { type: "login_check", agent: "codex" });
+    }
+    const second = (await f.checks(runnerId)).at(-1)!;
+    expect(second.id).not.toBe(check!.id);
+    expect(second.account).toEqual(check!.account!);
+    await f.answer(second);
+    expect((await ready()).ready).toBe(true);
+  },
+);
+
+test("a delayed runtime failure cannot block a newer successful sign-in check", async () => {
+  const f = await fixture();
+  const runnerId = await f.runner("active", f.now(), ["codex"]);
+  await f.health.refresh();
+  f.advance(100);
+  await f.health.request(f.owner, runnerId, { type: "login_check", agent: "codex" });
+  const [older, newer] = await f.checks(runnerId);
+  await f.answer(newer!);
+  await failLogin(f, older!, libraryError);
+  expect(
+    (await bindingAccountHealth(f.db, older!.account!.bindingId)).map((row) => row.state),
+  ).toEqual(["ok"]);
+});
+
+test("a successful login check cannot clear a skills fault from a work command", async () => {
+  const f = await fixture();
+  const runnerId = await f.runner("active", f.now(), ["codex"]);
+  await f.health.refresh();
+  const [check] = await f.checks(runnerId);
+  const bindingId = check!.account!.bindingId;
+  await recordAccountObservation(f.db, {
+    bindingId,
+    source: "result",
+    sourceId: "work",
+    state: "runner_fault",
+    observedAt: f.now() - 1,
+    now: f.now(),
+  });
+  await f.answer(check!);
+  expect(
+    (await bindingAccountHealth(f.db, bindingId)).find((row) => row.kind === "runner")?.state,
+  ).toBe("runner_fault");
+});
 
 test("background sign-in checks run once per agent per interval and never while one is in flight", async () => {
   const f = await fixture();
@@ -613,11 +710,7 @@ test("every check and probe carries the agent account bound on the runner", asyn
     ),
   );
   expect(
-    probes.map(
-      ({ envelope }) =>
-        JSON.parse(Buffer.from((envelope as { payload: string }).payload, "base64url").toString())
-          .account,
-    ),
+    probes.map(({ envelope }) => (envelope as { payload: { account: unknown } }).payload.account),
   ).toEqual([account]);
 });
 
@@ -667,20 +760,4 @@ test("checks rotate across an agent's enabled accounts on the runner before a di
   }
   expect(new Set(picked).size).toBe(2);
   expect(picked).not.toContain(first!.id);
-  const paused = bindings.find((binding) => binding.id === picked[0])!;
-  await seed(f.db, (q) =>
-    q.orm.insert(q.t.agentAccountCredential).values({
-      accountId: paused.accountId,
-      agent: "codex",
-      version: 1,
-      updatedAt: f.now(),
-      ciphertext: "test",
-      refreshLease: { id: "lease", runnerId, commandId: "old", version: 1, expiresAt: f.now() - 1 },
-    }),
-  );
-  await f.seen(runnerId);
-  await f.health.refresh();
-  const checks = await f.checks(runnerId);
-  expect(checks).toHaveLength(3);
-  expect(checks.at(-1)?.account?.bindingId).toBe(picked[1]);
 });

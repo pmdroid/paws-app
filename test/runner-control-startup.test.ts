@@ -12,7 +12,6 @@ import {
 const expected: Record<(typeof runnerControlStartupModes)[number], number> = {
   enabled: 6,
   disabled: 2,
-  missing: 3,
   invalid: 1,
   remote: 5,
   "invalid-execution": 1,

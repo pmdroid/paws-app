@@ -1,4 +1,3 @@
-import "../../linear-engine";
 import { randomInt } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,7 +5,6 @@ import { and, eq } from "drizzle-orm";
 import { JOB_KIND } from "../../../src/core";
 import { startPaws } from "../../../src/index";
 import { MINIMUM_RUNNER_VERSION } from "../../../src/runner-protocol";
-import { CLAUDE_ONLY, writeInstallationAgents } from "../../fixture-agents";
 import { migratedHome, withHomeStore } from "../../helpers";
 import { localEnv, openLocalPaws } from "../../local-paws";
 import { createRunnerCaFixture } from "../../local/runner-ca";
@@ -92,7 +90,6 @@ export function spaced(act: () => Promise<unknown>) {
 export async function homeWithClaude(root: string): Promise<string> {
   const home = await migratedHome(join(root, "paws"));
   await withHomeStore(home, (db) => installPackagedPlugin(db, "claude"));
-  writeInstallationAgents(home, CLAUDE_ONLY);
   return home;
 }
 
@@ -134,16 +131,13 @@ export function machineEnv(root: string, home: string, path: string) {
   const enrollmentHost = "0.0.0.0";
   const ca = createRunnerCaFixture(join(root, "tls"), `DNS:localhost,IP:${enrollmentHost}`);
   const { keyPath, certPath } = ca.issue("server");
-  const [runnerPort, enrollmentPort] = freePorts(2);
+  const [enrollmentPort] = freePorts(1);
   return {
     ...localEnv(home),
     PATH: path,
     PAWS_EXECUTION: "remote",
-    PAWS_RUNNER_HOST: "127.0.0.1",
-    PAWS_RUNNER_PORT: String(runnerPort),
-    PAWS_RUNNER_URL: `https://localhost:${runnerPort}`,
-    PAWS_RUNNER_TLS_KEY_PATH: keyPath,
-    PAWS_RUNNER_TLS_CERT_PATH: certPath,
+    PAWS_TLS_KEY_PATH: keyPath,
+    PAWS_TLS_CERT_PATH: certPath,
     PAWS_RUNNER_CA_PATH: ca.caPath,
     PAWS_RUNNER_ENROLLMENT_HOST: enrollmentHost,
     PAWS_RUNNER_ENROLLMENT_PORT: String(enrollmentPort),

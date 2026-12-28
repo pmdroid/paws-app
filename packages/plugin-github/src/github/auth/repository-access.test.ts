@@ -1,13 +1,9 @@
 import { generateKeyPairSync } from "node:crypto";
 import { expect, test } from "bun:test";
 import { isTransient, retryAfterMs, type HostAnswer } from "../../../../../src/core";
-import {
-  readyValue,
-  GitHubHttpError,
-  GitHubNetworkError,
-  GitHubTokenError,
-  isGitHubWorkspaceFault,
-} from "../../../../../src/git";
+import { readyValue } from "../../../../../src/git";
+import { isGitHubWorkspaceFault } from "../../../../../src/loop/host-fault";
+import { GitHubHttpError, GitHubNetworkError, GitHubTokenError } from "../../host-fault";
 import { AGENT_READ_PERMISSIONS } from "../types";
 import { createAppTokenProvider } from "./provider";
 import { createGitHubRepositoryAccess } from "./repository-access";
@@ -128,20 +124,36 @@ test("the agent's token names one repository and only reads", async () => {
     now: () => new Date(NOW),
   });
   const access = createGitHubRepositoryAccess({ now: () => NOW, account: () => app });
-  expect(await access.agentReadToken("acme/widgets")).toEqual({
-    state: "ready",
-    value: { hostname: "github.com", token: "synthetic-read", expiresAt: NOW + 3_600_000 },
-  });
-  expect(asked).toEqual([
-    {
-      path: "/app/installations/7/access_tokens",
-      body: { repositories: ["widgets"], permissions: AGENT_READ_PERMISSIONS },
-    },
-  ]);
+  const read = () =>
+    access.agentRead("acme/widgets", {
+      method: "GET",
+      path: "/repos/acme/widgets",
+      headers: new Headers(),
+      body: null,
+    });
+  const native = globalThis.fetch;
+  const sent: unknown[] = [];
+  globalThis.fetch = (async (input, init) => {
+    sent.push([String(input), new Headers(init?.headers).get("authorization")]);
+    return Response.json({ name: "widgets" });
+  }) as typeof fetch;
+  try {
+    grant = (permissions) => ({ ...permissions, contents: "write" });
+    expect(await read()).toEqual({
+      state: "refused",
+      message: "agent read token grants unexpected permissions",
+    });
+    expect(sent).toEqual([]);
+    grant = (permissions) => permissions;
+    expect(await read()).toMatchObject({ state: "ready", value: { status: 200 } });
+  } finally {
+    globalThis.fetch = native;
+  }
+  expect(sent).toEqual([["https://api.github.com/repos/acme/widgets", "Bearer synthetic-read"]]);
+  const minted = {
+    path: "/app/installations/7/access_tokens",
+    body: { repositories: ["widgets"], permissions: AGENT_READ_PERMISSIONS },
+  };
+  expect(asked).toEqual([minted, minted]);
   expect(new Set(Object.values(AGENT_READ_PERMISSIONS))).toEqual(new Set(["read"]));
-  grant = (permissions) => ({ ...permissions, contents: "write" });
-  expect(await access.agentReadToken("acme/widgets")).toEqual({
-    state: "refused",
-    message: "agent read token grants unexpected permissions",
-  });
 });

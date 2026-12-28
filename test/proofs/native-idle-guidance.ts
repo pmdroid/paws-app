@@ -9,6 +9,7 @@ import { MINIMUM_RUNNER_VERSION, type RunnerCommand } from "../../src/runner-pro
 import { createRunnerResults } from "../../src/runner-results";
 import { saveAndStartWorkSteps } from "../../src/work-start";
 import { ADMIN, seedStandaloneWorkspace, WORKSPACE } from "./fixtures/standalone-workspace";
+import { widgetAgent } from "./fixtures/widget-agent";
 import type { Proof, ProofContext } from "./harness";
 
 const RUNNER_ID = "proof-native-runner";
@@ -30,7 +31,7 @@ export default {
     "test/proofs/fixtures/standalone-workspace.ts",
   ],
   summary:
-    "Guidance written on work with no issue while it is queued survives a restart, waits until its native task agent is available, and reaches it once in order without resuming or answering anything.",
+    "Guidance written on work with no issue while it is queued survives a restart, waits until its agent is available, and reaches it once in order without resuming or answering anything.",
   remoteFollowUp: async (itemId, body, key) => {
     const proof = activeProof;
     if (!proof) return false;
@@ -61,7 +62,7 @@ export default {
       );
     });
     const command = {
-      type: "task",
+      type: "run",
       id: `proof-command:${runId}`,
       runId,
       itemId,
@@ -82,14 +83,7 @@ export default {
     }
     return ok;
   },
-  agent() {
-    return [
-      {
-        type: "update",
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } },
-      },
-    ];
-  },
+  agent: widgetAgent,
   async run(proof) {
     activeProof = proof;
     deliveredOutsideRunning = null;
@@ -119,12 +113,12 @@ export default {
       saveAndStartWorkSteps(q, {
         actor: { workspaceId: WORKSPACE, userId: ADMIN },
         idempotencyKey: "native-idle-guidance",
-        title: "Explain the retry policy",
-        brief: "How often does Paws retry a failed check?",
-        mode: "answer",
+        title: "Sort widgets by colour",
+        brief: "Sort the widget list by colour.",
+        repository: "acme/widgets",
       }),
     );
-    proof.expect("the work starts queued with no repository", started.ok, started);
+    proof.expect("the work starts queued", started.ok, started);
     if (!started.ok) return;
     const itemId = started.item.id;
     const principal = { workspaceId: WORKSPACE, userId: ADMIN };

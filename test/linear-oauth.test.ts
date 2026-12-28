@@ -4,7 +4,7 @@ import {
   LINEAR_APP_SCOPES,
   exchangeLinearCode,
   linearAuthorizeUrl,
-} from "../src/linear";
+} from "../packages/plugin-linear/src/linear";
 
 describe("linear oauth", () => {
   test("authorize url installs the app actor with agent scopes", () => {

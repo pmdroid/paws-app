@@ -1,7 +1,6 @@
 import { boundAccountSteps } from "./bound-runner-account";
 import { bindFixtureAccounts, offerFixtureModels } from "./pglite-fixtures";
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -1362,6 +1361,38 @@ test("an account at its usage limit takes no other item before its reset", async
   }
 });
 
+test("a missing agent runtime refuses only the affected runner and reports the startup problem", async () => {
+  const placed = await placeItem();
+  try {
+    const at = placed.now();
+    const { bindingId } = await placed.db.run((q) => boundAccountSteps(q, "second"));
+    await recordAccountObservation(placed.db, {
+      bindingId,
+      source: "login_check",
+      sourceId: "runtime",
+      state: "runner_fault",
+      observedAt: at,
+      now: at,
+    });
+    const rejected: PlacementRefusal[] = [];
+    expect(
+      await placed.ids({
+        previousRunnerId: "second",
+        onRejected: (refusal) => rejected.push(refusal),
+      }),
+    ).toEqual(["own"]);
+    expect(rejected).toContainEqual(
+      expect.objectContaining({
+        runnerId: "second",
+        code: "runner_fault",
+        detail: "the agent runtime is unavailable on this runner",
+      }),
+    );
+  } finally {
+    await placed.close();
+  }
+});
+
 test("a pinned implementer leaves a runner whose skills fault and disabled account leave no usable binding", async () => {
   const placed = await placeItem();
   try {
@@ -1498,7 +1529,6 @@ async function placeStartedWork(input: {
     title: "Sort widgets by colour",
     brief: "Add a colour sort to the widget list.",
     repository: input.repository === undefined ? "acme/widgets" : input.repository,
-    mode: "code" as const,
   };
   let itemId: string;
   if (input.via === "form") {
@@ -1653,7 +1683,6 @@ test("work saved in Paws but not started is not placed", async () => {
       title: "Later",
       brief: "Not started yet.",
       repository: "acme/widgets",
-      mode: "code",
     });
     if (!saved.ok) throw new Error(saved.refusal.message);
     await expect(started.place({ itemId: saved.item.id })).rejects.toMatchObject({
@@ -1688,8 +1717,6 @@ test("a runner in the starter's workspace may work on started work, and no other
     );
     const work = createRunnerWork({
       store: started.db,
-      keyId: "test",
-      privateKey: generateKeyPairSync("ed25519").privateKey,
       eventKey: Buffer.alloc(32, 7),
     });
     const scoped = await work.scope("run", started.workspace);

@@ -1,5 +1,4 @@
 import { eq } from "drizzle-orm";
-import type { TaskMode } from "../core";
 import { type Q, type Db } from "./db";
 
 export type TaskScopeEstimate = {
@@ -11,7 +10,7 @@ export type TaskScopeEstimate = {
 
 export type StoredTaskClassification =
   | {
-      mode: TaskMode;
+      mode: "code";
       estimate?: TaskScopeEstimate;
       repository?: boolean;
       redirect?: { taskKey: string; itemId: string };

@@ -1,17 +1,9 @@
-import {
-  isResponseTaskMode,
-  JOB_KIND,
-  ordinal,
-  OUTBOX_ACTIVITY,
-  queueLine,
-  RunnerModelUnavailable,
-} from "../core";
+import { JOB_KIND, ordinal, OUTBOX_ACTIVITY, queueLine, RunnerModelUnavailable } from "../core";
 import {
   enqueueOutboxOnceSteps,
   failWorkItemSteps,
   fixRoundsSteps,
   getQueuePosition,
-  getTaskModeSteps,
   getWorkItemSteps,
   hasOpenItemJobSteps,
   latestRestartEventSteps,
@@ -88,13 +80,7 @@ function* noteWaitSteps(
     state.waitFaces().set(wait.itemId, face);
     return;
   }
-  const mode = yield* getTaskModeSteps(q, item.id);
-  const progress = yield* sessionProgressSteps(
-    state,
-    q,
-    item,
-    isResponseTaskMode(mode) ? mode : "code",
-  );
+  const progress = yield* sessionProgressSteps(state, q, item);
   if (!progress) return;
   const name = item.key;
   if (wait.kind === "blocked") {

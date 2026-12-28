@@ -3,7 +3,7 @@ import type {
   EpicSnapshot,
   ProgressUpdate,
   SessionUpdate,
-} from "../../../../src/plugins/bundled-host";
+} from "../../../../src/plugins/api";
 import type { LinearIssueContext } from "./issue-context";
 import type { LinearSessionSnapshot, LinearActivitySnapshot } from "./history";
 import type {

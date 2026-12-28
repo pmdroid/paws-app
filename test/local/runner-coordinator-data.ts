@@ -11,7 +11,7 @@ import {
   putWorkspaceUser,
   recordLinearInstallation,
 } from "../../src/db";
-import { initializeRunnerCoordinator, openRunnerCoordinator } from "../../src/runner-coordinator";
+import { openRunnerCoordinator } from "../../src/runner-coordinator";
 import { openRunnerDaemon, RunnerRequestError } from "../../src/runner-daemon";
 import { RUNNER_ARTIFACT_CHUNK_BYTES } from "../../src/runner-artifacts";
 import {
@@ -88,7 +88,6 @@ export async function probeRunnerCoordinatorData(
   assert.equal(generated.exitCode, 0, generated.stderr.toString());
   const tls = { key: readFileSync(key, "utf8"), cert: readFileSync(cert, "utf8") };
   const issuer = join(root, "issuer");
-  await initializeRunnerCoordinator(issuer);
   chmodSync(key, 0o600);
   const objectBytes = new Map<string, Uint8Array>();
   const objectRequests: string[] = [];
@@ -136,8 +135,6 @@ export async function probeRunnerCoordinatorData(
   });
   const coordinatorOptions = {
     root: issuer,
-    tls,
-    hostname: "127.0.0.1",
     now: () => now,
     onError: (error: unknown) => {
       throw error;
@@ -147,23 +144,20 @@ export async function probeRunnerCoordinatorData(
     },
     transcripts: { objects, key: randomBytes(32) },
   };
+  const enrollment = (port: number) => ({
+    url: "https://localhost",
+    listener: { tls, hostname: "127.0.0.1", port },
+  });
   let coordinator = await openRunnerCoordinator({
     eventKey: Buffer.alloc(32, 7),
     ...coordinatorOptions,
     db,
-    port: 0,
+    enrollment: enrollment(0),
   });
   now = Date.now();
-  const enrollment = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    tls,
-    fetch: (request) => coordinator.hostEnrollment(request),
-  });
   const options = {
     root: join(root, "daemon"),
-    controlPlaneUrl: `https://localhost:${enrollment.port}`,
-    runnerApiUrl: `https://localhost:${coordinator.port}`,
+    controlPlaneUrl: `https://localhost:${coordinator.enrollmentPort!}`,
     serverCa: tls.cert,
     allowedRepositories: ["fixture/repository"],
     now: () => now,
@@ -316,13 +310,13 @@ export async function probeRunnerCoordinatorData(
       },
     );
     daemon.close();
-    const port = coordinator.port;
+    const port = coordinator.enrollmentPort!;
     await coordinator.stop();
     coordinator = await openRunnerCoordinator({
       eventKey: Buffer.alloc(32, 7),
       ...coordinatorOptions,
       db,
-      port,
+      enrollment: enrollment(port),
     });
     daemon = openRunnerDaemon(options);
     assert.deepEqual(await daemon.uploadTranscript(run.id, transcriptChunk(0), grant.token), {
@@ -368,7 +362,6 @@ export async function probeRunnerCoordinatorData(
     });
   } finally {
     daemon.close();
-    await enrollment.stop(true);
     await coordinator.stop();
     await gitHost.stop(true);
     await objectServer.stop(true);

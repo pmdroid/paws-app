@@ -5,7 +5,7 @@ import {
   type LinearClient,
   type LinearSessionAdapter,
   type TrackerRequestOptions,
-} from "../src/linear";
+} from "../packages/plugin-linear/src/linear";
 
 const progress = { sessionId: "session", kind: "thought" as const, body: "Working" };
 const question = { sessionId: "session", body: "Continue?" };

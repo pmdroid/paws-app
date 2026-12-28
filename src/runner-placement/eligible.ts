@@ -2,7 +2,9 @@ import { bindingReadinessSteps } from "./account-health";
 import { isWorkspaceAdmin } from "../workspace";
 import {
   workspaceAgent,
+  runnerAgentLabel,
   runnerAgentPinSteps,
+  runnerAgentReportSteps,
   listAgentBindingsSteps,
   connectedRepositoryTeamIdsSteps,
   delegatedLinearUserIdSteps,
@@ -63,6 +65,7 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
   for (const { status, revokedAt, lastSeenAt, ...runner } of rows) {
     let upgradingTo: string | null = null;
     let diskFull: string | undefined;
+    let missing: EligibleRunner["program"];
     const reason = yield* reasonSteps();
     runners.push({
       ...runner,
@@ -71,6 +74,7 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
       ...(reason === "agent-removed" && { missingAgent: input.agent }),
       ...(upgradingTo === null ? {} : { upgradingTo }),
       ...(diskFull && { diskFull }),
+      ...(missing && { program: missing }),
     });
     function* reasonSteps(): Steps<EligibleRunnerReason> {
       if (revokedAt !== null || status === "revoked") return "revoked";
@@ -97,8 +101,14 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
           input.agent &&
           program &&
           !(yield* runnerAgentPinSteps(q, input.workspaceId, runner.id, input.agent))
-        )
+        ) {
+          const report = yield* runnerAgentReportSteps(q, runner.id, input.agent);
+          missing = {
+            name: `${runnerAgentLabel(q, input.agent)} ${report?.version ?? program.version}`,
+            error: report?.error ?? null,
+          };
           return "program-unavailable";
+        }
       }
       if (input.purpose !== "prepare") {
         for (const filesystem of yield* runnerFilesystemsSteps(q, runner.id))
@@ -120,6 +130,7 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
                 "provider-restricted",
                 "unsupported-model",
                 "runner-fault",
+                "runtime-unavailable",
               ].includes(readiness.reason)
             )
               healthy = true;
@@ -141,10 +152,16 @@ export function eligibleReasonText({
   upgradingTo,
   diskFull,
   missingAgent,
-}: Pick<EligibleRunner, "reason" | "upgradingTo" | "diskFull" | "missingAgent">): string {
+  program,
+}: Pick<
+  EligibleRunner,
+  "reason" | "upgradingTo" | "diskFull" | "missingAgent" | "program"
+>): string {
   if (reason === "agent-removed") return "Agent not installed: " + missingAgent;
-  if (reason === "program-unavailable")
-    return "Update the runner and install the selected agent program";
+  if (reason === "program-unavailable" && program)
+    return program.error
+      ? `Could not install ${program.name}: ${program.error.replace(/\.$/, "")}. Trying again.`
+      : `Installing ${program.name}`;
   if (reason === "upgrading") return `upgrading to ${upgradingTo}`;
   if (reason === "disk-full" && diskFull) return diskFull;
   if (reason === "outdated") return `Upgrade this runner to ${MINIMUM_RUNNER_VERSION.join(".")}`;

@@ -1,4 +1,3 @@
-import { generateKeyPairSync } from "node:crypto";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
@@ -38,7 +37,7 @@ import { workspaceAdmission } from "./fake-workspace";
 import { workspaceWithRunners, REPOSITORY, NOW } from "./runner-slot-fixture";
 import { tempStore } from "./pglite";
 import { queriesDuring } from "./query-log";
-import { json, reportFixtureBindings, seed } from "./pglite-fixtures";
+import { json, reportFixtureBindings, seed, shareIssueVmRunners } from "./pglite-fixtures";
 
 const closeStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -229,8 +228,6 @@ test("a parked item is placed on a runner as soon as it reports the repository a
   const clock = { now: NOW + 1_000 };
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => clock.now,
   });
@@ -371,8 +368,6 @@ test("a reconnect with unchanged reports wakes parked work once, without waking 
   const now = NOW + 60_000;
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
@@ -403,18 +398,17 @@ test("a successful background sign-in check wakes parked work", async () => {
   const id = await pair("agentbox", 1, [REPOSITORY]);
   await queue("parked");
   const { jobId } = await parkedRun(db, "parked", [id], [id]);
+  await shareIssueVmRunners(db);
   const at = NOW + 1;
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => at,
   });
   const health = createRunnerHealth({ store: db, work, now: () => at });
   expect(await health.afterSignIn(id, "claude")).toBe(true);
   const envelope = (await work.commands(id))[0]!;
-  const command = JSON.parse(Buffer.from(envelope.payload, "base64url").toString()) as {
+  const command = envelope.payload as {
     id: string;
     account: { accountId: string; bindingId: string };
   };

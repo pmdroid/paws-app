@@ -214,8 +214,6 @@ export type VmPluginSetupHost = Readonly<{
   publicUrl: string | null;
   serverCa: string | null;
   runner: Readonly<{
-    // Invariant: Null when this Paws takes no runner connections.
-    address: Readonly<{ url: string | null; port: number }> | null;
     accepts(version: string): boolean;
     latest(): Promise<string | null>;
     sha256(version: string, architecture: "amd64" | "arm64"): Promise<string | null>;
@@ -285,6 +283,8 @@ export type VmFirstBootContext = Readonly<{
   runnerVersion: string;
   generation: number;
   enrollment: Readonly<{ token: string; expiresAt: number }>;
+  // Security: The plugin has root write this to /etc/paws-runner/agents.sha256 (0644) before the runner starts. Null means no file, and then the VM installs no agents.
+  agentsSha256: string | null;
 }>;
 
 export type IssueLifecycleEvent = "start_requested" | "issue_changed" | "issue_closed";
@@ -377,12 +377,16 @@ export type IssueProviderConnection =
   | Readonly<{ connected: true }>
   | Readonly<{ connected: false; reason: string }>;
 
+/* Invariant: How a plugin reports its own setup checks. A row that passes may say "note" (worth
+ * knowing) or "warn" (works, but needs a look); a row that fails says what to do in fix.
+ */
 export type IssueProviderHealthRow = Readonly<{
   id: string;
   label: string;
   ok: boolean;
   detail?: string;
   fix?: string;
+  level?: "note" | "warn";
 }>;
 
 export type IssueRequestOptions = Readonly<{ signal?: AbortSignal }>;
@@ -568,7 +572,50 @@ export interface IssueSourceIdentities {
   unlink(externalAccountId: string): Promise<void>;
 }
 
+export type {
+  ActionDetails,
+  CandidateRepository,
+  ConnectionChangedEvent,
+  DependencyEdge,
+  EpicSnapshot,
+  IssueBrief,
+  IssueClosedEvent,
+  IssueSchedulingMetadata,
+  ProgressUpdate,
+  RepositoryHints,
+  RepositorySuggestion,
+  SelectOption,
+  SessionUpdate,
+  SessionUrl,
+  SourceIssue,
+  SubIssue,
+} from "../core";
+
+export { IssueSourceRateLimit, isIssueSourceRateLimit } from "../core";
+
+type Labels = Readonly<Record<string, string>>;
+export type IssueSourceHost = Readonly<{
+  env?: Readonly<Record<string, string | undefined>>;
+  fetch?: typeof fetch;
+  webhookConfigs?(workspaceId?: string): Promise<ReadonlyMap<string, unknown>>;
+  issueHistory?(
+    instance: string,
+    issueId: string,
+  ): Promise<{ open: boolean; latest: { state: string; createdAt: number } | null }>;
+  handledStart?(instance: string, issueId: string, eventId: string): Promise<boolean>;
+  activityDetail?(kind: string, sourceKey: string): "quiet" | "standard" | "detailed";
+  mirrorQuestions?(): Promise<boolean>;
+  sessionUrl?(sessionId: string, itemId?: string): string | null;
+  log?(line: string): void;
+  count?: {
+    recordDuration(name: string, labels: Labels, ms: number): void;
+    incrementCounter(name: string, labels: Labels, by?: number): void;
+    setGauge(name: string, labels: Labels, value: number): void;
+  };
+}>;
+
 export type IssueSourceContext = Readonly<{
+  host?: IssueSourceHost;
   install: Readonly<{
     id: string;
     workspaceId: string;
@@ -602,7 +649,55 @@ export type IssueSourceCallback = Readonly<{
   callbackUrl: string;
 }>;
 
+export type IssueSessionTarget = { kind: "issue" | "comment"; id: string };
+export type StartedIssueSession = { id: string; url: string | null };
+export type IssueProjectScope = { organizationId: string; teamId: string; projectId: string };
+
 export interface IssueSource {
+  /* Security: A fixed-address delivery must be verified before returning its account. Null rejects it. */
+  receive?(request: Request): Promise<{ accountId: string | null; session: boolean } | null>;
+  webhookReady?(): Promise<boolean>;
+  startSession?(
+    workspaceId: string,
+    target: IssueSessionTarget,
+    url: string,
+    signal: AbortSignal | undefined,
+    authorize: (accountId: string) => Promise<void>,
+    receive: (
+      session: {
+        sessionId: string;
+        issueId: string;
+        key: string | null;
+        actorId: string | null;
+        createdAtMs: number;
+      },
+      eventId: string,
+    ) => Promise<boolean>,
+  ): Promise<StartedIssueSession>;
+  member?(
+    workspaceId: string,
+    userId: string,
+    signal?: AbortSignal,
+    options?: { fresh?: boolean },
+  ): Promise<{
+    userId: string;
+    organizationId: string;
+    active: boolean;
+    guest: boolean;
+    teamIds: readonly string[];
+  }>;
+  testIssues?(
+    workspaceId: string,
+    scope: IssueProjectScope,
+    identifier: string,
+    signal: AbortSignal,
+  ): Promise<{
+    id: string;
+    identifier: string;
+    url: string | null;
+    state: string;
+    delegated: boolean;
+  } | null>;
   /* Security: When issue IDs are local to a site, return its canonical account ID. */
   site?(config: JsonValue): string | null;
   definition: PluginDefinition & Readonly<{ kind: "issue-provider" }>;
@@ -636,6 +731,7 @@ export interface IssueSource {
 
 export type * from "./agent-api";
 export type * from "./code-host-api";
+export type * from "./code-host-parts";
 export type * from "./connected-app";
 export { defineApiKeySignIn, openRouterSignIn } from "./key-check";
 export { credentialJson, usageHttpError, usageTokenExpired } from "./usage-response";
@@ -648,3 +744,5 @@ export type * from "./repository-tracker";
 
 export type * from "./extensions";
 export type * from "./network-api";
+
+export { CodeHostError, isCodeHostError, lockedVersion } from "../core";

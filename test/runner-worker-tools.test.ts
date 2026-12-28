@@ -67,10 +67,9 @@ test("oversized arguments and the 201st call return an error and emit nothing", 
   expect(emitted).toBe(200);
 });
 
-test("a task's offered tools reach the agent with the per-command limit, whatever its purpose", async () => {
-  const task = {
+test("offered tools reach the agent of a run and a review with the per-command limit", async () => {
+  const work = {
     id: "01K00000000000000000000000",
-    type: "task" as const,
     runnerId: "runner",
     workspaceId: "workspace",
     issuedAt: 0,
@@ -78,27 +77,25 @@ test("a task's offered tools reach the agent with the per-command limit, whateve
     runId: "run",
     itemId: "item",
     generation: 1,
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
+    repository: { id: "acme/app", baseSha: "a".repeat(40) },
     profile: { agent: "claude" as const, model: null },
-    prompt: "Plan the project.",
+    prompt: "Implement the issue",
     tools: definitions,
   };
   const answer = async () => ({ answer: JSON.stringify({ text: "ok" }) });
-  for (const purpose of ["answer", "artifact", "plan"] as const) {
+  for (const type of ["run", "review"] as const) {
     let emitted = 0;
-    const { hostTools } = commandTools({ ...task, purpose }, () => emitted++, answer, undefined);
+    const { hostTools } = commandTools({ ...work, type }, () => emitted++, answer, undefined);
     expect(hostTools?.definitions).toEqual(definitions);
     for (let i = 0; i < 200; i++)
       expect(await hostTools!.call("linear_issue", {})).toEqual({ text: "ok" });
     expect(await hostTools!.call("linear_issue", {})).toMatchObject({ isError: true });
     expect(emitted).toBe(200);
+    expect(commandTools({ ...work, type }, () => {}, undefined, undefined)).toEqual({});
+    expect(commandTools({ ...work, type, tools: undefined }, () => {}, answer, undefined)).toEqual(
+      {},
+    );
   }
-  expect(commandTools({ ...task, purpose: "plan" }, () => {}, undefined, undefined)).toEqual({});
-  expect(
-    commandTools({ ...task, purpose: "plan", tools: undefined }, () => {}, answer, undefined),
-  ).toEqual({});
 });
 
 test("a run with addRepositories copies read-only repositories beside its checkout", async () => {

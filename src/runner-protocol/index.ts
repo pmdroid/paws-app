@@ -35,7 +35,6 @@ export {
   RunnerRuntimesSchema,
   RunnerInstalledRuntimeSchema,
   RunnerInstalledRuntimesSchema,
-  SignedRunnerCommandSchema,
   RunnerRepositoryBranchSchema,
   RunnerRepositoryCommandResultSchema,
   RunnerRepositoryNameSchema,
@@ -48,17 +47,29 @@ export {
   type RunnerRuntime,
   type RunnerInstalledRuntime,
   type RunnerProfile,
-  type SignedRunnerCommand,
   RUNNER_TOOL_LIMITS,
   type RunnerTool,
 } from "./commands";
 export {
-  signRunnerCommand,
-  verifyRunnerCommand,
+  checkRunnerCommand,
   type RunnerCommandRejection,
   type RunnerCommandVerification,
   type RunnerCommandVerifier,
-} from "./signature";
+} from "./command-checks";
+export {
+  canonicalJson,
+  runnerCommandEnvelope,
+  RunnerCommandEnvelopeSchema,
+  savedRunnerCommand,
+  type RunnerCommandEnvelope,
+} from "./command-envelope";
+export {
+  RunnerAccessTokenSchema,
+  RUNNER_ANSWER_HEADER,
+  RUNNER_IDENTITY_REJECTED,
+  RUNNER_REVOKED_FENCED,
+  RUNNER_TOKEN_HEADER,
+} from "./identity";
 
 export {
   BUILT_IN_HOST_TOOL_NAMES,
@@ -70,12 +81,14 @@ export {
 } from "./host-tools";
 
 export { GIT_READ_BODY_LIMIT, isGitReadPath, type GitReadTarget } from "./git-read";
-
 export {
-  GITHUB_READ_CONFIRM_MS,
-  GITHUB_READ_FAILURES,
-  type GitHubReadFailure,
-} from "./github-read";
+  CODE_HOST_READ_BODY_LIMIT,
+  CODE_HOST_READ_MS,
+  codeHostReadHeaders,
+  codeHostReadPath,
+  codeHostReadRunId,
+  isCodeHostReadPath,
+} from "./code-host-read";
 
 export {
   CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
@@ -168,13 +181,10 @@ export {
   redactGitHubTokens,
   redactedJson,
 } from "./activity";
-export { RUNNER_TOKEN_MAX_LENGTH, RunnerTokenSchema, isRunnerToken } from "./token";
 
 export {
   RunnerHostStatusSchema,
   RunnerReleaseVersionSchema,
-  RUNNER_AGENT_USERS,
-  type RunnerAgentUser,
   RunnerStrayProcessSchema,
   RunnerFilesystemSchema,
   RunnerFilesystemsSchema,
@@ -211,20 +221,20 @@ export {
 } from "./skills";
 
 export {
-  agentInventory,
+  AGENT_LIST_LIMIT,
+  agentListText,
+  agentTarget,
+  readAgentList,
   RUNNER_CODING_AGENTS,
   RunnerPluginAgentTargetSchema,
   type RunnerPluginAgentTarget,
-  RunnerAgentTargetSchema,
   CENTRAL_CREDENTIAL_AGENTS,
-  RunnerAgentTargetsSchema,
   RunnerAgentIdSchema,
   legacyAgent,
   requireRunnerAgent,
   RunnerAgentVersionSchema,
   RunnerInstalledAgentSchema,
   RunnerInstalledAgentsSchema,
-  type RunnerAgentTarget,
   type RunnerCodingAgent,
   type RunnerInstalledAgent,
 } from "./agents";
@@ -262,7 +272,7 @@ export {
   type OpenRouterRoute,
   RunnerAccountSchema,
   runnerAccountAgentUnsupported,
-  commandAgentPackage,
+  commandAgent,
   externalProvider,
   runnerCommandAccount,
   runnerAccountEchoed,
@@ -278,25 +288,13 @@ export {
   type ProviderAccessPolicy,
   GOOGLE_AI_PLAN_CREDENTIAL_FILE,
   RunnerAgentCredentialSchema,
-  retiredAgentAccess,
   accessCredentialExpiry,
+  unrenewableAccess,
   RunnerAgentCredentialFilesSchema,
-  ClaudeOAuthTokenSchema,
-  claudeTokenHealth,
-  RunnerAgentCredentialReceiptSchema,
-  RunnerAgentCredentialUploadSchema,
   RunnerCredentialRefreshRequestSchema,
-  RunnerCredentialRefreshReturnSchema,
   RunnerCredentialRefreshReplySchema,
   RUNNER_CREDENTIAL_REFRESH_MS,
   RUNNER_CREDENTIAL_REFRESH_PROVIDER_MS,
-  rotatingRunnerCredential,
-  agentCredentialContext,
-  agentCredentialReturnContext,
-  agentCredentialDigest,
-  fixedRunnerSignIn,
-  openForRunner,
-  sealForRunner,
   type RunnerAgentCredential,
   type RunnerAgentCredentialFiles,
   type RunnerAgentCredentialStore,
@@ -327,8 +325,8 @@ export {
 
 export {
   RunnerWorkFencedError,
-  PLUGIN_SIGN_IN,
-  PLUGIN_RETRY,
+  SIGN_IN_REFUSED,
+  SIGN_IN_RETRY,
   ProviderSignInRefused,
   ProviderRefreshUnavailable,
   runnerFailureStatus,

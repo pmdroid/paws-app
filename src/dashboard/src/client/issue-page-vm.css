@@ -138,11 +138,7 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.issue-vm-setup-row:is(
-  [data-vm-phase-state="pending"],
-  [data-vm-phase-state="skipped"],
-  [data-vm-phase-state="reused"]
-) {
+.issue-vm-setup-row:is([data-vm-phase-state="pending"], [data-vm-phase-state="skipped"]) {
   color: var(--g7);
 }
 .issue-vm-setup-row:is(

@@ -60,6 +60,7 @@ export async function workspaceWithRunners(db: Db, repoName = REPOSITORY) {
           status: "active",
           createdAt: NOW,
           lastSeenAt: NOW,
+          tokenHash: `${id}-token-hash`,
         }),
       (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId: id, agent: "claude" }),
     );

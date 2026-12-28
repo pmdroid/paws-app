@@ -1,11 +1,10 @@
 import { asc } from "drizzle-orm";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { startPaws } from "../../src/index";
-import { initializeRunnerCoordinator } from "../../src/runner-coordinator";
-import { createRunnerKey } from "../../src/runner-identity";
+import { RUNNER_TOKEN_HEADER } from "../../src/runner-protocol";
 import { issueWorkspaceSession, workspaceId, WORKSPACE_COOKIE } from "../../src/workspace";
 import { seedGitHubWorkspace } from "./github-sign-in";
 
@@ -48,10 +47,8 @@ async function reserve() {
   return port;
 }
 const port = await reserve(),
-  runnerPort = await reserve(),
   home = join(root, "home");
 mkdirSync(join(home, "secrets"), { recursive: true, mode: 0o700 });
-await initializeRunnerCoordinator(join(home, "secrets", "runner-identity"));
 const origin = `https://127.0.0.1:${port}`;
 const paws = await startPaws({
   ...process.env,
@@ -65,8 +62,6 @@ const paws = await startPaws({
   PAWS_SIGN_IN: "github",
   PAWS_TLS_KEY_PATH: keyPath,
   PAWS_TLS_CERT_PATH: certPath,
-  PAWS_RUNNER_HOST: "127.0.0.1",
-  PAWS_RUNNER_PORT: String(runnerPort),
   PAWS_WEBHOOKS: "false",
 });
 await paws.ready;
@@ -85,16 +80,14 @@ for (const [name, userId, authenticatedAt] of [
   });
   sessions[name] = issued.token;
 }
-const key = await createRunnerKey(join(root, "client"));
 console.log(
   JSON.stringify({
     origin,
-    runnerPort,
     certPath,
     cookie: WORKSPACE_COOKIE,
     sessions,
     executionIds: [workspaceId(), workspaceId()],
-    client: { csr: key.csr, key: readFileSync(key.keyPath, "utf8") },
+    runnerTokenHeader: RUNNER_TOKEN_HEADER,
   }),
 );
 const lines = createInterface({ input: process.stdin });

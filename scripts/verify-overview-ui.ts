@@ -126,7 +126,6 @@ const server = Bun.serve({
       return Response.json({
         canStart: true,
         repositories: ["acme/platform"],
-        modes: ["code", "plan"],
       });
     if (path === "/api/work/proposals" && request.method === "GET")
       return Response.json({
@@ -136,7 +135,6 @@ const server = Bun.serve({
             key: "PAW-121",
             title: "Audit slow checks",
             brief: "Review check timings.",
-            mode: "plan",
             repository: "acme/platform",
             version: 1,
           },

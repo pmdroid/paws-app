@@ -330,17 +330,14 @@ test("vm.sh moves a staged bootstrap token into the seed once and deletes the se
   const { run, copied, enroll, config, state, proc } = vmScript();
   mkdirSync(enroll);
   writeFileSync(join(enroll, A), "bootstrap-token-0123456789\nbinutils libc6-dev");
-  writeFileSync(
-    config,
-    '{"controlPlaneUrl":"https://paws.test:8787","runnerApiUrl":"https://public.test"}\n',
-  );
+  writeFileSync(config, '{"controlPlaneUrl":"https://paws.test:8787"}\n');
   expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
   const userData = readFileSync(join(copied, "user-data"), "utf8");
   expect(userData).toContain(
     `content: ${Buffer.from("bootstrap-token-0123456789").toString("base64")}`,
   );
   expect(userData).toContain(
-    `content: ${Buffer.from('{"controlPlaneUrl":"https://paws.test:8787","runnerApiUrl":"https://public.test"}\n').toString("base64")}`,
+    `content: ${Buffer.from('{"controlPlaneUrl":"https://paws.test:8787"}\n').toString("base64")}`,
   );
   expect(userData).toContain(
     `paws-runner runner enroll --config /etc/paws-runner/config.json --name paws-vm-${A.toLowerCase()} --token-file /var/lib/paws-bootstrap/enrollment-token`,
@@ -349,12 +346,7 @@ test("vm.sh moves a staged bootstrap token into the seed once and deletes the se
     /apt-get install -y -- binutils libc6-dev.*PAWS_APT_FAILURE.*exit 1.*runner enroll/,
   );
   expect(userData).toContain("for try in $(seq 40)");
-  expect(userData).toContain(
-    "    content: |\n      10.199.0.1 paws.test\n      10.199.0.2 public.test\n",
-  );
-  expect(userData).toContain(
-    "  - path: /etc/systemd/system/paws-runner.service.d/credentials.conf\n    content: |\n      [Service]\n      RuntimeDirectory=paws-runner/credentials\n      RuntimeDirectoryMode=0700\n      RuntimeDirectoryPreserve=no\nruncmd:",
-  );
+  expect(userData).toContain("    content: |\n      10.199.0.1 paws.test\n");
   expect(existsSync(join(enroll, A))).toBe(false);
   const seed = join(state, `seed-${A}.img`);
   expect(existsSync(seed)).toBe(true);
@@ -373,6 +365,32 @@ test("vm.sh moves a staged bootstrap token into the seed once and deletes the se
   expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
   expect(readFileSync(join(copied, "user-data"), "utf8")).toBe("#cloud-config\n{}\n");
   expect(existsSync(join(enroll, A))).toBe(false);
+});
+
+test("vm.sh has root write the checksum of the VM's agent list, and refuses anything else there", () => {
+  const { run, copied, enroll, config } = vmScript();
+  mkdirSync(enroll);
+  writeFileSync(config, '{"controlPlaneUrl":"https://paws.test:8787"}\n');
+  const token = "bootstrap-token-0123456789";
+  const files = (staged: string) => {
+    writeFileSync(join(enroll, A), staged);
+    expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
+    const { write_files } = Bun.YAML.parse(readFileSync(join(copied, "user-data"), "utf8")) as {
+      write_files: { path: string }[];
+    };
+    return write_files.filter(({ path }) => path.endsWith("agents.sha256"));
+  };
+  expect(files(`${token}\nmake`)).toEqual([]);
+  expect(files(`${token}\n\n${"c".repeat(64)}`)).toEqual([
+    {
+      path: "/etc/paws-runner/agents.sha256",
+      content: `${"c".repeat(64)}\n`,
+      owner: "root:root",
+      permissions: "0644",
+    } as { path: string },
+  ]);
+  writeFileSync(join(enroll, A), `${token}\n\n$(reboot)`);
+  expect(run("prepare", `${A}-7-2-4`).exitCode).not.toBe(0);
 });
 
 test("vm.sh refuses a second unit for the same VM or the same slot", () => {
@@ -625,7 +643,7 @@ test("the polkit rule lets paws-runner start and stop issue VM units and only st
     `paws-issue-vm-other@${A}-1-2-4.service`,
   ])
     expect(decide("start", unit)).toBeUndefined();
-  expect(decide("start", `paws-issue-vm@${A}-1-2-4.service`, "paws-agent")).toBeUndefined();
+  expect(decide("start", `paws-issue-vm@${A}-1-2-4.service`, "nobody")).toBeUndefined();
 });
 
 test("the systemd sign-in check starts the VM's check unit and reads why it failed", async () => {
@@ -722,7 +740,7 @@ test("a refused sleep reaches Paws, which fails the host VM's sleep with the rea
     }),
   );
   await vm(db, A, "awake");
-  await db.run((q) => setIssueVmWantSteps(q, { id: A, want: "asleep" }));
+  await db.run((q) => setIssueVmWantSteps(q, { id: A, want: "asleep", now: 100 }));
   let clock = 100;
   const bodies: unknown[] = [];
   const daemon = {
@@ -980,7 +998,7 @@ test("Paws mints one live bootstrap token for a creating host VM whose unit isn'
       tokenHash: workspaceTokenHash(again!),
       runnerId: OTHER,
       name: `paws-vm-${A.toLowerCase()}`,
-      certificate: { fingerprint: "guest", serial: "1", pem: "pem", notBefore: 0, notAfter: 1 },
+      runnerTokenHash: "guest",
       now: 60,
     }),
   );
@@ -1093,13 +1111,7 @@ test("host create waits for enrollment only for a VM Paws gave a token, so older
             tokenHash: workspaceTokenHash(token!),
             runnerId: OTHER,
             name: `paws-vm-${B.toLowerCase()}`,
-            certificate: {
-              fingerprint: "guest",
-              serial: "1",
-              pem: "pem",
-              notBefore: 0,
-              notAfter: 1,
-            },
+            runnerTokenHash: "guest",
             now: clock,
           }),
         );

@@ -21,6 +21,7 @@ import { workspaceMemberUsableWhere } from "./workspace";
 import { boundAgentAccountWhere } from "./agent-accounts";
 import { wakeReviewerWaitsSteps } from "./runner-capacity";
 import { runnerAgentCurrentVersionSteps } from "./runner-agents";
+import { answeredItemQuestionSteps, REVIEWER_MODEL_REASON } from "./question-rows";
 
 type Agent = "claude" | "codex" | "grok" | "opencode";
 
@@ -117,6 +118,53 @@ export function* issueVmModelTargetsSteps(q: Q, runnerId?: string) {
       ),
     };
   });
+}
+
+/* Security: The agents whose sign-ins the runner of an issue VM may get: its item's implementer and
+ * reviewer. The item's agent can read the runner's token, so it could fetch any other one that Paws
+ * hands to that runner. Null for a runner that isn't an issue VM.
+ */
+export function* issueVmItemAgentsSteps(q: Q, runnerId: string): Steps<ReadonlySet<string> | null> {
+  const { runner: r, issueVm: v, workItem: item, run, runProfile } = q.t;
+  const runner = yield* q.one(
+    q.orm.select({ isolation: r.isolation }).from(r).where(eq(r.id, runnerId)),
+  );
+  if (runner?.isolation !== "issue_vm") return null;
+  const agents = new Set<string>();
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        itemId: v.itemId,
+        spec: v.spec,
+        runAgent: run.agent,
+        profiles: jsonField(runProfile.snapshot, "profiles"),
+        reviewerNamedAt: jsonField(runProfile.snapshot, "reviewerNamedAt"),
+      })
+      .from(v)
+      .innerJoin(item, eq(item.id, v.itemId))
+      .leftJoin(run, eq(run.id, item.currentRunId))
+      .leftJoin(runProfile, eq(runProfile.runId, item.currentRunId))
+      .where(and(eq(v.runnerId, runnerId), isNull(v.releasedAt))),
+  );
+  for (const { itemId, spec, runAgent, profiles, reviewerNamedAt } of rows) {
+    const saved = profiles === null ? {} : (JSON.parse(profiles) as RunProbeProfiles);
+    const answer = yield* answeredItemQuestionSteps(
+      q,
+      itemId,
+      REVIEWER_MODEL_REASON,
+      Number(reviewerNamedAt ?? 0),
+    );
+    for (const agent of [
+      spec?.probeAgent,
+      ...(spec?.probeProfiles ?? []).map((profile) => profile.agent),
+      runAgent,
+      saved.implementer?.agent,
+      saved.reviewer?.agent,
+      answer?.split(" ")[0],
+    ])
+      if (agent) agents.add(agent);
+  }
+  return agents;
 }
 
 export function* workspaceAgentRunnersSteps(q: Q, workspaceId: string) {

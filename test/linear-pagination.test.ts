@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createIntakePollSource } from "../src/linear";
-import type { LinearClient } from "../src/linear";
+import { createIntakePollSource } from "../packages/plugin-linear/src/linear";
+import type { LinearClient } from "../packages/plugin-linear/src/linear";
 
 const NOW = 1_700_000_000_000;
 

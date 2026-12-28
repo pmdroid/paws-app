@@ -1,4 +1,4 @@
-import { COAUTHOR_REJECTION, IDENTITY_REJECTION, type TaskMode } from "../core";
+import { COAUTHOR_REJECTION, IDENTITY_REJECTION } from "../core";
 import {
   attachSessionUpdatesSteps,
   dropUnsentSessionActivitySteps,
@@ -14,7 +14,6 @@ import {
 } from "../db";
 import { startupProbeStartedSteps } from "../intake";
 import { journalCaught } from "../journal";
-import { FIRST_ACTIVITY_BODY } from "../linear";
 import type { ActivityOrigin } from "./activity";
 import { fixRoundFinishedSteps, fixRoundNoticeSteps } from "./fix-round-notice";
 import { questionSession } from "./item-reads";
@@ -44,7 +43,7 @@ export async function startPost(state: SessionActivityState, id: number): Promis
   await state.store.run((q) =>
     dropUnsentSessionActivitySteps(q, {
       orderingKey,
-      body: FIRST_ACTIVITY_BODY,
+      body: "Picked up this issue.",
       error: `Sent as outbox ${id}.`,
       now: state.now(),
     }),
@@ -101,18 +100,13 @@ export async function startupFailure(
   );
 }
 
-export async function sessionProgress(
-  state: SessionActivityState,
-  item: WorkItemRecord,
-  mode: TaskMode = "code",
-) {
+export async function sessionProgress(state: SessionActivityState, item: WorkItemRecord) {
   const sessionId = questionSession(item);
   return await createLinearSessionProgress(
     state.store,
     sessionId,
     item.key,
     () => state.now(),
-    mode,
     item.id,
   );
 }
@@ -121,17 +115,9 @@ export function* sessionProgressSteps(
   state: Pick<SessionActivityState, "now">,
   q: Q,
   item: WorkItemRecord,
-  mode: TaskMode = "code",
 ) {
   const sessionId = questionSession(item);
-  return yield* linearSessionProgressSteps(
-    q,
-    sessionId,
-    item.key,
-    () => state.now(),
-    mode,
-    item.id,
-  );
+  return yield* linearSessionProgressSteps(q, sessionId, item.key, () => state.now(), item.id);
 }
 
 export function activityKey(

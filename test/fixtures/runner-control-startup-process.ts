@@ -1,11 +1,9 @@
-import "../linear-engine";
 import { eq } from "drizzle-orm";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request as plainRequest } from "node:http";
 import { request } from "node:https";
 import { createConnection } from "node:net";
-import { connect as tlsConnect } from "node:tls";
 import { join } from "node:path";
 import {
   refreshRepositoryCatalog,
@@ -16,9 +14,8 @@ import {
 import { seed, signInFixtureRunner } from "../pglite-fixtures";
 import type { EnvSource } from "../../src/config";
 import { startPaws } from "../../src/index";
-import { createRunnerKey } from "../../src/runner-identity";
-import { initializeRunnerCoordinator } from "../../src/runner-coordinator";
-import { readSecretFile, secretFileExists } from "../../src/credentials";
+import { setJournalSink } from "../../src/journal";
+import { RUNNER_TOKEN_HEADER } from "../../src/runner-protocol";
 import { createFakeRunnerTranscriptObjects } from "../../src/runner-transcripts";
 import { issueWorkspaceSession, workspaceId, WORKSPACE_COOKIE } from "../../src/workspace";
 import { seedGitHubWorkspace, mockGitHubSignInFetch } from "./github-sign-in";
@@ -59,25 +56,23 @@ if (mode === "invalid-execution") {
   process.exit(0);
 }
 const ca = readFileSync(source.PAWS_TLS_CERT_PATH!, "utf8");
-async function reserve() {
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null) });
-  const port = server.port!;
-  await server.stop(true);
-  return port;
-}
 const browserServer = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
-  tls: { key: readFileSync(source.PAWS_TLS_KEY_PATH!, "utf8"), cert: ca },
+  ...(mode === "disabled"
+    ? {}
+    : { tls: { key: readFileSync(source.PAWS_TLS_KEY_PATH!, "utf8"), cert: ca } }),
   fetch: () => new Response(null, { status: 503 }),
 });
 const browserPort = browserServer.port!;
-const runnerPort = await reserve();
 source.PAWS_PORT = String(browserPort);
 source.PAWS_PUBLIC_URL = `https://127.0.0.1:${browserPort}`;
-if (mode !== "disabled") {
-  source.PAWS_RUNNER_HOST = "127.0.0.1";
-  source.PAWS_RUNNER_PORT = String(runnerPort);
+if (mode === "disabled") {
+  delete source.PAWS_PUBLIC_DASHBOARD;
+  source.PAWS_SIGN_IN = "local";
+  delete source.PAWS_TLS_KEY_PATH;
+  delete source.PAWS_TLS_CERT_PATH;
+  source.PAWS_PUBLIC_URL = `http://127.0.0.1:${browserPort}`;
 }
 if (mode === "transcripts-later") {
   await migratedHome(root);
@@ -99,29 +94,17 @@ if (mode === "transcripts-later") {
 }
 if (mode === "proxy") {
   await browserServer.stop(true);
-  const runnerKey = join(root, "runner.key");
-  const runnerCert = join(root, "runner.pem");
-  const generated = Bun.spawnSync(
-    ["/usr/bin/openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256"]
-      .concat(["-nodes", "-keyout", runnerKey, "-out", runnerCert, "-days", "1"])
-      .concat(["-subj", "/CN=paws-runner", "-config", "/dev/null"])
-      .concat(["-addext", "subjectAltName=DNS:localhost"]),
-    { env: { PATH: "/usr/bin:/bin", HOME: root } },
-  );
-  assert.equal(generated.exitCode, 0, generated.stderr.toString());
-  chmodSync(runnerKey, 0o600);
   delete source.PAWS_TLS_KEY_PATH;
   delete source.PAWS_TLS_CERT_PATH;
   Object.assign(source, {
     PAWS_PORT: "0",
     PAWS_PUBLIC_TLS: "proxy",
     PAWS_PUBLIC_URL: "https://paws.example.invalid",
-    PAWS_RUNNER_URL: "https://localhost:8788",
-    PAWS_RUNNER_TLS_KEY_PATH: runnerKey,
-    PAWS_RUNNER_TLS_CERT_PATH: runnerCert,
+    PAWS_RUNNER_HOST: "paws.example.invalid",
+    PAWS_RUNNER_TLS_KEY_PATH: join(root, "gone.key"),
   });
-  mkdirSync(join(root, "secrets"), { recursive: true, mode: 0o700 });
-  await initializeRunnerCoordinator(join(root, "secrets", "runner-identity"));
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
   await migratedHome(root);
   const paws = await startPaws(source, {
     runnerRepositoryAccess: {},
@@ -133,34 +116,31 @@ if (mode === "proxy") {
       headers: { host: "paws.example.invalid" },
     });
     assert.equal(health.status, 200);
-    const subject = await new Promise<string>((resolve, reject) => {
-      const socket = tlsConnect(
-        {
-          host: "127.0.0.1",
-          port: runnerPort,
-          servername: "localhost",
-          ca: readFileSync(runnerCert),
-        },
-        () => {
-          resolve(String(socket.getPeerCertificate().subject.CN));
-          socket.destroy();
-        },
-      );
-      socket.once("error", reject);
+    const work = await nativeFetch(`http://127.0.0.1:${paws.server.port}/v1/commands`, {
+      headers: { host: "paws.example.invalid", [RUNNER_TOKEN_HEADER]: "a".repeat(43) },
     });
-    assert.equal(subject, "paws-runner");
-    observe("proxy mode serves plain HTTP and runner TLS with the runner certificate", {
+    assert.equal(work.status, 403);
+    const ignored = lines.filter((line) => line.includes("PAWS_RUNNER_"));
+    assert.equal(ignored.length, 1);
+    assert.match(
+      ignored[0]!,
+      /PAWS_RUNNER_HOST, PAWS_RUNNER_TLS_KEY_PATH are no longer used: runners connect to/,
+    );
+    observe("proxy mode serves runners on the dashboard address and names the ignored settings", {
       health: health.status,
-      subject,
+      runner: work.status,
+      ignored: ignored.length,
     });
   } finally {
+    restore();
     await paws.stop();
   }
   console.log(JSON.stringify(observations));
   process.exit(0);
 }
 if (mode === "invalid") {
-  source.PAWS_RUNNER_HOST = "https://invalid.example/path";
+  source.PAWS_RUNNER_ENROLLMENT_HOST = "https://invalid.example/path";
+  source.PAWS_RUNNER_ENROLLMENT_URL = "https://runners.example.invalid";
   await assert.rejects(() => startPaws(source), /hostname or IP/);
   assert(!existsSync(join(root, "paws.db")) && !existsSync(join(root, "pglite")));
   observe("invalid runner hostname fails before opening production state", {
@@ -169,17 +149,6 @@ if (mode === "invalid") {
   console.log(JSON.stringify(observations));
   process.exit(0);
 }
-const identity = join(root, "secrets", "runner-identity");
-const identityHashes = () =>
-  ["runner-authority.json", "runner-command-key.pem", ".envelope-key"].map((name) =>
-    createHash("sha256")
-      .update(
-        name.startsWith(".")
-          ? readFileSync(join(identity, name))
-          : readSecretFile(join(identity, name), false)!,
-      )
-      .digest("hex"),
-  );
 if (mode === "remote") {
   mkdirSync(join(root, "secrets"), { recursive: true, mode: 0o700 });
   const config = join(root, "secrets", "runner-transcript-storage.json");
@@ -194,10 +163,6 @@ if (mode === "remote") {
   rmSync(config, { force: true });
   rmSync(join(root, "pglite"), { recursive: true, force: true });
 }
-if (mode === "missing") {
-  mkdirSync(join(root, "secrets", "runner-identity", "inputs"), { recursive: true, mode: 0o700 });
-  writeFileSync(join(root, "secrets", "runner-identity", "agent-read-tokens.json"), "{}");
-}
 await migratedHome(root);
 const paws = await startPaws(source, {
   server: browserServer,
@@ -210,23 +175,21 @@ const paws = await startPaws(source, {
       }
     : {}),
 });
-let firstIdentity: string[] = [];
 async function call<T = Record<string, unknown>>(
   port: number,
   path: string,
   body?: unknown,
   headers: Record<string, string> = {},
-  peer?: { cert: string; key: string },
 ) {
   return await new Promise<{ status: number; body: T }>((resolve, reject) => {
     const bytes = body === undefined ? undefined : JSON.stringify(body);
-    const input = request(
+    const send = mode === "disabled" ? plainRequest : request;
+    const input = send(
       {
         hostname: "127.0.0.1",
         port,
         path,
         ca,
-        ...peer,
         minVersion: "TLSv1.3",
         agent: false,
         method: bytes ? "POST" : "GET",
@@ -281,21 +244,21 @@ async function closed(port: number) {
   });
 }
 try {
-  if (mode === "missing") {
-    await paws.ready;
-    for (const name of ["runner-authority.json", "runner-command-key.pem"])
-      assert(secretFileExists(join(identity, name)), name);
-    assert(existsSync(join(identity, "inputs")));
-    assert.equal(readSecretFile(join(identity, "agent-read-tokens.json")), "{}");
-    assert(!(await closed(runnerPort)));
-    firstIdentity = identityHashes();
-    observe("normal startup creates a missing runner identity beside existing runner files", {
-      ready: true,
-      runnerListenerOpen: true,
-      existingFilesKept: true,
+  await paws.ready;
+  if (mode === "disabled") {
+    assert.equal((await call(browserPort, "/v1/commands")).status, 404);
+    assert(!existsSync(join(root, "secrets", "runner-identity")));
+    const anonymous = await call(browserPort, "/api/runners", undefined, {
+      "sec-fetch-site": "same-origin",
+      "sec-fetch-mode": "cors",
+    });
+    assert.equal(anonymous.status, 401);
+    observe("normal startup keeps runner control disabled without an HTTPS address", {
+      authorityCreated: false,
+      runnerStatus: 404,
+      anonymousStatus: 401,
     });
   } else {
-    await paws.ready;
     const now = Date.now();
     const { userId, memberId, workspace } = await seedGitHubWorkspace(paws.store);
     const issued = await issueWorkspaceSession(paws.store, {
@@ -308,275 +271,219 @@ try {
       origin: source.PAWS_PUBLIC_URL!,
       "x-paws-csrf": issued.session.csrfToken,
     };
-    if (mode === "disabled") {
-      assert(await closed(runnerPort));
-      assert(!existsSync(join(root, "secrets", "runner-identity")));
-      assert.equal((await call(browserPort, "/api/runners")).status, 401);
-      const setup = await call(browserPort, "/api/runners", undefined, headers);
-      assert.equal(setup.status, 200);
-      assert.deepEqual(setup.body, { runners: [], setupRequired: true, workspaceReady: true });
-      observe("normal startup keeps runner control disabled when no hostname is configured", {
-        authorityCreated: false,
-        runnerListenerClosed: true,
-        apiStatus: 200,
-        setupRequired: true,
-        anonymousStatus: 401,
-      });
-    } else {
-      assert.equal((await call(browserPort, "/api/runners")).status, 401);
-      const key = await createRunnerKey(join(root, "client"));
-      const enrollPath = "/api/runners/enrollments";
-      await refreshRepositoryCatalog(paws.store, async () => [
-        {
-          owner: "fixture",
-          repo: "repository",
-          remoteUrl: "https://github.com/fixture/repository.git",
-          defaultBranch: "main",
-        },
-      ]);
+    assert.equal((await call(browserPort, "/api/runners")).status, 401);
+    const enrollPath = "/api/runners/enrollments";
+    await refreshRepositoryCatalog(paws.store, async () => [
+      {
+        owner: "fixture",
+        repo: "repository",
+        remoteUrl: "https://github.com/fixture/repository.git",
+        defaultBranch: "main",
+      },
+    ]);
+    assert.equal(
+      (
+        await call(
+          browserPort,
+          enrollPath,
+          { name: "Startup runner", kind: "vm_host" },
+          { cookie: headers.cookie, origin: headers.origin },
+        )
+      ).status,
+      403,
+    );
+    assert.equal(
+      (
+        await call(
+          browserPort,
+          enrollPath,
+          { name: "Startup runner", kind: "vm_host" },
+          { ...headers, origin: "https://foreign.invalid" },
+        )
+      ).status,
+      403,
+    );
+    const enrollment = await call<{ token: string; name: string }>(
+      browserPort,
+      enrollPath,
+      { name: "Startup runner", kind: "vm_host" },
+      headers,
+    );
+    assert.equal(enrollment.status, 200);
+    const claimed = await call<{ runnerToken: string; runnerId: string }>(
+      browserPort,
+      "/api/runner-enrollments",
+      {
+        token: enrollment.body.token,
+        name: enrollment.body.name,
+      },
+    );
+    assert.equal(claimed.status, 200);
+    const runner = { [RUNNER_TOKEN_HEADER]: claimed.body.runnerToken };
+    observe(
+      "normal Paws HTTPS enrollment enforces sessions, Origin and CSRF before it hands out a runner token",
+      {
+        anonymousAdminStatus: 401,
+        missingCsrfStatus: 403,
+        foreignOriginStatus: 403,
+        approved: true,
+      },
+    );
+    const memberSession = await issueWorkspaceSession(paws.store, {
+      userId: memberId,
+      workspaceId: workspace.id,
+      now,
+    });
+    const memberHeaders = {
+      ...headers,
+      cookie: `${WORKSPACE_COOKIE}=${memberSession.token}`,
+      "x-paws-csrf": memberSession.session.csrfToken,
+    };
+    const healthPath = `/api/runners/${claimed.body.runnerId}/health`;
+    for (const path of ["artifacts", "transcript/chunks"]) {
       assert.equal(
         (
           await call(
             browserPort,
-            enrollPath,
-            { name: "Startup runner", kind: "vm_host" },
-            { cookie: headers.cookie, origin: headers.origin },
+            `/v1/runs/unknown/${path}`,
+            {},
+            { ...runner, authorization: `Bearer ${"A".repeat(43)}` },
           )
         ).status,
         403,
       );
+    }
+    await signInFixtureRunner(paws.store, claimed.body.runnerId, "codex");
+    const [bound] = await runnerNamedBindings(paws.store, claimed.body.runnerId, workspace.id);
+    await seed(paws.store, (q) =>
+      q.orm
+        .delete(q.t.agentAccountCredential)
+        .where(eq(q.t.agentAccountCredential.accountId, bound!.accountId)),
+    );
+    const healthInput = { type: "probe", profile: { agent: "codex", model: null } };
+    assert.equal((await call(browserPort, healthPath, healthInput, memberHeaders)).status, 403);
+    const health = await call<{ commandId: string }>(browserPort, healthPath, healthInput, headers);
+    assert.equal(health.status, 200);
+    assert.equal((await call(browserPort, "/v1/heartbeat", {}, runner)).status, 200);
+    const commands = await call<{ commands: unknown[] }>(
+      browserPort,
+      "/v1/commands",
+      undefined,
+      runner,
+    );
+    assert.equal(commands.body.commands.length, 1);
+    const healthResult = {
+      executionId: workspaceId(),
+      commandId: health.body.commandId,
+      account: { accountId: bound!.accountId, bindingId: bound!.bindingId },
+      role: "implementer",
+      stopReason: "end_turn",
+      timedOut: false,
+      cancelled: false,
+      authRequired: false,
+      agentExited: true,
+      models: [{ id: "scripted", name: "Scripted" }],
+    };
+    assert.equal((await call(browserPort, "/v1/health", healthResult, runner)).status, 200);
+    const healthRead = await call<{ checks: { result: unknown }[] }>(
+      browserPort,
+      healthPath,
+      undefined,
+      memberHeaders,
+    );
+    assert.equal(healthRead.status, 200);
+    assert.deepEqual(healthRead.body.checks[0]!.result, healthResult);
+    observe(
+      "normal runner monitoring composes persisted roles with actual runner heartbeat and health",
+      { memberMutationStatus: 403, memberReadStatus: 200, healthPersisted: true },
+    );
+    if (mode === "enabled") {
       assert.equal(
         (
           await call(
             browserPort,
-            enrollPath,
-            { name: "Startup runner", kind: "vm_host" },
-            { ...headers, origin: "https://foreign.invalid" },
-          )
-        ).status,
-        403,
-      );
-      const enrollment = await call<{ token: string; name: string }>(
-        browserPort,
-        enrollPath,
-        { name: "Startup runner", kind: "vm_host" },
-        headers,
-      );
-      assert.equal(enrollment.status, 200);
-      const claimed = await call<{ certificate: string; runnerId: string; signingKeys: unknown[] }>(
-        browserPort,
-        "/api/runner-enrollments",
-        {
-          token: enrollment.body.token,
-          name: enrollment.body.name,
-          csr: key.csr,
-        },
-      );
-      assert.equal(claimed.status, 200);
-      assert(claimed.body.certificate && claimed.body.signingKeys.length === 1);
-      const peer = {
-        cert: claimed.body.certificate as string,
-        key: readFileSync(key.keyPath, "utf8"),
-      };
-      observe(
-        "normal Paws HTTPS enrollment enforces sessions, Origin and CSRF before advertising public signer",
-        {
-          anonymousAdminStatus: 401,
-          missingCsrfStatus: 403,
-          foreignOriginStatus: 403,
-          approved: true,
-        },
-      );
-      const memberSession = await issueWorkspaceSession(paws.store, {
-        userId: memberId,
-        workspaceId: workspace.id,
-        now,
-      });
-      const memberHeaders = {
-        ...headers,
-        cookie: `${WORKSPACE_COOKIE}=${memberSession.token}`,
-        "x-paws-csrf": memberSession.session.csrfToken,
-      };
-      const healthPath = `/api/runners/${claimed.body.runnerId}/health`;
-      for (const path of ["artifacts", "transcript/chunks"]) {
-        assert.equal(
-          (
-            await call(
-              runnerPort,
-              `/v1/runs/unknown/${path}`,
-              {},
-              { authorization: `Bearer ${"A".repeat(43)}` },
-              peer,
-            )
-          ).status,
-          403,
-        );
-      }
-      await signInFixtureRunner(paws.store, claimed.body.runnerId, "codex");
-      const [bound] = await runnerNamedBindings(paws.store, claimed.body.runnerId, workspace.id);
-      await seed(paws.store, (q) =>
-        q.orm
-          .delete(q.t.agentAccountCredential)
-          .where(eq(q.t.agentAccountCredential.accountId, bound!.accountId)),
-      );
-      const healthInput = { type: "probe", profile: { agent: "codex", model: null } };
-      assert.equal((await call(browserPort, healthPath, healthInput, memberHeaders)).status, 403);
-      const health = await call<{ commandId: string }>(
-        browserPort,
-        healthPath,
-        healthInput,
-        headers,
-      );
-      assert.equal(health.status, 200);
-      assert.equal((await call(runnerPort, "/v1/heartbeat", {}, {}, peer)).status, 200);
-      const commands = await call<{ commands: unknown[] }>(
-        runnerPort,
-        "/v1/commands",
-        undefined,
-        {},
-        peer,
-      );
-      assert.equal(commands.body.commands.length, 1);
-      const healthResult = {
-        executionId: workspaceId(),
-        commandId: health.body.commandId,
-        account: { accountId: bound!.accountId, bindingId: bound!.bindingId },
-        role: "implementer",
-        stopReason: "end_turn",
-        timedOut: false,
-        cancelled: false,
-        authRequired: false,
-        agentExited: true,
-        models: [{ id: "scripted", name: "Scripted" }],
-      };
-      assert.equal((await call(runnerPort, "/v1/health", healthResult, {}, peer)).status, 200);
-      const healthRead = await call<{ checks: { result: unknown }[] }>(
-        browserPort,
-        healthPath,
-        undefined,
-        memberHeaders,
-      );
-      assert.equal(healthRead.status, 200);
-      assert.deepEqual(healthRead.body.checks[0]!.result, healthResult);
-      observe(
-        "normal runner monitoring composes persisted roles with actual mTLS heartbeat and health",
-        { memberMutationStatus: 403, memberReadStatus: 200, healthPersisted: true },
-      );
-      if (mode === "enabled") {
-        assert.equal(
-          (
-            await call(
-              browserPort,
-              `/api/runners/usage?runner=${claimed.body.runnerId}`,
-              undefined,
-              headers,
-            )
-          ).status,
-          200,
-        );
-        observe("Production Paws startup wires the runner usage route", {
-          runnerUsage: true,
-        });
-        const controlled = await insertQueuedItem(paws.store, {
-          id: "startup-controlled",
-          now,
-        });
-        await paws.store.run((q) =>
-          q.exec(
-            q.orm
-              .update(q.t.workItem)
-              .set({
-                ownerUserId: userId,
-                sessionKey: null,
-                linearIssueId: null,
-                linearIdentifier: null,
-              })
-              .where(eq(q.t.workItem.id, controlled.id)),
-          ),
-        );
-        const available = await call<{ available: boolean; actions: string[] }>(
-          browserPort,
-          `/api/execution-controls?itemId=${controlled.id}`,
-          undefined,
-          headers,
-        );
-        assert.equal(available.status, 200);
-        assert(available.body.available && available.body.actions.includes("stop"));
-        const stopResult = await call(
-          browserPort,
-          "/api/execution-controls",
-          {
-            itemId: controlled.id,
-            action: "stop",
-            workItemId: controlled.id,
-            version: (await getWorkItem(paws.store, controlled.id))!.version,
-          },
-          headers,
-        );
-        assert.equal(stopResult.status, 200);
-        assert.equal((await getWorkItem(paws.store, controlled.id))?.state, "cancelled");
-        observe(
-          "Production Paws startup exposes scoped selected-item Stop through its actual orchestrator",
-          {
-            available: true,
-            cancelled: true,
-            origin: "Paws",
-          },
-        );
-      }
-      if (mode === "remote") {
-        assert(!existsSync(localAgent), "remote startup must not launch a local ACP adapter");
-        observe("remote startup does not launch a local agent from agent settings", {
-          localAgentLaunched: false,
-        });
-      }
-      const renewed = await call(runnerPort, "/v1/certificate", { csr: key.csr }, {}, peer);
-      assert.equal(renewed.status, 200);
-      assert.deepEqual(renewed.body.signingKeys, claimed.body.signingKeys);
-      assert.equal(
-        (
-          await call(
-            browserPort,
-            `/api/runners/${claimed.body.runnerId}/status`,
-            { status: "revoked" },
+            `/api/runners/usage?runner=${claimed.body.runnerId}`,
+            undefined,
             headers,
           )
         ).status,
         200,
       );
-      let denied = false;
-      try {
-        denied = (await call(runnerPort, "/v1/heartbeat", {}, {}, peer)).status === 403;
-      } catch {
-        denied = true;
-      }
-      assert(denied);
-      observe("normal startup supports mTLS renewal and authenticated administrative revocation", {
-        signerPreserved: true,
-        revokedRunnerDenied: true,
+      observe("Production Paws startup wires the runner usage route", {
+        runnerUsage: true,
+      });
+      const controlled = await insertQueuedItem(paws.store, {
+        id: "startup-controlled",
+        now,
+      });
+      await paws.store.run((q) =>
+        q.exec(
+          q.orm
+            .update(q.t.workItem)
+            .set({
+              ownerUserId: userId,
+              sessionKey: null,
+              linearIssueId: null,
+              linearIdentifier: null,
+            })
+            .where(eq(q.t.workItem.id, controlled.id)),
+        ),
+      );
+      const available = await call<{ available: boolean; actions: string[] }>(
+        browserPort,
+        `/api/execution-controls?itemId=${controlled.id}`,
+        undefined,
+        headers,
+      );
+      assert.equal(available.status, 200);
+      assert(available.body.available && available.body.actions.includes("stop"));
+      const stopResult = await call(
+        browserPort,
+        "/api/execution-controls",
+        {
+          itemId: controlled.id,
+          action: "stop",
+          workItemId: controlled.id,
+          version: (await getWorkItem(paws.store, controlled.id))!.version,
+        },
+        headers,
+      );
+      assert.equal(stopResult.status, 200);
+      assert.equal((await getWorkItem(paws.store, controlled.id))?.state, "cancelled");
+      observe(
+        "Production Paws startup exposes scoped selected-item Stop through its actual orchestrator",
+        {
+          available: true,
+          cancelled: true,
+          origin: "Paws",
+        },
+      );
+    }
+    if (mode === "remote") {
+      assert(!existsSync(localAgent), "remote startup must not launch a local ACP adapter");
+      observe("remote startup does not launch a local agent from agent settings", {
+        localAgentLaunched: false,
       });
     }
+    assert.equal(
+      (
+        await call(
+          browserPort,
+          `/api/runners/${claimed.body.runnerId}/status`,
+          { status: "revoked" },
+          headers,
+        )
+      ).status,
+      200,
+    );
+    assert.equal((await call(browserPort, "/v1/heartbeat", {}, runner)).status, 403);
+    observe("an administrator revokes a runner on the running Paws", {
+      revokedRunnerDenied: true,
+    });
   }
 } finally {
   await paws.stop();
 }
 assert(await closed(browserPort));
-assert(await closed(runnerPort));
-observe("normal shutdown closes both owned HTTPS listeners", {
-  mode,
-  browserClosed: true,
-  runnerClosed: true,
-});
-if (mode === "missing") {
-  const again = await startPaws({ ...source, PAWS_PORT: "0" });
-  try {
-    await again.ready;
-    assert.deepEqual(identityHashes(), firstIdentity);
-  } finally {
-    await again.stop();
-  }
-  observe("a second start leaves the runner identity byte for byte the same", {
-    identityUnchanged: true,
-  });
-}
+observe("normal shutdown closes the HTTPS listener", { mode, browserClosed: true });
 console.log(JSON.stringify(observations));

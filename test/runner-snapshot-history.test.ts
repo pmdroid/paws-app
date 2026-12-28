@@ -119,10 +119,9 @@ async function fixture(snapshotFilter?: string) {
   const spool = {
     root: join(root, "spool"),
     runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
   };
   mkdirSync(spool.root);
-  chmodSync(spool.root, 0o750);
+  chmodSync(spool.root, 0o700);
   async function prepare(executionId: string) {
     const prepared = await repositories.prepare(command);
     const job: RunnerJob = { executionId, command };
@@ -161,7 +160,6 @@ async function fixture(snapshotFilter?: string) {
       outputDirectory: output,
       workRoot: join(root, "work"),
       home,
-      resultsGid: process.getgid!(),
       launch: { command: process.execPath, args: [fakeAgent, join(root, "trace.json"), script] },
       ...extra,
     });

@@ -13,12 +13,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pruneAgentDocker, removeSweepRoot, trimAgentCache } from "./agent-sweep";
 import { setJournalSink } from "../journal";
 import {
   createRunnerWorkCleaner,
-  openRunnerCheckoutToGroup,
-  openRunnerRunStatesToGroup,
+  pruneAgentDocker,
+  removeCheckout,
+  trimAgentCache,
 } from "./work-root";
 
 const RUN = "2a9fbb49-c286-44d3-83dc-32dffc766b31";
@@ -131,15 +131,12 @@ test("a symbolic link in place of a folder is left, and its target is not follow
   expect(existsSync(join(target, "src", "a.ts"))).toBe(true);
 });
 
-test("a folder the runner does not own is emptied through its group bits, without chmod", async () => {
+test("a checkout with folders closed to their owner is still deleted", async () => {
   const { root, cleaner } = fixture();
   const path = checkout(root, RUN, 1);
-  const uid = spyOn(process, "getuid").mockReturnValue(process.getuid!() + 1);
-  try {
-    await cleaner.released([RUN]);
-  } finally {
-    uid.mockRestore();
-  }
+  chmodSync(join(path, "src"), 0o000);
+  chmodSync(path, 0o500);
+  await cleaner.released([RUN]);
   expect(existsSync(path)).toBe(false);
 });
 
@@ -236,16 +233,6 @@ test("a run state folder that cannot be removed is tried again only once its acc
   expect(existsSync(stuck)).toBe(false);
 });
 
-test("a worker opens the private run state folders it owns to the group, not other entries", () => {
-  const { root } = fixture();
-  const own = runState(root, EXECUTION, 30 * 24);
-  const other = runState(root, "not-a-run", 30 * 24);
-  for (const path of [join(own, "src"), own, other]) chmodSync(path, 0o700);
-  openRunnerRunStatesToGroup(root);
-  const mode = (path: string) => statSync(path).mode & 0o777;
-  expect([mode(own), mode(join(own, "src")), mode(other)]).toEqual([0o770, 0o770, 0o700]);
-});
-
 test("one sweep removes at most 5,000 run state folders, and the next removes the rest", async () => {
   const { root, cleaner } = fixture();
   const runs = join(root, ".paws", "runs");
@@ -292,37 +279,21 @@ test("work admitted while a checkout is measured or deleted stops the deletion",
   expect(lines.some((line) => line.includes(`removed name=${RUN}`))).toBe(false);
 });
 
-test("a worker opens folders it owns to the group and keeps their other bits", () => {
-  const { root } = fixture();
-  const path = checkout(root, RUN, 1);
-  mkdirSync(join(path, "node_modules", "pkg"), { recursive: true });
-  chmodSync(join(path, "node_modules", "pkg"), 0o750);
-  chmodSync(join(path, "node_modules"), 0o700);
-  chmodSync(join(path, "src", "a.ts"), 0o600);
-  const before = statSync(join(path, "src", "a.ts")).mtimeMs;
-  openRunnerCheckoutToGroup(path);
-  const mode = (entry: string) => statSync(join(path, entry)).mode & 0o777;
-  expect([mode("node_modules"), mode("node_modules/pkg")]).toEqual([0o770, 0o770]);
-  expect(mode("src/a.ts")).toBe(0o600);
-  expect(statSync(join(path, "src", "a.ts")).mtimeMs).toBe(before);
-});
-
-test("the cleanup unit takes only a named work directory", () => {
+test("only a named work directory is removed", () => {
   const { root } = fixture();
   const path = checkout(root, RUN, 25);
   symlinkSync(tmpdir(), join(root, OTHER_RUN));
   for (const name of ["..", "/var/tmp/" + RUN, OTHER_RUN])
-    expect(() => [...removeSweepRoot(root, name, 0o770)]).toThrow();
-  for (const _ of removeSweepRoot(root, RUN, 0o770));
+    expect(() => [...removeCheckout(root, name)]).toThrow();
+  for (const _ of removeCheckout(root, RUN));
   expect(existsSync(path)).toBe(false);
 });
 
-test("permission failures reach the unit and Docker is pruned daily across restarts", async () => {
+test("Docker is pruned daily across restarts, and a removed checkout reports its size", async () => {
   const { root, lines } = fixture();
   const path = checkout(root, RUN, 25);
   const source = join(path, "src");
   const bytes = statSync(path).size + statSync(source).size + statSync(join(source, "a.ts")).size;
-  chmodSync(source, 0);
   let now = NOW;
   const commands: string[] = [];
   const open = () =>
@@ -330,15 +301,10 @@ test("permission failures reach the unit and Docker is pruned daily across resta
       workRoot: root,
       holds: () => new Set(),
       now: () => now,
-      agentSweep: {
-        stamp: join(root, "docker-sweep"),
-        remove: async (name) => {
-          expect(name).toBe(RUN);
-          chmodSync(source, 0o700);
-          return [...removeSweepRoot(root, name, 0o770)].reduce((total, size) => total + size, 0);
-        },
-        docker: async () =>
-          pruneAgentDocker((argv) => {
+      docker: {
+        stamp: join(root, "docker-prune"),
+        prune: () =>
+          pruneAgentDocker(async (argv) => {
             commands.push(argv.join(" "));
             return {
               status: 0,
@@ -347,12 +313,7 @@ test("permission failures reach the unit and Docker is pruned daily across resta
           }),
       },
     });
-  const uid = spyOn(process, "getuid").mockReturnValue(process.getuid!() + 1);
-  try {
-    await open().sweep();
-  } finally {
-    uid.mockRestore();
-  }
+  await open().sweep();
   expect(lines.at(-1)).toContain(
     `removed=1 bytes=${bytes} failed=0 docker_reclaimed_bytes=3000000`,
   );
@@ -368,7 +329,7 @@ test("permission failures reach the unit and Docker is pruned daily across resta
   expect(commands).toEqual([...expected, ...expected]);
 });
 
-function cacheHome(freeShare: number, trim = trimAgentCache) {
+function cacheHome(freeShare: number) {
   const { root: home, lines } = fixture();
   const workRoot = join(home, "work");
   mkdirSync(workRoot);
@@ -383,12 +344,6 @@ function cacheHome(freeShare: number, trim = trimAgentCache) {
     holds: () => new Set(),
     now: () => NOW,
     freeShare: () => freeShare,
-    agentSweep: {
-      stamp: join(home, "docker-sweep"),
-      remove: async () => undefined,
-      docker: async () => ({ bytes: 0, failures: 0 }),
-      trim: async (cache) => trim(home, cache, NOW),
-    },
   });
   return { home, workRoot, lines, old, cleaner };
 }
@@ -440,15 +395,13 @@ test("an undeletable cache file is counted and the trim goes on", async () => {
   );
 });
 
-test("a failed trim still sweeps worktrees, and no agent sweep skips the trim", async () => {
-  const { workRoot, lines, cleaner } = cacheHome(0.2, () => {
-    throw new Error("trim failed");
-  });
-  const path = checkout(workRoot, RUN, 25);
-  await cleaner.sweep();
-  expect(existsSync(path)).toBe(false);
-  expect(lines.at(-1)).toContain("runner work root swept removed=1");
-  const bare = createRunnerWorkCleaner({ workRoot, holds: () => new Set(), freeShare: () => 0.2 });
-  await bare.sweep();
-  expect(lines).toContain("runner cache trim skipped reason=no_agent_sweep");
+test("a cache trim leaves links, other caches and files outside alone", () => {
+  const { home, old } = cacheHome(0.2);
+  const outside = old(join(home, "outside/stale"), 48);
+  mkdirSync(join(home, ".cache/golangci-lint"), { recursive: true });
+  symlinkSync(join(home, "outside"), join(home, ".cache/golangci-lint/link"));
+  symlinkSync(join(home, "outside"), join(home, ".cache/go-build"));
+  for (const cache of ["go-build", "golangci-lint", "../outside"])
+    for (const _ of trimAgentCache(home, cache, NOW));
+  expect(existsSync(outside)).toBe(true);
 });

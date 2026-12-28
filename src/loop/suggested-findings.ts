@@ -8,7 +8,7 @@ import {
   getSuggestionTurnSteps,
   getWorkItemSteps,
   pendingChangeRequestsSteps,
-  pendingLinearCommentsSteps,
+  hasQueuedLinearCommentSteps,
   pendingPullCiFailuresSteps,
   pendingPullCommentsSteps,
   recordSuggestedFindingsSteps,
@@ -159,7 +159,7 @@ function* restartComingSteps(q: Q, itemId: string) {
     (yield* pendingPullCommentsSteps(q, itemId)).length > 0 ||
     (yield* pendingChangeRequestsSteps(q, itemId)).length > 0 ||
     (yield* pendingPullCiFailuresSteps(q, itemId)).length > 0 ||
-    (yield* pendingLinearCommentsSteps(q, itemId)).length > 0
+    (yield* hasQueuedLinearCommentSteps(q, itemId))
   );
 }
 

@@ -11,12 +11,15 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { EXECUTION_TAG_ENV } from "../process";
-import { runnerSignInsLeft, RUNNER_ACCOUNT_HOMES } from "../runner-execution";
+import {
+  listExecutionProcesses,
+  runnerSignInsLeft,
+  RUNNER_ACCOUNT_HOMES,
+} from "../runner-execution";
 import { FULL, prepareOpenCodeExecution, SessionStorageFull } from "./opencode-execution";
 
 const uid = process.getuid?.() ?? 0;
 const check = test.skipIf(!uid || process.platform !== "linux" || !existsSync("/dev/shm"));
-const owners = { agentUid: uid, agentGid: process.getgid?.() ?? 0, runnerUid: uid + 1 };
 const id = "01J00000000000000000000002";
 const second = "01J00000000000000000000003";
 const roots: string[] = [];
@@ -36,8 +39,8 @@ check(
   async () => {
     const { home } = fixture();
     let free = 256 * 1024 * 1024;
-    const a = (await prepareOpenCodeExecution(home, owners, id, true, () => free))!;
-    const b = (await prepareOpenCodeExecution(home, owners, second, true, () => free))!;
+    const a = (await prepareOpenCodeExecution(home, id, true, () => free))!;
+    const b = (await prepareOpenCodeExecution(home, second, true, () => free))!;
     expect(statSync(a.directory).mode & 0o7777).toBe(0o700);
     const entered = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
@@ -59,7 +62,7 @@ check(
     b.finish();
     expect(existsSync(a.directory)).toBe(true);
     a.finish();
-    await expect(prepareOpenCodeExecution(home, owners, id, true, () => 0)).rejects.toThrow(FULL);
+    await expect(prepareOpenCodeExecution(home, id, true, () => 0)).rejects.toThrow(FULL);
   },
 );
 
@@ -70,22 +73,20 @@ check("a surviving OpenCode process prevents cleanup, even after its worker dies
   writeFileSync(join(dir, "secret"), "held");
   chmodSync(dir, 0);
   expect(runnerSignInsLeft(home)).toEqual([dir.split("/").at(-1)!]);
-  await expect(
-    prepareOpenCodeExecution(home, { ...owners, runnerUid: uid }, second, false),
-  ).rejects.toThrow("Only paws-agent");
   const survivor = Bun.spawn(["/bin/sleep", "90"], {
     env: { [EXECUTION_TAG_ENV]: "0000000000000000/" + id },
   });
   try {
-    await prepareOpenCodeExecution(home, owners, second, false);
+    while (!listExecutionProcesses("0000000000000000").length) await Bun.sleep(1);
+    await prepareOpenCodeExecution(home, second, false);
     expect(existsSync(dir)).toBe(true);
   } finally {
     survivor.kill(9);
     await survivor.exited;
   }
-  await expect(prepareOpenCodeExecution(home, owners, second, false)).rejects.toThrow();
+  await expect(prepareOpenCodeExecution(home, second, false)).rejects.toThrow();
   chmodSync(dir, 0o700);
-  await prepareOpenCodeExecution(home, owners, second, false);
+  await prepareOpenCodeExecution(home, second, false);
   expect(readdirSync(root)).toEqual([]);
 });
 
@@ -94,10 +95,10 @@ for (const boundary of ["prepare", "import", "agent", "export", "handoff"])
     `SIGKILL at ${boundary} releases locks and cleanup removes only the dead execution`,
     async () => {
       const { home, root } = fixture();
-      const live = (await prepareOpenCodeExecution(home, owners, second, true))!;
+      const live = (await prepareOpenCodeExecution(home, second, true))!;
       const module = new URL("./opencode-execution.ts", import.meta.url).pathname;
       const program = `import {prepareOpenCodeExecution} from "${module}";
- const job=await prepareOpenCodeExecution("${home}",${JSON.stringify(owners)},"${id}",true);
+ const job=await prepareOpenCodeExecution("${home}","${id}",true);
  const pause=async(step)=>{
    if(step!=="${boundary}")return;
    console.log("ready");setInterval(()=>{},60000);await new Promise(()=>{});
@@ -120,7 +121,7 @@ for (const boundary of ["prepare", "import", "agent", "export", "handoff"])
         worker.kill(9);
         await worker.exited;
       }
-      await prepareOpenCodeExecution(home, owners, second, false);
+      await prepareOpenCodeExecution(home, second, false);
       expect(readdirSync(root)).toHaveLength(1);
       live.finish();
     },

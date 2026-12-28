@@ -153,17 +153,28 @@ export function createExtensions(store: Db, dir: string, plugins: readonly Exten
     NonNullable<PluginAdministration["checks"]> extends ReadonlyMap<string, infer F> ? F : never
   >();
   for (const [id, p] of byId) {
-    if (!("tools" in p) && !("resolve" in p)) continue;
+    const own = "resolve" in p || (!("tools" in p) && "check" in p && p.check !== undefined);
+    if (!("tools" in p) && !own) continue;
     healthChecks.set(id, async (workspaceId, signal) => {
       const values = await settings(workspaceId, p);
       if (!values) return { state: "limited", facts: [] };
-      if ("resolve" in p) {
-        const result = (await p.check?.(context(workspaceId, p, values))) ?? [];
+      if (own) {
+        const check = "check" in p ? p.check?.bind(p) : undefined;
+        const result = (await check?.(context(workspaceId, p, values))) ?? [];
         return {
-          state: result.every((r) => r.ok) ? "working" : "rejected",
-          facts: result.map((r) => ({ name: r.label, text: r.ok ? "Ready" : "Unavailable" })),
+          state: !result.every((r) => r.ok)
+            ? "rejected"
+            : result.some((r) => r.warn)
+              ? "limited"
+              : "working",
+          facts: result.slice(0, 32).map((r) => ({
+            name: String(r.label),
+            text: typeof r.detail === "string" ? r.detail : r.ok ? "Ready" : "Unavailable",
+            level: !r.ok ? ("error" as const) : r.warn ? ("warn" as const) : ("ok" as const),
+          })),
         };
       }
+      if (!("tools" in p)) return { state: "limited", facts: [] };
       const servers = id === "agent-tool:mcp" ? (values.servers as Server[]) : [undefined];
       const facts = [];
       for (const server of servers) {
@@ -186,10 +197,10 @@ export function createExtensions(store: Db, dir: string, plugins: readonly Exten
           if (exact.some((v) => JSON.stringify(tools).includes(v)))
             throw new Error("Unsafe definitions");
           await saveCatalog(key, config, tools);
-          facts.push({ name: server?.id ?? id, text: "Ready" });
+          facts.push({ name: server?.id ?? id, text: "Ready", level: "ok" as const });
         } catch {
           await saveCatalog(key, config, null);
-          facts.push({ name: server?.id ?? id, text: "Unavailable" });
+          facts.push({ name: server?.id ?? id, text: "Unavailable", level: "error" as const });
         }
       }
       return { state: facts.every((r) => r.text === "Ready") ? "working" : "limited", facts };

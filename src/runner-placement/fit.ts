@@ -327,7 +327,7 @@ export function* resolveRunnerAccountSteps(
         readiness.reason === "busy"
           ? "account at its concurrency limit"
           : BINDING_REASON_TEXT[readiness.reason],
-      code: readiness.reason,
+      code: readiness.reason === "runtime-unavailable" ? "runner-fault" : readiness.reason,
       ...(readiness.until !== null ? { until: readiness.until } : {}),
       ...(readiness.reason === "exhausted"
         ? {

@@ -17,7 +17,6 @@ export default [
   "run-files",
   "credentials",
   "runner-control",
-  "runner-identity",
   "runner-work",
   "runner-results",
   "runner-health",

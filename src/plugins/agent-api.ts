@@ -7,34 +7,32 @@ export type AgentCredential = Readonly<{
   expiresAt: number;
 }>;
 
-type ReviewProgram = {
+type PerPlatform = string | Record<"linux-x64" | "linux-arm64", string>;
+
+/* Security: Data, not code. Each VM installs exactly the packages of `lockfile` and starts `command`, a file inside `package`, without a shell. */
+export interface AgentProgram {
+  agent: string;
+  /* Invariant: The version that the lockfile has for the program's package. */
   version: string;
-  integrity: string;
-  packages: { name: string; version: string; integrity: string }[];
-  program: { package: string; command: string };
-};
+  program: {
+    package: PerPlatform;
+    command: PerPlatform;
+    args: string[];
+    limitPhrases: string[];
+    restoresSessions: boolean;
+    /* Invariant: Older versions whose saved OpenCode sessions this version was tested to import. Others start a new session. */
+    sessionVersions?: string[];
+  };
+  /* Why: The agent's own command line program, when Paws reviews with it. It comes from the same install. */
+  review?: { package: PerPlatform; command: PerPlatform };
+  /* Invariant: The text of a `bun.lock` that covers x64 and arm64. Its packages come from npm, each with an exact version and a sha512. */
+  lockfile: string;
+}
 
 export interface AgentProvider {
   definition: Omit<PluginDefinition, "kind"> & Readonly<{ kind: "agent-provider" }>;
   label: string;
-  program?: {
-    id: string;
-    agent: string;
-    version: string;
-    integrity: string;
-    nativeVersion: null;
-    review?: Partial<Record<"linux-x64" | "linux-arm64", ReviewProgram>>;
-    packages: { name: string; version: string; integrity: string }[];
-    program: {
-      package: string | Record<"linux-x64" | "linux-arm64", string>;
-      command: string | Record<"linux-x64" | "linux-arm64", string>;
-      args: string[];
-      limitPhrases: string[];
-      restoresSessions: boolean;
-      /* Invariant: Older versions whose saved OpenCode sessions this version was tested to import. Others start a new session. */
-      sessionVersions?: string[];
-    };
-  };
+  program?: AgentProgram;
   runnerIntegrationId: string;
   signIns: readonly AgentSignIn[];
   defaultSignIn: Readonly<{ subscription?: string; api_key?: string }>;
@@ -60,7 +58,10 @@ export type AgentSignIn =
   | AgentApiKeySignIn;
 
 export interface AgentRenewal {
-  refresh(credential: AgentCredential): Promise<AgentCredential>;
+  /* Invariant: "refused" only when the vendor says that this refresh token no longer works, because
+   * the person then has to sign in again. Any other failure throws, and Paws tries again later.
+   */
+  refresh(credential: AgentCredential): Promise<AgentCredential | Readonly<{ state: "refused" }>>;
   /* Invariant: The files a runner may have. They never contain the refresh token. */
   runnerFiles(credential: AgentCredential): readonly AgentCredentialFile[];
   revoke?(credential: AgentCredential): Promise<void>;

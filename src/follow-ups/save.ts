@@ -25,11 +25,9 @@ import {
 } from "../db";
 import { saveWorkSteps, startWorkSteps, type StartActor, type StartRefusal } from "../work-start";
 
-export type FollowUpKind = "plan" | "finding" | "left_for_later";
+export type FollowUpKind = "finding" | "left_for_later";
 
 export type SaveFollowUpsInput = {
-  previousIssues?: readonly (string | null)[] | undefined;
-  answeredBy?: string | null;
   originItemId: string;
   kind: FollowUpKind;
   key: string;
@@ -79,9 +77,8 @@ function* saveDraftItemsSteps(q: Q, input: DraftItemsInput) {
           : draft.description || draft.title,
       acceptanceCriteria: acceptance(draft.acceptanceCriteria),
       repository: input.repository,
-      mode: "code",
       idempotencyKey: `${input.key}:${index + 1}`,
-      // Why: A step later in the plan is saved later, so the group lists the steps in plan order.
+      // Why: A later draft is saved later, so the group lists the drafts in order.
       now: input.now + index,
     });
     if (!saved.ok) {
@@ -178,7 +175,7 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
   const origin = yield* getWorkItemSteps(q, input.originItemId);
   if (!origin) return refuse("Paws has no such work.");
   const started = yield* workStartSteps(q, origin.id);
-  const actor = input.actor ?? (yield* followUpActorSteps(q, origin, input.answeredBy));
+  const actor = input.actor ?? (yield* followUpActorSteps(q, origin));
   if (
     !actor ||
     (started
@@ -191,7 +188,6 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
   const bound = yield* getWorkItemRepositorySteps(q, origin.id);
   const repository = bound ? repositoryIdOf(bound) : (started?.repository ?? null);
   const saved = yield* saveDraftItemsSteps(q, {
-    previousIssues: input.previousIssues,
     key: input.key,
     drafts: input.drafts,
     actor,
@@ -199,12 +195,9 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
     now: input.now,
   });
   if (!saved.ok) return saved;
-  const ids = saved.items.map((item) => item.id);
-  if (input.kind === "plan") yield* inheritPersonMergeSteps(q, origin, ids, input.now);
   yield* groupDraftItemsSteps(q, origin.id, saved.items, {
-    previousIssues: input.previousIssues,
     drafts: input.drafts,
-    group: input.kind === "plan",
+    group: false,
     started: false,
     runId: input.runId ?? null,
     now: input.now,
@@ -283,7 +276,6 @@ export const saveFindingGroupSteps: SaveFindingGroup = function* (
     repository,
     brief:
       "Open [Findings](/dashboard/findings), select Groups and find the group filed under this work key. Address its review findings.",
-    mode: "code",
     idempotencyKey: key,
     createOnly: true,
     now,

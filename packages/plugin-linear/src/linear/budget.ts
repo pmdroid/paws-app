@@ -1,11 +1,8 @@
-import { sameName } from "./same-name";
+import { IssueSourceRateLimit } from "../../../../src/plugins/api";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 const ledgers = new WeakMap<object, LinearLedger>();
-// Why: An installed copy is a second copy of this file, and it must see which caller Paws set.
-const CALLERS = Symbol.for("paws.linear.callers");
-const globals = globalThis as { [CALLERS]?: AsyncLocalStorage<LinearCallerStore> };
-const callers = (globals[CALLERS] ??= new AsyncLocalStorage<LinearCallerStore>());
+const callers = new AsyncLocalStorage<LinearCallerStore>();
 
 export const LINEAR_USAGE_WINDOW_MS = 60 * 60_000;
 export const DEFAULT_LINEAR_CALLER = "tracker";
@@ -55,9 +52,7 @@ export type LinearEndpointLimit = {
   requestsResetMs: number | null;
 };
 
-export class LinearRateLimitError extends Error {
-  static override [Symbol.hasInstance] = sameName<LinearRateLimitError>("LinearRateLimitError");
-  readonly retryAfterMs: number;
+export class LinearRateLimitError extends IssueSourceRateLimit {
   readonly budget: LinearRateBudget;
   readonly endpoint: string | null;
 
@@ -66,9 +61,7 @@ export class LinearRateLimitError extends Error {
     budget: LinearRateBudget = emptyBudget(),
     endpoint: string | null = null,
   ) {
-    super("Linear GraphQL: RATELIMITED");
-    this.name = "LinearRateLimitError";
-    this.retryAfterMs = Math.max(0, delayMs);
+    super(delayMs, "Linear GraphQL: RATELIMITED");
     this.budget = budget;
     this.endpoint = endpoint;
   }

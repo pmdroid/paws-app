@@ -24,12 +24,6 @@ const BINS: Record<AgentRole, string> = {
   reviewer: CODEX_ACP_BIN,
 };
 
-export type OpencodeCommand = {
-  command: string;
-  args: string[];
-  error: string | null;
-};
-
 export function pawsPackageRoot(start: string = import.meta.dir): string {
   if (compiled()) return assetPath(".");
   let dir = start;
@@ -48,11 +42,10 @@ export function pawsPackageRoot(start: string = import.meta.dir): string {
 
 export const RUNNER_BASE = "/opt/paws-runner";
 
-function installedLauncher(root: string, bin: string, base: string): string | null {
-  if (!root.startsWith(`${base}/releases/`) && root !== `${base}/current`) return null;
-  if (existsSync(join(root, "node_modules", ".bin", bin))) return null;
-  const launcher = join(base, "bin", bin);
-  return existsSync(launcher) ? launcher : null;
+function installedLauncher(root: string, folder: string, agent: string, base: string) {
+  return root.startsWith(`${base}/releases/`) || root === `${base}/current`
+    ? join(base, folder, agent)
+    : null;
 }
 
 export function adapterBinPath(
@@ -60,8 +53,11 @@ export function adapterBinPath(
   root: string = pawsPackageRoot(),
   runnerBase: string = RUNNER_BASE,
 ): string {
-  const bin = BINS[role];
-  return installedLauncher(root, bin, runnerBase) ?? join(root, "node_modules", ".bin", bin);
+  const agent = role === "implementer" ? "claude" : "codex";
+  return (
+    installedLauncher(root, "plugin-bin", agent, runnerBase) ??
+    join(root, "node_modules", ".bin", BINS[role])
+  );
 }
 
 export function providerCliPath(
@@ -69,10 +65,10 @@ export function providerCliPath(
   root: string = pawsPackageRoot(),
   runnerBase: string = RUNNER_BASE,
 ): string {
-  return installedLauncher(root, cli, runnerBase) ?? cli;
+  return installedLauncher(root, "plugin-review-bin", cli, runnerBase) ?? cli;
 }
 
-/* Invariant: Claude Code, OpenCode, or Codex for the implementer. Codex stays the reviewer. A runner starts the programs it installed. Without them, Claude and Codex resolve to an absolute `node_modules/.bin` path that Paws itself no longer fills, never to PATH, unless `PAWS_CLAUDE_ACP` / `PAWS_CODEX_ACP` is set. OpenCode falls back to PATH. */
+/* Invariant: Claude Code, OpenCode, or Codex for the implementer. Codex stays the reviewer. A runner starts only the programs that root installed from the plugins. Elsewhere, Claude and Codex resolve to an absolute `node_modules/.bin` path that Paws itself no longer fills, never to PATH, unless `PAWS_CLAUDE_ACP` / `PAWS_CODEX_ACP` is set. OpenCode falls back to PATH. */
 export function resolveAdapter(
   role: AgentRole,
   env: NodeJS.ProcessEnv = process.env,
@@ -83,11 +79,7 @@ export function resolveAdapter(
   if (selected === "grok") throw new Error("Grok is no longer supported by this runner.");
   if (override?.command) return { command: override.command, args: override.args ?? [] };
   const implementer = selected ?? (role === "reviewer" ? "codex" : "claude");
-  if (implementer === "opencode") {
-    const resolved = resolveOpencodeCommand(root);
-    if (resolved.error) throw new Error(resolved.error);
-    return { command: resolved.command, args: resolved.args };
-  }
+  if (implementer === "opencode") return resolveOpencodeCommand(root);
   if (implementer === "codex") return fromPinnedOrEnv(env, "PAWS_CODEX_ACP", "reviewer", root);
   return fromPinnedOrEnv(env, "PAWS_CLAUDE_ACP", "implementer", root);
 }
@@ -104,12 +96,11 @@ export function rejectAutoApprove(args: readonly string[]): void {
 export function resolveOpencodeCommand(
   packageRoot: string = pawsPackageRoot(),
   runnerBase: string = RUNNER_BASE,
-): OpencodeCommand {
+): AdapterCommand {
   const args = [...OPENCODE_AGENT_ARGS];
   rejectAutoApprove(args);
-  const launcher = installedLauncher(packageRoot, OPENCODE_ACP_BIN, runnerBase);
-  if (launcher) return { command: launcher, args, error: null };
-  return { command: OPENCODE_ACP_BIN, args, error: null };
+  const launcher = installedLauncher(packageRoot, "plugin-bin", "opencode", runnerBase);
+  return { command: launcher ?? OPENCODE_ACP_BIN, args };
 }
 
 function fromPinnedOrEnv(

@@ -1,11 +1,11 @@
 import {
-  LINEAR_PROVIDER,
   type ConnectionChangedEvent,
   type IssueClosedEvent,
   type SourceIssue,
-} from "../../../../src/plugins/bundled-host";
+} from "../../../../src/plugins/api";
 import type { LinearAdministration, LinearIssueClosed } from "./administration";
 
+export const LINEAR_PROVIDER = "linear";
 const LINEAR_NAME = "Linear";
 
 export function linearSourceIssue(issue: {

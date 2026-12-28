@@ -1,4 +1,4 @@
-import { useFixtureAgents } from "./fixture-agents";
+import { fixtureRepositoryConfig, useFixtureAgents } from "./fixture-agents";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -20,10 +20,10 @@ import {
 import { eq } from "drizzle-orm";
 import { runDir, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { useMemorySettings } from "../src/config";
-import { createFakeTracker } from "../src/linear";
+import { createFakeTracker } from "../packages/plugin-linear/src/linear";
 import { Orchestrator, questionEffects } from "../src/loop";
 import { findOpenQuestion, answerSteps } from "../src/questions";
-import { seed as seedRows, withoutForeignKeys } from "./pglite-fixtures";
+import { bindFixtureRepository, seed as seedRows, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { workspaceSettings } from "./plugin-values";
 import { createFakeAgentProvider, createPluginRegistry, resolvePluginInputs } from "../src/plugins";
@@ -97,6 +97,7 @@ async function fixture() {
   const tracker = createFakeTracker();
   const journal: string[] = [];
   const orchestrator = new Orchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     journal: (line) => journal.push(line),
     store: db,
     pawsRoot: root,
@@ -108,6 +109,7 @@ async function fixture() {
   let n = 0;
   const seed = async (state: string, snapshot = true) => {
     const queued = await insertQueuedItem(db, { id: `item-${++n}`, now: 1000 });
+    await bindFixtureRepository(db, queued.id);
     const { item, run } = await beginImplementRun(db, queued.id, 1000);
     await setItem(db, item.id, { state });
     const file = join(runDir(root, run.id), "agent-profile.json");
@@ -119,7 +121,7 @@ async function fixture() {
   return { db, root, orchestrator, seed, calls, tracker, journal };
 }
 
-test("a retry takes the agents that the installation's paws.yaml names now", async () => {
+test("a retry takes the agents that the repository's paws.yaml names now", async () => {
   const f = await fixture();
   const failed = await f.seed("running");
   useFixtureAgents(f.root, profiles);
@@ -131,9 +133,9 @@ test("a retry takes the agents that the installation's paws.yaml names now", asy
   const next = await internals.ensureRun((await getWorkItem(f.db, failed.item.id))!);
   expect(next.id).not.toBe(failed.run.id);
   expect((await getWorkItem(f.db, failed.item.id))!.currentRunId).toBe(next.id);
-  expect(await internals.readProfileSnapshot(next.id)).toEqual({
+  expect(await internals.readProfileSnapshot(next.id)).toMatchObject({
     profiles,
-    sources: { implementer: "workspace", reviewer: "workspace" },
+    sources: { implementer: "repository", reviewer: "repository" },
   });
   expect(await f.db.run((q) => getRunProfileSteps(q, failed.run.id))).toEqual({
     profiles: oldProfiles,

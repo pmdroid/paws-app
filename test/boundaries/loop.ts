@@ -14,7 +14,6 @@ export default [
   "worktree-checkout",
   "core",
   "db",
-  "linear",
   "intake",
   "scheduler",
   "acp",

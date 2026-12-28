@@ -116,18 +116,13 @@ test("a connected issue VM shows the scheduler's wait and announces the agent on
   }
 });
 
-for (const [mode, result] of [
-  ["answer", null],
-  ["code", null],
-  ["code", "model unavailable"],
-] as const)
-  test(`an awake VM waits for its Codex probe only for code work (${mode}, ${result ?? "ready"})`, async () => {
+for (const result of [null, "model unavailable"])
+  test(`an awake VM waits for its Codex probe (${result ?? "ready"})`, async () => {
     const { db, close } = await tempStore();
     try {
       const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
       const runnerId = await pair("own-vm", 1, null);
       await queue("work");
-      await seed(db, (q) => q.orm.insert(q.t.workItemTask).values({ itemId: "work", mode }));
       await db.run(function* (q) {
         const id = yield* insertIssueVmSteps(q, {
           workspaceId: workspace.id,
@@ -179,11 +174,9 @@ for (const [mode, result] of [
               new Map(),
             ),
         });
-      if (mode === "code") {
-        expect(await pass()).toEqual([]);
-        expect(await pass()).toEqual([]);
-        refusal = result;
-      }
+      expect(await pass()).toEqual([]);
+      expect(await pass()).toEqual([]);
+      refusal = result;
       expect(await pass()).toEqual(["work"]);
       expect(await pass()).toEqual([]);
     } finally {

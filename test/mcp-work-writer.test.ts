@@ -107,7 +107,6 @@ const work = {
   title: "Fix the widget count",
   brief: "The count is off by one.",
   repository: "acme/widgets",
-  mode: "code" as const,
   idempotencyKey: "client-key-1",
 };
 

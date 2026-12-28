@@ -60,8 +60,8 @@ function awake({ db, clock }: World) {
   );
 }
 
-const asleep = ({ db }: World) =>
-  db.transaction((q) => requestIssueVmAsleepSteps(q, { itemId: "item-1" }));
+const asleep = ({ db, clock }: World) =>
+  db.transaction((q) => requestIssueVmAsleepSteps(q, { itemId: "item-1", now: clock.t }));
 
 function sweep(w: World, deadlineMs?: IssueVmLifecycleOptions["deadlineMs"]) {
   w.clock.t += 1;
@@ -502,7 +502,7 @@ describePglite((connect) => {
     expect(await row(w.db)).toMatchObject({ state: "awake", want: "awake", operation: null });
   });
 
-  test("a release racing a claimed create keeps the result and sleeps it exactly once", async () => {
+  test("a release racing a claimed create sleeps and deletes the VM exactly once", async () => {
     const w = await world(connect);
     await insertWorkItem(w.db, "item-1", NOW);
     const { vm } = (await awake(w)) as { vm: IssueVm };
@@ -520,11 +520,11 @@ describePglite((connect) => {
     await sweeping;
     await sweepAll(w);
     await sweepAll(w);
-    expect(ops(w)).toEqual(["create", "sleep"]);
+    expect(ops(w)).toEqual(["create", "sleep", "delete"]);
     expect(await vmRows(w)).toMatchObject([
       {
         id: vm.id,
-        state: "asleep",
+        state: "deleted",
         want: "asleep",
         operation: null,
         releasedAt: expect.any(Number),

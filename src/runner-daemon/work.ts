@@ -2,12 +2,11 @@ import { z } from "zod";
 import {
   RUNNER_OFFLINE_BUDGET_MS,
   RunnerTerminationSchema,
-  RunnerAgentTargetsSchema,
+  AGENT_LIST_LIMIT,
   RunnerEventSchema,
   RunnerResultSchema,
   RunnerPackageRequestsSchema,
   RunnerSkillManifestSchema,
-  RunnerTokenSchema,
 } from "../runner-protocol";
 import { identifier } from "./state";
 
@@ -23,8 +22,9 @@ export const RunnerHeartbeatSchema = z.strictObject({
   fenced: z.array(assignment),
   concurrency: z.number().int().min(1).max(16).optional(),
   skills: RunnerSkillManifestSchema.optional(),
-  agentImplementations: z.literal(true).optional(),
-  agents: RunnerAgentTargetsSchema.optional().catch(undefined),
+  // Invariant: The exact text that Paws saved for this VM. The runner writes it unchanged.
+  // Why: A list that can't be read must not cost the runner its leases.
+  agents: z.string().max(AGENT_LIST_LIMIT).optional().catch(undefined),
   packages: RunnerPackageRequestsSchema.optional(),
   offlineBudgetMs: z.number().int().positive().max(RUNNER_OFFLINE_BUDGET_MS).optional(),
   aliveAt: timestamp.optional(),
@@ -56,10 +56,6 @@ export const RunnerFollowUpsSchema = z.strictObject({
   followUps: z
     .array(z.strictObject({ sequence: generation, body: z.string().min(1).max(65536) }))
     .max(64),
-});
-export const RunnerGitHubReadCredentialSchema = z.strictObject({
-  token: RunnerTokenSchema,
-  expiresAt: timestamp,
 });
 
 export type RunnerGrantRequest = z.infer<typeof RunnerGrantRequestSchema>;

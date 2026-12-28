@@ -1,5 +1,4 @@
-import "../linear-engine";
-import { agentsYaml, writeInstallationAgents } from "../fixture-agents";
+import { agentsYaml } from "../fixture-agents";
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
@@ -96,7 +95,6 @@ async function scenario(name: string, reviewerText = "[]", agents: Partial<Agent
   const bare = join(dir, "origin.git");
   const seed = join(dir, "seed");
   mkdirSync(pawsRoot, { recursive: true });
-  writeInstallationAgents(pawsRoot, agents);
   await git("init", "--bare", "-b", "main", bare);
   await git("clone", bare, seed);
   mkdirSync(join(seed, ".agents/skills/local-review"), { recursive: true });

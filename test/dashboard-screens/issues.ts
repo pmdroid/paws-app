@@ -275,7 +275,6 @@ export function issuesApi(issues: IssueListItem[] = ISSUES): Record<string, unkn
       canStart: true,
       reason: null,
       repositories: ["acme/platform", "acme/web"],
-      modes: ["code", "plan"],
     },
   };
 }

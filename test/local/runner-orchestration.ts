@@ -3,7 +3,6 @@ import { and, eq, isNull } from "drizzle-orm";
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { runAgent, type RunAgentOptions } from "../../src/acp";
-import { useMemorySettings } from "../../src/config";
 import { JOB_KIND, systemClock, FakeClock } from "../../src/core";
 import {
   JobLoop,
@@ -15,6 +14,8 @@ import {
   listJobs,
   listRuns,
   applyWorkItemEvent,
+  completeMergedItem,
+  recordConfirmedRemoteMerge,
   insertRun,
   setCurrentRun,
   getWorkItem,
@@ -32,6 +33,7 @@ import {
 } from "../../packages/plugin-github/src/github";
 import { itemPathId } from "../../src/loop";
 import { cloneRunnerPg, tickWithRestartsPg } from "../e2e-harness";
+import { useFixtureAgents } from "../fixture-agents";
 import { tempStore } from "../pglite";
 import { seed } from "../pglite-fixtures";
 import { forGitHub } from "../github-repository";
@@ -66,12 +68,7 @@ export const RUNNER_ORCHESTRATION_SCENARIOS = [
   "rebase-missing-check",
 ] as const;
 
-export async function probeRunnerOrchestration(
-  root: string,
-  observe: (name: string, passed: boolean, value: unknown) => void,
-  mergeDependencyYield = false,
-  scenarios: readonly string[] = RUNNER_ORCHESTRATION_SCENARIOS,
-) {
+async function createRunnerRepository(root: string) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const source = join(root, "source");
   const origin = join(root, "origin.git");
@@ -132,11 +129,22 @@ export async function probeRunnerOrchestration(
   await git(["-C", source, "add", "."]);
   await git(["-C", source, "commit", "-m", "Fixture policy"]);
   await git(["clone", "--bare", source, origin]);
+  return { source, origin, git };
+}
+
+export async function probeRunnerOrchestration(
+  root: string,
+  observe: (name: string, passed: boolean, value: unknown) => void,
+  mergeDependencyYield = false,
+  scenarios: readonly string[] = RUNNER_ORCHESTRATION_SCENARIOS,
+) {
   for (const scenario of mergeDependencyYield ? ["merge"] : scenarios) {
     const unavailable = scenario === "unavailable";
     const rebase = scenario.startsWith("rebase");
     const merging = scenario === "merge" || rebase;
-    const home = join(root, scenario);
+    const directory = join(root, scenario);
+    const { source, origin, git } = await createRunnerRepository(directory);
+    const home = join(directory, "paws");
     mkdirSync(home, { mode: 0o700 });
     const { db, close } = await tempStore();
     const repository = { owner: "acme", repo: "fixture", remoteUrl: origin };
@@ -371,7 +379,7 @@ export async function probeRunnerOrchestration(
     };
     const crashed = scenario.startsWith("crashed-");
     const mergeSettings = '[merge]\nmain_moved = "closeout"\n';
-    useMemorySettings(home, mergeSettings);
+    const settings = useFixtureAgents(home, {}, { text: mergeSettings });
     const orchestrator = attachTestWork({
       store: db,
       clock,
@@ -852,9 +860,7 @@ export async function probeRunnerOrchestration(
         }
         if (mergeDependencyYield) {
           blockerId = (
-            await startTestWork(db, testIssue("ENG-43", { title: "New blocker", mode: "answer" }), [
-              repository,
-            ])
+            await startTestWork(db, testIssue("ENG-43", { title: "New blocker" }), [repository])
           ).id;
           await saveSchedulingContext(db, {
             itemId: blockerId,
@@ -877,15 +883,40 @@ export async function probeRunnerOrchestration(
             job: deferred?.id,
           });
           await orchestrator.reconcileExecution();
+          const dispatched = calls.length;
           const blocker = await jobs.tick();
           assert(blocker);
           assert.equal((blocker.payload as { itemId: string }).itemId, blockerId);
-          assert.equal((await getWorkItem(db, blockerId))?.state, "completed");
+          assert(calls.length > dispatched);
           observe(
-            "The blocker shares the footprint of the waiting merge and delivers through the selected remote port",
+            "The blocker shares the footprint of the waiting merge and runs through the selected remote port",
             true,
             { job: blocker.id, state: (await getWorkItem(db, blockerId))?.state },
           );
+          // Why: The merge only needs its blocker merged. How a change merges has its own scenarios.
+          await seed(
+            db,
+            (q) =>
+              q.orm
+                .update(q.t.workItem)
+                .set({ state: "merge_queue" })
+                .where(eq(q.t.workItem.id, blockerId)),
+            (q) =>
+              q.orm
+                .update(q.t.job)
+                .set({ status: "cancelled" })
+                .where(and(eq(q.t.job.status, "pending"), eq(q.t.job.queue, JOB_KIND.resume))),
+          );
+          await recordConfirmedRemoteMerge(db, {
+            itemId: blockerId,
+            repositoryOwner: "acme",
+            repositoryName: "fixture",
+            pullNumber: 2,
+            pullUrl: null,
+            mergeSha: "abc",
+            confirmedAt: clock.now(),
+          });
+          await completeMergedItem(db, { itemId: blockerId, now: clock.now() });
           assert(clock instanceof FakeClock);
           clock.advance(30001);
         }
@@ -1107,6 +1138,7 @@ export async function probeRunnerOrchestration(
       releaseReplacement?.();
       await replacementTick;
       await orchestrator.shutdown();
+      settings.release();
       await close();
     }
   }

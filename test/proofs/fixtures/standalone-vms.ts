@@ -31,7 +31,7 @@ import { MINIMUM_RUNNER_VERSION, type RunnerCommand } from "../../../src/runner-
 import { openRunnerRuntime, type RunnerAgents } from "../../../src/runner-runtime";
 import { executeRunnerCommand, type RunnerWorkerOptions } from "../../../src/runner-worker";
 
-export type PawsAddresses = { controlPlaneUrl: string; runnerApiUrl: string; serverCa?: string };
+export type PawsAddresses = { controlPlaneUrl: string; serverCa?: string };
 export type AgentSteps = (command: RunnerCommand) => FakeStep[];
 export type AgentPrograms = (
   command: RunnerCommand,
@@ -91,18 +91,15 @@ export async function startVm(input: {
 }) {
   const { id, root, failed } = input;
   const uid = process.getuid!();
-  const gid = process.getgid!();
   // Invariant: An issue VM keeps sign-ins in memory only, and the runner checks that.
   const memory = mkdtempSync("/dev/shm/paws-standalone-");
   const home = privateFolder(join(memory, "agent"));
-  const owners = { runnerUid: uid, agentGid: gid, agentUid: uid };
   const sample = createRunnerHostSampler({ workRoot: root });
   const daemon = openRunnerDaemon({
     root: privateFolder(join(root, "runner")),
     ...input.paws,
     sampleHost: () => ({ ...sample(), ...release }),
-    agentCredentials: runnerAgentCredentials(home, owners, true),
-    credentialStore: privateFolder(join(memory, "sign-ins")),
+    agentCredentials: runnerAgentCredentials(home, true),
     memorySignIns: () => true,
   });
   const paired = await daemon.enroll(`paws-vm-${id.toLowerCase()}`, input.token);
@@ -110,14 +107,12 @@ export async function startVm(input: {
   input.enrolled?.(paired.runnerId);
 
   const spool = {
-    root: privateFolder(join(root, "spool"), 0o750),
+    root: privateFolder(join(root, "spool"), 0o700),
     runnerUid: uid,
-    agentGid: gid,
   };
   const results = {
-    root: privateFolder(join(root, "results"), 0o770),
-    agentUid: uid,
-    resultsGid: gid,
+    root: privateFolder(join(root, "results"), 0o700),
+    runnerUid: uid,
   };
   const scripts = privateFolder(join(root, "scripts"));
   const workRoot = privateFolder(join(root, "work"));
@@ -127,8 +122,6 @@ export async function startVm(input: {
       const job = readRunnerJob(spool, executionId);
       const { command } = job;
       input.ran(command);
-      // Why: On a VM the root supervisor makes this folder before the agent's user starts.
-      if (command.type === "task") privateFolder(join(workRoot, executionId), 0o770);
       const programs = input.programs?.(command, home);
       const model = "profile" in command ? (command.profile.model ?? "test-model") : "test-model";
       const script = join(scripts, `${executionId}.json`);
@@ -160,8 +153,6 @@ export async function startVm(input: {
         outputDirectory: createRunnerResultDirectory(results, executionId),
         workRoot,
         home,
-        resultsGid: gid,
-        owners,
         checkpointIntervalMs: CHECKPOINT_EVERY_MS,
         signal: abort.signal,
         checkpointPublished(sequence) {

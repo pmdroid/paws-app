@@ -66,10 +66,10 @@ test("a runner release runs the claude and codex CLIs from its launchers' absolu
   const base = tempRoot();
   const release = join(base, "releases", "1.2.3");
   mkdirSync(join(release, "node_modules"), { recursive: true });
-  mkdirSync(join(base, "bin"));
-  for (const name of ["claude", "codex"]) writeFileSync(join(base, "bin", name), "#!/bin/sh\n");
-  expect(providerCliPath("claude", release, base)).toBe(join(base, "bin", "claude"));
-  expect(providerCliPath("codex", join(base, "current"), base)).toBe(join(base, "bin", "codex"));
+  expect(providerCliPath("claude", release, base)).toBe(join(base, "plugin-review-bin", "claude"));
+  expect(providerCliPath("codex", join(base, "current"), base)).toBe(
+    join(base, "plugin-review-bin", "codex"),
+  );
   expect(providerCliPath("codex", tempRoot(), base)).toBe("codex");
 });
 
@@ -102,7 +102,6 @@ test("a sign-in check and the Codex usage read run the CLI Paws located, not a P
     outputDirectory,
     workRoot: join(root, "work"),
     home,
-    resultsGid: process.getgid!(),
     launch: { command: process.execPath, args: [fake, join(root, "trace.json"), script] },
     providerCli: (cli) => `/opt/paws-runner/bin/${cli}`,
     loginCommand: async (command, _args, env) => {

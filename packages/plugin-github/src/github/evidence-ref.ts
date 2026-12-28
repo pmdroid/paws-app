@@ -1,4 +1,4 @@
-import { GitHubHttpError, type GitHubResponse } from "../../../../src/plugins/bundled-host";
+import { GitHubHttpError, type GitHubResponse } from "../host-fault";
 import { createHash } from "node:crypto";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubCredentialInput } from "./auth/types";

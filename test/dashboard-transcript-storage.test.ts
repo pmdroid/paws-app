@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { createHash } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { handleStatusRequest } from "../src/dashboard";
@@ -36,8 +36,6 @@ async function fixture() {
   const key = Buffer.alloc(32, 7);
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: key,
   });
   const transcripts = createRunnerTranscripts({ store: db, work, objects, key });

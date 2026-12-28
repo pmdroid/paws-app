@@ -1,6 +1,6 @@
 import { createEvidenceStore } from "../../src/evidence";
 import { createExecutionControls, type ExecutionControlCore } from "../../src/execution-controls";
-import { useFixtureAgents } from "../fixture-agents";
+import { fixtureRepositoryConfig, useFixtureAgents } from "../fixture-agents";
 import {
   createCloseoutGate,
   type CloseoutGate,
@@ -173,6 +173,7 @@ function fixtureGitHub(input: {
   merged: Map<number, string>;
   opened: FakeGitHub["opened"];
   branchUpdates: { expected: string; rebased: string }[];
+  deletedBranches: string[];
   origin: string;
 } {
   const { pulls, repository } = input;
@@ -248,6 +249,7 @@ function fixtureGitHub(input: {
       body: { data: { updatePullRequestBranch: { pullRequest: { headRefOid } } } },
     };
   }
+  const deletedBranches: string[] = [];
   const branchUpdates: { expected: string; rebased: string }[] = [];
   const branchTip = (branch: string, prefix = "refs/heads/") =>
     git("-C", input.origin, "rev-parse", "--verify", "--quiet", `${prefix}${branch}`).catch(
@@ -261,6 +263,29 @@ function fixtureGitHub(input: {
     : null;
   async function respond(request: GitHubRequest) {
     const { method, path } = request;
+    if (method === "GET" && /^\/repos\/[^/]+\/[^/]+$/.test(path))
+      return { status: 200, body: { node_id: "proof-repository", default_branch: "main" } };
+    if (path === "/graphql" && (request.body as { query: string }).query.includes("updateRefs(")) {
+      const { input: mutation } = (
+        request.body as {
+          variables: {
+            input: {
+              refUpdates: { name: string; beforeOid: string; afterOid: string }[];
+              clientMutationId: string;
+            };
+          };
+        }
+      ).variables;
+      const { name, beforeOid, afterOid } = mutation.refUpdates[0]!;
+      if ((await branchTip(name, "")) !== beforeOid)
+        return { status: 200, body: { errors: [{ message: "branch moved" }] } };
+      await git("-C", input.origin, "update-ref", name, afterOid, beforeOid);
+      if (afterOid === "0".repeat(40)) deletedBranches.push(name);
+      return {
+        status: 200,
+        body: { data: { updateRefs: { clientMutationId: mutation.clientMutationId } } },
+      };
+    }
     const queued = await queue?.respond(request);
     if (queued) return queued;
     if (method === "GET" && /\/collaborators\/[^/]+\/permission$/.test(path))
@@ -440,17 +465,6 @@ function fixtureGitHub(input: {
         body: { sha, merged: true, message: "Pull Request successfully merged" },
       };
     }
-    const deletedBranch = /\/git\/refs\/heads\/(.+)$/.exec(path)?.[1];
-    if (method === "DELETE" && deletedBranch) {
-      await git(
-        "-C",
-        input.origin,
-        "update-ref",
-        "-d",
-        `refs/heads/${decodeURIComponent(deletedBranch)}`,
-      );
-      return { status: 204, body: null };
-    }
     if (method === "POST" && path.endsWith("/labels"))
       return { status: 201, body: { name: "paws" } };
     throw new Error(`Unexpected fake GitHub request: ${method} ${path}`);
@@ -485,6 +499,7 @@ function fixtureGitHub(input: {
     merged,
     opened: pulls.opened,
     branchUpdates,
+    deletedBranches,
     origin: input.origin,
   };
 }
@@ -636,7 +651,7 @@ export type Proof = {
   ownerHasRunner?: OrchestratorOptions["ownerHasRunner"];
   runnerSetup?: (
     db: Db,
-  ) => Pick<OrchestratorOptions, "runnerSetupNeed" | "eligibleRunner" | "issueVm">;
+  ) => Pick<OrchestratorOptions, "runnerSetupNeed" | "eligibleRunner" | "issueVm" | "itemRunners">;
   gitFault?: (args: string[], itemState: string | null) => string | null;
   agent(input: LaunchInput): FakeStep[];
   agentOptions?(input: LaunchInput): Partial<FakeScript>;
@@ -740,7 +755,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       brief: issue.description || issue.title,
       acceptanceCriteria: issue.acceptanceCriteria ?? null,
       repository: issue.repository ?? null,
-      mode: issue.mode ?? "code",
       source: { provider: "tracker", externalId: issue.id, key: issue.identifier },
       sourceInstance: "tracker",
       idempotencyKey: `start:${issue.id}`,
@@ -778,7 +792,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       modelCatalogs: proof.modelCatalogs,
       remoteExecution: proof.remoteExecution?.(db),
       ...(proof.remoteFollowUp ? { remoteFollowUp: proof.remoteFollowUp } : {}),
-      readRepositoryConfig: proof.readRepositoryConfig,
+      readRepositoryConfig: proof.readRepositoryConfig ?? fixtureRepositoryConfig,
       repositoryProfile: proof.repositoryProfile,
       itemRunners: proof.itemRunners,
       ownerHasRunner: proof.ownerHasRunner,
@@ -986,7 +1000,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
               .set({ taskKey: item.id })
               .where(eq(q.t.workItem.id, item.id)),
           );
-          yield* saveTaskClassificationSteps(q, item.id, { mode: issue.mode ?? "code", estimate });
+          yield* saveTaskClassificationSteps(q, item.id, { mode: "code", estimate });
         });
       await orchestrator.reconcileExecution();
       return item;

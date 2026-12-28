@@ -1,7 +1,6 @@
 import {
   currentItemSlotWaitSteps,
   itemStartWaitSteps,
-  issueVmWasReusedSteps,
   latestItemIssueVmSteps,
   runnerStandingSteps,
   type IssueVmProvider,
@@ -146,11 +145,10 @@ export function* issueVmPhaseSteps(
       detail: redactAgentText(wait.line),
     };
   if (!vm || vm.state === "deleted") return null;
-  const reused = (yield* issueVmWasReusedSteps(q, vm)) ? "Reused issue VM" : null;
   const phase = (
     name: IssueVmPhase["phase"],
     since = vm.stateAt,
-    detail: string | null = reused,
+    detail: string | null = null,
   ): IssueVmPhase => ({ phase: name, provider: vm.provider, since, detail });
   const observed = issueVmProviderPhase(vm);
   if (vm.state === "deleting") return observed ?? phase("removing");
@@ -160,8 +158,7 @@ export function* issueVmPhaseSteps(
       vm.stateAt,
       vm.failure ? redactAgentText(vm.failure).trim() || null : null,
     );
-  if (vm.operation === "wake" || (vm.state === "asleep" && vm.want === "awake" && reused))
-    return observed ?? phase("waking");
+  if (vm.operation === "wake") return observed ?? phase("waking");
   if (vm.operation === "sleep") return observed ?? phase("sleeping");
   if (vm.state === "asleep") return phase("asleep");
   if (vm.runnerId !== null) {

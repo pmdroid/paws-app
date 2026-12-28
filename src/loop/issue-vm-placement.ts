@@ -1,8 +1,7 @@
 import { itemAgentSteps, itemAgentWaitSteps } from "./workspace-agent";
 import { loadSettings, type AgentProfile, type AgentProfiles } from "../config";
-import { isResponseTaskMode, type RepositoryBinding } from "../core";
+import type { RepositoryBinding } from "../core";
 import {
-  getTaskModeSteps,
   getWorkItemSteps,
   hasLiveIssueVm,
   itemQuestionStatusSteps,
@@ -12,6 +11,7 @@ import {
   pluginAgentLabel,
   runnerVerdictsMissing,
   runnerVerdictsOnly,
+  setIssueVmProbesSteps,
   type ItemRunnerVerdicts,
   type ItemRunnerVerdictsOutcome,
   type ProbeProfile,
@@ -19,6 +19,7 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
+import { replaceIssueVmWithoutAgentSteps } from "../issue-vm";
 import type { RepositoryConfig } from "../repository-config";
 import type { IssueVmPlacement } from "../scheduler";
 import { reportIssueVmPhaseSteps } from "./issue-vm-progress";
@@ -28,6 +29,9 @@ import { settleItemAwake, type RunnerWaitState } from "./runner-waits";
 
 type Settings = ReturnType<typeof loadSettings>;
 type Options = RunnerWaitState["options"];
+
+// Why: Paws can't use a routing rule's agent before the VM's runner has checked it, so the VM checks it too.
+export type AdmissionProfiles = AgentProfiles & { refusedRoute?: AgentProfile };
 
 export type IssueVmPlacementState = {
   readonly store: RunnerWaitState["store"];
@@ -46,7 +50,7 @@ export type IssueVmPlacementState = {
     q: Q,
     item: WorkItemRecord,
     onBlocked?: (reason: string) => void,
-  ) => Steps<AgentProfiles | undefined>;
+  ) => Steps<AdmissionProfiles | undefined>;
   readonly readRepositoryAdmission: (item: WorkItemRecord) => Promise<void>;
   readonly noteRunnerSetup: (
     itemIds: readonly string[],
@@ -60,10 +64,7 @@ export async function prepareIssueVm(
   item: WorkItemRecord,
   issueVm: NonNullable<Options["issueVm"]>,
 ) {
-  if (
-    (state.options.readRepositoryConfig || item.brief?.issueVmIntake) &&
-    state.repositoryAdmissions.get(item.id)?.version !== item.version
-  )
+  if (state.repositoryAdmissions.get(item.id)?.version !== item.version)
     await state.readRepositoryAdmission(item);
   const now = state.now();
   const prepared = await state.store.transaction(function* (q: Q) {
@@ -92,24 +93,6 @@ async function noteMissingAccount(
   await state.noteRunnerSetup([itemId], new Map([[itemId, missing]]), handoff);
 }
 
-/* Why: A question starts with only its implementer signed in, and its live VM skips the usual
- * account check. Work that turns into code is therefore checked here.
- */
-export async function heldForCodeAccounts(
-  state: IssueVmPlacementState,
-  item: WorkItemRecord,
-  handoff?: string,
-): Promise<boolean> {
-  const missing = await state.store.transaction(function* (q: Q) {
-    if (yield* itemAgentWaitSteps(q, item.id)) return "unavailable";
-    const profiles = yield* state.admissionProfilesSteps(q, item);
-    return profiles ? yield* missingAgentAccountSteps(q, item.id, profiles) : null;
-  });
-  if (missing === "unavailable") return true;
-  if (missing) await noteMissingAccount(state, item.id, missing, handoff);
-  return missing !== null;
-}
-
 export function* placeAndReportIssueVmSteps(
   state: IssueVmPlacementState,
   q: Q,
@@ -119,19 +102,26 @@ export function* placeAndReportIssueVmSteps(
   const now = state.now();
   const item = yield* getWorkItemSteps(q, itemId);
   if (yield* itemAgentWaitSteps(q, itemId)) return null;
-  let profiles: AgentProfiles | undefined;
-  if (
-    item &&
-    options?.create !== false &&
-    !hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId))
-  ) {
+  let profiles: AdmissionProfiles | undefined;
+  const vm = yield* latestItemIssueVmSteps(q, itemId);
+  if (item && options?.create !== false && !hasLiveIssueVm(vm)) {
     profiles = yield* state.admissionProfilesSteps(q, item);
     // Why: Work that has no agent can't use a VM, and a new one can cost money.
     if (!profiles) return null;
+  } else if (item && options?.create !== false && ["queued", "running"].includes(item.state)) {
+    const next = yield* state.admissionProfilesSteps(q, item);
+    if (next && vm) {
+      yield* setIssueVmProbesSteps(q, { id: vm.id, ...issueVmProbes(next) });
+      yield* replaceIssueVmWithoutAgentSteps(q, {
+        itemId,
+        runId: item.currentRunId,
+        agents: [next.implementer.agent, next.reviewer.agent],
+        now,
+      });
+    }
   }
   const placement = yield* state.options.issueVm!(q, itemId, now, {
-    probeAgent: profiles?.implementer.agent,
-    probeProfiles: profiles && [profiles.implementer, profiles.reviewer].map(probeProfile),
+    ...(profiles && issueVmProbes(profiles)),
     ...options,
     ...(item?.brief?.issueVmIntake
       ? { repository: state.repositoryAdmissions.get(itemId)?.repository ?? null }
@@ -146,6 +136,11 @@ const probeProfile = ({ agent, model, effort }: AgentProfile): ProbeProfile => (
   agent,
   model,
   ...(effort === undefined ? {} : { effort }),
+});
+
+const issueVmProbes = ({ implementer, reviewer, refusedRoute }: AdmissionProfiles) => ({
+  probeAgent: implementer.agent,
+  probeProfiles: [implementer, reviewer, ...(refusedRoute ? [refusedRoute] : [])].map(probeProfile),
 });
 
 export function* itemRunnersSteps(
@@ -182,8 +177,7 @@ export function* itemRunnersSteps(
     const vm = yield* latestItemIssueVmSteps(q, itemId);
     if (
       vm?.state === "awake" &&
-      verdicts.runners.some((r) => r.id === vm.runnerId && r.rejection === null) &&
-      !isResponseTaskMode(yield* getTaskModeSteps(q, itemId))
+      verdicts.runners.some((r) => r.id === vm.runnerId && r.rejection === null)
     ) {
       const review = runnerVerdictsOnly(
         yield* itemRunners(q, itemId, { ...reviewer, role: "reviewer" }, now, repository),

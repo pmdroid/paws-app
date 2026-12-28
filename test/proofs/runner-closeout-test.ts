@@ -1,6 +1,5 @@
 import { repositoryIdOf, ulid } from "../../src/core";
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import {
   getCloseoutProgress,
@@ -61,8 +60,6 @@ export default {
             let now = start;
             const work = createRunnerWork({
               store: db,
-              keyId: "proof",
-              privateKey: generateKeyPairSync("ed25519").privateKey,
               eventKey: Buffer.alloc(32),
               now: () => now,
             });

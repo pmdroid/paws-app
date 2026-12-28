@@ -1,23 +1,22 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { executeRunnerCommand } from "../../src/runner-worker";
+import { sourceRepository } from "../local/source-repository";
 
 const [root, executionId] = process.argv.slice(2) as [string, string];
+const { repository, bundle } = sourceRepository(root);
 await executeRunnerCommand({
   job: {
     executionId,
     command: {
       id: "command",
-      type: "task",
+      type: "review",
       runnerId: "runner",
       workspaceId: "workspace",
       runId: "run",
       itemId: "item",
       generation: 1,
-      sessionId: "session",
-      sessionGeneration: 1,
-      taskModeGeneration: 1,
-      purpose: "answer",
+      repository,
       issuedAt: Date.now(),
       expiresAt: Date.now() + 60_000,
       profile: { agent: "claude", model: "fixture-model" },
@@ -25,10 +24,10 @@ await executeRunnerCommand({
       prompt: "Start a sandbox",
     },
   },
+  repositoryBundle: bundle,
   outputDirectory: join(root, "output"),
   workRoot: join(root, "work"),
   home: join(root, "home"),
-  resultsGid: process.getgid!(),
   launch: {
     command: process.execPath,
     args: [

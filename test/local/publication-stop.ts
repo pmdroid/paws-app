@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "../fixture-agents";
 import assert from "node:assert/strict";
 import { and, eq, or, sql, type SQL } from "drizzle-orm";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -138,6 +139,7 @@ export async function probePublicationStop(
   const create = (scheduling?: OrchestratorOptions["scheduling"]) => {
     const jobs = new JobLoop(db, clock);
     const orchestrator = new Orchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
       store: db,
       jobs,
       outbox: new OutboxDispatcher(db, clock),

@@ -30,7 +30,6 @@ import {
   saveCloseoutBypassChecks,
   saveCloseoutRecovery,
   saveEvidence,
-  saveTaskMode,
   setCurrentRun,
   startCloseoutRound,
   upsertCloseoutStep,
@@ -42,7 +41,12 @@ import {
   saveRunProfileSteps,
 } from "../../../db";
 import { seedCommand, seedRunner, seedWork } from "../../../../test/runner-rows";
-import { blockIssues, seed, withoutForeignKeys } from "../../../../test/pglite-fixtures";
+import {
+  blockIssues,
+  savedWithoutCode,
+  seed,
+  withoutForeignKeys,
+} from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
 import {
   type IssueCheckLogResponse,
@@ -2336,20 +2340,19 @@ describe("live status provider", () => {
   });
 
   test.each([
-    ["merged", "code", null, true],
-    ["merged", "code", "merged-head", false],
-    ["completed", "code", null, true],
-    ["completed", "answer", null, false],
-    ["completed", "artifact", null, false],
-    ["cancelled", "code", null, true],
+    ["merged", false, null, true],
+    ["merged", false, "merged-head", false],
+    ["completed", false, null, true],
+    ["completed", true, null, false],
+    ["cancelled", false, null, true],
   ] as const)(
-    "blocker %s in %s mode with merge SHA %s is named: %s",
-    async (state, mode, mergeSha, named) => {
+    "blocker %s that was saved without code: %s, with merge SHA %s is named: %s",
+    async (state, withoutCode, mergeSha, named) => {
       const db = await database();
       const blocker = await insertQueuedItem(db, { id: "PAS-709", now: 10 });
       const blocked = await insertQueuedItem(db, { id: "PAS-710", now: 20 });
       await updateItem(db, blocker.id, { state });
-      await saveTaskMode(db, blocker.id, mode);
+      if (withoutCode) await db.run((q) => savedWithoutCode(q, blocker.id));
       if (mergeSha)
         await recordConfirmedRemoteMerge(db, {
           itemId: blocker.id,

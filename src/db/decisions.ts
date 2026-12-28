@@ -18,7 +18,6 @@ import {
 import { queueMergeSteps } from "./queue-merge";
 import { getRunSteps, markRunSteps, releaseRunCapacitySteps } from "./runs";
 import { pendingRestartHandoffSteps } from "./restart";
-import { getTaskModeSteps } from "./tasks";
 
 export async function applyDecision(
   store: Db,
@@ -81,10 +80,7 @@ function* applyResumeSteps(
     if (run && run.status === "lost") yield* markRunSteps(q, run.id, "active", now);
   }
   const restartHandoff =
-    !reattach &&
-    item.acceptedHead === null &&
-    checkpoint === null &&
-    (yield* getTaskModeSteps(q, item.id)) === "code"
+    !reattach && item.acceptedHead === null && checkpoint === null
       ? `Paws restarted before this task saved a checkpoint, and the earlier session is gone. Start again${item.branchName ? ` from the branch ${item.branchName}` : ""}: keep any work already on it and finish the issue.`
       : null;
   return (yield* enqueueJobOnceSteps(q, {

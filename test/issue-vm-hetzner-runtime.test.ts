@@ -39,7 +39,6 @@ const input = {
   runnerVersion,
   runnerSha256: { amd64: "a".repeat(64) },
   controlPlaneUrl: "https://paws.example.com",
-  runnerApiUrl: "https://runner.example.com",
   serverCaFile: "/nonexistent/ca.pem",
   quote: {
     currency: "USD",
@@ -61,6 +60,7 @@ test("operator configuration defaults off and is strict about repository-style o
     loadHetznerIssueVmConfig({ PAWS_HETZNER_ISSUE_VM: JSON.stringify(value) });
   expect(parse(input)?.placement).toBe(false);
   expect(parse({ ...input, firewallId: undefined })?.firewallId).toBeUndefined();
+  expect(parse({ ...input, runnerApiUrl: "https://paws.example.com:8788" })).toMatchObject(input);
   expect(() => parse({ ...input, networkId: 42 })).toThrow("approved stock Ubuntu");
   expect(() => parse({ ...input, startupData: "guest-controlled" })).toThrow(
     "approved stock Ubuntu",
@@ -70,7 +70,6 @@ test("operator configuration defaults off and is strict about repository-style o
 
 const endpoints = {
   controlPlaneUrl: "https://paws.example.com",
-  runnerApiUrl: "https://paws.example.com:8788",
 };
 const form = {
   token: "fixture-token",
@@ -107,21 +106,12 @@ function setupDeps(overrides: Partial<HetznerSetupDeps> = {}) {
   return { deps, calls };
 }
 
-test("runner endpoints come from the public dashboard and runner listener", () => {
-  expect(hetznerEndpoints("https://paws.example.com", { url: null, port: 8788 })).toEqual(
-    endpoints,
-  );
-  expect(
-    hetznerEndpoints("https://paws.example.com", { url: "https://runner.example.com", port: 8788 }),
-  ).toEqual({
+test("the VM's endpoint is the public dashboard", () => {
+  expect(hetznerEndpoints("https://paws.example.com")).toEqual({
     controlPlaneUrl: "https://paws.example.com",
-    runnerApiUrl: "https://runner.example.com",
   });
-  expect(hetznerEndpoints(null, { url: null, port: 8788 })).toContain("public HTTPS address");
-  expect(
-    hetznerEndpoints("https://box.wg.internal", { url: null, port: 8788 }, () => true),
-  ).toContain("public HTTPS address");
-  expect(hetznerEndpoints("https://paws.example.com", null)).toContain("PAWS_RUNNER_HOST");
+  expect(hetznerEndpoints(null)).toContain("public HTTPS address");
+  expect(hetznerEndpoints("https://box.wg.internal", () => true)).toContain("public HTTPS address");
 });
 
 test("an admin sets up Hetzner from the dashboard with nothing else configured", async () => {
@@ -329,7 +319,7 @@ test("new Hetzner VMs need placement, a readable token and a current quote for t
     PAWS_HETZNER_ISSUE_VM: JSON.stringify({ ...input, placement: true }),
   })!;
   const places = (change: Partial<Config> = {}, quote: Partial<Config["quote"]> = {}) =>
-    hetznerPlugin({ ...config, ...change, quote: { ...config.quote, ...quote } }).canPlace();
+    hetznerPlugin({ ...config, ...change, quote: { ...config.quote!, ...quote } }).canPlace();
   expect(places()).toBe(true);
   expect(places({ placement: false })).toBe(false);
   expect(places({}, { location: "ash" })).toBe(false);
@@ -523,20 +513,14 @@ test("the default-off Hetzner runtime bills only after preflight and holds until
           runnerId,
           name: `paws-vm-${vmId.toLowerCase()}`,
           now: NOW,
-          certificate: {
-            fingerprint: "fixture",
-            serial: "1",
-            pem: "fixture",
-            notBefore: NOW,
-            notAfter: NOW + 300_000,
-          },
+          runnerTokenHash: "fixture",
         });
         yield* noteRunnerSeenSteps(q, runnerId, NOW);
         yield* recordRunnerHostStatusSteps(q, runnerId, { runnerVersion }, NOW);
       });
       return { name, id: ids[0]! };
     };
-    expect(plugin(active.config!, () => active.config!.quote.expiresAt).canPlace()).toBe(false);
+    expect(plugin(active.config!, () => active.config!.quote!.expiresAt).canPlace()).toBe(false);
     const current = plugin(active.config!);
     expect(current.canPlace()).toBe(false);
     allowed = true;

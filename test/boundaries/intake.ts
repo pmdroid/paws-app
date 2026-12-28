@@ -1,1 +1,1 @@
-export default ["journal", "core", "db", "linear", "dashboard-links", "runner-placement"];
+export default ["journal", "core", "db", "dashboard-links", "runner-placement"];

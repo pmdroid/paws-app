@@ -303,39 +303,6 @@ function* getLinearInstallationPermissionsSteps(
     : null;
 }
 
-type LinearSessionInstallation = LinearInstallationScope & {
-  teamId: string | null;
-  observedAtMs: number;
-};
-
-export function* getLinearSessionInstallationSteps(
-  q: Q,
-  sessionId: string,
-): Steps<LinearSessionInstallation | null> {
-  const { linearSession } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({
-        organizationId: linearSession.organizationId,
-        oauthClientId: linearSession.oauthClientId,
-        appUserId: linearSession.appUserId,
-        teamId: linearSession.teamId,
-        observedAtMs: linearSession.installationObservedAt,
-      })
-      .from(linearSession)
-      .where(eq(linearSession.sessionId, sessionId)),
-  );
-  if (!row?.organizationId || !row.oauthClientId || !row.appUserId || row.observedAtMs === null)
-    return null;
-  return {
-    organizationId: row.organizationId,
-    oauthClientId: row.oauthClientId,
-    appUserId: row.appUserId,
-    teamId: row.teamId,
-    observedAtMs: row.observedAtMs,
-  };
-}
-
 function linearSessionAccessParts(q: Q) {
   const { linearSession: s, linearAppRevocation: r, linearTeamAccess: t } = q.t;
   const known = and(
@@ -439,57 +406,6 @@ function* unrestoredSteps(
       .limit(1),
   );
   return row !== undefined;
-}
-
-export type LinearInstallationRevocation = {
-  organizationId: string;
-  oauthClientId: string;
-  generation: number;
-  revokedAtMs: number;
-  appUserIds: string[];
-};
-
-export function* listLinearInstallationRevocationsSteps(
-  q: Q,
-): Steps<LinearInstallationRevocation[]> {
-  const { linearAppRevocation, linearSession } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select()
-      .from(linearAppRevocation)
-      .where(isNull(linearAppRevocation.restoredAfter))
-      .orderBy(asc(linearAppRevocation.organizationId), asc(linearAppRevocation.oauthClientId)),
-  );
-  const revocations: LinearInstallationRevocation[] = [];
-  for (const row of rows) {
-    const users = yield* q.all(
-      q.orm
-        .selectDistinct({ appUserId: sql<string>`${linearSession.appUserId}` })
-        .from(linearSession)
-        .where(
-          and(
-            eq(linearSession.organizationId, row.organizationId),
-            eq(linearSession.oauthClientId, row.oauthClientId),
-            isNotNull(linearSession.appUserId),
-          ),
-        )
-        .orderBy(asc(linearSession.appUserId)),
-    );
-    revocations.push({
-      organizationId: row.organizationId,
-      oauthClientId: row.oauthClientId,
-      generation: row.generation,
-      revokedAtMs: row.revokedAt,
-      appUserIds: users.map((user) => user.appUserId),
-    });
-  }
-  return revocations;
-}
-
-export async function listLinearInstallationRevocations(
-  store: Db,
-): Promise<LinearInstallationRevocation[]> {
-  return store.run((q) => listLinearInstallationRevocationsSteps(q));
 }
 
 type LinearInstallationRestore = LinearInstallationScope & {

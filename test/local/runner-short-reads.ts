@@ -70,7 +70,6 @@ export async function probeShortReads() {
     ]);
     if (exit !== 0) throw new Error(`Short-read probe failed: ${stderr}`);
     const result = JSON.parse(stdout) as {
-      privileged: boolean;
       root: string;
       job: { allocatedBytes: number; reads: number };
     };

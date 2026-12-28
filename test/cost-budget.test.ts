@@ -86,7 +86,7 @@ async function call(db: Db, principal: never, body?: unknown, token = "csrf") {
 }
 
 const budgetAlerts = async (db: Db, now = DEC) =>
-  (await readAlerts(db, now, undefined, undefined, workspaceId)).filter((alert) =>
+  (await readAlerts(db, now, undefined, workspaceId)).filter((alert) =>
     alert.id.startsWith("cost_budget:"),
   );
 

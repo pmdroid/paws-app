@@ -1,7 +1,7 @@
 export function fakeCodexOAuth(now: () => number) {
   const calls: string[] = [];
   let state = "pending";
-  let failRefresh = false;
+  let failRefresh: number | null = null;
   let refreshToken = "refresh-secret";
   let generation = 0;
   function jwt(body: object) {
@@ -27,7 +27,8 @@ export function fakeCodexOAuth(now: () => number) {
       const body = await request.text();
       if (body.includes("refresh_token") && JSON.parse(body).refresh_token !== refreshToken)
         return new Response(null, { status: 401 });
-      if (body.includes("refresh_token") && failRefresh) return new Response(null, { status: 401 });
+      if (body.includes("refresh_token") && failRefresh)
+        return new Response(null, { status: failRefresh });
       refreshToken = "refresh-secret-" + ++generation;
       return Response.json({
         id_token: jwt({ "https://api.openai.com/auth": { chatgpt_account_id: "account" } }),
@@ -42,7 +43,7 @@ export function fakeCodexOAuth(now: () => number) {
     approve: () => (state = "approved"),
     deny: () => (state = "access_denied"),
     expire: () => (state = "expired_token"),
-    failRefresh: (value = true) => (failRefresh = value),
+    failRefresh: (status: number | false = 401) => (failRefresh = status || null),
     close: () => server.stop(true),
   };
 }

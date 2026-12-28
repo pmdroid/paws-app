@@ -1,4 +1,4 @@
-import type { GitHubResponse } from "../../src/git";
+import type { GitHubResponse } from "../../packages/plugin-github/src/host-fault";
 import { expect, spyOn, test } from "bun:test";
 import { setJournalSink } from "../../src/journal";
 import {

@@ -10,7 +10,7 @@ import {
 import type { IssueIntake } from "../issue-intake";
 import { journalCaught } from "../journal";
 import type { RepositoryTracker, RepositoryTrackerOptions } from "../plugins";
-import type { GitHubIssueApp, GitHubIssueCalls } from "./github-issue-calls";
+import type { GitHubIssueApp, GitHubIssueCalls } from "../plugins";
 import { registerGitHubIssues } from "./github-issues";
 
 const name = z
