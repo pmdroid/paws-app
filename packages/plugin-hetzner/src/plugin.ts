@@ -241,22 +241,6 @@ export const hetznerVmDefinition = definePlugin({
   settings: hetznerVmSettings,
 });
 
-/* Why: An installation configured with PAWS_HETZNER_ISSUE_VM keeps its operator profile; the
- * dashboard only installs the first token for it.
- */
-export const hetznerVmTokenDefinition = definePlugin({
-  ...hetznerVmDefinition,
-  settings: pluginSettings({
-    schemaVersion: 1,
-    scope: "installation",
-    values: z.strictObject({}),
-    secrets: secrets(
-      "Install the first token for the operator profile. Rotate existing credentials through the operator's secret store.",
-    ),
-    links: LINKS,
-  }),
-});
-
 export type HetznerVmConfig = {
   size?: Readonly<{ vcpus: number; memoryGb: number; diskGb: number }>;
   serverType: string;

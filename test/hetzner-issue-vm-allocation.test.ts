@@ -243,8 +243,8 @@ async function configured(db: Db) {
     runnerVersion: async () => MINIMUM_RUNNER_VERSION.join("."),
     runnerSha256: async () => "b".repeat(64),
   };
-  await (await openHetznerUiSetup(db, {}, dashboard)).save(settings, deps);
-  const running = await openHetznerUiSetup(db, {}, dashboard);
+  await (await openHetznerUiSetup(db, dashboard)).save(settings, deps);
+  const running = await openHetznerUiSetup(db, dashboard);
   const create = (vmId: string, setup = running) =>
     reserve(db, vmId, {
       installationId: setup.config!.installationId,
@@ -268,7 +268,7 @@ test("a VM created while Paws checks a new token keeps the token that can delete
   during(async () => expect(await create("vm")).toEqual({ ok: true }));
   await expect(running.save({ token: "new-project" }, deps)).rejects.toThrow("still open");
   expect(token()).toBe("old-project");
-  const kept = await openHetznerUiSetup(db, {}, dashboard);
+  const kept = await openHetznerUiSetup(db, dashboard);
   expect(kept.config!.installationId).toBe(running.config!.installationId);
 });
 
@@ -279,7 +279,7 @@ test("a new token starts a new installation, and the running Paws creates nothin
   await running.save({ token: "new-project" }, deps);
   expect(token()).toBe("new-project");
   expect(await create("vm")).toEqual({ ok: false, reason: "settings_changed" });
-  const restarted = await openHetznerUiSetup(db, {}, dashboard);
+  const restarted = await openHetznerUiSetup(db, dashboard);
   expect(restarted.config!.placement).toBe(true);
   expect(restarted.config!.installationId).not.toBe(running.config!.installationId);
   expect(await create("vm", restarted)).toEqual({ ok: true });
@@ -291,17 +291,17 @@ test("a price change keeps the installation, and a token that can't be stored le
   const { deps, running, create, token, failToken, hetznerPrice } = await configured(db);
   hetznerPrice(13_000);
   await running.save({}, deps);
-  const priced = await openHetznerUiSetup(db, {}, dashboard);
+  const priced = await openHetznerUiSetup(db, dashboard);
   expect(priced.config!.installationId).toBe(running.config!.installationId);
   expect(priced.config!.quote).toMatchObject({ serverHourlyUsdMicros: 13_000 });
   failToken(true);
   await expect(running.save({ token: "new-project" }, deps)).rejects.toThrow("disk full");
   expect(token()).toBe("old-project");
   expect(await create("vm")).toEqual({ ok: false, reason: "settings_changed" });
-  expect((await openHetznerUiSetup(db, {}, dashboard)).config!.placement).toBe(false);
+  expect((await openHetznerUiSetup(db, dashboard)).config!.placement).toBe(false);
   failToken(false);
   await running.save({ token: "new-project", placement: true }, deps);
-  expect((await openHetznerUiSetup(db, {}, dashboard)).config!.placement).toBe(true);
+  expect((await openHetznerUiSetup(db, dashboard)).config!.placement).toBe(true);
 });
 
 test("two admins saving at once don't overwrite each other", async () => {
@@ -322,13 +322,13 @@ test("an interrupted token change cannot re-enable placement with the previous p
   await expect(running.save({ token: "new-project", location: "nbg1" }, deps)).rejects.toThrow(
     "disk full",
   );
-  const restarted = await openHetznerUiSetup(db, {}, dashboard);
+  const restarted = await openHetznerUiSetup(db, dashboard);
   expect(restarted.config!.placement).toBe(false);
   expect(token()).toBe("old-project");
   failToken(false);
   await expect(restarted.save({ placement: true }, deps)).rejects.toThrow("token");
-  expect((await openHetznerUiSetup(db, {}, dashboard)).config!.placement).toBe(false);
+  expect((await openHetznerUiSetup(db, dashboard)).config!.placement).toBe(false);
   await restarted.save({ token: "new-project", placement: true }, deps);
   expect(token()).toBe("new-project");
-  expect((await openHetznerUiSetup(db, {}, dashboard)).config!.placement).toBe(true);
+  expect((await openHetznerUiSetup(db, dashboard)).config!.placement).toBe(true);
 });
