@@ -135,6 +135,7 @@ export type CloseoutRunInput = {
   only?: readonly string[];
   deferredDetail?: string;
   deferSetup?: boolean;
+  rulesDone?: boolean;
   // Why: Runs the plugin checks that come before this command, and answers which of its `after` checks have not passed.
   before?: (id: string) => Promise<readonly string[]>;
 };
@@ -193,7 +194,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
     const reviews = input.policy.items.filter(isReview).filter((item) => item.gate === gate);
     const actions = [
       // Why: Rules first, so the probes see the pristine checkout and not files a setup step left.
-      ...classifyRules(gate, changed, input, base, head, records),
+      ...(input.rulesDone ? [] : classifyRules(gate, changed, input, base, head, records)),
       ...deferExcluded(
         classifyAll(steps, commands, changed, input, base, head, records),
         input,

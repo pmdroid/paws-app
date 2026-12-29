@@ -106,18 +106,25 @@ export function openAfter(after: readonly string[] | undefined, view: AfterView)
   });
 }
 
-/* Why: One run takes every command and plugin check whose turn has come, together with those that only
-   wait for them. A command can't share a run with the plugin check it waits for. */
-export function freeChecks(items: readonly Item[], view: AfterView): string[] {
+/* Why: One run takes every due check whose turn has come, together with those that only wait for them.
+   A command can't share a run with the plugin check it waits for, and the runner doesn't know that a
+   failure was bypassed, so what waits for either gets the next run. */
+export function freeChecks(
+  items: readonly Item[],
+  due: ReadonlySet<string>,
+  view: AfterView,
+): string[] {
   const free = new Map<string, string>();
   for (const item of afterOrder(items, (entry) => entry)) {
-    const row = view.rows.find((entry) => entry.id === item.id);
-    if (row === undefined || !["missing", "stale", "waiting"].includes(row.state)) continue;
-    if (row.stage?.visualReview === true) continue;
-    const ready = openAfter(item.after, view).every(
-      (id) => free.get(id) === "command" || (item.kind === "verify" && free.has(id)),
-    );
-    if (ready) free.set(item.id, item.kind);
+    if (!due.has(item.id)) continue;
+    const ready = item.after?.every((id) => {
+      const kind = free.get(id);
+      if (kind !== undefined)
+        return !view.bypassed.has(id) && (kind === "command" || item.kind === "verify");
+      if (due.has(id) && !view.bypassed.has(id)) return false;
+      return openAfter([id], view).length === 0;
+    });
+    if (ready !== false) free.set(item.id, item.kind);
   }
   return [...free.keys()];
 }

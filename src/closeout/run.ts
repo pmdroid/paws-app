@@ -254,9 +254,22 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   const progress =
     early && input.progress ? withoutReviewPlan(input.progress, early.gaps) : input.progress;
   const reuseRejections = new Map<string, string>();
+  const freed = new Set<string>();
+  const runFree = (ids: readonly string[]) => {
+    for (const id of ids) freed.add(id);
+    return runChecks(ids, {
+      rulesDone: true,
+      ...(progress ? { replan: withoutReviewPlan(progress) } : {}),
+    });
+  };
   const runChecks = async (
     only?: readonly string[],
-    options: { deferredDetail?: string; deferSetup?: boolean; replan?: CloseoutProgress } = {},
+    options: {
+      deferredDetail?: string;
+      deferSetup?: boolean;
+      rulesDone?: boolean;
+      replan?: CloseoutProgress;
+    } = {},
   ) =>
     run({
       signal: input.signal,
@@ -290,6 +303,10 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       ...(only ? { only } : {}),
       ...(options.deferredDetail ? { deferredDetail: options.deferredDetail } : {}),
       ...(options.deferSetup ? { deferSetup: true } : {}),
+      ...(options.rulesDone ? { rulesDone: true } : {}),
+      onPluginCheck: (id) => {
+        freed.add(id);
+      },
     });
   const runFailed = (error: unknown): Evaluation => {
     if (input.signal?.aborted || isTransient(error)) throw error;
@@ -317,6 +334,21 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   if (filledEarly) return filledEarly;
   const unchecked = await uncheckedDecision(input, ran);
   if (unchecked) return unchecked;
+  if (order && ordered) {
+    // Why: The runner keeps a fast check back behind a failed one, also when that failure is bypassed.
+    const fast = {
+      behind,
+      checks: ordered.checks.filter((item) => order.fast.includes(item.id)),
+    };
+    const free = checksLeft(input, fast, ran, freed);
+    try {
+      if (free.length > 0) ran = await runFree(free);
+    } catch (error) {
+      return runFailed(error);
+    }
+    const uncheckedFast = await uncheckedDecision(input, ran);
+    if (uncheckedFast) return uncheckedFast;
+  }
   if (order && order.later.length > 0) {
     let checked: DecisionDocument;
     try {
@@ -357,14 +389,12 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
         unsaved.set(item.id, item);
   };
   noteUnsaved(ran);
-  const freed = new Set<string>();
   for (;;) {
     // Why: A check may wait for a review, so a passed review can free checks, and those more reviews.
-    const free = judgedReviews && ordered ? checksLeft(input, ordered.checks, current, freed) : [];
+    const free = judgedReviews && ordered ? checksLeft(input, ordered, current, freed) : [];
     if (free.length > 0) {
-      for (const id of free) freed.add(id);
       try {
-        ran = await runChecks(free, progress ? { replan: withoutReviewPlan(progress) } : {});
+        ran = await runFree(free);
       } catch (error) {
         return runFailed(error);
       }
@@ -791,10 +821,11 @@ async function uncheckedDecision(
   return undefined;
 }
 
-/* Why: Every check gets one more run here, once what it names has passed. One without `after` had its turn. */
+/* Why: The runs before left these out or held them back. A command that was left out is due even with an
+   earlier result, since a retry at the same commit asks for a new one. */
 function checksLeft(
   input: EvaluateInput,
-  checks: Parameters<typeof checksToRunNow>[0],
+  ordered: { checks: Parameters<typeof checksToRunNow>[0]; behind: readonly string[] },
   current: DecisionDocument,
   freed: ReadonlySet<string>,
 ): string[] {
@@ -803,19 +834,26 @@ function checksLeft(
     (item) =>
       ["setup", "command"].includes(item.kind) &&
       !["passed", "skipped", "waiting", "missing", "stale"].includes(item.state) &&
+      (freed.has(item.id) || !ordered.behind.includes(item.id)) &&
       !bypassed.some((entry) => entry.checkIds.includes(item.id)),
   );
   if (failed.some((item) => item.kind === "setup")) return [];
   // Why: Nothing waits for GitHub CI once the work goes back to the agent anyway.
   const awaitsCi = (id: string) =>
     input.fromCi?.some((entry) => entry.id === id && "later" in entry) === true;
-  const left = checks.filter(
-    (item) =>
-      item.after !== undefined &&
-      !freed.has(item.id) &&
-      !(failed.length > 0 && item.kind === "command" && awaitsCi(item.id)),
-  );
-  return checksToRunNow(left, current, bypassed);
+  const due = ordered.checks.filter((item) => {
+    const row = current.items.find((entry) => entry.id === item.id);
+    if (item.after === undefined || freed.has(item.id) || !row) return false;
+    if (row.state === "exhausted" || row.stage?.visualReview === true) return false;
+    if (row.state === "skipped" && row.message !== "setup failed") return false;
+    if (item.kind === "command" && failed.length > 0 && awaitsCi(item.id)) return false;
+    return (
+      item.kind === "verify" ||
+      ordered.behind.includes(item.id) ||
+      ["missing", "stale", "waiting"].includes(row.state)
+    );
+  });
+  return checksToRunNow(ordered.checks, new Set(due.map((item) => item.id)), current, bypassed);
 }
 
 function heldBack(item: CloseoutItem): boolean {

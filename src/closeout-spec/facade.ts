@@ -183,6 +183,8 @@ export type RunRequest = {
   only?: readonly string[];
   deferredDetail?: string;
   deferSetup?: boolean;
+  rulesDone?: boolean;
+  onPluginCheck?: (id: string) => void;
 };
 
 export type ReviewIntake = Reviewer;
@@ -1134,6 +1136,7 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
     ...(input.only !== undefined ? { only: input.only } : {}),
     ...(input.deferredDetail !== undefined ? { deferredDetail: input.deferredDetail } : {}),
     ...(input.deferSetup ? { deferSetup: true } : {}),
+    ...(input.rulesDone ? { rulesDone: true } : {}),
     before: checks.before,
   });
   if (ran.blocked !== undefined) {
@@ -1326,17 +1329,18 @@ function afterView(input: AfterInput, document: DecisionDocument) {
 
 export function checksToRunNow(
   checks: readonly OrderedCheck[],
+  due: ReadonlySet<string>,
   document: DecisionDocument,
   bypassed: readonly BypassedChecks[],
 ): string[] {
-  return freeChecks(checks, afterView({ bypassed }, document));
+  return freeChecks(checks, due, afterView({ bypassed }, document));
 }
 
 /* Invariant: Plugin checks and commands share one order: `after` first, then the order in the file.
    Each plugin check runs at most once here, and only once everything it names has passed. */
 function orderedChecks(
   policy: ResolvedPolicy,
-  input: Pick<RunRequest, "only" | "bypassed" | "signal">,
+  input: Pick<RunRequest, "only" | "bypassed" | "signal" | "onPluginCheck">,
   view: (execute?: string) => Promise<DecisionDocument>,
 ) {
   const order = afterOrder(policy.items, (item) => item);
@@ -1355,6 +1359,7 @@ function orderedChecks(
       input.signal?.throwIfAborted();
       const row = (await view(item.id)).items.find((entry) => entry.id === item.id);
       if (row !== undefined) ran.set(item.id, row);
+      input.onPluginCheck?.(item.id);
     }
   };
   return {

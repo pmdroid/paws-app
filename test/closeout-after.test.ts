@@ -41,6 +41,7 @@ type Scenario = {
   verdicts?: Record<string, "pass" | "blocked">;
   top?: string;
   remote?: boolean;
+  retry?: boolean;
   laterCi?: string[];
 };
 
@@ -184,8 +185,14 @@ async function scenario(items: string[], options: Scenario = {}) {
           : {}),
       });
     let result = await gate();
+    if (options.retry) {
+      events.length = 0;
+      options.failing = [];
+      result = await gate();
+    }
     if (options.bypass) {
       events.length = 0;
+      reports.clear();
       result = await gate([
         {
           questionId: "question",
@@ -235,6 +242,35 @@ describe("after", () => {
     );
     expect(events).toContain("smoke");
     expect(rows.smoke?.[0]).toBe("passed");
+    expect(result.outcome).toBe("accepted");
+  }, 30_000);
+
+  test("on a remote runner, a bypass frees a fast check, and one behind a check bypassed later", async () => {
+    const fast = await scenario(
+      [
+        command("lint", ", fast: true"),
+        command("types", ", fast: true, after: [lint]"),
+        command("slow"),
+        review("review"),
+      ],
+      { remote: true, failing: ["lint"], bypass: ["lint"], top: "review_first: {}" },
+    );
+    expect(fast.rows.types?.[0]).toBe("passed");
+    expect(fast.result.outcome).toBe("accepted");
+    const chain = await scenario(
+      [plugin("flow"), command("smoke", ", after: [flow]"), command("report", ", after: [smoke]")],
+      { remote: true, failing: ["smoke"], bypass: ["smoke"] },
+    );
+    expect(chain.rows.report?.[0]).toBe("passed");
+    expect(chain.result.outcome).toBe("accepted");
+  }, 30_000);
+
+  test("a retry at the same commit runs a failed check behind a plugin check again", async () => {
+    const { result, events } = await scenario(
+      [command("test"), plugin("flow", ", after: [test]"), command("publish", ", after: [flow]")],
+      { failing: ["publish"], retry: true },
+    );
+    expect(events).toEqual(["test", "publish"]);
     expect(result.outcome).toBe("accepted");
   }, 30_000);
 
