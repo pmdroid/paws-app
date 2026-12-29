@@ -505,7 +505,7 @@ import {
   latestHumanTurnSteps,
   itemIdsWithKeySteps,
   itemParentTaskKeySteps,
-  listLinearTurnsForItemSteps,
+  listAppliedTurnsForItemSteps,
   restartLimitSteps,
   hasLiveJobSteps,
   hasOpenAgentCloseoutSteps,
@@ -13677,7 +13677,7 @@ export function* workContextValuesSteps(
   const projectOverview = memory
     ? [overview, PROJECT_MEMORY_NOTE].filter(Boolean).join("\n\n")
     : overview;
-  const userUpdates = (yield* listLinearTurnsForItemSteps(q, item.id)).map((turn) => turn.body);
+  const userUpdates = (yield* listAppliedTurnsForItemSteps(q, item.id)).map((turn) => turn.body);
   return {
     brief: item.brief,
     projectOverview,

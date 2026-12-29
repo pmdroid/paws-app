@@ -277,5 +277,6 @@ export {
 } from "./agent-id";
 
 export * from "./workspace-plugin-switches";
-export { workForCommitSteps } from "./work-commit";
+export { workScopeSteps, workForCommitSteps } from "./work-commit";
 export * from "./acceptance-decisions";
+export * from "./session-index";

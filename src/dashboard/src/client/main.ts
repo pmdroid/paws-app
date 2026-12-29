@@ -5,6 +5,7 @@ import { renderMarkup, themedMarkup } from "./theme";
 import { mountShell } from "./shell";
 
 import {
+  SESSION_VISIBILITY_PATH,
   ACCEPTANCE_PATH,
   FINDING_ISSUE_PATH,
   FOLLOW_UP_DISMISS_PATH,
@@ -1429,6 +1430,15 @@ function onClick(event: MouseEvent): void {
   }
   if (action === "issue-bulk-retry") {
     void bulkArchive.retry();
+    return;
+  }
+  if (action === "session-visibility") {
+    const button = target.closest<HTMLButtonElement>("button[data-hidden]");
+    if (button && !button.disabled)
+      void saveWorkChoice(button, SESSION_VISIBILITY_PATH, {
+        itemId: button.dataset.work,
+        hidden: button.dataset.hidden === "true",
+      });
     return;
   }
   if (action === "acceptance") {

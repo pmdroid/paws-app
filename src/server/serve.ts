@@ -58,10 +58,12 @@ import { ALERTS_PATH, readAlerts, type DeployLagCheck } from "../alerts";
 import { ALERT_DESTINATIONS_PATH, handleAlertDestinationsRequest } from "../alert-destinations";
 import type { PublicTls } from "../deployment";
 import { DEFAULT_HOST, DEFAULT_PORT, loadRuntime, pawsPaths } from "../config";
+import { sessionVisibility } from "../session-search";
 import { createFollowUpRoute, saveFindingGroupSteps } from "../follow-ups";
 import { webhookChecksNeeded } from "../config";
 import {
   AGENTS_API_PATH,
+  SESSION_VISIBILITY_PATH,
   ACCEPTANCE_PATH,
   FINDING_ISSUE_PATH,
   FOLLOW_UP_DISMISS_PATH,
@@ -1024,6 +1026,13 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           folders: secrets.localRepositories,
           principal: access.principal,
           session: access.session,
+        });
+      if (path === SESSION_VISIBILITY_PATH)
+        return sessionVisibility(store, request, {
+          principal: access.principal,
+          session: access.session,
+          origin: workspace.origin,
+          sessionIds,
         });
       if (path === WORK_ARCHIVE_PATH) {
         const response = await createWorkArchiveRoute({ db: store })(request, {

@@ -53,3 +53,4 @@ export * from "./mcp";
 export * from "./work-mcp-origin";
 export * from "./work-item-origin";
 export * from "./plugin-packages";
+export * from "./session-search";

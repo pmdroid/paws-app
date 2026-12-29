@@ -937,7 +937,9 @@ export interface StatusAgentCheck {
   detail: string | null;
 }
 
+export const SESSION_VISIBILITY_PATH = "/api/issues/session-search";
 export interface IssueDetailResponse {
+  sessionSearch?: { itemId: string; hidden: boolean };
   source: StatusSource;
   generatedAt: string;
   project: StatusProject;
@@ -1208,11 +1210,21 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
       const head = readResourceHead(body, path);
       const list = <T>(key: string, read: (entry: unknown, at: string) => T) =>
         array(body, key, path).map((entry, index) => read(entry, `${path}.${key}[${index}]`));
+      const search =
+        body.sessionSearch === undefined ? null : object(body.sessionSearch, "issue.sessionSearch");
       const preview = body.preview === undefined ? null : object(body.preview, "issue.preview");
       const vm = body.issueVm === undefined ? null : object(body.issueVm, "issue.issueVm");
       return {
         ...head,
         issue: readItem(body.issue, 0),
+        ...(search
+          ? {
+              sessionSearch: {
+                itemId: text(search, "itemId", path),
+                hidden: boolean(search, "hidden", path),
+              },
+            }
+          : {}),
         ...(preview && /^https?:\/\//.test(string(preview, "url", path))
           ? {
               preview: {

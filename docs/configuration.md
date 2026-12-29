@@ -217,3 +217,9 @@ Each workspace spends at most one helper turn per UTC day, including **Run now**
 - **Datadog**: choose the preset of your site; the header value is an API key. Datadog takes only delta metrics ([Datadog OTLP intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/)).
 - **Honeycomb**: choose the US or EU preset; the header value is an API key ([Honeycomb OpenTelemetry](https://docs.honeycomb.io/send-data/opentelemetry/)).
 - **New Relic**: choose the US or EU preset; the header value is a license key ([New Relic OTLP](https://docs.newrelic.com/docs/opentelemetry/best-practices/opentelemetry-otlp/)).
+
+### Session search
+
+By default, implementers can search earlier work in the same repository, including work started by other members. Paws removes known credentials and patterns from the passages it indexes. It cannot recognise every secret, such as a password written in ordinary words. The starter or an admin can choose **Hide from search** on the work page to delete the passages immediately. **Restore to search** queues a fresh index.
+
+To turn search off for this repository, set `session_search: false` in `.agents/paws.yaml`. The tools disappear on the next work turn and Paws deletes the index within a day. Paws keeps hidden choices and encrypted transcripts. If the configuration is unreadable, search and indexing pause until the file is valid.

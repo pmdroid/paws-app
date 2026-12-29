@@ -1,4 +1,4 @@
-import { agentLabel, isAgentId, livePreviewSteps } from "../../../db";
+import { searchControlSteps, agentLabel, isAgentId, livePreviewSteps } from "../../../db";
 import {
   issueVmProviderLabel,
   itemIssueVmAttemptsSteps,
@@ -757,7 +757,12 @@ async function readItemDetail(
   const preview = previewRun
     ? await store.run((q) => livePreviewSteps(q, records[issueIndex]!.id, previewRun, nowMs))
     : null;
+  const viewer = options.viewer;
+  const control = viewer
+    ? await store.run((q) => searchControlSteps(q, records[issueIndex]!.id, viewer))
+    : null;
   const detail = {
+    ...(control ? { sessionSearch: { itemId: control.itemId, hidden: control.hidden } } : {}),
     ...(preview?.url
       ? {
           preview: {

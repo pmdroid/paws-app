@@ -845,6 +845,7 @@ function issuePage(
       headerActions: issueActions(
         item,
         [
+          visibilityControl(snapshot),
           snapshot.request
             ? `<button class="issue-link-button" type="button" data-action="section-toggle" data-item="issue-request:${esc(item.id)}" data-attempt="1" data-open="false">Original request</button>`
             : "",
@@ -906,7 +907,7 @@ function issuePage(
     <div class="issue-document">
     <nav class="crumbs" aria-label="Breadcrumb" hidden><a href="${routeHref({ view: "issues", id: null })}">Issues</a></nav>
     <header class="issue-heading">
-      <div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${status}${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${issueActions(item)}</div>
+      <div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${status}${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${issueActions(item, visibilityControl(snapshot))}</div>
       <h1 class="issue-title">${esc(item.title)}</h1>${originLine(item, snapshot.generatedAt)}
       ${previewLink}
       <p id="issue-costs" class="mt-2 text-xs tabular-nums text-muted-foreground" hidden></p>
@@ -1234,6 +1235,12 @@ function sessionLink({ session, source }: StatusItem): string {
     : "";
   const shared = session.shared.length ? `shared with ${issueLinks(session.shared, ", ")}` : "";
   return [link, shared].filter(Boolean).join(" ");
+}
+
+function visibilityControl({ sessionSearch }: IssueDetailResponse) {
+  return sessionSearch
+    ? `<button class="issue-link-button" type="button" data-action="session-visibility" data-work="${esc(sessionSearch.itemId)}" data-hidden="${!sessionSearch.hidden}">${sessionSearch.hidden ? "Restore to search" : "Hide from search"}</button>`
+    : "";
 }
 
 function issueActions(item: StatusItem, extras = ""): string {
