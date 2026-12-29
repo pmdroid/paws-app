@@ -49,6 +49,7 @@ export type LinearIssueProviderOptions = {
   connection: () => Promise<IssueProviderConnection>;
   mirror?: LinearSessionMirror;
   state?: Pick<LinearMirrorState, "set">;
+  takeRequestingSession?: (issueId: string) => string | null | undefined;
   deferSessionStart?: boolean;
   appUserId?: () => Promise<string | null>;
   now?: () => number;
@@ -402,15 +403,18 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
 
     async postSessionLink(externalId, link) {
       const linkAccount = new URL(link.url).pathname.endsWith(LINK_ACCOUNT_PATH);
-      if (linkAccount)
+      const key = `paws-session:${externalId}:${link.url}`;
+      if (linkAccount) {
+        const sessionId = options.takeRequestingSession?.(externalId);
         try {
-          await options.mirror?.postLinkAccount(externalId, link.url);
+          if (sessionId !== null)
+            await options.mirror?.postLinkAccount(externalId, link.url, sessionId);
         } catch {
           options.log?.("Linear could not post the account link in the session.");
         }
-      const key = `paws-session:${externalId}:${link.url}`;
-      const attachmentId = await attach(externalId, key, link.title, link.url);
-      if (linkAccount) await options.state?.set(linkAccountKey(externalId), attachmentId);
+        await options.state?.set(linkAccountKey(externalId), stableUuid(key));
+      }
+      await attach(externalId, key, link.title, link.url);
     },
 
     async linkPullRequest(externalId, pull) {
@@ -455,15 +459,13 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
   async function attach(externalId: string, key: string, title: string, url: string) {
     if (!options.tracker.createIssueAttachment)
       throw new Error("This Linear connection can't add links to issues");
-    const id = stableUuid(key);
     await options.tracker.createIssueAttachment({
-      id,
+      id: stableUuid(key),
       issueId: externalId,
       title,
       url,
       evidence: true,
     });
-    return id;
   }
 }
 

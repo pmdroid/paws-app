@@ -777,6 +777,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
       appUserId: settings.appUserId,
     });
     const tracker = createLinearTracker(client);
+    const requestingSessions = new Map<string, string | null>();
     const assignments = assignmentStarts({
       context,
       poll: pollSource,
@@ -796,6 +797,11 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
       connection: () => connection(context),
       mirror: mirrorOf(context),
       state,
+      takeRequestingSession: (issueId) => {
+        const sessionId = requestingSessions.get(issueId);
+        requestingSessions.delete(issueId);
+        return sessionId;
+      },
       appUserId,
       users: async (linearUserId) => {
         const data = await client.query(
@@ -869,6 +875,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
     return {
       ...base,
       async prepareStart(issueId, eventId, at) {
+        requestingSessions.delete(issueId);
         if (assignments.matches(issueId, eventId, at)) {
           const viewer = await appUserId();
           if (!viewer || !(await assignments.prepare(issueId, eventId, at, viewer))) return false;
@@ -880,6 +887,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
         const sessionId = /^session:(.+):created$/.exec(eventId)?.[1];
         const assigned = assignments.matches(issueId, eventId, occurredAtMs);
         if (!sessionId && !assigned) return false;
+        requestingSessions.set(issueId, sessionId ?? null);
         if (sessionId && (await assignments.reserved(issueId, sessionId))) return false;
         const viewer = await appUserId();
         if (!viewer) throw new Error("Linear app identity is unavailable.");

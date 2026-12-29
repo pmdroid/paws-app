@@ -76,6 +76,32 @@ test("a failed activity is logged and the attachment is still added", async () =
   expect(tracker.attachments).toHaveLength(1);
 });
 
+test("a refused older delegation is answered in its own session, an assignment in none", async () => {
+  const { tracker, context, provider } = await linearNoticeSource();
+  const refuse = async (eventId: string, occurredAtMs: number) => {
+    const event = { eventId, occurredAtMs, finalAttempt: false };
+    expect(await provider.startAllowed!("issue-1", event)).toBe(true);
+    await provider.postSessionLink("issue-1", LINK);
+  };
+  await refuse("session:newer:created", 2);
+  await refuse("session:older:created", 1);
+  const answered = () =>
+    tracker.progress.filter(({ kind }) => kind === "error").map(({ sessionId }) => sessionId);
+  expect(answered()).toEqual(["newer", "older"]);
+  expect(await context.state.get("delegated:issue-1")).toMatchObject({ linearSessionId: "newer" });
+  await refuse("assignment:issue-1:3", 3);
+  expect(answered()).toEqual(["newer", "older"]);
+});
+
+test("a notice whose create response was lost is still removed by the next start", async () => {
+  const { tracker, failures, provider } = await linearNoticeSource();
+  failures.create = true;
+  await expect(provider.postSessionLink("issue-1", LINK)).rejects.toThrow();
+  expect(tracker.attachments).toHaveLength(1);
+  expect(await provider.prepareStart!("issue-1", "session:session-2:created", 1)).toBe(true);
+  expect(tracker.attachments).toEqual([]);
+});
+
 test("the next start removes the notice once, and a failed delete never blocks it", async () => {
   const { tracker, failures, context, provider } = await linearNoticeSource();
   const prepare = () => provider.prepareStart!("issue-1", "session:session-2:created", 1);

@@ -4,7 +4,7 @@ import { contextOf } from "../../source-context";
 
 export async function linearNoticeSource() {
   const tracker = createFakeTracker();
-  const failures = { delete: false };
+  const failures = { create: false, delete: false };
   const answer = async (query: string, id: string, input: Record<string, string>) => {
     if (query.includes("query ArtifactAttachment(")) {
       const nodes = tracker.attachments.filter((attachment) => attachment.id === id);
@@ -26,6 +26,7 @@ export async function linearNoticeSource() {
         url,
         evidence: true,
       });
+      if (failures.create) throw new Error("The response was lost");
       return {
         attachmentCreate: { success: true, attachment: { ...input, issue: { id: issueId } } },
       };
