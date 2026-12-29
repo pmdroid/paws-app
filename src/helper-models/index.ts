@@ -1,3 +1,6 @@
+import { ContractResponseError, readBody, send } from "../http-contract";
+import { helperContracts } from "./http-contracts";
+export { helperContracts, HTTP_CONTRACTS } from "./http-contracts";
 import { generateText, Output, APICallError, NoObjectGeneratedError, type LanguageModel } from "ai";
 import { z } from "zod";
 import { ulid } from "../core";
@@ -8,16 +11,6 @@ import { client, formatFor, type Provider } from "./client";
 
 export { keyHasCredit } from "./key-credit";
 
-const change = z.strictObject({
-  revision: z.int().nonnegative(),
-  enabled: z.boolean().optional(),
-  provider: z.string().min(1).max(200).optional(),
-  model: z
-    .string()
-    .regex(/^\S{1,200}$/)
-    .optional(),
-  limit: z.int().nonnegative().optional(),
-});
 /* Why: Without a chosen provider no helper runs, so a key saved for coding pays for helpers only once an admin says so. */
 const Settings = z.object({
   revision: z.int().default(0),
@@ -54,10 +47,6 @@ function* read(q: data.Q, id: string) {
   const status = usable && !enabled ? "off" : state === "ready" && used >= limit ? "limit" : state;
   return { settings, busy, used, status, accountIds } as const;
 }
-function response(body: unknown, status = 200) {
-  return Response.json(body, { status, headers: { "cache-control": "no-store" } });
-}
-
 function* modelsSteps(q: data.Q, provider: Provider) {
   return (yield* data.codingModelsSteps(q, provider.name))
     .filter(({ protocols }) => formatFor(provider, protocols))
@@ -82,6 +71,8 @@ function* view(q: data.Q, id: string) {
   return { ...settings, label, status, used, providers };
 }
 
+export type HelperView = ReturnType<typeof view> extends data.Steps<infer Value> ? Value : never;
+
 function* changeProblemSteps(q: data.Q, host: Host, id: string, next: Settings) {
   const provider = q.inference?.providers.find((entry) => entry.name === next.provider);
   if (!provider) return "no-key";
@@ -95,15 +86,20 @@ function* changeProblemSteps(q: data.Q, host: Host, id: string, next: Settings) 
 }
 
 export async function manageHelpers(request: Request, principal: WorkspacePrincipal, host: Host) {
-  if (!isWorkspaceAdmin(principal.role)) return response({ error: "forbidden" }, 403);
+  const contract = request.method === "GET" ? helperContracts.read : helperContracts.update;
+  if (!isWorkspaceAdmin(principal.role)) return send(contract, 403, { error: "forbidden" });
   const { store } = host;
   const id = principal.workspaceId;
   try {
-    if (request.method === "GET") return response(await store.transaction((q) => view(q, id)));
-    if (request.method !== "PUT") return response({ error: "method" }, 405);
-    const parsed = change.safeParse(await request.json().catch(() => null));
-    if (!parsed.success) return response({ error: "invalid" }, 400);
-    const { revision, ...patch } = parsed.data;
+    if (request.method === "GET")
+      return send(contract, 200, await store.transaction((q) => view(q, id)));
+    if (request.method !== "PUT") return send(contract, 405, { error: "method" });
+    const json = new Request(request, { headers: { "content-type": "application/json" } });
+    const parsed = await readBody(helperContracts.update, json, Number.MAX_SAFE_INTEGER).catch(
+      () => null,
+    );
+    if (!parsed) return send(contract, 400, { error: "invalid" });
+    const { revision, ...patch } = parsed;
     const result = await store.transaction(function* (q) {
       const { settings } = yield* read(q, id);
       if (settings.revision !== revision) return "conflict";
@@ -117,11 +113,12 @@ export async function manageHelpers(request: Request, principal: WorkspacePrinci
       yield* data.updateSettingSteps(q, name(id), () => JSON.stringify(next));
       return yield* view(q, id);
     });
-    if (typeof result !== "string") return response(result);
-    return response({ error: result }, result === "conflict" ? 409 : 400);
-  } catch {
+    if (typeof result !== "string") return send(contract, 200, result);
+    return send(contract, result === "conflict" ? 409 : 400, { error: result });
+  } catch (error) {
+    if (error instanceof ContractResponseError) throw error;
     // Security: The error may hold the key.
-    return response({ error: "unavailable" }, 503);
+    return send(contract, 503, { error: "unavailable" });
   }
 }
 

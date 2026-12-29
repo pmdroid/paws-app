@@ -6,6 +6,7 @@ export default [
   "journal",
   "plugins",
   "db",
+  "http-contract",
   "runner-work",
   "runner-protocol",
   "runner-placement",

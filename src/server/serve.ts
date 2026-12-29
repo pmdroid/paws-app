@@ -5,7 +5,10 @@ import type { IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
 import type { AgentWithSignIns } from "../plugins";
 import { handleInstalledAgentsRequest } from "./installed-agents";
-import { sameToken, readJson } from "../settings";
+import { sameToken } from "../settings";
+import { readBody, send } from "../http-contract";
+import { collectContract } from "../probe-collector";
+import { statusContracts as contracts } from "./status";
 import { approvePreview, workspacePluginSwitchesSteps } from "../db";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeApp } from "./connected-app";
@@ -751,9 +754,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/api/runner-enrollments" && secrets.runnerHostEnrollment !== undefined)
     return secrets.runnerHostEnrollment(request);
-  const setupHeaders = path === SETUP_API_PATH ? { "cache-control": "no-store" } : undefined;
-  if (setupHeaders && !secrets.workspaceAccess)
-    return Response.json({ error: "Sign in to Paws." }, { status: 401, headers: setupHeaders });
+  if (path === SETUP_API_PATH && !secrets.workspaceAccess)
+    return send(contracts.setup, 401, { error: "Sign in to Paws." });
   if (secrets.workspaceAccess === null && !path.startsWith("/webhooks")) {
     if (isDashboardPage(path)) {
       const page = await handleStatusRequest(request, {});
@@ -806,7 +808,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         return Response.json({ error: "Workspace access could not be verified." }, { status: 503 });
       }
       if (access === null || secrets.store === undefined)
-        return Response.json({ error: "Sign in to Paws." }, { status: 401, headers: setupHeaders });
+        return path === SETUP_API_PATH
+          ? send(contracts.setup, 401, { error: "Sign in to Paws." })
+          : Response.json({ error: "Sign in to Paws." }, { status: 401 });
       const { store } = secrets;
       const selected =
         new URL(request.url).searchParams.get("workspaceId") ??
@@ -907,10 +911,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       const { workspaceId, userId } = access.principal;
       if (path === SETUP_API_PATH) {
         if (request.method !== "GET")
-          return Response.json(
-            { error: "Method not allowed" },
-            { status: 405, headers: setupHeaders },
-          );
+          return send(contracts.setup, 405, { error: "Method not allowed" });
         const admin = isWorkspaceAdmin(principal.role);
         const providers = secrets.issueVmProviders?.() ?? [];
         const plugins = await secrets.pluginSetup?.();
@@ -931,7 +932,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
             issueVmAllowance: (yield* issueVmAllowanceSteps(q, viewer)) > 0,
           };
         });
-        return Response.json(setup, { headers: setupHeaders });
+        return send(contracts.setup, 200, setup);
       }
       if (path === MCP_CONNECTIONS_API_PATH || path.startsWith(`${MCP_CONNECTIONS_API_PATH}/`)) {
         const response = await handleMcpConnectionsRequest(request, {
@@ -965,26 +966,14 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       if (path === "/api/questions/preview") {
         if (request.method !== "POST" || !sameToken(request.headers.get("x-paws-csrf"), csrfToken))
           return new Response(null, { status: 403 });
-        const data = await readJson(request).catch(() => null);
-        if (
-          !data ||
-          typeof data !== "object" ||
-          !("itemId" in data) ||
-          typeof data.itemId !== "string" ||
-          !("runId" in data) ||
-          typeof data.runId !== "string" ||
-          !("head" in data) ||
-          typeof data.head !== "string" ||
-          !("url" in data) ||
-          typeof data.url !== "string"
-        )
-          return new Response(null, { status: 400 });
+        const data = await readBody(contracts.preview, request, 128 * 1024).catch(() => null);
+        if (!data) return new Response(null, { status: 400 });
         const ok = await approvePreview(
           store,
           { workspaceId, userId, sessionIds },
           { itemId: data.itemId, runId: data.runId, url: data.url, head: data.head },
         );
-        return Response.json({ ok }, { status: ok ? 200 : 409 });
+        return send(contracts.preview, ok ? 200 : 409, { ok });
       }
       if (path === "/api/execution-controls" && secrets.executionControls !== undefined) {
         const response = await secrets.executionControls(request, access.principal, sessionIds);
@@ -1267,7 +1256,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/api/settings/probes/collect" && secrets.probeCollection && secrets.store) {
     const workspaceId = principal?.workspaceId ?? (await secrets.store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
+    if (!workspaceId) return send(collectContract, 404, { error: "Set up a workspace first." });
     return secrets.probeCollection(request, {
       csrfToken,
       workspaceId,
@@ -1315,10 +1304,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/api/settings/doctor" && secrets.doctor) {
     if (request.method !== "GET")
-      return Response.json({ error: "Method not allowed" }, { status: 405 });
+      return send(contracts.doctor, 405, { error: "Method not allowed" });
     if (principal !== undefined && !isWorkspaceAdmin(principal.role))
-      return Response.json({ error: "Workspace admin required." }, { status: 403 });
-    return Response.json({
+      return send(contracts.doctor, 403, { error: "Workspace admin required." });
+    return send(contracts.doctor, 200, {
       checks: await secrets.doctor({
         workspaceId: principal?.workspaceId ?? null,
         fresh: new URL(request.url).searchParams.get("fresh") === "1",

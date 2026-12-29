@@ -8,7 +8,7 @@ const PACKAGES = new URL("../packages/", import.meta.url).pathname;
 const TEST_HELPERS = new URL("./", import.meta.url).pathname;
 const BOUNDARIES = new URL("./boundaries/", import.meta.url).pathname;
 
-const UNCHECKED = ["account-management", "probe-collector", "rulecheck-shadow"];
+const UNCHECKED = ["account-management", "rulecheck-shadow"];
 
 type ModuleName = string;
 

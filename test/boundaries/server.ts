@@ -1,6 +1,7 @@
 export default [
   "network",
   "core",
+  "http-contract",
   "helper-models",
   "credentials",
   "issue-vm",
@@ -14,6 +15,7 @@ export default [
   "evidence",
   "config",
   "plugins",
+  "probe-collector",
   "git",
   "dashboard",
   "auth",

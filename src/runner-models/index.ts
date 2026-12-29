@@ -1,3 +1,6 @@
+import { ContractResponseError, send } from "../http-contract";
+import { modelsContract } from "./http-contracts";
+export { modelsContract, HTTP_CONTRACTS } from "./http-contracts";
 import {
   afterCommit,
   getWorkItemSteps,
@@ -590,15 +593,15 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
     read: (principal: { workspaceId: string; userId: string }) =>
       store.run((q) => readSteps(q, principal)),
     async browser(request: Request, principal: { workspaceId: string; userId: string }) {
-      if (request.method !== "GET") return Response.json({ error: "Use GET." }, { status: 405 });
+      if (request.method !== "GET") return send(modelsContract, 405, { error: "Use GET." });
       try {
-        return Response.json(
-          { catalogs: await store.run((q) => readSteps(q, principal)) },
-          { headers: { "cache-control": "no-store" } },
-        );
+        return send(modelsContract, 200, {
+          catalogs: await store.run((q) => readSteps(q, principal)),
+        });
       } catch (caughtError1) {
+        if (caughtError1 instanceof ContractResponseError) throw caughtError1;
         journalCaught(caughtError1, "runner-models.browser.json", null);
-        return Response.json({ error: "Agent model choices are unavailable." }, { status: 403 });
+        return send(modelsContract, 403, { error: "Agent model choices are unavailable." });
       }
     },
   };
