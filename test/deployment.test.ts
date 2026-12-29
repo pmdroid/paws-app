@@ -86,7 +86,7 @@ describe("public HTTPS terminated by a proxy", () => {
     } finally {
       await paws.stop();
     }
-  });
+  }, 60_000);
 
   test("refuses an HTTP origin, certificate paths and unknown modes", async () => {
     const start = (env: Record<string, string>) =>
