@@ -18,7 +18,7 @@ import { liveAgents, startInstalledPlugins } from "../src/plugin-packages";
 import { groupPluginChecks, runningPlugins } from "../src/doctor";
 import { checkRunnerCommand, RunnerCommandSchema } from "../src/runner-protocol";
 import { createRunnerWork, createRunnerWorkHttp, providerProgramPin } from "../src/runner-work";
-import { installPackagedPlugin } from "./packaged-plugin";
+import { installPackagedPlugin, packagedPluginVersion } from "./packaged-plugin";
 import { bindFixtureAccounts, seed, shareIssueVmRunners } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { ownAgents } from "./plugin-sources";
@@ -61,7 +61,7 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
       groupPluginChecks({ rows: [], plugins: runningPlugins(started.starts) }).map(
         ({ detail }) => detail,
       ),
-    ).toEqual(["1.3.0", "1.3.0", "1.4.0"].map((version) => `Version ${version} is running.`));
+    ).toEqual(AGENTS.map((agent) => `Version ${packagedPluginVersion(agent)} is running.`));
     expect(started.agentProviders.map(({ program }) => program?.agent).toSorted()).toEqual([
       ...AGENTS,
     ]);

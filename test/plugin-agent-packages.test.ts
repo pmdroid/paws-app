@@ -23,7 +23,7 @@ import {
 } from "../src/plugins";
 import { agentTarget } from "../src/runner-protocol";
 import { runAgentProviderContract } from "./agent-provider-contract";
-import { installPackagedPlugin, packagedPlugin } from "./packaged-plugin";
+import { installPackagedPlugin, packagedPlugin, packagedPluginVersion } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 
 type Package<Made, Options extends unknown[] = []> = {
@@ -200,7 +200,7 @@ test("the three installed packages start with Paws", async () => {
     for (const agent of ["claude", "codex", "opencode"])
       expect(started.starts.get(`@pmdroid/paws-plugin-${agent}`)).toEqual([
         {
-          version: agent === "opencode" ? "1.4.0" : "1.3.0",
+          version: packagedPluginVersion(agent),
           sha256: expect.any(String),
           problem: null,
           kind: "agent-provider",
