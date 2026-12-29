@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { journalCaught } from "../journal";
-import { jsonResponse, readBoundedJson } from "../webhook-body";
+import { readBoundedJson } from "../webhook-body";
 
 export type RouteContract = Readonly<{
   method: string;
@@ -45,13 +45,15 @@ export class ContractResponseError extends Error {}
 
 export function send(contract: RouteContract, status: number, body: unknown): Response {
   const parsed = contract.responses[status]?.safeParse(body);
-  if (parsed?.success) return jsonResponse(parsed.data, status);
+  const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
+  if (parsed?.success) return Response.json(parsed.data, { status, headers });
 
   const paths = parsed?.error.issues.map(({ path }) => path.join(".") || "$") ?? ["$status"];
   const message = `http_contract_mismatch route=${contract.method} ${contract.path} issues=${paths.join(",")}`;
   if (process.env.NODE_ENV === "test") throw new ContractResponseError(message);
   journalCaught(new Error(message), "send", null);
-  return jsonResponse({ error: "Paws built a response that doesn't match its contract." }, 500);
+  const error = "Paws built a response that doesn't match its contract.";
+  return Response.json({ error }, { status: 500, headers });
 }
 
 function content(schema: z.ZodType, io: "input" | "output") {

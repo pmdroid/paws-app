@@ -6,7 +6,7 @@ import type { runnerContracts } from "../src/runner-control";
 type ResponseOf<T extends { responses: { 200: z.ZodType } }> = z.infer<T["responses"][200]>;
 type Matches<Expected, Actual extends Expected> = Actual;
 type Routes = typeof runnerContracts;
-type Hosts = typeof vmHostContracts;
+
 type List = {
   runners: Runner[];
   serverVersion?: string | null;
@@ -15,7 +15,6 @@ type List = {
 export type RunnerResponses = [
   Matches<List, ResponseOf<Routes["list"]>>,
   Matches<HostEnrollment, ResponseOf<Routes["enroll"]>>,
-  Matches<{ ok: true }, ResponseOf<Routes["status"]>>,
-  Matches<{ ok: true }, ResponseOf<Routes["repositories"]>>,
-  Matches<VmHostView, ResponseOf<Hosts[keyof Hosts]>>,
+  Matches<{ ok: true }, ResponseOf<Routes["status" | "repositories"]>>,
+  Matches<VmHostView, ResponseOf<(typeof vmHostContracts)[keyof typeof vmHostContracts]>>,
 ];

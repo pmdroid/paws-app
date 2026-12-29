@@ -14,16 +14,14 @@ const settingsSchema = z.object({
   reserveMemoryGb: setting(0, 256),
   slotCap: setting(1, 64).nullable(),
 });
+const reason = z.enum(["cpu", "memory", "disk", "cap", "unknown"]);
 const host = z.object({
   runnerId: z.string(),
   vmHost: z.boolean(),
   settings: settingsSchema,
   cpuCount: z.number().nullable(),
   memoryTotalBytes: z.number().nullable(),
-  slots: z.object({
-    slots: z.number(),
-    reason: z.enum(["cpu", "memory", "disk", "cap", "unknown"]),
-  }),
+  slots: z.object({ slots: z.number(), reason }),
 });
 const path = "/api/runners/:id/vm-host";
 const responses = { 200: host, 403: errorBody, 404: errorBody };

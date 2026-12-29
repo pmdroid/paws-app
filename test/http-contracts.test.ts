@@ -47,6 +47,7 @@ test("OpenAPI combines methods and documents request, path and status schemas", 
 test("send strips extra fields and rejects mismatches in tests", async () => {
   const response = http.send(put, 400, { error: "Invalid", extra: true });
   expect(response.status).toBe(400);
+  expect(response.headers.get("x-content-type-options")).toBe("nosniff");
   expect(await response.json()).toEqual({ error: "Invalid" });
   expect(Object.isFrozen(put)).toBe(true);
   expect(() => http.send(get, 200, {})).toThrow("http_contract_mismatch");

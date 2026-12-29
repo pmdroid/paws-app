@@ -71,9 +71,6 @@ const runner = z.object({
 
 const versions = { serverVersion: maybeText, latestRunnerVersion: maybeText };
 const list = z.object({ runners: z.array(runner), ...versions });
-const setup = z.object({
-  runners: z.array(z.never()).max(0),
-  setupRequired: z.literal(true),
-  workspaceReady: z.boolean(),
-});
+const runners = z.array(z.never()).max(0);
+const setup = z.object({ runners, setupRequired: z.literal(true), workspaceReady: z.boolean() });
 export const runnerList = z.union([list, setup]);
