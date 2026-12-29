@@ -1,4 +1,5 @@
 node_modules
+/openapi.json
 dist
 out
 coverage
