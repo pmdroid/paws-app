@@ -648,8 +648,12 @@ test("unpinned or invalid inputs are refused before any command runs", () => {
     { mise: { version: MISE_VERSION } as never },
     { mise: { version: MISE_VERSION, sha256: MISE_SHA, platform: "darwin-arm64" as never } },
     { installer: "" },
-    { controlPlaneUrl: "http://paws.example.com" },
+    { controlPlaneUrl: "ftp://paws.example.com" },
     { controlPlaneUrl: "not a url" },
+    {
+      controlPlaneUrl: "http://paws.example.com",
+      serverCa: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",
+    },
     { serverCa: "secret" },
   ];
   for (const change of invalid) {
@@ -680,6 +684,22 @@ test("the config carries the server CA but no repository list or secret", async 
     controlPlaneUrl: "https://paws.example.com",
     serverCa: ca,
   });
+  expect(commands(exe)[1]).toContain(
+    `printf '%s\\n' ${q(config)} | ${writeTo("0600", "/var/lib/paws-bootstrap/config.json")}`,
+  );
+});
+
+test("a plain http Paws address goes into the config as it is", async () => {
+  const exe = setup();
+  exe.scriptExec(VM, PROBE, { stdout: probe({}) });
+  exe.scriptExec(VM, /\/var\/lib\/paws-bootstrap\/install\.sh/, {});
+  scriptToken(exe);
+  exe.scriptExec(VM, START_INSTALL, {});
+  await createRunnerBootstrap({
+    ...options(exe),
+    controlPlaneUrl: "http://10.0.0.5:8789",
+  }).startInstall(VM, TOKEN);
+  const config = JSON.stringify({ controlPlaneUrl: "http://10.0.0.5:8789" });
   expect(commands(exe)[1]).toContain(
     `printf '%s\\n' ${q(config)} | ${writeTo("0600", "/var/lib/paws-bootstrap/config.json")}`,
   );

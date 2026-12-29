@@ -138,8 +138,12 @@ describe("public HTTPS terminated by a proxy", () => {
         [{ PAWS_RUNNER_ENROLLMENT_URL: undefined }, "must be set together"],
         [{ PAWS_RUNNER_ENROLLMENT_HOST: undefined }, "must be set together"],
         [
+          { PAWS_RUNNER_ENROLLMENT_URL: "ftp://join.paws.invalid:8789" },
+          "PAWS_RUNNER_ENROLLMENT_URL must be an HTTP or HTTPS origin.",
+        ],
+        [
           { PAWS_RUNNER_ENROLLMENT_URL: "http://join.paws.invalid:8789" },
-          "PAWS_RUNNER_ENROLLMENT_URL must be an HTTPS origin.",
+          "PAWS_RUNNER_CA_PATH needs an https PAWS_RUNNER_ENROLLMENT_URL",
         ],
         [{ PAWS_RUNNER_ENROLLMENT_HOST: "127.0.0.1" }, "PAWS_RUNNER_ENROLLMENT_HOST must be"],
         [{ PAWS_RUNNER_ENROLLMENT_HOST: "::1" }, "PAWS_RUNNER_ENROLLMENT_HOST must be"],
@@ -154,7 +158,7 @@ describe("public HTTPS terminated by a proxy", () => {
         [{ PAWS_RUNNER_ENROLLMENT_PORT: "x" }, "PAWS_RUNNER_ENROLLMENT_PORT must be"],
         [
           { PAWS_TLS_KEY_PATH: undefined, PAWS_TLS_CERT_PATH: undefined },
-          "PAWS_RUNNER_ENROLLMENT_HOST needs PAWS_TLS_KEY_PATH",
+          "An https PAWS_RUNNER_ENROLLMENT_URL needs PAWS_TLS_KEY_PATH",
         ],
         [{ PAWS_RUNNER_CA_PATH: stranger.caPath }, "not signed by the CA"],
         [{ PAWS_RUNNER_CA_PATH: keyPath }, "PAWS_RUNNER_CA_PATH must be a readable PEM"],
@@ -189,6 +193,37 @@ describe("public HTTPS terminated by a proxy", () => {
         const renewed = fixture.issue("renewed").tls;
         expect(await paws.reloadTls({ publicTls: undefined, runnerTls: renewed })).toBe(true);
         expect((await fetch(`${origin}/health`, { tls: { ca: fixture.ca } })).status).toBe(404);
+      } finally {
+        await paws.stop();
+      }
+    }, 60_000);
+
+    test("a plain http enrollment address needs no certificate and serves runners only", async () => {
+      const [enrollmentPort] = await freePorts(1);
+      const plain = {
+        ...local,
+        PAWS_TLS_KEY_PATH: undefined,
+        PAWS_TLS_CERT_PATH: undefined,
+        PAWS_RUNNER_CA_PATH: undefined,
+        PAWS_RUNNER_ENROLLMENT_PORT: String(enrollmentPort),
+        PAWS_RUNNER_ENROLLMENT_URL: `http://join.paws.invalid:${enrollmentPort}`,
+      };
+      expect(validateTlsRenewal({ ...plain, PAWS_HOME: tempHome() })).toEqual({
+        publicTls: undefined,
+        runnerTls: undefined,
+      });
+      const paws = await start(plain);
+      try {
+        await paws.ready;
+        const origin = `http://127.0.0.1:${enrollmentPort}`;
+        const post = { method: "POST", body: "{}" };
+        expect((await fetch(`${origin}/api/runner-enrollments`, post)).status).toBe(400);
+        for (const path of ["/", "/health", "/issues", "/api/runners"])
+          expect((await fetch(`${origin}${path}`)).status).toBe(404);
+        expect((await fetch(`${origin}/v1/commands`)).status).toBe(403);
+        const dashboard = `http://127.0.0.1:${paws.server.port}`;
+        // Security: The dashboard's own plain HTTP server still refuses runner requests.
+        expect((await fetch(`${dashboard}/v1/commands`)).status).toBe(400);
       } finally {
         await paws.stop();
       }

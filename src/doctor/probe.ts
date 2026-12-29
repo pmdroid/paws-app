@@ -5,6 +5,7 @@ import type { GitReader } from "../closeout-spec";
 import {
   gitHubWebhookSecret,
   loadGitHubAppCredentials,
+  loadRunnerControl,
   loadRuntime,
   signInModeOf,
   vmProviderTokenStatus,
@@ -49,6 +50,8 @@ export type ProbeFacts = {
   githubDelivery?: { event: string; receivedAt: number } | null;
   vmKeys?: { id: string; label: string; status: VmProviderTokenStatus }[];
   network?: { ok: boolean; detail: string };
+  /* Invariant: The runners' private address when it is plain HTTP, otherwise null. */
+  runnerHttp?: string | null;
   publicUrl: string | null;
   repos: string[];
   closeout: {
@@ -90,6 +93,7 @@ export async function realProbeFacts(
     githubDelivery: await readPawsDb(store, (db) => db.run(latestGitHubDeliverySteps)),
     workspace: await readPawsDb(store, (db) => db.run(oldestWorkspaceNameSteps)),
     publicUrl: runtime.publicUrl,
+    runnerHttp: plainRunnerAddress(env, runtime),
     repos,
     closeout: CLOSEOUT_POLICY_FACT,
     pawsConfig,
@@ -102,6 +106,16 @@ export async function realProbeFacts(
       })) ?? undefined,
   };
 }
+function plainRunnerAddress(env: EnvSource, runtime: RuntimeConfig): string | null {
+  try {
+    const url = loadRunnerControl(env, runtime.env)?.enrollment?.url ?? null;
+    return url?.startsWith("http:") ? url : null;
+  } catch (error) {
+    journalCaught(error, "probe.plainRunnerAddress", null);
+    return null;
+  }
+}
+
 export function vmProviderKeyFacts(home: string): Pick<ProbeFacts, "vmKeys"> {
   return {
     vmKeys: KNOWN_VMS.flatMap(({ id }) => {

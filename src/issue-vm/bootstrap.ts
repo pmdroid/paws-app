@@ -53,7 +53,7 @@ export function createIssueVmBootstrap(
       );
     if (!(await source.runnerControl()))
       throw new Error(
-        "Create VM needs an HTTPS address of this Paws: PAWS_PUBLIC_URL or PAWS_RUNNER_ENROLLMENT_URL.",
+        "Create VM needs an address of this Paws for runners: an HTTPS dashboard at PAWS_PUBLIC_URL, or PAWS_RUNNER_ENROLLMENT_URL.",
       );
     const guard = <T>(name: string, action: () => Promise<T>) =>
       source.guardBootstrap ? source.guardBootstrap(id, name, action) : action();

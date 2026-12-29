@@ -69,7 +69,7 @@ export function publicTlsProxy(source: EnvSource): boolean {
 }
 
 const ENROLLMENT_TLS_REQUIRED =
-  "PAWS_RUNNER_ENROLLMENT_HOST needs PAWS_TLS_KEY_PATH and PAWS_TLS_CERT_PATH";
+  "An https PAWS_RUNNER_ENROLLMENT_URL needs PAWS_TLS_KEY_PATH and PAWS_TLS_CERT_PATH";
 
 const PEM_CERTIFICATE = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g;
 
@@ -84,6 +84,8 @@ export function loadEnrollmentTls(
   enrollment: { url: string } | null,
 ): PublicTls | undefined {
   if (enrollment === null) return undefined;
+  // Why: A plain HTTP address serves no certificate, so its listener needs no pair.
+  if (new URL(enrollment.url).protocol === "http:") return undefined;
   const keyPath = source.PAWS_TLS_KEY_PATH?.trim();
   const certPath = source.PAWS_TLS_CERT_PATH?.trim();
   if (!keyPath && !certPath) throw new Error(ENROLLMENT_TLS_REQUIRED);

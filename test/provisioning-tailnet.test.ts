@@ -204,6 +204,22 @@ test("a fresh VM installs the pinned Tailscale, sets up systemd-resolved, joins,
   expect(vm.backend).toBe("Running");
 });
 
+test("a Paws at a plain http address on the tailnet is checked over HTTP, with no TLS", async () => {
+  const { exe } = simulate();
+  const plain = { ...options(exe), controlPlaneUrl: "http://agentbox.wg.internal:8789" };
+  expect(await createRunnerBootstrap(plain).joinNetwork(VM)).toBe("joined");
+  const reach = commands(exe)[6]!;
+  expect(reach).toContain("url='http://agentbox.wg.internal:8789/health'");
+  expect(reach).toContain("curl --proto '=http' -sS");
+  expect(reach).not.toContain("tlsv1.2");
+});
+
+test("the TLS reach check keeps HTTPS only", async () => {
+  const { exe } = simulate();
+  await createRunnerBootstrap(options(exe)).joinNetwork(VM);
+  expect(commands(exe)[6]).toContain("curl --proto '=https' --tlsv1.2 -sS");
+});
+
 test("a boat VM keeps its own systemd-resolved: the join skips the exe.dev resolver setup", async () => {
   const { exe, vm } = simulate();
   const boat = options(exe);

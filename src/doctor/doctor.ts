@@ -118,6 +118,13 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
   }
 
   if (facts.network) checks.push(check("network", facts.network.ok, facts.network.detail));
+  if (facts.runnerHttp)
+    checks.push(
+      note(
+        "runner-http",
+        `runners reach Paws over plain HTTP at ${facts.runnerHttp}, so their tokens, sign-ins and work cross that network unencrypted`,
+      ),
+    );
   if (facts.webhooks) {
     checks.push(
       check(
