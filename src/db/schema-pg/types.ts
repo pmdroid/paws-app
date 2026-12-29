@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import { customType } from "drizzle-orm/pg-core";
 
+export const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
+
 export const citext = customType<{ data: string }>({ dataType: () => "citext" });
 
 function parsedText(value: unknown): unknown {
