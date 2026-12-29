@@ -34,6 +34,7 @@ test("every page of the menu opens at its own address for an admin", () => {
   expect(new Set(addresses).size).toBe(addresses.length);
   for (const address of [
     "/settings/connections",
+    "/settings/vm-costs",
     "/workspace/health",
     "/workspace/virtual-machines",
     "/workspace/agent-accounts",

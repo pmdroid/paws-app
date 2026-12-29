@@ -86,6 +86,10 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     sample: "/api/settings/issue-vm/provider-order",
     member: 200,
   }),
+  api("GET PUT", "/api/settings/issue-vm/own-spend", "canonical", "src/issue-vm", {
+    sample: "/api/settings/issue-vm/own-spend",
+    member: 200,
+  }),
   api("GET PUT", "/api/settings/issue-vm/spend", "preserved", "src/issue-vm", {
     sample: "/api/settings/issue-vm/spend",
     member: 200,

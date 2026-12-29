@@ -8,7 +8,7 @@ function markup(node: ReactNode): string {
   return renderToStaticMarkup(<div data-design-primitive="">{node}</div>);
 }
 
-function slot(html: string) {
+export function slot(html: string) {
   return <div className="ds-markup-slot" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 

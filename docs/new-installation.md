@@ -126,7 +126,7 @@ Work runs in VMs. Set up one of these:
   2. [Add the computer](runner-enrollment.md#add-the-host) in **Runners**, including its last step, `vm-host init`, which builds the base disk and sets up the VMs.
   3. Select **Refresh runners** and **Turn on** in **Runners**.
 
-Once cloud VMs have cost $50 in a month, Paws starts no new ones for work. The two VMs for the Boat snapshot don't count. To change the limit, open **Workspace › Virtual machines** and set **Monthly limit**.
+Once cloud VMs have cost $50 in a month, for one member or for everyone together, Paws starts no new ones for that work. The two VMs for the Boat snapshot don't count. Each member changes their own limit under **Settings › VM costs**. An admin changes the limit for everyone under **Workspace › Virtual machines**, in **Monthly limit**.
 
 ## Check that it works
 

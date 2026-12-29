@@ -11,6 +11,7 @@ import {
   listWorkspaceMembersSteps,
   readSettingSectionsSteps,
   revokeIssueVmGrantSteps,
+  saveIssueVmMemberLimitSteps,
   saveIssueVmSpendSettingsSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
@@ -23,13 +24,14 @@ import { journalCaught } from "../journal";
 import { json, localRequest, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { issueVmCatalog, issueVmProviderLabel } from "./resources";
-import { DEFAULT_MONTHLY_LIMIT_USD, issueVmSpendSteps } from "./spend";
+import { DEFAULT_MONTHLY_LIMIT_USD, issueVmMemberSpendSteps, issueVmSpendSteps } from "./spend";
 
 export const ISSUE_VMS_PATH = "/api/runners/issue-vms";
 export const ISSUE_VM_MEMBERS_PATH = "/api/settings/issue-vm/members";
 export const ISSUE_VM_GRANTS_PATH = "/api/settings/issue-vm/grants";
 export const ISSUE_VM_ORDER_PATH = "/api/settings/issue-vm/provider-order";
 export const ISSUE_VM_SPEND_PATH = "/api/settings/issue-vm/spend";
+export const ISSUE_VM_OWN_SPEND_PATH = "/api/settings/issue-vm/own-spend";
 const GRANT_PATH = /^\/api\/settings\/issue-vm\/grants\/([0-9A-Za-z]+)$/;
 
 const DAY = 86_400_000;
@@ -94,6 +96,7 @@ export function isIssueVmGrantPath(path: string): boolean {
     path === ISSUE_VM_GRANTS_PATH ||
     path === ISSUE_VM_ORDER_PATH ||
     path === ISSUE_VM_SPEND_PATH ||
+    path === ISSUE_VM_OWN_SPEND_PATH ||
     GRANT_PATH.test(path)
   );
 }
@@ -156,7 +159,6 @@ function parseGrant(body: unknown, now: number): GrantInput | string {
 }
 
 const MAX_USD = 1_000_000;
-type SpendChanges = Partial<IssueVmSpendSettings>;
 
 function amount(value: unknown, name: string): number | string {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > MAX_USD)
@@ -164,7 +166,7 @@ function amount(value: unknown, name: string): number | string {
   return value;
 }
 
-function parseSpend(body: unknown): SpendChanges | string {
+function parseSpend(body: unknown): IssueVmSpendSettings | string {
   if (typeof body !== "object" || body === null) return "Expected a JSON object";
   const { monthlyLimitUsd } = body as Record<string, unknown>;
   if (monthlyLimitUsd === undefined) return "Expected monthlyLimitUsd";
@@ -174,19 +176,24 @@ function parseSpend(body: unknown): SpendChanges | string {
 
 async function handleSpend(request: Request, options: IssueVmHttpOptions, now: number) {
   const { db, principal } = options;
-  const workspaceId = principal.workspaceId;
+  const { workspaceId, userId } = principal;
+  const own = new URL(request.url).pathname === ISSUE_VM_OWN_SPEND_PATH;
+  const admin = isWorkspaceAdmin(principal.role);
   function* current(q: Q) {
-    return {
-      ...(yield* issueVmSpendSteps(q, { workspaceId, at: now })),
-      catalog: issueVmCatalog(q.vmProviders ?? []),
-    };
+    if (own)
+      return yield* issueVmMemberSpendSteps(q, { workspaceId, memberUserId: userId, at: now });
+    const { prices, ...total } = yield* issueVmSpendSteps(q, { workspaceId, at: now });
+    // Security: Members see what sizes cost, but not what everyone together spent.
+    return { ...(admin ? total : {}), prices, catalog: issueVmCatalog(q.vmProviders ?? []) };
   }
   const read = () => db.run(current);
   if (request.method === "GET") return json(await read());
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
+  if (!own && !admin)
+    return json({ error: "Only workspace admins can change the workspace’s limit." }, 403);
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
     return json({ error: "CSRF token missing" }, 403);
-  let changes: SpendChanges | string;
+  let changes: IssueVmSpendSettings | string;
   try {
     changes = parseSpend(await readJson(request));
   } catch (error) {
@@ -194,21 +201,26 @@ async function handleSpend(request: Request, options: IssueVmHttpOptions, now: n
     changes = "Expected a JSON body";
   }
   if (typeof changes === "string") return json({ error: changes }, 400);
-  if (Object.keys(changes).length === 0) return json(await read());
   const update = changes;
   const saved = await db.transaction(function* (q) {
-    yield* saveIssueVmSpendSettingsSteps(q, {
-      workspaceId,
-      changes: update,
-      defaultLimitUsd: DEFAULT_MONTHLY_LIMIT_USD,
-      updatedBy: principal.userId,
-      now,
-    });
+    if (own)
+      yield* saveIssueVmMemberLimitSteps(q, { workspaceId, memberUserId: userId, ...update, now });
+    else
+      yield* saveIssueVmSpendSettingsSteps(q, {
+        workspaceId,
+        changes: update,
+        defaultLimitUsd: DEFAULT_MONTHLY_LIMIT_USD,
+        updatedBy: userId,
+        now,
+      });
     yield* auditWorkspaceAccessSteps(q, {
       workspaceId,
-      userId: principal.userId,
-      action: "settings.issue_vm_spend",
-      subject: `Set issue VM spend: ${JSON.stringify(update)}`,
+      userId,
+      action: own ? "settings.issue_vm_own_spend" : "settings.issue_vm_spend",
+      // Security: Admins read the audit log, and a member's own limit is only theirs to see.
+      subject: own
+        ? "Changed their own monthly cloud VM limit"
+        : `Set issue VM spend: ${JSON.stringify(update)}`,
       now,
     });
     return yield* current(q);
@@ -260,10 +272,9 @@ export async function handleIssueVmGrantRequest(
     if (!saved) return json({ error: "List each cloud VM provider once." }, 400);
     return json(order);
   }
-  if (path === ISSUE_VM_SPEND_PATH && request.method === "GET")
+  if (path === ISSUE_VM_SPEND_PATH || path === ISSUE_VM_OWN_SPEND_PATH)
     return handleSpend(request, options, now);
   if (!admin) return json({ error: "Only workspace admins can see and grant issue VMs." }, 403);
-  if (path === ISSUE_VM_SPEND_PATH) return handleSpend(request, options, now);
   const revoking = GRANT_PATH.exec(path)?.[1];
   if (request.method !== (revoking === undefined ? "POST" : "DELETE"))
     return json({ error: "Method not allowed" }, 405);
