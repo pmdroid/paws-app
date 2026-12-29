@@ -775,7 +775,7 @@ class AgentInstallation(unittest.TestCase):
 
 
 class FakeDockerHost:
-    """A fake root for rootless Docker setup: accounts, groups, the files it writes, and recording systemctl, usermod and gpasswd."""
+    """A fake root for rootless Docker setup: accounts, groups, the files it writes, and recording systemctl and usermod."""
 
     UNIT = """[Unit]
 Description=Rootless Docker daemon for Paws agent jobs
@@ -830,7 +830,6 @@ WantedBy=default.target
         self.tool("loginctl", f'printf "loginctl %s\\n" "$*" >> {log}\n')
         self.tool("systemd-tmpfiles", f'printf "systemd-tmpfiles %s\\n" "$*" >> {log}\n')
         self.tool("usermod", f'printf "usermod %s\\n" "$*" >> {log}\ncase "$1" in --add-subuids) file={shlex.quote(str(root / "etc/subuid"))} ;; --add-subgids) file={shlex.quote(str(root / "etc/subgid"))} ;; *) exit 2 ;; esac\nstart=${{2%-*}}; last=${{2#*-}}\nprintf "%s:%s:%s\\n" "$3" "$start" "$((last - start + 1))" >> "$file"\n')
-        self.tool("gpasswd", f'printf "gpasswd %s\\n" "$*" >> {log}\ntest "$1 $2 $3" = "-d paws-runner docker" || exit 2\ngrep -vx paws-runner {shlex.quote(str(self.members))} > {shlex.quote(str(self.members))}.new || true\nmv {shlex.quote(str(self.members))}.new {shlex.quote(str(self.members))}\n')
         (root / "etc").mkdir()
         (root / "etc/subuid").write_text("")
         (root / "etc/subgid").write_text("")
@@ -903,10 +902,8 @@ WantedBy=default.target
             mock.patch.object(installer, "DOCKER_LAUNCHER", self.path("/usr/lib/paws-runner-package/dockerd-rootless.sh")),
             mock.patch.object(installer, "DOCKER_DATA", self.path("/var/lib/paws-runner-docker")),
             mock.patch.object(installer, "DOCKER_SUBORDINATE", {"uid": self.path("/etc/subuid"), "gid": self.path("/etc/subgid")}),
-            mock.patch.object(installer, "DOCKER_GROUP_GRANT", self.path("/state/docker-group.json")),
             mock.patch.object(installer, "SYSTEMCTL", str(self.bin / "systemctl")),
             mock.patch.object(installer, "USERMOD", str(self.bin / "usermod")),
-            mock.patch.object(installer, "GPASSWD", str(self.bin / "gpasswd")),
         ]
 
     def docker_probe(self, tries=30):
@@ -976,7 +973,7 @@ class DockerAccess(unittest.TestCase):
         self.assertEqual(host.probes, [30])
         self.assertNotIn("dockerGroup", report)
 
-    def test_an_update_moves_a_daemon_of_the_former_agent_account_to_paws_runner(self):
+    def test_an_update_rewrites_a_daemon_unit_that_names_another_account(self):
         host = self.host
         host.path("/etc/systemd/user").mkdir(parents=True)
         host.path("/etc/systemd/user/paws-agent-docker.service").write_text(FakeDockerHost.UNIT.replace("ConditionUser=paws-runner", "ConditionUser=paws-agent"))
@@ -1009,12 +1006,6 @@ class DockerAccess(unittest.TestCase):
         report = self.linger()
         self.assertEqual((report["status"], report["changed"]), ("enabled", False), report)
         self.assertFalse(any(command.startswith("loginctl") for command in self.host.commands()), self.host.commands())
-
-    def former_agent(self):
-        with contextlib.ExitStack() as stack:
-            for patch in self.host.patches():
-                stack.enter_context(patch)
-            self.installer.stop_former_agent()
 
     def test_a_failed_linger_is_reported_with_what_it_blocks(self):
         self.host.tool("loginctl", "echo 'Could not enable linger: Access denied' >&2\nexit 1\n")
@@ -1122,20 +1113,7 @@ class DockerAccess(unittest.TestCase):
         self.assertFalse(self.host.path("/etc/systemd/user/paws-agent-docker.service").exists())
         self.assertTrue(self.host.path("/var/lib/paws-runner-docker").is_dir())
 
-    def test_an_upgrade_removes_the_docker_group_membership_paws_recorded_adding(self):
-        host = FakeDockerHost(self.installer, pathlib.Path(self.temporary.name) / "recorded", members=["pascal", "paws-runner"])
-        self.host = host
-        self.validate()
-        host.path("/state/docker-group.json").write_text(json.dumps({"added": True}))
-        report = self.configure(None, host)
-        self.assertEqual((report["dockerGroup"]["status"], report["dockerGroup"]["changed"]), ("group-removed", True))
-        self.assertIn("Removed paws-runner from the docker group", report["dockerGroup"]["message"])
-        self.assertEqual(host.commands(), ["gpasswd -d paws-runner docker"])
-        self.assertEqual(host.members.read_text().split(), ["pascal"])
-        self.assertFalse(host.path("/state/docker-group.json").exists())
-        self.assertNotIn("dockerGroup", self.configure(None, host))
-
-    def test_an_unrecorded_docker_group_membership_is_left_alone_with_a_warning(self):
+    def test_a_docker_group_membership_is_left_alone_with_a_warning(self):
         host = FakeDockerHost(self.installer, pathlib.Path(self.temporary.name) / "unrecorded", members=["paws-runner"])
         self.host = host
         self.validate()
@@ -1194,11 +1172,11 @@ class DockerAccess(unittest.TestCase):
             (root / "bin/systemctl").chmod(0o755)
             (root / "bin/loginctl").write_text(f'#!/bin/sh\nprintf "loginctl %s\\n" "$*" >> {shlex.quote(str(log))}\n')
             (root / "bin/loginctl").chmod(0o755)
-            for name in ("etc/systemd/user/paws-agent-docker.service", "etc/systemd/system/user@.service.d/delegate.conf", "etc/sysctl.d/60-paws-runner-userns.conf", "etc/profile.d/paws-runtime.sh", "etc/tmpfiles.d/paws-agent-docker.conf", "var/lib/paws-runner-docker/data/image", "var/lib/paws-agent-docker/data/image", "var/lib/systemd/linger/paws-runner"):
+            for name in ("etc/systemd/user/paws-agent-docker.service", "etc/systemd/system/user@.service.d/delegate.conf", "etc/sysctl.d/60-paws-runner-userns.conf", "etc/profile.d/paws-runtime.sh", "etc/tmpfiles.d/paws-agent-docker.conf", "var/lib/paws-runner-docker/data/image", "var/lib/systemd/linger/paws-runner"):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text("x")
-            (root / "etc/subuid").write_text("pascal:100000:65536\npaws-runner:165536:65536\npaws-agent:262144:65536\n")
-            (root / "etc/subgid").write_text("paws-runner:100000:65536\npascal:165536:65536\npaws-agent:262144:65536\n")
+            (root / "etc/subuid").write_text("pascal:100000:65536\npaws-runner:165536:65536\n")
+            (root / "etc/subgid").write_text("paws-runner:100000:65536\npascal:165536:65536\n")
             script = root / "postrm"
             script.write_text(package.postrm(str(root)))
             run = lambda argument: subprocess.run(["/bin/sh", str(script), argument], env={"PATH": f"{root / 'bin'}:/usr/bin:/bin", "LANG": "C"}, capture_output=True, timeout=30)
@@ -1214,11 +1192,9 @@ class DockerAccess(unittest.TestCase):
             self.assertFalse((root / "etc/profile.d/paws-runtime.sh").exists())
             if action == "remove":
                 self.assertTrue((root / "var/lib/paws-runner-docker/data/image").exists())
-                self.assertTrue((root / "var/lib/paws-agent-docker/data/image").exists())
-                self.assertIn("paws-agent:262144:65536", (root / "etc/subuid").read_text())
+                self.assertIn("paws-runner:165536:65536", (root / "etc/subuid").read_text())
             else:
                 self.assertFalse((root / "var/lib/paws-runner-docker").exists())
-                self.assertFalse((root / "var/lib/paws-agent-docker").exists())
                 self.assertEqual((root / "etc/subuid").read_text(), "pascal:100000:65536\n")
                 self.assertEqual((root / "etc/subgid").read_text(), "pascal:165536:65536\n")
 
@@ -1605,7 +1581,7 @@ class RunnerPackage(unittest.TestCase):
 
     def test_purge_removes_the_install_state_and_configuration(self):
         vm_files = ("etc/polkit-1/rules.d/60-paws-issue-vm.rules", "etc/sysusers.d/paws-issue-vm.conf")
-        for name in ("var/lib/paws-runner-install/docker-group.json", "etc/paws-runner/config.json", "etc/paws-runner/vm-host", "opt/paws-runner/plugin-agents/claude/package.json", "etc/polkit-1/rules.d/50-paws-runner.rules", "var/lib/paws-agent/kept", "var/lib/paws-issue-vm/host/cloud-hypervisor", "var/lib/paws-issue-vm/paws-issue-vm-20261017-runner-1.2.3-amd64.raw", "var/lib/paws-issue-vm-disks/01JVM00000000000000000000A-30-4.qcow2", *vm_files):
+        for name in ("var/lib/paws-runner-install/kept", "etc/paws-runner/config.json", "etc/paws-runner/vm-host", "opt/paws-runner/plugin-agents/claude/package.json", "etc/polkit-1/rules.d/50-paws-runner.rules", "var/lib/paws-agent/kept", "var/lib/paws-issue-vm/host/cloud-hypervisor", "var/lib/paws-issue-vm/paws-issue-vm-20261017-runner-1.2.3-amd64.raw", "var/lib/paws-issue-vm-disks/01JVM00000000000000000000A-30-4.qcow2", *vm_files):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_text("x")
         script = self.root / "postrm"

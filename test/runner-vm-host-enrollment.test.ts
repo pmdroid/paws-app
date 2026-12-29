@@ -165,24 +165,6 @@ test("an admin's vm_host token enrolls a VM host with its size and no agent bind
   expect((await runnerRows(db, runnerId)).bindings).toEqual([]);
 });
 
-test("an earlier personal token can still be used once within ten minutes", async () => {
-  const { db, adminId, control, principal, enroll } = await fixture();
-  const { token, expiresAt } = await control.createEnrollment(principal(adminId), {
-    name: "laptop",
-  });
-  expect(expiresAt).toBe(NOW + 600000);
-  const runnerId = await enroll(token, "laptop");
-  const { vmHost, bindings } = await runnerRows(db, runnerId);
-  await expect(enroll(token, "again")).rejects.toThrow();
-  expect(vmHost).toBeUndefined();
-  expect(bindings.map((binding) => binding.accountId)).toEqual(["account"]);
-  expect((await rows(db)).enrollments[0]).toMatchObject({
-    kind: "personal",
-    userId: adminId,
-    vmHostSettings: null,
-  });
-});
-
 test("a member asking for a vm_host token gets 403 and an audit row, and nothing is stored", async () => {
   const { db, memberId, mint } = await fixture();
   const response = await mint(memberId, { name: "rack-1", kind: "vm_host" });
@@ -208,20 +190,19 @@ test("an invalid vmHost size is refused with the parser's message", async () => 
   expect((await rows(db)).enrollments).toEqual([]);
 });
 
-test("personal enrollment is refused for admins and members, including the old default", async () => {
+test("an enrollment request without kind vm_host is refused for admins and members, and nothing is stored", async () => {
   const { db, adminId, memberId, mint } = await fixture();
-  for (const id of [adminId, memberId]) {
-    const response = await mint(id, { name: "laptop", kind: "personal" });
-    expect(response?.status).toBe(id === adminId ? 400 : 403);
-    expect(await response!.text()).toContain(
-      "a VM host for microVMs or a cloud provider for issue VMs",
-    );
-  }
-  expect((await mint(adminId, { name: "laptop" }))?.status).toBe(400);
-  for (const ownerUserId of ["", "unknown"]) {
-    expect((await mint(adminId, { name: "laptop", ownerUserId }))?.status).toBe(400);
-  }
-  expect((await rows(db)).enrollments).toEqual([]);
-
-  expect((await rows(db)).audits).toMatchObject([{ userId: memberId, subject: "personal" }]);
+  for (const id of [adminId, memberId])
+    for (const body of [
+      { name: "laptop" },
+      { name: "laptop", kind: "personal" },
+      { name: "laptop", kind: "vm_host", ownerUserId: id },
+    ]) {
+      const response = await mint(id, body);
+      expect(response?.status).toBe(400);
+      expect(await response!.json()).toEqual({
+        error: 'A runner enrollment needs "kind": "vm_host".',
+      });
+    }
+  expect(await rows(db)).toMatchObject({ enrollments: [], audits: [] });
 });

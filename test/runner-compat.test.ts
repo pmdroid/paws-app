@@ -22,13 +22,14 @@ function temporaryRoot() {
   return dir;
 }
 
-test("a compatible runner and Paws renew heartbeats and deliver a command with its sign-in", async () => {
+test("a compatible runner and Paws renew heartbeats, deliver a command with its sign-in and take the VM disks", async () => {
   const report = await checkRunnerCompatibility({
     pawsTree: tree,
     runnerTree: tree,
     root: temporaryRoot(),
   });
   expect(compatibilityFailures(report)).toEqual([]);
+  expect(report.issueVmBodies).toEqual([["running", "disks"]]);
 }, 60_000);
 
 test("every runner event type is sampled with every field its schema allows, and each sample is valid", () => {
@@ -76,24 +77,6 @@ test("a runner can send a heartbeat field Paws does not know", async () => {
   });
   expect(compatibilityFailures(report)).toEqual([]);
 }, 60_000);
-
-test("a runner reports its VM disks, and retries once without them when Paws refuses the field", async () => {
-  const accepted = await checkRunnerCompatibility({
-    pawsTree: tree,
-    runnerTree: tree,
-    root: temporaryRoot(),
-  });
-  expect(compatibilityFailures(accepted)).toEqual([]);
-  expect(accepted.issueVmBodies).toEqual([["running", "disks"]]);
-  const refused = await checkRunnerCompatibility({
-    pawsTree: tree,
-    runnerTree: tree,
-    root: temporaryRoot(),
-    refusedIssueVmField: "disks",
-  });
-  expect(compatibilityFailures(refused)).toEqual([]);
-  expect(refused.issueVmBodies).toEqual([["running", "disks"], ["running"]]);
-}, 120_000);
 
 test("a release from before runner tokens is left out, and a deployed Paws without them stops the check", async () => {
   const tokens = (...refs: string[]) => {
