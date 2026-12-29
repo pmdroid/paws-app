@@ -1,6 +1,6 @@
 import { send, readBody } from "../http-contract";
 import { JsonBodyError } from "../webhook-body";
-import { vmLimitContracts as routes } from "./http-contracts";
+import { vmLimitContracts as routes } from "./vm-limits";
 import {
   issueVmSettings,
   loadSettings,

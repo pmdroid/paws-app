@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { errorBody, route, type RouteContract } from "../http-contract";
-import { parseIssueVmSettings } from "../config";
+import { errorBody, route, type RouteContract } from "../../http-contract";
+import { parseIssueVmSettings } from "../../config";
 
 const limits = z.object({
   perMember: z.number(),

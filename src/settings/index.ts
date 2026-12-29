@@ -39,6 +39,7 @@ export {
   handleStorageUsageRequest,
 } from "./storage-usage";
 export type { StorageUsageSettingsOptions } from "./storage-usage";
+export { HTTP_CONTRACTS as VM_LIMIT_HTTP_CONTRACTS, vmLimitContracts } from "./vm-limits";
 export { ISSUE_VM_SETTINGS_PATH, handleIssueVmSettingsRequest } from "./issue-vm";
 export type { IssueVmSettingsOptions } from "./issue-vm";
 export { EXPERIMENTAL_SETTINGS_PATH, handleExperimentalSettingsRequest } from "./experimental";
@@ -48,4 +49,3 @@ export { VM_PROVIDERS_SETTINGS_PATH, handleVmProvidersSettingsRequest } from "./
 export type { VmPluginCatalogue } from "./vm-providers";
 export { METRICS_PATH, METRICS_STAGES_PATH, handleMetricsRequest } from "./metrics";
 export { createNetworkHost } from "./network";
-export { HTTP_CONTRACTS, vmLimitContracts } from "./http-contracts";
