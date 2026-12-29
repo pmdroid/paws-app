@@ -1,4 +1,5 @@
-import { z } from "zod";
+import { ContractResponseError, ContractBodyError, readBody, send } from "../../../http-contract";
+import { dashboardContracts as routes } from "../../http-contracts";
 import {
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
@@ -38,16 +39,6 @@ import { findingView, type FindingsOptions } from "./findings";
 import { FINDING_GROUPS_API_PATH, type FindingGroupsResponse } from "../finding-groups";
 
 const activeActions = new Set<string>();
-const actionSchema = z.discriminatedUnion("action", [
-  z.strictObject({ action: z.literal("run") }),
-  z.strictObject({ action: z.literal("file"), id: z.string().uuid() }),
-  z.strictObject({ action: z.literal("add"), id: z.string().uuid() }),
-  z.strictObject({
-    action: z.literal("dismiss"),
-    id: z.string().uuid(),
-    reason: z.string().trim().min(1).max(500),
-  }),
-]);
 type Snapshot = {
   rows: Map<number, ReviewFindingRecord>;
   items: Map<number, ReviewFindingItem[]>;
@@ -157,87 +148,81 @@ export async function handleFindingGroupsRequest(
       });
       data.lastRun = await lastFindingGroupRun(store, workspaceId);
     }
-    return Response.json(data, { headers: { "cache-control": "no-store" } });
+    return send(routes.groups, 200, data);
   }
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
-  if (!principal) return Response.json({ error: "Sign in to Paws." }, { status: 401 });
+  if (!principal) return send(routes.changeGroup, 401, { error: "Sign in to Paws." });
   if (!workspaceMemberUsable(member) || !isAdmin)
-    return Response.json({ error: "You cannot change finding groups." }, { status: 403 });
-  let body: unknown;
+    return send(routes.changeGroup, 403, { error: "You cannot change finding groups." });
+  let action;
   try {
-    body = await request.json();
+    const headers = new Headers(request.headers);
+    headers.set("content-type", "application/json");
+    action = await readBody(routes.changeGroup, new Request(request, { headers }), 16 * 1024);
   } catch (error) {
+    if (error instanceof ContractBodyError && error.issues.length)
+      return send(routes.changeGroup, 400, {
+        error: "Choose a group action and include a reason when dismissing.",
+      });
     journalCaught(error, "finding-groups.json", null);
-    return Response.json({ error: "Send JSON." }, { status: 400 });
+    return send(routes.changeGroup, 400, { error: "Send JSON." });
   }
-  const parsed = actionSchema.safeParse(body);
-  if (!parsed.success)
-    return Response.json(
-      { error: "Choose a group action and include a reason when dismissing." },
-      { status: 400 },
-    );
-  const action = parsed.data;
   const now = (options.now ?? Date.now)();
   if (action.action === "run") {
     if (!options.saveGroup)
-      return Response.json({ error: "Finding grouping is unavailable." }, { status: 503 });
+      return send(routes.changeGroup, 503, { error: "Finding grouping is unavailable." });
     if (!(await findingGroupingEnabled(store, principal.workspaceId)))
-      return Response.json(
-        { error: "Daily grouping is off. Turn it on at the top of the Findings page." },
-        { status: 409 },
-      );
+      return send(routes.changeGroup, 409, {
+        error: "Daily grouping is off. Turn it on at the top of the Findings page.",
+      });
     const day = new Date(now).toISOString().slice(0, 10);
     const last = await lastFindingGroupRun(store, principal.workspaceId);
     if (last && new Date(last.startedAt).toISOString().slice(0, 10) === day)
-      return Response.json(
-        { error: "Grouping already ran today. The next helper turn is available tomorrow UTC." },
-        { status: 409 },
-      );
+      return send(routes.changeGroup, 409, {
+        error: "Grouping already ran today. The next helper turn is available tomorrow UTC.",
+      });
     await enqueueJobOnce(store, {
       queue: "findings.group",
       jobKey: `findings.group.manual:${principal.workspaceId}:${day}`,
       payload: { workspaceId: principal.workspaceId },
       now,
     });
-    return Response.json({ queued: true }, { status: 202 });
+    return send(routes.changeGroup, 202, { queued: true });
   }
   const group = await getFindingGroup(store, principal.workspaceId, action.id);
-  if (!group) return Response.json({ error: "Group not found." }, { status: 404 });
+  if (!group) return send(routes.changeGroup, 404, { error: "Group not found." });
   const accessible = members(
     group,
     await store.run((q) => snapshotSteps(q, group.memberIds)),
     options.sessionIds,
   );
   if (!accessible)
-    return Response.json(
-      { error: "You cannot access every finding in this group." },
-      { status: 403 },
-    );
+    return send(routes.changeGroup, 403, {
+      error: "You cannot access every finding in this group.",
+    });
   const rows = group.action ? accessible.rows : accessible.rows.filter((f) => f.status === "open");
   const resume = group.action === "add" && action.action === "file";
   if (group.status !== "open" || (group.action && group.action !== action.action && !resume))
-    return Response.json(
-      { error: "This group has already been acted on. Refresh the page." },
-      { status: 409 },
-    );
+    return send(routes.changeGroup, 409, {
+      error: "This group has already been acted on. Refresh the page.",
+    });
   if (!rows.length)
-    return Response.json(
-      { error: "No open findings remain in this group. Refresh the page." },
-      { status: 409 },
-    );
+    return send(routes.changeGroup, 409, {
+      error: "No open findings remain in this group. Refresh the page.",
+    });
   const save = options.saveGroup;
   if (action.action === "file" && !save)
-    return Response.json({ error: "Follow-ups are unavailable." }, { status: 503 });
+    return send(routes.changeGroup, 503, { error: "Follow-ups are unavailable." });
   if (activeActions.has(group.id))
-    return Response.json({ error: "This group action is still running." }, { status: 409 });
+    return send(routes.changeGroup, 409, { error: "This group action is still running." });
   // Security: Preserve every source grant even when only the open members change status.
   const ids = group.memberIds;
   if (
     action.action === "dismiss" &&
     !(await claimFindingGroupAction(store, group.id, action.action, ids, group))
   )
-    return Response.json({ error: "The group changed. Refresh the page." }, { status: 409 });
+    return send(routes.changeGroup, 409, { error: "The group changed. Refresh the page." });
   activeActions.add(group.id);
   const by = member.name || member.email || principal.userId;
   let identifier: string | null = null;
@@ -312,15 +297,16 @@ export async function handleFindingGroupsRequest(
         now,
       });
     });
-    return Response.json({ ok: true, identifier });
+    return send(routes.changeGroup, 200, { ok: true, identifier });
   } catch (error) {
+    if (error instanceof ContractResponseError) throw error;
     journalCaught(error, "finding-groups.action", null);
     if (error instanceof Error && "findingConflict" in error) {
       if (action.action === "dismiss")
         await releaseFindingGroupAction(store, group.id, action.action);
-      return Response.json({ error: error.message }, { status: 409 });
+      return send(routes.changeGroup, 409, { error: error.message });
     }
-    return Response.json({ error: "Could not update this group in Paws." }, { status: 500 });
+    return send(routes.changeGroup, 500, { error: "Could not update this group in Paws." });
   } finally {
     activeActions.delete(group.id);
   }

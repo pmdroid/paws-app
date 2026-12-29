@@ -1,3 +1,5 @@
+import { ContractBodyError, readBody, send } from "../../../http-contract";
+import { dashboardContracts as routes } from "../../http-contracts";
 import {
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
@@ -18,7 +20,6 @@ import {
 } from "../../../db";
 import { journalCaught } from "../journal";
 import {
-  DISMISS_REASON_LIMIT,
   FINDING_SEVERITIES,
   FINDINGS_API_PATH,
   FINDINGS_LIMIT,
@@ -36,16 +37,13 @@ export type FindingsOptions = {
   now?: () => number;
 };
 
-const NO_STORE = { "cache-control": "no-store" };
-
 export async function handleFindingsRequest(
   request: Request,
   options: FindingsOptions,
 ): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname !== FINDINGS_API_PATH) return null;
-  if (request.method === "GET")
-    return Response.json(await list(options, url), { headers: NO_STORE });
+  if (request.method === "GET") return send(routes.findings, 200, await list(options, url));
   if (request.method === "POST") return change(request, options);
   return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
 }
@@ -107,32 +105,34 @@ function* visibleSteps(
 
 async function change(request: Request, options: FindingsOptions): Promise<Response> {
   const { principal } = options;
-  if (principal === undefined) return Response.json({ error: "Sign in to Paws." }, { status: 401 });
+  if (principal === undefined)
+    return send(routes.changeFinding, 401, { error: "Sign in to Paws." });
   const store = options.store;
   const member = await store.run((q) =>
     workspaceMemberSteps(q, principal.workspaceId, principal.userId),
   );
   if (!workspaceMemberUsable(member))
-    return Response.json({ error: "Your membership can't change findings." }, { status: 403 });
-  let body: unknown;
+    return send(routes.changeFinding, 403, { error: "Your membership can't change findings." });
+  let action: FindingAction;
   try {
-    body = await request.json();
+    const headers = new Headers(request.headers);
+    headers.set("content-type", "application/json");
+    action = await readBody(routes.changeFinding, new Request(request, { headers }), 16 * 1024);
   } catch (caughtError) {
+    if (caughtError instanceof ContractBodyError && caughtError.issues[0])
+      return send(routes.changeFinding, 400, { error: caughtError.issues[0].message });
     journalCaught(caughtError, "findings.change.json", null);
-    return Response.json({ error: "Send the change as JSON." }, { status: 400 });
+    return send(routes.changeFinding, 400, { error: "Send the change as JSON." });
   }
-  const action = parseAction(body);
-  if (typeof action === "string") return Response.json({ error: action }, { status: 400 });
   const shown = await store.run(function* (q) {
     const row = yield* getReviewFindingSteps(q, action.id);
     return yield* visibleSteps(q, options, row === null ? [] : [row]);
   });
-  if (shown.length === 0) return Response.json({ error: "Finding not found." }, { status: 404 });
+  if (shown.length === 0) return send(routes.changeFinding, 404, { error: "Finding not found." });
   if (await findingHasGroupAction(store, principal.workspaceId, action.id))
-    return Response.json(
-      { error: "This finding has a group action in progress. Finish that action first." },
-      { status: 409 },
-    );
+    return send(routes.changeFinding, 409, {
+      error: "This finding has a group action in progress. Finish that action first.",
+    });
   const now = (options.now ?? Date.now)();
   const by = member.name || member.email || principal.userId;
   const changed = await store.run((q) =>
@@ -144,15 +144,12 @@ async function change(request: Request, options: FindingsOptions): Promise<Respo
     ),
   );
   if (changed === null)
-    return Response.json(
-      {
-        error:
-          action.action === "dismiss"
-            ? "Only an open finding can be dismissed. Refresh the page."
-            : "Only a dismissed finding can be reopened. Refresh the page.",
-      },
-      { status: 409 },
-    );
+    return send(routes.changeFinding, 409, {
+      error:
+        action.action === "dismiss"
+          ? "Only an open finding can be dismissed. Refresh the page."
+          : "Only a dismissed finding can be reopened. Refresh the page.",
+    });
   await removeFindingFromOpenGroups(store, principal.workspaceId, action.id);
   await store.run((q) =>
     auditWorkspaceAccessSteps(q, {
@@ -163,20 +160,7 @@ async function change(request: Request, options: FindingsOptions): Promise<Respo
       now,
     }),
   );
-  return Response.json({ finding: findingView(changed, shown[0]!.items) }, { headers: NO_STORE });
-}
-
-function parseAction(body: unknown): FindingAction | string {
-  if (typeof body !== "object" || body === null) return "Send a finding and an action.";
-  const { id, action, reason } = body as Record<string, unknown>;
-  if (typeof id !== "number" || !Number.isSafeInteger(id)) return "Send the finding's id.";
-  if (action === "reopen") return { id, action };
-  if (action !== "dismiss") return "The action is dismiss or reopen.";
-  const text = typeof reason === "string" ? reason.trim() : "";
-  if (text === "") return "Say why the finding is dismissed.";
-  if (text.length > DISMISS_REASON_LIMIT)
-    return `Keep the reason under ${DISMISS_REASON_LIMIT} characters.`;
-  return { id, action, reason: text };
+  return send(routes.changeFinding, 200, { finding: findingView(changed, shown[0]!.items) });
 }
 
 export function findingView(
