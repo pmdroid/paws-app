@@ -45,7 +45,7 @@ export default [
         ...payer,
         payer: "workspace",
         keys: [
-          providerKey("anthropic", "ready", ["Claude", "OpenCode"]),
+          providerKey("anthropic", "used-up", ["Claude", "OpenCode"]),
           providerKey("openai", "refused", ["Codex", "OpenCode"]),
           providerKey("openrouter", "off", ["Claude", "Codex", "OpenCode"]),
         ],

@@ -416,6 +416,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         state: "auth_required",
         startedAt: input.startedAt,
         usedUp: input.usedUp,
+        model: input.model,
       });
     else if (kind === "quota")
       observations.push({ ...base, state: "exhausted", resetsAt: quota!.resetsAt });

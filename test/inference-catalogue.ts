@@ -82,19 +82,21 @@ type Model = {
   tools?: boolean;
   listed?: boolean;
   protocols?: ("anthropic-messages" | "openai-responses" | "openai-chat")[];
+  price?: number;
 };
 
 export const inferenceModels =
   (provider: string, ...models: Model[]) =>
   (q: Q) =>
     q.orm.insert(q.t.inferenceModel).values(
-      models.map(({ model, tools = true, listed = true, protocols }) => ({
+      models.map(({ model, tools = true, listed = true, protocols, price }) => ({
         provider,
         model,
         label: model,
         tools,
         listed,
         protocols: protocols ?? ["anthropic-messages", "openai-responses", "openai-chat"],
+        ...(price === undefined ? {} : { inputMicros: price, outputMicros: price }),
         fetchedAt: 0,
       })),
     );

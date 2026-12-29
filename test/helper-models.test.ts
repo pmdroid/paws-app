@@ -5,7 +5,12 @@ import { createProvider as anthropic } from "../packages/plugin-anthropic/src/pl
 import { createProvider as openai } from "../packages/plugin-openai/src/plugin";
 import { createProvider as openrouter } from "../packages/plugin-openrouter/src/plugin";
 import { createAccountManagement, recheckWorkspaceKeys } from "../src/account-management";
-import { readSecretSteps, setWorkspacePluginSwitchSteps } from "../src/db";
+import {
+  readSecretSteps,
+  recordWorkspaceKeyFailureSteps,
+  setWorkspacePluginSwitchSteps,
+  workspaceProviderKeySteps,
+} from "../src/db";
 import { postgresDb } from "../src/db/db";
 import { callHelper, manageHelpers } from "../src/helper-models";
 import { setJournalSink } from "../src/journal";
@@ -110,10 +115,22 @@ async function setup() {
   const keyState = async (provider: string) =>
     (await account("GET", "payer")).keys.find((row: { name: string }) => row.name === provider)
       .state;
-  const recheck = async () => {
-    clock += 11 * 60_000;
-    await recheckWorkspaceKeys({ ...host, inferenceProviders, now });
+  const recheck = async (send?: typeof fetch, afterMinutes = 11) => {
+    clock += afterMinutes * 60_000;
+    await recheckWorkspaceKeys({
+      ...{ ...host, inferenceProviders, now },
+      ...(send ? { fetch: send } : {}),
+    });
   };
+  const runOut = (provider: string, model: string | null, usedUp = true) =>
+    store.transaction(function* (q) {
+      const { accountIds } = yield* workspaceProviderKeySteps(q, workspaceId, provider);
+      for (const accountId of accountIds)
+        yield* recordWorkspaceKeyFailureSteps(q, {
+          ...{ accountId, usedUp, model },
+          ...{ startedAt: now() + 1, now: now() },
+        });
+    });
   const turn = (id: string, enabled: boolean, expectedRevision: number) =>
     store.transaction((q) =>
       setWorkspacePluginSwitchSteps(
@@ -125,7 +142,7 @@ async function setup() {
     );
   return {
     ...{ db, store, host, admin, account, saveKey, request, helpers, change, input, keyState },
-    ...{ recheck, turn, close },
+    ...{ recheck, runOut, turn, close, checks: checked.checks },
   };
 }
 
@@ -306,6 +323,98 @@ test("a key that the provider refuses shows on both pages until its check passes
     await f.recheck();
     expect(await f.helpers()).toMatchObject({ status: "ready" });
     expect(await f.keyState("anthropic")).toBe("ready");
+  } finally {
+    await f.close();
+  }
+});
+
+/* Why: The answers of the three services to a key without credit, and what another says about one model. */
+const NO_CREDIT = {
+  anthropic: [400, "Your credit balance is too low to access the Anthropic API."],
+  openai: [429, "You exceeded your current quota, please check your plan and billing details."],
+  openrouter: [402, "This request requires more credits, or fewer max_tokens."],
+} as const;
+
+for (const provider of ["anthropic", "openai", "openrouter"] as const)
+  test(`added credit at ${provider} is noticed by asking a paid model, and refused asks change nothing`, async () => {
+    const f = await setup();
+    try {
+      await f.saveKey(provider);
+      const seen = f.checks.length;
+      await f.store.run((q) =>
+        q.exec(
+          inferenceModels(
+            provider,
+            { model: "free", price: 0 },
+            { model: "cheap", price: 1 },
+            { model: "worked", price: 9 },
+            { model: "gone", price: 1, listed: false },
+          )(q),
+        ),
+      );
+      let funded = false;
+      const { sent, fetch } = vendor(({ url }) => {
+        const [status, message] = NO_CREDIT[provider];
+        return funded
+          ? Response.json(REPLIES[/\/v1\/.*$/.exec(url)![0]])
+          : Response.json({ error: { message } }, { status });
+      });
+      await f.runOut(provider, "worked");
+      expect(await f.keyState(provider)).toBe("used-up");
+      await f.recheck(fetch, 9);
+      expect(sent).toEqual([]);
+      await f.recheck(fetch, 1);
+      await f.recheck(fetch, 1);
+      expect(sent.splice(0).map(({ body }) => body.model)).toEqual(["worked"]);
+      expect(await f.keyState(provider)).toBe("used-up");
+      funded = true;
+      await f.recheck(fetch);
+      expect(sent.splice(0).map(({ body }) => body.model)).toEqual(["worked"]);
+      expect(await f.keyState(provider)).toBe("ready");
+      await f.recheck(fetch);
+      expect(sent).toEqual([]);
+      // Why: The provider's own check accepts a key without credit, so it must not answer here.
+      expect(f.checks).toHaveLength(seen);
+    } finally {
+      await f.close();
+    }
+  });
+
+test("the credit check goes on to the next model only when the answer is about the model", async () => {
+  const f = await setup();
+  try {
+    await f.saveKey("west");
+    const asked = async (answer: (model: string) => Response) => {
+      const { sent, fetch } = vendor(({ body }) => answer(body.model));
+      await f.recheck(fetch);
+      return sent.map(({ body }) => body.model);
+    };
+    // Why: A refusal that turns out to be missing credit must not pass the plain check either.
+    await f.runOut("west", null, false);
+    await f.runOut("west", null);
+    expect(await asked(() => refusal(500))).toEqual([]);
+    expect(await f.keyState("west")).toBe("used-up");
+    await f.store.run((q) =>
+      q.exec(
+        inferenceModels(
+          "west",
+          { model: "unpriced" },
+          { model: "dear", price: 9 },
+          { model: "cheap", price: 1 },
+        )(q),
+      ),
+    );
+    for (const status of [401, 429, 500]) {
+      expect(await asked(() => refusal(status))).toEqual(["cheap"]);
+      expect(await f.keyState("west")).toBe("used-up");
+    }
+    expect(await asked(() => refusal(404))).toEqual(["cheap", "dear", "unpriced"]);
+    expect(await f.keyState("west")).toBe("used-up");
+    const answered = await asked((model) =>
+      model === "cheap" ? refusal(404) : Response.json(REPLIES["/v1/chat/completions"]),
+    );
+    expect(answered).toEqual(["cheap", "dear"]);
+    expect(await f.keyState("west")).toBe("ready");
   } finally {
     await f.close();
   }
