@@ -1,5 +1,5 @@
 import { send, readBody, type RouteContract } from "../http-contract";
-import { resourceContracts as routes } from "./http-contracts";
+import { resourceContracts as routes } from "./resources";
 import { loadSettings, writeMemberVmProviderOff, savedVmProviderKeys } from "../config";
 import { refreshStoredSecrets } from "../credentials";
 import {

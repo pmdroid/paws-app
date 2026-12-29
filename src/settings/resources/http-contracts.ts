@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { parseTimeLimitSettings, parseItemLimitSettings } from "../config";
-import { errorBody, route, type RouteContract } from "../http-contract";
-import { RequiredAccountsChange } from "../db";
+import { parseTimeLimitSettings, parseItemLimitSettings } from "../../config";
+import { errorBody, route, type RouteContract } from "../../http-contract";
+import { RequiredAccountsChange } from "../../db";
 
-import { networkSchema } from "../network";
+import { networkSchema } from "../../network";
 
 const text = z.string(),
   n = z.number(),

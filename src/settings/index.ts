@@ -27,6 +27,7 @@ export { HOOK_SETTINGS_PATH, handleHookSettingsRequest } from "./hooks";
 export type { HookSettingsOptions } from "./hooks";
 export { FINDING_SETTINGS_PATH, handleFindingSettingsRequest } from "./findings";
 export type { FindingSettingsOptions } from "./findings";
+export { HTTP_CONTRACTS as RESOURCE_HTTP_CONTRACTS, resourceContracts } from "./resources";
 export { TIME_LIMIT_SETTINGS_PATH, handleTimeLimitSettingsRequest } from "./time-limits";
 export { ITEM_LIMIT_SETTINGS_PATH, handleItemLimitSettingsRequest } from "./item-limits";
 export type { ItemLimitSettingsOptions } from "./item-limits";
@@ -48,4 +49,3 @@ export { VM_PROVIDERS_SETTINGS_PATH, handleVmProvidersSettingsRequest } from "./
 export type { VmPluginCatalogue } from "./vm-providers";
 export { METRICS_PATH, METRICS_STAGES_PATH, handleMetricsRequest } from "./metrics";
 export { createNetworkHost } from "./network";
-export { HTTP_CONTRACTS, resourceContracts } from "./http-contracts";

@@ -1,5 +1,5 @@
 import { send, readBody } from "../http-contract";
-import { resourceContracts as routes } from "./http-contracts";
+import { resourceContracts as routes } from "./resources";
 import {
   ownAgent,
   readRequiredAccountsSteps,

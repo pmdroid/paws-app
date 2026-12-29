@@ -1,5 +1,5 @@
 import { send, readBody, ContractBodyError } from "../http-contract";
-import { resourceContracts as routes } from "./http-contracts";
+import { resourceContracts as routes } from "./resources";
 import { closeoutLogRetentionDays, saveCloseoutLogRetentionDays, type Db } from "../db";
 import { journalCaught } from "../journal";
 import {
