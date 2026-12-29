@@ -54,8 +54,6 @@ const TokenHealth = z.object({
 });
 const PLUGIN_ACTIONS = new Set(["credential", "device", "enabled", "token"]);
 type PluginSignIns = { signIn?: "device" | "token" };
-const PastedAddress = z.strictObject({ address: z.string().trim().min(1).max(4096) });
-const PastedToken = z.strictObject({ token: z.string().trim().min(1).max(512) });
 const STATUS: Record<string, number> = {
   "not-your-account": 403,
   "not-your-runner": 403,
@@ -110,8 +108,11 @@ export function createAccountManagement(
     const match = CENTRAL.exec(path);
     if (!options.store || (!match && !key)) return null;
     const method = request.method;
-    const pattern =
-      match?.[1] && !payer ? path.replace(/agent-accounts\/[^/]+/, "agent-accounts/:id") : path;
+    const pattern = key
+      ? path.slice(0, path.lastIndexOf("/")) + "/:provider"
+      : match?.[1] && !payer
+        ? path.replace(/agent-accounts\/[^/]+/, "agent-accounts/:id")
+        : path;
     const contract = HTTP_CONTRACTS.find(
       (entry) => entry.method === method && entry.path === pattern,
     );
@@ -203,7 +204,8 @@ export function createAccountManagement(
       const refusal = async (signIn: RunnerAgentSignIn) => {
         const account = await store.run((q) => getAgentAccountSteps(q, workspaceId, accountId!));
         const refused = runnerAgentSignInRefusal(resolve(account.agent), signIn);
-        return refused ? json({ error: refused }, 400) : null;
+        if (!refused) return null;
+        return contract ? send(contract, 400, { error: refused }) : json({ error: refused }, 400);
       };
       if (!accountId && method === "GET") {
         const accounts = await store.run((q) =>
@@ -298,32 +300,35 @@ export function createAccountManagement(
         });
       }
       if (action === "device" && (method === "POST" || method === "GET")) {
-        if (!options.agentAuth) return json({ error: "Device sign-in is unavailable." }, 503);
+        if (!options.agentAuth) {
+          const body = { error: "Device sign-in is unavailable." };
+          return method === "GET" ? send(contracts.poll, 503, body) : json(body, 503);
+        }
         const refused = await refusal("central");
         if (refused) return refused;
-        return json(await options.agentAuth.device(workspaceId, accountId!, method === "POST"));
+        const result = await options.agentAuth.device(workspaceId, accountId!, method === "POST");
+        return method === "GET" ? send(contracts.poll, 200, result) : json(result);
       }
       if (method === "GET") return json({ error: "Unsupported agent account request." }, 405);
       if (action === "browser-sign-in" && (method === "POST" || method === "PUT")) {
         const { browserStart, browserFinish } = options.agentAuth ?? {};
-        if (!browserStart || !browserFinish)
-          return json({ error: "This sign-in is unavailable." }, 503);
+        if (!browserStart || !browserFinish) {
+          const body = { error: "This sign-in is unavailable." };
+          return method === "PUT" ? send(contracts.finish, 503, body) : json(body, 503);
+        }
         const { agent } = await store.run((q) => getAgentAccountSteps(q, workspaceId, accountId!));
-        const refused = json(
-          {
-            error: "A workspace admin must accept this sign-in's notice first.",
-            notice: browserSignIns(providers).get(agent)?.notice,
-          },
-          409,
-        );
+        const refused = {
+          error: "A workspace admin must accept this sign-in's notice first.",
+          notice: browserSignIns(providers).get(agent)?.notice,
+        };
         if (method === "POST") {
           const started = await browserStart(workspaceId, accountId!);
-          return started ? json(started) : refused;
+          return started ? json(started) : json(refused, 409);
         }
-        const { address } = PastedAddress.parse(await request.json());
+        const { address } = await readBody(contracts.finish, request, 24 * 1024);
         return (await browserFinish(workspaceId, accountId!, address))
-          ? json({ ok: true })
-          : refused;
+          ? send(contracts.finish, 200, { ok: true })
+          : send(contracts.finish, 409, refused);
       }
       if (!accountId && method === "POST") {
         const input = await readBody(contracts.create, request, 24 * 1024);
@@ -385,7 +390,7 @@ export function createAccountManagement(
         const failed = await options.agentAuth.signOut(workspaceId, accountId, !action);
         if (failed) journalCaught(failed, "account-management.revoke", null);
         const body = failed ? { ok: true, revoked: false } : { ok: true };
-        return action ? json(body) : send(contracts.remove, 200, body);
+        return send(action ? contracts.signOut : contracts.remove, 200, body);
       }
       if (accountId && !action && method === "DELETE") {
         await store.transaction((q) =>
@@ -399,42 +404,41 @@ export function createAccountManagement(
         const { label, signIns } = provider;
         const signIn = signIns.find(({ kind }) => kind !== "browser");
         if (!signIn)
-          return json(
-            { error: `${label} has no plan login here. Install its provider first.` },
-            400,
-          );
-        return json(
-          {
-            error:
-              signIn.kind === "token"
-                ? `${label} signs in with a pasted token. ${signIn.description}`
-                : `${label} signs in in the browser. Choose Sign in in Settings › Agent accounts and enter the code shown there.`,
-          },
-          400,
-        );
+          return send(contracts.signIn, 400, {
+            error: `${label} has no plan login here. Install its provider first.`,
+          });
+        return send(contracts.signIn, 400, {
+          error:
+            signIn.kind === "token"
+              ? `${label} signs in with a pasted token. ${signIn.description}`
+              : `${label} signs in in the browser. Choose Sign in in Settings › Agent accounts and enter the code shown there.`,
+        });
       }
       if (action === "token" && method === "PUT") {
         const { secretsDir } = options;
-        if (!secretsDir) return json({ error: "Token sign-in is unavailable." }, 503);
+        if (!secretsDir)
+          return send(contracts.token, 503, { error: "Token sign-in is unavailable." });
         const refused = await refusal("oauth_token");
         if (refused) return refused;
         const createdAt = now();
         const account = await store.run((q) => getAgentAccountSteps(q, workspaceId, accountId!));
         const provider = resolve(account.agent);
         const signIn = provider.signIns.find(({ kind }) => kind === "token");
-        if (signIn?.kind !== "token") return json({ error: "Token sign-in is unavailable." }, 503);
-        const { token } = PastedToken.parse(await request.json());
+        if (signIn?.kind !== "token")
+          return send(contracts.token, 503, { error: "Token sign-in is unavailable." });
+        const { token } = await readBody(contracts.token, request, 24 * 1024);
         const accepted = await signIn.check(token).catch((error: unknown) => {
           journalCaught(error, "account-management.token", null);
           return undefined;
         });
         if (accepted === undefined)
-          return json(
-            { error: `${provider.label} could not be reached to check the token. Try again.` },
-            503,
-          );
+          return send(contracts.token, 503, {
+            error: `${provider.label} could not be reached to check the token. Try again.`,
+          });
         if (!accepted)
-          return json({ error: `This token was not accepted by ${provider.label}.` }, 400);
+          return send(contracts.token, 400, {
+            error: `This token was not accepted by ${provider.label}.`,
+          });
         const blob = JSON.stringify(accepted.files);
         await store.transaction(function* (q) {
           const previous = yield* agentCredentialCiphertextSteps(q, accountId!);
@@ -451,13 +455,13 @@ export function createAccountManagement(
           if (written !== "written") throw new Error("Agent credential write conflicted");
           yield* bindToOwnerRunnersSteps(q, accountId!, createdAt);
         });
-        return json({ ok: true });
+        return send(contracts.token, 200, { ok: true });
       }
       if (action === "credential" && method === "DELETE") {
         await store.transaction((q) =>
           signOutAgentAccountSteps(q, { workspaceId, accountId: accountId!, now: now() }),
         );
-        return json({ ok: true });
+        return send(contracts.signOut, 200, { ok: true });
       }
       return json({ error: "Unsupported agent account request." }, 405);
     } catch (error) {

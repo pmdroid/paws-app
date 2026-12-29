@@ -5,9 +5,25 @@ import type { ProviderKey } from "../src/dashboard/src/client/provider-keys";
 
 type Routes = typeof accountContracts;
 type Matches<Expected, Actual extends Expected> = Actual;
-type Body<K extends Exclude<keyof Routes, "create">> = z.infer<Routes[K]["responses"][200]>;
+type Body<K extends Exclude<keyof Routes, "create" | "signIn">> = z.infer<
+  Routes[K]["responses"][200]
+>;
 type Payer = { payer: "member" | "workspace" };
 type List = Pick<AccountsView, "accounts" | "providers" | "admin" | "offAgents" | "canManage">;
+type DeviceStatus = { state: "pending" | "signed-in" | "denied" | "expired" };
+export type SignInResponses = [
+  Matches<{ error: string }, z.infer<Routes["signIn"]["responses"][400]>>,
+  Matches<DeviceStatus, Body<"poll">>,
+  Matches<{ ok: true; revoked?: false }, Body<"signOut">>,
+  Matches<
+    { ok: true },
+    Body<"token" | "finish" | "save" | "removeKey" | "saveWorkspace" | "removeWorkspace">
+  >,
+  Matches<
+    { error: string; notice?: { text: string; url: string } },
+    z.infer<Routes["finish"]["responses"][409]>
+  >,
+];
 export type AccountResponses = [
   Matches<List, Body<"list">>,
   Matches<{ id: string; agent: string }, z.infer<Routes["create"]["responses"][201]>>,
