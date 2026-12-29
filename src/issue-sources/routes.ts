@@ -1,3 +1,5 @@
+import { send } from "../http-contract";
+import { sourceContracts } from "./http-contracts";
 import { dashboardPath } from "../dashboard-links";
 import type { IssueSources } from "./sources";
 
@@ -11,13 +13,6 @@ export type IssueSourceRoutesOptions = {
   origin: string;
   audit?: (action: string, subject: string) => Promise<void>;
 };
-
-function json(body: unknown, status = 200): Response {
-  return Response.json(body, {
-    status,
-    headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
-  });
-}
 
 function openPage(path: string): Response {
   return new Response(null, {
@@ -41,16 +36,20 @@ export async function handleIssueSourceRequest(
   const { sources, workspaceId, userId } = options;
   const [source, action, ...rest] = path.slice(ISSUE_SOURCES_PATH.length + 1).split("/");
   const callback = source && action === "callback" && !rest.length ? source : null;
-  if (path !== ISSUE_SOURCES_PATH && callback === null) return json({ error: "Not found" }, 404);
-  if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+  if (path !== ISSUE_SOURCES_PATH && callback === null)
+    return send(sourceContracts.list, 404, { error: "Not found" });
+  if (request.method !== "GET")
+    return send(sourceContracts.list, 405, { error: "Method not allowed" });
   const params = url.searchParams;
   if (callback && userId && params.get("state")?.startsWith("link.")) {
     const callbackUrl = options.origin + issueSourceCallbackPath(callback);
     await sources.identity(workspaceId, userId, callback, callbackUrl, params);
     return openPage("/settings/connections");
   }
-  if (options.memberOnly) return json({ error: "Only workspace admins can connect sources." }, 403);
-  if (callback === null) return json({ sources: await sources.list(workspaceId) });
+  if (options.memberOnly)
+    return send(sourceContracts.list, 403, { error: "Only workspace admins can connect sources." });
+  if (callback === null)
+    return send(sourceContracts.list, 200, { sources: await sources.list(workspaceId) });
   const outcome = await sources.callback(callback, {
     query: Object.fromEntries(params),
     callbackUrl: options.origin + issueSourceCallbackPath(callback),

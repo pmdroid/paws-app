@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { costContracts as routes } from "./http-contracts";
 import {
   costBudgetMonths,
   costBudgetSteps,
@@ -11,7 +11,7 @@ import {
 } from "../db";
 import { issueVmSpendSteps } from "../issue-vm";
 import { localRequest, sameToken } from "../settings";
-import { readBoundedJson } from "../webhook-body";
+import { readBody, send } from "../http-contract";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { readCosts } from "./service";
 
@@ -92,15 +92,6 @@ export async function checkCostBudgets(db: Db, now = Date.now()) {
   return raised;
 }
 
-const budgetInput = z.object({
-  monthlyUsd: z
-    .number()
-    .positive()
-    .max(10_000_000)
-    .refine((value) => Math.round(value * 100) / 100 === value)
-    .nullable(),
-});
-
 export async function handleCostBudgetRequest(
   request: Request,
   store: Db,
@@ -109,23 +100,24 @@ export async function handleCostBudgetRequest(
   trustedOrigin?: string,
   now = Date.now(),
 ) {
+  const op = request.method === "GET" ? routes.budget : routes.save;
   if (principal ? !isWorkspaceAdmin(principal.role) : !localRequest(request, trustedOrigin))
-    return Response.json({ error: "Workspace administration is required." }, { status: 403 });
+    return send(op, 403, { error: "Workspace administration is required." });
   const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-  if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
+  if (!workspaceId) return send(op, 404, { error: "Set up a workspace first." });
   if (request.method === "GET") {
     const micros = await store.run((q) => costBudgetSteps(q, workspaceId));
-    return Response.json({ monthlyUsd: micros === null ? null : micros / MICROS });
+    return send(op, 200, { monthlyUsd: micros === null ? null : micros / MICROS });
   }
   if (request.method !== "PUT") return new Response(null, { status: 405 });
   if (
     !localRequest(request, trustedOrigin) ||
     !sameToken(request.headers.get("x-paws-csrf"), csrfToken)
   )
-    return Response.json({ error: "Request origin or CSRF token is invalid." }, { status: 403 });
-  const parsed = budgetInput.safeParse(await readBoundedJson(request, 1024).catch(() => null));
-  if (!parsed.success) return Response.json({ error: "Invalid monthlyUsd." }, { status: 400 });
-  const { monthlyUsd } = parsed.data;
+    return send(op, 403, { error: "Request origin or CSRF token is invalid." });
+  const parsed = await readBody(routes.save, request, 1024).catch(() => null);
+  if (!parsed) return send(op, 400, { error: "Invalid monthlyUsd." });
+  const { monthlyUsd } = parsed;
   const monthlyMicros = monthlyUsd === null ? null : Math.round(monthlyUsd * 100) * 10_000;
   await store.run((q) =>
     saveCostBudgetSteps(q, {
@@ -138,5 +130,5 @@ export async function handleCostBudgetRequest(
   // Why: The alert would otherwise show the old budget until the next hourly check.
   if (monthlyMicros !== null)
     await checkCostBudget(store, { workspaceId, monthlyMicros, updatedAt: now }, now);
-  return Response.json({ monthlyUsd });
+  return send(op, 200, { monthlyUsd });
 }
