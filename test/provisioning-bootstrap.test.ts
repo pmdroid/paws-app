@@ -1262,7 +1262,9 @@ test("sealing an image removes staged secrets and the tailnet identity, and refu
         [
           "/bin/sh",
           "-c",
-          sent.at(-1)!.replace(/\/var\/lib\/|\/etc\/paws-runner\/agents/g, (path) => root + path),
+          sent
+            .at(-1)!
+            .replace(/\/(?:var\/lib|var\/log|(?:etc|run)\/paws-runner)\//g, (path) => root + path),
         ],
         { env: { PATH: `${bin}:/usr/bin:/bin` } },
       ).exitCode;
