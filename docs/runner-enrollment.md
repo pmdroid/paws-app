@@ -169,10 +169,10 @@ An agent can read the key it runs with. Create a separate key for Paws and set a
 1. As a workspace admin, open **Runners**. Verify that the Linux machine has a usable `/dev/kvm` device. Paws displays **KVM: not known** because the runner does not report KVM availability.
 2. Select **Add a machine**, enter a name and the size of each microVM, then select **Create command**.
 3. Copy the command and run it on the VM. It installs the runner, writes `/etc/paws-runner/config.json` for this Paws, stores a single-use enrollment token in a root-owned mode 0600 file, enrolls, and starts `paws-runner.service`. When `/etc/paws-runner/config.json` already exists, the command sets only its `controlPlaneUrl` and, with `PAWS_RUNNER_CA_PATH`, `serverCa`, and keeps every other key, such as `allowedRepositories` and `concurrency`.
-4. Make the machine a VM host, with the size of the disk pool for its issue VMs in GB. This builds the base disk, which takes a while, and restarts the runner ([set up a VM host](../deploy/issue-vm/README.md#set-up-a-vm-host)):
+4. Make the machine a VM host. This builds the base disk, which takes a while, and restarts the runner ([set up a VM host](../deploy/issue-vm/README.md#set-up-a-vm-host)):
 
    ```sh
-   sudo /opt/paws-runner/bin/paws-runner runner vm-host init --build --disk-gb 400
+   sudo /opt/paws-runner/bin/paws-runner runner vm-host init --build
    ```
 
 The command downloads the installer from `https://get.paws.boo`, which installs the newest `paws-runner` from the Paws apt repository without Docker access for agent jobs. Nothing comes from GitHub. The host needs `curl` and `apt-get`. It gets no coding agents. Each issue VM installs them [while Paws makes it](create-vm.md#issue-vms), so a VM must reach `https://registry.npmjs.org`, unless its snapshot already has them. To install the same package by hand:

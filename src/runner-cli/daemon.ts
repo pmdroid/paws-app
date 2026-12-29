@@ -3,11 +3,12 @@ import { existsSync, lstatSync, mkdirSync, renameSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  fileIssueVmDiskHelper,
   isIdentityRejected,
+  ISSUE_VM_DISK_DIR,
   issueVmDisks,
   reconcileIssueVms,
   runningIssueVmIds,
-  systemdIssueVmDiskHelper,
   systemdIssueVmUnits,
   type IssueVmDisks,
   type IssueVmHostView,
@@ -32,7 +33,6 @@ import { createRunnerStorageCleaner } from "../storage-cleanup";
 import { createRunnerStorageReporter } from "../storage-usage";
 
 export const VM_HOST_MARKER = "/etc/paws-runner/vm-host";
-const ISSUE_VM_DISK_UNIT = "/usr/lib/systemd/system/paws-issue-vm-disk@.service";
 const ISSUE_VM_EVERY_MS = 30_000;
 const ISSUE_VM_ENROLL_DIR = "/var/lib/paws-runner/issue-vm-enroll";
 
@@ -85,12 +85,12 @@ export function issueVmReconciler(
   };
 }
 
-/* Invariant: Only `vm-host init` writes the marker. The package puts the VM units on every
- * machine, so a unit file would make each issue VM manage VMs of its own.
+/* Invariant: Only `vm-host init` writes the marker and makes the disk folder. The package puts
+ * the VM units on every machine, so a unit file would make each issue VM manage VMs of its own.
  */
 export function issueVmHostRole(exists: (path: string) => boolean = existsSync) {
   const vmHost = exists(VM_HOST_MARKER);
-  return { vmHost, disks: vmHost && exists(ISSUE_VM_DISK_UNIT) };
+  return { vmHost, disks: vmHost && exists(ISSUE_VM_DISK_DIR) };
 }
 
 export async function runPairedDaemon(
@@ -192,7 +192,7 @@ export async function runPairedDaemon(
       role.vmHost ? systemdIssueVmUnits() : null,
       Date.now,
       ISSUE_VM_ENROLL_DIR,
-      role.disks ? issueVmDisks(systemdIssueVmDiskHelper()) : null,
+      role.disks ? issueVmDisks(fileIssueVmDiskHelper()) : null,
     );
     let sweepAt = 0;
     while (!signal.aborted) {

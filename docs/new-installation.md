@@ -17,13 +17,13 @@ Paws deletes only the VMs in its own database. A VM that is left when the earlie
 
 The new Paws can't share these with an earlier one:
 
-| Shared by both        | What goes wrong                                                          | For the new Paws                                                                                       |
-| --------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| GitHub App            | It sends webhooks to one address, and both would act as the same bot.    | Create a new App. Or change the webhook and callback addresses of the old one after the steps above.   |
-| Linear app            | It sends webhooks to one address, and both would start the same issues.  | Create a new app. Or change the addresses of the old one after the steps above.                        |
-| Hetzner project       | Paws expects a project that no other Paws uses.                          | Use a new project.                                                                                     |
-| VM host               | A machine belongs to one Paws, which stops the VMs that it doesn't know. | Use a computer that never had a runner. Setting up the disks stops when it finds an earlier disk pool. |
-| `PAWS_HOME`, database | The new Paws would open the old data.                                    | Use a new folder or an empty database.                                                                 |
+| Shared by both        | What goes wrong                                                          | For the new Paws                                                                                                               |
+| --------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| GitHub App            | It sends webhooks to one address, and both would act as the same bot.    | Create a new App. Or change the webhook and callback addresses of the old one after the steps above.                           |
+| Linear app            | It sends webhooks to one address, and both would start the same issues.  | Create a new app. Or change the addresses of the old one after the steps above.                                                |
+| Hetzner project       | Paws expects a project that no other Paws uses.                          | Use a new project.                                                                                                             |
+| VM host               | A machine belongs to one Paws, which stops the VMs that it doesn't know. | Use a computer that never had a runner, or delete its issue VMs and disks first ([disks](../deploy/issue-vm/README.md#disks)). |
+| `PAWS_HOME`, database | The new Paws would open the old data.                                    | Use a new folder or an empty database.                                                                                         |
 
 VM names never clash, because each contains an ID of its own.
 
