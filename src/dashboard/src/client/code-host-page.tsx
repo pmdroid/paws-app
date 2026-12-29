@@ -14,14 +14,17 @@ export function CodeHostRepositories({ id }: { id: string }) {
   const place = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (running?.guide.id !== id) return;
+    const { guide, localOwner } = running;
     const root = place.current!;
-    initializeCodeHostRepositories(
-      root,
-      readCsrfToken(document),
-      running.guide,
-      running.localOwner,
-    );
-    return () => root.replaceChildren();
+    let left = false;
+    // Invariant: This part draws its own markup at once, which React refuses while it runs an effect.
+    queueMicrotask(() => {
+      if (!left) initializeCodeHostRepositories(root, readCsrfToken(document), guide, localOwner);
+    });
+    return () => {
+      left = true;
+      root.replaceChildren();
+    };
   }, [id]);
   return <div ref={place} />;
 }
