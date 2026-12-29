@@ -155,7 +155,7 @@ An account's extra usage setting is in **Settings › Agent accounts** too. When
 A workspace pays for new work in one of two ways. By default each member's own accounts pay for the work they ask for. A workspace admin can let the workspace pay instead, with one API key per provider:
 
 - Paws needs at least one valid key, and a cloud provider or VM host that can create issue VMs, before it accepts the change. Work then runs only on the providers whose key is saved, so each agent needs one of them: the provider that `paws.yaml` names, or else the agent's default provider.
-- Members then need no agent account. They stay the requester: they answer questions and see the results.
+- Members then need no agent account. They stay the requester: they answer questions and see the results. Paws signs out the accounts members added for themselves once the work they pay for has ended. If you switch back, they sign in again.
 - The change applies to work that has no issue VM yet. Started work stays on the account it began with.
 - When a key is missing or stops working, the work waits. Paws never uses a member's account instead. Admins see a refused or used-up key in the health alerts and in Doctor, and saving a valid key lets the waiting work go on. Paws checks a refused key again every 10 minutes. After adding credit to a used-up key, save the key again.
 - [Background helpers](configuration.md#background-helpers) can use the workspace's keys too, whoever pays for new work.
