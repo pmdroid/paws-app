@@ -1,4 +1,6 @@
-import { z } from "zod";
+import type { z } from "zod";
+import { readBody, send, type RouteContract } from "../http-contract";
+import { notebookContracts as routes, ORIGIN } from "./http-contracts";
 import {
   linearProjectTeamsSteps,
   listWorkspaceRepositoriesSteps,
@@ -28,41 +30,6 @@ const BODY_LIMIT = 64 * 1024;
 const NO_STORE = { "cache-control": "no-store, private", vary: "cookie" };
 const NOT_FOUND = { error: "This notebook is not available." };
 
-const SETTINGS = {
-  tier: z.enum(["core", "episodic"]).optional(),
-  triggers: z.array(z.string()).max(50).optional(),
-  scope_globs: z.array(z.string()).max(50).optional(),
-  expires_at: z.string().max(100).optional(),
-  expires_note: z.string().max(2_000).optional(),
-};
-const EDIT = z.object({
-  operations: z.array(
-    z.discriminatedUnion("action", [
-      z.object({ action: z.literal("add"), content: z.string(), ...SETTINGS }),
-      z.object({ action: z.literal("set"), id: z.string().min(1).max(64), ...SETTINGS }),
-      z.object({ action: z.literal("patch"), old_text: z.string(), content: z.string() }),
-      z.object({
-        action: z.literal("remove"),
-        old_text: z.string().default(""),
-        id: z.string().min(1).max(64).optional(),
-      }),
-    ]),
-  ),
-});
-const ORIGIN = z.union([
-  z.strictObject({ itemId: z.string().min(1).max(64) }),
-  z.strictObject({ actorId: z.string().min(1).max(64) }),
-]);
-const FORGET = z.object({
-  by: ORIGIN,
-  revision: z.number().int().nonnegative(),
-  entries: z
-    .array(z.object({ id: z.string().min(1).max(64), action: z.enum(["remove", "revert"]) }))
-    .min(1)
-    .max(1_000),
-});
-const UNDO = z.object({ changeId: z.string().min(1).max(64) });
-
 type Principal = { readonly workspaceId: string; readonly userId: string };
 
 type Viewer = {
@@ -78,7 +45,11 @@ const ACTIONS = new Set(["edits", "undo", "forget"]);
 const KINDS = new Set<string>(["repository", "project", "user"]);
 const OWN_NAME = "Your notebook";
 
-const answer = (body: unknown, status = 200) => Response.json(body, { status, headers: NO_STORE });
+function answer(contract: RouteContract, body: unknown, status = 200) {
+  const response = send(contract, status, body);
+  for (const [name, value] of Object.entries(NO_STORE)) response.headers.set(name, value);
+  return response;
+}
 
 async function viewerFor(access: Access, principal: Principal): Promise<Viewer | null> {
   const { workspaceId, userId } = principal;
@@ -218,9 +189,18 @@ function decoded(part: string): string {
   }
 }
 
-async function json(request: Request): Promise<unknown> {
+async function json<S extends z.ZodType>(
+  contract: RouteContract & { request: S },
+  request: Request,
+): Promise<z.output<S> | undefined> {
   const text = await request.text();
-  return text.length > BODY_LIMIT ? undefined : new Response(text).json().catch(() => undefined);
+  if (text.length > BODY_LIMIT) return undefined;
+  const input = new Request(request.url, {
+    method: "POST",
+    body: text,
+    headers: { "content-type": "application/json" },
+  });
+  return readBody<S>(contract, input, BODY_LIMIT * 3).catch(() => undefined);
 }
 
 export function createNotebookHttp(options: { db: Db; now?: () => number }) {
@@ -230,51 +210,62 @@ export function createNotebookHttp(options: { db: Db; now?: () => number }) {
   return async (request: Request, principal: Principal): Promise<Response | null> => {
     const path = new URL(request.url).pathname;
     if (path === PATH) {
-      if (request.method !== "GET") return answer({ error: "List notebooks with GET." }, 405);
-      return answer({ notebooks: await list(access, principal, now()) });
+      if (request.method !== "GET")
+        return answer(routes.list, { error: "List notebooks with GET." }, 405);
+      return answer(routes.list, { notebooks: await list(access, principal, now()) });
     }
     if (!path.startsWith(`${PATH}/`)) return null;
     const [kind = "", encoded = "", action, ...rest] = path.slice(PATH.length + 1).split("/");
     const id = decoded(encoded);
+    const contract =
+      action === "edits"
+        ? routes.edits
+        : action === "undo"
+          ? routes.undo
+          : action === "forget"
+            ? request.method === "GET"
+              ? routes.preview
+              : routes.forget
+            : routes.read;
     if (
       !KINDS.has(kind) ||
       id.length === 0 ||
       rest.length > 0 ||
       (action !== undefined && !ACTIONS.has(action))
     )
-      return answer(NOT_FOUND, 404);
+      return answer(contract, NOT_FOUND, 404);
     const scope: NotebookScope = {
       workspaceId: principal.workspaceId,
       kind: kind as NotebookScopeKind,
       id,
     };
-    if (!(await visible(access, principal, scope))) return answer(NOT_FOUND, 404);
+    if (!(await visible(access, principal, scope))) return answer(contract, NOT_FOUND, 404);
     if (action === "forget" && request.method === "GET") {
       const by = ORIGIN.safeParse(Object.fromEntries(new URL(request.url).searchParams));
-      if (!by.success) return answer({ error: "Name one itemId or one actorId." }, 400);
-      return answer(await forgetView(db, scope, by.data));
+      if (!by.success) return answer(contract, { error: "Name one itemId or one actorId." }, 400);
+      return answer(contract, await forgetView(db, scope, by.data));
     }
     if (request.method !== (action === undefined ? "GET" : "POST"))
-      return answer({ error: "Read with GET and change with POST." }, 405);
-    if (action === undefined) return answer(await view(db, scope, now()));
+      return answer(contract, { error: "Read with GET and change with POST." }, 405);
+    if (action === undefined) return answer(contract, await view(db, scope, now()));
     const actor = { itemId: null, actorId: principal.userId, now: now() };
-    const input = await json(request);
     let result;
     if (action === "edits") {
-      const parsed = EDIT.safeParse(input);
-      if (!parsed.success) return answer({ error: "Send { operations }." }, 400);
-      result = await editNotebook(db, scope, parsed.data.operations, actor);
+      const parsed = await json(routes.edits, request);
+      if (!parsed) return answer(contract, { error: "Send { operations }." }, 400);
+      result = await editNotebook(db, scope, parsed.operations, actor);
     } else if (action === "forget") {
-      const parsed = FORGET.safeParse(input);
-      if (!parsed.success) return answer({ error: "Send { by, revision, entries }." }, 400);
-      result = await applyForget(db, scope, parsed.data, actor);
+      const parsed = await json(routes.forget, request);
+      if (!parsed) return answer(contract, { error: "Send { by, revision, entries }." }, 400);
+      result = await applyForget(db, scope, parsed, actor);
     } else {
-      const parsed = UNDO.safeParse(input);
-      if (!parsed.success) return answer({ error: "Send { changeId }." }, 400);
-      result = await undoNotebookChange(db, scope, parsed.data.changeId, actor);
+      const parsed = await json(routes.undo, request);
+      if (!parsed) return answer(contract, { error: "Send { changeId }." }, 400);
+      result = await undoNotebookChange(db, scope, parsed.changeId, actor);
     }
     if (!result.ok)
       return answer(
+        contract,
         {
           error: result.reason,
           operation: result.operation,
@@ -282,6 +273,6 @@ export function createNotebookHttp(options: { db: Db; now?: () => number }) {
         },
         409,
       );
-    return answer(await view(db, scope, now()));
+    return answer(contract, await view(db, scope, now()));
   };
 }
