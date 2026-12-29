@@ -11,6 +11,7 @@ import {
   workspacePayerSteps,
 } from "../db";
 import { savedProviderKeySteps } from "../credentials";
+import { journalCaught } from "../journal";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import {
   checkProviderKey,
@@ -20,7 +21,10 @@ import {
   type KeyHost,
 } from "./provider-keys";
 
-type Host = KeyHost & { canRunWork?: (principal: WorkspacePrincipal) => Promise<boolean> };
+type Host = KeyHost & {
+  canRunWork?: (principal: WorkspacePrincipal) => Promise<boolean>;
+  agentAuth?: { signOutUnusedPersonal?(workspaceId: string): Promise<void> };
+};
 
 export async function recheckWorkspaceKeys(host: Omit<KeyHost, "agents"> & { secretsDir: string }) {
   const { store, secretsDir } = host;
@@ -132,7 +136,11 @@ export async function workspacePayer(request: Request, principal: WorkspacePrinc
       now,
     });
   });
-  return saved
-    ? json({ payer })
-    : json({ error: "Another admin changed who pays or a key.", changed: true }, 409);
+  if (!saved)
+    return json({ error: "Another admin changed who pays or a key.", changed: true }, 409);
+  if (payer === "workspace")
+    await host.agentAuth
+      ?.signOutUnusedPersonal?.(workspaceId)
+      .catch((error) => journalCaught(error, "account-management.workspace-pay", null));
+  return json({ payer });
 }

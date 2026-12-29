@@ -156,6 +156,7 @@ export * from "./risk-auto-context";
 export * from "./repository-commands";
 export * from "./agent-accounts";
 export * from "./work-payer";
+export * from "./workspace-pay-sign-outs";
 export * from "./workspace-keys";
 export * from "./provider-keys";
 export * from "./workspace-key-health";
