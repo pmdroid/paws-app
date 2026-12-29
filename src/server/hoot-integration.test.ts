@@ -209,7 +209,9 @@ test("browser consent requires sign-in and CSRF and a code is single-use", async
       )
     ).status,
   ).toBe(401);
-  expect((await route(service(LINK_REVOKE, undefined, user_grant))).status).toBe(200);
+  const revoked = await route(service(LINK_REVOKE, undefined, user_grant));
+  expect(revoked.status).toBe(200);
+  expect(await revoked.json()).toEqual({ revoked: true });
   expect(
     (
       await route(
@@ -261,4 +263,25 @@ test("without a running plugin, or with settings it can't use, Hoot is off and P
   const wrong = hootSetup({ ...env, PAWS_HOOT_CALLBACK_URL: "https://hoot.test/other" }, true);
   expect(wrong).toEqual({ config: null, problem: expect.stringContaining("Hoot is off.") });
   expect((await routeHootIntegration(service(HOOT_CONNECTION_PATH), undefined))!.status).toBe(404);
+});
+
+test("the Hoot connection validates plugin output and drops undeclared fields", async () => {
+  const plugin = createHootApp();
+  const check = (body: unknown) =>
+    createHootIntegration({
+      config,
+      app: {
+        app: {
+          ...plugin,
+          async handle() {
+            return Response.json(body);
+          },
+        },
+        current: async () => true,
+      },
+      store: store.db,
+    })(service(HOOT_CONNECTION_PATH));
+  const connection = { ok: true, creates: "paws_work" };
+  expect(await (await check({ ...connection, extra: "private" })).json()).toEqual(connection);
+  await expect(check({ ok: true })).rejects.toThrow("http_contract_mismatch");
 });

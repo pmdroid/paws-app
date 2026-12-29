@@ -1,3 +1,4 @@
+import { hootContracts } from "./hoot";
 import type { HootConfig } from "./hoot-settings";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
@@ -19,7 +20,7 @@ import {
 
 export const LINK_START = "/api/integrations/hoot/v1/links/start";
 export const LINK_EXCHANGE = "/api/integrations/hoot/v1/links/exchange";
-export const LINK_REVOKE = "/api/integrations/hoot/v1/links/revoke";
+export const LINK_REVOKE = hootContracts.revoke.path;
 export const LINK_APPROVE = "/api/integrations/hoot/v1/links/authorize";
 export const USER_GRANT = "x-paws-user-grant";
 

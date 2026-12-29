@@ -1,3 +1,5 @@
+import { ContractResponseError, send } from "../http-contract";
+import { hootContracts as routes, HTTP_CONTRACTS } from "./hoot";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { appResponse, appState } from "./app-state";
 import type { ConnectedApp } from "../plugins";
@@ -14,10 +16,8 @@ import {
 } from "./hoot-links";
 import { createHootWork, HOOT_WORK_PATH, hootWorkId, hootWorkInput } from "./hoot-work";
 
-export const HOOT_CONNECTION_PATH = "/api/integrations/hoot/v1/connection";
-export const HOOT_LINK_CURRENT_PATH = "/api/integrations/hoot/v1/links/current";
-const fail = (status: number, error: string) => jsonResponse({ error }, status);
-const unavailable = () => fail(503, "Paws could not verify or complete the request.");
+export const HOOT_CONNECTION_PATH = routes.connection.path;
+export const HOOT_LINK_CURRENT_PATH = routes.current.path;
 const browserPath = (path: string) => path.startsWith(`${LINK_APPROVE}/`);
 const servicePath = (path: string) =>
   path === LINK_START || path === LINK_EXCHANGE || path === LINK_REVOKE;
@@ -82,22 +82,25 @@ export function createHootIntegration(options: {
   let active = 0;
   function overBudget() {
     const budget = writes.take(budgetKey);
-    return budget.allowed
-      ? null
-      : Response.json(
-          { error: "Too many Hoot writes. Retry shortly." },
-          {
-            status: 429,
-            headers: {
-              "cache-control": "no-store",
-              "retry-after": String(budget.retryAfterSeconds),
-            },
-          },
-        );
+    if (budget.allowed) return null;
+    const response = send(routes.start, 429, { error: "Too many Hoot writes. Retry shortly." });
+    response.headers.set("retry-after", String(budget.retryAfterSeconds));
+    return response;
   }
   return async (request: Request): Promise<Response> => {
     const location = new URL(request.url);
     const path = location.pathname;
+    const workId = path.startsWith(`${HOOT_WORK_PATH}/`)
+      ? path.slice(HOOT_WORK_PATH.length + 1)
+      : "";
+    const contract = HTTP_CONTRACTS.find(
+      (route) =>
+        route.method === request.method &&
+        (route.path === path || (route === routes.status && hootWorkId(workId))),
+    );
+    const fail = (status: number, error: string) =>
+      contract ? send(contract, status, { error }) : jsonResponse({ error }, status);
+    const unavailable = () => fail(503, "Paws could not verify or complete the request.");
     if (location.protocol !== "https:") return fail(400, "This integration requires HTTPS.");
     const browser = browserPath(path);
     if (!browser) {
@@ -118,10 +121,10 @@ export function createHootIntegration(options: {
       const installed = () => options.app.current();
       if (!(await installed())) return fail(404, "Not found.");
       if (browser) return await links.browser(request, location);
-      if (servicePath(path)) return await links.service(request, path);
-      const workId = path.startsWith(`${HOOT_WORK_PATH}/`)
-        ? path.slice(HOOT_WORK_PATH.length + 1)
-        : "";
+      if (servicePath(path)) {
+        const result = await links.service(request, path);
+        return contract ? send(contract, result.status, await result.json()) : result;
+      }
       const { method } = request;
       if (
         path === HOOT_LINK_CURRENT_PATH ||
@@ -192,13 +195,14 @@ export function createHootIntegration(options: {
               ),
             },
           );
-          return await appResponse(signal, response);
+          return await appResponse(signal, response, contract);
         } finally {
           open = false;
         }
       }
       return fail(404, "Not found.");
-    } catch {
+    } catch (error) {
+      if (error instanceof ContractResponseError) throw error;
       // Security: Do not expose provider response text or user credentials.
       return unavailable();
     } finally {
@@ -218,6 +222,6 @@ export function routeHootIntegration(
     path.startsWith(`${HOOT_WORK_PATH}/`) ||
     browserPath(path) ||
     servicePath(path)
-    ? (handle?.(request) ?? fail(404, "Not found."))
+    ? (handle?.(request) ?? jsonResponse({ error: "Not found." }, 404))
     : undefined;
 }
