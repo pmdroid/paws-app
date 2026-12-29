@@ -1,5 +1,16 @@
 import { itemKeySql } from "./item-key";
-import { and, asc, count, desc, eq, getTableColumns, inArray, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  getTableColumns,
+  inArray,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import type { Q, Steps } from "./db";
 import type {
@@ -372,4 +383,34 @@ export function* notebookMarkCountsSteps(
     counts.set(entryId, entry);
   }
   return counts;
+}
+
+/* Why: What this issue did with notebooks since a time, and the entries it saw and hasn't judged. */
+export function* notebookActivitySteps(
+  q: Q,
+  itemId: string,
+  since: number,
+): Steps<{ wrote: boolean; shown: string[] }> {
+  const { notebookChange: changes, notebookMark: marks, notebookUse: uses } = q.t;
+  const changed = yield* q.one(
+    q.orm
+      .select({ id: changes.id })
+      .from(changes)
+      .where(and(eq(changes.itemId, itemId), gte(changes.at, since)))
+      .limit(1),
+  );
+  const marked = yield* q.all(
+    q.orm
+      .select({ entryId: marks.entryId, at: marks.at })
+      .from(marks)
+      .where(eq(marks.itemId, itemId)),
+  );
+  const seen = yield* q.all(
+    q.orm.select({ entryIds: uses.entryIds }).from(uses).where(eq(uses.itemId, itemId)),
+  );
+  const judged = new Set(marked.map(({ entryId }) => entryId));
+  return {
+    wrote: changed !== undefined || marked.some(({ at }) => at >= since),
+    shown: [...new Set(seen.flatMap(({ entryIds }) => entryIds))].filter((id) => !judged.has(id)),
+  };
 }

@@ -6,6 +6,7 @@ const path = "/workspace/experimental";
 const flags = {
   prLabelTool: true,
   pullRequestArtifacts: false,
+  notebookFlush: false,
 };
 const api = { ...statusApi(), [EXPERIMENTAL]: flags };
 

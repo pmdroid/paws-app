@@ -21,6 +21,7 @@ export type ExperimentalSettingsOptions = {
 const NAMES: Record<keyof ExperimentalSettings, string> = {
   prLabelTool: "the pull request label tool",
   pullRequestArtifacts: "pull request artifacts",
+  notebookFlush: "the notebook turn after work",
 };
 
 export async function handleExperimentalSettingsRequest(

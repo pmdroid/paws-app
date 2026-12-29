@@ -253,6 +253,7 @@ import {
 } from "../db";
 import { journal, journalCaught } from "../journal";
 import type { HostTools } from "./host-tools";
+import { flushNotebook } from "./notebook-flush";
 import { notebookBrief, notebookToolsFor } from "./notebook-tools";
 import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
 import { joinHostTools, repositoryNote, repositoryTools } from "./repositories";
@@ -297,6 +298,7 @@ import {
   removeCandidateRef,
   restoreCandidateRef,
   FOLLOW_UP_INTERRUPTION,
+  type AgentRole,
   type RunAgentOptions,
   type RunAgentResult,
 } from "../acp";
@@ -4244,6 +4246,7 @@ export class Orchestrator {
         ),
         conflict,
         ci,
+        () => this.flushNotebooks(finished, run.id, at.repo, controller.signal),
       );
     } catch (error) {
       if (error instanceof StaleQuestionOwner) return;
@@ -4380,6 +4383,7 @@ export class Orchestrator {
     fromTurn: readonly TurnPass[],
     conflict?: ConflictChecks,
     ci?: CiChecks,
+    afterTurn?: () => Promise<void>,
   ): Promise<void> {
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (current === null || current.state !== "running") return;
@@ -4396,6 +4400,8 @@ export class Orchestrator {
       }),
     );
     const ciCandidate = await this.pushCiCandidate(verifying, worktree, base, head);
+    // Invariant: The item is already verifying here, so a restart during this step resumes the checks and never repeats the work turn.
+    await afterTurn?.();
     await this.evaluateHead(verifying, worktree, base, head, candidate, {
       fromTurn,
       ciCandidate,
@@ -10816,7 +10822,7 @@ export class Orchestrator {
     });
   }
 
-  private remoteAgentForItem(itemId: string) {
+  private remoteAgentForItem(itemId: string, profileOf?: AgentRole) {
     const dispatched = (q: Q, runId: string, runnerName: string) =>
       this.dispatchedSteps(q, itemId, runId, runnerName);
     const runner = this.options.remoteExecution?.agentForItem(itemId, dispatched);
@@ -10827,7 +10833,7 @@ export class Orchestrator {
         const currentRunId = (await this.store.run((q) => getWorkItemSteps(q, itemId)))
           ?.currentRunId;
         return currentRunId
-          ? (await this.profileSnapshot(currentRunId))[options.role]
+          ? (await this.profileSnapshot(currentRunId))[profileOf ?? options.role]
           : options.profile;
       };
       const result = await runner({
@@ -11491,6 +11497,49 @@ export class Orchestrator {
       now: () => this.now(),
       journal: this.options.journal,
     };
+  }
+
+  private async flushNotebooks(
+    item: WorkItemRecord,
+    runId: string,
+    worktree: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    try {
+      if (!experimentalSettings(this.options.pawsRoot).notebookFlush) return;
+      const repository = await this.repositoryForItem(item);
+      const tools = await this.notebookToolsFor(item);
+      const run = await this.store.run((q) => getRunSteps(q, runId));
+      if (!repository || !tools || !run) return;
+      const profile = (await this.profileSnapshot(runId)).implementer;
+      await flushNotebook({
+        store: this.store,
+        item,
+        runId,
+        since: run.createdAt,
+        tools,
+        turn: (prompt) => ({
+          ...this.launchAgent({
+            role: "implementer",
+            profile,
+            purpose: "notebook",
+            itemId: itemPathId(item),
+            worktree,
+            prompt,
+          }),
+          profile,
+          worktreePath: worktree,
+          pawsRoot: this.options.pawsRoot,
+          repository: repositoryIdOf(repository),
+          ...(this.options.home ? { home: this.options.home } : {}),
+        }),
+        run: this.remoteAgentForItem(item.id, "implementer") ?? runAgent,
+        signal,
+        ...(this.options.journal ? { journal: this.options.journal } : {}),
+      });
+    } catch (error) {
+      journalCaught(error, "orchestrator.flushNotebooks", item.id, undefined, this.options.journal);
+    }
   }
 
   private async projectOverviewFor(item: WorkItemRecord): Promise<string> {
