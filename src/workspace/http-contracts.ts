@@ -4,6 +4,15 @@ import { errorBody, route, type RouteContract } from "../http-contract";
 const text = z.string();
 const number = z.number();
 const role = z.enum(["admin", "member"]);
+const memberError = {
+  error: ({ input }: { input?: unknown }) => {
+    if (typeof input !== "object" || !input || Array.isArray(input))
+      return "Invalid workspace settings.";
+    return "revoked" in input
+      ? "Choose a workspace member and set revoked to true or false."
+      : "Choose a workspace member and role.";
+  },
+};
 const member = z.object({
   id: text,
   name: text,
@@ -97,6 +106,19 @@ export const workspaceContracts = {
     path: path + "/members",
     summary: "List workspace members",
     responses: { 200: z.object({ members: z.array(member) }), ...auth },
+  }),
+  changeMember: route({
+    method: "PUT",
+    path: path + "/members",
+    summary: "Change a workspace member’s role or access",
+    request: z.union(
+      [
+        z.strictObject({ userId: text, role }, memberError),
+        z.strictObject({ userId: text, revoked: z.boolean() }, memberError),
+      ],
+      memberError,
+    ),
+    responses: write,
   }),
   audit: route({
     method: "GET",

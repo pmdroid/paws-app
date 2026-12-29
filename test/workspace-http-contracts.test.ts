@@ -43,6 +43,7 @@ for (const [route, body] of [
   [routes.revoke, ok],
   [routes.select, ok],
   [routes.replace, ok],
+  [routes.changeMember, ok],
   [routes.logout, ok],
 ] as const) {
   test(`${route.method} ${route.path} preserves its data and sign-in hint`, async () => {

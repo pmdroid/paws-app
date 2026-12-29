@@ -4,7 +4,7 @@ export const WORKSPACES_ROUTES: RouteEntry[] = [
   ...[
     "GET /api/workspaces",
     "POST /api/workspaces/select",
-    "GET POST /api/workspaces/members",
+    "GET PUT /api/workspaces/members",
     "GET PUT /api/workspaces/repositories",
     "GET POST PUT /api/workspaces/invites",
     "GET /api/workspaces/audit",
