@@ -9,8 +9,6 @@ const settings: MergeSettingsView = {
   riskGate: { on: true },
   autoApproveHighRisk: false,
   ciFixAttempts: 3,
-  sessionDone: "settled",
-  sessionQuietMinutes: 10,
   overlapHold: true,
   conflictProneAfter: 2,
   conflictProneDays: 7,
@@ -85,7 +83,7 @@ export default [
     path,
     api,
     ready,
-    act: open("#merge-session-group", "merge-pull-request-checks", "merge-session"),
+    act: open("#merge-hot-files-group", "merge-pull-request-checks"),
   },
   {
     name: "workspace-merging-files",

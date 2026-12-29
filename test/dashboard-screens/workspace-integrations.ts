@@ -25,11 +25,6 @@ const api = {
   "/api/settings/issue-sources/identities": {
     sources: [{ source: "linear", label: "Linear", linked: true }],
   },
-  "/api/settings/linear-session": {
-    detail: null,
-    workspaceDefault: "standard",
-    mirrorQuestions: true,
-  },
 };
 
 const connected = { ...api, "/api/auth/session": gitHubSession, ...gitHubConnected };
@@ -135,15 +130,6 @@ export default [
     widths: [390],
     async act(page) {
       await page.getByRole("link", { name: "Choose repositories" }).scrollIntoViewIfNeeded();
-    },
-  },
-  {
-    name: "workspace-integrations-updates",
-    path: "/workspace/integrations",
-    api: connected,
-    widths: [1440, 390],
-    async act(page) {
-      await page.locator("#linear-updates-workspace").scrollIntoViewIfNeeded();
     },
   },
   {

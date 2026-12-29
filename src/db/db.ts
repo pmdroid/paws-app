@@ -2,6 +2,7 @@ import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { InferenceProtocol, ModelFamily, VmProviderCatalogue } from "../core";
 import type { RunnerPluginAgentTarget } from "../runner-protocol";
 import * as pgSchema from "./schema-pg";
+import type { TrackerSession } from "./tracker-session";
 
 export type PgOrm = PgDatabase<PgQueryResultHKT, typeof pgSchema>;
 
@@ -70,6 +71,8 @@ export type Q = {
   readonly vmProviders?: readonly VmProviderCatalogue[];
   /* Why: What people call each running issue source, by its name. */
   readonly trackerLabels?: ReadonlyMap<string, string>;
+  /* Why: The trackers' plugins declare these settings, and the database module knows no plugins. */
+  readonly trackerSession?: (q: Q, itemId: string) => Steps<TrackerSession>;
   readonly signIns?: (agent: string) => readonly SignInFacts[] | undefined;
   readonly orm: PgOrm;
   readonly t: typeof pgSchema;
@@ -100,7 +103,13 @@ export function afterCommit(q: Q, hook: () => void): void {
 
 type ProviderContext = Pick<
   Q,
-  "workspaceAgents" | "agentProviders" | "vmProviders" | "signIns" | "inference" | "trackerLabels"
+  | "workspaceAgents"
+  | "agentProviders"
+  | "vmProviders"
+  | "signIns"
+  | "inference"
+  | "trackerLabels"
+  | "trackerSession"
 >;
 function queries(handle: unknown, hooks: (() => void)[], providers: ProviderContext): Q {
   const q: Q = {
@@ -178,9 +187,11 @@ export function postgresDb(
   workspaceAgents?: Q["workspaceAgents"],
   inference?: InferenceCatalogue,
   trackerLabels?: Q["trackerLabels"],
+  trackerSession?: Q["trackerSession"],
 ): Db {
   const providers = {
     ...{ agentProviders, vmProviders, signIns, workspaceAgents, inference, trackerLabels },
+    trackerSession,
   };
   return {
     orm: pg,

@@ -1,0 +1,63 @@
+import { linearSourceDefinition } from "../packages/plugin-linear/src/linear";
+import { postgresDb, type Db } from "../src/db";
+import {
+  readScopedPluginSettingsSteps,
+  savePluginSettingsSteps,
+  saveScopedPluginSettingsSteps,
+  trackerSessionReader,
+  type PluginValues,
+} from "../src/plugin-settings";
+import type { PluginDefinition } from "../src/plugins";
+import { TEST_AGENTS } from "./agent-facts";
+import { TEST_INFERENCE } from "./inference-catalogue";
+import { TEST_VMS } from "./vm-providers";
+
+/* Why: The tracker that `startTestWork` starts work from, with the settings that the Linear plugin declares. */
+export const TEST_TRACKER: PluginDefinition = { ...linearSourceDefinition, name: "tracker" };
+
+/* Why: The database as Paws opens it while these trackers run. */
+export function withTrackers(db: Db, trackers: readonly PluginDefinition[] = [TEST_TRACKER]): Db {
+  return postgresDb(
+    db.orm,
+    TEST_AGENTS,
+    TEST_VMS,
+    undefined,
+    undefined,
+    TEST_INFERENCE,
+    undefined,
+    trackerSessionReader(trackers),
+  );
+}
+
+type Saved = { definition?: PluginDefinition; workspaceId?: string; now?: number };
+
+/* Why: What an admin saves on the tracker's page. */
+export async function saveTrackerValues(
+  db: Db,
+  values: PluginValues,
+  { definition = TEST_TRACKER, workspaceId = "ws", now = 0 }: Saved = {},
+) {
+  await db.transaction((q) =>
+    savePluginSettingsSteps(q, {
+      definition,
+      workspaceId,
+      now,
+      next: (current) => ({ ...current, ...values }),
+    }),
+  );
+}
+
+/* Why: What a member saves for themselves under Connections. */
+export async function saveOwnTrackerValues(
+  db: Db,
+  userId: string,
+  values: PluginValues,
+  { definition = TEST_TRACKER, workspaceId = "ws" }: Saved = {},
+) {
+  const target = { definition, workspaceId, scope: "member" as const };
+  await db.transaction(function* (q) {
+    const { rows } = (yield* readScopedPluginSettingsSteps(q, target, [userId]))!;
+    const expectedRevision = rows[0]!.revision;
+    yield* saveScopedPluginSettingsSteps(q, { ...target, id: userId, expectedRevision }, values);
+  });
+}

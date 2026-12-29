@@ -61,6 +61,7 @@ import { copySeededRepo } from "../e2e-harness";
 import { workspaceAdmission } from "../fake-workspace";
 import { linkReviewers } from "../linked-reviewers";
 import { tempStore } from "../pglite";
+import { withTrackers } from "../tracker-settings";
 import {
   answerOpenQuestion,
   askedQuestions,
@@ -716,9 +717,12 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   const pgliteDir = pawsPaths(pawsRoot).pgliteDir;
   const externalUrl = process.env.PAWS_DATABASE_URL ?? null;
   const open = async () => {
-    if (externalUrl !== null) return await openStoreWithAgents({ url: externalUrl, pgliteDir });
+    if (externalUrl !== null) {
+      const opened = await openStoreWithAgents({ url: externalUrl, pgliteDir });
+      return { store: withTrackers(opened.store), close: opened.close };
+    }
     const pooled = await tempStore();
-    return { store: pooled.db, close: pooled.close };
+    return { store: withTrackers(pooled.db), close: pooled.close };
   };
   let database = await open();
   let db = database.store;

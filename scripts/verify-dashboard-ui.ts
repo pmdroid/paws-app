@@ -87,8 +87,6 @@ const mergingFixture = {
   parallel: 1,
   riskGate: { on: true },
   autoApproveHighRisk: false,
-  sessionDone: "pull_request",
-  sessionQuietMinutes: 10,
 };
 
 async function open(width: number, cookie = f.cookie, timezoneId?: string) {
@@ -1595,33 +1593,7 @@ async function verifyDashboard() {
       await expect(admin.locator("#merge-risk-gate")).toBeInViewport();
     }
     await admin.screenshot({ path: join(out, `settings-merging-top-${width}.png`) });
-    await admin.locator("#merge-session-group > summary").click();
-    await admin.locator('[name="session-done"][value="settled"]').check();
-    const quiet = admin.locator('[name="session-quiet"]');
-    await expect(quiet).toHaveValue("10");
-    for (const value of ["0", "121", "1.5", ""]) {
-      await quiet.fill(value);
-      expect(await quiet.evaluate((input: HTMLInputElement) => input.checkValidity())).toBe(false);
-    }
-    await quiet.fill("17");
-    const savedSession = admin.waitForRequest(
-      (request) => request.method() === "PUT" && request.url().endsWith("/api/settings/merging"),
-    );
-    await admin.locator("#merge-save").click();
-    expect((await savedSession).postDataJSON()).toMatchObject({
-      sessionDone: "settled",
-      sessionQuietMinutes: 17,
-    });
-    await expect(admin.getByText("Merging settings saved.", { exact: false })).toBeVisible();
-    await admin.reload();
-    await expect(admin.locator('[name="session-done"][value="settled"]')).toBeChecked();
-    await expect(admin.locator('[name="session-quiet"]')).toHaveValue("17");
-    await admin.locator("#merge-session-group > summary").click();
-    await admin.locator("#merge-session").scrollIntoViewIfNeeded();
-    await admin.screenshot({
-      path: join(out, `settings-merging-settled-${width}.png`),
-      fullPage: true,
-    });
+    await expect(admin.locator("#merge-session")).toHaveCount(0);
 
     let storage: {
       kind: string;

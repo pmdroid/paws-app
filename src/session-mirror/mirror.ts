@@ -5,7 +5,7 @@ import {
   claimNextSessionMirrorInboundSteps,
   commitSessionMirrorInboundSteps,
   issueStartInstanceSteps,
-  itemSessionDetailSteps,
+  itemTrackerSessionSteps,
   mirroredSessionItemSteps,
   onSessionMirrorEvent,
   pawsWorkInWorkspaceSteps,
@@ -295,7 +295,7 @@ export function createSessionMirror(options: SessionMirrorOptions) {
       const answeredBy = record.payload["answeredBy"];
       const event = eventOf(record, {
         instances: [...instances.keys()],
-        level: await db.run((q) => itemSessionDetailSteps(q, record.itemId)),
+        level: (await db.run((q) => itemTrackerSessionSteps(q, record.itemId))).updates,
         ...(record.kind === "session_started"
           ? { startedInPaws: await db.run((q) => startedFreshSteps(q, record.itemId)) }
           : {}),

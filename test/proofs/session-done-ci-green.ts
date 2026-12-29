@@ -1,15 +1,20 @@
-import { saveSessionDone } from "../../src/db";
+import { saveTrackerValues } from "../tracker-settings";
 import mainMoved from "./main-moved";
 import type { Proof } from "./harness";
 
 export default {
-  covers: ["src/loop/session-done.ts", "src/db/session-done.ts", "src/loop/activity-policy.ts"],
+  covers: [
+    "src/loop/session-done.ts",
+    "src/db/session-done.ts",
+    "src/plugin-settings/tracker-session.ts",
+    "src/loop/activity-policy.ts",
+  ],
   summary:
     "With the session set to finish on green CI, the pull request opens as a thought, and the final response comes once CI is green on the head, before the merged line.",
   ciPending: true,
   agent: mainMoved.agent,
   async run(proof) {
-    await saveSessionDone(proof.store, { sessionDone: "ci_green", sessionQuietMinutes: 10 });
+    await saveTrackerValues(proof.store, { sessionDone: "ci_green" });
     await proof.start();
     const opened = await proof.waitFor(
       "the pull request opens",

@@ -46,6 +46,7 @@ import { createLinearTracker } from "./tracker";
 import { parseAgentEvent, verifyLinearDelivery } from "./webhook";
 import {
   createLinearSessionMirror,
+  LINEAR_MIRROR_DETAILS,
   linearMirrorSettings,
   type LinearSessionMirror,
 } from "./session-mirror";
@@ -59,6 +60,49 @@ export const LINEAR_SOURCE_ENV = {
   refreshToken: "LINEAR_REFRESH_TOKEN",
 } as const;
 
+const level = (value: (typeof LINEAR_MIRROR_DETAILS)[number], description: string) =>
+  z.literal(value).meta({ title: value[0]!.toUpperCase() + value.slice(1), description });
+const sessionEnd = (value: string, title: string) => z.literal(value).meta({ title });
+
+/* Invariant: Paws reads these four by name from any tracker that declares them. */
+const sessionValues = {
+  updates: z
+    .union([
+      level("quiet", "Questions, the pull request and the final result."),
+      level("standard", "Also Closeout, CI, review and merge progress."),
+      level("detailed", "Also the agent's own progress notes."),
+    ])
+    .default("standard")
+    .meta({
+      title: "Updates on issues you delegate",
+      description:
+        "How much Paws posts to the Linear session. A question shows on the issue in Paws at every level.",
+      scope: "member",
+      workspaceDefault: true,
+    }),
+  mirrorQuestions: z.boolean().default(true).meta({
+    title: "Mirror questions to Linear",
+    description:
+      "Posts questions, reminders and answers given in Paws to the Linear session. A question can always be answered in Paws.",
+  }),
+  sessionDone: z
+    .union([
+      sessionEnd("pull_request", "When the pull request opens"),
+      sessionEnd("ci_green", "When CI is green"),
+      sessionEnd("settled", "When CI is green and the pull request has been quiet"),
+    ])
+    .default("pull_request")
+    .meta({
+      title: "When Paws finishes the Linear session",
+      description:
+        "Linear notifies you when the session finishes. Paws keeps fixing review comments and CI either way.",
+    }),
+  sessionQuietMinutes: z.int().min(1).max(120).default(10).meta({
+    title: "Quiet minutes",
+    description:
+      "How long the pull request has to be quiet, from 1 to 120 minutes. Counts only when the session waits for a quiet pull request.",
+  }),
+};
 const values = z.strictObject({
   clientId: z.string().max(4096).regex(/^\S*$/).optional().meta({
     title: "OAuth client ID",
@@ -79,6 +123,7 @@ const values = z.strictObject({
     title: "App user ID",
     description: "Only when Linear's viewer must match a known app user.",
   }),
+  ...sessionValues,
 });
 const secrets = z.strictObject({
   clientSecret: z.string().meta({
@@ -197,6 +242,7 @@ const RECONNECT = "reconnect";
 const WEBHOOK_SESSION = "webhook-session-at";
 const WEBHOOK_MISSED = "webhook-missed-at";
 const WEBHOOK_SEEN = "webhook-session";
+const WEBHOOK_SILENCE_MS = 60 * 60_000;
 const REFRESH_LOCK = "token-refresh";
 const REFRESH_LOCK_MS = 30_000;
 const REFRESH_POLL_MS = 1_000;
@@ -467,12 +513,18 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
     return install;
   }
 
+  /* Why: An admin can save the settings in another Paws process, so the mirror reads them for each event. */
+  async function savedConfig(context: IssueSourceContext): Promise<JsonValue> {
+    const saved = await context.host?.savedConfigs?.(context.install.workspaceId);
+    return (saved?.get(context.install.id) as JsonValue | undefined) ?? context.config;
+  }
+
   async function webhookSecretOf(
     context: IssueSourceContext,
     batch?: ReadonlyMap<string, unknown>,
   ): Promise<string | null> {
     // Security: A different web process can rotate the secret or disconnect this installation.
-    const current = batch ?? (await context.host?.webhookConfigs?.(context.install.workspaceId));
+    const current = batch ?? (await context.host?.savedConfigs?.(context.install.workspaceId));
     if (current && !current.has(context.install.id)) return null;
     const settings = current
       ? linearSourceSettings(current.get(context.install.id), envOf(context))
@@ -482,7 +534,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
 
   async function deliveries() {
     const active = [...installs.values()];
-    const current = await active[0]?.context.host?.webhookConfigs?.();
+    const current = await active[0]?.context.host?.savedConfigs?.();
     return Promise.all(
       active
         .filter(({ context }) => !current || current.has(context.install.id))
@@ -618,26 +670,45 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
       } catch (error) {
         rows.push(row("linear-team", false, messageOf(error), FIX.team));
       }
-    if (settings.webhooks) {
+    if (settings.webhooks)
       rows.push(
         (await webhookSecretOf(context)) === null
           ? row("linear-webhook", false, "no webhook signing secret saved", FIX.webhook)
           : row("linear-webhook", true, "secret configured (settings)"),
       );
-      const session = await context.state.get(WEBHOOK_SESSION);
-      const missed = await context.state.get(WEBHOOK_MISSED);
-      rows.push(
-        typeof missed === "number" && missed > (typeof session === "number" ? session : -Infinity)
-          ? row(
-              "linear-webhook-delivery",
-              false,
-              "Linear session webhooks aren't arriving; Paws is polling every minute",
-              FIX.delivery,
-            )
-          : row("linear-webhook-delivery", true, "no sign Linear disabled the webhook"),
-      );
-    }
     return rows;
+  }
+
+  /* Why: Two signs that Linear disabled the webhook: Paws found a session by polling that no webhook announced, or nothing arrived for an hour while work is open. */
+  async function webhookHealth(
+    context: IssueSourceContext,
+  ): Promise<IssueProviderHealthRow | null> {
+    if (!settingsOf(context).webhooks) return null;
+    const { state, install } = context;
+    const [session, missed] = [await state.get(WEBHOOK_SESSION), await state.get(WEBHOOK_MISSED)];
+    const { lastAt = null, openWork = false } =
+      (await context.host?.webhookDeliveries?.(install.instance)) ?? {};
+    const row = { id: "linear-webhook-delivery", label: "linear-webhook-delivery" };
+    const warning = {
+      ...row,
+      fix: FIX.delivery,
+      ...(lastAt === null ? {} : { lastOkAt: lastAt }),
+    };
+    if (typeof missed === "number" && missed > (typeof session === "number" ? session : -Infinity))
+      return {
+        ...warning,
+        ok: false,
+        detail: "Linear session webhooks aren't arriving; Paws is polling every minute",
+      };
+    if (lastAt !== null && openWork && context.now() - lastAt > WEBHOOK_SILENCE_MS)
+      return {
+        ...warning,
+        ok: true,
+        level: "warn",
+        detail:
+          "Linear may have disabled the Paws webhook: nothing arrived for over an hour while work is open",
+      };
+    return { ...row, ok: true, detail: "no sign Linear disabled the webhook" };
   }
 
   const mirrors = new WeakMap<IssueSourceContext, LinearSessionMirror>();
@@ -648,7 +719,6 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
       createLinearSessionMirror({
         activityDetail: context.host?.activityDetail,
         sessionUrl: context.host?.sessionUrl,
-        mirrorQuestions: context.host?.mirrorQuestions,
         log: context.host?.log,
         instance: context.install.instance,
         sessions: createLinearTracker(client),
@@ -668,7 +738,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
           return isRecord(comment?.["agentSession"]) || (author !== null && author === viewer);
         },
         state: context.state,
-        settings: async () => linearMirrorSettings(context.config),
+        settings: async () => linearMirrorSettings(await savedConfig(context)),
         now: context.now,
       });
     mirrors.set(context, made);
@@ -843,6 +913,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
         return result;
       },
       health: () => health(context, client),
+      webhookHealth: () => webhookHealth(context),
     };
   }
 

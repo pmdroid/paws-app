@@ -19,7 +19,6 @@ export const SETTINGS_SECTIONS = [
   "skills",
   "checkout",
   "experimental",
-  "linear_session",
 ] as const;
 
 type SettingsSnapshot = {
@@ -130,7 +129,7 @@ export async function updateSettingSections(
 
 export function knownConfigSection(section: string): boolean {
   return (
-    /^(merge|queue|findings|vm_sizes|issue_vm|brief|time_limits|item_limits|skills|experimental|linear_session)$/.test(
+    /^(merge|queue|findings|vm_sizes|issue_vm|brief|time_limits|item_limits|skills|experimental)$/.test(
       section,
     ) || /^(checkout|skills|brief|time_limits)\./.test(section)
   );

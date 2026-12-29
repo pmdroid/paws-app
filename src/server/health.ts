@@ -8,7 +8,6 @@ import {
   JOB_PROGRESS_STALE_MS,
   journal,
   latestGithubDeliverySteps,
-  LINEAR_WEBHOOK_SILENCE_MS,
   liveInstancesSteps,
   runnerHeartbeatsSteps,
   syncCursorSteps,
@@ -41,6 +40,8 @@ export type HealthOptions = {
 };
 
 type LiveInstance = { id: string; role: string; version: string | null; heartbeatAt: number };
+
+const WEBHOOK_SILENCE_MS = 60 * 60_000;
 
 type StatFs = (path: string) => { bavail: number; blocks: number; bsize: number };
 
@@ -139,7 +140,7 @@ export function createHealthReport(options: HealthOptions) {
         /* Why: A new Paws waits for its first webhook. Failing here would let a host restart it for that. */
         if (at === null) return { status: "skipped", reason: "never_received" };
         const ageMs = Math.max(0, now - at);
-        const maxAgeMs = LINEAR_WEBHOOK_SILENCE_MS;
+        const maxAgeMs = WEBHOOK_SILENCE_MS;
         return { status: ageMs <= maxAgeMs ? "ok" : "failed", ageMs, maxAgeMs };
       });
     };

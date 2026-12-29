@@ -43,7 +43,6 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     "hooks",
     "issue-vm",
     "experimental",
-    "linear-session",
     "merging",
     "skills",
     "time-limits",

@@ -158,7 +158,6 @@ export function renderMergeSettings(view: View): string {
   const repos = { upToDate: data.upToDateRule ?? [] };
   const more = [
     checksSection(data),
-    sessionSection(data, view),
     data.hotFiles ||
     data.overlapHold !== undefined ||
     data.conflictProneAfter !== undefined ||
@@ -337,7 +336,7 @@ function hotFileSection(data: MergeSettingsView, view: View): string {
   );
 }
 
-function checksSection({ ciFixAttempts, source, sessionDone }: MergeSettingsView): string {
+function checksSection({ ciFixAttempts, source }: MergeSettingsView): string {
   if (ciFixAttempts === undefined) return "";
   return settingsFold(
     {
@@ -348,66 +347,12 @@ function checksSection({ ciFixAttempts, source, sessionDone }: MergeSettingsView
     `<div id="merge-pull-request-checks">${settingsRow(
       {
         label: "CI fix attempts",
-        hint:
-          "When CI fails on a pull request, Paws sends the failing checks and their links back to the implementing agent. " +
-          (sessionDone
-            ? "After the last attempt, Paws asks in the issue's session."
-            : "After the last attempt, Paws asks what to do in the Paws session."),
+        hint: "When CI fails on a pull request, Paws sends the failing checks and their links back to the implementing agent. After the last attempt, Paws asks what to do in the Paws session.",
       },
       `<div data-design-primitive><span>${ciFixAttempts}</span></div>${source ? `<div data-env-source="ciFixAttempts">${environmentHint(source.variable)}</div>` : ""}<p class="ds-hint"><code>limits.ci_fix_attempts</code> in a repository's <code>.agents/paws.yaml</code> overrides it.</p>`,
     )}</div>`,
   );
 }
-
-function sessionSection(data: MergeSettingsView, view: View): string {
-  if (!data.sessionDone) return "";
-  const choices = {
-    pull_request: "When the pull request opens",
-    ci_green: "When CI is green",
-    settled: "When CI is green and the pull request has been quiet",
-  };
-  const settled = data.sessionDone === "settled";
-  const quiet = data.sessionQuietMinutes ?? 10;
-  const radios = Object.entries(choices).map(([value, label]) =>
-    settingsChoice({
-      kind: "radio",
-      name: "session-done",
-      value,
-      defaultChecked: data.sessionDone === value,
-      label,
-    }),
-  );
-  return settingsFold(
-    {
-      id: "merge-session-group",
-      headingId: "merge-session-title",
-      open: Boolean(view.error && settled && !validQuiet(quiet)),
-      label: "When Paws finishes the issue's session",
-      value:
-        settled && Number.isFinite(quiet)
-          ? `${choices.settled} for ${tally(quiet, "minute", "minutes")}`
-          : choices[data.sessionDone],
-    },
-    `<div id="merge-session">${settingsRow(
-      { label: "Finish the session" },
-      `<div class="settings-options" role="radiogroup" aria-labelledby="merge-session-title" aria-describedby="merge-session-help">${radios.join("")}</div><small class="ds-hint" id="merge-session-help">The tracker notifies you when the session finishes. Paws keeps fixing review comments and CI either way.</small>`,
-    )}${
-      settled
-        ? numberRow({
-            id: "merge-session-quiet",
-            name: "session-quiet",
-            label: "Quiet for",
-            hint: "From 1 to 120.",
-            unit: "minutes",
-            max: 120,
-            value: quiet,
-          })
-        : ""
-    }</div>`,
-  );
-}
-
-const validQuiet = (minutes: number) => Number.isInteger(minutes) && minutes >= 1 && minutes <= 120;
 
 function riskApprovalSection(data: MergeSettingsView): string {
   const { riskGate: gate, autoApproveHighRisk: auto } = data;
@@ -437,10 +382,6 @@ export function mergeSettingsBody(data: MergeSettingsView): MergeSettings {
       ? {}
       : { autoApproveHighRisk: data.autoApproveHighRisk }),
     default: data.default,
-    ...(data.sessionDone ? { sessionDone: data.sessionDone } : {}),
-    ...(data.sessionDone === "settled"
-      ? { sessionQuietMinutes: data.sessionQuietMinutes ?? 10 }
-      : {}),
     ...(data.parallel === undefined ? {} : { parallel: data.parallel }),
     ...(data.overlapHold === undefined ? {} : { overlapHold: data.overlapHold }),
     ...(data.conflictProneAfter === undefined
@@ -540,13 +481,6 @@ export function createMergeSettings(invalidate: () => void): {
     });
     const data = view.data;
     data.default = read("default", data.default);
-    if (data.sessionDone) {
-      data.sessionDone =
-        (form.querySelector<HTMLInputElement>('[name="session-done"]:checked')
-          ?.value as MergeSettingsView["sessionDone"]) ?? data.sessionDone;
-      const quiet = value("session-quiet");
-      if (quiet !== undefined) data.sessionQuietMinutes = quiet === "" ? NaN : Number(quiet);
-    }
     if (data.parallel !== undefined)
       data.parallel = Number(value("merge-parallel") ?? data.parallel);
     if (data.autoApproveHighRisk !== undefined)
@@ -626,11 +560,6 @@ export function createMergeSettings(invalidate: () => void): {
     event.preventDefault();
     if (view.busy || !view.data || !engine) return;
     draft();
-    if (view.data.sessionDone === "settled" && !validQuiet(view.data.sessionQuietMinutes ?? 10)) {
-      view.error = "Quiet for must be a whole number of minutes from 1 to 120.";
-      paint();
-      return;
-    }
     const rule = conflictProneProblem(view.data);
     if (rule) {
       view.error = rule.error;

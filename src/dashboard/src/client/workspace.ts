@@ -1,5 +1,5 @@
 import { initializeAccountSettings } from "./account-settings";
-import { initializeConnections, initializeWorkspaceUpdates } from "./connections-settings";
+import { initializeConnections } from "./connections-settings";
 import { clearAllTextDrafts } from "./draft-store";
 import { setWorkspaceReader } from "./workspace-identity";
 import { initializeIssueViewPreference } from "./issue-view-preference";
@@ -188,7 +188,6 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   const admin = session.role === "admin";
   if ((local || admin) && !session.codeHostMissing)
     initializeWorkspaceGitHub(root, session.csrfToken, session.codeHost, local);
-  if (admin && !local) initializeWorkspaceUpdates(root, session.csrfToken);
   showWorkspaceSettingsPage(page());
   return true;
 }

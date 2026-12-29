@@ -14,6 +14,7 @@ import {
   definePlugin,
   PLUGIN_API_VERSION,
   type FakeIssueSource,
+  type IssueProviderHealthRow,
   type IssueSource,
   type IssueSourceContext,
 } from "../src/plugins";
@@ -542,6 +543,54 @@ describe("a connected source", () => {
 
     await host.disconnect("workspace", NAME);
     expect(await host.health()).toEqual([]);
+  });
+
+  test("a tracker's word about its webhooks is a health row, and an alert when something is wrong", async () => {
+    await seedWorkspace();
+    await seedWorkspace("second");
+    const source = createFakeIssueSource({ now });
+    let row: IssueProviderHealthRow | null = null;
+    const { provider } = source;
+    const said = {
+      ...source,
+      provider: (context: IssueSourceContext) => ({
+        ...provider(context),
+        webhookHealth: async () => row,
+      }),
+    };
+    const { host } = await boot([said]);
+    await connect(host, source);
+    const last = async () => {
+      const { id, ok, level, detail, fix } = (await host.health("workspace")).at(-1)!;
+      return { id, ok, level, detail, fix };
+    };
+    expect(await host.alerts("workspace")).toEqual([]);
+
+    const about = { id: "delivery", label: "Deliveries", fix: "Turn it on again." };
+    row = { ...about, ok: true, detail: "They arrive." };
+    expect(await last()).toEqual({
+      id: "delivery",
+      ok: true,
+      level: undefined,
+      detail: "They arrive.",
+      fix: null,
+    });
+    expect(await host.alerts("workspace")).toEqual([]);
+
+    const alert = { id: `issue-provider:${NAME}`, label: "Fake source", fix: about.fix };
+    row = { ...about, ok: true, level: "warn", detail: "It is quiet.", lastOkAt: 5 };
+    expect(await last()).toMatchObject({ ok: true, level: "warn", fix: about.fix });
+    expect(await host.alerts("workspace")).toEqual([
+      { ...alert, text: "It is quiet.", lastOkAt: 5 },
+    ]);
+    row = { ...about, ok: false, detail: "They stopped." };
+    expect(await last()).toMatchObject({ ok: false, detail: "They stopped.", fix: about.fix });
+    expect(await host.alerts("workspace")).toEqual([
+      { ...alert, text: "They stopped.", lastOkAt: null },
+    ]);
+    expect(await host.alerts("second")).toEqual([]);
+    await host.disconnect("workspace", NAME);
+    expect(await host.alerts("workspace")).toEqual([]);
   });
 
   test("the catch-up position and the signing secret survive a restart", async () => {

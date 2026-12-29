@@ -161,8 +161,20 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
     ],
   },
   "issue-provider:linear": {
-    accepted: [{}, { clientId: "" }, { clientId: "client", webhooks: true, team: "ENG" }],
+    accepted: [
+      {},
+      { clientId: "" },
+      { clientId: "client", webhooks: true, team: "ENG" },
+      { updates: "quiet", mirrorQuestions: false },
+      { updates: "detailed", sessionDone: "settled", sessionQuietMinutes: 120 },
+    ],
     refused: [
+      { updates: "loud" },
+      { mirrorQuestions: "no" },
+      { sessionDone: "merged" },
+      { sessionQuietMinutes: 0 },
+      { sessionQuietMinutes: 121 },
+      { sessionQuietMinutes: 1.5 },
       { clientId: "two words" },
       { webhooks: "yes" },
       { team: 1 },

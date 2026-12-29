@@ -683,6 +683,27 @@ export default [
     api,
   },
   {
+    name: "workspace-plugin-linear-session",
+    path: trackerPageOf("linear"),
+    widths: [1440, 390],
+    ready: "#plugin-page [aria-label='Quiet minutes']",
+    api: {
+      ...api,
+      [`${LIST}?health=1`]: {
+        health: {
+          ...health,
+          "issue-provider:linear": {
+            state: "failing",
+            checkedAt,
+            text: "Linear session webhooks aren't arriving; Paws is polling every minute",
+            fix: "In Linear, open Settings > API > Applications > Paws and re-enable its webhook.",
+          },
+        },
+      },
+    },
+    act: (tab) => tab.getByLabel("Quiet minutes").scrollIntoViewIfNeeded(),
+  },
+  {
     name: "workspace-plugin-jira",
     path: trackerPageOf("jira"),
     widths: [1440, 390],

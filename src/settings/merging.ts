@@ -19,27 +19,15 @@ import {
   type MergeSettings,
   type StoredMerge,
 } from "../config";
-import {
-  DEFAULT_SESSION_DONE,
-  getWorkspaceSteps,
-  issueSourceInstallSteps,
-  parseSessionDone,
-  readSessionDone,
-  saveSessionDone,
-  type Db,
-  type SessionDoneSettings,
-} from "../db";
 import { resolveRepositoryMergeSettings, type RepositoryConfigReader } from "../repository-config";
 import { json, localRequest, readJson, sameToken } from "./handler";
 
 export type MergeSettingsOptions = {
   trustedOrigin?: string;
-  workspaceId?: string;
   role?: string;
   changed?: () => void;
   home: string;
   csrfToken: string;
-  store?: Db;
   audit?: (action: string, subject: string) => Promise<void>;
   upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
   riskGate?: { on: boolean; reason?: string };
@@ -74,15 +62,6 @@ const MAIN_MOVED_NAMES: Record<MergeChoice["mainMoved"], string> = {
   closeout: "Always update the branch and run Closeout again",
 };
 
-async function hasLinearSessions({ store, workspaceId }: MergeSettingsOptions) {
-  if (!store || !workspaceId) return true;
-  return store.run(function* (q) {
-    if ((yield* getWorkspaceSteps(q, workspaceId))?.organizationId) return true;
-    const install = yield* issueSourceInstallSteps(q, workspaceId, "linear");
-    return install?.state === "connected" && install.revokedAt === null;
-  });
-}
-
 export async function handleMergeSettingsRequest(
   request: Request,
   options: MergeSettingsOptions,
@@ -102,18 +81,9 @@ export async function handleMergeSettingsRequest(
       journalCaught(caughtError1, "merging.handleMergeSettingsRequest.readMergeSettings", null);
       return json({ error: "Merging settings could not be read" }, 503);
     }
-    let session: SessionDoneSettings | undefined;
-    try {
-      if (await hasLinearSessions(options))
-        session = options.store ? await readSessionDone(options.store) : DEFAULT_SESSION_DONE;
-    } catch (caughtError2) {
-      journalCaught(caughtError2, "merging.handleMergeSettingsRequest.readSessionDone", null);
-      return json({ error: "Merging settings could not be read" }, 503);
-    }
     return json({
       default: policy.default,
       ...ciFixSettingsView(policy.ciFixAttempts, env),
-      ...session,
       autoApproveHighRisk: policy.autoApproveHighRisk,
       overlapHold: policy.overlapHold,
       parallel: policy.parallel,
@@ -151,13 +121,7 @@ export async function handleMergeSettingsRequest(
   let overlapHold: boolean | undefined;
   let parallel: number | undefined;
   const conflictProne: { conflictProneAfter?: number; conflictProneDays?: number } = {};
-  let session: Partial<Record<keyof SessionDoneSettings, unknown>> | undefined;
   try {
-    if (isRecord(body) && ("sessionDone" in body || "sessionQuietMinutes" in body)) {
-      const { sessionDone, sessionQuietMinutes, ...rest } = body;
-      session = { sessionDone, sessionQuietMinutes };
-      body = rest;
-    }
     if (isRecord(body) && "parallel" in body) {
       const { parallel: count, ...rest } = body;
       if (
@@ -217,18 +181,6 @@ export async function handleMergeSettingsRequest(
   } catch (caughtError4) {
     journalCaught(caughtError4, "merging.handleMergeSettingsRequest.loadSettings", null);
   }
-  let showSession: boolean;
-  let sessionBefore = DEFAULT_SESSION_DONE;
-  let sessionAfter = DEFAULT_SESSION_DONE;
-  try {
-    showSession = await hasLinearSessions(options);
-    if (options.store) sessionBefore = await readSessionDone(options.store);
-    sessionAfter = session ? parseSessionDone(session, sessionBefore) : sessionBefore;
-  } catch (error) {
-    journalCaught(error, "merging.handleMergeSettingsRequest.parseSessionDone", null);
-    return json({ error: error instanceof Error ? error.message : "Invalid session setting" }, 400);
-  }
-  if (session && !options.store) return json({ error: "Merging settings could not be saved" }, 503);
   if (autoApproveHighRisk === true && !before?.autoApproveHighRisk && !options.riskGate?.on)
     return json(
       { error: "Turn on the risk gate before enabling automatic high-risk approval." },
@@ -246,20 +198,6 @@ export async function handleMergeSettingsRequest(
     journalCaught(caughtError6, "merging.handleMergeSettingsRequest.writeMergePolicy", null);
     return json({ error: "Merging settings could not be saved" }, 503);
   }
-  try {
-    if (session && options.store) await saveSessionDone(options.store, sessionAfter);
-  } catch (caughtError7) {
-    journalCaught(caughtError7, "merging.handleMergeSettingsRequest.saveSessionDone", null);
-    return json({ error: "Merging settings could not be saved" }, 503);
-  }
-  if (
-    sessionAfter.sessionDone !== sessionBefore.sessionDone ||
-    sessionAfter.sessionQuietMinutes !== sessionBefore.sessionQuietMinutes
-  )
-    await options.audit?.(
-      "settings.merging",
-      `Linear session finishes: ${sessionBefore.sessionDone}, ${sessionBefore.sessionQuietMinutes} quiet minutes → ${sessionAfter.sessionDone}, ${sessionAfter.sessionQuietMinutes} quiet minutes`,
-    );
   try {
     options.changed?.();
   } catch (error) {
@@ -312,7 +250,6 @@ export async function handleMergeSettingsRequest(
   return json({
     default: policy.default,
     ...ciFixSettingsView(deployment.ciFixAttempts, deployment.env ?? {}),
-    ...(showSession ? sessionAfter : {}),
     autoApproveHighRisk: autoApproveHighRisk ?? before?.autoApproveHighRisk ?? false,
     overlapHold: after?.overlapHold ?? overlapHold ?? before?.overlapHold ?? true,
     parallel: after?.parallel ?? parallel,
