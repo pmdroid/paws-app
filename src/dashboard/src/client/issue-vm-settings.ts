@@ -43,6 +43,7 @@ const ORDER_PATH = "/api/settings/issue-vm/provider-order";
 type Note = { text: string; failed: boolean };
 type CatalogSize = { vcpus: number; memoryGb: number; diskGb: number; hourlyUsd: number | null };
 type Spend = VmSpend & {
+  memberMonthlyLimitUsd: number;
   prices?: Record<string, number | null>;
   catalog?: {
     checkedAt: string;
@@ -121,7 +122,20 @@ const REASON: Record<string, string> = {
 };
 const GRANT_FORM = "issue-vm-grant-form";
 const HOST_FORM = "vm-host-add-form";
-const SPEND_LIMIT = "issue-vm-spend-limit";
+const SPEND_LIMITS = [
+  {
+    key: "monthlyLimitUsd",
+    id: "issue-vm-spend-limit",
+    label: "Monthly limit for everyone",
+    hint: "Paws holds new cloud issue VMs when everyone's spend together reaches this. VMs on your own hosts aren't counted.",
+  },
+  {
+    key: "memberMonthlyLimitUsd",
+    id: "issue-vm-member-spend-limit",
+    label: "Monthly limit for each member",
+    hint: "Paws holds a member's work that needs a cloud VM when their own spend reaches this. Each member sees their spend in Settings › VM costs.",
+  },
+] as const;
 const NETWORK = "issue-vm-network";
 const PRIVATE_NETWORKS = "issue-vm-network-private";
 const PREVIEW_HOST = "issue-vm-network-preview";
@@ -321,25 +335,24 @@ export function createIssueVmSettings() {
       !providers.plugins.some(({ canPlace, status }) => canPlace && status.set && !status.off)
         ? `<div data-spend-unavailable>${settingsStatus("attention", "No VM provider plugin is enabled for new cloud issue VMs.")}</div>`
         : "";
-    const field = settingsRow(
-      {
-        label: "Monthly limit",
-        controlId: SPEND_LIMIT,
-        hint: "Paws holds new cloud issue VMs when everyone's spend together reaches this. VMs on your own hosts aren't counted. Each member also has a limit of their own in Settings › VM costs.",
-      },
-      defaulted(
-        SPEND_LIMIT,
-        `<div class="settings-number"><input id="${SPEND_LIMIT}" name="monthlyLimitUsd" type="number" inputmode="decimal" min="0" max="1000000" step="0.01" required value="${esc(shown(SPEND_LIMIT, limit.toFixed(2)))}" data-saved="${limit.toFixed(2)}" aria-describedby="${SPEND_LIMIT}-hint ${SPEND_LIMIT}-default"><span class="settings-unit">USD / month</span></div>`,
-        `Default ${ISSUE_VM_DEFAULTS.monthlyLimitUsd}`,
-      ),
-    );
+    const fields = SPEND_LIMITS.map(({ key, id, label, hint }) => {
+      const value = spend![key].toFixed(2);
+      return settingsRow(
+        { label, controlId: id, hint },
+        defaulted(
+          id,
+          `<div class="settings-number"><input id="${id}" name="${key}" type="number" inputmode="decimal" min="0" max="1000000" step="0.01" required value="${esc(shown(id, value))}" data-saved="${value}" aria-describedby="${id}-hint ${id}-default"><span class="settings-unit">USD / month</span></div>`,
+          `Default ${ISSUE_VM_DEFAULTS.monthlyLimitUsd}`,
+        ),
+      );
+    }).join("");
     return `${settingsSection("Cost")}${settingsRow(
       {
         label: "Everyone this month",
         hint: `What the cloud issue VMs of all members cost in ${month}, against the workspace's monthly limit.`,
       },
       `${vmSpendUsage({ month, spentUsd, monthlyLimitUsd: limit }, "The workspace's monthly limit is reached: no new cloud issue VMs start this month.")}${unavailable}`,
-    )}${field}${pricesRow(spend)}`;
+    )}${fields}${pricesRow(spend)}`;
   };
 
   const vmsSection = () => {
@@ -788,18 +801,21 @@ export function createIssueVmSettings() {
         },
       });
     }
-    if (changed([SPEND_LIMIT])) {
-      const input = root!.querySelector<HTMLInputElement>(`#${SPEND_LIMIT}`)!;
-      const monthlyLimitUsd = Number(input.value);
-      if (input.value === "" || input.validity?.badInput || !Number.isFinite(monthlyLimitUsd))
-        throw new Error("Enter the monthly limit in US dollars.");
+    const spendLimits = SPEND_LIMITS.filter(({ id }) => changed([id]));
+    if (spendLimits.length > 0) {
+      const body: Record<string, number> = {};
+      for (const { key, id } of spendLimits) {
+        const input = root!.querySelector<HTMLInputElement>(`#${id}`)!;
+        const limit = Number(input.value);
+        if (input.value === "" || input.validity?.badInput || !Number.isFinite(limit))
+          throw new Error("Enter the monthly limit in US dollars.");
+        body[key] = limit;
+      }
       found.push({
-        fields: [SPEND_LIMIT],
+        fields: spendLimits.map(({ id }) => id),
         done: "Monthly limit saved.",
         save: async () => {
-          spend = await request<Spend>(engine!, "/api/settings/issue-vm/spend", "PUT", {
-            monthlyLimitUsd,
-          });
+          spend = await request<Spend>(engine!, "/api/settings/issue-vm/spend", "PUT", body);
         },
       });
     }

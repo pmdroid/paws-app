@@ -13,7 +13,6 @@ import {
   listWorkspaceMembersSteps,
   readSettingSectionsSteps,
   revokeIssueVmGrantSteps,
-  saveIssueVmMemberLimitSteps,
   saveIssueVmSpendSettingsSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
@@ -185,30 +184,33 @@ function amount(value: unknown, name: string): number | string {
   return value;
 }
 
-function parseSpend(body: unknown): IssueVmSpendSettings | string {
+function parseSpend(body: unknown): Partial<IssueVmSpendSettings> | string {
   if (typeof body !== "object" || body === null) return "Expected a JSON object";
-  const { monthlyLimitUsd } = body as Record<string, unknown>;
-  if (monthlyLimitUsd === undefined) return "Expected monthlyLimitUsd";
-  const limit = amount(monthlyLimitUsd, "monthlyLimitUsd");
-  return typeof limit === "string" ? limit : { monthlyLimitUsd: limit };
+  const input = body as Record<string, unknown>;
+  const changes: Partial<IssueVmSpendSettings> = {};
+  for (const name of ["monthlyLimitUsd", "memberMonthlyLimitUsd"] as const) {
+    if (input[name] === undefined) continue;
+    const limit = amount(input[name], name);
+    if (typeof limit === "string") return limit;
+    changes[name] = limit;
+  }
+  return Object.keys(changes).length > 0
+    ? changes
+    : "Expected monthlyLimitUsd or memberMonthlyLimitUsd";
 }
 
 async function handleSpend(request: Request, options: IssueVmHttpOptions, now: number) {
   const { db, principal } = options;
   const { workspaceId, userId } = principal;
-  const own = new URL(request.url).pathname === ISSUE_VM_OWN_SPEND_PATH;
   function* current(q: Q) {
-    if (own)
-      return yield* issueVmMemberSpendSteps(q, { workspaceId, memberUserId: userId, at: now });
     const spend = yield* issueVmSpendSteps(q, { workspaceId, at: now });
     return { ...spend, catalog: issueVmCatalog(q.vmProviders ?? []) };
   }
-  const read = () => db.run(current);
-  if (request.method === "GET") return json(await read());
+  if (request.method === "GET") return json(await db.run(current));
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
     return json({ error: "CSRF token missing" }, 403);
-  let changes: IssueVmSpendSettings | string;
+  let changes: Partial<IssueVmSpendSettings> | string;
   try {
     changes = parseSpend(await readJson(request));
   } catch (error) {
@@ -218,24 +220,18 @@ async function handleSpend(request: Request, options: IssueVmHttpOptions, now: n
   if (typeof changes === "string") return json({ error: changes }, 400);
   const update = changes;
   const saved = await db.transaction(function* (q) {
-    if (own)
-      yield* saveIssueVmMemberLimitSteps(q, { workspaceId, memberUserId: userId, ...update, now });
-    else
-      yield* saveIssueVmSpendSettingsSteps(q, {
-        workspaceId,
-        changes: update,
-        defaultLimitUsd: DEFAULT_MONTHLY_LIMIT_USD,
-        updatedBy: userId,
-        now,
-      });
+    yield* saveIssueVmSpendSettingsSteps(q, {
+      workspaceId,
+      changes: update,
+      defaultLimitUsd: DEFAULT_MONTHLY_LIMIT_USD,
+      updatedBy: userId,
+      now,
+    });
     yield* auditWorkspaceAccessSteps(q, {
       workspaceId,
       userId,
-      action: own ? "settings.issue_vm_own_spend" : "settings.issue_vm_spend",
-      // Security: Admins read the audit log, and a member's own limit is only theirs to see.
-      subject: own
-        ? "Changed their own monthly cloud VM limit"
-        : `Set issue VM spend: ${JSON.stringify(update)}`,
+      action: "settings.issue_vm_spend",
+      subject: `Set issue VM spend: ${JSON.stringify(update)}`,
       now,
     });
     return yield* current(q);
@@ -279,8 +275,14 @@ export async function handleIssueVmGrantRequest(
     if (!saved) return json({ error: "List each cloud VM provider once." }, 400);
     return json(order);
   }
-  if (path === ISSUE_VM_SPEND_PATH || path === ISSUE_VM_OWN_SPEND_PATH)
-    return handleSpend(request, options, now);
+  if (path === ISSUE_VM_OWN_SPEND_PATH) {
+    if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+    const { workspaceId, userId: memberUserId } = principal;
+    return json(
+      await db.run((q) => issueVmMemberSpendSteps(q, { workspaceId, memberUserId, at: now })),
+    );
+  }
+  if (path === ISSUE_VM_SPEND_PATH) return handleSpend(request, options, now);
   const revoking = GRANT_PATH.exec(path)?.[1];
   if (request.method !== (revoking === undefined ? "POST" : "DELETE"))
     return json({ error: "Method not allowed" }, 405);

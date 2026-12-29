@@ -31,10 +31,9 @@ export const USER_SETTINGS_PAGES = [
   {
     id: "vm-costs",
     name: "VM costs",
-    description:
-      "Your cloud VMs, how many you can have at once, what they cost, and your monthly limit.",
+    description: "Your cloud VMs, how many you can have at once, and what they cost this month.",
 
-    sections: ["Your VMs", "This month", "Monthly limit"],
+    sections: ["Your VMs", "This month"],
   },
 ] as const;
 

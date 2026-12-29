@@ -1,7 +1,6 @@
 import {
   vmAllocationIntervalsSteps,
   issueVmAwakeIntervalsSteps,
-  issueVmMemberLimitSteps,
   issueVmSpendSettingsSteps,
   type IssueVm,
   type Q,
@@ -16,6 +15,7 @@ const MICRO = 1_000_000;
 
 export type IssueVmSpendLimit = {
   monthlyLimitUsd: number;
+  memberMonthlyLimitUsd: number;
 };
 
 export type IssueVmSpendCheck =
@@ -33,6 +33,7 @@ export function* issueVmSpendLimitSteps(q: Q, workspaceId: string) {
   const row = yield* issueVmSpendSettingsSteps(q, workspaceId);
   return {
     monthlyLimitUsd: row?.monthlyLimitUsd ?? DEFAULT_MONTHLY_LIMIT_USD,
+    memberMonthlyLimitUsd: row?.memberMonthlyLimitUsd ?? DEFAULT_MONTHLY_LIMIT_USD,
   } satisfies IssueVmSpendLimit;
 }
 
@@ -89,10 +90,9 @@ export function* issueVmMemberSpendSteps(
   q: Q,
   { workspaceId, memberUserId, at }: { workspaceId: string; memberUserId: string; at: number },
 ) {
-  const scope = { workspaceId, memberUserId };
   return {
-    monthlyLimitUsd: (yield* issueVmMemberLimitSteps(q, scope)) ?? DEFAULT_MONTHLY_LIMIT_USD,
-    ...(yield* spentSteps(q, { ...scope, at })),
+    monthlyLimitUsd: (yield* issueVmSpendLimitSteps(q, workspaceId)).memberMonthlyLimitUsd,
+    ...(yield* spentSteps(q, { workspaceId, memberUserId, at })),
   };
 }
 
@@ -119,7 +119,7 @@ export function* issueVmSpendCheckSteps(q: Q, input: IssueVmSpendRequest) {
   const own = yield* issueVmMemberSpendSteps(q, input);
   if (own.spentUsd === null || own.spentUsd >= own.monthlyLimitUsd)
     return refused(
-      "The member this work runs for has reached their monthly cloud VM limit. They can change it in Settings › VM costs.",
+      "The member this work runs for has reached their monthly cloud VM limit. An admin can change it in Workspace › Virtual machines.",
     );
   if (total.spentUsd >= total.monthlyLimitUsd)
     return refused(

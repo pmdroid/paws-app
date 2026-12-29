@@ -1,13 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { writeInfraCostDay } from "../src/infra-costs/ledger";
-import {
-  pgSchema,
-  insertQueuedItem,
-  saveIssueVmMemberLimitSteps,
-  saveIssueVmSpendSettingsSteps,
-  type Db,
-} from "../src/db";
+import { pgSchema, insertQueuedItem, saveIssueVmSpendSettingsSteps, type Db } from "../src/db";
 import {
   finishIssueVmAllocation,
   recordIssueVmAllocation,
@@ -134,18 +128,18 @@ test("the next rounded server plus IPv4 hour must fit under the monthly limit", 
 
 test("the next server hour must fit under the limit of the member it is for", async () => {
   const { db, create } = await fixture();
-  const limit = (monthlyLimitUsd: number, memberUserId = "owner") =>
+  const limit = (memberMonthlyLimitUsd: number) =>
     db.run((q) =>
-      saveIssueVmMemberLimitSteps(q, {
+      saveIssueVmSpendSettingsSteps(q, {
         workspaceId: "synthetic",
-        memberUserId,
-        monthlyLimitUsd,
+        defaultLimitUsd: 50,
+        changes: { memberMonthlyLimitUsd },
+        updatedBy: "owner",
         now: DEC,
       }),
     );
   await create("vm");
   await create("other");
-  await limit(0, "someone-else");
   await limit(0.014);
   expect(await reserve(db, "vm")).toEqual({ ok: false, reason: "member_monthly_limit" });
   await limit(0.015);
