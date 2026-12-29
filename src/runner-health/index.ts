@@ -13,6 +13,7 @@ import {
   healthResultJsonSteps,
   insertHealthResultSteps,
   issueVmItemAgentsSteps,
+  issueVmReadyAgentsSteps,
   lockAgentAccountSteps,
   ownAgent,
   ownAgents,
@@ -41,6 +42,7 @@ import type { WorkspacePrincipal } from "../workspace";
 import type { RunnerWork } from "../runner-work";
 import {
   AGENT_SIGNED_OUT,
+  agentNotReady,
   runnerFailureStatus,
   RunnerCommandSchema,
   RUNNER_RESULT_BODY_LIMIT,
@@ -64,22 +66,26 @@ type History = {
   inFlight: boolean;
   issuedAt: number;
   result: { authenticated: boolean; receivedAt: number; runtimeUnavailable: boolean } | null;
+  refusals: number;
 };
 const RUNTIME_UNAVAILABLE = "The agent runtime is unavailable on this runner.";
 const STARTUP_FAILURE =
   /error while loading shared libraries: [\w.+-]+\.so[\w.-]*: cannot open shared object file|\bcould not start: bubblewrap is required/i;
 
-function runtimeUnavailable(result: RunnerHealthResult) {
+function runtimeUnavailable(result: RunnerHealthResult, agent: string) {
   const message = result.errorMessage ?? "";
   return (
     result.stopReason === "error" &&
     !result.authRequired &&
     !AGENT_SIGNED_OUT.test(message) &&
-    (message === RUNTIME_UNAVAILABLE || STARTUP_FAILURE.test(message))
+    (message === RUNTIME_UNAVAILABLE ||
+      agentNotReady(agent, message) ||
+      STARTUP_FAILURE.test(message))
   );
 }
 
 const SIGN_IN_INTERVAL_MS = 5 * 60_000;
+const SECOND_CHECK_AFTER_MS = 60_000;
 const PASSED_CHECK_INTERVAL_MS = 30 * 60_000;
 const RECENT_USE_MS = 24 * 60 * 60_000;
 const RECENTLY_SEEN_MS = 60_000;
@@ -104,15 +110,29 @@ function checkDue(
   entry: History | undefined,
   state: { lastUsedAt: number } | undefined,
   at: number,
+  issueVm: boolean,
 ) {
-  if (entry?.inFlight || (entry && entry.issuedAt > at - SIGN_IN_INTERVAL_MS)) return false;
+  if (entry?.inFlight) return false;
+  // Why: A new VM can refuse a good sign-in once. Placement stays blocked until this second check passes.
+  if (
+    issueVm &&
+    entry?.refusals === 1 &&
+    Math.max(entry.issuedAt, entry.result!.receivedAt) <= at - SECOND_CHECK_AFTER_MS
+  )
+    return true;
+  if (entry && entry.issuedAt > at - SIGN_IN_INTERVAL_MS) return false;
   if (!entry?.result || entry.result.runtimeUnavailable) return true;
   const signedIn = entry.result.authenticated;
   if (!signedIn && (state?.lastUsedAt ?? 0) <= at - RECENT_USE_MS) return false;
   return entry.result.receivedAt < at - (signedIn ? PASSED_CHECK_INTERVAL_MS : SIGN_IN_INTERVAL_MS);
 }
 
-export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?: () => number }) {
+export function createRunnerHealth(options: {
+  store: Db;
+  work: RunnerWork;
+  now?: () => number;
+  onResult?: (runnerId: string) => Promise<void>;
+}) {
   const { store, work } = options;
   const now = options.now ?? Date.now;
   function* visibleSteps(q: Q, principal: WorkspacePrincipal, runnerId: string) {
@@ -150,6 +170,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
     at: number,
   ): Steps<(agent: string) => History | undefined> {
     const latest = new Map<string, History>();
+    const passed = new Set<string>();
     const rows = yield* healthCheckHistorySteps(q, runnerId, LOGIN_CHECK_KINDS, 256);
     for (const row of rows) {
       const value = savedRunnerCommand(row.envelope) as {
@@ -165,18 +186,22 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
         inFlight: false,
         issuedAt: value.issuedAt,
         result: null,
+        refusals: 0,
       };
       latest.set(value.agent, entry);
       if (row.resultJson === null) {
         if (row.expiresAt > at) entry.inFlight = true;
-      } else if (!entry.result) {
+      } else if (!entry.result || (entry.refusals === 1 && !passed.has(value.agent))) {
         const result = RunnerHealthResultSchema.parse(JSON.parse(row.resultJson));
-        if (result.login)
-          entry.result = {
-            authenticated: result.login.authenticated,
-            receivedAt: row.receivedAt!,
-            runtimeUnavailable: runtimeUnavailable(result),
-          };
+        if (!result.login) continue;
+        const checked = {
+          authenticated: result.login.authenticated,
+          receivedAt: row.receivedAt!,
+          runtimeUnavailable: runtimeUnavailable(result, value.agent),
+        };
+        entry.result ??= checked;
+        if (checked.authenticated) passed.add(value.agent);
+        else if (!checked.runtimeUnavailable) entry.refusals += 1;
       }
     }
     return (agent: string) => latest.get(agent);
@@ -217,8 +242,9 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
     runner: { id: string; workspaceId: string },
     agent: string,
     at: number,
+    ready: ReadonlySet<string> | null,
   ) {
-    if (!((yield* issueVmItemAgentsSteps(q, runner.id))?.has(agent) ?? true)) return false;
+    if (!(ready?.has(agent) ?? true)) return false;
     const account = yield* accountSteps(q, runner, agent, false);
     if (!account) return false;
     yield* work.enqueueSteps(q, {
@@ -277,6 +303,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
         try {
           await store.transaction(function* (q) {
             if (yield* runnerLaneHelperWaitingSteps(q, runner.id, at)) return;
+            const ready = yield* issueVmReadyAgentsSteps(q, runner.id);
             const last = yield* historySteps(q, runner.id, at);
             const states = new Map(
               (yield* runnerAgentCheckStatesSteps(q, runner.id)).map((state) => [
@@ -287,8 +314,8 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
             let pending = yield* pendingHealthChecksSteps(q, runner.id, at);
             for (const agent of ownAgents(q)) {
               if (pending >= 4) return;
-              if (!checkDue(last(agent), states.get(agent), at)) continue;
-              if (yield* queueCheckSteps(q, runner, agent, at)) pending += 1;
+              if (!checkDue(last(agent), states.get(agent), at, ready !== null)) continue;
+              if (yield* queueCheckSteps(q, runner, agent, at, ready)) pending += 1;
             }
           });
         } catch (error) {
@@ -312,7 +339,8 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
           (yield* pendingHealthChecksSteps(q, runnerId, at)) >= 4
         )
           return false;
-        return yield* queueCheckSteps(q, runner, agent, at);
+        const ready = yield* issueVmReadyAgentsSteps(q, runnerId);
+        return yield* queueCheckSteps(q, runner, agent, at, ready);
       });
     },
     async signedIn(
@@ -363,7 +391,10 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
           (result.login && result.login.authenticated === (result.login.method === "none"))
         )
           throw new Error("Runner health result contradicts its command");
-        const runtimeFailed = runtimeUnavailable(result);
+        const runtimeFailed = runtimeUnavailable(
+          result,
+          assigned.type === "probe" ? assigned.profile.agent : assigned.agent,
+        );
         const value = JSON.stringify(
           runtimeFailed ? { ...result, errorMessage: RUNTIME_UNAVAILABLE } : result,
         );
@@ -444,6 +475,10 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
         return { duplicate: false };
       });
       if (woke) emitJobReady(store);
+      if (!submitted.duplicate)
+        await options.onResult?.(runnerId).catch((error: unknown) => {
+          journalCaught(error, "runner-health.submit.onResult", null);
+        });
       return submitted;
     },
     async read(runnerId: string, commandId: string) {

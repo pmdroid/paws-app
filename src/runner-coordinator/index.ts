@@ -98,6 +98,7 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
     agents: options.agents,
     renewSignIn: options.renewSignIn,
     onFirstHeartbeat: (runnerId) => models.refresh(runnerId),
+    onAgentsInstalled: (runnerId) => models.refresh(runnerId),
     ...(options.secretsDir ? { secretsDir: options.secretsDir } : {}),
     now: options.now,
   });
@@ -120,7 +121,12 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
     now: options.now,
   });
   const results = createRunnerResults({ store: options.db, work, now: options.now });
-  const health = createRunnerHealth({ store: options.db, work, now: options.now });
+  const health = createRunnerHealth({
+    store: options.db,
+    work,
+    now: options.now,
+    onResult: (runnerId) => models.refresh(runnerId),
+  });
   const models = createRunnerModels({
     store: options.db,
     work,

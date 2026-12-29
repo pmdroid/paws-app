@@ -183,6 +183,7 @@ import {
   RUNNER_PROBE_DIRECTORY,
   type RunnerProbeResult,
   AGENT_SIGNED_OUT,
+  agentNotReadyMessage,
   HOST_TOOL_LIMITS,
   HostToolArgumentsSchema,
   RUNNER_HELPER_REPOSITORIES,
@@ -3549,8 +3550,7 @@ export async function runRunnerWorker(options: {
   // Why: A damaged or missing program is no missing sign-in, so Paws starts the turn again.
   const programMissing = plugin && agent !== null && !program;
   let signInError: string | undefined;
-  if (programMissing)
-    signInError = `The installed ${agent} program is not ready, or asks for more than Paws allows.`;
+  if (programMissing) signInError = agentNotReadyMessage(agent);
   else if (provider) {
     const { settingsSnapshotId: _settings, ...identity } = provider;
     const held =

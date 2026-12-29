@@ -1660,6 +1660,13 @@
       "when": 1798567452968,
       "tag": "0236_issue_vm_member_monthly_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 237,
+      "version": "7",
+      "when": 1798573800183,
+      "tag": "0237_share_model_lists",
+      "breakpoints": true
     }
   ]
 }

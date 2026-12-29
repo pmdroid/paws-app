@@ -247,6 +247,7 @@ describeSharedPglite((store) => {
         model: "",
         resultJson: null,
         expiresAt: NOW + 1_000,
+        accountId: null,
       },
     ]);
     await seed(db, (q) =>
