@@ -955,6 +955,7 @@ describe("the plugin page and the way back from a sign-in", () => {
       ),
     );
     expect(raced.filter(Boolean)).toHaveLength(1);
+    expect(await finish(state)).toBe("linked");
     expect(await own()).toMatchObject({
       status: { connected: true, facts: [] },
       actions: [{ id: "unlink" }],
