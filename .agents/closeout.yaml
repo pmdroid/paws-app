@@ -76,6 +76,7 @@ items:
   - id: proof
     kind: command
     gate: beforePR
+    after: [test]
     exec: ["bun", "run", "verify:proof", "--changed", "origin/main"]
     timeoutSeconds: 900
     paths:
@@ -152,3 +153,6 @@ items:
       - "src/dashboard/src/server/**"
       - "src/workspace/**"
       - "src/worktree-checkout/**"
+profiles:
+  docs:
+    skip: [lint, typecheck, build-dashboard, knip]
