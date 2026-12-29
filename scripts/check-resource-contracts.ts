@@ -6,7 +6,7 @@ import type { StorageUsageView } from "../src/storage-usage";
 import type { VmProviderStatus } from "../src/dashboard/src/client/vm-provider-catalogue";
 
 type Routes = typeof resourceContracts;
-type Reply<K extends Exclude<keyof Routes, "refresh">> = z.infer<Routes[K]["responses"][200]>;
+type Reply<T extends { responses: { 200: z.ZodType } }> = z.infer<T["responses"][200]>;
 type Fits<View, Actual extends View> = Actual;
 type Storage = {
   kind: "local" | "s3";
@@ -21,12 +21,12 @@ type Storage = {
 type Member = { id: string; name: string | null; states: Record<string, string> };
 type Accounts = { requirements: AccountRequirements; suggested: string[]; members: Member[] };
 export type Responses = [
-  Fits<Storage, Reply<"storage" | "saveStorage">>,
-  Fits<{ ok: boolean; error?: string }, Reply<"check">>,
-  Fits<StorageUsageView, Reply<"usage">>,
+  Fits<Storage, Reply<Routes["storage" | "saveStorage"]>>,
+  Fits<{ ok: boolean; error?: string }, Reply<Routes["check"]>>,
+  Fits<StorageUsageView, Reply<Routes["usage"]>>,
   Fits<{ started: true }, z.infer<Routes["refresh"]["responses"][202]>>,
-  Fits<TimeLimitSettings, Reply<"time" | "saveTime">>,
-  Fits<ItemLimitSettings, Reply<"items" | "saveItems">>,
-  Fits<Accounts, Reply<"accounts" | "saveAccounts">>,
-  Fits<VmProviderStatus, Reply<"providers" | "saveProviders">>,
+  Fits<TimeLimitSettings, Reply<Routes["time" | "saveTime"]>>,
+  Fits<ItemLimitSettings, Reply<Routes["items" | "saveItems"]>>,
+  Fits<Accounts, Reply<Routes["accounts" | "saveAccounts"]>>,
+  Fits<VmProviderStatus, Reply<Routes["providers" | "saveProviders"]>>,
 ];
