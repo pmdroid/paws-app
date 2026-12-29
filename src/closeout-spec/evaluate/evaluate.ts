@@ -202,6 +202,7 @@ export function evaluate(
 export function decide(items: readonly DecisionItem[]): DecisionName {
   if (items.some((item) => BLOCKING.includes(item.state))) return "blocked";
   if (items.some((item) => item.state === "failed")) return "rejected";
+  if (items.some((item) => item.state === "waiting")) return "blocked";
   return "accepted";
 }
 

@@ -36,6 +36,7 @@ import {
   type EvaluateRequest,
 } from "../evaluate/evaluate";
 import { probeCheckId } from "../rule-result";
+import { afterOrder, prerequisites, waitingMessage } from "../policy/after";
 import { recheckDigest } from "../policy/canonical";
 import { SPEC_VERSION } from "../types";
 import {
@@ -133,6 +134,8 @@ export type CloseoutRunInput = {
   pullRequest?: PullRequestDraft;
   only?: readonly string[];
   deferredDetail?: string;
+  // Why: Runs the plugin checks that come before this command, and answers which of its `after` checks have not passed.
+  before?: (id: string) => Promise<readonly string[]>;
 };
 
 type Runnable = ResolvedSetup | ResolvedCommand;
@@ -315,10 +318,23 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
         await blockPending(input.progress, identity, actions, blocked);
         return { blocked, dispositions: [] };
       }
-      const ordered = [
-        ...actions.filter((entry) => entry.kind !== "later"),
-        ...actions.filter((entry) => entry.kind === "later"),
-      ];
+      const earlier = prerequisites(input.policy.items);
+      const ordered = afterOrder(
+        [
+          ...actions.filter((entry) => entry.kind !== "later"),
+          ...actions.filter((entry) => entry.kind === "later"),
+        ],
+        ({ item }) => ({ id: item.id, after: [...(earlier.get(item.id) ?? [])] }),
+      );
+      const started = new Map<string, Promise<unknown>>();
+      const withhold = async (item: Runnable, message: string): Promise<CommandDisposition> => {
+        const skipped = { id: item.id, kind: item.kind, state: "skipped" as const, message };
+        await input.progress?.step(
+          identity,
+          stepUpdate(item, skipped, ordinalOf(actions, item.id), null),
+        );
+        return skipped;
+      };
       const execute = async (action: Action): Promise<CommandDisposition | undefined> => {
         input.signal?.throwIfAborted();
         if (["ci", "turn", "carried", "deferred"].includes(action.kind)) return;
@@ -344,17 +360,14 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
           };
         }
         if (stop || (action.kind === "later" && failed)) {
-          const skipped = {
-            id: action.item.id,
-            kind: action.item.kind,
-            state: "skipped" as const,
-            message: stop ? "setup failed" : "another check failed",
-          };
-          await input.progress?.step(
-            identity,
-            stepUpdate(action.item, skipped, ordinalOf(actions, action.item.id), null),
+          return withhold(action.item, stop ? "setup failed" : "another check failed");
+        }
+        if (input.before && action.item.kind === "command") {
+          await Promise.allSettled(
+            [...(earlier.get(action.item.id) ?? [])].map((id) => started.get(id)),
           );
-          return skipped;
+          const open = await input.before(action.item.id);
+          if (open.length > 0) return withhold(action.item, waitingMessage(open));
         }
         const ci = action.kind === "later" ? await action.later() : null;
         if (ci) {
@@ -378,19 +391,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
           if (error instanceof CommandWithheldError) return error;
           throw error;
         });
-        if (ran instanceof CommandWithheldError) {
-          const skipped = {
-            id: action.item.id,
-            kind: action.item.kind,
-            state: "skipped" as const,
-            message: ran.message,
-          };
-          await input.progress?.step(
-            identity,
-            stepUpdate(action.item, skipped, ordinalOf(actions, action.item.id), null),
-          );
-          return skipped;
-        }
+        if (ran instanceof CommandWithheldError) return withhold(action.item, ran.message);
         let exec = ran;
         if (
           action.item.kind === "setup" &&
@@ -428,7 +429,11 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
       for (const result of await runCommandBatches(
         ordered,
         (action) => action.kind === "run" && allowsParallel(action.item),
-        execute,
+        (action) => {
+          const running = execute(action);
+          started.set(action.item.id, running);
+          return running;
+        },
       )) {
         if (result !== undefined) dispositions.push(result);
       }

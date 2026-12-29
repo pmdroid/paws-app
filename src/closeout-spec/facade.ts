@@ -1,8 +1,9 @@
-import { verifyItems, type VerifyStages } from "./verify";
+import { VERIFY_INPUTS_CHANGED, verifyItems, type VerifyStages } from "./verify";
 import { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 import { journalCaught } from "../journal";
 import { parseRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { decodeUtf8 } from "./policy/document";
+import { afterOrder, earlyCommands, markWaiting, openAfter } from "./policy/after";
 
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
@@ -70,6 +71,7 @@ import {
   type TurnPass,
   type CarriedPass,
   type DecisionDocument,
+  type DecisionItem,
   type DecisionWarning,
   type EarlierFinding,
   type EvidenceRecord,
@@ -120,6 +122,8 @@ export type ValidateResult =
     }
   | { ok: false; message: string };
 
+export type BypassedChecks = { checkIds: readonly string[]; policyDigest: string };
+
 export type DecisionInput = {
   verifyStages?: VerifyStages;
   checkoutExclusions?: readonly string[];
@@ -135,6 +139,7 @@ export type DecisionInput = {
   env?: NodeJS.ProcessEnv;
   published?: readonly PublishedEvidence[];
   approvals?: readonly EvidenceApproval[];
+  bypassed?: readonly BypassedChecks[];
   policyCommit?: string;
   route?: CloseoutRoute;
 };
@@ -158,6 +163,7 @@ export type RunRequest = {
   commandRunner?: CloseoutCommandPort;
   published?: readonly PublishedEvidence[];
   approvals?: readonly EvidenceApproval[];
+  bypassed?: readonly BypassedChecks[];
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   onReuseRejected?: CloseoutRunInput["onReuseRejected"];
@@ -608,6 +614,8 @@ export async function reviewRequirements(
         minChangedLines?: number;
       }>;
       reviewFirst?: { fast: string[]; later: string[] };
+      // Why: Commands and plugin checks with `after`. A passed review can free one of them.
+      ordered?: string[];
     }
   | { ok: false; message: string; unread?: true }
 > {
@@ -617,16 +625,25 @@ export async function reviewRequirements(
   const commands = loaded.policy.items.filter(
     (item): item is ResolvedCommand => item.kind === "command",
   );
+  const early = earlyCommands(loaded.policy.items);
   return {
     ok: true,
     ...(loaded.policy.source !== "none" && loaded.policy.review_first !== undefined
       ? {
           reviewFirst: {
-            fast: commands.filter((item) => item.fast === true).map((item) => item.id),
-            later: commands.filter((item) => item.fast !== true).map((item) => item.id),
+            fast: commands.filter((item) => early.has(item.id)).map((item) => item.id),
+            later: loaded.policy.items
+              .filter(
+                (item) =>
+                  (item.kind === "command" && !early.has(item.id)) || item.kind === "verify",
+              )
+              .map((item) => item.id),
           },
         }
       : {}),
+    ordered: loaded.policy.items
+      .filter((item) => item.after !== undefined && ["command", "verify"].includes(item.kind))
+      .map((item) => item.id),
     items: loaded.policy.items
       .filter((item): item is ResolvedReview => item.kind === "review")
       .map(({ id, gate, independence, parallel, failOn, paths, minChangedLines }) => ({
@@ -1060,6 +1077,10 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
   const evidenceDir = input.evidenceDir ?? join(input.repo, ".closeout");
   const evidence = createEvidenceStore({ root: evidenceDir });
   const rejections = new Map<string, string>();
+  const { base, head } = resolved;
+  const view = (execute?: string) =>
+    finish(input, loaded.policy, candidate, base, head, evidenceDir, execute);
+  const checks = orderedChecks(loaded.policy, input, view);
   const ran = await runCloseoutCommands({
     signal: input.signal,
     onReuseRejected(check, reason, detail) {
@@ -1095,6 +1116,7 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
     ...(input.pullRequest !== undefined ? { pullRequest: input.pullRequest } : {}),
     ...(input.only !== undefined ? { only: input.only } : {}),
     ...(input.deferredDetail !== undefined ? { deferredDetail: input.deferredDetail } : {}),
+    before: checks.before,
   });
   if (ran.blocked !== undefined) {
     return evaluate(
@@ -1108,8 +1130,7 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
       input.trust,
     );
   }
-  const { base, head } = resolved;
-  const result = await finish(input, loaded.policy, candidate, base, head, evidenceDir, true);
+  const result = await checks.result();
   for (const item of result.items) {
     const detail = rejections.get(item.id);
     if (detail && item.state !== "skipped") item.message += ` ${detail}`;
@@ -1271,6 +1292,71 @@ function presentValidate(policy: ResolvedPolicy, warnings: DecisionWarning[]): V
   };
 }
 
+type AfterInput = Pick<DecisionInput, "bypassed">;
+
+function afterView(input: AfterInput, document: DecisionDocument) {
+  return {
+    rows: document.items,
+    bypassed: new Set(
+      (input.bypassed ?? [])
+        .filter((entry) => entry.policyDigest === document.policy.digest)
+        .flatMap((entry) => entry.checkIds),
+    ),
+    empty: document.base === document.head,
+  };
+}
+
+/* Invariant: Plugin checks and commands share one order: `after` first, then the order in the file.
+   Each plugin check runs at most once here, and only once everything it names has passed. */
+function orderedChecks(
+  policy: ResolvedPolicy,
+  input: Pick<RunRequest, "only" | "bypassed" | "signal">,
+  view: (execute?: string) => Promise<DecisionDocument>,
+) {
+  const order = afterOrder(policy.items, (item) => item);
+  const ran = new Map<string, DecisionItem>();
+  let running: Promise<unknown> = Promise.resolve();
+  const open = async (item: ResolvedRequirement): Promise<string[]> => {
+    if (item.after === undefined) return [];
+    return openAfter(item.after, afterView(input, await view()));
+  };
+  const verify = async (until?: string): Promise<void> => {
+    for (const item of order) {
+      if (item.id === until) return;
+      if (item.kind !== "verify" || "supported" in item || ran.has(item.id)) continue;
+      if (input.only !== undefined && !input.only.includes(item.id)) continue;
+      if ((await open(item)).length > 0) continue;
+      input.signal?.throwIfAborted();
+      const row = (await view(item.id)).items.find((entry) => entry.id === item.id);
+      if (row !== undefined) ran.set(item.id, row);
+    }
+  };
+  return {
+    before(id: string): Promise<string[]> {
+      const next = running.then(async () => {
+        await verify(id);
+        const item = order.find((entry) => entry.id === id);
+        return item === undefined ? [] : open(item);
+      });
+      running = next.catch(() => undefined);
+      return next;
+    },
+    async result(): Promise<DecisionDocument> {
+      await verify();
+      const document = await view();
+      if (document.items.length === 0) return document;
+      document.items = document.items.map((item) => {
+        const row = ran.get(item.id);
+        if (row === undefined || item.state !== "missing" || item.stage?.visualReview) return item;
+        if (row.state === "invalid" || row.state === "stale") return row;
+        return { ...item, state: "stale", message: VERIFY_INPUTS_CHANGED };
+      });
+      document.decision = decide(document.items);
+      return document;
+    },
+  };
+}
+
 async function judge(
   input: DecisionInput,
   policy: ResolvedPolicy,
@@ -1307,7 +1393,7 @@ async function finish(
   base: string,
   head: string,
   evidenceDir: string,
-  execute = false,
+  execute?: string,
 ): Promise<DecisionDocument> {
   const evidence = createEvidenceStore({ root: evidenceDir });
   const snapshot = await evidence.load();
@@ -1395,8 +1481,10 @@ async function finish(
   );
   if (result.items.some((item) => item.kind === "verify" && item.state === "unsupported")) {
     await verifyItems(result, policy, input.verifyStages, input.evidenceDir, execute);
-    result.decision = decide(result.items);
   }
+  if (result.items.length === 0) return result;
+  result.items = markWaiting(policy.items, afterView(input, result));
+  result.decision = decide(result.items);
   return result;
 }
 

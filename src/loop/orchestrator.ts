@@ -6732,7 +6732,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const setupFailed = checks.some((check) => check.kind === "setup" && check.state === "failed");
     const remaining = free.filter(
       (check) =>
-        check.state !== "passed" && (check.state !== "skipped" || check.message === "setup failed"),
+        check.state !== "passed" &&
+        check.state !== "waiting" &&
+        (check.state !== "skipped" || check.message === "setup failed"),
     );
     const only = remaining.length === 1 ? remaining[0] : undefined;
     const runnerSetupMissing = (check: { kind: string; state: string }) =>

@@ -68,7 +68,7 @@ function toVerdict(result: GateResult): CloseoutVerdict {
 export function awaitsVisualReview(result: GateResult | undefined): boolean {
   if (result?.outcome !== "blocked") return false;
   const open = (result.decision?.items ?? []).filter(
-    (item) => item.state !== "passed" && item.state !== "failed" && item.state !== "skipped",
+    (item) => !["passed", "failed", "skipped", "waiting"].includes(item.state),
   );
   return (
     open.length > 0 &&

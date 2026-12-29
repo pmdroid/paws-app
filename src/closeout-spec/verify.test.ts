@@ -47,7 +47,7 @@ test("a verification receipt requires the same canonical configuration and match
         gate: "beforePR",
         candidate: { session: "s", model: "m", provider: "p" },
       });
-      await verifyItems(decision, policy, registry, root, execute);
+      await verifyItems(decision, policy, registry, root, execute ? item.id : undefined);
       return decision.items[0]!;
     };
     expect((await check({ a: 1, b: true })).state).toBe("passed");
@@ -103,7 +103,7 @@ test("a check that can't run blocks with its reason, also when its plugin goes a
         gate: "beforePR",
         candidate: { session: "s", model: "m", provider: "p" },
       });
-      await verifyItems(decision, policy, registry, root, true);
+      await verifyItems(decision, policy, registry, root, policy.items[0]!.id);
       return {
         decision: decision.decision,
         state: decision.items[0]!.state,
@@ -168,7 +168,7 @@ test("a visual stage receipt stays pending across verification until its exact e
         gate: "beforePR",
         candidate: { session: "s", model: "m", provider: "p" },
       });
-      await verifyItems(decision, policy, registry, root, execute);
+      await verifyItems(decision, policy, registry, root, execute ? "visual" : undefined);
       return decision.items[0]!;
     };
     expect(await check("head")).toMatchObject({

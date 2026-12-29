@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { checkoutPatterns } from "../worktree-checkout";
 import { delimiter, join } from "node:path";
+import { afterOrder, earlyCommands, prerequisites, waitingMessage } from "./policy/after";
 import { anyPathMatches, pathsMatch } from "./policy/paths";
 import { loadMemoryPolicy, type TreePolicy } from "./policy/resolve";
 import type { PolicyFilesLoad } from "./policy/load";
@@ -243,6 +244,7 @@ type Listed = {
   resources?: TestResources;
   dir?: string;
   fast?: boolean;
+  after?: string[];
   probe?: { rule: ResolvedRule; bytes: Uint8Array };
   rulecheck?: { base: string; digest: string; mode: "shadow" | "enforce" };
 };
@@ -536,7 +538,7 @@ export function createCloseoutSession(
       }
       const commands = listed.policy.items.filter((item) => remaining(item.id, "command"));
       await runCommandBatches(
-        commands,
+        afterOrder(commands, (item) => item),
         (item) => rulecheckMode === undefined && allowsParallel(item),
         async (command) => {
           options.signal?.throwIfAborted();
@@ -877,6 +879,7 @@ function reportOf(
     const failures = state?.failures ?? 0;
     const reviewCap =
       item.kind === "review" ? prepared.policy.retry?.maxFailedReviewAttempts : undefined;
+    const later = laterChecks(prepared, item);
     return {
       id: item.id,
       kind: item.kind,
@@ -902,6 +905,10 @@ function reportOf(
       ...(holdsTurn(prepared, item) ? {} : { holds_turn: false }),
       ...(deferred && deferredNow(item)
         ? { note: `passed on ${deferred.head.slice(0, 12)}; Closeout reruns it at the end` }
+        : {}),
+      ...(item.after !== undefined ? { after: item.after } : {}),
+      ...(later.length > 0
+        ? { detail: `${waitingMessage(later)}; Closeout runs it after this turn` }
         : {}),
       ...(waiting(item) ? { detail: `not run: fix ${blocker} first` } : {}),
       ...(state?.result && !state.stale
@@ -1250,14 +1257,38 @@ function commandsPassed(
       (item) =>
         prepared.skipped.has(item.id) ||
         memory.get(item.id)?.passed === true ||
-        isDeferred(prepared, memory, item),
+        isDeferred(prepared, memory, item) ||
+        laterChecks(prepared, item).length > 0,
     );
 }
 
 function holdsTurn(prepared: Extract<Prepared, { kind: "ready" }>, item: Listed): boolean {
   if (item.kind === "verify") return false;
+  if (item.kind === "command" && laterChecks(prepared, item).length > 0) return false;
   if (prepared.policy.review_first === undefined) return true;
-  return item.kind === "setup" || (item.kind === "command" && item.fast === true);
+  return (
+    item.kind === "setup" ||
+    (item.kind === "command" && earlyCommands(prepared.policy.items).has(item.id))
+  );
+}
+
+function checksBefore(prepared: Extract<Prepared, { kind: "ready" }>, item: Listed): Listed[] {
+  const before = prerequisites(prepared.policy.items).get(item.id);
+  if (before === undefined || before.size === 0) return [];
+  const listed = prepared.required.filter(
+    (entry) => before.has(entry.id) && !prepared.skipped.has(entry.id),
+  );
+  return afterOrder(prepared.policy.items, (entry) => entry).flatMap(
+    (entry) => listed.find(({ id }) => id === entry.id) ?? [],
+  );
+}
+
+/* Why: Only Closeout runs plugin checks, reviews and visual reviews, so a command after one can't pass during the turn. */
+function laterChecks(prepared: Extract<Prepared, { kind: "ready" }>, item: Listed): string[] {
+  if (item.kind !== "command") return [];
+  return checksBefore(prepared, item)
+    .filter((entry) => entry.kind !== "command")
+    .map((entry) => entry.id);
 }
 
 function commandPhases(
@@ -1287,9 +1318,21 @@ function commandPhases(
   const slow = commands.some((item) => timeout(item) < longest)
     ? rest.filter((item) => timeout(item) === longest)
     : [];
-  return [failed, rest.filter((item) => !slow.includes(item)), slow].filter(
-    (phase) => phase.length > 0,
-  );
+  const phases = [failed, rest.filter((item) => !slow.includes(item)), slow];
+  const layers = new Map<string, number>();
+  for (const { item, phase } of afterOrder(
+    phases.flatMap((entries, index) => entries.map((entry) => ({ item: entry, phase: index }))),
+    (entry) => ({
+      id: entry.item.id,
+      after: checksBefore(prepared, entry.item).map(({ id }) => id),
+    }),
+  )) {
+    const earlier = checksBefore(prepared, item).map(({ id }) => layers.get(id) ?? -1);
+    layers.set(item.id, Math.max(phase * (commands.length + 1), ...earlier.map((at) => at + 1)));
+  }
+  return [...new Set(layers.values())]
+    .sort((left, right) => left - right)
+    .map((layer) => phases.flat().filter((item) => layers.get(item.id) === layer));
 }
 
 function runOrder(
@@ -1437,6 +1480,16 @@ async function runId(
             !result.ok && ["failed", "exhausted"].includes(statusOf(memory.get(step.id), max)),
         ) ?? results.find(({ result }) => !result.ok);
       if (failed) return `${id} not run: fix ${failed.step.id} first.\n${failed.result.text}`;
+    }
+    const later = laterChecks(prepared, item);
+    if (later.length > 0)
+      return `${id} not run: ${waitingMessage(later)}. Closeout runs it after this turn.`;
+    for (const step of checksBefore(prepared, item)) {
+      if (isDeferred(prepared, memory, step) || memory.get(step.id)?.passed) continue;
+      if (statusOf(memory.get(step.id), max) === "exhausted")
+        return `${id} not run: fix ${step.id} first. Check ${step.id} is exhausted. Stop retrying and report the blocker.`;
+      const result = await command(step, true);
+      if (!result.ok) return `${id} not run: fix ${step.id} first.\n${result.text}`;
     }
     return (await command(item)).text;
   }
@@ -1792,7 +1845,13 @@ function select(policy: TreePolicy, paths: readonly string[], probeChecks = fals
   );
   const setup = policy.setup.filter((step) => step.gate === "beforePR" && matches(step, paths));
   if (items.length === 0 && setup.length === 0) return probes;
-  return [...probes, ...[...setup, ...items].map((item) => describeItem(item, paths))];
+  return [
+    ...probes,
+    ...[...setup, ...items].map((item) => ({
+      ...describeItem(item, paths),
+      ...("after" in item && item.after !== undefined ? { after: item.after } : {}),
+    })),
+  ];
 }
 
 function selectRules(rules: readonly ResolvedRule[], paths: readonly string[]): ListedRule[] {
