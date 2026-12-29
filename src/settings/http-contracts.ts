@@ -106,6 +106,68 @@ const experimental = z.object({
   pullRequestArtifacts: flag,
   notebookFlush: flag,
 });
+
+const strings = z.preprocess(
+  (input) =>
+    Array.isArray(input) ? input.filter((value) => typeof value === "string") : undefined,
+  names.optional(),
+);
+const field = text.optional().catch(undefined);
+const hookAction = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("remove"), id: field }),
+  z.object({
+    action: z.literal("add"),
+    event: z.preprocess((input) => (typeof input === "string" ? input.trim() : input), event),
+    matcher: field,
+    command: text.catch(""),
+    skill: field,
+    agents: strings,
+    timeoutSeconds: z.preprocess(
+      (value) => (value === undefined || typeof value === "string" ? value : Number(value) || 0),
+      z.union([text, number]).optional(),
+    ),
+  }),
+]);
+const skillAction = z.object({
+  action: z.enum(["find", "add", "update", "agents", "remove"]),
+  name: field,
+  agents: strings,
+  paths: strings,
+  hooks: strings,
+  source: z
+    .union([
+      text,
+      z.object({ kind: z.literal("npm"), package: field, version: field, subfolder: field }),
+      z.object({ kind: z.literal("git"), url: field, ref: field, subfolder: field }),
+    ])
+    .optional()
+    .catch(undefined),
+});
+const foundHook = z.object({
+  id: text,
+  source: text,
+  event: event.nullable(),
+  label: text,
+  matcher: text.nullable(),
+  command: text,
+  timeoutSeconds: number,
+  reason: text.nullable(),
+});
+const foundSkill = z.object({
+  path: text,
+  name: text,
+  description: text,
+  added: flag,
+  hooks: foundHook.array(),
+});
+const uploadErrors = {
+  ...write,
+  ...unavailable,
+  404: errorBody,
+  409: errorBody,
+  411: errorBody,
+  413: errorBody,
+};
 export const workflowContracts = {
   brief: route({
     method: "GET",
@@ -132,6 +194,30 @@ export const workflowContracts = {
     path: "/api/settings/hooks",
     summary: "List hooks and events",
     responses: { 200: hooks, ...read },
+  }),
+  changeHooks: route({
+    method: "POST",
+    path: "/api/settings/hooks",
+    summary: "Add or remove a hook, or upload its script",
+    request: hookAction,
+    responses: {
+      200: hooks.extend({
+        notice: text,
+        uploaded: z.object({ skill: text, path: text, command: text }).optional(),
+      }),
+      ...uploadErrors,
+    },
+  }),
+  changeSkills: route({
+    method: "POST",
+    path: "/api/settings/skills",
+    summary: "Find, install or manage workspace skills",
+    request: skillAction,
+    responses: {
+      200: skills.extend({ found: foundSkill.array().optional() }),
+      ...uploadErrors,
+      502: errorBody,
+    },
   }),
   skills: route({
     method: "GET",
@@ -187,6 +273,13 @@ export const workflowContracts = {
     path: "/api/settings/findings",
     summary: "Read finding grouping settings",
     responses: { 200: findings, ...read },
+  }),
+  groupFindings: route({
+    method: "POST",
+    path: "/api/settings/findings",
+    summary: "Turn finding grouping on or off",
+    request: findings.pick({ grouping: true }),
+    responses: { 200: findings, ...write },
   }),
   saveFindings: route({
     method: "PUT",

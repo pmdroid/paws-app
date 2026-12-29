@@ -467,7 +467,8 @@ test("a link and a work item from bundled Hoot survive the switch to the package
   expect((await installed(service(HOOT_LINK_CURRENT_PATH, undefined, grant!))).status).toBe(200);
   expect((await installed(service(HOOT_WORK_PATH + "/" + item_id))).status).toBe(200);
   const resumed = await installed(service(HOOT_WORK_PATH, work("e".repeat(64)), grant!));
-  expect(await resumed.json()).toMatchObject({ item_id });
+  const resumedBody = await resumed.json();
+  expect(resumedBody).toMatchObject({ item_id });
   expect(paths).toEqual(["/links/current", "/work/" + item_id, "/work"]);
   const removed = route(undefined, packaged, async () => false);
   expect((await removed(service(HOOT_CONNECTION_PATH))).status).toBe(404);
@@ -478,7 +479,7 @@ test("a link and a work item from bundled Hoot survive the switch to the package
   const limited = route(undefined, {
     ...packaged,
     async handle() {
-      return Response.json({});
+      return Response.json(resumedBody);
     },
   });
   const post = (description: string) =>

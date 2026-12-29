@@ -1,3 +1,4 @@
+import { hootContracts } from "./hoot";
 import { createHash } from "node:crypto";
 import {
   hootWorkSteps,
@@ -13,7 +14,7 @@ import { saveWorkSteps, startWorkSteps, type StartRefusal } from "../work-start"
 import { jsonResponse } from "../webhook-body";
 import type { HootActor } from "./hoot-links";
 
-export const HOOT_WORK_PATH = "/api/integrations/hoot/v1/work";
+export const HOOT_WORK_PATH = hootContracts.start.path;
 
 export type HootWorkInput = {
   requestId: string;
@@ -23,39 +24,19 @@ export type HootWorkInput = {
 };
 
 const ulid = /^[0-9A-HJKMNP-TV-Z]{26}$/;
-const REPOSITORY = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
-const hex = /^[0-9a-f]{64}$/;
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 export const hootWorkId = (value: string) => ulid.test(value);
 
 export function hootWorkInput(raw: unknown): HootWorkInput | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
-  const value = raw as Record<string, unknown>;
-  const { request_id, title, description, repository } = value;
-  const keys = Object.keys(value);
-  if (
-    !keys.every((key) => ["request_id", "title", "description", "repository"].includes(key)) ||
-    typeof request_id !== "string" ||
-    !hex.test(request_id) ||
-    typeof title !== "string" ||
-    title.length > 200 ||
-    !title.trim() ||
-    /\p{Cc}/u.test(title) ||
-    typeof description !== "string" ||
-    description.length > 20_000 ||
-    !description.trim() ||
-    /[^\P{Cc}\n\r\t]/u.test(description) ||
-    (repository !== undefined &&
-      repository !== null &&
-      (typeof repository !== "string" || !REPOSITORY.test(repository)))
-  )
-    return null;
+  const result = hootContracts.start.request.safeParse(raw);
+  if (!result.success) return null;
+  const { request_id, title, description, repository } = result.data;
   return {
     requestId: request_id,
     title: title.trim(),
     description: description.trim(),
-    repository: typeof repository === "string" ? repository : null,
+    repository: repository ?? null,
   };
 }
 

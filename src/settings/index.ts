@@ -1,5 +1,5 @@
 export { codeHostAccountLink, opensPullRequestsAsMember } from "./account-link";
-export { handleQueueSettingsRequest, json, localRequest, readJson, sameToken } from "./handler";
+export { handleQueueSettingsRequest, json, localRequest, sameToken } from "./handler";
 export {
   PLUGINS_SETTINGS_PATH,
   PLUGIN_PACKAGES_PATH,
@@ -27,7 +27,11 @@ export { HOOK_SETTINGS_PATH, handleHookSettingsRequest } from "./hooks";
 export type { HookSettingsOptions } from "./hooks";
 export { FINDING_SETTINGS_PATH, handleFindingSettingsRequest } from "./findings";
 export type { FindingSettingsOptions } from "./findings";
-export { HTTP_CONTRACTS as RESOURCE_HTTP_CONTRACTS, resourceContracts } from "./resources";
+export {
+  HTTP_CONTRACTS as RESOURCE_HTTP_CONTRACTS,
+  resourceContracts,
+  metricContracts,
+} from "./resources";
 export { TIME_LIMIT_SETTINGS_PATH, handleTimeLimitSettingsRequest } from "./time-limits";
 export { ITEM_LIMIT_SETTINGS_PATH, handleItemLimitSettingsRequest } from "./item-limits";
 export type { ItemLimitSettingsOptions } from "./item-limits";
