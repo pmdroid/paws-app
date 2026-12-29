@@ -111,9 +111,9 @@ function YourVms({ vms, allowance: { inUse, limit, grantEndsAt } }: OwnVms) {
         {limit === 0 ? (
           <p className="ds-hint">A workspace admin must give you a VM before your work can run.</p>
         ) : grantEndsAt !== null ? (
-          <div className="ds-hint">
-            A workspace admin gave you this limit until {slot(settingsTime(grantEndsAt))}.
-          </div>
+          slot(
+            `<p class="ds-hint">A workspace admin gave you this limit until ${settingsTime(grantEndsAt)}.</p>`,
+          )
         ) : null}
       </SettingsRow>
       <SettingsRow label="Live and recent" hint="Your VMs, plus failures from the last day.">
