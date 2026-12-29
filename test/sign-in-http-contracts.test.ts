@@ -39,6 +39,8 @@ test("pasted credentials and addresses are bounded before checking with the prov
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ [field]: "x".repeat(limit + 1) }),
     });
-    await expect(readBody(route, request, 24 * 1024)).rejects.toBeInstanceOf(ContractBodyError);
+    await expect(readBody<typeof route.request>(route, request, 24 * 1024)).rejects.toBeInstanceOf(
+      ContractBodyError,
+    );
   }
 });
