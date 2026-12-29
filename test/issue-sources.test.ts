@@ -1082,7 +1082,7 @@ describe("the plugin page and the way back from a sign-in", () => {
     const dev = routes(host, "dev");
     const body = { pluginId: "issue-provider:" + NAME, action: "connect" };
     expect((await dev.page("POST", "/actions", body)).status).toBe(403);
-    expect((await dev.page("GET", "")).answer.entries[0].actions).toEqual([]);
+    expect((await dev.page("GET", "")).answer.entries[0].actions).toBeUndefined();
     expect(await routes(host).press("connect")).toEqual({
       result: { kind: "message", text: "Fake source is connected." },
     });
