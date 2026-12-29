@@ -13,7 +13,6 @@ import {
   RunnerCredentialRefreshRequestSchema,
   RunnerHostStatusSchema,
   RunnerFilesystemsSchema,
-  RunnerReleaseVersionSchema,
   RunnerTerminationSchema,
   RunnerInstalledAgentsSchema,
   RunnerInstalledRuntimesSchema,
@@ -32,7 +31,6 @@ const empty = z.object({});
 const WORK_BODY_LIMIT = 73_728;
 const EVENT_BODY_LIMIT = 6 * CLOSEOUT_LIVE_OUTPUT_MAX_BYTES + 32_768;
 const heartbeat = RunnerHostStatusSchema.extend({
-  upgradingTo: RunnerReleaseVersionSchema.optional(),
   filesystems: RunnerFilesystemsSchema.optional(),
   terminated: z.array(RunnerTerminationSchema).max(64).optional(),
   capacity: z.number().int().min(1).max(16).optional(),

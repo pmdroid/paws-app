@@ -464,33 +464,6 @@ test("an item never runs on its owner's runner that hosts issue VMs, and does on
   }
 });
 
-test("work skips a runner that reports a pending upgrade, and returns once it stops", async () => {
-  const placed = await placeItem();
-  try {
-    const version = CURRENT_RUNNER_RELEASE;
-    const report = (upgradingTo?: string) =>
-      recordRunnerHostStatus(
-        placed.db,
-        "own",
-        { runnerVersion: version, ...(upgradingTo ? { upgradingTo } : {}) },
-        placed.now(),
-      );
-    await report("99.0.0");
-    const rejected: string[] = [];
-    expect(
-      await placed.ids({
-        onRejected: ({ runnerId, code, detail }) =>
-          rejected.push(`${runnerId}: ${code}: ${detail}`),
-      }),
-    ).toEqual(["second"]);
-    expect(rejected).toContain("own: upgrading: upgrading to 99.0.0");
-    await report();
-    expect(await placed.ids()).toEqual(["own", "second"]);
-  } finally {
-    await placed.close();
-  }
-});
-
 test("a small issue VM can use healthy shared memory while every work disk keeps its reserve", async () => {
   const placed = await placeItem();
   try {

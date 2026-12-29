@@ -183,14 +183,13 @@ export {
 
 export {
   RunnerHostStatusSchema,
-  RunnerReleaseVersionSchema,
   RunnerStrayProcessSchema,
   RunnerFilesystemSchema,
   RunnerFilesystemsSchema,
   filesystemAlmostFull,
   type RunnerFilesystem,
   miseVersionFromOutput,
-  pendingUpgradeVersion,
+  releaseVersionFromFile,
   releaseVersionFromPath,
   type RunnerHostStatus,
   type RunnerStrayProcess,

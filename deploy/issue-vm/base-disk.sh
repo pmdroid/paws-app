@@ -195,15 +195,11 @@ inspect() {
   [ -z "$(ls -A "$root/var/lib/paws-runner" 2>/dev/null)" ] || fail "runner state is left in /var/lib/paws-runner"
   [ -z "$(find "$root/root" "$root/home" -name authorized_keys 2>/dev/null)" ] || fail "an authorized_keys file is left"
   [ -z "$(find "$root/var/lib/docker" "$root/var/lib/paws-runner-docker" -name engine-id 2>/dev/null)" ] || fail "a Docker engine id is left"
-  local release=$root/opt/paws-runner/releases/$PAWS_RUNNER_VERSION/bin/paws-runner
-  if [ ! -f "$release" ] || [ -L "$release" ] || [ ! -x "$release" ]; then
-    fail "paws-runner $PAWS_RUNNER_VERSION is missing"
+  local runner=$root/opt/paws-runner/bin/paws-runner
+  if [ ! -f "$runner" ] || [ -L "$runner" ] || [ ! -x "$runner" ]; then
+    fail "paws-runner is missing"
   fi
-  case $(readlink "$root/opt/paws-runner/current" 2>/dev/null) in
-    "/opt/paws-runner/releases/$PAWS_RUNNER_VERSION"|"releases/$PAWS_RUNNER_VERSION") ;;
-    *) fail "the runner's current release is not $PAWS_RUNNER_VERSION" ;;
-  esac
-  [ "$(readlink "$root/opt/paws-runner/bin/paws-runner" 2>/dev/null)" = ../current/bin/paws-runner ] || fail "the paws-runner command does not point at the current release"
+  [ "$(cat "$root/opt/paws-runner/VERSION" 2>/dev/null)" = "$PAWS_RUNNER_VERSION" ] || fail "the installed runner is not $PAWS_RUNNER_VERSION"
   grep -qx 'vm.overcommit_memory = 1' "$root/etc/sysctl.d/90-paws-overcommit.conf" 2>/dev/null || fail "vm.overcommit_memory is not set to 1"
   [ -L "$root/etc/systemd/system/sockets.target.wants/paws-sleep-check.socket" ] || fail "the sign-in check socket is not enabled"
   [ -x "$root/usr/local/bin/kind" ] || fail "kind is missing"

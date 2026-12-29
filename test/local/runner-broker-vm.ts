@@ -39,7 +39,7 @@ mkdirSync(seed, { mode: 0o700 });
 const cloud = {
   write_files: [
     ...files.map((name) => ({
-      path: `/opt/paws-runner/current/deploy/linux/${name}`,
+      path: `/opt/paws-runner/deploy/linux/${name}`,
       permissions: "0644",
       content: readFileSync(join(repository, "deploy/linux", name), "utf8"),
     })),

@@ -11,16 +11,8 @@ import { basename, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
 const repository = resolve(import.meta.dir, "../..");
-const selectedRecovery = process.argv.includes("--selected-recovery");
-const providerLogin = process.argv.includes("--provider-login");
 const deb = process.argv.includes("--deb");
-const proof = deb
-  ? "test/local/linux-deb-proof.py"
-  : providerLogin
-    ? "test/local/linux-provider-login-proof.py"
-    : selectedRecovery
-      ? "test/local/linux-selected-recovery-proof.py"
-      : "test/local/linux-install-proof.py";
+const proof = deb ? "test/local/linux-deb-proof.py" : "test/local/linux-install-proof.py";
 const root = mkdtempSync(join(tmpdir(), "paws-release-verification-"));
 const source = resolve(process.env.PAWS_RELEASE_PROOF_SOURCE ?? repository);
 const image = process.env.PAWS_RELEASE_PROOF_IMAGE ?? "gegenlesen/runner-base:benchmark-current";
@@ -103,13 +95,13 @@ const observation = await run(
       [join(repository, "test/local/linux-install-proof.py"), "/proof/source.py"],
       [runtime, "/proof/host-runtime"],
       [artifactRoot, "/proof/package"],
-      ...(deb
-        ? [
-            [join(repository, "deploy/linux/deb-package.py"), "/proof/deb-package.py"],
-            [join(repository, "deploy/linux/deb-control.py"), "/proof/deb-control.py"],
-            [join(repository, "deploy/linux/dockerd-rootless.sh"), "/proof/dockerd-rootless.sh"],
-          ]
-        : []),
+      [join(repository, "deploy/linux/deb-package.py"), "/proof/deb-package.py"],
+      [join(repository, "deploy/linux/deb-control.py"), "/proof/deb-control.py"],
+      [join(repository, "deploy/linux/dockerd-rootless.sh"), "/proof/dockerd-rootless.sh"],
+      [
+        join(repository, "deploy/linux/paws-archive-keyring.gpg"),
+        "/proof/paws-archive-keyring.gpg",
+      ],
     ].flatMap(([src, dst]) => ["--mount", `type=bind,src=${src},dst=${dst},readonly`]),
     "--entrypoint",
     "/usr/bin/python3",
@@ -131,12 +123,8 @@ writeFileSync(
       verifierSha256: digest(join(repository, "deploy/linux/release.py")),
       packagerSha256: digest(join(repository, "deploy/linux/package.py")),
       proofSha256: digest(join(repository, proof)),
-      ...(deb
-        ? {
-            debPackagerSha256: digest(join(repository, "deploy/linux/deb-package.py")),
-            debControlSha256: digest(join(repository, "deploy/linux/deb-control.py")),
-          }
-        : {}),
+      debPackagerSha256: digest(join(repository, "deploy/linux/deb-package.py")),
+      debControlSha256: digest(join(repository, "deploy/linux/deb-control.py")),
       fixtureSha256: digest(join(repository, "test/local/linux-install-proof.py")),
     },
     null,
@@ -144,5 +132,5 @@ writeFileSync(
   ),
 );
 console.log(
-  `VERIFIED ${deb ? "real Debian install, reinstall, upgrade, active-work fencing and removal" : providerLogin ? "bundled provider status and isolated operator login" : "signed Linux installation, dedicated identities, fixed paths and update fencing"}; evidence ${root}`,
+  `VERIFIED ${deb ? "real Debian install, reinstall, upgrade between two releases, removal and purge" : "fresh Debian install on an issue VM and on a VM host"}; evidence ${root}`,
 );

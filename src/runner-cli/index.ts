@@ -334,7 +334,6 @@ export async function runRunnerCli(
       ...config,
       concurrency: runnerConcurrency(config.concurrency, hostResources, error),
       manageSystemPackages: !issueVm,
-      packageManifest: "/usr/lib/paws-runner-package/manifest.json",
       log: error,
       sampleFilesystems: () =>
         sampleRunnerFilesystems([RUNNER_WORK_ROOT, "/tmp", "/dev/shm", "/var/lib/paws-agent"]),

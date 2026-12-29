@@ -4,7 +4,6 @@ ConditionPathExists=!/etc/paws-runner/vm-host
 
 [Path]
 PathChanged=/var/lib/paws-runner/agent-requests.json
-PathChanged=/var/lib/paws-runner-install/configure-pending.json
 Unit=paws-runner-agents.service
 
 [Install]

@@ -7,7 +7,7 @@ import subprocess
 import time
 
 
-ASSETS = pathlib.Path("/opt/paws-runner/current/deploy/linux")
+ASSETS = pathlib.Path("/opt/paws-runner/deploy/linux")
 UNIT = pathlib.Path("/etc/systemd/system/paws-runner.service")
 HOME = pathlib.Path("/var/lib/paws-runner")
 

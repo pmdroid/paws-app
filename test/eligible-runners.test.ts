@@ -38,7 +38,6 @@ type Runner = {
   ready?: number;
   authExpired?: number;
   vmHost?: boolean;
-  upgradingTo?: string;
 };
 
 const MEMBERS: Record<string, Member> = {
@@ -103,7 +102,6 @@ async function workspace(runners: Record<string, Runner>) {
       q.orm.insert(q.t.runnerHostStatus).values({
         runnerId: id,
         runnerVersion: runner.version === undefined ? CURRENT_RUNNER_RELEASE : runner.version,
-        upgradingTo: runner.upgradingTo ?? null,
         reportedAt: now,
       }),
     );
@@ -206,12 +204,6 @@ const CASES: {
     name: "the delegator's own personal runner",
     runner: { owner: "me", isolation: "none" },
     reason: "personal",
-  },
-  {
-    name: "an own runner with a pending upgrade while preparing",
-    runner: { owner: "me", upgradingTo: "9.0.0" },
-    purpose: "prepare",
-    reason: "upgrading",
   },
   {
     name: "the delegator's own runner that hosts issue VMs",
