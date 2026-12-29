@@ -131,6 +131,7 @@ async function fixture(
   const bundles = acceptedBundles(publishingTo(origin, "refs/heads/paws/fixture"));
   const starts: string[] = [];
   const reports: string[][] = [];
+  let reportsBeforeResult: number | undefined;
   const errors: string[] = [];
   const transcript = { uploaded: new Map<number, string>(), finished: [] as number[] };
   const refused: number[] = [];
@@ -237,6 +238,7 @@ async function fixture(
         async postResult(_runId, _generation, result) {
           await gate();
           posted.push(result);
+          reportsBeforeResult ??= reports.length;
           return { duplicate: false };
         },
         async uploadArtifact() {
@@ -323,6 +325,7 @@ async function fixture(
     handedOver,
     starts,
     reports,
+    reportsBeforeResult: () => reportsBeforeResult,
     errors,
     transcript,
     refused,
@@ -421,7 +424,7 @@ for (const crashAt of [
         expect(f.publication()?.phase).toBe("publishing");
         await f.restart();
         await f.settle(() => f.posted.length > 0);
-        expect(f.reports.at(-1)).toEqual(["run"]);
+        expect(f.reports[f.reportsBeforeResult()! - 1]).toEqual(["run"]);
         expect(f.posted).toHaveLength(1);
         expectRealOutcome(f.posted[0], f.candidateSha);
         expect(f.remoteBranch()).toBe(f.candidateSha);

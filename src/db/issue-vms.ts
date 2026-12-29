@@ -498,9 +498,10 @@ export function* liveHostIssueVmsSteps(q: Q, hostRunnerId: string) {
     spec: row.spec,
     agentsSha256: row.agentsSha256,
     state: row.state as IssueVmState,
-    want: (row.state === "awake" && row.operation === "sleep"
+    // Security: The host stops a unit it is told is asleep, so that waits for a claimed sleep, which waits for the guest's clean answer.
+    want: (row.operation === "sleep" || (row.state === "asleep" && row.want === "asleep")
       ? "asleep"
-      : row.want) as IssueVm["want"],
+      : "awake") as IssueVm["want"],
   }));
 }
 
@@ -509,7 +510,7 @@ export function* reportHostIssueVmUnitsSteps(
   input: {
     hostRunnerId: string;
     running: string[];
-    refused?: { id: string; reason: string }[];
+    packageFailures?: { id: string; reason: string }[];
     now: number;
   },
 ) {
@@ -524,24 +525,12 @@ export function* reportHostIssueVmUnitsSteps(
       })
       .where(live),
   );
-  for (const { id, reason } of input.refused ?? [])
+  for (const { id, reason } of input.packageFailures ?? [])
     yield* q.exec(
       q.orm
         .update(v)
-        .set(
-          reason.startsWith("PAWS_APT_FAILURE ")
-            ? {
-                failure: `Installing issue VM packages failed: ${reason.slice("PAWS_APT_FAILURE ".length)}`,
-              }
-            : { sleepRefusal: reason, sleepRefusedAt: input.now },
-        )
-        .where(
-          and(
-            live,
-            eq(v.id, id),
-            reason.startsWith("PAWS_APT_FAILURE ") ? eq(v.state, "creating") : undefined,
-          ),
-        ),
+        .set({ failure: `Installing issue VM packages failed: ${reason}` })
+        .where(and(live, eq(v.id, id), eq(v.state, "creating"))),
     );
 }
 
@@ -588,8 +577,6 @@ export type HostIssueVmUnit = {
   deletedAt: number | null;
   unitRunning: boolean | null;
   unitSeenAt: number | null;
-  sleepRefusal: string | null;
-  sleepRefusedAt: number | null;
   tokenMintedAt: number | null;
 };
 
@@ -605,8 +592,6 @@ export function* hostIssueVmUnitSteps(q: Q, id: string) {
         deletedAt: v.deletedAt,
         unitRunning: v.unitRunning,
         unitSeenAt: v.unitSeenAt,
-        sleepRefusal: v.sleepRefusal,
-        sleepRefusedAt: v.sleepRefusedAt,
         tokenMintedAt: v.tokenMintedAt,
       })
       .from(v)

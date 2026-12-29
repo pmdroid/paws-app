@@ -192,7 +192,12 @@ async function withRunner(
         options.pluginBinding
           ? [{ bindingId: account.bindingId, agent: plugin.providerId, provider: plugin }]
           : [{ bindingId: account.bindingId, agent: "claude" }],
-      ...(issueVm ? { memorySignIns: () => onTmpfs(home) } : {}),
+      ...(issueVm
+        ? {
+            memorySignIns: () => onTmpfs(home),
+            signInsLeft: () => runnerSleepLeftovers(home, true),
+          }
+        : {}),
       now: () => plane.now,
     });
   let daemon = open();
@@ -718,6 +723,12 @@ test.skipIf(!shmTmpfs)(
         await daemon.prepareCredentials("check-vm");
         const accountHome = openRunnerAccountHome(home, account, "claude");
         expect(runnerSleepLeftovers(home, true)).toEqual(["binding-1/.claude/.credentials.json"]);
+        const signIns = () =>
+          plane.bodies
+            .filter((body) => body.includes('"signIns"'))
+            .map((body) => (JSON.parse(body) as { signIns: unknown }).signIns);
+        await beat(daemon);
+        expect(signIns().at(-1)).toEqual({ left: ["binding-1/.claude/.credentials.json"] });
         const disk = runnerAccountCache(root, accountHome, true)!;
         expect(disk.cache).toBe(join(root, ".paws-account-caches", account.bindingId));
         expect(accountHomeEnv(accountHome, disk)).toMatchObject({ XDG_CACHE_HOME: disk.cache });
@@ -726,6 +737,7 @@ test.skipIf(!shmTmpfs)(
         expect(existsSync(at(stored[0]!.path))).toBe(false);
         expect(runnerSleepLeftovers(home, true)).toEqual([]);
         await beat(daemon);
+        expect(signIns().at(-1)).toEqual({ left: [] });
         expect(plane.protocols).toContain(3);
         expect(plane.protocols).not.toContain(1);
         const kept = readdirSync(join(root, "daemon"), { recursive: true, withFileTypes: true });
@@ -770,7 +782,7 @@ test("an issue VM refuses OpenCode sign-ins on persistent storage", () => {
 });
 
 test.skipIf(!shmTmpfs)(
-  "sleep-check fails closed and keeps staged sign-ins while their writer runs",
+  "the sign-in check fails closed and keeps staged sign-ins while their writer runs",
   () => {
     const agentHome = mkdtempSync("/dev/shm/paws-sleep-check-");
     try {

@@ -1611,6 +1611,13 @@
       "when": 1798500371696,
       "tag": "0229_drop_runner_upgrading_to",
       "breakpoints": true
+    },
+    {
+      "idx": 230,
+      "version": "7",
+      "when": 1798505304649,
+      "tag": "0230_issue_vm_sign_ins_in_heartbeat",
+      "breakpoints": true
     }
   ]
 }

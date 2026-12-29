@@ -1524,7 +1524,7 @@ class RunnerPackage(unittest.TestCase):
         self.assertEqual(self.maintainer("prerm", "remove"), [
             "systemctl disable --now -- paws-runner.service paws-runner-agents.path paws-runner-packages.path",
             "systemctl stop -- paws-runner-agents.service paws-runner-packages.service paws-agent@*.service",
-            "systemctl stop -- paws-issue-vm@*.service paws-issue-vm-sleep-check@*.service paws-issue-vm-disk@*.service",
+            "systemctl stop -- paws-issue-vm@*.service paws-issue-vm-disk@*.service",
             "systemctl disable --now -- paws-issue-vm-pool.service",
         ])
 
@@ -1882,7 +1882,7 @@ class RunnerRoles(unittest.TestCase):
     def test_the_vm_units_start_only_on_a_vm_host_and_run_the_packaged_scripts(self):
         folder = self.assets.parent / "issue-vm"
         units = [name for name in release.VM_HOST_ASSETS if name.endswith(".service")]
-        self.assertEqual(len(units), 4)
+        self.assertEqual(len(units), 3)
         for name in units:
             text = (folder / name).read_text()
             self.assertIn("ConditionPathExists=/etc/paws-runner/vm-host", text.split("[Unit]\n")[1].split("\n[")[0].splitlines(), name)

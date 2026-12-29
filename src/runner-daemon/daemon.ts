@@ -17,7 +17,7 @@ import {
   ISSUE_VM_DISKS_QUERY,
   IssueVmHostViewSchema,
   type IssueVmHostView,
-  type IssueVmSleepRefusal,
+  type IssueVmPackageFailure,
 } from "./issue-vm-machines";
 import { commandReceipt, pendingCommand, pendingRetroCommand } from "./commands-schema";
 import {
@@ -68,6 +68,7 @@ import {
   RunnerInstalledRuntimesSchema,
   RunnerInstalledSkillsSchema,
   RunnerSkillSchema,
+  RunnerSignInsSchema,
 } from "../runner-protocol";
 import {
   RunnerTranscriptChunkSchema,
@@ -161,6 +162,7 @@ export type RunnerDaemonOptions = {
   programReady?: (agent: string) => boolean;
   agentCredentials?: RunnerAgentCredentialStore;
   memorySignIns?: () => boolean;
+  signInsLeft?: () => string[];
   log?: (line: string) => void;
 };
 
@@ -431,6 +433,17 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       ? `/v1/runs/${encodeURIComponent(identifier.parse(owner.runId))}/bundles/${action}`
       : repositoryCommandPath(identifier.parse(owner.commandId), `bundles/${action}`);
   let installedPrograms: RunnerInstalledAgent[] = [];
+  function signInsLeft(): string[] {
+    try {
+      return options.signInsLeft!()
+        .map((left) => left.slice(0, 200))
+        .slice(0, 20);
+    } catch (error) {
+      // Invariant: A check that can't run keeps the VM awake.
+      journalCaught(error, "daemon.signInsLeft", null);
+      return ["the sign-in check could not run"];
+    }
+  }
   function heldBindings(): RunnerAccountCapability["bindings"] {
     try {
       return options.accountBindings?.() ?? [];
@@ -613,9 +626,12 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       live?: readonly { runId: string; generation: number; renew?: false }[],
       terminated?: readonly import("../runner-protocol").RunnerTermination[],
     ) {
+      // Invariant: Sampled with this heartbeat, so Paws can tell it from one sent before a turn ended.
+      const signIns = options.signInsLeft && RunnerSignInsSchema.parse({ left: signInsLeft() });
       const body = {
         ...options.sampleHost?.(),
         ...(options.concurrency === undefined ? {} : { capacity: applied, ceiling }),
+        ...(signIns === undefined ? {} : { signIns }),
       };
       const reported = skills && RunnerInstalledSkillsSchema.parse(skills);
       const installed = runtimes?.length
@@ -754,15 +770,11 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     },
     async issueVmHost(
       running: string[],
-      refused: IssueVmSleepRefusal[] = [],
+      packageFailures: IssueVmPackageFailure[] = [],
       disks?: string[],
     ): Promise<IssueVmHostView> {
-      const checked = { running, sleepCheck: true, ...(refused.length > 0 ? { refused } : {}) };
-      const bodies: object[] = [
-        ...(disks === undefined ? [] : [{ ...checked, disks }]),
-        checked,
-        { running },
-      ];
+      const report = { running, ...(packageFailures.length > 0 ? { packageFailures } : {}) };
+      const bodies: object[] = [...(disks === undefined ? [] : [{ ...report, disks }]), report];
       for (const [index, body] of bodies.entries()) {
         try {
           return IssueVmHostViewSchema.parse(

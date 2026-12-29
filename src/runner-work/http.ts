@@ -19,6 +19,7 @@ import {
   RunnerPackageStatusSchema,
   RunnerInstalledSkillsSchema,
   RunnerSkillSchema,
+  RunnerSignInsSchema,
   withRejectedFields,
   withoutJournalTime,
 } from "../runner-protocol";
@@ -46,6 +47,7 @@ const heartbeat = RunnerHostStatusSchema.extend({
     .optional(),
   liveAfter: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   accounts: RunnerAccountCapabilitySchema.optional(),
+  signIns: RunnerSignInsSchema.optional(),
   repositories: z
     .array(z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/))
     .max(256)
@@ -106,6 +108,7 @@ export function createRunnerWorkHttp(
           liveAfter,
           accounts,
           conversationConcurrency,
+          signIns,
           packages: _packages,
           ...host
         } = parsed;
@@ -131,6 +134,7 @@ export function createRunnerWorkHttp(
             liveAfter,
             accounts,
             conversationConcurrency,
+            signIns,
           ),
         );
       }

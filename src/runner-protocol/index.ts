@@ -183,6 +183,8 @@ export {
 
 export {
   RunnerHostStatusSchema,
+  RunnerSignInsSchema,
+  type RunnerSignIns,
   RunnerStrayProcessSchema,
   RunnerFilesystemSchema,
   RunnerFilesystemsSchema,

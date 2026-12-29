@@ -15,6 +15,7 @@ import {
   markFailedIssueVmGoneSteps,
   moveIssueVmSteps,
   reenqueueJobSteps,
+  runnerSignInsClearSteps,
   setIssueVmWantSteps,
   sweptIssueVmIdsSteps,
   type Db,
@@ -393,6 +394,29 @@ export function createIssueVmLifecycle(
     return claim.outcome === "claimed";
   }
 
+  /* Security: Stopping a VM powers it off with whatever sign-ins its tmpfs holds, so a sleep
+   * starts only on its runner's own word, sent after its last turn and cleanup, that none is left.
+   * Paws sends sign-ins only to that runner, so a VM with none enrolled holds none. The check and
+   * the claim share one transaction, so no turn can start in between.
+   */
+  function* sleepAllowedSteps(q: Q, vm: IssueVm) {
+    if (vm.want !== "asleep") return false;
+    return vm.runnerId === null || (yield* runnerSignInsClearSteps(q, vm.runnerId));
+  }
+
+  async function claimSleep(vm: IssueVm, deadlineAt: number) {
+    const at = now();
+    const claimed = await store.transaction(function* (q) {
+      const locked = yield* lockIssueVmSteps(q, vm.id);
+      if (locked === null || locked.generation !== vm.generation) return false;
+      if (!(yield* sleepAllowedSteps(q, locked))) return false;
+      const set = { operation: "sleep", deadlineAt } as const;
+      return yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at });
+    });
+    if (claimed) journal(`issue_vm_${vm.state} vm=${vm.id} item=${vm.itemId} op=sleep`);
+    return claimed;
+  }
+
   async function perform(
     vm: IssueVm,
     driver: IssueVmDriver,
@@ -405,7 +429,9 @@ export function createIssueVmLifecycle(
     const claiming =
       op === "create"
         ? claimCreate(vm, deadlineAt)
-        : move(vm, { operation: op, deadlineAt }, `op=${op}`);
+        : op === "sleep"
+          ? claimSleep(vm, deadlineAt)
+          : move(vm, { operation: op, deadlineAt }, `op=${op}`);
     const claim = { vm: begun, claimed: claiming };
     claims.add(claim);
     let claimed = false;
@@ -617,7 +643,9 @@ export function createIssueVmLifecycle(
       return stopped(vm, { state: "failed" }, "The VM did not enroll a runner before its deadline");
     const op = nextOperation(vm);
     if (op === null || (driver.placementProblem && op !== "sleep")) return false;
+    // Why: A retired VM is deleted with its tmpfs, so only a VM that is kept waits for its runner.
     if (driver.retireInsteadOfSleep && (op === "sleep" || op === "wake")) return retire(vm);
+    if (op === "sleep" && !(await store.run((q) => sleepAllowedSteps(q, vm)))) return false;
     await perform(vm, driver, op, onClaimed);
     return true;
   }
