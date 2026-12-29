@@ -1,0 +1,23 @@
+import type { z } from "zod";
+import type { workspaceContracts as routes } from "../src/workspace";
+import type { listWorkspaceInvites, listUserWorkspaces } from "../src/db";
+import type { listDecisions, decisionAnswers } from "../src/decisions";
+import type { WorkspaceMemberRow } from "../src/dashboard/src/client/workspace-members";
+import type { AuditEntry } from "../src/dashboard/src/client/workspace-audit";
+type Body<K extends keyof typeof routes> = z.infer<(typeof routes)[K]["responses"][200]>;
+type Matches<T, R extends T> = R;
+type Decisions = {
+  decisions: Awaited<ReturnType<typeof listDecisions>>;
+  answers: Awaited<ReturnType<typeof decisionAnswers>>;
+};
+type Repos = { repositories: { repository: string; teamId: string }[] };
+export type WorkspaceResponses = [
+  Matches<{ workspaces: Awaited<ReturnType<typeof listUserWorkspaces>> }, Body<"list">>,
+  Matches<{ members: WorkspaceMemberRow[] }, Body<"members">>,
+  Matches<{ entries: AuditEntry[]; nextBefore: number | null }, Body<"audit">>,
+  Matches<Repos, Body<"repositories">>,
+  Matches<{ invites: Awaited<ReturnType<typeof listWorkspaceInvites>> }, Body<"invites">>,
+  Matches<Decisions, Body<"decisions">>,
+  Matches<{ id: string }, Body<"decide">>,
+  Matches<{ ok: true }, Body<"select" | "logout" | "replace" | "invite" | "revoke">>,
+];

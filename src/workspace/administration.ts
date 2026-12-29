@@ -1,3 +1,5 @@
+import { ContractResponseError, ContractBodyError, send, readBody } from "../http-contract";
+import { HTTP_CONTRACTS, workspaceContracts as routes } from "./http-contracts";
 import { isWorkspaceAdmin } from "./eligibility";
 import { journalCaught } from "../journal";
 import {
@@ -34,6 +36,9 @@ export async function handleWorkspaceAdministration(
     path !== "/api/workspaces/audit"
   )
     return null;
+  const contract = HTTP_CONTRACTS.find(
+    (route) => route.path === path && route.method === request.method,
+  );
   const principal = options.principal;
   const { store } = options;
   const workspaceId = principal.workspaceId;
@@ -46,6 +51,7 @@ export async function handleWorkspaceAdministration(
       now: options.now,
     };
     await store.run((q) => auditWorkspaceAccessSteps(q, audit));
+    if (contract) return send(contract, 403, { error: message });
     return Response.json(
       { error: message },
       { status: 403, headers: { "cache-control": "no-store" } },
@@ -62,18 +68,21 @@ export async function handleWorkspaceAdministration(
       !Number.isSafeInteger(before) ||
       before < 1
     )
-      return Response.json({ error: "Invalid audit cursor." }, { status: 400 });
-    return Response.json(await store.run((q) => listWorkspaceAuditSteps(q, workspaceId, before)), {
-      headers: { "cache-control": "no-store" },
-    });
+      return send(routes.audit, 400, { error: "Invalid audit cursor." });
+    return send(
+      routes.audit,
+      200,
+      await store.run((q) => listWorkspaceAuditSteps(q, workspaceId, before)),
+    );
   }
   if (request.method === "GET")
-    return Response.json(
-      path.endsWith("/members")
-        ? { members: await store.run((q) => listWorkspaceMemberSummariesSteps(q, workspaceId)) }
-        : { repositories: await store.run((q) => listWorkspaceRepositoriesSteps(q, workspaceId)) },
-      { headers: { "cache-control": "no-store" } },
-    );
+    return path.endsWith("/members")
+      ? send(routes.members, 200, {
+          members: await store.run((q) => listWorkspaceMemberSummariesSteps(q, workspaceId)),
+        })
+      : send(routes.repositories, 200, {
+          repositories: await store.run((q) => listWorkspaceRepositoriesSteps(q, workspaceId)),
+        });
   if (request.method !== "PUT")
     return Response.json({ error: "Method not allowed" }, { status: 405 });
   if (
@@ -83,13 +92,25 @@ export async function handleWorkspaceAdministration(
     return deny("CSRF token required.");
   let body: unknown;
   try {
-    body = await readWorkspaceJson(request);
+    body = contract
+      ? await readBody(routes.replace, request, 16 * 1024)
+      : await readWorkspaceJson(request);
   } catch (caughtError1) {
     journalCaught(
       caughtError1,
       "administration.handleWorkspaceAdministration.readWorkspaceJson",
       null,
     );
+    const issue = caughtError1 instanceof ContractBodyError ? caughtError1.issues[0] : undefined;
+    if (contract) {
+      let error = "Expected a JSON body of at most 16 KiB.";
+      if (issue) {
+        if (!issue.path.length && issue.code === "invalid_type")
+          error = "Invalid workspace settings.";
+        else error = issue.path.length > 1 ? "Choose a repository." : "Choose repositories.";
+      }
+      return send(contract, 400, { error });
+    }
     return Response.json({ error: "Expected a JSON body of at most 16 KiB." }, { status: 400 });
   }
   if (!record(body))
@@ -136,26 +157,11 @@ export async function handleWorkspaceAdministration(
         now: options.now,
       });
     } else {
-      if (
-        Object.keys(body).length !== 1 ||
-        !Array.isArray(body["repositories"]) ||
-        body["repositories"].length > 100
-      )
-        throw new Error("Choose repositories.");
-      const repositories: { repository: string; teamId: string }[] = [];
-      for (const entry of body["repositories"]) {
-        if (
-          !record(entry) ||
-          Object.keys(entry).some((key) => key !== "repository" && key !== "teamId") ||
-          typeof entry["repository"] !== "string" ||
-          !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(entry["repository"])
-        )
-          throw new Error("Choose a repository.");
-        repositories.push({
-          repository: entry["repository"].toLowerCase(),
-          teamId: standaloneTeamId(workspaceId),
-        });
-      }
+      const entries = body["repositories"] as { repository: string }[];
+      const repositories = entries.map(({ repository }) => ({
+        repository: repository.toLowerCase(),
+        teamId: standaloneTeamId(workspaceId),
+      }));
       const replacement = {
         workspaceId,
         actorId: principal.userId,
@@ -164,15 +170,16 @@ export async function handleWorkspaceAdministration(
       };
       await store.transaction((q) => replaceWorkspaceRepositoriesSteps(q, replacement));
     }
+    if (contract) return send(contract, 200, { ok: true });
     return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
   } catch (error) {
+    if (error instanceof ContractResponseError) throw error;
     journalCaught(error, "administration.handleWorkspaceAdministration.endsWith", null);
-    return Response.json(
-      {
-        error: error instanceof Error ? error.message : "Workspace settings could not be changed.",
-      },
-      { status: 400, headers: { "cache-control": "no-store" } },
-    );
+    const bodyError = {
+      error: error instanceof Error ? error.message : "Workspace settings could not be changed.",
+    };
+    if (contract) return send(contract, 400, bodyError);
+    return Response.json(bodyError, { status: 400, headers: { "cache-control": "no-store" } });
   }
 }
 
