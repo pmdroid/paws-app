@@ -5,6 +5,7 @@
   "singleQuote": false,
   "trailingComma": "all",
   "ignorePatterns": [
+    "openapi.json",
     "src/closeout-spec/schema/*.schema.json",
     "test/fixtures/closeout-conformance/**"
   ]

@@ -1,0 +1,95 @@
+import { z } from "zod";
+import { journalCaught } from "../journal";
+import { jsonResponse, readBoundedJson } from "../webhook-body";
+
+export type RouteContract = Readonly<{
+  method: string;
+  path: string;
+  summary: string;
+  request?: z.ZodType;
+  responses: Readonly<Record<number, z.ZodType>>;
+}>;
+
+export function route<const T extends RouteContract>(contract: T): Readonly<T> {
+  Object.freeze(contract.responses);
+  return Object.freeze(contract);
+}
+
+export const errorBody = z.object({ error: z.string() });
+
+export class ContractBodyError extends Error {
+  constructor(
+    readonly issues: z.core.$ZodIssue[],
+    cause?: SyntaxError,
+  ) {
+    super(cause?.message ?? "Invalid request body.", { cause });
+    this.name = "ContractBodyError";
+  }
+}
+
+export async function readBody<S extends z.ZodType>(
+  contract: RouteContract & { request: S },
+  request: Request,
+  limit: number,
+): Promise<z.output<S>> {
+  let body: unknown;
+  try {
+    body = await readBoundedJson(request, limit);
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new ContractBodyError([], error);
+    throw error;
+  }
+  const result = contract.request.safeParse(body);
+  if (!result.success) throw new ContractBodyError(result.error.issues);
+  return result.data;
+}
+
+export function send(contract: RouteContract, status: number, body: unknown): Response {
+  const parsed = contract.responses[status]?.safeParse(body);
+  if (parsed?.success) return jsonResponse(parsed.data, status);
+
+  const paths = parsed?.error.issues.map(({ path }) => path.join(".") || "$") ?? ["$status"];
+  const message = `http_contract_mismatch route=${contract.method} ${contract.path} issues=${paths.join(",")}`;
+  if (process.env.NODE_ENV === "test") throw new Error(message);
+  journalCaught(new Error(message), "send", null);
+  return jsonResponse({ error: "Paws built a response that doesn't match its contract." }, 500);
+}
+
+function content(schema: z.ZodType, io: "input" | "output") {
+  return { "application/json": { schema: z.toJSONSchema(schema, { io }) } };
+}
+
+function operation(contract: RouteContract) {
+  const parameters = contract.path
+    .split("/")
+    .filter((part) => part.startsWith(":"))
+    .map((part) => ({
+      name: part.slice(1),
+      in: "path",
+      required: true,
+      schema: { type: "string" },
+    }));
+  return {
+    summary: contract.summary,
+    ...(parameters.length ? { parameters } : {}),
+    ...(contract.request
+      ? { requestBody: { required: true, content: content(contract.request, "input") } }
+      : {}),
+    responses: Object.fromEntries(
+      Object.entries(contract.responses).map(([status, schema]) => [
+        status,
+        { description: `HTTP ${status}`, content: content(schema, "output") },
+      ]),
+    ),
+  };
+}
+
+export function openApi(contracts: readonly RouteContract[]) {
+  const paths: Record<string, Record<string, ReturnType<typeof operation>>> = {};
+  for (const contract of contracts) {
+    const path = contract.path.replace(/\/:([^/]+)/g, "/{$1}");
+    const methods = (paths[path] ??= {});
+    methods[contract.method.toLowerCase()] = operation(contract);
+  }
+  return { openapi: "3.1.0", info: { title: "Paws API", version: "1.0.0" }, paths };
+}

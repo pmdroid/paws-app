@@ -1,3 +1,5 @@
+import type { RouteContract } from "../../src/http-contract";
+
 export type Surface = "spa" | "settings" | "html" | "http";
 
 export type Disposition = "canonical" | "alias" | "preserved" | "delegated" | "removed";
@@ -6,6 +8,7 @@ export interface RouteEntry {
   surface: Surface;
   method: string;
   pattern: string;
+  contract?: RouteContract;
   disposition: Disposition;
   owner: string;
   view?: string;
