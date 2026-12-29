@@ -1,3 +1,5 @@
+import { send } from "../http-contract";
+import { needsInputContract as contract } from "./http-contracts";
 import {
   recentResultsSteps,
   seeResultSteps,
@@ -51,7 +53,9 @@ export async function handleNeedsInput(
   if (!seen && url.pathname !== NEEDS_INPUT_PATH) return null;
   const { store, principal, sessionIds } = options;
   if (principal === undefined || sessionIds === undefined)
-    return Response.json({ error: "Sign in to Paws." }, { status: 401 });
+    return seen
+      ? Response.json({ error: "Sign in to Paws." }, { status: 401 })
+      : send(contract, 401, { error: "Sign in to Paws." });
   const reader = { workspaceId: principal.workspaceId, userId: principal.userId, sessionIds };
   if (seen) {
     if (request.method !== "POST")
@@ -79,5 +83,5 @@ export async function handleNeedsInput(
       askedAt: row.askedAt,
     })),
   };
-  return Response.json(body, { headers: { "cache-control": "no-store" } });
+  return send(contract, 200, body);
 }

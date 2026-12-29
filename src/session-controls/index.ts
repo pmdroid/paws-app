@@ -17,3 +17,4 @@ export type {
   SessionMessageOptions,
   SessionMessagePermission,
 } from "./message-route";
+export { HTTP_CONTRACTS, messageContract } from "./http-contracts";

@@ -92,3 +92,4 @@ export {
   type NeedsInputItem,
   type NeedsInputList,
 } from "./needs-input-route";
+export { HTTP_CONTRACTS, answerContract, linkContract, needsInputContract } from "./http-contracts";

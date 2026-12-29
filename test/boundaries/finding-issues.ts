@@ -1,6 +1,7 @@
 export default [
   "journal",
   "db",
+  "http-contract",
   "dashboard",
   "workspace",
   "closeout",

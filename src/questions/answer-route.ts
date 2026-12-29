@@ -1,3 +1,5 @@
+import { send, readBody } from "../http-contract";
+import { answerContract as contract } from "./http-contracts";
 import { createHash } from "node:crypto";
 import {
   workspaceMemberUsable,
@@ -18,8 +20,6 @@ import { canAnswer } from "./answerers";
 import { getQuestionSteps, type QuestionKind } from "./store";
 
 export const QUESTION_ANSWER_PATH = "/api/questions/answer";
-
-const MAX_ANSWER = 10_000;
 
 const PAWS_ANSWER_KINDS = [
   "agent",
@@ -178,27 +178,20 @@ export async function handleQuestionAnswer(
   if (new URL(request.url).pathname !== QUESTION_ANSWER_PATH) return null;
   const { store, principal, sessionIds } = options;
   if (principal === undefined || sessionIds === undefined)
-    return Response.json({ error: "Sign in to Paws." }, { status: 401 });
+    return send(contract, 401, { error: "Sign in to Paws." });
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { allow: "POST" } });
-  const body = (await request.json().catch(() => null)) as {
-    questionId?: unknown;
-    answer?: unknown;
-  } | null;
-  const answer = typeof body?.answer === "string" ? body.answer.trim() : "";
-  if (
-    typeof body?.questionId !== "string" ||
-    typeof body.answer !== "string" ||
-    answer === "" ||
-    body.answer.length > MAX_ANSWER
-  )
-    return Response.json({ error: "Send a question and an answer." }, { status: 400 });
-  const questionId = body.questionId;
+  const body = await readBody(
+    contract,
+    new Request(request, { headers: { "content-type": "application/json" } }),
+    25 * 1024 * 1024,
+  ).catch(() => null);
+  if (!body) return send(contract, 400, { error: "Send a question and an answer." });
+  const { questionId, answer } = body;
   const permission = await answerPermission(store, questionId, principal, sessionIds);
-  if (permission.status === "waiting")
-    return Response.json({ error: NOT_WAITING }, { status: 409 });
+  if (permission.status === "waiting") return send(contract, 409, { error: NOT_WAITING });
   if (permission.status === "not_answerable")
-    return Response.json({ error: "Answer this on the issue page" }, { status: 400 });
+    return send(contract, 400, { error: "Answer this on the issue page" });
   if (permission.status === "refused") {
     await auditWorkspaceAccess(store, {
       workspaceId: principal.workspaceId,
@@ -207,7 +200,7 @@ export async function handleQuestionAnswer(
       subject: permission.subject,
       now: (options.now ?? Date.now)(),
     });
-    return Response.json({ error: REFUSED }, { status: 403 });
+    return send(contract, 403, { error: REFUSED });
   }
   if (options.queue) {
     const queued: QueuedAnswer = {
@@ -225,7 +218,7 @@ export async function handleQuestionAnswer(
       now: at,
       runAt: at,
     });
-    return Response.json({ ok: true, queued: true });
+    return send(contract, 200, { ok: true, queued: true });
   }
   const result = await options.submit({
     questionId,
@@ -233,6 +226,6 @@ export async function handleQuestionAnswer(
     answeredBy: permission.linearUserId,
     answeredByName: permission.name,
   });
-  if (result === "answered") return Response.json({ ok: true });
-  return Response.json({ error: NOT_WAITING }, { status: 409 });
+  if (result === "answered") return send(contract, 200, { ok: true });
+  return send(contract, 409, { error: NOT_WAITING });
 }
