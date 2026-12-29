@@ -251,7 +251,7 @@ Linear and GitHub can only send webhooks to a public address, and the dashboard 
 
 Never point the Funnel at `8787`, the dashboard's port. Paws refuses what comes through a Funnel there, but only the webhook port is made for it. Don't use `tailscale funnel --tcp` either: it hides that a request came from outside.
 
-`tailscale funnel status` shows what is public. `tailscale funnel --bg 8790 off` closes it again, and Paws goes back to checking Linear by itself. The webhook port listens only on `127.0.0.1`, so nothing reaches it without the Funnel. If the Funnel uses another public port, `8443` or `10000`, add it to `PAWS_WEBHOOK_URL`. To narrow the public paths further, or to use a Cloudflare Tunnel, put the [webhook-only proxy](webhook-address.md#let-only-the-webhooks-in) in front of the port.
+`tailscale funnel status` shows what is public. `tailscale funnel --bg 8790 off` closes it again, and Paws goes back to checking Linear by itself. The webhook port listens only on `127.0.0.1`, so nothing reaches it without the Funnel. If the Funnel uses another public port, `8443` or `10000`, add it to `PAWS_WEBHOOK_URL`. A [Cloudflare Tunnel](webhook-address.md#let-only-the-webhooks-in) works in place of the Funnel.
 
 ## What a standalone Paws can't do yet
 
