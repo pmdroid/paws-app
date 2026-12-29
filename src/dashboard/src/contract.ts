@@ -1071,15 +1071,7 @@ export interface StatusFiledFrom {
   path?: string;
 }
 
-export interface IssueCheckLogResponse {
-  findings?: string;
-  detail?: string;
-  generatedAt: string;
-  stdout: string;
-  stderr: string;
-  truncated: boolean;
-  fullPath: string | null;
-}
+export type IssueCheckLogResponse = z.infer<(typeof dashboardContracts.checkLog.responses)[200]>;
 
 export type IssueListParseResult =
   | { ok: true; response: IssueListResponse }
@@ -1741,17 +1733,9 @@ export interface QuestionCard extends StatusQuestion {
   issue: QuestionIssue;
 }
 
-export interface QuestionListResponse {
-  source: StatusSource;
-  generatedAt: string;
-  questions: QuestionCard[];
-}
+export type QuestionListResponse = z.infer<(typeof dashboardContracts.questions.responses)[200]>;
 
-export interface QuestionDetailResponse {
-  source: StatusSource;
-  generatedAt: string;
-  question: QuestionCard;
-}
+export type QuestionDetailResponse = z.infer<(typeof dashboardContracts.question.responses)[200]>;
 
 export function questionPath(id: string): string {
   return `${QUESTIONS_API_PATH}/${encodeURIComponent(id)}`;
@@ -1866,20 +1850,11 @@ function readMergeQueueIssue(input: unknown, path: string): MergeQueueIssue {
 
 export const EVIDENCE_RESOURCE_PATH = "/api/evidence";
 
-export interface EvidenceListResponse {
-  source: StatusSource;
-  generatedAt: string;
-  project: StatusProject;
-  evidence: StatusEvidence[];
-}
+export type EvidenceListResponse = z.infer<(typeof dashboardContracts.evidence.responses)[200]>;
 
-export interface EvidenceMetadataResponse {
-  source: StatusSource;
-  generatedAt: string;
-  project: StatusProject;
-  evidence: StatusEvidence;
-  related: StatusEvidence[];
-}
+export type EvidenceMetadataResponse = z.infer<
+  (typeof dashboardContracts.evidenceMetadata.responses)[200]
+>;
 
 export type EvidenceListParseResult =
   | { ok: true; response: EvidenceListResponse }

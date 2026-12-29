@@ -248,6 +248,96 @@ const actionSchema = z.discriminatedUnion("action", [
   }),
 ]);
 
+const links = z.array(z.object({ label: text, href: text }));
+const bypass = z.object({
+  policyDigest: text,
+  passed: strings,
+  checks: z.array(
+    z.object({ id: text, kind: text, state: text, attempt: number.nullable(), finding: text }),
+  ),
+});
+const rounds = z.object({
+  rounds: z.array(
+    z.object({ head: text, findings: number, lines: number.optional(), files: number.optional() }),
+  ),
+  open: z.array(z.object({ severity: text, location: text, bugClass: text, sentence: optional })),
+  bugClass: nullable,
+  limit: number.nullable(),
+  split: flag.optional(),
+  recommendSplit: optional,
+});
+const riskAsk = z.object({
+  paths: strings,
+  since: optional,
+  summary: text,
+  findings: z.array(z.object({ id: text, finding: text })),
+});
+const spend = z.object({
+  spentUsd: number,
+  budgetUsd: number,
+  stepUsd: number,
+  runs: number,
+  diff: z.object({ lines: number, files: number }).optional(),
+  split: flag,
+  turns: z.object({ count: number, limit: number, step: number }).optional(),
+  underBudget: flag.optional(),
+});
+const linkAsk = z.object({
+  kind: z.enum(view.LINK_ASK_KINDS),
+  head: text,
+  title: text,
+  detail: text,
+  link: text,
+  bypass: bypass.optional(),
+  rounds: rounds.optional(),
+  risk: riskAsk.optional(),
+  spend: spend.optional(),
+  decisions: z.array(z.enum(view.LINK_ASK_DECISION_NAMES)).optional(),
+});
+const question = z.object({
+  id: text,
+  itemId: text,
+  runId: nullable,
+  title: text,
+  body: text,
+  context: text,
+  kind: z.enum(view.QUESTION_KINDS),
+  urgency: z.enum(view.URGENCIES),
+  options: strings,
+  recommendedOption: number.nullable(),
+  askedAt: text,
+  claimedBy: nullable,
+  links,
+  answerable: flag,
+  linkAsk: linkAsk.optional(),
+});
+const card = question.extend({ issue: z.object({ id: text, title: text, agent: text }) });
+const evidence = z.object({
+  id: text,
+  itemId: text,
+  runId: text,
+  checkId: text,
+  attempt: number,
+  kind: z.enum(view.EVIDENCE_KINDS),
+  mediaType: text,
+  displayName: text,
+  sizeBytes: number,
+  headCommit: text,
+  publishedAt: text,
+  publisher: text,
+  verdict: z.enum(view.VERDICT_DECISIONS).optional(),
+});
+const evidenceHead = { ...resource, project: workspace };
+const checkLog = z.object({
+  generatedAt: text,
+  findings: optional,
+  detail: optional,
+  stdout: text,
+  stderr: text,
+  truncated: flag,
+  fullPath: nullable,
+});
+
 const severity = z.enum(FINDING_SEVERITIES);
 const finding = z.object({
   id: number,
@@ -371,6 +461,39 @@ export const dashboardContracts = {
     },
   }),
 
+  questions: route({
+    method: "GET",
+    path: view.QUESTIONS_API_PATH,
+    summary: "List visible questions",
+    responses: { 200: z.object({ ...resource, questions: card.array() }), ...errors },
+  }),
+  question: route({
+    method: "GET",
+    path: `${view.QUESTIONS_API_PATH}/:id`,
+    summary: "Read a question",
+    responses: { 200: z.object({ ...resource, question: card }), ...errors },
+  }),
+  evidence: route({
+    method: "GET",
+    path: view.EVIDENCE_RESOURCE_PATH,
+    summary: "List visible evidence",
+    responses: { 200: z.object({ ...evidenceHead, evidence: evidence.array() }), ...errors },
+  }),
+  evidenceMetadata: route({
+    method: "GET",
+    path: `${view.EVIDENCE_RESOURCE_PATH}/:id/metadata`,
+    summary: "Read evidence metadata and related files",
+    responses: {
+      200: z.object({ ...evidenceHead, evidence, related: evidence.array() }),
+      ...errors,
+    },
+  }),
+  checkLog: route({
+    method: "GET",
+    path: `${view.ISSUES_API_PATH}/:id/attempts/:attempt/checks/:check/log`,
+    summary: "Read the output of a check",
+    responses: { 200: checkLog, ...errors },
+  }),
   overview: route({
     method: "GET",
     path: view.OVERVIEW_API_PATH,
