@@ -2,7 +2,7 @@
 
 GitHub, Linear, Jira and Sentry send webhooks to an address on the internet. Paws builds that address from `PAWS_WEBHOOK_URL`, or from `PAWS_PUBLIC_URL` when that is unset, and shows it with a **Copy** button under **Links and addresses** on each plugin's page in **Workspace › Plugins**.
 
-Your dashboard doesn't have to be public for this. Set `PAWS_WEBHOOK_URL` to an address that leads only to the webhook paths, such as a Cloudflare Tunnel or a Tailscale Funnel in front of the [example proxy](#let-only-the-webhooks-in).
+Your dashboard doesn't have to be public for this. Set `PAWS_WEBHOOK_PORT`, a port that takes only signed webhooks, and point a Cloudflare Tunnel or a Tailscale Funnel at it, as [Let only the webhooks in](#let-only-the-webhooks-in) shows.
 
 | Setting             | What it is                                                                                                                              |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -25,22 +25,20 @@ Every delivery is a signed `POST`, and Paws refuses one without a valid signatur
 
 ## Let only the webhooks in
 
-[`examples/webhook-proxy/Caddyfile`](../examples/webhook-proxy/Caddyfile) is a [Caddy](https://caddyserver.com) proxy on `127.0.0.1` that passes those paths to Paws and answers `404` to everything else. It drops `Authorization` and `Cookie` headers, limits a delivery to 1 MB and logs no headers.
+`PAWS_WEBHOOK_PORT` listens on `127.0.0.1` and answers only the paths above. It refuses every delivery without a valid signature and answers `404` to everything else, so a tunnel can point straight at it.
 
-1. Start Caddy with the address it passes to. That is the dashboard of a Paws with sign-in, or `PAWS_WEBHOOK_PORT` of one without:
+1. Add two lines to your Paws settings, such as `~/paws.env`, and restart Paws:
 
    ```sh
-   PAWS_UPSTREAM=http://127.0.0.1:8787 caddy run --config examples/webhook-proxy/Caddyfile
+   PAWS_WEBHOOK_PORT=8790
+   PAWS_WEBHOOK_URL=https://<public-hostname>
    ```
 
-   `PAWS_PROXY_PORT` changes the proxy's port from `8789`, and `PAWS_PROXY_LOG` the file of its access log.
+2. Make that port public with one of these, and use its address as `PAWS_WEBHOOK_URL`:
 
-2. Make the proxy's port public with one of these:
+   - **Tailscale Funnel:** `tailscale funnel --bg 8790`. The address is `https://<full-magicdns-name>`. If the Funnel uses public port `8443` or `10000`, add it to the address.
+   - **Cloudflare Tunnel:** a tunnel with a public hostname whose service is `http://127.0.0.1:8790`. The address is `https://<hostname>`.
 
-   - **Tailscale Funnel:** `tailscale funnel --bg 8789`. The address is `https://<full-magicdns-name>`.
-   - **Cloudflare Tunnel:** a tunnel with a public hostname whose service is `http://127.0.0.1:8789`. The address is `https://<hostname>`.
+3. Copy each **Webhook URL** from the plugin pages into GitHub, Linear or Jira.
 
-3. Set `PAWS_WEBHOOK_URL` to that address and restart Paws.
-4. Copy each **Webhook URL** from the plugin pages into GitHub, Linear or Jira.
-
-Point the tunnel at the proxy's port, never at the dashboard's.
+Point the tunnel at `PAWS_WEBHOOK_PORT`, never at the dashboard's port.
