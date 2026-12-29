@@ -115,7 +115,7 @@ export async function registerCostExport(
   store: Db,
   jobs: Pick<JobLoop, "register">,
   storage: CostExportStorage | null,
-  exporter: Exporter | null,
+  running: () => Exporter | null,
   now = Date.now,
   timeoutMs = COST_EXPORT_TIMEOUT_MS,
 ) {
@@ -131,12 +131,13 @@ export async function registerCostExport(
       runAt,
     });
   }
-  if (!exporter && (await costExportEnabled(store, exporter)))
+  if (!running() && (await costExportEnabled(store, null)))
     journal(
-      "The cost export has stopped: its plugin isn't running. Install @pmdroid/paws-plugin-cost-export under Workspace › Plugins and restart Paws.",
+      "The cost export has stopped: its plugin isn't running. Install @pmdroid/paws-plugin-cost-export under Workspace › Plugins.",
     );
   jobs.register(JOB, async (job) => {
     await enqueue(now() + 1);
+    const exporter = running();
     if (!storage || !exporter) return;
     const { day } = job.payload as { day: number };
     for (const id of await listWorkspaceIds(store)) {

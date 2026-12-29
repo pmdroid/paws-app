@@ -1,3 +1,4 @@
+import { noPlugins } from "./no-plugins";
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
@@ -350,15 +351,7 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
       {
         store: db,
         packages,
-        installed: {
-          off: false,
-          issueSources: [],
-          agentProviders: [],
-          vmProviders: [],
-          exporters: [],
-          stages: [],
-          starts: new Map(),
-        },
+        installed: noPlugins,
         csrfToken: "token",
         principal: {
           workspaceId: actor.workspaceId,

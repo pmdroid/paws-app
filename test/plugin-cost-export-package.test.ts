@@ -137,14 +137,14 @@ test("without an exporter the settings stay, the job waits and Paws names the pa
 
   let daily: JobHandler = () => {};
   const jobs = { register: (_: string, run: JobHandler) => void (daily = run) };
-  await registerCostExport(db, jobs, storage, gone);
+  await registerCostExport(db, jobs, storage, () => gone);
   expect(lines.join("\n")).toContain("The cost export has stopped");
   const [job] = await listJobs(db);
   await daily(job!, {} as JobContext);
   expect(uploads).toEqual([]);
   await installPackagedPlugin(db, "cost-export");
   expect(await checks()).toEqual([]);
-  await registerCostExport(db, jobs, storage, parquetExporter);
+  await registerCostExport(db, jobs, storage, () => parquetExporter);
   await daily(job!, {} as JobContext);
   expect(uploads).toHaveLength(2);
 });

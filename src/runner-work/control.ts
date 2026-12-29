@@ -6,7 +6,7 @@ import {
 } from "./admission";
 import { providerCredentialSteps } from "./provider-credential";
 import { resolveProviderLaunch, type ProviderPilot } from "./provider";
-import { isOwnAgent, type AgentProvider } from "../plugins";
+import { isOwnAgent, type AgentWithSignIns } from "../plugins";
 import { expireSignInSteps, runnerSignIn } from "../agent-auth";
 import { setTimeout as delay } from "node:timers/promises";
 import type { z } from "zod";
@@ -171,7 +171,7 @@ function routedKeyFiles(files: RunnerAgentCredentialFiles, provider: string) {
 }
 
 function deliveredSignIn(
-  ownAgents: readonly AgentProvider[],
+  ownAgents: readonly AgentWithSignIns[],
   stored: { agent: string; blob: string },
   method: string | null | undefined,
   account: RunnerAccount | undefined,
@@ -200,7 +200,7 @@ export function createRunnerWork(options: {
   /* Invariant: Only Paws renews a sign-in. It does so shortly before the access ends, and at most once at a time. */
   renewSignIn?: (accountId: string) => Promise<unknown>;
   /* Why: Paws' own agents. Work on a sign-in of an agent that isn't here waits. */
-  agents?: readonly AgentProvider[];
+  agents?: readonly AgentWithSignIns[];
   store: Db;
   eventKey: Buffer;
   secretsDir?: string;

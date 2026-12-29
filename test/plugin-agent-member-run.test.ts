@@ -38,7 +38,6 @@ import {
 } from "../src/db";
 import { setJournalSink } from "../src/journal";
 import {
-  createAgentProviderRegistry,
   createFakeAgentProvider,
   createPluginRegistry,
   resolvePluginInputs,
@@ -210,13 +209,11 @@ for (const [kind, program] of [
           settings: workspaceSettings({ label: { type: "string" } }),
         },
         inference: OWN_KEY_INFERENCE.agent(AGENT)!,
-        signIns: [kind === "pasted token" ? pasted : device],
+        signIns: [
+          { ...(kind === "pasted token" ? pasted : device), provider: "example-inference" },
+        ],
       };
-      const installed = createAgentProviderRegistry({
-        builtins: [],
-        installed: () => [provider],
-        allowed: new Set([AGENT]),
-      });
+      const installed = { resolve: () => provider };
       const db = postgresDb(
         store.db.orm,
         () => factsOf(provider),

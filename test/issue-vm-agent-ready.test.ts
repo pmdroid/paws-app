@@ -1,3 +1,4 @@
+import { fakeAgent } from "./plugin-sources";
 import { factsOf } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -52,7 +53,7 @@ async function world(agent: string = AGENT) {
   const { pair, queue, workspace, userId } = await workspaceWithRunners(opened.db);
   const runnerId = await pair("vm", 1, null);
   await queue("item");
-  const provider = createFakeAgentProvider(AGENT, "plugin");
+  const provider = fakeAgent(AGENT, "plugin");
   provider.definition = {
     ...provider.definition,
     settings: workspaceSettings(),

@@ -5,7 +5,7 @@ import { type Q, type Steps } from "./db";
 import { type ItemHoldReason } from "./item-hold";
 import { itemPhaseObservationsSteps, type ItemPhaseObservation } from "./item-phase-observations";
 import { itemStateSinceSql } from "./item-state-since";
-import { providerLabel } from "./inference-route";
+import { providerLabel, loginsWanted } from "./inference-route";
 import { agentLabel } from "./agent-id";
 import { jsonField } from "./json-text";
 import { runnerLeaseCutoff } from "./runner-lease";
@@ -43,7 +43,7 @@ export type ItemPhaseSources = {
       since: number;
       workspacePays: boolean;
       // Invariant: True when the work needs a provider's API key and not the agent's own sign-in.
-      needsKey: boolean;
+      wants: { plan: boolean; key: boolean };
     }
   >;
   holds: Map<string, ItemPhaseHold>;
@@ -175,7 +175,11 @@ export function* itemPhaseSourcesSteps(
           ...hold,
           key: provider ? providerLabel(q, provider) : agentLabel(q, hold.agent ?? "agent"),
           workspacePays: workspacePays.has(itemId),
-          needsKey: provider !== null,
+          wants: loginsWanted(q, {
+            agent: hold.agent ?? "",
+            provider: provider ?? undefined,
+            workspace: workspacePays.has(itemId),
+          }),
         },
       ]),
     ),

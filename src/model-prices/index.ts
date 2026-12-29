@@ -13,7 +13,13 @@ import {
 } from "../db";
 import { MODELS_DEV_URL } from "../core";
 import { journalCaught } from "../journal";
-import type { AgentProvider, InferenceModel, InferenceProvider } from "../plugins";
+import {
+  takesKey,
+  type AgentProvider,
+  type InferenceModel,
+  type InferenceProvider,
+  type KeyProvider,
+} from "../plugins";
 
 const MODEL_PRICES_JOB = "model-prices.refresh";
 const EVERY_MS = 6 * 3_600_000;
@@ -102,7 +108,7 @@ function offered({ id, price, ...model }: InferenceModel): InferenceModelRow {
   };
 }
 
-type Provider = Pick<InferenceProvider, "definition" | "models">;
+type Provider = Pick<KeyProvider, "definition" | "models">;
 
 // Why: A plugin that ignores the signal must not hold up the other providers.
 async function modelsFrom(provider: Provider, limitMs: number) {
@@ -118,7 +124,7 @@ async function modelsFrom(provider: Provider, limitMs: number) {
 
 type Options = {
   agents: () => readonly Agent[];
-  providers?: readonly Provider[];
+  providers?: readonly InferenceProvider[];
   providerLimitMs?: number;
   fetch?: (url: string, init?: RequestInit) => Promise<Response>;
   now?: () => number;
@@ -163,7 +169,7 @@ export function createModelPrices(store: Db, options: Options) {
   async function refresh() {
     const [priced] = await Promise.all([
       refreshAgents(),
-      ...(options.providers ?? []).map(refreshProvider),
+      ...(options.providers ?? []).filter(takesKey).map(refreshProvider),
     ]);
     return priced;
   }
@@ -191,13 +197,17 @@ export async function registerModelPrices(
         retryAfterMs: FIRST_LIST_RETRY_MS,
       });
   });
-  const now = (options.now ?? Date.now)();
+  // Why: A provider installed since the last start needs its models before new work can use them.
+  await refreshModelPricesSoon(store, options.now);
+}
+
+export async function refreshModelPricesSoon(store: Db, clock = Date.now) {
+  const now = clock();
   const id = await enqueueJobOnce(store, {
     queue: MODEL_PRICES_JOB,
     jobKey: MODEL_PRICES_JOB,
     recurringEveryMs: EVERY_MS,
     now,
   });
-  // Why: A provider installed since the last start needs its models before new work can use them.
   await store.run((q) => runPendingJobNowSteps(q, id, now));
 }

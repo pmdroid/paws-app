@@ -25,8 +25,10 @@ import { journal } from "../journal";
 import { INFERENCE_PROTOCOLS } from "../core";
 import {
   isOwnAgent,
-  type AgentProvider,
+  takesKey,
+  type AgentWithSignIns,
   type InferenceProvider,
+  type KeyProvider,
   type OptionText,
 } from "../plugins";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
@@ -44,25 +46,30 @@ export type KeyHost = {
   secretsDir?: string;
   now?: () => number;
   inferenceProviders?: readonly InferenceProvider[];
-  agents: () => readonly AgentProvider[];
+  agents: () => readonly AgentWithSignIns[];
 };
 
 export const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
-/* Why: An agent works with a key when it shares a format with the provider. Runners know the way to another maker only for the agents that Paws ships. */
-function agentsWith(provider: InferenceProvider, agents: readonly AgentProvider[]) {
+/* Why: An agent works with a key when it shares a format with the provider. Runners know the way to another maker only for the agents that Paws ships, and not to one that the agent signs in to with a plan. */
+function agentsWith(provider: KeyProvider, agents: readonly AgentWithSignIns[]) {
+  const { name: maker } = provider.definition;
   return agents.filter(
-    ({ definition: { name }, inference }) =>
+    ({ definition: { name }, inference, signIns }) =>
       INFERENCE_PROTOCOLS.some(
-        (format) => inference?.protocols.includes(format) && provider.endpoints[format],
+        (format) => inference.protocols.includes(format) && provider.endpoints[format],
       ) &&
-      (isOwnAgent(name) || inference?.ownProvider === provider.definition.name),
+      (inference.ownProvider === maker ||
+        (isOwnAgent(name) && !signIns.some((method) => method.provider === maker))),
   );
 }
 
+export const keyProviders = ({ inferenceProviders = [] }: Pick<KeyHost, "inferenceProviders">) =>
+  inferenceProviders.filter(takesKey);
+
 /* Security: A provider's own error can repeat the key, so only the provider's name is journaled. */
-export async function checkProviderKey(provider: InferenceProvider, key: string) {
+export async function checkProviderKey(provider: KeyProvider, key: string) {
   try {
     const accepted = await pluginCall(
       provider.label,
@@ -76,7 +83,7 @@ export async function checkProviderKey(provider: InferenceProvider, key: string)
   }
 }
 
-type KeyWrite = KeyOwner & { provider: InferenceProvider; key: string; now: number };
+type KeyWrite = KeyOwner & { provider: KeyProvider; key: string; now: number };
 
 function* writeKeySteps(
   q: Q,
@@ -117,7 +124,7 @@ function* writeKeySteps(
 export function* saveProviderKeySteps(
   q: Q,
   secretsDir: string,
-  { agents, ...input }: KeyWrite & { agents: readonly AgentProvider[] },
+  { agents, ...input }: KeyWrite & { agents: readonly AgentWithSignIns[] },
 ): Steps<void> {
   const { workspaceId, provider, now } = input;
   yield* lockWorkspaceKeysSteps(q, workspaceId);
@@ -130,12 +137,12 @@ export function* saveProviderKeySteps(
     yield* writeKeySteps(q, secretsDir, input, agent, saved.find((row) => row.agent === agent)?.id);
 }
 
-/* Why: An agent installed after a key was saved gets it here, when Paws starts. */
+/* Why: An agent installed after a key was saved gets it here, once it runs. */
 export async function shareProviderKeys(host: KeyHost & { secretsDir: string }) {
   const { store, secretsDir } = host;
   let shared = false;
   for (const { provider: name, ...owner } of await store.run(providerKeyOwnersSteps)) {
-    const provider = host.inferenceProviders?.find(({ definition }) => definition.name === name);
+    const provider = keyProviders(host).find(({ definition }) => definition.name === name);
     if (!provider) continue;
     const usable = agentsWith(provider, host.agents()).map(({ definition }) => definition.name);
     try {
@@ -176,11 +183,10 @@ export function* providerKeyStatesSteps(
   owner: KeyOwner,
   host: Pick<KeyHost, "inferenceProviders" | "agents" | "now">,
 ): Steps<ProviderKeyState[]> {
-  const { inferenceProviders = [] } = host;
   const now = host.now?.() ?? Date.now();
   const accounts = yield* providerKeyAccountsSteps(q, owner);
   const states: ProviderKeyState[] = [];
-  for (const provider of inferenceProviders) {
+  for (const provider of keyProviders(host)) {
     const { name } = provider.definition;
     const { label, key } = provider;
     const saved = accounts.filter((row) => row.provider === name);
@@ -230,8 +236,8 @@ export async function providerKeyRequest(
   }
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
   if (!secretsDir) return json({ error: "Paws can't store keys here." }, 503);
-  const provider = host.inferenceProviders?.find(({ definition }) => definition.name === name);
-  if (!provider) return json({ error: "This provider isn't installed." }, 404);
+  const provider = keyProviders(host).find(({ definition }) => definition.name === name);
+  if (!provider) return json({ error: "This provider isn't installed or takes no API key." }, 404);
   const { label } = provider;
   if (await store.run((q) => workspacePluginOffSteps(q, workspaceId, "inference-provider:" + name)))
     return json({ error: `${label} is off in this workspace. Turn it on under Plugins.` }, 409);

@@ -14,7 +14,7 @@ import {
   runnerAgentBindingsSteps,
   saveRunProfileSteps,
 } from "../src/db";
-import { startInstalledPlugins, takeOwnAgents } from "../src/plugin-packages";
+import { liveAgents, startInstalledPlugins } from "../src/plugin-packages";
 import { groupPluginChecks, runningPlugins } from "../src/doctor";
 import { checkRunnerCommand, RunnerCommandSchema } from "../src/runner-protocol";
 import { createRunnerWork, createRunnerWorkHttp, providerProgramPin } from "../src/runner-work";
@@ -56,20 +56,19 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
 
   for (const start of ["first", "again"]) {
     const started = await startInstalledPlugins({ store: store.db, folder, off: false });
-    const installed = takeOwnAgents(started, ownAgents());
+    const installed = liveAgents(started, { own: ownAgents() });
     expect(
-      groupPluginChecks({ rows: [], plugins: runningPlugins(installed.starts) }).map(
+      groupPluginChecks({ rows: [], plugins: runningPlugins(started.starts) }).map(
         ({ detail }) => detail,
       ),
-    ).toEqual(["1.2.0", "1.2.0", "1.3.0"].map((version) => `Version ${version} is running.`));
+    ).toEqual(["1.3.0", "1.3.0", "1.4.0"].map((version) => `Version ${version} is running.`));
     expect(started.agentProviders.map(({ program }) => program?.agent).toSorted()).toEqual([
       ...AGENTS,
     ]);
-    expect(installed.ownAgents.map(({ program }) => program?.agent).toSorted()).toEqual([
-      ...AGENTS,
-    ]);
-    const db = postgresDb(store.db.orm, TEST_AGENTS, undefined, undefined, () =>
-      installed.ownAgents.map((provider) => ({
+    expect(installed.own.map(({ program }) => program?.agent).toSorted()).toEqual([...AGENTS]);
+    let removed = false;
+    const db = postgresDb(store.db.orm, TEST_AGENTS, undefined, undefined, (_id, assigned) =>
+      (removed && !assigned ? [] : installed.own).map((provider) => ({
         id: provider.definition.name,
         label: provider.label,
         version: provider.definition.implementationVersion,
@@ -82,7 +81,7 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
       now: () => clock,
       providerPilot: {
         forWorkspace: () => ({
-          resolve: (id: string) => started.agentProviders.find((p) => p.definition.name === id)!,
+          resolve: (id: string) => installed.find(id)!,
         }),
       },
     });
@@ -123,7 +122,10 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
           repository: { id: REPOSITORY, baseSha: "a".repeat(40) },
           prompt: "Work",
         });
+      // Invariant: A turn that was assigned before its agent's plugin was removed is still delivered.
+      removed = type !== "probe";
       const sent = await work.commands(runnerId, { providerLaunch: true });
+      removed = false;
       const mine = sent
         .map((envelope) =>
           checkRunnerCommand(envelope, {

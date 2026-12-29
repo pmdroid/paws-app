@@ -12,7 +12,13 @@ import {
 } from "../db";
 import { savedProviderKeySteps } from "../credentials";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
-import { checkProviderKey, json, providerKeyStatesSteps, type KeyHost } from "./provider-keys";
+import {
+  checkProviderKey,
+  json,
+  keyProviders,
+  providerKeyStatesSteps,
+  type KeyHost,
+} from "./provider-keys";
 
 type Host = KeyHost & { canRunWork?: (principal: WorkspacePrincipal) => Promise<boolean> };
 
@@ -22,7 +28,7 @@ export async function recheckWorkspaceKeys(host: Omit<KeyHost, "agents"> & { sec
   // Why: Every agent holds the same key of a provider, so one check answers for all of them.
   const keys = Map.groupBy(failed, (row) => `${row.workspaceId}:${row.provider}`);
   for (const rows of keys.values()) {
-    const provider = host.inferenceProviders?.find(
+    const provider = keyProviders(host).find(
       ({ definition }) => definition.name === rows[0]!.provider,
     );
     if (!provider) continue;
@@ -68,12 +74,12 @@ async function payerView(principal: WorkspacePrincipal, host: Host) {
 
 /* Why: One accepted key is enough. Work that names another provider says that its key is missing. */
 async function keyProblem(workspaceId: string, host: Host): Promise<Response | null> {
-  const { store, secretsDir, inferenceProviders = [] } = host;
+  const { store, secretsDir } = host;
   const owner = { workspaceId, ownerUserId: null };
   const states = await store.run((q) => providerKeyStatesSteps(q, owner, host));
   const usable = states.filter(({ saved, state }) => saved && state !== "off");
   let unreachable = false;
-  for (const provider of inferenceProviders) {
+  for (const provider of keyProviders(host)) {
     const { name } = provider.definition;
     // Why: A key without credit still passes the provider's check.
     if (!secretsDir || !usable.some((row) => row.name === name && row.state !== "used-up"))

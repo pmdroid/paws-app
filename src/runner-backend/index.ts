@@ -627,6 +627,7 @@ export function createRemoteAgentRunner(options: {
           reason: "sign-in-expired",
           agent,
           ...(provider ? { provider } : {}),
+          key: true,
           workspaceKey: true,
         });
   }

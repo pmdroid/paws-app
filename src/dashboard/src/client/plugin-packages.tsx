@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { journalCaught } from "../journal";
+import { ProviderPicker, usualChoice, type AgentProviderChoice } from "./agent-provider";
 import { pluginKindLabel } from "./plugin-groups";
 import { removedNote } from "./plugin-log";
 import { PluginList, type PluginSettingsListing } from "./plugin-list";
@@ -18,7 +19,7 @@ type Manifest = {
   label: string;
   needs: string[];
 };
-type Preview = Manifest & { file?: ArrayBuffer };
+type Preview = Manifest & { file?: ArrayBuffer; providers?: AgentProviderChoice[] };
 type Installed = Manifest & {
   source: "npm" | "file" | "clone";
   /* Why: Paws can build this plugin again from the source that it runs from. */
@@ -30,6 +31,7 @@ type Installed = Manifest & {
 type Moved = Omit<Manifest, "needs" | "version"> & {
   version: string | null;
   source: "npm" | "clone" | null;
+  providers?: AgentProviderChoice[];
 };
 export type PluginListing = {
   canInstall: boolean;
@@ -58,14 +60,13 @@ function detail(plugin: Installed): string {
 function movedHint(plugin: PluginListing["moved"][number], canInstall: boolean): string {
   const state = "This plugin isn’t installed, so its work waits.";
   if (!canInstall) return `${state} An admin has to install its package.`;
-  if (plugin.version === null)
-    return `${state} Install ${plugin.package} from a file, then restart Paws.`;
+  if (plugin.version === null) return `${state} Install ${plugin.package} from a file.`;
   return `${state} Install ${plugin.package} ${plugin.version}${plugin.source === "clone" ? ", built from this Paws’ source," : ""} to keep using it.`;
 }
 
 type Offered = Moved & { version: string };
 type Wanted = Pick<Manifest, "package" | "version" | "label"> &
-  Pick<Preview, "file"> & { source?: Moved["source"] };
+  Pick<Preview, "file" | "providers"> & { source?: Moved["source"]; provider?: string };
 
 function offer({ version, source }: Moved): string {
   if (version === null) return "install it from a file";
@@ -78,7 +79,7 @@ function agentsHint(agents: readonly Offered[], canInstall: boolean): string {
   const packages = agents.length === 1 ? "its package" : "their packages";
   const state = `Work for ${names(agents)} waits until ${agents.length === 1 ? "its package is" : "their packages are"} installed.`;
   if (!canInstall) return `${state} An admin has to install ${packages}.`;
-  return `${state} Install ${packages}, then restart Paws once. Accounts, models and prices stay as they are.`;
+  return `${state} Install ${packages}. Accounts, models and prices stay as they are.`;
 }
 
 function PluginPackages({ engine }: { engine: string }) {
@@ -88,6 +89,8 @@ function PluginPackages({ engine }: { engine: string }) {
   const [name, setName] = useState("");
   const [version, setVersion] = useState("");
   const [preview, setPreview] = useState<Preview>();
+  const [picking, setPicking] = useState<Wanted[]>([]);
+  const [picked, setPicked] = useState<Record<string, string>>({});
   const [removing, setRemoving] = useState("");
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState(takePluginsNote);
@@ -123,17 +126,19 @@ function PluginPackages({ engine }: { engine: string }) {
       setListError(caught instanceof Error ? caught.message : "Try again.");
     }
   };
-  const load = async () => {
+  const load = async (): Promise<PluginListing> => {
     const list = loadList();
     try {
-      setData(await request("GET"));
+      const next: PluginListing = await request("GET");
+      setData(next);
+      return next;
     } finally {
       await list;
     }
   };
   useEffect(() => {
     const arrived = note;
-    void run("Loading plugins…", load).then(() => setNote(arrived));
+    void run("Loading plugins…", async () => void (await load())).then(() => setNote(arrived));
   }, [engine]);
 
   const look = () =>
@@ -157,10 +162,14 @@ function PluginPackages({ engine }: { engine: string }) {
         try {
           const answer = await request(
             "POST",
-            plugin.file ??
-              (plugin.source === "clone"
-                ? { package: plugin.package, source: "clone" }
-                : { package: plugin.package, version: plugin.version }),
+            plugin.file ?? {
+              package: plugin.package,
+              ...(plugin.source === "clone" ? { source: "clone" } : { version: plugin.version }),
+              ...(plugin.provider && { provider: plugin.provider }),
+            },
+            plugin.file && plugin.provider
+              ? `?provider=${encodeURIComponent(plugin.provider)}`
+              : undefined,
           );
           // Why: The source can have a newer version than the one the page showed.
           const label = `${plugin.label} ${answer.installed?.version ?? plugin.version}`;
@@ -173,24 +182,90 @@ function PluginPackages({ engine }: { engine: string }) {
       setError(problems.join(" "));
       if (problems.length === 0) {
         setPreview(undefined);
+        setPicking([]);
         setName("");
         setVersion("");
       }
-      await load();
+      const { plugins } = await load();
       if (unchanged.length > 0) setNote(`${unchanged.join(", ")} is up to date.`);
       if (done.length === 0) return;
       const installed = done.join(", ");
       const [are, them] = done.length === 1 ? ["is", "it"] : ["are", "them"];
-      setNote(
-        `${installed} ${are} installed. Restart Paws to start ${them}. You can install more before you restart.`,
+      const waits = newestPackages(plugins).some(
+        (entry) =>
+          entry.state === "waiting_for_restart" &&
+          wanted.some((plugin) => plugin.package === entry.package),
       );
+      const next = waits
+        ? `Restart Paws to start ${them}. You can install more before you restart.`
+        : wanted.some(({ provider }) => provider)
+          ? "Next, add the login or key under Settings › Agent accounts."
+          : "";
+      setNote(`${installed} ${are} installed. ${next}`.trim());
     });
+  const isInstalled = (wanted: Wanted) =>
+    data?.plugins.some((entry) => entry.package === wanted.package) === true;
+  const providerOf = (wanted: Wanted) =>
+    isInstalled(wanted) ? undefined : (picked[wanted.package] ?? usualChoice(wanted.providers));
+  const ready = (plugin: Wanted) =>
+    !plugin.providers?.length || isInstalled(plugin) || !!providerOf(plugin);
+  const installPicked = (...wanted: Wanted[]) =>
+    install(...wanted.map((plugin) => ({ ...plugin, provider: providerOf(plugin) })));
+  // Why: Nothing is installed before the person has seen which provider comes along.
+  const ask = (...wanted: Wanted[]) => {
+    if (wanted.some(({ providers }) => providers?.length)) setPicking(wanted);
+    else void install(...wanted);
+  };
+  const pickers = (wanted: readonly Wanted[]) =>
+    wanted.map(
+      (plugin) =>
+        !!plugin.providers?.length &&
+        !isInstalled(plugin) && (
+          <ProviderPicker
+            key={plugin.package}
+            agent={plugin.label}
+            choices={plugin.providers}
+            picked={providerOf(plugin)}
+            disabled={!!busy}
+            pick={(id) => setPicked((current) => ({ ...current, [plugin.package]: id }))}
+          />
+        ),
+    );
+  const isPicking = (row: { package: string }) =>
+    picking.some((plugin) => plugin.package === row.package);
+  const pickRows = picking.length > 0 && (
+    <section
+      aria-label={`Install ${picking.map(({ label }) => label).join(", ")}`}
+      data-provider-picker=""
+    >
+      {pickers(picking)}
+      <div className="settings-panel-actions">
+        <Button
+          size="sm"
+          type="button"
+          disabled={!!busy || !picking.every(ready)}
+          onClick={() => void installPicked(...picking)}
+        >
+          Install
+        </Button>
+        <Button
+          variant="neutral"
+          size="sm"
+          type="button"
+          disabled={!!busy}
+          onClick={() => setPicking([])}
+        >
+          Cancel
+        </Button>
+      </div>
+    </section>
+  );
   const remove = (plugin: Installed) =>
     run("Removing…", async () => {
       setRemoving("");
-      await request("DELETE", { package: plugin.package });
+      const { stops } = await request("DELETE", { package: plugin.package });
       await load();
-      setNote(removedNote(plugin.label, plugin.state === "running"));
+      setNote(removedNote(plugin.label, stops));
     });
 
   const agents = (data?.moved ?? []).filter(
@@ -241,7 +316,7 @@ function PluginPackages({ engine }: { engine: string }) {
           listing={settings}
           disabled={!!busy}
           reload={async () => {
-            await run("Loading plugins…", load);
+            await run("Loading plugins…", async () => void (await load()));
           }}
         />
       )}
@@ -250,7 +325,7 @@ function PluginPackages({ engine }: { engine: string }) {
           variant="neutral"
           size="sm"
           type="button"
-          onClick={() => void run("Loading plugins…", load)}
+          onClick={() => void run("Loading plugins…", async () => void (await load()))}
         >
           Reload
         </Button>
@@ -260,19 +335,20 @@ function PluginPackages({ engine }: { engine: string }) {
           {data.moved.length > 0 && <SettingsSection>Needs its own package</SettingsSection>}
           {agents.length > 0 && (
             <SettingsRow label={agentNames} hint={agentsHint(agents, data.canInstall)}>
-              {data.canInstall && (
+              {data.canInstall && !agents.every(isPicking) && (
                 <Button
                   size="sm"
                   type="button"
                   disabled={!!busy}
                   aria-label={`Install ${agentNames}`}
-                  onClick={() => void install(...agents)}
+                  onClick={() => ask(...agents)}
                 >
                   {agents.length === 1 ? "Install" : "Install all"}
                 </Button>
               )}
             </SettingsRow>
           )}
+          {agents.some(isPicking) && pickRows}
           {data.moved.map((plugin) => {
             const { version: offered } = plugin;
             if (plugin.kind === "agent-provider" && offered !== null) return null;
@@ -364,24 +440,26 @@ function PluginPackages({ engine }: { engine: string }) {
           )}
           {data.available.length > 0 && <SettingsSection>Available</SettingsSection>}
           {data.available.map((plugin) => (
-            <SettingsRow
-              key={plugin.package}
-              label={plugin.label}
-              hint={`${pluginKindLabel(plugin.kind)} · ${plugin.package} · ${offer(plugin)}`}
-            >
-              {data.canInstall && plugin.version !== null && (
-                <Button
-                  variant="neutral"
-                  size="sm"
-                  type="button"
-                  disabled={!!busy}
-                  aria-label={`Install ${plugin.label}`}
-                  onClick={() => void install({ ...plugin, version: plugin.version! })}
-                >
-                  Install
-                </Button>
-              )}
-            </SettingsRow>
+            <Fragment key={plugin.package}>
+              <SettingsRow
+                label={plugin.label}
+                hint={`${pluginKindLabel(plugin.kind)} · ${plugin.package} · ${offer(plugin)}`}
+              >
+                {data.canInstall && plugin.version !== null && !isPicking(plugin) && (
+                  <Button
+                    variant="neutral"
+                    size="sm"
+                    type="button"
+                    disabled={!!busy}
+                    aria-label={`Install ${plugin.label}`}
+                    onClick={() => ask({ ...plugin, version: plugin.version! })}
+                  >
+                    Install
+                  </Button>
+                )}
+              </SettingsRow>
+              {isPicking(plugin) && pickRows}
+            </Fragment>
           ))}
           {data.canInstall && (
             <>
@@ -490,12 +568,13 @@ function PluginPackages({ engine }: { engine: string }) {
                       This plugin runs inside Paws and can do anything Paws can. Only install
                       plugins you trust.
                     </p>
+                    {pickers([preview])}
                     <div className="settings-panel-actions">
                       <Button
                         size="sm"
                         type="button"
-                        disabled={!!busy}
-                        onClick={() => void install(preview)}
+                        disabled={!!busy || !ready(preview)}
+                        onClick={() => void installPicked(preview)}
                       >
                         {current ? "Update plugin" : "Install plugin"}
                       </Button>

@@ -24,7 +24,7 @@ test("a stored Codex login rotates without sending the new refresh token to a ru
       tokens: { access_token: "old", id_token: "old", refresh_token: "refresh-secret" },
     });
     const rotated = await renewed(method.refresh({ files: [old], expiresAt: 0 }));
-    const signIn = runnerSignIn(ownAgents(), "codex", JSON.stringify(rotated.files));
+    const signIn = runnerSignIn(ownAgents(), "codex", JSON.stringify(rotated.files), "device");
     const [delivered] = signIn.files;
     expect(signIn).toMatchObject({ renewable: true, expiresAt: rotated.expiresAt });
     const stored = read(rotated.files[0]!.data);
@@ -50,7 +50,7 @@ test("a stored OpenCode login rotates without sending the new refresh token to a
       metadata: { server: fake.server, accountID: "old-id", email: "member@example.org" },
     });
     const rotated = await renewed(method.refresh({ files: [old], expiresAt: 0 }));
-    const signIn = runnerSignIn(ownAgents(), "opencode", JSON.stringify(rotated.files));
+    const signIn = runnerSignIn(ownAgents(), "opencode", JSON.stringify(rotated.files), "device");
     const [delivered] = signIn.files;
     expect(signIn).toMatchObject({ renewable: true, expiresAt: rotated.expiresAt });
     const stored = read(rotated.files[0]!.data);
@@ -118,8 +118,7 @@ test("a new device grant can serve as the subscription default without a host br
   const method = agentRegistry([
     {
       ...base,
-      signIns: [...base.signIns, extra],
-      defaultSignIn: { ...base.defaultSignIn, subscription: extra.id },
+      signIns: [{ ...extra, provider: "openai" }],
     },
   ]).device("codex");
   expect(await method.poll(await method.start())).toEqual({

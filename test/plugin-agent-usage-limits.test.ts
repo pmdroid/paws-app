@@ -1,3 +1,4 @@
+import { fakeAgent, withUsage } from "./plugin-sources";
 import { factsOf, TEST_AGENTS } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -30,7 +31,7 @@ import { itemRunnersSteps } from "../src/loop/issue-vm-placement";
 import { queueWaitingFor } from "../src/loop/queue-waiting-for";
 import { noteQueued, type WaitNoteState } from "../src/loop/wait-notes";
 import { createMetricsRecorder, recordQueueDepths } from "../src/metrics";
-import { createFakeAgentProvider, type AgentUsageResult } from "../src/plugins";
+import { type AgentUsageResult } from "../src/plugins";
 import { bindingReadinessSteps, itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { RunnerResultSchema } from "../src/runner-protocol";
 import { providerProgramPin } from "../src/runner-work";
@@ -59,7 +60,7 @@ async function fixture() {
   const { db: plain, close } = await tempStore();
   const secretsDir = mkdtempSync(join(tmpdir(), "plugin-usage-"));
   cleanup.push(close, () => rmSync(secretsDir, { recursive: true, force: true }));
-  const provider = createFakeAgentProvider(AGENT, "plugin");
+  const provider = fakeAgent(AGENT, "plugin");
   provider.definition = {
     ...provider.definition,
     settings: workspaceSettings(),
@@ -84,13 +85,10 @@ async function fixture() {
     now: () => at,
     provider: (agent) =>
       agent === AGENT
-        ? {
-            ...provider,
-            usage: async ({ files }) => {
-              seen.push(...files.map(({ path }) => path));
-              return result;
-            },
-          }
+        ? withUsage(provider, async ({ files }) => {
+            seen.push(...files.map(({ path }) => path));
+            return result;
+          })
         : undefined,
   });
   const add = async (name: string, extraUsage = 0) => {

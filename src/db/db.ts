@@ -17,6 +17,7 @@ type Body<T> = (q: Q) => Steps<T>;
 /* Why: What an installed agent declares about one of its sign-ins, for the code that places work and reads accounts. */
 export type SignInFacts = {
   id: string;
+  provider: string;
   renewable: boolean;
   label?: string;
   models?: readonly string[];
@@ -25,20 +26,26 @@ export type SignInFacts = {
 };
 
 export type InferenceCatalogue = {
-  // Invariant: Undefined for an agent that can use no provider's key.
+  // Invariant: Undefined for an agent that isn't installed.
   agent(id: string):
     | Readonly<{
+        usualProvider: string;
         ownProvider?: string;
         protocols: readonly InferenceProtocol[];
         modelNote?(model: string): string | null;
       }>
     | undefined;
-  readonly providers: readonly Readonly<{
-    name: string;
-    label: string;
-    endpoints: Readonly<Partial<Record<InferenceProtocol, string>>>;
-  }>[];
+  // Invariant: The running providers. One without an address takes no API key.
+  readonly providers: readonly CatalogueProvider[];
+  // Invariant: Providers that are being removed. Only work that is already assigned may use them.
+  readonly leaving?: readonly CatalogueProvider[];
 };
+
+type CatalogueProvider = Readonly<{
+  name: string;
+  label: string;
+  endpoints: Readonly<Partial<Record<InferenceProtocol, string>>>;
+}>;
 
 /* Why: What the plugin of an installed agent declares, for all code that decides by agent. */
 export type AgentFacts = Readonly<{
@@ -61,7 +68,11 @@ export type AgentFacts = Readonly<{
 type AgentProviders = () => ReadonlyMap<string, AgentFacts>;
 export type Q = {
   readonly agentProviders?: AgentProviders;
-  readonly workspaceAgents?: (workspaceId: string) => readonly {
+  /* Why: Work that is already assigned may still use an agent that is being removed. */
+  readonly workspaceAgents?: (
+    workspaceId: string,
+    assigned?: boolean,
+  ) => readonly {
     id: string;
     label: string;
     version: string;

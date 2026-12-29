@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-opencode-console",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OpenCode Console for Paws",
+  "type": "module",
+  "paws": {
+    "label": "OpenCode Console",
+    "entry": "src/index.ts"
+  }
+}
