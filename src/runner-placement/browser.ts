@@ -1,4 +1,5 @@
-import { jsonResponse } from "../webhook-body";
+import { send, ContractResponseError } from "../http-contract";
+import { runnerUsageContract } from "./http-contracts";
 import {
   latestModelCatalogSteps,
   runnerUsageListSteps,
@@ -41,7 +42,7 @@ export function createRunnerPlacementBrowser(options: { store: Db }) {
     if (new URL(request.url).pathname !== "/api/runners/usage") return null;
     try {
       const current = await store.run((q) => memberSteps(q, principal));
-      if (request.method !== "GET") return jsonResponse({ error: "Use GET." }, 405);
+      if (request.method !== "GET") return send(runnerUsageContract, 405, { error: "Use GET." });
       const all = isWorkspaceAdmin(current.role);
       const host = new URL(request.url).searchParams.get("runner") ?? "";
       const rows = await store.run((q) =>
@@ -62,13 +63,13 @@ export function createRunnerPlacementBrowser(options: { store: Db }) {
             ? (PREFERRED_BECAUSE[row.placementReason] ?? null)
             : null,
         });
-      return jsonResponse({ usage });
+      return send(runnerUsageContract, 200, { usage });
     } catch (error) {
+      if (error instanceof ContractResponseError) throw error;
       journalCaught(error, "browser.createRunnerPlacementBrowser.member", null);
-      return jsonResponse(
-        { error: error instanceof Error ? error.message : "Runner settings are unavailable." },
-        403,
-      );
+      return send(runnerUsageContract, 403, {
+        error: error instanceof Error ? error.message : "Runner settings are unavailable.",
+      });
     }
   };
 }

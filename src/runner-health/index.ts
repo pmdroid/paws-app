@@ -1,3 +1,5 @@
+import { send, ContractResponseError } from "../http-contract";
+import { runnerHealthContract } from "./http-contracts";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import {
   emitJobReady,
@@ -513,7 +515,8 @@ export function createRunnerHealth(options: {
       );
       if (!match) return null;
       try {
-        if (request.method === "GET") return jsonResponse(await api.list(principal, match[1]!));
+        if (request.method === "GET")
+          return send(runnerHealthContract, 200, await api.list(principal, match[1]!));
         if (request.method !== "POST") return jsonResponse({ error: "Use GET or POST." }, 405);
         return jsonResponse(
           await api.request(
@@ -523,13 +526,17 @@ export function createRunnerHealth(options: {
           ),
         );
       } catch (caughtError1) {
+        if (caughtError1 instanceof ContractResponseError) throw caughtError1;
         if (
           caughtError1 instanceof NoSignedInAccountError ||
           caughtError1 instanceof AgentNotUsedError
         )
           return jsonResponse({ error: caughtError1.message }, 409);
         journalCaught(caughtError1, "runner-health.browser.json", null);
-        return jsonResponse({ error: "Runner health request is unavailable." }, 403);
+        const body = { error: "Runner health request is unavailable." };
+        return request.method === "GET"
+          ? send(runnerHealthContract, 403, body)
+          : jsonResponse(body, 403);
       }
     },
     async fetch(request: Request, runnerId: string): Promise<Response | null> {
@@ -557,3 +564,4 @@ export function createRunnerHealth(options: {
 }
 
 export type RunnerHealth = ReturnType<typeof createRunnerHealth>;
+export { HTTP_CONTRACTS, runnerHealthContract } from "./http-contracts";
