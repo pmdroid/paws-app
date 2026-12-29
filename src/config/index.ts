@@ -45,6 +45,7 @@ export {
 export type { PawsRole, RuntimeConfig, SignInSetting } from "./runtime";
 export {
   GITHUB_APP_RECORD,
+  appSchema as gitHubAppSchema,
   gitHubAppSources,
   gitHubWebhookSecret,
   gitHubWebhookSecrets,
