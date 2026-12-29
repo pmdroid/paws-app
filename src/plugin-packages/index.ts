@@ -24,3 +24,4 @@ export {
   startInstalledPlugins,
   takeInstalledVms,
 } from "./startup";
+export { HTTP_CONTRACTS, packageContracts } from "./http-contracts";

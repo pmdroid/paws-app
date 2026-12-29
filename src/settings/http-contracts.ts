@@ -1,3 +1,4 @@
+import { PluginSwitch } from "../db";
 import { z } from "zod";
 import { errorBody, route, type RouteContract } from "../http-contract";
 import { MAIN_MOVED, MERGE_ORDERS, parseExperimentalSettings } from "../config";
@@ -208,10 +209,125 @@ export const workflowContracts = {
     responses: { 200: experimental, ...write },
   }),
 };
-export const HTTP_CONTRACTS: readonly RouteContract[] = Object.values(workflowContracts);
+
 export const bodyErrors = {
   type: "Expected JSON",
   length: "Expected JSON",
   size: "Body too large",
   missing: "Missing body",
 };
+const revisionSchema = z.number().int().nonnegative();
+export const save = z.strictObject({
+  id: z.string(),
+  expectedRevision: revisionSchema,
+  values: z.record(z.string(), z.unknown()),
+  secrets: z
+    .record(
+      z.string(),
+      z
+        .string()
+        .trim()
+        .regex(/^\S{1,8192}$/),
+    )
+    .optional(),
+});
+export const bind = z.strictObject({
+  id: z.string(),
+  slot: z.string(),
+  version: revisionSchema,
+  secret: z.string().optional(),
+});
+export const check = z.strictObject({ id: z.string() });
+
+const record = z.record(z.string(), z.unknown());
+
+const SaveValues = z.strictObject({
+  pluginId: z.string(),
+  // Invariant: Without a repository these are the values of the person who saves.
+  repository: z.string().optional(),
+  expectedRevision: z.number().int().nonnegative(),
+  values: record,
+});
+
+const Press = z.strictObject({
+  pluginId: z.string(),
+  action: z.string(),
+  // Invariant: The form as it is on the page. Left out: the saved one.
+  values: record.optional(),
+  secrets: z.record(z.string(), z.string()).optional(),
+});
+
+export const facts = z.array(z.object({ name: z.string(), text: z.string() }));
+export const Result = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("status"),
+    state: z.enum(["working", "limited", "rejected", "unreachable"]),
+    facts,
+  }),
+  z.object({ kind: z.literal("message"), text: z.string() }),
+  z.object({ kind: z.literal("open"), url: z.string() }),
+]);
+
+const pluginPath = "/api/settings/plugins";
+const saved = z.object({ saved: z.literal(true) });
+const pluginErrors = { ...write, ...unavailable, 404: errorBody, 409: errorBody };
+const statusError = errorBody.extend({ status: number.optional() });
+const changed = saved.extend({ revision: number });
+const switched = z.object({ status: z.literal(200), revision: number, off: names });
+const checked = Result.options[0].omit({ kind: true });
+const scoped = changed.extend({
+  values: record,
+  note: text.optional(),
+  checkAgain: flag.optional(),
+});
+export const pluginContracts = {
+  save: route({
+    method: "PUT",
+    path: pluginPath,
+    summary: "Save plugin settings or switch a plugin on or off",
+    request: z.union([PluginSwitch, save]),
+    responses: {
+      200: z.union([changed, switched]),
+      ...pluginErrors,
+      403: statusError,
+      409: statusError,
+    },
+  }),
+  bind: route({
+    method: "POST",
+    path: pluginPath,
+    summary: "Check a plugin or update its binding",
+    request: z.union([check, bind]),
+    responses: { 200: z.union([saved, checked]), ...pluginErrors },
+  }),
+  remove: route({
+    method: "DELETE",
+    path: pluginPath,
+    summary: "Remove a plugin binding",
+    request: bind,
+    responses: { 200: saved, ...pluginErrors },
+  }),
+  actions: route({
+    method: "POST",
+    path: pluginPath + "/actions",
+    summary: "Run a plugin action",
+    request: Press,
+    responses: {
+      200: z.object({ result: Result }),
+      ...pluginErrors,
+      502: errorBody,
+      504: errorBody,
+    },
+  }),
+  values: route({
+    method: "PUT",
+    path: pluginPath + "/values",
+    summary: "Save member or repository plugin values",
+    request: SaveValues,
+    responses: { 200: scoped, ...pluginErrors },
+  }),
+};
+export const HTTP_CONTRACTS: readonly RouteContract[] = [
+  ...Object.values(workflowContracts),
+  ...Object.values(pluginContracts),
+];

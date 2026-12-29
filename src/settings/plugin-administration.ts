@@ -42,7 +42,9 @@ import {
 import { pluginIdOf, type PluginValues } from "../plugin-settings";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
-import { json, localRequest, readJson, sameToken } from "./handler";
+import { readBody, send, type RouteContract } from "../http-contract";
+import { pluginContracts as routes, save, bind, check } from "./http-contracts";
+import { json, localRequest, sameToken } from "./handler";
 import { pluginHealth, pluginList, type InstalledPackages, type PluginCheck } from "./plugin-list";
 import {
   PLUGIN_ACTIONS_PATH,
@@ -109,29 +111,6 @@ type RequestOptions = {
   doctor?: (scope: { workspaceId: string; fresh: boolean }) => Promise<readonly PluginCheck[]>;
 };
 
-const revisionSchema = z.number().int().nonnegative();
-const save = z.strictObject({
-  id: z.string(),
-  expectedRevision: revisionSchema,
-  values: z.record(z.string(), z.unknown()),
-  secrets: z
-    .record(
-      z.string(),
-      z
-        .string()
-        .trim()
-        .regex(/^\S{1,8192}$/),
-    )
-    .optional(),
-});
-const bind = z.strictObject({
-  id: z.string(),
-  slot: z.string(),
-  version: revisionSchema,
-  secret: z.string().optional(),
-});
-const check = z.strictObject({ id: z.string() });
-
 const SETTINGS_PROBLEM =
   "Some of these settings are missing or no longer fit this version of the plugin. Check them and save.";
 const UNREADABLE = "Paws can’t read the saved settings of this plugin. Reload and try again.";
@@ -149,15 +128,27 @@ export function bindingName(workspace: string | null, id: string, slot: string, 
 
 export async function handlePluginSettings(request: Request, options: RequestOptions) {
   const { store, home, principal, plugins } = options;
-  const unavailable = () => json({ error: "Plugins unavailable." }, 404);
+  const { pathname } = new URL(request.url);
+  const op: RouteContract & { request: z.ZodType } =
+    pathname === PLUGIN_ACTIONS_PATH
+      ? routes.actions
+      : pathname === PLUGIN_VALUES_PATH
+        ? routes.values
+        : request.method === "PUT"
+          ? routes.save
+          : request.method === "POST"
+            ? routes.bind
+            : routes.remove;
+  const failure = (status: number, error: string) =>
+    request.method === "GET" ? json({ error }, status) : send(op, status, { error });
+  const unavailable = () => failure(404, "Plugins unavailable.");
   if (!plugins) return unavailable();
   const { workspaceId, userId } = principal;
-  const denied = () => json({ error: "Workspace access denied." }, 403);
+  const denied = () => failure(403, "Workspace access denied.");
   if (!localRequest(request, options.trustedOrigin)) return denied();
   const member = await store.run((q) => workspaceMemberSteps(q, workspaceId, userId));
   if (!workspaceMemberUsable(member)) return denied();
   const admin = isWorkspaceAdmin(principal.role) && isWorkspaceAdmin(member.role);
-  const { pathname } = new URL(request.url);
   // Security: A member reaches these two, and each checks what they may do there.
   const forMembers = pathname === PLUGIN_ACTIONS_PATH || pathname === PLUGIN_VALUES_PATH;
   if (
@@ -232,8 +223,8 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     const registry = createPluginRegistry([{ definition: definitions.get(id)! }]);
     return resolvePluginInputs(registry, { [id]: values }, undefined, "settings")[0]!.values;
   }
-  const invalid = () => json({ error: "Check the plugin settings and try again." }, 400);
-  const stale = () => json({ error: "Settings changed. Reload before saving again." }, 409);
+  const invalid = () => failure(400, "Check the plugin settings and try again.");
+  const stale = () => failure(409, "Settings changed. Reload before saving again.");
   try {
     const switches = await store.run(function* (q) {
       const state = yield* workspacePluginSwitchesSteps(q, workspaceId);
@@ -283,10 +274,8 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     };
     if (forMembers) {
       const values = pathname === PLUGIN_VALUES_PATH;
-      if (request.method !== (values ? "PUT" : "POST"))
-        return json({ error: "Method not allowed" }, 405);
-      const given = await readJson(request).catch(() => null);
-      return await (values ? savePluginValues(parts, given) : pressPluginButton(parts, given));
+      if (request.method !== (values ? "PUT" : "POST")) return failure(405, "Method not allowed");
+      return await (values ? savePluginValues(parts, request) : pressPluginButton(parts, request));
     }
     if (request.method === "GET") {
       const query = new URL(request.url).searchParams;
@@ -412,7 +401,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         : undefined;
       return json({ entries, repositories, switches });
     }
-    const body = await readJson(request).catch(() => null);
+    const body = await readBody(op, request, 128 * 1024).catch(() => null);
     if (request.method === "PUT") {
       const toggle = PluginSwitch.safeParse(body);
       if (toggle.success) {
@@ -420,7 +409,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         const result = await store.transaction((q) =>
           setWorkspacePluginSwitchSteps(q, principal, toggle.data, Date.now()),
         );
-        return json(result, result.status);
+        return send(op, result.status, result);
       }
     }
     if (request.method === "PUT") {
@@ -439,16 +428,13 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         if (!moved?.some((entry) => entry.id === slot.entry)) continue;
         const name = secretName(id, slot);
         if ((await store.run((q) => readSecretSteps(q, name)))?.value)
-          return json(
-            {
-              error: `Remove the saved “${slot.label}” before you remove ${slot.entry} or change its address.`,
-            },
-            409,
-          );
+          return send(op, 409, {
+            error: `Remove the saved “${slot.label}” before you remove ${slot.entry} or change its address.`,
+          });
       }
       if (definitions.has(id)) {
         const saved = await savedSecrets(id);
-        const refused = secretStays(usedSlots(id), saved, await parts.savedValues(id), values);
+        const refused = secretStays(op, usedSlots(id), saved, await parts.savedValues(id), values);
         if (refused) return refused;
       }
       const form = forms.get(id);
@@ -464,10 +450,10 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       await plugins.saved?.(id);
       await plugins.changed?.(workspaceId, id);
       await audit("Updated settings of " + id);
-      return json({ saved: true, revision });
+      return send(op, 200, { saved: true, revision });
     }
     if (request.method !== "POST" && request.method !== "DELETE")
-      return json({ error: "Method not allowed" }, 405);
+      return failure(405, "Method not allowed");
     const health = check.safeParse(body);
     if (request.method === "POST" && health.success) {
       const id = health.data.id;
@@ -486,7 +472,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       }
       const state = z.enum(["working", "limited", "rejected", "unreachable"]).parse(result.state);
       await audit("Checked " + id);
-      return json({ state, facts });
+      return send(op, 200, { state, facts });
     }
     const parsed = bind.safeParse(body);
     if (!parsed.success) return invalid();
@@ -497,10 +483,10 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     if (secret === null) return invalid();
     const provider = vmKeyOwner(id, slot);
     if (provider !== null && secret && /\s/.test(secret))
-      return json({ error: "Enter a key without spaces." }, 400);
+      return failure(400, "Enter a key without spaces.");
     const network = plugins.networks?.find((p) => pluginIdOf(p.definition) === id);
     if (secret && network?.acceptsSecret?.(slot, secret) === false)
-      return json({ error: "Enter a valid " + binding.label + "." }, 400);
+      return send(op, 400, { error: "Enter a valid " + binding.label + "." });
     const name = secretName(id, binding);
     const value = secret ? sealSecret(dir, name, secret) : null;
     if ((await store.run((q) => replaceSecretSteps(q, name, value, version))) === null)
@@ -516,12 +502,10 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     await plugins.saved?.(id);
     await plugins.changed?.(workspaceId, id);
     await audit((secret ? "Saved" : "Removed") + " credential for " + id + " " + slot);
-    return json({ saved: true });
+    return send(op, 200, { saved: true });
   } catch (error) {
     if (error instanceof PluginConfigError)
-      return error.message.includes("revision conflict")
-        ? stale()
-        : json({ error: error.message }, 400);
-    return json({ error: "Plugin settings unavailable. Reload and try again." }, 503);
+      return error.message.includes("revision conflict") ? stale() : failure(400, error.message);
+    return failure(503, "Plugin settings unavailable. Reload and try again.");
   }
 }
