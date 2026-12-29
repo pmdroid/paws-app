@@ -23,8 +23,9 @@ type KeyState = {
   failures: number;
   reason?: "refused" | "used-up";
   since?: number;
-  // Invariant: Null when only an admin can end the failure.
-  checkAt?: number | null;
+  checkAt?: number;
+  // Why: The model that ran out of credit shows best whether the work can go on.
+  model?: string;
   passedAt?: number;
 };
 
@@ -36,7 +37,8 @@ export type FailedWorkspaceKey = {
   label: string;
   reason: "refused" | "used-up";
   since: number;
-  checkAt: number | null;
+  checkAt: number;
+  model: string | null;
   raw: string;
 };
 
@@ -61,22 +63,29 @@ export function* isWorkspaceKeySteps(q: Q, accountId: string | undefined): Steps
 // Invariant: False when the failed turn began before the current key was saved or last passed a check.
 export function* recordWorkspaceKeyFailureSteps(
   q: Q,
-  input: { accountId: string; usedUp: boolean; startedAt: number; now: number },
+  input: {
+    accountId: string;
+    usedUp: boolean;
+    model?: string | null;
+    startedAt: number;
+    now: number;
+  },
 ): Steps<boolean> {
   const { accountId, usedUp, startedAt, now } = input;
   const credential = yield* agentCredentialCiphertextSteps(q, accountId);
   if (!credential?.ciphertext || credential.updatedAt > startedAt) return false;
   const raw = yield* readAgentAuthSteps(q, accountId);
   const state = raw ? (JSON.parse(raw) as KeyState) : null;
+  const cause: Pick<KeyState, "reason" | "checkAt" | "model"> = {
+    reason: usedUp ? "used-up" : "refused",
+    checkAt: now + WORKSPACE_KEY_RECHECK_MS,
+    ...(usedUp && input.model ? { model: input.model } : {}),
+  };
   if (state?.version === credential.version) {
     if (state.health === "auth-expired") {
       /* Why: A key without credit still passes the provider's check, so the recheck of an earlier refusal would release the work. */
       if (usedUp && state.reason === "refused")
-        yield* writeAgentAuthSteps(
-          q,
-          accountId,
-          JSON.stringify({ ...state, reason: "used-up", checkAt: null } satisfies KeyState),
-        );
+        yield* writeAgentAuthSteps(q, accountId, JSON.stringify({ ...state, ...cause }));
       return true;
     }
     if ((state.passedAt ?? 0) > startedAt) return false;
@@ -85,10 +94,8 @@ export function* recordWorkspaceKeyFailureSteps(
     health: "auth-expired",
     version: credential.version,
     failures: 1,
-    reason: usedUp ? "used-up" : "refused",
     since: now,
-    /* Why: A provider's key check accepts a key that has no credit left, so a pass would restart all the work only for it to fail again. */
-    checkAt: usedUp ? null : now + WORKSPACE_KEY_RECHECK_MS,
+    ...cause,
   };
   yield* writeAgentAuthSteps(q, accountId, JSON.stringify(failed));
   return true;
@@ -117,10 +124,10 @@ export function* failedWorkspaceKeysSteps(q: Q, workspaceId?: string): Steps<Fai
   );
   const failed: FailedWorkspaceKey[] = [];
   for (const row of rows) {
-    const { reason, since, checkAt } = JSON.parse(row.raw) as KeyState;
+    const { reason, since, checkAt, model } = JSON.parse(row.raw) as KeyState;
     // Why: No work uses the key of a provider that isn't installed or is off, so nothing waits for it.
     const provider = q.inference?.providers.find(({ name }) => name === row.provider);
-    if (!provider || !reason || since === undefined) continue;
+    if (!provider || !reason || since === undefined || checkAt === undefined) continue;
     if (yield* workspacePluginOffSteps(q, row.workspaceId, "inference-provider:" + provider.name))
       continue;
     if (!(yield* agentAuthFailureSteps(q, row.id))) continue;
@@ -130,7 +137,8 @@ export function* failedWorkspaceKeysSteps(q: Q, workspaceId?: string): Steps<Fai
       label: provider.label,
       reason,
       since,
-      checkAt: checkAt ?? null,
+      checkAt,
+      model: model ?? null,
     });
   }
   return failed;
@@ -142,7 +150,7 @@ export function* claimWorkspaceKeyCheckSteps(
   key: FailedWorkspaceKey,
   now: number,
 ): Steps<string | null> {
-  if (key.checkAt === null || key.checkAt > now) return null;
+  if (key.checkAt > now) return null;
   const state = JSON.parse(key.raw) as KeyState;
   const next = JSON.stringify({ ...state, checkAt: now + WORKSPACE_KEY_RECHECK_MS });
   return (yield* claimAgentAuthSteps(q, key.id, key.raw, next)) ? next : null;

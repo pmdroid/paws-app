@@ -394,9 +394,9 @@ export function workspaceKeyAlerts(keys: readonly FailedWorkspaceKey[]): Alert[]
       title: `The workspace's ${name} key ${reason === "used-up" ? "has no credit left" : "was refused"}`,
       detail: `Work that the workspace pays for with it waits. ${
         reason === "used-up"
-          ? "Add credit with the provider and save the key again, or save another key."
-          : "Save a new key. Paws also checks this key again every 10 minutes."
-      }`,
+          ? "Add credit with the provider, or save another key."
+          : "Save a new key."
+      } Paws checks this key again every 10 minutes, and the work goes on once it passes.`,
       since,
     };
   });

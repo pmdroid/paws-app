@@ -161,6 +161,7 @@ export function* recordAccountObservationSteps(q: Q, observation: AccountObserva
     const recorded = yield* recordWorkspaceKeyFailureSteps(q, {
       accountId: binding.accountId,
       usedUp: observation.usedUp === true,
+      ...(observation.model ? { model: observation.model } : {}),
       startedAt: observation.startedAt ?? observation.observedAt,
       now: observation.now,
     });

@@ -36,7 +36,7 @@ function hint({ state, saved, agents }: ProviderKey): string {
   if (state === "refused")
     return `${works} The provider refused this key. Replace it to resume the waiting work.`;
   if (state === "used-up")
-    return `${works} Add credit with the provider and save the key again, or replace it.`;
+    return `${works} Add credit with the provider, or replace the key. The waiting work then goes on by itself.`;
   return `${works} Paws never shows a saved key.`;
 }
 

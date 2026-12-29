@@ -11,6 +11,7 @@ import {
   workspacePayerSteps,
 } from "../db";
 import { savedProviderKeySteps } from "../credentials";
+import { keyHasCredit } from "../helper-models";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import {
@@ -26,7 +27,9 @@ type Host = KeyHost & {
   agentAuth?: { signOutUnusedPersonal?(workspaceId: string): Promise<void> };
 };
 
-export async function recheckWorkspaceKeys(host: Omit<KeyHost, "agents"> & { secretsDir: string }) {
+type RecheckHost = Omit<KeyHost, "agents"> & { secretsDir: string; fetch?: typeof fetch };
+
+export async function recheckWorkspaceKeys(host: RecheckHost) {
   const { store, secretsDir } = host;
   const failed = await store.run((q) => failedWorkspaceKeysSteps(q));
   // Why: Every agent holds the same key of a provider, so one check answers for all of them.
@@ -52,7 +55,17 @@ export async function recheckWorkspaceKeys(host: Omit<KeyHost, "agents"> & { sec
         claims.map(({ id }) => id),
       ),
     );
-    if (key === null || (await checkProviderKey(provider, key)) !== "accepted") continue;
+    if (key === null) continue;
+    const usedUp = rows.filter(({ reason }) => reason === "used-up");
+    const passed = usedUp.length
+      ? await keyHasCredit(store, {
+          provider: provider.definition.name,
+          key,
+          models: usedUp.flatMap(({ model }) => model ?? []),
+          ...(host.fetch ? { fetch: host.fetch } : {}),
+        })
+      : (await checkProviderKey(provider, key)) === "accepted";
+    if (!passed) continue;
     await store.transaction(function* (q) {
       for (const { id, claimed } of claims)
         yield* workspaceKeyPassedSteps(q, id, claimed, startedAt);
