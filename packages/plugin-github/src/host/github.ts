@@ -51,6 +51,8 @@ const settings = pluginSettings({
       scope: "member",
     }),
   }),
+  // Why: GitHub needs it in the GitHub App's webhook settings.
+  copy: [{ id: "webhook-url", label: "Webhook URL" }],
   actions: [
     { ...LINK, id: "link", label: "Link GitHub account", when: "disconnected", confirm: CREDIT },
     { ...LINK, id: "relink", label: "Link again", when: "connected", confirm: CREDIT },
@@ -69,7 +71,7 @@ const definition = definePlugin({
   kind: "code-host",
   name: "github",
   apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.2.0",
+  implementationVersion: "0.2.1",
   needs: [],
   hosts: ["github.com"],
   settings,

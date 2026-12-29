@@ -38,7 +38,7 @@ bun install --frozen-lockfile
 bun run build:dashboard
 ```
 
-Choose the address that people open, such as `https://paws.example.com:8787`. It must use HTTPS. The browsers of the people who sign in must reach it, and GitHub must reach `/webhooks/github` on it. Your VMs must reach it too.
+Choose the address that people open, such as `https://paws.example.com:8787`. It must use HTTPS. The browsers of the people who sign in must reach it, and GitHub must reach `/webhooks/github` on it, unless `PAWS_WEBHOOK_URL` gives webhooks [an address of their own](webhook-address.md). Your VMs must reach it too.
 
 Create a [GitHub App](github-app.md#create-the-app) for that address, with its three callback addresses, its webhook and a private key. Install it on the repositories that Paws will work on.
 

@@ -246,12 +246,12 @@ Linear and GitHub can only send webhooks to a public address, and the dashboard 
    tailscale funnel --bg 8790
    ```
 
-3. **For Linear**, copy the **Webhook URL** in **Workspace › Plugins › Linear**. It's there once you have saved Linear's settings. In the Linear app's settings, turn on webhooks, paste the address, and choose **Agent session events**, **Issues**, **Comments** and **Inbox notifications**. Then copy the app's webhook signing secret into **Webhook signing secret** in Paws and save.
-4. **For GitHub**, open the GitHub App's settings, turn on **Active** under **Webhook** and enter `https://<full-magicdns-name>/webhooks/github`. Use the webhook secret that you entered in Paws.
+3. **For Linear**, copy the **Webhook URL** in **Workspace › Plugins › Linear**. In the Linear app's settings, turn on webhooks, paste the address, and choose **Agent session events**, **Issues**, **Comments** and **Inbox notifications**. Then copy the app's webhook signing secret into **Webhook signing secret** in Paws and save.
+4. **For GitHub**, copy the **Webhook URL** in **Workspace › Plugins › GitHub**. Open the GitHub App's settings, turn on **Active** under **Webhook** and paste it. Use the webhook secret that you entered in Paws.
 
 Never point the Funnel at `8787`, the dashboard's port. Paws refuses what comes through a Funnel there, but only the webhook port is made for it. Don't use `tailscale funnel --tcp` either: it hides that a request came from outside.
 
-`tailscale funnel status` shows what is public. `tailscale funnel --bg 8790 off` closes it again, and Paws goes back to checking Linear by itself. The webhook port listens only on `127.0.0.1`, so nothing reaches it without the Funnel. If the Funnel uses another public port, `8443` or `10000`, add it to `PAWS_WEBHOOK_URL`.
+`tailscale funnel status` shows what is public. `tailscale funnel --bg 8790 off` closes it again, and Paws goes back to checking Linear by itself. The webhook port listens only on `127.0.0.1`, so nothing reaches it without the Funnel. If the Funnel uses another public port, `8443` or `10000`, add it to `PAWS_WEBHOOK_URL`. To narrow the public paths further, or to use a Cloudflare Tunnel, put the [webhook-only proxy](webhook-address.md#let-only-the-webhooks-in) in front of the port.
 
 ## What a standalone Paws can't do yet
 

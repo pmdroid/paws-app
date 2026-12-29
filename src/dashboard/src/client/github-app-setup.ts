@@ -115,7 +115,7 @@ export async function initializeGitHubAppSetup(
         ? settingsRow(
             {
               label: "Webhook URL",
-              hint: "To give GitHub one, set PAWS_WEBHOOK_PORT and PAWS_WEBHOOK_URL and restart Paws.",
+              hint: "To give GitHub one, set PAWS_WEBHOOK_URL and restart Paws (docs/webhook-address.md).",
             },
             "GitHub can't reach this Paws yet.",
           )

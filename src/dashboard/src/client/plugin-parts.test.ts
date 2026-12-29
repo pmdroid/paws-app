@@ -179,7 +179,7 @@ test("an admin sees every part of a plugin in one order", async () => {
   );
   expect(control("Webhook address").readOnly).toBe(true);
   expect(control("Callback address")).toBeNull();
-  expect(text()).toContain("Shows here once Paws has a public address for it.");
+  expect(text()).toContain("Shows here once Paws has a public address for webhooks.");
   expect([control("Access key").type, control("Signing key").tagName]).toEqual([
     "password",
     "TEXTAREA",

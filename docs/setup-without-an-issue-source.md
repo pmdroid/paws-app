@@ -35,7 +35,7 @@ bun run paws
 
 Sign-in sends the browser to GitHub and back to `/auth/github/callback`, so the address only has to be reachable from the browsers of the people who sign in. An address that only your tailnet reaches is enough.
 
-GitHub's servers send webhooks to `/webhooks/github`. They need a public address, or a tunnel that is open to the internet.
+GitHub's servers send webhooks to `/webhooks/github`. They need a public address, or a tunnel that is open to the internet ([A public address for webhooks](webhook-address.md)).
 
 ## First sign-in
 
