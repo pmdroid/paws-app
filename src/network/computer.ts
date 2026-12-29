@@ -126,7 +126,11 @@ export function createNetworkAddress(options: {
     return running;
   }
 
-  const timer = setInterval(() => void refresh(), options.everyMs ?? 60_000);
+  const timer = setInterval(() => {
+    refresh().catch((error: unknown) => {
+      journalCaught(error, "network.computer.refresh", null);
+    });
+  }, options.everyMs ?? 60_000);
   timer.unref();
   return {
     state: () => state,
