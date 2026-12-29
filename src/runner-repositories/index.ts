@@ -5,8 +5,7 @@ import {
   checkpointRef,
   checkpointStart,
   commitCoauthorTrailers,
-  commitSessionTrailer,
-  commitTrailerLines,
+  withSessionLine,
   commitIdentityEnv,
   type RepositoryId,
 } from "../core";
@@ -236,7 +235,7 @@ export function createRunnerRepositories(options: {
   async function squash(
     mirror: string,
     commits: string[],
-    range: { base: string; onto: string; head: string; title?: string },
+    range: { base: string; onto: string; head: string; title?: string; session: string | null },
     committer: { name: string; email: string } | undefined,
     signal?: AbortSignal,
   ): Promise<string> {
@@ -244,24 +243,23 @@ export function createRunnerRepositories(options: {
     if (await sameTree(mirror, tree, range.onto)) return range.onto;
     const originals = await Promise.all(commits.map((sha) => readCommit(mirror, sha, signal)));
     const subjects = originals.map((commit) => commit.message.split("\n", 1)[0]!.trim());
-    const coauthors = new Set(
-      originals.flatMap((commit) => commitCoauthorTrailers(commit.message)),
-    );
-    const session = originals
-      .map((commit) => commitSessionTrailer(commit.message))
-      .findLast(Boolean);
+    const trailers = new Set(originals.flatMap((commit) => commitCoauthorTrailers(commit.message)));
+    const squashed = [
+      range.title ?? subjects[0]!,
+      subjects.join("\n"),
+      [...trailers].map((trailer) => `Co-authored-by: ${trailer}`).join("\n"),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
     return writeCommit(
       mirror,
       {
         tree,
         parent: range.onto,
-        message: `${[
-          range.title ?? subjects[0]!,
-          subjects.join("\n"),
-          commitTrailerLines([...coauthors], session).join("\n"),
-        ]
-          .filter(Boolean)
-          .join("\n\n")}\n`,
+        message: withSessionLine(
+          originals.length > 1 ? squashed : originals[0]!.message,
+          range.session,
+        ),
         author: originals[0]!.author,
         committer: committer ?? originals.at(-1)!.committer,
       },
@@ -273,22 +271,14 @@ export function createRunnerRepositories(options: {
     head: string,
     excluded: string[],
     onto: string,
-    title: string | undefined,
+    message: { title?: string; session: string | null },
     signal?: AbortSignal,
   ): Promise<string> {
     const commits = await firstParentCommits(mirror, head, excluded, signal);
     const [commit] = commits;
     if (!commit) return onto;
     const base = `${commit}^`;
-    if (commits.length > 1)
-      return squash(mirror, commits, { base, onto, head, title }, undefined, signal);
-    const tree = await mergedTree(mirror, base, onto, commit, signal);
-    if (await sameTree(mirror, tree, onto)) return onto;
-    return writeCommit(
-      mirror,
-      { tree, parent: onto, ...(await readCommit(mirror, commit, signal)) },
-      signal,
-    );
+    return squash(mirror, commits, { base, onto, head, ...message }, undefined, signal);
   }
   /* Why: Git reads a missing delta base from the address stored in a partial clone, and the relay
    * has a new address each time.
@@ -640,7 +630,10 @@ export function createRunnerRepositories(options: {
           sha,
           excluded.map((base) => `^${base}`),
           tip,
-          command.pullRequestDraft?.title,
+          {
+            title: command.pullRequestDraft?.title,
+            session: command.commitPolicy?.session ?? null,
+          },
           signal,
         );
         // Why: A branch that already holds every change is handed over as it is.
@@ -703,7 +696,7 @@ export function createRunnerRepositories(options: {
               )
             ).code === 0;
           let squashed: string | null = null;
-          if (commits.length > 1 && !upToDate) {
+          if (commits.length > 0 && !upToDate) {
             try {
               const base = (
                 await invoke(
@@ -718,6 +711,7 @@ export function createRunnerRepositories(options: {
                   base,
                   onto: command.main,
                   head: command.head,
+                  session: command.session,
                   ...(command.title ? { title: command.title } : {}),
                 },
                 { name: GIT_COMMITTER_NAME!, email: GIT_COMMITTER_EMAIL! },

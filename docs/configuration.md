@@ -121,7 +121,7 @@ commits:
 - `id` always writes only the ID.
 - `off` leaves the line out.
 
-Work keeps the line it started with. If you make a private repository public, its old commits and work that already started keep the address.
+If you make a private repository public, its old commits keep the address. Work that already started writes only the ID in the commits that follow, unless you set `link`. Work that started with the ID keeps the ID.
 
 ## Settings
 

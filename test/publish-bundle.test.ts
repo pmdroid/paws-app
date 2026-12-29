@@ -159,6 +159,7 @@ async function commandRebase(workspace: string) {
       itemId,
       repository: repositoryIdOf(repository),
       bot,
+      session: null,
     },
     ...{ branch: BRANCH, head, main, expiresAt: now + 300_000 },
   });

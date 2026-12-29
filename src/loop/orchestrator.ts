@@ -1130,7 +1130,7 @@ export type OrchestratorOptions = {
   ) => Promise<{ id: string; name: string } | null>;
   runnerRebase?: (
     item: WorkItemRecord,
-    heads: { head: string; main: string },
+    commit: { head: string; main: string; session: string | null },
     signal: AbortSignal,
   ) => Promise<RunnerRebase>;
   clock?: Clock;
@@ -7527,6 +7527,7 @@ export class Orchestrator {
     const { ciWaitNextReadAt, ciWaitReadAt, ciWaitReadHead, ciWaitReread } = payload;
     const woke = typeof ciWaitNextReadAt === "number" && job.runAt < ciWaitNextReadAt;
     const reason = woke ? "wake" : ciWaitNextReadAt && !ciWaitReread ? "backstop" : "reread";
+    const { runnerRebase } = this.options;
     const run: MergeRun = { payload, jobId };
     let policy: MergeSettings | undefined;
     const mergePolicy = () => (policy ??= this.readMergePolicy());
@@ -7568,7 +7569,14 @@ export class Orchestrator {
             : published;
         },
         openPull: (item) => this.openPullForMerge(item, run),
-        ...(this.options.runnerRebase ? { runnerRebase: this.options.runnerRebase } : {}),
+        ...(runnerRebase
+          ? {
+              runnerRebase: async (item, heads, signal) => {
+                const session = (await this.commitPolicy(item))?.session ?? null;
+                return runnerRebase(item, { ...heads, session }, signal);
+              },
+            }
+          : {}),
         settings: (item, signal) => (settings ??= this.mergeSettingsFor(item, signal, mergePolicy)),
         policyDigests,
         holdForPolicy: (item, repository, unreadable) =>
@@ -8923,6 +8931,7 @@ export class Orchestrator {
           item,
           repository,
           host: repository && this.codeHost(repository),
+          session: async () => (await this.commitPolicy(item))?.session ?? null,
           ...(this.options.journal ? { journal: this.options.journal } : {}),
         });
         await this.store.transaction((q) =>
@@ -12043,9 +12052,10 @@ export class Orchestrator {
       (await this.store.run((q) => getRunSteps(q, current.currentRunId!)))?.checkpoint
         ?.commitPolicy ?? (await this.store.run((q) => getItemRunCommitPolicySteps(q, item.id)));
     if (prior) {
-      policyCoauthors(prior);
-      await this.store.run((q) => saveRunCommitPolicySteps(q, current.currentRunId!, prior));
-      return prior;
+      const policy = { ...prior, session: await this.commitSession(current, prior.session) };
+      policyCoauthors(policy);
+      await this.store.run((q) => saveRunCommitPolicySteps(q, current.currentRunId!, policy));
+      return policy;
     }
     const resolved = await this.options.commitPolicyForItem(current);
     if (
@@ -12058,6 +12068,24 @@ export class Orchestrator {
     policyCoauthors(resolved);
     await this.store.run((q) => saveRunCommitPolicySteps(q, current.currentRunId!, resolved));
     return resolved;
+  }
+
+  /* Security: The repository may be public by now, so a saved address is resolved again before each use. */
+  private async commitSession(item: WorkItemRecord, saved: string | null): Promise<string | null> {
+    if (saved === null || saved === item.id) return saved;
+    try {
+      const resolved = await this.options.commitPolicyForItem!(item);
+      return resolved ? resolved.session : item.id;
+    } catch (error) {
+      journalCaught(
+        error,
+        "orchestrator.commitSession",
+        item.id,
+        "using only the id",
+        this.options.journal,
+      );
+      return item.id;
+    }
   }
 
   private async agentDeps(item: WorkItemRecord): Promise<AcpAgentDeps> {

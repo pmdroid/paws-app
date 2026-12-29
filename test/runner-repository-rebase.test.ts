@@ -32,6 +32,8 @@ const env = {
   GIT_COMMITTER_NAME: "Author",
   GIT_COMMITTER_EMAIL: "author@example.invalid",
 };
+const SESSION = "01KDEXAMPLE0000000000000";
+const OLD_ADDRESS = "https://paws.example.com/dashboard/issues/01KDEXAMPLE0000000000000";
 const bot = {
   login: "paws-test[bot]",
   name: "Paws",
@@ -103,6 +105,7 @@ function fixture(options: { conflict?: boolean; shape?: "three" | "single" } = {
     head,
     main,
     bot,
+    session: SESSION,
     title: TITLE,
   };
   const calls: string[] = [];
@@ -199,7 +202,7 @@ test("a 3-commit branch on a moved main becomes one commit titled for the pull r
   ]);
   expect(git(["show", `${result.head}:main.txt`], f.origin)).toBe("main moved");
   expect(git(["log", "-1", "--format=%B", result.head], f.origin)).toBe(
-    `${TITLE}\n\nfirst change\nsecond change\nthird change\n\n${ADA}\n${GRACE}`,
+    `${TITLE}\n\nfirst change\nsecond change\nthird change\n\n${ADA}\n${GRACE}\nPaws-Session: ${SESSION}`,
   );
   expect(git(["log", "-1", "--format=%an <%ae>|%ce", result.head], f.origin)).toBe(
     "First <first@acme.dev>|88+paws-test[bot]@users.noreply.github.com",
@@ -215,22 +218,28 @@ test("a 3-commit branch that conflicts reports the conflicting files", async () 
   f.clean();
 });
 
-test("a single-commit branch keeps its message", async () => {
+test("a single-commit branch keeps its message and names the work item", async () => {
   const f = fixture({ shape: "single" });
   const result = await f.rebase();
   if (result.outcome !== "rebased") throw new Error(JSON.stringify(result));
   expect(git(["rev-parse", `${result.head}^`], f.origin)).toBe(f.command.main);
   expect(git(["log", "-1", "--format=%B", result.head], f.origin)).toBe(
-    `only commit\n\nWhy it exists.\n\n${ADA}`,
+    `only commit\n\nWhy it exists.\n\n${ADA}\nPaws-Session: ${SESSION}`,
   );
   f.clean();
 });
 
-test("a candidate for a moved branch lands on its tip as one commit", async () => {
+test("a rebase without a session line leaves none", async () => {
+  const f = fixture({ shape: "single" });
+  const result = await f.rebase({ ...f.command, session: null });
+  if (result.outcome !== "rebased") throw new Error(JSON.stringify(result));
+  expect(git(["log", "-1", "--format=%B", result.head], f.origin)).not.toContain("Paws-Session");
+});
+
+test("a candidate for a moved branch lands on its tip as one commit with the policy's session line, not an older one", async () => {
   const f = fixture();
   const human = { login: "ada", name: "Ada", email: "ada@acme.dev" };
-  const session = "01KDEXAMPLE0000000000000";
-  const policy: GitCommitPolicy = { bot, credit: human, session };
+  const policy: GitCommitPolicy = { bot, credit: human, session: SESSION };
   const identity = commitIdentityEnv(bot) as Record<string, string>;
   const repositories = createRunnerRepositories({
     root: join(f.root, "publish-cache"),
@@ -261,7 +270,7 @@ test("a candidate for a moved branch lands on its tip as one commit", async () =
     writeFileSync(join(f.source, `${name}.txt`), `${name}\n`);
     git(["add", "."], f.source);
     git(
-      ["commit", "-q", "-m", `candidate ${name}\n\n${ADA}\nPaws-Session: ${session}`],
+      ["commit", "-q", "-m", `candidate ${name}\n\n${ADA}\nPaws-Session: ${OLD_ADDRESS}`],
       f.source,
       undefined,
       identity,
@@ -279,7 +288,7 @@ test("a candidate for a moved branch lands on its tip as one commit", async () =
   expect(await f.publish(rebased, f.command.head)).toMatchObject({ state: "published" });
   expect(git(["rev-parse", `${published}^`], f.origin)).toBe(f.command.head);
   expect(git(["log", "-1", "--format=%B", published], f.origin)).toBe(
-    `${TITLE}\n\ncandidate c1\ncandidate c2\n\n${ADA}\nPaws-Session: ${session}`,
+    `${TITLE}\n\ncandidate c1\ncandidate c2\n\n${ADA}\nPaws-Session: ${SESSION}`,
   );
   expect(git(["show", `${published}:c2.txt`], f.origin)).toBe("c2");
   await validateCandidateAttribution(f.origin, f.command.head, published, policy, {

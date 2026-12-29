@@ -16,6 +16,7 @@ import {
   OutboxDispatcher,
   beginImplementRun,
   bindWorkItemRepository,
+  getItemRunCommitPolicySteps,
   getWorkItem,
   insertQueuedItem,
   recordItemPullRequest,
@@ -52,7 +53,12 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function fixture(client?: GitHubClient) {
+const ADDRESS = "https://paws.example.com/dashboard/issues/item";
+
+async function fixture(
+  client?: GitHubClient,
+  commitPolicyForItem: () => Promise<GitCommitPolicy> = async () => policy,
+) {
   const layout = await repoLayout("paws-attribution-refresh-");
   cleanups.push(layout.cleanup);
   const { db, close } = await tempStore();
@@ -73,7 +79,7 @@ async function fixture(client?: GitHubClient) {
       privateKeyPem: privateKey as string,
       client: client ?? githubClient(layout.bare, createFakeGitHub()),
     })),
-    commitPolicyForItem: async () => policy,
+    commitPolicyForItem,
   });
   cleanups.push(() => orchestrator.shutdown());
   await insertQueuedItem(db, { id: "item", now: 1_000 });
@@ -323,4 +329,32 @@ test("a stored candidate's runner rejection of a commit on GitHub's main returns
   expect(await returned("e".repeat(40))).toBeNull();
   mainRead = false;
   expect(await returned("b".repeat(40))).toBeNull();
+});
+
+test("a work item stops writing its address once the repository isn't private, and then keeps the id", async () => {
+  let resolve: () => Promise<GitCommitPolicy> = async () => ({ ...policy, session: ADDRESS });
+  const f = await fixture(undefined, () => resolve());
+  await beginImplementRun(f.db, "item", 1_000);
+  const session = async () => {
+    const item = (await getWorkItem(f.db, "item"))!;
+    const { session: line } = (await f.internal.commitPolicy!(item)) as GitCommitPolicy;
+    expect((await f.db.run((q) => getItemRunCommitPolicySteps(q, "item")))?.session).toBe(line);
+    return line;
+  };
+  expect(await session()).toBe(ADDRESS);
+  expect(await session()).toBe(ADDRESS);
+  resolve = async () => ({ ...policy, session: "item" });
+  expect(await session()).toBe("item");
+  resolve = async () => ({ ...policy, session: ADDRESS });
+  expect(await session()).toBe("item");
+});
+
+test("a saved address that can't be resolved again becomes the id", async () => {
+  let resolve: () => Promise<GitCommitPolicy> = async () => ({ ...policy, session: ADDRESS });
+  const f = await fixture(undefined, () => resolve());
+  await beginImplementRun(f.db, "item", 1_000);
+  const item = (await getWorkItem(f.db, "item"))!;
+  await f.internal.commitPolicy!(item);
+  resolve = () => Promise.reject(new Error("GitHub is unavailable"));
+  expect(await f.internal.commitPolicy!(item)).toEqual({ ...policy, session: "item" });
 });

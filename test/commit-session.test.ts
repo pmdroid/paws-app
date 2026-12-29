@@ -71,6 +71,13 @@ test("visibility is unknown without a host, a listing or an answer", async () =>
   expect(await repositoryPrivate(null, context, "acme/widgets")).toBeNull();
   const down = listing(async () => ({ state: "unavailable", message: "down" }));
   expect(await repositoryPrivate(down, context, "acme/widgets")).toBeNull();
+  const two = {
+    connections: { list: async () => [connection, { ...connection, id: "second" }] },
+  } as unknown as typeof context;
+  const secondOnly = {
+    host: (_: unknown, { id }: { id: string }) => (id === "second" ? listed(true) : down).host(),
+  };
+  expect(await repositoryPrivate(secondOnly, two, "acme/widgets")).toBe(true);
   const refused = listing(async () => ({ state: "refused", message: "gone" }));
   expect(await repositoryPrivate(refused, context, "acme/widgets")).toBeNull();
 });

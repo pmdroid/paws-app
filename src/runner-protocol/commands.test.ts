@@ -290,6 +290,7 @@ test.each<RunnerCommand>([
     main: "b".repeat(40),
     branch: "paws/item",
     bot: { login: "paws[bot]", name: "Paws", email: "1+paws[bot]@users.noreply.github.com" },
+    session: null,
   },
   {
     ...run,

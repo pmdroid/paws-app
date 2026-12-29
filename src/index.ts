@@ -2731,7 +2731,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               },
               runnerRebase: async (
                 item: WorkItemRecord,
-                heads: { head: string; main: string },
+                commit: { head: string; main: string; session: string | null },
                 signal: AbortSignal,
               ) => {
                 const now = Date.now();
@@ -2755,8 +2755,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                     itemId: item.id,
                     repository: name,
                     branch: item.branchName,
-                    head: heads.head,
-                    main: heads.main,
+                    ...commit,
                     bot,
                     ...(title ? { title } : {}),
                     now,

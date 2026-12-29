@@ -1,5 +1,5 @@
 import { rm, writeFile } from "node:fs/promises";
-import { repositoryIdOf } from "../core";
+import { repositoryIdOf, withSessionLine } from "../core";
 import path from "node:path";
 import type { RepositoryBinding, RepositoryId } from "../core";
 import {
@@ -74,6 +74,7 @@ export type ToolchainPullInput = {
   item: { id: string; key: string };
   repository: RepositoryBinding | null;
   host: CodeHost | null;
+  session: () => Promise<string | null>;
   journal?: (line: string) => void;
 };
 
@@ -89,7 +90,12 @@ export async function toolchainPullContext(input: ToolchainPullInput): Promise<s
   if (!input.repository || !input.host) return fail("the repository is unknown");
   const repository = repositoryIdOf(input.repository);
   try {
-    const url = await openToolchainPull(parsed, input.item, repository, input.host);
+    const url = await openToolchainPull(
+      parsed,
+      { key: input.item.key, session: await input.session() },
+      repository,
+      input.host,
+    );
     return `Paws opened ${url} with these entries. Merge it and this issue continues by itself.`;
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
@@ -98,13 +104,19 @@ export async function toolchainPullContext(input: ToolchainPullInput): Promise<s
 
 async function openToolchainPull(
   question: ToolchainQuestion,
-  item: { key: string },
+  item: { key: string; session: string | null },
   repository: RepositoryId,
   host: CodeHost,
 ): Promise<string> {
   const found = readyValue(await host.changes.find(repository, TOOLCHAIN_BRANCH));
   const existing = found.find(({ state }) => state === "open");
-  const head = await writeToolchainBranch(question, repository, host, existing !== undefined);
+  const head = await writeToolchainBranch(
+    question,
+    repository,
+    host,
+    item.session,
+    existing !== undefined,
+  );
   if (existing) return existing.url;
   const result = await host.changes.open({
     repository,
@@ -123,6 +135,7 @@ async function writeToolchainBranch(
   question: ToolchainQuestion,
   repository: RepositoryId,
   host: CodeHost,
+  session: string | null,
   hasPull: boolean,
 ): Promise<string> {
   const { url, signIn } = readyValue(await host.gitAccess(repository, "write"));
@@ -144,7 +157,11 @@ async function writeToolchainBranch(
       throw new Error(`main already declares these entries in ${question.file}`);
     }
     const bot = readyValue(await host.bot(repository));
-    const head = await commitFile(copy, { base, file: question.file, content: next, bot });
+    const message = withSessionLine(
+      `Declare the tools Paws runners need in ${question.file}`,
+      session,
+    );
+    const head = await commitFile(copy, { base, file: question.file, content: next, bot, message });
     const staged = `refs/paws/toolchain/${head}`;
     await copy.git(["update-ref", staged, head]);
     try {
@@ -159,9 +176,15 @@ async function writeToolchainBranch(
 
 async function commitFile(
   copy: RepositoryCopy,
-  change: { base: string; file: string; content: string; bot: { name: string; email: string } },
+  change: {
+    base: string;
+    file: string;
+    content: string;
+    bot: { name: string; email: string };
+    message: string;
+  },
 ): Promise<string> {
-  const { base, file, content, bot } = change;
+  const { base, file, content, bot, message } = change;
   const dir = await gitTempDirectory("paws-toolchain-");
   const env = {
     ...copy.env,
@@ -179,7 +202,6 @@ async function commitFile(
     await git(["read-tree", base]);
     await git(["update-index", "--add", "--cacheinfo", `100644,${blob},${file}`]);
     const tree = await git(["write-tree", "--missing-ok"]);
-    const message = `Declare the tools Paws runners need in ${file}`;
     return await git(["commit-tree", tree, "-p", base, "-m", message]);
   } finally {
     await rm(dir, { recursive: true, force: true });

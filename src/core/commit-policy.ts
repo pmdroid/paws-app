@@ -25,28 +25,36 @@ export function policyCoauthors(policy: GitCommitPolicy): CommitBot[] {
 const SESSION_LINE = /^Paws-Session:/i;
 const SESSION_LIMIT = 512;
 
-export function commitTrailerLines(
-  coauthors: readonly string[],
-  session: string | null | undefined,
-): string[] {
-  return [
-    ...coauthors.map((coauthor) => `Co-authored-by: ${coauthor}`),
-    ...(session ? [`Paws-Session: ${session}`] : []),
-  ];
-}
+const TRAILER = /^[A-Za-z0-9-]+:[ \t]+\S/;
 
-export function commitPolicyMessage(message: string, policy: GitCommitPolicy): string {
-  const trailers = commitTrailerLines(
-    policyCoauthors(policy).map((human) => `${human.name} <${human.email}>`),
-    policy.session,
-  );
-  // Security: An earlier commit's line can hold the address of this Paws, so only the policy's own line stays.
-  const text = message
+/* Security: An earlier commit's line can hold the address of this Paws, so every rewrite drops it. */
+function withoutSessionLine(message: string): string {
+  return message
     .split("\n")
     .filter((line) => !SESSION_LINE.test(line))
     .join("\n")
     .trim();
-  return `${text}${trailers.length ? `\n\n${trailers.join("\n")}` : ""}\n`;
+}
+
+export function withSessionLine(message: string, session: string | null): string {
+  const text = withoutSessionLine(message);
+  if (session === null) return `${text}\n`;
+  const blocks = text.split(/\n\s*\n/);
+  const trailers =
+    blocks.length > 1 &&
+    blocks
+      .at(-1)!
+      .split("\n")
+      .every((line) => TRAILER.test(line));
+  return `${text}${trailers ? "\n" : "\n\n"}Paws-Session: ${session}\n`;
+}
+
+export function commitPolicyMessage(message: string, policy: GitCommitPolicy): string {
+  const trailers = [
+    ...policyCoauthors(policy).map((human) => `Co-authored-by: ${human.name} <${human.email}>`),
+    ...(policy.session ? [`Paws-Session: ${policy.session}`] : []),
+  ];
+  return `${withoutSessionLine(message)}${trailers.length ? `\n\n${trailers.join("\n")}` : ""}\n`;
 }
 
 export type CommitSessionLine = "link" | "id" | "off";
@@ -199,24 +207,16 @@ export function policyPullRequestCredit(policy: GitCommitPolicy): string {
   return `Credit: ${url ? `[@${human.login}](${url})` : `@${human.login}`}`;
 }
 
-function lastBlockTrailers(message: string, name: RegExp): string[] {
+export function commitCoauthorTrailers(message: string): string[] {
   const block = message
     .trimEnd()
     .split(/\n\s*\n/)
     .at(-1)!
     .split("\n");
-  if (block.some((line) => !/^[A-Za-z0-9-]+:[ \t]+\S/.test(line))) return [];
+  if (block.some((line) => !TRAILER.test(line))) return [];
   return block
-    .filter((line) => name.test(line))
+    .filter((line) => /^Co-authored-by:/i.test(line))
     .map((line) => line.slice(line.indexOf(":") + 1).trim());
-}
-
-export function commitCoauthorTrailers(message: string): string[] {
-  return lastBlockTrailers(message, /^Co-authored-by:/i);
-}
-
-export function commitSessionTrailer(message: string): string | null {
-  return lastBlockTrailers(message, SESSION_LINE).at(-1) ?? null;
 }
 
 export async function assertDescendsFromAny(

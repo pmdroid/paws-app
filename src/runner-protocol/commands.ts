@@ -112,10 +112,12 @@ export const RunnerCommitBotSchema = z.strictObject({
   email: commitEmail,
 });
 
+const commitSessionValue = oneLine(512).nullable();
+
 export const RunnerCommitPolicySchema = z.strictObject({
   bot: RunnerCommitBotSchema,
   credit: RunnerCommitBotSchema.nullable(),
-  session: oneLine(512).nullable(),
+  session: commitSessionValue,
 });
 
 export const RunnerProfileSchema = z.strictObject({
@@ -248,6 +250,7 @@ const RunnerRebaseFields = {
   head: sha,
   main: sha,
   bot: RunnerCommitBotSchema,
+  session: commitSessionValue,
   title: oneLine(256).optional(),
 };
 

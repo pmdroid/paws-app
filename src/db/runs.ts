@@ -209,7 +209,9 @@ function mapRun(q: Q, row: typeof q.t.run.$inferSelect): StoredRun {
 export function* saveRunCommitPolicySteps(q: Q, id: string, policy: GitCommitPolicy): Steps<void> {
   const stored = yield* getRunSteps(q, id);
   if (!stored) throw new Error("Attribution run is missing");
-  if (stored.checkpoint?.commitPolicy && !Bun.deepEquals(stored.checkpoint.commitPolicy, policy))
+  const saved = stored.checkpoint?.commitPolicy;
+  // Why: The session line may lose the address when the repository becomes public. The identities stay.
+  if (saved && !Bun.deepEquals({ ...saved, session: policy.session }, policy))
     throw new Error("Run attribution snapshot cannot change");
   yield* saveCheckpointSteps(q, id, {
     ...(stored.checkpoint ?? { phase: "running" }),

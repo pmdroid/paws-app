@@ -72,6 +72,7 @@ test("a toolchain question without mise.toml opens one pull request with exactly
     item: item(1),
     repository,
     host: fake.host,
+    session: async () => "01KDEXAMPLE0000000000000",
     journal: (line) => lines.push(line),
   });
   expect(context).toBe(
@@ -87,6 +88,9 @@ test("a toolchain question without mise.toml opens one pull request with exactly
   expect(fake.git.run(["log", "-1", "--format=%an %s", "paws/toolchain"])).toBe(
     "Fake host Declare the tools Paws runners need in mise.toml",
   );
+  expect(fake.git.run(["log", "-1", "--format=%b", "paws/toolchain"]).trim()).toBe(
+    "Paws-Session: 01KDEXAMPLE0000000000000",
+  );
   expect(fake.git.run(["diff", "--name-only", "main", "paws/toolchain"])).toBe("mise.toml");
   expect(lines).toEqual([]);
 });
@@ -100,6 +104,7 @@ test("entries go under the existing [tools] table and a second item reuses the p
     item: item(1),
     repository,
     host: fake.host,
+    session: async () => null,
   });
   expect(fake.branchFile("mise.toml")).toBe(
     '[env]\nA = "1"\n\n[tools]\nbun = "1.4"\nnode = "22"\n\n[tasks.x]\nrun = "y"',
@@ -112,6 +117,7 @@ test("entries go under the existing [tools] table and a second item reuses the p
     item: item(2),
     repository,
     host: fake.host,
+    session: async () => null,
   });
   expect(second).toBe(first);
   expect(fake.changes).toHaveLength(1);
@@ -134,6 +140,7 @@ test("a .tool-versions question replaces the tool's line or adds one", async () 
     item: item(1),
     repository,
     host: fake.host,
+    session: async () => null,
   });
   expect(fake.branchFile(".tool-versions")).toBe("node 22\nbun 1.4\ngo 1.24");
 });
@@ -143,7 +150,11 @@ test("a branch left over from a closed pull request starts again from main", asy
   fake.git.run(["checkout", "-q", "-b", "paws/toolchain"]);
   fake.git.commit({ "old.txt": "old\n" });
   fake.git.run(["checkout", "-q", "main"]);
-  const asked = { question: question([{ name: "node", version: "22" }]), repository };
+  const asked = {
+    question: question([{ name: "node", version: "22" }]),
+    repository,
+    session: async () => null,
+  };
   expect(await toolchainPullContext({ ...asked, item: item(1), host: fake.host })).toContain(
     "changes/1",
   );
@@ -159,6 +170,7 @@ test("entries that main already has open nothing", async () => {
       item: item(1),
       repository,
       host: fake.host,
+      session: async () => null,
       journal: (line) => lines.push(line),
     }),
   ).toBeNull();
@@ -179,6 +191,7 @@ test("a failing host or an unknown repository leaves the question unchanged and 
       item: item(1),
       repository,
       host: fake.host,
+      session: async () => null,
       journal: (line) => lines.push(line),
     }),
   ).toBeNull();
@@ -188,6 +201,7 @@ test("a failing host or an unknown repository leaves the question unchanged and 
       item: item(2),
       repository: null,
       host: null,
+      session: async () => null,
       journal: (line) => lines.push(line),
     }),
   ).toBeNull();
@@ -206,6 +220,7 @@ test("an ordinary agent question opens nothing", async () => {
       item: item(1),
       repository,
       host: fake.host,
+      session: async () => null,
       journal: (line) => lines.push(line),
     }),
   ).toBeNull();
