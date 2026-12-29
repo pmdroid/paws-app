@@ -54,6 +54,15 @@ export default [
   },
   {
     ...screens[0]!,
+    name: "workspace-required-accounts-confirm",
+    widths: [1440, 1024, 390],
+    act: async (page) => {
+      await page.getByRole("button", { name: "Let the workspace pay" }).click();
+      await page.getByRole("alert").getByRole("button", { name: "Cancel" }).waitFor();
+    },
+  },
+  {
+    ...screens[0]!,
     name: "workspace-required-accounts-plugin-missing",
     api: {
       ...screens[0]!.api,
