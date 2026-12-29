@@ -206,3 +206,23 @@ test("an enrollment request without kind vm_host is refused for admins and membe
     }
   expect(await rows(db)).toMatchObject({ enrollments: [], audits: [] });
 });
+
+test("runner status updates appear in the list with host warnings", async () => {
+  const { adminId, mint, enroll, principal, control } = await fixture();
+  const created = await mint(adminId, { name: "rack", kind: "vm_host" });
+  const { token } = (await created!.json()) as { token: string };
+  const id = await enroll(token, "rack");
+  const http = createRunnerHttp(control, { hostWarnings: () => ["Low memory"] });
+  const browser = (path: string, init?: RequestInit) =>
+    http.browser(new Request(`https://localhost/api/runners${path}`, init), principal(adminId), []);
+  const paused = await browser(`/${id}/status`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ status: "paused" }),
+  });
+  expect(await paused!.json()).toEqual({ ok: true });
+  const listed = await browser("");
+  expect(await listed!.json()).toMatchObject({
+    runners: [{ id, status: "paused", hostWarnings: ["Low memory"] }],
+  });
+});
