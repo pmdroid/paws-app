@@ -348,7 +348,7 @@ with mock.patch.object(packager, "check_imports") as imports, mock.patch.object(
 archive = tarfile.open(root / "package" / "artifact.tar")
 members = sorted(archive.getnames())
 gh = archive.getmember("agent-bin/gh")
-print(json.dumps({"gh": {"mode": gh.mode, "uid": gh.uid, "content": archive.extractfile(gh).read().decode(), "downloads": downloads}, "members": members, "required": sorted(release.REQUIRED), "development": sorted(development), "agents": sorted(agents), "installs": installs, "checked": [str(call.args[0]) for call in imports.call_args_list], "source": str(source.resolve())}))
+print(json.dumps({"gh": {"mode": gh.mode, "uid": gh.uid, "content": archive.extractfile(gh).read().decode(), "downloads": downloads}, "members": members, "vmHost": {member.name: member.mode for member in archive.getmembers() if member.name.startswith("deploy/issue-vm/")}, "vmHostAssets": sorted(release.VM_HOST_ASSETS), "required": sorted(release.REQUIRED), "development": sorted(development), "agents": sorted(agents), "installs": installs, "checked": [str(call.args[0]) for call in imports.call_args_list], "source": str(source.resolve())}))
 `;
   try {
     const child = Bun.spawn(
@@ -374,6 +374,8 @@ print(json.dumps({"gh": {"mode": gh.mode, "uid": gh.uid, "content": archive.extr
     const result: {
       gh: { mode: number; uid: number; content: string; downloads: string[] };
       members: string[];
+      vmHost: Record<string, number>;
+      vmHostAssets: string[];
       required: string[];
       development: string[];
       agents: string[];
@@ -396,6 +398,25 @@ print(json.dumps({"gh": {"mode": gh.mode, "uid": gh.uid, "content": archive.extr
     });
     expect(result.development).toContain("typescript");
     for (const name of result.required) expect(result.members).toContain(name);
+    expect(Object.keys(result.vmHost).sort()).toEqual(
+      result.vmHostAssets.map((name) => `deploy/issue-vm/${name}`),
+    );
+    for (const name of [
+      "vm.sh",
+      "disk.sh",
+      "base-disk.sh",
+      "provision.sh",
+      "seal.sh",
+      "image.env",
+      "paws-issue-vm@.service",
+      "paws-issue-vm-sleep-check@.service",
+      "paws-issue-vm-pool.service",
+      "paws-issue-vm-disk@.service",
+      "paws-issue-vm.polkit",
+      "paws-issue-vm-disk.polkit",
+      "paws-issue-vm.sysusers",
+    ])
+      expect(result.vmHost[`deploy/issue-vm/${name}`]).toBe(name.endsWith(".sh") ? 0o755 : 0o644);
     expect(result.members).toContain("app/node_modules/left-pad/index.js");
     expect(result.members).toContain("app/node_modules/shared/index.js");
     for (const name of [...result.agents, "agent-only", "server-only"])
@@ -653,6 +674,21 @@ test("the release checks that the runner package holds its release in VERSION, i
   expect(step.run).toContain("usr/lib/systemd/system/paws-runner.service");
   expect(step.run).toContain('test ! -e "$extracted/usr/lib/paws-runner-package/artifact.tar"');
   expect(step.run).not.toContain("release.py");
+});
+
+test("the release checks that the runner package carries what a VM host needs, and no VM account for every machine", () => {
+  const step: { run: string } = workflow.jobs.build.steps.find(
+    (value: { name?: string }) => value.name === "Verify Debian package",
+  );
+  for (const file of [
+    "usr/lib/paws-runner-package/vm-host.py",
+    "usr/lib/systemd/system/paws-issue-vm@.service",
+    "opt/paws-runner/deploy/issue-vm/image.env",
+    "opt/paws-runner/deploy/issue-vm/paws-issue-vm.polkit",
+  ])
+    expect(step.run).toContain(file);
+  expect(step.run).toContain('test -x "$extracted/opt/paws-runner/deploy/issue-vm/$file"');
+  expect(step.run).toContain('test ! -e "$extracted/usr/lib/sysusers.d/paws-issue-vm.conf"');
 });
 
 test("the dnf repository publishes only from a release, behind the same gate and environment as apt", () => {

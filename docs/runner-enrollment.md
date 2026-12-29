@@ -169,6 +169,11 @@ An agent can read the key it runs with. Create a separate key for Paws and set a
 1. As a workspace admin, open **Runners**. Verify that the Linux machine has a usable `/dev/kvm` device. Paws displays **KVM: not known** because the runner does not report KVM availability.
 2. Select **Add a machine**, enter a name and the size of each microVM, then select **Create command**.
 3. Copy the command and run it on the VM. It installs the runner, writes `/etc/paws-runner/config.json` for this Paws, stores a single-use enrollment token in a root-owned mode 0600 file, enrolls, and starts `paws-runner.service`. When `/etc/paws-runner/config.json` already exists, the command sets only its `controlPlaneUrl` and, with `PAWS_RUNNER_CA_PATH`, `serverCa`, and keeps every other key, such as `allowedRepositories` and `concurrency`.
+4. Make the machine a VM host, with the size of the disk pool for its issue VMs in GB. This builds the base disk, which takes a while, and restarts the runner ([set up a VM host](../deploy/issue-vm/README.md#set-up-a-vm-host)):
+
+   ```sh
+   sudo /opt/paws-runner/bin/paws-runner runner vm-host init --build --disk-gb 400
+   ```
 
 The command downloads the installer from `https://get.paws.boo`, which installs the newest `paws-runner` from the Paws apt repository without Docker access for agent jobs. Nothing comes from GitHub. The host needs `curl` and `apt-get`. It gets no coding agents. Each issue VM installs them [while Paws makes it](create-vm.md#issue-vms), so a VM must reach `https://registry.npmjs.org`, unless its snapshot already has them. To install the same package by hand:
 
@@ -193,13 +198,13 @@ The command starts as root to read the token, then continues as `paws-runner`. T
 
 ### What the package installs
 
-`paws-runner` is a plain Debian package. Its files are the runner in `/opt/paws-runner`, with the release it carries in `/opt/paws-runner/VERSION`, which the runner reports in its heartbeat; its systemd units in `/usr/lib/systemd/system`; the `paws-runner` account in `/usr/lib/sysusers.d/paws-runner.conf`; its folders in `/usr/lib/tmpfiles.d/paws-runner.conf`; and its helper scripts in `/usr/lib/paws-runner-package`. Package configuration creates the account and folders, puts the polkit rule for agent turns in `/etc/polkit-1/rules.d/50-paws-runner.rules` on an issue VM and removes it on a VM host ([the VM host marker](../deploy/issue-vm/README.md#the-vm-host-marker)), reloads systemd and restarts `paws-runner.service` if it runs. On an issue VM it also sets up Docker access, linger and user namespaces as described above and enables `paws-runner-agents.path` and `paws-runner-packages.path`. Removing the package stops and disables the runner first; purging it also deletes `/etc/paws-runner/config.json` and `/var/lib/paws-runner-install`.
+`paws-runner` is a plain Debian package. Its files are the runner in `/opt/paws-runner`, with the release it carries in `/opt/paws-runner/VERSION`, which the runner reports in its heartbeat; its systemd units in `/usr/lib/systemd/system`; the `paws-runner` account in `/usr/lib/sysusers.d/paws-runner.conf`; its folders in `/usr/lib/tmpfiles.d/paws-runner.conf`; and its helper scripts in `/usr/lib/paws-runner-package`. Package configuration creates the account and folders, puts the polkit rule for agent turns in `/etc/polkit-1/rules.d/50-paws-runner.rules` on an issue VM and removes it on a VM host ([the VM host marker](../deploy/issue-vm/README.md#the-vm-host-marker)), reloads systemd and restarts `paws-runner.service` if it runs. On an issue VM it also sets up Docker access, linger and user namespaces as described above and enables `paws-runner-agents.path` and `paws-runner-packages.path`. The files a VM host needs are in `/opt/paws-runner/deploy/issue-vm`, with their units in `/usr/lib/systemd/system` too; on a VM host package configuration also puts its polkit rules and VM account in place and runs `vm-host update`. Removing the package stops and disables the runner and the issue VMs first; purging it also deletes `/etc/paws-runner/config.json`, `/etc/paws-runner/vm-host`, `/var/lib/paws-issue-vm/host` and `/var/lib/paws-runner-install`, and leaves the disk pool and base disks.
 
 An issue VM gets the package once, when its base disk, snapshot or image is built or at its first boot, and never again. A runner image build (`PAWS_RUNNER_BUILD_IMAGE=1`, as in `deploy/runner-vm/Dockerfile`) installs it without a running systemd: it starts nothing, enables the two watchers, and leaves Docker access, linger and user namespaces to the VM's first boot.
 
 ### Update a VM host
 
-A VM host runs no turns, and its issue VMs run in units of their own, so a package upgrade restarts only the runner daemon and leaves the VMs running. Update Paws first, then run the **Add a machine** command again, or:
+A VM host runs no turns, and its issue VMs run in units of their own, so a package upgrade restarts only the runner daemon and leaves the VMs running. Before the restart it runs `vm-host update`, which puts a newly pinned Cloud Hypervisor and firmware in place ([set up a VM host](../deploy/issue-vm/README.md#set-up-a-vm-host)). Update Paws first, then run the **Add a machine** command again, or:
 
 ```sh
 sudo apt-get update

@@ -9,9 +9,10 @@ import sys
 
 
 ROOT = pathlib.Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location("installer", ROOT / "install.py")
-installer = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(installer)
+spec = importlib.util.spec_from_file_location("vm_host", ROOT / "vm-host.py")
+vm_host = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(vm_host)
+installer = vm_host.installer
 SYSTEMD_RUNTIME = pathlib.Path("/run/systemd/system")
 APT_SOURCE = "Types: deb\nURIs: https://get.paws.boo/apt\nSuites: stable\nComponents: main\nSigned-By: /usr/share/keyrings/paws-archive-keyring.gpg\n"
 
@@ -115,7 +116,9 @@ def configure():
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             print(f"Warning: Could not enable paws-runner-packages.path: {error}", file=sys.stderr)
         installer.release.command(["/usr/bin/systemctl", "enable", "--now", "--", "paws-runner-agents.path"])
-    # Why: try-restart leaves a runner that is not enrolled yet stopped. A VM host's vm-host update, which builds the base disk for this release, goes before it.
+    else:
+        report["vmHost"] = vm_host.update_reported()
+    # Why: try-restart leaves a runner that is not enrolled yet stopped.
     installer.release.command(["/usr/bin/systemctl", "try-restart", "--", "paws-runner.service"])
     print(json.dumps(report))
 

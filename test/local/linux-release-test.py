@@ -20,6 +20,7 @@ import tarfile
 import tempfile
 import threading
 import unittest
+import urllib.error
 from unittest import mock
 from types import SimpleNamespace
 
@@ -1425,7 +1426,7 @@ class RunnerPackage(unittest.TestCase):
                 member = tarfile.TarInfo(name)
                 content = release.RUNNER_LAUNCHER if name == "bin/paws-runner" else b"synthetic reviewed release file"
                 member.size = len(content)
-                member.mode = 0o755 if name in release.BINARIES else 0o644
+                member.mode = 0o755 if name in release.BINARIES or name.startswith("deploy/issue-vm/") and name.endswith(".sh") else 0o644
                 archive.addfile(member, io.BytesIO(content))
         self.systemctl = FakeSystemctl()
         self.order = []
@@ -1467,14 +1468,17 @@ class RunnerPackage(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(built["opt/paws-runner/" + name].stat().st_mode), 0o755, name)
         self.assertIn("opt/paws-runner/src/runner-cli/main.ts", built)
         self.assertIn("opt/paws-runner/package.json", built)
-        for name in release.ASSETS:
+        for name in release.ASSETS | release.VM_HOST_ASSETS:
             if name.endswith((".service", ".socket", ".path")):
                 self.assertEqual(built["usr/lib/systemd/system/" + name].read_bytes(), b"synthetic reviewed release file", name)
-        self.assertIn("usr/lib/sysusers.d/paws-runner.conf", built)
-        self.assertIn("usr/lib/tmpfiles.d/paws-runner.conf", built)
+        self.assertEqual({name for name in built if name.startswith(("usr/lib/sysusers.d/", "usr/lib/tmpfiles.d/"))}, {"usr/lib/sysusers.d/paws-runner.conf", "usr/lib/tmpfiles.d/paws-runner.conf"})
         self.assertIn("opt/paws-runner/deploy/linux/paws-runner.polkit", built)
+        for name in ("paws-issue-vm.polkit", "paws-issue-vm-disk.polkit", "paws-issue-vm.sysusers", "image.env", "provision.sh", "seal.sh"):
+            self.assertIn("opt/paws-runner/deploy/issue-vm/" + name, built)
+        for name in ("vm.sh", "disk.sh", "base-disk.sh"):
+            self.assertEqual(stat.S_IMODE(built["opt/paws-runner/deploy/issue-vm/" + name].stat().st_mode), 0o755, name)
         deploy = pathlib.Path(sys.argv[1]).parent
-        for name in ("deb-control.py", "install.py", "release.py"):
+        for name in ("deb-control.py", "install.py", "release.py", "vm-host.py"):
             self.assertEqual(built["usr/lib/paws-runner-package/" + name].read_text(), (deploy / name).read_text())
         self.assertTrue(os.access(built["usr/lib/paws-runner-package/dockerd-rootless.sh"], os.X_OK))
         self.assertEqual({name for name in built if name.startswith("DEBIAN/")}, {"DEBIAN/control", "DEBIAN/postinst", "DEBIAN/prerm", "DEBIAN/postrm"})
@@ -1520,6 +1524,8 @@ class RunnerPackage(unittest.TestCase):
         self.assertEqual(self.maintainer("prerm", "remove"), [
             "systemctl disable --now -- paws-runner.service paws-runner-agents.path paws-runner-packages.path",
             "systemctl stop -- paws-runner-agents.service paws-runner-packages.service paws-agent@*.service",
+            "systemctl stop -- paws-issue-vm@*.service paws-issue-vm-sleep-check@*.service paws-issue-vm-disk@*.service",
+            "systemctl disable --now -- paws-issue-vm-pool.service",
         ])
 
     def patches(self):
@@ -1537,6 +1543,7 @@ class RunnerPackage(unittest.TestCase):
             mock.patch.object(installer.release, "command", self.systemctl),
             mock.patch.object(installer, "configure_docker_access", self.record("docker", {"status": "absent"})),
             mock.patch.object(installer, "configure_runner_linger", self.record("linger", {"status": "enabled"})),
+            mock.patch.object(self.deb.vm_host, "update_reported", lambda: self.systemctl(["vm-host", "update"]) or {"hypervisor": {"cloud-hypervisor": "kept"}}),
         ]
 
     def configure(self, *extra):
@@ -1598,7 +1605,8 @@ class RunnerPackage(unittest.TestCase):
         assert_apt_source_purge(self, self.root, source, purge, self.root / "usr/lib/paws/paws")
 
     def test_purge_removes_the_install_state_and_configuration(self):
-        for name in ("var/lib/paws-runner-install/docker-group.json", "etc/paws-runner/config.json", "opt/paws-runner/plugin-agents/claude/package.json", "etc/polkit-1/rules.d/50-paws-runner.rules", "var/lib/paws-agent/kept"):
+        vm_files = ("etc/polkit-1/rules.d/60-paws-issue-vm.rules", "etc/polkit-1/rules.d/60-paws-issue-vm-disk.rules", "etc/sysusers.d/paws-issue-vm.conf")
+        for name in ("var/lib/paws-runner-install/docker-group.json", "etc/paws-runner/config.json", "etc/paws-runner/vm-host", "opt/paws-runner/plugin-agents/claude/package.json", "etc/polkit-1/rules.d/50-paws-runner.rules", "var/lib/paws-agent/kept", "var/lib/paws-issue-vm/host/cloud-hypervisor", "var/lib/paws-issue-vm/paws-issue-vm-20261017-runner-1.2.3-amd64.raw", "var/lib/paws-runner/issue-vms/pool.img", *vm_files):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_text("x")
         script = self.root / "postrm"
@@ -1607,11 +1615,17 @@ class RunnerPackage(unittest.TestCase):
         run("remove")
         self.assertFalse((self.root / "opt/paws-runner").exists())
         self.assertFalse((self.root / "etc/polkit-1/rules.d/50-paws-runner.rules").exists())
+        for name in vm_files:
+            self.assertFalse((self.root / name).exists(), name)
         self.assertTrue((self.root / "etc/paws-runner/config.json").exists())
+        self.assertTrue((self.root / "etc/paws-runner/vm-host").exists())
         run("purge")
         self.assertFalse((self.root / "etc/paws-runner/config.json").exists())
+        self.assertFalse((self.root / "etc/paws-runner/vm-host").exists())
         self.assertFalse((self.root / "var/lib/paws-runner-install").exists())
-        self.assertTrue((self.root / "var/lib/paws-agent/kept").exists())
+        self.assertFalse((self.root / "var/lib/paws-issue-vm/host").exists())
+        for name in ("var/lib/paws-agent/kept", "var/lib/paws-issue-vm/paws-issue-vm-20261017-runner-1.2.3-amd64.raw", "var/lib/paws-runner/issue-vms/pool.img"):
+            self.assertTrue((self.root / name).exists(), name)
 
     @unittest.skipUnless(shutil.which("dpkg-deb"), "dpkg-deb is required to build the package")
     def test_the_built_package_ships_the_archive_keyring(self):
@@ -1634,6 +1648,7 @@ class RunnerPackage(unittest.TestCase):
         installed = self.configure()
         self.assertEqual((installed["role"], installed["version"]), ("issue-vm", "1.2.3"))
         self.assertEqual(self.order, [("host", "issue-vm"), "docker", "linger", "user-namespaces"])
+        self.assertNotIn("vmHost", installed)
         self.assertEqual(self.systemctl.calls, [
             ("daemon-reload",),
             ("enable", "--now", "--", "paws-runner-packages.path"),
@@ -1645,9 +1660,9 @@ class RunnerPackage(unittest.TestCase):
         self.marker("vm-host")
         with mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "grant"}):
             installed = self.configure()
-        self.assertEqual(installed, {"installed": True, "version": "1.2.3", "role": "vm-host"})
+        self.assertEqual(installed, {"installed": True, "version": "1.2.3", "role": "vm-host", "vmHost": {"hypervisor": {"cloud-hypervisor": "kept"}}})
         self.assertEqual(self.order, [("host", "vm-host")])
-        self.assertEqual(self.systemctl.calls, [("daemon-reload",), ("try-restart", "--", "paws-runner.service")])
+        self.assertEqual(self.systemctl.calls, [("daemon-reload",), ("vm-host", "update"), ("try-restart", "--", "paws-runner.service")])
 
     def test_a_vm_host_upgrade_restarts_the_runner_on_the_new_release(self):
         self.marker("vm-host")
@@ -1819,7 +1834,12 @@ class RunnerRoles(unittest.TestCase):
         self.packaged = self.root / "opt/paws-runner/deploy/linux"
         self.packaged.mkdir(parents=True)
         (self.packaged / "paws-runner.polkit").write_text("new rule\n")
-        self.rule = self.root / "etc/polkit-1/rules.d/50-paws-runner.rules"
+        (self.root / "opt/paws-runner/deploy/issue-vm").mkdir()
+        for name in ("paws-issue-vm.polkit", "paws-issue-vm-disk.polkit", "paws-issue-vm.sysusers"):
+            (self.root / "opt/paws-runner/deploy/issue-vm" / name).write_text(name + "\n")
+        self.role_files = {name: self.root / target.relative_to("/") for name, target in self.installer.ROLE_FILES.items()}
+        self.rule = self.role_files["paws-runner.polkit"]
+        self.vm_files = {name: path for name, path in self.role_files.items() if name != "paws-runner.polkit"}
         self.systemctl = FakeSystemctl()
 
     def tearDown(self):
@@ -1841,20 +1861,36 @@ class RunnerRoles(unittest.TestCase):
         installer = self.installer
         errors = io.StringIO()
         with contextlib.ExitStack() as stack:
-            for name, value in (("BASE", self.root / "opt/paws-runner"), ("VM_HOST", self.root / "etc/paws-runner/vm-host"), ("ISSUE_VM", self.root / "etc/paws-runner/issue-vm"), ("ROLE_FILES", {"paws-runner.polkit": self.rule}), ("root_directory", self.directory), ("write_atomic", self.write), ("validate_state_directories", lambda runner: self.systemctl(["validate"])), ("runner_account", lambda: None)):
+            for name, value in (("BASE", self.root / "opt/paws-runner"), ("VM_HOST", self.root / "etc/paws-runner/vm-host"), ("ISSUE_VM", self.root / "etc/paws-runner/issue-vm"), ("ROLE_FILES", self.role_files), ("root_directory", self.directory), ("write_atomic", self.write), ("validate_state_directories", lambda runner: self.systemctl(["validate"])), ("runner_account", lambda: None)):
                 stack.enter_context(mock.patch.object(installer, name, value))
             stack.enter_context(mock.patch.object(installer.release, "command", self.systemctl))
             stack.enter_context(contextlib.redirect_stderr(errors))
             installer.set_up_host(installer.machine_role())
         return [json.loads(line) for line in errors.getvalue().splitlines() if line.startswith('{"event": "runner_role"')]
 
-    def test_only_the_polkit_rule_belongs_to_one_role(self):
-        self.assertLessEqual(set(release.ASSET_ROLES), release.ASSETS)
+    def test_only_polkit_rules_and_the_vm_account_belong_to_one_role(self):
+        everything = release.ASSETS | release.VM_HOST_ASSETS
+        vm_only = {"paws-issue-vm.polkit", "paws-issue-vm-disk.polkit", "paws-issue-vm.sysusers"}
+        self.assertLessEqual(set(release.ASSET_ROLES), everything)
         self.assertEqual(set(release.ASSET_ROLES), set(self.installer.ROLE_FILES))
-        self.assertEqual(release.role_assets("issue-vm"), release.ASSETS)
-        self.assertEqual(release.role_assets("vm-host"), release.ASSETS - {"paws-runner.polkit"})
+        self.assertEqual(release.role_assets("issue-vm"), everything - vm_only)
+        self.assertEqual(release.role_assets("vm-host"), everything - {"paws-runner.polkit"})
+        self.assertEqual({str(path) for path in self.installer.ROLE_FILES.values()}, {"/etc/polkit-1/rules.d/50-paws-runner.rules", "/etc/polkit-1/rules.d/60-paws-issue-vm.rules", "/etc/polkit-1/rules.d/60-paws-issue-vm-disk.rules", "/etc/sysusers.d/paws-issue-vm.conf"})
         with self.assertRaisesRegex(ValueError, "Unknown runner role"):
             release.role_assets("personal")
+
+    def test_the_vm_units_start_only_on_a_vm_host_and_run_the_packaged_scripts(self):
+        folder = self.assets.parent / "issue-vm"
+        units = [name for name in release.VM_HOST_ASSETS if name.endswith(".service")]
+        self.assertEqual(len(units), 4)
+        for name in units:
+            text = (folder / name).read_text()
+            self.assertIn("ConditionPathExists=/etc/paws-runner/vm-host", text.split("[Unit]\n")[1].split("\n[")[0].splitlines(), name)
+            commands = [line.split("=", 1)[1].lstrip("+") for line in text.splitlines() if line.startswith("Exec")]
+            self.assertTrue(commands, name)
+            for command in commands:
+                self.assertRegex(command, r"^/opt/paws-runner/deploy/issue-vm/(vm|disk)\.sh ", name)
+        self.assertIn("lib=${PAWS_ISSUE_VM_LIB:-/var/lib/paws-issue-vm/host}", (folder / "vm.sh").read_text().splitlines())
 
     def test_the_agent_units_do_not_start_on_a_vm_host(self):
         for name in self.AGENT_UNITS:
@@ -1869,15 +1905,23 @@ class RunnerRoles(unittest.TestCase):
             with self.subTest(marker=marker):
                 if marker:
                     self.marker(marker)
+                for path in self.vm_files.values():
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("left by an earlier install\n")
                 self.assertEqual(self.set_up(), [{"event": "runner_role", "role": "issue-vm", "files": [str(self.rule)]}])
                 self.assertEqual(self.rule.read_text(), "new rule\n")
+                self.assertEqual([path for path in self.vm_files.values() if path.exists()], [])
+                self.assertNotIn(("/usr/bin/systemd-sysusers", str(self.role_files["paws-issue-vm.sysusers"])), self.systemctl.calls)
 
-    def test_a_vm_host_gets_no_agent_rule_and_loses_one_an_earlier_install_left(self):
+    def test_a_vm_host_gets_its_vm_rules_and_account_and_loses_the_agent_rule(self):
         self.marker("vm-host")
         self.rule.parent.mkdir(parents=True)
         self.rule.write_text("old\n")
-        self.assertEqual(self.set_up(), [{"event": "runner_role", "role": "vm-host", "files": []}])
+        self.assertEqual(self.set_up(), [{"event": "runner_role", "role": "vm-host", "files": sorted(str(path) for path in self.vm_files.values())}])
         self.assertFalse(self.rule.exists())
+        for name, path in self.vm_files.items():
+            self.assertEqual(path.read_text(), name + "\n")
+        self.assertEqual(self.systemctl.calls[-1], ("/usr/bin/systemd-sysusers", str(self.role_files["paws-issue-vm.sysusers"])))
         self.set_up()
         self.assertFalse(self.rule.exists())
 
@@ -1892,6 +1936,246 @@ class RunnerRoles(unittest.TestCase):
         script = load("deb-package").postrm()
         for target in self.installer.ROLE_FILES.values():
             self.assertIn(str(target), script)
+
+
+class FakeDownloads:
+    """urlopen for vm-host.py: serves the bytes of each URL and records what was asked for."""
+
+    def __init__(self, files):
+        self.files = files
+        self.urls = []
+
+    def __call__(self, url, timeout):
+        self.urls.append(url)
+        if url not in self.files:
+            raise urllib.error.URLError("no route to " + url)
+        return contextlib.closing(SimpleNamespace(read=lambda limit: self.files[url], close=lambda: None))
+
+
+class VmHostSetup(unittest.TestCase):
+    """vm-host init, update and status against a fake root, with disk.sh, base-disk.sh and the host tools stubbed."""
+
+    HYPERVISOR = b"\x7fELF cloud hypervisor"
+    FIRMWARE = b"firmware"
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="paws-vm-host-")
+        self.root = pathlib.Path(self.temporary.name)
+        self.vm = load("vm-host")
+        self.installer = self.vm.installer
+        self.base = self.root / "opt/paws-runner"
+        self.deploy = self.base / "deploy/issue-vm"
+        self.deploy.mkdir(parents=True)
+        (self.base / "VERSION").write_text("1.2.3\n")
+        (self.base / "deploy/linux").mkdir()
+        (self.base / "deploy/linux/paws-runner.polkit").write_text("agent rule\n")
+        for name in ("paws-issue-vm.polkit", "paws-issue-vm-disk.polkit", "paws-issue-vm.sysusers"):
+            (self.deploy / name).write_text(name + "\n")
+        self.pin(self.HYPERVISOR, self.FIRMWARE)
+        self.arch = self.vm.architecture()
+        self.log = self.root / "tools.log"
+        self.log.touch()
+        self.pool = self.root / "var/lib/paws-runner/issue-vms/pool.img"
+        self.disks = self.root / "var/lib/paws-issue-vm"
+        self.built = self.disks / f"paws-issue-vm-20261017-runner-0.1.149-{self.arch}.raw"
+        self.script("disk.sh", f'[ "$1" != init ] || {{ mkdir -p {shlex.quote(str(self.pool.parent))} && : > {shlex.quote(str(self.pool))}; }}')
+        self.script("base-disk.sh", f'mkdir -p "$3" && : > "$3/{self.built.name}"')
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        for tool in ("mkfs.vfat", "mcopy", "qemu-img"):
+            (self.bin / tool).write_text("#!/bin/sh\nexit 0\n")
+            (self.bin / tool).chmod(0o755)
+        self.linger = self.root / "var/lib/systemd/linger/paws-runner"
+        self.linger.parent.mkdir(parents=True)
+        self.linger.touch()
+        self.role_files = {name: self.root / target.relative_to("/") for name, target in self.installer.ROLE_FILES.items()}
+        self.rule = self.role_files["paws-runner.polkit"]
+        self.rule.parent.mkdir(parents=True)
+        self.rule.write_text("agent rule\n")
+        self.marker = self.root / "etc/paws-runner/vm-host"
+        self.image = self.root / "images/paws-issue-vm-20261017-runner-1.2.3-amd64.raw"
+        self.image.parent.mkdir()
+        self.image.touch()
+        self.systemctl = FakeSystemctl()
+        self.downloads = FakeDownloads(self.urls(self.HYPERVISOR, self.FIRMWARE))
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def pin(self, hypervisor, firmware):
+        env = (REPOSITORY / "deploy/issue-vm/image.env").read_text()
+        for key, content in (("CLOUD_HYPERVISOR_SHA256", hypervisor), ("CLOUDHV_FIRMWARE_SHA256", firmware)):
+            env = re.sub(rf"^{key}_(amd64|arm64)=.*$", lambda match: f"{key}_{match.group(1)}={hashlib.sha256(content).hexdigest()}", env, flags=re.MULTILINE)
+        (self.deploy / "image.env").write_text(env)
+
+    def urls(self, hypervisor, firmware):
+        pins = self.vm.hypervisor_pins(self.vm.read_image_env(REPOSITORY / "deploy/issue-vm/image.env"), self.vm.architecture())
+        return {pins["cloud-hypervisor"][0]: hypervisor, pins["firmware.fd"][0]: firmware}
+
+    def script(self, name, body):
+        (self.deploy / name).write_text(f'#!/bin/sh\nprintf "%s %s\\n" {name} "$*" >> {shlex.quote(str(self.log))}\n{body}\n')
+        (self.deploy / name).chmod(0o755)
+
+    def directory(self, path, mode=0o755):
+        path.mkdir(parents=True, exist_ok=True)
+        path.chmod(mode)
+
+    def write(self, path, content, mode, owner=None):
+        self.systemctl.calls.append(("write", str(path.relative_to(self.root))))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        path.chmod(mode)
+
+    def run_vm_host(self, step, *arguments, **options):
+        vm, installer = self.vm, self.installer
+        errors = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            for target, name, value in (
+                (installer, "BASE", self.base), (installer, "VM_HOST", self.marker), (installer, "ISSUE_VM", self.root / "etc/paws-runner/issue-vm"),
+                (installer, "ROLE_FILES", self.role_files),
+                (installer, "root_directory", self.directory), (installer, "write_atomic", self.write), (installer.release, "command", self.systemctl),
+                (vm, "HOST_FILES", self.disks / "host"), (vm, "BASE_RECORD", self.disks / "host/base.json"), (vm, "BASE_DISKS", self.disks),
+                (vm, "VM_STATE", self.root / "var/lib/paws-issue-vm-state"), (vm, "POOL", self.pool), (vm, "KVM", pathlib.Path("/dev/null")),
+                (vm, "LINGER", self.linger), (vm, "TOOL_PATH", f"{self.bin}:/usr/bin:/bin"),
+            ):
+                stack.enter_context(mock.patch.object(target, name, value))
+            stack.enter_context(mock.patch.dict(os.environ, {"PAWS_IMAGE_FILES": ""}))
+            stack.enter_context(contextlib.redirect_stderr(errors))
+            result = getattr(vm, step)(*arguments, **options)
+        self.errors = errors.getvalue()
+        return result
+
+    def init(self, **options):
+        return self.run_vm_host("init", opener=self.downloads, **options)
+
+    def tools(self):
+        lines = self.log.read_text().splitlines()
+        self.log.write_text("")
+        return lines
+
+    def test_init_makes_a_vm_host_from_a_built_base_disk(self):
+        report = self.init(image=str(self.image), disk_gb=400)
+        self.assertEqual(report["baseDisk"], {"status": "created", "image": self.image.name, "runner": "1.2.3"})
+        self.assertEqual((report["hypervisor"]["cloud-hypervisor"], report["hypervisor"]["firmware.fd"], report["restarted"]), ("installed", "installed", True))
+        self.assertEqual(self.tools(), [f"disk.sh init 400 {self.image}"])
+        host = self.disks / "host"
+        self.assertEqual(((host / "cloud-hypervisor").read_bytes(), stat.S_IMODE((host / "cloud-hypervisor").stat().st_mode)), (self.HYPERVISOR, 0o755))
+        self.assertEqual(((host / "firmware.fd").read_bytes(), stat.S_IMODE((host / "firmware.fd").stat().st_mode)), (self.FIRMWARE, 0o644))
+        self.assertEqual(json.loads((host / "base.json").read_text()), {"image": self.image.name, "runner": "1.2.3"})
+        self.assertEqual(stat.S_IMODE((self.root / "var/lib/paws-issue-vm-state").stat().st_mode), 0o711)
+        self.assertFalse(self.rule.exists())
+        for name in ("paws-issue-vm.polkit", "paws-issue-vm-disk.polkit", "paws-issue-vm.sysusers"):
+            self.assertEqual(self.role_files[name].read_text(), name + "\n")
+        self.assertTrue(self.marker.is_file())
+        calls = [call for call in self.systemctl.calls if call[0] != "write" or call[1] == "etc/paws-runner/vm-host"]
+        self.assertEqual(calls, [
+            ("/usr/bin/systemd-sysusers", str(self.role_files["paws-issue-vm.sysusers"])),
+            ("enable", "--", "paws-issue-vm-pool.service"),
+            ("disable", "--now", "--", "paws-runner-agents.path", "paws-runner-packages.path"),
+            ("/usr/bin/loginctl", "disable-linger", "paws-runner"),
+            ("write", "etc/paws-runner/vm-host"),
+            ("daemon-reload",),
+            ("start", "--", "paws-issue-vm-pool.service"),
+            ("try-restart", "--", "paws-runner.service"),
+        ])
+        self.assertIn('"Network for microVMs"', self.errors)
+
+    def test_a_second_init_changes_nothing_that_is_in_place(self):
+        self.init(image=str(self.image), disk_gb=400)
+        self.tools()
+        self.linger.unlink()
+        downloads, self.systemctl.calls = len(self.downloads.urls), []
+        report = self.init()
+        self.assertEqual(report["baseDisk"], {"status": "kept", "image": self.image.name, "runner": "1.2.3"})
+        self.assertEqual((report["hypervisor"]["cloud-hypervisor"], report["hypervisor"]["firmware.fd"], report["restarted"]), ("kept", "kept", False))
+        self.assertEqual((self.tools(), len(self.downloads.urls)), ([], downloads))
+        self.assertNotIn(("try-restart", "--", "paws-runner.service"), self.systemctl.calls)
+        self.assertNotIn("/usr/bin/loginctl", [call[0] for call in self.systemctl.calls])
+
+    def test_build_makes_the_base_disk_before_the_pool(self):
+        report = self.init(build=True, disk_gb=150)
+        self.assertEqual(self.tools(), [f"base-disk.sh build --out {self.disks}", f"disk.sh init 150 {self.built}"])
+        self.assertEqual(report["baseDisk"], {"status": "created", "image": self.built.name, "runner": "0.1.149"})
+
+    def test_a_host_without_a_pool_needs_its_size_and_a_base_disk(self):
+        for options in ({}, {"disk_gb": 400}, {"image": str(self.image)}, {"image": str(self.image), "build": True, "disk_gb": 400}):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "Give --disk-gb and either --image or --build"):
+                self.init(**options)
+        with self.assertRaisesRegex(ValueError, "No base disk at"):
+            self.init(image=str(self.root / "missing.raw"), disk_gb=400)
+        self.assertFalse(self.marker.exists())
+        self.assertNotIn(("try-restart", "--", "paws-runner.service"), self.systemctl.calls)
+
+    def test_a_missing_tool_or_an_issue_vm_is_refused_before_anything_changes(self):
+        (self.bin / "qemu-img").unlink()
+        with self.assertRaisesRegex(ValueError, r"A VM host needs qemu-img \(qemu-utils\)"):
+            self.init(image=str(self.image), disk_gb=400)
+        (self.bin / "qemu-img").write_text("#!/bin/sh\n")
+        (self.bin / "qemu-img").chmod(0o755)
+        (self.root / "etc/paws-runner").mkdir(parents=True)
+        (self.root / "etc/paws-runner/issue-vm").touch()
+        with self.assertRaisesRegex(ValueError, "this machine is an issue VM"):
+            self.init(image=str(self.image), disk_gb=400)
+        self.assertEqual((self.systemctl.calls, self.downloads.urls, self.tools()), ([], [], []))
+        self.assertTrue(self.rule.exists())
+        self.assertFalse(self.marker.exists())
+
+    def test_a_download_with_another_checksum_is_not_installed(self):
+        self.downloads = FakeDownloads(self.urls(b"something else", self.FIRMWARE))
+        with self.assertRaisesRegex(ValueError, "Checksum mismatch for https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/"):
+            self.init(image=str(self.image), disk_gb=400)
+        self.assertFalse((self.disks / "host/cloud-hypervisor").exists())
+        self.assertEqual((self.marker.exists(), self.tools()), (False, []))
+
+    def test_the_hypervisor_and_firmware_can_come_from_a_folder(self):
+        files = self.root / "files"
+        files.mkdir()
+        for url, content in self.urls(self.HYPERVISOR, self.FIRMWARE).items():
+            (files / url.rpartition("/")[2]).write_bytes(content)
+        result = self.run_vm_host("fetch_hypervisor", self.downloads, str(files))
+        self.assertEqual((result["cloud-hypervisor"], result["firmware.fd"], self.downloads.urls), ("installed", "installed", []))
+
+    def test_update_puts_newly_pinned_files_in_place_and_keeps_the_rest(self):
+        self.init(image=str(self.image), disk_gb=400)
+        self.pin(b"\x7fELF newer hypervisor", self.FIRMWARE)
+        self.downloads = FakeDownloads(self.urls(b"\x7fELF newer hypervisor", self.FIRMWARE))
+        report = self.run_vm_host("update", self.downloads)
+        self.assertEqual((report["hypervisor"]["cloud-hypervisor"], report["hypervisor"]["firmware.fd"]), ("installed", "kept"))
+        self.assertEqual((self.disks / "host/cloud-hypervisor").read_bytes(), b"\x7fELF newer hypervisor")
+        self.assertEqual(len(self.downloads.urls), 1)
+        self.assertEqual(report["baseDisk"], {"image": self.image.name, "runner": "1.2.3", "package": "1.2.3"})
+        self.assertNotIn("Warning", self.errors)
+        report = self.run_vm_host("update", self.downloads)
+        self.assertEqual((report["hypervisor"]["cloud-hypervisor"], len(self.downloads.urls)), ("kept", 1))
+
+    def test_update_warns_when_the_base_disk_carries_another_runner(self):
+        self.init(image=str(self.image), disk_gb=400)
+        (self.base / "VERSION").write_text("1.2.4\n")
+        self.assertEqual(self.run_vm_host("update", self.downloads)["baseDisk"]["package"], "1.2.4")
+        self.assertIn(f"The base disk {self.image.name} has runner 1.2.3, and this host runs 1.2.4", self.errors)
+
+    def test_package_configuration_reports_a_failed_update_and_goes_on(self):
+        self.downloads = FakeDownloads({})
+        report = self.run_vm_host("update_reported", self.downloads)
+        self.assertEqual(report["status"], "failed")
+        self.assertIn("no route to", report["message"])
+        self.assertIn("runner vm-host update to try again", self.errors)
+
+    def test_status_reports_what_the_host_has(self):
+        with mock.patch.object(self.vm, "unit_state", lambda verb, unit: {"is-enabled": "enabled", "is-active": "active"}[verb]):
+            before = self.run_vm_host("status")
+            self.init(image=str(self.image), disk_gb=400)
+            after = self.run_vm_host("status")
+        self.assertEqual((before["vmHost"], before["hypervisor"]["cloud-hypervisor"], before["pool"]["exists"], before["baseDisk"]), (False, False, False, {"image": None, "runner": None}))
+        self.assertEqual(after, {
+            "vmHost": True,
+            "kvm": True,
+            "missingTools": [],
+            "hypervisor": {"version": "v54.1", "cloud-hypervisor": True, "firmware.fd": True},
+            "pool": {"exists": True, "enabled": "enabled", "active": "active"},
+            "baseDisk": {"image": self.image.name, "runner": "1.2.3"},
+            "runner": "1.2.3",
+        })
 
 
 APT_SOURCE = "Types: deb\nURIs: https://get.paws.boo/apt\nSuites: stable\nComponents: main\nSigned-By: /usr/share/keyrings/paws-archive-keyring.gpg\n"

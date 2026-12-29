@@ -59,12 +59,31 @@ ASSETS = {
     "paws-runner.tmpfiles",
     "paws-runner.polkit",
 }
+# Why: What a VM host needs to run issue VMs and build their base disk, without a paws-app checkout.
+VM_HOST_ASSETS = {
+    "vm.sh",
+    "disk.sh",
+    "paws-issue-vm@.service",
+    "paws-issue-vm-sleep-check@.service",
+    "paws-issue-vm-pool.service",
+    "paws-issue-vm-disk@.service",
+    "paws-issue-vm.polkit",
+    "paws-issue-vm-disk.polkit",
+    "paws-issue-vm.sysusers",
+    "base-disk.sh",
+    "provision.sh",
+    "seal.sh",
+    "image.env",
+}
 VM_HOST = "vm-host"
 ISSUE_VM = "issue-vm"
 ROLES = (VM_HOST, ISSUE_VM)
-# Security: The package places these for one role only. A VM host runs no agents, so it gets no rule that lets paws-runner start one. Units ship to every machine and refuse to start on the wrong role. An asset left out goes to every role.
+# Security: The package places these for one role only. A VM host runs no agents, so it gets no rule that lets paws-runner start one; an issue VM runs agents as paws-runner, so it gets no rule that lets paws-runner start or delete VMs and no VM account. Units ship to every machine and refuse to start on the wrong role. An asset left out goes to every role.
 ASSET_ROLES = {
     "paws-runner.polkit": {ISSUE_VM},
+    "paws-issue-vm.polkit": {VM_HOST},
+    "paws-issue-vm-disk.polkit": {VM_HOST},
+    "paws-issue-vm.sysusers": {VM_HOST},
 }
 REQUIRED = {
     "bin/bun",
@@ -78,7 +97,9 @@ REQUIRED = {
     "app/src/runner-cli/main.ts",
     "app/src/acp/ask-team-mcp.ts",
     "app/src/process/process-anchor.ts",
-} | {f"deploy/linux/{name}" for name in ASSETS}
+}
+DEPLOY_FILES = {f"deploy/linux/{name}" for name in ASSETS} | {f"deploy/issue-vm/{name}" for name in VM_HOST_ASSETS}
+REQUIRED |= DEPLOY_FILES
 BINARIES = ("bin/bun", "bin/mise", "bin/paws-runner", "agent-bin/gh", "bin/rulecheck", "bin/rulecheck-evaluator")
 # Why: Bun would otherwise read .env and bunfig.toml (which can preload code) from the working directory.
 RUNNER_LAUNCHER = b"#!/bin/sh\nexec /opt/paws-runner/bin/bun --no-env-file --config=/dev/null /opt/paws-runner/src/runner-cli/main.ts \"$@\"\n"
@@ -96,7 +117,16 @@ def role_assets(role):
     """The assets a machine of `role` uses; the package carries them all."""
     if role not in ROLES:
         raise ValueError("Unknown runner role")
-    return {name for name in ASSETS if role in ASSET_ROLES.get(name, ROLES)}
+    return {name for name in ASSETS | VM_HOST_ASSETS if role in ASSET_ROLES.get(name, ROLES)}
+
+
+def asset_path(name):
+    """Where an asset is in the runner archive and under /opt/paws-runner."""
+    if name in ASSETS:
+        return f"deploy/linux/{name}"
+    if name in VM_HOST_ASSETS:
+        return f"deploy/issue-vm/{name}"
+    raise ValueError("Unknown runner asset")
 
 
 def mise_url(platform_name):
@@ -264,7 +294,7 @@ def validate_member(member):
     parts = name.split("/")
     if member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or member.size < 0 or member.mode not in (0o644, 0o755) or any(part in ("", ".", "..") or not re.fullmatch(r"[A-Za-z0-9@._+-]+", part) for part in parts):
         raise ValueError("Unsafe release archive member")
-    allowed = name in BINARIES or name in ("app/package.json", "app/bun.lock") or len(parts) > 2 and parts[:2] in (["app", "src"], ["app", "node_modules"]) or len(parts) > 4 and parts[:2] == ["app", "packages"] and parts[3] == "src" or len(parts) == 3 and parts[:2] == ["deploy", "linux"] and parts[2] in ASSETS
+    allowed = name in BINARIES or name in ("app/package.json", "app/bun.lock") or len(parts) > 2 and parts[:2] in (["app", "src"], ["app", "node_modules"]) or len(parts) > 4 and parts[:2] == ["app", "packages"] and parts[3] == "src" or name in DEPLOY_FILES
     if not allowed:
         raise ValueError("Unexpected release archive member")
     if any(part.startswith(".") and part != ".bin" for part in parts):

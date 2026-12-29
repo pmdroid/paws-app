@@ -48,6 +48,8 @@ case "$1" in
     if command -v systemctl >/dev/null 2>&1; then
       systemctl disable --now -- paws-runner.service paws-runner-agents.path paws-runner-packages.path || true
       systemctl stop -- paws-runner-agents.service paws-runner-packages.service 'paws-agent@*.service' || true
+      systemctl stop -- 'paws-issue-vm@*.service' 'paws-issue-vm-sleep-check@*.service' 'paws-issue-vm-disk@*.service' || true
+      systemctl disable --now -- paws-issue-vm-pool.service || true
     fi
     ;;
 esac
@@ -56,7 +58,9 @@ esac
 
 def postrm(root=""):
     """The package's postrm. `root` prefixes every host path, so a test can run it against a fake root."""
-    paths = [f"{root}/etc/sysctl.d/60-paws-runner-userns.conf", f"{root}/etc/profile.d/paws-runtime.sh", f"{root}/etc/polkit-1/rules.d/50-paws-runner.rules"]
+    deb_control = control()
+    installer = deb_control.installer
+    paths = [f"{root}/etc/sysctl.d/60-paws-runner-userns.conf", f"{root}/etc/profile.d/paws-runtime.sh", *(f"{root}{target}" for target in sorted(map(str, installer.ROLE_FILES.values())))]
     return f"""#!/bin/sh
 set -eu
 case "$1" in
@@ -79,7 +83,8 @@ case "$1" in
     ;;
 esac
 if [ "$1" = purge ]; then
-  rm -f -- {root}/etc/paws-runner/config.json
+  rm -f -- {root}/etc/paws-runner/config.json {root}{installer.VM_HOST}
+  rm -rf -- {root}{deb_control.vm_host.HOST_FILES}
   rm -rf -- {root}/var/lib/paws-runner-install {root}/var/lib/paws-runner-docker {root}/var/lib/paws-agent-docker
 {control().apt_source_purge(root, "/usr/lib/paws/paws")}  for file in {root}/etc/subuid {root}/etc/subgid; do
     if [ -f "$file" ] && grep -Eq '^paws-(runner|agent):' "$file"; then
@@ -100,12 +105,13 @@ def payload_path(name):
         return "opt/paws-runner/" + name.removeprefix("app/")
     if name in release.BINARIES:
         return "opt/paws-runner/" + name
-    asset = name.removeprefix("deploy/linux/")
-    if asset.endswith((".service", ".socket", ".path")):
+    asset = name.rpartition("/")[2]
+    if name.startswith("deploy/") and asset.endswith((".service", ".socket", ".path")):
         return "usr/lib/systemd/system/" + asset
-    if asset.endswith(".sysusers"):
+    # Why: Only the runner's account and folders go to /usr/lib, which systemd reads at every boot. The VM account is the VM host's alone.
+    if name == "deploy/linux/paws-runner.sysusers":
         return "usr/lib/sysusers.d/paws-runner.conf"
-    if asset.endswith(".tmpfiles"):
+    if name == "deploy/linux/paws-runner.tmpfiles":
         return "usr/lib/tmpfiles.d/paws-runner.conf"
     return "opt/paws-runner/" + name
 
@@ -130,7 +136,7 @@ def stage_runner(package, artifact, manifest, launcher):
     # Why: The runner reports this file's release in its heartbeat, and Paws replaces an issue VM whose runner is another release.
     write(package / "opt/paws-runner/VERSION", manifest["version"] + "\n")
     helpers = package / "usr/lib/paws-runner-package"
-    for name in ("install.py", "release.py", "deb-control.py"):
+    for name in ("install.py", "release.py", "deb-control.py", "vm-host.py"):
         write(helpers / name, (ROOT / name).read_text())
     (helpers / "dockerd-rootless.sh").write_bytes(launcher)
     (helpers / "dockerd-rootless.sh").chmod(0o755)
