@@ -31,8 +31,8 @@ export function createGitHubSetupPages(options: {
   host: () => CodeHostPlugin | null;
   repositories: Parameters<typeof createInstallationRepositoryCache>[0]["read"];
   workspace: () => Promise<Workspace>;
-  /* Why: Where webhooks reach a local Paws. Null when they can't. */
-  localWebhookOrigin: string | null;
+  /* Why: Where webhooks reach Paws, from PAWS_WEBHOOK_URL. Null when they can't. Without it, the page's own address. */
+  webhookOrigin?: string | null;
 }) {
   const cache = createGitHubStatusCache();
   const installations = createInstallationRepositoryCache({ read: options.repositories });
@@ -65,7 +65,7 @@ export function createGitHubSetupPages(options: {
           ...shared,
           github: options.github,
           repositories: repositorySetup,
-          ...(local ? { webhookOrigin: options.localWebhookOrigin } : {}),
+          ...(options.webhookOrigin !== undefined ? { webhookOrigin: options.webhookOrigin } : {}),
         })(request)
       );
     },

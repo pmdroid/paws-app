@@ -1,0 +1,52 @@
+# Lets only Paws' signed webhooks in from the internet. Put a Cloudflare Tunnel or a
+# Tailscale Funnel in front of this port, and set PAWS_WEBHOOK_URL to the tunnel's address.
+# See docs/webhook-address.md.
+#
+# PAWS_UPSTREAM is where Caddy sends what it lets in:
+# - a Paws with sign-in: its dashboard, such as http://127.0.0.1:8787
+# - a Paws without sign-in: its PAWS_WEBHOOK_PORT, such as http://127.0.0.1:8790
+# PAWS_PROXY_LOG is where Caddy writes its access log.
+{
+	admin off
+	auto_https off
+}
+
+http://127.0.0.1:{$PAWS_PROXY_PORT:8789} {
+	bind 127.0.0.1
+
+	log {
+		output file {$PAWS_PROXY_LOG:./webhook-proxy-access.log}
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
+
+	# Only these paths, and only POST:
+	# - /webhooks/github: GitHub App deliveries
+	# - /webhooks/linear: the Linear app of a Paws with sign-in (docs/linear-agent-sessions.md)
+	# - /webhooks/issues/<instance>: Linear, Jira and GitHub Issues, as each plugin's page shows it
+	# - /webhooks/events/<workspace-id>/<plugin>: event sources such as Sentry
+	@webhooks {
+		method POST
+		path_regexp ^/webhooks/(github|linear|issues/[A-Za-z0-9_-]+|events/[A-Za-z0-9_-]+/[a-z0-9-]+)$
+	}
+
+	handle @webhooks {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy {$PAWS_UPSTREAM:http://127.0.0.1:8787} {
+			header_up Host {upstream_hostport}
+			header_up -Authorization
+			header_up -Cookie
+		}
+	}
+
+	handle {
+		respond "Not found." 404
+	}
+}

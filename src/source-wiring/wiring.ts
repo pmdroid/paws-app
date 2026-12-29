@@ -48,6 +48,8 @@ export type SourceWiringOptions = {
   paths: Pick<PawsPaths, "home" | "secretsDir">;
   env: EnvSource;
   publicUrl: string | null;
+  /* Why: PAWS_WEBHOOK_URL, the public address for webhooks when it differs from the dashboard's. */
+  webhookUrl?: string | null;
   local?: Parameters<typeof createIssueSources>[0]["local"];
   runsJobs: boolean;
   acts: SessionMirrorActs;
@@ -213,6 +215,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     mirror: sessionMirror,
     secrets: installSecrets,
     publicUrl: options.publicUrl,
+    ...(options.webhookUrl ? { webhookUrl: options.webhookUrl } : {}),
     ...(options.local ? { local: options.local } : {}),
     now,
   });

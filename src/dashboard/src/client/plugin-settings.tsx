@@ -235,7 +235,11 @@ function CopyRow({ label, value }: { label: string; value: string | null }) {
   return (
     <SettingsRow
       label={label}
-      hint={value === null ? "Shows here once Paws has a public address for it." : undefined}
+      hint={
+        value === null
+          ? "Shows here once Paws has a public address for webhooks. Set PAWS_WEBHOOK_URL and restart Paws."
+          : undefined
+      }
     >
       {value !== null && (
         <>

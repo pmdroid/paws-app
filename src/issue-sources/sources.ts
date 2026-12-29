@@ -64,6 +64,8 @@ export type IssueSourcesOptions = {
   /* Security: Without it a plugin can't keep a secret, and says so when it tries. */
   secrets?: IssueSourceSecrets;
   publicUrl?: string | null;
+  /* Why: The public address for webhooks, from PAWS_WEBHOOK_URL. Without it, the public URL. */
+  webhookUrl?: string | null;
   /* Why: A local Paws takes webhooks at an address of their own, and its dashboard has no public address. */
   local?: Readonly<{ webhookUrl: string | null; dashboardUrl: () => string }>;
   now?: () => number;
@@ -148,7 +150,9 @@ export function createIssueSources(options: IssueSourcesOptions) {
   const { db } = options;
   const now = options.now ?? Date.now;
   const publicUrl = options.publicUrl?.replace(/\/+$/, "") || null;
-  const webhookOrigin = options.local ? options.local.webhookUrl : publicUrl;
+  const webhookOrigin = options.local
+    ? options.local.webhookUrl
+    : options.webhookUrl?.replace(/\/+$/, "") || publicUrl;
   const sources = new Map<string, IssueSource>();
   for (const source of options.sources) {
     const { name, kind } = source.definition;
@@ -517,18 +521,21 @@ export function createIssueSources(options: IssueSourcesOptions) {
         facts: [
           ...(account ? [{ name: "Account", text: account }] : []),
           ...(listing.problem ? [{ name: "Problem", text: listing.problem }] : []),
-          ...(install === null && webhookOrigin !== null
-            ? [{ name: "Webhook URL", text: "Shows on this page after you save the settings." }]
-            : []),
         ],
       };
     },
     linkProblem: (workspaceId: string, name: string, userId: string) =>
       failures.get(noteOf(workspaceId, name, userId)) ?? null,
 
+    /* Why: The webhook address goes into the tracker's app before Paws has its credentials, so its install, which holds no secret, is made here. */
     async addresses(workspaceId: string, name: string, origin: string) {
       if (!sources.has(name)) return {};
-      const install = await db.run((q) => issueSourceInstallSteps(q, workspaceId, name));
+      const install =
+        webhookOrigin === null
+          ? null
+          : await db.transaction((q) =>
+              ensureIssueSourceInstallSteps(q, { workspaceId, source: name, now: now() }),
+            );
       return {
         "callback-url": origin + issueSourceCallbackPath(name),
         "webhook-url": install && webhookUrl(install.instance),

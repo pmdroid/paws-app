@@ -707,11 +707,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
   );
   if (closedReason !== null && components.web) console.warn(closedReason);
-  const localWebhooks = runtime.localWebhooks;
-  if (localWebhooks !== null && !local) {
+  const webhookAddress = runtime.webhookAddress;
+  // Security: A local dashboard has no sign-in, so its webhooks need a port of their own.
+  if (webhookAddress !== null && webhookAddress.port === null && local) {
     await database.close();
-    throw new Error("PAWS_WEBHOOK_PORT is only for a local Paws, which has no sign-in.");
+    throw new Error("A local Paws takes webhooks only on PAWS_WEBHOOK_PORT. Set it too.");
   }
+  // Why: Where services send webhooks. A local dashboard's own address is never one.
+  const webhookOrigin = webhookAddress?.url ?? (local ? null : runtime.publicUrl);
   const githubSignIn = publicDashboard;
   const env = { ...runtime.env, host: publicDashboard || local ? runtime.env.host : LOOPBACK };
   const placeOnRunner = runnerDispatch !== null;
@@ -947,7 +950,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         if (!workspace) throw new Error("Paws has no workspace to connect.");
         return workspace.access;
       },
-      localWebhookOrigin: localWebhooks?.url ?? null,
+      ...(webhookAddress !== null || local ? { webhookOrigin } : {}),
     });
   const codeHost = activeCodeHost(
     codeHostEngine ? [codeHostEngine.plugin({ setup: setupPages?.connect })] : [],
@@ -1764,12 +1767,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     paths,
     // Why: A webhook address is of no use while the sources only poll, so it turns their webhooks on.
-    env: localWebhooks === null ? envSource : { PAWS_WEBHOOKS: "1", ...envSource },
+    env: webhookAddress === null ? envSource : { PAWS_WEBHOOKS: "1", ...envSource },
     publicUrl: runtime.publicUrl,
+    webhookUrl: webhookAddress?.url ?? null,
     ...(local
       ? {
           local: {
-            webhookUrl: localWebhooks?.url ?? null,
+            webhookUrl: webhookAddress?.url ?? null,
             dashboardUrl: () =>
               `${server.protocol}://127.0.0.1:${components.web ? server.port : env.port}`,
           },
@@ -2424,9 +2428,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             const [kind, name] = id.split(":");
             if (kind === "issue-provider")
               return issueSources.addresses(workspaceId, name!, dashboard);
-            const origin = localWebhooks?.url ?? runtime.publicUrl;
-            return kind === "event-source" && origin && webhookReceivers.webhooks()
-              ? { "webhook-url": new URL(`/webhooks/events/${workspaceId}/${name}`, origin).href }
+            if (kind === "code-host")
+              return {
+                "webhook-url": webhookOrigin && new URL("/webhooks/github", webhookOrigin).href,
+              };
+            return kind === "event-source" && webhookOrigin && webhookReceivers.webhooks()
+              ? {
+                  "webhook-url": new URL(`/webhooks/events/${workspaceId}/${name}`, webhookOrigin)
+                    .href,
+                }
               : {};
           },
         },
@@ -2460,9 +2470,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   // Invariant: Connected installs register with intake before it starts, so their first poll runs.
   await issueSources.start().catch((error: unknown) => startFailed(error, startedServer));
   // Why: Only a started source knows its webhook secret, so an earlier delivery would be refused.
-  if (localWebhooks !== null && components.web)
+  if (webhookAddress?.port != null && components.web)
     try {
-      webhookServer = startWebhookServer(localWebhooks.port, webhookReceivers);
+      webhookServer = startWebhookServer(webhookAddress.port, webhookReceivers);
     } catch (error) {
       return startFailed(error, startedServer);
     }

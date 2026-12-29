@@ -385,11 +385,10 @@ describe("a start that is refused", () => {
     );
   }, 60_000);
 
-  test("a webhook port without the local setting is refused", async () => {
-    const env = { PAWS_WEBHOOK_PORT: "0", PAWS_WEBHOOK_URL: "https://paws.example" };
-    const { PAWS_SIGN_IN: _, ...open } = localEnv(await migratedHome());
-    expect(await startError({ ...open, ...env })).toContain(
-      "PAWS_WEBHOOK_PORT is only for a local Paws",
+  test("a local Paws refuses a webhook address without a port of its own", async () => {
+    const env = { PAWS_WEBHOOK_URL: "https://paws.example" };
+    expect(await startError({ ...localEnv(await migratedHome()), ...env })).toContain(
+      "A local Paws takes webhooks only on PAWS_WEBHOOK_PORT",
     );
   }, 60_000);
 
