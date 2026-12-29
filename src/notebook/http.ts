@@ -192,7 +192,7 @@ function decoded(part: string): string {
 async function json<S extends z.ZodType>(
   contract: RouteContract & { request: S },
   request: Request,
-) {
+): Promise<z.output<S> | undefined> {
   const text = await request.text();
   if (text.length > BODY_LIMIT) return undefined;
   const input = new Request(request.url, {
@@ -200,7 +200,7 @@ async function json<S extends z.ZodType>(
     body: text,
     headers: { "content-type": "application/json" },
   });
-  return readBody(contract, input, BODY_LIMIT * 3).catch(() => undefined);
+  return readBody<S>(contract, input, BODY_LIMIT * 3).catch(() => undefined);
 }
 
 export function createNotebookHttp(options: { db: Db; now?: () => number }) {
