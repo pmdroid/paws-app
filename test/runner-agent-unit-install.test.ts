@@ -27,8 +27,8 @@ test("the installer ships the agent unit, its polkit rule and its environment di
   expect(await releaseTests("AgentUnit")).toMatch(/Ran 6 tests[\s\S]*\nOK\n?$/);
 });
 
-test("a VM host gets no agent polkit rule and loses an old one, and its agent units don't start", async () => {
-  expect(await releaseTests("RunnerRoles")).toMatch(/Ran 7 tests[\s\S]*\nOK\n?$/);
+test("each role gets only its own polkit rules and VM account, and units don't start on the other role", async () => {
+  expect(await releaseTests("RunnerRoles")).toMatch(/Ran 8 tests[\s\S]*\nOK\n?$/);
 });
 
 test("the agent execution service has private temporary directories", () => {

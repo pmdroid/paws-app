@@ -40,7 +40,7 @@ const image = resolve(process.env.PAWS_TEST_VM_IMAGE);
 assert(/^[A-Za-z0-9_.-]+\.raw$/.test(basename(image)) && !image.includes(","));
 const memoryGb = Number(process.env.PAWS_TEST_VM_MEMORY_GB ?? 8);
 assert(memoryGb === 4 || memoryGb === 8, "Choose a 4 or 8 GiB guest");
-const lib = "/usr/local/lib/paws-issue-vm";
+const lib = "/var/lib/paws-issue-vm/host";
 const entry = import.meta.dir;
 const evidence =
   process.argv[2] === "--drive" ? process.argv[3]! : mkdtempSync(join(tmpdir(), "paws-provider-"));

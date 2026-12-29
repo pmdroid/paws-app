@@ -31,8 +31,8 @@ import { openRunnerAgents, openRunnerRuntime } from "../runner-runtime";
 import { createRunnerStorageCleaner } from "../storage-cleanup";
 import { createRunnerStorageReporter } from "../storage-usage";
 
-const ISSUE_VM_UNIT = "/etc/systemd/system/paws-issue-vm@.service";
-const ISSUE_VM_DISK_UNIT = "/etc/systemd/system/paws-issue-vm-disk@.service";
+export const VM_HOST_MARKER = "/etc/paws-runner/vm-host";
+const ISSUE_VM_DISK_UNIT = "/usr/lib/systemd/system/paws-issue-vm-disk@.service";
 const ISSUE_VM_EVERY_MS = 30_000;
 const ISSUE_VM_ENROLL_DIR = "/var/lib/paws-runner/issue-vm-enroll";
 
@@ -83,6 +83,14 @@ export function issueVmReconciler(
       journalCaught(error, "runner-cli/daemon.issueVmReconciler", null);
     }
   };
+}
+
+/* Invariant: Only `vm-host init` writes the marker. The package puts the VM units on every
+ * machine, so a unit file would make each issue VM manage VMs of its own.
+ */
+export function issueVmHostRole(exists: (path: string) => boolean = existsSync) {
+  const vmHost = exists(VM_HOST_MARKER);
+  return { vmHost, disks: vmHost && exists(ISSUE_VM_DISK_UNIT) };
 }
 
 export async function runPairedDaemon(
@@ -178,13 +186,13 @@ export async function runPairedDaemon(
       holds,
       agentLogs: RUNNER_AGENT_ENV_ROOT,
     });
-    const vmHost = existsSync(ISSUE_VM_UNIT);
+    const role = issueVmHostRole();
     const reconcileVms = issueVmReconciler(
       daemon,
-      vmHost ? systemdIssueVmUnits() : null,
+      role.vmHost ? systemdIssueVmUnits() : null,
       Date.now,
       ISSUE_VM_ENROLL_DIR,
-      vmHost && existsSync(ISSUE_VM_DISK_UNIT) ? issueVmDisks(systemdIssueVmDiskHelper()) : null,
+      role.disks ? issueVmDisks(systemdIssueVmDiskHelper()) : null,
     );
     let sweepAt = 0;
     while (!signal.aborted) {

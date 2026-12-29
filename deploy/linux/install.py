@@ -136,8 +136,13 @@ def runner_account():
 
 SYSUSERS = pathlib.Path("/usr/lib/sysusers.d/paws-runner.conf")
 RUNNER_TMPFILES = pathlib.Path("/usr/lib/tmpfiles.d/paws-runner.conf")
-# Why: The package puts these where they belong for the machine's role. Units ship to every machine and refuse to start on the wrong one, but polkit has no such condition.
-ROLE_FILES = {"paws-runner.polkit": POLKIT_RULE}
+# Why: The package puts these where they belong for the machine's role. Units ship to every machine and refuse to start on the wrong one, but polkit and sysusers have no such condition.
+ROLE_FILES = {
+    "paws-runner.polkit": POLKIT_RULE,
+    "paws-issue-vm.polkit": pathlib.Path("/etc/polkit-1/rules.d/60-paws-issue-vm.rules"),
+    "paws-issue-vm-disk.polkit": pathlib.Path("/etc/polkit-1/rules.d/60-paws-issue-vm-disk.rules"),
+    "paws-issue-vm.sysusers": pathlib.Path("/etc/sysusers.d/paws-issue-vm.conf"),
+}
 
 
 def installed_version():
@@ -150,15 +155,16 @@ def installed_version():
 
 
 def place_role_files(role):
-    """Put the role's polkit rule in place and take away one that belongs to the other role."""
-    assets = BASE / "deploy/linux"
+    """Put the role's polkit rules and VM account in place and take away those that belong to the other role."""
     kept = release.role_assets(role) & ROLE_FILES.keys()
     print(json.dumps({"event": "runner_role", "role": role, "files": sorted(str(ROLE_FILES[name]) for name in kept)}), file=sys.stderr)
     for name, target in sorted(ROLE_FILES.items()):
         if name in kept:
-            write_atomic(target, release.read_regular(assets / name, 65536), 0o644)
+            write_atomic(target, release.read_regular(BASE / release.asset_path(name), 65536), 0o644)
         else:
             target.unlink(missing_ok=True)
+    if role == release.VM_HOST:
+        release.command(["/usr/bin/systemd-sysusers", str(ROLE_FILES["paws-issue-vm.sysusers"])])
 
 
 def set_up_host(role):

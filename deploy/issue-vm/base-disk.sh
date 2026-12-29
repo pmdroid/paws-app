@@ -284,8 +284,9 @@ check() {
     esac
   done
   [ -f "$image" ] || die "No image at $image"
-  local repo
-  repo=$(git -C "$here" rev-parse --show-toplevel) || die "check runs knip on the paws-app checkout around $here, which is not a Git checkout"
+  need ssh ssh-keygen
+  local repo=
+  if command -v git >/dev/null 2>&1; then repo=$(git -C "$here" rev-parse --show-toplevel 2>/dev/null) || repo=; fi
   local sums
   sums=$(dirname "$image")/SHA256SUMS
   if [ -f "$sums" ]; then
@@ -341,13 +342,19 @@ docker exec paws-check-control-plane kubectl get nodes
 kind delete cluster --name paws-check
 [ "$(cat /proc/sys/vm/overcommit_memory)" = 1 ]
 EOF
-  git -C "$repo" archive --format=tar HEAD | ssh "${ssh_options[@]}" "paws@$guest_ip" 'rm -rf paws-app && mkdir paws-app && tar -x -C paws-app'
-  ssh "${ssh_options[@]}" "paws@$guest_ip" 'cd paws-app && /opt/paws-runner/bin/bun install --frozen-lockfile && /opt/paws-runner/bin/bun --bun run knip'
+  local checked="Docker and a kind cluster"
+  if [ -n "$repo" ]; then
+    git -C "$repo" archive --format=tar HEAD | ssh "${ssh_options[@]}" "paws@$guest_ip" 'rm -rf paws-app && mkdir paws-app && tar -x -C paws-app'
+    ssh "${ssh_options[@]}" "paws@$guest_ip" 'cd paws-app && /opt/paws-runner/bin/bun install --frozen-lockfile && /opt/paws-runner/bin/bun --bun run knip'
+    checked="Docker, a kind cluster and knip"
+  else
+    printf 'Skipped knip: %s is not in a paws-app checkout\n' "$here"
+  fi
   ssh "${ssh_options[@]}" "paws@$guest_ip" sudo systemctl --no-block poweroff || true
   wait "$vm_pid" || true
   vm_pid=""
   rm -rf "$dir"
-  printf '%s boots to SSH, runs Docker, a kind cluster and knip\n' "$image"
+  printf '%s boots to SSH, runs %s\n' "$image" "$checked"
 }
 
 [ $# -ge 1 ] || { usage >&2; exit 1; }
@@ -359,5 +366,5 @@ case $command in
   *) usage >&2; exit 1 ;;
 esac
 [ "$(id -u)" -eq 0 ] || die "Run base-disk.sh as root: it creates a tap device, NAT rules and loop devices"
-need curl git sha256sum qemu-img mkfs.vfat mcopy losetup nft ip sysctl timeout ssh ssh-keygen
+need curl sha256sum qemu-img mkfs.vfat mcopy losetup nft ip sysctl timeout
 "$command" "$@"

@@ -238,8 +238,9 @@ def pack_with(arguments, source, bun, runtime, manifest, development, modules):
                         add_content(archive, "app/" + relative, content, bool(path.stat().st_mode & 0o111))
         if required_by_packed & development:
             raise ValueError("A packaged dependency needs a development dependency: " + ", ".join(sorted(required_by_packed & development)))
-        for name in sorted(release.ASSETS):
-            add_content(archive, f"deploy/linux/{name}", read_package_file(source / "deploy/linux" / name, 1_048_576))
+        for name in sorted(release.DEPLOY_FILES):
+            # Why: The VM units run vm.sh and disk.sh themselves, and a VM host runs base-disk.sh from the package.
+            add_content(archive, name, read_package_file(source / name, 1_048_576), name.startswith("deploy/issue-vm/") and name.endswith(".sh"))
     members = release.inspect_archive(artifact)
     if not launcher_targets <= members.keys():
         raise ValueError("Adapter launcher target is missing from the release")

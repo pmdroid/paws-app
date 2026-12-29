@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
@@ -21,7 +21,7 @@ import { runRunnerWorker } from "../runner-worker";
 import { installedAgent } from "../runner-runtime";
 import { heartbeatHealthFailure, helperSandboxFailure } from "../runner-health-runtime";
 import { describeRunnerFailure, RunnerCliFailure, journalRunnerFailure } from "../runner-failure";
-import { runPairedDaemon } from "./daemon";
+import { runPairedDaemon, VM_HOST_MARKER } from "./daemon";
 import { hostResources, runnerConcurrency } from "./slots";
 import { runnerSleepLeftovers } from "./sleep-check";
 
@@ -37,7 +37,7 @@ export { hostSlots, runnerConcurrency, type HostResources } from "./slots";
 export { runnerSleepLeftovers } from "./sleep-check";
 
 const PRIVATE_UMASK = 0o077;
-const VM_HOST_MARKER = "/etc/paws-runner/vm-host";
+const VM_HOST_SETUP = "/usr/lib/paws-runner-package/vm-host.py";
 
 const configuration = z.strictObject({
   controlPlaneUrl: z.string().max(2048),
@@ -305,6 +305,17 @@ export async function runRunnerCli(
       } finally {
         daemon.close();
       }
+    }
+    if (operation === "vm-host") {
+      if (process.getuid?.() !== 0)
+        throw new RunnerCliFailure("identity", "VM host setup must start as root.");
+      // Why: The package's Python helpers place the role's polkit rules and VM account, as package configuration does.
+      const images = Object.entries(process.env).filter(([name]) => name.startsWith("PAWS_IMAGE_"));
+      const setup = spawnSync("/usr/bin/python3", ["-I", "-B", VM_HOST_SETUP, ...args], {
+        env: { PATH: "/usr/bin:/bin", LANG: "C", ...Object.fromEntries(images) },
+        stdio: "inherit",
+      });
+      return setup.status ?? 1;
     }
     if (operation === "sleep-check") {
       if (args.length !== 0) throw new RunnerCliFailure("usage", "Invalid sleep check command.");
