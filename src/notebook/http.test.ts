@@ -187,3 +187,28 @@ test("a member's edit records them as the actor, and undo restores a patch", asy
   ).toBe(409);
   expect((await call("ann", `${REPO}/undo`, {})).status).toBe(400);
 });
+
+test("a member sets which issues a note is for, sees it in the history and undoes it", async () => {
+  const added = await call("ann", `${REPO}/edits`, ADD("Squash at the expected head."));
+  const { id } = added.body.entries[0] as unknown as { id: string };
+  const set = (settings: object) =>
+    call("ann", `${REPO}/edits`, { operations: [{ action: "set", id, ...settings }] });
+  const changed = await set({ triggers: ["merge queue"], scope_globs: ["src/merge/**"] });
+  const meta = { triggers: ["merge queue"], scopeGlobs: ["src/merge/**"] };
+  expect(changed).toMatchObject({ status: 200, body: { entries: [{ id, ...meta }] } });
+  expect(changed.body.changes[0]).toMatchObject({
+    ...{ action: "patch", afterMeta: meta, undoable: true },
+    beforeMeta: { triggers: [], scopeGlobs: [] },
+  });
+  expect(await set(meta)).toMatchObject({ status: 409 });
+  expect(await set({ scope_globs: ["../other/**"] })).toMatchObject({
+    status: 409,
+    body: { error: 'operation 1: path "../other/**" must be relative to the repository' },
+  });
+  expect((await call("bob", `${REPO}/edits`, { operations: [] })).status).toBe(404);
+  const undone = await call("ann", `${REPO}/undo`, { changeId: changed.body.changes[0]!.id });
+  expect(undone).toMatchObject({
+    status: 200,
+    body: { entries: [{ id, triggers: [], scopeGlobs: [] }] },
+  });
+});

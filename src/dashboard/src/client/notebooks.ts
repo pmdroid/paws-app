@@ -7,12 +7,15 @@ import { actionStyle, heading, icon, workToolbar } from "./work-pages";
 
 type Kind = "user" | "project" | "repository";
 type Summary = { kind: Kind; id: string; name: string; size: number; limit: number };
-type Entry = { id: string; body: string };
+type Meta = { triggers?: string[]; scopeGlobs?: string[] };
+type Entry = { id: string; body: string } & Meta;
 type Change = {
   id: string;
   action: "add" | "patch" | "remove";
   before: string | null;
   after: string | null;
+  beforeMeta?: Meta | null;
+  afterMeta?: Meta | null;
   item: string | null;
   actor: string | null;
   at: number;
@@ -39,6 +42,7 @@ type NotebookView = {
   selected: Partial<Record<Kind, string>>;
   allChanges: string[];
   drafts: Record<string, Draft>;
+  editing: { key: string; id: string; fields: Record<string, string> } | null;
   errors: Record<string, string>;
   busy: string | null;
   notice: string | null;
@@ -172,6 +176,37 @@ export function rebaseNotebookDraft(draft: Draft, next: Entry[]): Draft {
   return { base: next, text: joined(notes) };
 }
 
+const listed = (value: string) =>
+  value
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+function audience({ triggers = [], scopeGlobs = [] }: Meta): string {
+  const parts = [
+    triggers.length ? `Issues that mention ${triggers.join(", ")}` : "",
+    scopeGlobs.length ? `${triggers.length ? "paths" : "Paths"} ${scopeGlobs.join(", ")}` : "",
+  ].filter(Boolean);
+  return parts.join(" or ") || "Every issue";
+}
+
+function renderAudience(view: NotebookView, notebook: Notebook, key: string): string {
+  if (notebook.kind === "user" || notebook.entries.length === 0) return "";
+  const rows = notebook.entries.map((entry) => {
+    const editing = view.editing?.key === key && view.editing.id === entry.id ? view.editing : null;
+    const field = (name: string, label: string, hint: string) =>
+      `<label>${label}<input type="text" id="note-${name}-${esc(entry.id)}" data-notebook-field="${name}" value="${esc(editing?.fields[name] ?? "")}" placeholder="${esc(hint)}" ${view.busy ? "readonly" : ""}></label>`;
+    const controls = editing
+      ? `<div class="wp-note-fields">${field("triggers", "Words in the issue", "merge queue, rebase")}${field("scopeGlobs", "Paths", "src/merge/**")}</div>${alert(view.errors.set)}<div class="line"><button ${actionStyle()} type="button" data-notebook-set ${view.busy ? "disabled" : ""}>Save note</button><button ${actionStyle("ghost")} type="button" data-notebook-unset ${view.busy ? "disabled" : ""}>Cancel</button></div>`
+      : "";
+    const edit = editing
+      ? ""
+      : `<button class="line" type="button" data-notebook-edit="${esc(entry.id)}" data-notebook-key="${esc(key)}" aria-label="Change who sees: ${esc(entry.body.slice(0, 60))}" ${view.busy ? "disabled" : ""}>Change</button>`;
+    return `<li class="wp-revision"><div class="line"><b>${esc(audience(entry))}</b>${edit}</div><p class="wp-excerpt">${esc(entry.body)}</p>${controls}</li>`;
+  });
+  return `<details class="wp-audience" id="${esc(`audience-${key}`)}"><summary>Which issues get each note</summary><p>When a notebook is too long for a brief, a note with words or paths goes only to the issues that match. Separate values with commas.</p><ol role="list" aria-label="Which issues get each note">${rows.join("")}</ol></details>`;
+}
+
 const draftSize = (draft: Draft) =>
   notesIn(draft.text, draft.base).reduce((total, note) => total + note.length, 0);
 
@@ -188,8 +223,12 @@ function renderChange(view: NotebookView, key: string, change: Change): string {
   const who = change.actor ?? (change.item ? "An agent" : "Someone");
   const item = change.item ? ` for <code>${esc(change.item)}</code>` : "";
   const body = (label: string, value: string) => `<p>${label}${text(value)}</p>`;
-  const detail =
-    change.action === "patch"
+  const resettled = change.action === "patch" && change.before === change.after;
+  const detail = resettled
+    ? body("", change.after ?? "") +
+      body("Now for: ", audience(change.afterMeta ?? {})) +
+      body("Before: ", audience(change.beforeMeta ?? {}))
+    : change.action === "patch"
       ? body("Now: ", change.after ?? "") + body("Before: ", change.before ?? "")
       : body("", change.after ?? change.before ?? "");
   const undo = change.undoable
@@ -212,7 +251,7 @@ function renderNotebook(view: NotebookView, summary: Summary): string {
   const count = notesIn(value, notebook.entries).length;
   const notes = `<section class="wp-editor"><h2 class="line">${icon(BookOpen)}${esc(summary.name)}<small id="${id}-count">${count} ${count === 1 ? "note" : "notes"}</small></h2>
    <p id="${id}-hint">${hint}</p><textarea aria-label="Notes" id="${id}" data-notebook-notes="${esc(key)}" placeholder="${summary.kind === "user" ? NOTEBOOK_OWN_EMPTY : NOTEBOOK_EMPTY}" aria-describedby="${id}-hint ${id}-size" ${view.busy ? "readonly" : ""}>${esc(value)}</textarea>
-   <div class="line wp-foot"><small id="${id}-size">${characters(draft ? draftSize(draft) : notebook.size, notebook.limit)}</small><small>${draft ? "Unsaved changes" : "All changes saved"}</small></div></section>`;
+   <div class="line wp-foot"><small id="${id}-size">${characters(draft ? draftSize(draft) : notebook.size, notebook.limit)}</small><small>${draft ? "Unsaved changes" : "All changes saved"}</small></div>${renderAudience(view, notebook, key)}</section>`;
   const changes = notebook.changes.toSorted((a, b) => b.at - a.at || (a.id < b.id ? 1 : -1));
   const shown = view.allChanges.includes(key) ? changes : changes.slice(0, CHANGES_SHOWN);
   const more =
@@ -291,6 +330,7 @@ const blank = (): NotebookView => ({
   selected: {},
   allChanges: [],
   drafts: {},
+  editing: null,
   errors: {},
   busy: null,
   notice: null,
@@ -401,6 +441,46 @@ export function createNotebooks(): {
     view.busy = null;
     paint(false);
   };
+  const saveSettings = async () => {
+    const { editing } = view;
+    if (view.busy || !editing) return;
+    view.busy = "Saving…";
+    view.notice = null;
+    paint();
+    const { id, key, fields } = editing;
+    const notebook = await request("set", `${pathOf(key)}/edits`, {
+      operations: [
+        {
+          action: "set",
+          id,
+          triggers: listed(fields.triggers ?? ""),
+          scope_globs: listed(fields.scopeGlobs ?? ""),
+        },
+      ],
+    });
+    if (notebook) {
+      receive(notebook as Notebook);
+      view.editing = null;
+      view.notice = "Saved";
+    }
+    view.busy = null;
+    paint();
+  };
+  const editSettings = (key: string, id: string) => {
+    const entry = view.notebooks[key]?.entries.find((candidate) => candidate.id === id);
+    if (!entry) return;
+    view.errors = without(view.errors, "set");
+    view.editing = {
+      key,
+      id,
+      fields: {
+        triggers: (entry.triggers ?? []).join(", "),
+        scopeGlobs: (entry.scopeGlobs ?? []).join(", "),
+      },
+    };
+    paint();
+    root?.querySelector<HTMLElement>("[data-notebook-field]")?.focus();
+  };
   const undo = async (key: string, changeId: string) => {
     view.busy = "Undoing…";
     view.notice = null;
@@ -428,6 +508,12 @@ export function createNotebooks(): {
     else if (data.notebookChanges) {
       view.allChanges = [...view.allChanges, data.notebookChanges];
       paint();
+    } else if (data.notebookEdit && data.notebookKey)
+      editSettings(data.notebookKey, data.notebookEdit);
+    else if (data.notebookSet !== undefined) void saveSettings();
+    else if (data.notebookUnset !== undefined) {
+      view.editing = null;
+      paint();
     } else if (data.notebookUndo && data.notebookKey && !view.busy)
       void undo(data.notebookKey, data.notebookUndo);
   };
@@ -441,6 +527,11 @@ export function createNotebooks(): {
   };
   const input = (event: Event) => {
     const field = event.target as HTMLTextAreaElement;
+    const setting = field.dataset.notebookField;
+    if (setting && view.editing) {
+      view.editing.fields[setting] = field.value;
+      return;
+    }
     const key = field.dataset.notebookNotes;
     const notebook = key ? view.notebooks[key] : undefined;
     if (!key || !notebook || view.busy) return;
@@ -463,7 +554,8 @@ export function createNotebooks(): {
   };
   const submit = (event: Event) => {
     event.preventDefault();
-    void save();
+    const field = (document.activeElement as HTMLElement | null)?.dataset?.notebookField;
+    void (field && root?.contains(document.activeElement) ? saveSettings() : save());
   };
   const reset = (event: Event) => {
     event.preventDefault();

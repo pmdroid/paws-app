@@ -25,10 +25,15 @@ const BODY_LIMIT = 64 * 1024;
 const NO_STORE = { "cache-control": "no-store, private", vary: "cookie" };
 const NOT_FOUND = { error: "This notebook is not available." };
 
+const SETTINGS = {
+  triggers: z.array(z.string()).max(50).optional(),
+  scope_globs: z.array(z.string()).max(50).optional(),
+};
 const EDIT = z.object({
   operations: z.array(
     z.discriminatedUnion("action", [
-      z.object({ action: z.literal("add"), content: z.string() }),
+      z.object({ action: z.literal("add"), content: z.string(), ...SETTINGS }),
+      z.object({ action: z.literal("set"), id: z.string().min(1).max(64), ...SETTINGS }),
       z.object({ action: z.literal("patch"), old_text: z.string(), content: z.string() }),
       z.object({ action: z.literal("remove"), old_text: z.string() }),
     ]),
@@ -133,13 +138,17 @@ async function view(db: Db, scope: NotebookScope) {
     revision: notebook.revision,
     size: notebook.size,
     limit: notebook.limit,
-    entries: notebook.entries.map(({ id, body, updatedAt }) => ({ id, body, updatedAt })),
+    entries: notebook.entries.map(({ id, body, updatedAt, triggers, scopeGlobs }) => ({
+      ...{ id, body, updatedAt, triggers, scopeGlobs },
+    })),
     changes: changes.map((change) => {
       const { id, entryId, action, before, after, itemId, actorId, at } = change;
+      const { beforeMeta, afterMeta } = change;
       const item = itemId === null ? null : (labels.items.get(itemId) ?? itemId);
       const actor = actorId === null ? null : (labels.actors.get(actorId) ?? null);
       const undoable = undoableChange(scope, notebook.entries, change);
-      return { id, entryId, action, before, after, item, actor, at, undoable };
+      const changed = { before, after, beforeMeta, afterMeta };
+      return { id, entryId, action, ...changed, item, actor, at, undoable };
     }),
   };
 }

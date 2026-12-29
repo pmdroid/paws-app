@@ -22,7 +22,12 @@ function notebook(kind: Kind, id: string, name: string, notes: string[], changes
       revision: changes.length,
       size,
       limit,
-      entries: notes.map((body, index) => ({ id: `${id}-note-${index}`, body, updatedAt: NOW })),
+      entries: notes.map((body, index) => ({
+        ...{ id: `${id}-note-${index}`, body, updatedAt: NOW, triggers: [], scopeGlobs: [] },
+        ...(id === "billing" && index === 0
+          ? { triggers: ["export", "column order"], scopeGlobs: ["src/billing/**"] }
+          : {}),
+      })),
       changes: changes.map(({ hoursAgo, ...change }, index) => ({
         ...{ id: `${id}-change-${index}`, entryId: `${id}-note-${index}` },
         ...{ before: null, after: null, item: null, actor: null, undoable: true },
@@ -150,6 +155,16 @@ export default [
       if (await at.locator("[data-notebook-select]").count())
         await at.getByLabel("Notes", { exact: true }).waitFor();
       else await at.getByText("Billing exports").click();
+    },
+  },
+  {
+    ...page,
+    name: "notebooks-audience",
+    api: filled,
+    async act(at) {
+      await at.getByRole("button", { name: "Projects 3" }).click();
+      await at.getByText("Which issues get each note").click();
+      await at.getByRole("button", { name: /^Change who sees: Exports/ }).click();
     },
   },
 ] satisfies Screen[];

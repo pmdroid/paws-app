@@ -2,7 +2,13 @@ import { itemKeySql } from "./item-key";
 import { and, asc, count, desc, eq, getTableColumns, inArray, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import type { Q, Steps } from "./db";
-import type { notebookChange, notebookEntry, notebookMark, notebookUse } from "./schema-pg";
+import type {
+  notebookChange,
+  notebookEntry,
+  notebookMark,
+  NotebookMeta,
+  notebookUse,
+} from "./schema-pg";
 import { ulid } from "../core";
 
 export type NotebookScopeKind = "repository" | "project" | "channel" | "user";
@@ -12,6 +18,8 @@ export type NotebookScope = {
   readonly kind: NotebookScopeKind;
   readonly id: string;
 };
+
+export type { NotebookMeta };
 
 export type NotebookEntryRow = Omit<typeof notebookEntry.$inferSelect, "search">;
 
@@ -25,14 +33,26 @@ export type NotebookChangeRow = Omit<typeof notebookChange.$inferSelect, "action
 };
 
 export type NotebookWrite =
-  | { readonly action: "add"; readonly entryId?: string; readonly body: string }
+  | {
+      readonly action: "add";
+      readonly entryId?: string;
+      readonly body: string;
+      readonly meta: NotebookMeta;
+    }
   | {
       readonly action: "patch";
       readonly entryId: string;
       readonly before: string;
+      readonly beforeMeta: NotebookMeta;
       readonly body: string;
+      readonly meta: NotebookMeta;
     }
-  | { readonly action: "remove"; readonly entryId: string; readonly before: string };
+  | {
+      readonly action: "remove";
+      readonly entryId: string;
+      readonly before: string;
+      readonly beforeMeta: NotebookMeta;
+    };
 
 type ScopeColumns = { workspaceId: PgColumn; scopeKind: PgColumn; scopeId: PgColumn };
 
@@ -163,12 +183,18 @@ export function* writeNotebookSteps(
           ...columns(scope),
           id: entryId,
           body: write.body,
+          ...write.meta,
           createdAt: now,
           updatedAt: now,
         }),
       );
     else if (write.action === "patch")
-      yield* q.exec(q.orm.update(entry).set({ body: write.body, updatedAt: now }).where(where));
+      yield* q.exec(
+        q.orm
+          .update(entry)
+          .set({ body: write.body, ...write.meta, updatedAt: now })
+          .where(where),
+      );
     else yield* q.exec(q.orm.delete(entry).where(where));
     changes.push({
       id: ids[index]!,
@@ -176,6 +202,8 @@ export function* writeNotebookSteps(
       action: write.action,
       before: write.action === "add" ? null : write.before,
       after: write.action === "remove" ? null : write.body,
+      beforeMeta: write.action === "add" ? null : write.beforeMeta,
+      afterMeta: write.action === "remove" ? null : write.meta,
       ...at,
     });
   }
