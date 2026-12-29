@@ -69,6 +69,12 @@ const errors = {
   500: errorBody,
   503: errorBody,
 };
+const personal = path + "/provider-keys/:provider";
+const workspace = path + "/workspace/provider-keys/:provider";
+const pastedKey = z.strictObject({ key: text.trim().regex(/^\S{1,512}$/) });
+const keyErrors = { 400: errorBody, 503: errorBody };
+const save = { 200: ok, ...keyErrors, 404: errorBody, 409: errorBody };
+const consent = errorBody.extend({ notice: z.object({ text, url: text }).optional() });
 export const accountContracts = {
   list: route({
     method: "GET",
@@ -144,6 +150,67 @@ export const accountContracts = {
       409: errorBody,
       500: errorBody,
     },
+  }),
+  signIn: route({
+    method: "POST",
+    path: path + "/:id/sign-in",
+    summary: "Explain the sign-in method for an account",
+    responses: errors,
+  }),
+  poll: route({
+    method: "GET",
+    path: path + "/:id/device",
+    summary: "Check device sign-in progress",
+    responses: {
+      200: z.object({ state: z.enum(["pending", "signed-in", "denied", "expired"]) }),
+      ...errors,
+    },
+  }),
+  signOut: route({
+    method: "DELETE",
+    path: path + "/:id/credential",
+    summary: "Sign out an account",
+    responses: { 200: ok.extend({ revoked: z.literal(false).optional() }), ...errors },
+  }),
+  token: route({
+    method: "PUT",
+    path: path + "/:id/token",
+    summary: "Complete sign-in with a pasted token",
+    request: z.strictObject({ token: text.trim().min(1).max(512) }),
+    responses: { 200: ok, ...errors },
+  }),
+  finish: route({
+    method: "PUT",
+    path: path + "/:id/browser-sign-in",
+    summary: "Complete browser sign-in",
+    request: z.strictObject({ address: text.trim().min(1).max(4096) }),
+    responses: { 200: ok, ...errors, 409: consent },
+  }),
+  save: route({
+    method: "PUT",
+    path: personal,
+    summary: "Save a personal provider key",
+    request: pastedKey,
+    responses: save,
+  }),
+  removeKey: route({
+    method: "DELETE",
+    path: personal,
+    summary: "Remove a personal provider key",
+    responses: { 200: ok, ...keyErrors },
+  }),
+  saveWorkspace: route({
+    method: "PUT",
+    path: workspace,
+    summary: "Save a workspace provider key",
+    request: pastedKey,
+    responses: { ...save, 403: errorBody },
+  }),
+  removeWorkspace: route({
+    method: "DELETE",
+    path: workspace,
+    summary: "Remove a workspace provider key",
+    responses: { 200: ok, ...keyErrors, 403: errorBody },
   }),
 };
 export const HTTP_CONTRACTS: readonly RouteContract[] = Object.values(accountContracts);

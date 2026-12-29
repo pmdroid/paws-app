@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { readBody, send } from "../http-contract";
+import { accountContracts as contracts } from "./http-contracts";
 import { pluginCall } from "../agent-auth";
 import { API_KEY_FILE, savedProviderKeySteps, writeAgentCredentialSteps } from "../credentials";
 import {
@@ -33,12 +35,6 @@ import {
 } from "../plugins";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
-const PastedKey = z.strictObject({
-  key: z
-    .string()
-    .trim()
-    .regex(/^\S{1,512}$/),
-});
 const CHECK_MS = 20_000;
 
 export type KeyHost = {
@@ -223,7 +219,12 @@ export async function providerKeyRequest(
   const owner = { workspaceId, ownerUserId: workspace ? null : userId };
   const now = () => host.now?.() ?? Date.now();
   const allowed = (q: Q) => stillWorkspaceAdminSteps(q, { workspaceId, userId });
-  const refused = () => json({ error: "Only workspace admins can manage workspace keys." }, 403);
+  const save = workspace ? contracts.saveWorkspace : contracts.save;
+  const remove = workspace ? contracts.removeWorkspace : contracts.removeKey;
+  const refused = () =>
+    send(request.method === "DELETE" ? contracts.removeWorkspace : contracts.saveWorkspace, 403, {
+      error: "Only workspace admins can manage workspace keys.",
+    });
   if (workspace && !isWorkspaceAdmin(role)) return refused();
   if (request.method === "DELETE") {
     const removed = await store.transaction(function* (q) {
@@ -232,23 +233,27 @@ export async function providerKeyRequest(
       yield* removeProviderKeySteps(q, { ...owner, provider: name, now: now() });
       return true;
     });
-    return removed ? json({ ok: true }) : refused();
+    return removed ? send(remove, 200, { ok: true }) : refused();
   }
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
-  if (!secretsDir) return json({ error: "Paws can't store keys here." }, 503);
+  if (!secretsDir) return send(save, 503, { error: "Paws can't store keys here." });
   const provider = keyProviders(host).find(({ definition }) => definition.name === name);
-  if (!provider) return json({ error: "This provider isn't installed or takes no API key." }, 404);
+  if (!provider)
+    return send(save, 404, { error: "This provider isn't installed or takes no API key." });
   const { label } = provider;
   if (await store.run((q) => workspacePluginOffSteps(q, workspaceId, "inference-provider:" + name)))
-    return json({ error: `${label} is off in this workspace. Turn it on under Plugins.` }, 409);
+    return send(save, 409, {
+      error: `${label} is off in this workspace. Turn it on under Plugins.`,
+    });
   const agents = host.agents();
   if (!agentsWith(provider, agents).length)
-    return json({ error: `No installed agent works with ${label}.` }, 409);
-  const { key } = PastedKey.parse(await request.json());
+    return send(save, 409, { error: `No installed agent works with ${label}.` });
+  const { key } = await readBody(save, request, 24 * 1024);
   const checked = await checkProviderKey(provider, key);
-  if (checked === "refused") return json({ error: `This key was not accepted by ${label}.` }, 400);
+  if (checked === "refused")
+    return send(save, 400, { error: `This key was not accepted by ${label}.` });
   if (checked === "unreachable")
-    return json({ error: `${label} could not be reached to check the key. Try again.` }, 503);
+    return send(save, 503, { error: `${label} could not be reached to check the key. Try again.` });
   const saved = await store.transaction(function* (q) {
     yield* lockWorkspaceKeysSteps(q, workspaceId);
     if (workspace && !(yield* allowed(q))) return false;
@@ -257,5 +262,5 @@ export async function providerKeyRequest(
   });
   if (!saved) return refused();
   emitJobReady(store);
-  return json({ ok: true });
+  return send(save, 200, { ok: true });
 }
