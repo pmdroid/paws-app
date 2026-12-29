@@ -1,4 +1,5 @@
-import { z } from "zod";
+import { readBody, send } from "../http-contract";
+import { accountContracts as contracts } from "./http-contracts";
 import {
   claimWorkspaceKeyCheckSteps,
   emitJobReady,
@@ -74,9 +75,6 @@ export async function recheckWorkspaceKeys(host: RecheckHost) {
   }
 }
 
-const payerSchema = z.enum(["member", "workspace"]);
-const PayerChange = z.strictObject({ payer: payerSchema, from: payerSchema.optional() });
-
 async function payerView(principal: WorkspacePrincipal, host: Host) {
   const owner = { workspaceId: principal.workspaceId, ownerUserId: null };
   const { payer, keys } = await host.store.run(function* (q) {
@@ -110,19 +108,27 @@ async function keyProblem(workspaceId: string, host: Host): Promise<Response | n
     unreachable ||= checked === "unreachable";
   }
   if (unreachable)
-    return json({ error: "The workspace's keys could not be checked. Try again." }, 503);
+    return send(contracts.setPayer, 503, {
+      error: "The workspace's keys could not be checked. Try again.",
+    });
   return usable.length
-    ? json({ error: "No provider accepts the workspace's keys. Save a working key first." }, 409)
-    : json({ error: "The workspace has no provider key yet. Save one first." }, 409);
+    ? send(contracts.setPayer, 409, {
+        error: "No provider accepts the workspace's keys. Save a working key first.",
+      })
+    : send(contracts.setPayer, 409, {
+        error: "The workspace has no provider key yet. Save one first.",
+      });
 }
 
 export async function workspacePayer(request: Request, principal: WorkspacePrincipal, host: Host) {
   const { store } = host;
-  if (request.method === "GET") return json(await payerView(principal, host));
+  if (request.method === "GET") return send(contracts.payer, 200, await payerView(principal, host));
   if (!isWorkspaceAdmin(principal.role))
-    return json({ error: "Only workspace admins can choose who pays for work." }, 403);
+    return send(contracts.setPayer, 403, {
+      error: "Only workspace admins can choose who pays for work.",
+    });
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
-  const { payer, from } = PayerChange.parse(await request.json());
+  const { payer, from } = await readBody(contracts.setPayer, request, 24 * 1024);
   const { workspaceId } = principal;
   const checked =
     payer === "workspace"
@@ -132,10 +138,9 @@ export async function workspacePayer(request: Request, principal: WorkspacePrinc
     const problem = await keyProblem(workspaceId, host);
     if (problem) return problem;
     if (!(await host.canRunWork?.(principal)))
-      return json(
-        { error: "No VM host or cloud provider can run work yet. Set one up first." },
-        409,
-      );
+      return send(contracts.setPayer, 409, {
+        error: "No VM host or cloud provider can run work yet. Set one up first.",
+      });
   }
   const now = host.now?.() ?? Date.now();
   const saved = await store.transaction(function* (q) {
@@ -150,10 +155,13 @@ export async function workspacePayer(request: Request, principal: WorkspacePrinc
     });
   });
   if (!saved)
-    return json({ error: "Another admin changed who pays or a key.", changed: true }, 409);
+    return send(contracts.setPayer, 409, {
+      error: "Another admin changed who pays or a key.",
+      changed: true,
+    });
   if (payer === "workspace")
     await host.agentAuth
       ?.signOutUnusedPersonal?.(workspaceId)
       .catch((error) => journalCaught(error, "account-management.workspace-pay", null));
-  return json({ payer });
+  return send(contracts.setPayer, 200, { payer });
 }
