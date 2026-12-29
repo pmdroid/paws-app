@@ -1,6 +1,5 @@
 import type { z } from "zod";
 import type { costContracts } from "../src/costs";
-import type { sourceContracts, IssueSourceListing } from "../src/issue-sources";
 import type { destinationContracts } from "../src/alert-destinations";
 import type { webhookContracts } from "../src/workspace-webhooks";
 import type { CostRow, CostTotals } from "../src/dashboard/src/client/costs";
@@ -38,7 +37,6 @@ type Listing = {
 export type Responses = [
   Fits<{ total: CostTotals; entries: CostRow[] }, Reply<Costs["costs"]>>,
   Fits<{ monthlyUsd: number | null }, Reply<Costs["budget" | "save"]>>,
-  Fits<{ sources: IssueSourceListing[] }, Reply<typeof sourceContracts.list>>,
   Fits<Destinations, Reply<Alerts["list" | "save"]>>,
   Fits<{ sent: true }, Reply<Alerts["test"]>>,
   Fits<Listing, Reply<Webhooks["list"]>>,

@@ -1,7 +1,8 @@
+import type { z } from "zod";
 import { expect, test } from "bun:test";
 import { send, type RouteContract } from "../src/http-contract";
 import { costContracts as costs } from "../src/costs";
-import { sourceContracts as sources } from "../src/issue-sources";
+import { sourceContracts as sources, type IssueSourceListing } from "../src/issue-sources";
 import { destinationContracts as alerts } from "../src/alert-destinations";
 import { webhookContracts as hooks } from "../src/workspace-webhooks";
 
@@ -65,3 +66,6 @@ for (const [op, body] of cases)
   test(op.method + " " + op.path, async () => {
     expect(await send(op, 200, body).json()).toEqual(body);
   });
+
+type SourceListing<T extends { sources: IssueSourceListing[] }> = T;
+export type Sources = SourceListing<z.infer<(typeof sources.list.responses)[200]>>;
