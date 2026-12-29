@@ -579,7 +579,7 @@ async function startFromForm(
     });
   let form: Form;
   try {
-    form = await new Response(body, {
+    form = await new Response(body as Buffer<ArrayBuffer>, {
       headers: { "content-type": request.headers.get("content-type") ?? "" },
     }).formData();
   } catch (error) {
