@@ -1,6 +1,7 @@
 export {
   NOTEBOOK_BRIEF_BUDGETS,
   NOTEBOOK_LIMITS,
+  rankNotebookMatches,
   editNotebook,
   isScopedEntry,
   notebookBriefEntries,

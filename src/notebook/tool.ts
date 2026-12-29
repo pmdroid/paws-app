@@ -1,4 +1,4 @@
-import type { Db, NotebookEntryRow, NotebookScope, NotebookScopeKind } from "../db";
+import type { Db, NotebookEntryRow, NotebookMeta, NotebookScope, NotebookScopeKind } from "../db";
 import {
   NOTEBOOK_MARKS,
   NOTEBOOK_SCOPE_LIMITS,
@@ -16,26 +16,27 @@ import {
 } from "./notebook";
 
 export const NOTEBOOK_TOOL_DESCRIPTION =
-  "Leave a note for later agents in a shared notebook that is included in their briefs. Save verified, hard-to-rediscover facts with their significance and source. Use repository for codebase behavior and constraints, and project for shared Linear decisions and requirements. Skip work summaries, unmerged changes, cleanup lists, plans and secrets. Check claims and follow AGENTS.md. Use ask_team for questions, Linear for follow-up and post_update for progress. People can inspect and undo changes. Keep the notebook current: when your work shows an entry is out of date or incomplete, fix the passage with `edit` (`patch` rewrites the whole entry), and merge entries that say the same thing. You may change or remove entries other agents wrote. If the notebook is full and your note is worth keeping, make room in the same call by removing or merging entries that are out of date, duplicated, or obvious from the code or AGENTS.md; don't just trim words from entries that are still right. If nothing should go, skip the add.";
+  "Leave a note for later agents in a shared notebook that is included in their briefs. Save verified, hard-to-rediscover facts with their significance and source. Use repository for codebase behavior and constraints, and project for shared Linear decisions and requirements. Skip work summaries, unmerged changes, cleanup lists, plans and secrets. Mark narrow or dated findings `episodic`. Check claims and follow AGENTS.md. Questions go to ask_team, follow-up to Linear, progress to post_update. Keep the notebook current: when your work shows an entry is out of date or incomplete, fix the passage with `edit` (`patch` rewrites the whole entry), and merge entries that say the same thing. You may change or remove entries other agents wrote. If the notebook is full and your note is worth keeping, make room in the same call by removing or merging entries that are out of date, duplicated, or obvious from the code or AGENTS.md; don't just trim words from entries that are still right. If nothing should go, skip the add.";
 
 type NotebookToolKind = Exclude<NotebookScopeKind, "channel">;
 
 const KIND_DESCRIPTIONS: Record<NotebookToolKind, string> = {
   repository:
-    "`repository`: surprising behaviour and constraints of this codebase, useful across projects; 48,000-character total limit.",
+    "`repository`: surprising behaviour and constraints of this codebase, useful across projects; 48,000 characters of core notes and 480,000 of episodic ones.",
   project:
-    "`project`: decisions and requirements shared by this project's issues; 12,000-character total limit.",
+    "`project`: decisions and requirements shared by this project's issues; 12,000 characters of core notes and 120,000 of episodic ones.",
   user: "`user`: your notebook for this person, which only they can read; 4,000-character total limit.",
 };
 
 export const NOTEBOOK_PARAMETER_DESCRIPTIONS = {
   notebook: `${KIND_DESCRIPTIONS.repository} ${KIND_DESCRIPTIONS.project}`,
   operations:
-    "Omit to read or search the current notebook, including entries the brief leaves out. Otherwise, 1–8 edits applied atomically: all succeed or none do. Include any compaction and addition together. If the size limit is exceeded, nothing is written and the current notebook is returned.",
+    "Omit to read the core notes, including entries the brief leaves out, or to search both tiers with query. Otherwise, 1–8 edits applied atomically: all succeed or none do. Include any compaction and addition together. If the size limit is exceeded, nothing is written and the current notebook is returned.",
   action:
     "`add`: create an entry; exact duplicates are ignored. `edit`: replace only the old_text passage inside one entry with content, leaving the rest of the entry as it is. `patch`: replace one entire entry, not just the matched text. `remove`: delete one entire entry.",
   content:
-    "Required for add, edit and patch; at most 1,000 characters, ideally 200–400. One observation per entry: what holds, why it matters and where you saw it. Make it understandable without this session. For patch, include every useful fact that should remain. For edit, the text that replaces old_text, or omit it to change only triggers or scope_globs; an empty string deletes the passage, and the whole entry stays within 1,000 characters.",
+    "Required for add, edit and patch; at most 1,000 characters, ideally 200–400. One observation per entry: what holds, why it matters and where you saw it. Make it understandable without this session. For patch, include every useful fact that should remain. For edit, the text that replaces old_text, or omit it to change only tier, triggers or scope_globs; an empty string deletes the passage, and the whole entry stays within 1,000 characters.",
+  tier: "Optional for add, edit and patch. `core`, the default: durable facts that briefs include. `episodic`: findings of one investigation or period, kept out of briefs, found with query, ranked lower as they age. Move an entry between the two with edit, old_text and tier. Omit to keep the entry's tier.",
   triggers:
     "Optional for add, edit and patch. For a note that matters only for some issues: up to 6 words or phrases, at most 60 characters each. When the notebook is larger than the brief, a note with triggers or scope_globs is in the brief only of issues whose title or description has one of the phrases as whole words, or that name a matching path. Omit to keep what the entry has; an empty list clears it.",
   scope_globs:
@@ -43,7 +44,7 @@ export const NOTEBOOK_PARAMETER_DESCRIPTIONS = {
   old_text:
     "Required for edit, patch and remove. A literal substring of the current entry that identifies exactly one entry in the selected notebook. For patch and remove it selects the whole entry to replace or delete. For edit it is the exact passage to replace and must occur only once in that entry.",
   query:
-    "Without operations, search the selected notebook, including entries the brief leaves out, for words, a file path, an identifier or an error message. Returns the matching entries with their ids and marks, best match first. Words match from their start; when no entry has every word, entries with some of them are returned. Prefer this to reading page by page.",
+    "Without operations, search the selected notebook, including episodic notes and entries the brief leaves out, for words, a file path, an identifier or an error message. Returns the matching entries with their ids and marks, best match first. Words match from their start; when no entry has every word, entries with some of them are returned. Prefer this to reading page by page.",
   page: "Without operations, the page to read, from 1. A notebook or search result too large for one answer is split into pages, and its first line says how many.",
   marks:
     "1–8 verdicts on entries of the selected notebook, by the id shown in brackets when you read it. `useful`: it saved you time or prevented a mistake. `wrong`: it was out of date or misleading. An optional note of at most 200 characters says why. Marks don't change the notebook; a later mark from this issue on the same entry replaces the earlier one. Send them with or without operations.",
@@ -98,6 +99,7 @@ function definition(kinds: readonly NotebookToolKind[], description: string, mar
               action: described("action", { type: "string", enum: [...ACTIONS] }),
               content: described("content", { type: "string" }),
               old_text: described("old_text", { type: "string" }),
+              tier: described("tier", { type: "string", enum: ["core", "episodic"] }),
               triggers: described("triggers", {
                 type: "array",
                 maxItems: NOTEBOOK_SCOPE_LIMITS.triggers,
@@ -139,8 +141,16 @@ function definition(kinds: readonly NotebookToolKind[], description: string, mar
   };
 }
 
+const episodicSize = (notebook: Notebook) =>
+  notebook.episodicSize > 0
+    ? ` Episodic notes: ${notebook.episodicSize.toLocaleString("en-US")} of ${notebook.episodicLimit.toLocaleString("en-US")} characters, found with query.`
+    : "";
+
+const coreOf = <T extends { tier: string }>(entries: readonly T[]) =>
+  entries.filter((entry) => entry.tier === "core");
+
 const size = (kind: NotebookToolKind, notebook: Notebook) =>
-  `${NOTEBOOK_TITLES[kind]}: ${notebook.size.toLocaleString("en-US")} of ${notebook.limit.toLocaleString("en-US")} characters.`;
+  `${NOTEBOOK_TITLES[kind]}: ${notebook.size.toLocaleString("en-US")} of ${notebook.limit.toLocaleString("en-US")} characters.${episodicSize(notebook)}`;
 
 const ANSWER_BYTES = 15_000;
 
@@ -166,7 +176,7 @@ const pageNote = (part: { index: number; count: number }) =>
 const shown = (
   kind: NotebookToolKind,
   notebook: Notebook,
-  entries: readonly { body: string }[] = notebook.entries,
+  entries: readonly { body: string }[] = coreOf(notebook.entries),
   page: unknown = 1,
 ) => {
   const part = paged(entries, page);
@@ -176,8 +186,9 @@ const shown = (
   ].join("\n");
 };
 
-function settingsNote(entry: Pick<NotebookEntryRow, "triggers" | "scopeGlobs">): string {
+function settingsNote(entry: NotebookMeta): string {
   const parts = [
+    entry.tier === "episodic" ? "episodic" : "",
     entry.triggers.length ? `triggers: ${entry.triggers.join(", ")}` : "",
     entry.scopeGlobs.length ? `paths: ${entry.scopeGlobs.join(", ")}` : "",
   ].filter(Boolean);
@@ -202,7 +213,10 @@ function settings(args: Record<string, unknown>, index: number): NotebookSetting
       throw new Error(`operation ${index + 1}: ${key} must be a list of strings`);
     return { [key]: value as string[] };
   };
-  return { ...list("triggers"), ...list("scope_globs") };
+  const tier = args["tier"];
+  if (tier !== undefined && tier !== null && tier !== "core" && tier !== "episodic")
+    throw new Error(`operation ${index + 1}: tier must be core or episodic`);
+  return { ...(tier && { tier }), ...list("triggers"), ...list("scope_globs") };
 }
 
 function operation(raw: unknown, index: number): NotebookOperation {
@@ -291,7 +305,7 @@ export function notebookHostTool(input: {
     const query = text(args["query"]);
     if (notebookSearchWords(query).length === 0)
       return "Not searched: query needs at least one word. Omit it to read the whole notebook.";
-    const found = await searchNotebook(db, scope, query);
+    const found = await searchNotebook(db, scope, query, now());
     const total = found.entries.length;
     const part = paged(counted(found.entries, input.marks ? found.marks : new Map()), args["page"]);
     const reply = [
@@ -321,8 +335,8 @@ export function notebookHostTool(input: {
     if (args["operations"] === undefined) {
       const notebook = await readNotebook(db, scope);
       const entries = input.marks
-        ? counted(notebook.entries, await notebookMarkCounts(db, scope))
-        : notebook.entries;
+        ? counted(coreOf(notebook.entries), await notebookMarkCounts(db, scope))
+        : coreOf(notebook.entries);
       const reply = shown(kind, notebook, entries, args["page"]);
       await input.used?.(scope, {
         entryIds: paged(entries, args["page"]).entries.map((entry) => entry.id),
@@ -349,12 +363,13 @@ export function notebookHostTool(input: {
       const { changeCounts } = result;
       const entries = changeCounts
         ? result.entries
+            .filter((entry) => entry.tier === result.full)
             .toSorted((a, b) => a.updatedAt - b.updatedAt)
             .map(({ body, id, updatedAt }) => {
               const days = Math.max(0, Math.floor((at - updatedAt) / 86_400_000));
               return { body: `[age: ${days}d, changes: ${changeCounts.get(id) ?? 0}] ${body}` };
             })
-        : result.entries;
+        : coreOf(result.entries);
       return `Not saved: ${result.reason}.\n\n${shown(kind, result, entries)}`;
     }
     const duplicates = result.applied.flatMap((applied, index) =>

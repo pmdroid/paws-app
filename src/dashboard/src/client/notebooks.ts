@@ -7,7 +7,7 @@ import { actionStyle, heading, icon, workToolbar } from "./work-pages";
 
 type Kind = "user" | "project" | "repository";
 type Summary = { kind: Kind; id: string; name: string; size: number; limit: number };
-type Meta = { triggers?: string[]; scopeGlobs?: string[] };
+type Meta = { tier?: "core" | "episodic"; triggers?: string[]; scopeGlobs?: string[] };
 type Entry = { id: string; body: string } & Meta;
 type Change = {
   id: string;
@@ -27,12 +27,17 @@ type Notebook = {
   size: number;
   limit: number;
   entries: Entry[];
+  episodic: Entry[];
+  episodicSize?: number;
+  episodicLimit?: number;
   changes: Change[];
 };
 type Operation =
   | { action: "add"; content: string }
   | { action: "patch"; old_text: string; content: string }
-  | { action: "remove"; old_text: string };
+  | { action: "remove"; old_text: string }
+  | { action: "remove"; id: string }
+  | { action: "set"; id: string; tier?: string; triggers: string[]; scope_globs: string[] };
 type Draft = { base: Entry[]; text: string };
 
 type NotebookView = {
@@ -182,7 +187,8 @@ const listed = (value: string) =>
     .map((part) => part.trim())
     .filter(Boolean);
 
-function audience({ triggers = [], scopeGlobs = [] }: Meta): string {
+function audience({ tier, triggers = [], scopeGlobs = [] }: Meta): string {
+  if (tier === "episodic") return "Only in search";
   const parts = [
     triggers.length ? `Issues that mention ${triggers.join(", ")}` : "",
     scopeGlobs.length ? `${triggers.length ? "paths" : "Paths"} ${scopeGlobs.join(", ")}` : "",
@@ -191,20 +197,29 @@ function audience({ triggers = [], scopeGlobs = [] }: Meta): string {
 }
 
 function renderAudience(view: NotebookView, notebook: Notebook, key: string): string {
-  if (notebook.kind === "user" || notebook.entries.length === 0) return "";
-  const rows = notebook.entries.map((entry) => {
+  if (notebook.kind === "user" || notebook.entries.length + notebook.episodic.length === 0)
+    return "";
+  const rows = [...notebook.entries, ...notebook.episodic].map((entry) => {
     const editing = view.editing?.key === key && view.editing.id === entry.id ? view.editing : null;
     const field = (name: string, label: string, hint: string) =>
       `<label>${label}<input type="text" id="note-${name}-${esc(entry.id)}" data-notebook-field="${name}" value="${esc(editing?.fields[name] ?? "")}" placeholder="${esc(hint)}" ${view.busy ? "readonly" : ""}></label>`;
+    const tiers = [
+      ["core", "In briefs"],
+      ["episodic", "Only in search"],
+    ] as const;
+    const tier = `<label>Agents find it<select id="note-tier-${esc(entry.id)}" data-notebook-field="tier">${tiers.map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}</select></label>`;
     const controls = editing
-      ? `<div class="wp-note-fields">${field("triggers", "Words in the issue", "merge queue, rebase")}${field("scopeGlobs", "Paths", "src/merge/**")}</div>${alert(view.errors.set)}<div class="line"><button ${actionStyle()} type="button" data-notebook-set ${view.busy ? "disabled" : ""}>Save note</button><button ${actionStyle("ghost")} type="button" data-notebook-unset ${view.busy ? "disabled" : ""}>Cancel</button></div>`
+      ? `<div class="wp-note-fields">${tier}${field("triggers", "Words in the issue", "merge queue, rebase")}${field("scopeGlobs", "Paths", "src/merge/**")}</div>${alert(view.errors.set)}<div class="line"><button ${actionStyle()} type="button" data-notebook-set ${view.busy ? "disabled" : ""}>Save note</button><button ${actionStyle("ghost")} type="button" data-notebook-unset ${view.busy ? "disabled" : ""}>Cancel</button><button ${actionStyle("ghost")} type="button" data-notebook-drop ${view.busy ? "disabled" : ""}>Remove note</button></div>`
       : "";
     const edit = editing
       ? ""
       : `<button class="line" type="button" data-notebook-edit="${esc(entry.id)}" data-notebook-key="${esc(key)}" aria-label="Change who sees: ${esc(entry.body.slice(0, 60))}" ${view.busy ? "disabled" : ""}>Change</button>`;
     return `<li class="wp-revision"><div class="line"><b>${esc(audience(entry))}</b>${edit}</div><p class="wp-excerpt">${esc(entry.body)}</p>${controls}</li>`;
   });
-  return `<details class="wp-audience" id="${esc(`audience-${key}`)}"><summary>Which issues get each note</summary><p>When a notebook is too long for a brief, a note with words or paths goes only to the issues that match. Separate values with commas.</p><ol role="list" aria-label="Which issues get each note">${rows.join("")}</ol></details>`;
+  const searchOnly = notebook.episodic.length
+    ? `<p>Only in search: ${characters(notebook.episodicSize ?? 0, notebook.episodicLimit ?? 0)}</p>`
+    : "";
+  return `<details class="wp-audience" id="${esc(`audience-${key}`)}"><summary>Where each note goes</summary><p>When a notebook is too long for a brief, a note with words or paths goes only to the issues that match. Separate values with commas. Notes that are only in search never go in a brief and don't count toward its limit.</p>${searchOnly}<ol role="list" aria-label="Where each note goes">${rows.join("")}</ol></details>`;
 }
 
 const draftSize = (draft: Draft) =>
@@ -353,8 +368,12 @@ export function createNotebooks(): {
     const picker = root.querySelector<HTMLSelectElement>("[data-notebook-select]");
     const selected = currentNotebook(view);
     if (picker && selected) picker.value = keyOf(selected);
+    const tier = root.querySelector<HTMLSelectElement>('[data-notebook-field="tier"]');
+    if (tier && view.editing) tier.value = view.editing.fields.tier ?? "core";
   };
-  const receive = (notebook: Notebook) => {
+  const receive = (answer: Omit<Notebook, "episodic">) => {
+    const of = (tier: string) => answer.entries.filter((entry) => (entry.tier ?? "core") === tier);
+    const notebook = { ...answer, entries: of("core"), episodic: of("episodic") };
     const key = keyOf(notebook);
     const draft = view.drafts[key];
     if (draft)
@@ -441,39 +460,43 @@ export function createNotebooks(): {
     view.busy = null;
     paint(false);
   };
-  const saveSettings = async () => {
+  const saveSettings = async (removes = false) => {
     const { editing } = view;
     if (view.busy || !editing) return;
     view.busy = "Saving…";
     view.notice = null;
     paint();
     const { id, key, fields } = editing;
-    const notebook = await request("set", `${pathOf(key)}/edits`, {
-      operations: [
-        {
+    const operation: Operation = removes
+      ? { action: "remove", id }
+      : {
           action: "set",
           id,
+          tier: fields.tier ?? "core",
           triggers: listed(fields.triggers ?? ""),
           scope_globs: listed(fields.scopeGlobs ?? ""),
-        },
-      ],
-    });
+        };
+    const notebook = await request("set", `${pathOf(key)}/edits`, { operations: [operation] });
     if (notebook) {
       receive(notebook as Notebook);
       view.editing = null;
-      view.notice = "Saved";
+      view.notice = removes ? "Note removed" : "Saved";
     }
     view.busy = null;
     paint();
   };
   const editSettings = (key: string, id: string) => {
-    const entry = view.notebooks[key]?.entries.find((candidate) => candidate.id === id);
+    const book = view.notebooks[key];
+    const entry = [...(book?.entries ?? []), ...(book?.episodic ?? [])].find(
+      (candidate) => candidate.id === id,
+    );
     if (!entry) return;
     view.errors = without(view.errors, "set");
     view.editing = {
       key,
       id,
       fields: {
+        tier: entry.tier ?? "core",
         triggers: (entry.triggers ?? []).join(", "),
         scopeGlobs: (entry.scopeGlobs ?? []).join(", "),
       },
@@ -511,6 +534,7 @@ export function createNotebooks(): {
     } else if (data.notebookEdit && data.notebookKey)
       editSettings(data.notebookKey, data.notebookEdit);
     else if (data.notebookSet !== undefined) void saveSettings();
+    else if (data.notebookDrop !== undefined) void saveSettings(true);
     else if (data.notebookUnset !== undefined) {
       view.editing = null;
       paint();
@@ -519,6 +543,8 @@ export function createNotebooks(): {
   };
   const change = (event: Event) => {
     const field = event.target as HTMLSelectElement;
+    const setting = field.dataset.notebookField;
+    if (setting && view.editing) view.editing.fields[setting] = field.value;
     if (!field.matches("[data-notebook-select]")) return;
     const key = field.value;
     view.selected[view.tab] = key;

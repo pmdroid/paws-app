@@ -7,6 +7,7 @@ import type {
   notebookEntry,
   notebookMark,
   NotebookMeta,
+  NotebookTier,
   notebookUse,
 } from "./schema-pg";
 import { ulid } from "../core";
@@ -19,7 +20,7 @@ export type NotebookScope = {
   readonly id: string;
 };
 
-export type { NotebookMeta };
+export type { NotebookMeta, NotebookTier };
 
 export type NotebookEntryRow = Omit<typeof notebookEntry.$inferSelect, "search">;
 
@@ -233,7 +234,7 @@ export function* workspaceNotebooksSteps(
     q.orm
       .select({ kind: entry.scopeKind, id: entry.scopeId, body: entry.body })
       .from(entry)
-      .where(eq(entry.workspaceId, workspaceId)),
+      .where(and(eq(entry.workspaceId, workspaceId), eq(entry.tier, "core"))),
   );
   const sizes = new Map<string, number>();
   for (const row of bodies) {

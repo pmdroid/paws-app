@@ -13,6 +13,7 @@ import {
   type NotebookMatchRow,
   type NotebookMeta,
   type NotebookScope,
+  type NotebookTier,
   type NotebookWrite,
   type Q,
   type Steps,
@@ -25,6 +26,13 @@ export const NOTEBOOK_LIMITS = {
   channel: 4_000,
   user: 4_000,
   entry: 1_000,
+} as const;
+
+export const NOTEBOOK_EPISODIC_LIMITS = {
+  repository: 480_000,
+  project: 120_000,
+  channel: 0,
+  user: 0,
 } as const;
 
 export const NOTEBOOK_BRIEF_BUDGETS = {
@@ -42,6 +50,7 @@ export const NOTEBOOK_SCOPE_LIMITS = {
 } as const;
 
 export type NotebookSettings = {
+  readonly tier?: NotebookTier;
   readonly triggers?: readonly string[];
   readonly scope_globs?: readonly string[];
 };
@@ -59,13 +68,15 @@ export type NotebookOperation =
       readonly content?: string;
     } & NotebookSettings)
   | ({ readonly action: "set"; readonly id: string } & NotebookSettings)
-  | { readonly action: "remove"; readonly old_text: string };
+  | { readonly action: "remove"; readonly old_text: string; readonly id?: string };
 
 export type Notebook = {
   revision: number;
   entries: NotebookEntryRow[];
   size: number;
   limit: number;
+  episodicSize: number;
+  episodicLimit: number;
 };
 
 export type NotebookApplied = {
@@ -80,13 +91,17 @@ export type NotebookActor = {
   readonly now: number;
 };
 
-type CapacitySnapshot = Notebook & { changeCounts: ReadonlyMap<string, number> };
+type CapacitySnapshot = Notebook & {
+  changeCounts: ReadonlyMap<string, number>;
+  full: NotebookTier;
+};
 
 type Refused = Notebook & {
   ok: false;
   reason: string;
   operation: number | null;
   changeCounts?: ReadonlyMap<string, number>;
+  full?: NotebookTier;
 };
 
 export type NotebookEditResult =
@@ -110,6 +125,7 @@ const PENDING = "pending:";
 type Draft = { id: string; body: string; meta: NotebookMeta };
 
 const metaOf = (value: Partial<NotebookMeta> | null): NotebookMeta => ({
+  tier: value?.tier ?? "core",
   triggers: value?.triggers ?? [],
   scopeGlobs: value?.scopeGlobs ?? [],
 });
@@ -155,6 +171,7 @@ function globsOf(values: readonly string[]): string[] {
 
 function changedMeta(meta: NotebookMeta, settings: NotebookSettings): NotebookMeta {
   return {
+    tier: settings.tier ?? meta.tier,
     triggers: settings.triggers ? triggersOf(settings.triggers) : meta.triggers,
     scopeGlobs: settings.scope_globs ? globsOf(settings.scope_globs) : meta.scopeGlobs,
   };
@@ -204,7 +221,8 @@ function nextBody(
   if (operation.action === "set") return before;
   if (operation.action === "patch") return cleaned(operation.content);
   if (operation.content !== undefined) return edited(before, operation.old_text, operation.content);
-  if (operation.triggers === undefined && operation.scope_globs === undefined)
+  const { tier, triggers, scope_globs: globs } = operation;
+  if (tier === undefined && triggers === undefined && globs === undefined)
     throw new Error("content is required; use an empty string to delete the passage");
   return before;
 }
@@ -219,16 +237,39 @@ function duplicateOf<T extends { body: string }>(entries: readonly T[], body: st
   return entries.find((entry) => collapsed(entry.body) === collapsed(body));
 }
 
-function limitReason(scope: NotebookScope, entries: readonly { body: string }[]): string | null {
-  const size = sizeOf(entries);
+type Sized = { readonly body: string; readonly tier: NotebookTier };
+
+const inTier = <T extends { readonly tier: NotebookTier }>(
+  entries: readonly T[],
+  tier: NotebookTier,
+) => entries.filter((entry) => entry.tier === tier);
+
+function overLimit(
+  scope: NotebookScope,
+  entries: readonly Sized[],
+): { reason: string; tier: NotebookTier } | null {
+  const size = sizeOf(inTier(entries, "core"));
   const limit = NOTEBOOK_LIMITS[scope.kind];
-  return size > limit
-    ? `the notebook would hold ${size} characters, over its ${limit} limit`
-    : null;
+  if (size > limit)
+    return {
+      reason: `the notebook would hold ${size} characters, over its ${limit} limit`,
+      tier: "core",
+    };
+  const episodic = inTier(entries, "episodic");
+  const episodicLimit = NOTEBOOK_EPISODIC_LIMITS[scope.kind];
+  if (episodic.length > 0 && episodicLimit === 0)
+    return { reason: "this notebook has no episodic notes", tier: "episodic" };
+  const episodicSize = sizeOf(episodic);
+  if (episodicSize > episodicLimit)
+    return {
+      reason: `the episodic notes would hold ${episodicSize} characters, over their ${episodicLimit} limit`,
+      tier: "episodic",
+    };
+  return null;
 }
 
-function checkLimit(scope: NotebookScope, entries: readonly { body: string }[]): void {
-  const reason = limitReason(scope, entries);
+function checkLimit(scope: NotebookScope, entries: readonly Sized[]): void {
+  const reason = overLimit(scope, entries)?.reason;
   if (reason) throw new Refusal(`${reason}; remove or shorten entries in the same call`);
 }
 
@@ -251,9 +292,9 @@ function plan(current: readonly Draft[], operations: readonly NotebookOperation[
         continue;
       }
       const entry =
-        operation.action === "set"
+        "id" in operation && operation.id !== undefined
           ? identified(entries, operation.id)
-          : matching(entries, operation.old_text);
+          : matching(entries, "old_text" in operation ? operation.old_text : "");
       const before = { before: entry.body, beforeMeta: entry.meta };
       applied.push({ action: operation.action, entryId: entry.id, duplicate: false });
       if (operation.action === "remove") {
@@ -277,7 +318,14 @@ function plan(current: readonly Draft[], operations: readonly NotebookOperation[
 
 function* stateSteps(q: Q, scope: NotebookScope): Steps<Notebook> {
   const { revision, entries } = yield* notebookStateSteps(q, scope);
-  return { revision, entries, size: sizeOf(entries), limit: NOTEBOOK_LIMITS[scope.kind] };
+  return {
+    revision,
+    entries,
+    size: sizeOf(inTier(entries, "core")),
+    limit: NOTEBOOK_LIMITS[scope.kind],
+    episodicSize: sizeOf(inTier(entries, "episodic")),
+    episodicLimit: NOTEBOOK_EPISODIC_LIMITS[scope.kind],
+  };
 }
 
 async function refusing<T>(
@@ -322,14 +370,19 @@ export function editNotebook(
       current.entries.map((entry) => ({ id: entry.id, body: entry.body, meta: metaOf(entry) })),
       operations,
     );
-    const reason = limitReason(scope, entries);
-    if (reason) {
+    const over = overLimit(
+      scope,
+      entries.map(({ body, meta }) => ({ body, tier: meta.tier })),
+    );
+    if (over) {
+      const { reason } = over;
       if (!options?.capacityDetails)
         throw new Refusal(`${reason}; remove or shorten entries in the same call`);
       const changeCounts = yield* notebookChangeCountsSteps(q, scope);
       throw new Refusal(`${reason}; remove entries in the same call`, null, {
         ...current,
         changeCounts,
+        full: over.tier,
       });
     }
     const changes =
@@ -354,8 +407,9 @@ function undoWrite(
     const body = change.before!;
     if (entry) throw new Refusal("the entry is already in the notebook");
     if (duplicateOf(entries, body)) throw new Refusal("the same text is in the notebook again");
-    checkLimit(scope, [...entries, { body }]);
-    return { action: "add", entryId: change.entryId, body, meta: metaOf(change.beforeMeta) };
+    const meta = metaOf(change.beforeMeta);
+    checkLimit(scope, [...entries, { body, tier: meta.tier }]);
+    return { action: "add", entryId: change.entryId, body, meta };
   }
   if (!entry) throw new Refusal("the entry is no longer in the notebook");
   const beforeMeta = metaOf(entry);
@@ -367,11 +421,11 @@ function undoWrite(
   const body = change.before;
   const current = { entryId: entry.id, before: entry.body, beforeMeta };
   if (body === null) return { action: "remove", ...current };
+  const meta = change.beforeMeta === null ? beforeMeta : metaOf(change.beforeMeta);
   checkLimit(
     scope,
-    entries.map((other) => (other === entry ? { body } : other)),
+    entries.map((other) => (other === entry ? { body, tier: meta.tier } : other)),
   );
-  const meta = change.beforeMeta === null ? beforeMeta : metaOf(change.beforeMeta);
   return { action: "patch", ...current, body, meta };
 }
 
@@ -481,11 +535,20 @@ const markScore = (marks: NotebookMarkCounts, id: string) => {
 
 const markWeight = (score: number) => (score < 0 ? 1 / (1 - score) : 1 + Math.log2(1 + score) / 2);
 
-export function rankNotebookMatches<T extends BriefEntry & { readonly relevance: number }>(
+const EPISODIC_HALF_LIFE_MS = 30 * 86_400_000;
+
+type RankedEntry = BriefEntry & { readonly relevance: number; readonly tier: NotebookTier };
+
+const freshness = ({ tier, updatedAt }: RankedEntry, now: number) =>
+  tier === "core" ? 1 : 2 ** (-Math.max(0, now - updatedAt) / EPISODIC_HALF_LIFE_MS);
+
+export function rankNotebookMatches<T extends RankedEntry>(
   matches: readonly T[],
   marks: NotebookMarkCounts,
+  now: number,
 ): T[] {
-  const rank = (entry: T) => entry.relevance * markWeight(markScore(marks, entry.id));
+  const rank = (entry: T) =>
+    entry.relevance * markWeight(markScore(marks, entry.id)) * freshness(entry, now);
   return matches.toSorted((a, b) => rank(b) - rank(a) || newestFirst(a, b));
 }
 
@@ -493,6 +556,7 @@ export async function searchNotebook(
   db: Db,
   scope: NotebookScope,
   query: string,
+  now: number,
 ): Promise<NotebookSearch> {
   const words = notebookSearchWords(query);
   const { matches, marks } = await db.run(function* (q) {
@@ -503,7 +567,11 @@ export async function searchNotebook(
   });
   const whole = matches.filter((entry) => entry.everyWord);
   const everyWord = whole.length > 0;
-  return { entries: rankNotebookMatches(everyWord ? whole : matches, marks), everyWord, marks };
+  return {
+    entries: rankNotebookMatches(everyWord ? whole : matches, marks, now),
+    everyWord,
+    marks,
+  };
 }
 
 type BriefEntry = { readonly id: string; readonly body: string; readonly updatedAt: number };
@@ -519,14 +587,14 @@ const newestFirst = (a: BriefEntry, b: BriefEntry) =>
 
 export type NotebookIssue = { readonly text: string; readonly paths: readonly string[] };
 
+type NotebookScopeMatch = (entry: Pick<NotebookMeta, "triggers" | "scopeGlobs">) => boolean;
+
 const PATH_IN_TEXT = /[\w@.-]+(?:\/[\w@.*-]+)*\/?/g;
 
 const plainPath = (path: string) => path.replace(/^(?:\.\/)+/, "").replace(/[./]+$/, "");
 
 /* Why: A named folder matches a glob over its files, so src/merge matches src/merge/**. */
-export function notebookScopeMatcher(
-  issue: NotebookIssue,
-): (entry: Pick<NotebookMeta, "triggers" | "scopeGlobs">) => boolean {
+export function notebookScopeMatcher(issue: NotebookIssue): NotebookScopeMatch {
   const words = ` ${textWords(issue.text).join(" ")} `;
   const written = (issue.text.match(PATH_IN_TEXT) ?? []).filter((part) => /\/|\.\w+$/.test(part));
   const named = [...written, ...issue.paths].map(plainPath);
@@ -550,7 +618,7 @@ export function notebookBriefEntries<T extends BriefEntry & Partial<NotebookMeta
   entries: readonly T[],
   marks: NotebookMarkCounts,
   budget: number,
-  matches: (entry: NotebookMeta) => boolean = () => false,
+  matches: NotebookScopeMatch = () => false,
 ): NotebookBriefSelection<T> {
   if (sizeOf(entries) <= budget) return { shown: [...entries], omitted: 0, omittedChars: 0 };
   const taken = new Set<T>();

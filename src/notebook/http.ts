@@ -26,6 +26,7 @@ const NO_STORE = { "cache-control": "no-store, private", vary: "cookie" };
 const NOT_FOUND = { error: "This notebook is not available." };
 
 const SETTINGS = {
+  tier: z.enum(["core", "episodic"]).optional(),
   triggers: z.array(z.string()).max(50).optional(),
   scope_globs: z.array(z.string()).max(50).optional(),
 };
@@ -35,7 +36,11 @@ const EDIT = z.object({
       z.object({ action: z.literal("add"), content: z.string(), ...SETTINGS }),
       z.object({ action: z.literal("set"), id: z.string().min(1).max(64), ...SETTINGS }),
       z.object({ action: z.literal("patch"), old_text: z.string(), content: z.string() }),
-      z.object({ action: z.literal("remove"), old_text: z.string() }),
+      z.object({
+        action: z.literal("remove"),
+        old_text: z.string().default(""),
+        id: z.string().min(1).max(64).optional(),
+      }),
     ]),
   ),
 });
@@ -138,8 +143,10 @@ async function view(db: Db, scope: NotebookScope) {
     revision: notebook.revision,
     size: notebook.size,
     limit: notebook.limit,
-    entries: notebook.entries.map(({ id, body, updatedAt, triggers, scopeGlobs }) => ({
-      ...{ id, body, updatedAt, triggers, scopeGlobs },
+    episodicSize: notebook.episodicSize,
+    episodicLimit: notebook.episodicLimit,
+    entries: notebook.entries.map(({ id, body, updatedAt, tier, triggers, scopeGlobs }) => ({
+      ...{ id, body, updatedAt, tier, triggers, scopeGlobs },
     })),
     changes: changes.map((change) => {
       const { id, entryId, action, before, after, itemId, actorId, at } = change;

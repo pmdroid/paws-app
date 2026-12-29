@@ -181,6 +181,9 @@
   background: var(--g0);
   color: var(--g9);
 }
+.wp-note-fields select {
+  appearance: auto;
+}
 .wp-empty {
   padding: 30px 0;
   color: var(--g7);
