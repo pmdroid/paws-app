@@ -8,6 +8,16 @@ const source = z.object({
   problem: z.string().nullable(),
 });
 export const sourceContracts = {
+  identities: route({
+    method: "GET",
+    path: "/api/settings/issue-sources/identities",
+    summary: "List the current member’s issue source links",
+    responses: {
+      200: z.object({
+        sources: z.array(z.object({ source: z.string(), label: z.string(), linked: z.boolean() })),
+      }),
+    },
+  }),
   list: route({
     method: "GET",
     path: "/api/settings/issue-sources",

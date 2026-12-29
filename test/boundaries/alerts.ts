@@ -1,1 +1,9 @@
-export default ["core", "db", "metrics", "plugins", "runner-protocol", "telemetry"];
+export default [
+  "core",
+  "db",
+  "metrics",
+  "http-contract",
+  "plugins",
+  "runner-protocol",
+  "telemetry",
+];

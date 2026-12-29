@@ -2,7 +2,12 @@ import { networkFor } from "../network";
 import { manageHelpers } from "../helper-models";
 import { repositoryIdOf } from "../core";
 import type { IssueIntake } from "../issue-intake";
-import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
+import {
+  handleIssueSourceRequest,
+  ISSUE_SOURCES_PATH,
+  sourceContracts,
+  type IssueSources,
+} from "../issue-sources";
 import type { AgentWithSignIns } from "../plugins";
 import { handleInstalledAgentsRequest } from "./installed-agents";
 import { sameToken } from "../settings";
@@ -54,7 +59,8 @@ import { recordDuration } from "../metrics";
 import { observeRequest, type RequestMetrics } from "./request-metrics";
 import type { createRepositoryChecksHandler } from "../repository-checks";
 import { COST_BUDGET_PATH, handleCostBudgetRequest, type createCostsHandler } from "../costs";
-import { ALERTS_PATH, readAlerts, type DeployLagCheck } from "../alerts";
+import { runnerContracts } from "../runner-control";
+import { ALERTS_PATH, alertsContract, readAlerts, type DeployLagCheck } from "../alerts";
 import { ALERT_DESTINATIONS_PATH, handleAlertDestinationsRequest } from "../alert-destinations";
 import type { PublicTls } from "../deployment";
 import { DEFAULT_HOST, DEFAULT_PORT, loadRuntime, pawsPaths } from "../config";
@@ -826,10 +832,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         await store.run((q) => auditWorkspaceAccessSteps(q, denied));
         return Response.json({ error: "Workspace access denied." }, { status: 403 });
       }
-      if (path === "/api/settings/issue-sources/identities" && request.method === "GET") {
+      if (path === sourceContracts.identities.path && request.method === "GET") {
         const { workspaceId, userId } = access.principal;
         const sources = (await secrets.issueSources?.identities(workspaceId, userId)) ?? [];
-        return Response.json({ sources }, { headers: { "Cache-Control": "no-store" } });
+        return send(sourceContracts.identities, 200, { sources });
       }
       const privileged =
         (path.startsWith("/api/settings/") &&
@@ -1156,8 +1162,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       sessionIds,
     }))!;
   }
-  if (path === "/api/runners" && request.method === "GET" && !secrets.runnerControl)
-    return Response.json({
+  if (path === runnerContracts.list.path && request.method === "GET" && !secrets.runnerControl)
+    return send(runnerContracts.list, 200, {
       runners: [],
       setupRequired: true,
       workspaceReady: workspace !== undefined,
@@ -1288,19 +1294,20 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     return secrets.repositoryChecks(request, principal);
   if (path === "/api/costs" && secrets.costs) return secrets.costs(request, principal);
   if (path === ALERTS_PATH && secrets.store) {
-    if (request.method !== "GET")
-      return Response.json({ error: "Method not allowed" }, { status: 405 });
+    if (request.method !== "GET") return send(alertsContract, 405, { error: "Method not allowed" });
     if (principal !== undefined && !isWorkspaceAdmin(principal.role))
-      return Response.json({ error: "Workspace admin required." }, { status: 403 });
-    return Response.json([
-      ...(await readAlerts(
+      return send(alertsContract, 403, { error: "Workspace admin required." });
+    return send(
+      alertsContract,
+      200,
+      await readAlerts(
         secrets.store,
         Date.now(),
         secrets.deployLag,
         principal?.workspaceId,
         secrets.codeHost?.plugin,
-      )),
-    ]);
+      ),
+    );
   }
   if (path === "/api/settings/doctor" && secrets.doctor) {
     if (request.method !== "GET")
