@@ -42,9 +42,9 @@ import {
 import { pluginIdOf, type PluginValues } from "../plugin-settings";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
-import { readBody, send, type RouteContract } from "../http-contract";
+import { readBody, send, ContractResponseError, type RouteContract } from "../http-contract";
 import { pluginContracts as routes, save, bind, check } from "./http-contracts";
-import { json, localRequest, sameToken } from "./handler";
+import { localRequest, sameToken } from "./handler";
 import { pluginHealth, pluginList, type InstalledPackages, type PluginCheck } from "./plugin-list";
 import {
   PLUGIN_ACTIONS_PATH,
@@ -129,7 +129,7 @@ export function bindingName(workspace: string | null, id: string, slot: string, 
 export async function handlePluginSettings(request: Request, options: RequestOptions) {
   const { store, home, principal, plugins } = options;
   const { pathname } = new URL(request.url);
-  const op: RouteContract & { request: z.ZodType } =
+  const mutation: RouteContract & { request: z.ZodType } =
     pathname === PLUGIN_ACTIONS_PATH
       ? routes.actions
       : pathname === PLUGIN_VALUES_PATH
@@ -139,8 +139,9 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
           : request.method === "POST"
             ? routes.bind
             : routes.remove;
-  const failure = (status: number, error: string) =>
-    request.method === "GET" ? json({ error }, status) : send(op, status, { error });
+  const op =
+    request.method === "GET" && pathname === PLUGINS_SETTINGS_PATH ? routes.list : mutation;
+  const failure = (status: number, error: string) => send(op, status, { error });
   const unavailable = () => failure(404, "Plugins unavailable.");
   if (!plugins) return unavailable();
   const { workspaceId, userId } = principal;
@@ -291,16 +292,18 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
               member: (await readPluginParts(parts, id)).member,
             })),
         );
-        return json({ entries: own.filter((entry) => entry.member) });
+        return send(routes.list, 200, { entries: own.filter((entry) => entry.member) });
       }
       if (query.has("health")) {
         const checks = await options.doctor?.({ workspaceId, fresh: false });
-        return json({ health: pluginHealth(checks ?? []) });
+        return send(routes.list, 200, { health: pluginHealth(checks ?? []) });
       }
       const logOf = query.get("log");
       if (logOf) {
         const plugin = { id: logOf, package: list.packageOf(logOf) };
-        return json({ log: await store.run((q) => listPluginAuditSteps(q, workspaceId, plugin)) });
+        return send(routes.list, 200, {
+          log: await store.run((q) => listPluginAuditSteps(q, workspaceId, plugin)),
+        });
       }
       const repository = query.get("repository");
       if (repository && plugins.inspectRepository) {
@@ -310,7 +313,9 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
           )
         )
           return denied();
-        return json({ access: await plugins.inspectRepository(workspaceId, repository) });
+        return send(routes.list, 200, {
+          access: await plugins.inspectRepository(workspaceId, repository),
+        });
       }
       const saved = await settings.current();
       // Why: One plugin whose saved settings no longer fit must not take the other plugins' pages down, nor its own, where an admin repairs it.
@@ -399,9 +404,9 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       const repositories = plugins.inspectRepository
         ? await store.run((q) => memberRepositoriesSteps(q, workspaceId, userId))
         : undefined;
-      return json({ entries, repositories, switches });
+      return send(routes.list, 200, { entries, repositories, switches });
     }
-    const body = await readBody(op, request, 128 * 1024).catch(() => null);
+    const body = await readBody(mutation, request, 128 * 1024).catch(() => null);
     if (request.method === "PUT") {
       const toggle = PluginSwitch.safeParse(body);
       if (toggle.success) {
@@ -504,6 +509,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     await audit((secret ? "Saved" : "Removed") + " credential for " + id + " " + slot);
     return send(op, 200, { saved: true });
   } catch (error) {
+    if (error instanceof ContractResponseError) throw error;
     if (error instanceof PluginConfigError)
       return error.message.includes("revision conflict") ? stale() : failure(400, error.message);
     return failure(503, "Plugin settings unavailable. Reload and try again.");

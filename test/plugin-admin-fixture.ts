@@ -5,7 +5,10 @@ import type { PluginAdministration } from "../src/settings";
 import { startDashboardFixture } from "./dashboard-fixture";
 import { fakeVmProvider } from "./fake-vm-provider";
 
-export async function pluginFixture(packages?: PluginAdministration["packages"]) {
+export async function pluginFixture(
+  packages?: PluginAdministration["packages"],
+  inspectRepository?: PluginAdministration["inspectRepository"],
+) {
   const fake = fakeVmProvider();
   const definition = definePlugin({
     ...fake.plugin.definition,
@@ -35,6 +38,7 @@ export async function pluginFixture(packages?: PluginAdministration["packages"])
     plugins: (db) => ({
       installations,
       packages,
+      inspectRepository,
       forWorkspace: (id, stopped = []) =>
         pluginSettings(db, async () => id, { installations: [...installations, ...stopped] }),
       checks: new Map([
