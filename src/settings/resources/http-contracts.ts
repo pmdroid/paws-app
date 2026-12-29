@@ -1,3 +1,5 @@
+import { WORK_ITEM_STATES } from "../../core";
+import { STARTUP_PHASES } from "../../metrics";
 import { z } from "zod";
 import { parseTimeLimitSettings, parseItemLimitSettings } from "../../config";
 import { errorBody, route, type RouteContract } from "../../http-contract";
@@ -116,6 +118,102 @@ const plugin = z.object({
   status: z.object({ set: flag, off: flag, check: providerCheck }),
 });
 const providers = z.object({ plugins: plugin.array(), network: network.optional() });
+
+const point = z.object({
+  at: n,
+  count: n,
+  sum: n,
+  max: n,
+  gauge: count,
+  p50: count,
+  p95: count,
+  p99: count,
+  atMostMs: z.record(text, n).nullable(),
+});
+const interval = z.object({ from: n, to: n });
+const metrics = interval.extend({
+  step: z.enum(["minute", "hour"]),
+  series: z.array(z.object({ name: text, labels: z.record(text, text), points: point.array() })),
+  slowestDatabaseCalls: z.array(z.object({ site: text, calls: n, totalMs: n, p95Ms: count })),
+});
+const stages = z.enum(["queued", "running", "verifying", "awaitingInput", "mergeQueue"]);
+const waits = z.enum(["review", "githubQueue", "unclassified"]);
+const total = z.object({
+  stagesMs: z.record(stages, n),
+  waitingForPersonMs: n,
+  mergeWaitMs: z.record(waits, n),
+  turns: n,
+  closeoutRounds: n,
+});
+const item = total.extend({
+  itemId: text,
+  identifier: nullable,
+  title: nullable,
+  state: z.enum(WORK_ITEM_STATES),
+  repository: nullable,
+  waitingForPerson: z.array(z.object({ questionId: text, reason: nullable, ms: n })),
+});
+const checkTime = z.object({ checkId: text, medianMs: n });
+const checks = checkTime.extend({ runs: n, failures: n, timeouts: n, p95Ms: n, waitedP95Ms: n });
+const repository = z.object({
+  repository: text,
+  issues: n,
+  merged: n,
+  medianTotalMs: count,
+  medianStagesMs: z.record(stages, count),
+  medianMergeWaitMs: z.record(waits, count),
+  medianWaitingForPersonMs: count,
+  avgCloseoutRounds: count,
+  avgTurns: count,
+  checkRuns: n,
+  checkFailures: n,
+  checkTimeouts: n,
+  slowestCheck: checkTime.nullable(),
+});
+const quantiles = z.object({ count: n, p50Ms: count, p95Ms: count });
+const latency = quantiles.extend({
+  overheadP50Ms: count,
+  checkP50Ms: count,
+  open: z.array(z.object({ itemId: text, eventId: n, turnEndedAt: n, ageMs: n, executing: flag })),
+});
+const timing = quantiles.extend({ missing: n });
+const startupRoute = z.object({
+  route: text,
+  starts: n,
+  started: n,
+  totalMs: timing,
+  acknowledgementMs: timing,
+  phasesMs: z.record(z.enum(STARTUP_PHASES), timing),
+  cancelled: n,
+  timedOut: n,
+  failed: n,
+  waiting: n,
+  failedInstalls: n,
+  vmRetries: n,
+  dispatchRetries: n,
+});
+const report = interval.extend({
+  items: item.array(),
+  total,
+  checks: checks.array(),
+  repositories: repository.array(),
+  closeoutLatency: latency.optional(),
+  startup: z.object({ routes: startupRoute.array() }).optional(),
+});
+export const metricContracts = {
+  metrics: route({
+    method: "GET",
+    path: "/api/metrics",
+    summary: "Read metric series and slow database calls",
+    responses: { 200: metrics, ...load, 400: errorBody },
+  }),
+  stages: route({
+    method: "GET",
+    path: "/api/metrics/stages",
+    summary: "Read work item timings, checks and startup performance",
+    responses: { 200: report, ...load, 400: errorBody },
+  }),
+};
 export const resourceContracts = {
   storage: route({
     method: "GET",
@@ -223,4 +321,7 @@ export const resourceContracts = {
     responses: { 200: providers, ...write },
   }),
 };
-export const HTTP_CONTRACTS: readonly RouteContract[] = Object.values(resourceContracts);
+export const HTTP_CONTRACTS: readonly RouteContract[] = [
+  ...Object.values(resourceContracts),
+  ...Object.values(metricContracts),
+];
