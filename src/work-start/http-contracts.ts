@@ -91,6 +91,80 @@ const refused = errorBody.extend({
     .optional(),
 });
 const failures = { 400: errorBody, 401: errorBody, 403: errorBody, 404: errorBody, 409: errorBody };
+const schedule = z.object({
+  id: text,
+  workspaceId: text,
+  userId: text,
+  sourceItemId: text,
+  itemId: text,
+  title: text,
+  brief: text,
+  acceptanceCriteria: nullable,
+  repository: nullable,
+  frequency: z.enum(["daily", "weekly"]),
+  localTime: text,
+  timeZone: text,
+  weekday: z.number(),
+  state: z.enum(["active", "paused", "ended"]),
+  nextOccurrence: z.number().nullable(),
+  failureReason: nullable,
+});
+const createSchedule = z.object({
+  itemId: text,
+  version: z.number(),
+  frequency: text,
+  localTime: text,
+  timeZone: text,
+});
+const template = z.object({
+  id: text,
+  name: text,
+  title: text,
+  brief: text,
+  acceptanceCriteria: nullable,
+  repository: nullable,
+});
+const nameError = "Add a template name under 200 characters.";
+const titleError = "Add a title under 200 characters.";
+const briefError = "Describe the work under 16,384 characters.";
+const criteria = z
+  .string({ error: "The acceptance criteria must be text." })
+  .trim()
+  .max(16_384, "Keep the acceptance criteria under 16,384 characters.")
+  .nullish();
+const templateInput = z
+  .object(
+    {
+      name: z.string({ error: nameError }).trim().min(1, nameError).max(200, nameError),
+      title: z.string({ error: titleError }).trim().min(1, titleError).max(200, titleError),
+      brief: z.string({ error: briefError }).trim().min(1, briefError).max(16_384, briefError),
+      acceptanceCriteria: criteria,
+      criteria: z.unknown().optional(),
+      repository: z.unknown().optional(),
+    },
+    { error: "Send the template as JSON." },
+  )
+  .transform(({ criteria: alias, ...fields }) => ({
+    ...fields,
+    acceptanceCriteria: fields.acceptanceCriteria ?? alias ?? null,
+  }))
+  .pipe(
+    z.object({
+      name: text,
+      title: text,
+      brief: text,
+      acceptanceCriteria: criteria.nonoptional(),
+      repository: z.string({ error: "The repository must be text." }).trim().nullish(),
+    }),
+  )
+  .transform((fields) => ({
+    ...fields,
+    acceptanceCriteria: fields.acceptanceCriteria || null,
+    repository: fields.repository || null,
+  }));
+const archive = z.object({ itemId: text, version: z.number(), archived: z.boolean() });
+const access = { 401: errorBody, 403: errorBody };
+const templateErrors = { 400: errorBody, ...access, 404: errorBody };
 export const workContracts = {
   form: route({
     method: "GET",
@@ -138,6 +212,66 @@ export const workContracts = {
       403: refused,
       404: refused,
       409: refused,
+    },
+  }),
+  schedules: route({
+    method: "GET",
+    path: "/api/work/schedules",
+    summary: "List your work schedules",
+    responses: { 200: z.object({ schedules: schedule.array() }), ...access },
+  }),
+  createSchedule: route({
+    method: "POST",
+    path: "/api/work/schedules",
+    summary: "Schedule recurring proposals",
+    request: createSchedule,
+    responses: { 201: schedule, ...failures },
+  }),
+  updateSchedule: route({
+    method: "PATCH",
+    path: "/api/work/schedules/:id",
+    summary: "Pause, resume or end a schedule",
+    request: z.object({ action: z.enum(["pause", "resume", "end"]) }),
+    responses: { 200: schedule, ...failures },
+  }),
+  templates: route({
+    method: "GET",
+    path: "/api/work/templates",
+    summary: "List your work templates",
+    responses: { 200: z.object({ templates: template.array() }), ...access },
+  }),
+  createTemplate: route({
+    method: "POST",
+    path: "/api/work/templates",
+    summary: "Save a work template",
+    request: templateInput,
+    responses: { 201: template, ...templateErrors },
+  }),
+  updateTemplate: route({
+    method: "PUT",
+    path: "/api/work/templates/:id",
+    summary: "Update a work template",
+    request: templateInput,
+    responses: { 200: template, ...templateErrors },
+  }),
+  removeTemplate: route({
+    method: "DELETE",
+    path: "/api/work/templates/:id",
+    summary: "Remove a work template",
+    responses: { 200: z.object({ ok: z.literal(true) }), ...access, 404: errorBody },
+  }),
+  archive: route({
+    method: "PUT",
+    path: "/api/work/archive",
+    summary: "Archive or restore work",
+    request: archive.extend({
+      itemId: text.trim().min(1),
+      version: z.number().nonnegative().refine(Number.isInteger),
+    }),
+    responses: {
+      200: archive,
+      ...failures,
+      409: errorBody.extend({ stale: z.literal(true).optional() }),
     },
   }),
 };
