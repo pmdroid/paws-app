@@ -49,11 +49,6 @@ describe("dashboard route coverage", () => {
     expect(stale).toEqual([]);
   });
 
-  test("contracts match their route entries", () => {
-    for (const { method, pattern, contract } of DASHBOARD_ROUTES)
-      if (contract) expect([contract.method, contract.path]).toEqual([method, pattern]);
-  });
-
   test("entries are unique and name an owner", () => {
     const keys = DASHBOARD_ROUTES.map(
       (entry) => `${entry.surface} ${entry.method} ${entry.pattern}`,

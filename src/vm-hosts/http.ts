@@ -1,5 +1,5 @@
-import { z } from "zod";
-import { ContractBodyError, errorBody, readBody, route, send } from "../http-contract";
+import { vmHostContracts, settingsError } from "./http-contracts";
+import { ContractBodyError, readBody, send } from "../http-contract";
 import {
   auditWorkspaceAccessSteps,
   deleteVmHostSteps,
@@ -26,15 +26,6 @@ export const VM_HOST_DEFAULTS: VmHostSettings = {
   slotCap: null,
 };
 
-const RANGES: Record<keyof VmHostSettings, [number, number]> = {
-  vmVcpus: [1, 32],
-  vmMemoryGb: [1, 128],
-  vmDiskGb: [10, 500],
-  reserveVcpus: [0, 64],
-  reserveMemoryGb: [0, 256],
-  slotCap: [1, 64],
-};
-
 export type VmHostView = {
   runnerId: string;
   vmHost: boolean;
@@ -48,66 +39,10 @@ export function isVmHostPath(path: string): boolean {
   return VM_HOST_ROUTE.test(path);
 }
 
-function setting(key: keyof VmHostSettings) {
-  const [min, max] = RANGES[key];
-  return z.int().min(min).max(max);
-}
-
-const settingsSchema = z.object({
-  vmVcpus: setting("vmVcpus"),
-  vmMemoryGb: setting("vmMemoryGb"),
-  vmDiskGb: setting("vmDiskGb"),
-  reserveVcpus: setting("reserveVcpus"),
-  reserveMemoryGb: setting("reserveMemoryGb"),
-  slotCap: setting("slotCap").nullable(),
-});
-const hostSettings = settingsSchema
-  .partial()
-  .strict()
-  .transform((input) => ({ ...VM_HOST_DEFAULTS, ...input }));
-const host = z.object({
-  runnerId: z.string(),
-  vmHost: z.boolean(),
-  settings: settingsSchema,
-  cpuCount: z.number().nullable(),
-  memoryTotalBytes: z.number().nullable(),
-  slots: z.object({
-    slots: z.number(),
-    reason: z.enum(["cpu", "memory", "disk", "cap", "unknown"]),
-  }),
-});
-const path = "/api/runners/:id/vm-host";
-const responses = { 200: host, 403: errorBody, 404: errorBody };
-export const vmHostContracts = {
-  GET: route({ method: "GET", path, summary: "Read VM host settings and capacity", responses }),
-  PUT: route({
-    method: "PUT",
-    path,
-    summary: "Set up or resize a VM host",
-    request: hostSettings,
-    responses: { ...responses, 400: errorBody, 409: errorBody },
-  }),
-  DELETE: route({
-    method: "DELETE",
-    path,
-    summary: "Stop hosting issue VMs",
-    responses: { ...responses, 409: errorBody },
-  }),
-};
-
-function settingsError(issues: z.core.$ZodIssue[]) {
-  const unknown = issues.find((issue) => issue.code === "unrecognized_keys");
-  if (unknown) return `Unknown VM host setting: ${unknown.keys[0]}`;
-  const key = issues[0]?.path[0] as keyof VmHostSettings | undefined;
-  if (!key) return "Send the VM host settings as a JSON object.";
-  const [min, max] = RANGES[key];
-  return `${key} must be a whole number from ${min} to ${max}.`;
-}
-
 export function parseVmHostSettings(body: unknown): VmHostSettings {
-  const parsed = hostSettings.safeParse(body);
+  const parsed = vmHostContracts.PUT.request.safeParse(body);
   if (!parsed.success) throw new Error(settingsError(parsed.error.issues));
-  return parsed.data;
+  return { ...VM_HOST_DEFAULTS, ...parsed.data };
 }
 
 function view(machine: VmHostMachine): VmHostView {
@@ -182,7 +117,7 @@ export async function handleVmHostRequest(
   }
   let settings: VmHostSettings;
   try {
-    settings = await readBody(vmHostContracts.PUT, request, 24_576);
+    settings = { ...VM_HOST_DEFAULTS, ...(await readBody(vmHostContracts.PUT, request, 24_576)) };
   } catch (error) {
     journalCaught(error, "vm-hosts.handleVmHostRequest.parse", null);
     const message =

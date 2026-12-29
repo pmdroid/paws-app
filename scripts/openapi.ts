@@ -1,9 +1,5 @@
 import { openApi } from "../src/http-contract";
-import { DASHBOARD_ROUTES } from "../test/dashboard-routes";
+import { httpContracts } from "./http-contracts";
 
-export function openApiJson() {
-  const contracts = DASHBOARD_ROUTES.flatMap(({ contract }) => (contract ? [contract] : []));
-  return JSON.stringify(openApi(contracts)) + "\n";
-}
-
-if (import.meta.main) await Bun.write(new URL("../openapi.json", import.meta.url), openApiJson());
+const document = openApi(await httpContracts());
+await Bun.write(process.argv[2] ?? "openapi.json", JSON.stringify(document, null, 2) + "\n");

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "openapi": "bun scripts/openapi.ts",
     "paws": "bun src/index.ts",
     "lint": "oxlint && oxlint -c .oxlintrc.promises.json --type-aware src packages",
     "fmt": "oxfmt",

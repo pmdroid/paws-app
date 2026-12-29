@@ -32,17 +32,16 @@ export async function readBody<S extends z.ZodType>(
   request: Request,
   limit: number,
 ): Promise<z.output<S>> {
-  let body: unknown;
-  try {
-    body = await readBoundedJson(request, limit);
-  } catch (error) {
+  const body = await readBoundedJson(request, limit).catch((error) => {
     if (error instanceof SyntaxError) throw new ContractBodyError([], error);
     throw error;
-  }
+  });
   const result = contract.request.safeParse(body);
   if (!result.success) throw new ContractBodyError(result.error.issues);
   return result.data;
 }
+
+export class ContractResponseError extends Error {}
 
 export function send(contract: RouteContract, status: number, body: unknown): Response {
   const parsed = contract.responses[status]?.safeParse(body);
@@ -50,7 +49,7 @@ export function send(contract: RouteContract, status: number, body: unknown): Re
 
   const paths = parsed?.error.issues.map(({ path }) => path.join(".") || "$") ?? ["$status"];
   const message = `http_contract_mismatch route=${contract.method} ${contract.path} issues=${paths.join(",")}`;
-  if (process.env.NODE_ENV === "test") throw new Error(message);
+  if (process.env.NODE_ENV === "test") throw new ContractResponseError(message);
   journalCaught(new Error(message), "send", null);
   return jsonResponse({ error: "Paws built a response that doesn't match its contract." }, 500);
 }
@@ -60,15 +59,9 @@ function content(schema: z.ZodType, io: "input" | "output") {
 }
 
 function operation(contract: RouteContract) {
-  const parameters = contract.path
-    .split("/")
-    .filter((part) => part.startsWith(":"))
-    .map((part) => ({
-      name: part.slice(1),
-      in: "path",
-      required: true,
-      schema: { type: "string" },
-    }));
+  const names = Array.from(contract.path.matchAll(/\/:([^/]+)/g), (m) => m[1]!);
+  const schema = { type: "string" };
+  const parameters = names.map((name) => ({ name, in: "path", required: true, schema }));
   return {
     summary: contract.summary,
     ...(parameters.length ? { parameters } : {}),
@@ -89,7 +82,9 @@ export function openApi(contracts: readonly RouteContract[]) {
   for (const contract of contracts) {
     const path = contract.path.replace(/\/:([^/]+)/g, "/{$1}");
     const methods = (paths[path] ??= {});
-    methods[contract.method.toLowerCase()] = operation(contract);
+    const method = contract.method.toLowerCase();
+    if (methods[method]) throw new Error(`Duplicate contract ${contract.method} ${contract.path}`);
+    methods[method] = operation(contract);
   }
   return { openapi: "3.1.0", info: { title: "Paws API", version: "1.0.0" }, paths };
 }
