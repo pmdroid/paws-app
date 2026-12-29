@@ -206,6 +206,7 @@ export async function startDashboardFixture(
       { name: "git", ok: true, detail: "/usr/bin/git" },
       {
         name: "github-webhook",
+        label: "GitHub webhook",
         ok: false,
         detail: "no signed GitHub webhook delivery has arrived",
         fix: "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github.",

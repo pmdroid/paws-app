@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
-import { gitHubEntry } from "../../../../test/dashboard-screens/code-host";
+import { createElement } from "react";
+import { codeHost, gitHubEntry } from "../../../../test/dashboard-screens/code-host";
+import { linearEntry } from "../../../../test/dashboard-screens/workspace-plugins";
 import { localSessionResponse } from "../../../../test/local-session";
 import { waitFor } from "../../../../test/wait-for";
+import { CodeHostSetupPart } from "./code-host-page";
 import { unmountReactRoots } from "./react-roots";
 import { renderPerformance } from "./performance";
 import { setSettingsAdmin } from "./settings-pages";
+import { renderMarkup } from "./theme";
 import { initializeWorkspaceAccess, showWorkspaceSettingsPage } from "./workspace";
 
 const realFetch = globalThis.fetch;
@@ -31,7 +35,7 @@ const saved = new Map<string, unknown>();
 let window: Window;
 
 beforeEach(() => {
-  window = new Window({ url: "http://127.0.0.1:8787/workspace/integrations" });
+  window = new Window({ url: "http://127.0.0.1:8787/workspace/plugins/code-host/github" });
   for (const name of DOM_GLOBALS) {
     saved.set(name, (globalThis as Record<string, unknown>)[name]);
     (globalThis as Record<string, unknown>)[name] =
@@ -54,21 +58,21 @@ function answerSession(response: () => Response) {
   globalThis.fetch = (async () => response()) as unknown as typeof fetch;
 }
 
-test("a local Paws opens for its owner, offers GitHub and no sign-in", async () => {
+test("a local Paws opens for its owner without a sign-in", async () => {
   answerSession(() => localSessionResponse("csrf-local"));
-  expect(await initializeWorkspaceAccess(() => "integrations")).toBe(true);
+  expect(await initializeWorkspaceAccess(() => "plugins")).toBe(true);
   const text = window.document.body.textContent;
-  expect(window.document.querySelector('[data-settings-page="integrations"]')).not.toBeNull();
   expect(text).not.toContain("Sign out");
   expect(window.document.querySelector('meta[name="paws-csrf"]')!.getAttribute("content")).toBe(
     "csrf-local",
   );
 });
 
-test("a local owner saves the GitHub App in Integrations without signing in to Paws", async () => {
+test("a local owner saves the GitHub App on the GitHub page without signing in to Paws", async () => {
   const posted: unknown[] = [];
   globalThis.fetch = (async (path: string, init?: RequestInit) => {
-    if (path !== "/api/workspaces/github-app") return localSessionResponse("csrf-local");
+    if (path !== "/api/workspaces/github-app")
+      return Response.json({ ...(await localSessionResponse("csrf-local").json()), codeHost });
     if (init?.method === "POST") {
       posted.push([JSON.parse(String(init.body)), new Headers(init.headers).get("x-paws-csrf")]);
       return Response.json({ configured: true });
@@ -84,7 +88,10 @@ test("a local owner saves the GitHub App in Integrations without signing in to P
   const reload = spyOn(window.location, "reload").mockImplementation(() => {});
   const assign = spyOn(window.location, "assign").mockImplementation(() => {});
   try {
-    expect(await initializeWorkspaceAccess(() => "integrations")).toBe(true);
+    expect(await initializeWorkspaceAccess(() => "plugins")).toBe(true);
+    const page = document.createElement("div");
+    document.body.append(page);
+    renderMarkup(page, createElement(CodeHostSetupPart, { id: codeHost.id }));
     const toggle = () =>
       document.querySelector<HTMLButtonElement>("[data-github-app-setup-toggle]");
     await waitFor(() => toggle() !== null);
@@ -117,13 +124,7 @@ test("a local owner saves the GitHub App in Integrations without signing in to P
 });
 
 function answerHosted(role: "admin" | "member") {
-  const sent: [string, string][] = [];
-  const updates = { detail: null, workspaceDefault: "standard", mirrorQuestions: true };
-  globalThis.fetch = (async (input: string, init?: RequestInit) => {
-    if (init?.method === "PUT") {
-      sent.push([input, String(init.body)]);
-      return Response.json({ ...updates, ...JSON.parse(String(init.body)) });
-    }
+  globalThis.fetch = (async (input: string) => {
     if (input === "/api/auth/session")
       return Response.json({
         role,
@@ -135,60 +136,52 @@ function answerHosted(role: "admin" | "member") {
       });
     if (input.startsWith("/api/settings/issue-sources"))
       return Response.json({ sources: [{ source: "linear", label: "Linear", linked: true }] });
-    if (input === "/api/settings/linear-session") return Response.json(updates);
+    if (input === "/api/settings/plugins") return Response.json({ entries: [linearEntry] });
     if (input === "/api/mcp-connections") return Response.json({ connections: [] });
     return Response.json({ configured: false });
   }) as unknown as typeof fetch;
-  return sent;
 }
 
 const sections = (selector: string) =>
   [...document.querySelectorAll(`${selector} h2`)].map((heading) => heading.textContent);
 
+const UPDATES = "Updates on issues you delegate";
+
 for (const role of ["admin", "member"] as const)
   test(`Connections holds what is personal for ${role === "admin" ? "an admin" : "a member"}`, async () => {
     answerHosted(role);
     expect(await initializeWorkspaceAccess(() => "connections")).toBe(true);
-    await waitFor(() => document.querySelector("#linear-updates-default") !== null);
-    expect(sections("#connections-settings")).toEqual(["Linear updates", "MCP connections"]);
-    expect(document.querySelector("#linear-updates-workspace")).toBeNull();
+    const updates = () =>
+      document.querySelector<HTMLSelectElement>(`#connections-settings [aria-label="${UPDATES}"]`);
+    await waitFor(() => updates() !== null);
+    expect([...updates()!.options].map((option) => option.textContent)).toEqual([
+      "Use workspace default (Standard)",
+      "Quiet",
+      "Standard",
+      "Detailed",
+    ]);
+    expect(sections("#connections-settings")).toEqual(["Linear", "MCP connections"]);
+    const page = document.querySelector("#connections-settings")!.textContent;
+    expect(page).not.toContain("Mirror questions to Linear");
+    expect(page).not.toContain("When Paws finishes the Linear session");
     expect(document.querySelector<HTMLElement>("#account-settings")!.hidden).toBe(true);
     expect(sections("#account-settings")).toEqual(
-      expect.not.arrayContaining(["Linear updates", "MCP connections"]),
+      expect.not.arrayContaining(["Linear", "MCP connections"]),
     );
-    showWorkspaceSettingsPage("integrations");
+    showWorkspaceSettingsPage("plugins");
     expect(document.querySelector<HTMLElement>("#connections-settings")!.hidden).toBe(true);
   });
-
-test("an admin changes the workspace's update level on Integrations", async () => {
-  const sent = answerHosted("admin");
-  expect(await initializeWorkspaceAccess(() => "integrations")).toBe(true);
-  const select = () => document.querySelector<HTMLSelectElement>("#linear-updates-workspace");
-  await waitFor(() => select() !== null);
-  expect(document.querySelector("#connections-settings #linear-updates-default")).toBeNull();
-  select()!.value = "quiet";
-  const form = select()!.closest("form")!;
-  form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
-  await waitFor(() => document.body.textContent!.includes("Linear updates saved."));
-  expect(sent).toEqual([["/api/settings/linear-session", '{"workspaceDefault":"quiet"}']]);
-});
-
-test("a member's page has no workspace update level", async () => {
-  answerHosted("member");
-  expect(await initializeWorkspaceAccess(() => "integrations")).toBe(true);
-  expect(document.querySelector('[data-settings-page="integrations"]')).toBeNull();
-});
 
 test("Connections says when there is nothing to connect yet", async () => {
   globalThis.fetch = (async (input: string) => {
     if (input !== "/api/auth/session") return Response.json({ sources: [] });
     const session = await localSessionResponse().json();
-    return Response.json({ ...session, codeHostMissing: true, linearMissing: true });
+    return Response.json({ ...session, codeHostMissing: true });
   }) as unknown as typeof fetch;
   expect(await initializeWorkspaceAccess(() => "connections")).toBe(true);
   const page = document.querySelector<HTMLElement>("#connections-settings")!;
   await waitFor(() => page.textContent !== "");
-  expect(page.textContent).toBe("Nothing to connect yet. Add a tracker or GitHub plugin first.");
+  expect(page.textContent).toBe("Nothing to connect yet. Add a tracker or code host plugin first.");
 });
 
 test("Connections shows only the account at the code host without a tracker", async () => {
@@ -209,8 +202,8 @@ test("Connections shows only the account at the code host without a tracker", as
 
 test("GitHub sign-in works without a Linear plugin and leaves its settings hidden", async () => {
   window.document.body.innerHTML = '<div id="page-content"></div>' + window.document.body.innerHTML;
-  answerSession(() => Response.json({ configured: true, linearMissing: true }, { status: 401 }));
-  expect(await initializeWorkspaceAccess(() => "integrations")).toBe(false);
+  answerSession(() => Response.json({ configured: true }, { status: 401 }));
+  expect(await initializeWorkspaceAccess(() => "plugins")).toBe(false);
   expect(window.document.querySelector('a[href="/auth/github"]')?.textContent).toBe(
     "Sign in with GitHub",
   );
@@ -219,9 +212,9 @@ test("GitHub sign-in works without a Linear plugin and leaves its settings hidde
   const asked: string[] = [];
   globalThis.fetch = (async (input: string) => {
     asked.push(input);
-    return Response.json({ ...session, linearMissing: true });
+    return Response.json({ ...session });
   }) as unknown as typeof fetch;
-  expect(await initializeWorkspaceAccess(() => "integrations")).toBe(true);
+  expect(await initializeWorkspaceAccess(() => "plugins")).toBe(true);
   expect(window.document.body.textContent).not.toContain("New client secret");
   expect(
     renderPerformance({ range: "24h", data: null, loading: false, error: "Down" }),
@@ -231,5 +224,5 @@ test("GitHub sign-in works without a Linear plugin and leaves its settings hidde
 
 test("a missing session route does not open the dashboard", async () => {
   answerSession(() => Response.json({ error: "Not found" }, { status: 404 }));
-  expect(await initializeWorkspaceAccess(() => "integrations")).toBe(false);
+  expect(await initializeWorkspaceAccess(() => "plugins")).toBe(false);
 });

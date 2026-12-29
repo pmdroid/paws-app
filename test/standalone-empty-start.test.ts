@@ -72,8 +72,7 @@ test("an empty local Paws says that work needs a repository, and what is missing
   });
   expect((await read("/api/setup")).body).toMatchObject({
     local: true,
-    linear: false,
-    github: false,
+    codeHost: false,
   });
 }, 60_000);
 

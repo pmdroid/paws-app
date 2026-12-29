@@ -11,7 +11,6 @@ const WORKSPACE_PAGE_IDS = [
   "alerts",
   "virtual-machines",
   "brief",
-  "integrations",
   "webhooks",
   "health",
   "agent-accounts",

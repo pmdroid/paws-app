@@ -89,7 +89,8 @@ function buttonsOf(sources: Buttons, source: IssueSource) {
           },
         ],
       };
-    const problem = sources.linkProblem(workspaceId, name, memberId);
+    // Why: The same sign-in can come back twice. The second one fails after the first linked the account.
+    const problem = known.linked ? null : sources.linkProblem(workspaceId, name, memberId);
     return {
       connected: known.linked,
       facts: problem === null ? [] : [{ name: label, text: problem }],

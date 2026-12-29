@@ -1,23 +1,21 @@
-import { journal, journalCaught } from "../journal";
+import { journal } from "../journal";
 import type { EnvSource, PawsPaths } from "../config";
 import type { IssueClosedEvent } from "../core";
 import { openSecret, sealSecret } from "../credentials";
 import {
-  commitDashboardStartSteps,
   issueProviderEventSteps,
   issueProviderEventKey,
   sourceIssueHistorySteps,
-  issueSourceInstallSteps,
   issueSourceInstallsSteps,
   linearTrackerWorkspaceSteps,
-  linearQuestionMirrorSteps,
   releaseClosedIssueBlockerSteps,
   setSyncCursor,
   connectedIssueSourceSteps,
   pluginInUseSteps,
   sourceIssueOfItemSteps,
+  sourceWorkOpenSteps,
+  syncCursorSteps,
   type Db,
-  type Q,
 } from "../db";
 import {
   authorizeWorkspaceMemberByEmail,
@@ -34,21 +32,16 @@ import {
 import type { RunnerReleases, RunningDeploy } from "../intake";
 import { createSourceWebhookRoute } from "./webhook";
 import { defaultRecorder } from "../metrics";
-import type { IssueSessionTarget, StartedIssueSession, IssueSourceHost } from "../plugins";
+import type { IssueSourceHost } from "../plugins";
 import { dashboardUrl } from "../dashboard-links";
 import type { IssueProviderInstance, IssueSource, RepositoryTracker } from "../plugins";
 import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
 import { createBlockerHolds } from "./blocker-holds";
+import { createIssueStarts } from "./issue-starts";
 import { issueUpdateDeliverer } from "./issue-updates";
 import { projectOverviewReader } from "./project-overview";
 import { repositoryHintsReader, repositorySuggestionReader } from "./repository-suggestions";
 import { refreshWorkFromIssue, startWorkFromIssue } from "../work-start";
-
-type SessionStarter = (
-  target: IssueSessionTarget,
-  url: string,
-  signal?: AbortSignal,
-) => Promise<StartedIssueSession>;
 
 export type SourceWiringOptions = {
   store: Db;
@@ -182,7 +175,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
             },
             issueHistory: (instance, issueId) =>
               store.run((q) => sourceIssueHistorySteps(q, instance, issueId)),
-            webhookConfigs: (only) =>
+            savedConfigs: (only) =>
               store.run(function* (q) {
                 const installs = yield* issueSourceInstallsSteps(q, only ?? null, source);
                 const configs = new Map<string, unknown>();
@@ -199,7 +192,13 @@ export async function createSourceWiring(options: SourceWiringOptions) {
                 }
                 return configs;
               }),
-            mirrorQuestions: () => store.run(linearQuestionMirrorSteps),
+            webhookDeliveries: (instance) =>
+              store.run(function* (q) {
+                return {
+                  lastAt: yield* syncCursorSteps(q, `${source}:webhook`),
+                  openWork: yield* sourceWorkOpenSteps(q, instance),
+                };
+              }),
             activityDetail: (kind, key) =>
               options.activityDetail(kind, key.replace(/^(outbox|post):/, "")),
             sessionUrl: (sessionId, itemId) =>
@@ -218,76 +217,13 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     now,
   });
   const trackerInstall = (workspaceId: string) => issueSources.activeFor(workspaceId, "linear");
-  async function linearSessionStarterFor(
-    workspaceId: string,
-    builtin?: SessionStarter,
-  ): Promise<SessionStarter | undefined> {
-    if (!linearSource?.startSession) return builtin;
-    const start = linearSource.startSession.bind(linearSource);
-    const activeInstall = trackerInstall(workspaceId);
-    if (!activeInstall || !(await activeInstall.provider.connection()).connected) return undefined;
-    const { install } = activeInstall;
-    const initial = await store.run((q) => issueSourceInstallSteps(q, workspaceId, "linear"));
-    if (
-      !initial?.account ||
-      initial.id !== install.id ||
-      initial.connectedAt !== install.connectedAt ||
-      initial.state !== "connected" ||
-      initial.revokedAt !== null
-    )
-      return undefined;
-    const organizationId = initial.account.id;
-    const assertCurrent = function* (q: Q, lock: boolean) {
-      const active = yield* issueSourceInstallSteps(q, workspaceId, "linear", lock);
-      if (
-        !active ||
-        active.id !== initial.id ||
-        active.state !== "connected" ||
-        active.revokedAt !== null ||
-        active.connectedAt !== initial.connectedAt ||
-        active.account?.id !== organizationId
-      )
-        throw new Error("The Linear installation changed.");
-    };
-    return async (target, url, signal) => {
-      const result = await start(
-        workspaceId,
-        target,
-        url,
-        signal,
-        async (id) => {
-          if (id !== organizationId || trackerInstall(workspaceId) !== activeInstall)
-            throw new Error("The Linear installation changed.");
-          await store.run((q) => assertCurrent(q, false));
-        },
-        async (session, eventId) => {
-          const at = (now ?? Date.now)();
-          return store.transaction(function* (q) {
-            yield* assertCurrent(q, true);
-            return yield* commitDashboardStartSteps(
-              q,
-              {
-                instance: install.instance,
-                eventId,
-                event: "start_requested",
-                externalId: session.issueId,
-                key: session.key,
-                actorId: session.actorId,
-                occurredAtMs: session.createdAtMs,
-              },
-              at,
-            );
-          });
-        },
-      );
-      void issueIntake
-        .drain()
-        .catch((error: unknown) =>
-          journalCaught(error, "sourceWiring.startLinearSession.drain", null),
-        );
-      return result;
-    };
-  }
+  const issueStarts = createIssueStarts({
+    store,
+    sources: allIssueSources,
+    active: issueSources.activeFor,
+    drain: () => issueIntake.drain(),
+    now: now ?? Date.now,
+  });
   const linearPath =
     options.linearWebhooks && linearSource?.receive
       ? {
@@ -337,7 +273,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     intakeWebhooks,
     issueSources,
     linearPath,
-    linearSessionStarterFor,
+    issueStarts,
     deliverIssueUpdate,
     sourceProjectOverview: projectOverviewReader((instance) => issueIntake.provider(instance)),
     sourceRepositoryHints: repositoryHintsReader((instance) => issueIntake.provider(instance)),
@@ -345,6 +281,5 @@ export async function createSourceWiring(options: SourceWiringOptions) {
       issueIntake.provider(instance),
     ),
     linearSource,
-    trackerInstall,
   };
 }

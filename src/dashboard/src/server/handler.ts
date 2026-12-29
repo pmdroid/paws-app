@@ -47,7 +47,7 @@ import { emptyOverview } from "../live/overview";
 import { ARTIFACT_API_PATH, readCloseoutArtifact } from "./artifact";
 import { injectCsrf } from "./csrf";
 import { dashboardResponseSizes, type ResponseSizeJournal } from "./response-size";
-import { handleSessionStartRequest, type StartLinearSession } from "./session-start";
+import { handleIssueStartsRequest, type IssueStartsOption } from "./issue-starts";
 import { handleAgentTranscriptRequest } from "./transcript";
 import { DASHBOARD_PATH, dashboardPath, isDashboardPath } from "../../../dashboard-links";
 
@@ -78,10 +78,11 @@ export interface StatusServerOptions {
   closeoutHome?: string;
   readAgentTranscript?: (runId: string) => Promise<Buffer | undefined>;
   evidenceRoot?: string;
-  startLinearSession?: StartLinearSession;
+  issueStarts?: IssueStartsOption;
   riskApproval?: LiveStatusOptions["riskApproval"];
   closeoutOutput?: LiveStatusOptions["closeoutOutput"];
   checkActivity?: LiveStatusOptions["checkActivity"];
+  trackerAlerts?: LiveStatusOptions["trackerAlerts"];
   now?: LiveStatusOptions["now"];
   responseSizes?: ResponseSizeJournal;
   resourceCache?: ResourceCache;
@@ -145,8 +146,8 @@ export async function handleStatusRequest(
   }
   const transcript = await handleAgentTranscriptRequest(request, options);
   if (transcript !== null) return transcript;
-  const session = await handleSessionStartRequest(request, options);
-  if (session !== null) return session;
+  const starts = await handleIssueStartsRequest(request, options);
+  if (starts !== null) return starts;
   const sizes = options.responseSizes ?? dashboardResponseSizes;
   if (pathname === OVERVIEW_API_PATH)
     return overviewResponse(request, options, sizes, options.resourceCache ?? UNCACHED);
@@ -177,6 +178,7 @@ function liveProvider(options: StatusServerOptions): StatusProvider {
       ...(options.closeoutHome ? { pawsHome: options.closeoutHome } : {}),
       ...(options.riskApproval ? { riskApproval: options.riskApproval } : {}),
       ...(options.checkActivity ? { checkActivity: options.checkActivity } : {}),
+      ...(options.trackerAlerts ? { trackerAlerts: options.trackerAlerts } : {}),
       ...(options.closeoutOutput ? { closeoutOutput: options.closeoutOutput } : {}),
       ...(options.now ? { now: options.now } : {}),
     });

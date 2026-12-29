@@ -4,12 +4,10 @@ import {
   createAgentAccount,
   insertIssueVmGrantSteps,
   saveVmHostSteps,
-  viewerSetupFactsSteps,
   type IssueVmProvider,
 } from "../src/db";
 import { startDashboardFixture, type DashboardFixture } from "./dashboard-fixture";
 import { seed, seedCredential } from "./pglite-fixtures";
-import { tempStore } from "./pglite";
 import { seedSettings } from "./saved-settings";
 
 let f: DashboardFixture;
@@ -42,7 +40,7 @@ test("setup facts require a signed-in viewer", async () => {
 test("setup facts use configured providers and the viewer's VM allowance", async () => {
   expect(await readSetup(f.adminCookie)).toMatchObject({
     role: "admin",
-    github: false,
+    codeHost: false,
     issueVms: false,
   });
 
@@ -116,25 +114,4 @@ test("setup facts scope credentials and delegation to the viewer", async () => {
   expect((await readSetup(f.cookie)).delegated).toBe(false);
   await seed(f.db, (q) => q.orm.update(q.t.workItem).set({ ownerUserId: "member" }));
   expect((await readSetup(f.cookie)).delegated).toBe(true);
-});
-
-test("setup facts say whether the workspace is connected to Linear", async () => {
-  expect((await readSetup(f.adminCookie)).linear).toBe(true);
-  const workspaceId = await f.db.run(function* (q) {
-    const row = yield* q.one(q.orm.select({ id: q.t.workspace.id }).from(q.t.workspace));
-    return row!.id;
-  });
-  const { db, close } = await tempStore();
-  try {
-    await seed(db, (q) =>
-      q.orm
-        .insert(q.t.workspace)
-        .values({ id: workspaceId, linearOrganizationId: null, name: "Paws", createdAt: 1 }),
-    );
-    const facts = await db.run((q) => viewerSetupFactsSteps(q, workspaceId, "admin", true));
-    expect(facts.linear).toBe(false);
-    expect(facts.workspace).toBe("Paws");
-  } finally {
-    await close();
-  }
 });

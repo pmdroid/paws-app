@@ -13,7 +13,6 @@ export async function initializeGitHubAppSetup(
 ) {
   const section = document.createElement("section");
   section.id = "workspace-github-integration";
-  section.dataset.settingsPage = "integrations";
   root.append(section);
   const connection = (controls: string, hint?: string) =>
     settingsRow({ label: "GitHub App", ...(hint ? { hint } : {}) }, controls);
@@ -44,7 +43,6 @@ export async function initializeGitHubAppSetup(
       const settings = root.querySelector("[data-github-secrets]");
       if (!settings) return;
       section.removeAttribute("id");
-      section.removeAttribute("data-settings-page");
       settings.prepend(section);
     }
     const input = (name: string, label: string, attributes: string) =>

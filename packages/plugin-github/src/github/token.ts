@@ -91,8 +91,8 @@ export async function mintInstallationToken(input: {
     if (response.status !== 201) grantedOptional.delete(input.installationId);
   }
   if (response.status === 404)
-    (input.metrics ?? defaultRecorder).incrementCounter("github.installation_missing", {
-      installation: input.installationId,
+    (input.metrics ?? defaultRecorder).incrementCounter("code_host.connection_missing", {
+      connection: input.installationId,
     });
   if (response.status !== 201) throw mintFailure(response);
   const minted = assertScopedToken(response.body, input.owner, input.repo, now, input.access);

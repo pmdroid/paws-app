@@ -1,5 +1,6 @@
 import { journalCaught } from "./journal";
 import { commitIdentityEnv } from "./commit-identity";
+import { hostAddress } from "./host-address";
 import type { CommitBot } from "./repository-access";
 
 export type GitCommitPolicy = {
@@ -155,7 +156,9 @@ export function validateCommitAttribution(
 
 export function policyPullRequestCredit(policy: GitCommitPolicy): string {
   const [human] = policyCoauthors(policy);
-  return human ? `Credit: [@${human.login}](https://github.com/${human.login})` : "";
+  if (!human) return "";
+  const url = hostAddress("account", { login: human.login });
+  return `Credit: ${url ? `[@${human.login}](${url})` : `@${human.login}`}`;
 }
 
 export function commitCoauthorTrailers(message: string): string[] {

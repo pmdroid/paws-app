@@ -1,5 +1,5 @@
 import { journal, journalCaught } from "../journal";
-import { mergeQueueLine, sleep, type RepositoryBinding } from "../core";
+import { hostAddress, mergeQueueLine, sleep, type RepositoryBinding } from "../core";
 import {
   clearPullCiFailuresSteps,
   emitJobReady,
@@ -304,6 +304,13 @@ export type MergePull = {
   /* Invariant: It throws when Paws may not merge now. */
   authorize?(): Promise<void>;
 };
+
+export function pullUrl(
+  { owner, repo }: RepositoryBinding,
+  { number, url }: { number: number; url: string | null },
+): string | null {
+  return url ?? hostAddress("change", { repository: `${owner}/${repo}`, number });
+}
 
 export function sendBack(
   { store, item, caps }: MergeContext,
@@ -611,9 +618,7 @@ export async function mergeThroughGitHubQueue(
         enqueueWorkspaceWebhookSteps(q, {
           type: "pull_request.ready",
           itemId: item.id,
-          url:
-            pull.url ??
-            `https://github.com/${repository.owner}/${repository.repo}/pull/${pull.number}`,
+          url: pullUrl(repository, pull),
           pullNumber: pull.number,
           head,
           now: caps.now(),

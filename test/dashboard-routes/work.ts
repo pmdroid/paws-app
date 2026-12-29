@@ -1,6 +1,7 @@
 import { api, type RouteEntry } from "./entry";
 
 export const WORK_ROUTES: RouteEntry[] = [
+  api("GET POST", "/api/issue-starts", "canonical", "PAS-4880", { sample: "/api/issue-starts" }),
   api("GET", "/api/work", "canonical", "PAS-4222", { sample: "/api/work" }),
   api("POST", "/api/work", "canonical", "PAS-4222", { sample: "/api/work" }),
   api("PUT", "/api/work/archive", "canonical", "PAS-4456", { sample: "/api/work/archive" }),

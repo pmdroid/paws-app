@@ -257,7 +257,11 @@
 .settings-links {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s-2);
+  gap: var(--s-2) var(--s-4);
+}
+
+.settings-links a {
+  color: var(--accent-fg);
 }
 
 .ds-controls:has(.settings-table) {
@@ -298,6 +302,16 @@
   border-top: 1px solid var(--g3);
   background: none;
   color: var(--g9);
+}
+.settings-table .settings-row-note td {
+  padding-bottom: var(--s-3);
+  border-top: 0;
+}
+.settings-table .settings-row-note p {
+  max-width: 72ch;
+  margin-bottom: var(--s-2);
+  color: var(--g7);
+  white-space: normal;
 }
 .settings-table .settings-cell-end {
   text-align: end;
@@ -571,10 +585,6 @@ form.settings-stack {
   container: settings / inline-size;
 }
 
-/* The GitHub section is appended beside the others, so the sections space themselves. */
-.settings-page #workspace-access:has(> #workspace-github-integration:not([hidden])) {
-  gap: 0;
-}
 .settings-usage > div svg {
   width: 14px;
   height: 14px;

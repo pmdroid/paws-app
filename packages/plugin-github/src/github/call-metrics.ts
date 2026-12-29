@@ -2,9 +2,9 @@ import { githubCallerName, statusClass, type MetricsRecorder } from "../runtime"
 
 const installations = new Map<bigint | number, { installation: string; expiresAt: number }>();
 const RATE_HEADERS = [
-  ["github.rate_remaining", "x-ratelimit-remaining", 1],
-  ["github.rate_limit", "x-ratelimit-limit", 1],
-  ["github.rate_reset", "x-ratelimit-reset", 1000],
+  ["code_host.rate_remaining", "x-ratelimit-remaining", 1],
+  ["code_host.rate_limit", "x-ratelimit-limit", 1],
+  ["code_host.rate_reset", "x-ratelimit-reset", 1000],
 ] as const;
 
 export function githubCallerFor(path: string): string {
@@ -42,13 +42,13 @@ export function observeGitHubCall(
   status: number | null,
   rateLimited: boolean,
 ): void {
-  const installation = githubInstallation(token);
+  const connection = githubInstallation(token);
   metrics.recordDuration(
-    "github.call",
-    { caller, installation, resource, status_class: statusClass(status) },
+    "code_host.call",
+    { caller, connection, resource, status_class: statusClass(status) },
     performance.now() - started,
   );
-  if (rateLimited) metrics.incrementCounter("github.rate_limited", { caller });
+  if (rateLimited) metrics.incrementCounter("code_host.rate_limited", { caller });
 }
 
 export function observeGitHubRemaining(
@@ -57,7 +57,7 @@ export function observeGitHubRemaining(
   token: string,
 ): void {
   const labels = {
-    installation: githubInstallation(token),
+    connection: githubInstallation(token),
     resource: headers.get("x-ratelimit-resource")?.trim() || "core",
   };
   for (const [name, header, scale] of RATE_HEADERS) {

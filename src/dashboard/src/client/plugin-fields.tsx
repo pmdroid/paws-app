@@ -1,4 +1,5 @@
 import { SettingsChoice } from "./ui/design";
+import { Button } from "./ui/button";
 
 export type Values = Record<string, unknown>;
 export type Schema = {
@@ -6,7 +7,7 @@ export type Schema = {
   title?: string;
   description?: string;
   enum?: unknown[];
-  oneOf?: { const?: unknown; title?: string }[];
+  oneOf?: { const?: unknown; title?: string; description?: string }[];
   minimum?: number;
   maximum?: number;
   minLength?: number;
@@ -146,19 +147,19 @@ export function Field({
               level={level + 1}
               set={(next) => set(list.map((v, j) => (i === j ? next : v)))}
             />
-            <button
-              className="btn compact"
-              type="button"
+            <Button
+              variant="outline"
+              size="compact"
               disabled={list.length <= (s.minItems ?? 0)}
               onClick={() => set(list.filter((_, j) => j !== i))}
             >
               Remove item
-            </button>
+            </Button>
           </div>
         ))}
-        <button
-          className="btn compact"
-          type="button"
+        <Button
+          variant="outline"
+          size="compact"
           disabled={list.length >= s.maxItems}
           onClick={() =>
             set([
@@ -169,7 +170,7 @@ export function Field({
           }
         >
           Add item
-        </button>
+        </Button>
       </div>
     );
   }
@@ -194,6 +195,14 @@ export function Field({
   return <p>{unsupported}</p>;
 }
 
+/* Why: A closed list shows only the titles, so what each choice means stands next to the setting. */
+function helpFor({ description, oneOf = [] }: Schema) {
+  const choices = oneOf.flatMap((choice) =>
+    choice.title && choice.description ? [`${choice.title}: ${choice.description}`] : [],
+  );
+  return [description, ...choices].filter(Boolean).join(" ") || undefined;
+}
+
 /* Why: The plugin's own order, labels and help come first. A field it doesn't describe follows with the schema's words. */
 export function shownFields({ schema: whole, scope, fields = [] }: FormPart) {
   const properties = (whole && whole.properties) || {};
@@ -205,7 +214,7 @@ export function shownFields({ schema: whole, scope, fields = [] }: FormPart) {
     key: field.id,
     schema: properties[field.id]!,
     label: field.label ?? labelFor(field.id, properties[field.id]!),
-    help: field.help ?? properties[field.id]?.description,
+    help: field.help ?? helpFor(properties[field.id]!),
     scope: field.scope ?? scope,
     workspaceDefault: field.workspaceDefault === true,
   }));

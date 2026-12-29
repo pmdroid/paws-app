@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
-import { JOB_KIND } from "../core";
+import { JOB_KIND, hostAddress } from "../core";
 import { type Q, type Db, type Steps } from "./db";
 import { enqueueIssuePullUpdateSteps } from "./issue-source-updates";
 import { jsonField } from "./json-text";
@@ -145,16 +145,18 @@ export function* recordConfirmedRemoteMergeSteps(q: Q, input: ConfirmedRemoteMer
     saved.mergeSha !== input.mergeSha
   )
     throw new Error("The confirmed remote merge conflicts with its saved task history.");
-  yield* enqueueIssuePullUpdateSteps(q, {
-    itemId: input.itemId,
-    repository: `${saved.repositoryOwner}/${saved.repositoryName}`,
-    number: saved.pullNumber,
-    url:
-      saved.pullUrl ??
-      `https://github.com/${saved.repositoryOwner}/${saved.repositoryName}/pull/${saved.pullNumber}`,
-    state: "merged",
-    now: saved.confirmedAt,
-  });
+  const repository = `${saved.repositoryOwner}/${saved.repositoryName}`;
+  const number = saved.pullNumber;
+  const url = saved.pullUrl ?? hostAddress("change", { repository, number });
+  if (url)
+    yield* enqueueIssuePullUpdateSteps(q, {
+      itemId: input.itemId,
+      repository,
+      number,
+      url,
+      state: "merged",
+      now: saved.confirmedAt,
+    });
   return saved;
 }
 

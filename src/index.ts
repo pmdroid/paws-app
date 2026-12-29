@@ -130,7 +130,7 @@ import {
   JOB_KIND,
   type IssueClosedEvent,
   repositoryIdOf,
-  githubHttpsUrl,
+  hostedRepository,
   parseGitHubRemote,
   cachedRepositoryPermission,
   isLocalRepository,
@@ -235,7 +235,7 @@ import {
   type IssueSource,
   type PluginInstallation,
 } from "./plugins";
-import { pluginIdOf, startupPluginSettingsSteps } from "./plugin-settings";
+import { pluginIdOf, startupPluginSettingsSteps, trackerSessionReader } from "./plugin-settings";
 import {
   costExporter,
   monitoringExporter,
@@ -255,6 +255,7 @@ import {
 import {
   createGitHubIssueRoutes,
   githubIssueCredentials,
+  stoppedGitHubIssues,
   createSourceWiring,
 } from "./source-wiring";
 import {
@@ -394,6 +395,7 @@ import {
   type WebhookReceivers,
   type WebhookServer,
   type TlsServer,
+  startHostAddresses,
 } from "./server";
 import { createStorageUsage } from "./storage-usage";
 import {
@@ -741,9 +743,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     throw error;
   });
   const { knownVm } = await import("./plugins");
-  const hasLinear = [...startedPlugins.issueSources, ...(options?.issueSources ?? [])].some(
-    ({ definition }) => definition.name === "linear",
-  );
   /* Invariant: Null when Paws has no code host. Everything that needs one says so. */
   const codeHostEngine =
     options?.gitHub ?? (startedPlugins.codeHost ? codeHostEngineOf(startedPlugins.codeHost) : null);
@@ -793,6 +792,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     new Map(installedAgents().map((entry) => [entry.definition.name, agentFacts(entry)] as const));
   let facts = factsNow();
   const { inferenceProviders = [] } = installedPlugins;
+  const trackers = [
+    ...(options?.issueSources ?? []),
+    ...installedPlugins.issueSources,
+    ...(installedPlugins.repositoryTracker ? [installedPlugins.repositoryTracker] : []),
+  ];
   const providersStore = postgresDb(
     database.store.orm,
     () => facts,
@@ -815,13 +819,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         endpoints,
       })),
     },
-    new Map(
-      [
-        ...(options?.issueSources ?? []),
-        ...installedPlugins.issueSources,
-        ...(installedPlugins.repositoryTracker ? [installedPlugins.repositoryTracker] : []),
-      ].map(({ definition, label }) => [definition.name, label]),
-    ),
+    new Map(trackers.map(({ definition, label }) => [definition.name, label])),
+    trackerSessionReader(trackers.map(({ definition }) => definition)),
   );
   const store = observeDb(providersStore, (ms, site) => {
     recordDuration("db.transaction", {}, ms);
@@ -951,6 +950,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const codeHost = activeCodeHost(
     codeHostEngine ? [codeHostEngine.plugin({ setup: setupPages?.connect })] : [],
   );
+  await startHostAddresses(store, codeHost);
   if (setupPages) {
     repositorySweep = setInterval(
       () =>
@@ -1053,14 +1053,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         if (answer.state !== "ready") throw new Error(answer.message);
         return answer.value.map((found) => {
           const [owner, repo] = found.id.split("/") as [string, string];
-          const remoteUrl = githubHttpsUrl(owner, repo);
-          return {
-            owner,
-            repo,
-            remoteUrl,
-            defaultBranch: found.defaultBranch,
-            private: found.private,
-          };
+          const repository = hostedRepository(owner, repo);
+          if (!repository) throw new Error(`${codeHost.label} gave no address for ${found.id}.`);
+          return { ...repository, defaultBranch: found.defaultBranch, private: found.private };
         });
       }),
     );
@@ -1170,7 +1165,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         console.log('Paws is ready for its first admin. Run "paws setup-link" for the setup link.');
       }
       workspace = startWorkspaceAccess({
-        linearMissing: !hasLinear,
         codeHostMissing: codeHost === null,
         codeHost: codeHostGuide(codeHost),
         pullRequestsAsMember,
@@ -1212,7 +1206,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }
   } else if (local) {
     workspace = startLocalWorkspaceAccess({
-      linearMissing: !hasLinear,
       codeHostMissing: codeHost === null,
       codeHost: codeHostGuide(codeHost),
       pullRequestsAsMember,
@@ -1761,10 +1754,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     deliverIssueUpdate,
     sourceProjectOverview,
     sourceRepositoryHints,
-    linearSessionStarterFor,
+    issueStarts,
     sourceRepositorySuggestions,
     linearSource,
-    trackerInstall,
   } = await createSourceWiring({
     store,
     paths,
@@ -1815,7 +1807,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           issueTracker,
         )
       : undefined;
-  await githubIssues?.start((id) => forWorkspace(id).stored("issue-provider:github-issues"));
+  await githubIssues?.start();
   const webhookReceivers: WebhookReceivers = {
     ...(codeHost && codeHostEngine && gitHub && setupPages
       ? {
@@ -1878,11 +1870,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...(linearPath ? { linearPath } : {}),
       issueSources,
       healthOnly: !components.web,
-      ...(issueVmDebugScope && linearSource
+      ...(issueVmDebugScope
         ? {
             issueVmDebug: createIssueVmDebug({
               scope: issueVmDebugScope,
-              install: trackerInstall,
+              installs: issueSources.activeIn,
               store,
             }),
           }
@@ -2027,7 +2019,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           );
           checkedAt.set("issue-provider", at);
           sourceChecks = value.map((row) => ({
-            name: row.label,
+            name: row.id,
+            label: row.label,
             owner: `issue-provider:${row.source}`,
             ok: row.ok,
             detail: row.detail ?? (row.ok ? "ok" : "needs attention"),
@@ -2100,7 +2093,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   ...storedRows,
                   ...codeHostEvents.flatMap((owner) =>
                     codeHostEventRows(owner, {
-                      codeHost: probe.facts.codeHost !== null,
+                      codeHost: probe.facts.codeHost?.label ?? null,
                       delivery: probe.facts.githubDelivery ?? null,
                     }),
                   ),
@@ -2167,7 +2160,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       probeCollection: (request, context) =>
         handleProbeCollectionRequest(request, { ...context, collection: probeCollection }),
       server: options?.server,
-      linearMissing: !hasLinear,
       riskApproval: async (itemId) => orchestrator?.riskDisplay(itemId) ?? null,
       riskSettingsChanged: () => orchestrator?.refreshRiskDisplaySettings(),
       hostname: env.host,
@@ -2222,6 +2214,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       statusEnv: envSource,
       closeoutHome: paths.home,
       readAgentTranscript: async (runId) => (await runnerReady)?.transcripts?.readAccepted(runId),
+      trackerAlerts: issueSources.alerts,
       checkActivity: {
         openEvent: async (row) => (await runnerReady)?.work.openEvent(row),
         reviewerPlacement: (itemId, profile, now) =>
@@ -2278,7 +2271,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         db: store,
         reviews: (itemId) => itemReviews(store, itemId, paths.home, envSource),
       }),
-      linearSessionStarterFor,
+      issueStarts,
       skillSettings: {
         home: paths.home,
         root: skillRegistry.root,
@@ -2310,7 +2303,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           networks: installedPlugins.networks,
           inferenceProviders: installedPlugins.inferenceProviders,
           forWorkspace,
-          githubIssues,
+          repositoryRows: new Map([
+            ["issue-provider:github-issues", githubIssues?.rows ?? stoppedGitHubIssues],
+          ]),
           ...(installedPlugins.extensions?.length
             ? {
                 inspectRepository: async (workspaceId: string, repository: string) =>
@@ -2834,7 +2829,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const workspaceId = await readAlertExportWorkspaceId(store);
         await exportAlerts(store, telemetry, Date.now(), {
           workspaceId,
-          codeHost: codeHost?.label,
+          codeHost: codeHost ?? undefined,
         });
       });
       await enqueueJobOnce(store, {
@@ -3199,17 +3194,8 @@ function ownerCap(home: string): number | null {
 }
 
 function repositoryBinding(value: string | null): RepositoryBinding | null {
-  if (value === null) return null;
-  const slash = value.indexOf("/");
-  if (slash <= 0 || slash !== value.lastIndexOf("/")) return null;
-  const owner = value.slice(0, slash);
-  const repo = value.slice(slash + 1);
-  try {
-    return { owner, repo, remoteUrl: githubHttpsUrl(owner, repo) };
-  } catch (caughtError12) {
-    journalCaught(caughtError12, "index.repositoryBinding.githubHttpsUrl", null);
-    return null;
-  }
+  const [owner, repo, ...rest] = value?.split("/") ?? [];
+  return owner && repo && rest.length === 0 ? hostedRepository(owner, repo) : null;
 }
 
 const CLI_HELP = `usage: paws

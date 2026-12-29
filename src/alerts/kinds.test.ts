@@ -1,3 +1,4 @@
+import { createFakeCodeHost } from "../plugins";
 import { expect, test } from "bun:test";
 import type { Db } from "../db";
 import { ALERT_KINDS, alertKind, createDeployLagCheck, readAlerts, type Alert } from "./index";
@@ -64,8 +65,8 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
   const facts = [
     [{ minute: recent, labels: { route: "/v1/heartbeat", status_class: "4xx" }, count: 30 }],
     [
-      { name: "github.rate_remaining", gauge: 1, minute: recent, labels },
-      { name: "github.rate_limit", gauge: 100, minute: recent, labels },
+      { name: "code_host.rate_remaining", gauge: 1, minute: recent, labels },
+      { name: "code_host.rate_limit", gauge: 100, minute: recent, labels },
     ],
     {
       jobs: [{ itemId: "a", status: "failed", attempts: 5, lastError: "failed", at }],
@@ -166,7 +167,7 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     latestRelease: async () => ({ version: "2.0.0", publishedAt: old }),
   };
   const deployLag = createDeployLagCheck(db, source, () => now);
-  const alerts = await readAlerts(db, now, deployLag);
+  const alerts = await readAlerts(db, now, deployLag, undefined, createFakeCodeHost().plugin);
   expect(alerts.find(({ id }) => id === "issue_vm_setup_failing:boat")).toMatchObject({
     severity: critical ? "critical" : "warning",
     count: critical ? 2 : 1,

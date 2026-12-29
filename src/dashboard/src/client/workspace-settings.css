@@ -353,61 +353,6 @@
   width: 15px;
   height: 15px;
 }
-.workspace-detail #content:has(.ws-layout[data-ws-page="integrations"]) {
-  --ws-gap: clamp(24px, 2.3vw, 56px);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(260px, 20vw, 400px);
-  column-gap: var(--ws-gap);
-  align-items: start;
-}
-.workspace-detail
-  #content:has(.ws-layout[data-ws-page="integrations"])
-  :is(#page-content, #page-content > div, #page-content .ws-layout) {
-  display: contents;
-}
-.workspace-detail #content:has(.ws-layout[data-ws-page="integrations"]) .settings-head {
-  grid-column: 1/-1;
-}
-.workspace-detail .ws-layout[data-ws-page="integrations"] > aside {
-  grid-column: 2;
-  grid-row: 2/4;
-}
-.workspace-detail #workspace-access {
-  grid-column: 1;
-  min-width: 0;
-  padding-bottom: 36px;
-}
-.workspace-detail #workspace-access .ds-settings-section {
-  padding-top: 23px;
-  margin: 0 0 6px;
-  border-top: none;
-}
-.workspace-detail #workspace-access .ds-setting {
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  align-items: center;
-  padding: 14px 0;
-}
-.workspace-detail #workspace-access .ds-settings-section + .ds-setting {
-  border-top: none;
-}
-.workspace-detail #workspace-access .ds-controls {
-  max-width: none;
-}
-@container (max-width:820px) {
-  .workspace-detail #content:has(.ws-layout[data-ws-page="integrations"]) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .workspace-detail .ws-layout[data-ws-page="integrations"] > aside {
-    grid-column: 1;
-    grid-row: 4;
-  }
-}
-@container (max-width:600px) {
-  .workspace-detail #workspace-access .ds-setting {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-  }
-}
 .workspace-detail {
   scroll-padding-bottom: 80px;
 }

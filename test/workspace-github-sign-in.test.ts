@@ -12,6 +12,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createGitHubCodeHost } from "../packages/plugin-github/src/host";
+import { codeHostGuide } from "../src/plugins";
 import { eq } from "drizzle-orm";
 import {
   readSecretSteps,
@@ -304,6 +306,7 @@ async function setupFixture(verify?: () => Promise<boolean>) {
       clientId: "",
       secretsDir,
       githubAttributionClient: () => app() ?? undefined,
+      codeHost: codeHostGuide(createGitHubCodeHost()),
       setup: {
         token: async () => token,
         verify,
@@ -455,7 +458,7 @@ test("GitHub App rotation requires the same administrator, session and version a
   await saveGitHubAppFields(home, { rotatingUntil: Date.now() - 1 });
   const updated = await callback(await begin(), "owner", cookie);
   expect(updated.status).toBe(303);
-  expect(updated.headers.get("location")).toBe("/dashboard/workspace/integrations");
+  expect(updated.headers.get("location")).toBe("/dashboard/workspace/plugins/code-host/github");
   expect(app()).toMatchObject({ clientSecret: "rotated", installationId: "123" });
   expect(gitHubWebhookSecrets(home)).toEqual([fields.webhookSecret, "pending"]);
 });

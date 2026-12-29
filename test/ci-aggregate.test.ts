@@ -58,6 +58,7 @@ test("the tooling checks run in a parallel job instead of after every test shard
     "bun run build:dashboard",
     "bun run links",
     "bun run raw-sql",
+    "bun run plugin-names",
     "bun run graphql",
     "bun run knip",
     "bun run knip:production",

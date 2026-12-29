@@ -1,3 +1,4 @@
+import { hostAddress } from "../core";
 import { isCodeHostError } from "../plugins";
 import {
   releasePushOutageJobsSteps,
@@ -168,8 +169,7 @@ export function pushOutageQuestion(outage: PushOutage): string {
 }
 
 export function installationSettingsUrl(installationId: string): string | null {
-  if (installationId === "") return null;
-  return `https://github.com/settings/installations/${encodeURIComponent(installationId)}`;
+  return hostAddress("connection", { id: installationId });
 }
 
 function scrubTokens(text: string): string {

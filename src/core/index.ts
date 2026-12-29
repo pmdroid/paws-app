@@ -303,6 +303,14 @@ export {
 export type { VmCapacity, VmRate, VmSize, VmCatalogue, VmProviderCatalogue } from "./vm-catalogue";
 export { branchForIssue, squashCommitMessage } from "./branch-names";
 export { cachedRepositoryPermission, type RepositoryPermission } from "./repository-permission";
-export { githubHttpsUrl, parseGitHubRemote } from "./repository-url";
+export { parseGitHubRemote } from "./repository-url";
+export {
+  hostAddress,
+  hostAddressesOf,
+  hostedRepository,
+  readHostAddress,
+  useHostAddresses,
+  type HostAddresses,
+} from "./host-address";
 export { CodeHostError, isCodeHostError } from "./code-host-error";
 export { IssueSourceRateLimit, isIssueSourceRateLimit } from "./issue-source-rate-limit";

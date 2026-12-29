@@ -53,7 +53,7 @@ test("the workspace menu groups its pages by person, work and machines", () => {
   const names = (id: string) => WORKSPACE_PAGES.find((page) => page.id === id)!.name;
   expect(workspaceGroups.map(([group, ids]) => [group, ids.map(names)])).toEqual([
     ["People", ["Members", "Agent accounts", "Audit history"]],
-    ["Plugins", ["Plugins", "Integrations"]],
+    ["Plugins", ["Plugins"]],
     [
       "Work",
       ["Agent instructions", "Merging", "Queue and limits", "Item limits", "Background helpers"],
@@ -64,11 +64,35 @@ test("the workspace menu groups its pages by person, work and machines", () => {
   expect(workspaceGroups.flatMap(([, ids]) => ids).length).toBe(WORKSPACE_PAGES.length - 1);
 });
 
+test("the settings have 19 pages, and a plugin has none of its own there", () => {
+  expect(SETTINGS_PAGES.map((page) => page.name).sort()).toEqual([
+    "Account",
+    "Agent accounts",
+    "Agent accounts",
+    "Agent instructions",
+    "Alerts",
+    "Audit history",
+    "Background helpers",
+    "Connections",
+    "Experimental",
+    "Health",
+    "Item limits",
+    "Members",
+    "Merging",
+    "Overview",
+    "Plugins",
+    "Queue and limits",
+    "Storage",
+    "Virtual machines",
+    "Webhooks",
+  ]);
+});
+
 test("Health shows the prerequisites above the measurements", () => {
   const html = renderSettingsPage("health");
   expect(html).toContain("<h1>Health</h1>");
   expect(html.indexOf("doctor-checks")).toBeLessThan(html.indexOf("performance-settings"));
-  expect(renderSettingsPage("integrations")).not.toContain("doctor-checks");
+  expect(renderSettingsPage("plugins")).not.toContain("doctor-checks");
 });
 
 test("empty pages retain their own heading and empty state", () => {

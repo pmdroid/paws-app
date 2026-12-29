@@ -354,12 +354,7 @@ test("an admin sets the values of one repository", async () => {
   await openPage("admin");
   const cells = () =>
     [...document.querySelectorAll("[data-repository-value]")].map((cell) => cell.textContent);
-  expect(cells()).toEqual([
-    "Workspace default (paws)",
-    "Not set",
-    "Workspace default (paws)",
-    "Not set",
-  ]);
+  expect(cells()).toEqual(["Workspace default", "Not set", "Workspace default", "Not set"]);
   await click("Edit acme/web");
   const form = document.querySelector<HTMLFormElement>('form[aria-label="Settings for acme/web"]')!;
   expect(document.activeElement).toBe(control("Start label"));
@@ -371,7 +366,7 @@ test("an admin sets the values of one repository", async () => {
   expect(puts()).toEqual([
     { pluginId: id, repository: "acme/web", expectedRevision: 0, values: { branch: "next" } },
   ]);
-  expect(cells().slice(2)).toEqual(["Workspace default (paws)", "next"]);
+  expect(cells().slice(2)).toEqual(["Workspace default", "next"]);
   expect(document.activeElement).toBe(button("Edit acme/web")!);
 
   await click("Edit acme/web");
@@ -386,7 +381,7 @@ test("an admin sets the values of one repository", async () => {
   await click("Reload", again);
   await waitFor(() => control("Branch").value === "theirs", { what: "the other admin's value" });
   await click("Cancel", again);
-  expect(cells().slice(2)).toEqual(["Workspace default (paws)", "theirs"]);
+  expect(cells().slice(2)).toEqual(["Workspace default", "theirs"]);
 });
 
 for (const who of ["admin", "member"] as const)

@@ -91,21 +91,6 @@ const FROM_STEP: Record<string, JourneyStepId> = {
   merge_queue: "merging",
 };
 
-export function sourcelessItem(
-  item: Pick<StatusItem, "session"> & { links?: StatusItem["links"] },
-) {
-  return (
-    item.session === undefined &&
-    !(item.links ?? []).some((link) => {
-      try {
-        return new URL(link.href).hostname === "linear.app";
-      } catch {
-        return false;
-      }
-    })
-  );
-}
-
 function lastIndex(events: readonly StatusItemEvent[], match: (event: StatusItemEvent) => boolean) {
   for (let index = events.length - 1; index >= 0; index--) if (match(events[index]!)) return index;
   return -1;

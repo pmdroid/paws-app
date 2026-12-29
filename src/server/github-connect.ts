@@ -315,7 +315,7 @@ export function createHostedGitHubConnect(options: {
           return response;
         } catch {
           return reply(
-            { error: "Could not save the GitHub App. Reload Integrations and try again." },
+            { error: "Could not save the GitHub App. Reload the page and try again." },
             409,
           );
         }

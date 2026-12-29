@@ -217,7 +217,8 @@ export async function startInstalledPlugins(options: {
           source.definition.name === "linear" &&
           ([
             source.receive,
-            source.startSession,
+            source.sessionStart?.start,
+            source.sessionStart?.target,
             source.identify?.start,
             source.identify?.callback,
           ].some((part) => typeof part !== "function") ||

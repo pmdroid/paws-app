@@ -76,6 +76,7 @@ try {
     "agent-lockfile",
     "brief",
     "code-host-error",
+    "host-address",
     "commit-identity",
     "inference-protocol",
     "issue-snapshot",
@@ -87,6 +88,7 @@ try {
     "same-model",
     "session-update",
     "source-events",
+    "work-scope",
   ];
   for (const name of coreTypes)
     cpSync(join(root, `src/core/${name}.ts`), join(sources, `${name}.ts`));

@@ -6,6 +6,8 @@ import {
   readSettingForUpdateSteps,
   replaceSetting,
   type Db,
+  type Q,
+  type Steps,
 } from "../db";
 import { ulid } from "../core";
 import { journal } from "../journal";
@@ -59,7 +61,28 @@ export type AccountLink = {
   saved(member: { workspaceId: string; memberId: string; values: PluginValues }): Promise<void>;
 };
 
+type RepositoryRow = {
+  repository: string;
+  // Why: What is wrong with the row, or still to do.
+  note?: string;
+  // Invariant: Saving the same values again checks the repository again.
+  checkAgain?: boolean;
+};
+
+/* Security: For a plugin whose repositories core checks before they count. Core keeps what it checked beside the plugin's values. */
+export type RepositoryRows = {
+  /* Invariant: Only the repositories that get a row, in the order given. */
+  list(workspaceId: string, repositories: readonly string[]): Promise<readonly RepositoryRow[]>;
+  /* Invariant: `values` is what the plugin would get. Throws a PluginConfigError to refuse them, or answers what to save in the same transaction. */
+  saving(change: {
+    workspaceId: string;
+    repository: string;
+    values: PluginValues;
+  }): Promise<(q: Q) => Steps<void>>;
+};
+
 export type PluginButtons = {
+  repositoryRows?: ReadonlyMap<string, RepositoryRows>;
   actions?: ReadonlyMap<string, Answers>;
   /* Why: These answer the buttons with the scope "member" in place of the plugin. */
   accountLinks?: (request: Request) => ReadonlyMap<string, AccountLink>;
@@ -250,16 +273,23 @@ export async function readPluginParts(parts: PluginParts, id: string) {
     const part = settingsPart(settings, "repository");
     if (!settingNames(part).length) return;
     const target = { definition, workspaceId, scope: "repository" } as const;
-    const read = await store.run(function* (q) {
-      const visible = yield* memberRepositoriesSteps(q, workspaceId, userId);
-      return yield* readScopedPluginSettingsSteps(q, target, visible);
-    });
+    const visible = await store.run((q) => memberRepositoriesSteps(q, workspaceId, userId));
+    const listed: readonly RepositoryRow[] =
+      (await plugins.repositoryRows?.get(id)?.list(workspaceId, visible)) ??
+      visible.map((repository) => ({ repository }));
+    const read = await store.run((q) =>
+      readScopedPluginSettingsSteps(
+        q,
+        target,
+        listed.map(({ repository }) => repository),
+      ),
+    );
     return {
       schema: part.schema,
       fields: part.fields ?? [],
       defaults: read!.defaults,
-      rows: read!.rows.map(({ id: repository, revision, values }) => ({
-        repository,
+      rows: read!.rows.map(({ revision, values }, index) => ({
+        ...(admin ? listed[index]! : { repository: listed[index]!.repository }),
         revision,
         values,
       })),
@@ -314,13 +344,19 @@ export async function savePluginValues(parts: PluginParts, body: unknown): Promi
   if (parts.off.includes(pluginId)) return turnedOff();
   const scope = repository === undefined ? "member" : "repository";
   const id = repository ?? userId;
-  const saved = await store.transaction((q) =>
-    saveScopedPluginSettingsSteps(
-      q,
-      { definition, workspaceId, scope, id, expectedRevision },
-      values,
-    ),
-  );
+  const rows = repository === undefined ? undefined : parts.plugins.repositoryRows?.get(pluginId);
+  let alsoSave: Awaited<ReturnType<RepositoryRows["saving"]>> | undefined;
+  if (rows) {
+    const target = { definition, workspaceId, scope } as const;
+    const { effective } = await store.run((q) => checkScopedPluginSettingsSteps(q, target, values));
+    alsoSave = await rows.saving({ workspaceId, repository: id, values: effective });
+  }
+  const saved = await store.transaction(function* (q) {
+    const target = { definition, workspaceId, scope, id, expectedRevision } as const;
+    const next = yield* saveScopedPluginSettingsSteps(q, target, values);
+    if (alsoSave) yield* alsoSave(q);
+    return next;
+  });
   if (repository !== undefined) await parts.plugins.saved?.(pluginId);
   else
     await parts.accountLinks
@@ -331,7 +367,8 @@ export async function savePluginValues(parts: PluginParts, body: unknown): Promi
       ? `Updated own settings of ${pluginId}`
       : `Updated settings of ${pluginId} for ${repository}`,
   );
-  return json({ saved: true, ...saved });
+  const row = (await rows?.list(workspaceId, [id]))?.[0];
+  return json({ saved: true, note: row?.note, checkAgain: row?.checkAgain, ...saved });
 }
 
 const Press = z.strictObject({

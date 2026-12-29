@@ -103,6 +103,7 @@ export interface StatusPullRequest {
   openedAt?: string;
   head?: string;
   mergeSha?: string;
+  mergeUrl?: string;
   mergedAt?: string;
   ci?: StatusPullCi;
   size?: StatusPullSize;
@@ -126,6 +127,7 @@ export interface StatusItem {
   runId: string | null;
   pr: StatusPullRequest | null;
   links: StatusLink[];
+  source?: StatusItemSource;
   version?: number;
   archivedAt?: string;
   archivable?: boolean;
@@ -247,9 +249,14 @@ export interface StatusItemEvent {
   runIds?: number[];
 }
 
+export interface StatusItemSource {
+  label: string;
+  url: string | null;
+}
+
 export interface StatusItemSession {
   id: string;
-  url: string;
+  url: string | null;
   shared: string[];
 }
 
@@ -758,6 +765,7 @@ export type IssueListItem = Pick<
   | "ownerId"
   | "currentPhase"
   | "origin"
+  | "source"
   | "version"
   | "archivedAt"
   | "archivable"
@@ -768,7 +776,6 @@ export type IssueListItem = Pick<
   owner?: string | null;
   finishedAt?: string;
   pullNumber?: number;
-  linearUrl?: string;
 };
 
 const LIST_STATE_MIN_MS = 60_000;
@@ -790,7 +797,7 @@ export function issueListItem(item: StatusItem): IssueListItem {
     ownerId,
     currentPhase,
     origin,
-    session,
+    source,
     version,
     archivedAt,
     archivable,
@@ -813,7 +820,7 @@ export function issueListItem(item: StatusItem): IssueListItem {
     ...(version === undefined ? {} : { version }),
     ...(archivedAt === undefined ? {} : { archivedAt }),
     ...(archivable === true ? { archivable: true } : {}),
-    ...(session === undefined ? {} : { linearUrl: session.url }),
+    ...(source === undefined ? {} : { source }),
     ...(doing === undefined ? {} : { doing, ...(activeMs === undefined ? {} : { activeMs }) }),
     ...(stateTimes === undefined || stateTimes.current === null
       ? {}
@@ -1331,11 +1338,9 @@ export interface SetupResponse {
   plugins?: { codeHost: PluginSetupState; agent: PluginSetupState; place: PluginSetupState };
   workspacePays?: boolean;
   role: "admin" | "member";
-  linear: boolean;
   /* Invariant: Set only on a local Paws. */
   local?: boolean;
-  workspace?: string;
-  github: boolean;
+  codeHost: boolean;
   issueVms: boolean;
   issueVmAllowance: boolean;
   agent: boolean;
@@ -1358,10 +1363,8 @@ export function parseSetupResponse(input: unknown) {
       const body = object(input, path);
       return {
         role: oneOf(string(body, "role", path), ["admin", "member"], `${path}.role`),
-        linear: body["linear"] === undefined ? true : boolean(body, "linear", path),
         ...(body["local"] === undefined ? {} : { local: boolean(body, "local", path) }),
-        ...(body["workspace"] === undefined ? {} : { workspace: string(body, "workspace", path) }),
-        github: boolean(body, "github", path),
+        codeHost: boolean(body, "codeHost", path),
         ...(body.accountNeeds === undefined
           ? {}
           : {
@@ -1467,7 +1470,7 @@ export interface OverviewResponse {
   issues: OverviewIssue[];
   questions: OverviewQuestion[];
   mergedTimes: StatusMergedTimes | null;
-  linearWebhook: StatusLinearWebhook | null;
+  trackerAlerts: StatusTrackerAlert[];
   pushOutages: StatusPushOutage[];
   mergeQueueCount: number;
 }
@@ -1491,7 +1494,7 @@ export function parseOverviewResponse(input: unknown): OverviewParseResult {
         issues: list("issues", readOverviewIssue),
         questions: list("questions", readOverviewQuestion),
         mergedTimes: nullable("mergedTimes", readMergedTimes),
-        linearWebhook: nullable("linearWebhook", readLinearWebhook),
+        trackerAlerts: list("trackerAlerts", readTrackerAlert),
         pushOutages: list("pushOutages", readPushOutage),
         mergeQueueCount: count(body, "mergeQueueCount", path),
       };
@@ -1544,7 +1547,7 @@ function readListItem(input: unknown, path: string): IssueListItem {
     ...optional("stateTimes", readStateTimes),
     ...readCurrentPhase(body, path),
     ...optional("origin", readOrigin),
-    ...(body.linearUrl === undefined ? {} : { linearUrl: text(body, "linearUrl", path) }),
+    ...optional("source", readItemSource),
   };
 }
 
@@ -2012,10 +2015,13 @@ export interface StatusPushOutage {
   installationUrl: string | null;
 }
 
-export interface StatusLinearWebhook {
-  warning: string;
-  fix: string;
-  lastVerifiedAt: string;
+/* Invariant: The tracker's own words about its webhooks. The overview shows them and decides nothing by them. */
+export interface StatusTrackerAlert {
+  id: string;
+  label: string;
+  text: string;
+  fix: string | null;
+  lastOkAt: string | null;
 }
 
 export const EVIDENCE_KINDS = ["video", "image"] as const;
@@ -2162,12 +2168,14 @@ function readPushOutage(input: unknown, path: string): StatusPushOutage {
   };
 }
 
-function readLinearWebhook(input: unknown, path: string): StatusLinearWebhook {
+function readTrackerAlert(input: unknown, path: string): StatusTrackerAlert {
   const body = object(input, path);
   return {
-    warning: text(body, "warning", path),
-    fix: text(body, "fix", path),
-    lastVerifiedAt: dateString(body, "lastVerifiedAt", path),
+    id: text(body, "id", path),
+    label: text(body, "label", path),
+    text: text(body, "text", path),
+    fix: nullableText(body, "fix", path),
+    lastOkAt: body["lastOkAt"] === null ? null : dateString(body, "lastOkAt", path),
   };
 }
 
@@ -2499,6 +2507,7 @@ function readItem(input: unknown, index: number): StatusItem {
     runId,
     pr: readPr(body.pr, `${path}.pr`),
     links: readLinks(body.links, `${path}.links`),
+    ...(body.source === undefined ? {} : { source: readItemSource(body.source, `${path}.source`) }),
     ...(body.version === undefined ? {} : { version: count(body, "version", path) }),
     ...(body.archivedAt === undefined ? {} : { archivedAt: dateString(body, "archivedAt", path) }),
     ...(body.archivable === undefined ? {} : { archivable: boolean(body, "archivable", path) }),
@@ -2651,11 +2660,16 @@ function readItemEvent(input: unknown, path: string): StatusItemEvent {
   };
 }
 
+function readItemSource(input: unknown, path: string): StatusItemSource {
+  const body = object(input, path);
+  return { label: text(body, "label", path), url: nullableText(body, "url", path) };
+}
+
 function readItemSession(input: unknown, path: string): StatusItemSession {
   const body = object(input, path);
   return {
     id: text(body, "id", path),
-    url: text(body, "url", path),
+    url: nullableText(body, "url", path),
     shared: stringArray(body, "shared", path),
   };
 }
@@ -3410,6 +3424,7 @@ function readPr(input: unknown, path: string): StatusPullRequest | null {
     ...date("openedAt"),
     ...optional("head"),
     ...optional("mergeSha"),
+    ...optional("mergeUrl"),
     ...date("mergedAt"),
     ...readPullCiAndSize(body, path),
   };

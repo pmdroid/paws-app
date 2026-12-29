@@ -1,6 +1,6 @@
+import { pluginHref } from "./route";
 import { useEffect, useState, type FormEvent } from "react";
 import { readCsrfToken } from "./csrf";
-import { pluginHref } from "./plugin-requests";
 import { Button } from "./ui/button";
 import { SettingsChoice, SettingsRow, SettingsSection } from "./ui/design";
 import { Input } from "./ui/input";

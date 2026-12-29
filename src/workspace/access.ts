@@ -61,8 +61,6 @@ const CLEAR_LOGIN_COOKIE = "__Host-paws-login=; Path=/; Secure; HttpOnly; SameSi
 
 export type WorkspaceAccessOptions = {
   store: Db;
-  /* Why: Without a Linear plugin the dashboard shows no Linear settings. */
-  linearMissing?: boolean;
   /* Invariant: Without a code host nobody can connect repositories, so admins get in to install its plugin. */
   codeHostMissing?: boolean;
   codeHost?: CodeHostGuide;
@@ -347,7 +345,9 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         return new Response(null, {
           status: 303,
           headers: {
-            location: dashboardPath("/workspace/integrations"),
+            location: dashboardPath(
+              `/workspace/plugins/${options.codeHost?.id.replace(":", "/") ?? ""}`,
+            ),
             "set-cookie": CLEAR_LOGIN_COOKIE,
             "cache-control": "no-store",
             "referrer-policy": "no-referrer",
@@ -504,7 +504,6 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       );
       return json({
         ...access.principal,
-        ...(options.linearMissing ? { linearMissing: true } : {}),
         ...(options.codeHostMissing ? { codeHostMissing: true } : {}),
         ...(options.codeHost ? { codeHost: options.codeHost } : {}),
         user: member ? { name: member.name, email: member.email } : null,
@@ -515,7 +514,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           complete:
             local ||
             repositories > 0 ||
-            (options.codeHost === undefined && access.principal.role === "admin"),
+            (options.codeHost?.app === undefined && access.principal.role === "admin"),
         },
         mode: (local ? "local" : "connected") satisfies WorkspaceMode,
         signIn,

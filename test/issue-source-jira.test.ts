@@ -576,7 +576,7 @@ describe.each([
     expect(jira.comments.size).toBe(1);
     expect([...jira.remoteLinks.values()].map((link) => link.body.object)).toEqual([
       {
-        url: "https://github.com/example/widgets/pull/1",
+        url: "https://code.example.test/example/widgets/pull/1",
         title: "example/widgets #1",
         summary: "Pull request, merged",
         status: { resolved: true },

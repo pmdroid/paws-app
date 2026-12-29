@@ -5,7 +5,7 @@ import {
   itemHasOpenQuestionSteps,
   lastPullActivityAtSteps,
   openedSessionsSteps,
-  readSessionDone,
+  itemTrackerSessionSteps,
   recordSessionActivitySteps,
   sessionFinishedSteps,
   type Db,
@@ -79,8 +79,10 @@ export async function finishOpenedSessions(
   const all = await store.run(openedSessionsSteps);
   const opened = all.filter((session) => itemId === undefined || session.itemId === itemId);
   if (opened.length === 0) return;
-  const settings = await readSessionDone(store);
-  for (const session of opened) await finishOpenedSession(store, deps, settings, session);
+  for (const session of opened) {
+    const settings = await store.run((q) => itemTrackerSessionSteps(q, session.itemId));
+    await finishOpenedSession(store, deps, settings, session);
+  }
 }
 
 async function finishOpenedSession(

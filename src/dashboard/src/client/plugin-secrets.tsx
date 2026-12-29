@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { journalCaught } from "../journal";
 import { SettingsRow, SettingsSection } from "./ui/design";
+import { Button } from "./ui/button";
 
 export type SecretSlot = {
   id: string;
@@ -170,18 +171,23 @@ export function PluginSecrets({
                 type={(value) => type(slot.id, value)}
               />
               <div className="settings-panel-actions">
-                <button className="btn compact" disabled={busy || !ready[slot.id]}>
+                <Button
+                  type="submit"
+                  variant="outline"
+                  size="compact"
+                  disabled={busy || !ready[slot.id]}
+                >
                   {slot.version ? "Replace" : "Save"}
-                </button>
+                </Button>
                 {slot.version > 0 && (
-                  <button
-                    className="btn compact"
+                  <Button
+                    variant="outline"
+                    size="compact"
                     disabled={busy}
-                    type="button"
                     onClick={() => save(slot.id, slot.version)}
                   >
                     {removeLabel}
-                  </button>
+                  </Button>
                 )}
               </div>
             </form>

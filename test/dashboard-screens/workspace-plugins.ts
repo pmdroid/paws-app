@@ -4,6 +4,7 @@ import { exeDevVmDefinition } from "../../packages/plugin-exe-dev/src/plugin";
 import { hetznerVmDefinition } from "../../packages/plugin-hetzner/src/plugin";
 import { tailscaleDefinition } from "../../packages/plugin-tailscale/src/plugin";
 import { parquetExporter } from "../../packages/plugin-cost-export/src/plugin";
+import { githubIssuesDefinition } from "../../packages/plugin-github-issues/src/plugin";
 import { jiraIssueSourceDefinition } from "../../packages/plugin-jira/src/plugin";
 import { linearSourceDefinition } from "../../packages/plugin-linear/src/linear/source";
 import mcp from "../../packages/plugin-mcp/src/plugin";
@@ -229,7 +230,7 @@ const openTelemetryEntry = pluginEntry(
     presets: openTelemetry.presets,
     status: {
       facts: [
-        { name: "Metrics", text: "Last sent at 2026-10-09T22:14:00.000Z" },
+        { name: "Metrics", text: "Last sent at 2026-10-09 22:14 UTC" },
         { name: "Alerts and item updates", text: "Nothing sent yet" },
       ],
     },
@@ -296,6 +297,44 @@ export const beacon = pluginEntry(
       rows: [
         { repository: "acme/platform", revision: 1, values: { label: "ready", branch: "next" } },
         { repository: "acme/web", revision: 0, values: {} },
+      ],
+    },
+  },
+);
+const githubIssues = githubIssuesDefinition.settings!;
+const githubIssuesEntry = pluginEntry(
+  {
+    id: "github-issues",
+    label: "GitHub Issues",
+    settings: settingsPart(githubIssues, "workspace"),
+  },
+  {
+    id: "issue-provider:github-issues",
+    restartRequired: true,
+    workspace: { startLabel: "paws" },
+    repository: {
+      ...settingsPart(githubIssues, "repository"),
+      defaults: { ...githubIssues.defaults, startLabel: "paws" },
+      rows: [
+        {
+          repository: "acme/platform",
+          revision: 3,
+          values: { takeIssues: true, startLabel: "ready", reviewLabel: "needs review" },
+        },
+        {
+          repository: "acme/web",
+          revision: 1,
+          values: { takeIssues: true },
+          note: "The connection to GitHub has changed. Paws takes no issues here until you check it again.",
+          checkAgain: true,
+        },
+        {
+          repository: "acme/docs",
+          revision: 1,
+          values: { takeIssues: true },
+          note: "Starts after a restart.",
+        },
+        { repository: "acme/site", revision: 0, values: {} },
       ],
     },
   },
@@ -371,6 +410,7 @@ const list = {
     tailscaleEntry,
     linearEntry,
     jiraEntry,
+    githubIssuesEntry,
     exportEntry,
     mcpEntry,
     openTelemetryEntry,
@@ -643,11 +683,50 @@ export default [
     api,
   },
   {
+    name: "workspace-plugin-linear-session",
+    path: trackerPageOf("linear"),
+    widths: [1440, 390],
+    ready: "#plugin-page [aria-label='Quiet minutes']",
+    api: {
+      ...api,
+      [`${LIST}?health=1`]: {
+        health: {
+          ...health,
+          "issue-provider:linear": {
+            state: "failing",
+            checkedAt,
+            text: "Linear session webhooks aren't arriving; Paws is polling every minute",
+            fix: "In Linear, open Settings > API > Applications > Paws and re-enable its webhook.",
+          },
+        },
+      },
+    },
+    act: (tab) => tab.getByLabel("Quiet minutes").scrollIntoViewIfNeeded(),
+  },
+  {
     name: "workspace-plugin-jira",
     path: trackerPageOf("jira"),
     widths: [1440, 390],
     ready: "#plugin-page [aria-label='Jira site']",
     api,
+  },
+  {
+    name: "workspace-plugin-github-issues",
+    path: trackerPageOf("github-issues"),
+    widths: [1440, 390],
+    ready: "#plugin-page [data-repository-value=takeIssues]",
+    api,
+    act: (tab) => tab.getByRole("button", { name: "Edit acme/site" }).scrollIntoViewIfNeeded(),
+  },
+  {
+    name: "workspace-plugin-github-issues-edit",
+    path: trackerPageOf("github-issues"),
+    ready: "#plugin-page [data-repository-value=takeIssues]",
+    api,
+    async act(tab) {
+      await tab.getByRole("button", { name: "Edit acme/site" }).click();
+      await tab.getByRole("button", { name: "Cancel" }).scrollIntoViewIfNeeded();
+    },
   },
   {
     name: "workspace-plugin-linear-member",

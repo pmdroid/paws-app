@@ -63,7 +63,7 @@ import {
 } from "./settings-pages";
 import { scrollToSettingsMatch } from "./settings-search";
 
-import { createSessionStart } from "./session-start";
+import { createIssueStart } from "./issue-start";
 import { standaloneWorkspace } from "./workspace-identity";
 import { createNewWork } from "./new-work";
 import { NEW_WORK_PANEL } from "./work-panel";
@@ -121,7 +121,7 @@ const localChange = createLocalChange();
 const workFiles = createWorkFiles();
 const issueRelations = createIssueRelations(reload);
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
-const sessionStart = createSessionStart(reload);
+const issueStart = createIssueStart(reload);
 function updateRunnerSummary() {
   const label = document.querySelector("#workspace-summary [data-online]");
   if (label)
@@ -969,10 +969,10 @@ function paint(): void {
     `${location.pathname}${location.search}`,
     shownPage === null ? "" : settingsQuery(location.search),
   );
-  const sessionRoot = document.querySelector<HTMLElement>("#linear-session-start");
-  if (sessionRoot)
-    sessionStart.mount(
-      sessionRoot,
+  const issueStartRoot = document.querySelector<HTMLElement>("#issue-start");
+  if (issueStartRoot)
+    issueStart.mount(
+      issueStartRoot,
       currentEngine(),
       source(),
       model.route.view === "issues" && model.route.id === null,

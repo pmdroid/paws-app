@@ -274,7 +274,9 @@ test("an empty live overview asks the operator to delegate a Linear issue", asyn
     expect(parsed.response.issues).toEqual([]);
     expect(view.top).not.toContain("Live");
     expect(view.top).not.toContain("Demo data");
-    expect(view.content).toContain("No issues yet. Delegate an issue to Paws in Linear.");
+    expect(view.content).toContain(
+      "No issues yet. Use New work to start a task or save it for later.",
+    );
   } finally {
     await close();
   }

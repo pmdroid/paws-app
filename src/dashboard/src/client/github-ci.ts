@@ -33,7 +33,7 @@ function ciRow(check: StatusCiCheck, now: string, required?: boolean): string {
 
 function ciHeading(head: string | null, subtitle: string, time = ""): string {
   return `<header class="github-ci-heading">
-    <div><h2 id="github-ci-heading">GitHub CI${head ? ` on <code>${esc(head.slice(0, 7))}</code>` : ""}</h2><p>${subtitle}</p></div>
+    <div><h2 id="github-ci-heading">CI${head ? ` on <code>${esc(head.slice(0, 7))}</code>` : ""}</h2><p>${subtitle}</p></div>
     ${time ? `<span class="issue-meta">Started ${time} UTC</span>` : ""}
   </header>`;
 }

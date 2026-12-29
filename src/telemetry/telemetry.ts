@@ -89,7 +89,7 @@ const exportMessage = ({ error, body = "" }: Failure, headerValue: string | null
   return answer ? `${reason}: ${answer}` : reason;
 };
 
-const stamp = (at: number) => new Date(at).toISOString();
+const stamp = (at: number) => `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 /* Why: The plugin's page shows how the export goes. Only core knows it, because it counts every answer. */
 export function telemetryFacts(telemetry: Pick<Telemetry, "settings" | "status">): PluginFact[] {
   const { enabled, metrics, alerts, items, traces } = telemetry.settings();

@@ -14,6 +14,7 @@ export {
   PLUGIN_VALUES_PATH,
   pluginButtonsOf,
   type PluginCaller,
+  type RepositoryRows,
 } from "./plugin-parts";
 export { BRIEF_SETTINGS_PATH, handleBriefSettingsRequest } from "./brief";
 export type { BriefSettingsOptions } from "./brief";
@@ -43,8 +44,6 @@ export type { IssueVmSettingsOptions } from "./issue-vm";
 export { EXPERIMENTAL_SETTINGS_PATH, handleExperimentalSettingsRequest } from "./experimental";
 export { REQUIRED_ACCOUNTS_PATH, handleRequiredAccountsRequest } from "./required-accounts";
 export type { ExperimentalSettingsOptions } from "./experimental";
-export { LINEAR_SESSION_SETTINGS_PATH, handleLinearSessionSettingsRequest } from "./linear-session";
-export type { LinearSessionSettingsOptions } from "./linear-session";
 export { VM_PROVIDERS_SETTINGS_PATH, handleVmProvidersSettingsRequest } from "./vm-providers";
 export type { VmPluginCatalogue } from "./vm-providers";
 export { METRICS_PATH, METRICS_STAGES_PATH, handleMetricsRequest } from "./metrics";

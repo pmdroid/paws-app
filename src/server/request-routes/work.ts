@@ -1,4 +1,5 @@
 export const routes: readonly string[] = `
+/api/issue-starts
 /api/work
 /api/work/archive
 /api/work/files

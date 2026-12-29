@@ -31,14 +31,6 @@ test("installed provider settings validate on save and never echo repository val
       ],
     });
     expect(data).not.toHaveProperty("repositories");
-    const change = { repository: "acme/web", githubIssues: true };
-    expect((await request("POST", change, true)).status).toBe(403);
-    expect((await request("POST", change, false, "wrong")).status).toBe(403);
-    expect((await request("POST", { ...change, repository: "other/app" })).status).toBe(403);
-    expect(await (await request("GET")).json()).toMatchObject({ githubIssues: [] });
-    expect((await request("POST", change)).status).toBe(200);
-    expect(await (await request("GET")).json()).toMatchObject({ githubIssues: ["acme/web"] });
-    expect((await request("POST", { ...change, githubIssues: false })).status).toBe(200);
     const save = { id, expectedRevision: 0, values: { allow: false, count: 3 } };
     expect((await request("PUT", save, true)).status).toBe(403);
     expect((await request("PUT", save, false, "wrong")).status).toBe(403);
@@ -254,12 +246,17 @@ test("a plugin's health is its worst check, and only admins get the details", ()
   const about = { id: "vm-provider:harbor", checkedAt: 5 };
   const checks = [
     { ok: true, detail: "Version 1.0.0 is running.", plugin: about },
-    { ok: false, detail: "The key was refused.", plugin: about },
+    { ok: false, detail: "The key was refused.", fix: "Save a new key.", plugin: about },
     { ok: true, warn: true, detail: "Little space.", plugin: about },
     { ok: false, detail: "No plugin." },
   ];
   expect(pluginHealth(checks, true)).toEqual({
-    "vm-provider:harbor": { state: "failing", checkedAt: 5, text: "The key was refused." },
+    "vm-provider:harbor": {
+      state: "failing",
+      checkedAt: 5,
+      text: "The key was refused.",
+      fix: "Save a new key.",
+    },
   });
   expect(pluginHealth(checks, false)).toEqual({
     "vm-provider:harbor": { state: "failing", checkedAt: 5 },

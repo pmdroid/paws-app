@@ -7,7 +7,6 @@ import { createHookSettings } from "./hooks";
 import { mountPluginPackages } from "./plugin-packages";
 import { mountPluginPage } from "./plugin-settings";
 import { createExperimentalSettings } from "./experimental-settings";
-import { createIssueSources } from "./issue-sources";
 import { createIssueVmSettings } from "./issue-vm-settings";
 import { createAuditSettings } from "./workspace-audit";
 import { createRequiredAccounts } from "./required-accounts";
@@ -39,7 +38,6 @@ export function createSettingsMounts(paint: () => void, open: (path: string) => 
   const performancePage = createPerformance();
   const issueVmSettings = createIssueVmSettings();
   const vmTest = createVmTest();
-  const issueSources = createIssueSources();
   const doctorChecks = createDoctorChecks();
   const itemLimitSettings = createItemLimitSettings();
   const limitSettings = createLimitSettings();
@@ -88,8 +86,6 @@ export function createSettingsMounts(paint: () => void, open: (path: string) => 
       vmTest.mount(document.querySelector<HTMLElement>("#test-vm"), engine);
       const issueVmRoot = document.querySelector<HTMLElement>("#issue-vm-settings");
       if (issueVmRoot) issueVmSettings.mount(issueVmRoot, engine);
-      const issueSourcesRoot = document.querySelector<HTMLElement>("#issue-sources");
-      if (issueSourcesRoot) issueSources.mount(issueSourcesRoot, engine);
       const doctorRoot = document.querySelector<HTMLElement>("#doctor-checks");
       if (doctorRoot) doctorChecks.mount(doctorRoot, engine);
       itemLimitSettings.mount(document.querySelector<HTMLElement>("#item-limit-settings"), engine);

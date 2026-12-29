@@ -52,8 +52,8 @@ export function ciWaitLine(
     wait.kind === "pr_ci"
       ? "waiting for PR CI"
       : href
-        ? `waiting for GitHub CI to finish test on <code>${esc(wait.head.slice(0, 7))}</code>`
-        : "waiting for GitHub CI to start";
+        ? `waiting for CI to finish test on <code>${esc(wait.head.slice(0, 7))}</code>`
+        : "waiting for CI to start";
   return `${label} · ${liveTime("wait", Date.parse(wait.since), now)}${href ? ` · <a class="issue-text-action" href="${esc(href)}">${run ? `run #${run[1]}` : "CI run"}</a>` : ""}`;
 }
 

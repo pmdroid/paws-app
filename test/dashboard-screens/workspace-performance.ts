@@ -1,5 +1,6 @@
 import { fullStatusFixture } from "../../src/dashboard/test/fixtures";
-import { localSession, SCREEN_NOW, statusApi, type Screen } from "./screen";
+import { codeHost, gitHubSession } from "./code-host";
+import { localSession, SCREEN_NOW, standaloneSession, statusApi, type Screen } from "./screen";
 
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
@@ -30,16 +31,16 @@ function series(
 }
 
 const wave = (hour: number, size: number) => size * (1 + Math.sin(hour / 2.4)) * 0.5;
-const app = { installation: "app", resource: "core" };
+const app = { connection: "app", resource: "core" };
 const ok = { status_class: "2xx" };
 const github = { ...app, ...ok };
 
 function budgets(left: number): Series[] {
   return [
-    series("github.rate_remaining", app, (hour) =>
+    series("code_host.rate_remaining", app, (hour) =>
       hour === 24 ? left : 4_900 - wave(hour, 1_900),
     ),
-    series("github.rate_limit", app, () => 5_000),
+    series("code_host.rate_limit", app, () => 5_000),
   ];
 }
 
@@ -79,31 +80,31 @@ const history: Series[] = [
     () => 90,
   ),
   series(
-    "linear.call",
+    "tracker.call",
     { caller: "sessions", ...ok },
     () => 340,
     () => 24,
   ),
   series(
-    "linear.call",
+    "tracker.call",
     { caller: "poll", ...ok },
     () => 290,
     () => 12,
   ),
   series(
-    "github.call",
+    "code_host.call",
     { caller: "checks", ...github },
     () => 520,
     (hour) => 20 + wave(hour, 90),
   ),
   series(
-    "github.call",
+    "code_host.call",
     { caller: "merge", ...github },
     () => 640,
     (hour) => 6 + wave(hour + 3, 40),
   ),
   series(
-    "github.call",
+    "code_host.call",
     { caller: "pulls", ...github },
     () => 380,
     (hour) => 10 + wave(hour + 5, 30),
@@ -196,15 +197,34 @@ const PASSING = [
   { name: "home", ok: true, detail: "/home/paws/.paws" },
   { name: "repository", ok: true, detail: "acme/platform, acme/web" },
   { name: "public-url", ok: true, detail: "https://paws.example.com" },
-  { name: "linear-client", ok: true, detail: "OAuth client from settings", plugin: LINEAR },
+  {
+    name: "linear-client",
+    label: "OAuth client",
+    ok: true,
+    detail: "OAuth client from settings",
+    plugin: LINEAR,
+  },
   {
     name: "linear-scopes",
+    label: "Granted scopes",
     ok: true,
     detail: "read, write, app:assignable, app:mentionable",
     plugin: LINEAR,
   },
-  { name: "linear-webhook", ok: true, detail: "secret configured (settings)", plugin: LINEAR },
-  { name: "github-app", ok: true, detail: "app 123456", plugin: GITHUB },
+  {
+    name: "linear-webhook",
+    label: "Webhook signing secret",
+    ok: true,
+    detail: "secret configured (settings)",
+    plugin: LINEAR,
+  },
+  {
+    name: "github-app",
+    label: "GitHub App",
+    ok: true,
+    detail: "app 123456",
+    plugin: GITHUB,
+  },
   {
     name: "tailscale-check",
     label: "Setup check",
@@ -223,15 +243,17 @@ const PASSING = [
 ];
 const WEBHOOK_MISSING = {
   name: "github-webhook",
+  label: "GitHub webhook",
   ok: false,
   detail: "no signed GitHub webhook delivery has arrived",
-  fix: "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with the webhook secret saved in Integrations and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
+  fix: "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with the webhook secret saved on the GitHub page in Workspace › Plugins and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
   plugin: GITHUB,
 };
 
 function api(metrics: Series[], times: Record<string, unknown>): Record<string, unknown> {
   return {
     ...statusApi(fullStatusFixture()),
+    "/api/auth/session": gitHubSession,
     "/api/metrics": { step: "hour", from, to, series: metrics },
     "/api/metrics/stages": times,
     "/api/settings/doctor": { checks: PASSING },
@@ -259,7 +281,7 @@ export default [
     ...{ name: "workspace-performance-local", path, ready },
     api: {
       ...full,
-      "/api/auth/session": localSession,
+      "/api/auth/session": { ...localSession, codeHost },
       "/api/settings/doctor": {
         checks: [
           ...PASSING.slice(0, 3),
@@ -267,9 +289,11 @@ export default [
           ...PASSING.filter((passing) => passing.plugin === LINEAR),
           {
             name: "github",
+            label: "GitHub",
             ok: true,
             note: true,
-            detail: "not connected; connect it in Workspace › Integrations if you use it",
+            detail:
+              "not connected; connect it on the GitHub page in Workspace › Plugins if you use it",
             plugin: GITHUB,
           },
         ],
@@ -304,5 +328,19 @@ export default [
   {
     ...{ name: "workspace-performance-empty", path, ready },
     api: api([], { items: [], checks: [] }),
+  },
+  {
+    ...{ name: "workspace-performance-no-code-host", path, ready },
+    widths: [1440, 390],
+    api: {
+      ...api(
+        history.filter((entry) => !entry.name.startsWith("code_host.")),
+        stages,
+      ),
+      "/api/auth/session": { ...standaloneSession, codeHostMissing: true },
+      "/api/settings/doctor": {
+        checks: PASSING.filter((passing) => passing.plugin !== GITHUB),
+      },
+    },
   },
 ] satisfies Screen[];

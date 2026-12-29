@@ -21,11 +21,13 @@ export type LinearMirrorDetail = (typeof LINEAR_MIRROR_DETAILS)[number];
 
 export type LinearMirrorSettings = Readonly<{
   mirror: boolean;
+  mirrorQuestions?: boolean;
   detail: LinearMirrorDetail;
 }>;
 
 export const DEFAULT_LINEAR_MIRROR_SETTINGS: LinearMirrorSettings = {
   mirror: true,
+  mirrorQuestions: true,
   detail: "standard",
 };
 
@@ -34,9 +36,10 @@ export function linearMirrorSettings(config: JsonValue | undefined): LinearMirro
     typeof config === "object" && config !== null && !Array.isArray(config)
       ? (config as Readonly<Record<string, JsonValue>>)
       : {};
-  const detail = value["session_detail"];
+  const detail = value["updates"];
   return {
     mirror: value["session_mirror"] !== false,
+    mirrorQuestions: value["mirrorQuestions"] !== false,
     detail: (LINEAR_MIRROR_DETAILS as readonly unknown[]).includes(detail)
       ? (detail as LinearMirrorDetail)
       : DEFAULT_LINEAR_MIRROR_SETTINGS.detail,
@@ -101,7 +104,6 @@ export type LinearSessionMirrorOptions = {
   settings: (target: { itemId: string; issueExternalId: string }) => Promise<LinearMirrorSettings>;
   activityDetail?: LinearActivityDetail;
   log?: (line: string) => void;
-  mirrorQuestions?: () => Promise<boolean>;
   /* Why: Whether a comment thread belongs to a Linear agent session. Linear sends a reply there as a prompt too, so the comment is left out. */
   sessionThread?: (commentId: string) => Promise<boolean>;
   sessionUrl?: (sessionId: string, itemId?: string) => string | null;
@@ -371,7 +373,7 @@ export function createLinearSessionMirror(
         );
         return;
       case "question_opened": {
-        if (options.mirrorQuestions && !(await options.mirrorQuestions())) return;
+        if (settings.mirrorQuestions === false) return;
         const choices = event.answerable ? selectOptions(event.options) : null;
         const listed =
           choices === null && event.options.length > 0
@@ -396,7 +398,7 @@ export function createLinearSessionMirror(
         const fromLinear = await state.get(answeredHereKey(event.questionId));
         await state.delete(answeredHereKey(event.questionId));
         if (fromLinear === event.answer) return;
-        if (options.mirrorQuestions && !(await options.mirrorQuestions())) return;
+        if (settings.mirrorQuestions === false) return;
         await sessions.createActivity(
           {
             id,

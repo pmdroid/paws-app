@@ -4,6 +4,7 @@ import {
   createPluginRegistry,
   definePlugin,
   PLUGIN_API_VERSION,
+  settingsPart,
   type PluginDefinition,
 } from "../src/plugins";
 
@@ -34,8 +35,8 @@ function accepts(id: string, { settings, hosts, configSchema }: PluginDefinition
   } as PluginDefinition);
   const registry = createPluginRegistry([{ definition }]);
   // Why: Paws fills in the defaults of settings before it checks them, and passes the options of a check as they are.
-  return (values: object) =>
-    registry.validateConfig(`${kind}:${name}`, { ...settings?.defaults, ...values });
+  const defaults = settings && settingsPart(settings, "workspace").defaults;
+  return (values: object) => registry.validateConfig(`${kind}:${name}`, { ...defaults, ...values });
 }
 
 const vault = { name: "ci tests", repositories: ["acme/web"] };
@@ -136,6 +137,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { startLabel: "a".repeat(51) },
       { startLabel: 1 },
       { label: "go" },
+      { takeIssues: true },
     ],
   },
   "issue-provider:jira": {
@@ -155,8 +157,20 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
     ],
   },
   "issue-provider:linear": {
-    accepted: [{}, { clientId: "" }, { clientId: "client", webhooks: true, team: "ENG" }],
+    accepted: [
+      {},
+      { clientId: "" },
+      { clientId: "client", webhooks: true, team: "ENG" },
+      { updates: "quiet", mirrorQuestions: false },
+      { updates: "detailed", sessionDone: "settled", sessionQuietMinutes: 120 },
+    ],
     refused: [
+      { updates: "loud" },
+      { mirrorQuestions: "no" },
+      { sessionDone: "merged" },
+      { sessionQuietMinutes: 0 },
+      { sessionQuietMinutes: 121 },
+      { sessionQuietMinutes: 1.5 },
       { clientId: "two words" },
       { webhooks: "yes" },
       { team: 1 },

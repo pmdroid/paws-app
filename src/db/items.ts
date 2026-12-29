@@ -1,6 +1,6 @@
 import { itemVisibleSql } from "./visible-items";
 import { itemKeySql, pawsSessionIdOf } from "./item-key";
-import { type RunnerAccountLimit, repositoryIdOf } from "../core";
+import { type RunnerAccountLimit, hostAddress, repositoryIdOf } from "../core";
 import { pendingRestartHandoffSteps } from "./restart";
 import { supersedeCloseoutProgressSteps } from "./closeout-progress";
 import { finishItemCommandDeliveriesSteps } from "./command-delivery";
@@ -1474,13 +1474,16 @@ export function* completeMergedItemSteps(
   const remaining = (yield* getPullRequestDraftSteps(q, current.id))?.remaining;
   const pullUrl =
     fact.pullUrl ??
-    `https://github.com/${fact.repositoryOwner}/${fact.repositoryName}/pull/${fact.pullNumber}`;
+    hostAddress("change", {
+      repository: `${fact.repositoryOwner}/${fact.repositoryName}`,
+      number: fact.pullNumber,
+    });
   if (remaining?.length) {
     if (input.keepLeftForLater)
       yield* input.keepLeftForLater(
         q,
         current,
-        remainingPartDrafts(remaining, current.key, pullUrl),
+        remainingPartDrafts(remaining, current.key, pullUrl ?? `#${fact.pullNumber}`),
       );
     else
       journal(
@@ -1497,9 +1500,7 @@ export function* completeMergedItemSteps(
     type: "pull_request.merged",
     itemId: current.id,
     pullNumber: fact.pullNumber,
-    url:
-      fact.pullUrl ??
-      `https://github.com/${fact.repositoryOwner}/${fact.repositoryName}/pull/${fact.pullNumber}`,
+    url: pullUrl,
     mergeSha: fact.mergeSha,
     now: input.now,
   });

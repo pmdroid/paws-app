@@ -1,4 +1,10 @@
-import { WORK_ITEM_STATES, type RepositoryBinding, repositoryIdOf } from "../core";
+import {
+  WORK_ITEM_STATES,
+  hostAddress,
+  readHostAddress,
+  type RepositoryBinding,
+  repositoryIdOf,
+} from "../core";
 import { createLiveStatusProvider, type LiveStatusOptions } from "../dashboard";
 import {
   agentAccountOverviewSteps,
@@ -38,8 +44,9 @@ function repositoryName(binding: RepositoryBinding): string {
 }
 
 function pullUrl(binding: RepositoryBinding, number: number): string | null {
-  const match = binding.remoteUrl.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/);
-  return match ? `https://github.com/${match[1]}/${match[2]}/pull/${number}` : null;
+  const found =
+    readHostAddress("clone", binding.remoteUrl) ?? readHostAddress("repository", binding.remoteUrl);
+  return found && hostAddress("change", { ...found, number });
 }
 
 function publicId(record: { id: string; key: string }): string {

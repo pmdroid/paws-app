@@ -166,7 +166,7 @@ export function checkStoredAt(stored: readonly StoredPluginCheck[]): Map<string,
   );
 }
 
-/* Why: Checks that ask GitHub or an issue source take seconds. The page shows the last answer and
+/* Why: Checks that ask the code host or an issue source take seconds. The page shows the last answer and
  * asks again only when it is old or the person presses Check again.
  */
 export function createPluginCheckCache(options: { ttlMs?: number; now?: () => number } = {}) {
@@ -345,17 +345,17 @@ export function costExportRows(
  */
 export function codeHostEventRows(
   owner: string,
-  input: Readonly<{ codeHost: boolean; delivery: Readonly<{ receivedAt: number }> | null }>,
+  input: Readonly<{ codeHost: string | null; delivery: Readonly<{ receivedAt: number }> | null }>,
 ): DoctorCheck[] {
   const base = owner.slice(owner.indexOf(":") + 1);
   const row = { name: `${base}-code-host`, label: "Check results", owner };
-  if (!input.codeHost)
+  if (input.codeHost === null)
     return [
       {
         ...row,
         ok: false,
-        detail: "the GitHub plugin isn't running, so no check results arrive",
-        fix: "Install the GitHub plugin under Workspace › Plugins, then restart Paws.",
+        detail: "no code host plugin is running, so no check results arrive",
+        fix: "Install a code host plugin under Workspace › Plugins, then restart Paws.",
       },
     ];
   if (input.delivery === null)
@@ -364,14 +364,14 @@ export function codeHostEventRows(
         ...row,
         ok: true,
         warn: true,
-        detail: "no GitHub webhook has arrived yet, so check results don't reach it",
+        detail: `no ${input.codeHost} webhook has arrived yet, so check results don't reach it`,
       },
     ];
   return [
     {
       ...row,
       ok: true,
-      detail: `GitHub webhooks arrive; last at ${stamp(input.delivery.receivedAt)}`,
+      detail: `${input.codeHost} webhooks arrive; last at ${stamp(input.delivery.receivedAt)}`,
     },
   ];
 }

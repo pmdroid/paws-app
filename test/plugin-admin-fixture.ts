@@ -30,22 +30,11 @@ export async function pluginFixture(packages?: PluginAdministration["packages"])
     },
   });
   const installations: PluginInstallation[] = [{ definition }];
-  const repositories = new Set<string>();
   const site = await startDashboardFixture({
     agentSettings: true,
     plugins: (db) => ({
       installations,
       packages,
-      githubIssues: {
-        async enabled() {
-          return [...repositories];
-        },
-        async toggle(_workspace, repository, selected) {
-          if (selected) repositories.add(repository);
-          else repositories.delete(repository);
-          return true;
-        },
-      },
       forWorkspace: (id, stopped = []) =>
         pluginSettings(db, async () => id, { installations: [...installations, ...stopped] }),
       checks: new Map([

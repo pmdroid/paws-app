@@ -139,7 +139,13 @@ test.each([
       state,
       openedAt: new Date(NOW + 2).toISOString(),
       head,
-      ...(state === "merged" ? { mergeSha: SHA, mergedAt: new Date(NOW + 4).toISOString() } : {}),
+      ...(state === "merged"
+        ? {
+            mergeSha: SHA,
+            mergeUrl: `https://github.com/acme/app/commit/${SHA}`,
+            mergedAt: new Date(NOW + 4).toISOString(),
+          }
+        : {}),
       ci: { ...expected, failed: [...expected.failed], at: AT },
       size: SIZE,
     });
@@ -147,6 +153,9 @@ test.each([
     expect(html).toContain(">Cache it</a>");
     expect(html).toContain(`data-pull-state="${state}"`);
     expect(html).toContain(line);
+    expect(html.includes(`href="https://github.com/acme/app/commit/${SHA}"`)).toBe(
+      state === "merged",
+    );
     expect(html).toContain("+3 −1 in 2 files");
     expect(html.includes(`Merged as <a href="https://github.com/acme/app/commit/${SHA}"`)).toBe(
       state === "merged",

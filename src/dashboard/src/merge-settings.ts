@@ -3,8 +3,6 @@ export type MergeOrder = "queue" | "ci-green";
 export type MainMoved = "overlap" | "green" | "ci" | "closeout";
 export type MergeChoice = { order: MergeOrder; mainMoved: MainMoved };
 export type MergeSettings = {
-  sessionDone?: "pull_request" | "ci_green" | "settled";
-  sessionQuietMinutes?: number;
   autoApproveHighRisk?: boolean;
   overlapHold?: boolean;
   conflictProneAfter?: number;

@@ -19,6 +19,6 @@ export function trackReadinessReads<T>(read: ReadinessRead, run: () => T): T {
 
 export function countReadinessRead<T>(head: string, read: () => T): T {
   const reason = readinessReads.getStore()?.(head) ?? "reread";
-  incrementCounter("github.readiness_read", { reason });
+  incrementCounter("code_host.readiness_read", { reason });
   return githubCaller("checks", read);
 }

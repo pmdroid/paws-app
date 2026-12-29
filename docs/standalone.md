@@ -218,10 +218,10 @@ Paws can also work on your GitHub repositories and open pull requests there. It 
    If you open Paws at its MagicDNS name, start with `https://<full-magicdns-name>:8787` instead.
 
 3. For the webhook, first [let webhooks in](#let-webhooks-in). The webhook URL is `https://<full-magicdns-name>/webhooks/github`, and you choose the webhook secret yourself. Without webhooks, turn **Active** off and still make up a secret, because Paws asks for one. Paws then checks CI and merges only about every 15 minutes, comments and reviews on a pull request don't reach the agent, and nothing starts from GitHub Issues.
-4. Open **Workspace › Integrations** and select **Set up GitHub App**. Enter the App ID, client ID, client secret, private key and webhook secret, and save.
-5. Select **Choose repositories** there, which opens the GitHub plugin's page. Select **Sign in with GitHub**, install the App on your repositories, choose the ones Paws can work on, and save. Each needs `.agents/paws.yaml` and a [Closeout policy](closeout-policy.md) on its main branch before Paws changes code.
+4. Open **Workspace › Plugins › GitHub** and select **Set up GitHub App**. Enter the App ID, client ID, client secret, private key and webhook secret, and save.
+5. On the same page, select **Sign in with GitHub**, install the App on your repositories, choose the ones Paws can work on, and save. Each needs `.agents/paws.yaml` and a [Closeout policy](closeout-policy.md) on its main branch before Paws changes code.
 6. Open **Settings › Connections** and select **Link GitHub account** under **GitHub**. Paws knows you on GitHub only through this link.
-7. For GitHub Issues, turn on each repository in **Workspace › Integrations** and restart Paws.
+7. For GitHub Issues, select **Edit** next to each repository under **Workspace › Plugins › GitHub Issues**, turn on **Take issues**, save and restart Paws.
 
 Now choose a repository in **New work**, or add the label `paws:start` to one of its open issues.
 

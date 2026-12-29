@@ -1,5 +1,5 @@
 import { initializeAccountSettings } from "./account-settings";
-import { initializeConnections, initializeWorkspaceUpdates } from "./connections-settings";
+import { initializeConnections } from "./connections-settings";
 import { clearAllTextDrafts } from "./draft-store";
 import { setWorkspaceReader } from "./workspace-identity";
 import { initializeIssueViewPreference } from "./issue-view-preference";
@@ -7,19 +7,13 @@ import { journalCaught } from "../journal";
 import { setSettingsAdmin, type SettingsPage } from "./settings-pages";
 import { renderMarkup } from "./theme";
 import type { CodeHostGuide } from "../../../plugins";
-import { setRunningCodeHost } from "./code-host-page";
-import { initializeWorkspaceGitHub } from "./workspace-github";
+import { setRunningCodeHost } from "./running-code-host";
 import { DASHBOARD_PATH } from "../../../dashboard-links";
 import { clearSettingsLoads, settingsPageShown } from "./settings-loads";
 import { renderSetupScreen } from "./setup-screen";
 import { errorBanner } from "./page-states";
-import { routeHref } from "./route";
-import { settingsButtons } from "./settings-forms";
-import { settingsStatus } from "./settings-markup";
-import { settingsRow, settingsSection } from "./ui/design-markup";
 
 type BrowserSession = {
-  linearMissing?: boolean;
   codeHostMissing?: boolean;
   userId?: string;
   role: string;
@@ -144,8 +138,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   signedInWorkspace =
     session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ?? null;
   setRunningCodeHost(session.codeHost, session.mode === "local");
-  const linearRuns = session.linearMissing !== true;
-  setSettingsAdmin(session.role === "admin", linearRuns);
+  setSettingsAdmin(session.role === "admin");
   const named = signedInWorkspace ?? "Workspace";
   const csrf = document.querySelector('meta[name="paws-csrf"]');
   csrf?.setAttribute("content", session.csrfToken);
@@ -172,7 +165,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   root.className = "flex min-w-0 flex-col gap-8";
   renderMarkup(
     root,
-    `<div id="account-settings" data-settings-page="account"></div><div id="connections-settings" data-settings-page="connections"></div>${session.codeHostMissing ? GITHUB_MISSING : ""}`,
+    '<div id="account-settings" data-settings-page="account"></div><div id="connections-settings" data-settings-page="connections"></div>',
   );
   const account = root.querySelector<HTMLElement>("#account-settings")!;
   initializeConnections(root.querySelector<HTMLElement>("#connections-settings")!, {
@@ -185,10 +178,6 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     initializeAccountSettings(account, { ...session, workspace: named }, () =>
       signOut(session.csrfToken),
     );
-  const admin = session.role === "admin";
-  if ((local || admin) && !session.codeHostMissing)
-    initializeWorkspaceGitHub(root, session.csrfToken, session.codeHost, local);
-  if (admin && !local) initializeWorkspaceUpdates(root, session.csrfToken);
   showWorkspaceSettingsPage(page());
   return true;
 }
@@ -206,14 +195,6 @@ export function showWorkspaceSettingsPage(page: SettingsPage | null): void {
   settingsPageShown(page);
 }
 
-const GITHUB_MISSING = `<section data-settings-page="integrations" id="workspace-github-integration">${settingsSection("GitHub")}${settingsRow(
-  {
-    label: "GitHub App",
-    hint: "Install or update the GitHub plugin and restart Paws. Then you can connect the GitHub App here.",
-  },
-  `${settingsStatus("attention", "The GitHub plugin isn't running")}${settingsButtons(`<a class="btn primary" href="${routeHref({ view: "workspace", page: "plugins" })}">Open Plugins</a>`)}`,
-)}</section>`;
-
 async function signOut(csrfToken: string) {
   const response = await fetch("/api/auth/logout", {
     method: "POST",
@@ -225,7 +206,7 @@ async function signOut(csrfToken: string) {
 }
 
 function setLoginLayout(login: boolean): void {
-  for (const selector of ["#top", "#banner", "#linear-session-start", "#new-work"]) {
+  for (const selector of ["#top", "#banner", "#issue-start", "#new-work"]) {
     const element = document.querySelector<HTMLElement>(selector);
     if (element) element.hidden = login;
   }

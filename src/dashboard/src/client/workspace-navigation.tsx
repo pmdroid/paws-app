@@ -41,7 +41,6 @@ import { typing } from "./shortcuts";
 import { workspaceGroups } from "./workspace-groups";
 
 export const workspaceIcons = {
-  integrations: Plug,
   webhooks: Webhook,
   members: Users,
   "required-accounts": KeyRound,

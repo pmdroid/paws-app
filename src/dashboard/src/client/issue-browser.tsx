@@ -46,7 +46,7 @@ import { sendExecutionControl } from "./execution-controls";
 import { issueQuestions } from "./issue-questions";
 import { issueFilterFromSearch, issueFilterSearch, NO_PROJECT_FILTER } from "./issue-filter";
 import { themedMarkup } from "./theme";
-import { NEW_WORK_PANEL } from "./work-panel";
+import { ISSUE_START_PANEL, NEW_WORK_PANEL } from "./work-panel";
 import type { createNewWork, ProposedWork } from "./new-work";
 import { journalCaught } from "../journal";
 import type { issueStatusText } from "./render";
@@ -649,7 +649,7 @@ export function IssueBrowser(props: Props) {
           issueQuestions(
             detail.issue.id,
             questions.map((q) => (local ? q : { ...q, answerable: false })),
-            { linear: false, inline: true, sourceless: true },
+            { tracker: null, inline: true },
           ),
         )}
       </div>
@@ -815,6 +815,14 @@ export function IssueBrowser(props: Props) {
               {preview ? <PanelRightClose /> : <PanelRightOpen />}
             </IconButton>
           )}
+          <button
+            className="btn work-panel-open start-button"
+            popoverTarget={ISSUE_START_PANEL}
+            data-panel-open={ISSUE_START_PANEL}
+            hidden
+          >
+            Start from an issue
+          </button>
           <button
             className="btn primary work-panel-open new-button"
             popoverTarget={NEW_WORK_PANEL}

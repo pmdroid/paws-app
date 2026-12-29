@@ -59,7 +59,7 @@ import {
   questionsFor,
   queueOf,
   outboxForRecords,
-  readIntake,
+  iso,
   readPushOutages,
   runState,
   textOr,
@@ -141,7 +141,6 @@ export async function readOverview(
     storedRuns,
   };
   const phases = await currentPhasesFor(store, shown, options.sessionIds, nowMs);
-  const intake = await readIntake(store, options);
   const issues: OverviewIssue[] = [];
   for (const record of shown) issues.push(overviewIssue(record, context, phases.get(record.id)));
   return {
@@ -150,10 +149,18 @@ export async function readOverview(
     issues,
     questions,
     mergedTimes: (await mergedTimesFor(store, visible, facts, nowMs, changed)).mergedTimes ?? null,
-    linearWebhook: intake.linearWebhook ?? null,
+    trackerAlerts: await readTrackerAlerts(options),
     pushOutages: (await readPushOutages(store, options)).pushOutages ?? [],
     mergeQueueCount: issues.filter((item) => item.state === "merge_queue").length,
   };
+}
+
+async function readTrackerAlerts({ viewer, trackerAlerts }: LiveStatusOptions) {
+  const alerts = viewer && trackerAlerts ? await trackerAlerts(viewer.workspaceId) : [];
+  return alerts.map(({ lastOkAt, ...alert }) => ({
+    ...alert,
+    lastOkAt: lastOkAt === null ? null : iso(lastOkAt),
+  }));
 }
 
 export function emptyOverview(now = new Date()): OverviewResponse {
@@ -163,7 +170,7 @@ export function emptyOverview(now = new Date()): OverviewResponse {
     issues: [],
     questions: [],
     mergedTimes: null,
-    linearWebhook: null,
+    trackerAlerts: [],
     pushOutages: [],
     mergeQueueCount: 0,
   };

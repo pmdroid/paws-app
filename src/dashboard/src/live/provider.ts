@@ -38,8 +38,7 @@ import {
   itemActivityFactsForItemsSteps,
   latestCandidateRisksSteps,
   latestRiskFixesSteps,
-  itemFromLinear,
-  linearConversationUrl,
+  itemSource,
   listBlockedConversationsSteps,
   listCiRerunsForItemsSteps,
   listMcpWorkOriginViewsSteps,
@@ -57,7 +56,6 @@ import {
   runProfilesSteps,
   usagePausesSteps,
   quotaCheckedAtSteps,
-  describeLinearWebhookWarning,
   getCandidateRiskSteps,
   getCloseoutRecoverySteps,
   getConfirmedRemoteMergeSteps,
@@ -76,8 +74,6 @@ import {
   workspaceMemberSteps,
   workspaceMemberUsable,
   latestCandidateRiskSteps,
-  LINEAR_WEBHOOK_FIX,
-  linearWebhookWarningSteps,
   listCiRoundsForItemsSteps,
   listItemCiRunsSteps,
   listAgentCloseout,
@@ -130,8 +126,11 @@ import { sessionTimelineSteps } from "./session";
 import { splitFor, splitParentFor } from "./issue-split";
 import { pullFactsFor, pullState, withPullFacts } from "./pull-facts";
 import {
+  hostAddress,
   hostDiskFullReason,
   isTerminalWorkItemState,
+  JOB_KIND,
+  readHostAddress,
   riskCarryOverReason,
   repositoryIdOf,
 } from "../../../core";
@@ -195,7 +194,7 @@ import {
   type StatusRun,
   type StatusRunRoute,
   type StatusSource,
-  type StatusLinearWebhook,
+  type StatusTrackerAlert,
   type StatusPushOutage,
   type StatusVerdict,
   type OverviewIssue,
@@ -222,7 +221,7 @@ export const WORK_ITEM_STATES = [
   "cancelled",
 ] as const;
 
-const MERGE_QUEUE = "github.merge";
+const MERGE_QUEUE = JOB_KIND.merge;
 const RESUME_QUEUE = "run.resume";
 const REVERIFY_QUEUE = "run.reverify";
 const SLOT_WAIT_DETAIL = "Waiting for a runner slot (next in line).";
@@ -255,7 +254,10 @@ export type LiveStatusOptions = {
   env?: NodeJS.ProcessEnv;
   closeoutOutput?: CloseoutOutputReader;
   checkActivity?: CheckActivityReaders;
+  trackerAlerts?: (workspaceId: string) => Promise<readonly TrackerAlert[]>;
 };
+
+type TrackerAlert = Omit<StatusTrackerAlert, "lastOkAt"> & { lastOkAt: number | null };
 
 export type CloseoutOutputReader = <
   T extends { stdout: string; stderr: string; output?: CloseoutOutputPointer | null },
@@ -1138,25 +1140,6 @@ async function visibleDiagnosticsAsync<T extends { repository: string }>(
   return rows.filter((row) => allowed.has(row.repository));
 }
 
-export async function readIntake(
-  store: Db,
-  options: LiveStatusOptions,
-): Promise<{
-  linearWebhook?: StatusLinearWebhook;
-}> {
-  const nowMs = (options.now?.() ?? new Date()).getTime();
-  const warning = await store.run((q) => linearWebhookWarningSteps(q, nowMs));
-  return warning === null
-    ? {}
-    : {
-        linearWebhook: {
-          warning: describeLinearWebhookWarning(warning),
-          fix: LINEAR_WEBHOOK_FIX,
-          lastVerifiedAt: iso(warning.lastVerifiedMs),
-        },
-      };
-}
-
 export async function visibleRecords(
   store: Db,
   options: LiveStatusOptions,
@@ -1543,6 +1526,14 @@ async function deadFor(
   return found.sort((left, right) => left.at.localeCompare(right.at));
 }
 
+function sourceOf(reads: ItemReads, record: WorkItemRecord) {
+  return itemSource(
+    reads,
+    record,
+    record.sessionKey === null ? null : reads.sources.get(record.sessionKey),
+  );
+}
+
 function sessionAttempt(
   reads: ItemReads,
   record: WorkItemRecord,
@@ -1552,16 +1543,14 @@ function sessionAttempt(
   facts: ReadonlyMap<string, WorkItemFact>,
 ): Pick<StatusItem, "session" | "endedAt"> {
   const sessionId = record.sessionKey;
+  const source = sourceOf(reads, record);
   const session =
-    sessionId === null || !itemFromLinear(record)
+    sessionId === null || source === null
       ? {}
       : {
           session: {
             id: sessionId,
-            url: linearConversationUrl(
-              reads.sources.get(sessionId) ?? record.issue?.url ?? null,
-              publicId(record),
-            ),
+            url: source.url,
             shared: [
               ...new Set(
                 records
@@ -1698,6 +1687,7 @@ function* itemReadsSteps(
   const running = records.flatMap((record) => record.currentRunId ?? []);
   return {
     agentName: (agent: string) => agentName(q, agent),
+    trackerLabels: q.trackerLabels,
     reviews,
     evidence: yield* listEvidenceForItemsSteps(q, [...reviews.keys()]),
     marks: yield* listVisualReviewMarksForQuestionsSteps(q, questions),
@@ -1852,6 +1842,7 @@ function toItem(
   const riskCarryOver = riskCarryOverOf(reads, record);
   const origin = originOf(reads, record);
   const archivable = reads.archiveEligible.has(record.id);
+  const source = sourceOf(reads, record);
   return {
     id,
     title: textOr(record.title, id),
@@ -1866,6 +1857,7 @@ function toItem(
     runId,
     pr,
     links: pr === null ? [] : [{ label: `PR #${pr.number}`, href: pr.url }],
+    ...(source === null ? {} : { source }),
     version: record.version,
     ...(record.archivedAt === null ? {} : { archivedAt: iso(record.archivedAt) }),
     ...(archivable ? { archivable: true } : {}),
@@ -2568,24 +2560,17 @@ export async function questionsFor(
       if (record.state === "awaiting_input")
         commentsWaiting.set(record.id, yield* commentsWaitingLineSteps(q, record.id));
     return {
+      trackerLabels: q.trackerLabels,
       asks: yield* getLinkAsksSteps(q, ids),
       kinds: yield* openQuestionKindsSteps(q, ids),
       sources: yield* getLinearConversationSourcesSteps(q, sessions),
       waiting: commentsWaiting,
     };
   });
-  const links = (session: string, record: WorkItemRecord): StatusQuestion["links"] =>
-    itemFromLinear(record)
-      ? [
-          {
-            label: "Answer in Linear",
-            href: linearConversationUrl(
-              reads.sources.get(session) ?? record.issue?.url ?? null,
-              record.key,
-            ),
-          },
-        ]
-      : [];
+  const links = (session: string, record: WorkItemRecord): StatusQuestion["links"] => {
+    const source = itemSource(reads, record, reads.sources.get(session));
+    return source?.url ? [{ label: `Answer in ${source.label}`, href: source.url }] : [];
+  };
   const questions: StatusQuestion[] = [];
   for (const { question, record } of asked) {
     const parsed = parseQuestion(question.body);
@@ -3250,8 +3235,7 @@ function aheadLabel(
 }
 
 function pullRepository(url: string | undefined): string | null {
-  const match = url ? /github\.com\/([^/\s]+\/[^/\s]+)\/pull\//.exec(url) : null;
-  return match?.[1] ?? null;
+  return (url && readHostAddress("change", url)?.repository) || null;
 }
 
 function mergeSettings(kept: TaskMergeSettings | undefined): StatusMergeSettings {
@@ -3555,10 +3539,8 @@ export function pullRequest(
   const matched = /https?:\/\/[^\s)]+/.exec(body)?.[0]?.replace(/[.,)]+$/, "");
   const fromBody = matched ? httpUrl(matched) : null;
   if (fromBody) return { number, url: fromBody };
-  if (repo && /^[^/\s]+\/[^/\s]+$/.test(repo)) {
-    return { number, url: `https://github.com/${repo}/pull/${number}` };
-  }
-  return null;
+  const url = repo ? hostAddress("change", { repository: repo, number }) : null;
+  return url ? { number, url } : null;
 }
 
 function projectOf(

@@ -7,6 +7,7 @@ export type {
   IssueSourceListing,
   IssueSources,
   IssueSourcesOptions,
+  TrackerAlert,
 } from "./sources";
 export { trackerButtons } from "./buttons";
 export { configOf, sourceSettingsSteps } from "./settings";

@@ -467,7 +467,7 @@ export type IssueProviderConnection =
   | Readonly<{ connected: false; reason: string }>;
 
 /* Invariant: How a plugin reports its own setup checks. A row that passes may say "note" (worth
- * knowing) or "warn" (works, but needs a look); a row that fails says what to do in fix.
+ * knowing) or "warn" (works, but needs a look). A row that warns or fails says what to do in fix.
  */
 export type IssueProviderHealthRow = Readonly<{
   id: string;
@@ -476,6 +476,8 @@ export type IssueProviderHealthRow = Readonly<{
   detail?: string;
   fix?: string;
   level?: "note" | "warn";
+  /* Why: When it last worked, so a page can say for how long it hasn't. */
+  lastOkAt?: number;
 }>;
 
 export type IssueRequestOptions = Readonly<{ signal?: AbortSignal }>;
@@ -544,6 +546,8 @@ export interface IssueProvider {
   closingKeyword(issue: Readonly<{ externalId: string; key: string }>): string;
   connection(): Promise<IssueProviderConnection>;
   health?(): Promise<readonly IssueProviderHealthRow[]>;
+  /* Invariant: Whether webhooks arrive, or null when they aren't used. It reads only what is saved, because the overview waits for it too. */
+  webhookHealth?(): Promise<IssueProviderHealthRow | null>;
 }
 
 type SessionMirrorEventBase = Readonly<{
@@ -692,14 +696,16 @@ type Labels = Readonly<Record<string, string>>;
 export type IssueSourceHost = Readonly<{
   env?: Readonly<Record<string, string | undefined>>;
   fetch?: typeof fetch;
-  webhookConfigs?(workspaceId?: string): Promise<ReadonlyMap<string, unknown>>;
+  /* Invariant: What is saved now for each connected install, by its id. `config` can be older when another Paws process saved the settings. */
+  savedConfigs?(workspaceId?: string): Promise<ReadonlyMap<string, unknown>>;
+  /* Invariant: When the source's last verified webhook arrived, and whether work of this instance is open. */
+  webhookDeliveries?(instance: string): Promise<{ lastAt: number | null; openWork: boolean }>;
   issueHistory?(
     instance: string,
     issueId: string,
   ): Promise<{ open: boolean; latest: { state: string; createdAt: number } | null }>;
   handledStart?(instance: string, issueId: string, eventId: string): Promise<boolean>;
   activityDetail?(kind: string, sourceKey: string): "quiet" | "standard" | "detailed";
-  mirrorQuestions?(): Promise<boolean>;
   sessionUrl?(sessionId: string, itemId?: string): string | null;
   log?(line: string): void;
   count?: {
@@ -746,13 +752,13 @@ export type IssueSourceCallback = Readonly<{
 
 export type IssueSessionTarget = { kind: "issue" | "comment"; id: string };
 export type StartedIssueSession = { id: string; url: string | null };
-export type IssueProjectScope = { organizationId: string; teamId: string; projectId: string };
-
-export interface IssueSource extends Partial<PluginActions> {
-  /* Security: A fixed-address delivery must be verified before returning its account. Null rejects it. */
-  receive?(request: Request): Promise<{ accountId: string | null; session: boolean } | null>;
-  webhookReady?(): Promise<boolean>;
-  startSession?(
+export interface IssueSessionStart {
+  /* Why: What a person can enter, shown under the field. */
+  hint: string;
+  example: string;
+  /* Why: Reads what a person entered. A refusal says what this source takes instead. */
+  target(input: string): IssueSessionTarget | { refused: string };
+  start(
     workspaceId: string,
     target: IssueSessionTarget,
     url: string,
@@ -769,6 +775,15 @@ export interface IssueSource extends Partial<PluginActions> {
       eventId: string,
     ) => Promise<boolean>,
   ): Promise<StartedIssueSession>;
+}
+export type IssueProjectScope = { organizationId: string; teamId: string; projectId: string };
+
+export interface IssueSource extends Partial<PluginActions> {
+  /* Security: A fixed-address delivery must be verified before returning its account. Null rejects it. */
+  receive?(request: Request): Promise<{ accountId: string | null; session: boolean } | null>;
+  webhookReady?(): Promise<boolean>;
+  /* Why: The dashboard offers "Start from an issue" for a connected source that declares this. */
+  sessionStart?: IssueSessionStart;
   member?(
     workspaceId: string,
     userId: string,

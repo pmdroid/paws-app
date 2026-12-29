@@ -7,6 +7,8 @@ import {
   type CodeHost,
   type CodeHostContext,
   type CodeHostPlugin,
+  type CodeHostTexts,
+  type HostAddresses,
   type HostAnswer,
   type HostCheck,
   type HostConnection,
@@ -53,7 +55,35 @@ const definition = definePlugin({
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "1",
   needs: [],
+  hosts: ["example-host.test"],
 });
+
+const ADDRESSES: HostAddresses = {
+  repository: "https://example-host.test/{repository}",
+  clone: "https://example-host.test/git/{repository}",
+  commit: "https://example-host.test/{repository}/-/commits/{commit}",
+  branch: "https://example-host.test/{repository}/-/branches/{branch}",
+  change: "https://example-host.test/{repository}/-/changes/{number}",
+  file: "https://example-host.test/{repository}/-/files/{commit}/{path}",
+  account: "https://example-host.test/people/{login}",
+  connection: "https://example-host.test/apps/{id}",
+};
+
+const TEXTS: CodeHostTexts = {
+  health: {
+    app: "Save the Example Host app on its page.",
+    webhook: "Turn on the webhook on Example Host.",
+    withoutWebhook: "no signed Example Host webhook has arrived",
+  },
+  connectionMissing: (connection) => ({
+    title: `Example Host doesn't know the account ${connection} any more`,
+    detail: "Connect Example Host again.",
+  }),
+  callsLow: ({ connection, resource, left, limit }) => ({
+    title: `Example Host allows ${left} of ${limit} more ${resource} calls for ${connection}`,
+    detail: "Work goes on more slowly.",
+  }),
+};
 
 const answer = <T>(value: T): HostAnswer<T> => ({ state: "ready", value });
 const known = <T>(value: T): Known<T> => ({ known: true, value });
@@ -296,7 +326,9 @@ export function createFakeCodeHost(
 
   const plugin: CodeHostPlugin = {
     definition,
-    label: "Fake host",
+    label: "Example Host",
+    addresses: ADDRESSES,
+    texts: TEXTS,
     async connect() {
       return null;
     },

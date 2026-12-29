@@ -20,7 +20,6 @@ import {
   insertRun,
   reviewFindingKey,
   saveReviewFindingIssue,
-  LINEAR_WEBHOOK_FIX,
   joinMergeQueue,
   keepTaskMergeSettings,
   putWorkspaceUser,
@@ -43,6 +42,7 @@ import {
 import { seedCommand, seedRunner, seedWork } from "../../../../test/runner-rows";
 import { blockIssues, seed, withoutForeignKeys } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
+import { labelledDb } from "../../../../test/source-fresh-start";
 import {
   type IssueCheckLogResponse,
   parseIssueDetailResponse,
@@ -71,6 +71,22 @@ async function database(): Promise<Db> {
   open.push(store.close);
   return store.db;
 }
+
+const linearDatabase = async () => labelledDb(await database(), { linear: "Linear" });
+
+const setIssueUrl = (db: Db, id: string, issueUrl: string) =>
+  seed(db, (q) =>
+    q.orm
+      .update(q.t.workItem)
+      .set({
+        issueProvider: "linear",
+        issueExternalId: id,
+        issueKey: id,
+        issueInstance: "install",
+        issueUrl,
+      })
+      .where(eq(q.t.workItem.id, id)),
+  );
 
 async function listRecords(provider: Parameters<typeof issueRecords>[0]) {
   const records = await issueRecords(provider);
@@ -237,7 +253,7 @@ describe("live status provider", () => {
   });
 
   test("HTTP questions hand off to their own persisted Linear session", async () => {
-    const db = await database();
+    const db = await linearDatabase();
     const item = await insertQueuedItem(db, { id: "ENG-1", sessionKey: "new-session" });
     await seedQuestion(db, item.id, "question-session");
     const source = "https://linear.app/paws/issue/ENG-1/demo#agent-session-question";
@@ -285,19 +301,23 @@ describe("live status provider", () => {
     "https://private:secret@linear.app/question",
     "https://uploads.linear.app/question?signature=secret",
     "https://linear.app:444/question",
-  ])("question handoff falls back safely from an unsafe source %s", async (url) => {
-    const db = await database();
-    const item = await insertQueuedItem(db, { id: "ENG-1", sessionKey: "session" });
-    await seedQuestion(db, item.id, "session");
-    await inboxEvent(db, {
-      dedupeKey: "event",
-      sessionId: "session",
-      payload: { agentSession: { url } },
-    });
-    expect((await createLiveStatusProvider(db).questions()).questions[0]?.links).toEqual([
-      { label: "Answer in Linear", href: "https://linear.app/issue/ENG-1" },
-    ]);
-  });
+  ])(
+    "question handoff falls back to the issue's own link from an unsafe source %s",
+    async (url) => {
+      const db = await linearDatabase();
+      const item = await insertQueuedItem(db, { id: "ENG-1", sessionKey: "session" });
+      await setIssueUrl(db, item.id, "https://linear.app/paws/issue/ENG-1");
+      await seedQuestion(db, item.id, "session");
+      await inboxEvent(db, {
+        dedupeKey: "event",
+        sessionId: "session",
+        payload: { agentSession: { url } },
+      });
+      expect((await createLiveStatusProvider(db).questions()).questions[0]?.links).toEqual([
+        { label: "Answer in Linear", href: "https://linear.app/paws/issue/ENG-1" },
+      ]);
+    },
+  );
 
   test("the issue list carries the workspace owner ID only for owned rows", async () => {
     const db = await database();
@@ -320,14 +340,12 @@ describe("live status provider", () => {
     expect((await provider.issue("ENG-301"))?.issue.owner).toBe("Ada");
   });
 
-  test("a Linear question without session metadata uses its readable issue key", async () => {
+  test("a question with no saved link has none, so no address is made up", async () => {
     const db = await database();
     const item = await insertQueuedItem(db, { id: "ENG-123", sessionKey: "session" });
     await updateItem(db, item.id, { linearIssueId: "9cfb482a-81e3-4154-b5b9-2c805e70a02d" });
     await seedQuestion(db, item.id, "session");
-    expect((await createLiveStatusProvider(db).questions()).questions[0]?.links).toEqual([
-      { label: "Answer in Linear", href: "https://linear.app/issue/ENG-123" },
-    ]);
+    expect((await createLiveStatusProvider(db).questions()).questions[0]?.links).toEqual([]);
   });
 
   test("a question about work with no issue has no Linear link or Linear session", async () => {
@@ -763,12 +781,7 @@ describe("live status provider", () => {
         options: ["yes", "no"],
         kind: "decision",
         urgency: "blocking",
-        links: [
-          {
-            label: "Answer in Linear",
-            href: `https://linear.app/issue/${waiting.linearIdentifier}`,
-          },
-        ],
+        links: [],
       }),
     ]);
     const verdict = records.verdicts.find((entry) => entry.itemId === "ENG-3");
@@ -986,9 +999,7 @@ describe("live status provider", () => {
     });
     expect(ask.spend).not.toHaveProperty("turns.granted");
     expect(ask.decisions).toEqual(["continue", "stop"]);
-    expect(parsed.response.questions[0]!.links).toEqual([
-      { label: "Answer in Linear", href: "https://linear.app/issue/ENG-7" },
-    ]);
+    expect(parsed.response.questions[0]!.links).toEqual([]);
   });
 
   test("a rounds ask carries its split option and why Paws recommends it", async () => {
@@ -2341,22 +2352,32 @@ describe("live status provider", () => {
     expect(statusIntegrity(await listRecords(provider))).toEqual([]);
   });
 
-  test("the overview carries the warning when Linear may have disabled the webhook", async () => {
+  test("the overview carries what the viewer's trackers say about their webhooks", async () => {
     const db = await database();
-    const overview = async (atMs: number) =>
-      await createLiveStatusProvider(db, { now: () => new Date(atMs) }).overview();
-    expect((await overview(10_000)).linearWebhook).toBeNull();
-    await seed(db, (q) =>
-      q.orm.insert(q.t.syncCursor).values({ name: "linear:webhook", cursorMs: 1000 }),
-    );
-    expect((await overview(10_000)).linearWebhook).toBeNull();
-    await seed(db, (q) =>
-      q.orm.insert(q.t.syncCursor).values({ name: "linear:webhook-missed", cursorMs: 5000 }),
-    );
-    expect((await overview(10_000)).linearWebhook).toEqual({
-      warning: "Linear session webhooks aren't arriving; Paws is polling every minute",
-      fix: LINEAR_WEBHOOK_FIX,
-      lastVerifiedAt: new Date(1000).toISOString(),
-    });
+    const alert = {
+      id: "issue-provider:orbit",
+      label: "Orbit",
+      text: "No webhook arrived for an hour",
+      fix: "Turn the webhook on again.",
+    };
+    const asked: string[] = [];
+    const overview = (viewer?: { workspaceId: string; userId: string }) =>
+      createLiveStatusProvider(db, {
+        ...(viewer ? { viewer } : {}),
+        trackerAlerts: async (workspaceId) => {
+          asked.push(workspaceId);
+          return [
+            { ...alert, lastOkAt: 1000 },
+            { ...alert, lastOkAt: null },
+          ];
+        },
+      }).overview();
+    expect((await overview()).trackerAlerts).toEqual([]);
+    expect(asked).toEqual([]);
+    expect((await overview({ workspaceId: "ws", userId: "ada" })).trackerAlerts).toEqual([
+      { ...alert, lastOkAt: new Date(1000).toISOString() },
+      { ...alert, lastOkAt: null },
+    ]);
+    expect(asked).toEqual(["ws"]);
   });
 });

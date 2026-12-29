@@ -178,7 +178,7 @@ async function checkLimit(source: IssueSource) {
       isIssueSourceRateLimit(error) && error.retryAfterMs >= 45_000 && error.retryAfterMs <= 49_500,
   );
   assert(
-    calls.has("linear.call") &&
+    calls.has("tracker.call") &&
       calls.has("linear.rate_limited") &&
       calls.has("linear.rate_remaining"),
   );

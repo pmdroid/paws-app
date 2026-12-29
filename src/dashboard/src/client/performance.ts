@@ -7,7 +7,8 @@ import {
 } from "./workspace-context";
 import { esc } from "./format";
 import { routeHref } from "./route";
-import { hasLinearPlugin } from "./settings-pages";
+import { codeHostMissingRow } from "./plugin-requests";
+import { codeHostLabel } from "./running-code-host";
 import {
   paintSettingsActions,
   settingsStatus,
@@ -80,10 +81,10 @@ const NAMES = [
   "process.heap_used_bytes",
   "host.operation",
   "http.request",
-  "linear.call",
-  "github.call",
-  "github.rate_remaining",
-  "github.rate_limit",
+  "tracker.call",
+  "code_host.call",
+  "code_host.rate_remaining",
+  "code_host.rate_limit",
   "job.wait",
   "job.depth",
   "job.oldest_age_ms",
@@ -369,14 +370,13 @@ function tightestBudget(
   data: Data,
   stepMs: number,
 ): (RateBudget & { current: boolean; reported: number }) | null {
-  const limits = named(data, "github.rate_limit");
-  const budgets = named(data, "github.rate_remaining").flatMap((entry): RateBudget[] => {
+  const limits = named(data, "code_host.rate_limit");
+  const budgets = named(data, "code_host.rate_remaining").flatMap((entry): RateBudget[] => {
     const last = lastGauge(entry);
     if (!last) return [];
     const limit = limits.find(
       ({ labels }) =>
-        labels.installation === entry.labels.installation &&
-        labels.resource === entry.labels.resource,
+        labels.connection === entry.labels.connection && labels.resource === entry.labels.resource,
     );
     return [{ left: last.gauge!, limit: lastGauge(limit)?.gauge ?? null, at: last.at }];
   });
@@ -415,13 +415,14 @@ type View = {
   repositories?: string[];
 };
 
-function githubBudgetRow(data: Data, stepMs: number): string {
+function codeHostBudgetRow(data: Data, stepMs: number, host: string | null): string {
+  if (host === null) return codeHostMissingRow("Paws shows here how many more calls it allows.");
   const budget = tightestBudget(data, stepMs);
-  return `<div data-perf-budget="github">${settingsRow(
-    { label: "GitHub rate limit" },
+  return `<div data-perf-budget="code-host">${settingsRow(
+    { label: `${host} rate limit` },
     budget
-      ? `${budgetBar(seenLabel(budget, data), budget.left, budget.limit)}${budget.reported > 1 ? `<p class="ds-hint">The lowest of ${budget.reported} budgets GitHub reports.</p>` : ""}`
-      : quiet("Shown once Paws has called GitHub in this range."),
+      ? `${budgetBar(seenLabel(budget, data), budget.left, budget.limit)}${budget.reported > 1 ? `<p class="ds-hint">The lowest of ${budget.reported} budgets ${esc(host)} reports.</p>` : ""}`
+      : quiet(`Shown once Paws has called ${host} in this range.`),
   )}</div>`;
 }
 
@@ -636,15 +637,20 @@ function hostRows(data: Data, stepMs: number, missing: string[]): string {
 function callRows(data: Data, stepMs: number, missing: string[]): string {
   const http = named(data, "http.request");
   const api = combine(http.filter((entry) => entry.labels.route?.startsWith("/api/")));
-  const linear = named(data, "linear.call");
-  const github = named(data, "github.call");
-  const budget = timeline(named(data, "github.rate_remaining"), (point) => point.gauge, Math.min);
-  const callers = callerCounts(github, data, stepMs);
+  const trackers = named(data, "tracker.call");
+  const host = codeHostLabel();
+  const hostName = host ?? "Code host";
+  const hostCalls = named(data, "code_host.call");
+  const budget = timeline(
+    named(data, "code_host.rate_remaining"),
+    (point) => point.gauge,
+    Math.min,
+  );
+  const callers = callerCounts(hostCalls, data, stepMs);
   const peak = Math.max(0, ...callers.flatMap((entry) => entry.points.map((point) => point.v)));
   const per = stepMs === 60_000 ? "minute" : "hour";
   if (api.p95 === null) missing.push("dashboard API");
-  if (!linear.length && hasLinearPlugin()) missing.push("Linear calls");
-  if (!github.length) missing.push("GitHub calls");
+  if (!hostCalls.length && host !== null) missing.push(`${host} calls`);
   if (!http.length) missing.push("dashboard routes");
   return [
     api.p95 === null
@@ -659,22 +665,22 @@ function callRows(data: Data, stepMs: number, missing: string[]): string {
           callTable("Dashboard routes", "Route", http, "route"),
         )
       : "",
-    linear.length
+    trackers.length
       ? settingsRow(
-          { label: "Linear calls" },
-          callTable("Linear calls", "Caller", linear, "caller"),
+          { label: "Tracker calls" },
+          callTable("Tracker calls", "Caller", trackers, "caller"),
         )
       : "",
-    github.length
+    hostCalls.length
       ? settingsRow(
-          { label: "GitHub calls" },
-          callTable("GitHub calls", "Caller", github, "caller"),
+          { label: `${hostName} calls` },
+          callTable(`${hostName} calls`, "Caller", hostCalls, "caller"),
         )
       : "",
     callers.length
       ? settingsRow(
           {
-            label: "GitHub requests by caller",
+            label: `${hostName} requests by caller`,
             hint: `Requests per ${per}. Every line uses the same scale, up to ${amount(peak)}.`,
           },
           `<div class="settings-sparks" data-perf-callers>${callers
@@ -690,14 +696,19 @@ function callRows(data: Data, stepMs: number, missing: string[]): string {
             .join("")}</div>`,
         )
       : "",
-    github.length && budget.length
+    hostCalls.length && budget.length
       ? settingsRow(
           {
-            label: "GitHub requests left",
-            hint: "The lowest budget GitHub reported at each moment.",
+            label: `${hostName} requests left`,
+            hint: `The lowest budget ${host ?? "the code host"} reported at each moment.`,
           },
           sparkline({
-            ...{ id: "perf-github-budget", name: "GitHub requests left", data, shown: amount },
+            ...{
+              id: "perf-code-host-budget",
+              name: `${hostName} requests left`,
+              data,
+              shown: amount,
+            },
             label: "Latest",
             value: amount(budget.at(-1)!.v),
             points: budget,
@@ -723,6 +734,7 @@ export function renderPerformance(view: View): string {
   const missing: string[] = [];
   const host = hostRows(data, stepMs, missing);
   const calls = callRows(data, stepMs, missing);
+  const codeHost = codeHostLabel();
   const merged = data.items.filter((item) => item.state === "merged");
   const mergeMs = median(merged.map((item) => sum(Object.values(item.stagesMs))));
   const repositories = view.repository ? [] : (data.repositories ?? []);
@@ -740,7 +752,7 @@ export function renderPerformance(view: View): string {
   const unavailable = (row: string) => `<div data-perf-unavailable>${row}</div>`;
   return page(
     [
-      group("services", "GitHub", githubBudgetRow(data, stepMs)),
+      group("services", codeHost ?? "Code host", codeHostBudgetRow(data, stepMs, codeHost)),
       group(
         "work",
         "Where an issue's time goes",
@@ -792,7 +804,8 @@ export function createPerformance() {
       const cpu = timeline(named(data, "process.cpu_percent"), (p) => p.gauge).at(-1)?.v;
       const lag = timeline(named(data, "process.event_loop_lag"), (p) => p.p95).at(-1)?.v;
       const queue = latestGauge(named(data, "job.depth"), data, step);
-      const budget = tightestBudget(data, step);
+      const label = codeHostLabel();
+      const budget = label === null ? null : tightestBudget(data, step);
       const system = contextFacts([
         ["Process CPU", cpu == null ? "—" : percent(cpu)],
         ["Event loop p95", lag == null ? "—" : formatMs(lag)],
@@ -803,9 +816,9 @@ export function createPerformance() {
         contextSection("System now", system) +
           (budget && budget.limit !== null
             ? contextSection(
-                "GitHub API",
+                `${label} API`,
                 contextTotal(budget.left, "of " + budget.limit + " remaining") +
-                  contextMeter("GitHub API remaining", budget.left, budget.limit),
+                  contextMeter(`${label} API remaining`, budget.left, budget.limit),
               )
             : ""),
       );

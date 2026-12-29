@@ -13,7 +13,7 @@ You need to be an admin, and this Paws must have exactly one workspace.
 3. Read what the plugin is and what it needs, then select **Install plugin**.
 4. Select **Restart Paws** at the top of the page. Until then the plugin shows **Starts after a restart**. You can install more plugins first and [restart once](#restart-paws).
 
-A tracker then gets its page under **Workspace › Plugins**, where you connect it. After an admin connects Linear, each member [links their own account](workspace-access.md#link-your-linear-account) before delegating work. GitHub Issues keeps the repositories that you switched on and needs [GitHub](github-app.md). Work uses a coding agent once a [`paws.yaml` names it](configuration.md#choose-the-agents-in-pawsyaml). If an agent has settings of its own, set them on its page under **Workspace › Plugins**. That page shows the plugin's defaults and the workspace's values. A setting that a repository can set for itself in `.agents/paws.yaml` says so, but the page doesn't show the repository's value. Work in a repository waits if that file names a plugin that isn't installed, or sets something that the plugin doesn't let a repository set. Remove the entry then. exe.dev, Boat and Hetzner get their pages under **Workspace › Plugins**. There you save the [exe.dev token](create-vm.md#give-paws-an-exedev-token) or the [Boat key](create-vm.md#boat), or [set up Hetzner](create-vm.md#hetzner-cloud-issue-vms). Work can use them from then on. A cloud VM provider from someone else works the same way: once an admin saves its key, Paws can create VMs there for work. A cost or monitoring export runs on its own after the restart. If you install more than one of a kind, the last one installed runs. Set up the cost export on the **Costs** page, and [OpenTelemetry](configuration.md#opentelemetry) on its page under **Workspace › Plugins**.
+A tracker then gets its page under **Workspace › Plugins**, where you connect it. After an admin connects Linear, each member [links their own account](workspace-access.md#link-your-linear-account) before delegating work. GitHub Issues needs [GitHub](github-app.md), and on its page you [turn it on for each repository](setup-without-an-issue-source.md#start-work-from-github-issues). Work uses a coding agent once a [`paws.yaml` names it](configuration.md#choose-the-agents-in-pawsyaml). If an agent has settings of its own, set them on its page under **Workspace › Plugins**. That page shows the plugin's defaults and the workspace's values. A setting that a repository can set for itself in `.agents/paws.yaml` says so, but the page doesn't show the repository's value. Work in a repository waits if that file names a plugin that isn't installed, or sets something that the plugin doesn't let a repository set. Remove the entry then. exe.dev, Boat and Hetzner get their pages under **Workspace › Plugins**. There you save the [exe.dev token](create-vm.md#give-paws-an-exedev-token) or the [Boat key](create-vm.md#boat), or [set up Hetzner](create-vm.md#hetzner-cloud-issue-vms). Work can use them from then on. A cloud VM provider from someone else works the same way: once an admin saves its key, Paws can create VMs there for work. A cost or monitoring export runs on its own after the restart. If you install more than one of a kind, the last one installed runs. Set up the cost export on the **Costs** page, and [OpenTelemetry](configuration.md#opentelemetry) on its page under **Workspace › Plugins**.
 
 During a turn, the agent reads pull requests, issues and logs with `gh` through the plugin of your code host. If you use a code host whose plugin doesn't offer this, the agent works without `gh` and its instructions say so.
 
@@ -35,7 +35,7 @@ Not every plugin has all of these parts:
 - **Links and addresses** has the webhook and callback address that you enter at the other service.
 - **Secrets** are never shown again after you save them. A file is read in your browser, and Paws saves its text.
 - **Fill in for …** fills the settings with a preset. Check them, then select **Save settings**.
-- **Repositories** has the values of each repository. Select **Edit** to change one. Where the workspace has a default, an empty value uses it.
+- **Repositories** has the values of each repository. Select **Edit** to change one. Where the workspace has a default, an empty value uses it. A row can also say what is still to do. **Check again** then checks that repository once more.
 
 If someone else saved while you were editing, Paws doesn't overwrite their change. Select **Reload** to see it, then make yours again. Paws can't show every setting in a form. The page names such a setting, and the plugin's buttons and secrets still work.
 
@@ -163,6 +163,8 @@ Start Paws with [`PAWS_PLUGINS=off`](configuration.md#environment-variables). No
 
 ### Write the settings
 
+Your plugin declares everything a person sees of it: its label, settings, choices, secrets, buttons, presets, links and help texts. Paws only draws them, keeps the values and checks who may change them. Paws itself holds no setting, text or special case for a single plugin, so nothing in `src/dashboard` or `src/settings` may name one. `bun run plugin-names` checks that. `ALLOWED` in `scripts/check-plugin-names.ts` lists the few exceptions, such as signing in with GitHub, each with its reason.
+
 Add `@pmdroid/paws-plugin` and `zod` to your package and describe the settings with Zod. Paws draws the page and checks what an admin saves from that description:
 
 ```ts
@@ -249,6 +251,14 @@ export const definition = definePlugin({
 
 - A secrets plugin names how the addresses that it reads begin, such as `references: ["vault://"]`, beside `resolve`. An admin can then save such an address as the secret of an agent tool. If two plugins name the same start, the second doesn't start and its page says why.
 - An event plugin with `codeHostEvent` can name its part under `events` in a repository's `.agents/paws.yaml`, such as `repositoryEvent: "ci_main_failed"`. A repository sets `start` and `checks` there, and can only narrow what the workspace allows.
+
+### Name your code host
+
+A code host plugin says how Paws names it and how its addresses look. The names and texts show in Health, alerts, Merging and the setup.
+
+- `label` is the name, such as `Acme Git`.
+- `addresses` has the parts of the addresses of repositories, commits, branches and pull requests. Paws saves them, so links also work while the plugin is off.
+- `texts` has the advice for the Health checks and the words of two alerts: a connection that no longer exists, and few calls left.
 
 ### Name the program of a coding agent
 

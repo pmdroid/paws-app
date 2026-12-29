@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { journalCaught } from "../journal";
-import { CodeHostRepositories } from "./code-host-page";
+import { CodeHostSetupPart } from "./code-host-page";
 import { PluginLog, PluginRemoval } from "./plugin-log";
 import {
   PluginActionBar,
@@ -12,7 +12,7 @@ import {
 } from "./plugin-actions";
 import { Field, shownFields, valueText, type FormPart, type Values } from "./plugin-fields";
 import { pluginKindLabel } from "./plugin-groups";
-import { RepositoryValues, type OwnValues, type RepositoryPart } from "./plugin-own-values";
+import { RepositoryValues, type RepositoryPart, type SavedValues } from "./plugin-own-values";
 import { openPluginsWithNote, pluginSettingsRequest } from "./plugin-requests";
 import { PluginSecrets, typedSecrets, type SecretSlot } from "./plugin-secrets";
 import {
@@ -31,6 +31,7 @@ import { settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
 import { SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
 import { workspaceReader } from "./workspace-identity";
+import { Button } from "./ui/button";
 
 type Entry = PluginSummary &
   FormPart & {
@@ -237,14 +238,14 @@ function CopyRow({ label, value }: { label: string; value: string | null }) {
       {value !== null && (
         <>
           <input ref={address} aria-label={label} readOnly value={value} />
-          <button
-            className="btn compact"
-            type="button"
+          <Button
+            variant="outline"
+            size="compact"
             aria-label={`Copy ${label}`}
             onClick={() => void copy()}
           >
             Copy
-          </button>
+          </Button>
         </>
       )}
       <p className="ds-hint empty:hidden" role="status">
@@ -345,8 +346,6 @@ function PluginSettings({
   const presets = plugin.presets ?? [];
   const values = changes ?? plugin.workspace;
   const canChange = admin && plugin.canEdit;
-  const [kind] = plugin.id.split(":");
-  const connects = kind === "issue-provider";
   return (
     <section aria-label="Settings">
       <SettingsSection>Settings</SettingsSection>
@@ -380,18 +379,7 @@ function PluginSettings({
         fields.length === 0 &&
         !plugin.secrets?.length &&
         !plugin.bindings.length &&
-        !plugin.repository && (
-          <p className="settings-empty">
-            This plugin has no settings.
-            {connects && admin && !plugin.actions?.length && (
-              <>
-                {" "}
-                Connect it under{" "}
-                <a href={routeHref({ view: "workspace", page: "integrations" })}>Integrations</a>.
-              </>
-            )}
-          </p>
-        )
+        !plugin.repository && <p className="settings-empty">This plugin has no settings.</p>
       )}
       {canChange && fields.length > 0 && presets.length > 0 && (
         <PluginPresets
@@ -436,14 +424,9 @@ function PluginSettings({
               <fieldset disabled={busy} className="min-w-0">
                 <Field label={label} schema={schema} value={value} set={change} />
                 {Object.hasOwn(values, key) && (
-                  <button
-                    type="button"
-                    className="btn compact"
-                    data-variant="ghost"
-                    onClick={() => change(undefined)}
-                  >
+                  <Button variant="ghost" size="compact" onClick={() => change(undefined)}>
                     Reset
-                  </button>
+                  </Button>
                 )}
               </fieldset>
             ) : (
@@ -454,12 +437,12 @@ function PluginSettings({
       })}
       {canChange && (dirty || plugin.problem) && (
         <div className="settings-panel-actions">
-          <button className="btn primary" disabled={busy} onClick={save}>
+          <Button disabled={busy} onClick={save}>
             Save settings
-          </button>
-          <button className="btn" disabled={busy || !dirty} onClick={discard}>
+          </Button>
+          <Button variant="outline" disabled={busy || !dirty} onClick={discard}>
             Discard
-          </button>
+          </Button>
         </div>
       )}
     </section>
@@ -546,7 +529,7 @@ function PluginPage({
   const dirty = changes !== undefined || Object.keys(typed).length > 0;
   const type = (slot: string, value: string) =>
     setSecrets((current) => ({ ...current, [slot]: value }));
-  const repositorySaved = (repository: string, next: OwnValues) =>
+  const repositorySaved = (repository: string, next: SavedValues) =>
     setData(
       (current) =>
         current && {
@@ -621,14 +604,14 @@ function PluginPage({
               done={() => run(() => load("form"))}
             >
               {admin && plugin.canCheck && (
-                <button
-                  className="btn compact"
-                  type="button"
+                <Button
+                  variant="outline"
+                  size="compact"
                   disabled={busy || dirty}
                   onClick={() => void run(async () => setChecked(await request("POST", { id })))}
                 >
                   {id.startsWith("agent-tool:") ? "Test and refresh tools" : "Check now"}
-                </button>
+                </Button>
               )}
             </PluginActionBar>
           </div>,
@@ -637,9 +620,14 @@ function PluginPage({
       {error && (
         <p role="alert">
           {error}{" "}
-          <button className="btn compact" disabled={busy} onClick={() => void run(() => load())}>
+          <Button
+            variant="outline"
+            size="compact"
+            disabled={busy}
+            onClick={() => void run(() => load())}
+          >
             Reload
-          </button>
+          </Button>
         </p>
       )}
       {note && <p role="status">{note}</p>}
@@ -671,7 +659,7 @@ function PluginPage({
               setSecrets(keys);
             }}
           />
-          {admin && <CodeHostRepositories id={id} />}
+          {admin && <CodeHostSetupPart id={id} />}
           {plugin.repository && (
             <RepositoryValues
               engine={engine}

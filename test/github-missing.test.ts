@@ -134,7 +134,7 @@ test("a GitHub package made for another Paws doesn't run, and says so", async ()
     const code = new TextEncoder().encode(
       `export default () => ({ definition: { kind: "code-host", name: "github", apiVersion: 1,
         implementationVersion: "9.0.0", needs: [] },
-        label: "GitHub", connect() {}, disconnect() {}, host() {} });`,
+        label: "GitHub", addresses: {}, texts: {}, connect() {}, disconnect() {}, host() {} });`,
     );
     const sha256 = new Bun.CryptoHasher("sha256").update(code).digest("hex");
     const described = { id: "github", kind: "code-host", label: "GitHub", apiVersion: 1 };

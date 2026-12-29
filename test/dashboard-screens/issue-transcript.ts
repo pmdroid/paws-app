@@ -343,8 +343,7 @@ function standalone(): Record<string, unknown> {
     "/api/execution-controls": { available: true, actions: ["stop"] },
     "/api/setup": {
       role: "admin",
-      linear: false,
-      github: true,
+      codeHost: true,
       issueVms: true,
       issueVmAllowance: true,
       agent: true,

@@ -79,7 +79,7 @@ const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   exporter: [],
   "vm-provider": ["capabilities", "adapter", "catalogue"],
   "connected-app": [],
-  "code-host": ["label"],
+  "code-host": ["label", "addresses", "texts"],
   stage: ["phase"],
   "agent-tool": [],
   "secrets-provider": [],

@@ -59,7 +59,8 @@ const extra = (id: string, title: string, patch: Partial<StatusItem>): StatusIte
   branch: null,
   timeline: [],
   pr: null,
-  links: [{ label: "Linear", href: `https://linear.app/acme/issue/${id}` }],
+  source: { label: "Linear", url: `https://linear.app/acme/issue/${id}` },
+  links: [],
   ...patch,
 });
 
@@ -323,22 +324,29 @@ try {
       });
     }
     if (!before && width === 390) {
-      full.linearWebhook = {
-        warning: "Linear has missed webhook deliveries.",
-        fix: "Check webhook settings in Linear.",
-        lastVerifiedAt: at(40),
-      };
+      full.trackerAlerts = [
+        {
+          id: "issue-provider:orbit",
+          label: "Orbit",
+          text: "Orbit has missed webhook deliveries.",
+          fix: "Check webhook settings in Orbit.",
+          lastOkAt: at(40),
+        },
+      ];
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
       const alerts = page.getByRole("alert", { name: "Issue tracker alerts" });
-      const webhook = alerts.locator("#overview-webhook");
-      const integrations = webhook.getByRole("link", { name: "Open integrations" });
-      await expect(webhook.locator("summary")).toHaveText("Linear webhooks are delayed.");
-      await expect(integrations).toBeHidden();
+      const webhook = alerts.locator("[data-tracker-alert]");
+      const pluginLink = webhook.getByRole("link", { name: "Open Orbit" });
+      await expect(webhook.locator("summary")).toHaveText("Orbit has missed webhook deliveries.");
+      await expect(pluginLink).toBeHidden();
       await webhook.locator("summary").click();
-      await expect(integrations).toHaveAttribute("href", "/dashboard/workspace/integrations");
-      await expect(alerts).toContainText("Linear has missed webhook deliveries.");
+      await expect(pluginLink).toHaveAttribute(
+        "href",
+        "/dashboard/workspace/plugins/issue-provider/orbit",
+      );
+      await expect(alerts).toContainText("Check webhook settings in Orbit.");
       await expect(alerts).not.toContainText("requests left this hour");
-      await expect(integrations).toBeVisible();
+      await expect(pluginLink).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       );

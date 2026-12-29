@@ -1,7 +1,6 @@
 import type { Db, Q, Steps } from "../db";
 import {
   pluginIdOf,
-  pluginSettingsRowSteps,
   readPluginSettingsSteps,
   savePluginSettingsSteps,
   type PluginValues,
@@ -136,10 +135,6 @@ export function pluginSettings(
     async read(role: string) {
       admin(role);
       return saved(installations);
-    },
-    async stored(pluginId: PluginId) {
-      const id = await workspaceId();
-      return (await store.run((q) => pluginSettingsRowSteps(q, pluginId, id))).values;
     },
     async update(
       role: string,

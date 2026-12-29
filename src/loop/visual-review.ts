@@ -18,7 +18,7 @@ import {
   getEvidenceSteps,
   getLinkAskSteps,
   getWorkItemSteps,
-  linearConversationUrlAsync,
+  itemSourceSteps,
   latestEvidence,
   listEvidenceSteps,
   listVisualReviewMarksSteps,
@@ -524,14 +524,14 @@ export function* visualReviewApprovalsSteps(
   ];
 }
 
-/* Invariant: Where the visual review was answered, for the pull request note: the Linear conversation for work from Linear, else the item's Paws page, or Paws without a link when Paws has no public address. */
+/* Invariant: Where the visual review was answered, for the pull request note: the tracker's page for work that has one, else the item's Paws page, or Paws without a link when Paws has no public address. */
 async function reviewPlace(
   store: Db,
   item: WorkItemRecord,
   publicUrl: string | null,
 ): Promise<string> {
-  const linear = await linearConversationUrlAsync(store, item);
-  if (linear !== null) return `[Linear](<${linear}>)`;
+  const source = await store.run((q) => itemSourceSteps(q, item));
+  if (source?.url) return `[${source.label}](<${source.url}>)`;
   const page = pawsIssueUrl(publicUrl, item);
   return page === null ? "Paws" : `[Paws](<${page}>)`;
 }

@@ -3,6 +3,7 @@ import { createOpencodeProvider } from "../../test/plugin-sources";
 import { savePluginValues } from "../../test/plugin-values";
 import { tempStore } from "../../test/pglite";
 import { createFakeGitReader } from "../closeout-spec";
+import { pluginSettingsRowSteps } from "../plugin-settings";
 import { readMirrorRepositoryConfig, parseRepositoryConfig } from "../repository-config";
 import { pluginSettings } from "./plugin-inputs";
 import {
@@ -388,7 +389,8 @@ test("a value a VM provider no longer declares stays out of runs and survives a 
     );
     await host.update("admin", own, revision, { mode: "fast" });
     expect((await host.prepare())?.[0]?.values).toEqual({ mode: "fast" });
-    expect(await host.stored(own)).toEqual({ retired: "x", mode: "fast" });
+    const row = await db.run((q) => pluginSettingsRowSteps(q, own, "team"));
+    expect(row.values).toEqual({ retired: "x", mode: "fast" });
   } finally {
     await close();
   }

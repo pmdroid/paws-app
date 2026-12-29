@@ -46,7 +46,7 @@ full.items = ROWS.map(([number, title, state, project, agent, pull]) => {
     blockers: [],
     pr: state === "merged" && pr ? { ...pr, mergedAt: "2026-10-09T19:40:00.000Z" } : pr,
     links: [],
-    session: { id: `session-${number}`, url: `https://linear.app/issue/${id}`, shared: [] },
+    source: { label: "Linear", url: `https://linear.app/acme/issue/${id}` },
   };
 });
 full.mergeHistory = ROWS.filter(([, , state]) => state === "merged").map(([number]) => ({

@@ -1,5 +1,5 @@
 import {
-  linearConversationUrl,
+  savedSourceUrl,
   answeredDecisionQuestionSteps,
   auditWorkspaceAccessSteps,
   correctDecisionMemorySteps,
@@ -33,7 +33,7 @@ export type Decision = {
   revision: number;
   retiredAt: number | null;
   author: string;
-  sourceUrl: string;
+  source: string;
   repository: string;
   shown: number;
   accepted: number;
@@ -60,7 +60,7 @@ function mapped(row: Row, source: Scope): Decision {
     retiredAt: row.retiredAt,
     author: row.author,
     repository: source.repository,
-    sourceUrl: linearConversationUrl(source.issueUrl, source.identifier),
+    source: savedSourceUrl(source.issueUrl) ?? source.identifier,
     shown: row.shown,
     accepted: row.accepted,
   };

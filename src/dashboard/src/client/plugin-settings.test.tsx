@@ -64,6 +64,7 @@ type Page = typeof harbor & {
   reason?: string;
   runningVersion?: string | null;
   ownSettings?: boolean;
+  repository?: object;
 };
 let window: Window;
 let entries: Page[];
@@ -74,6 +75,7 @@ let opened: string[];
 let admin: boolean;
 let calls: { method: string; path: string; body: unknown }[];
 let refusal: string | null;
+let rowAnswer: { status: number; body: object };
 
 beforeEach(() => {
   window = new Window({ url: `${ENGINE}/dashboard/workspace/plugins/vm-provider/harbor` });
@@ -95,6 +97,8 @@ beforeEach(() => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, path: pathname + search, body });
     if (pathname === "/api/settings/plugin-packages") return Response.json({ canInstall: true });
+    if (pathname === "/api/settings/plugins/values")
+      return Response.json(rowAnswer.body, { status: rowAnswer.status });
     if (pathname !== "/api/settings/plugins") return Response.json({});
     if (search === "?health=1") return Response.json({ health });
     if (search.startsWith("?log=")) return Response.json({ log });
@@ -360,6 +364,20 @@ test("a plugin without settings says so and shows its health", async () => {
   expect(text()).toContain("This plugin has no settings.");
 });
 
+test("a plugin's page says what is wrong and what to do, in the plugin's words", async () => {
+  health = {
+    [harbor.id]: {
+      state: "attention",
+      checkedAt: null,
+      text: "Nothing arrived for an hour",
+      fix: "Turn the webhook on again.",
+    },
+  };
+  await open();
+  await waitFor(() => status()?.includes("Nothing arrived"), { what: "health" });
+  expect(status()).toContain("Nothing arrived for an hour. Turn the webhook on again.");
+});
+
 test("a plugin that keeps its own settings says why they don't show", async () => {
   entries = [
     { ...harbor, schema: false as never, fields: [], secrets: [], state: "off", ownSettings: true },
@@ -455,4 +473,67 @@ test("a member is not asked to repair settings", async () => {
   expect(text()).toContain("A workspace admin has to check these settings.");
   expect(text()).not.toContain("Check them and save.");
   expect(button("Save settings")).toBeUndefined();
+});
+
+test("a repository's row says what is wrong, checks again and has a plain switch", async () => {
+  const changed = "The connection has changed.";
+  const waits = "Starts after a restart.";
+  const web = { repository: "acme/web", revision: 2, values: { take: true, label: "ready" } };
+  const docs = { repository: "acme/docs", revision: 0, values: {} };
+  entries = [
+    {
+      ...harbor,
+      repository: {
+        schema: {
+          type: "object",
+          properties: { take: { type: "boolean" }, label: { type: "string" } },
+        },
+        fields: [
+          { id: "take", label: "Take issues", scope: "repository" },
+          { id: "label", label: "Start label", scope: "repository", workspaceDefault: true },
+        ],
+        defaults: { take: false, label: "paws" },
+        rows: [{ ...web, note: changed, checkAgain: true }, docs],
+      },
+    },
+  ];
+  await open();
+  const cells = () =>
+    [...document.querySelectorAll("[data-repository-value]")].map((cell) => cell.textContent);
+  const click = async (label: string) => {
+    control(label).click();
+    await settleReactWork();
+  };
+  expect(cells()).toEqual(["On", "ready", "Off", "Workspace default"]);
+  expect(text()).toContain(changed);
+  expect(control("Check acme/docs again")).toBeNull();
+
+  const error = "The App needs access to Issues.";
+  rowAnswer = { status: 400, body: { error } };
+  await click("Check acme/web again");
+  await shows(error);
+  expect(text()).toContain(changed);
+  rowAnswer = { status: 200, body: { saved: true, ...web, revision: 3, note: waits } };
+  await click("Check acme/web again");
+  await shows(waits);
+  for (const gone of [changed, error]) expect(text()).not.toContain(gone);
+  expect(control("Check acme/web again")).toBeNull();
+  const again = { pluginId: harbor.id, repository: "acme/web", expectedRevision: 2 };
+  expect(puts()).toEqual([
+    { ...again, values: web.values },
+    { ...again, values: web.values },
+  ]);
+
+  await click("Edit acme/docs");
+  expect(control("Take issues").type).toBe("checkbox");
+  await click("Take issues");
+  rowAnswer = { status: 400, body: { error } };
+  button("Save")!.click();
+  await shows(error);
+  expect(cells().slice(2)).toEqual(["Off", "Workspace default"]);
+  button("Cancel")!.click();
+  await settleReactWork();
+  const row = [...document.querySelectorAll("#plugin-page tr")].at(-1)!;
+  expect(row.querySelector("[role=alert]")!.textContent).toBe(error);
+  expect(puts().at(-1)).toMatchObject({ repository: "acme/docs", values: { take: true } });
 });

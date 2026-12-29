@@ -3,7 +3,6 @@ import type { Db, Q, Steps } from "./db";
 import { auditWorkspaceAccessSteps } from "./workspace";
 import { interimResponseSteps } from "./session-done";
 import { emitSessionMirrorEventSteps } from "./session-mirror";
-import { readSettingSectionsSteps } from "./settings";
 
 export const SESSION_ACTIVITY_KINDS = ["thought", "action", "response", "error"] as const;
 export type SessionActivityKind = (typeof SESSION_ACTIVITY_KINDS)[number];
@@ -88,16 +87,6 @@ export function* sessionActivitySteps(
   return rows
     .toReversed()
     .flatMap((row) => (isSessionActivityKind(row.kind) ? [{ ...row, kind: row.kind }] : []));
-}
-
-/* Invariant: Whether questions are mirrored to the Linear agent session: the `mirror_questions` field of the saved `linear_session` settings. On unless an admin turned it off. */
-export function* linearQuestionMirrorSteps(q: Q): Steps<boolean> {
-  const section = (yield* readSettingSectionsSteps(q, ["linear_session"]))["linear_session"];
-  return !(
-    typeof section === "object" &&
-    section !== null &&
-    (section as Record<string, unknown>)["mirror_questions"] === false
-  );
 }
 
 const SESSION_ACTION_KEY = "paws-action:";

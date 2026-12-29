@@ -582,7 +582,7 @@ test("hosted connection reports missing server credentials as JSON without chang
     );
     expect(response?.status).toBe(503);
     expect(await response?.json()).toEqual({
-      error: "Save the GitHub App in Workspace > Integrations first.",
+      error: "Save the GitHub App on the GitHub page in Workspace › Plugins first.",
     });
     expect(await oauthCount(f.db)).toBe(0);
     expect(await connectionCount(f.db)).toBe(0);

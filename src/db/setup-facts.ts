@@ -3,7 +3,7 @@ import { holderSignInsSteps } from "./agent-accounts";
 import type { Q, Steps } from "./db";
 import { workAccountPolicySteps } from "./work-account-policy";
 
-function* githubSetupSteps(q: Q, workspaceId?: string): Steps<boolean> {
+function* codeHostSetupSteps(q: Q, workspaceId?: string): Steps<boolean> {
   const c = q.t.workspaceGithubConnection;
   const connections = yield* q.all(
     q.orm
@@ -44,16 +44,8 @@ function* payerSignedInSteps(q: Q, workspaceId: string, requesterId: string) {
 
 export function* viewerSetupFactsSteps(q: Q, workspaceId: string, userId: string, admin: boolean) {
   const signedIn = yield* payerSignedInSteps(q, workspaceId, userId);
-  const workspace = yield* q.one(
-    q.orm
-      .select({ organization: q.t.workspace.linearOrganizationId, name: q.t.workspace.name })
-      .from(q.t.workspace)
-      .where(eq(q.t.workspace.id, workspaceId)),
-  );
   return {
-    linear: (workspace?.organization ?? null) !== null,
-    ...(workspace ? { workspace: workspace.name } : {}),
-    github: yield* githubSetupSteps(q, workspaceId),
+    codeHost: yield* codeHostSetupSteps(q, workspaceId),
     agent: signedIn,
     delegated: yield* delegatedSetupSteps(q, admin ? undefined : userId),
   };

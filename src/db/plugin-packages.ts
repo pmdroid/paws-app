@@ -1,6 +1,10 @@
-import { and, asc, eq, isNotNull, isNull, like, lt, ne, notInArray, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, lt, ne, notInArray, sql } from "drizzle-orm";
+import { z } from "zod";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
+import { journalCaught } from "../journal";
 import type { Q, Steps } from "./db";
+import { githubConnectionSteps } from "./github-oauth";
+import { readSettingsByPrefixSteps } from "./settings";
 import type { pluginPackage } from "./schema-pg";
 
 export type StoredPluginPackage = typeof pluginPackage.$inferSelect;
@@ -111,22 +115,35 @@ export function* liveIssueVmIdsSteps(q: Q, provider: string, workspaceId?: strin
   return rows.map(({ id }) => id);
 }
 
+const CHECKED = "github-issues.v2:";
+const checkedRepositories = z.array(z.object({ repository: z.string() }));
+const checkedIn = (value: string) => {
+  try {
+    return checkedRepositories.parse(JSON.parse(value));
+  } catch (error) {
+    // Why: Without a readable record no repository takes issues.
+    journalCaught(error, "pluginPackages.checkedIn", null);
+    return [];
+  }
+};
+
+/* Why: GitHub Issues has no connection of its own. A setting lists the repositories that take issues. One that left the GitHub connection has no switch on the page any more, so it doesn't count. */
+function* gitHubIssuesInUseSteps(q: Q): Steps<boolean> {
+  for (const [key, value] of yield* readSettingsByPrefixSteps(q, CHECKED)) {
+    const connection = yield* githubConnectionSteps(q, key.slice(CHECKED.length));
+    const connected = z.array(z.string()).parse(JSON.parse(connection?.repositories ?? "[]"));
+    if (checkedIn(value).some(({ repository }) => connected.includes(repository))) return true;
+  }
+  return false;
+}
+
 export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
-  const { issueSourceInstall: s, issueVm: v, agentAccount: a, setting } = q.t;
+  const { issueSourceInstall: s, issueVm: v, agentAccount: a } = q.t;
   const { workspaceGithubConnection: g } = q.t;
   // Why: An export can always be removed. Nothing is exported until it is installed again.
   if (kind === "connected-app" || kind === "exporter") return false;
-  // Why: GitHub Issues has no connection of its own. A setting lists the repositories it is switched on for.
   if (kind === "issue-provider" && pluginId === "github-issues")
-    return (
-      (yield* q.one(
-        q.orm
-          .select({ key: setting.key })
-          .from(setting)
-          .where(and(like(setting.key, "github-issues.v1:%"), ne(setting.value, "[]")))
-          .limit(1),
-      )) !== undefined
-    );
+    return yield* gitHubIssuesInUseSteps(q);
   if (kind === "issue-provider")
     return (
       (yield* q.one(

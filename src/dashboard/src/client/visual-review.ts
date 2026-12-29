@@ -26,7 +26,7 @@ const STATE_GLYPH: Record<StatusVisualReview["state"], [ItemState, string]> = {
 };
 
 const EVIDENCE_STATE: Record<StatusVisualReview["state"], string> = {
-  waiting: "Sent to Linear",
+  waiting: "Sent for review",
   accepted: "Accepted",
   changes_requested: "Superseded",
   stale: "Superseded",

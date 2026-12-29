@@ -1,3 +1,4 @@
+import "../test/host-addresses";
 import { chromium, expect, type Page, type Route } from "@playwright/test";
 import { eq } from "drizzle-orm";
 import { mkdirSync } from "node:fs";
@@ -87,8 +88,6 @@ const mergingFixture = {
   parallel: 1,
   riskGate: { on: true },
   autoApproveHighRisk: false,
-  sessionDone: "pull_request",
-  sessionQuietMinutes: 10,
 };
 
 async function open(width: number, cookie = f.cookie, timezoneId?: string) {
@@ -327,14 +326,14 @@ try {
     await prepareDashboard();
     for (const width of [1440, 390]) {
       const admin = await open(width, f.adminCookie);
-      await verifyIntegrations(admin, width);
+      await verifyCodeHostPage(admin, width);
       await verifyTrackerSettings(admin, width);
       await verifyGitHubAppSettings(admin, width);
       await admin.context().close();
     }
     expect(errors).toEqual([]);
     console.log(
-      `Verified workspace sign-in, setup and Integrations at 1440px and 390px. Screenshots in ${out}`,
+      `Verified workspace sign-in, setup and the code host page at 1440px and 390px. Screenshots in ${out}`,
     );
   } else if (args.includes("--costs")) await verifyCosts();
   else if (args.includes("--costs-settings")) await verifyCostsSettings();
@@ -709,7 +708,7 @@ async function verifyIssueCi() {
     const ci = page.getByRole("region", { name: "CI", exact: true });
     await expect(ci.getByText("test/export-worker.test.ts:124")).toBeVisible();
     await expect(ci.getByText("Running", { exact: true })).toBeVisible();
-    await expect(ci.getByRole("link", { name: "View on GitHub" }).first()).toHaveAttribute(
+    await expect(ci.getByRole("link", { name: /^View on / }).first()).toHaveAttribute(
       "href",
       ciRuns[0]!.url,
     );
@@ -1235,7 +1234,7 @@ async function verifyTrackerSettings(admin: Page, width: number) {
   await admin.goBack();
 }
 
-async function verifyIntegrations(admin: Page, width: number) {
+async function verifyCodeHostPage(admin: Page, width: number) {
   await admin.route("**/api/workspaces/github-connect", (route) =>
     route.fulfill({
       json: {
@@ -1273,11 +1272,10 @@ async function verifyIntegrations(admin: Page, width: number) {
   await visit(
     admin,
     width,
-    "integrations-admin",
-    "/dashboard/workspace/integrations",
-    "Integrations",
+    "code-host-admin",
+    "/dashboard/workspace/plugins/code-host/github",
+    "GitHub",
   );
-  await admin.getByRole("link", { name: "Choose repositories" }).click();
   const repositories = admin.locator("#code-host-repositories");
   await expect(repositories.locator("[data-status] .ds-status")).toHaveText("Connected · acme");
   await expect(repositories.getByRole("button", { name: /Sign in|Refresh/ })).toHaveCount(0);
@@ -1285,7 +1283,6 @@ async function verifyIntegrations(admin: Page, width: number) {
   await expect(repositories.getByLabel("Match acme/site to Team")).not.toBeChecked();
   await expect(repositories.getByRole("button", { name: "Save repository access" })).toBeVisible();
   await admin.screenshot({ path: join(out, `plugin-github-${width}.png`), fullPage: true });
-  await admin.goBack();
   await admin.unroute("**/api/settings/plugins*");
   await admin.unroute("**/api/workspaces/github-connect");
   await admin.unroute("**/api/workspaces/repository-setup*");
@@ -1316,7 +1313,7 @@ async function verifyDashboard() {
         await expect(page.locator("[data-follow-up]")).toHaveText([
           /PAS-3\s*Fixture PAS-3\s*In merge queue/,
           "PAS-4",
-          /PAS-9.*In Linear, not handed to Paws/,
+          /PAS-9.*Not handed to Paws/,
         ]);
       const read = resources(seen).filter((resource) => PAGE_RESOURCE.test(resource));
       expect([name, read]).toEqual([name, expected]);
@@ -1595,33 +1592,7 @@ async function verifyDashboard() {
       await expect(admin.locator("#merge-risk-gate")).toBeInViewport();
     }
     await admin.screenshot({ path: join(out, `settings-merging-top-${width}.png`) });
-    await admin.locator("#merge-session-group > summary").click();
-    await admin.locator('[name="session-done"][value="settled"]').check();
-    const quiet = admin.locator('[name="session-quiet"]');
-    await expect(quiet).toHaveValue("10");
-    for (const value of ["0", "121", "1.5", ""]) {
-      await quiet.fill(value);
-      expect(await quiet.evaluate((input: HTMLInputElement) => input.checkValidity())).toBe(false);
-    }
-    await quiet.fill("17");
-    const savedSession = admin.waitForRequest(
-      (request) => request.method() === "PUT" && request.url().endsWith("/api/settings/merging"),
-    );
-    await admin.locator("#merge-save").click();
-    expect((await savedSession).postDataJSON()).toMatchObject({
-      sessionDone: "settled",
-      sessionQuietMinutes: 17,
-    });
-    await expect(admin.getByText("Merging settings saved.", { exact: false })).toBeVisible();
-    await admin.reload();
-    await expect(admin.locator('[name="session-done"][value="settled"]')).toBeChecked();
-    await expect(admin.locator('[name="session-quiet"]')).toHaveValue("17");
-    await admin.locator("#merge-session-group > summary").click();
-    await admin.locator("#merge-session").scrollIntoViewIfNeeded();
-    await admin.screenshot({
-      path: join(out, `settings-merging-settled-${width}.png`),
-      fullPage: true,
-    });
+    await expect(admin.locator("#merge-session")).toHaveCount(0);
 
     let storage: {
       kind: string;
@@ -1862,9 +1833,9 @@ async function verifyDashboard() {
                 metric("host.operation", { operation: "closeout.report" }, () => 420),
                 metric("http.request", { route: "/api/issues", status_class: "2xx" }, () => 180),
                 metric("http.request", { route: "/api/overview", status_class: "2xx" }, () => 620),
-                metric("linear.call", { caller: "poll", status_class: "2xx" }, () => 340),
-                metric("github.call", { caller: "pulls", status_class: "5xx" }, () => 2_400),
-                metric("github.rate_remaining", {}, () => 4_100),
+                metric("tracker.call", { caller: "poll", status_class: "2xx" }, () => 340),
+                metric("code_host.call", { caller: "pulls", status_class: "5xx" }, () => 2_400),
+                metric("code_host.rate_remaining", {}, () => 4_100),
                 metric("job.depth", { queue: "merge" }, () => 3),
                 metric("job.oldest_age_ms", { queue: "merge" }, () => 42_000),
                 metric("job.wait", { queue: "merge" }, () => 1_800),
@@ -2159,7 +2130,6 @@ async function verifyDashboard() {
     await page.unroute("**/api/runners/agent-accounts");
     for (const [name, path, heading] of [
       ["settings-brief", "/dashboard/workspace/brief", "Agent instructions"],
-      ["settings-workspace", "/dashboard/workspace/integrations", "Integrations"],
     ] as const)
       await visit(admin, width, name, path, heading);
     await admin.route("**/api/settings/skills", (route) =>
@@ -2268,7 +2238,7 @@ async function verifyDashboard() {
     );
     await expect(page.locator("#settings-head-actions")).toHaveText("View only");
     await expect(page.locator("#issue-vm-settings :is(input, select, button)")).toHaveCount(0);
-    await verifyIntegrations(admin, width);
+    await verifyCodeHostPage(admin, width);
     for (const [reader, name, canManage] of [
       [admin, "settings-agent-accounts", true],
       [page, "settings-agent-accounts-member", false],

@@ -66,6 +66,7 @@ import {
   type MergeContext,
   type MergePull,
   type OrderCapabilities,
+  pullUrl,
 } from "./orders";
 import type { RebaseConflict } from "./budget";
 import {
@@ -495,9 +496,7 @@ export async function advanceMerge(
               yield* enqueueWorkspaceWebhookSteps(q, {
                 type: "pull_request.ready",
                 itemId: item.id,
-                url:
-                  pull.url ??
-                  `https://github.com/${repository.owner}/${repository.repo}/pull/${pull.number}`,
+                url: pullUrl(repository, pull),
                 pullNumber: pull.number,
                 head: expectedHead,
                 now: caps.now(),
@@ -523,9 +522,7 @@ export async function advanceMerge(
       message: "Checks passed. Waiting for a person to merge this pull request in GitHub.",
       manualReview: {
         pullNumber: pull.number,
-        url:
-          pull.url ??
-          `https://github.com/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.repo)}/pull/${pull.number}`,
+        url: pullUrl(repository, pull),
         head: manualReady.head,
       },
       ...manualReady,

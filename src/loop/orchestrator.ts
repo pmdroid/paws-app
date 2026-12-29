@@ -33,7 +33,7 @@ import {
   keepTaskLinearReadSteps,
   keepTaskMergeSettingsSteps,
   mergeCallInFlightSteps,
-  readSessionDone,
+  itemTrackerSessionSteps,
   saveCandidateRiskSteps,
   itemWorkspaceGitHubMembers,
   answeredItemQuestionBodiesSteps,
@@ -483,6 +483,7 @@ import {
   type RepositorySuggestion,
   cachedRepositoryPermission,
   repositoryIdOf,
+  hostAddress,
 } from "../core";
 import {
   syncSteps,
@@ -8073,7 +8074,7 @@ export class Orchestrator {
         filed: yield* itemFiledIssuesSteps(q, item.id, "source"),
       };
     });
-    const sessionDone = (await readSessionDone(this.store)).sessionDone;
+    const { sessionDone } = await this.store.run((q) => itemTrackerSessionSteps(q, item.id));
     const summaryRun = runs.findLast((stored) => stored.checkpoint?.resultBody?.trim());
     await this.post(
       item,
@@ -8943,7 +8944,7 @@ export class Orchestrator {
               toolchain,
               ...suggestions.map(
                 (decision) =>
-                  `Saved decision: ${decision.statement}\nSource: ${decision.sourceUrl}\nConfirm: ${decision.value}`,
+                  `Saved decision: ${decision.statement}\nSource: ${decision.source}\nConfirm: ${decision.value}`,
               ),
             ]
               .filter(Boolean)
@@ -13275,7 +13276,8 @@ export class Orchestrator {
             options: ranked.map(
               (candidate) =>
                 folders.get(repositoryIdOf(candidate)) ??
-                `https://github.com/${candidate.owner}/${candidate.repo}`,
+                hostAddress("repository", { repository: repositoryIdOf(candidate) }) ??
+                repositoryIdOf(candidate),
             ),
             now,
           },
