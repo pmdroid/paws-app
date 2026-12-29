@@ -1,8 +1,16 @@
 import { expect, test } from "bun:test";
+import type { z } from "zod";
+import type { InstalledAgentsResponse } from "../src/dashboard";
 import { alertsContract } from "../src/alerts";
 import { send } from "../src/http-contract";
 import { sourceContracts } from "../src/issue-sources";
 import { agentsContract } from "../src/server";
+
+type Matches<T, R extends T> = R;
+export type AgentListResponse = Matches<
+  InstalledAgentsResponse,
+  z.infer<(typeof agentsContract.responses)[200]>
+>;
 
 test("installed agents retain models and public sign-in metadata", async () => {
   const signIn = {
