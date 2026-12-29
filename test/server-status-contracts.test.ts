@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import type { z } from "zod";
-import type { SetupResponse } from "../src/dashboard";
 import type { DoctorCheck } from "../src/doctor";
 import { send } from "../src/http-contract";
 import { modelsContract, type AgentModelCatalog } from "../src/runner-models";
@@ -22,7 +21,6 @@ const routes = {
   restart: restartContracts.restart,
 };
 type Expected = {
-  setup: SetupResponse;
   preview: { ok: boolean };
   doctor: { checks: DoctorCheck[] };
   models: { catalogs: AgentModelCatalog[] };

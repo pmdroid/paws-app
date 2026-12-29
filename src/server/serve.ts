@@ -8,7 +8,7 @@ import { handleInstalledAgentsRequest } from "./installed-agents";
 import { sameToken } from "../settings";
 import { readBody, send } from "../http-contract";
 import { collectContract } from "../probe-collector";
-import { statusContracts as contracts } from "./status";
+import { statusContracts as contracts } from "../server-status";
 import { approvePreview, workspacePluginSwitchesSteps } from "../db";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeApp } from "./connected-app";
