@@ -9,9 +9,17 @@ export function CodeHostSetupPart({ id }: { id: string }) {
   useEffect(() => {
     const running = runningCodeHost();
     if (running?.guide.app === undefined || running.guide.id !== id) return;
+    const { guide, localOwner } = running;
     const root = place.current!;
-    initializeWorkspaceGitHub(root, readCsrfToken(document), running.guide, running.localOwner);
-    return () => root.replaceChildren();
+    let left = false;
+    // Invariant: This part draws its own markup at once, which React refuses while it runs an effect.
+    queueMicrotask(() => {
+      if (!left) initializeWorkspaceGitHub(root, readCsrfToken(document), guide, localOwner);
+    });
+    return () => {
+      left = true;
+      root.replaceChildren();
+    };
   }, [id]);
   return <div ref={place} />;
 }
