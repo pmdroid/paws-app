@@ -25,6 +25,7 @@ import {
 import { setJournalSink } from "../src/journal";
 import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { issueVmRunnersSignedOut } from "./issue-vm-sign-ins";
 
 const NOW = Date.UTC(2026, 11, 28);
 const MINUTE = 60_000;
@@ -334,6 +335,7 @@ test("a VM that sleeps at the second try stays", async () => {
   await setState(w.db, "awaiting_input");
   await w.sweep();
   w.reach.refuses = false;
+  await issueVmRunnersSignedOut(w.db, w.clock.t);
   await sweepUntil(w, w.clock.t + 40 * MINUTE);
   expect(await vms(w.db)).toMatchObject([{ id, state: "asleep" }]);
   expect(overtimeLines(w)).toEqual([]);

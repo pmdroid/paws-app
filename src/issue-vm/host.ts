@@ -44,7 +44,7 @@ export function createHostIssueVmDriver(options: HostIssueVmDriverOptions): Issu
     id: string,
     signal: AbortSignal,
     running: boolean,
-    { sleeping = false, enrolled = false, diskGone = false } = {},
+    { enrolled = false, diskGone = false } = {},
   ) {
     const since = now();
     for (;;) {
@@ -62,10 +62,6 @@ export function createHostIssueVmDriver(options: HostIssueVmDriverOptions): Issu
         (!diskGone || (report !== null && report.reportedAt >= since && !report.disks.includes(id)))
       )
         return;
-      if (sleeping && row.sleepRefusedAt !== null && row.sleepRefusedAt >= since)
-        throw new Error(
-          `Issue VM ${id} can't sleep yet: ${row.sleepRefusal ?? "the sign-in check failed"}`,
-        );
       await wait(pollMs, signal);
     }
   }
@@ -78,7 +74,7 @@ export function createHostIssueVmDriver(options: HostIssueVmDriverOptions): Issu
   return {
     create: (id, call) => until(id, call.signal, true, { enrolled: true }),
     wake: (id, call) => until(id, call.signal, true),
-    sleep: (id, call) => until(id, call.signal, false, { sleeping: true }),
+    sleep: (id, call) => until(id, call.signal, false),
     async delete(id, call) {
       const { hostRunnerId } = await unit(id);
       const at = now();

@@ -145,6 +145,32 @@ export function* runnerOccupancySteps(q: Q, runnerId: string, now: number, exclu
   return row!;
 }
 
+/* Invariant: An issue VM may sleep only once its runner runs nothing, has no teardown pending, and
+ * its latest heartbeat, received after its last turn ended, says no sign-in is left. A runner that
+ * never sent one keeps its VM awake.
+ */
+export function* runnerSignInsClearSteps(q: Q, runnerId: string) {
+  const { runner } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({
+        left: runner.signInsLeft,
+        at: runner.signInsAt,
+        open: num(sql`(SELECT count(*) FROM runner_work w WHERE w.runner_id=${runnerId}
+          AND (w.ended_at IS NULL OR ${teardownUnresolved}))`),
+        endedAt: sql<number | null>`(SELECT max(w.ended_at) FROM runner_work w
+          WHERE w.runner_id=${runnerId})`.mapWith((value) =>
+          value === null ? null : Number(value),
+        ),
+      })
+      .from(runner)
+      .where(eq(runner.id, runnerId)),
+  );
+  if (!row || row.at === null || row.open > 0) return false;
+  if (!Array.isArray(row.left) || row.left.length > 0) return false;
+  return row.endedAt === null || row.at > row.endedAt;
+}
+
 export function* runnerSlotMetricsSteps(q: Q, now: number) {
   const { runner, runnerCapacity: c } = q.t;
   return yield* q.all(

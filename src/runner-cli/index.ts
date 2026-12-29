@@ -317,18 +317,6 @@ export async function runRunnerCli(
       });
       return setup.status ?? 1;
     }
-    if (operation === "sleep-check") {
-      if (args.length !== 0) throw new RunnerCliFailure("usage", "Invalid sleep check command.");
-      if (process.getuid?.() !== ids.runnerUid)
-        throw new RunnerCliFailure("identity", "Runner service identity is invalid.");
-      const left = runnerSleepLeftovers("/var/lib/paws-agent", existsSync(ISSUE_VM_MARKER));
-      if (left.length === 0) {
-        write("No agent sign-ins remain.");
-        return 0;
-      }
-      error(`Agent sign-ins remain: ${left.slice(0, 20).join(", ")}`);
-      return 1;
-    }
     if (operation !== "daemon" || args.length !== 2 || args[0] !== "--config" || !args[1])
       throw new RunnerCliFailure("usage", "Invalid daemon command.");
     if (process.getuid?.() !== ids.runnerUid)
@@ -358,7 +346,10 @@ export async function runRunnerCli(
       programReady: (agent) => installedAgent(agent) !== null,
       agentCredentials: runnerAgentCredentials("/var/lib/paws-agent", issueVm),
       ...(issueVm
-        ? { memorySignIns: () => existsSync(accountHomes) && onTmpfs(accountHomes) }
+        ? {
+            memorySignIns: () => existsSync(accountHomes) && onTmpfs(accountHomes),
+            signInsLeft: () => runnerSleepLeftovers("/var/lib/paws-agent", true),
+          }
         : {}),
     });
     try {

@@ -18,7 +18,6 @@ import {
   type VmProviderPlugin,
   type VmRunnerBootstrap,
 } from "../plugins";
-import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
 import { createBudget, type CreateBudget } from "./budget";
 import { installFailureMessage } from "./driver";
 import { issueVmAptCommand } from "./resources";
@@ -391,12 +390,6 @@ export function createPreparedIssueVms(options: PreparedIssueVmOptions): Prepare
       if (seen === "stopping") return reach(name, "stopped", options.sleepMs ?? 60_000, "stopping");
       if (seen !== "running")
         throw new IssueVmLifecycleError("failed", `${name} can't sleep while it is ${seen}.`);
-      const checked = await adapter.exec(name, ISSUE_VM_SLEEP_CHECK, { timeoutMs: 60_000 });
-      if (checked.exitCode !== 0)
-        throw new IssueVmLifecycleError(
-          "failed",
-          `${name} can't sleep yet: ${checked.stderr.trim().slice(0, 300) || "the sign-in check failed"}`,
-        );
       await stop(name, options.sleepMs ?? 60_000);
     },
 

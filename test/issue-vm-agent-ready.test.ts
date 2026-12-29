@@ -23,6 +23,7 @@ import {
   latestItemIssueVmSteps,
   postgresDb,
   recordRunnerAgentsSteps,
+  recordRunnerSignInsSteps,
   setIssueVmRunnerSteps,
   setIssueVmWantSteps,
   syncSteps,
@@ -130,6 +131,7 @@ async function world(agent: string = AGENT) {
   const sleep = async () => {
     const { id } = await vm();
     await db.transaction((q) => setIssueVmWantSteps(q, { id, want: "asleep", now: clock.t }));
+    await db.run((q) => recordRunnerSignInsSteps(q, runnerId, [], clock.t));
   };
   const replace = () =>
     createIssueVmReplacer(db, { drivers: { host: driver }, now: () => clock.t }).sweep();

@@ -58,6 +58,15 @@ export const RunnerHostStatusSchema = z.object({
 
 export type RunnerHostStatus = z.infer<typeof RunnerHostStatusSchema>;
 
+/* Security: What an issue VM's runner says is left on it before it may sleep. Paws sleeps the VM
+ * only when the list is empty, so the guest can at most keep its own VM awake.
+ */
+export const RunnerSignInsSchema = z.strictObject({
+  left: z.array(z.string().min(1).max(200)).max(20),
+});
+
+export type RunnerSignIns = z.infer<typeof RunnerSignInsSchema>;
+
 export const RunnerFilesystemSchema = z.object({
   mount: z
     .string()

@@ -409,7 +409,6 @@ print(json.dumps({"gh": {"mode": gh.mode, "uid": gh.uid, "content": archive.extr
       "seal.sh",
       "image.env",
       "paws-issue-vm@.service",
-      "paws-issue-vm-sleep-check@.service",
       "paws-issue-vm-pool.service",
       "paws-issue-vm-disk@.service",
       "paws-issue-vm.polkit",

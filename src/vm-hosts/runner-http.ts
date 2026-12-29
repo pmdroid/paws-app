@@ -42,11 +42,10 @@ const VmId = z.string().regex(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/);
 
 const UnitReportSchema = z.strictObject({
   running: z.array(VmId).max(254),
-  refused: z
+  packageFailures: z
     .array(z.strictObject({ id: VmId, reason: z.string().min(1).max(300) }))
     .max(254)
     .optional(),
-  sleepCheck: z.literal(true).optional(),
   disks: z.array(VmId).max(500).optional(),
 });
 
@@ -67,7 +66,7 @@ function* viewSteps(
   yield* reportHostIssueVmUnitsSteps(q, {
     hostRunnerId: runnerId,
     running,
-    refused: report.refused,
+    packageFailures: report.packageFailures,
     now,
   });
   if (report.disks)
@@ -80,7 +79,7 @@ function* viewSteps(
       return {
         id,
         state,
-        ...(want === "asleep" && report.sleepCheck !== true ? {} : { want }),
+        want,
         ...(state === "creating" && agentsSha256 ? { agentsSha256 } : {}),
         ...(spec && (size ? { size, packages: spec.packages } : { hold: true })),
       };

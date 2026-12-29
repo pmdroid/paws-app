@@ -1040,9 +1040,17 @@ export async function openRunnerRuntime(options: {
     if ((resultRetries.get(execution.id)?.at ?? 0) > monotonic()) return Promise.resolve();
     const current = resultDeliveries.get(execution.id);
     if (current) return current;
-    const delivery = sendResult(execution).finally(() => resultDeliveries.delete(execution.id));
+    const delivery = sendResult(execution)
+      .finally(() => resultDeliveries.delete(execution.id))
+      .then(pulseAfterResult);
     resultDeliveries.set(execution.id, delivery);
     return delivery;
+  }
+  // Why: An issue VM sleeps only on a heartbeat newer than its last result, so send one now instead of at the next tick.
+  function pulseAfterResult() {
+    void (pulsing ?? Promise.resolve())
+      .then(pulse, pulse)
+      .catch(journalRejection("runner-runtime.pulseAfterResult", report, null));
   }
   async function sendResult(execution: Execution) {
     const { command } = execution;
