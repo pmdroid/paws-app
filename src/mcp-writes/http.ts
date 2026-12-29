@@ -22,9 +22,9 @@ export function isMcpWritesPath(path: string): boolean {
 async function body<S extends z.ZodType>(
   request: Request,
   contract: RouteContract & { request: S },
-) {
+): Promise<z.output<S> | Response> {
   try {
-    return await readBody(contract, request, BODY_LIMIT);
+    return await readBody<S>(contract, request, BODY_LIMIT);
   } catch (caught) {
     if (caught instanceof JsonBodyError && caught.reason === "size")
       return error(contract, "Request body is too large.", 413);
