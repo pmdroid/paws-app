@@ -27,6 +27,7 @@ function notebook(kind: Kind, id: string, name: string, notes: string[], changes
         ...(id === "billing" && index === 0
           ? { triggers: ["export", "column order"], scopeGlobs: ["src/billing/**"] }
           : {}),
+        ...(id === "billing" && index === 2 ? { tier: "episodic" } : { tier: "core" }),
       })),
       changes: changes.map(({ hoursAgo, ...change }, index) => ({
         ...{ id: `${id}-change-${index}`, entryId: `${id}-note-${index}` },
@@ -163,7 +164,7 @@ export default [
     api: filled,
     async act(at) {
       await at.getByRole("button", { name: "Projects 3" }).click();
-      await at.getByText("Which issues get each note").click();
+      await at.getByText("Where each note goes").click();
       await at.getByRole("button", { name: /^Change who sees: Exports/ }).click();
     },
   },

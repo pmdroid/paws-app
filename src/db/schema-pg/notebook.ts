@@ -11,7 +11,10 @@ import {
 } from "drizzle-orm/pg-core";
 import { tsvector } from "./types";
 
+export type NotebookTier = "core" | "episodic";
+
 export type NotebookMeta = {
+  readonly tier: NotebookTier;
   readonly triggers: readonly string[];
   readonly scopeGlobs: readonly string[];
 };
@@ -41,6 +44,7 @@ export const notebookEntry = pgTable(
     body: text().notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+    tier: text().$type<NotebookTier>().default("core").notNull(),
     triggers: jsonb().$type<readonly string[]>().default([]).notNull(),
     scopeGlobs: jsonb("scope_globs").$type<readonly string[]>().default([]).notNull(),
     search: tsvector().generatedAlwaysAs(
@@ -49,6 +53,7 @@ export const notebookEntry = pgTable(
   },
   (table) => [
     index("notebook_entry_scope").on(table.workspaceId, table.scopeKind, table.scopeId, table.id),
+    check("notebook_entry_tier", sql`tier IN ('core', 'episodic')`),
     index("notebook_entry_search_idx").using("gin", table.search),
   ],
 );
