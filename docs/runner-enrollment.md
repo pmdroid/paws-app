@@ -84,8 +84,6 @@ On a grant, package configuration:
 4. Writes the daemon's unit, which runs the `dockerd-rootless.sh` launcher the package ships. It also writes `/etc/systemd/system/user@.service.d/delegate.conf` (`Delegate=cpu cpuset io memory pids`) and `/etc/tmpfiles.d/paws-agent-docker.conf`, which keeps `/run/paws-agent-docker` owned by `paws-runner`, mode 0700.
 5. Enables and starts the daemon, and reports whether `paws-runner` can reach it. It reports `no-cgroups` when the daemon answers with `CgroupDriver: none`.
 
-An upgrade from a release whose daemon ran as `paws-agent` starts the new daemon with an empty image store. The old images stay in `/var/lib/paws-agent-docker` until you purge the package or delete that folder yourself.
-
 `deny`, or a host without Docker Engine, stops the daemon and removes its unit. The data directory and the subordinate ids stay, so a later grant finds its images. Removing the package does the same; purging it also deletes the data directory and the ids in `/etc/subuid` and `/etc/subgid`.
 
 Whether or not Docker access is granted, package configuration runs `loginctl enable-linger paws-runner`, so its systemd user manager starts at boot. Sandboxed helper turns start with `systemd-run --user` and need that manager. Removing the package turns linger off.
@@ -94,7 +92,7 @@ Package configuration also checks these kernel settings. Where AppArmor restrict
 
 The runner checks on every heartbeat that this user manager runs and that the kernel allows unprivileged user namespaces (`user.max_user_namespaces` above 0, `kernel.unprivileged_userns_clone` not 0, `kernel.apparmor_restrict_unprivileged_userns` not 1). When either fails, the Runners page shows the runner as unhealthy with the reason, because sandboxed helper turns can't start there.
 
-An earlier release added `paws-runner` to the `docker` group instead. Package configuration removes that membership when the install state in `/var/lib/paws-runner-install/docker-group.json` records that Paws added it. A membership Paws did not record adding stays, and the install prints a warning.
+Paws never adds `paws-runner` to the `docker` group. When the host's owner did, package configuration leaves the membership and prints a warning, because members of that group control the root Docker daemon.
 
 To check the daemon:
 
@@ -198,7 +196,7 @@ The command starts as root to read the token, then continues as `paws-runner`. T
 
 ### What the package installs
 
-`paws-runner` is a plain Debian package. Its files are the runner in `/opt/paws-runner`, with the release it carries in `/opt/paws-runner/VERSION`, which the runner reports in its heartbeat; its systemd units in `/usr/lib/systemd/system`; the `paws-runner` account in `/usr/lib/sysusers.d/paws-runner.conf`; its folders in `/usr/lib/tmpfiles.d/paws-runner.conf`; and its helper scripts in `/usr/lib/paws-runner-package`. Package configuration creates the account and folders, puts the polkit rule for agent turns in `/etc/polkit-1/rules.d/50-paws-runner.rules` on an issue VM and removes it on a VM host ([the VM host marker](../deploy/issue-vm/README.md#the-vm-host-marker)), reloads systemd and restarts `paws-runner.service` if it runs. On an issue VM it also sets up Docker access, linger and user namespaces as described above and enables `paws-runner-agents.path` and `paws-runner-packages.path`. The files a VM host needs are in `/opt/paws-runner/deploy/issue-vm`, with their units in `/usr/lib/systemd/system` too; on a VM host package configuration also puts its polkit rules and VM account in place and runs `vm-host update`. Removing the package stops and disables the runner and the issue VMs first; purging it also deletes `/etc/paws-runner/config.json`, `/etc/paws-runner/vm-host`, `/var/lib/paws-issue-vm/host` and `/var/lib/paws-runner-install`, and leaves the disk pool and base disks.
+`paws-runner` is a plain Debian package. Its files are the runner in `/opt/paws-runner`, with the release it carries in `/opt/paws-runner/VERSION`, which the runner reports in its heartbeat; its systemd units in `/usr/lib/systemd/system`; the `paws-runner` account in `/usr/lib/sysusers.d/paws-runner.conf`; its folders in `/usr/lib/tmpfiles.d/paws-runner.conf`; and its helper scripts in `/usr/lib/paws-runner-package`. Package configuration creates the account and folders, puts the polkit rule for agent turns in `/etc/polkit-1/rules.d/50-paws-runner.rules` on an issue VM and removes it on a VM host ([the VM host marker](../deploy/issue-vm/README.md#the-vm-host-marker)), reloads systemd and restarts `paws-runner.service` if it runs. On an issue VM it also sets up Docker access, linger and user namespaces as described above and enables `paws-runner-agents.path` and `paws-runner-packages.path`. The files a VM host needs are in `/opt/paws-runner/deploy/issue-vm`, with their units in `/usr/lib/systemd/system` too; on a VM host package configuration also puts its polkit rules and VM account in place and runs `vm-host update`. Removing the package stops and disables the runner and the issue VMs first; purging it also deletes `/etc/paws-runner/config.json`, `/etc/paws-runner/vm-host`, `/var/lib/paws-issue-vm/host` and `/var/lib/paws-runner-install`, and leaves the disk folder and base disks.
 
 An issue VM gets the package once, when its base disk, snapshot or image is built or at its first boot, and never again. A runner image build (`PAWS_RUNNER_BUILD_IMAGE=1`, as in `deploy/runner-vm/Dockerfile`) installs it without a running systemd: it starts nothing, enables the two watchers, and leaves Docker access, linger and user namespaces to the VM's first boot.
 
@@ -211,11 +209,9 @@ sudo apt-get update
 sudo apt-get install paws-runner
 ```
 
-Don't upgrade a host whose runner is under `/opt/paws-runner/releases`, from a release that staged runners there: purge that package with `sudo apt-get purge paws-runner`, then install the new one.
-
 ### Add a workspace VM host
 
-A workspace admin can enroll a machine directly as a workspace VM host. `POST /api/runners/enrollments` takes `"kind": "vm_host"` and an optional `vmHost` object with the issue VM size and reserve that **Workspace › Virtual machines** accepts (`vmVcpus`, `vmMemoryGb`, `vmDiskGb`, `reserveVcpus`, `reserveMemoryGb`, `slotCap`). Fields you leave out take the defaults: 2 vCPUs, 4 GB memory, 30 GB disk, a reserve of 4 vCPUs and 8 GB, and no slot cap. A size out of range is refused with the field's limits. Run the command it gives on the host as for any runner. When the host enrolls, Paws creates the runner, owned by you and paused, together with its VM host settings. Paws doesn't bind your agent accounts to it, neither when you resume it nor when you sign in an account later. Members receive a 403 response and Paws records the attempt in the workspace audit log. The API rejects a missing kind, `personal`, and requests to enroll on behalf of a member.
+A workspace admin can enroll a machine directly as a workspace VM host. `POST /api/runners/enrollments` takes `"kind": "vm_host"` and an optional `vmHost` object with the issue VM size and reserve that **Workspace › Virtual machines** accepts (`vmVcpus`, `vmMemoryGb`, `vmDiskGb`, `reserveVcpus`, `reserveMemoryGb`, `slotCap`). Fields you leave out take the defaults: 2 vCPUs, 4 GB memory, 30 GB disk, a reserve of 4 vCPUs and 8 GB, and no slot cap. A size out of range is refused with the field's limits. Run the command it gives on the host as for any runner. When the host enrolls, Paws creates the runner, owned by you and paused, together with its VM host settings. Paws doesn't bind your agent accounts to it, neither when you resume it nor when you sign in an account later. Members receive a 403 response and Paws records the attempt in the workspace audit log. The API rejects a request without `"kind": "vm_host"`.
 
 ## Start the daemon and check health
 

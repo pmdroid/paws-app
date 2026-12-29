@@ -155,7 +155,7 @@ async function hostSubject(store: Db): Promise<Subject> {
   };
   const daemon = {
     async issueVmHost(running?: string[], _failures?: unknown, disks?: string[]) {
-      const request = new Request("https://runner.paws.test/v1/issue-vms?disks=1&resources=1", {
+      const request = new Request("https://runner.paws.test/v1/issue-vms", {
         method: "POST",
         body: JSON.stringify({ running, disks }),
       });

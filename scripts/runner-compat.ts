@@ -229,7 +229,6 @@ export async function checkRunnerCompatibility(options: {
   runnerTree: string;
   root: string;
   unknownHostField?: string;
-  refusedIssueVmField?: string;
   pawsFirstPreDeploy?: boolean;
 }): Promise<CompatibilityReport> {
   const paws = await loadPaws(options.pawsTree);
@@ -271,8 +270,6 @@ export async function checkRunnerCompatibility(options: {
     if (new URL(request.url).pathname !== "/v1/issue-vms") return null;
     const keys = Object.keys((await request.clone().json()) as object);
     issueVmBodies.push(keys);
-    if (options.refusedIssueVmField && keys.includes(options.refusedIssueVmField))
-      return Response.json({ error: "The unit report is not valid." }, { status: 400 });
     return paws.vmHosts.handleVmHostRunnerRequest(request, runnerId, db);
   };
   const coordinator = await paws.coordinator
