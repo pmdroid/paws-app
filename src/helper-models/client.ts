@@ -27,7 +27,7 @@ export function client({ format, address, model }: Route, apiKey: string, send =
       headers.set("authorization", `Bearer ${apiKey}`);
       return once(url, { ...init, headers });
     };
-    // Why: Claude adds `/v1` to an Anthropic address by itself, and this client doesn't.
+    // Why: An Anthropic address comes without `/v1`, and this client doesn't add it.
     return createAnthropic({ apiKey, baseURL: `${address}/v1`, fetch: either as typeof fetch })(
       model,
     );
