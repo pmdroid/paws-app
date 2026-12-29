@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { journalCaught } from "../journal";
+import { AgentDefaultProvider, type DefaultProvider } from "./agent-provider";
 import { CodeHostSetupPart } from "./code-host-page";
 import { PluginLog, PluginRemoval } from "./plugin-log";
 import {
@@ -54,6 +55,8 @@ type Entry = PluginSummary &
     links?: { label: string; url: string }[];
     copy?: { id: string; label: string; value: string | null }[];
     member?: object;
+    /* Why: Only a coding agent has one. */
+    defaultProvider?: DefaultProvider;
     repository?: RepositoryPart;
   };
 type Listing = {
@@ -212,6 +215,16 @@ function PluginStatus({
           <PluginHealthState id={id} works={works} health={health} />
         )}
       </SettingsRow>
+      {plugin.defaultProvider && (
+        <AgentDefaultProvider
+          engine={engine}
+          agent={id.slice(id.indexOf(":") + 1)}
+          label={plugin.label}
+          provider={plugin.defaultProvider}
+          admin={admin}
+          saved={reload}
+        />
+      )}
       <PluginFacts status={plugin.status} />
     </>
   );

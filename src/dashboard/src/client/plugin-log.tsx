@@ -100,8 +100,8 @@ export function PluginRemoval({
     setBusy(true);
     setError("");
     try {
-      await pluginPackagesRequest(engine, "DELETE", { package: name });
-      openPluginsWithNote(open, removedNote(label, !!plugin.runningVersion));
+      const { stops } = await pluginPackagesRequest(engine, "DELETE", { package: name });
+      openPluginsWithNote(open, removedNote(label, stops));
     } catch (caught) {
       journalCaught(caught, "plugin-log.remove", null);
       setError(caught instanceof Error ? caught.message : "Try again.");
@@ -143,5 +143,9 @@ export function PluginRemoval({
   );
 }
 
-export const removedNote = (label: string, running: boolean) =>
-  running ? `${label} is removed. It keeps running until Paws restarts.` : `${label} is removed.`;
+export function removedNote(label: string, stops: "now" | "after_work" | "at_restart"): string {
+  if (stops === "at_restart") return `${label} is removed. It keeps running until Paws restarts.`;
+  if (stops === "after_work")
+    return `${label} is removed. It stops once the work that uses it has finished.`;
+  return `${label} is removed.`;
+}

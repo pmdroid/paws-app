@@ -69,6 +69,8 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError &
     mainCommit?: string;
     missing?: true;
     error?: string;
+    /* Why: Paws tried to install the plugins that the file names, and this stopped it. */
+    installProblem?: string;
   };
 
 type ConfigDocument = RunConfiguration & {

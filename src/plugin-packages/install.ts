@@ -52,12 +52,15 @@ export type InstalledPlugin = Readonly<{
   installedAt: number;
 }>;
 
+/* Why: What an entry in paws.yaml names. */
+export type NamedPlugins = Readonly<{ agent: string; provider?: string }>;
+
 export type AgentProviderChoice = Readonly<{
   id: string;
   label: string;
   package: string;
   installed: boolean;
-  version: string | null;
+  /* Invariant: Null when Paws can't fetch the package itself, so only a file helps. */
   source: "npm" | "clone" | null;
 }>;
 
@@ -346,80 +349,87 @@ export function createPluginPackages(options: {
   }
 
   const providersFor = (agent: string) => {
-    const { usualProvider } = moved.find((p) => p.kind === "agent-provider" && p.id === agent) ?? {};
+    const { usualProvider } =
+      moved.find((p) => p.kind === "agent-provider" && p.id === agent) ?? {};
     return moved
       .filter((plugin) => plugin.kind === "inference-provider" && plugin.agents?.includes(agent))
       .toSorted((a, b) => Number(b.id === usualProvider) - Number(a.id === usualProvider));
   };
 
-  /* Why: Without a pick an agent gets the provider it had, or else its usual one, which comes first. */
-  async function neededProvider(
-    { kind, id, label }: PluginManifest,
-    picked?: string,
-  ): Promise<NeededProvider | null> {
-    const fitting = kind === "agent-provider" ? providersFor(id) : [];
+  const holds = (rows: readonly { kind: string; pluginId: string }[], kind: string, id: string) =>
+    rows.some((row) => row.kind === kind && row.pluginId === id);
+
+  /* Why: Without a choice an agent keeps the provider it had, or else gets its usual one, which comes first. */
+  async function neededProvider(agent: string, chosen?: string) {
+    const fitting = providersFor(agent);
     const { rows, saved } = await store.run(function* (q) {
       return {
         rows: yield* pluginPackagesSteps(q),
-        saved: yield* readSettingSteps(q, defaultProviderKey(id)),
+        saved: yield* readSettingSteps(q, defaultProviderKey(agent)),
       };
     });
-    const name = picked ?? saved ?? fitting[0]?.id;
-    const own = fitting.find((plugin) => plugin.id === name);
-    if (picked !== undefined && !own)
-      throw new PluginPackageError(`${label} can't use this provider. Pick another one.`);
-    if (!own) return null;
-    const there = rows.some((row) => row.kind === own.kind && row.pluginId === own.id);
-    return {
-      id: own.id,
-      picked: picked !== undefined,
-      plugin: there ? null : await fetchOwn(own),
-    };
+    const id = chosen ?? saved ?? fitting[0]?.id;
+    const provider = fitting.find((plugin) => plugin.id === id);
+    const missing = provider && !holds(rows, provider.kind, provider.id) ? provider : null;
+    return { provider, missing, installed: holds(rows, "agent-provider", agent) };
   }
 
-  async function storeAgentOrPlugin(plugin: NewPlugin, actor: PluginActor | null, pick?: string) {
-    const provider = await neededProvider(plugin.manifest, pick);
+  async function listProviders(agent: string): Promise<AgentProviderChoice[]> {
+    const { rows, saved } = await store.run(function* (q) {
+      return {
+        rows: yield* pluginPackagesSteps(q),
+        saved: yield* readSettingSteps(q, defaultProviderKey(agent)),
+      };
+    });
+    return Promise.all(
+      providersFor(agent)
+        .toSorted((a, b) => Number(b.id === saved) - Number(a.id === saved))
+        .map(async (plugin) => ({
+          ...{ id: plugin.id, label: plugin.label, package: plugin.package },
+          installed: holds(rows, plugin.kind, plugin.id),
+          source: (await offered(plugin)).source,
+        })),
+    );
+  }
+
+  async function storeAgentOrPlugin(plugin: NewPlugin, actor: PluginActor, picked?: string) {
+    const { kind, id, label } = plugin.manifest;
+    let provider: NeededProvider | null = null;
+    if (kind === "agent-provider") {
+      const needed = await neededProvider(id, picked);
+      if (picked !== undefined && !needed.provider)
+        throw new PluginPackageError(`${label} can't use this provider. Pick another one.`);
+      // Why: An update without a choice changes only the agent.
+      if (needed.provider && (picked !== undefined || !needed.installed))
+        provider = {
+          id: needed.provider.id,
+          picked: picked !== undefined,
+          plugin: needed.missing && (await fetchOwn(needed.missing)),
+        };
+    }
     return store.transaction((q) => storeWithProviderSteps(q, plugin, provider, actor, now()));
   }
 
   return {
-    /* Invariant: Only plugins from the fixed list, and only where one workspace's admin could install them. */
-    async installNamed(
-      kind: "agent-provider" | "inference-provider",
-      id: string,
-      provider?: string,
-    ): Promise<boolean> {
-      const own = moved.find((plugin) => plugin.kind === kind && plugin.id === id);
-      if (!own || (await store.run(onlyWorkspaceSteps)) === null) return false;
-      const plugin = await fetchOwn(own);
-      if (kind === "agent-provider" && provider !== undefined) {
-        const named = providersFor(id).find((entry) => entry.id === provider);
-        const rows = await store.run(pluginPackagesSteps);
-        const there = rows.some((row) => row.kind === "inference-provider" && row.pluginId === provider);
-        const needed = named && !there ? await fetchOwn(named) : null;
-        await store.transaction((q) =>
-          storeWithProviderSteps(
-            q,
-            plugin,
-            { id: provider, picked: false, plugin: needed },
-            null,
-            now(),
-          ),
-        );
-      } else await storeAgentOrPlugin(plugin, null);
-      return true;
+    /* Security: Installs only plugins from the fixed list, because a file in a repository asks for them and no admin. */
+    async installNamed({ agent, provider }: NamedPlugins): Promise<void> {
+      if ((await store.run(onlyWorkspaceSteps)) === null) return;
+      const own = moved.find((plugin) => plugin.kind === "agent-provider" && plugin.id === agent);
+      const { missing, installed } = await neededProvider(agent, provider);
+      if (!own || (installed && !missing)) return;
+      const plugins = [
+        ...(missing ? [await fetchOwn(missing)] : []),
+        ...(installed ? [] : [await fetchOwn(own)]),
+      ];
+      await store.transaction(function* (q) {
+        yield* lockPluginPackagesSteps(q);
+        for (const plugin of plugins) yield* storePluginSteps(q, plugin, null, now());
+      });
     },
 
-    /* Why: What an admin can pick from when an agent is installed, its usual provider first. */
-    async providers(agent: string): Promise<AgentProviderChoice[]> {
-      const rows = await store.run(pluginPackagesSteps);
-      return Promise.all(
-        providersFor(agent).map(async ({ kind, id, label, package: name, ...own }) => ({
-          ...{ id, label, package: name },
-          installed: rows.some((row) => row.kind === kind && row.pluginId === id),
-          ...(await offered({ kind, id, label, package: name, ...own })),
-        })),
-      );
+    /* Why: What an admin can pick from when an agent is installed. The one that it gets without a pick comes first. */
+    async providers({ kind, id }: Pick<PluginManifest, "kind" | "id">) {
+      return kind === "agent-provider" ? { providers: await listProviders(id) } : {};
     },
 
     async setDefaultProvider(actor: PluginActor, agent: string, provider: string): Promise<void> {
@@ -557,7 +567,8 @@ export function createPluginPackages(options: {
       return store.transaction(function* (q) {
         yield* lockPluginPackagesSteps(q);
         yield* requireInstallerSteps(q, actor);
-        const rows = (yield* pluginPackagesSteps(q)).filter((row) => row.package === name);
+        const stored = yield* pluginPackagesSteps(q);
+        const rows = stored.filter((row) => row.package === name);
         if (!rows.length) return false;
         for (const { kind, pluginId } of rows) {
           if (kind === "vm-provider") {
@@ -575,7 +586,11 @@ export function createPluginPackages(options: {
           )
             continue;
           const agents =
-            kind === "inference-provider" ? yield* agentsUsingProviderSteps(q, pluginId) : [];
+            kind === "inference-provider"
+              ? (yield* agentsUsingProviderSteps(q, pluginId))
+                  .filter(({ id }) => holds(stored, "agent-provider", id))
+                  .map(({ label }) => label)
+              : [];
           if (agents.length)
             throw new PluginPackageError(
               `${agents.join(" and ")} ${agents.length === 1 ? "uses" : "use"} this provider. Pick another one on the agent's page first, or remove the agent.`,

@@ -243,6 +243,7 @@ import {
   costExporter,
   monitoringExporter,
   createNpmRegistry,
+  createNamedPluginInstall,
   createPluginPackages,
   handlePluginPackages,
   liveAgents,
@@ -2601,6 +2602,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         remoteExecution,
         readRepositoryConfig: (mirror, commit) =>
           readMirrorRepositoryConfig(mirror, repositoryReader, commit),
+        installNamedPlugins: createNamedPluginInstall({
+          packages: pluginPackages,
+          installed: installedPlugins,
+        }),
         readDescriptionConfig: readRepositoryConfig,
         repositoryProfile: function* (q, itemId, role, profile, repository) {
           try {

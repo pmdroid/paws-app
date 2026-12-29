@@ -1,5 +1,5 @@
 import type { AgentProfile, AgentProfiles } from "../config";
-import { isOwnAgent } from "../plugins";
+import { isOwnAgent, shippedPluginLabel } from "../plugins";
 import * as db from "../db";
 import { itemOwnerScopeSteps } from "../runner-placement";
 import { REPOSITORY_CONFIG_PATH, type RepositoryConfig } from "../repository-config";
@@ -94,6 +94,7 @@ function* agentUsesProblemSteps(
   workspaceId: string,
   file: string,
   uses: FileUse[],
+  installProblem = "",
 ): db.Steps<string | null> {
   if (!q.workspaceAgents) return null;
   const owner = yield* itemOwnerScopeSteps(q, itemId);
@@ -102,15 +103,16 @@ function* agentUsesProblemSteps(
     requesterId: owner?.ownerUserId ?? null,
     itemId,
   });
+  const tried = installProblem && `Paws tried to install what the file names. ${installProblem} `;
   for (const { profile, role, preset } of uses) {
     const { agent } = profile;
     const use = `the ${role}${preset === undefined ? "" : ` of preset ${preset}`}`;
-    const name = db.agentLabel(q, agent);
+    const name = db.agentFacts(q, agent)?.label ?? shippedPluginLabel("agent-provider", agent);
     if (!db.workspaceAgent(q, workspaceId, agent)) {
       const problem = q.workspaceAgents(workspaceId).some(({ id }) => id === agent)
         ? "can't start with its current plugin settings"
         : "isn't installed";
-      return `${file} names ${name} as ${use}, and that agent ${problem}. Add it under Plugins, or name another agent in the file.`;
+      return `${file} names ${name} as ${use}, and that agent ${problem}. ${tried}Add it under Plugins, or name another agent in the file.`;
     }
     if (role === "reviewer" && db.agentFacts(q, agent)?.review === null)
       return `${file} names ${name} as ${use}, and that agent can't review. Name another agent in the file.`;
@@ -123,7 +125,7 @@ function* agentUsesProblemSteps(
       ? `${file} names the provider ${label} for ${use}, and`
       : `${file} names ${name} as ${use} without a provider, so it uses ${label}, and`;
     const found = yield* db.providerRouteSteps(q, workspaceId, effective, role);
-    if ("problem" in found) return `${named} ${found.problem}`;
+    if ("problem" in found) return `${named} ${found.problem}${tried && ` ${tried.trimEnd()}`}`;
     const logins = db.providerLogins(q, agent, provider);
     if ((payer.workspace || required === "api_key") && !logins.key) {
       const rule = payer.workspace
@@ -164,6 +166,7 @@ export function* repositoryAgentsProblemSteps(
     workspaceId,
     `\`${REPOSITORY_CONFIG_PATH}\``,
     uses,
+    file.installProblem,
   );
 }
 

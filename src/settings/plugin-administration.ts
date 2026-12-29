@@ -4,6 +4,7 @@ import { z } from "zod";
 import { pawsPaths, vmProviderTokenPath } from "../config";
 import { openSecret, refreshStoredSecrets, sealSecret } from "../credentials";
 import {
+  agentProviderChoicesSteps,
   auditWorkspaceAccess,
   listPluginAuditSteps,
   releaseNetworkIssueVmHoldsSteps,
@@ -384,6 +385,11 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
               defaults: spec?.defaults ?? {},
               bindings,
               canCheck: plugins.checks?.has(id) === true,
+              ...(d.kind === "agent-provider"
+                ? {
+                    defaultProvider: await store.run((q) => agentProviderChoicesSteps(q, d.name)),
+                  }
+                : {}),
               ...(await readPluginParts(parts, id)),
             };
           }),

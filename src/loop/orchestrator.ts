@@ -1073,6 +1073,10 @@ export type OrchestratorOptions = {
     now: number,
   ) => Steps<boolean | "no-agent-account" | null>;
   readRepositoryConfig: RepositoryConfigReader;
+  /* Why: Installs the plugins of these agents and their providers, and says what stopped it. */
+  installNamedPlugins?: (
+    named: readonly { agent: string; provider?: string }[],
+  ) => Promise<string | null>;
   readDescriptionConfig?: RepositoryConfigReader;
   repositoryProfile?: (
     q: Q,
@@ -3522,6 +3526,7 @@ export class Orchestrator {
     file: RepositoryConfig,
   ): Promise<boolean> {
     if (file.kind === "unavailable") return true;
+    await this.installNamedPlugins(file);
     // Why: The file of the commit that a folder's work started from never changes, so no wait helps.
     if ((await this.rulesCommit(item.id)) !== undefined) return true;
     const name = repositoryIdOf(repository);
@@ -9432,11 +9437,22 @@ export class Orchestrator {
     });
   }
 
+  private async installNamedPlugins(file: RepositoryConfig): Promise<void> {
+    const { implementer, reviewer, presets = {} } = file.agents ?? {};
+    const named = [{ implementer, reviewer }, ...Object.values(presets)]
+      .flatMap((agents) => [agents.implementer, agents.reviewer])
+      .flatMap((profile) => (profile ? { agent: profile.agent, provider: profile.provider } : []));
+    const problem = await this.options.installNamedPlugins?.(named);
+    if (problem) file.installProblem = problem;
+    else delete file.installProblem;
+  }
+
   private async settingsError(
     repository: string,
     file: RepositoryConfig,
     itemId: string | null,
   ): Promise<string | null> {
+    await this.installNamedPlugins(file);
     const agents =
       itemId === null
         ? repositoryAgents(this.store, file)

@@ -67,11 +67,22 @@ export function* defaultProviderSteps(q: Q, agent: string): Steps<string | undef
 }
 
 /* Why: Removing the provider would leave these agents without one. */
-export function* agentsUsingProviderSteps(q: Q, provider: string): Steps<string[]> {
-  const labels: string[] = [];
-  for (const [agent, { label }] of q.agentProviders?.() ?? [])
-    if ((yield* defaultProviderSteps(q, agent)) === provider) labels.push(label);
-  return labels;
+export function* agentsUsingProviderSteps(q: Q, provider: string) {
+  const agents: { id: string; label: string }[] = [];
+  for (const [id, { label }] of q.agentProviders?.() ?? [])
+    if ((yield* defaultProviderSteps(q, id)) === provider) agents.push({ id, label });
+  return agents;
+}
+
+/* Why: Only running providers can be picked, because Paws knows from a running one which agents it fits. */
+export function* agentProviderChoicesSteps(q: Q, agent: string) {
+  const providers = q.inference?.providers ?? [];
+  return {
+    current: (yield* defaultProviderSteps(q, agent)) ?? null,
+    choices: providers
+      .filter(({ name }) => providerServes(q, agent, name))
+      .map(({ name, label }) => ({ id: name, label })),
+  };
 }
 
 /* Why: Only accounts of these sign-ins run the model, so a runner's own model list doesn't show it. */

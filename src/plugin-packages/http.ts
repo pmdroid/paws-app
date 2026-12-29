@@ -9,13 +9,22 @@ import { MAX_PLUGIN_BYTES, PluginPackageError, type PluginManifest } from "./man
 import { pluginsNeedRestart, pluginState, type InstalledPlugins } from "./startup";
 
 const install = z.union([
-  z.strictObject({ package: z.string().max(214), source: z.literal("clone") }),
+  z.strictObject({
+    package: z.string().max(214),
+    source: z.literal("clone"),
+    provider: z.string().max(64).optional(),
+  }),
   z.strictObject({
     package: z.string().max(214),
     version: z.string().max(64),
     preview: z.literal(true).optional(),
+    provider: z.string().max(64).optional(),
   }),
 ]);
+const defaultProvider = z.strictObject({
+  agent: z.string().max(64),
+  provider: z.string().max(64),
+});
 const remove = z.strictObject({ package: z.string().max(214) });
 
 const readFile = createBodyReader({ slots: 2 });
@@ -40,9 +49,13 @@ async function installFromFile(request: Request, packages: PluginPackages, actor
       },
       file.status,
     );
-  if (new URL(request.url).searchParams.get("preview") === "1")
-    return json({ preview: shown(await packages.previewFile(actor, file)) });
-  const { package: name, version } = await packages.installFile(actor, file);
+  const query = new URL(request.url).searchParams;
+  if (query.get("preview") === "1") {
+    const manifest = await packages.previewFile(actor, file);
+    return json({ preview: { ...shown(manifest), ...(await packages.providers(manifest)) } });
+  }
+  const provider = query.get("provider") ?? undefined;
+  const { package: name, version } = await packages.installFile(actor, file, provider);
   return json({ installed: { package: name, version } });
 }
 
@@ -70,9 +83,16 @@ export async function handlePluginPackages(
     const plugins = await packages.list();
     const moved = await packages.moved();
     const rebuildable = await packages.rebuildable();
+    const withProviders = (list: typeof moved.available) =>
+      Promise.all(
+        list.map(async ({ vms: _vms, ...plugin }) => ({
+          ...plugin,
+          ...(await packages.providers(plugin)),
+        })),
+      );
     return json({
-      moved: moved.inUse.map(({ vms: _vms, ...plugin }) => plugin),
-      available: moved.available,
+      moved: await withProviders(moved.inUse),
+      available: await withProviders(moved.available),
       canInstall: admin && (await packages.mayInstall(actor)),
       pluginsOff: options.installed.off,
       needsRestart: pluginsNeedRestart(options.installed, plugins),
@@ -94,35 +114,65 @@ export async function handlePluginPackages(
   }
   if (!isWorkspaceAdmin(member.role)) return denied();
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken)) return denied();
-  if (request.method !== "POST" && request.method !== "DELETE")
+  if (!["POST", "PUT", "DELETE"].includes(request.method))
     return json({ error: "Method not allowed." }, 405);
   try {
-    if (request.method === "POST" && request.headers.get("content-type") === "application/gzip")
-      return await installFromFile(request, packages, actor);
-    const body = await readJson(request).catch(() => null);
-    if (request.method === "POST") {
-      const input = install.safeParse(body);
-      if (!input.success) return json({ error: "Enter a package name and an exact version." }, 400);
-      if ("source" in input.data) {
-        const { manifest, unchanged } = await packages.installClone(actor, input.data.package);
-        const { package: name, version } = manifest;
-        return json({ installed: { package: name, version }, unchanged });
-      }
-      const { preview, ...wanted } = input.data;
-      if (preview) {
-        return json({ preview: shown(await packages.preview(actor, wanted)) });
-      }
-      const manifest = await packages.install(actor, wanted);
-      return json({ installed: { package: manifest.package, version: manifest.version } });
+    const answer = await change(request, packages, actor);
+    if (answer instanceof Response) {
+      // Why: The page that asked shows the plugins as they run after its change.
+      if (answer.ok) await options.installed.sync();
+      return answer;
     }
-    const input = remove.safeParse(body);
-    if (!input.success) return json({ error: "Name the package to remove." }, 400);
-    return (await packages.remove(actor, input.data.package))
-      ? json({ removed: true })
-      : json({ error: "This plugin isn't installed." }, 404);
+    await options.installed.sync();
+    return json({ removed: true, stops: removalEnds(options.installed, answer.removed) });
   } catch (error) {
     if (error instanceof PluginInstallDenied) return denied(error.message);
     if (error instanceof PluginPackageError) return json({ error: error.message }, 400);
     throw error;
   }
+}
+
+/* Why: The page says whether a removed plugin is gone, finishes its work first or runs until a restart. */
+function removalEnds({ starts, leaving }: InstalledPlugins, name: string) {
+  const running = starts.get(name)?.find(({ problem }) => problem === null);
+  if (!running) return "now";
+  return leaving.has(`${running.kind}:${running.pluginId}`) ? "after_work" : "at_restart";
+}
+
+async function change(
+  request: Request,
+  packages: PluginPackages,
+  actor: PluginActor,
+): Promise<Response | { removed: string }> {
+  if (request.method === "POST" && request.headers.get("content-type") === "application/gzip")
+    return installFromFile(request, packages, actor);
+  const body = await readJson(request).catch(() => null);
+  if (request.method === "PUT") {
+    const input = defaultProvider.safeParse(body);
+    if (!input.success) return json({ error: "Name the agent and its provider." }, 400);
+    await packages.setDefaultProvider(actor, input.data.agent, input.data.provider);
+    return json({ saved: true });
+  }
+  if (request.method === "POST") {
+    const input = install.safeParse(body);
+    if (!input.success) return json({ error: "Enter a package name and an exact version." }, 400);
+    if ("source" in input.data) {
+      const { package: wanted, provider } = input.data;
+      const { manifest, unchanged } = await packages.installClone(actor, wanted, provider);
+      const { package: name, version } = manifest;
+      return json({ installed: { package: name, version }, unchanged });
+    }
+    const { preview, ...wanted } = input.data;
+    if (preview) {
+      const manifest = await packages.preview(actor, wanted);
+      return json({ preview: { ...shown(manifest), ...(await packages.providers(manifest)) } });
+    }
+    const manifest = await packages.install(actor, wanted);
+    return json({ installed: { package: manifest.package, version: manifest.version } });
+  }
+  const input = remove.safeParse(body);
+  if (!input.success) return json({ error: "Name the package to remove." }, 400);
+  return (await packages.remove(actor, input.data.package))
+    ? { removed: input.data.package }
+    : json({ error: "This plugin isn't installed." }, 404);
 }
