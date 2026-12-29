@@ -1625,6 +1625,13 @@
       "when": 1798514745204,
       "tag": "0231_issue_vm_member_spend",
       "breakpoints": true
+    },
+    {
+      "idx": 232,
+      "version": "7",
+      "when": 1798521075007,
+      "tag": "0232_notebook_entry_search",
+      "breakpoints": true
     }
   ]
 }

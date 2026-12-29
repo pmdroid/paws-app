@@ -4,8 +4,10 @@ import {
   editNotebook,
   markNotebook,
   notebookMarkCounts,
+  notebookSearchWords,
   readNotebook,
   renderNotebook,
+  searchNotebook,
   type Notebook,
   type NotebookMarkCounts,
   type NotebookOperation,
@@ -27,14 +29,16 @@ const KIND_DESCRIPTIONS: Record<NotebookToolKind, string> = {
 export const NOTEBOOK_PARAMETER_DESCRIPTIONS = {
   notebook: `${KIND_DESCRIPTIONS.repository} ${KIND_DESCRIPTIONS.project}`,
   operations:
-    "Omit to read the current notebook, including entries the brief leaves out. Otherwise, 1–8 edits applied atomically: all succeed or none do. Include any compaction and addition together. If the size limit is exceeded, nothing is written and the current notebook is returned.",
+    "Omit to read or search the current notebook, including entries the brief leaves out. Otherwise, 1–8 edits applied atomically: all succeed or none do. Include any compaction and addition together. If the size limit is exceeded, nothing is written and the current notebook is returned.",
   action:
     "`add`: create an entry; exact duplicates are ignored. `edit`: replace only the old_text passage inside one entry with content, leaving the rest of the entry as it is. `patch`: replace one entire entry, not just the matched text. `remove`: delete one entire entry.",
   content:
     "Required for add, edit and patch; at most 1,000 characters, ideally 200–400. One observation per entry: what holds, why it matters and where you saw it. Make it understandable without this session. For patch, include every useful fact that should remain. For edit, the text that replaces old_text; an empty string deletes the passage, and the whole entry stays within 1,000 characters.",
   old_text:
     "Required for edit, patch and remove. A literal substring of the current entry that identifies exactly one entry in the selected notebook. For patch and remove it selects the whole entry to replace or delete. For edit it is the exact passage to replace and must occur only once in that entry.",
-  page: "Without operations, the page to read, from 1. A notebook too large for one answer is split into pages, and its first line says how many.",
+  query:
+    "Without operations, search the selected notebook, including entries the brief leaves out, for words, a file path, an identifier or an error message. Returns the matching entries with their ids and marks, best match first. Words match from their start; when no entry has every word, entries with some of them are returned. Prefer this to reading page by page.",
+  page: "Without operations, the page to read, from 1. A notebook or search result too large for one answer is split into pages, and its first line says how many.",
   marks:
     "1–8 verdicts on entries of the selected notebook, by the id shown in brackets when you read it. `useful`: it saved you time or prevented a mistake. `wrong`: it was out of date or misleading. An optional note of at most 200 characters says why. Marks don't change the notebook; a later mark from this issue on the same entry replaces the earlier one. Send them with or without operations.",
 } as const;
@@ -93,6 +97,7 @@ function definition(kinds: readonly NotebookToolKind[], description: string, mar
             additionalProperties: false,
           },
         }),
+        query: described("query", { type: "string", maxLength: 500 }),
         page: described("page", { type: "integer", minimum: 1 }),
         ...(marks && {
           marks: described("marks", {
@@ -139,6 +144,9 @@ function paged<T extends { body: string }>(entries: readonly T[], page: unknown)
   return { entries: pages[index]!, index, count: pages.length };
 }
 
+const pageNote = (part: { index: number; count: number }) =>
+  part.count > 1 ? ` Page ${part.index + 1} of ${part.count}; read the others with page.` : "";
+
 const shown = (
   kind: NotebookToolKind,
   notebook: Notebook,
@@ -146,11 +154,10 @@ const shown = (
   page: unknown = 1,
 ) => {
   const part = paged(entries, page);
-  const pages =
-    part.count > 1 ? ` Page ${part.index + 1} of ${part.count}; read the others with page.` : "";
-  return [size(kind, notebook) + pages, renderNotebook(part.entries) || "No entries yet."].join(
-    "\n",
-  );
+  return [
+    size(kind, notebook) + pageNote(part),
+    renderNotebook(part.entries) || "No entries yet.",
+  ].join("\n");
 };
 
 const counted = (entries: readonly { id: string; body: string }[], counts: NotebookMarkCounts) =>
@@ -200,7 +207,8 @@ export function notebookHostTool(input: {
     const scope: NotebookScope = { workspaceId: actor.workspaceId, kind, id: selected.id };
     const marked =
       args["marks"] === undefined || !input.marks ? [] : await storeMarks(scope, actor, args);
-    if (args["operations"] === undefined && marked.length > 0) return marked.join("\n");
+    if (args["operations"] === undefined && args["query"] === undefined && marked.length > 0)
+      return marked.join("\n");
     const reply = await edit(kind, scope, actor, args);
     return [...marked, reply].join("\n");
   };
@@ -233,12 +241,41 @@ export function notebookHostTool(input: {
       ...result.refused.map((reason) => `Not marked: ${reason}.`),
     ];
   };
+  const search = async (
+    kind: NotebookToolKind,
+    scope: NotebookScope,
+    args: Record<string, unknown>,
+  ) => {
+    const query = text(args["query"]);
+    if (notebookSearchWords(query).length === 0)
+      return "Not searched: query needs at least one word. Omit it to read the whole notebook.";
+    const found = await searchNotebook(db, scope, query);
+    const total = found.entries.length;
+    const part = paged(counted(found.entries, input.marks ? found.marks : new Map()), args["page"]);
+    const reply = [
+      [
+        `${NOTEBOOK_TITLES[kind]}: ${total} matching ${total === 1 ? "entry" : "entries"}, best first.`,
+        total > 0 && !found.everyWord ? " No entry has every word; these have some of them." : "",
+        pageNote(part),
+      ].join(""),
+      renderNotebook(part.entries),
+    ]
+      .filter(Boolean)
+      .join("\n");
+    await input.used?.(scope, {
+      entryIds: part.entries.map((entry) => entry.id),
+      chars: reply.length,
+    });
+    return reply;
+  };
   const edit = async (
     kind: NotebookToolKind,
     scope: NotebookScope,
     actor: NotebookToolActor,
     args: Record<string, unknown>,
   ) => {
+    if (args["operations"] === undefined && args["query"] !== undefined)
+      return search(kind, scope, args);
     if (args["operations"] === undefined) {
       const notebook = await readNotebook(db, scope);
       const entries = input.marks

@@ -1,5 +1,5 @@
 import { itemKeySql } from "./item-key";
-import { and, asc, count, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, getTableColumns, inArray, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import type { Q, Steps } from "./db";
 import type { notebookChange, notebookEntry, notebookMark, notebookUse } from "./schema-pg";
@@ -13,7 +13,12 @@ export type NotebookScope = {
   readonly id: string;
 };
 
-export type NotebookEntryRow = typeof notebookEntry.$inferSelect;
+export type NotebookEntryRow = Omit<typeof notebookEntry.$inferSelect, "search">;
+
+export type NotebookMatchRow = NotebookEntryRow & {
+  readonly relevance: number;
+  readonly everyWord: boolean;
+};
 
 export type NotebookChangeRow = Omit<typeof notebookChange.$inferSelect, "action"> & {
   action: "add" | "patch" | "remove";
@@ -44,6 +49,11 @@ function columns(scope: NotebookScope) {
   return { workspaceId: scope.workspaceId, scopeKind: scope.kind, scopeId: scope.id };
 }
 
+function entryColumns(q: Q) {
+  const { search: _search, ...entry } = getTableColumns(q.t.notebookEntry);
+  return entry;
+}
+
 export function* lockNotebookSteps(q: Q, scope: NotebookScope, now: number): Steps<void> {
   const { notebook } = q.t;
   yield* q.exec(
@@ -70,9 +80,34 @@ export function* notebookStateSteps(
     q.orm.select({ revision: notebook.revision }).from(notebook).where(scoped(notebook, scope)),
   );
   const entries = yield* q.all(
-    q.orm.select().from(entry).where(scoped(entry, scope)).orderBy(asc(entry.id)),
+    q.orm.select(entryColumns(q)).from(entry).where(scoped(entry, scope)).orderBy(asc(entry.id)),
   );
   return { revision: row?.revision ?? 0, entries };
+}
+
+/* Invariant: Words hold only letters, marks and digits. Anything else could break the tsquery
+   syntax, and the stored search text has no punctuation either. */
+export function* searchNotebookSteps(
+  q: Q,
+  scope: NotebookScope,
+  words: readonly string[],
+): Steps<NotebookMatchRow[]> {
+  if (words.length === 0) return [];
+  const { notebookEntry: entry } = q.t;
+  const terms = words.map((word) => `'${word}':*`);
+  const any = sql`to_tsquery('simple', ${terms.join(" | ")})`;
+  const every = sql`to_tsquery('simple', ${terms.join(" & ")})`;
+  return yield* q.all(
+    q.orm
+      .select({
+        ...entryColumns(q),
+        relevance: sql<number>`ts_rank(${entry.search}, ${any})`.mapWith(Number),
+        everyWord: sql<boolean>`${entry.search} @@ ${every}`,
+      })
+      .from(entry)
+      .where(scoped(entry, scope, sql`${entry.search} @@ ${any}`))
+      .orderBy(asc(entry.id)),
+  );
 }
 
 export function* notebookChangesSteps(

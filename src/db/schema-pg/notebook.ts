@@ -9,6 +9,7 @@ import {
   primaryKey,
   text,
 } from "drizzle-orm/pg-core";
+import { tsvector } from "./types";
 
 export const notebook = pgTable(
   "notebook",
@@ -35,9 +36,13 @@ export const notebookEntry = pgTable(
     body: text().notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+    search: tsvector().generatedAlwaysAs(
+      sql`to_tsvector('simple', regexp_replace(body, '[[:punct:]]+', ' ', 'g'))`,
+    ),
   },
   (table) => [
     index("notebook_entry_scope").on(table.workspaceId, table.scopeKind, table.scopeId, table.id),
+    index("notebook_entry_search_idx").using("gin", table.search),
   ],
 );
 

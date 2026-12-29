@@ -5,10 +5,12 @@ import {
   notebookMarkCountsSteps,
   notebookStateSteps,
   putNotebookMarksSteps,
+  searchNotebookSteps,
   writeNotebookSteps,
   type Db,
   type NotebookChangeRow,
   type NotebookEntryRow,
+  type NotebookMatchRow,
   type NotebookScope,
   type NotebookWrite,
   type Q,
@@ -357,6 +359,51 @@ export function markNotebook(
   });
 }
 
+const SEARCH_WORDS = 32;
+
+export type NotebookSearch = {
+  readonly entries: NotebookMatchRow[];
+  readonly everyWord: boolean;
+  readonly marks: NotebookMarkCounts;
+};
+
+export function notebookSearchWords(query: string): string[] {
+  const words = query.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  return [...new Set(words)].slice(0, SEARCH_WORDS);
+}
+
+const markScore = (marks: NotebookMarkCounts, id: string) => {
+  const count = marks.get(id);
+  return count ? count.useful - count.wrong : 0;
+};
+
+const markWeight = (score: number) => (score < 0 ? 1 / (1 - score) : 1 + Math.log2(1 + score) / 2);
+
+export function rankNotebookMatches<T extends BriefEntry & { readonly relevance: number }>(
+  matches: readonly T[],
+  marks: NotebookMarkCounts,
+): T[] {
+  const rank = (entry: T) => entry.relevance * markWeight(markScore(marks, entry.id));
+  return matches.toSorted((a, b) => rank(b) - rank(a) || newestFirst(a, b));
+}
+
+export async function searchNotebook(
+  db: Db,
+  scope: NotebookScope,
+  query: string,
+): Promise<NotebookSearch> {
+  const words = notebookSearchWords(query);
+  const { matches, marks } = await db.run(function* (q) {
+    return {
+      matches: yield* searchNotebookSteps(q, scope, words),
+      marks: yield* notebookMarkCountsSteps(q, scope),
+    };
+  });
+  const whole = matches.filter((entry) => entry.everyWord);
+  const everyWord = whole.length > 0;
+  return { entries: rankNotebookMatches(everyWord ? whole : matches, marks), everyWord, marks };
+}
+
 type BriefEntry = { readonly id: string; readonly body: string; readonly updatedAt: number };
 
 type NotebookBriefSelection<T> = {
@@ -383,10 +430,7 @@ export function notebookBriefEntries<T extends BriefEntry>(
         used += entry.body.length;
       }
   };
-  const score = (entry: T) => {
-    const count = marks.get(entry.id);
-    return count ? count.useful - count.wrong : 0;
-  };
+  const score = (entry: T) => markScore(marks, entry.id);
   fill([...entries].sort(newestFirst), Math.floor(budget / 3));
   fill(
     [...entries].sort((a, b) => score(b) - score(a) || newestFirst(a, b)),
