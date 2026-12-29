@@ -23,6 +23,7 @@ import {
   costExportOn,
   registerCostExport,
 } from "./cost-export";
+import { createRepositoryChecksHandler } from "./repository-checks";
 import { registerInfraCosts } from "./infra-costs";
 import { registerModelPrices } from "./model-prices";
 import { revokeTokensInText } from "./mcp-oauth";
@@ -321,6 +322,7 @@ import {
   createRepositoryGit,
   repositoryCommentFilter,
   BUILTIN_VERIFY_STAGES,
+  verifyStageInfo,
   verifyRegistrations,
 } from "./loop";
 import {
@@ -1863,6 +1865,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     issueIntake: intakeWebhooks,
     webhooks: () => webhooks || gitHubWebhookSecret(paths.home) !== null,
   };
+  const verifyStages = () =>
+    verifyRegistrations(
+      BUILTIN_VERIFY_STAGES,
+      options?.verifyStages ?? [],
+      installedPlugins.stages,
+    );
+  const whyStageMissing = async (id: string) =>
+    missingStage(installedPlugins, await store.run(pluginPackagesSteps), id);
   let server: TlsServer;
   let webhookServer: WebhookServer | null = null;
   try {
@@ -1900,6 +1910,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       storageUsage,
       deployLag,
       costs: createCostsHandler(store),
+      repositoryChecks: createRepositoryChecksHandler({
+        store,
+        mirror: (name) => mirrorPath(paths.home, ...(name.split("/", 2) as [string, string])),
+        readConfig: readRepositoryConfig,
+        plugin: async (check) => {
+          const start = [...installedPlugins.starts.values()]
+            .flat()
+            .find((entry) => entry.kind === "stage" && entry.pluginId === check.stage.id);
+          return {
+            ...(await verifyStageInfo(verifyStages(), check, whyStageMissing)),
+            ...(start && start.problem === null ? { version: start.version } : {}),
+          };
+        },
+      }),
       issueVmProviders,
       pluginSetup: async () => {
         const stored = await pluginPackages.list();
@@ -2522,13 +2546,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
       const attached = attachOrchestrator({
-        verifyStages: verifyRegistrations(
-          BUILTIN_VERIFY_STAGES,
-          options?.verifyStages ?? [],
-          installedPlugins.stages,
-        ),
-        missingStage: async (id) =>
-          missingStage(installedPlugins, await store.run(pluginPackagesSteps), id),
+        verifyStages: verifyStages(),
+        missingStage: whyStageMissing,
         extensions,
         pluginHost: {
           installations: vmPlugins.installations.filter(

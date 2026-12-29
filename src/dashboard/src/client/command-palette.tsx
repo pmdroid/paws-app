@@ -5,6 +5,7 @@ import {
   Bug,
   Building2,
   ChartColumn,
+  FolderGit2,
   GitPullRequestArrow,
   LayoutDashboard,
   ListTodo,
@@ -78,6 +79,7 @@ const PAGE_ICONS = {
   runners: Server,
   notebooks: BookOpen,
   costs: ChartColumn,
+  repositories: FolderGit2,
 };
 
 const VIEW_ITEMS: PaletteItem[] = NAVIGATION.flatMap((group) => group.views).map((view) => {

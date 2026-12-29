@@ -207,6 +207,14 @@ Closeout and the pull request show which checks a profile skipped. A check that 
 
 Profiles belong in the repository's own `closeout.yaml`; an imported file with `profiles` doesn't load, but a profile can name imported checks by their prefixed id. A profile that names an unknown check, adds one that isn't optional or skips an optional one makes the policy invalid. If a rule names a profile that the policy doesn't have, Closeout blocks that work until you add the profile. Labels in an issue tracker don't choose a profile.
 
+### See which checks run
+
+Open **Repositories** in the dashboard and choose a repository to see the checks on its main branch, grouped by the file that defines them. Each check shows its kind or plugin, the files it covers, what it waits for, whether it is optional, and which profiles skip or add it. **Holds work** marks a check whose plugin is missing or off, or doesn't accept the check's settings. If the policy on main is invalid, the page shows Closeout's message. Local folders aren't listed there.
+
+To try a change, enter the files it touches, pick a routing rule if one applies, and choose **Show checks**. The page lists which checks would run and why the others wouldn't. It doesn't know how long a change is, so it leaves `max_lines` and `minChangedLines` out.
+
+Everyone with access to the repository sees the same page. To change a check, edit the files on main.
+
 ### Finish a turn early
 
 A command check can set `fast: true` when it is cheap enough to run every round, such as format, lint, typecheck or a `select` test run. The flag does nothing unless the entry policy also has a top-level `review_first` block:

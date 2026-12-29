@@ -113,6 +113,7 @@ export {
   checksToRunNow,
   commandsLeftOut,
   reviewRequirements,
+  policyChecks,
   policySummary,
   diskMirrorMain,
   reviewRoundFindings,
@@ -235,3 +236,4 @@ export { createFakeGitReader, type GitReader } from "./policy/git";
 
 export { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 export type { VerifyStages } from "./verify";
+export type { PolicyCheck } from "./checks-view";

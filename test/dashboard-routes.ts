@@ -27,6 +27,7 @@ import { VISUAL_REVIEW_CHANGES_ROUTES } from "./dashboard-routes/visual-review-c
 import { SETTINGS_ROUTES } from "./dashboard-routes/settings";
 import { METRICS_ROUTES } from "./dashboard-routes/metrics";
 import { COSTS_ROUTES } from "./dashboard-routes/costs";
+import { REPOSITORIES_ROUTES } from "./dashboard-routes/repositories";
 import { AGENTS_ROUTES } from "./dashboard-routes/agents";
 import { ALERTS_ROUTES } from "./dashboard-routes/alerts";
 import { RUNNERS_ROUTES } from "./dashboard-routes/runners";
@@ -67,6 +68,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...SETTINGS_ROUTES,
   ...METRICS_ROUTES,
   ...COSTS_ROUTES,
+  ...REPOSITORIES_ROUTES,
   ...AGENTS_ROUTES,
   ...ALERTS_ROUTES,
   ...RUNNERS_ROUTES,

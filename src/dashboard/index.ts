@@ -26,6 +26,7 @@ export { AGENTS_API_PATH } from "./src/agents";
 export type { InstalledAgent, InstalledAgentsResponse } from "./src/agents";
 export { FINDINGS_API_PATH } from "./src/findings";
 export type { FindingView, FindingsResponse } from "./src/findings";
+export type { CheckView, RepositoryChecksView } from "./src/repository-checks";
 
 export { handleFindingGroupsRequest } from "./src/server/finding-groups";
 export { FINDING_GROUPS_API_PATH } from "./src/finding-groups";

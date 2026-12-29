@@ -126,7 +126,7 @@ export type PolicyPreview = {
   recheck?: boolean;
 };
 
-type VerifyConfig =
+export type VerifyConfig =
   | null
   | boolean
   | string
@@ -353,6 +353,8 @@ export type ResolvedPolicyPresent = {
   rerun?: RerunPolicy;
   review_first?: ReviewFirstPolicy;
   profiles?: PolicyProfiles;
+  // Why: The file behind each import prefix, so a check's ID leads to the file that defines it.
+  importFiles?: Record<string, string>;
   files: PolicyFile[];
 };
 

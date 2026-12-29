@@ -1,0 +1,104 @@
+import type { RepositoryChecksView } from "../../src/dashboard";
+import { statusApi, type Screen } from "./screen";
+
+const path = "/repositories/acme/web";
+const checks = "/api/repositories/acme/web/checks";
+const plain = { skippedBy: [], addedBy: [] };
+const view: RepositoryChecksView = {
+  repository: "acme/web",
+  mainCommit: "4f0c2d19aa73b1e6d0c5",
+  policyDigest: "sha256:9d1f",
+  checks: [
+    {
+      ...plain,
+      id: "test",
+      kind: "command",
+      file: ".agents/closeout.yaml",
+      except: ["**/*.md"],
+      skippedBy: ["docs"],
+    },
+    {
+      ...plain,
+      id: "independent-review",
+      kind: "review",
+      file: ".agents/closeout.yaml",
+      minChangedLines: 20,
+    },
+    {
+      ...plain,
+      id: "blackbox",
+      kind: "verify",
+      file: ".agents/closeout.yaml",
+      paths: ["src/**", "packages/checkout/**"],
+      after: ["test"],
+      plugin: {
+        id: "black-box-verifier",
+        label: "black-box-verifier",
+        hold: "blackbox needs the black-box-verifier plugin, which isn't installed.",
+      },
+    },
+    {
+      ...plain,
+      id: "site/page-speed",
+      kind: "verify",
+      file: "apps/site/.agents/checks.yaml",
+      paths: ["apps/site/**"],
+      optional: true,
+      addedBy: ["storefront"],
+      plugin: { id: "page-speed", label: "Page speed", version: "1.2.0" },
+    },
+  ],
+  routes: [
+    { name: "small-docs", profile: "docs" },
+    { name: "backend", profile: null },
+  ],
+};
+const previewed: RepositoryChecksView = {
+  ...view,
+  preview: {
+    checks: [
+      { id: "test", runs: false, reason: "skipped by profile docs of route small-docs" },
+      { id: "independent-review", runs: true },
+      { id: "blackbox", runs: false, reason: "no changed path matches src/**" },
+      { id: "site/page-speed", runs: false, reason: "optional, no profile added it" },
+    ],
+  },
+};
+const api = {
+  ...statusApi(),
+  "/api/repositories": { repositories: ["acme/billing", "acme/web"] },
+  [checks]: view,
+  [`${checks}?paths=docs%2Fguide.md&route=small-docs`]: previewed,
+};
+const widths = [1440, 390];
+
+export default [
+  { name: "repositories", path: "/repositories", api, widths },
+  { name: "repository-checks", path, api, widths },
+  {
+    name: "repository-checks-preview",
+    path,
+    api,
+    widths,
+    async act(page) {
+      await page.getByLabel("Changed files").fill("docs/guide.md");
+      await page.getByLabel("Routing rule").selectOption("small-docs");
+      await page.getByRole("button", { name: "Show checks" }).click();
+      await page.getByText("skipped by profile docs").waitFor();
+    },
+  },
+  {
+    name: "repository-checks-invalid",
+    path,
+    api: {
+      ...api,
+      [checks]: {
+        ...view,
+        checks: [],
+        policyDigest: null,
+        error: ".agents/closeout.yaml: items.0.kind is missing.",
+      },
+    },
+    widths,
+  },
+] satisfies Screen[];

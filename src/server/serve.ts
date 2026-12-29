@@ -49,6 +49,7 @@ import { answerWebhook } from "./webhook-server";
 import type { DoctorCheck } from "../doctor";
 import { recordDuration } from "../metrics";
 import { observeRequest, type RequestMetrics } from "./request-metrics";
+import type { createRepositoryChecksHandler } from "../repository-checks";
 import { COST_BUDGET_PATH, handleCostBudgetRequest, type createCostsHandler } from "../costs";
 import { ALERTS_PATH, readAlerts, type DeployLagCheck } from "../alerts";
 import { ALERT_DESTINATIONS_PATH, handleAlertDestinationsRequest } from "../alert-destinations";
@@ -255,6 +256,7 @@ export type ServerOptions = {
   }) => Promise<readonly DoctorCheck[]>;
   deployLag?: DeployLagCheck;
   costs?: ReturnType<typeof createCostsHandler>;
+  repositoryChecks?: ReturnType<typeof createRepositoryChecksHandler>;
   executionControls?: (
     request: Request,
     principal: WorkspacePrincipal,
@@ -562,6 +564,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(options.vmPluginCatalogue ? { vmPluginCatalogue: options.vmPluginCatalogue } : {}),
           ...(options.doctor ? { doctor: options.doctor } : {}),
           ...(options.costs ? { costs: options.costs } : {}),
+          repositoryChecks: options.repositoryChecks,
           hootInstalled: options.hootInstalled,
           ...(options.deployLag ? { deployLag: options.deployLag } : {}),
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
@@ -695,6 +698,7 @@ type Secrets = {
   doctor?: ServerOptions["doctor"];
   deployLag?: ServerOptions["deployLag"];
   costs?: ServerOptions["costs"];
+  repositoryChecks?: ServerOptions["repositoryChecks"];
   hootInstalled?: ServerOptions["hootInstalled"];
   executionControls?: ServerOptions["executionControls"];
   readRepositoryAccess?: ServerOptions["readRepositoryAccess"];
@@ -1289,6 +1293,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       })) ?? Response.json({ error: "Not found" }, { status: 404 })
     );
   }
+  if (/^\/api\/repositories(?:\/|$)/.test(path) && secrets.repositoryChecks)
+    return secrets.repositoryChecks(request, principal);
   if (path === "/api/costs" && secrets.costs) return secrets.costs(request, principal);
   if (path === ALERTS_PATH && secrets.store) {
     if (request.method !== "GET")

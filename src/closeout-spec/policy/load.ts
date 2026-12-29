@@ -234,6 +234,7 @@ function present(source: "repo", policy: TreePolicy): ResolvedPolicyPresent {
   if (policy.rerun !== undefined) resolved.rerun = policy.rerun;
   if (policy.review_first !== undefined) resolved.review_first = policy.review_first;
   if (policy.profiles !== undefined) resolved.profiles = policy.profiles;
+  if (policy.importFiles !== undefined) resolved.importFiles = policy.importFiles;
   return resolved;
 }
 

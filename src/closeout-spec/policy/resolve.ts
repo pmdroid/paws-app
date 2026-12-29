@@ -83,6 +83,7 @@ export type TreePolicy = {
   rerun?: RerunPolicy;
   review_first?: ReviewFirstPolicy;
   profiles?: PolicyProfiles;
+  importFiles?: Record<string, string>;
   unknownKeys: string[];
 };
 
@@ -137,6 +138,7 @@ function loadTree(tree: PolicyTree): TreeLoad {
     skillFiles: new Map(),
     probeFiles: new Map(),
     ids: new Set<string>(),
+    importFiles: {},
     unknownKeys: [],
   };
   const walked = walk(state, PUBLIC_POLICY_PATH, "", []);
@@ -192,6 +194,7 @@ function loadTree(tree: PolicyTree): TreeLoad {
   if (state.rerun !== undefined) policy.rerun = state.rerun;
   if (state.reviewFirst !== undefined) policy.review_first = state.reviewFirst;
   if (state.profiles !== undefined) policy.profiles = state.profiles;
+  if (Object.keys(state.importFiles).length > 0) policy.importFiles = state.importFiles;
   if (state.unknownKeys.length > 0 && !journaledUnknownKeys.has(policy.digest)) {
     journaledUnknownKeys.add(policy.digest);
     journal(
@@ -215,6 +218,7 @@ type WalkState = {
   files: PolicyFile[];
   seenFiles: Set<string>;
   ids: Set<string>;
+  importFiles: Record<string, string>;
   unknownKeys: string[];
 };
 
@@ -279,6 +283,7 @@ function walk(
       from: entry.paths === undefined ? scope.from : childPrefix,
     });
     if (nested !== undefined) return nested;
+    state.importFiles[childPrefix] = repoPath(entry.path) ?? entry.path;
   }
   if (prefix.length === 0) {
     for (const step of document.setup ?? []) {

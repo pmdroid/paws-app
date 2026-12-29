@@ -5,6 +5,7 @@ import { TEST_INFERENCE } from "./inference-catalogue";
 import { createGitHubCodeHost } from "../packages/plugin-github/src/host";
 import { codeHostGuide } from "../src/plugins";
 import { createCostsHandler } from "../src/costs";
+import { createRepositoryChecksHandler } from "../src/repository-checks";
 import { useMemorySettings } from "../src/config";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -47,6 +48,7 @@ export async function startDashboardFixture(
     issueVmProviders?: ServerOptions["issueVmProviders"];
     runnerControl?: ServerOptions["runnerControl"];
     readRepositoryConfig?: NonNullable<ServerOptions["agentSettings"]>["readRepositoryConfig"];
+    repositoryChecks?: Partial<Parameters<typeof createRepositoryChecksHandler>[0]>;
   } = {},
 ) {
   const workspaceId = options.workspaceId ?? "workspace";
@@ -200,6 +202,13 @@ export async function startDashboardFixture(
     installedAgents: ownAgents,
     runnerControl: options.runnerControl,
     costs: createCostsHandler(db, () => clock),
+    repositoryChecks: createRepositoryChecksHandler({
+      store: db,
+      mirror: (name) => join(home, name),
+      readConfig: async () => ({ vm: { packages: [] } }),
+      plugin: async ({ stage }) => ({ label: stage.id }),
+      ...options.repositoryChecks,
+    }),
     evidenceDir,
     dashboardNow: () => new Date(clock),
     doctor: async () => [

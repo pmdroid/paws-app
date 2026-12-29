@@ -1,0 +1,170 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { waitFor } from "../../../../test/wait-for";
+import type { RepositoryChecksView } from "../repository-checks";
+import { unmountReactRoots } from "./react-roots";
+import { RepositoriesPage } from "./repositories-page";
+import { settleReactWork } from "./settle-react";
+import { renderMarkup } from "./theme";
+
+const GLOBALS = ["window", "document", "Element", "HTMLElement", "requestAnimationFrame"] as const;
+const host = globalThis as Record<string, unknown>;
+const saved = new Map<string, unknown>();
+const realFetch = globalThis.fetch;
+const VIEW: RepositoryChecksView = {
+  repository: "acme/web",
+  mainCommit: "4f0c2d19aa",
+  policyDigest: "sha256:1",
+  checks: [
+    {
+      id: "test",
+      kind: "command",
+      file: ".agents/closeout.yaml",
+      paths: ["src/**"],
+      except: ["src/**/*.md"],
+      skippedBy: ["docs"],
+      addedBy: [],
+    },
+    {
+      id: "site/e2e",
+      kind: "command",
+      file: "apps/site/checks.yaml",
+      after: ["test"],
+      optional: true,
+      skippedBy: [],
+      addedBy: ["docs"],
+    },
+  ],
+  routes: [{ name: "small-docs", profile: "docs" }],
+};
+let window: Window;
+let root: HTMLElement;
+let calls: string[];
+let answer: (path: string) => Response;
+
+beforeEach(() => {
+  window = new Window({ url: "https://paws.example.test/dashboard/repositories" });
+  for (const name of GLOBALS) {
+    saved.set(name, host[name]);
+    host[name] = name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
+  }
+  root = document.body.appendChild(document.createElement("div"));
+  calls = [];
+  globalThis.fetch = (async (path: string) => {
+    calls.push(path);
+    return answer(path);
+  }) as unknown as typeof fetch;
+});
+
+afterEach(async () => {
+  await settleReactWork();
+  await unmountReactRoots();
+  globalThis.fetch = realFetch;
+  for (const [name, value] of saved) host[name] = value;
+  saved.clear();
+  await window.happyDOM.close();
+});
+
+const text = () => root.textContent ?? "";
+const shows = (part: string) => waitFor(() => text().includes(part), { what: part });
+function open(repository: string | null, view?: Partial<RepositoryChecksView>) {
+  if (view) answer = () => Response.json({ ...VIEW, ...view });
+  renderMarkup(root, <RepositoriesPage repository={repository} />, { preserveEdits: false });
+}
+
+test("groups a policy's checks by the file that defines them", async () => {
+  open("acme/web", {});
+  await shows("site/e2e");
+  const sections = [...root.querySelectorAll("section[aria-label]")];
+  expect(sections.map((entry) => entry.getAttribute("aria-label"))).toEqual([
+    "Preview",
+    ".agents/closeout.yaml",
+    "apps/site/checks.yaml",
+  ]);
+  const check = (id: string) => root.querySelector(`[data-check="${id}"]`)!.textContent;
+  expect(check("test")).toBe("testcommandFilessrc/**Exceptsrc/**/*.mdSkipped by profiledocs");
+  expect(check("site/e2e")).toBe("site/e2ecommandOptionalWaits fortestAdded by profiledocs");
+});
+
+test("shows an invalid policy's message, and says when there is no policy", async () => {
+  open("acme/web", { checks: [], policyDigest: null, error: "items must be a list" });
+  await shows("items must be a list");
+  expect(text()).not.toContain("has no checks");
+  expect(root.querySelector("form")).toBeNull();
+  open("acme/api", { repository: "acme/api", checks: [], policyDigest: null });
+  await shows("This repository has no checks.");
+});
+
+test("marks a check whose plugin is missing", async () => {
+  const hold = "blackbox needs the black-box-verifier plugin, which isn't installed.";
+  const plugin = { id: "black-box-verifier", label: "black-box-verifier", hold };
+  open("acme/web", {
+    checks: [{ ...VIEW.checks[0]!, id: "blackbox", kind: "verify", plugin }],
+  });
+  await shows("Holds work");
+  expect(text()).toContain(hold);
+});
+
+test("previews a change and says why a check doesn't run", async () => {
+  answer = (path) =>
+    Response.json(
+      path.includes("?")
+        ? {
+            ...VIEW,
+            preview: {
+              checks: [
+                { id: "test", runs: false, reason: "skipped by profile docs of route small-docs" },
+                { id: "site/e2e", runs: true },
+              ],
+            },
+          }
+        : VIEW,
+    );
+  open("acme/web");
+  await shows("Which checks would run?");
+  expect(text()).toContain("max_lines and minChangedLines aren't checked");
+  root.querySelector("textarea")!.value = "docs/a.md\ndocs/b.md";
+  root.querySelector("select")!.value = "small-docs";
+  root
+    .querySelector("form")!
+    .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
+  await shows("skipped by profile docs of route small-docs");
+  expect(calls.at(-1)).toBe(
+    "/api/repositories/acme/web/checks?paths=docs%2Fa.md&paths=docs%2Fb.md&route=small-docs",
+  );
+  expect(root.querySelector('[data-preview="site/e2e"]')!.textContent).toBe("site/e2eRuns");
+});
+
+test("lists repositories, and shows why one can't be opened", async () => {
+  answer = () => Response.json({ repositories: ["acme/web"] });
+  open(null);
+  await shows("acme/web");
+  expect(root.querySelector("a")!.getAttribute("href")).toBe("/repositories/acme/web");
+  answer = () => Response.json({ error: "Paws has no such repository for you." }, { status: 404 });
+  open("acme/secret");
+  await shows("Paws has no such repository for you.");
+});
+
+test("a failed read can be tried again, on the first load and in the preview", async () => {
+  const busy = () => Response.json({ error: "Paws can't read main right now." }, { status: 503 });
+  answer = busy;
+  open("acme/web");
+  await shows("can't read main");
+  answer = () => Response.json({ ...VIEW, rulecheck: "enforce" });
+  root.querySelector("button")!.click();
+  await shows("Which checks would run?");
+  expect(text()).toContain("work waits until it passes");
+  expect(text()).not.toContain("can't read main");
+  answer = busy;
+  root.querySelector("textarea")!.value = "docs/a.md";
+  const submit = () =>
+    root
+      .querySelector("form")!
+      .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
+  submit();
+  await shows("can't read main");
+  answer = () => Response.json({ ...VIEW, preview: { checks: [{ id: "test", runs: true }] } });
+  submit();
+  await shows("testRuns");
+  expect(text()).toContain("For docs/a.md:");
+});

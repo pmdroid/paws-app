@@ -65,6 +65,7 @@ import {
   resolveCommit,
   spawnArgv,
 } from "./run/exec";
+import { viewChecks, type PolicyChecks, type PreviewChange } from "./checks-view";
 import { withRetryLock } from "./run/lock";
 import { RULECHECK_CHECK_ID, rulecheckTreeDigest } from "./run/rulecheck";
 import type { CloseoutProgress } from "./run/progress";
@@ -610,6 +611,15 @@ export async function policySummary(
         : [],
     ),
   };
+}
+
+export async function policyChecks(
+  repo: string,
+  commit: string,
+  change?: PreviewChange,
+): Promise<PolicyChecks> {
+  const loaded = await loadOrigin(repo, [], gitReader, commit);
+  return viewChecks({ repo, git: gitReader }, commit, loaded, change);
 }
 
 type OrderedCheck = { id: string; kind: "command" | "verify"; after?: string[] };
