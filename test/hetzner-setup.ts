@@ -6,8 +6,6 @@ import type { SetupVmPlugin, VmProviderPlugin } from "../src/plugins";
 import { hetznerVmSettings } from "../packages/plugin-hetzner/src/plugin";
 import { openHetznerSetup, type HetznerEndpoints } from "../packages/plugin-hetzner/src/setup";
 
-type Source = { PAWS_HETZNER_ISSUE_VM?: string };
-
 /* Why: The host that a running Paws gives the plugin, on a test database. */
 export function hetznerHost(
   store: Db,
@@ -16,7 +14,6 @@ export function hetznerHost(
   return createVmPluginHost({
     store,
     home: "/nonexistent",
-    source: {},
     publicUrl: "https://paws.example.com",
     serverCa: null,
     runnerRelease: createNewVmRunnerRelease({
@@ -43,15 +40,8 @@ export const insertHetznerPackageSteps = (q: Q) =>
     installedAt: 0,
   });
 
-export async function openHetznerUiSetup(
-  store: Db,
-  source: Source,
-  endpoints: HetznerEndpoints | string,
-) {
-  const opened = await openHetznerSetup(
-    hetznerHost(store, { source })("hetzner").setup!,
-    endpoints,
-  );
+export async function openHetznerUiSetup(store: Db, endpoints: HetznerEndpoints | string) {
+  const opened = await openHetznerSetup(hetznerHost(store)("hetzner").setup!, endpoints);
   return {
     ...opened,
     settingsCurrent: (q: Q) =>
@@ -67,7 +57,6 @@ export function withHetznerSetup(
     ...plugin,
     definition: { ...plugin.definition, name: "hetzner", settings: hetznerVmSettings },
     setup: {
-      firstKeyOnly: false,
       ready: true,
       size: null,
       current,

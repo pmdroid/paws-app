@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import { readSecretFile } from "../src/credentials";
 import { experimentalSettings, loadSettings, vmProviderTokenPath } from "../src/config";
 import { updateSettingSteps, localOwnerSteps, syncSteps } from "../src/db";
@@ -41,15 +40,6 @@ async function withPluginHome(
 
 const saveHetznerToken = (home: string) =>
   saveHomeSecret(vmProviderTokenPath(home, "hetzner"), "fixture-only-key", home);
-
-async function doctor(server: LocalServer, name: string) {
-  const response = await (await openLocalPaws(server)).request("/api/settings/doctor");
-  expect(response.status).toBe(200);
-  const body = (await response.json()) as {
-    checks: Array<{ name: string; ok: boolean; detail: string }>;
-  };
-  return body.checks.find((check) => check.name === name);
-}
 
 async function vmCatalogue(server: LocalServer) {
   const response = await (await openLocalPaws(server)).request("/api/settings/vm-providers");
@@ -117,90 +107,7 @@ test("an installed VM provider is offered without a switch", async () => {
 const installHetzner = (home: string) =>
   withHomeStore(home, (db) => installPackagedPlugin(db, "hetzner"));
 
-test("malformed Hetzner operator config stops only the Hetzner plugin", async () => {
-  await withPluginHome(async (env) => {
-    await installHetzner(env.PAWS_HOME);
-    const paws = await startPaws({ ...env, PAWS_HETZNER_ISSUE_VM: "not JSON" });
-    try {
-      const check = await doctor(paws.server, "plugin:vm-provider:hetzner");
-      expect(check).toMatchObject({ ok: false });
-      expect(check?.detail).toContain("failed to start");
-      expect(await vmCatalogue(paws.server)).toMatchObject({ plugins: [] });
-    } finally {
-      await paws.stop();
-    }
-  });
-});
-
-test.each([4, undefined])(
-  "Hetzner with firewall %s stays configured after a restart",
-  async (firewallId) => {
-    await withPluginHome(async (env) => {
-      await installHetzner(env.PAWS_HOME);
-      const serverCaFile = join(env.PAWS_HOME, "canary-ca.pem");
-      writeFileSync(
-        serverCaFile,
-        "-----BEGIN CERTIFICATE-----\nZml4dHVyZQ==\n-----END CERTIFICATE-----\n",
-      );
-      const PAWS_HETZNER_ISSUE_VM = JSON.stringify({
-        placement: true,
-        serverType: "cpx31",
-        image: "ubuntu-24.04",
-        location: "fsn1",
-        firewallId,
-        installationId: "isolated-paws",
-        size: { vcpus: 4, memoryGb: 8, diskGb: 80 },
-        runnerVersion: CURRENT_RUNNER_RELEASE,
-        runnerSha256: { amd64: "a".repeat(64) },
-        controlPlaneUrl: "https://paws.example.com",
-        serverCaFile,
-        quote: {
-          currency: "USD",
-          location: "fsn1",
-          serverType: "cpx31",
-          serverHourlyUsdMicros: 40_000,
-          primaryIpv4HourlyUsdMicros: 2_000,
-          hourlyCeilingUsdMicros: 50_000,
-          expiresAt: Date.now() + 300_000,
-        },
-      });
-      const source = { ...env, PAWS_HETZNER_ISSUE_VM };
-      const expectInstalledWithoutKey = async (server: LocalServer) => {
-        expect(await vmCatalogue(server)).toMatchObject({
-          plugins: [
-            {
-              id: "hetzner",
-              canPlace: false,
-              status: { set: false, off: true },
-            },
-          ],
-        });
-        // Why: The operator's profile holds the settings, so the page asks only for the first key.
-        expect(await pluginEntry(server, "hetzner")).toMatchObject({
-          canEdit: true,
-          schema: { properties: {} },
-          secrets: [{ id: "token" }],
-          workspace: {},
-        });
-      };
-      const paws = await startPaws(source);
-      try {
-        await expectInstalledWithoutKey(paws.server);
-      } finally {
-        await paws.stop();
-      }
-      const restarted = await startPaws(source);
-      try {
-        await expectInstalledWithoutKey(restarted.server);
-      } finally {
-        await restarted.stop();
-      }
-    });
-  },
-  20_000,
-);
-
-test("Hetzner settings saved in the dashboard load without operator configuration", async () => {
+test("Hetzner starts with the settings saved on its page", async () => {
   await withPluginHome(async (env) => {
     await installHetzner(env.PAWS_HOME);
     await withHomeStore(env.PAWS_HOME, (db) =>

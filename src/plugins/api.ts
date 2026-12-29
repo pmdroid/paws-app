@@ -296,8 +296,6 @@ export function isVmProviderError(value: unknown): value is VmProviderError {
 /* Security: Every name is kept under the plugin's own provider, so a plugin reaches no other setting or key. */
 export type VmPluginSetupHost = Readonly<{
   isPrivateAddress?: (host: string) => boolean;
-  // Why: The operator's PAWS_<PROVIDER>_ISSUE_VM, unread by Paws.
-  operatorProfile: string | undefined;
   publicUrl: string | null;
   serverCa: string | null;
   runner: Readonly<{
@@ -308,9 +306,11 @@ export type VmPluginSetupHost = Readonly<{
   // Why: For an error that the plugin survives. Paws writes it to its log.
   report(error: unknown): void;
   keyReadable(): boolean;
-  // Invariant: With `first`, refuses to replace a saved key.
-  saveKey(key: string, options?: Readonly<{ first?: boolean }>): Promise<void>;
-  hasOpenVms(): Promise<boolean>;
+  saveKey(key: string): Promise<void>;
+  // Why: What the cost record of each open VM names, so a VM can be deleted without the settings that made it.
+  openVms(): Promise<
+    readonly Readonly<{ installationId: string; serverType: string; location: string }>[]
+  >;
   read(name: string): Promise<string | null>;
   // Invariant: Saves only while the setting still holds `from`, where null means unset. The check for open VMs shares its transaction.
   replace(

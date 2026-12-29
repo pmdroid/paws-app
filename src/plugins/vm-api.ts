@@ -27,9 +27,7 @@ export interface VmSnapshots {
 
 /* Why: A plugin whose one form serves the whole installation. The plugin keeps and checks the settings, and Paws decides who may open the form. */
 export type VmPluginSetup = Readonly<{
-  // Why: The operator manages the settings, so the form only takes the first key.
-  firstKeyOnly: boolean;
-  // Invariant: False without usable settings. Paws then starts no driver, and an open bill stays open.
+  // Invariant: False without usable settings or an open VM that it can still delete. Paws then starts no driver, and an open bill stays open.
   ready: boolean;
   size: Readonly<{ vcpus: number; memoryGb: number; diskGb: number }> | null;
   // Invariant: Paws passes the text saved as "setup", under its lock, right before it opens a bill. False stops the create.

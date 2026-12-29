@@ -41,7 +41,8 @@ export function* openVmAllocationsSteps(q: Q, provider?: string, workspaceId?: s
       .select({
         provider: v.provider,
         vmId: v.id,
-        name: a.serverType,
+        serverType: a.serverType,
+        location: a.location,
         installation: a.installationId,
       })
       .from(a)
@@ -57,7 +58,9 @@ export function* openVmAllocationsSteps(q: Q, provider?: string, workspaceId?: s
   return rows.map((row) => ({
     ...row,
     // Invariant: Only a plugin's own ledger entry holds the server's name. The others hold its type, and the server is named after the VM.
-    name: row.installation.startsWith("plugin:") ? row.name : "paws-" + row.vmId.toLowerCase(),
+    name: row.installation.startsWith("plugin:")
+      ? row.serverType
+      : "paws-" + row.vmId.toLowerCase(),
   }));
 }
 

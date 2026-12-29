@@ -171,7 +171,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
   for (const { definition } of installations)
     if (isVmProvider(definition)) vms.set(pluginIdOf(definition), { definition });
   for (const plugin of plugins.vms ?? []) vms.set(pluginIdOf(plugin.definition), plugin);
-  const forms = new Map([...vms].map(([id, plugin]) => [id, vmPluginForm(store, home, plugin)]));
+  const forms = new Map([...vms].map(([id, plugin]) => [id, vmPluginForm(store, plugin)]));
   const definitions = new Map<string, PluginDefinition>([
     ...[...forms].map(([id, { definition }]) => [id, definition] as const),
     ...installations.flatMap(({ definition }) =>
@@ -372,7 +372,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
               restartRequired: spec?.restartRequired === true,
               repositoryKeys: spec?.repoOverrideKeys ?? [],
               ownSettings: list.ownSettings(id),
-              canEdit: admin && form?.canEdit() !== false && problems.get(id) !== UNREADABLE,
+              canEdit: admin && problems.get(id) !== UNREADABLE,
               problem: problems.get(id),
               secrets: form?.secrets.map(({ id: slot, label, help }) => ({
                 id: slot,
