@@ -70,14 +70,14 @@ export const connectionContracts = {
   }),
   revoke: route({
     method: "POST",
-    path: path + "/revoke",
+    path: "/api/mcp-connections/revoke",
     summary: "Revoke a connection",
     request: RevokeBody,
     responses: { 200: z.object({ revoked: z.literal(true) }), ...errors },
   }),
   repositories: route({
     method: "POST",
-    path: path + "/start-repositories",
+    path: "/api/mcp-connections/start-repositories",
     summary: "Approve starts in selected repositories",
     request: StartRepositoriesBody,
     responses: {
@@ -88,26 +88,26 @@ export const connectionContracts = {
   }),
   starts: route({
     method: "GET",
-    path: path + "/start-requests",
+    path: "/api/mcp-connections/start-requests",
     summary: "List pending starts",
     responses: { 200: z.object({ startRequests: z.array(starts) }), ...read },
   }),
   decideStart: route({
     method: "POST",
-    path: path + "/start-requests/decide",
+    path: "/api/mcp-connections/start-requests/decide",
     summary: "Approve or refuse a start",
     request: DecideStartBody,
     responses: { 200: resolution, ...decisions },
   }),
   files: route({
     method: "GET",
-    path: path + "/file-requests",
+    path: "/api/mcp-connections/file-requests",
     summary: "List pending file writes",
     responses: { 200: z.object({ fileRequests: z.array(file) }), ...read },
   }),
   decideFile: route({
     method: "POST",
-    path: path + "/file-requests/decide",
+    path: "/api/mcp-connections/file-requests/decide",
     summary: "Approve or refuse a file write",
     request: DecideFileBody,
     responses: { 200: fileStatus, ...decisions },

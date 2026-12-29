@@ -40,8 +40,16 @@ export const writeContracts = {
     summary: "List MCP work requests",
     responses: { 200: z.object({ requests: z.array(request) }), ...unavailable },
   }),
-  approve: route({ ...decision, path: requests + "/approve", summary: "Approve a work request" }),
-  refuse: route({ ...decision, path: requests + "/refuse", summary: "Refuse a work request" }),
+  approve: route({
+    ...decision,
+    path: "/api/mcp-requests/approve",
+    summary: "Approve a work request",
+  }),
+  refuse: route({
+    ...decision,
+    path: "/api/mcp-requests/refuse",
+    summary: "Refuse a work request",
+  }),
   list: route({
     method: "GET",
     path,
@@ -57,7 +65,7 @@ export const writeContracts = {
   }),
   remove: route({
     method: "POST",
-    path: path + "/remove",
+    path: "/api/mcp-pre-approvals/remove",
     summary: "Remove a pre-approval",
     request: PreApprovalBody,
     responses: { 200: z.object({ removed: z.literal(true) }), ...errors },
