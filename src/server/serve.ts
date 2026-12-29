@@ -299,7 +299,6 @@ export type ServerOptions = {
   linearWebhookReady?: () => Promise<boolean>;
   codeHost?: ServerCodeHost;
   linearPath?: { route(request: Request): Promise<Response> };
-  linearMissing?: boolean;
   eventWebhook?: (workspace: string, name: string, request: Request) => Promise<Response>;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: Pick<IssueSources, "list" | "callback" | "identity" | "identities">;
@@ -573,7 +572,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           mcpWrites: workControl(),
           ...(options.linkAsks ? { linkAsks: options.linkAsks } : {}),
           ...(options.linearPath ? { linearPath: options.linearPath } : {}),
-          linearMissing: options.linearMissing === true,
           ...(options.questionAnswers ? { questionAnswers: options.questionAnswers } : {}),
           ...(options.sessionMessages ? { sessionMessages: options.sessionMessages } : {}),
           ...(options.needsInput ? { needsInput: options.needsInput } : {}),
@@ -703,7 +701,6 @@ type Secrets = {
   mcpWrites?: McpWorkControl | null;
   linkAsks?: ServerOptions["linkAsks"];
   linearPath?: ServerOptions["linearPath"];
-  linearMissing: boolean;
   questionAnswers?: ServerOptions["questionAnswers"];
   sessionMessages?: ServerOptions["sessionMessages"];
   needsInput?: ServerOptions["needsInput"];

@@ -446,7 +446,7 @@ function waitStatus(queue: MergeQueueResponse, group: Group, entry: StatusMergeE
     case "closeout":
       return { glyph: "verifying", text: "Re-checking, keeps its place" };
     case "rate_limit":
-      return { glyph: "queued", text: "Waiting for GitHub's rate limit" };
+      return { glyph: "queued", text: "Waiting for the code host's rate limit" };
   }
 }
 

@@ -4,9 +4,7 @@ import { renderSetupChecklist } from "./setup-checklist";
 
 const setup: SetupResponse = {
   role: "member",
-  linear: true,
-  workspace: "Acme",
-  github: true,
+  codeHost: true,
   issueVms: true,
   issueVmAllowance: true,
   agent: false,

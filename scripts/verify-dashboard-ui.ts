@@ -708,7 +708,7 @@ async function verifyIssueCi() {
     const ci = page.getByRole("region", { name: "CI", exact: true });
     await expect(ci.getByText("test/export-worker.test.ts:124")).toBeVisible();
     await expect(ci.getByText("Running", { exact: true })).toBeVisible();
-    await expect(ci.getByRole("link", { name: "View on GitHub" }).first()).toHaveAttribute(
+    await expect(ci.getByRole("link", { name: /^View on / }).first()).toHaveAttribute(
       "href",
       ciRuns[0]!.url,
     );
@@ -1313,7 +1313,7 @@ async function verifyDashboard() {
         await expect(page.locator("[data-follow-up]")).toHaveText([
           /PAS-3\s*Fixture PAS-3\s*In merge queue/,
           "PAS-4",
-          /PAS-9.*In Linear, not handed to Paws/,
+          /PAS-9.*Not handed to Paws/,
         ]);
       const read = resources(seen).filter((resource) => PAGE_RESOURCE.test(resource));
       expect([name, read]).toEqual([name, expected]);
@@ -1833,7 +1833,7 @@ async function verifyDashboard() {
                 metric("host.operation", { operation: "closeout.report" }, () => 420),
                 metric("http.request", { route: "/api/issues", status_class: "2xx" }, () => 180),
                 metric("http.request", { route: "/api/overview", status_class: "2xx" }, () => 620),
-                metric("linear.call", { caller: "poll", status_class: "2xx" }, () => 340),
+                metric("tracker.call", { caller: "poll", status_class: "2xx" }, () => 340),
                 metric("code_host.call", { caller: "pulls", status_class: "5xx" }, () => 2_400),
                 metric("code_host.rate_remaining", {}, () => 4_100),
                 metric("job.depth", { queue: "merge" }, () => 3),

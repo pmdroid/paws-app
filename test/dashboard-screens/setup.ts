@@ -9,9 +9,7 @@ const overview = { ...emptyOverview(), generatedAt: SCREEN_NOW };
 
 const setup: SetupResponse = {
   role: "admin",
-  linear: true,
-  workspace: "Acme",
-  github: false,
+  codeHost: false,
   issueVms: false,
   issueVmAllowance: true,
   agent: false,
@@ -75,12 +73,12 @@ export default [
     ready: "[data-setup-checklist]",
   },
   {
-    name: "setup-overview-no-linear",
+    name: "setup-overview-connected",
     path: "/",
     api: {
       ...api,
       "/api/overview": overview,
-      "/api/setup": { ...setup, linear: false, github: true },
+      "/api/setup": { ...setup, codeHost: true },
     },
     ready: "[data-setup-checklist]",
   },
@@ -91,7 +89,7 @@ export default [
     api: {
       ...api,
       "/api/overview": overview,
-      "/api/setup": { ...setup, linear: false, local: true },
+      "/api/setup": { ...setup, local: true },
     },
     ready: "[data-setup-checklist]",
   },
@@ -104,8 +102,7 @@ export default [
       "/api/overview": overview,
       "/api/setup": {
         ...setup,
-        linear: false,
-        github: true,
+        codeHost: true,
         plugins: { codeHost: "missing", agent: "missing", place: "missing" },
       },
     },

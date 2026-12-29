@@ -10,8 +10,8 @@ export function workspaceReader(): string {
   return signedInReader;
 }
 
-export function setWorkspaceReader(value: string, withoutLinear = false): void {
-  standalone = withoutLinear;
+export function setWorkspaceReader(value: string, signedIn = false): void {
+  standalone = signedIn;
   signedInReader = value;
 }
 

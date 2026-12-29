@@ -381,7 +381,7 @@ describe("one page per issue", () => {
     expect(html).toContain(`data-retry="job:${job}"`);
     expect(html).not.toContain(`data-retry="job:${otherJob}"`);
     const text = visibleText(html);
-    expect(text).toContain("Linear question");
+    expect(text).toContain("Tracker message");
     expect(text).toContain("Last error: Linear is down");
     expect(text).toContain("Job run.resume");
     expect(text).not.toMatch(ULID);

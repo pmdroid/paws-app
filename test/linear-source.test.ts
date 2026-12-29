@@ -664,7 +664,7 @@ describe("Linear source Doctor rows", () => {
 
 describe("the Linear webhook's health", () => {
   const HOUR = 60 * 60_000;
-  const id = { id: "linear-webhook-delivery", label: "linear-webhook-delivery" };
+  const id = { id: "linear-webhook-delivery", label: "Webhook deliveries" };
 
   async function healthWith(
     config: JsonValue,

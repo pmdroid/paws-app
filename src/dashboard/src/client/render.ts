@@ -58,6 +58,7 @@ import {
 } from "./format";
 import { routeHref, type Route } from "./route";
 import { itemLabel, parseEngineUrl, plainTask } from "./format";
+import { codeHostLabel } from "./running-code-host";
 import { issueVmProperty } from "./issue-vms";
 import {
   issueVmPageSlots,
@@ -1088,7 +1089,7 @@ function issueProperties(
   layoutChecks?: string,
 ): string {
   const layout = layoutChecks !== undefined;
-  const github = item.pr && safeHref(item.pr.url);
+  const pull = item.pr && safeHref(item.pr.url);
   const external = (url: string, label: string) =>
     `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
   const relations: [string, string][] = [];
@@ -1098,8 +1099,8 @@ function issueProperties(
   const source = sourceHref(item);
   if (source && item.source && !layout)
     links.push([esc(item.source.label), external(source, item.id)]);
-  if (github && item.pr && !layout)
-    links.push(["GitHub", external(github, `PR #${item.pr.number}`)]);
+  if (pull && item.pr && !layout)
+    links.push([esc(codeHostLabel() ?? "Code host"), external(pull, `PR #${item.pr.number}`)]);
   const session = sessionLink(item);
   if (session) links.push(["Session", session]);
   return `<aside class="issue-rail bg-[var(--g1)] px-4 py-6 [&_.issue-facts-grid]:block [&_.issue-facts-grid>div]:grid [&_.issue-facts-grid>div]:grid-cols-[88px_minmax(0,1fr)] [&_.issue-facts-grid>div]:pb-2" aria-label="Issue properties"${layout ? ' data-issue-slot="rail"' : ""}>
@@ -1235,11 +1236,11 @@ function sessionLink({ session, source }: StatusItem): string {
 
 function issueActions(item: StatusItem, extras = ""): string {
   const source = sourceHref(item);
-  const github = item.pr ? safeHref(item.pr.url) : null;
-  if (!source && !github && !extras) return "";
+  const pull = item.pr ? safeHref(item.pr.url) : null;
+  if (!source && !pull && !extras) return "";
   const open = (href: string, label: string, key: string) =>
     `<a class="btn" data-issue-key="${key}" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)} ${EXTERNAL_LINK}</a>`;
-  return `<div class="issue-actions">${extras}${source && item.source ? open(source, `Open in ${item.source.label}`, "o") : ""}${github && item.pr ? open(github, `Open PR #${item.pr.number}`, "p") : ""}</div>`;
+  return `<div class="issue-actions">${extras}${source && item.source ? open(source, `Open in ${item.source.label}`, "o") : ""}${pull && item.pr ? open(pull, `Open PR #${item.pr.number}`, "p") : ""}</div>`;
 }
 
 function factList(facts: ReadonlyArray<readonly [string, string]>): string {

@@ -176,7 +176,7 @@ test("Connections says when there is nothing to connect yet", async () => {
   globalThis.fetch = (async (input: string) => {
     if (input !== "/api/auth/session") return Response.json({ sources: [] });
     const session = await localSessionResponse().json();
-    return Response.json({ ...session, codeHostMissing: true, linearMissing: true });
+    return Response.json({ ...session, codeHostMissing: true });
   }) as unknown as typeof fetch;
   expect(await initializeWorkspaceAccess(() => "connections")).toBe(true);
   const page = document.querySelector<HTMLElement>("#connections-settings")!;
@@ -202,7 +202,7 @@ test("Connections shows only the account at the code host without a tracker", as
 
 test("GitHub sign-in works without a Linear plugin and leaves its settings hidden", async () => {
   window.document.body.innerHTML = '<div id="page-content"></div>' + window.document.body.innerHTML;
-  answerSession(() => Response.json({ configured: true, linearMissing: true }, { status: 401 }));
+  answerSession(() => Response.json({ configured: true }, { status: 401 }));
   expect(await initializeWorkspaceAccess(() => "plugins")).toBe(false);
   expect(window.document.querySelector('a[href="/auth/github"]')?.textContent).toBe(
     "Sign in with GitHub",
@@ -212,7 +212,7 @@ test("GitHub sign-in works without a Linear plugin and leaves its settings hidde
   const asked: string[] = [];
   globalThis.fetch = (async (input: string) => {
     asked.push(input);
-    return Response.json({ ...session, linearMissing: true });
+    return Response.json({ ...session });
   }) as unknown as typeof fetch;
   expect(await initializeWorkspaceAccess(() => "plugins")).toBe(true);
   expect(window.document.body.textContent).not.toContain("New client secret");

@@ -1338,11 +1338,9 @@ export interface SetupResponse {
   plugins?: { codeHost: PluginSetupState; agent: PluginSetupState; place: PluginSetupState };
   workspacePays?: boolean;
   role: "admin" | "member";
-  linear: boolean;
   /* Invariant: Set only on a local Paws. */
   local?: boolean;
-  workspace?: string;
-  github: boolean;
+  codeHost: boolean;
   issueVms: boolean;
   issueVmAllowance: boolean;
   agent: boolean;
@@ -1365,10 +1363,8 @@ export function parseSetupResponse(input: unknown) {
       const body = object(input, path);
       return {
         role: oneOf(string(body, "role", path), ["admin", "member"], `${path}.role`),
-        linear: body["linear"] === undefined ? true : boolean(body, "linear", path),
         ...(body["local"] === undefined ? {} : { local: boolean(body, "local", path) }),
-        ...(body["workspace"] === undefined ? {} : { workspace: string(body, "workspace", path) }),
-        github: boolean(body, "github", path),
+        codeHost: boolean(body, "codeHost", path),
         ...(body.accountNeeds === undefined
           ? {}
           : {

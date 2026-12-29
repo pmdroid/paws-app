@@ -58,6 +58,23 @@ export function* filedIssueOriginsSteps(
   );
 }
 
+/* Why: Work that filed this issue in a tracker, whichever tracker that is. */
+export function* trackerIssueOriginsSteps(q: Q, externalId: string): Steps<ItemFiledIssue[]> {
+  const table = q.t.itemFiledIssue;
+  return yield* q.all(
+    q.orm
+      .select()
+      .from(table)
+      .where(
+        and(
+          notInArray(table.sourceKind, [ITEM_DEPENDENCY, ...MANAGED_KINDS]),
+          eq(table.sourceRef, externalId),
+        ),
+      )
+      .orderBy(asc(table.filedAt), asc(table.itemId)),
+  );
+}
+
 export function* managedRelationsSteps(q: Q, itemId: string) {
   const table = q.t.itemFiledIssue;
   const rows = yield* q.all(

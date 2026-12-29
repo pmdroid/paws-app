@@ -3,6 +3,7 @@ import {
   getWorkItemSteps,
   ITEM_DEPENDENCY,
   itemFiledIssuesSteps,
+  trackerIssueOriginsSteps,
   workStartSteps,
   listWorkItemFactsSteps,
   listWorkItemsByStatesSteps,
@@ -13,7 +14,6 @@ import {
   itemVisibleWith,
   type WorkStartRecord,
 } from "../../../db";
-import { LINEAR_PROVIDER } from "../../../core";
 import { dashboardIssuePath } from "../../../dashboard-links";
 import type { StatusFiledFrom, StatusFollowUp } from "../contract";
 import { pullFactsFor, type PullFacts } from "./pull-facts";
@@ -57,9 +57,7 @@ export async function followUpsFor(
   const linked = (row: (typeof rows)[number]) =>
     row.sourceKind === ITEM_DEPENDENCY
       ? native.get(row.sourceRef)?.item
-      : row.sourceKind === LINEAR_PROVIDER
-        ? byIssue.get(row.sourceRef)
-        : undefined;
+      : byIssue.get(row.sourceRef);
   const shown = rows.flatMap((row) => {
     const item = linked(row);
     return item !== undefined && visible(item) ? [item] : [];
@@ -94,8 +92,7 @@ export async function followUpsFor(
   }
   const originIssue = records[0]!.linearIssueId;
   const origins = await store.run(function* (q) {
-    const found =
-      originIssue === null ? [] : yield* filedIssueOriginsSteps(q, LINEAR_PROVIDER, originIssue);
+    const found = originIssue === null ? [] : yield* trackerIssueOriginsSteps(q, originIssue);
     for (const record of records)
       found.push(...(yield* filedIssueOriginsSteps(q, ITEM_DEPENDENCY, record.id)));
     return found;

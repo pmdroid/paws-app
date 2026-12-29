@@ -303,6 +303,16 @@ function tokenOf(text: string | null): StoredToken | null {
   }
 }
 
+const LABELS = {
+  linear: "Linear",
+  "linear-client": "OAuth client",
+  "linear-scopes": "Granted scopes",
+  "linear-workspace": "Linear workspace",
+  "linear-team": "Linear team",
+  "linear-webhook": "Webhook signing secret",
+  "linear-webhook-delivery": "Webhook deliveries",
+};
+
 /* Why: Paws asks for these scopes when it connects. A token without one of them fails later, on
  * the first issue that needs it, so the check names the missing scope now.
  */
@@ -312,7 +322,7 @@ function scopeRow(token: Pick<StoredLinearToken, "scope"> | null): IssueProvider
   if (token.scope === null)
     return {
       id: "linear-scopes",
-      label: "linear-scopes",
+      label: LABELS["linear-scopes"],
       ok: true,
       level: "note",
       detail: "Linear didn't say which scopes it granted",
@@ -320,10 +330,10 @@ function scopeRow(token: Pick<StoredLinearToken, "scope"> | null): IssueProvider
   const granted = new Set(token.scope.split(/[\s,]+/).filter(Boolean));
   const missing = wanted.filter((scope) => !granted.has(scope));
   return missing.length === 0
-    ? { id: "linear-scopes", label: "linear-scopes", ok: true, detail: wanted.join(", ") }
+    ? { id: "linear-scopes", label: LABELS["linear-scopes"], ok: true, detail: wanted.join(", ") }
     : {
         id: "linear-scopes",
-        label: "linear-scopes",
+        label: LABELS["linear-scopes"],
         ok: false,
         detail: `the token lacks ${missing.join(", ")}`,
         fix: FIX.scopes,
@@ -611,8 +621,15 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
     client: LinearClient,
   ): Promise<IssueProviderHealthRow[]> {
     const settings = settingsOf(context);
-    const row = (id: string, ok: boolean, detail: string, fix?: string): IssueProviderHealthRow =>
-      ok || fix === undefined ? { id, label: id, ok, detail } : { id, label: id, ok, detail, fix };
+    const row = (
+      id: keyof typeof LABELS,
+      ok: boolean,
+      detail: string,
+      fix?: string,
+    ): IssueProviderHealthRow =>
+      ok || fix === undefined
+        ? { id, label: LABELS[id], ok, detail }
+        : { id, label: LABELS[id], ok, detail, fix };
     const rows: IssueProviderHealthRow[] = [
       settings.client === "unset"
         ? row("linear-client", false, "no Linear OAuth client", FIX.client)
@@ -689,7 +706,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
     const [session, missed] = [await state.get(WEBHOOK_SESSION), await state.get(WEBHOOK_MISSED)];
     const { lastAt = null, openWork = false } =
       (await context.host?.webhookDeliveries?.(install.instance)) ?? {};
-    const row = { id: "linear-webhook-delivery", label: "linear-webhook-delivery" };
+    const row = { id: "linear-webhook-delivery", label: LABELS["linear-webhook-delivery"] };
     const warning = {
       ...row,
       fix: FIX.delivery,

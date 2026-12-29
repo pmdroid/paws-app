@@ -49,11 +49,11 @@ export function renderSetupScreen(
     );
     const list = content.querySelector<HTMLElement>("[data-setup-steps]")!;
     renderMarkup(list, setupSteps(host, false));
-    const github = content.querySelector<HTMLElement>("[data-setup-github]")!;
-    github.addEventListener("paws:code-host-signed-in", () =>
+    const connect = content.querySelector<HTMLElement>("[data-setup-github]")!;
+    connect.addEventListener("paws:code-host-signed-in", () =>
       renderMarkup(list, setupSteps(host, true)),
     );
-    initializeWorkspaceGitHub(github, options.csrfToken, host);
+    initializeWorkspaceGitHub(connect, options.csrfToken, host);
     document.addEventListener("paws:repositories-changed", () => location.reload(), {
       once: true,
     });

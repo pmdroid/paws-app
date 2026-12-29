@@ -405,7 +405,7 @@ describe("status views", () => {
     expect(overviewIds(html)).toEqual(["ENG-103"]);
     snapshot.questions = [];
     const empty = render(model({ snapshot })).content;
-    expect(empty).toContain("Delegate an issue to Paws in your tracker.");
+    expect(empty).toContain("Use New work to start a task or save it for later.");
     expect(empty).not.toContain("ds-group");
   });
 
@@ -415,10 +415,10 @@ describe("status views", () => {
     snapshot.items = [];
     snapshot.questions = [];
     const first = model({ snapshot });
-    const setup = { role: "admin", linear: true, issueVms: false } as const;
+    const setup = { role: "admin", issueVms: false } as const;
     first.setup = {
       ...setup,
-      github: true,
+      codeHost: true,
       issueVmAllowance: true,
       agent: false,
       delegated: false,
@@ -433,9 +433,7 @@ describe("status views", () => {
       agents: { implementer: { agent: "claude" }, reviewer: { agent: "codex" } },
     });
     expect(html).toContain('href="/workspace/virtual-machines"');
-    const standalone = render({ ...first, setup: { ...first.setup, linear: false } }).content;
-    expect(standalone).toContain("Use New work to start a task or save it for later.");
-    expect(standalone).not.toContain("Delegate an issue to Paws in your tracker.");
+    expect(html).toContain("Use New work to start a task or save it for later.");
     const done = model({ snapshot });
     done.setup = { ...first.setup, issueVms: true, agent: true, delegated: true };
     expect(render(done).content).not.toContain("data-setup-checklist");
@@ -1009,7 +1007,9 @@ describe("status views", () => {
     const view = render(model({ snapshot, engineUrl: "http://127.0.0.1:8787" }));
     expect(view.top).not.toContain("Live");
     expect(view.top).not.toContain("Demo data");
-    expect(view.content).toContain("No issues yet. Delegate an issue to Paws in your tracker.");
+    expect(view.content).toContain(
+      "No issues yet. Use New work to start a task or save it for later.",
+    );
     expect(view.content).not.toContain("Audit log export");
   });
 

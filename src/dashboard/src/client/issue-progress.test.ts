@@ -284,9 +284,7 @@ test("a passed Closeout shows the verified revision and the automatic next step"
   const [verified] = mergeProgress(input({}, { entry: entry({ waitingFor: "ci" }) }));
   expect(verified).toMatchObject({ kind: "verified", state: "current" });
   expect(verified!.title).toBe("Closeout verified aaaaaaa");
-  expect(verified!.detail).toBe(
-    "On base ccccccc. Paws waits for GitHub CI, then merges automatically.",
-  );
+  expect(verified!.detail).toBe("On base ccccccc. Paws waits for CI, then merges automatically.");
   const html = rail(mergeProgress(input({})));
   expect(html).not.toContain("<button");
   expect(html).not.toMatch(/Request changes/);

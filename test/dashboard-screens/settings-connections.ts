@@ -116,7 +116,7 @@ export default [
     path: "/settings/connections",
     api: {
       ...local,
-      "/api/auth/session": { ...localSession, linearMissing: true, codeHostMissing: true },
+      "/api/auth/session": { ...localSession, codeHostMissing: true },
       "/api/settings/issue-sources/identities": { sources: [] },
       "/api/settings/plugins": { admin: true, entries: [] },
     },

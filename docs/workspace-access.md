@@ -4,6 +4,20 @@ People sign in to Paws with GitHub. The first person to use the setup link becom
 
 To use Paws on your own without a GitHub account, [open Paws on your own computer](#open-paws-on-your-own-computer).
 
+## Settings of a person and of the workspace
+
+**Settings** has what you set only for yourself: **Account**, **Agent accounts** and **Connections**. **Workspace** has what counts for everyone. Members can read it, and admins can change it:
+
+| Group    | Pages                                                                             |
+| -------- | --------------------------------------------------------------------------------- |
+| People   | Members, Agent accounts, Audit history                                            |
+| Plugins  | Plugins, with [a page for each plugin](plugins.md#find-a-plugin-and-its-settings) |
+| Work     | Agent instructions, Merging, Queue and limits, Item limits, Background helpers    |
+| Machines | Virtual machines                                                                  |
+| System   | Health, Storage, Alerts, Webhooks, Experimental                                   |
+
+**Overview** opens first and links to all of them.
+
 ## Set up GitHub sign-in
 
 [Create a GitHub App](github-app.md#create-the-app). Register `https://YOUR-PAWS-HOST/auth/github/callback` for sign-in. This works before you install the GitHub plugin for repository access.

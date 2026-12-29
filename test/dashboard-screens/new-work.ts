@@ -143,9 +143,8 @@ export default [
       ...api,
       "/api/setup": {
         role: "admin",
-        linear: false,
         local: true,
-        github: false,
+        codeHost: false,
         issueVms: false,
         issueVmAllowance: true,
         agent: false,
@@ -175,9 +174,8 @@ export default [
       ...api,
       "/api/setup": {
         role: "admin",
-        linear: false,
         local: true,
-        github: false,
+        codeHost: false,
         issueVms: false,
         issueVmAllowance: true,
         agent: false,
@@ -211,9 +209,8 @@ export default [
       ...api,
       "/api/setup": {
         role: "admin",
-        linear: false,
         local: true,
-        github: false,
+        codeHost: false,
         issueVms: false,
         issueVmAllowance: true,
         agent: false,

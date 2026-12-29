@@ -9,7 +9,6 @@ import { esc } from "./format";
 import { routeHref } from "./route";
 import { codeHostMissingRow } from "./plugin-requests";
 import { codeHostLabel } from "./running-code-host";
-import { hasLinearPlugin } from "./settings-pages";
 import {
   paintSettingsActions,
   settingsStatus,
@@ -82,7 +81,7 @@ const NAMES = [
   "process.heap_used_bytes",
   "host.operation",
   "http.request",
-  "linear.call",
+  "tracker.call",
   "code_host.call",
   "code_host.rate_remaining",
   "code_host.rate_limit",
@@ -638,7 +637,7 @@ function hostRows(data: Data, stepMs: number, missing: string[]): string {
 function callRows(data: Data, stepMs: number, missing: string[]): string {
   const http = named(data, "http.request");
   const api = combine(http.filter((entry) => entry.labels.route?.startsWith("/api/")));
-  const linear = named(data, "linear.call");
+  const trackers = named(data, "tracker.call");
   const host = codeHostLabel();
   const hostName = host ?? "Code host";
   const hostCalls = named(data, "code_host.call");
@@ -651,7 +650,6 @@ function callRows(data: Data, stepMs: number, missing: string[]): string {
   const peak = Math.max(0, ...callers.flatMap((entry) => entry.points.map((point) => point.v)));
   const per = stepMs === 60_000 ? "minute" : "hour";
   if (api.p95 === null) missing.push("dashboard API");
-  if (!linear.length && hasLinearPlugin()) missing.push("Linear calls");
   if (!hostCalls.length && host !== null) missing.push(`${host} calls`);
   if (!http.length) missing.push("dashboard routes");
   return [
@@ -667,10 +665,10 @@ function callRows(data: Data, stepMs: number, missing: string[]): string {
           callTable("Dashboard routes", "Route", http, "route"),
         )
       : "",
-    linear.length
+    trackers.length
       ? settingsRow(
-          { label: "Linear calls" },
-          callTable("Linear calls", "Caller", linear, "caller"),
+          { label: "Tracker calls" },
+          callTable("Tracker calls", "Caller", trackers, "caller"),
         )
       : "",
     hostCalls.length

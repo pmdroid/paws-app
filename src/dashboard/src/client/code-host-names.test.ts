@@ -59,14 +59,16 @@ const health = (metrics: ReturnType<typeof series>[]) =>
 
 const setup: SetupResponse = {
   role: "admin",
-  linear: true,
-  workspace: "Acme",
-  github: false,
+  codeHost: false,
   issueVms: false,
   issueVmAllowance: true,
   agent: false,
   delegated: false,
 };
+
+/* Why: People sign in to Paws with GitHub, whatever hosts the code. */
+const checklist = (facts: SetupResponse) =>
+  renderSetupChecklist(facts).replace("Sign in with GitHub", "Sign in");
 
 test("Merging, Health's calls and the checklist name the connected code host", () => {
   setRunningCodeHost(EXAMPLE, false);
@@ -89,17 +91,11 @@ test("Merging, Health's calls and the checklist name the connected code host", (
     expect(health(calls)).toContain(text);
   expect(health([])).toContain("Shown once Paws has called Example Host in this range.");
 
-  for (const linear of [true, false]) {
-    const steps = renderSetupChecklist({ ...setup, linear });
-    expect(steps).toContain(
-      linear ? "Connect Example Host" : "Connect Example Host and choose repositories",
-    );
-    expect(steps).toContain("Connect Example Host</a>");
-    expect(steps).toContain(PAGE);
-  }
-  expect(merging() + health(calls) + health([]) + renderSetupChecklist(setup)).not.toContain(
-    "GitHub",
-  );
+  const steps = checklist(setup);
+  expect(steps).toContain("Connect Example Host and choose repositories");
+  expect(steps).toContain("Connect Example Host</a>");
+  expect(steps).toContain(PAGE);
+  expect(merging() + health(calls) + health([]) + steps).not.toContain("GitHub");
 });
 
 test("without a code host Merging and Health say so, lead to Plugins and never say GitHub", () => {
@@ -108,7 +104,7 @@ test("without a code host Merging and Health say so, lead to Plugins and never s
     expect(html).toContain(PLUGINS);
     expect(html).not.toContain("GitHub");
   }
-  const missing = renderSetupChecklist({
+  const missing = checklist({
     ...setup,
     plugins: { codeHost: "missing", agent: "ready", place: "ready" },
   });

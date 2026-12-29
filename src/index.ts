@@ -744,9 +744,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     throw error;
   });
   const { knownVm } = await import("./plugins");
-  const hasLinear = [...startedPlugins.issueSources, ...(options?.issueSources ?? [])].some(
-    ({ definition }) => definition.name === "linear",
-  );
   /* Invariant: Null when Paws has no code host. Everything that needs one says so. */
   const codeHostEngine =
     options?.gitHub ?? (startedPlugins.codeHost ? codeHostEngineOf(startedPlugins.codeHost) : null);
@@ -1169,7 +1166,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         console.log('Paws is ready for its first admin. Run "paws setup-link" for the setup link.');
       }
       workspace = startWorkspaceAccess({
-        linearMissing: !hasLinear,
         codeHostMissing: codeHost === null,
         codeHost: codeHostGuide(codeHost),
         pullRequestsAsMember,
@@ -1211,7 +1207,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }
   } else if (local) {
     workspace = startLocalWorkspaceAccess({
-      linearMissing: !hasLinear,
       codeHostMissing: codeHost === null,
       codeHost: codeHostGuide(codeHost),
       pullRequestsAsMember,
@@ -2025,7 +2020,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           );
           checkedAt.set("issue-provider", at);
           sourceChecks = value.map((row) => ({
-            name: row.label,
+            name: row.id,
+            label: row.label,
             owner: `issue-provider:${row.source}`,
             ok: row.ok,
             detail: row.detail ?? (row.ok ? "ok" : "needs attention"),
@@ -2165,7 +2161,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       probeCollection: (request, context) =>
         handleProbeCollectionRequest(request, { ...context, collection: probeCollection }),
       server: options?.server,
-      linearMissing: !hasLinear,
       riskApproval: async (itemId) => orchestrator?.riskDisplay(itemId) ?? null,
       riskSettingsChanged: () => orchestrator?.refreshRiskDisplaySettings(),
       hostname: env.host,

@@ -163,6 +163,8 @@ Start Paws with [`PAWS_PLUGINS=off`](configuration.md#environment-variables). No
 
 ### Write the settings
 
+Your plugin declares everything a person sees of it: its label, settings, choices, secrets, buttons, presets, links and help texts. Paws only draws them, keeps the values and checks who may change them. Paws itself holds no setting, text or special case for a single plugin, so nothing in `src/dashboard` or `src/settings` may name one. `bun run plugin-names` checks that. `ALLOWED` in `scripts/check-plugin-names.ts` lists the few exceptions, such as signing in with GitHub, each with its reason.
+
 Add `@pmdroid/paws-plugin` and `zod` to your package and describe the settings with Zod. Paws draws the page and checks what an admin saves from that description:
 
 ```ts

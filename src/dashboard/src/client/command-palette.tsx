@@ -41,7 +41,6 @@ import { parseRoute, routePath, type Route } from "./route";
 import {
   userSettingsPages,
   workspacePages,
-  hasLinearPlugin,
   pageSections,
   settingsAreEditable,
   settingsPageRoute,
@@ -103,11 +102,7 @@ function settingsItems(needle: string): PaletteItem[] {
   return settingsPages().flatMap((page) => {
     const route = settingsPageRoute(page.id);
     const title = `${PAGES[route.view].title} · ${page.name}`;
-    const section = has(title)
-      ? undefined
-      : pageSections(page).find(
-          (name) => has(name) && (hasLinearPlugin() || !name.startsWith("Linear")),
-        );
+    const section = has(title) ? undefined : pageSections(page).find(has);
     if (!has(title) && !has(page.description) && section === undefined) return [];
     return [
       {

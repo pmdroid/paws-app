@@ -31,7 +31,6 @@ const NAMES: Record<string, string> = {
 const WORDS: Record<string, string> = {
   acp: "ACP",
   app: "App",
-  linear: "Linear",
   url: "URL",
 };
 

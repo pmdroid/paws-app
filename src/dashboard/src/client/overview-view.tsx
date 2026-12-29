@@ -186,12 +186,7 @@ export function viewOverview(
         }
       />
       {warnings && <div className="overview-warnings">{markup(warnings)}</div>}
-      <OverviewWork
-        overview={overview}
-        selection={selection}
-        tools={tools}
-        linear={setup?.linear}
-      />
+      <OverviewWork overview={overview} selection={selection} tools={tools} />
       {markup(mergedTimesSection(overview.mergedTimes ?? undefined))}
     </div>
   );
@@ -201,12 +196,10 @@ function OverviewWork({
   overview,
   selection,
   tools,
-  linear,
 }: {
   overview: OverviewResponse;
   selection?: string;
   tools?: OverviewTools;
-  linear?: boolean;
 }) {
   const [pending, setPending] = useState("");
   const [notice, notify] = useState("");
@@ -375,11 +368,7 @@ function OverviewWork({
       <div className="overview-layout">
         <div className="overview-work">
           {empty ? (
-            <div className="empty">
-              {linear === false
-                ? "No issues yet. Use New work to start a task or save it for later."
-                : EMPTY_ISSUES}
-            </div>
+            <div className="empty">{EMPTY_ISSUES}</div>
           ) : !visible.length ? (
             <div className="empty">
               No matching work.
@@ -563,4 +552,4 @@ function overviewRow(
   );
 }
 
-export const EMPTY_ISSUES = "No issues yet. Delegate an issue to Paws in your tracker.";
+export const EMPTY_ISSUES = "No issues yet. Use New work to start a task or save it for later.";

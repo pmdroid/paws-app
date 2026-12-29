@@ -26,7 +26,7 @@ export const USER_SETTINGS_PAGES = [
     name: "Connections",
     description: "Your own accounts in other services, and the clients you let into Paws.",
 
-    sections: ["Linear updates", "Code host", "MCP connections"],
+    sections: ["Code host", "MCP connections"],
   },
 ] as const;
 
@@ -214,9 +214,6 @@ const ADMIN_SECTIONS: readonly string[] = ["Test a VM"];
 
 let settingsAdmin = false;
 export const userSettingsPages = () => USER_SETTINGS_PAGES;
-let linearRuns = true;
-/* Why: A Paws without the plugin shows none of its settings. */
-export const hasLinearPlugin = () => linearRuns;
 export const workspacePages = () =>
   ["overview" as const, ...workspaceGroups.flatMap(([, ids]) => ids)].map((id) =>
     WORKSPACE_PAGES.find((page) => page.id === id)!,
@@ -254,9 +251,8 @@ export function settingsAreEditable(): boolean {
   return settingsAdmin;
 }
 
-export function setSettingsAdmin(admin: boolean, linear = true): void {
-  if (settingsAdmin === admin && linearRuns === linear) return;
-  linearRuns = linear;
+export function setSettingsAdmin(admin: boolean): void {
+  if (settingsAdmin === admin) return;
   settingsAdmin = admin;
   pagesChanged();
 }

@@ -129,6 +129,7 @@ import {
   hostAddress,
   hostDiskFullReason,
   isTerminalWorkItemState,
+  JOB_KIND,
   readHostAddress,
   riskCarryOverReason,
   repositoryIdOf,
@@ -220,7 +221,7 @@ export const WORK_ITEM_STATES = [
   "cancelled",
 ] as const;
 
-const MERGE_QUEUE = "github.merge";
+const MERGE_QUEUE = JOB_KIND.merge;
 const RESUME_QUEUE = "run.resume";
 const REVERIFY_QUEUE = "run.reverify";
 const SLOT_WAIT_DETAIL = "Waiting for a runner slot (next in line).";

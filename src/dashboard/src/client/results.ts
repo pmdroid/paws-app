@@ -9,11 +9,12 @@ import type {
   StepState,
 } from "../contract";
 import { clock24, esc, itemLabel, mergeQueueLine, safeHref, statePill } from "./format";
+import { codeHostLabel } from "./running-code-host";
 import { ciWaitLine } from "./closeout-activity";
 import { detailGlyph, detailLine } from "./issue-detail";
 import { routeHref } from "./route";
 
-const NOT_HANDED = "In Linear, not handed to Paws";
+const NOT_HANDED = "Not handed to Paws";
 
 export function resultsSection(
   snapshot: IssueDetailResponse,
@@ -150,7 +151,7 @@ function mergeQueueNotice(item: StatusItem): string {
 function githubQueueNotice(item: StatusItem): string {
   if (item.state !== "merge_queue" || !item.githubQueue) return "";
   const queue = item.githubQueue;
-  return `<section class="closeout-result queue-notice" aria-labelledby="github-queue-${esc(item.id)}"><span class="result-icon" aria-hidden="true">${queue.position ?? "–"}</span><div><h3 id="github-queue-${esc(item.id)}">${esc(queue.line)}</h3><p>GitHub updates, batches and tests this pull request with the others in its merge queue. Paws does not rebase it or run Closeout again.</p></div></section>`;
+  return `<section class="closeout-result queue-notice" aria-labelledby="github-queue-${esc(item.id)}"><span class="result-icon" aria-hidden="true">${queue.position ?? "–"}</span><div><h3 id="github-queue-${esc(item.id)}">${esc(queue.line)}</h3><p>${esc(codeHostLabel() ?? "The code host")} updates, batches and tests this pull request with the others in its merge queue. Paws does not rebase it or run Closeout again.</p></div></section>`;
 }
 
 function followUpsCard(followUps: readonly StatusFollowUp[]): string {
@@ -169,11 +170,11 @@ function followUpChoice(proposed: { itemId: string; version: number }): string {
 function followUpRow(entry: StatusFollowUp): string {
   const id = `<span class="lin-id">${esc(entry.identifier)}</span>`;
   if (entry.title === undefined) return `<li class="min-w-0" data-follow-up>${id}</li>`;
-  const linear = entry.url ? safeHref(entry.url) : null;
+  const outside = entry.url ? safeHref(entry.url) : null;
   const href = entry.path
     ? routeHref({ view: "issues", id: entry.identifier })
-    : linear
-      ? esc(linear)
+    : outside
+      ? esc(outside)
       : null;
   const external = entry.path ? "" : ' target="_blank" rel="noopener noreferrer"';
   const label = `${id} ${esc(entry.title)}`;

@@ -32,7 +32,7 @@ const SWITCHES: readonly Switch[] = [
     id: "experimental-pull-request-artifacts",
     key: "pullRequestArtifacts",
     label: "Pull request artifacts",
-    hint: "Puts the Closeout report, checks and evidence on the pull request's Artifacts tab. The description keeps a one-line result with a link. GitHub's artifacts are in public preview.",
+    hint: "Puts the Closeout report, checks and evidence on the pull request's Artifacts tab. The description keeps a one-line result with a link. Artifacts are still in public preview at the code host.",
     choice: "Publish the Closeout report as an artifact",
   },
 ];

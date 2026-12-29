@@ -10,8 +10,7 @@ const ago = (ms: number) => new Date(Date.parse(SCREEN_NOW) - ms).toISOString();
 
 const setup: SetupResponse = {
   role: "admin",
-  linear: true,
-  github: true,
+  codeHost: true,
   issueVms: true,
   issueVmAllowance: true,
   agent: true,
@@ -301,7 +300,7 @@ export default [
     path: "/",
     api: {
       ...statusApi(busy),
-      "/api/setup": { ...setup, linear: false },
+      "/api/setup": setup,
       "/api/overview": standalone,
       "/api/auth/session": standaloneSession,
       "/api/needs-input": {

@@ -16,7 +16,7 @@ type Step = {
 
 const AGENT_STEP: Step = {
   title: "Add your agent account",
-  hint: "A login for your agent, or a provider key. Your issues run on it.",
+  hint: "A login for your agent, or a provider key. Your work runs on it.",
   done: (setup) => setup.agent,
   result: () => "Added",
   action: {
@@ -25,21 +25,14 @@ const AGENT_STEP: Step = {
   },
 };
 
-const STANDALONE_AGENT_STEP: Step = {
-  ...AGENT_STEP,
-  hint: "A login for your agent, or a provider key. Your work runs on it.",
-};
-
 /* Why: The step reads as the running code host calls its app, and leads to its page. */
-function codeHostStep(standalone: boolean): Step {
+function codeHostStep(): Step {
   const guide = runningCodeHost()?.guide;
   const connect = `Connect ${guide?.app ? `the ${guide.app}` : (guide?.label ?? "the code host")}`;
   return {
-    title: standalone ? `${connect} and choose repositories` : connect,
-    hint: standalone
-      ? "Every member works on every repository you choose."
-      : "Needed to read repositories and open pull requests.",
-    done: (setup) => setup.github,
+    title: `${connect} and choose repositories`,
+    hint: "Every member works on every repository you choose.",
+    done: (setup) => setup.codeHost,
     result: () => "Connected",
     action: guide
       ? { label: `Connect ${guide.label}`, href: pluginHref(guide.id) }
@@ -130,25 +123,7 @@ const FIRST_WORK_DONE = {
   result: () => "Started",
 };
 
-const trackerSteps = (codeHost: Step): readonly Step[] => [
-  {
-    title: "Connect Linear",
-    hint: "",
-    done: () => true,
-    result: (setup) => (setup.workspace ? `Connected as ${setup.workspace}` : "Connected"),
-  },
-  codeHost,
-  ISSUE_VM_STEP,
-  AGENT_STEP,
-  {
-    ...FIRST_WORK_DONE,
-    title: "Delegate your first issue in Linear",
-    hint: "Assign an issue to Paws. Its repository needs a .agents/paws.yaml that names the agents. The issue appears on this page within seconds.",
-    example: agentsExample,
-  },
-];
-
-const standaloneSteps = (codeHost: Step): readonly Step[] => [
+const signedInSteps = (codeHost: Step): readonly Step[] => [
   {
     title: "Sign in with GitHub",
     hint: "",
@@ -163,7 +138,7 @@ const standaloneSteps = (codeHost: Step): readonly Step[] => [
         ? "Runs each piece of work on your Linux machine or a cloud provider."
         : NO_ALLOWANCE,
   },
-  STANDALONE_AGENT_STEP,
+  AGENT_STEP,
   {
     ...FIRST_WORK_DONE,
     title: "Start your first work",
@@ -175,7 +150,7 @@ const standaloneSteps = (codeHost: Step): readonly Step[] => [
 
 const LOCAL_STEPS: readonly Step[] = [
   ISSUE_VM_STEP,
-  STANDALONE_AGENT_STEP,
+  AGENT_STEP,
   {
     ...FIRST_WORK_DONE,
     title: "Start your first work",
@@ -201,11 +176,9 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
   if (!setup) return "";
   const admin = setup.role === "admin";
   const { codeHost = "ready", agent: agentPlugin = "ready", place = "ready" } = setup.plugins ?? {};
-  const tracker = setup.linear;
-  const hostStep = codeHost === "ready" ? codeHostStep(!tracker) : codeHostPluginStep(codeHost);
-  const [all, own] = tracker
-    ? [trackerSteps(hostStep), AGENT_STEP]
-    : [setup.local ? LOCAL_STEPS : standaloneSteps(hostStep), STANDALONE_AGENT_STEP];
+  const hostStep = codeHost === "ready" ? codeHostStep() : codeHostPluginStep(codeHost);
+  const all = setup.local ? LOCAL_STEPS : signedInSteps(hostStep);
+  const own = AGENT_STEP;
   const needs = setup.accountNeeds?.map(({ agent, type, state }): Step => {
     const refusedKey = type === "api_key" && state === "expired";
     const label = refusedKey ? "Save a new key" : "Sign in again";
@@ -237,13 +210,7 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
   if (next === -1) return "";
   const last = admin ? steps.length - 1 : steps.length;
   const left = done.slice(0, last).filter((finished) => !finished).length;
-  const goal = admin
-    ? setup.linear
-      ? "take work from Linear"
-      : "start work"
-    : setup.linear
-      ? "run your issues"
-      : "run your work";
+  const goal = admin ? "start work" : "run your work";
   const lede = left
     ? `${COUNTS[left] ?? left + " things are"} left before Paws can ${goal}.`
     : `Paws is ready to ${goal}.`;

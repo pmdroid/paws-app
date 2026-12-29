@@ -14,7 +14,6 @@ import { renderSetupScreen } from "./setup-screen";
 import { errorBanner } from "./page-states";
 
 type BrowserSession = {
-  linearMissing?: boolean;
   codeHostMissing?: boolean;
   userId?: string;
   role: string;
@@ -139,8 +138,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   signedInWorkspace =
     session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ?? null;
   setRunningCodeHost(session.codeHost, session.mode === "local");
-  const linearRuns = session.linearMissing !== true;
-  setSettingsAdmin(session.role === "admin", linearRuns);
+  setSettingsAdmin(session.role === "admin");
   const named = signedInWorkspace ?? "Workspace";
   const csrf = document.querySelector('meta[name="paws-csrf"]');
   csrf?.setAttribute("content", session.csrfToken);
