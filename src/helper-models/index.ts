@@ -1,11 +1,12 @@
-import { createAnthropic } from "@ai-sdk/anthropic";
-import { createOpenAI } from "@ai-sdk/openai";
 import { generateText, Output, APICallError, NoObjectGeneratedError, type LanguageModel } from "ai";
 import { z } from "zod";
-import { INFERENCE_PROTOCOLS, ulid, type InferenceProtocol } from "../core";
+import { ulid } from "../core";
 import { savedProviderKeySteps } from "../credentials";
 import * as data from "../db";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
+import { client, formatFor, type Provider } from "./client";
+
+export { keyHasCredit } from "./key-credit";
 
 const change = z.strictObject({
   revision: z.int().nonnegative(),
@@ -56,11 +57,6 @@ function* read(q: data.Q, id: string) {
 function response(body: unknown, status = 200) {
   return Response.json(body, { status, headers: { "cache-control": "no-store" } });
 }
-
-type Provider = NonNullable<data.Q["inference"]>["providers"][number];
-
-const formatFor = ({ endpoints }: Provider, offered: readonly string[] = INFERENCE_PROTOCOLS) =>
-  INFERENCE_PROTOCOLS.find((format) => endpoints[format] && offered.includes(format));
 
 function* modelsSteps(q: data.Q, provider: Provider) {
   return (yield* data.codingModelsSteps(q, provider.name))
@@ -127,32 +123,6 @@ export async function manageHelpers(request: Request, principal: WorkspacePrinci
     // Security: The error may hold the key.
     return response({ error: "unavailable" }, 503);
   }
-}
-
-type Route = { format: InferenceProtocol; address: string; model: string };
-
-/* Security: The key goes only to the address that the provider's plugin names, never on to where that address redirects. */
-function client({ format, address, model }: Route, apiKey: string, send = fetch) {
-  const once = (url: Parameters<typeof fetch>[0], init?: RequestInit) =>
-    send(url, { ...init, redirect: "error" });
-  if (format === "anthropic-messages") {
-    // Why: Anthropic takes a key only as `x-api-key`, and others with its format may take it only as a bearer.
-    const either = async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      const answer = await once(url, init);
-      if (answer.status !== 401) return answer;
-      await answer.body?.cancel();
-      const headers = new Headers(init?.headers);
-      headers.delete("x-api-key");
-      headers.set("authorization", `Bearer ${apiKey}`);
-      return once(url, { ...init, headers });
-    };
-    // Why: Claude adds `/v1` to an Anthropic address by itself, and this client doesn't.
-    return createAnthropic({ apiKey, baseURL: `${address}/v1`, fetch: either as typeof fetch })(
-      model,
-    );
-  }
-  const openai = createOpenAI({ apiKey, baseURL: address, fetch: once as typeof fetch });
-  return format === "openai-responses" ? openai.responses(model) : openai.chat(model);
 }
 
 type Purpose =

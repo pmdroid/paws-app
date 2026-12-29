@@ -1,4 +1,16 @@
-import { and, asc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import type { Q } from "./db";
 
 export type ModelsDevPriceRow = {
@@ -107,6 +119,31 @@ export function* codingModelsSteps(q: Q, provider: string) {
       .from(table)
       .where(and(eq(table.provider, provider), eq(table.listed, true), eq(table.tools, true)))
       .orderBy(asc(table.model)),
+  );
+}
+
+/* Invariant: The preferred models first, then the cheapest. A free model answers without credit, so it is left out. */
+export function* paidModelsSteps(q: Q, provider: string, preferred: readonly string[]) {
+  const table = q.t.inferenceModel;
+  const price = sql`${table.inputMicros} + ${table.outputMicros}`;
+  return yield* q.all(
+    q.orm
+      .select({ model: table.model, protocols: table.protocols })
+      .from(table)
+      .where(
+        and(
+          eq(table.provider, provider),
+          eq(table.listed, true),
+          eq(table.tools, true),
+          or(isNull(price), gt(price, 0)),
+        ),
+      )
+      .orderBy(
+        ...(preferred.length ? [desc(inArray(table.model, [...preferred]))] : []),
+        asc(price),
+        asc(table.model),
+      )
+      .limit(4),
   );
 }
 

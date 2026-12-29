@@ -2,6 +2,12 @@
 
 Changes that need action on upgrade come first in each entry. Settings are in the [configuration reference](docs/configuration.md).
 
+## 2026-12-29: Paws notices credit added to a workspace key
+
+### Changed
+
+- **Waiting work goes on by itself after you add credit to a used-up workspace key.** You no longer save the key again. Every 10 minutes Paws asks one of the provider's paid models for a one-word answer with that key. The provider bills only the answer that shows that there is credit again, usually far below one US cent ([Sign in to agent accounts](docs/runner-enrollment.md#sign-in-to-agent-accounts)).
+
 ## 2026-12-29: Runners can reach Paws over plain HTTP
 
 ### Added

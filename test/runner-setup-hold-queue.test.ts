@@ -1,7 +1,8 @@
 import { TEST_AGENTS, TEST_SIGN_INS } from "./agent-facts";
 import { fixtureRepositoryConfig } from "./fixture-agents";
 import { bindFixtureAccounts, bindFixtureRepository, withInstalledAgents } from "./pglite-fixtures";
-import { inferenceModels, TEST_INFERENCE } from "./inference-catalogue";
+import { inferenceModels, TEST_INFERENCE, testInferenceProviders } from "./inference-catalogue";
+import { ownAgents } from "./plugin-sources";
 import { TEST_VMS } from "./vm-providers";
 import { waitFor } from "./wait-for";
 import type { AgentProfile } from "../src/config";
@@ -30,11 +31,14 @@ import {
   listJobs,
   syncSteps,
   setWorkspacePayerSteps,
+  recordWorkspaceKeyFailureSteps,
+  workspaceProviderKeySteps,
   writeAgentAuthSteps,
   postgresDb,
   type Db,
 } from "../src/db";
 import type { FakeTracker } from "../packages/plugin-linear/src/linear";
+import { createAccountManagement, recheckWorkspaceKeys } from "../src/account-management";
 import { Orchestrator } from "../src/loop";
 import {
   itemOwnerEligibleRunnerSteps,
@@ -634,6 +638,7 @@ async function heldForSignIn(implementer: AgentProfile) {
   await checks();
   return {
     db,
+    store,
     users,
     clock,
     file,
@@ -945,3 +950,88 @@ test("moved work also waits for the sign-in that its reviewer needs", async () =
     await work.close();
   }
 });
+
+for (const started of [false, true])
+  for (const fix of ["credit", "new key"] as const)
+    test(`${started ? "started" : "queued"} work held for a used-up workspace key goes on by itself after ${fix}`, async () => {
+      const work = await heldForSignIn(NORTH);
+      try {
+        const { db, store, clock } = work;
+        // Why: One key serves both agents, so the reviewer waits for it and gets it back too.
+        await seed(db, inferenceModels("north", { model: "maker/two" }));
+        work.file.reviewer = { agent: "codex", provider: "north", model: "maker/two" };
+        const agents = ownAgents();
+        const { providers: inferenceProviders } = testInferenceProviders(["sk-old", "sk-new"]);
+        const host = { store, secretsDir: tempHome(), inferenceProviders, now: () => clock.now() };
+        const accounts = createAccountManagement({
+          ...host,
+          ...{ providers: agents, agents: () => agents },
+          canRunWork: async () => true,
+        });
+        const admin = { workspaceId: "ws", userId: work.users.other!, role: "admin" as const };
+        const saveKey = async (key: string) =>
+          expect(
+            (await accounts(
+              new Request(
+                "https://paws.invalid/api/runners/agent-accounts/workspace/provider-keys/north",
+                { method: "PUT", body: JSON.stringify({ key }) },
+              ),
+              { ...admin, teamIds: [], authenticatedAt: 1 },
+            ))!.status,
+          ).toBe(200);
+        let funded = false;
+        const send = (async () =>
+          funded
+            ? Response.json({
+                ...{ type: "message", id: "m", model: "m", role: "assistant" },
+                ...{ stop_reason: "end_turn", content: [{ type: "text", text: "OK" }] },
+                usage: { input_tokens: 9, output_tokens: 1 },
+              })
+            : Response.json(
+                { error: { message: "Your credit balance is too low." } },
+                { status: 400 },
+              )) as unknown as typeof fetch;
+        const checkKeys = async () => {
+          clock.advance(11 * 60_000);
+          await recheckWorkspaceKeys({ ...host, fetch: send });
+          await work.recheck();
+        };
+
+        await saveKey("sk-old");
+        clock.advance(1);
+        await store.transaction(function* (q) {
+          for (const accountId of (yield* workspaceProviderKeySteps(q, "ws", "north")).accountIds)
+            yield* recordWorkspaceKeyFailureSteps(q, {
+              ...{ accountId, usedUp: true, model: "maker/one" },
+              ...{ startedAt: clock.now(), now: clock.now() },
+            });
+        });
+        if (started) {
+          const at = clock.now();
+          const run = await insertRun(db, {
+            ...{ itemId: "mine", agent: "claude", status: "lost", now: at },
+          });
+          const { implementer, reviewer } = work.file;
+          await db.run((q) =>
+            saveRunProfileSteps(q, run.id, { profiles: { implementer, reviewer } }, at),
+          );
+          await setCurrentRun(db, "mine", run.id);
+        }
+        await heldForWorkspaceKey(work);
+        await checkKeys();
+        expect(await work.hold()).toMatchObject({ provider: "north", workspacePays: true });
+        const told = async () => (await thoughts(db)).filter((body) => body.includes("North"));
+        const before = await told();
+        expect(before.at(-1)).toBe(
+          "Waiting for the workspace's North key. An admin has been told.",
+        );
+
+        if (fix === "credit") funded = true;
+        else await saveKey("sk-new");
+        await checkKeys();
+        expect(await work.hold()).toBeNull();
+        expect(await told()).toEqual(before);
+      } finally {
+        await work.close();
+      }
+    });

@@ -80,7 +80,7 @@ const states = {
   refused: ({ label }: Helpers) =>
     `${esc(label!)} refused the workspace's key. Replace it under ${accounts()} to resume calls.`,
   "used-up": ({ label }: Helpers) =>
-    `The workspace's ${esc(label!)} key has no credit left. Add credit and save the key again under ${accounts()}.`,
+    `The workspace's ${esc(label!)} key has no credit left. Add credit with the provider, or replace the key under ${accounts()}. Paws checks the key again every 10 minutes.`,
   limit: () => "Monthly limit reached. Raise the limit or wait until next month.",
 };
 const row = (id: string, label: string, hint: string, control: string) =>
