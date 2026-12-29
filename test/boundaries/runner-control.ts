@@ -1,5 +1,6 @@
 export default [
   "core",
+  "http-contract",
   "journal",
   "db",
   "workspace",

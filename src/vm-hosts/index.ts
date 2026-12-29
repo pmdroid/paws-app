@@ -6,3 +6,4 @@ export { handleVmHostRunnerRequest } from "./runner-http";
 export type { VmHostRunnerView } from "./runner-http";
 export { handleVmHostsListRequest, VM_HOSTS_PATH } from "./list-http";
 export type { WorkspaceVmHostView, WorkspaceVmHostsView } from "./list-http";
+export { HTTP_CONTRACTS, vmHostContracts } from "./http-contracts";

@@ -71,6 +71,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/helper-models`              | Background helpers: provider choice, model calls, monthly token limit |
 | `src/host`                       | Sleep, wake and process supervision                                   |
 | `src/host-operation`             | Tracking which host operation runs, for the event-loop lag watchdog   |
+| `src/http-contract`              | HTTP request and response schemas, validation and OpenAPI generation  |
 | `src/infra-costs`                | The daily issue VM cost ledger, priced by each VM plugin              |
 | `src/model-prices`               | Token prices from models.dev for turns that report no cost            |
 | `src/cost-export`                | Daily cost exports, their buttons and the run history                 |

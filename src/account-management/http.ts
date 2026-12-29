@@ -24,7 +24,7 @@ import {
 } from "../db";
 import { journal, journalCaught } from "../journal";
 import { readAgentCredentialSteps, writeAgentCredentialSteps } from "../credentials";
-import { RunnerAgentIdSchema, type RunnerAgentSignIn } from "../runner-protocol";
+import type { RunnerAgentSignIn } from "../runner-protocol";
 import { isOwnAgent, type AgentWithSignIns, type InferenceProvider } from "../plugins";
 import {
   browserSignIns,
@@ -36,6 +36,9 @@ import {
 } from "../agent-auth";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
+import { ContractBodyError, ContractResponseError, readBody, send } from "../http-contract";
+import { JsonBodyError } from "../webhook-body";
+import { accountContracts as contracts, HTTP_CONTRACTS } from "./http-contracts";
 import { json, providerKeyRequest, providerKeyStatesSteps } from "./provider-keys";
 import { workspacePayer } from "./workspace-keys";
 
@@ -51,10 +54,6 @@ const TokenHealth = z.object({
 });
 const PLUGIN_ACTIONS = new Set(["credential", "device", "enabled", "token"]);
 type PluginSignIns = { signIn?: "device" | "token" };
-const Create = z.strictObject({ agent: RunnerAgentIdSchema });
-const ExtraUsage = z.strictObject({ extraUsage: z.boolean() });
-const Enabled = z.strictObject({ enabled: z.boolean() });
-
 const PastedAddress = z.strictObject({ address: z.string().trim().min(1).max(4096) });
 const PastedToken = z.strictObject({ token: z.string().trim().min(1).max(512) });
 const STATUS: Record<string, number> = {
@@ -108,26 +107,47 @@ export function createAccountManagement(
     const path = new URL(request.url).pathname;
     const key = PROVIDER_KEY.exec(path);
     const payer = path === "/api/runners/agent-accounts/payer";
-    if ((key || payer) && options.store) {
+    const match = CENTRAL.exec(path);
+    if (!options.store || (!match && !key)) return null;
+    const method = request.method;
+    const pattern =
+      match?.[1] && !payer ? path.replace(/agent-accounts\/[^/]+/, "agent-accounts/:id") : path;
+    const contract = HTTP_CONTRACTS.find(
+      (entry) => entry.method === method && entry.path === pattern,
+    );
+    if (contract?.request && request.headers.get("content-type") !== "application/json") {
+      const headers = new Headers(request.headers);
+      headers.set("content-type", "application/json");
+      request = new Request(request, { headers });
+    }
+    if (key || payer) {
       const host = { ...keyHost, store: options.store };
       try {
         if (!key) return await workspacePayer(request, principal, host);
         const target = { name: key[2]!, workspace: key[1] !== undefined };
         return await providerKeyRequest(request, principal, host, target);
       } catch (error) {
-        if (error instanceof z.ZodError || error instanceof SyntaxError)
-          return json({ error: "The API key request is invalid." }, 400);
+        if (error instanceof ContractResponseError) throw error;
+        const invalid =
+          error instanceof ContractBodyError ||
+          error instanceof JsonBodyError ||
+          error instanceof z.ZodError ||
+          error instanceof SyntaxError;
         // Security: The error may hold the key.
-        journal("An API key request failed.");
-        return json({ error: "API keys are unavailable. Try again." }, 503);
+        if (!invalid) journal("An API key request failed.");
+        const body = {
+          error: invalid
+            ? "The API key request is invalid."
+            : "API keys are unavailable. Try again.",
+        };
+        const status = invalid ? 400 : 503;
+        return contract ? send(contract, status, body) : json(body, status);
       }
     }
-    const match = CENTRAL.exec(path);
-    if (!match || !options.store) return null;
+    if (!match) return null;
     const { store } = options;
     const { workspaceId } = principal;
     const [, accountId, action] = match;
-    const method = request.method;
     const userId = principal.userId;
     const belongsToMember = (account: { ownerUserId: string | null }) =>
       account.ownerUserId === userId;
@@ -169,13 +189,15 @@ export function createAccountManagement(
       };
       if (action === "notice" && method === "POST") {
         if (!isWorkspaceAdmin(principal.role))
-          return json({ error: "Only a workspace admin can accept this sign-in's notice." }, 403);
+          return send(contracts.notice, 403, {
+            error: "Only a workspace admin can accept this sign-in's notice.",
+          });
         await store.transaction((q) =>
           acceptSignInNoticeSteps(q, { workspaceId, accountId: accountId!, userId, now: now() }, [
             ...browserSignIns(providers).keys(),
           ]),
         );
-        return json({ ok: true, acceptedBy: userId, acceptedAt: now() });
+        return send(contracts.notice, 200, { ok: true, acceptedBy: userId, acceptedAt: now() });
       }
       if (accountId) await requireOwner(accountId);
       const refusal = async (signIn: RunnerAgentSignIn) => {
@@ -269,7 +291,7 @@ export function createAccountManagement(
             ...(plugins.length ? { plugins } : {}),
           };
         });
-        return json({
+        return send(contracts.list, 200, {
           canManage: true,
           admin: isWorkspaceAdmin(principal.role),
           ...metadata,
@@ -304,7 +326,7 @@ export function createAccountManagement(
           : refused;
       }
       if (!accountId && method === "POST") {
-        const input = Create.parse(await request.json());
+        const input = await readBody(contracts.create, request, 24 * 1024);
         const name = requireInstalled(input.agent);
         if (!isOwnAgent(input.agent)) {
           const { signIn } = pluginSignIns(input.agent);
@@ -327,10 +349,10 @@ export function createAccountManagement(
             now: now(),
           });
         });
-        return json({ id: account.id, agent: account.agent }, 201);
+        return send(contracts.create, 201, { id: account.id, agent: account.agent });
       }
       if (action === "extra-usage" && method === "PUT") {
-        const { extraUsage } = ExtraUsage.parse(await request.json());
+        const { extraUsage } = await readBody(contracts.extraUsage, request, 24 * 1024);
         const cleared = await store.transaction((q) =>
           setAgentAccountExtraUsageSteps(q, {
             workspaceId,
@@ -340,10 +362,10 @@ export function createAccountManagement(
           }),
         );
         if (cleared) emitJobReady(store);
-        return json({ ok: true });
+        return send(contracts.extraUsage, 200, { ok: true });
       }
       if (action === "enabled" && method === "PUT") {
-        const { enabled } = Enabled.parse(await request.json());
+        const { enabled } = await readBody(contracts.enabled, request, 24 * 1024);
         await store.transaction((q) =>
           setAgentAccountEnabledSteps(q, {
             workspaceId,
@@ -352,7 +374,7 @@ export function createAccountManagement(
             now: now(),
           }),
         );
-        return json({ ok: true });
+        return send(contracts.enabled, 200, { ok: true });
       }
       if (
         accountId &&
@@ -362,13 +384,14 @@ export function createAccountManagement(
       ) {
         const failed = await options.agentAuth.signOut(workspaceId, accountId, !action);
         if (failed) journalCaught(failed, "account-management.revoke", null);
-        return json(failed ? { ok: true, revoked: false } : { ok: true });
+        const body = failed ? { ok: true, revoked: false } : { ok: true };
+        return action ? json(body) : send(contracts.remove, 200, body);
       }
       if (accountId && !action && method === "DELETE") {
         await store.transaction((q) =>
           removeAgentAccountSteps(q, { workspaceId, accountId, now: now() }),
         );
-        return json({ ok: true });
+        return send(contracts.remove, 200, { ok: true });
       }
       if (action === "sign-in" && method === "POST") {
         const account = await store.run((q) => getAgentAccountSteps(q, workspaceId, accountId!));
@@ -438,14 +461,33 @@ export function createAccountManagement(
       }
       return json({ error: "Unsupported agent account request." }, 405);
     } catch (error) {
-      if (error instanceof PluginSignInError) return json({ error: error.message }, 503);
-      if (error instanceof BrowserSignInError) return json({ error: error.message }, 400);
-      if (error instanceof AgentAccountError)
-        return json({ error: error.message }, STATUS[error.code] ?? 400);
-      if (error instanceof z.ZodError || error instanceof SyntaxError)
-        return json({ error: "The agent account request is invalid." }, 400);
-      journalCaught(error, "account-management.browser", null);
-      return json({ error: "Agent accounts are unavailable. Refresh to try again." }, 500);
+      if (error instanceof ContractResponseError) throw error;
+      let status = 500;
+      let message = "Agent accounts are unavailable. Refresh to try again.";
+      if (
+        error instanceof PluginSignInError ||
+        error instanceof BrowserSignInError ||
+        error instanceof AgentAccountError
+      ) {
+        message = error.message;
+        status =
+          error instanceof PluginSignInError
+            ? 503
+            : error instanceof AgentAccountError
+              ? (STATUS[error.code] ?? 400)
+              : 400;
+      } else if (
+        error instanceof z.ZodError ||
+        error instanceof SyntaxError ||
+        error instanceof ContractBodyError ||
+        error instanceof JsonBodyError
+      ) {
+        status = 400;
+        message = "The agent account request is invalid.";
+      } else journalCaught(error, "account-management.browser", null);
+      return contract
+        ? send(contract, status, { error: message })
+        : json({ error: message }, status);
     }
   };
 }
