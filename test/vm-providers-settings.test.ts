@@ -76,7 +76,7 @@ async function instance(saved = "", installed: Parameters<typeof vmPluginKeyChec
   const page = (vms: NonNullable<PluginAdministration["vms"]> = [exeDev]) =>
     pluginPage(db, home, workspace.id, () => ({
       vms,
-      checks: new Map(vmPluginPageChecks(vmChecks)),
+      checks: new Map(vmPluginPageChecks(vmChecks, db)),
       vmKeyChanged: (provider) => vmChecks.runVmProviderCheck(provider),
     }));
   return {

@@ -1,4 +1,5 @@
 import type { NetworkPreview, NetworkRunnerHost } from "../../../src/plugins/api";
+import { tailnetName } from "./computer";
 export function tailscalePreview(runner: NetworkRunnerHost): NetworkPreview {
   const ports = new Map<string, number | null>();
   return {
@@ -16,18 +17,17 @@ export function tailscalePreview(runner: NetworkRunnerHost): NetworkPreview {
         args = ["serve", `--service=svc:${service}`, "--https=443", target];
         url = `https://${service}.${suffix}${preview.path ?? "/"}`;
       } else {
-        const node = (
-          JSON.parse(status.stdout) as { Self?: { DNSName?: string } }
-        ).Self?.DNSName?.replace(/\.$/, "");
-        if (!node || !/^([a-z0-9-]{1,63}\.){2,}ts\.net$/i.test(node))
-          throw new Error("Tailscale did not report the VM name.");
+        const node = tailnetName(
+          (JSON.parse(status.stdout) as { Self?: { DNSName?: string } }).Self?.DNSName,
+        );
+        if (!node) throw new Error("Tailscale did not report the VM name.");
         const current = await runner.run("tailscale", ["serve", "status", "--json"]);
         if (current.code !== 0) throw new Error("Cannot list preview ports.");
         const config = JSON.parse(current.stdout) as { TCP?: Record<string, unknown> };
         port = await runner.freePort(preview.slot ?? 1, Object.keys(config.TCP ?? {}).map(Number));
         if (!port) throw new Error("No preview port is free.");
         args = ["serve", "--bg", `--https=${port}`, target];
-        url = `https://${node.toLowerCase()}:${port}${preview.path ?? "/"}`;
+        url = `https://${node}:${port}${preview.path ?? "/"}`;
       }
 
       const serve = await runner.run("tailscale", args);

@@ -981,9 +981,9 @@ export async function readAlerts(
       severity: "critical",
       title:
         status === ISSUE_VM_NETWORK_HOLD_STATUS
-          ? `The network refused the credential for ${provider} issue VMs`
+          ? `VMs at ${provider} can't reach this Paws`
           : `${provider} refused to create issue VMs with HTTP ${status}`,
-      detail: `${provider} said: ${message.replace(/\.?$/, ".")} Paws creates no ${provider} VMs until ${utcWhen(until)}, and items wait or use another provider.`,
+      detail: `${status === ISSUE_VM_NETWORK_HOLD_STATUS ? "" : `${provider} said: `}${message.replace(/\.?$/, ".")} Paws creates no ${provider} VMs until ${utcWhen(until)}, and items wait or use another provider.`,
       since,
     })),
     ...sharedCheckFailures(failures, passes, now, fixes),

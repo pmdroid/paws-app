@@ -2,6 +2,14 @@
 
 Changes that need action on upgrade come first in each entry. Settings are in the [configuration reference](docs/configuration.md).
 
+## 2026-12-29: Cloud issue VMs reach Paws over Tailscale by default
+
+### Changed
+
+- **Allow port 8791 instead of 8787 in your Tailscale policy file, update the Tailscale plugin to 0.1.2, and restart Paws.** Finish or stop running work first. Paws now serves cloud VMs at this computer's own `.ts.net` name, without a certificate and without the dashboard ([Paws reachable only on Tailscale](docs/create-vm.md#paws-reachable-only-on-tailscale)). `PAWS_RUNNER_NETWORK_PORT` changes the port. A `PAWS_RUNNER_ENROLLMENT_URL` with a Tailscale address still wins and keeps its port.
+- **Workspace › Virtual machines › Network starts on Automatic.** Paws uses an installed network plugin such as Tailscale once its key is saved, and Direct otherwise. The page shows which one runs now, which one runs after a restart, and why. MicroVMs on your own hosts and Hetzner VMs keep their address.
+- **Paws creates no cloud VM that can't reach it.** It checks the network first. When that check or a new VM fails, it pauses the provider and says what to fix, and it goes on as soon as the network works. If your VMs reach a private address through a VPN of your own, list that network under **Private networks** ([The check before each VM](docs/create-vm.md#the-check-before-each-vm)).
+
 ## 2026-12-29: New issue VMs start work sooner
 
 ### Changed

@@ -382,6 +382,7 @@ test("a VM that cannot reach Paws after the join is a clear tailnet failure", as
   expect(error.message).toBe(
     "ada-paws: network: the VM cannot reach this Paws at https://agentbox.wg.internal:8787 (exit 2): cannot resolve agentbox.wg.internal",
   );
+  expect(error.unreachable).toBe(true);
 });
 
 test("an auth key that is not a Tailscale key is refused before staging", async () => {

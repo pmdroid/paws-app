@@ -31,6 +31,8 @@ When a runner joins, Paws gives it one token. The runner sends it with every req
 
 ### A private enrollment address
 
+This address is for Linux hosts and their issue VMs. Cloud VMs use it only when Paws has no network plugin such as Tailscale in use. With one, Paws gives them [its address in that network](create-vm.md#paws-reachable-only-on-tailscale) and also keeps this one.
+
 By default runners use the dashboard's address, so every issue VM that can reach Paws reaches the dashboard. To keep the dashboard on loopback, give runners an address of their own, HTTPS as here or [plain HTTP](#plain-http):
 
 ```sh

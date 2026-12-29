@@ -9,6 +9,7 @@ import {
 import { tailscaleCredentialKind, type TailscaleFetch } from "./api";
 import { createTailnetKeys } from "./keys";
 import { checkTailnetSetup } from "./check";
+import { tailscaleComputer } from "./computer";
 import { networkJoin } from "./join";
 import { tailscalePreview } from "./preview";
 
@@ -43,7 +44,7 @@ export const tailscaleDefinition = definePlugin({
   kind: "network",
   name: "tailscale",
   apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.1.1",
+  implementationVersion: "0.1.2",
   needs: [],
   hosts: ["login.tailscale.com"],
   settings: settingsForm,
@@ -94,6 +95,7 @@ export function createTailscalePackage(
       ranges: ["100.64.0.0/10", "fd7a:115c:a1e0::/48"],
       label: "your tailnet",
     },
+    computer: tailscaleComputer,
     preview: tailscalePreview,
   };
 }

@@ -106,7 +106,7 @@ export async function checkTailnetSetup(
       found.reachesOut ? "ok" : "warn",
       found.reachesOut
         ? `A rule lets ${tag} reach other machines.`
-        : `No rule lets ${tag} reach the Paws host. Allow it on the port of the address that runners use, 8787 by default.`,
+        : `No rule lets ${tag} reach the Paws host. Allow it on PAWS_RUNNER_NETWORK_PORT, 8791 by default. An address that you set by hand keeps its own port.`,
     );
     add(
       "preview",
@@ -135,7 +135,7 @@ export async function checkTailnetSetup(
   add(
     "https",
     "ok",
-    "Tailscale can't report HTTPS certificates; each VM join tests them when it reaches Paws.",
+    "Tailscale can't report HTTPS certificates. Previews need them, and so do VMs that reach Paws over HTTPS.",
   );
 
   const errors = facts.filter((fact) => fact.level === "error").length;

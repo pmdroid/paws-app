@@ -145,7 +145,7 @@ export async function startPlugin(
   if (members.settingsStatus !== undefined && typeof members.settingsStatus !== "function")
     missing.push("settingsStatus");
   if (definition.kind === "network") {
-    for (const key of ["check", "forgetMachine", "preview", "acceptsSecret"])
+    for (const key of ["check", "forgetMachine", "preview", "acceptsSecret", "computer"])
       if (members[key] !== undefined && typeof members[key] !== "function") missing.push(key);
     const hook = members.join as Record<string, unknown> | undefined;
     if (hook !== undefined)

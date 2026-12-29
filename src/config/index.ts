@@ -122,7 +122,7 @@ export {
 } from "./queue";
 export type { QueueSettings } from "./queue";
 
-export { loadRunnerControl, loadRunnerRoles } from "./runner-control";
+export { loadNetworkControl, loadRunnerControl, loadRunnerRoles } from "./runner-control";
 
 export {
   savedVmProviderKeys,

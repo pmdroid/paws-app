@@ -50,7 +50,8 @@ type SnapshotOptions = {
   agents?: () => string | null;
   readToken: VmTokenReader;
   enabled: () => boolean;
-  controlPlaneUrl: string | null;
+  controlPlaneUrl: () => string | null;
+  checkNetwork?: () => Promise<void>;
   clock?: BootstrapClock;
 };
 
@@ -63,7 +64,7 @@ const SYSTEM_CLOCK: BootstrapClock = {
 
 export function createVmSnapshots(options: SnapshotOptions) {
   const { store, plugin } = options;
-  if (!plugin.capabilities.snapshot || !options.controlPlaneUrl) return null;
+  if (!plugin.capabilities.snapshot) return null;
   // Invariant: Build and trial VMs have no workspace reservation for lifetime charges.
   if (plugin.catalogue.billedWhile !== "awake") return null;
   const {
@@ -79,12 +80,18 @@ export function createVmSnapshots(options: SnapshotOptions) {
   const clock = options.clock ?? SYSTEM_CLOCK;
   const ids = new Map<string, string>();
   // Security: Two installations can share an account, and their snapshots keep the origin hash they were named with.
-  const origin = options.controlPlaneUrl;
-  const scope = declared?.bareSnapshotScope ? origin : `${provider}:${origin}`;
-  const prefix = `paws-runner-${digest(scope).slice(0, 8)}-`;
+  // Invariant: The first known address names this installation until a restart. A new address changes the install key.
+  let origin: string | null = null;
+  const prefix = () => {
+    origin ??= options.controlPlaneUrl();
+    if (origin === null) throw new Error("Paws has no address for VM snapshots yet.");
+    const scope = declared?.bareSnapshotScope ? origin : `${provider}:${origin}`;
+    return `paws-runner-${digest(scope).slice(0, 8)}-`;
+  };
+  const reachable = () => (origin ?? options.controlPlaneUrl()) !== null;
 
   const idKey = (vm: string) =>
-    `${provider}-snapshot-vm:${prefix}${vm.endsWith("-check") ? "trial" : "source"}`;
+    `${provider}-snapshot-vm:${prefix()}${vm.endsWith("-check") ? "trial" : "source"}`;
   const names = async (values: ImageOptions = {}) => {
     const { runnerVersion, installKey } = await options.bootstrap();
     const version = (runnerVersion ?? "0").replaceAll(".", "-");
@@ -94,7 +101,7 @@ export function createVmSnapshots(options: SnapshotOptions) {
       .sort()
       .map((key) => [key, values[key]]);
     const key = fields.length ? digest(JSON.stringify([installKey, fields])) : installKey;
-    const base = `${prefix}${version}-${key.slice(0, 8)}`;
+    const base = `${prefix()}${version}-${key.slice(0, 8)}`;
     const agents = options.agents?.() ?? null;
     return { base, agents, name: agents ? `${base}-${digest(agents).slice(0, 8)}` : base };
   };
@@ -198,8 +205,8 @@ export function createVmSnapshots(options: SnapshotOptions) {
   }
 
   async function prune(current: string): Promise<void> {
-    const old = (await api.listSnapshots(prefix))
-      .filter((entry) => entry.name.startsWith(prefix) && entry.name !== current)
+    const old = (await api.listSnapshots(prefix()))
+      .filter((entry) => entry.name.startsWith(prefix()) && entry.name !== current)
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(KEEP - 1);
     for (const entry of old) {
@@ -243,6 +250,7 @@ export function createVmSnapshots(options: SnapshotOptions) {
   }
 
   async function run(signal: AbortSignal): Promise<void> {
+    if (!reachable()) return;
     const values = await wanted();
     if (!values) {
       if (await options.readToken()) await restore("unused", false);
@@ -266,6 +274,13 @@ export function createVmSnapshots(options: SnapshotOptions) {
     const source = `paws-image-${digest(`${snapshot}:${state.hold ?? 0}`).slice(0, 16)}`;
     if (!(await restore(source, state.ready === null))) return;
     if (state.ready !== null || (state.hold ?? 0) > clock.now()) return;
+    try {
+      await options.checkNetwork?.();
+    } catch (error) {
+      // Why: Nothing was built, so the next run may try again without waiting out a failed build.
+      journal(`${provider}_snapshot_waits reason=${journalReason(error)}`);
+      return;
+    }
     const began = clock.now();
     try {
       await build(snapshot, source, values, agents, signal);
@@ -286,7 +301,7 @@ export function createVmSnapshots(options: SnapshotOptions) {
 
   const prepared: PreparedSnapshots = {
     async find(values) {
-      if (!options.enabled()) return null;
+      if (!options.enabled() || !reachable()) return null;
       try {
         const chosen = values ?? (await store.run((q) => savedSteps(q, null))).values;
         if (chosen.prepareSnapshot === false) return null;
@@ -301,7 +316,7 @@ export function createVmSnapshots(options: SnapshotOptions) {
       }
     },
     async reject(snapshot) {
-      if (!snapshot.startsWith(prefix)) return;
+      if (!snapshot.startsWith(prefix())) return;
       await hold(snapshot, RETRY_MS);
       await drop(snapshot);
       journal(`${provider}_snapshot_rejected snapshot=${snapshot}`);

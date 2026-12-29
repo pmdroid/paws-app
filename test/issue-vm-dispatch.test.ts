@@ -980,7 +980,7 @@ test.each([402, 500])(
     for (const minutes of [0, 10, 29]) {
       clock = start + 20_000 + minutes * 60_000;
       expect(await place()).toEqual({
-        wait: "Waiting for an issue VM: boat refused to create VMs. Paws tries again within 30 minutes",
+        wait: "Waiting for an issue VM: boat refused to create issue VMs. Paws tries again within 30 minutes",
       });
       await sweep();
     }
@@ -1039,7 +1039,7 @@ test("a refused create leaves no live VM, and its item says why it waits", async
   expect(
     await db.transaction((q) => issueVmPlacementSteps(q, { ...input, create: false })),
   ).toEqual({
-    wait: "Waiting for an issue VM: boat refused to create VMs. Paws tries again within 30 minutes",
+    wait: "Waiting for an issue VM: boat refused to create issue VMs. Paws tries again within 30 minutes",
   });
 });
 
@@ -1725,7 +1725,7 @@ async function snapshotProvider() {
     bootstrap: load,
     readToken: () => "fake",
     enabled: () => true,
-    controlPlaneUrl: "https://one.example",
+    controlPlaneUrl: () => "https://one.example",
     clock,
   };
   const job = createVmSnapshots(options)!;

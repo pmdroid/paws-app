@@ -46,7 +46,7 @@ Paws prepares its own boat snapshot, so a new Boat issue VM doesn't install the 
 
 A snapshot of your own on the same page is optional. Set it per workspace to start each new Boat issue VM from that one instead. With no provider usable, items wait. A workspace that has VM hosts but none online or free uses an eligible cloud provider. Otherwise its items wait for a host.
 
-Paws creates the VM, from the snapshot when one is set, installs the runner and enrolls it with a single-use token bound to that VM. The runner takes work only for its own item, and an item that has an issue VM runs only on that VM's runner. It keeps the [sign-ins of your agents](runner-enrollment.md#agent-sign-ins-on-issue-vms) in memory only, and only Paws renews them. The runner version is the one this Paws runs; a source checkout without one installs the newest release in the Paws apt repository, or the one that https://github.com/pmdroid/paws-app/releases/latest redirects to when that repository doesn't answer. A VM keeps the runner it was made with: after an update of Paws, a VM with an older runner is replaced at its item's next turn once nothing runs on it, keeping the item's session ([updates](runner-enrollment.md#how-a-runner-reads-and-hands-over-code)). If creating the VM or installing the runner fails, Paws marks the VM failed with the reason, deletes it at the provider, and frees its place in the member's allowance. The item is then placed as any other: in a new issue VM, once a VM provider is usable. When the provider refuses to create the VM with HTTP 401, 402 or 403 (a bad key, an unpaid account or a missing permission), Paws holds that provider for the workspace for 30 minutes and raises the alert "A VM provider refused to create issue VMs" with the provider's message. While it is held, Paws creates no VMs with it, and items use another provider or wait; after 30 minutes Paws tries once more. A VM that fails after it was running is replaced instead, keeping the item's session. Every 10 minutes Paws asks the cloud provider whether each awake or asleep issue VM still exists. When the provider no longer has it, Paws marks it deleted and the item is placed again; any other provider error leaves the VM as it is. A VM whose runner hasn't enrolled 15 minutes after Paws started creating it is failed the same way. Creating the VM, installing packages, installing the runner, enrolling it and installing the item's agent share those 15 minutes, and none of them starts once the time is up or Paws has stopped.
+Paws creates the VM, from the snapshot when one is set, installs the runner and enrolls it with a single-use token bound to that VM. The runner takes work only for its own item, and an item that has an issue VM runs only on that VM's runner. It keeps the [sign-ins of your agents](runner-enrollment.md#agent-sign-ins-on-issue-vms) in memory only, and only Paws renews them. The runner version is the one this Paws runs; a source checkout without one installs the newest release in the Paws apt repository, or the one that https://github.com/pmdroid/paws-app/releases/latest redirects to when that repository doesn't answer. A VM keeps the runner it was made with: after an update of Paws, a VM with an older runner is replaced at its item's next turn once nothing runs on it, keeping the item's session ([updates](runner-enrollment.md#how-a-runner-reads-and-hands-over-code)). If creating the VM or installing the runner fails, Paws marks the VM failed with the reason, deletes it at the provider, and frees its place in the member's allowance. The item is then placed as any other: in a new issue VM, once a VM provider is usable. When the provider refuses to create the VM with HTTP 401, 402 or 403 (a bad key, an unpaid account or a missing permission), Paws holds that provider for the workspace for 30 minutes and raises the alert "A VM provider is paused" with the provider's message. Paws pauses it the same way when VMs can't reach Paws ([the check before each VM](#the-check-before-each-vm)). While it is held, Paws creates no VMs with it, and items use another provider or wait; after 30 minutes Paws tries once more. A VM that fails after it was running is replaced instead, keeping the item's session. Every 10 minutes Paws asks the cloud provider whether each awake or asleep issue VM still exists. When the provider no longer has it, Paws marks it deleted and the item is placed again; any other provider error leaves the VM as it is. A VM whose runner hasn't enrolled 15 minutes after Paws started creating it is failed the same way. Creating the VM, installing packages, installing the runner, enrolling it and installing the item's agent share those 15 minutes, and none of them starts once the time is up or Paws has stopped.
 
 A VM works for the issue it was made for and for no other, so new work always starts on a new VM. While its issue isn't finished, for example because a question is open, the VM sleeps once its runner says that no agent sign-in is left on it, and keeps its disk for as long as **Sleeping VMs** under **Workspace › Virtual machines** says, 1 hour by default; the next turn wakes it, or gets a new VM with the saved session once that time has passed. When its issue is finished, Paws deletes the sleeping VM within seconds.
 
@@ -84,15 +84,34 @@ The Paws-managed firewall is retained when individual VMs are deleted. It is not
 
 ## Choose how VMs reach Paws
 
-**Workspace › Virtual machines › Network** starts on **Direct**. The VM needs a route to one address: `PAWS_RUNNER_ENROLLMENT_URL`, or `PAWS_PUBLIC_URL` without it, normally on port 8787. A loopback address points back to the VM itself. Use a reachable address on the internet, a LAN or a VPN you already manage. Direct installs no VPN software. Before enrollment the VM checks `/health` and name resolution.
+**Workspace › Virtual machines › Network** starts on **Automatic**. Paws then uses the installed network plugin, such as Tailscale, once its key is saved. Without one it uses **Direct**. It also stays on Direct when several network plugins are ready, or when `PAWS_RUNNER_ENROLLMENT_URL` has a public address or one in a network you listed. The page shows the network that runs now, the one after a restart, and why. A choice of your own always wins over Automatic. A change takes effect when Paws restarts. Finish or stop running work first: a VM keeps the address it was made with.
+
+The network is for VMs from a cloud provider. MicroVMs on your own VM hosts keep the address of their host's runner, and Hetzner VMs always need [a public one](#hetzner-cloud-issue-vms).
+
+With **Direct**, the VM needs a route to one address: `PAWS_RUNNER_ENROLLMENT_URL`, or `PAWS_PUBLIC_URL` without it, normally on port 8787. Use a reachable address on the internet, or a VPN you already manage and that the VM's image connects to. Direct installs no VPN software. Before enrollment the VM checks `/health` and name resolution.
 
 For example, on a WireGuard network, use an image with WireGuard already connected, set that address to `https://paws.wg.internal:8787`. Add `10.8.0.0/24` and `*.wg.internal` as private networks. Save and restart Paws. The Network section shows the choice, the last VM reach check and the last preview that opened. [Live previews](closeout-policy.md#review-a-live-preview) can bind to a listed address.
 
 Only list networks you trust. With local sign-in, devices that can reach your published HTTPS address from these networks can use Paws as its owner.
 
+### The check before each VM
+
+Before Paws creates a cloud VM or builds a VM snapshot, it checks that the VM will be able to reach it:
+
+- With a network plugin such as Tailscale, this computer must be connected to the network, and the plugin must accept its saved key. Paws uses an answer about the key for 10 minutes. A plain Tailscale auth key can only be tested by a VM that joins.
+- With Direct, the address must not be this computer's own or a private one. A name counts as private when this computer finds only private addresses for it, as with split DNS. If your VMs reach that address through a VPN of your own, list the network or the name under **Private networks**.
+
+When the check fails, or a new VM can't join the network or reach `/health`, Paws pauses that provider for the workspace for 30 minutes and creates no more VMs there. The waiting items and the alert name the network and what to fix. Paws tries again sooner when it starts, when you save the network plugin's key, when **Check now** on its page passes, and when this computer gets its address in the network. VMs that already exist keep working and wake up without this check, and VMs on your own VM hosts start as before.
+
 ## Paws reachable only on Tailscale
 
-Install the Tailscale network plugin under **Workspace › Plugins**. Choose **Tailscale** under **Workspace › Virtual machines › Network**, save and restart Paws. Allow the VM to reach the port above. If you use a [private enrollment address](runner-enrollment.md#a-private-enrollment-address), substitute its port for 8787 below.
+With Tailscale, cloud VMs reach a Paws that nobody else on the internet can reach. Paws needs no public address and no certificate for them.
+
+Install Tailscale on the Paws computer and sign in to it. Install the Tailscale network plugin under **Workspace › Plugins**, then follow the steps below and restart Paws. With **Automatic**, Paws uses Tailscale from then on.
+
+Paws asks Tailscale for this computer's name, such as `paws.tailnet-name.ts.net`, and serves its runners at that name on port 8791 (`PAWS_RUNNER_NETWORK_PORT`), only on the computer's Tailscale address. This address uses HTTP inside the tailnet, which Tailscale encrypts, and only serves runners: the dashboard is not on it. Paws starts serving it once Tailscale is connected, also when that happens after Paws started. If you rename the computer in Tailscale, new VMs get the new name. VMs that already exist keep the old one and can't reach Paws any more, so create them again.
+
+If you set `PAWS_RUNNER_ENROLLMENT_URL` to a Tailscale address yourself, VMs use that address and its port instead. Allow that port below in place of 8791.
 
 1. In the Tailscale admin console, under **Settings > Trust credentials**, create an OAuth client for the tag `tag:paws-runner` with these scopes:
 
@@ -104,7 +123,7 @@ Install the Tailscale network plugin under **Workspace › Plugins**. Choose **T
 
    An auth key still works in the same field. Under **Settings > Keys**, make it reusable, pre-approved, tagged `tag:paws-runner` and not ephemeral. Every VM then shares that key, Paws can't remove deleted VMs from the tailnet, and only the next VM join tests it.
 
-2. In the tailnet policy file, declare the tag and let `tag:paws-runner` reach only the Paws host on port 8787. Replace `100.x.y.z` with the Paws machine's Tailscale IP, and keep your existing rules:
+2. In the tailnet policy file, declare the tag and let `tag:paws-runner` reach only the Paws host on port 8791. Replace `100.x.y.z` with the Paws machine's Tailscale IP, and keep your existing rules:
 
    ```json
    {
@@ -114,19 +133,19 @@ Install the Tailscale network plugin under **Workspace › Plugins**. Choose **T
      "hosts": {
        "paws": "100.x.y.z"
      },
-     "acls": [{ "action": "accept", "src": ["tag:paws-runner"], "dst": ["paws:8787"] }]
+     "acls": [{ "action": "accept", "src": ["tag:paws-runner"], "dst": ["paws:8791"] }]
    }
    ```
 
-   With grants instead of ACLs, the rule is `{ "src": ["tag:paws-runner"], "dst": ["paws"], "ip": ["tcp:8787"] }`. Nothing else should accept `tag:paws-runner` as a source.
+   With grants instead of ACLs, the rule is `{ "src": ["tag:paws-runner"], "dst": ["paws"], "ip": ["tcp:8791"] }`. Nothing else should accept `tag:paws-runner` as a source.
 
-3. With an OAuth client saved, Paws checks the setup every 6 hours and when you press **Check now** on the Tailscale page. It tests that the client signs in and has its scopes, makes a test key tagged `tag:paws-runner` and deletes it, reads the devices, looks in the policy file for an owner of the tag, a rule that lets it reach other machines and a rule that lets people reach it for previews, and checks that MagicDNS is on. A missing read scope or rule shows as something to fix and doesn't stop VMs. Tailscale has no way to report HTTPS certificates, so each VM join tests them when it reaches Paws.
+3. With an OAuth client saved, Paws checks the setup every 6 hours and when you press **Check now** on the Tailscale page. It tests that the client signs in and has its scopes, makes a test key tagged `tag:paws-runner` and deletes it, reads the devices, looks in the policy file for an owner of the tag, a rule that lets it reach other machines and a rule that lets people reach it for previews, and checks that MagicDNS is on. A missing read scope or rule shows as something to fix and doesn't stop VMs. Tailscale has no way to report HTTPS certificates. Live previews need them, and so do VMs that reach Paws over HTTPS.
 
 With the key saved, provisioning runs the `network` step after the install and before enrollment. The VM installs a pinned Tailscale static release whose SHA-256 Paws checks before unpacking. No install script runs. On an exe.dev VM, before the join it installs and enables `systemd-resolved` with exe.dev's resolver (`169.254.169.254`) as its upstream in `/etc/systemd/resolved.conf.d/paws-upstream.conf`, and links `/etc/resolv.conf` to its stub. A boat VM keeps its own systemd-resolved, which already works with Tailscale. tailscaled then configures MagicDNS through resolved, and `*.localhost` names resolve to loopback as on Ubuntu CI. The VM then joins with `tailscale up --hostname=<vm name>` and waits until it resolves the Paws host and `/health` answers. Last, it checks that it resolves github.com, the Paws host and `probe.localhost` (to a loopback address); a failure ends the step with "the VM cannot resolve *.localhost names" and the check's output. A VM that is already on the tailnet repeats the resolved setup, which changes nothing once in place, and both checks.
 
 The VM's auth key never appears on a command line. The VM makes a fresh RSA key in its root-only stage directory, Paws sends the auth key encrypted to it, and the VM decrypts it into a root-only mode 0600 file. That file is deleted right after `tailscale up`, whether the join succeeded or failed. The key is not logged and not put in the agent environment.
 
-If Paws uses a tailnet address, save the credential before creating a VM. A failure in the network step names the address that failed. Check MagicDNS when a name cannot resolve, and the access policy and port when the VM cannot reach Paws.
+A failure in the network step names the address that failed. Check MagicDNS when a name cannot resolve, and the access policy and port when the VM cannot reach Paws.
 
 ## Provider settings and installation permissions
 

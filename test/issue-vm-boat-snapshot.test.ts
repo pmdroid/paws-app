@@ -77,7 +77,10 @@ function setup(boatOptions: FakeBoatOptions = {}) {
     runnerVersion: state.version,
     installKey: state.installKey,
   });
-  const open = (controlPlaneUrl = "https://paws.example.com") =>
+  const open = (
+    controlPlaneUrl: string | null = "https://paws.example.com",
+    checkNetwork?: () => Promise<void>,
+  ) =>
     createVmSnapshots({
       store: db,
       plugin,
@@ -85,7 +88,8 @@ function setup(boatOptions: FakeBoatOptions = {}) {
       agents: () => state.agents,
       readToken: () => "boat_fake-key",
       enabled: () => state.enabled,
-      controlPlaneUrl,
+      controlPlaneUrl: () => controlPlaneUrl,
+      ...(checkNetwork ? { checkNetwork } : {}),
       clock,
     })!;
   const snapshots = open();
@@ -244,6 +248,28 @@ test("without a prepared snapshot a VM installs as before", async () => {
   expect(w.boat.sandboxes.get("pas-1-vm")?.from).toBeNull();
   expect(w.stops("pas-1-vm")).toBe(1);
   expect(w.steps("pas-1-vm")[0]).toBe("startInstall");
+});
+
+test("without an address yet, nothing is built and a VM installs as before", async () => {
+  const w = setup();
+  const waiting = w.open(null);
+  await waiting.run(new AbortController().signal);
+  expect(w.creates()).toHaveLength(0);
+  expect(await waiting.prepared.find()).toBeNull();
+});
+
+test("while VMs can't reach Paws nothing is built, and the first run after that builds", async () => {
+  const w = setup();
+  let reachable = false;
+  const waiting = w.open(undefined, async () => {
+    if (!reachable) throw new Error("Tailscale isn't running.");
+  });
+  await waiting.run(new AbortController().signal);
+  expect(w.creates()).toHaveLength(0);
+  reachable = true;
+  await waiting.run(new AbortController().signal);
+  expect(w.creates()).not.toHaveLength(0);
+  expect(await waiting.prepared.find()).not.toBeNull();
 });
 
 test("a workspace's own snapshot wins, and Paws builds none when every workspace has one", async () => {
@@ -499,7 +525,7 @@ test("a provider builds and checks with the selected options and never crosses z
       startupSettings,
       enabled: () => true,
       readToken: () => "fake",
-      controlPlaneUrl: "https://one.example",
+      controlPlaneUrl: () => "https://one.example",
     })!;
   };
   const signal = new AbortController().signal;
