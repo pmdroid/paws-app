@@ -254,6 +254,7 @@ import { journal, journalCaught } from "../journal";
 import type { HostTools } from "./host-tools";
 import { flushNotebook } from "./notebook-flush";
 import { notebookBrief, notebookToolsFor } from "./notebook-tools";
+import { sessionSearchToolsFor } from "./session-search-tools";
 import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
 import { joinHostTools, repositoryNote, repositoryTools } from "./repositories";
 import { pullRequestLabelTools } from "./pull-request-label-tool";
@@ -1086,6 +1087,7 @@ export type OrchestratorOptions = {
     named: readonly { agent: string; provider?: string }[],
   ) => Promise<string | null>;
   readDescriptionConfig?: RepositoryConfigReader;
+  sessionClientId?: () => Promise<string>;
   repositoryProfile?: (
     q: Q,
     itemId: string,
@@ -12589,6 +12591,16 @@ export class Orchestrator {
     const baseTools = joinHostTools(
       repositories,
       working ? await notebookToolsFor(this.notebookInput(item, repository)) : undefined,
+      working
+        ? await sessionSearchToolsFor({
+            store: this.store,
+            item,
+            repository,
+            file,
+            clientId: this.options.sessionClientId ?? (async () => ""),
+            secretsDir: this.options.secretsDir ?? join(this.options.pawsRoot, "secrets"),
+          })
+        : undefined,
       working
         ? await splitToolsFor({
             store: this.store,

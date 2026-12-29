@@ -2685,6 +2685,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           installed: installedPlugins,
         }),
         readDescriptionConfig: readRepositoryConfig,
+        sessionClientId: async () => (workspace ? (await workspace.access).clientId() : ""),
         repositoryProfile: function* (q, itemId, role, profile, repository) {
           try {
             return yield* repositoryProfileSteps(q, placement, itemId, role, profile, repository);

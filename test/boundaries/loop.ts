@@ -27,6 +27,7 @@ export default [
   "dashboard-links",
   "evidence",
   "notebook",
+  "session-search",
   "credentials",
   "runner-protocol",
   "metrics",

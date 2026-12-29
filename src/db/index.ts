@@ -280,3 +280,4 @@ export * from "./workspace-plugin-switches";
 export { workScopeSteps, workForCommitSteps } from "./work-commit";
 export * from "./acceptance-decisions";
 export * from "./session-index";
+export * from "./session-search";

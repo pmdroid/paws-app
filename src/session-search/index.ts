@@ -107,3 +107,4 @@ export async function indexSessions(options: Options) {
 }
 export { HTTP_CONTRACTS } from "./http-contracts";
 export { sessionVisibility } from "./visibility";
+export { sessionHostTools } from "./tools";
