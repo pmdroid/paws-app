@@ -73,6 +73,21 @@ describe("issue resources", () => {
     expect((await live.issue("ENG-OLD"))?.issue).toMatchObject({ id: "ENG-OLD", state: "stopped" });
   });
 
+  test("the address in a commit opens the issue by the item's id, and not for a reader without its session", async () => {
+    const db = await database();
+    const id = "01KDEXAMPLE0000000000000";
+    await insertQueuedItem(db, { id, title: "Secret plan", sessionKey: "s1", now: NOW });
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ linearIdentifier: "PAS-367", linearIssueId: "lin" })
+        .where(eq(q.t.workItem.id, id)),
+    );
+    expect((await provider(db, ["s1"]).issue(id))?.issue.id).toBe("PAS-367");
+    expect((await provider(db, ["s1"]).issue("PAS-367"))?.issue.id).toBe("PAS-367");
+    expect(await provider(db, ["other"]).issue(id)).toBeNull();
+  });
+
   test("the list carries the snapshot's issue rows and nothing else", async () => {
     const db = await database();
     await insertQueuedItem(db, {

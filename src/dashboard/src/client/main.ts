@@ -370,9 +370,21 @@ async function refresh(): Promise<boolean> {
     error = loaded.error;
     phase = "error";
   }
+  if (loaded === "applied" && followIssueId(route)) return false;
   paint();
   schedule();
   return loaded === "applied";
+}
+
+/* Why: The session line of a commit links the page by the item's id, but the page belongs to the issue's key. */
+function followIssueId(route: Route): boolean {
+  const id = openIssue(route);
+  const found = page.issue?.issue.id;
+  if (id === null || !found || found === id) return false;
+  const { search, hash } = router.state.location;
+  const path = routePath({ view: "issues", id: found });
+  void router.navigate(`${path}${search}${hash}`, { replace: true });
+  return true;
 }
 
 function openEvidence(route: Route): string | null {

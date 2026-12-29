@@ -1250,6 +1250,9 @@ async function readIssueScope(
     (await store.run(listWorkItemFactsSteps)).map((fact) => [fact.itemId, fact]),
   );
   const visible = await visibleRecords(store, options, facts);
+  // Why: The session line of a commit names the item by its id, also when the issue has a key.
+  const named = visible.find((record) => record.id === only);
+  if (named) only = publicId(named);
   const listChanged = issuesOnly ? await store.run(listLastWorkItemEventTimesSteps) : undefined;
   const records =
     only === undefined
