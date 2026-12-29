@@ -33,11 +33,11 @@ export async function handleExperimentalSettingsRequest(
       { error: "Experimental settings are only available on the local Paws origin" },
       403,
     );
+  if (options.role !== undefined && !isWorkspaceAdmin(options.role))
+    return json({ error: "Only workspace admins can see and change experimental features." }, 403);
   const listing = () => json(experimentalSettings(options.home));
   if (request.method === "GET") return listing();
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
-  if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can change experimental features." }, 403);
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
     return json({ error: "CSRF token missing" }, 403);
   let change: Partial<ExperimentalSettings>;

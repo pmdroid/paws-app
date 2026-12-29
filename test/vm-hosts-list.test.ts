@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
 import {
-  insertIssueVmGrantSteps,
   insertIssueVmSteps,
   recordRunnerHostStatusSteps,
   saveVmHostSteps,
@@ -102,10 +101,10 @@ function call(db: Db, userId: string, method = "GET") {
   }) as Promise<Response>;
 }
 
-test("a member sees every VM host with its slots, offline ones too, and their own grant", async () => {
+test("a member sees every VM host with its slots, offline ones too", async () => {
   const db = await store();
-  const before = (await (await call(db, "ada")).json()) as WorkspaceVmHostsView;
-  expect(before).toEqual({
+  const seen = (await (await call(db, "ada")).json()) as WorkspaceVmHostsView;
+  expect(seen).toEqual({
     hosts: [
       {
         id: LIVE,
@@ -126,22 +125,7 @@ test("a member sees every VM host with its slots, offline ones too, and their ow
         addedBy: "Grace",
       },
     ],
-    grant: null,
   });
-
-  await db.run((q) =>
-    insertIssueVmGrantSteps(q, {
-      workspaceId: "acme",
-      memberUserId: "ada",
-      limit: 3,
-      endsAt: NOW + 86_400_000,
-      grantedBy: "grace",
-      now: 2,
-    }),
-  );
-  const granted = (await (await call(db, "ada")).json()) as WorkspaceVmHostsView;
-  expect(granted.grant).toEqual({ limit: 3, endsAt: NOW + 86_400_000, running: 1 });
-  expect(((await (await call(db, "grace")).json()) as WorkspaceVmHostsView).grant).toBeNull();
 });
 
 test("an inactive or removed member is refused, and only GET is allowed", async () => {

@@ -375,14 +375,8 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
       checkedAt: NOW,
     }),
   );
-  const list = async (userId?: string) =>
-    (await call("GET", undefined, userId ? { userId } : {})).json();
-  expect(await list(member)).toMatchObject({
-    canInstall: false,
-    plugins: [],
-    moved: [],
-    available: [],
-  });
+  const list = async () => (await call("GET")).json();
+  expect((await call("GET", undefined, { userId: member })).status).toBe(403);
   expect(await list()).toMatchObject({ canInstall: true });
   expect((await call("POST", wanted, { userId: member })).status).toBe(403);
   await expect(packages.install({ ...actor, userId: member }, wanted)).rejects.toThrow(

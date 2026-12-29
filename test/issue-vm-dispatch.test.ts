@@ -1186,7 +1186,7 @@ function orderRequest(
   );
 }
 
-test("only workspace admins can change the order and each accepted change is audited", async () => {
+test("only workspace admins can read and change the order and each accepted change is audited", async () => {
   const db = await world();
   expect(await (await orderRequest(db))!.json()).toEqual(defaultOrder);
   expect((await orderRequest(db, boatFirst, "member"))!.status).toBe(403);
@@ -1199,10 +1199,9 @@ test("only workspace admins can change the order and each accepted change is aud
   ])
     expect((await orderRequest(db, invalid))!.status).toBe(400);
   expect((await orderRequest(db, boatFirst))!.status).toBe(200);
-  expect(await (await orderRequest(db, undefined, "member"))!.json()).toEqual(boatFirst);
-  expect(await (await orderRequest(db, undefined, "member", "other"))!.json()).toEqual(
-    defaultOrder,
-  );
+  expect(await (await orderRequest(db))!.json()).toEqual(boatFirst);
+  expect(await (await orderRequest(db, undefined, "admin", "other"))!.json()).toEqual(defaultOrder);
+  expect((await orderRequest(db, undefined, "member"))!.status).toBe(403);
   const audits = await db.run((q) => q.all(q.orm.select().from(q.t.workspaceAccessAudit)));
   expect(audits).toEqual([
     expect.objectContaining({

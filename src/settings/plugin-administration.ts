@@ -290,13 +290,26 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     }
     if (request.method === "GET") {
       const query = new URL(request.url).searchParams;
+      if (!admin) {
+        if (["health", "log", "repository"].some((name) => query.has(name))) return denied();
+        // Security: A member sets only their own part of a plugin, so nothing of the workspace's settings leaves here.
+        const own = await Promise.all(
+          [...definitions]
+            .filter(([id]) => !list.gone(id))
+            .map(async ([id, d]) => ({
+              id,
+              label: list.labelOf(id) ?? d.vm?.label ?? d.name,
+              member: (await readPluginParts(parts, id)).member,
+            })),
+        );
+        return json({ entries: own.filter((entry) => entry.member) });
+      }
       if (query.has("health")) {
         const checks = await options.doctor?.({ workspaceId, fresh: false });
-        return json({ health: pluginHealth(checks ?? [], admin) });
+        return json({ health: pluginHealth(checks ?? []) });
       }
       const logOf = query.get("log");
       if (logOf) {
-        if (!admin) return denied();
         const plugin = { id: logOf, package: list.packageOf(logOf) };
         return json({ log: await store.run((q) => listPluginAuditSteps(q, workspaceId, plugin)) });
       }
@@ -365,7 +378,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
               id,
               version: d.implementationVersion,
               label: list.labelOf(id) ?? d.vm?.label ?? d.name,
-              ...list.about(id, admin),
+              ...list.about(id),
               schemaVersion: spec?.schemaVersion,
               schema: spec?.schema ?? false,
               scope: spec?.scope,
@@ -373,7 +386,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
               restartRequired: spec?.restartRequired === true,
               repositoryKeys: spec?.repoOverrideKeys ?? [],
               ownSettings: list.ownSettings(id),
-              canEdit: admin && problems.get(id) !== UNREADABLE,
+              canEdit: problems.get(id) !== UNREADABLE,
               problem: problems.get(id),
               secrets: form?.secrets.map(({ id: slot, label, help }) => ({
                 id: slot,
@@ -397,7 +410,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       const repositories = plugins.inspectRepository
         ? await store.run((q) => memberRepositoriesSteps(q, workspaceId, userId))
         : undefined;
-      return json({ admin, entries, repositories, switches });
+      return json({ entries, repositories, switches });
     }
     const body = await readJson(request).catch(() => null);
     if (request.method === "PUT") {

@@ -6,7 +6,7 @@ To use Paws on your own without a GitHub account, [open Paws on your own compute
 
 ## Settings of a person and of the workspace
 
-**Settings** has what you set only for yourself: **Account**, **Agent accounts** and **Connections**. **Workspace** has what counts for everyone. Members can read it, and admins can change it:
+**Settings** has what counts only for you: **Account**, **Agent accounts**, **Connections** and **VM costs**. **VM costs** also lists your own VMs and says how many you have in use and can have at once. **Workspace** has what counts for everyone. Only admins can open it:
 
 | Group    | Pages                                                                             |
 | -------- | --------------------------------------------------------------------------------- |

@@ -197,7 +197,7 @@ describe("the Linear plugin's session settings", () => {
         ),
       );
     expect(await turn(false, 0)).toMatchObject({ status: 200 });
-    expect((await paws.entry("sam")).member ?? null).toBeNull();
+    expect(await paws.entry("sam")).toBeUndefined();
     expect(await turn(true, 1)).toMatchObject({ status: 200 });
     expect((await paws.entry("sam")).member.values).toEqual({ updates: "quiet" });
     expect(await level("one")).toBe("quiet");
@@ -207,8 +207,9 @@ describe("the Linear plugin's session settings", () => {
     const jira = await site([createJiraIssueSource()]);
     for (const who of ["ada", "sam"] as const) {
       const entry = await jira.entry(who, "issue-provider:jira");
-      const names = [entry.schema, entry.member.schema].flatMap(({ properties }) =>
-        Object.keys(properties),
+      expect(entry.schema === undefined).toBe(who === "sam");
+      const names = [entry.schema, entry.member.schema].flatMap((schema) =>
+        Object.keys(schema?.properties ?? {}),
       );
       expect(names.filter((name) => ["updates", ...SESSION].includes(name))).toEqual([]);
       expect(await jira.entry(who)).toBeUndefined();

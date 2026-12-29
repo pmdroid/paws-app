@@ -389,7 +389,6 @@ const entry = (id: number, action: string, subject: string, hours: number) => ({
 });
 const LIST = "/api/settings/plugins";
 const list = {
-  admin: true,
   switches: {
     revision: 4,
     entries: [
@@ -433,35 +432,6 @@ const api = {
   },
   [`${LIST}?log=${encodeURIComponent("agent-provider:quill")}`]: {
     log: [entry(4, "plugin.installed", "paws-quill@2.0.0", 1)],
-  },
-};
-const member = {
-  ...api,
-  "/api/auth/session": {
-    role: "member",
-    signIn: "github",
-    workspaceId: "workspace",
-    userId: "jonas",
-    csrfToken: "",
-    user: { name: "Jonas Weber", email: "jonas@example.com" },
-    workspaces: [{ id: "workspace", name: "Acme", role: "member" }],
-    setup: { repositories: 2, complete: true },
-  },
-  [PACKAGES]: { ...packages, canInstall: false },
-  [LIST]: {
-    ...list,
-    admin: false,
-    entries: list.entries.map((plugin) => ({
-      ...plugin,
-      canEdit: false,
-      reason: undefined,
-      ...((plugin === beacon || plugin === linearEntry || plugin === jiraEntry) && {
-        status: undefined,
-        copy: [],
-        actions:
-          plugin === beacon ? settings.actions!.filter((action) => action.adminOnly === false) : [],
-      }),
-    })),
   },
 };
 const trackerPageOf = (name: string) => `${path}/issue-provider/${name}`;
@@ -514,7 +484,7 @@ const own = [
 ] as const;
 const local = {
   ...api,
-  [LIST]: { admin: true, entries: [] },
+  [LIST]: { entries: [] },
   [PACKAGES]: {
     canInstall: true,
     needsRestart: false,
@@ -548,13 +518,6 @@ export default [
     api,
     ready: "#plugin-package-name",
     act: manage,
-  },
-  {
-    name: "workspace-plugin-packages-member",
-    path,
-    widths: [1440, 390],
-    api: member,
-    ready: "[data-plugin-group]",
   },
   {
     name: "workspace-plugin-list-error",
@@ -620,13 +583,6 @@ export default [
     ready: "#plugin-page [aria-label=Count]",
     api,
     act: toLog,
-  },
-  {
-    name: "workspace-plugin-member",
-    path: pageOf("sample"),
-    widths: [1440, 390],
-    ready: "[data-plugin-value=count]",
-    api: member,
   },
   {
     name: "workspace-plugin-stopped",
@@ -749,12 +705,6 @@ export default [
     },
   },
   {
-    name: "workspace-plugin-linear-member",
-    path: trackerPageOf("linear"),
-    ready: "[data-plugin-value=clientId]",
-    api: member,
-  },
-  {
     name: "workspace-plugin-opentelemetry",
     path: `${path}/exporter/opentelemetry`,
     widths: [1440, 390],
@@ -795,12 +745,5 @@ export default [
     ready: "#plugin-page [aria-label=Region]",
     api,
     act: (tab) => tab.getByRole("button", { name: "Disconnect" }).click(),
-  },
-  {
-    name: "workspace-plugin-parts-member",
-    path: beaconPage,
-    widths: [1440, 390],
-    ready: "[data-plugin-value=region]",
-    api: member,
   },
 ] satisfies Screen[];

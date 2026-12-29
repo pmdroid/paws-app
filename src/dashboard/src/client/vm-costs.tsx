@@ -9,6 +9,9 @@ import {
   write,
   type Message,
 } from "./costs-settings";
+import { issueVmTable } from "./issue-vm-table";
+import type { IssueVmRow } from "./issue-vms";
+import { settingsTime } from "./settings-time";
 import { renderMarkup } from "./theme";
 import { Button } from "./ui/button";
 import { SettingsRow, SettingsSection } from "./ui/design";
@@ -89,13 +92,64 @@ function OwnSpend({ initial }: { initial: VmSpend }) {
   );
 }
 
-function VmCosts() {
-  const { data, message, retry } = useResource(loadSpend);
+type OwnVms = {
+  vms: IssueVmRow[];
+  allowance: { inUse: number; limit: number; grantEndsAt: number | null };
+};
+const loadVms = (signal: AbortSignal) => request<OwnVms>("/api/runners/issue-vms", { signal });
+
+function YourVms({ vms, allowance: { inUse, limit, grantEndsAt } }: OwnVms) {
   return (
-    <section aria-label="Your cloud VMs" data-design-primitive="">
-      <SettingsSection>Your cloud VMs</SettingsSection>
-      {data ? <OwnSpend initial={data} /> : <ResourceFeedback message={message} retry={retry} />}
-    </section>
+    <>
+      <SettingsRow
+        label="In use"
+        hint="How many issue VMs you have, and how many you can have at once. A sleeping VM counts until its issue is finished."
+      >
+        <p data-vm-allowance="">
+          {inUse} of {limit} in use
+        </p>
+        {limit === 0 ? (
+          <p className="ds-hint">A workspace admin must give you a VM before your work can run.</p>
+        ) : grantEndsAt !== null ? (
+          <div className="ds-hint">
+            A workspace admin gave you this limit until {slot(settingsTime(grantEndsAt))}.
+          </div>
+        ) : null}
+      </SettingsRow>
+      <SettingsRow label="Live and recent" hint="Your VMs, plus failures from the last day.">
+        {slot(
+          issueVmTable(
+            vms.filter((vm) => vm.own),
+            "Your issue VMs",
+          ),
+        )}
+      </SettingsRow>
+    </>
+  );
+}
+
+function VmCosts() {
+  const vms = useResource(loadVms);
+  const spend = useResource(loadSpend);
+  return (
+    <>
+      <section aria-label="Your VMs" data-design-primitive="">
+        <SettingsSection>Your VMs</SettingsSection>
+        {vms.data ? (
+          <YourVms {...vms.data} />
+        ) : (
+          <ResourceFeedback message={vms.message} retry={vms.retry} />
+        )}
+      </section>
+      <section aria-label="What your cloud VMs cost" data-design-primitive="">
+        <SettingsSection>What your cloud VMs cost</SettingsSection>
+        {spend.data ? (
+          <OwnSpend initial={spend.data} />
+        ) : (
+          <ResourceFeedback message={spend.message} retry={spend.retry} />
+        )}
+      </section>
+    </>
   );
 }
 

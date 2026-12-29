@@ -8,6 +8,8 @@ A runner Paws creates always gets Docker for agent jobs. The install step adds D
 
 Paws creates issue VMs only. Older versions also created VMs for individual members. The Runners page still lists those until a workspace admin selects **Delete VM**, and new work never runs on them. If a setup was unfinished when you updated Paws, it ends with a failure and can only be deleted. Members should ask an admin to set up issue VMs.
 
+Under **Settings › VM costs**, each member sees their own VMs and how many they have in use, for example "1 of 2 in use". While as many are in use as they can have, their next work waits. An admin sets the number under **Workspace › Virtual machines**.
+
 ## Give Paws an exe.dev token
 
 [Install the exe.dev plugin](plugins.md#install-a-plugin) first. You can save its key after the restart.
@@ -36,7 +38,7 @@ Paws asks Boat for a sandbox with `boat-only` inbound and an empty inbound allow
 
 Each item can run in its own issue VM. Paws tries a VM host with a free slot first. By default, it then tries exe.dev, Boat and Hetzner Cloud in order. It skips providers whose plugin isn't installed, disabled providers, providers without credentials and providers on hold.
 
-Under **Workspace › Virtual machines › Cloud providers**, admins can use **Move up** and **Move down** to change the placement order. Changes apply immediately to new issue VMs and appear in the audit history. Members can view the order. Existing VMs keep their provider.
+Under **Workspace › Virtual machines › Cloud providers**, admins can use **Move up** and **Move down** to change the placement order. Changes apply immediately to new issue VMs and appear in the audit history. Existing VMs keep their provider.
 
 Paws picks the smallest catalog size that fits the repository's `vm.resources` in `.agents/paws.yaml`. For exe.dev issue VMs, exe.dev uses the team's default pool when one is configured. Two monthly limits hold cloud VMs: each member sets one for their own work under **Settings › VM costs**, and admins set one for everyone together under **Workspace › Virtual machines**. Both are $50 until changed. Paws starts or wakes a cloud VM only while both have room.
 
@@ -128,7 +130,7 @@ If Paws uses a tailnet address, save the credential before creating a VM. A fail
 
 ## Provider settings and installation permissions
 
-Each provider's page under Workspace › Plugins shows the settings the provider declares. Any admin of the workspace can edit them: the Boat issue VM snapshot, the exe.dev runner-image and standalone options, and the Hetzner settings above. Members see the values but can't change them, and never see a key. The exe.dev and Boat pages also save, check, replace and remove the provider's key. If you remove a plugin, Paws keeps its key and settings for when you install it again. To stop or delete a VM that is still open, Paws needs the plugin. If someone else saved the settings after you opened the page, Paws refuses your save and asks you to reload. A Hetzner save that Hetzner refuses, or that can't be checked, shows the reason and saves nothing.
+Each provider's page under Workspace › Plugins shows the settings the provider declares. Any admin of the workspace can edit them: the Boat issue VM snapshot, the exe.dev runner-image and standalone options, and the Hetzner settings above. Only admins can open these pages, and Paws never shows a saved key. The exe.dev and Boat pages also save, check, replace and remove the provider's key. If you remove a plugin, Paws keeps its key and settings for when you install it again. To stop or delete a VM that is still open, Paws needs the plugin. If someone else saved the settings after you opened the page, Paws refuses your save and asks you to reload. A Hetzner save that Hetzner refuses, or that can't be checked, shows the reason and saves nothing.
 
 Paws estimates Hetzner costs from the saved server and primary IPv4 prices. It rounds each allocation up to whole hours within each UTC month, including time powered off or waiting for deletion. The estimate does not apply invoice caps.
 

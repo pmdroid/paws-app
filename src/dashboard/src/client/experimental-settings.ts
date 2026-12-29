@@ -2,8 +2,7 @@ import { contextMeter, contextSection, contextTotal, workspaceContext } from "./
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
-import { settingsAreEditable } from "./settings-pages";
-import { paintSettingsActions, settingsStatus, settingsTag } from "./settings-markup";
+import { settingsStatus } from "./settings-markup";
 import { renderMarkup } from "./theme";
 import { settingsChoice, settingsRow, settingsSection } from "./ui/design-markup";
 
@@ -82,13 +81,12 @@ export function createExperimentalSettings() {
         id,
         label: choice,
         defaultChecked: values[key] === true,
-        disabled: !settingsAreEditable() || busy,
+        disabled: busy,
         "aria-describedby": `${id}-hint`,
       })}${note?.id === id ? noteMarkup(note) : ""}`,
     );
   const paint = () => {
     if (!root) return;
-    paintSettingsActions(settingsAreEditable() ? "" : settingsTag("View only"));
     const values = flags;
     const enabled = SWITCHES.filter((feature) => values?.[feature.key] === true);
     workspaceContext(
@@ -115,7 +113,7 @@ export function createExperimentalSettings() {
       root,
       `<div>${settingsSection("Pull requests")}${SWITCHES.map((entry) => row(entry, values)).join(
         "",
-      )}</div>${settingsAreEditable() ? "" : '<p class="settings-empty" id="experimental-admin">Only a workspace admin can change this.</p>'}`,
+      )}</div>`,
     );
     if (!busy)
       for (const entry of SWITCHES) {
@@ -137,7 +135,7 @@ export function createExperimentalSettings() {
   const change = (event: Event) => {
     const input = event.target as HTMLInputElement;
     const entry = SWITCHES.find(({ id }) => id === input.id);
-    if (!entry || !engine || busy || !settingsAreEditable()) return;
+    if (!entry || !engine || busy) return;
     const { id, key } = entry;
     busy = true;
     note = { id, text: "Saving…" };

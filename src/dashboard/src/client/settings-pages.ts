@@ -31,9 +31,10 @@ export const USER_SETTINGS_PAGES = [
   {
     id: "vm-costs",
     name: "VM costs",
-    description: "What the cloud VMs of your work cost, and your monthly limit.",
+    description:
+      "Your cloud VMs, how many you can have at once, what they cost, and your monthly limit.",
 
-    sections: ["This month", "Monthly limit"],
+    sections: ["Your VMs", "This month", "Monthly limit"],
   },
 ] as const;
 
@@ -217,8 +218,6 @@ export type UserSettingsPage = (typeof USER_SETTINGS_PAGES)[number]["id"];
 export type WorkspacePage = (typeof WORKSPACE_PAGES)[number]["id"];
 export type SettingsPage = UserSettingsPage | WorkspacePage;
 
-const ADMIN_SECTIONS: readonly string[] = ["Test a VM"];
-
 let settingsAdmin = false;
 export const userSettingsPages = () => USER_SETTINGS_PAGES;
 export const workspacePages = () =>
@@ -232,27 +231,16 @@ function pagesChanged(): void {
   pagesVersion++;
   for (const listener of [...settingsRoleListeners]) listener();
 }
-const MEMBER_PAGES: readonly string[] = [
-  "item-limits",
-  "virtual-machines",
-  "plugins",
-  "experimental",
-];
-const memberPage = (page: string | null | undefined) => MEMBER_PAGES.includes(page ?? "");
 
-function memberCanOpen(page: string | null | undefined): boolean {
-  return isUserSettingsPage(page) || memberPage(page);
-}
+type OpenablePage = {
+  id: SettingsPage;
+  name: string;
+  description: string;
+  sections: readonly string[];
+};
 
-export function ownSettingsPages(): readonly { id: SettingsPage; name: string }[] {
-  if (settingsAdmin) return userSettingsPages();
-  return [...userSettingsPages(), ...workspacePages().filter((page) => memberPage(page.id))];
-}
-
-export function openableSettingsPages(): readonly (typeof SETTINGS_PAGES)[number][] {
-  return settingsAdmin
-    ? [...userSettingsPages(), ...workspacePages()]
-    : SETTINGS_PAGES.filter((page) => memberCanOpen(page.id));
+export function openableSettingsPages(): readonly OpenablePage[] {
+  return [...userSettingsPages(), ...(settingsAdmin ? workspacePages() : [])];
 }
 export function settingsAreEditable(): boolean {
   return settingsAdmin;
@@ -300,8 +288,7 @@ export function settingsPageRoute(page: SettingsPage): Route {
 export function shownSettingsPage(route: Route): SettingsPage | null {
   if (route.view === "settings") return route.page ?? "account";
   if (route.view !== "workspace") return null;
-  if (settingsAdmin) return route.page ?? "overview";
-  return route.page && memberPage(route.page) ? route.page : "account";
+  return settingsAdmin ? (route.page ?? "overview") : "account";
 }
 
 export type SettingsMatch = { id: SettingsPage; name: string; section: string | null };
@@ -310,16 +297,12 @@ export function settingsQuery(search: string): string {
   return new URLSearchParams(search).get("q") ?? "";
 }
 
-export function pageSections(page: { sections: readonly string[] }): string[] {
-  return page.sections.filter((name) => settingsAdmin || !ADMIN_SECTIONS.includes(name));
-}
-
 export function searchSettings(query: string): SettingsMatch[] {
   const needle = query.trim().toLowerCase();
   const pages = openableSettingsPages();
   const has = (text: string) => text.toLowerCase().includes(needle);
   return pages.flatMap((page) => {
-    const section = pageSections(page).find(has) ?? null;
+    const section = page.sections.find(has) ?? null;
     return has(page.name) || has(page.description) || section !== null
       ? [{ id: page.id, name: page.name, section: has(page.name) ? null : section }]
       : [];
@@ -335,10 +318,10 @@ export function settingsSearchPath(route: Route, query: string): string {
   return query === "" ? path : `${path}?q=${encodeURIComponent(query)}`;
 }
 
-/* Security: A member lands on their own account page instead of a workspace page only admins may open. */
+/* Security: Only admins open workspace pages, so a member lands on their own account page. */
 export function settingsRedirect(path: string): string | null {
-  const [head, page] = path.split("/").filter((part) => part.length > 0);
-  return head === "workspace" && !settingsAdmin && !memberPage(page) ? "/settings/account" : null;
+  const [head] = path.split("/").filter((part) => part.length > 0);
+  return head === "workspace" && !settingsAdmin ? "/settings/account" : null;
 }
 
 function directoryHeader(page: UserSettingsPage | "overview") {
@@ -391,8 +374,7 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, UserSettingsPage>, () => str
   limits: () => mountPoint("limit-settings"),
   "item-limits": () => mountPoint("item-limit-settings"),
   alerts: () => mountPoint("alert-settings"),
-  "virtual-machines": () =>
-    mountPoint("issue-vm-settings", "settings-vms") + (settingsAdmin ? mountPoint("test-vm") : ""),
+  "virtual-machines": () => mountPoint("issue-vm-settings", "settings-vms") + mountPoint("test-vm"),
   plugins: () => mountPoint("plugin-packages", "agent-settings"),
   experimental: () => mountPoint("experimental-settings"),
   health: () => mountPoint("doctor-checks") + mountPoint("performance-settings"),
@@ -404,7 +386,7 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, UserSettingsPage>, () => str
 };
 
 export function renderSettingsPage(requested: SettingsPage = "account", plugin?: string): string {
-  const page = settingsAdmin || memberCanOpen(requested) ? requested : "account";
+  const page = settingsAdmin || isUserSettingsPage(requested) ? requested : "account";
   if (page === "account" || page === "connections") return directoryHeader(page);
   if (page === "vm-costs") return directoryHeader(page) + mountPoint("vm-costs");
   if (page === "overview")

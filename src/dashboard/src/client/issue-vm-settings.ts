@@ -6,37 +6,17 @@ import {
   contextTotal,
   workspaceContext,
 } from "./workspace-context";
-import type { ItemState } from "../contract";
 import { ISSUE_VM_DEFAULTS } from "../issue-vm-settings";
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { clock, esc } from "./format";
-import {
-  recoveryNote,
-  issueVmPhaseLabel,
-  issueVmProviderLabel,
-  type IssueVmRow,
-} from "./issue-vms";
+import { issueVmTable } from "./issue-vm-table";
+import type { IssueVmRow } from "./issue-vms";
 import { pluginLink } from "./plugin-requests";
-import { routeHref } from "./route";
-import {
-  paintSettingsActions,
-  settingsFacts,
-  settingsNumber,
-  settingsStatus,
-  settingsTable,
-  settingsTag,
-} from "./settings-markup";
-import { settingsAreEditable } from "./settings-pages";
+import { settingsFacts, settingsNumber, settingsStatus, settingsTable } from "./settings-markup";
 import { paintSaveBar } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
-import {
-  settingsChoice,
-  settingsFold,
-  settingsRow,
-  settingsSection,
-  statusGlyph,
-} from "./ui/design-markup";
+import { settingsChoice, settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
 import { usd, vmSpendUsage, type VmSpend } from "./vm-spend";
 import type { VmPluginStatus, VmProviderStatus } from "./vm-provider-catalogue";
 
@@ -62,8 +42,7 @@ const PROVIDERS_PATH = "/api/settings/vm-providers";
 const ORDER_PATH = "/api/settings/issue-vm/provider-order";
 type Note = { text: string; failed: boolean };
 type CatalogSize = { vcpus: number; memoryGb: number; diskGb: number; hourlyUsd: number | null };
-/* Invariant: Only admins get the workspace's total and its limit. */
-type Spend = Partial<VmSpend> & {
+type Spend = VmSpend & {
   prices?: Record<string, number | null>;
   catalog?: {
     checkedAt: string;
@@ -140,16 +119,6 @@ const REASON: Record<string, string> = {
   cap: "limited by the most VMs at once",
   unknown: "the runner has not reported its CPUs and memory yet",
 };
-const VM_STATES: Record<IssueVmRow["state"], [ItemState, string]> = {
-  creating: ["awaiting_input", "Creating"],
-  awake: ["running", "Running"],
-  asleep: ["queued", "Asleep"],
-  unknown: ["stopped", "Status unknown"],
-  deleting: ["verifying", "Removing"],
-  failed: ["needs_human", "Failed"],
-};
-const MEMBER_LEDE =
-  "An issue VM is a machine of its own for one delegated issue. A workspace admin sets who may use them, where they run, and what they cost.";
 const GRANT_FORM = "issue-vm-grant-form";
 const HOST_FORM = "vm-host-add-form";
 const SPEND_LIMIT = "issue-vm-spend-limit";
@@ -185,12 +154,6 @@ const hostField = (id: string, key: string) => `vm-host-${id}-${key}`;
 const list = (items: string) => `<div class="settings-lines">${items}</div>`;
 const networkName = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 
-function since(ms: number) {
-  const minutes = Math.max(0, Math.floor(ms / 60_000));
-  if (minutes < 60) return `${minutes}m`;
-  return minutes < 2880 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
-}
-
 function usualSize({ catalog, prices }: Spend, provider: string) {
   return catalog?.sizes[provider]?.find((size) => size.hourlyUsd === prices?.[provider]);
 }
@@ -203,32 +166,6 @@ function providerState({ installed, canPlace, status }: VmPluginStatus): string 
   if (status.check?.state === "rejected") return settingsStatus("bad", "Key rejected");
   if (status.check?.state === "unreachable") return settingsStatus("bad", "Can't be reached");
   return settingsStatus("ok", "On for new VMs");
-}
-
-function vmRow(vm: IssueVmRow, now: number) {
-  const [glyph, name] =
-    vm.installed === false
-      ? (["needs_human", "Plugin not installed"] as const)
-      : VM_STATES[vm.state];
-  const label =
-    vm.installed === false || vm.phase === undefined ? name : issueVmPhaseLabel(vm.phase);
-  const href = esc(routeHref({ view: "issues", id: vm.identifier }));
-  const failure =
-    vm.installed === false
-      ? recoveryNote(vm)
-      : vm.state === "failed"
-        ? (vm.detail ?? vm.failure?.split(/\r?\n/, 1)[0])
-        : null;
-  return {
-    cells: [
-      `<span title="${esc(label)}">${statusGlyph({ state: glyph, label, glyphOnly: true })}</span>`,
-      `<a href="${href}" data-issue-link>${esc(vm.identifier)}</a>`,
-      `<span title="${esc(vm.title)}">${esc(vm.title)}</span>${failure ? `<small title="${esc(failure)}">${esc(failure)}</small>` : ""}`,
-      esc(vm.hostRunnerName ?? issueVmProviderLabel(vm)),
-      vm.spec ? `${vm.spec.vcpus} vCPU / ${vm.spec.memoryGb} GB` : "Not known",
-      since(now - vm.stateSince),
-    ],
-  };
 }
 
 async function request<T>(engine: string, path: string, method = "GET", body?: unknown) {
@@ -258,7 +195,7 @@ export function createIssueVmSettings() {
   let root: HTMLElement | undefined;
   let engine: string | null = null;
   let loaded = false;
-  let limits: Partial<Limits> | null = null;
+  let limits: Limits | null = null;
   let spend: Spend | null = null;
   let order: string[] = [];
   let providers: VmProviderStatus | null = null;
@@ -275,7 +212,6 @@ export function createIssueVmSettings() {
   let recipient = "";
   let draft = new Map<string, string>();
 
-  const admin = () => settingsAreEditable();
   const off = () => (busy ? " disabled" : "");
   const hostName = (id: string) => runners.find((runner) => runner.id === id)?.name ?? id;
   const note = (key: string) => {
@@ -294,17 +230,6 @@ export function createIssueVmSettings() {
     const rows = LIMITS.flatMap(({ key, label, hint, choices, name, fallback }) => {
       const value = limits?.[key];
       if (value === undefined) return [];
-      if (!admin())
-        return [
-          settingsRow(
-            {
-              label,
-              hint:
-                key === "perMember" ? "How many issue VMs one member may run at once." : undefined,
-            },
-            name(value),
-          ),
-        ];
       const id = limitId(key);
       const selected = Number(shown(id, String(value)));
       const options = [...new Set([...choices, value, selected])]
@@ -317,14 +242,6 @@ export function createIssueVmSettings() {
       const select = `<select id="${id}" name="${key}" data-saved="${value}" aria-describedby="${id}-hint ${id}-default">${options}</select>`;
       return [settingsRow({ label, controlId: id, hint }, defaulted(id, select, fallback))];
     });
-    const own = admin() ? undefined : members[0];
-    if (own?.grant)
-      rows.push(
-        settingsRow(
-          { label: "Your grant", hint: "Replaces the limit for each member until it ends." },
-          `${own.grant.limit} at once until ${day(own.grant.endsAt)}`,
-        ),
-      );
     if (notes.limits) rows.push(settingsRow({ label: "Limits" }, note("limits")));
     return rows.length ? `${settingsSection("Who may use them")}${rows.join("")}` : "";
   };
@@ -368,9 +285,7 @@ export function createIssueVmSettings() {
         ? [`<p>${esc(label)}</p><p data-usual-price="${esc(id)}">${perHour(price)}</p>`]
         : [];
     });
-    const hint = admin()
-      ? "What the ledger charges for cloud issue VMs of the usual size."
-      : undefined;
+    const hint = "What the ledger charges for cloud issue VMs of the usual size.";
     const hourly = usual.length
       ? settingsRow({ label: "Hourly prices", hint }, usual.map(list).join(""))
       : "";
@@ -401,10 +316,6 @@ export function createIssueVmSettings() {
         ? `${settingsSection("Cost")}${settingsRow({ label: "This month" }, note("spend"))}`
         : "";
     const { spentUsd, monthlyLimitUsd: limit, month } = spend;
-    if (spentUsd === undefined || limit === undefined || month === undefined) {
-      const prices = pricesRow(spend);
-      return prices ? `${settingsSection("Cost")}${prices}` : "";
-    }
     const unavailable =
       providers !== null &&
       !providers.plugins.some(({ canPlace, status }) => canPlace && status.set && !status.off)
@@ -433,30 +344,12 @@ export function createIssueVmSettings() {
 
   const vmsSection = () => {
     if (vms === null && !notes.vms) return "";
-    const table =
-      vms === null
-        ? note("vms")
-        : settingsTable({
-            label: "Live and recent issue VMs",
-            columns: [
-              { label: "State", hidden: true },
-              { label: "Issue" },
-              { label: "Title" },
-              { label: "Where" },
-              { label: "Size" },
-              { label: "Since", end: true },
-            ],
-            rows: vms.map((vm) => vmRow(vm, Date.now())),
-            empty: "No issue VMs right now.",
-          });
-    return `${settingsSection(admin() ? "Issue VMs in use" : "Your issue VMs")}${settingsRow(
+    return `${settingsSection("Issue VMs in use")}${settingsRow(
       {
         label: "Live and recent",
-        hint: admin()
-          ? "Every issue VM still creating, awake, or asleep, plus failures from the last day. Members only see their own."
-          : "Members only see their own issue VMs.",
+        hint: "Every issue VM still creating, awake, or asleep, plus failures from the last day. Members see their own in Settings › VM costs.",
       },
-      `<div class="settings-vm-list">${table}</div>`,
+      vms === null ? note("vms") : issueVmTable(vms, "Live and recent issue VMs"),
     )}`;
   };
 
@@ -481,7 +374,6 @@ export function createIssueVmSettings() {
     </div></details>`;
   };
   const grantsSection = () => {
-    if (!admin()) return "";
     const granted = members.filter((member) => member.grant !== null);
     const busiest = members
       .filter((member) => member.inUse.total > 0)
@@ -595,7 +487,6 @@ export function createIssueVmSettings() {
     );
   };
   const hostsSection = () => {
-    if (!admin()) return "";
     const shownHosts = [...hosts.values()].filter((host) => host.vmHost);
     const others = runners.filter(
       (runner) => runner.ownerUserId === viewer && hosts.get(runner.id)?.vmHost === false,
@@ -631,17 +522,12 @@ export function createIssueVmSettings() {
       const name = esc(providerName(provider));
       const move = (direction: string, offset: number) =>
         `<button class="btn compact" data-variant="ghost" type="button" data-move="${offset}" data-index="${index}" aria-label="Move ${name} ${direction}"${off()}>Move ${direction}</button>`;
-      const actions = admin()
-        ? `<span class="settings-buttons">${index ? move("up", -1) : ""}${index < order.length - 1 ? move("down", 1) : ""}</span>`
-        : "";
-      return `<li><span>${index + 1}. ${name}</span>${actions}</li>`;
+      return `<li><span>${index + 1}. ${name}</span><span class="settings-buttons">${index ? move("up", -1) : ""}${index < order.length - 1 ? move("down", 1) : ""}</span></li>`;
     });
     return settingsRow(
       {
         label: "Placement order",
-        hint:
-          "After checking VM hosts, Paws tries available providers in this order for new issue VMs." +
-          (admin() ? " Changes apply immediately." : ""),
+        hint: "After checking VM hosts, Paws tries available providers in this order for new issue VMs. Changes apply immediately.",
       },
       `<ol class="settings-grants" aria-label="Cloud provider order">${rows.join("")}</ol>${note("order")}`,
     );
@@ -750,17 +636,6 @@ export function createIssueVmSettings() {
     });
     return `<section id="vm-sizes" class="scroll-mt-28">${settingsSection("Cloud providers")}${orderRow()}${rows.join("")}${notes.plugins ? settingsRow({ label: "Providers" }, note("plugins")) : ""}</section>`;
   };
-  const memberSizesSection = () => {
-    const lines = providerNames().map(([id, label]) => vmSizeLines(id, label));
-    if (!lines.some(Boolean)) return "";
-    return `${settingsSection("VM sizes")}${settingsRow(
-      {
-        label: "Workspace defaults",
-        hint: "What a cloud issue VM gets unless its repository asks for more. A repository cap or pin can tighten or fix the size for that repository.",
-      },
-      lines.filter(Boolean).map(list).join(""),
-    )}`;
-  };
 
   const editable = () =>
     limits !== null || spend !== null || hosts.size > 0 || providers?.network !== undefined;
@@ -784,35 +659,26 @@ export function createIssueVmSettings() {
       renderMarkup(root, '<p class="settings-empty" role="status">Loading issue VM settings…</p>');
       return;
     }
+    const { spentUsd = null, monthlyLimitUsd = 0 } = spend ?? {};
     const allowance =
-      spend?.spentUsd != null && spend.monthlyLimitUsd !== undefined
-        ? contextTotal(usd(spend.spentUsd), "of " + usd(spend.monthlyLimitUsd)) +
-          contextMeter("Month to date", spend.spentUsd, spend.monthlyLimitUsd)
-        : "";
+      spentUsd === null
+        ? ""
+        : contextTotal(usd(spentUsd), "of " + usd(monthlyLimitUsd)) +
+          contextMeter("Month to date", spentUsd, monthlyLimitUsd);
     const capacity = limits
       ? contextFacts([
-          ["Workspace maximum", limits.workspaceMax ?? "—"],
-          ["Per member", limits.perMember ?? "—"],
+          ["Workspace maximum", limits.workspaceMax],
+          ["Per member", limits.perMember],
         ])
       : "";
     workspaceContext(
       root,
       contextSection(
         "VM allowance",
-        allowance + capacity + (admin() ? contextLink("View costs", { view: "costs" }) : ""),
+        allowance + capacity + contextLink("View costs", { view: "costs" }),
       ),
     );
     const intro = `${deletesSection()}${limitsSection()}${spendSection()}${vmsSection()}`;
-    if (!admin()) {
-      paintSettingsActions(settingsTag("View only"));
-      const lede = document.querySelector(".settings-lede");
-      if (lede) lede.textContent = MEMBER_LEDE;
-      renderMarkup(
-        root,
-        `<div>${intro}${settingsSection("Cloud providers")}${orderRow()}${memberSizesSection()}</div>`,
-      );
-      return;
-    }
     renderMarkup(
       root,
       `<form id="issue-vm-settings-form">${intro}${grantsSection()}${hostsSection()}${providersSection()}${networkSection()}</form><form id="${GRANT_FORM}" data-grant novalidate></form><form id="${HOST_FORM}" data-add-host></form>`,
@@ -834,21 +700,12 @@ export function createIssueVmSettings() {
     }
   };
   const fetchMembers = async () => {
-    const read = await request<{
-      members: Member[];
-      failingDeletes?: FailingDelete[];
-      defaultLimit?: number;
-      workspaceMax?: number;
-      deleteAfterHours?: number;
-    }>(engine!, "/api/settings/issue-vm/members");
+    const read = await request<{ members: Member[]; failingDeletes?: FailingDelete[] }>(
+      engine!,
+      "/api/settings/issue-vm/members",
+    );
     members = read.members;
     failingDeletes = read.failingDeletes ?? [];
-    if (!admin())
-      limits = {
-        perMember: read.defaultLimit,
-        workspaceMax: read.workspaceMax,
-        deleteAfterHours: read.deleteAfterHours,
-      };
   };
   const refreshMembers = async (done: string) => {
     try {
@@ -885,36 +742,22 @@ export function createIssueVmSettings() {
     });
   const load = async () => {
     if (!engine) return;
-    const spendLoad = async () => {
-      try {
-        spend = await request<Spend>(engine!, "/api/settings/issue-vm/spend");
-      } catch (caught) {
-        journalCaught(caught, "issue-vm-settings.spend", null);
-        if (admin())
-          notes.spend = {
-            text: caught instanceof Error ? caught.message : "Try again.",
-            failed: true,
-          };
-      }
-    };
     await Promise.all([
-      spendLoad(),
+      attempt("spend", async () => {
+        spend = await request<Spend>(engine!, "/api/settings/issue-vm/spend");
+      }),
       attempt("order", async () => {
         order = await request<string[]>(engine!, ORDER_PATH);
       }),
       loadVms(),
-      attempt(admin() ? "grants" : "limits", fetchMembers),
-      ...(admin()
-        ? [
-            attempt("limits", async () => {
-              limits = await request<Limits>(engine!, "/api/settings/issue-vm");
-            }),
-            attempt("plugins", async () => {
-              providers = await request<VmProviderStatus>(engine!, PROVIDERS_PATH);
-            }),
-            loadHosts(),
-          ]
-        : []),
+      attempt("grants", fetchMembers),
+      attempt("limits", async () => {
+        limits = await request<Limits>(engine!, "/api/settings/issue-vm");
+      }),
+      attempt("plugins", async () => {
+        providers = await request<VmProviderStatus>(engine!, PROVIDERS_PATH);
+      }),
+      loadHosts(),
     ]);
     loaded = true;
     paint();
@@ -1140,7 +983,7 @@ export function createIssueVmSettings() {
       return;
     }
     const move = target.closest<HTMLElement>("[data-move]");
-    if (move && admin() && engine && !busy) {
+    if (move && engine && !busy) {
       const from = Number(move.dataset.index);
       const to = from + Number(move.dataset.move);
       const next = order.slice();

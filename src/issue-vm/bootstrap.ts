@@ -49,7 +49,7 @@ export function createIssueVmBootstrap(
           setting +
           " is on " +
           network.addresses.label +
-          ". Save one on Workspace › Plugins.",
+          ". An admin can save one under Workspace › Plugins.",
       );
     if (!(await source.runnerControl()))
       throw new Error(

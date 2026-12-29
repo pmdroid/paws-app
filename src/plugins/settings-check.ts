@@ -58,17 +58,14 @@ const declaration = z
       .optional(),
     actions: z
       .array(
-        z
-          .object({
-            id: slotId,
-            label,
-            kind: z.enum(["check", "connect", "run"]),
-            scope: z.enum(["workspace", "member"]).optional(),
-            confirm: text.max(400).optional(),
-            adminOnly: z.boolean().optional(),
-            when: z.enum(["connected", "disconnected"]).optional(),
-          })
-          .refine((action) => action.scope !== "member" || action.adminOnly !== true),
+        z.object({
+          id: slotId,
+          label,
+          kind: z.enum(["check", "connect", "run"]),
+          scope: z.enum(["workspace", "member"]).optional(),
+          confirm: text.max(400).optional(),
+          when: z.enum(["connected", "disconnected"]).optional(),
+        }),
       )
       .max(16)
       .refine(unique)

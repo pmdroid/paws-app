@@ -41,7 +41,6 @@ let health: Record<string, object>;
 let switches:
   | { revision: number; entries: { id: string; label: string; enabled: boolean }[] }
   | undefined;
-let admin: boolean;
 let calls: { method: string; body: unknown }[];
 let answers: (() => Response | Promise<Response>)[];
 
@@ -63,14 +62,13 @@ beforeEach(() => {
   pages = [];
   health = {};
   switches = undefined;
-  admin = true;
   calls = [];
   answers = [];
   globalThis.fetch = (async (url: URL, init: RequestInit) => {
     if (url.search === "?health=1") return Response.json({ health });
     if (url.pathname === "/api/settings/plugins" && init.method === "GET")
       return pages
-        ? Response.json({ admin, repositories: [], entries: pages, switches })
+        ? Response.json({ repositories: [], entries: pages, switches })
         : Response.json({ error: "Paws is restarting." }, { status: 503 });
     if (url.pathname === "/api/settings/restart")
       return Response.json({ refusal: null, instance: "one", live: ["one"], working: 0 });
@@ -370,12 +368,12 @@ test("the plugins on offer show the name of their kind", async () => {
   expect(text()).not.toContain("undefined");
 });
 
-test("a member sees that work waits and that an admin has to act", async () => {
+test("with several workspaces, a missing plugin says why nobody can install it here", async () => {
   listing.canInstall = false;
   listing.moved = [orbit];
   await open();
   expect(text()).toContain(
-    "This plugin isn’t installed, so its work waits. An admin has to install its package.",
+    "This plugin isn’t installed, so its work waits. This Paws has more than one workspace, so no single workspace can install it.",
   );
   expect(button("Install Orbit")).toBeUndefined();
 });
@@ -424,7 +422,6 @@ test("a plugin that Paws builds from its own source installs, and updates, with 
 test("someone who can't install sees the list without the form", async () => {
   listing = { ...listing, canInstall: false, plugins: [tracker] };
   pages = [asPage(tracker)];
-  admin = false;
   await open();
   expect(text()).toContain("Acme Tracker");
   expect(root.querySelector("form")).toBeNull();
@@ -567,16 +564,4 @@ test("a switch saves the exact revision and shows refusal without changing the s
     what: "off state saved",
   });
   expect(text()).not.toContain("Disconnect Linear before turning it off.");
-});
-
-test("members see workspace plugin state without a switch", async () => {
-  admin = false;
-  listing.canInstall = false;
-  switches = {
-    revision: 1,
-    entries: [{ id: "issue-provider:linear", label: "Linear", enabled: false }],
-  };
-  await open();
-  expect(text()).toContain("Off for this workspace");
-  expect(root.querySelector('[role="switch"]')).toBeNull();
 });

@@ -53,7 +53,7 @@ Claude, Codex and OpenCode only come from our own packages, `@pmdroid/paws-plugi
 
 **Workspace › Plugins** lists every installed plugin with its version, state and health, grouped by the job it does: trackers and code, agents and models, checks, machines, tools and secrets, and reports. Select a name to open the plugin's page. The settings search also finds a plugin by the name of a setting or by its help text.
 
-A plugin's page shows its state and health, its buttons, its links and addresses, its secrets, its settings and, for admins, its log and a way to remove it. A plugin that is off or can't start keeps its page. The page says why it doesn't run, and an admin can still change its settings. Hetzner is an exception: it stores its settings itself, so they only show while it runs. Members see the same list and pages without anything to change.
+A plugin's page shows its state and health, its buttons, its links and addresses, its secrets, its settings, its log and a way to remove it. A plugin that is off or can't start keeps its page. The page says why it doesn't run, and you can still change its settings. Hetzner is an exception: it stores its settings itself, so they only show while it runs. Only admins can open these pages. What a member sets for themselves is under **Settings › Connections**.
 
 Not every plugin has all of these parts:
 
@@ -268,7 +268,7 @@ export const definition = definePlugin({
 - Your plugin's `runAction(id, context)` answers a button with `{ kind: "status", state, facts }`, `{ kind: "message", text }` or, for a `connect` button, `{ kind: "open", url }`. The context has the values and secrets of the form, also those that aren't saved yet, so don't keep them.
 - For an issue provider, Paws answers the buttons `connect`, `check`, `disconnect`, `link` and `unlink` itself. It calls your `start`, `callback`, `disconnect` and `identify` for them. It also says when the tracker or a member's account is connected, and fills in the `webhook-url` and `callback-url` addresses. Declare the ones you want, and write `runAction` only for others.
 - Paws stops waiting after 20 seconds. End your work when `context.signal` does.
-- A button is for admins. `adminOnly: false` shows it to members too. A button with `scope: "member"` acts for the person who presses it, whose ID is `context.memberId`. `confirm` is a question to answer first.
+- A button is on the plugin's page, for admins. A button with `scope: "member"` is under **Settings › Connections** and acts for the person who presses it, whose ID is `context.memberId`. `confirm` is a question to answer first.
 - With `when: "connected"` or `when: "disconnected"` a button shows only in that state. Your plugin says which one it is in `settingsStatus(context)`, and may add facts to show. The page waits for it, so read only what is saved.
 - A preset fills the form. Nothing is saved until an admin selects **Save settings**.
 - For a cost export, Paws answers the buttons `check` and `run` itself, and shows the latest runs. The plugin declares the setting `enabled`, which turns the daily export on. With the setting `days`, `run` exports that many days, up to yesterday.

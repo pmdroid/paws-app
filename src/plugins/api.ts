@@ -55,10 +55,9 @@ export type PluginAction = Readonly<{
   label: string;
   // Invariant: Only "connect" may answer with a page to open.
   kind: "check" | "connect" | "run";
+  // Security: Only admins press a "workspace" button. A "member" button acts for the person who presses it.
   scope?: "workspace" | "member";
   confirm?: string;
-  // Security: True unless the plugin says otherwise. A "member" button acts only for the person who presses it, so it is never for admins only.
-  adminOnly?: boolean;
   // Why: Shows only Connect or only Disconnect, going by `connected` in the plugin's `settingsStatus`.
   when?: "connected" | "disconnected";
 }>;

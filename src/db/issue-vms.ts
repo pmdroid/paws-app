@@ -166,6 +166,7 @@ export function* listIssueVmsSteps(
         failure: vm.failure,
         identifier: itemKeySql(item),
         title: item.title,
+        memberUserId: vm.memberUserId,
         memberName: member.name,
         hostRunnerName: host.name,
         runnerName: runner.name,

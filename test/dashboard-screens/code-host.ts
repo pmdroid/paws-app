@@ -83,7 +83,7 @@ const api = {
   "/api/auth/session": gitHubSession,
   ...gitHubConnected,
   "/api/workspaces/github-app": githubApp,
-  "/api/settings/plugins": { admin: true, entries: [gitHubEntry()] },
+  "/api/settings/plugins": { entries: [gitHubEntry()] },
   "/api/settings/plugin-packages": { canInstall: true, available: [], plugins: [] },
 };
 const path = "/workspace/plugins/code-host/github";

@@ -75,14 +75,12 @@ export function AgentDefaultProvider({
   agent,
   label,
   provider,
-  admin,
   saved,
 }: {
   engine: string;
   agent: string;
   label: string;
   provider: DefaultProvider;
-  admin: boolean;
   saved: () => Promise<void>;
 }) {
   const id = useId();
@@ -113,24 +111,20 @@ export function AgentDefaultProvider({
           : `${label} can’t work without a provider. Install one under Plugins, or pick one here.`
       }
     >
-      {admin ? (
-        <select
-          id={id}
-          aria-describedby={`${id}-hint`}
-          value={running?.id ?? ""}
-          disabled={busy || choices.length === 0}
-          onChange={(event) => void save(event.currentTarget.value)}
-        >
-          {!running && <option value="">Not installed</option>}
-          {choices.map((choice) => (
-            <option key={choice.id} value={choice.id}>
-              {choice.label}
-            </option>
-          ))}
-        </select>
-      ) : (
-        <span>{running?.label ?? "Not installed"}</span>
-      )}
+      <select
+        id={id}
+        aria-describedby={`${id}-hint`}
+        value={running?.id ?? ""}
+        disabled={busy || choices.length === 0}
+        onChange={(event) => void save(event.currentTarget.value)}
+      >
+        {!running && <option value="">Not installed</option>}
+        {choices.map((choice) => (
+          <option key={choice.id} value={choice.id}>
+            {choice.label}
+          </option>
+        ))}
+      </select>
       {error && <p role="alert">{error}</p>}
     </SettingsRow>
   );

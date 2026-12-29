@@ -125,19 +125,6 @@ test("settings that could not load offer another try", async () => {
   expect(root.querySelector('[role="alert"]')).toBeNull();
 });
 
-test("a member sees the switches disabled with the admin hint and sends no PUT", async () => {
-  const root = await mounted();
-  const shown = SWITCHES.flatMap((id) => toggle(root, id) ?? []);
-  expect(shown.length).toBe(SWITCHES.length);
-  expect(shown.every((input) => input.disabled)).toBe(true);
-  expect(root.querySelector("#experimental-admin")?.textContent).toBe(
-    "Only a workspace admin can change this.",
-  );
-  expect(requests.map(({ method, path }) => `${method} ${path}`).sort()).toEqual([
-    "GET /api/settings/experimental",
-  ]);
-});
-
 test("Connections is absent from Experimental settings", async () => {
   setSettingsAdmin(true);
   const root = await mounted();

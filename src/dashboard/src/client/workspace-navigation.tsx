@@ -29,7 +29,6 @@ import {
   openableSettingsPages,
   isUserSettingsPage,
   searchSettings,
-  settingsAreEditable,
   settingsPagesVersion,
   subscribeSettingsPages,
   WORKSPACE_PAGES,
@@ -64,8 +63,6 @@ const ownIcons = {
   "vm-costs": Cpu,
 };
 const path = (page: WorkspacePage) => routePath({ view: "workspace", page });
-const directory = () =>
-  settingsAreEditable() ? path("overview") : routePath({ view: "settings" });
 const nameOf = (id: WorkspacePage) => WORKSPACE_PAGES.find((page) => page.id === id)!.name;
 function groups(query: string) {
   const pages = new Set(
@@ -128,9 +125,9 @@ export function WorkspaceNavigation({ page }: { page: WorkspacePage }) {
   return (
     <aside ref={root} className="workspace-sections">
       <nav aria-label="Workspace settings">
-        <Link className="ws-back" to={directory()}>
+        <Link className="ws-back" to={path("overview")}>
           <ArrowLeft />
-          {settingsAreEditable() ? "Workspace overview" : "Settings"}
+          Workspace overview
         </Link>
         <label className="ws-search">
           <Search />
@@ -221,7 +218,7 @@ export function WorkspaceTrail({
       >
         {folded ? <PanelLeftOpen /> : <PanelLeftClose />}
       </button>
-      <Link to={directory()}>{settingsAreEditable() ? "Workspace" : "Settings"}</Link>
+      <Link to={path("overview")}>Workspace</Link>
       <ChevronRight />
       <span>{nameOf(page)}</span>
       <select

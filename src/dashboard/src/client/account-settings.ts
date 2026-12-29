@@ -4,12 +4,7 @@ import { initializeIssueViewPreference } from "./issue-view-preference";
 import { Bot, ChevronRight, Cpu, Link2, SlidersHorizontal, ShieldCheck } from "lucide-react";
 import { routeHref } from "./route";
 import { icon, actionStyle } from "./work-pages";
-import {
-  ownSettingsPages,
-  isWorkspacePage,
-  settingsPageRoute,
-  type SettingsPage,
-} from "./settings-pages";
+import { settingsPageRoute, type SettingsPage } from "./settings-pages";
 import { renderMarkup } from "./theme";
 
 export type SignedInAccount = {
@@ -34,15 +29,7 @@ function signedInMarkup(account: SignedInAccount): string {
   )}</span><span class="adm-copy"><b>${esc(name)}</b><small>${esc(account.user?.email ?? "")}</small></span></div>
  <div class="adm-row">${icon(ShieldCheck)}<span class="adm-copy"><b>Workspace role</b><small>${esc(account.workspace)}</small></span>${esc(role)}</div></section>
  <section><h2>Agents</h2>${link("agent-accounts", "Agent accounts", "Manage sign-ins and credentials", Bot)}</section>
- <section><h2>Services</h2>${link("connections", "Connections", "Trackers, your code host and MCP clients", Link2)}${link("vm-costs", "VM costs", "Your cloud VM spend and monthly limit", Cpu)}</section>
- ${
-   account.role === "admin"
-     ? ""
-     : `<section><h2>Workspace</h2>${ownSettingsPages()
-         .filter((p) => isWorkspacePage(p.id))
-         .map((p) => link(p.id, p.name))
-         .join("")}</section>`
- }
+ <section><h2>Services</h2>${link("connections", "Connections", "Trackers, your code host and MCP clients", Link2)}${link("vm-costs", "VM costs", "Your cloud VMs, their cost and your limits", Cpu)}</section>
  <section><button ${actionStyle("outline")} type="button" id="workspace-signout">Sign out</button><p id="workspace-feedback" role="status"></p></section></div></div>`;
 }
 

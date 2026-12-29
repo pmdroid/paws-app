@@ -57,9 +57,12 @@ function detail(plugin: Installed): string {
   return `${parts.join(" · ")}.`;
 }
 
+const SEVERAL_WORKSPACES =
+  "This Paws has more than one workspace, so no single workspace can install it.";
+
 function movedHint(plugin: PluginListing["moved"][number], canInstall: boolean): string {
   const state = "This plugin isn’t installed, so its work waits.";
-  if (!canInstall) return `${state} An admin has to install its package.`;
+  if (!canInstall) return `${state} ${SEVERAL_WORKSPACES}`;
   if (plugin.version === null) return `${state} Install ${plugin.package} from a file.`;
   return `${state} Install ${plugin.package} ${plugin.version}${plugin.source === "clone" ? ", built from this Paws’ source," : ""} to keep using it.`;
 }
@@ -78,7 +81,7 @@ const names = (plugins: readonly Moved[]) => plugins.map(({ label }) => label).j
 function agentsHint(agents: readonly Offered[], canInstall: boolean): string {
   const packages = agents.length === 1 ? "its package" : "their packages";
   const state = `Work for ${names(agents)} waits until ${agents.length === 1 ? "its package is" : "their packages are"} installed.`;
-  if (!canInstall) return `${state} An admin has to install ${packages}.`;
+  if (!canInstall) return `${state} ${SEVERAL_WORKSPACES}`;
   return `${state} Install ${packages}. Accounts, models and prices stay as they are.`;
 }
 

@@ -1399,24 +1399,20 @@ export function createRunners() {
       }
       const listedIssueVms =
         target === null || list.runners.some((r) => r.id === target && r.status === "draining")
-          ? api<{ vms: IssueVmRow[] }>("/api/runners/issue-vms").catch((caught) => {
+          ? api<{ vms: IssueVmRow[]; allowance?: { limit: number } }>(
+              "/api/runners/issue-vms",
+            ).catch((caught) => {
               journalCaught(caught, "runners.load.issueVms", null);
               return null;
             })
           : null;
-      const [identity, activity, hostListing, limits, queue] = await Promise.all([
+      const [identity, activity, hostListing, queue] = await Promise.all([
         api<Session>("/api/auth/session"),
         target === null
           ? { usage: [] }
           : api<{ usage: Usage[] }>(`/api/runners/usage?runner=${encodeURIComponent(target)}`),
-        api<{ hosts?: VmHost[]; grant?: { limit: number } | null }>("/api/vm-hosts").catch(
-          (caught) => {
-            journalCaught(caught, "runners.load.hosts", null);
-            return null;
-          },
-        ),
-        api<{ defaultLimit?: number }>("/api/settings/issue-vm/members").catch((caught) => {
-          journalCaught(caught, "runners.load.allowance", null);
+        api<{ hosts?: VmHost[] }>("/api/vm-hosts").catch((caught) => {
+          journalCaught(caught, "runners.load.hosts", null);
           return null;
         }),
         target === null
@@ -1453,7 +1449,7 @@ export function createRunners() {
       issueVmsNeedSetup =
         providers !== null &&
         !providers.plugins?.some(({ canPlace, status }) => canPlace && status.set && !status.off);
-      allowance = hostListing?.grant?.limit ?? limits?.defaultLimit ?? allowance;
+      allowance = issueVmListing?.allowance?.limit ?? allowance;
       if (identity.role === "admin")
         workspaceRepositories = await api<{ repositories: { repository: string }[] }>(
           "/api/workspaces/repositories",

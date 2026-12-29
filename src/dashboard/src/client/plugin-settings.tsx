@@ -28,7 +28,6 @@ import {
 } from "./plugin-state";
 import { RestartPaws } from "./restart-paws";
 import { routeHref } from "./route";
-import { settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
 import { SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
 import { workspaceReader } from "./workspace-identity";
@@ -60,7 +59,6 @@ type Entry = PluginSummary &
     repository?: RepositoryPart;
   };
 type Listing = {
-  admin: boolean;
   entries: Entry[];
   repositories?: string[];
   switches?: WorkspaceSwitches;
@@ -172,7 +170,6 @@ function PluginStatus({
   engine,
   plugin,
   data,
-  admin,
   health,
   checked,
   reload,
@@ -180,7 +177,6 @@ function PluginStatus({
   engine: string;
   plugin: Entry;
   data: Listing;
-  admin: boolean;
   health: PluginHealthList | null | undefined;
   checked: Health | undefined;
   reload: () => Promise<void>;
@@ -192,13 +188,7 @@ function PluginStatus({
       <SettingsRow label="State" hint={reason}>
         <div className="settings-panel-actions">
           <StatusGlyph state={glyph} label={label} />
-          <WorkspaceSwitch
-            id={id}
-            engine={engine}
-            switches={data.switches}
-            admin={admin}
-            onChange={reload}
-          />
+          <WorkspaceSwitch id={id} engine={engine} switches={data.switches} onChange={reload} />
         </div>
       </SettingsRow>
       <SettingsRow
@@ -221,7 +211,6 @@ function PluginStatus({
           agent={id.slice(id.indexOf(":") + 1)}
           label={plugin.label}
           provider={plugin.defaultProvider}
-          admin={admin}
           saved={reload}
         />
       )}
@@ -336,7 +325,6 @@ function PluginPresets({
 function PluginSettings({
   engine,
   plugin,
-  admin,
   busy,
   dirty,
   changes,
@@ -346,7 +334,6 @@ function PluginSettings({
 }: {
   engine: string;
   plugin: Entry;
-  admin: boolean;
   busy: boolean;
   dirty: boolean;
   changes: Values | undefined;
@@ -358,21 +345,11 @@ function PluginSettings({
   const fields = shownFields(plugin);
   const presets = plugin.presets ?? [];
   const values = changes ?? plugin.workspace;
-  const canChange = admin && plugin.canEdit;
+  const canChange = plugin.canEdit;
   return (
     <section aria-label="Settings">
       <SettingsSection>Settings</SettingsSection>
-      {plugin.problem && (
-        <p role={admin ? "alert" : undefined}>
-          {admin ? plugin.problem : "A workspace admin has to check these settings."}
-        </p>
-      )}
-      {!admin && fields.length > 0 && (
-        <p className="ds-hint">View only. Ask a workspace admin to change these settings.</p>
-      )}
-      {admin && !plugin.canEdit && !plugin.problem && (
-        <p className="ds-hint">The operator of this Paws manages these settings.</p>
-      )}
+      {plugin.problem && <p role="alert">{plugin.problem}</p>}
       {canChange && plugin.restartRequired && (
         <RestartPaws
           engine={engine}
@@ -488,7 +465,6 @@ function PluginPage({
   const health = usePluginHealth(engine, data);
   const [kind, name = id] = id.split(":");
   const plugin = data?.entries.find((entry) => entry.id === id);
-  const admin = settingsAreEditable() && data?.admin === true;
   const request = (method: string, body?: unknown) => pluginSettingsRequest(engine, method, body);
   const run: Run = async (action) => {
     setBusy(true);
@@ -531,7 +507,7 @@ function PluginPage({
     void run(() => load());
   }, [engine]);
   // Why: These are saved together with the settings, because the plugin checks them together.
-  const withSettings = admin && plugin?.canEdit ? (plugin.secrets ?? []) : [];
+  const withSettings = plugin?.canEdit ? (plugin.secrets ?? []) : [];
   const typed = Object.fromEntries(
     withSettings.flatMap(({ id: slot }) => {
       const value = secrets[slot]?.trim();
@@ -595,7 +571,6 @@ function PluginPage({
               engine={engine}
               plugin={plugin}
               data={data}
-              admin={admin}
               health={health}
               checked={checked}
               reload={() => run(() => load())}
@@ -604,19 +579,15 @@ function PluginPage({
               engine={engine}
               pluginId={id}
               actions={plugin.actions ?? []}
-              form={
-                admin
-                  ? {
-                      ...(changes && { values: changes }),
-                      ...(Object.keys(keys).length > 0 && { secrets: keys }),
-                    }
-                  : undefined
-              }
+              form={{
+                ...(changes && { values: changes }),
+                ...(Object.keys(keys).length > 0 && { secrets: keys }),
+              }}
               unsaved={dirty || Object.keys(keys).length > 0}
               disabled={busy}
               done={() => run(() => load("form"))}
             >
-              {admin && plugin.canCheck && (
+              {plugin.canCheck && (
                 <Button
                   variant="outline"
                   size="compact"
@@ -651,7 +622,6 @@ function PluginPage({
           <PluginSecrets
             withSettings={withSettings}
             bindings={plugin.bindings}
-            admin={admin}
             busy={busy}
             typed={secrets}
             type={type}
@@ -661,7 +631,6 @@ function PluginPage({
           <PluginSettings
             engine={engine}
             plugin={plugin}
-            admin={admin}
             busy={busy}
             dirty={dirty}
             changes={changes}
@@ -672,13 +641,12 @@ function PluginPage({
               setSecrets(keys);
             }}
           />
-          {admin && <CodeHostSetupPart id={id} />}
+          <CodeHostSetupPart id={id} />
           {plugin.repository && (
             <RepositoryValues
               engine={engine}
               pluginId={id}
               part={plugin.repository}
-              admin={admin}
               onSaved={repositorySaved}
               reload={() => load("form")}
             />
@@ -699,8 +667,8 @@ function PluginPage({
               repositories={data.repositories ?? []}
             />
           )}
-          {admin && <PluginLog engine={engine} id={id} revision={data} />}
-          {admin && plugin.package && <PluginRemoval engine={engine} plugin={plugin} open={open} />}
+          <PluginLog engine={engine} id={id} revision={data} />
+          {plugin.package && <PluginRemoval engine={engine} plugin={plugin} open={open} />}
         </div>
       )}
     </div>

@@ -22,7 +22,12 @@ export {
   ISSUE_VM_OWN_SPEND_PATH,
   ISSUE_VM_SPEND_PATH,
 } from "./http";
-export type { IssueVmGrantView, IssueVmHttpOptions, IssueVmMemberView } from "./http";
+export type {
+  IssueVmAllowanceView,
+  IssueVmGrantView,
+  IssueVmHttpOptions,
+  IssueVmMemberView,
+} from "./http";
 export { IssueVmLifecycleError, WakeCheckError } from "./wake-error";
 export { vmAllocationChecks } from "./vm-allocation";
 export { createPreparedIssueVms } from "./prepared-vms";

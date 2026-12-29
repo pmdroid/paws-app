@@ -244,7 +244,7 @@ for (const name of ["linear", "jira"] as const)
       await admin.save(values("acme"), secrets);
       await connect(admin, "acme");
       const own = async () => (await member.entry()).member;
-      expect((await member.entry()).actions).toEqual([]);
+      expect((await member.entry()).actions).toBeUndefined();
       expect((await own()).actions.map(({ id }) => id)).toEqual(["link"]);
 
       const { url } = await member.result("link");

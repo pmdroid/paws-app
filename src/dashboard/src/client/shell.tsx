@@ -30,7 +30,7 @@ import { parseRoute, routePath, routerBase, type Route } from "./route";
 import { NAVIGATION, PAGES } from "./navigation";
 import {
   isWorkspacePage,
-  ownSettingsPages,
+  userSettingsPages,
   settingsAreEditable,
   SETTINGS_PAGES,
   settingsPagesVersion,
@@ -260,18 +260,16 @@ export function Navigation({
       <SidebarMenu>
         <SidebarFlyoutItem
           to={routePath({ view: "settings" })}
-          active={
-            route.view === "settings" || (!settingsAreEditable() && route.view === "workspace")
-          }
+          active={route.view === "settings"}
           flyout={flyout}
           label="Settings pages"
-          pages={ownSettingsPages()}
+          pages={userSettingsPages()}
           onNavigate={onNavigate}
           submenu={
             flyout ? null : (
               <SettingsSubmenu
                 label="Settings pages"
-                pages={ownSettingsPages()}
+                pages={userSettingsPages()}
                 route={route}
                 onNavigate={onNavigate}
               />
