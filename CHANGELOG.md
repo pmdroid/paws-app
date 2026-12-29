@@ -2,6 +2,13 @@
 
 Changes that need action on upgrade come first in each entry. Settings are in the [configuration reference](docs/configuration.md).
 
+## 2026-12-29: Runners can reach Paws over plain HTTP
+
+### Added
+
+- **`PAWS_RUNNER_ENROLLMENT_URL` can be an `http://` origin**, for local and on-premises networks without certificates. Paws then serves the runners' address without `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH`, and runners, VM hosts and issue VMs work through it. Their tokens, the agents' sign-ins and each run's work cross that network unencrypted, and **Workspace › Health** says so ([Plain HTTP](docs/runner-enrollment.md#plain-http)). Runners need the runner release that comes with this version. The dashboard still needs HTTPS off this computer.
+- **The Add a machine command removes a `serverCa` that Paws no longer gives** from an existing `/etc/paws-runner/config.json`.
+
 ## 2026-12-28: Cloud VM plugins own their firewalls
 
 ### Changed

@@ -622,3 +622,41 @@ test("an empty local Paws passes, and a broken one still fails", () => {
   expect(withGitHub).not.toContain("github-webhook");
   expect(names({ ...github, local: false })).toContain("github-webhook");
 });
+
+test("a plain http runner address shows as a note that its traffic is unencrypted", () => {
+  const plain = probe(true);
+  plain.facts = { ...plain.facts, runnerHttp: "http://10.0.0.5:8789" };
+  expect(doctorChecks(plain).find((row) => row.name === "runner-http")).toMatchObject({
+    ok: true,
+    note: true,
+    detail: expect.stringContaining("plain HTTP at http://10.0.0.5:8789"),
+  });
+  expect(doctorChecks(probe(true)).map((row) => row.name)).not.toContain("runner-http");
+});
+
+test("the probe reports the runners' address only when it is plain HTTP", async () => {
+  const home = mkdtempSync(join(tmpdir(), "paws-doctor-runner-http-"));
+  const { db, close } = await tempStore();
+  const settings = await useSettingsStore(home, sectionSettings(db));
+  try {
+    const env = { HOME: home, PAWS_HOME: home, PATH: process.env.PATH ?? "" };
+    const git = createFakeGitReader();
+    const enrollment = { PAWS_RUNNER_ENROLLMENT_HOST: "0.0.0.0" };
+    const plain = await realProbe(
+      { ...env, ...enrollment, PAWS_RUNNER_ENROLLMENT_URL: "http://10.0.0.5:8789" },
+      db,
+      git,
+    );
+    expect(plain.facts.runnerHttp).toBe("http://10.0.0.5:8789");
+    const tls = await realProbe(
+      { ...env, ...enrollment, PAWS_RUNNER_ENROLLMENT_URL: "https://10.0.0.5:8789" },
+      db,
+      git,
+    );
+    expect(tls.facts.runnerHttp).toBeNull();
+  } finally {
+    settings.release();
+    await close();
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 30_000);

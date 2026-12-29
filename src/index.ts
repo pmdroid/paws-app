@@ -584,7 +584,9 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
     execution,
   );
   if (execution === "remote" && runnerDispatch === null)
-    throw new Error("Remote execution requires runner HTTPS.");
+    throw new Error(
+      "Remote execution requires a runner address: an HTTPS dashboard at PAWS_PUBLIC_URL, or PAWS_RUNNER_ENROLLMENT_URL.",
+    );
   const enrollmentTls = loadEnrollmentTls(envSource, runnerConfig?.enrollment ?? null);
   const runnerAddress = loadRunnerControl(envSource, settings.env);
   const runnerCa = loadRunnerCa(runnerAddress?.caPath ?? null, enrollmentTls ?? tls);
@@ -1383,7 +1385,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       publicUrl: runtime.publicUrl,
       enrollment: runnerConfig.enrollment && {
         url: runnerConfig.enrollment.url,
-        listener: { ...runnerConfig.enrollment, tls: enrollmentTls! },
+        listener: { ...runnerConfig.enrollment, tls: enrollmentTls ?? null },
       },
       serverCa: runnerCa,
       storageReports: (request, runnerId) => storageUsage.fetch(request, runnerId),

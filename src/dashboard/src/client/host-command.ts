@@ -4,8 +4,9 @@ function shellQuote(value: string): string {
 
 const INSTALLER = "https://get.paws.boo";
 
+/* Why: A serverCa that this Paws no longer gives, as after a move to plain HTTP or to a public CA, would stop the runner, so the merge drops it. */
 const MERGE_CONFIG =
-  'import json,sys; p="/etc/paws-runner/config.json"; c=json.load(open(p)); c.update(json.loads(sys.argv[1])); open(p,"w").write(json.dumps(c,indent=2)+"\\n")';
+  'import json,sys; p="/etc/paws-runner/config.json"; c=json.load(open(p)); c.pop("serverCa",None); c.update(json.loads(sys.argv[1])); open(p,"w").write(json.dumps(c,indent=2)+"\\n")';
 
 export function hostEnrollmentCommand(
   enrollment: { token: string; name: string; config: object },
