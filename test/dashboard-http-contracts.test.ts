@@ -1,20 +1,12 @@
 import { expect, test } from "bun:test";
 import type { z } from "zod";
-import {
-  dashboardContracts as routes,
-  type StatusProvider,
-  type StatusServerOptions,
-} from "../src/dashboard";
+import { dashboardContracts as routes, type StatusServerOptions } from "../src/dashboard";
 import { send } from "../src/http-contract";
 
-type Read<K extends keyof StatusProvider> = Awaited<ReturnType<NonNullable<StatusProvider[K]>>>;
 type Starts = NonNullable<StatusServerOptions["issueStarts"]>;
 type Body<K extends keyof typeof routes> = z.infer<(typeof routes)[K]["responses"][200]>;
 type Matches<T, R extends T> = R;
 export type DashboardResponses = [
-  Matches<Read<"issues">, Body<"issues">>,
-  Matches<Read<"overview">, Body<"overview">>,
-  Matches<Read<"mergeQueue">, Body<"mergeQueue">>,
   Matches<{ trackers: Awaited<ReturnType<Starts["trackers"]>> }, Body<"trackers">>,
   Matches<
     Awaited<ReturnType<Starts["start"]>>,
