@@ -60,3 +60,4 @@ export {
   WORK_FILE_OBSERVER,
 } from "./access";
 export type { WorkFileAccess, WorkFileAsker, WorkFilesSeen } from "./access";
+export { HTTP_CONTRACTS, workFileContracts } from "./http-contracts";
