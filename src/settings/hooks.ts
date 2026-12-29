@@ -1,4 +1,4 @@
-import { send } from "../http-contract";
+import { send, readBody, ContractBodyError, ContractResponseError } from "../http-contract";
 import { workflowContracts as routes } from "./http-contracts";
 import { isWorkspaceAdmin } from "../workspace";
 import { journalCaught } from "../journal";
@@ -9,7 +9,6 @@ import {
   HOOK_TIMEOUT_DEFAULT_SECONDS,
   WORKSPACE_HOOK_LIMIT,
   workspaceHookProblem,
-  type HookEvent,
   type WorkspaceHook,
 } from "../core";
 import {
@@ -30,7 +29,7 @@ import {
   skillFile,
   type SkillResolver,
 } from "../skills";
-import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
+import { localRequest, sameToken } from "./handler";
 import { readSkillUpload } from "./upload";
 
 export const HOOK_SETTINGS_PATH = "/api/settings/hooks";
@@ -54,7 +53,7 @@ export async function handleHookSettingsRequest(
   options: HookSettingsOptions,
 ): Promise<Response | null> {
   if (new URL(request.url).pathname !== HOOK_SETTINGS_PATH) return null;
-  const op = routes.hooks;
+  const op = request.method === "POST" ? routes.changeHooks : routes.hooks;
   if (!localRequest(request, options.trustedOrigin))
     return send(op, 403, { error: "Hook settings are only available on the local Paws origin" });
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
@@ -74,12 +73,12 @@ export async function handleHookSettingsRequest(
       ...(notice ? { notice } : {}),
       ...(uploaded ? { uploaded } : {}),
     };
-    return request.method === "POST" ? json(body) : send(op, 200, body);
+    return send(op, 200, body);
   };
   if (request.method === "GET") return listing();
-  if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  if (request.method !== "POST") return send(op, 405, { error: "Method not allowed" });
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-    return json({ error: "CSRF token missing" }, 403);
+    return send(op, 403, { error: "CSRF token missing" });
   const type = request.headers.get("content-type")?.split(";")[0]?.trim();
   if (type === "multipart/form-data") {
     try {
@@ -93,58 +92,61 @@ export async function handleHookSettingsRequest(
         uploaded,
       );
     } catch (error) {
+      if (error instanceof ContractResponseError) throw error;
       journalCaught(error, "hooks.handleHookSettingsRequest.upload", null);
-      if (error instanceof SkillError) return json({ error: error.message }, error.status);
-      return json({ error: "The hook could not be uploaded" }, 503);
+      if (error instanceof SkillError) return send(op, error.status, { error: error.message });
+      return send(op, 503, { error: "The hook could not be uploaded" });
     }
   }
-  let body: unknown;
+  let body;
   try {
-    body = await readJson(request);
+    body = await readBody(routes.changeHooks, request, 128 * 1024);
   } catch (caughtError1) {
+    if (caughtError1 instanceof ContractBodyError && caughtError1.issues.length) {
+      const field = caughtError1.issues[0]?.path[0];
+      if (field === "event") return send(op, 400, { error: "Choose when the hook runs." });
+      return send(op, 400, {
+        error: field === "action" ? "Unknown hook action" : "Expected a JSON object",
+      });
+    }
+
     journalCaught(caughtError1, "hooks.handleHookSettingsRequest.readJson", null);
-    return json({ error: "Expected a JSON body of at most 128 KiB" }, 400);
+    return send(op, 400, { error: "Expected a JSON body of at most 128 KiB" });
   }
-  if (!isRecord(body)) return json({ error: "Expected a JSON object" }, 400);
+
   if (body.action === "remove") {
     const id = body.id;
     const removed = typeof id === "string" ? await store.run((q) => deleteHookSteps(q, id)) : null;
-    if (!removed) return json({ error: "That hook is already gone." }, 404);
+    if (!removed) return send(op, 404, { error: "That hook is already gone." });
     await options.audit("settings.hook.remove", `Removed hook ${describeHook(store, removed)}`);
     return listing("Removed the hook. Runs that already started keep it until they end.");
   }
-  if (body.action !== "add") return json({ error: "Unknown hook action" }, 400);
-  const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+
   const hook: WorkspaceHook = {
     id: `hook_${randomUUID().replaceAll("-", "")}`,
-    event: text(body.event) as HookEvent,
-    matcher: text(body.matcher) || null,
-    command: text(body.command),
+    event: body.event,
+    matcher: body.matcher?.trim() || null,
+    command: body.command.trim(),
     timeoutSeconds:
       body.timeoutSeconds === undefined || body.timeoutSeconds === ""
         ? HOOK_TIMEOUT_DEFAULT_SECONDS
         : Number(body.timeoutSeconds),
-    agents: Array.isArray(body.agents)
-      ? body.agents.filter((agent) => typeof agent === "string")
-      : agentsWith(store, "hooks"),
-    skill: text(body.skill) || null,
+    agents: body.agents ?? agentsWith(store, "hooks"),
+    skill: body.skill?.trim() || null,
   };
   const problem = workspaceHookProblem(hook);
-  if (problem) return json({ error: problem }, 400);
+  if (problem) return send(op, 400, { error: problem });
   const unable = hook.agents.filter((agent) => !agentFacts(store, agent)?.hooks);
   if (unable.length)
-    return json({ error: `Hooks do not run for ${agentLabels(store, unable)}.` }, 400);
+    return send(op, 400, { error: `Hooks do not run for ${agentLabels(store, unable)}.` });
   if (hook.skill !== null) {
     const skill = (await skills()).find((entry) => entry.name === hook.skill);
-    if (!skill) return json({ error: `No registered skill is named ${hook.skill}.` }, 400);
+    if (!skill) return send(op, 400, { error: `No registered skill is named ${hook.skill}.` });
     const missing = hook.agents.filter((agent) => !skill.agents.includes(agent));
     if (missing.length)
-      return json(
-        {
-          error: `${hook.skill} is not installed for ${agentLabels(store, missing)}. Pick its agents.`,
-        },
-        400,
-      );
+      return send(op, 400, {
+        error: `${hook.skill} is not installed for ${agentLabels(store, missing)}. Pick its agents.`,
+      });
   }
   const now = (options.now ?? Date.now)();
   const added = await store.transaction(function* (q) {
@@ -153,10 +155,9 @@ export async function handleHookSettingsRequest(
     return true;
   });
   if (!added)
-    return json(
-      { error: `Paws runs at most ${WORKSPACE_HOOK_LIMIT} hooks. Remove one first.` },
-      409,
-    );
+    return send(op, 409, {
+      error: `Paws runs at most ${WORKSPACE_HOOK_LIMIT} hooks. Remove one first.`,
+    });
   await options.audit("settings.hook.add", `Added hook ${describeHook(store, hook)}`);
   return listing(`Added the hook. Runs that start from now on get it.`);
 }

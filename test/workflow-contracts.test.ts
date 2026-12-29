@@ -35,11 +35,29 @@ const queue = {
 };
 const findings = { grouping: true, groupingTime: "06:00" };
 const experimental = { prLabelTool: true, pullRequestArtifacts: true, notebookFlush: true };
+const hooks = { hooks: [], events: [], skills: [], limit: 1, limitBytes: 10 };
+const uploaded = { skill: "formatter", path: "hooks/fmt.sh", command: "fmt.sh" };
+const foundHook = {
+  id: "hook",
+  source: "hooks.json",
+  event: "after_edit",
+  label: "Format",
+  matcher: null,
+  command: "fmt",
+  timeoutSeconds: 10,
+  reason: null,
+};
+const found = [
+  { path: "fmt", name: "format", description: "Format changes", added: false, hooks: [foundHook] },
+];
 const samples = {
   brief,
   saveBrief: brief,
   preview: { identifier: "A-1", text: "ok", total: 2, sections: [] },
-  hooks: { hooks: [], events: [], skills: [], limit: 1, limitBytes: 10 },
+  hooks,
+  changeHooks: { ...hooks, notice: "Uploaded", uploaded },
+  changeSkills: { ...skills, found },
+  groupFindings: findings,
   skills,
   saveSkills: skills,
   merging,
