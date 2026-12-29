@@ -1,6 +1,7 @@
 import { openSecret } from "../credentials";
 import { readSecretSteps, readSettingSteps, type Db } from "../db";
-import { networkSchema, addressesOf, registerNetwork } from "../network";
+import { networkSchema, addressesOf, chooseNetwork, registerNetwork } from "../network";
+import type { NetworkSettings } from "../network";
 import { readPluginSettingsSteps } from "../plugin-settings";
 import { runSettingsOf, type NetworkPlugin, type NetworkPluginHost } from "../plugins";
 import { bindingName } from "./plugin-administration";
@@ -31,19 +32,21 @@ export function createNetworkHost(store: Db, paths: { home: string; secretsDir: 
   async function activate(
     db: Db,
     plugins: readonly NetworkPlugin[],
-    urls: readonly (string | null)[],
+    { enrollmentUrl, publicUrl }: { enrollmentUrl: string | null; publicUrl: string | null },
   ) {
     installed = plugins;
     const raw = await store.run((q) => readSettingSteps(q, "network.v1"));
     const saved = networkSchema.parse(raw ? JSON.parse(raw) : {});
-    const plugin = plugins.find((p) => p.definition.name === saved.network);
-    const settings = { ...saved, network: plugin?.definition.name ?? "direct" };
+    const choose = (settings: NetworkSettings) => chooseNetwork(settings, plugins, enrollmentUrl);
+    const settings = { ...saved, network: (await choose(saved)).network };
+    const plugin = plugins.find((p) => p.definition.name === settings.network);
     const active = {
       settings,
       plugin,
-      choices: ["direct", ...plugins.map((p) => p.definition.name)],
+      choices: ["auto", "direct", ...plugins.map((p) => p.definition.name)],
       addresses: addressesOf(saved.direct, plugin),
-      urls,
+      urls: [enrollmentUrl ?? publicUrl],
+      choose,
     };
     registerNetwork(db, paths.home, active);
     registerNetwork(store, paths.home, active);

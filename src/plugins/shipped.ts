@@ -13,7 +13,7 @@ export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], reado
   "issue-provider": ["github", "github-issues", "jira", "linear"],
   stage: ["checks", "implement", "review"],
   "vm-provider": ["boat", "exe-dev", "hetzner", "host"],
-  network: ["direct", "tailscale"],
+  network: ["auto", "direct", "tailscale"],
 };
 
 export type MovedPlugin = Readonly<{

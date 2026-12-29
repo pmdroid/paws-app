@@ -98,6 +98,8 @@ const providerCheck = z
 const network = z.object({
   active: text,
   choices: names,
+  next: z.object({ network: text, reason: text }),
+  automatic: text,
   settings: networkSchema,
   check: z.object({ ok: flag, detail: text }),
   setup: providerCheck,

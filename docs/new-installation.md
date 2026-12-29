@@ -38,7 +38,7 @@ bun install --frozen-lockfile
 bun run build:dashboard
 ```
 
-Choose the address that people open, such as `https://paws.example.com:8787`. It must use HTTPS. The browsers of the people who sign in must reach it, and GitHub must reach `/webhooks/github` on it, unless `PAWS_WEBHOOK_URL` gives webhooks [an address of their own](webhook-address.md). Your VMs must reach it too.
+Choose the address that people open, such as `https://paws.example.com:8787`. It must use HTTPS. The browsers of the people who sign in must reach it, and GitHub must reach `/webhooks/github` on it, unless `PAWS_WEBHOOK_URL` gives webhooks [an address of their own](webhook-address.md). Your VMs must reach it too, unless they [reach Paws over Tailscale](create-vm.md#paws-reachable-only-on-tailscale).
 
 Create a [GitHub App](github-app.md#create-the-app) for that address, with its three callback addresses, its webhook and a private key. Install it on the repositories that Paws will work on.
 
@@ -56,7 +56,7 @@ PAWS_TLS_CERT_PATH=/home/you/paws-tls/tls.crt
 - Run `chmod 600` on this file and the TLS key. Paws refuses to start when other users can read the TLS key.
 - Paws keeps its data in `~/.paws`. If an earlier Paws used that folder, set `PAWS_HOME` to the full path of a new one, such as `/home/you/.paws-new`. For a database of your own, set `PAWS_DATABASE_URL` as in [Postgres](postgres.md).
 - Behind a proxy that ends HTTPS, see [Behind a proxy](workspace-access.md#behind-a-proxy).
-- If only your tailnet reaches Paws, see [Paws reachable only on Tailscale](create-vm.md#paws-reachable-only-on-tailscale).
+- If the internet doesn't reach Paws, cloud VMs can reach it over Tailscale: see [Paws reachable only on Tailscale](create-vm.md#paws-reachable-only-on-tailscale).
 
 Start Paws:
 

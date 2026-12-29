@@ -1,5 +1,5 @@
 import type { NetworkPlugin } from "../plugins";
-import { isPrivateAddress, type DirectNetworkSettings } from "../network";
+import { isPrivateAddress, type DirectNetworkSettings, type NetworkAddressState } from "../network";
 import {
   createRunnerBootstrap,
   PINNED_MISE,
@@ -13,6 +13,8 @@ export type IssueVmBootstrapSource = {
   enrollmentUrl?: string | null;
   serverCa?: string | null;
   runnerControl: () => Promise<boolean>;
+  /* Invariant: Present only when Paws serves runners at the address its network plugin reports. */
+  networkAddress?: () => NetworkAddressState;
   runnerRelease: () => Promise<string | null>;
   previewTag?: (vm: string) => Promise<string | null>;
   network?: NetworkPlugin;
@@ -22,22 +24,47 @@ export type IssueVmBootstrapSource = {
   bootstrap?: RunnerBootstrap;
 };
 
+export type VmAddressSource = Pick<
+  IssueVmBootstrapSource,
+  "publicUrl" | "enrollmentUrl" | "serverCa" | "network" | "networkAddress"
+>;
+
+/* Invariant: External VMs join the network, so they get its address. VMs on a VM host don't join it and keep the address an admin set. */
+export function issueVmAddress(source: VmAddressSource, provider: string) {
+  const { enrollmentUrl, network, networkAddress } = source;
+  const inNetwork =
+    enrollmentUrl &&
+    network?.addresses &&
+    isPrivateAddress(new URL(enrollmentUrl).hostname, [network.addresses]);
+  if (provider !== "host" && networkAddress && !inNetwork) {
+    const state = networkAddress();
+    if (!state.ready) throw new Error(state.message);
+    return { url: state.url, serverCa: null, setting: null };
+  }
+  const url = enrollmentUrl ?? source.publicUrl;
+  if (url === null)
+    throw new Error(
+      "Create VM needs PAWS_PUBLIC_URL or PAWS_RUNNER_ENROLLMENT_URL so the VM can reach this Paws.",
+    );
+  return {
+    url,
+    serverCa: source.serverCa ?? null,
+    setting: enrollmentUrl ? "PAWS_RUNNER_ENROLLMENT_URL" : "PAWS_PUBLIC_URL",
+  };
+}
+
 export function createIssueVmBootstrap(
   source: IssueVmBootstrapSource,
 ): (provider: string) => Promise<RunnerBootstrap> {
   return async (id) => {
     const provider = source.providers.find((entry) => entry.id === id);
     if (!provider) throw new Error(`Create VM does not support the provider "${id}" yet.`);
-    const controlPlaneUrl = source.enrollmentUrl ?? source.publicUrl;
-    if (controlPlaneUrl === null)
-      throw new Error(
-        "Create VM needs PAWS_PUBLIC_URL or PAWS_RUNNER_ENROLLMENT_URL so the VM can reach this Paws.",
-      );
+    const { url: controlPlaneUrl, serverCa, setting } = issueVmAddress(source, id);
     const network = source.network;
-    const setting = source.enrollmentUrl ? "PAWS_RUNNER_ENROLLMENT_URL" : "PAWS_PUBLIC_URL";
+    const named = setting ?? "this computer's address in the network";
     const host = new URL(controlPlaneUrl).hostname;
     if (id !== "host" && isPrivateAddress(host))
-      throw new Error("Create VM needs a non-loopback address for " + setting + ".");
+      throw new Error("Create VM needs a non-loopback address for " + named + ".");
     if (
       network?.join &&
       network.addresses &&
@@ -46,12 +73,12 @@ export function createIssueVmBootstrap(
     )
       throw new Error(
         "Create VM needs a network credential because " +
-          setting +
+          named +
           " is on " +
           network.addresses.label +
           ". An admin can save one under Workspace › Plugins.",
       );
-    if (!(await source.runnerControl()))
+    if (setting !== null && !(await source.runnerControl()))
       throw new Error(
         "Create VM needs an address of this Paws for runners: an HTTPS dashboard at PAWS_PUBLIC_URL, or PAWS_RUNNER_ENROLLMENT_URL.",
       );
@@ -89,7 +116,7 @@ export function createIssueVmBootstrap(
         installer,
         mise: PINNED_MISE["linux-x64"],
         controlPlaneUrl: new URL(controlPlaneUrl).origin,
-        serverCa: source.serverCa ?? null,
+        serverCa,
         network: network?.join,
         previewTag: source.previewTag,
         previewNetwork: {

@@ -1,3 +1,4 @@
+import { createElement } from "react";
 import {
   contextFacts,
   contextMeter,
@@ -13,6 +14,7 @@ import { clock, esc } from "./format";
 import { issueVmTable } from "./issue-vm-table";
 import type { IssueVmRow } from "./issue-vms";
 import { pluginLink } from "./plugin-requests";
+import { RestartPaws } from "./restart-paws";
 import { settingsFacts, settingsNumber, settingsStatus, settingsTable } from "./settings-markup";
 import { paintSaveBar } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
@@ -137,6 +139,7 @@ const SPEND_LIMITS = [
   },
 ] as const;
 const NETWORK = "issue-vm-network";
+const NETWORK_RESTART = "issue-vm-network-restart";
 const PRIVATE_NETWORKS = "issue-vm-network-private";
 const PREVIEW_HOST = "issue-vm-network-preview";
 const FACT: Record<string, string> = {
@@ -576,7 +579,10 @@ export function createIssueVmSettings() {
     const net = providers?.network;
     if (!net) return "";
     const { direct, network } = net.settings;
-    const facts: [string, string][] = [];
+    const restart = net.next.network !== net.active;
+    const facts: [string, string][] = [["Runs now", esc(networkName(net.active))]];
+    if (restart) facts.push(["After a restart", esc(networkName(net.next.network))]);
+    facts.push(["Why", esc(net.next.reason)]);
     if (!net.check.ok) facts.push(["Addresses", esc(net.check.detail)]);
     if (net.reach) {
       const reached = net.reach.ok ? "reached Paws" : "could not reach Paws";
@@ -596,10 +602,14 @@ export function createIssueVmSettings() {
         ]),
       );
     const chosen = shown(NETWORK, network);
-    const options = net.choices
+    const choiceName = (id: string) => {
+      if (id === "auto") return `Automatic (${networkName(net.automatic)})`;
+      return net.choices.includes(id) ? networkName(id) : `${networkName(id)} (not installed)`;
+    };
+    const options = [...new Set([...net.choices, network])]
       .map(
         (id) =>
-          `<option value="${esc(id)}"${id === chosen ? " selected" : ""}>${esc(networkName(id))}</option>`,
+          `<option value="${esc(id)}"${id === chosen ? " selected" : ""}>${esc(choiceName(id))}</option>`,
       )
       .join("");
     const ranges = direct.private.join(", ");
@@ -612,10 +622,10 @@ export function createIssueVmSettings() {
       {
         label: "Network",
         controlId: NETWORK,
-        hint: "How issue VMs reach Paws. Restart Paws after changing it.",
+        hint: "How cloud issue VMs reach Paws. Automatic uses the network plugin that is installed and has its key. MicroVMs on your own VM hosts keep the address that Paws already has.",
       },
-      `<select id="${NETWORK}" name="network" data-saved="${esc(network)}" aria-describedby="${NETWORK}-hint">${options}</select>${page}${facts.length ? settingsFacts(facts) : ""}`,
-    )}${settingsRow(
+      `<select id="${NETWORK}" name="network" data-saved="${esc(network)}" aria-describedby="${NETWORK}-hint">${options}</select>${page}${settingsFacts(facts)}`,
+    )}${restart ? `<div id="${NETWORK_RESTART}"></div>` : ""}${settingsRow(
       {
         label: "Private networks",
         controlId: PRIVATE_NETWORKS,
@@ -696,6 +706,12 @@ export function createIssueVmSettings() {
       root,
       `<form id="issue-vm-settings-form">${intro}${grantsSection()}${hostsSection()}${providersSection()}${networkSection()}</form><form id="${GRANT_FORM}" data-grant novalidate></form><form id="${HOST_FORM}" data-add-host></form>`,
     );
+    const restart = root.querySelector(`#${NETWORK_RESTART}`);
+    if (restart && engine !== null)
+      renderMarkup(
+        restart,
+        createElement(RestartPaws, { engine, hint: "The network changes at the next start." }),
+      );
     paintSaveBar("issue-vm", editable() ? { busy, error, saved } : null);
   };
   const repaint = () => {

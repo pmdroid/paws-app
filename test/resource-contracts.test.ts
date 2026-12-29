@@ -39,6 +39,8 @@ const settings = { network: "direct", direct: { private: [], preview_host: null 
 const network = {
   active: "direct",
   choices: ["direct"],
+  next: { network: "direct", reason: "An admin chose Direct." },
+  automatic: "direct",
   settings,
   check: { ok: true, detail: "ok" },
   setup: null,

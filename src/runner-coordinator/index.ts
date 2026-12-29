@@ -321,6 +321,7 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
       await runnerApi.stop();
       throw error;
     }));
+  const networkListeners = new Set<Awaited<ReturnType<typeof startEnrollmentListener>>>();
   return {
     control,
     agentRead: options.repositoryAccess?.agentRead !== undefined,
@@ -337,9 +338,24 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
     },
     enrollmentPort: enrollment?.port ?? null,
     hostEnrollment: http.hostEnrollment,
+    /* Security: Plain HTTP, so `hostname` must be this computer's address in a network that encrypts its own traffic. */
+    async openNetworkListener(address: { hostname: string; port: number }) {
+      const listener = await startEnrollmentListener(
+        { ...address, tls: null },
+        { enroll: http.hostEnrollment, api: runnerApi.fetch },
+      );
+      networkListeners.add(listener);
+      return {
+        port: listener.port,
+        async stop() {
+          networkListeners.delete(listener);
+          await listener.stop();
+        },
+      };
+    },
     async stop() {
       await runnerApi.stop();
-      await enrollment?.stop();
+      await Promise.all([enrollment, ...networkListeners].map((listener) => listener?.stop()));
     },
   };
 }

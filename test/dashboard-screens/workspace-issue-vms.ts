@@ -99,6 +99,7 @@ const prices = {
 };
 const admin = {
   ...statusApi(),
+  "/api/settings/restart": { refusal: null, instance: "one", live: ["one"], working: 2 },
   "/api/settings/issue-vm/provider-order": ["exe-dev", "boat", "hetzner"],
   "/api/auth/session": session("admin"),
   "/api/settings/issue-vm/spend": {
@@ -139,9 +140,11 @@ const admin = {
     ],
     network: {
       active: "direct",
-      choices: ["direct", "tailscale"],
+      choices: ["auto", "direct", "tailscale"],
+      next: { network: "tailscale", reason: "Tailscale is installed and has its key." },
+      automatic: "tailscale",
       settings: {
-        network: "direct",
+        network: "auto",
         direct: { private: ["10.8.0.0/24", "*.wg.example"], preview_host: null },
       },
       check: { ok: true, detail: "Direct" },

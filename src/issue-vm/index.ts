@@ -36,6 +36,7 @@ export type { PreparedIssueVms } from "./prepared-vms";
 export { issueVmDriverProblem } from "./plugin-driver";
 export { createIssueVmBootstrap } from "./bootstrap";
 export type { IssueVmBootstrapSource } from "./bootstrap";
+export { createIssueVmNetworkCheck } from "./network-check";
 export { createRemoteIssueVms } from "./remote-vms";
 export { createStartQueue } from "./start-queue";
 export type { StartQueue, StartQueueOptions } from "./start-queue";

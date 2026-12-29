@@ -28,6 +28,9 @@ export type VmProviderStatus = {
   network?: {
     active: string;
     choices: string[];
+    /* Why: What Paws uses after a restart, and what the choice Automatic stands for now. */
+    next: { network: string; reason: string };
+    automatic: string;
     settings: { network: string; direct: { private: string[]; preview_host: string | null } };
     check: { ok: boolean; detail: string };
     setup: VmProviderCheck | null;

@@ -64,7 +64,10 @@ export async function handleVmProvidersSettingsRequest(
   if (body?.network !== undefined) {
     const active = networkFor(options.store);
     const parsed = networkSchema.safeParse(body);
-    if (!parsed.success || !active?.choices.includes(parsed.data.network))
+    const raw = await options.store.run((q) => readSettingSteps(q, "network.v1"));
+    // Why: A choice whose plugin is gone stays saved while an admin changes something else.
+    const known = [...(active?.choices ?? []), savedNetwork(raw).network];
+    if (!parsed.success || !known.includes(parsed.data.network))
       return send(op, 400, {
         error:
           "Choose an installed network and enter valid CIDRs, *.suffix names and a preview host.",
@@ -95,6 +98,8 @@ export async function handleVmProvidersSettingsRequest(
   await options.audit("settings.vm_providers", `Turned ${provider} ${body.off ? "off" : "on"}`);
   return status(options, op);
 }
+
+const savedNetwork = (raw: string | null) => networkSchema.parse(raw ? JSON.parse(raw) : {});
 
 async function status(options: VmProvidersSettingsOptions, op: RouteContract): Promise<Response> {
   let off: string[];
@@ -135,16 +140,22 @@ async function status(options: VmProvidersSettingsOptions, op: RouteContract): P
     }),
   );
   const active = networkFor(options.store);
+  const rawNetwork = await options.store.run((q) => readSettingSteps(q, "network.v1"));
+  const settings = savedNetwork(rawNetwork);
+  const planned = active && {
+    next: await active.choose(settings),
+    automatic: (await active.choose({ ...settings, network: "auto" })).network,
+  };
   const network = active
     ? await options.store.run(function* (q) {
-        const raw = yield* readSettingSteps(q, "network.v1");
         const reach = yield* readSettingSteps(q, "network-reach.v1");
         const preview = yield* readSettingSteps(q, "network-preview.v1");
         const check = yield* vmProviderCheckSteps(q, "network:" + active.settings.network);
         return {
           active: active.settings.network,
           choices: active.choices,
-          settings: raw ? networkSchema.parse(JSON.parse(raw)) : active.settings,
+          settings,
+          ...planned,
           check: networkCheck(active),
           setup: check ? publicCheck(check) : null,
           reach: reach ? JSON.parse(reach) : null,
