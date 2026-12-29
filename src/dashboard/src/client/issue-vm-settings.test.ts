@@ -540,7 +540,7 @@ test("Host issue VMs on this runner lists only the viewer's own runners", async 
 
 test("a member sees values, their own grant and VMs, and nothing to change", async () => {
   grant = { id: "grant1", memberUserId: "user-2", limit: 4, endsAt: Date.parse("2099-02-01") };
-  spend = { ...spend, prices: { "acme-vm": 0.0525, harbor: 0.036 } };
+  spend = { prices: { "acme-vm": 0.0525, harbor: 0.036 }, catalog: spend.catalog };
   const root = await mount(false);
   expect(sections(root)).toEqual([
     "Who may use them",
@@ -575,7 +575,7 @@ test("a member sees values, their own grant and VMs, and nothing to change", asy
 test("Cost shows the month against the limit, the usual prices and every size", async () => {
   spend = { ...spend, prices: { "acme-vm": 0.0525, harbor: 0.036 } };
   const root = await mount();
-  expect(row(root, "This month")).toBe("November 2026$40.00 of $50.00");
+  expect(row(root, "Everyone this month")).toBe("November 2026$40.00 of $50.00");
   expect(root.querySelector(".settings-usage-fill")?.getAttribute("width")).toBe("80.00");
   expect(row(root, "Hourly prices")).toBe("Acme VMs$0.0525/hrharbor$0.036/hr");
   const prices = root.querySelector("#issue-vm-prices")!;
@@ -617,12 +617,11 @@ test("Cost keeps the prices when no VM provider plugin can start a VM", async ()
   expect(root.querySelector('[data-price="harbor"]')).not.toBeNull();
 });
 
-test("a spent budget stays visible to admins and members", async () => {
+test("a spent budget stays visible to admins", async () => {
   spend = { ...spend, spentUsd: 50 };
-  for (const admin of [true, false])
-    expect((await mount(admin)).querySelector("[data-spend-exhausted]")?.textContent).toContain(
-      "monthly limit is reached",
-    );
+  expect((await mount()).querySelector("[data-spend-exhausted]")?.textContent).toContain(
+    "monthly limit is reached",
+  );
 });
 
 test("a member refused the spend sees the rest of the page and no error", async () => {

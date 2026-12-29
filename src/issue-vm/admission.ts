@@ -29,10 +29,7 @@ export function* heldIssueVmProvidersSteps(q: Q, workspaceId: string, at: number
   );
 }
 
-export function* issueVmAdmissionSteps(
-  q: Q,
-  input: IssueVmSpendRequest & { memberUserId: string },
-) {
+export function* issueVmAdmissionSteps(q: Q, input: IssueVmSpendRequest) {
   if ((yield* heldIssueVmProvidersSteps(q, input.workspaceId, input.at)).includes(input.provider))
     return {
       ok: false,

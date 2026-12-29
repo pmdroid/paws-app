@@ -93,20 +93,24 @@ const plugin = (id: string, label: string, status: object, canPlace = true) => (
   status,
 });
 
+const prices = {
+  prices: { "exe-dev": 0.21, boat: 0.036 },
+  catalog: issueVmCatalog(TEST_VMS),
+};
 const shared = {
   ...statusApi(),
   "/api/settings/issue-vm/provider-order": ["exe-dev", "boat", "hetzner"],
-  "/api/settings/issue-vm/spend": {
-    month: "2026-12",
-    spentUsd: 128.4,
-    monthlyLimitUsd: 500,
-    prices: { "exe-dev": 0.21, boat: 0.036 },
-    catalog: issueVmCatalog(TEST_VMS),
-  },
+  "/api/settings/issue-vm/spend": prices,
 };
 const admin = {
   ...shared,
   "/api/auth/session": session("admin"),
+  "/api/settings/issue-vm/spend": {
+    month: "2026-12",
+    spentUsd: 128.4,
+    monthlyLimitUsd: 500,
+    ...prices,
+  },
   "/api/settings/issue-vm": limits,
   "/api/settings/issue-vm/members": members([
     aisha,

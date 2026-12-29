@@ -181,6 +181,7 @@ import {
   isIssueVmGrantPath,
   ISSUE_VM_MEMBERS_PATH,
   ISSUE_VM_ORDER_PATH,
+  ISSUE_VM_OWN_SPEND_PATH,
   ISSUE_VM_SPEND_PATH,
 } from "../issue-vm";
 import type { IssueVmProvider, WorkspaceSession } from "../db";
@@ -841,6 +842,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
             path.startsWith(ISSUE_SOURCES_PATH + "/") &&
             /^\/[a-z][a-z0-9-]*\/callback$/.test(path.slice(ISSUE_SOURCES_PATH.length))
           ) &&
+          path !== ISSUE_VM_OWN_SPEND_PATH &&
           path !== PLUGIN_ACTIONS_PATH &&
           path !== PLUGIN_VALUES_PATH) ||
         (path === ISSUE_STARTS_API_PATH && request.method !== "GET");

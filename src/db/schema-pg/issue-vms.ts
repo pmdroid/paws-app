@@ -161,6 +161,21 @@ export const issueVmSpend = pgTable("issue_vm_spend", {
   updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
 });
 
+export const issueVmMemberSpend = pgTable(
+  "issue_vm_member_spend",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id),
+    memberUserId: text("member_user_id")
+      .notNull()
+      .references(() => workspaceUser.id),
+    monthlyLimitUsd: doublePrecision("monthly_limit_usd").notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.memberUserId] })],
+);
+
 export const issueVmOversize = pgTable(
   "issue_vm_oversize",
   {

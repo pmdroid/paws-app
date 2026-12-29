@@ -1,7 +1,7 @@
 import { journalCaught } from "../journal";
 import { esc } from "./format";
 import { initializeIssueViewPreference } from "./issue-view-preference";
-import { Bot, ChevronRight, Link2, SlidersHorizontal, ShieldCheck } from "lucide-react";
+import { Bot, ChevronRight, Cpu, Link2, SlidersHorizontal, ShieldCheck } from "lucide-react";
 import { routeHref } from "./route";
 import { icon, actionStyle } from "./work-pages";
 import {
@@ -34,7 +34,7 @@ function signedInMarkup(account: SignedInAccount): string {
   )}</span><span class="adm-copy"><b>${esc(name)}</b><small>${esc(account.user?.email ?? "")}</small></span></div>
  <div class="adm-row">${icon(ShieldCheck)}<span class="adm-copy"><b>Workspace role</b><small>${esc(account.workspace)}</small></span>${esc(role)}</div></section>
  <section><h2>Agents</h2>${link("agent-accounts", "Agent accounts", "Manage sign-ins and credentials", Bot)}</section>
- <section><h2>Services</h2>${link("connections", "Connections", "Trackers, your code host and MCP clients", Link2)}</section>
+ <section><h2>Services</h2>${link("connections", "Connections", "Trackers, your code host and MCP clients", Link2)}${link("vm-costs", "VM costs", "Your cloud VM spend and monthly limit", Cpu)}</section>
  ${
    account.role === "admin"
      ? ""

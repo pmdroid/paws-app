@@ -28,6 +28,13 @@ export const USER_SETTINGS_PAGES = [
 
     sections: ["Code host", "MCP connections"],
   },
+  {
+    id: "vm-costs",
+    name: "VM costs",
+    description: "What the cloud VMs of your work cost, and your monthly limit.",
+
+    sections: ["This month", "Monthly limit"],
+  },
 ] as const;
 
 export const WORKSPACE_PAGES = [
@@ -399,6 +406,7 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, UserSettingsPage>, () => str
 export function renderSettingsPage(requested: SettingsPage = "account", plugin?: string): string {
   const page = settingsAdmin || memberCanOpen(requested) ? requested : "account";
   if (page === "account" || page === "connections") return directoryHeader(page);
+  if (page === "vm-costs") return directoryHeader(page) + mountPoint("vm-costs");
   if (page === "overview")
     return (
       directoryHeader(page) +

@@ -26,7 +26,6 @@ import {
   settingsStatus,
   settingsTable,
   settingsTag,
-  settingsUsage,
 } from "./settings-markup";
 import { settingsAreEditable } from "./settings-pages";
 import { paintSaveBar } from "./settings-save-bar";
@@ -38,6 +37,7 @@ import {
   settingsSection,
   statusGlyph,
 } from "./ui/design-markup";
+import { usd, vmSpendUsage, type VmSpend } from "./vm-spend";
 import type { VmPluginStatus, VmProviderStatus } from "./vm-provider-catalogue";
 
 type Limits = { perMember: number; workspaceMax: number; deleteAfterHours: number };
@@ -62,10 +62,8 @@ const PROVIDERS_PATH = "/api/settings/vm-providers";
 const ORDER_PATH = "/api/settings/issue-vm/provider-order";
 type Note = { text: string; failed: boolean };
 type CatalogSize = { vcpus: number; memoryGb: number; diskGb: number; hourlyUsd: number | null };
-type Spend = {
-  month: string;
-  spentUsd: number | null;
-  monthlyLimitUsd: number;
+/* Invariant: Only admins get the workspace's total and its limit. */
+type Spend = Partial<VmSpend> & {
   prices?: Record<string, number | null>;
   catalog?: {
     checkedAt: string;
@@ -170,7 +168,6 @@ const FACT: Record<string, string> = {
   https: "HTTPS",
 };
 const DAY = 86_400_000;
-const usd = (value: number) => `$${value.toFixed(2)}`;
 const hourlyUsd = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
@@ -187,13 +184,6 @@ const catalogSize = ({ vcpus, memoryGb, diskGb }: CatalogSize) =>
 const hostField = (id: string, key: string) => `vm-host-${id}-${key}`;
 const list = (items: string) => `<div class="settings-lines">${items}</div>`;
 const networkName = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
-
-function monthName(month: string) {
-  const date = new Date(`${month}-01T00:00:00Z`);
-  return Number.isNaN(date.getTime())
-    ? month
-    : date.toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
-}
 
 function since(ms: number) {
   const minutes = Math.max(0, Math.floor(ms / 60_000));
@@ -411,46 +401,33 @@ export function createIssueVmSettings() {
         ? `${settingsSection("Cost")}${settingsRow({ label: "This month" }, note("spend"))}`
         : "";
     const { spentUsd, monthlyLimitUsd: limit, month } = spend;
-    const exhausted =
-      spentUsd === null
-        ? `<div role="alert" data-spend-unknown>${settingsStatus("attention", "Some VM costs are unknown. New cloud issue VMs are on hold until Paws can check the monthly limit.")}</div>`
-        : spentUsd >= limit
-          ? `<div role="alert" data-spend-exhausted>${settingsStatus("bad", "The monthly limit is reached: no new cloud issue VMs start this month.")}</div>`
-          : "";
+    if (spentUsd === undefined || limit === undefined || month === undefined) {
+      const prices = pricesRow(spend);
+      return prices ? `${settingsSection("Cost")}${prices}` : "";
+    }
     const unavailable =
       providers !== null &&
       !providers.plugins.some(({ canPlace, status }) => canPlace && status.set && !status.off)
         ? `<div data-spend-unavailable>${settingsStatus("attention", "No VM provider plugin is enabled for new cloud issue VMs.")}</div>`
         : "";
-    const usage =
-      spentUsd === null
-        ? `<p>Unknown spend against a ${usd(limit)} limit</p>`
-        : settingsUsage({
-            label: monthName(month),
-            value: `${usd(spentUsd)} of ${usd(limit)}`,
-            used: limit > 0 ? spentUsd : 1,
-            limit: limit > 0 ? limit : 1,
-          });
-    const field = admin()
-      ? settingsRow(
-          {
-            label: "Monthly limit",
-            controlId: SPEND_LIMIT,
-            hint: "Paws holds new cloud issue VMs when spend reaches this. VMs on your own hosts aren't counted.",
-          },
-          defaulted(
-            SPEND_LIMIT,
-            `<div class="settings-number"><input id="${SPEND_LIMIT}" name="monthlyLimitUsd" type="number" inputmode="decimal" min="0" max="1000000" step="0.01" required value="${esc(shown(SPEND_LIMIT, limit.toFixed(2)))}" data-saved="${limit.toFixed(2)}" aria-describedby="${SPEND_LIMIT}-hint ${SPEND_LIMIT}-default"><span class="settings-unit">USD / month</span></div>`,
-            `Default ${ISSUE_VM_DEFAULTS.monthlyLimitUsd}`,
-          ),
-        )
-      : "";
+    const field = settingsRow(
+      {
+        label: "Monthly limit",
+        controlId: SPEND_LIMIT,
+        hint: "Paws holds new cloud issue VMs when everyone's spend together reaches this. VMs on your own hosts aren't counted. Each member also has a limit of their own in Settings › VM costs.",
+      },
+      defaulted(
+        SPEND_LIMIT,
+        `<div class="settings-number"><input id="${SPEND_LIMIT}" name="monthlyLimitUsd" type="number" inputmode="decimal" min="0" max="1000000" step="0.01" required value="${esc(shown(SPEND_LIMIT, limit.toFixed(2)))}" data-saved="${limit.toFixed(2)}" aria-describedby="${SPEND_LIMIT}-hint ${SPEND_LIMIT}-default"><span class="settings-unit">USD / month</span></div>`,
+        `Default ${ISSUE_VM_DEFAULTS.monthlyLimitUsd}`,
+      ),
+    );
     return `${settingsSection("Cost")}${settingsRow(
       {
-        label: "This month",
-        hint: `Spend from the VM cost ledger for ${month}${admin() ? ", against the monthly limit" : ""}.`,
+        label: "Everyone this month",
+        hint: `What the cloud issue VMs of all members cost in ${month}, against the workspace's monthly limit.`,
       },
-      `${usage}${exhausted}${unavailable}`,
+      `${vmSpendUsage({ month, spentUsd, monthlyLimitUsd: limit }, "The workspace's monthly limit is reached: no new cloud issue VMs start this month.")}${unavailable}`,
     )}${field}${pricesRow(spend)}`;
   };
 
@@ -808,7 +785,7 @@ export function createIssueVmSettings() {
       return;
     }
     const allowance =
-      spend?.spentUsd != null
+      spend?.spentUsd != null && spend.monthlyLimitUsd !== undefined
         ? contextTotal(usd(spend.spentUsd), "of " + usd(spend.monthlyLimitUsd)) +
           contextMeter("Month to date", spend.spentUsd, spend.monthlyLimitUsd)
         : "";
