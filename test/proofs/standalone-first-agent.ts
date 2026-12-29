@@ -66,7 +66,7 @@ async function packed(id: string, kind: string, name: string, code: string) {
   return { package: `@acme/${name}`, name, version, archive };
 }
 
-// Why: The agent has no login of its own, so its provider comes first.
+// Why: An agent signs in through its provider, so that one comes first.
 const PACKAGES = [
   await packed("example-inference", "inference-provider", "paws-sample-provider", PROVIDER),
   await packed("sample-agent", "agent-provider", "paws-sample-agent", AGENT),

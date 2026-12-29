@@ -321,7 +321,7 @@ export function renderAgentAccountSettings(view: AccountsView): string {
           : !signIns
             ? "This agent is not installed. Its saved accounts cannot run."
             : !signIns.length
-              ? "This agent has no login of its own."
+              ? "No installed provider has a login for this agent. Save a key under Providers."
               : "";
       const options = signIns && !off ? signInOptions(agent as InstalledAgent, account, view) : "";
       if (!account && !note && !options) return "";

@@ -92,9 +92,9 @@ Keep Paws and the runner on releases that belong together. A Paws that is newer 
 
 ## Install one agent and sign it in
 
-A new Paws has no coding agent. Open **Workspace › Plugins**, select **Install** next to Claude, Codex or OpenCode under **Available**, and select **Restart Paws**. Paws [builds the plugin](plugins.md#install-our-plugins) from the repository folder that it runs from.
+A new Paws has no coding agent. Open **Workspace › Plugins**, select **Install** next to Claude, Codex or OpenCode under **Available**, and [choose the provider](plugins.md#choose-the-provider-of-an-agent) that runs its models, such as Anthropic for Claude. Paws [builds both plugins](plugins.md#install-our-plugins) from the repository folder that it runs from and starts them.
 
-Then open **Settings › Agent accounts** and sign in to it. For Claude, run `claude setup-token` and paste the token. Codex and OpenCode show a code to enter in the browser. One agent is enough: a second model of it can review its changes. Paws stores the sign-in encrypted and gives it only to the issue VMs that work for you, which keep it in memory.
+Then open **Settings › Agent accounts** and sign in with a plan or save an API key. For the Claude plan, run `claude setup-token` and paste the token. The plans for Codex and OpenCode show a code to enter in the browser. One agent is enough: a second model of it can review its changes. Paws stores the sign-in encrypted and gives it only to the issue VMs that work for you, which keep it in memory.
 
 ## Choose your agents
 
@@ -122,7 +122,7 @@ Paws can work on a Git repository that is on the same computer. It makes its own
 
 Paws takes the branch that is checked out. For another one, enter its name under **Branch** before you select **Use**. Hidden folders aren't in the list, and it shows at most 500 folders at a time. A network or shared disk is marked, and Paws looks inside only when you open it. Links to such a disk aren't in the list. For any other folder, enter its full path and select **Add folder**.
 
-Paws has another agent or model review each change: the reviewer in the folder's `.agents/paws.yaml`. Install and sign in each agent that the file names. Without the file, or with an agent in it that isn't installed, the work waits and says what to change. Paws doesn't write the file for you.
+Paws has another agent or model review each change: the reviewer in the folder's `.agents/paws.yaml`. Paws installs an agent that the file names if it is one of [our own](plugins.md#plugins-that-paws-installs-itself), and you sign in to each. Without the file, or with an agent in it that Paws can't install, the work waits and says what to change. Paws doesn't write the file for you.
 
 4. Describe the change and select **Start work**. The first work takes longer, because Paws starts a VM for it.
 

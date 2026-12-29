@@ -310,7 +310,7 @@ export function createAccountManagement(
           if (!signIn)
             throw new AgentAccountError(
               "invalid",
-              `${name} has no login of its own. Save a key under Providers.`,
+              `No installed provider has a login for ${name}. Save a key under Providers.`,
             );
         }
         const account = await store.transaction(function* (q) {

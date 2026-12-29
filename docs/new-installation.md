@@ -71,15 +71,15 @@ It is ready when it prints `Paws is ready for its first admin.` If your hosting 
 Paws comes with no plugins. It needs the GitHub plugin to change code, open pull requests and merge them, and at least one coding agent to work: Claude, Codex or OpenCode. Changes to code need a reviewer too: a second agent, or another model of the same one. You [choose both in a file](#choose-the-agents). It also needs [somewhere to run](#give-paws-somewhere-to-run), such as Boat. A tracker is optional: without one, work starts from **New work** in the dashboard. The other plugins in this repository are up to you.
 
 1. Stop Paws with Ctrl+C. The built-in database takes no plugin while Paws runs.
-2. Name the folder of each plugin that you want. Paws builds each one into a file and installs it. For GitHub, Boat, Claude and Codex without a tracker:
+2. Name the folder of each plugin that you want, with an [inference provider](plugins.md#choose-the-provider-of-an-agent) for each agent. Paws builds each one into a file and installs it. For GitHub, Boat, Claude with Anthropic and Codex with OpenAI, without a tracker:
 
    ```sh
-   bun --env-file="$HOME/paws.env" run paws plugin install packages/plugin-github packages/plugin-boat packages/plugin-claude packages/plugin-codex
+   bun --env-file="$HOME/paws.env" run paws plugin install packages/plugin-github packages/plugin-boat packages/plugin-claude packages/plugin-anthropic packages/plugin-codex packages/plugin-openai
    ```
 
 3. Start Paws again with the same command as before.
 
-You can also do this [on the Plugins page](plugins.md#install-our-plugins) after you sign in: select **Install** next to each plugin, then **Restart Paws** once. Signing in with GitHub works before its plugin is installed. To install on another computer than the one you build on, make the files with `bun run paws plugin pack <folder>` at the same commit and [choose them on the Plugins page](plugins.md#install-a-plugin-from-a-file) after you sign in.
+You can also do this [on the Plugins page](plugins.md#install-our-plugins) after you sign in: select **Install** next to each plugin, then **Restart Paws** once. For an agent you choose its provider there. Signing in with GitHub works before its plugin is installed. To install on another computer than the one you build on, make the files with `bun run paws plugin pack <folder>` at the same commit and [choose them on the Plugins page](plugins.md#install-a-plugin-from-a-file) after you sign in.
 
 ## Sign in
 
@@ -94,7 +94,7 @@ Open the private link, [enter the GitHub App credentials](github-app.md#configur
 Then set up the rest in the dashboard:
 
 1. In **Workspace › Plugins › GitHub**, sign in with GitHub and choose the repositories. Before Paws changes code in one, it needs [`.agents/paws.yaml`](#choose-the-agents) and a [Closeout policy](closeout-policy.md) in `.agents/closeout.yaml` on its main branch.
-2. In **Settings › Agent accounts**, sign in to each agent that you installed.
+2. In **Settings › Agent accounts**, sign in to each agent that you installed, with a plan or an API key.
 
 ## Choose the agents
 
@@ -109,7 +109,7 @@ agents:
     agent: codex
 ```
 
-The file can hold [more settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml). To set a model or an effort, or to use only one agent, see [Choose the agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml). Work that finds no agents, or one that isn't installed, waits and says what to change.
+The file can hold [more settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml). To set a model or an effort, or to use only one agent, see [Choose the agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml). Paws [installs](plugins.md#plugins-that-paws-installs-itself) an agent that the file names if it is one of ours. Work that finds no agents, or one that Paws can't install, waits and says what to change.
 
 ## Give Paws somewhere to run
 
