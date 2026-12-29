@@ -255,11 +255,12 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
     early && input.progress ? withoutReviewPlan(input.progress, early.gaps) : input.progress;
   const reuseRejections = new Map<string, string>();
   const freed = new Set<string>();
+  const withheld = new Set<string>();
   const runFree = (ids: readonly string[]) => {
     for (const id of ids) freed.add(id);
     return runChecks(ids, {
       rulesDone: true,
-      ...(progress ? { replan: withoutReviewPlan(progress) } : {}),
+      ...(progress ? { replan: withoutPlan(progress) } : {}),
     });
   };
   const runChecks = async (
@@ -307,6 +308,9 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       onPluginCheck: (id) => {
         freed.add(id);
       },
+      onWithheld: (id) => {
+        withheld.add(id);
+      },
     });
   const runFailed = (error: unknown): Evaluation => {
     if (input.signal?.aborted || isTransient(error)) throw error;
@@ -340,14 +344,17 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       behind,
       checks: ordered.checks.filter((item) => order.fast.includes(item.id)),
     };
-    const free = checksLeft(input, fast, ran, freed);
-    try {
-      if (free.length > 0) ran = await runFree(free);
-    } catch (error) {
-      return runFailed(error);
+    for (;;) {
+      const free = checksLeft(input, fast, ran, { freed, withheld });
+      if (free.length === 0) break;
+      try {
+        ran = await runFree(free);
+      } catch (error) {
+        return runFailed(error);
+      }
+      const uncheckedFast = await uncheckedDecision(input, ran);
+      if (uncheckedFast) return uncheckedFast;
     }
-    const uncheckedFast = await uncheckedDecision(input, ran);
-    if (uncheckedFast) return uncheckedFast;
   }
   if (order && order.later.length > 0) {
     let checked: DecisionDocument;
@@ -356,7 +363,14 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
     } catch (error) {
       return runFailed(error);
     }
-    const held = withDeferred(withoutEmptyChangeReviews(withRanChecks(checked, ran)), order.later);
+    const started = early?.gaps.map((item) => item.id) ?? [];
+    const held = withDeferred(
+      withoutEmptyChangeReviews(withRanChecks(checked, ran)),
+      (item) =>
+        item.kind === "setup" ||
+        order.later.includes(item.id) ||
+        (item.kind === "review" && !started.includes(item.id)),
+    );
     const unreadable = await loadReviewFindings(input, held, reviewFindings, reviewAttempts);
     if (unreadable) return unreadable;
     const stopped = finish(held, input.base, input.head, reviewFindings);
@@ -391,7 +405,8 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   noteUnsaved(ran);
   for (;;) {
     // Why: A check may wait for a review, so a passed review can free checks, and those more reviews.
-    const free = judgedReviews && ordered ? checksLeft(input, ordered, current, freed) : [];
+    const free =
+      judgedReviews && ordered ? checksLeft(input, ordered, current, { freed, withheld }) : [];
     if (free.length > 0) {
       try {
         ran = await runFree(free);
@@ -827,7 +842,7 @@ function checksLeft(
   input: EvaluateInput,
   ordered: { checks: Parameters<typeof checksToRunNow>[0]; behind: readonly string[] },
   current: DecisionDocument,
-  freed: ReadonlySet<string>,
+  { freed, withheld }: { freed: ReadonlySet<string>; withheld: ReadonlySet<string> },
 ): string[] {
   const bypassed = bypassesAt(input);
   const failed = current.items.filter(
@@ -848,7 +863,8 @@ function checksLeft(
     if (row.state === "skipped" && row.message !== "setup failed") return false;
     if (item.kind === "command" && failed.length > 0 && awaitsCi(item.id)) return false;
     return (
-      item.kind === "verify" ||
+      (item.kind === "verify" && row.state !== "passed") ||
+      withheld.has(item.id) ||
       ordered.behind.includes(item.id) ||
       ["missing", "stale", "waiting"].includes(row.state)
     );
@@ -861,10 +877,13 @@ function heldBack(item: CloseoutItem): boolean {
   return item.state !== "passed" && item.state !== "skipped" && item.state !== "waiting";
 }
 
-function withDeferred(document: DecisionDocument, later: readonly string[]): DecisionDocument {
+function withDeferred(
+  document: DecisionDocument,
+  deferred: (item: CloseoutItem) => boolean,
+): DecisionDocument {
   const items = document.items.map((item) =>
     item.state === "waiting" ||
-    ((later.includes(item.id) || item.kind === "setup") &&
+    (deferred(item) &&
       (item.state === "missing" || item.state === "stale") &&
       item.stage?.visualReview !== true)
       ? { id: item.id, kind: item.kind, state: "skipped" as const, message: DEFERRED_DETAIL }
@@ -976,6 +995,12 @@ function withoutReviewPlan(
       progress.output(identity, stepId, stream, chunk, truncated),
     finish: (identity, decision) => progress.finish(identity, decision),
   };
+}
+
+/* Why: The first run placed every step. A run for some of them must not move those. */
+function withoutPlan(progress: CloseoutProgress): CloseoutProgress {
+  const steps = withoutReviewPlan(progress);
+  return { ...steps, step: (identity, step) => steps.step(identity, { ...step, ordinal: -1 }) };
 }
 
 function throwIfPolicyFetchFailed(decision: DecisionDocument): void {

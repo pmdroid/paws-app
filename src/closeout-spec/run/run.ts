@@ -136,6 +136,8 @@ export type CloseoutRunInput = {
   deferredDetail?: string;
   deferSetup?: boolean;
   rulesDone?: boolean;
+  // Why: The runner holds a command back behind a failure that Closeout may have bypassed.
+  onWithheld?: (id: string) => void;
   // Why: Runs the plugin checks that come before this command, and answers which of its `after` checks have not passed.
   before?: (id: string) => Promise<readonly string[]>;
 };
@@ -397,7 +399,10 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
           if (error instanceof CommandWithheldError) return error;
           throw error;
         });
-        if (ran instanceof CommandWithheldError) return withhold(action.item, ran.message);
+        if (ran instanceof CommandWithheldError) {
+          input.onWithheld?.(action.item.id);
+          return withhold(action.item, ran.message);
+        }
         let exec = ran;
         if (
           action.item.kind === "setup" &&

@@ -185,6 +185,7 @@ export type RunRequest = {
   deferSetup?: boolean;
   rulesDone?: boolean;
   onPluginCheck?: (id: string) => void;
+  onWithheld?: (id: string) => void;
 };
 
 export type ReviewIntake = Reviewer;
@@ -1137,6 +1138,7 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
     ...(input.deferredDetail !== undefined ? { deferredDetail: input.deferredDetail } : {}),
     ...(input.deferSetup ? { deferSetup: true } : {}),
     ...(input.rulesDone ? { rulesDone: true } : {}),
+    ...(input.onWithheld ? { onWithheld: input.onWithheld } : {}),
     before: checks.before,
   });
   if (ran.blocked !== undefined) {

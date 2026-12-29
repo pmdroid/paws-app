@@ -41,7 +41,9 @@ type Scenario = {
   verdicts?: Record<string, "pass" | "blocked">;
   top?: string;
   remote?: boolean;
-  retry?: boolean;
+  // Why: What fails in one more gate at the same commit, without and with the bypass.
+  retry?: string[];
+  bypassRetry?: string[];
   laterCi?: string[];
 };
 
@@ -53,8 +55,14 @@ async function scenario(items: string[], options: Scenario = {}) {
   const git = (...args: string[]) => exec("git", ["-C", dir, ...args]);
   const events: string[] = [];
   const steps = new Map<string, CloseoutProgressStep>();
+  const placed = new Map<string, number[]>();
   let base = "";
   const log = path.join(root, "commands.log");
+  const failing = path.join(root, "failing.txt");
+  const fail = async (ids: readonly string[]) => {
+    options = { ...options, failing: [...ids] };
+    await writeFile(failing, `${ids.join("\n")}\n`);
+  };
   // Why: Written like the runner does it, one session for each set of commands that Closeout asks for.
   const remoteSession = async (carried: readonly string[]) => {
     await writeFile(log, "");
@@ -135,7 +143,7 @@ async function scenario(items: string[], options: Scenario = {}) {
             ? item.replace(
                 /exec: \["(.*?)"\]/,
                 (_, id) =>
-                  `exec: ["sh", "-c", "echo ${id} >> ${log}; exit ${options.failing?.includes(id) ? 1 : 0}"]`,
+                  `exec: ["sh", "-c", "echo ${id} >> ${log}; ! grep -qx ${id} ${failing}"]`,
               )
             : item,
         ),
@@ -167,6 +175,7 @@ async function scenario(items: string[], options: Scenario = {}) {
           async begin() {},
           async step(_identity, step) {
             steps.set(step.id, step);
+            placed.set(step.id, [...(placed.get(step.id) ?? []), step.ordinal]);
           },
           async output() {},
           async finish() {},
@@ -184,16 +193,18 @@ async function scenario(items: string[], options: Scenario = {}) {
             }
           : {}),
       });
+    await fail(options.failing ?? []);
     let result = await gate();
     if (options.retry) {
       events.length = 0;
-      options.failing = [];
+      reports.clear();
+      await fail(options.retry);
       result = await gate();
     }
     if (options.bypass) {
       events.length = 0;
       reports.clear();
-      result = await gate([
+      const bypasses = [
         {
           questionId: "question",
           taskId: TASK,
@@ -204,12 +215,19 @@ async function scenario(items: string[], options: Scenario = {}) {
           actor: "linear-user",
           reason: "known flaky",
         },
-      ]);
+      ];
+      result = await gate(bypasses);
+      if (options.bypassRetry) {
+        events.length = 0;
+        reports.clear();
+        await fail(options.bypassRetry);
+        result = await gate(bypasses);
+      }
     }
     const rows = Object.fromEntries(
       (result.decision?.items ?? []).map((item) => [item.id, [item.state, item.message]]),
     );
-    return { result, events, steps, rows };
+    return { result, events, steps, placed, rows };
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -268,7 +286,7 @@ describe("after", () => {
   test("a retry at the same commit runs a failed check behind a plugin check again", async () => {
     const { result, events } = await scenario(
       [command("test"), plugin("flow", ", after: [test]"), command("publish", ", after: [flow]")],
-      { failing: ["publish"], retry: true },
+      { failing: ["publish"], retry: [] },
     );
     expect(events).toEqual(["test", "publish"]);
     expect(result.outcome).toBe("accepted");
@@ -288,6 +306,73 @@ describe("after", () => {
     expect(events.slice(0, 2).sort()).toEqual(["lint", "review"]);
     expect(events.slice(2)).toEqual(["slow", "flow", "smoke"]);
     expect(result.outcome).toBe("accepted");
+  }, 30_000);
+
+  test("on a remote runner, a retry runs what waits behind a bypassed failure again", async () => {
+    const { result, events, rows } = await scenario(
+      [command("test"), command("smoke", ", after: [test]")],
+      { remote: true, failing: ["test", "smoke"], bypass: ["test"], bypassRetry: ["test"] },
+    );
+    expect(events).toEqual(["test", "smoke"]);
+    expect(rows.smoke?.[0]).toBe("passed");
+    expect(result.outcome).toBe("accepted");
+  }, 30_000);
+
+  test("on a remote runner, a chain of fast checks runs past every bypassed one", async () => {
+    const { result, rows } = await scenario(
+      [
+        command("lint", ", fast: true"),
+        command("types", ", fast: true, after: [lint]"),
+        command("format", ", fast: true, after: [types]"),
+        command("slow"),
+      ],
+      {
+        remote: true,
+        failing: ["lint", "types"],
+        bypass: ["lint", "types"],
+        top: "review_first: {}",
+      },
+    );
+    expect(rows.format?.[0]).toBe("passed");
+    expect(result.outcome).toBe("accepted");
+  }, 30_000);
+
+  test("a failed fast check goes back to the agent, also with a review that waited for another one", async () => {
+    const { result, rows } = await scenario(
+      [
+        command("lint", ", fast: true"),
+        command("types", ", fast: true"),
+        command("slow"),
+        review("review", ", after: [lint]"),
+      ],
+      { failing: ["types"], top: "review_first: {}" },
+    );
+    expect(rows.review?.[0]).toBe("skipped");
+    expect(result.outcome).toBe("exhausted");
+  }, 30_000);
+
+  test("a plugin check that passed already doesn't hold back the one behind it", async () => {
+    const { result, events } = await scenario(
+      [
+        command("test"),
+        plugin("check"),
+        command("build", ", after: [check]"),
+        plugin("flow", ", after: [test]"),
+        plugin("publish", ", after: [flow, build]"),
+      ],
+      { failing: ["build"], retry: ["test"] },
+    );
+    expect(events).toEqual(["test", "build", "publish"]);
+    expect(result.decision?.decision).toBe("rejected");
+  }, 30_000);
+
+  test("a check that runs later keeps its place behind the rules", async () => {
+    const { placed } = await scenario(
+      [command("test"), plugin("flow", ", after: [test]"), command("smoke", ", after: [flow]")],
+      {},
+    );
+    expect(placed.get("smoke")?.at(-1)).toBe(-1);
+    expect(placed.get("test")).not.toContain(-1);
   }, 30_000);
 
   test("a check that CI still runs is not awaited once another check failed", async () => {
