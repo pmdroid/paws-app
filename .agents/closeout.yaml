@@ -41,14 +41,12 @@ items:
   - id: build-dashboard
     kind: command
     gate: beforePR
-    after: [lint, format, typecheck]
     exec: ["bun", "run", "build:dashboard"]
     timeoutSeconds: 600
     ci: "lint, format, types, test, dashboard build"
   - id: test
     kind: command
     gate: beforePR
-    after: [lint, format, typecheck]
     exec: ["bun", "test", "--parallel=4", "--timeout=20000", "--no-orphans"]
     paths: ["**"]
     except: ["**/*.md", "docs/**"]
