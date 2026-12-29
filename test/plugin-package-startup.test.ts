@@ -26,7 +26,7 @@ import {
 
 import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
-import { installPackagedPlugin } from "./packaged-plugin";
+import { installPackagedPlugin, packagedPluginVersion } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 
 const pluginRows = (installed: { starts: Parameters<typeof runningPlugins>[0] }) =>
@@ -551,7 +551,7 @@ test("Paws starts with an installed agent package", async () => {
     // Why: The agent's own rows say what Paws holds for it, here no account yet.
     expect(checks.find(({ name }) => name === "claude-accounts")).toMatchObject({
       detail: "no Claude account yet; work that names Claude waits until a member signs in",
-      plugin: { id: "agent-provider:claude", version: "1.3.0" },
+      plugin: { id: "agent-provider:claude", version: packagedPluginVersion("claude") },
     });
   } finally {
     await paws.stop();
