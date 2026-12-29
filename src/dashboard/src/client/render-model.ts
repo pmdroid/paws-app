@@ -47,7 +47,7 @@ export function openDetail(model: Pick<RenderModel, "route" | "issue">): boolean
   return (
     model.route.view === "issues" &&
     model.route.id !== null &&
-    model.issue?.issue.id === model.route.id
+    [model.issue?.issue.id, model.issue?.issue.workItemId].includes(model.route.id)
   );
 }
 

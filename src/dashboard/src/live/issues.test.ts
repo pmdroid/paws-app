@@ -88,6 +88,30 @@ describe("issue resources", () => {
     expect(await provider(db, ["other"]).issue(id)).toBeNull();
   });
 
+  test("the address in a commit of an earlier delegation opens that item, not the newer one", async () => {
+    const db = await database();
+    for (const [id, title, now] of [
+      ["01KDEXAMPLE000000000OLDER", "First try", NOW - 5_000],
+      ["01KDEXAMPLE000000000NEWER", "Second try", NOW],
+    ] as const) {
+      await insertQueuedItem(db, { id, title, sessionKey: id, now });
+      await seed(db, (q) =>
+        q.orm
+          .update(q.t.workItem)
+          .set({ linearIdentifier: "PAS-367", linearIssueId: "lin" })
+          .where(eq(q.t.workItem.id, id)),
+      );
+      if (title === "First try") await applyWorkItemEvent(db, id, "cancel", { now });
+    }
+    const shown = async (id: string) => (await provider(db).issue(id))?.issue;
+    expect(await shown("01KDEXAMPLE000000000OLDER")).toMatchObject({
+      id: "PAS-367",
+      workItemId: "01KDEXAMPLE000000000OLDER",
+      title: "First try",
+    });
+    expect(await shown("PAS-367")).toMatchObject({ title: "Second try" });
+  });
+
   test("the list carries the snapshot's issue rows and nothing else", async () => {
     const db = await database();
     await insertQueuedItem(db, {

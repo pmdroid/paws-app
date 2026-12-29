@@ -767,7 +767,7 @@ async function readItemDetail(
           },
         }
       : {}),
-    ...withoutOutputs({ ...scope, items }),
+    ...withoutOutputs({ ...scope, items }, id),
     issue: items[issueIndex]!,
     agentChecks: await agentChecksFor(store, records[issueIndex]!.currentRunId, env),
     costItemId: current.record.id,
@@ -949,9 +949,12 @@ async function readCheckLog(
   request: CheckLogRequest,
   options: LiveStatusOptions,
 ): Promise<CheckOutput | null> {
-  const records = (
-    await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, options.sessionIds))
-  ).filter((record) => publicId(record) === request.itemId && visibleTo(options, record));
+  const records = recordsNamed(
+    (
+      await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, options.sessionIds))
+    ).filter((record) => visibleTo(options, record)),
+    request.itemId,
+  );
   if (records.length === 0) return null;
   const ids = records.map((record) => record.id);
   const facts = new Map(
@@ -961,7 +964,7 @@ async function readCheckLog(
   const env = options.env ?? process.env;
   if (request.ci) {
     const round = (await ciRoundsFor(store, records, env)).find(
-      (entry) => entry.itemId === request.itemId && entry.round === request.attempt,
+      (entry) => entry.round === request.attempt,
     );
     const index = /^[1-9]\d*$/.test(request.checkId) ? Number(request.checkId) - 1 : -1;
     const check = round?.checks[index];
@@ -1009,7 +1012,7 @@ async function readCheckLog(
   };
 }
 
-function withoutOutputs(scope: IssueScope): IssueScope {
+function withoutOutputs(scope: IssueScope, id: string): IssueScope {
   return {
     ...scope,
     ciRounds: scope.ciRounds.map((round) => ({
@@ -1019,7 +1022,7 @@ function withoutOutputs(scope: IssueScope): IssueScope {
         logTail: summarizeEntry(check.logTail),
         ...(check.logTail != null
           ? {
-              logPath: issueCheckLogPath(round.itemId, round.round, String(index + 1), {
+              logPath: issueCheckLogPath(id, round.round, String(index + 1), {
                 ci: true,
                 full: true,
               }),
@@ -1236,6 +1239,12 @@ type CurrentItem = {
   progress: CloseoutProgressRecord | null;
 };
 
+/* Why: The session line of a commit names one item by its id, and an issue that was delegated again has several items under one key. */
+function recordsNamed(records: readonly WorkItemRecord[], id: string): WorkItemRecord[] {
+  const named = records.filter((record) => record.id === id);
+  return named.length > 0 ? named : records.filter((record) => publicId(record) === id);
+}
+
 async function readIssueScope(
   store: Db,
   options: LiveStatusOptions,
@@ -1250,16 +1259,15 @@ async function readIssueScope(
     (await store.run(listWorkItemFactsSteps)).map((fact) => [fact.itemId, fact]),
   );
   const visible = await visibleRecords(store, options, facts);
-  // Why: The session line of a commit names the item by its id, also when the issue has a key.
-  const named = visible.find((record) => record.id === only);
-  if (named) only = publicId(named);
+  const wanted = only === undefined ? [] : recordsNamed(visible, only);
+  if (wanted.length > 0) only = publicId(wanted[0]!);
   const listChanged = issuesOnly ? await store.run(listLastWorkItemEventTimesSteps) : undefined;
   const records =
     only === undefined
       ? await listedRecords(store, visible, facts, now.getTime(), listChanged, {
           includeArchived: true,
         })
-      : visible.filter((record) => publicId(record) === only);
+      : wanted;
   if (records.length === 0)
     return {
       scope: emptyScope(now, options.project),

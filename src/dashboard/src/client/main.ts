@@ -370,21 +370,9 @@ async function refresh(): Promise<boolean> {
     error = loaded.error;
     phase = "error";
   }
-  if (loaded === "applied" && followIssueId(route)) return false;
   paint();
   schedule();
   return loaded === "applied";
-}
-
-/* Why: The session line of a commit links the page by the item's id, but the page belongs to the issue's key. */
-function followIssueId(route: Route): boolean {
-  const id = openIssue(route);
-  const found = page.issue?.issue.id;
-  if (id === null || !found || found === id) return false;
-  const { search, hash } = router.state.location;
-  const path = routePath({ view: "issues", id: found });
-  void router.navigate(`${path}${search}${hash}`, { replace: true });
-  return true;
 }
 
 function openEvidence(route: Route): string | null {
@@ -723,10 +711,17 @@ function issueShortcut(key: string): boolean {
     return control !== null;
   }
   if (key === "[" || key === "]") {
-    void navigateAdjacentIssue(route.id, key === "[" ? -1 : 1);
+    void navigateAdjacentIssue(shownIssueKey() ?? route.id, key === "[" ? -1 : 1);
     return true;
   }
   return false;
+}
+
+/* Why: A commit links the page by the item's id, but people know the issue by its key. */
+function shownIssueKey(): string | null {
+  return page.issue && openDetail({ route: currentRoute(), issue: page.issue })
+    ? page.issue.issue.id
+    : null;
 }
 
 async function navigateAdjacentIssue(id: string, direction: -1 | 1): Promise<void> {
@@ -737,7 +732,7 @@ async function navigateAdjacentIssue(id: string, direction: -1 | 1): Promise<voi
     : (page.issues?.issues.map((item) => item.id) ?? []);
   const index = ids.indexOf(id);
   const target = ids[index + direction];
-  if (index >= 0 && target && openIssue(currentRoute()) === id)
+  if (index >= 0 && target && (shownIssueKey() ?? openIssue(currentRoute())) === id)
     await router.navigate(routePath({ view: "issues", id: target }));
 }
 
@@ -944,7 +939,7 @@ function paint(): void {
       : (model.route.view === "evidence" || model.route.view === "issues") && model.route.id
         ? {
             issueId: null,
-            entityId: model.route.id,
+            entityId: shownIssueKey() ?? model.route.id,
             ...(openDetail(model) && model.issueViewMode
               ? { view: viewToggle(model.issueViewMode, model.issueFullTranscript) }
               : {}),
