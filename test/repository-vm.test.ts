@@ -196,7 +196,6 @@ describe("parseRepositoryConfig", () => {
   });
 
   test.each([
-    "reviewerFallback: { agent: codex }",
     "unknown: {}",
     "reviewer: { model: opus }",
     "reviewer: { agent: claude, effort: 'very high' }",

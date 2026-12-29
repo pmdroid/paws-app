@@ -46,7 +46,6 @@ This version of Paws and the runner package released with it work only with each
 - **An issue VM works for one issue only.** It sleeps while its issue waits and is deleted when the issue is finished. New work always starts on a new VM.
 - **Agents read GitHub through Paws.** No GitHub token goes to a runner. Update the GitHub plugin to 0.2.0, or `gh` doesn't work in a turn. Update the Hetzner plugin to 0.2.0 and the Boat plugin to 0.1.1.
 - **Only Paws renews agent sign-ins.** An older Claude account that was signed in through the browser asks you to sign in again when its access ends. Paste the token that `claude setup-token` prints under **Settings › Agent accounts**. Nothing saved is deleted.
-- **`agents.helper` and `agents.reviewer_fallback` in `paws.yaml` are errors.** Paws read past them until now. Take them out of the file.
 - **Finish or cancel questions, plans and files, and their schedules, before you update.** Paws only makes code changes now and no longer tells such saved work apart, so it would run as a code change. Finish or stop running work too: the new runner stops work that it can't read instead of going on with it. A pull request text that Paws held back because of the old Connections tool is no longer held back, and an open question about a plan can no longer be answered.
 
 ## 2026-12-28: Prices come from providers, models.dev and VM plugins
