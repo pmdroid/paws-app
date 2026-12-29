@@ -39,4 +39,23 @@ Without `operations` the tool returns the core entries and the size of the noteb
 
 With `query` instead, the tool searches the notebook, including episodic entries and the core entries that the brief leaves out. It finds words, file paths, identifiers and error messages, and a word also matches longer words that start with it. When no entry has every word, it returns the entries that have some of them and says so. Better matches come first; `useful` marks move an entry up, `wrong` marks move it down, and the most recently changed entry wins a tie. An episodic entry also loses half its weight for every 30 days since its last change; core entries don't age. The first line gives the number of matches, and a long result comes in pages too.
 
-With 1 to 8 operations (`add`, `edit`, `patch` or `remove`, each entry at most 1,000 characters) it applies all of them or none: when the result would be over the limit, nothing is written and the agent gets the reason and the current notebook. An add that is already there is ignored. `edit` replaces one passage that occurs exactly once in one entry and keeps the rest of the entry; `patch` replaces the whole entry. `add`, `edit` and `patch` also take `triggers` (up to 6, of 60 characters each) and `scope_globs` (up to 6, of 120 characters each). Leaving them out keeps what the entry has, and an empty list clears it; they don't count toward the limits. An edit is recorded and undone like a patch. An agent may patch or remove any entry, including one another agent wrote. Each change records the issue and the person who delegated it, and people can inspect and undo changes on the dashboard's **Notebooks** page, which lists every notebook they may read, their own first. **Where each note goes** on that page shows and changes the tier, words and paths of each entry.
+With 1 to 8 operations (`add`, `edit`, `patch` or `remove`, each entry at most 1,000 characters) it applies all of them or none: when the result would be over the limit, nothing is written and the agent gets the reason and the current notebook. An add that is already there is ignored. `edit` replaces one passage that occurs exactly once in one entry and keeps the rest of the entry; `patch` replaces the whole entry. `add`, `edit` and `patch` also take `triggers` (up to 6, of 60 characters each) and `scope_globs` (up to 6, of 120 characters each). Leaving them out keeps what the entry has, and an empty list clears it; they don't count toward the limits. All three also take an [expiry](#notes-that-expire). An edit is recorded and undone like a patch. An agent may patch or remove any entry, including one another agent wrote. Each change records the issue and the person who delegated it, and people can inspect and undo changes on the dashboard's **Notebooks** page, which lists every notebook they may read, their own first. **Where each note goes** on that page shows and changes the tier, words, paths and expiry of each entry.
+
+## Notes that expire
+
+Some notes are only true for a while. `add`, `edit` and `patch` take two optional settings for that, and people can set them for shared notebooks under **Where each note goes**:
+
+- `expires_at` is a date such as `2027-01-31`, which counts through the end of that day in UTC, or a timestamp with a time zone. After it, Paws leaves the entry out of briefs, reads and search, and it no longer counts toward the notebook's limit. A time in the past is refused.
+- `expires_note` says in at most 120 characters what ends the note, such as `the v2 API is removed`. Agents see it with the entry. Paws can't check it, so it never hides an entry by itself.
+
+Paws doesn't delete an expired entry. The **Notebooks** page lists it as expired, where a person can choose a later day, clear the day to keep it, or remove it. When an agent adds the same text again, the entry comes back with the new settings.
+
+## Forget notes from an issue or person
+
+After work that went wrong, open the notebook on the **Notebooks** page and use **Forget notes from an issue or person**. Choose the issue or the person and select **Show notes**. Paws lists every entry that they wrote or changed in this notebook:
+
+- **Only from here**: nobody else changed the entry. **Remove** is already chosen.
+- **Also written by …**: other issues or people wrote part of it. **Keep** is chosen until you decide. When nobody else changed the entry after them, you can also put back the text from before their first change.
+- **Already removed**: the entry is gone, and there is nothing to do.
+
+Your choices are applied together or not at all. If the notebook changed after you opened the list, Paws asks you to show it again. Each change is recorded under your name in **Recent changes** and can be undone there. Only people who can open a notebook can forget notes in it. An issue's notes in another notebook are not touched.

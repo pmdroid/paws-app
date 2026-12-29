@@ -3,14 +3,17 @@ import {
   linearProjectTeamsSteps,
   listWorkspaceRepositoriesSteps,
   notebookChangeLabelsSteps,
+  notebookOriginsSteps,
   workItemProjectsSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
   workspaceNotebooksSteps,
   type Db,
+  type NotebookOrigin,
   type NotebookScope,
   type NotebookScopeKind,
 } from "../db";
+import { applyForget, previewForget } from "./forget";
 import {
   NOTEBOOK_LIMITS,
   editNotebook,
@@ -29,6 +32,8 @@ const SETTINGS = {
   tier: z.enum(["core", "episodic"]).optional(),
   triggers: z.array(z.string()).max(50).optional(),
   scope_globs: z.array(z.string()).max(50).optional(),
+  expires_at: z.string().max(100).optional(),
+  expires_note: z.string().max(2_000).optional(),
 };
 const EDIT = z.object({
   operations: z.array(
@@ -44,6 +49,18 @@ const EDIT = z.object({
     ]),
   ),
 });
+const ORIGIN = z.union([
+  z.strictObject({ itemId: z.string().min(1).max(64) }),
+  z.strictObject({ actorId: z.string().min(1).max(64) }),
+]);
+const FORGET = z.object({
+  by: ORIGIN,
+  revision: z.number().int().nonnegative(),
+  entries: z
+    .array(z.object({ id: z.string().min(1).max(64), action: z.enum(["remove", "revert"]) }))
+    .min(1)
+    .max(1_000),
+});
 const UNDO = z.object({ changeId: z.string().min(1).max(64) });
 
 type Principal = { readonly workspaceId: string; readonly userId: string };
@@ -57,6 +74,7 @@ type Viewer = {
 
 type Access = { db: Db };
 
+const ACTIONS = new Set(["edits", "undo", "forget"]);
 const KINDS = new Set<string>(["repository", "project", "user"]);
 const OWN_NAME = "Your notebook";
 
@@ -99,10 +117,10 @@ async function notebookAccess(
   });
 }
 
-async function list(access: Access, principal: Principal) {
+async function list(access: Access, principal: Principal, now: number) {
   const viewer = await viewerFor(access, principal);
   if (viewer === null) return [];
-  const stored = await access.db.run((q) => workspaceNotebooksSteps(q, viewer.workspaceId));
+  const stored = await access.db.run((q) => workspaceNotebooksSteps(q, viewer.workspaceId, now));
   const own =
     stored.find((notebook) => notebook.kind === "user" && notebook.id === viewer.userId) ??
     ({ kind: "user", id: viewer.userId, size: 0 } as const);
@@ -126,17 +144,15 @@ async function visible(access: Access, principal: Principal, scope: NotebookScop
   return viewer !== null && (await notebookAccess(access, viewer, scope)) !== null;
 }
 
-async function view(db: Db, scope: NotebookScope) {
-  const [notebook, changes] = await Promise.all([
-    readNotebook(db, scope),
+async function view(db: Db, scope: NotebookScope, now: number) {
+  const [notebook, changes, origins] = await Promise.all([
+    readNotebook(db, scope, now),
     notebookChanges(db, scope, 50),
+    db.run((q) => notebookOriginsSteps(q, scope)),
   ]);
-  const labels = await db.run((q) =>
-    notebookChangeLabelsSteps(q, {
-      actorIds: [...new Set(changes.flatMap((change) => change.actorId ?? []))],
-      itemIds: [...new Set(changes.flatMap((change) => change.itemId ?? []))],
-    }),
-  );
+  const labels = await db.run((q) => notebookChangeLabelsSteps(q, origins));
+  const all = [...notebook.entries, ...notebook.expired].toSorted((a, b) => (a.id < b.id ? -1 : 1));
+  const expired = new Set(notebook.expired);
   return {
     kind: scope.kind,
     id: scope.id,
@@ -145,18 +161,52 @@ async function view(db: Db, scope: NotebookScope) {
     limit: notebook.limit,
     episodicSize: notebook.episodicSize,
     episodicLimit: notebook.episodicLimit,
-    entries: notebook.entries.map(({ id, body, updatedAt, tier, triggers, scopeGlobs }) => ({
-      ...{ id, body, updatedAt, tier, triggers, scopeGlobs },
-    })),
+    entries: all.map((entry) => {
+      const { id, body, updatedAt, tier, triggers, scopeGlobs, expiresAt, expiresNote } = entry;
+      const meta = { tier, triggers, scopeGlobs, expiresAt, expiresNote };
+      return { id, body, updatedAt, ...meta, expired: expired.has(entry) };
+    }),
+    origins: [
+      ...origins.itemIds.map((itemId) => ({
+        by: { itemId },
+        label: labels.items.get(itemId) ?? itemId,
+      })),
+      ...origins.actorIds.map((actorId) => ({
+        by: { actorId },
+        label: labels.actors.get(actorId) ?? actorId,
+      })),
+    ],
     changes: changes.map((change) => {
       const { id, entryId, action, before, after, itemId, actorId, at } = change;
       const { beforeMeta, afterMeta } = change;
       const item = itemId === null ? null : (labels.items.get(itemId) ?? itemId);
       const actor = actorId === null ? null : (labels.actors.get(actorId) ?? null);
-      const undoable = undoableChange(scope, notebook.entries, change);
+      const undoable = undoableChange(scope, all, change, now);
       const changed = { before, after, beforeMeta, afterMeta };
       return { id, entryId, action, ...changed, item, actor, at, undoable };
     }),
+  };
+}
+
+async function forgetView(db: Db, scope: NotebookScope, by: NotebookOrigin) {
+  const { revision, entries } = await previewForget(db, scope, by);
+  const others = entries.flatMap((entry) => entry.others);
+  const labels = await db.run((q) =>
+    notebookChangeLabelsSteps(q, {
+      actorIds: [...new Set(others.flatMap(({ actorId }) => actorId ?? []))],
+      itemIds: [...new Set(others.flatMap(({ itemId }) => itemId ?? []))],
+    }),
+  );
+  return {
+    by,
+    revision,
+    entries: entries.map((entry) => ({
+      ...entry,
+      others: entry.others.map(({ itemId, actorId }) => ({
+        item: itemId === null ? null : (labels.items.get(itemId) ?? itemId),
+        actor: actorId === null ? null : (labels.actors.get(actorId) ?? null),
+      })),
+    })),
   };
 }
 
@@ -181,7 +231,7 @@ export function createNotebookHttp(options: { db: Db; now?: () => number }) {
     const path = new URL(request.url).pathname;
     if (path === PATH) {
       if (request.method !== "GET") return answer({ error: "List notebooks with GET." }, 405);
-      return answer({ notebooks: await list(access, principal) });
+      return answer({ notebooks: await list(access, principal, now()) });
     }
     if (!path.startsWith(`${PATH}/`)) return null;
     const [kind = "", encoded = "", action, ...rest] = path.slice(PATH.length + 1).split("/");
@@ -190,7 +240,7 @@ export function createNotebookHttp(options: { db: Db; now?: () => number }) {
       !KINDS.has(kind) ||
       id.length === 0 ||
       rest.length > 0 ||
-      (action !== undefined && action !== "edits" && action !== "undo")
+      (action !== undefined && !ACTIONS.has(action))
     )
       return answer(NOT_FOUND, 404);
     const scope: NotebookScope = {
@@ -199,9 +249,14 @@ export function createNotebookHttp(options: { db: Db; now?: () => number }) {
       id,
     };
     if (!(await visible(access, principal, scope))) return answer(NOT_FOUND, 404);
+    if (action === "forget" && request.method === "GET") {
+      const by = ORIGIN.safeParse(Object.fromEntries(new URL(request.url).searchParams));
+      if (!by.success) return answer({ error: "Name one itemId or one actorId." }, 400);
+      return answer(await forgetView(db, scope, by.data));
+    }
     if (request.method !== (action === undefined ? "GET" : "POST"))
       return answer({ error: "Read with GET and change with POST." }, 405);
-    if (action === undefined) return answer(await view(db, scope));
+    if (action === undefined) return answer(await view(db, scope, now()));
     const actor = { itemId: null, actorId: principal.userId, now: now() };
     const input = await json(request);
     let result;
@@ -209,6 +264,10 @@ export function createNotebookHttp(options: { db: Db; now?: () => number }) {
       const parsed = EDIT.safeParse(input);
       if (!parsed.success) return answer({ error: "Send { operations }." }, 400);
       result = await editNotebook(db, scope, parsed.data.operations, actor);
+    } else if (action === "forget") {
+      const parsed = FORGET.safeParse(input);
+      if (!parsed.success) return answer({ error: "Send { by, revision, entries }." }, 400);
+      result = await applyForget(db, scope, parsed.data, actor);
     } else {
       const parsed = UNDO.safeParse(input);
       if (!parsed.success) return answer({ error: "Send { changeId }." }, 400);
@@ -216,9 +275,13 @@ export function createNotebookHttp(options: { db: Db; now?: () => number }) {
     }
     if (!result.ok)
       return answer(
-        { error: result.reason, operation: result.operation, notebook: await view(db, scope) },
+        {
+          error: result.reason,
+          operation: result.operation,
+          notebook: await view(db, scope, now()),
+        },
         409,
       );
-    return answer(await view(db, scope));
+    return answer(await view(db, scope, now()));
   };
 }

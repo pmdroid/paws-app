@@ -53,7 +53,11 @@ export type NotebookSettings = {
   readonly tier?: NotebookTier;
   readonly triggers?: readonly string[];
   readonly scope_globs?: readonly string[];
+  readonly expires_at?: string;
+  readonly expires_note?: string;
 };
+
+const EXPIRY_NOTE = 120;
 
 export type NotebookOperation =
   | ({ readonly action: "add"; readonly content: string } & NotebookSettings)
@@ -72,7 +76,9 @@ export type NotebookOperation =
 
 export type Notebook = {
   revision: number;
+  // Invariant: Only entries that have not expired. Readers must not show the others to agents.
   entries: NotebookEntryRow[];
+  expired: NotebookEntryRow[];
   size: number;
   limit: number;
   episodicSize: number;
@@ -110,7 +116,7 @@ export type NotebookEditResult =
 
 export type NotebookUndoResult = (Notebook & { ok: true; changes: NotebookChangeRow[] }) | Refused;
 
-class Refusal extends Error {
+export class Refusal extends Error {
   constructor(
     readonly reason: string,
     readonly operation: number | null = null,
@@ -124,11 +130,47 @@ const PENDING = "pending:";
 
 type Draft = { id: string; body: string; meta: NotebookMeta };
 
-const metaOf = (value: Partial<NotebookMeta> | null): NotebookMeta => ({
+export const metaOf = (value: Partial<NotebookMeta> | null): NotebookMeta => ({
   tier: value?.tier ?? "core",
   triggers: value?.triggers ?? [],
   scopeGlobs: value?.scopeGlobs ?? [],
+  expiresAt: value?.expiresAt ?? null,
+  expiresNote: value?.expiresNote ?? null,
 });
+
+const isExpired = ({ expiresAt }: Pick<NotebookMeta, "expiresAt">, now: number) =>
+  expiresAt !== null && expiresAt <= now;
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function expiryOf(value: string, now: number): number | null {
+  const written = value.trim();
+  if (written === "") return null;
+  const day = DATE.test(written);
+  const at =
+    day || TIMESTAMP.test(written) ? Date.parse(day ? `${written}T23:59:59.999Z` : written) : NaN;
+  if (Number.isNaN(at) || (day && new Date(at).toISOString().slice(0, 10) !== written))
+    throw new Error(`expires_at "${written.slice(0, 40)}" must be a date such as 2027-01-31`);
+  if (at <= now) throw new Error("expires_at is in the past; remove the entry instead");
+  return at;
+}
+
+function expiryNoteOf(value: string): string | null {
+  const note = collapsed(sanitizedContextText(value, 2_000));
+  if (note.length > EXPIRY_NOTE)
+    throw new Error(`expires_note is ${note.length} characters, over ${EXPIRY_NOTE}`);
+  return note || null;
+}
+
+export function notebookExpiryText(entry: Partial<NotebookMeta>): string {
+  return [
+    entry.expiresAt ? `expires ${new Date(entry.expiresAt).toISOString().slice(0, 10)}` : "",
+    entry.expiresNote ? `valid until: ${entry.expiresNote}` : "",
+  ]
+    .filter(Boolean)
+    .join("; ");
+}
 
 const sameMeta = (a: NotebookMeta, b: NotebookMeta) => Bun.deepEquals(a, b);
 
@@ -169,11 +211,15 @@ function globsOf(values: readonly string[]): string[] {
   return globs;
 }
 
-function changedMeta(meta: NotebookMeta, settings: NotebookSettings): NotebookMeta {
+function changedMeta(meta: NotebookMeta, settings: NotebookSettings, now: number): NotebookMeta {
   return {
     tier: settings.tier ?? meta.tier,
     triggers: settings.triggers ? triggersOf(settings.triggers) : meta.triggers,
     scopeGlobs: settings.scope_globs ? globsOf(settings.scope_globs) : meta.scopeGlobs,
+    expiresAt:
+      settings.expires_at === undefined ? meta.expiresAt : expiryOf(settings.expires_at, now),
+    expiresNote:
+      settings.expires_note === undefined ? meta.expiresNote : expiryNoteOf(settings.expires_note),
   };
 }
 
@@ -221,8 +267,8 @@ function nextBody(
   if (operation.action === "set") return before;
   if (operation.action === "patch") return cleaned(operation.content);
   if (operation.content !== undefined) return edited(before, operation.old_text, operation.content);
-  const { tier, triggers, scope_globs: globs } = operation;
-  if (tier === undefined && triggers === undefined && globs === undefined)
+  const { tier, triggers, scope_globs, expires_at, expires_note } = operation;
+  if ([tier, triggers, scope_globs, expires_at, expires_note].every((part) => part === undefined))
     throw new Error("content is required; use an empty string to delete the passage");
   return before;
 }
@@ -237,7 +283,11 @@ function duplicateOf<T extends { body: string }>(entries: readonly T[], body: st
   return entries.find((entry) => collapsed(entry.body) === collapsed(body));
 }
 
-type Sized = { readonly body: string; readonly tier: NotebookTier };
+type Sized = {
+  readonly body: string;
+  readonly tier: NotebookTier;
+  readonly expiresAt: number | null;
+};
 
 const inTier = <T extends { readonly tier: NotebookTier }>(
   entries: readonly T[],
@@ -246,8 +296,10 @@ const inTier = <T extends { readonly tier: NotebookTier }>(
 
 function overLimit(
   scope: NotebookScope,
-  entries: readonly Sized[],
+  all: readonly Sized[],
+  now: number,
 ): { reason: string; tier: NotebookTier } | null {
+  const entries = all.filter((entry) => !isExpired(entry, now));
   const size = sizeOf(inTier(entries, "core"));
   const limit = NOTEBOOK_LIMITS[scope.kind];
   if (size > limit)
@@ -268,12 +320,12 @@ function overLimit(
   return null;
 }
 
-function checkLimit(scope: NotebookScope, entries: readonly Sized[]): void {
-  const reason = overLimit(scope, entries)?.reason;
+export function checkLimit(scope: NotebookScope, entries: readonly Sized[], now: number): void {
+  const reason = overLimit(scope, entries, now)?.reason;
   if (reason) throw new Refusal(`${reason}; remove or shorten entries in the same call`);
 }
 
-function plan(current: readonly Draft[], operations: readonly NotebookOperation[]) {
+function plan(current: readonly Draft[], operations: readonly NotebookOperation[], now: number) {
   const entries: Draft[] = current.map(({ id, body, meta }) => ({ id, body, meta }));
   const writes: NotebookWrite[] = [];
   const applied: NotebookApplied[] = [];
@@ -281,8 +333,22 @@ function plan(current: readonly Draft[], operations: readonly NotebookOperation[
     try {
       if (operation.action === "add") {
         const body = cleaned(operation.content);
-        const meta = changedMeta(metaOf(null), operation);
+        const meta = changedMeta(metaOf(null), operation, now);
         const existing = duplicateOf(entries, body);
+        if (existing && isExpired(existing.meta, now)) {
+          const { id: entryId, meta: beforeMeta } = existing;
+          applied.push({ action: "add", entryId, duplicate: false });
+          writes.push({
+            action: "patch",
+            entryId,
+            before: existing.body,
+            beforeMeta,
+            body,
+            meta,
+          });
+          Object.assign(existing, { body, meta });
+          continue;
+        }
         const entryId =
           existing?.id ?? `${PENDING}${writes.filter((w) => w.action === "add").length}`;
         applied.push({ action: "add", entryId, duplicate: existing !== undefined });
@@ -294,7 +360,10 @@ function plan(current: readonly Draft[], operations: readonly NotebookOperation[
       const entry =
         "id" in operation && operation.id !== undefined
           ? identified(entries, operation.id)
-          : matching(entries, "old_text" in operation ? operation.old_text : "");
+          : matching(
+              entries.filter(({ meta }) => !isExpired(meta, now)),
+              "old_text" in operation ? operation.old_text : "",
+            );
       const before = { before: entry.body, beforeMeta: entry.meta };
       applied.push({ action: operation.action, entryId: entry.id, duplicate: false });
       if (operation.action === "remove") {
@@ -302,7 +371,7 @@ function plan(current: readonly Draft[], operations: readonly NotebookOperation[
         entries.splice(entries.indexOf(entry), 1);
         continue;
       }
-      const meta = changedMeta(entry.meta, operation);
+      const meta = changedMeta(entry.meta, operation, now);
       const body = nextBody(entry.body, operation);
       if (operation.action !== "patch" && body === entry.body && sameMeta(meta, entry.meta))
         throw new Error("the edit changes nothing");
@@ -316,11 +385,13 @@ function plan(current: readonly Draft[], operations: readonly NotebookOperation[
   return { writes, applied, entries };
 }
 
-function* stateSteps(q: Q, scope: NotebookScope): Steps<Notebook> {
-  const { revision, entries } = yield* notebookStateSteps(q, scope);
+export function* stateSteps(q: Q, scope: NotebookScope, now: number): Steps<Notebook> {
+  const { revision, entries: all } = yield* notebookStateSteps(q, scope);
+  const entries = all.filter((entry) => !isExpired(entry, now));
   return {
     revision,
     entries,
+    expired: all.filter((entry) => isExpired(entry, now)),
     size: sizeOf(inTier(entries, "core")),
     limit: NOTEBOOK_LIMITS[scope.kind],
     episodicSize: sizeOf(inTier(entries, "episodic")),
@@ -328,22 +399,23 @@ function* stateSteps(q: Q, scope: NotebookScope): Steps<Notebook> {
   };
 }
 
-async function refusing<T>(
+export async function refusing<T>(
   db: Db,
   scope: NotebookScope,
+  now: number,
   body: (q: Q) => Steps<T>,
 ): Promise<T | Refused> {
   try {
     return await db.transaction(body);
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;
-    const state = error.capacity ?? (await db.run((q) => stateSteps(q, scope)));
+    const state = error.capacity ?? (await db.run((q) => stateSteps(q, scope, now)));
     return { ok: false, reason: error.reason, operation: error.operation, ...state };
   }
 }
 
-export function readNotebook(db: Db, scope: NotebookScope): Promise<Notebook> {
-  return db.run((q) => stateSteps(q, scope));
+export function readNotebook(db: Db, scope: NotebookScope, now = Date.now()): Promise<Notebook> {
+  return db.run((q) => stateSteps(q, scope, now));
 }
 
 export function notebookChanges(
@@ -361,18 +433,23 @@ export function editNotebook(
   actor: NotebookActor,
   options?: { capacityDetails: boolean },
 ): Promise<NotebookEditResult> {
-  return refusing(db, scope, function* (q) {
+  const { now } = actor;
+  return refusing(db, scope, now, function* (q) {
     if (operations.length < 1 || operations.length > OPERATIONS)
       throw new Refusal(`a call carries 1 to ${OPERATIONS} operations`);
-    yield* lockNotebookSteps(q, scope, actor.now);
-    const current = yield* stateSteps(q, scope);
+    yield* lockNotebookSteps(q, scope, now);
+    const current = yield* stateSteps(q, scope, now);
     const { writes, applied, entries } = plan(
-      current.entries.map((entry) => ({ id: entry.id, body: entry.body, meta: metaOf(entry) })),
+      [...current.entries, ...current.expired].map((entry) => ({
+        ...{ id: entry.id, body: entry.body, meta: metaOf(entry) },
+      })),
       operations,
+      now,
     );
     const over = overLimit(
       scope,
-      entries.map(({ body, meta }) => ({ body, tier: meta.tier })),
+      entries.map(({ body, meta }) => ({ body, ...meta })),
+      now,
     );
     if (over) {
       const { reason } = over;
@@ -393,7 +470,7 @@ export function editNotebook(
     for (const entry of applied)
       if (entry.entryId.startsWith(PENDING))
         entry.entryId = added[Number(entry.entryId.slice(PENDING.length))]!;
-    return { ok: true as const, applied, changes, ...(yield* stateSteps(q, scope)) };
+    return { ok: true as const, applied, changes, ...(yield* stateSteps(q, scope, now)) };
   });
 }
 
@@ -401,6 +478,7 @@ function undoWrite(
   scope: NotebookScope,
   entries: readonly NotebookEntryRow[],
   change: NotebookChangeRow,
+  now: number,
 ): NotebookWrite {
   const entry = entries.find((candidate) => candidate.id === change.entryId);
   if (change.action === "remove") {
@@ -408,7 +486,7 @@ function undoWrite(
     if (entry) throw new Refusal("the entry is already in the notebook");
     if (duplicateOf(entries, body)) throw new Refusal("the same text is in the notebook again");
     const meta = metaOf(change.beforeMeta);
-    checkLimit(scope, [...entries, { body, tier: meta.tier }]);
+    checkLimit(scope, [...entries, { body, ...meta }], now);
     return { action: "add", entryId: change.entryId, body, meta };
   }
   if (!entry) throw new Refusal("the entry is no longer in the notebook");
@@ -424,7 +502,8 @@ function undoWrite(
   const meta = change.beforeMeta === null ? beforeMeta : metaOf(change.beforeMeta);
   checkLimit(
     scope,
-    entries.map((other) => (other === entry ? { body, tier: meta.tier } : other)),
+    entries.map((other) => (other === entry ? { body, ...meta } : other)),
+    now,
   );
   return { action: "patch", ...current, body, meta };
 }
@@ -433,9 +512,10 @@ export function undoableChange(
   scope: NotebookScope,
   entries: readonly NotebookEntryRow[],
   change: NotebookChangeRow,
+  now: number,
 ): boolean {
   try {
-    undoWrite(scope, entries, change);
+    undoWrite(scope, entries, change, now);
     return true;
   } catch (error) {
     if (error instanceof Refusal) return false;
@@ -449,19 +529,27 @@ export function undoNotebookChange(
   changeId: string,
   actor: NotebookActor,
 ): Promise<NotebookUndoResult> {
-  return refusing(db, scope, function* (q) {
-    yield* lockNotebookSteps(q, scope, actor.now);
+  const { now } = actor;
+  return refusing(db, scope, now, function* (q) {
+    yield* lockNotebookSteps(q, scope, now);
     const [change] = yield* notebookChangesSteps(q, scope, { id: changeId });
     if (!change) throw new Refusal("no such change in this notebook");
     const { entries } = yield* notebookStateSteps(q, scope);
-    const write = undoWrite(scope, entries, change);
+    const write = undoWrite(scope, entries, change, now);
     const changes = yield* writeNotebookSteps(q, scope, { writes: [write], ...actor });
-    return { ok: true as const, changes, ...(yield* stateSteps(q, scope)) };
+    return { ok: true as const, changes, ...(yield* stateSteps(q, scope, now)) };
   });
 }
 
-export function renderNotebook(entries: readonly { body: string }[]): string {
-  return entries.map((entry) => `- ${entry.body}`).join("\n");
+const expirySuffix = (entry: Partial<NotebookMeta>) => {
+  const expiry = notebookExpiryText(entry);
+  return expiry && ` (${expiry})`;
+};
+
+export function renderNotebook(
+  entries: readonly ({ readonly body: string } & Partial<NotebookMeta>)[],
+): string {
+  return entries.map((entry) => `- ${entry.body}${expirySuffix(entry)}`).join("\n");
 }
 
 export const NOTEBOOK_MARKS = 8;
@@ -561,7 +649,7 @@ export async function searchNotebook(
   const words = notebookSearchWords(query);
   const { matches, marks } = await db.run(function* (q) {
     return {
-      matches: yield* searchNotebookSteps(q, scope, words),
+      matches: yield* searchNotebookSteps(q, scope, words, now),
       marks: yield* notebookMarkCountsSteps(q, scope),
     };
   });
@@ -620,14 +708,16 @@ export function notebookBriefEntries<T extends BriefEntry & Partial<NotebookMeta
   budget: number,
   matches: NotebookScopeMatch = () => false,
 ): NotebookBriefSelection<T> {
-  if (sizeOf(entries) <= budget) return { shown: [...entries], omitted: 0, omittedChars: 0 };
+  const length = (entry: T) => entry.body.length + expirySuffix(entry).length;
+  const total = entries.reduce((sum, entry) => sum + length(entry), 0);
+  if (total <= budget) return { shown: [...entries], omitted: 0, omittedChars: 0 };
   const taken = new Set<T>();
   let used = 0;
   const fill = (ranked: readonly T[], limit: number) => {
     for (const entry of ranked)
-      if (!taken.has(entry) && used + entry.body.length <= limit) {
+      if (!taken.has(entry) && used + length(entry) <= limit) {
         taken.add(entry);
-        used += entry.body.length;
+        used += length(entry);
       }
   };
   const score = (entry: T) => markScore(marks, entry.id);

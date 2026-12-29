@@ -17,6 +17,8 @@ export type NotebookMeta = {
   readonly tier: NotebookTier;
   readonly triggers: readonly string[];
   readonly scopeGlobs: readonly string[];
+  readonly expiresAt: number | null;
+  readonly expiresNote: string | null;
 };
 
 export const notebook = pgTable(
@@ -47,6 +49,8 @@ export const notebookEntry = pgTable(
     tier: text().$type<NotebookTier>().default("core").notNull(),
     triggers: jsonb().$type<readonly string[]>().default([]).notNull(),
     scopeGlobs: jsonb("scope_globs").$type<readonly string[]>().default([]).notNull(),
+    expiresAt: bigint("expires_at", { mode: "number" }),
+    expiresNote: text("expires_note"),
     search: tsvector().generatedAlwaysAs(
       sql`to_tsvector('simple', regexp_replace(body, '[[:punct:]]+', ' ', 'g'))`,
     ),
