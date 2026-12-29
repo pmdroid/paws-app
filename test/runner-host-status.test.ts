@@ -16,7 +16,11 @@ import {
 } from "../src/db";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
 import { createRunnerHostSampler, sampleRunnerFilesystems } from "../src/runner-daemon";
-import { miseVersionFromOutput, releaseVersionFromPath } from "../src/runner-protocol";
+import {
+  miseVersionFromOutput,
+  releaseVersionFromFile,
+  releaseVersionFromPath,
+} from "../src/runner-protocol";
 import { filesystemAlmostFull } from "../src/runner-protocol";
 import { setJournalSink } from "../src/journal";
 import { createFakeRunFileObjects } from "../src/run-files";
@@ -196,15 +200,6 @@ test("a heartbeat stores host metrics and the runner list returns them", async (
   expect(await versions()).toEqual([{ runnerVersion: "1.4.0", miseVersion: "2026.10.18" }]);
   expect((await runner.heartbeat({ runnerVersion: "1.4.0" }))!.status).toBe(200);
   expect(await versions()).toEqual([{ runnerVersion: "1.4.0", miseVersion: null }]);
-  const upgradingTo = () =>
-    runner.db.run((q) =>
-      q.one(q.orm.select({ to: q.t.runnerHostStatus.upgradingTo }).from(q.t.runnerHostStatus)),
-    );
-  const upgrade = { runnerVersion: "1.4.0", upgradingTo: "1.4.1" };
-  expect((await runner.heartbeat(upgrade))!.status).toBe(200);
-  expect(await upgradingTo()).toEqual({ to: "1.4.1" });
-  expect((await runner.heartbeat({ runnerVersion: "1.4.0" }))!.status).toBe(200);
-  expect(await upgradingTo()).toEqual({ to: null });
 });
 
 test("a failed health check is kept until a heartbeat reports a passing one", async () => {
@@ -345,7 +340,7 @@ test("durable skills recover an empty cache and refuse corrupt or cross-workspac
   expect((await runner.fetch(url))!.status).toBe(403);
 });
 
-test("the host sampler reads /proc, statfs, os-release and the release path", () => {
+test("the host sampler reads /proc, statfs, os-release and the installed VERSION file", () => {
   const root = temporary();
   const proc = join(root, "proc");
   mkdirSync(proc);
@@ -358,9 +353,10 @@ test("the host sampler reads /proc, statfs, os-release and the release path", ()
   );
   writeFileSync(join(proc, "loadavg"), "0.10 0.20 0.30 1/234 5678\n");
   writeFileSync(join(root, "os-release"), 'NAME="Debian GNU/Linux"\nID=debian\nVERSION_ID="12"\n');
-  const release = join(root, "releases", "1.4.0", "bin");
+  const release = join(root, "opt", "bin");
   mkdirSync(release, { recursive: true });
   writeFileSync(join(release, "paws-runner"), "");
+  writeFileSync(join(root, "opt", "VERSION"), "1.4.0\n");
   symlinkSync(join(release, "paws-runner"), join(root, "paws-runner"));
 
   const sampleHost = createRunnerHostSampler({
@@ -391,9 +387,10 @@ test("the host sampler reads /proc, statfs, os-release and the release path", ()
 
 test("the host sampler reports the version of the mise next to the runner binary", async () => {
   const root = temporary();
-  const release = join(root, "releases", "1.4.0", "bin");
+  const release = join(root, "opt", "bin");
   mkdirSync(release, { recursive: true });
   writeFileSync(join(release, "paws-runner"), "");
+  writeFileSync(join(root, "opt", "VERSION"), "1.4.0\n");
   const mise = join(release, "mise");
   writeFileSync(
     mise,
@@ -490,8 +487,16 @@ test("a filesystem is almost full below 5% free bytes or inodes", () => {
   expect(full(10, 40)).toBe("/work almost full (40 inodes free)");
 });
 
+test("the runner's release comes only from a VERSION file that holds one release", () => {
+  expect(releaseVersionFromFile("1.4.0\n")).toBe("1.4.0");
+  expect(releaseVersionFromFile("10.0.2")).toBe("10.0.2");
+  expect(releaseVersionFromFile("1.4\n")).toBeNull();
+  expect(releaseVersionFromFile("1.4.0\n1.4.1\n")).toBeNull();
+  expect(releaseVersionFromFile("")).toBeNull();
+});
+
 test("release versions come only from a releases/<semver> path", () => {
-  expect(releaseVersionFromPath("/opt/paws-runner/releases/1.4.0/bin/paws-runner")).toBe("1.4.0");
+  expect(releaseVersionFromPath("/opt/paws/releases/1.4.0/bin/paws")).toBe("1.4.0");
   expect(releaseVersionFromPath("/opt/paws/releases/10.0.2")).toBe("10.0.2");
   expect(releaseVersionFromPath("/home/dev/paws/src/runner-control")).toBeNull();
   expect(releaseVersionFromPath("/opt/paws/releases/1.4/bin")).toBeNull();

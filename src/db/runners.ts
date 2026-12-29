@@ -112,7 +112,6 @@ export type RunnerHostSample = {
   osId?: string;
   osVersion?: string;
   runnerVersion?: string;
-  upgradingTo?: string;
   miseVersion?: string;
   strayProcesses?: RunnerStrayProcess[];
   filesystems?: RunnerFilesystem[];
@@ -255,7 +254,6 @@ export function* recordRunnerHostStatusSteps(
     osId: sample.osId ?? null,
     osVersion: sample.osVersion ?? null,
     runnerVersion: sample.runnerVersion ?? null,
-    upgradingTo: sample.upgradingTo ?? null,
     miseVersion: sample.miseVersion ?? null,
     strayProcesses: sample.strayProcesses ? JSON.stringify(sample.strayProcesses) : null,
     filesystems: sample.filesystems ? JSON.stringify(sample.filesystems) : null,
@@ -279,9 +277,7 @@ export function* recordRunnerHostStatusSteps(
       .values({ runnerId, ...values, reportedAt })
       .onConflictDoUpdate({ target: runnerHostStatus.runnerId, set: { ...values, reportedAt } }),
   );
-  return (
-    before?.runnerVersion !== values.runnerVersion || before?.upgradingTo !== values.upgradingTo
-  );
+  return before?.runnerVersion !== values.runnerVersion;
 }
 
 export type RunnerAgentLimit = { window: string; usedPercent: number; resetsAt: number | null };
@@ -1018,17 +1014,6 @@ export function* runnerHostVersionSteps(q: Q, runnerId: string) {
       .where(eq(runnerHostStatus.runnerId, runnerId)),
   );
   return row?.version ?? null;
-}
-
-export function* runnerUpgradingToSteps(q: Q, runnerId: string) {
-  const { runnerHostStatus } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ upgradingTo: runnerHostStatus.upgradingTo })
-      .from(runnerHostStatus)
-      .where(eq(runnerHostStatus.runnerId, runnerId)),
-  );
-  return row?.upgradingTo ?? null;
 }
 
 export function* runnerFilesystemsSteps(q: Q, runnerId: string) {

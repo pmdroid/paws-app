@@ -1468,7 +1468,7 @@ export class Orchestrator {
           await this.waitForVerification(job, context, item);
           return;
         }
-        const blocked = await this.reviewerBlocked(item, job);
+        const blocked = await this.reviewerBlocked(item);
         if (blocked !== null && blocked !== "asked")
           await this.waitForVerification(
             job,
@@ -6162,7 +6162,6 @@ export class Orchestrator {
 
   private async reviewerBlocked(
     item: WorkItemRecord,
-    job: Job,
   ): Promise<PlacementRefusalCode | "asked" | null> {
     const runId = item.currentRunId;
     const { itemRunners } = this.options;
@@ -6200,22 +6199,6 @@ export class Orchestrator {
     const reasons = verdicts.runners.map((runner) => `${runner.name}: ${runner.rejection}`);
     const wait = REVIEWER_WAITS.find((code) => codes.includes(code));
     if (wait) return wait;
-    if (codes.includes("upgrading")) {
-      const payload = job.payload as Record<string, unknown>;
-      if (
-        payload.verificationWaitReason !== "upgrading" ||
-        typeof payload.verificationWaitSince !== "number" ||
-        this.now() - payload.verificationWaitSince < RUNNER_UPGRADE_WAIT_MS
-      )
-        return "upgrading";
-      await this.askCloseoutHelp(
-        item,
-        undefined,
-        `Closeout: blocked
-The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${reasons.join("; ")}). Check the runner and retry once it is ready.`,
-      );
-      return "asked";
-    }
     const body = `${item.key} can't start its ${reviewer.agent} reviewer. ${runnerRejectionsLine(reasons)}. Waiting won't change this. Fix it and choose Retry, or stop.`;
     return (await this.askUnchangingError(item, body))
       ? "asked"
@@ -7215,12 +7198,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       return;
     const { verificationWaitReason: _reason, ...payload } = job.payload as Record<string, unknown>;
     const since =
-      (reason !== "upgrading" || _reason === reason) &&
       typeof payload.verificationWaitSince === "number"
         ? payload.verificationWaitSince
         : this.now();
     if (
-      reason !== "upgrading" &&
       this.now() - since >= VERIFICATION_OWNER_WAIT_MS &&
       !backendBusy &&
       (noRunner || (await this.verificationHolder(current)) === "runner")
@@ -13748,7 +13729,6 @@ class VerificationHeld extends Error {
 
 const VERIFICATION_OWNER_WAIT_MS = 20 * 60_000;
 const VERIFICATION_OWNER_POLL_MS = 5_000;
-const RUNNER_UPGRADE_WAIT_MS = 30 * 60_000;
 const REVIEWER_WAIT_POLL_MS = 5 * 60_000;
 const REVIEWER_WAITS =
   "no_free_capacity account_concurrency_limit offline paused quota_cooldown model_not_offered runner_fault".split(

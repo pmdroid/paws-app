@@ -23,7 +23,6 @@ import {
   runnerIsVmHostSteps,
   runnerNameSteps,
   runnerRepositoryRefusalSteps,
-  runnerUpgradingToSteps,
   RUNNER_ONLINE_MS,
   standaloneTeamId,
   workspaceMemberSteps,
@@ -60,7 +59,6 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
   );
   const runners: EligibleRunner[] = [];
   for (const { status, revokedAt, lastSeenAt, ...runner } of rows) {
-    let upgradingTo: string | null = null;
     let diskFull: string | undefined;
     let missing: EligibleRunner["program"];
     const reason = yield* reasonSteps();
@@ -69,7 +67,6 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
       eligible: reason === "issue-vm",
       reason,
       ...(reason === "agent-removed" && { missingAgent: input.agent }),
-      ...(upgradingTo === null ? {} : { upgradingTo }),
       ...(diskFull && { diskFull }),
       ...(missing && { program: missing }),
     });
@@ -84,8 +81,6 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
         return "owner-not-in-team";
       if ((lastSeenAt ?? 0) <= at - RUNNER_ONLINE_MS) return "offline";
       if (status !== "active") return "paused";
-      upgradingTo = yield* runnerUpgradingToSteps(q, runner.id);
-      if (upgradingTo !== null) return "upgrading";
       const provider = input.agent && workspaceAgent(q, input.workspaceId, input.agent);
       if (input.agent && !provider) return "agent-removed";
       const program = provider && provider.program;
@@ -144,20 +139,15 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
 
 export function eligibleReasonText({
   reason,
-  upgradingTo,
   diskFull,
   missingAgent,
   program,
-}: Pick<
-  EligibleRunner,
-  "reason" | "upgradingTo" | "diskFull" | "missingAgent" | "program"
->): string {
+}: Pick<EligibleRunner, "reason" | "diskFull" | "missingAgent" | "program">): string {
   if (reason === "agent-removed") return "Agent not installed: " + missingAgent;
   if (reason === "program-unavailable" && program)
     return program.error
       ? `Could not install ${program.name}: ${program.error.replace(/\.$/, "")}. Trying again.`
       : `Installing ${program.name}`;
-  if (reason === "upgrading") return `upgrading to ${upgradingTo}`;
   if (reason === "disk-full" && diskFull) return diskFull;
   if (reason === "auth-expired") return "sign-in expired";
   if (reason === "sign-ins-on-disk")
@@ -171,7 +161,6 @@ const ELIGIBLE_REFUSAL_CODES: Partial<Record<EligibleRunnerReason, PlacementRefu
   "auth-expired": "auth_expired",
   offline: "offline",
   paused: "paused",
-  upgrading: "upgrading",
 };
 
 export function eligibleRefusalCode(reason: EligibleRunnerReason): PlacementRefusalCode {
@@ -227,8 +216,7 @@ export function* runnerSetupNeedSteps(
     };
   if (
     runners.some(
-      (runner) =>
-        usable(runner) && ["offline", "paused", "upgrading", "disk-full"].includes(runner.reason),
+      (runner) => usable(runner) && ["offline", "paused", "disk-full"].includes(runner.reason),
     )
   )
     return null;

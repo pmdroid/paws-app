@@ -1,13 +1,11 @@
 import { z } from "zod";
-import { runnerReleaseAtLeast, type RunnerVersion } from "./lease";
 
 const bytes = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const load = z.number().nonnegative().max(1_000_000);
-export const RunnerReleaseVersionSchema = z
+const releaseVersion = z
   .string()
   .max(32)
   .regex(/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/);
-const releaseVersion = RunnerReleaseVersionSchema;
 const miseVersion = z
   .string()
   .max(32)
@@ -101,11 +99,9 @@ export function miseVersionFromOutput(output: string): string | null {
   return parsed.success ? parsed.data : null;
 }
 
-export function pendingUpgradeVersion(running: string, manifest: unknown): string | null {
-  const parsed = releaseVersion.safeParse((manifest as { version?: unknown } | null)?.version);
-  if (!parsed.success) return null;
-  const packaged = parsed.data.split(".").map(Number) as unknown as RunnerVersion;
-  return runnerReleaseAtLeast(running, packaged) ? null : parsed.data;
+export function releaseVersionFromFile(content: string): string | null {
+  const parsed = releaseVersion.safeParse(content.trim());
+  return parsed.success ? parsed.data : null;
 }
 
 export function releaseVersionFromPath(path: string): string | null {

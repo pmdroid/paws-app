@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-test("a runner upgrade switches the agent tools folder, removes bundled agents and prunes old versions", async () => {
+test("the runner package puts its files in place, and configure sets up the role and restarts a running runner", async () => {
   const child = Bun.spawn(
     [
       "python3",
@@ -8,7 +8,7 @@ test("a runner upgrade switches the agent tools folder, removes bundled agents a
       "-B",
       new URL("local/linux-release-test.py", import.meta.url).pathname,
       new URL("../deploy/linux/release.py", import.meta.url).pathname,
-      "RunnerUpgrade",
+      "RunnerPackage",
     ],
     { env: { PATH: "/usr/bin:/bin", LANG: "C" }, stdout: "pipe", stderr: "pipe" },
   );
@@ -18,6 +18,6 @@ test("a runner upgrade switches the agent tools folder, removes bundled agents a
     child.exited,
   ]);
   expect(stdout + stderr).not.toContain("skipped");
-  expect(stderr).toMatch(/Ran 33 tests[\s\S]*\nOK\n?$/);
+  expect(stderr).toMatch(/Ran 17 tests[\s\S]*\nOK\n?$/);
   expect(code).toBe(0);
 });

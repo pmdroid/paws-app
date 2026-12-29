@@ -24,7 +24,6 @@ export type EligibleRunnerReason =
   | "issue-vm"
   | "not-yours"
   | "vm-host"
-  | "upgrading"
   | "disk-full"
   | "offline"
   | "paused"
@@ -58,7 +57,6 @@ export type EligibleRunner = {
   resolvedModel: string | null;
   eligible: boolean;
   reason: EligibleRunnerReason;
-  upgradingTo?: string;
   diskFull?: string;
   missingAgent?: string;
   /* Invariant: The agent program that this runner is still without, and why its last install failed. */

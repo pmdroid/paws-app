@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { setJournalSink } from "../src/core";
-import { insertRun, listItemHolds, recordRunnerHostStatus } from "../src/db";
+import { insertRun, listItemHolds, type Q } from "../src/db";
 import { runRunnerSteps } from "../src/runner-placement";
 import { recordPlacementRace } from "../src/scheduler";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
 
-test("pinned items dispatch after an upgrade and a race loop yields one pass", async () => {
+test("pinned items dispatch once their runner resumes and a race loop yields one pass", async () => {
   const { db, close } = await tempStore();
   try {
     const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
@@ -41,17 +41,14 @@ test("pinned items dispatch after an upgrade and a race loop yields one pass", a
         await db.run((q) => runRunnerSteps(q, { itemId, runId, continuesSession: true })),
       ).toEqual({ previousRunnerId: runnerId });
     }
-    await recordRunnerHostStatus(
-      db,
-      runnerId,
-      { runnerVersion: "98.0.0", upgradingTo: "99.0.0" },
-      NOW,
-    );
+    const status = (value: string) => (q: Q) =>
+      q.orm.update(q.t.runner).set({ status: value }).where(eq(q.t.runner.id, runnerId));
+    await seed(db, status("paused"));
     expect(await pass()).toEqual([]);
     expect((await listItemHolds(db)).map((row) => row.blockers[0])).toEqual(
-      items.map(() => expect.stringContaining("goldbox: upgrading to 99.0.0")),
+      items.map(() => expect.stringContaining("goldbox: paused")),
     );
-    await recordRunnerHostStatus(db, runnerId, { runnerVersion: "99.0.0" }, NOW);
+    await seed(db, status("active"));
     recordPlacementRace(db, "a", "different-runner", "policy");
     for (let i = 0; i < 2; i++) recordPlacementRace(db, "a", runnerId, "scope");
     const lines: string[] = [];

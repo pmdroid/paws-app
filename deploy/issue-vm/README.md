@@ -46,7 +46,7 @@ sudo deploy/issue-vm/base-disk.sh check /var/lib/paws-issue-vm/paws-issue-vm-202
 
 ## The VM host marker
 
-The `paws-runner` package installs one of two sets of files. A machine with the file `/etc/paws-runner/vm-host` is a VM host. Every other machine is an issue VM, whether or not it has `/etc/paws-runner/issue-vm` (`provision.sh` writes that one in the base disk). A VM host runs no agents, so on it the package installs no `paws-agent@.service`, `paws-runner-agents.path` or `.service`, `paws-runner-packages.path` or `.service` and no polkit rule for agent turns, and sets up no rootless Docker, linger or user namespace setting; the installer refuses `--docker-access` there. Those units also don't start where the marker exists. The install prints the role it chose, with the names of the files that role gets, as a `runner_role` line, and refuses a machine with both markers. The runner on a VM host doesn't check for a user manager or user namespaces in its heartbeat.
+A machine with the file `/etc/paws-runner/vm-host` is a VM host. Every other machine is an issue VM, whether or not it has `/etc/paws-runner/issue-vm` (`provision.sh` writes that one in the base disk). A VM host runs no agents. The `paws-runner` package puts the same units on every machine, but `paws-agent@.service`, `paws-runner-agents.path` and `.service`, and `paws-runner-packages.path` and `.service` don't start where the marker exists, and package configuration enables none of them there. On a VM host it puts no polkit rule for agent turns in place and sets up no rootless Docker, linger or user namespace setting; the installer refuses `--docker-access` there. Package configuration prints the role it chose, with the files that role gets, as a `runner_role` line, and refuses a machine with both markers. The runner on a VM host doesn't check for a user manager or user namespaces in its heartbeat.
 
 Create the marker on the VM host before you run the **Add a machine** command ([add the host](../../docs/runner-enrollment.md#add-the-host)):
 
@@ -54,7 +54,7 @@ Create the marker on the VM host before you run the **Add a machine** command ([
 sudo install -D -o root -g root -m 0644 /dev/null /etc/paws-runner/vm-host
 ```
 
-On a host where the runner is already installed, create the marker and run `sudo dpkg-reconfigure paws-runner`: it removes the agent units and the polkit rule that the earlier install put in place. It leaves rootless Docker and linger as they are; reinstall the host to be rid of them.
+On a host where the runner is already installed, create the marker and run `sudo dpkg-reconfigure paws-runner`: it removes the polkit rule for agent turns. It leaves the agent watchers enabled but stopped, and rootless Docker and linger as they are; reinstall the host to be rid of them.
 
 ## Disks
 
