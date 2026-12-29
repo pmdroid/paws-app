@@ -89,7 +89,9 @@ test("a device sign-in made with the bundled copy renews with the package, and b
       saved = await renewed(device(provider).refresh(saved));
       seen.push(stored().refresh_token);
       const files = device(provider).runnerFiles(saved);
-      expect(files).toEqual(runnerSignIn([bundled], "codex", JSON.stringify(saved.files)).files);
+      expect(files).toEqual(
+        runnerSignIn([bundled], "codex", JSON.stringify(saved.files), "device").files,
+      );
       expect(JSON.stringify(files.map(({ data }) => atob(data)))).not.toContain("refresh-secret");
     }
     expect(new Set(seen).size).toBe(4);
@@ -119,7 +121,7 @@ test("an OpenCode device sign-in made with the bundled copy renews with the pack
       saved = { files: next.files.map((file) => ({ ...file })), expiresAt: next.expiresAt };
       seen.add(JSON.parse(atob(saved.files[0]!.data)).refresh);
       expect(method.runnerFiles(saved)).toEqual(
-        runnerSignIn(providers.slice(1), "opencode", JSON.stringify(saved.files)).files,
+        runnerSignIn(providers.slice(1), "opencode", JSON.stringify(saved.files), "device").files,
       );
     }
     expect(seen.size).toBe(4);

@@ -67,7 +67,9 @@ async function fixture({
         run.id,
         {
           repositoryConfig: { vm: { packages: [] } },
-          ...(values ? { pluginInputs: [{ pluginId: "agent-provider:opencode", values }] } : {}),
+          ...(values
+            ? { pluginInputs: [{ pluginId: "inference-provider:google-ai-plan", values }] }
+            : {}),
         },
         NOW,
       );
@@ -151,7 +153,7 @@ test("a reached allowance holds the account until its reset, or for 24 hours wit
   expect((await candidates(later + 23 * 60 * 60_000)).ids).toEqual([]);
 });
 
-test("a run follows the OpenCode setting it stored, and without a stored one it waits", async () => {
+test("a run follows the provider setting it stored, and without a stored one it waits", async () => {
   const { profile, candidates } = await fixture({ stored: false });
   const unstored = {
     ids: [],

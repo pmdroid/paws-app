@@ -477,9 +477,8 @@ test("poll latency does not skip the next five-minute read and overlapping run c
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: (name) => ({
-      ...ownAgent(name),
-      usage: async () => {
+    provider: (name) =>
+      withUsage(ownAgent(name), async () => {
         calls++;
         if (calls === 2) {
           entered.resolve();
@@ -487,8 +486,7 @@ test("poll latency does not skip the next five-minute read and overlapping run c
         }
         s.advance(1000);
         return { state: "ok", limits: [{ window: "5-hour", usedPercent: calls, resetsAt: null }] };
-      },
-    }),
+      }),
   });
   await usage.tick();
   s.advance(299000);
@@ -557,13 +555,11 @@ test.each(["claude", "codex"] as const)(
       store: s.db,
       secretsDir: s.dir,
       now: () => clock.now(),
-      provider: (name) => ({
-        ...ownAgent(name),
-        usage: async () => ({
+      provider: (name) =>
+        withUsage(ownAgent(name), async () => ({
           state: "sign-in-refused",
           retryAfterMs: agent === "codex" ? 300_000 : null,
-        }),
-      }),
+        })),
     }).tick(s.id);
     const retryAt = agent === "codex" ? start + 300_000 : undefined;
     expect(JSON.parse((await s.db.run((q) => readAgentAuthSteps(q, s.id)))!).retryAt).toBe(retryAt);
@@ -592,9 +588,8 @@ for (const refused of [true, false])
       store: s.db,
       secretsDir: s.dir,
       now: s.now,
-      provider: (name) => ({
-        ...ownAgent(name),
-        usage: async () => {
+      provider: (name) =>
+        withUsage(ownAgent(name), async () => {
           if (fail) {
             entered.resolve();
             await release.promise;
@@ -602,8 +597,7 @@ for (const refused of [true, false])
             throw new Error("provider unavailable");
           }
           return { state: "ok", limits: [] };
-        },
-      }),
+        }),
     });
     await usage.tick();
     fail = true;
@@ -661,13 +655,11 @@ test("every scheduled poll reads later accounts despite changing latency", async
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: (name) => ({
-      ...ownAgent(name),
-      usage: async () => {
+    provider: (name) =>
+      withUsage(ownAgent(name), async () => {
         if (++calls === 1) s.advance(1000);
         return { state: "ok", limits: [] };
-      },
-    }),
+      }),
   });
   await usage.tick();
   expect(calls).toBe(2);
@@ -703,9 +695,8 @@ test("a refused read stores the reason and the poll still reads the other accoun
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: (name) => ({
-      ...ownAgent(name),
-      usage: async () => {
+    provider: (name) =>
+      withUsage(ownAgent(name), async () => {
         if (++calls === 1 && refuse)
           return {
             state: "unavailable",
@@ -713,8 +704,7 @@ test("a refused read stores the reason and the poll still reads the other accoun
             message: "Usage unavailable (HTTP 429)",
           };
         return { state: "ok", limits: [{ window: "5-hour", usedPercent: 10, resetsAt: null }] };
-      },
-    }),
+      }),
   });
   await usage.tick();
   expect(calls).toBe(2);
@@ -745,12 +735,10 @@ test("a read that fails without an HTTP status still stores that usage is unavai
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: (name) => ({
-      ...ownAgent(name),
-      usage: async () => {
+    provider: (name) =>
+      withUsage(ownAgent(name), async () => {
         throw new Error("The operation timed out.");
-      },
-    }),
+      }),
   });
   await usage.tick();
   expect(
@@ -764,7 +752,7 @@ test("an expired token leaves the account ready while a refused sign-in stops it
       store: s.db,
       secretsDir: s.dir,
       now: s.now,
-      provider: (name) => ({ ...ownAgent(name), usage: async () => result }),
+      provider: (name) => withUsage(ownAgent(name), async () => result),
     }).tick();
   const usable = async () =>
     (await s.db.run((q) => centralAgentAccountsSteps(q, "workspace", "codex"))).length;
@@ -876,10 +864,8 @@ test("a usage refusal cannot discard a rotating credential", async () => {
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: (name) => ({
-      ...ownAgent(name),
-      usage: async () => ({ state: "sign-in-refused", retryAfterMs: null }),
-    }),
+    provider: (name) =>
+      withUsage(ownAgent(name), async () => ({ state: "sign-in-refused", retryAfterMs: null })),
   }).tick();
   release.resolve();
   expect(await refreshed).toBe(true);

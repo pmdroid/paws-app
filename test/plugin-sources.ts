@@ -67,11 +67,15 @@ export const createOpencodeProvider = (
     googleAiPlan(google),
   ]) as With<readonly [AgentDeviceSignIn, AgentBrowserSignIn]>;
 
-/* Why: The offline agent with its provider's sample plan. */
+/* Why: The offline agent with its provider's sample plan, also under the name of one of Paws' own agents. */
 export const fakeAgent = (name = "sample-agent", runner?: string) =>
-  withSignIns(createFakeAgentProvider(name, runner), [fakeInferenceProvider(name)]) as With<
-    readonly [AgentTokenSignIn]
-  >;
+  ({
+    ...createFakeAgentProvider(name, runner),
+    signIns: fakeInferenceProvider(name).signIns!.map((method) => ({
+      ...method,
+      provider: "example-inference",
+    })),
+  }) as unknown as With<readonly [AgentTokenSignIn]>;
 
 /* Why: The offline agent whose provider has these sign-ins. */
 export const agentWith = (name: string, ...methods: readonly AgentSignIn[]) =>

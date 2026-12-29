@@ -130,7 +130,7 @@ test("a plugin whose agent has a bad lockfile doesn't load, and the error names 
   expect(() => load({ lockfile: " ".repeat(65_537) })).toThrow();
 });
 
-test("an agent names at least one format for inference providers, and only known ones", () => {
+test("an agent names only formats for inference providers that Paws knows", () => {
   const register = (protocols?: readonly string[]) =>
     createAgentProviderRegistry({
       ...host,
@@ -142,10 +142,9 @@ test("an agent names at least one format for inference providers, and only known
       ],
     });
   register(["openai-chat"]);
-  for (const protocols of [undefined, [], ["grpc"], ["openai-chat", "grpc"]])
-    expect(() => register(protocols)).toThrow(
-      '"sample-agent" names no format for inference providers that Paws knows.',
-    );
+  register([]);
+  for (const protocols of [undefined, ["grpc"], ["openai-chat", "grpc"]])
+    expect(() => register(protocols)).toThrow("format");
 });
 
 test("a chosen provider restores only when ACP initialize advertises loadSession", async () => {

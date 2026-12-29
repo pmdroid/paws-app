@@ -55,7 +55,6 @@ test("provider commands require a dedicated current binding, frozen profile and 
   const store = await tempStore();
   const agent = "sample-agent";
   const provider = fakeAgent() as { -readonly [K in keyof AgentWithSignIns]: AgentWithSignIns[K] };
-    Pick<{ signIns: AgentWithSignIns["signIns"] }, "signIns"> = fakeAgent();
   provider.definition = {
     ...provider.definition,
     settings: workspaceSettings({ label: { type: "string" } }),
