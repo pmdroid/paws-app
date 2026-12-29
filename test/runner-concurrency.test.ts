@@ -10,7 +10,6 @@ import {
   putWorkspaceUser,
   recordAccountObservation,
   runnerHasCapacity,
-  setAgentAccountEnabled,
   syncWorkspaceMember,
 } from "../src/db";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
@@ -33,7 +32,7 @@ afterEach(async () => {
 
 type Listed = {
   id: string;
-  agents: { agent: string; state: string }[];
+  codingAgents: unknown[];
   slots: { used: number; total: number };
   concurrency: { desired: number | null; applied: number; ceiling: number | null } | null;
 };
@@ -143,47 +142,40 @@ async function fixture() {
   };
 }
 
-test("the runners response gives each runner its own binding readiness", async () => {
-  const { db, now, member, admin, list, workspaceId: workspace } = await fixture();
-  const signedIn = workspaceId();
+test("the runners response carries no agent sign-in states, signed in or not, VM host or not", async () => {
+  const { db, now, admin, list, runnerId, workspaceId: workspace } = await fixture();
+  const host = workspaceId();
   await seed(db, (q) =>
     q.orm.insert(q.t.runner).values({
-      id: signedIn,
-      name: "Signed-in runner",
+      id: host,
+      name: "agentbox",
       workspaceId: workspace,
-      ownerUserId: member.userId,
+      ownerUserId: admin.userId,
       status: "active",
       lastSeenAt: now,
       createdAt: now,
     }),
   );
-  await signInFixtureRunner(db, signedIn, "claude");
-  const [binding] = await listAgentBindings(db, workspace);
-  const claude = (row: Listed) => row.agents.find((entry) => entry.agent === "claude");
-  expect(claude(await list(admin, signedIn))).toEqual({ agent: "claude", state: "signed-in" });
-  expect(claude(await list())).toEqual({ agent: "claude", state: "needs-sign-in" });
-  expect(claude(await list(member, signedIn))).toEqual({ agent: "claude", state: "signed-in" });
-  const resetsAt = now + 60_000;
+  await seed(db, (q) =>
+    q.orm.insert(q.t.vmHost).values({ runnerId: host, updatedAt: now, updatedBy: admin.userId }),
+  );
+  expect(await list()).not.toHaveProperty("agents");
+  expect(await list(admin, host)).not.toHaveProperty("agents");
+  await signInFixtureRunner(db, runnerId, "claude");
+  const [binding] = (await listAgentBindings(db, workspace)).filter(
+    (entry) => entry.runnerId === runnerId,
+  );
   await recordAccountObservation(db, {
     bindingId: binding!.id,
-    source: "login_check",
-    sourceId: "spent",
-    state: "exhausted",
+    source: "result",
+    sourceId: "cmd-auth",
     observedAt: now,
     now,
-    resetsAt,
+    state: "auth_required",
   });
-  expect(claude(await list(admin, signedIn))).toMatchObject({ state: "limit", resetsAt });
-  await setAgentAccountEnabled(db, {
-    workspaceId: workspace,
-    accountId: binding!.accountId,
-    enabled: false,
-    now,
-  });
-  expect(claude(await list(admin, signedIn))).toMatchObject({
-    state: "unavailable",
-    reason: "disabled",
-  });
+  const listed = await list();
+  expect(listed).not.toHaveProperty("agents");
+  expect(listed.codingAgents).toEqual([]);
 });
 
 test("the heartbeat reply carries the chosen concurrency only to runners that report a ceiling", async () => {

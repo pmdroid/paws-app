@@ -65,7 +65,6 @@ export type Runner = {
   skills?: RunnerSkill[];
   runtimes?: RunnerRuntime[];
   codingAgents?: RunnerCodingAgent[];
-  agents?: AgentSignIn[];
   repositories?: { admin: string[] | null; host: string[] | null };
 };
 export type RunnerCodingAgent = {
@@ -211,11 +210,6 @@ export function listedRunners(runners: readonly Runner[]): Runner[] {
   return runners.filter((runner) => runner.status !== "revoked");
 }
 
-type AgentSignIn = { agent: string } & (
-  | { state: "signed-in" | "needs-sign-in" }
-  | { state: "limit"; resetsAt: number | null }
-  | { state: "unavailable"; reason: string }
-);
 type RunnerListView = {
   tab?: string;
   now: number;
@@ -262,41 +256,9 @@ function runnerState(runner: Runner, now: number): RowTag[] {
   return tone === "ok" && lifecycle.length ? lifecycle : [[tone, text], ...lifecycle];
 }
 
-function runnerAgentNames(runner: Runner): string {
-  const names = runner.agents?.length
-    ? runner.agents.map((entry) => pastAgentName(entry.agent))
-    : (runner.codingAgents ?? []).map(({ name }) => name);
-  return names.join(", ");
-}
-
-function runnerAgentNotes(runner: Runner): RowTag[] {
-  if (runner.status === "revoked") return [];
-  const accounts = routeHref({ view: "settings", page: "agent-accounts" });
-  return (runner.agents ?? []).flatMap((entry): RowTag[] => {
-    const name = pastAgentName(entry.agent);
-    switch (entry.state) {
-      case "signed-in":
-        return [];
-      case "needs-sign-in":
-        return [["bad", `${name} needs sign-in`, accounts]];
-      case "unavailable":
-        return [["warn", `${name} unavailable: ${entry.reason}`, accounts]];
-      case "limit":
-        return [
-          [
-            "warn",
-            `${name} quota cooldown${entry.resetsAt === null ? " · reset time unknown" : ` until ${new Date(entry.resetsAt).toLocaleString()}`}`,
-            accounts,
-          ],
-        ];
-    }
-  });
-}
-
 function runnerNotes(runner: Runner): RowTag[] {
   if (runner.status === "revoked") return [];
   return [
-    ...runnerAgentNotes(runner),
     ...(runner.skills?.some((skill) => skill.state === "failed")
       ? [["bad", "Skill install failed"] as RowTag]
       : []),
@@ -317,7 +279,6 @@ function runnerLine(runner: Runner, view: RunnerListView): RunnerLine {
     facts: [
       [runner.os?.id, runner.os?.version].filter(Boolean).join(" "),
       runner.ownerName ?? "",
-      runnerAgentNames(runner),
     ].filter(Boolean),
     notes: runnerNotes(runner),
     capacity: slots ? { ...slots, label: runnerSlotsLabel(runner.running ?? [], slots) } : null,
@@ -627,13 +588,6 @@ function lineRailMarkup(
     values.map((value) => `<span>${value}</span>`).join("");
   const fact = (label: string, body: string) =>
     body ? `<div><dt>${label}</dt><dd>${body}</dd></div>` : "";
-  const agents = runner
-    ? (runner.codingAgents ?? []).map((entry) =>
-        esc(
-          `${entry.name} ${entry.version}${entry.status === "current" ? "" : ` (${CODING_AGENT_STATE[entry.status][1].toLowerCase()})`}`,
-        ),
-      )
-    : [];
   const sessions = runner?.running ?? [];
   const current = [
     ...sessions.map(
@@ -659,7 +613,8 @@ function lineRailMarkup(
   const canPause = view.pauses && line.status !== "revoked";
   const controls = `<div class="row runner-actions">${canPause ? `<span class="op-toggle">${icon(target.status === "active" ? "Pause" : "Play")}${pauseMarkup(target, { manages: view.pauses, busy: view.busy })}</span>` : ""}${view.manages && target.status === "active" ? `<button class="btn" data-runner-status="draining" data-runner="${id}" data-focus="status:${id}:draining"${view.busy ? " disabled" : ""}>Drain</button>` : ""}</div>`;
   const advanced = `<div class="row runner-actions">${copyMarkup(line.id)}${view.manages ? removeMarkup(line.id, "Disconnect this runner and stop accepting its work.", view.busy) : ""}</div>`;
-  const tabs = ["Resources", "Software", "Access"];
+  // Why: The rail shows only VM hosts. Their issue VMs install the agents and runtimes, the host none, so a Software tab would stay empty.
+  const tabs = ["Resources", "Access"];
   const active = view.tab ?? "Resources";
   const panels = tabs
     .map(
@@ -692,9 +647,6 @@ function lineRailMarkup(
         })
         .join("")
     : '<p class="op-note">Machine metrics have not been reported.</p>';
-  const runtime = (runner?.runtimes ?? [])
-    .map((r) => fact(esc(r.tool), esc(r.version + " · " + r.status)))
-    .join("");
   const slots = line.capacity ? `${line.capacity.used} of ${line.capacity.total} slots in use` : "";
   const facts = [
     os,
@@ -710,7 +662,6 @@ function lineRailMarkup(
  ${controls}${sessionCards}
  <div class="line ov-tabs" role="group" aria-label="Machine details">${panels}</div>
  <div${active === "Resources" ? "" : " hidden"}>${usage}<p class="runner-rail-status">${status}</p></div>
- <div${active === "Software" ? "" : " hidden"}><dl>${fact("Agents", lines(agents) || "Not reported")}${runtime}</dl></div>
  <div${active === "Access" ? "" : " hidden"}><dl>${fact("Owner", esc(runner?.ownerName ?? ""))}${fact("Capacity", slots)}${fact("Each VM", size)}${fact("Added by", host ? esc(host.addedBy ?? "a former member") : "")}${runner ? fact("Host", lines(hostFacts(metrics, os))) : ""}${fact("Current", current || (runner ? '<span class="muted">Nothing running</span>' : ""))}</dl>${access}${advanced}</div>
  ${runner ? `<a class="runner-rail-open" href="${esc(routeHref({ view: "runners", id: line.id }))}" data-focus="rail-open:${id}">Settings, skills and history</a>` : ""}</aside>`;
 }
@@ -1104,13 +1055,6 @@ function agentAccountsAside(runner: Runner, owns: boolean): string {
     : `<span class="muted">Uses ${esc(ownerAccounts(runner))} agent accounts</span>`;
 }
 
-function activationMarkup(runner: Runner, owns: boolean): string {
-  if (!firstActivation(runner)) return "";
-  return owns
-    ? `<p>Add ${accountsLink("your agent accounts")}, then turn it on.</p>`
-    : `<p>Turn it on once ${esc(runner.ownerName ?? "its owner")} has added agent accounts.</p>`;
-}
-
 function statusLine(runner: Runner, view: RunnerListView): string {
   const [tone, state] = availability(runner, view.now);
   const stale =
@@ -1213,7 +1157,7 @@ export function runnerDetailMarkup(
             : "",
           runnerRuntimesMarkup(runner.runtimes),
         );
-  const card = `<section class="runner-detail-body" data-runner-card="${id}" aria-labelledby="runner-${id}-name">${head}${hostWarnings}${activationMarkup(runner, owns)}${
+  const card = `<section class="runner-detail-body" data-runner-card="${id}" aria-labelledby="runner-${id}-name">${head}${hostWarnings}${
     revoked
       ? ""
       : block(
@@ -1233,7 +1177,7 @@ export function runnerDetailMarkup(
               : runnerRunningMarkup(runner.running ?? [], view.now, slots)),
         )
   }${
-    revoked
+    revoked || host
       ? ""
       : block("agents", "Agents", agentAccountsAside(runner, owns), runnerAgentsMarkup(runner))
   }${skills}${runtimes}${block("host", "Runner", "", runnerMetricsMarkup(metrics, view.now))}${
@@ -1572,10 +1516,7 @@ export function createRunners() {
     );
     const ids = new Set(visible.map((l) => l.id));
     const hosts = vmHosts.filter((h) => ids.has(h.id));
-    const issueVmRows = issueVmsMarkup(issueVms, issueVmsNeedSetup, now, (runnerId) => {
-      const runner = runners.find((entry) => entry.id === runnerId);
-      return runner ? runnerAgentNotes(runner).map(noteMarkup).join("") : "";
-    });
+    const issueVmRows = issueVmsMarkup(issueVms, issueVmsNeedSetup, now);
     const chosen = railOpen
       ? (
           visible.find((l) => l.id === highlighted) ??

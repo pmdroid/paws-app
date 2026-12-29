@@ -17,7 +17,6 @@ const agent = (id: string, name: string, version: string) => ({
   error: null,
   reportedAt: minutes(4),
 });
-const signedIn = (...names: string[]) => names.map((name) => ({ agent: name, state: "signed-in" }));
 const session = (
   runId: string,
   identifier: string,
@@ -73,7 +72,6 @@ const runners = [
         minutes(28),
       ),
     ],
-    agents: signedIn("claude", "codex"),
     codingAgents: [claude, codex],
     skills: [
       {
@@ -149,7 +147,6 @@ const runners = [
     slots: { used: 0, total: 2 },
     metrics: metrics(33, [2, 4], [16, 12], [240, 96], 0.08),
     running: [],
-    agents: [{ agent: "claude", state: "signed-in" }],
     codingAgents: [claude],
   },
 ];
