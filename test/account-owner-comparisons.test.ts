@@ -46,6 +46,10 @@ const NOT_BILLING: Record<string, { count: number; why: string }> = {
   "db/runners.ts": { count: 7, why: "permission: the runner owner's membership, teams and name" },
   "db/setup-facts.ts": { count: 1, why: "credit: a member's own work" },
   "db/storage-snapshots.ts": { count: 1, why: "permission: the runner owner is still a member" },
+  "db/workspace-pay-sign-outs.ts": {
+    count: 1,
+    why: "permission: a member's sign-in stays while work they pay for runs",
+  },
   "db/workspace-revocation.ts": {
     count: 4,
     why: "permission: what a removed member leaves behind",

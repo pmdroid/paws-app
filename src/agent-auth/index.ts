@@ -21,7 +21,13 @@ import {
   noticeAccountSteps,
   signOutAgentAccountSteps,
   removeAgentAccountSteps,
+  agentAccountHoldersSteps,
+  auditWorkspaceAccessSteps,
+  lockWorkspaceKeysSteps,
+  unusedPersonalSignInsSteps,
   type Db,
+  type Q,
+  type Steps,
 } from "../db";
 import {
   readAgentCredentialSteps,
@@ -31,6 +37,7 @@ import {
   secretFileExists,
   writeAgentCredentialSteps,
 } from "../credentials";
+import { journalCaught } from "../journal";
 export { runnerSignIn, type PluginAgents } from "./devices";
 export { expireSignInSteps } from "./stored-sign-ins";
 export { guardedProvider, pluginCall, PluginSignInError } from "./plugin-calls";
@@ -178,6 +185,54 @@ export function createAgentAuth(options: {
       return await failed(false);
     }
   }
+  async function signOut(
+    workspaceId: string,
+    id: string,
+    remove = false,
+    allowed?: (q: Q) => Steps<boolean>,
+  ): Promise<unknown> {
+    const signIn = await store.transaction(function* (q) {
+      if (allowed && !(yield* allowed(q))) return null;
+      const stored = yield* readAgentCredentialSteps(q, secretsDir, id, true);
+      const methodId = yield* agentAccountSignInMethodSteps(q, id);
+      const input = { workspaceId, accountId: id, now: now() };
+      if (remove) yield* removeAgentAccountSteps(q, input);
+      else yield* signOutAgentAccountSteps(q, input);
+      return { current: stored, methodId };
+    });
+    if (!signIn?.current?.blob || !signIn.methodId) return null;
+    const { current, methodId } = signIn;
+    try {
+      const method = registry.resolve(current.agent).signIns.find((m) => m.id === methodId);
+      if (method && "revoke" in method && method.revoke)
+        await method.revoke({ files: JSON.parse(current.blob!), expiresAt: 0 });
+      return null;
+    } catch (error) {
+      return error;
+    }
+  }
+  async function signOutUnusedPersonal(workspaceId?: string) {
+    const unused = await store.run((q) =>
+      unusedPersonalSignInsSteps(q, { ...(workspaceId ? { workspaceId } : {}), now: now() }),
+    );
+    for (const account of unused) {
+      const failed = await signOut(account.workspaceId, account.id, false, function* (q) {
+        yield* lockWorkspaceKeysSteps(q, account.workspaceId);
+        const still = yield* unusedPersonalSignInsSteps(q, { accountId: account.id, now: now() });
+        if (still.length === 0) return false;
+        const holders = yield* agentAccountHoldersSteps(q, account.workspaceId);
+        yield* auditWorkspaceAccessSteps(q, {
+          workspaceId: account.workspaceId,
+          userId: null,
+          action: "agent-accounts.signed-out-for-workspace-pay",
+          subject: holders.get(account.id) || "Account",
+          now: now(),
+        });
+        return true;
+      }).catch((error: unknown) => error);
+      if (failed) journalCaught(failed, "agent-auth.sign-out-for-workspace-pay", null);
+    }
+  }
   return {
     async browserStart(workspaceId: string, id: string) {
       const method = await browser(workspaceId, id);
@@ -237,31 +292,8 @@ export function createAgentAuth(options: {
       });
       return true;
     },
-    async signOut(workspaceId: string, id: string, remove = false) {
-      const { current, methodId } = await store.transaction(function* (q) {
-        const stored = yield* readAgentCredentialSteps(q, secretsDir, id, true);
-        const storedId = yield* agentAccountSignInMethodSteps(q, id);
-        const input = { workspaceId, accountId: id, now: now() };
-        if (remove) yield* removeAgentAccountSteps(q, input);
-        else yield* signOutAgentAccountSteps(q, input);
-        return { current: stored, methodId: storedId };
-      });
-      if (!current?.blob || !methodId) return null;
-      let provider: AgentWithSignIns;
-      try {
-        provider = registry.resolve(current.agent);
-      } catch (error) {
-        return error;
-      }
-      try {
-        const method = provider.signIns.find((m) => m.id === methodId);
-        if (method && "revoke" in method && method.revoke)
-          await method.revoke({ files: JSON.parse(current.blob), expiresAt: 0 });
-        return null;
-      } catch (error) {
-        return error;
-      }
-    },
+    signOut,
+    signOutUnusedPersonal,
     async device(workspaceId: string, id: string, start: boolean) {
       const provider = registry.device(
         await store.run((q) => deviceAccountSteps(q, workspaceId, id)),
@@ -356,6 +388,7 @@ export function createAgentAuth(options: {
       await Promise.all(
         rows.filter((entry) => !isOwnAgent(entry.agent)).map((row) => refresh(row, false)),
       );
+      await signOutUnusedPersonal();
     },
   };
 }

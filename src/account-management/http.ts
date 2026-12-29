@@ -77,6 +77,7 @@ export function createAccountManagement(
       browserStart?(workspaceId: string, id: string): Promise<{ url: string } | null>;
       browserFinish?(workspaceId: string, id: string, address: string): Promise<boolean>;
       signOut?(workspaceId: string, id: string, remove?: boolean): Promise<unknown>;
+      signOutUnusedPersonal?(workspaceId: string): Promise<void>;
     };
     /* Why: Paws' own agents, each from its installed package. */
     providers?: readonly AgentWithSignIns[];

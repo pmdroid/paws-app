@@ -157,4 +157,14 @@ export default [
     },
   },
   { ...screen, name: "settings-agent-accounts-member", api: api([claude, codex], false) },
+  {
+    ...screen,
+    name: "settings-agent-accounts-workspace-pays",
+    widths: [1440, 1024, 390],
+    ready: "[data-workspace-pays]",
+    api: {
+      ...api([claude, codex]),
+      "/api/setup": { workspacePays: true },
+    },
+  },
 ] satisfies Screen[];

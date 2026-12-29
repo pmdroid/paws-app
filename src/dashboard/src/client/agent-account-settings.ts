@@ -55,6 +55,7 @@ export type AccountsView = {
   editingKey?: string | null;
   open?: string | null;
   admin?: boolean;
+  workspacePays?: boolean;
   browser?: { id: string; url: string | null } | null;
 };
 
@@ -298,6 +299,8 @@ function signInOptions(
 }
 
 export function renderAgentAccountSettings(view: AccountsView): string {
+  if (view.workspacePays)
+    return `<section class="acct-page">${agentAccountsHeader()}<p class="acct-message" data-workspace-pays>Your workspace pays for agent work. You don't need an agent account.</p></section>`;
   const message = view.error
     ? `<p class="acct-message acct-error" role="alert">${esc(view.error)}</p>`
     : view.busy
@@ -375,7 +378,7 @@ export function createAgentAccountSettings(): {
     return result as T;
   };
   const load = async () => {
-    const [listing, installed, listed] = await Promise.all([
+    const [listing, installed, listed, setup] = await Promise.all([
       request<{
         canManage: boolean;
         admin?: boolean;
@@ -391,7 +394,12 @@ export function createAgentAccountSettings(): {
         journalCaught(error, "agent-account-settings.load.runners", null);
         return null;
       }),
+      request<{ workspacePays?: boolean }>("/api/setup").catch((error) => {
+        journalCaught(error, "agent-account-settings.load.setup", null);
+        return null;
+      }),
     ]);
+    view.workspacePays = setup?.workspacePays === true;
     view.canManage = listing.canManage;
     view.admin = listing.admin === true;
     view.accounts = listing.accounts;
