@@ -39,6 +39,7 @@ export {
   handleStorageUsageRequest,
 } from "./storage-usage";
 export type { StorageUsageSettingsOptions } from "./storage-usage";
+export { HTTP_CONTRACTS as VM_LIMIT_HTTP_CONTRACTS, vmLimitContracts } from "./vm-limits";
 export { ISSUE_VM_SETTINGS_PATH, handleIssueVmSettingsRequest } from "./issue-vm";
 export type { IssueVmSettingsOptions } from "./issue-vm";
 export { EXPERIMENTAL_SETTINGS_PATH, handleExperimentalSettingsRequest } from "./experimental";

@@ -111,3 +111,4 @@ export {
   type PreparedVm,
 } from "./own-vms";
 export { createVmPluginHost } from "./plugin-setup";
+export { HTTP_CONTRACTS, issueVmContracts } from "./http-contracts";

@@ -14,7 +14,7 @@ import { redactAgentText } from "../runner-protocol";
 import { issueVmAgentSteps } from "./agent-ready";
 import { activeProviderProgress, providerProgressFailure } from "./provider-progress";
 
-const ISSUE_VM_PHASES = [
+export const ISSUE_VM_PHASES = [
   "waiting",
   "requested",
   "creating",
