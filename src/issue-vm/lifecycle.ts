@@ -537,6 +537,8 @@ export function createIssueVmLifecycle(
       !released &&
       (vm.operation === "create" || vm.operation === "wake") &&
       now() > (vm.deadlineAt ?? 0);
+    const missedCreate =
+      vm.operation === "create" && vm.runnerId === null && vm.failure === MISSED.create;
     const set: IssueVmMove =
       released &&
       vm.operation === "create" &&
@@ -548,7 +550,9 @@ export function createIssueVmLifecycle(
             ? { state: "failed", failure: "The VM runner did not check in; cleanup is required" }
             : overdue
               ? { state: "failed", failure: `The VM woke after its ${vm.operation} deadline` }
-              : { state: found, failure: null };
+              : missedCreate
+                ? { state: "failed", failure: vm.failure }
+                : { state: found, failure: null };
     return move(vm, { ...set, operation: null, deadlineAt: null }, `found=${found}`);
   }
 
