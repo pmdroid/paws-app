@@ -2,6 +2,9 @@ export { holdsExecution, isBlockerSatisfied } from "../../core";
 
 import { journalCaught } from "./journal";
 import { readTimeCost, type StatusTimeCost } from "./time-cost-contract";
+import type { z } from "zod";
+import type { dashboardContracts } from "..";
+import type { needsInputContract } from "../../questions";
 
 export * from "./time-cost-contract";
 /* Why: Dashboard resource responses served by the local Paws engine. Each page reads its own resource (`/api/overview`, `/api/issues`, `/api/questions`, `/api/merge-queue`, `/api/evidence`); `source` is `"live"` because the body comes from the serving process. */
@@ -833,12 +836,7 @@ export function issueListItem(item: StatusItem): IssueListItem {
   };
 }
 
-export interface IssueListResponse {
-  source: StatusSource;
-  generatedAt: string;
-  project: StatusProject;
-  issues: IssueListItem[];
-}
+export type IssueListResponse = z.infer<(typeof dashboardContracts.issues.responses)[200]>;
 
 type StatusCiRun = ReturnType<typeof readCiRun>;
 
@@ -1464,16 +1462,7 @@ export function overviewQuestion({ id, itemId, title, linkAsk }: StatusQuestion)
   };
 }
 
-export interface OverviewResponse {
-  source: StatusSource;
-  generatedAt: string;
-  issues: OverviewIssue[];
-  questions: OverviewQuestion[];
-  mergedTimes: StatusMergedTimes | null;
-  trackerAlerts: StatusTrackerAlert[];
-  pushOutages: StatusPushOutage[];
-  mergeQueueCount: number;
-}
+export type OverviewResponse = z.infer<(typeof dashboardContracts.overview.responses)[200]>;
 
 export type OverviewParseResult =
   | { ok: true; response: OverviewResponse }
@@ -1696,17 +1685,7 @@ export interface NeedsInputEntry {
   askedAt: number;
 }
 
-export interface NeedsInputResponse {
-  count: number;
-  items: NeedsInputEntry[];
-  results?: {
-    itemId: string;
-    itemKey: string;
-    title: string;
-    state: "failed" | "completed" | "merged";
-    endedAt: number;
-  }[];
-}
+export type NeedsInputResponse = z.infer<(typeof needsInputContract.responses)[200]>;
 
 export function parseNeedsInputResponse(input: unknown) {
   return parsed(
@@ -1841,15 +1820,7 @@ export interface MergeQueueIssue extends Pick<StatusItem, "mergePhase" | "curren
   branch?: string | null;
 }
 
-export interface MergeQueueResponse {
-  source: StatusSource;
-  generatedAt: string;
-  project: StatusProject;
-  entries: StatusMergeEntry[];
-  history: StatusMergeOutcome[];
-  issues: MergeQueueIssue[];
-  pushOutages: StatusPushOutage[];
-}
+export type MergeQueueResponse = z.infer<(typeof dashboardContracts.mergeQueue.responses)[200]>;
 
 export type MergeQueueParseResult =
   | { ok: true; response: MergeQueueResponse }
