@@ -22,9 +22,8 @@ const hostEnrollment = z
 const enrollmentRequest = z
   .object({
     name: z.string().max(80),
-    kind: z.enum(["personal", "vm_host"]).optional(),
+    kind: z.literal("vm_host"),
     vmHost: z.unknown().optional(),
-    ownerUserId: z.string().optional(),
   })
   .strict();
 const CONTROL_BODY_LIMIT = 24_576;
@@ -104,10 +103,14 @@ export function createRunnerHttp(
             latestRunnerVersion: (await options.latestRunnerVersion?.()) ?? null,
           });
         if (path === "/api/runners/enrollments" && request.method === "POST") {
-          const input = enrollmentRequest.parse(await readBoundedJson(request, CONTROL_BODY_LIMIT));
+          const input = enrollmentRequest.safeParse(
+            await readBoundedJson(request, CONTROL_BODY_LIMIT),
+          );
+          if (!input.success)
+            return jsonResponse({ error: 'A runner enrollment needs "kind": "vm_host".' }, 400);
           const config = (await options.hostConfig?.()) ?? null;
           return jsonResponse({
-            ...(await control.createEnrollment(principal, { ...input, addedByAdmin: true })),
+            ...(await control.createEnrollment(principal, input.data)),
             config,
           });
         }

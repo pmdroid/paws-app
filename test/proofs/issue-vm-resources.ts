@@ -159,7 +159,7 @@ export default {
       large,
     );
     const response = await handleVmHostRunnerRequest(
-      new Request("https://runner.paws.test/v1/issue-vms?disks=1&resources=1", {
+      new Request("https://runner.paws.test/v1/issue-vms", {
         method: "POST",
         body: JSON.stringify({ running: [] }),
       }),

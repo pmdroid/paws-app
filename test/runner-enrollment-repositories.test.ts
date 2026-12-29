@@ -22,5 +22,5 @@ test("Add a machine starts the runner with All repositories", async () => {
   );
 
   expect(response?.status).toBe(200);
-  expect(inputs).toEqual([{ name: "laptop", kind: "vm_host", addedByAdmin: true }]);
+  expect(inputs).toEqual([{ name: "laptop", kind: "vm_host" }]);
 });

@@ -239,14 +239,14 @@ function vmScript(active: string[] = []) {
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, "bin");
   const lib = join(root, "lib");
-  const dev = join(root, "dev");
+  const disks = join(root, "disks");
   const state = join(root, "state");
   const log = join(root, "log");
   const copied = join(root, "copied");
   const enroll = join(root, "enroll");
   const config = join(root, "config.json");
-  for (const dir of [bin, lib, dev, copied]) mkdirSync(dir);
-  writeFileSync(join(dev, A), "");
+  for (const dir of [bin, lib, disks, copied]) mkdirSync(dir);
+  writeFileSync(join(disks, `${A}-30-4.qcow2`), "");
   const stub = (dir: string, name: string, body = "") => {
     writeFileSync(join(dir, name), `#!/bin/bash\necho "${name} $*" >>${log}\n${body}\n`);
     chmodSync(join(dir, name), 0o755);
@@ -274,7 +274,7 @@ true`,
     PATH: `${bin}:/usr/bin:/bin`,
     PAWS_ISSUE_VM_LIB: lib,
     PAWS_ISSUE_VM_STATE: state,
-    PAWS_ISSUE_VM_DEV: dev,
+    PAWS_ISSUE_VM_DISKS: disks,
     PAWS_ISSUE_VM_ENROLL: enroll,
     PAWS_ISSUE_VM_CONFIG: config,
   });
@@ -282,11 +282,12 @@ true`,
   const run = (operation: string, instance: string, extra: Record<string, string> = {}) =>
     Bun.spawnSync([script, operation, instance], { env: env(extra) });
   const calls = () => readFileSync(log, "utf8");
-  return { run, calls, lib, dev, state, copied, enroll, config, proc };
+  return { run, calls, lib, disks, state, copied, enroll, config, proc };
 }
 
-test("vm.sh seeds the VM and runs Cloud Hypervisor with its disk, TAP and size, and sets up no host network rules", () => {
-  const { run, calls, lib, dev, state, copied } = vmScript();
+test("vm.sh seeds the VM and runs Cloud Hypervisor with its qcow2 disk, TAP and size, and sets up no host network rules", () => {
+  const { run, calls, lib, disks, state, copied } = vmScript();
+  const disk = join(disks, `${A}-30-4.qcow2`);
   expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
   const network = readFileSync(join(copied, "network-config"), "utf8");
   expect(network).toContain('addresses: [ "10.199.7.2/24" ]');
@@ -295,7 +296,7 @@ test("vm.sh seeds the VM and runs Cloud Hypervisor with its disk, TAP and size, 
   expect(readFileSync(join(copied, "meta-data"), "utf8")).toContain(`instance-id: ${A}-7`);
   expect(readFileSync(join(copied, "user-data"), "utf8")).toBe("#cloud-config\n{}\n");
   expect(existsSync(join(state, `seed-${A}`))).toBe(false);
-  expect(calls()).toContain(`chown paws-issue-vm ${dev}/${A}`);
+  expect(calls()).toContain(`chown -h paws-issue-vm ${disk}`);
   expect(calls()).toContain(`chown paws-issue-vm:paws-runner ${state}/${A}\n`);
   expect(calls()).toContain(`chown paws-issue-vm:paws-runner ${state}/${A}/serial.log\n`);
   expect(statSync(join(state, A)).mode & 0o777).toBe(0o710);
@@ -305,14 +306,14 @@ test("vm.sh seeds the VM and runs Cloud Hypervisor with its disk, TAP and size, 
   expect(calls()).toContain(
     [
       `cloud-hypervisor --kernel ${lib}/firmware.fd`,
-      `--disk path=${dev}/${A},image_type=raw path=${state}/seed-${A}.img,readonly=on,image_type=raw`,
+      `--disk path=${disk},image_type=qcow2,backing_files=on path=${state}/seed-${A}.img,readonly=on,image_type=raw`,
       "--cpus boot=2 --memory size=4G",
       "--net tap=pawsvm7,ip=10.199.7.1,mask=255.255.255.0,mac=52:54:00:c7:00:07",
       `--serial file=${state}/${A}/serial.log --console off --api-socket path=${state}/${A}/api.sock`,
     ].join(" "),
   );
   expect(run("clean", `${A}-7-2-4`).exitCode).toBe(0);
-  expect(calls()).toContain(`chown root ${dev}/${A}`);
+  expect(calls()).toContain(`chown -h root ${disk}`);
   expect(calls()).not.toContain("systemctl stop");
   for (const bad of [`${A}-0-2-4`, `${A}-255-2-4`, `${A}-7-33-4`, `${A}-7-2-129`, `${A}-7-2`, "x"])
     expect(run("prepare", bad).exitCode).toBe(2);
@@ -401,10 +402,25 @@ test("vm.sh refuses a second unit for the same VM or the same slot", () => {
 });
 
 test("vm.sh cleaning a rejected second unit for a running VM keeps its socket and disk", () => {
-  const { run, calls, dev } = vmScript([`paws-issue-vm@${A}-3-2-4.service`]);
+  const { run, calls } = vmScript([`paws-issue-vm@${A}-3-2-4.service`]);
   expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(2);
   expect(run("clean", `${A}-7-2-4`).exitCode).toBe(0);
-  expect(calls()).not.toContain(`chown root ${dev}/${A}`);
+  expect(calls()).not.toContain("chown -h root");
+});
+
+test("vm.sh takes only the one disk file named for the VM, and never a link", () => {
+  const { run, calls, disks } = vmScript();
+  writeFileSync(join(disks, `${B}-30-4.qcow2.part`), "");
+  writeFileSync(join(disks, `${B}-x-4.qcow2`), "");
+  expect(run("prepare", `${B}-8-2-4`).exitCode).toBe(2);
+  writeFileSync(join(disks, `${A}-40-4.qcow2`), "");
+  expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(2);
+  rmSync(join(disks, `${A}-40-4.qcow2`));
+  rmSync(join(disks, `${A}-30-4.qcow2`));
+  symlinkSync("/etc/passwd", join(disks, `${A}-30-4.qcow2`));
+  expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(2);
+  expect(run("clean", `${A}-7-2-4`).exitCode).toBe(0);
+  expect(calls()).not.toContain("chown");
 });
 
 async function host(db: Db) {
@@ -425,7 +441,7 @@ async function host(db: Db) {
 const request = (path: string, method = "GET") =>
   new Request(`https://runner.paws.test${path}`, { method });
 
-test("Paws gives a VM host its slots, VM size and live issue VMs", async () => {
+test("Paws gives a VM host its slots, VM size and live issue VMs, and holds a creating VM it can't give a token", async () => {
   const db = await store();
   await host(db);
   const read = async () =>
@@ -462,10 +478,10 @@ test("Paws gives a VM host its slots, VM size and live issue VMs", async () => {
   expect(await read()).toEqual({
     vmHost: true,
     slots: 3,
-    size: { vcpus: 2, memoryGb: 4 },
+    size: { vcpus: 2, memoryGb: 4, diskGb: 30 },
     vms: [
       { id: A, state: "awake", want: "awake" },
-      { id: D, state: "creating", want: "awake" },
+      { id: D, state: "creating", want: "awake", hold: true },
     ],
   });
   expect(await handleVmHostRunnerRequest(request("/v1/other"), HOST, db)).toBeNull();
@@ -489,10 +505,10 @@ test("Paws gives a VM host its slots, VM size and live issue VMs", async () => {
   expect(await (await report({ running: [A, E] }))!.json()).toEqual({
     vmHost: true,
     slots: 3,
-    size: { vcpus: 2, memoryGb: 4 },
+    size: { vcpus: 2, memoryGb: 4, diskGb: 30 },
     vms: [
       { id: A, state: "awake", want: "awake" },
-      { id: D, state: "creating", want: "awake" },
+      { id: D, state: "creating", want: "awake", hold: true },
     ],
   });
 
@@ -779,7 +795,6 @@ test("a failed package install reaches Paws, which fails the creating VM, and th
     [{ id: A, reason: "x".repeat(301) }],
   ])
     expect((await post({ running: [A], packageFailures: bad }))!.status).toBe(400);
-  expect((await post({ running: [A], sleepCheck: true }))!.status).toBe(400);
   expect((await post({ running: [A], refused: [{ id: A, reason: "x" }] }))!.status).toBe(400);
 });
 
@@ -921,7 +936,7 @@ test("Paws mints one live bootstrap token for a creating host VM whose unit isn'
   );
   const report = async (running: string[]) =>
     (await (await handleVmHostRunnerRequest(
-      new Request("https://runner.paws.test/v1/issue-vms?disks=1", {
+      new Request("https://runner.paws.test/v1/issue-vms", {
         method: "POST",
         body: JSON.stringify({ running }),
       }),
@@ -1011,7 +1026,7 @@ test("the host holds a creating VM Paws couldn't give a token rather than boot i
   expect([...disk.volumes.keys()]).toEqual([B]);
 });
 
-test("host create waits for enrollment only for a VM Paws gave a token, so older host runners still create", async () => {
+test("host create waits until the VM's runner enrolled with the token Paws gave its host", async () => {
   const db = await store();
   await host(db);
   await db.run((q) =>
@@ -1045,9 +1060,9 @@ test("host create waits for enrollment only for a VM Paws gave a token, so older
   await vm(db, A, "creating");
   await vm(db, B, "creating");
   let clock = 100;
-  const report = async (running: string[], disks: boolean) =>
+  const report = async (running: string[]) =>
     (await (await handleVmHostRunnerRequest(
-      new Request(`https://runner.paws.test/v1/issue-vms${disks ? "?disks=1" : ""}`, {
+      new Request("https://runner.paws.test/v1/issue-vms", {
         method: "POST",
         body: JSON.stringify({ running }),
       }),
@@ -1057,29 +1072,16 @@ test("host create waits for enrollment only for a VM Paws gave a token, so older
     ))!.json()) as Extract<VmHostRunnerView, { vmHost: true }>;
   const call = { generation: 0, signal: new AbortController().signal };
 
-  let polls = 0;
-  const older = createHostIssueVmDriver({
-    store: db,
-    now: () => clock,
-    wait: async () => {
-      polls += 1;
-      clock += 1;
-      await report([A], false);
-    },
-  });
-  await older.create(A, call);
-  expect(polls).toBe(1);
-
-  const token = (await report([], true)).vms.find((row) => row.id === B)?.token;
+  const token = (await report([])).vms.find((row) => row.id === B)?.token;
   expect(token).toBeDefined();
-  polls = 0;
-  const newer = createHostIssueVmDriver({
+  let polls = 0;
+  const driver = createHostIssueVmDriver({
     store: db,
     now: () => clock,
     wait: async () => {
       polls += 1;
       clock += 1;
-      await report([A, B], true);
+      await report([A, B]);
       if (polls === 3)
         await db.transaction((q) =>
           enrollRunnerSteps(q, {
@@ -1092,7 +1094,7 @@ test("host create waits for enrollment only for a VM Paws gave a token, so older
         );
     },
   });
-  await newer.create(B, call);
+  await driver.create(B, call);
   expect(polls).toBe(3);
 });
 
@@ -1118,7 +1120,7 @@ test("the host sends the disks it still holds, and Paws keeps the newest list wi
   await vm(db, A, "awake");
   const report = (at: number, body: unknown) =>
     handleVmHostRunnerRequest(
-      new Request("https://runner.paws.test/v1/issue-vms?disks=1", {
+      new Request("https://runner.paws.test/v1/issue-vms", {
         method: "POST",
         body: JSON.stringify(body),
       }),

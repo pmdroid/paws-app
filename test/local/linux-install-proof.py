@@ -28,8 +28,8 @@ def docker_group_members():
 
 def add_docker_group():
     """A docker group with paws-runner in it, as the host owner could leave it."""
-    if not pathlib.Path("/usr/sbin/usermod").is_file() or not pathlib.Path("/usr/bin/gpasswd").is_file():
-        raise RuntimeError("The proof image needs usermod and gpasswd")
+    if not pathlib.Path("/usr/sbin/usermod").is_file():
+        raise RuntimeError("The proof image needs usermod")
     groups = pathlib.Path("/etc/group")
     original = groups.read_text()
     gid = max(group.gr_gid for group in grp.getgrall()) + 1
@@ -103,7 +103,7 @@ def assert_installed(version, role):
     rule = pathlib.Path("/etc/polkit-1/rules.d/50-paws-runner.rules")
     if rule.exists() != (role == "issue-vm"):
         raise RuntimeError(f"The agent polkit rule is wrong for a {role}")
-    for name in ("paws-issue-vm.polkit", "paws-issue-vm-disk.polkit", "paws-issue-vm.sysusers"):
+    for name in ("paws-issue-vm.polkit", "paws-issue-vm.sysusers"):
         if installer.ROLE_FILES[name].exists() != (role == "vm-host"):
             raise RuntimeError(f"{installer.ROLE_FILES[name]} is wrong for a {role}")
     if not os.access(base / "deploy/issue-vm/vm.sh", os.X_OK):

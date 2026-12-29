@@ -34,6 +34,7 @@ ReadWritePaths=/var/lib/paws-runner-spool
 ReadWritePaths=/var/lib/paws-agent
 ReadWritePaths=/var/lib/paws-agent-results
 ReadWritePaths=-/run/paws-runner/agent
+ReadWritePaths=-/var/lib/paws-issue-vm-disks
 
 [Install]
 WantedBy=multi-user.target

@@ -140,7 +140,6 @@ RUNNER_TMPFILES = pathlib.Path("/usr/lib/tmpfiles.d/paws-runner.conf")
 ROLE_FILES = {
     "paws-runner.polkit": POLKIT_RULE,
     "paws-issue-vm.polkit": pathlib.Path("/etc/polkit-1/rules.d/60-paws-issue-vm.rules"),
-    "paws-issue-vm-disk.polkit": pathlib.Path("/etc/polkit-1/rules.d/60-paws-issue-vm-disk.rules"),
     "paws-issue-vm.sysusers": pathlib.Path("/etc/sysusers.d/paws-issue-vm.conf"),
 }
 
@@ -197,10 +196,8 @@ LOGINCTL = "/usr/bin/loginctl"
 LINGER = pathlib.Path("/var/lib/systemd/linger")
 DOCKER_USER_BUS = pathlib.Path("/usr/lib/systemd/user/dbus.socket")
 TMPFILES = "/usr/bin/systemd-tmpfiles"
-DOCKER_GROUP_GRANT = STATE / "docker-group.json"
 SYSTEMCTL = "/usr/bin/systemctl"
 USERMOD = "/usr/sbin/usermod"
-GPASSWD = "/usr/bin/gpasswd"
 
 
 def docker_unit_content():
@@ -498,27 +495,13 @@ def configure_runner_linger():
 
 
 def docker_group_membership():
-    """Undo PAS-1024's grant of the root docker group to paws-runner, but only where Paws recorded adding it."""
+    """A warning when the host owner put paws-runner in the root docker group, which Paws never does."""
     try:
         docker = grp.getgrnam(DOCKER_GROUP)
         runner = pwd.getpwnam("paws-runner")
     except KeyError:
-        DOCKER_GROUP_GRANT.unlink(missing_ok=True)
         return None
-    member = docker.gr_gid in os.getgrouplist("paws-runner", runner.pw_gid)
-    try:
-        recorded = json.loads(release.read_regular(DOCKER_GROUP_GRANT, 4096)).get("added") is True
-    except FileNotFoundError:
-        recorded = False
-    if recorded and member:
-        failure = run_tool([GPASSWD, "-d", "paws-runner", DOCKER_GROUP])
-        if failure is not None:
-            return docker_report("group-removal-failed", f"Could not remove paws-runner from the {DOCKER_GROUP} group that Paws added it to: {failure}. Remove it with gpasswd -d paws-runner {DOCKER_GROUP}. {DOCKER_RISK}")
-        DOCKER_GROUP_GRANT.unlink()
-        return docker_report("group-removed", f"Removed paws-runner from the {DOCKER_GROUP} group that an earlier Paws release added it to; runner work use rootless Docker instead.", True)
-    if recorded:
-        DOCKER_GROUP_GRANT.unlink()
-    if member:
+    if docker.gr_gid in os.getgrouplist("paws-runner", runner.pw_gid):
         return docker_report("group-kept", f"paws-runner is in the {DOCKER_GROUP} group, and Paws did not add it, so it was left alone. {DOCKER_RISK} Remove it with gpasswd -d paws-runner {DOCKER_GROUP} if nothing else needs it.")
     return None
 

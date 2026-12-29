@@ -16,7 +16,6 @@ import {
   setRunnerAdminRepositoriesSteps,
   updateRunnerStatusSteps,
   workspaceMemberSteps,
-  type RunnerEnrollmentKind,
   type RunnerRecord,
   type VmHostSettings,
 } from "../db";
@@ -66,10 +65,8 @@ export function createRunnerControl(options: {
       input: {
         name: string;
         adminRepositories?: readonly string[];
-        kind?: RunnerEnrollmentKind;
+        kind?: "vm_host";
         vmHost?: unknown;
-        ownerUserId?: string;
-        addedByAdmin?: boolean;
       },
     ) {
       const name = runnerName(input.name);
@@ -77,10 +74,10 @@ export function createRunnerControl(options: {
       const id = workspaceId(at);
       const token = workspaceSecret();
       const expiresAt = at + 10 * 60_000;
-      const kind = input.kind ?? "personal";
+      const { kind } = input;
       const denied = await store.transaction(function* (q) {
         const member = yield* enrollingMemberSteps(q, principal.workspaceId, principal.userId);
-        if ((input.addedByAdmin || kind === "vm_host") && !isWorkspaceAdmin(member.role)) {
+        if (kind === "vm_host" && !isWorkspaceAdmin(member.role)) {
           yield* auditWorkspaceAccessSteps(q, {
             workspaceId: principal.workspaceId,
             userId: principal.userId,
@@ -90,14 +87,6 @@ export function createRunnerControl(options: {
           });
           return true;
         }
-        if (
-          input.kind === "personal" ||
-          input.ownerUserId !== undefined ||
-          (input.addedByAdmin && kind !== "vm_host")
-        )
-          throw new RunnerEnrollmentInvalid(
-            "Personal runners are going away. Use a VM host for microVMs or a cloud provider for issue VMs.",
-          );
         const ownerUserId = principal.userId;
         let vmHostSettings: VmHostSettings | undefined;
         if (kind === "vm_host")

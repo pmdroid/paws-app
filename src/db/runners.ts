@@ -557,11 +557,9 @@ type RunnerEnrollmentRequest = {
   adminRepositories?: readonly string[];
   issueVmId?: string;
   issueVmGeneration?: number;
-  kind?: RunnerEnrollmentKind;
+  kind?: "vm_host";
   vmHostSettings?: VmHostSettings;
 };
-
-export type RunnerEnrollmentKind = "personal" | "vm_host";
 
 export function* createRunnerEnrollmentSteps(q: Q, input: RunnerEnrollmentRequest) {
   const { runnerEnrollment: enrollment } = q.t;
