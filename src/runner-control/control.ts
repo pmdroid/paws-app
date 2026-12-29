@@ -1,5 +1,4 @@
 import {
-  ownAgents,
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
   createRunnerEnrollmentSteps,
@@ -7,8 +6,6 @@ import {
   enrollRunnerSteps,
   findRunnerEnrollmentSteps,
   getRunnerSteps,
-  bindingAccountHealthSteps,
-  listAgentBindingsSteps,
   listRunnerOverviewSteps,
   runSessionKeysSteps,
   type Db,
@@ -30,13 +27,6 @@ import {
 import { journalCaught } from "../journal";
 import { realpathSync } from "node:fs";
 import { releaseVersionFromPath } from "../runner-protocol";
-import { bindingReadinessSteps, type BindingUnavailableReason } from "../runner-placement";
-
-type AgentSignIn = { agent: string } & (
-  | { state: "signed-in" | "needs-sign-in" }
-  | { state: "limit"; resetsAt: number | null }
-  | { state: "unavailable"; reason: BindingUnavailableReason }
-);
 
 export function createRunnerControl(options: {
   store: Db;
@@ -158,43 +148,7 @@ export function createRunnerControl(options: {
         throw new Error("Workspace membership is required.");
       const scope = new Set(sessionIds);
       const at = now();
-      const runners = await store.run(function* (q) {
-        const overview = yield* listRunnerOverviewSteps(q, principal.workspaceId, at);
-        const bindings = yield* listAgentBindingsSteps(q, principal.workspaceId);
-        const byRunner = Map.groupBy(bindings, (binding) => binding.runnerId);
-        const rows = [];
-        for (const runner of overview) {
-          const agents: AgentSignIn[] = ownAgents(q).map((agent) => ({
-            agent,
-            state: "needs-sign-in",
-          }));
-          for (const binding of byRunner.get(runner.id) ?? []) {
-            const index = agents.findIndex(({ agent }) => agent === binding.agent);
-            const previous = agents[index];
-            if (binding.removedAt !== null || !previous || previous.state === "signed-in") continue;
-            const readiness = yield* bindingReadinessSteps(q, {
-              bindingId: binding.id,
-              now: at,
-              runnerCapacity: false,
-            });
-            const agent = previous.agent;
-            if (readiness.ready) agents[index] = { agent, state: "signed-in" };
-            else if (readiness.reason === "busy")
-              agents[index] = { agent, state: "unavailable", reason: readiness.reason };
-            else if (previous.state !== "needs-sign-in") continue;
-            else if (readiness.reason === "exhausted") {
-              const resetsAt =
-                (yield* bindingAccountHealthSteps(q, binding.id)).find(
-                  (row) => row.state === "exhausted",
-                )?.resetsAt ?? null;
-              agents[index] = { agent, state: "limit", resetsAt };
-            } else if (readiness.reason !== "auth-required")
-              agents[index] = { agent, state: "unavailable", reason: readiness.reason };
-          }
-          rows.push({ ...runner, agents });
-        }
-        return rows;
-      });
+      const runners = await store.run((q) => listRunnerOverviewSteps(q, principal.workspaceId, at));
       const runIds = runners.flatMap((runner) => runner.running.map((session) => session.runId));
       const visibleRuns = new Set(
         (await store.run((q) => runSessionKeysSteps(q, runIds)))

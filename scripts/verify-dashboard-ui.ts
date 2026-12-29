@@ -2080,54 +2080,11 @@ async function verifyDashboard() {
     await member.screenshot({ path: join(out, `notebook-${width}.png`), fullPage: true });
     await member.unroute("**/api/notebooks**");
     await member.close();
-    await page.route("**/api/runners", (route) =>
-      route.fulfill({
-        json: {
-          runners: [
-            {
-              id: "agent-summary-runner",
-              name: "build-box",
-              ownerUserId: "member",
-              codingAgents: ["claude", "codex", "opencode"].map((agent) => ({
-                agent,
-                current: "1",
-              })),
-              agents: [{ agent: "claude", status: "signed_out", checkedAt: 1 }],
-            },
-          ],
-        },
-      }),
-    );
-    await page.route("**/api/runners/agent-accounts", (route) =>
-      route.fulfill({
-        json: {
-          accounts: [
-            { agent: "claude", credential: {}, extraUsage: false, usage: null },
-            { agent: "codex", credential: null, extraUsage: false, usage: null },
-            {
-              agent: "opencode",
-              credential: {},
-              usage: {
-                limits: [{ window: "5h", usedPercent: 100, resetsAt: Date.now() + 3_600_000 }],
-              },
-            },
-          ].map((account) => ({ ...account, id: account.agent })),
-        },
-      }),
-    );
     for (const [name, path, heading] of [
       ["findings", "/dashboard/findings", "Findings"],
       ["runners", "/dashboard/runners", "Runners"],
     ] as const)
       await visit(page, width, name, path, heading);
-    const summary = page.getByRole("link", {
-      name: /Claude signed in.*Codex needs sign-in.*OpenCode quota cooldown until/,
-    });
-    await summary.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: join(out, `runner-agents-${width}.png`), fullPage: true });
-    await summary.click();
-    await expect(page).toHaveURL(`${f.origin}/dashboard/settings/agent-accounts`);
-    await page.unroute("**/api/runners/agent-accounts");
     for (const [name, path, heading] of [
       ["settings-brief", "/dashboard/workspace/brief", "Agent instructions"],
     ] as const)
