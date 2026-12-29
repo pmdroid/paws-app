@@ -48,6 +48,7 @@ export type PolicyCommand = {
   timeoutSeconds: number;
   paths?: PolicyPaths;
   except?: PolicyPaths;
+  after?: string[];
   ci?: string;
   recheck?: boolean;
   since?: string[];
@@ -85,6 +86,7 @@ export type PolicyReview = {
   minChangedLines?: number;
   paths?: PolicyPaths;
   except?: PolicyPaths;
+  after?: string[];
   recheck?: boolean;
 };
 
@@ -104,6 +106,7 @@ export type PolicyEvidence = {
   approval?: EvidenceApprovalMode;
   paths?: PolicyPaths;
   except?: PolicyPaths;
+  after?: string[];
   recheck?: boolean;
 };
 
@@ -115,6 +118,7 @@ export type PolicyPreview = {
   hint?: string;
   paths?: PolicyPaths;
   except?: PolicyPaths;
+  after?: string[];
   recheck?: boolean;
 };
 
@@ -133,6 +137,7 @@ export type PolicyVerify = {
   config: VerifyConfig;
   paths?: PolicyPaths;
   except?: PolicyPaths;
+  after?: string[];
   recheck?: boolean;
 };
 
@@ -203,6 +208,7 @@ export type ResolvedCommand = {
   timeoutSeconds: number;
   paths?: string[];
   except?: string[];
+  after?: string[];
   ci?: string;
   recheck?: boolean;
   since?: string[];
@@ -225,6 +231,7 @@ export type ResolvedReview = {
   minChangedLines?: number;
   paths?: string[];
   except?: string[];
+  after?: string[];
   recheck?: boolean;
 };
 
@@ -238,6 +245,7 @@ export type ResolvedEvidence = {
   approval?: EvidenceApprovalMode;
   paths?: string[];
   except?: string[];
+  after?: string[];
   recheck?: boolean;
 };
 
@@ -249,6 +257,7 @@ export type ResolvedPreview = {
   hint?: string;
   paths?: string[];
   except?: string[];
+  after?: string[];
   recheck?: boolean;
 };
 
@@ -299,6 +308,7 @@ export type ResolvedUnsupported = {
   supported: false;
   paths?: string[];
   except?: string[];
+  after?: string[];
 };
 
 export type ResolvedItem =
@@ -469,6 +479,7 @@ export type CandidateIdentity = {
 };
 
 export type ItemState =
+  | "waiting"
   | "skipped"
   | "exhausted"
   | "unsupported"

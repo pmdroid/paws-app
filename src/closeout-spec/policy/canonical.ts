@@ -71,6 +71,7 @@ export function recheckDigest(policy: {
     items: items.map((item) => {
       const json = requirementJson(item);
       delete json.fast;
+      delete json.after;
       if (item.kind !== "review" || "supported" in item) return json;
       const dir = item.skill.slice(0, item.skill.lastIndexOf("/") + 1);
       return {
@@ -115,6 +116,12 @@ function compareUtf16(left: string, right: string): number {
 }
 
 function requirementJson(item: ResolvedRequirement): Record<string, unknown> {
+  const json = kindJson(item);
+  if (item.after !== undefined) json.after = item.after;
+  return json;
+}
+
+function kindJson(item: ResolvedRequirement): Record<string, unknown> {
   if ("supported" in item) {
     return withPaths(
       { id: item.id, kind: item.kind, gate: item.gate, supported: false },

@@ -109,6 +109,8 @@ export {
   trustedMergeResultPolicyError,
   retryBaseline,
   reviewRecordsSince,
+  checksToRunNow,
+  commandsLeftOut,
   reviewRequirements,
   policySummary,
   diskMirrorMain,

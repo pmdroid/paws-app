@@ -14,6 +14,7 @@ import {
   sortPolicyFiles,
 } from "./canonical";
 import { decodeUtf8, isRecord, parsePolicy, parseProbe } from "./document";
+import { checkAfter, earlyCommands } from "./after";
 import { checkPathPatterns, insideDir, isSlug, patternCovers, repoPath } from "./paths";
 import type {
   PolicyFile,
@@ -144,8 +145,11 @@ function loadTree(tree: PolicyTree): TreeLoad {
     if (typeof rule === "string") return { ok: false, message: rule, probes: true };
     state.rules.push(rule);
   }
-  const rerun = checkRerun(state) ?? checkReviewFirst(state);
-  if (rerun !== undefined) return { ok: false, message: `${PUBLIC_POLICY_PATH}: ${rerun}` };
+  const crossed =
+    checkAfter(state.items, new Set(state.setup.map((step) => step.id))) ??
+    checkRerun(state) ??
+    checkReviewFirst(state);
+  if (crossed !== undefined) return { ok: false, message: `${PUBLIC_POLICY_PATH}: ${crossed}` };
   const skills = hashSkills(state);
   if (skills !== undefined) return { ok: false, message: skills };
   if (
@@ -292,6 +296,11 @@ function walk(
     state.ids.add(id);
     const scoped = narrowScope(scope, `item ${id}`, raw);
     if (typeof scoped === "string") return scoped;
+    const add = (item: ResolvedRequirement) => {
+      if (raw.after !== undefined)
+        item.after = raw.after.map((name) => (prefix.length === 0 ? name : `${prefix}/${name}`));
+      state.items.push(item);
+    };
     if (raw.kind === "command") {
       const item: ResolvedCommand = {
         id,
@@ -320,7 +329,7 @@ function walk(
         item.select = raw.select;
       }
       if (scoped.dir !== undefined) item.dir = scoped.dir;
-      state.items.push(item);
+      add(item);
       continue;
     }
     if (raw.kind === "evidence") {
@@ -336,7 +345,7 @@ function walk(
       if (scoped.paths !== undefined) item.paths = scoped.paths;
       if (scoped.except !== undefined) item.except = scoped.except;
       if (raw.recheck === true) item.recheck = true;
-      state.items.push(item);
+      add(item);
       continue;
     }
     if (raw.kind === "preview") {
@@ -350,7 +359,7 @@ function walk(
       if (scoped.paths !== undefined) item.paths = scoped.paths;
       if (scoped.except !== undefined) item.except = scoped.except;
       if (raw.recheck === true) item.recheck = true;
-      state.items.push(item);
+      add(item);
       continue;
     }
     if (raw.kind === "verify") {
@@ -364,7 +373,7 @@ function walk(
       if (scoped.paths !== undefined) item.paths = scoped.paths;
       if (scoped.except !== undefined) item.except = scoped.except;
       if (raw.recheck === true) item.recheck = true;
-      state.items.push(item);
+      add(item);
       continue;
     }
     const skill = repoPath(raw.skill);
@@ -390,7 +399,7 @@ function walk(
     if (scoped.paths !== undefined) item.paths = scoped.paths;
     if (scoped.except !== undefined) item.except = scoped.except;
     if (raw.recheck === true) item.recheck = true;
-    state.items.push(item);
+    add(item);
   }
   return undefined;
 }
@@ -436,9 +445,8 @@ function checkRerun(state: WalkState): string | undefined {
 
 function checkReviewFirst(state: WalkState): string | undefined {
   if (state.reviewFirst === undefined) return undefined;
-  const fast = state.items.filter(
-    (item) => item.kind === "command" && "fast" in item && item.fast === true,
-  );
+  const early = earlyCommands(state.items);
+  const fast = state.items.filter((item) => early.has(item.id));
   if (fast.length === 0) return "review_first needs at least one fast command";
   if (fast.every((item) => item.paths !== undefined || item.except !== undefined))
     return "review_first needs at least one fast command without paths or except";

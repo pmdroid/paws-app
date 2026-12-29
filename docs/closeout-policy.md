@@ -129,6 +129,34 @@ A command check can have `dir`, the folder `exec` runs in, relative to the repos
 
 After setup, consecutive command checks with `parallel: true` run together, up to three at a time. Unmarked commands and commands that declare `resources` run on their own in policy order. Set `parallel: true` for checks that can share a checkout without interfering with each other.
 
+### Choose the order
+
+Commands and plugin checks run in the order of the file. Reviews follow them, except a review with `parallel: true`, which starts at once. Add `after` to a check that needs others to pass first:
+
+```yaml
+items:
+  - id: test
+    kind: command
+    gate: beforePR
+    exec: ["bun", "test"]
+    timeoutSeconds: 1800
+  - id: blackbox
+    kind: black-box-verifier
+    gate: beforePR
+    after: [test]
+    config:
+      scenarios: approved
+```
+
+`after` lists ids of other checks in the policy, and every kind of check accepts it. An imported file names its own checks without a prefix, and other files use the prefixed id, such as `web/test`. An id that isn't a check, a setup step, the check itself or a circle makes the policy invalid.
+
+- When a named check fails, the check behind it doesn't run and shows "waiting for test". The work goes back to the agent with the failure, and the waiting check runs once the named one passes.
+- A named check that is skipped because no changed file matches its `paths`, or whose failure someone bypassed, holds nothing back.
+- Checks with `parallel: true` still wait for the ones they name.
+- A command behind a plugin check, a review or evidence can't run during the agent's turn, so Closeout runs it afterwards. With `review_first`, a `fast` command behind one that isn't `fast` doesn't hold the turn either.
+
+### Finish a turn early
+
 A command check can set `fast: true` when it is cheap enough to run every round, such as format, lint, typecheck or a `select` test run. The flag does nothing unless the entry policy also has a top-level `review_first` block:
 
 ```yaml

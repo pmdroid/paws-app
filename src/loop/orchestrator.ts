@@ -362,6 +362,7 @@ import {
   approvalsAtHead,
   fixChangedPaths,
   samePatch,
+  commandsLeftOut,
   reviewRequirements,
   reviewIndependenceFailure,
   PolicyReadUnavailable,
@@ -5622,7 +5623,7 @@ export class Orchestrator {
           runnerResults(
             head,
             undefined,
-            await this.reviewFirstLater(mirror?.path ?? worktree, base),
+            await this.commandsForLater(mirror?.path ?? worktree, base),
           ),
         evaluate,
       });
@@ -6715,7 +6716,9 @@ export class Orchestrator {
     const setupFailed = checks.some((check) => check.kind === "setup" && check.state === "failed");
     const remaining = free.filter(
       (check) =>
-        check.state !== "passed" && (check.state !== "skipped" || check.message === "setup failed"),
+        check.state !== "passed" &&
+        check.state !== "waiting" &&
+        (check.state !== "skipped" || check.message === "setup failed"),
     );
     const only = remaining.length === 1 ? remaining[0] : undefined;
     const runnerSetupMissing = (check: { kind: string; state: string }) =>
@@ -11921,13 +11924,13 @@ export class Orchestrator {
     return runner;
   }
 
-  private async reviewFirstLater(repo: string, base: string): Promise<readonly string[]> {
+  private async commandsForLater(repo: string, base: string): Promise<readonly string[]> {
     const required = await (this.options.reviewRequirements ?? reviewRequirements)(
       repo,
       undefined,
       base,
     );
-    return required.ok ? (required.reviewFirst?.later ?? []) : [];
+    return commandsLeftOut(required);
   }
 
   private async commitPolicy(item: WorkItemRecord): Promise<GitCommitPolicy | undefined> {

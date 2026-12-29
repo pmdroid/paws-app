@@ -43,7 +43,7 @@
           "id": { "type": "string" },
           "kind": { "type": "string" },
           "state": {
-            "enum": ["passed", "failed", "missing", "stale", "unsupported", "independence", "untrusted", "invalid", "skipped", "exhausted"]
+            "enum": ["passed", "failed", "missing", "stale", "unsupported", "independence", "untrusted", "invalid", "skipped", "exhausted", "waiting"]
           },
           "message": { "type": "string" },
           "stage": {

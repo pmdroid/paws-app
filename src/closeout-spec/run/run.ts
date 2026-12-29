@@ -36,6 +36,7 @@ import {
   type EvaluateRequest,
 } from "../evaluate/evaluate";
 import { probeCheckId } from "../rule-result";
+import { afterOrder, prerequisites, waitingMessage } from "../policy/after";
 import { recheckDigest } from "../policy/canonical";
 import { SPEC_VERSION } from "../types";
 import {
@@ -133,6 +134,12 @@ export type CloseoutRunInput = {
   pullRequest?: PullRequestDraft;
   only?: readonly string[];
   deferredDetail?: string;
+  deferSetup?: boolean;
+  rulesDone?: boolean;
+  // Why: The runner holds a command back behind a failure that Closeout may have bypassed.
+  onWithheld?: (id: string) => void;
+  // Why: Runs the plugin checks that come before this command, and answers which of its `after` checks have not passed.
+  before?: (id: string) => Promise<readonly string[]>;
 };
 
 type Runnable = ResolvedSetup | ResolvedCommand;
@@ -189,8 +196,12 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
     const reviews = input.policy.items.filter(isReview).filter((item) => item.gate === gate);
     const actions = [
       // Why: Rules first, so the probes see the pristine checkout and not files a setup step left.
-      ...classifyRules(gate, changed, input, base, head, records),
-      ...deferExcluded(classifyAll(steps, commands, changed, input, base, head, records), input),
+      ...(input.rulesDone ? [] : classifyRules(gate, changed, input, base, head, records)),
+      ...deferExcluded(
+        classifyAll(steps, commands, changed, input, base, head, records),
+        input,
+        (id) => evaluated.items.some((item) => item.id === id && item.state === "passed"),
+      ),
     ];
     input.onTurnReused?.(
       actions.flatMap((action) =>
@@ -315,10 +326,23 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
         await blockPending(input.progress, identity, actions, blocked);
         return { blocked, dispositions: [] };
       }
-      const ordered = [
-        ...actions.filter((entry) => entry.kind !== "later"),
-        ...actions.filter((entry) => entry.kind === "later"),
-      ];
+      const earlier = prerequisites(input.policy.items);
+      const ordered = afterOrder(
+        [
+          ...actions.filter((entry) => entry.kind !== "later"),
+          ...actions.filter((entry) => entry.kind === "later"),
+        ],
+        ({ item }) => ({ id: item.id, after: [...(earlier.get(item.id) ?? [])] }),
+      );
+      const started = new Map<string, Promise<unknown>>();
+      const withhold = async (item: Runnable, message: string): Promise<CommandDisposition> => {
+        const skipped = { id: item.id, kind: item.kind, state: "skipped" as const, message };
+        await input.progress?.step(
+          identity,
+          stepUpdate(item, skipped, ordinalOf(actions, item.id), null),
+        );
+        return skipped;
+      };
       const execute = async (action: Action): Promise<CommandDisposition | undefined> => {
         input.signal?.throwIfAborted();
         if (["ci", "turn", "carried", "deferred"].includes(action.kind)) return;
@@ -344,17 +368,14 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
           };
         }
         if (stop || (action.kind === "later" && failed)) {
-          const skipped = {
-            id: action.item.id,
-            kind: action.item.kind,
-            state: "skipped" as const,
-            message: stop ? "setup failed" : "another check failed",
-          };
-          await input.progress?.step(
-            identity,
-            stepUpdate(action.item, skipped, ordinalOf(actions, action.item.id), null),
+          return withhold(action.item, stop ? "setup failed" : "another check failed");
+        }
+        if (input.before && action.item.kind === "command") {
+          await Promise.allSettled(
+            [...(earlier.get(action.item.id) ?? [])].map((id) => started.get(id)),
           );
-          return skipped;
+          const open = await input.before(action.item.id);
+          if (open.length > 0) return withhold(action.item, waitingMessage(open));
         }
         const ci = action.kind === "later" ? await action.later() : null;
         if (ci) {
@@ -379,17 +400,8 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
           throw error;
         });
         if (ran instanceof CommandWithheldError) {
-          const skipped = {
-            id: action.item.id,
-            kind: action.item.kind,
-            state: "skipped" as const,
-            message: ran.message,
-          };
-          await input.progress?.step(
-            identity,
-            stepUpdate(action.item, skipped, ordinalOf(actions, action.item.id), null),
-          );
-          return skipped;
+          input.onWithheld?.(action.item.id);
+          return withhold(action.item, ran.message);
         }
         let exec = ran;
         if (
@@ -428,7 +440,11 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
       for (const result of await runCommandBatches(
         ordered,
         (action) => action.kind === "run" && allowsParallel(action.item),
-        execute,
+        (action) => {
+          const running = execute(action);
+          started.set(action.item.id, running);
+          return running;
+        },
       )) {
         if (result !== undefined) dispositions.push(result);
       }
@@ -457,7 +473,13 @@ type Action =
   | { kind: "skip"; item: Runnable; disposition: CommandDisposition }
   | { kind: "deferred"; item: Runnable };
 
-function deferExcluded(actions: Action[], input: CloseoutRunInput): Action[] {
+/* Why: Setup only prepares the worktree for commands. A run without one needs no setup that already
+   passed at this commit, or that a later run does anyway. */
+function deferExcluded(
+  actions: Action[],
+  input: CloseoutRunInput,
+  passedSetup: (id: string) => boolean,
+): Action[] {
   const only = input.only;
   if (only === undefined) return actions;
   const kept = actions.map((action): Action =>
@@ -469,13 +491,12 @@ function deferExcluded(actions: Action[], input: CloseoutRunInput): Action[] {
     (action) =>
       action.item.kind === "command" && (action.kind === "run" || action.kind === "later"),
   );
-  return commandsRun ||
-    input.deferredDetail === undefined ||
-    !kept.some((action) => action.kind === "deferred")
-    ? kept
-    : kept.map((action) =>
-        action.kind === "run" ? { kind: "deferred", item: action.item } : action,
-      );
+  if (commandsRun || !kept.some((action) => action.kind === "deferred")) return kept;
+  return kept.map((action) =>
+    action.kind === "run" && (input.deferSetup || passedSetup(action.item.id))
+      ? { kind: "deferred", item: action.item }
+      : action,
+  );
 }
 
 function classifyRules(

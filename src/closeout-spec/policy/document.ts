@@ -418,7 +418,11 @@ function decodeImports(value: unknown): PolicyImport[] {
 
 function decodeItems(value: unknown): PolicyItem[] {
   if (!Array.isArray(value)) throw new Error("document does not match the schema");
-  return value.map(decodeItem);
+  return value.map((entry) => {
+    const item = decodeItem(entry);
+    if (isRecord(entry) && entry.after !== undefined) item.after = expectStrings(entry.after);
+    return item;
+  });
 }
 
 function decodeItem(value: unknown): PolicyItem {
