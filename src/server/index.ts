@@ -18,6 +18,10 @@ export {
   type InstallationRepositoryCache,
 } from "./github-installation-cache";
 
+export {
+  repositorySetupContracts,
+  HTTP_CONTRACTS as REPOSITORY_SETUP_HTTP_CONTRACTS,
+} from "./repositories";
 export { createRepositorySetup } from "./repository-setup";
 
 export type { HealthReport } from "./health";
