@@ -14,7 +14,7 @@ import { groupPluginChecks, runningPlugins } from "../src/doctor";
 import {
   createFakeNpmRegistry,
   createPluginPackages,
-  takeOwnAgents,
+  liveAgents,
   missingStage,
   pluginSetup,
   pluginsNeedRestart,
@@ -421,10 +421,10 @@ test("only our own package may carry Claude's, Codex's or OpenCode's ID, and run
   ] as const)
     expect(problem(name)).toBe(`The ID "${id}" belongs to one of Paws' own plugins.`);
 
-  const kept = takeOwnAgents(started);
-  expect(kept.ownAgents.map(({ definition }) => definition.name)).toEqual(["claude"]);
-  expect(kept.agentProviders.map(({ definition }) => definition.name)).toEqual(["sample-agent"]);
-  const details = pluginRows(kept).map(({ detail }) => detail);
+  const kept = liveAgents(started);
+  expect(kept.own.map(({ definition }) => definition.name)).toEqual(["claude"]);
+  expect(kept.added.map(({ definition }) => definition.name)).toEqual(["sample-agent"]);
+  const details = pluginRows(started).map(({ detail }) => detail);
   expect(details).toContain("Version 3.0.0: The plugin failed to start.");
   expect(details).toContain("Version 3.0.0 is running.");
 });

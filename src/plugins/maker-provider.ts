@@ -3,7 +3,7 @@ import type {
   InferenceModel,
   InferencePrice,
   InferenceProtocol,
-  InferenceProvider,
+  KeyProvider,
 } from "./inference-api";
 
 type Request = (url: string, init?: RequestInit) => Promise<Response>;
@@ -58,16 +58,17 @@ function modelsFromModelsDev(
 
 /* Why: Anthropic and OpenAI list their models only for a key, so their models and prices come from models.dev. */
 export function makerProvider(
-  options: Pick<InferenceProvider, "definition" | "label" | "key" | "endpoints"> & {
+  options: Pick<KeyProvider, "definition" | "label" | "key" | "endpoints" | "signIns"> & {
     modelsDev: string;
     keyCheck: { url: string; headers(key: string): Record<string, string> };
   },
   request: Request = fetch,
-): InferenceProvider {
-  const { definition, label, key: keyText, endpoints, modelsDev, keyCheck } = options;
+): KeyProvider {
+  const { definition, label, signIns, key: keyText, endpoints, modelsDev, keyCheck } = options;
   return {
     definition,
     label,
+    ...(signIns && { signIns }),
     key: keyText,
     endpoints,
     async checkKey(key, signal) {

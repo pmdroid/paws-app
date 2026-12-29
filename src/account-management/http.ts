@@ -25,7 +25,7 @@ import {
 import { journal, journalCaught } from "../journal";
 import { readAgentCredentialSteps, writeAgentCredentialSteps } from "../credentials";
 import { RunnerAgentIdSchema, type RunnerAgentSignIn } from "../runner-protocol";
-import { agentSignIn, isOwnAgent, type AgentProvider, type InferenceProvider } from "../plugins";
+import { isOwnAgent, type AgentWithSignIns, type InferenceProvider } from "../plugins";
 import {
   browserSignIns,
   guardedProvider,
@@ -79,17 +79,16 @@ export function createAccountManagement(
       signOut?(workspaceId: string, id: string, remove?: boolean): Promise<unknown>;
     };
     /* Why: Paws' own agents, each from its installed package. */
-    providers?: readonly AgentProvider[];
+    providers?: readonly AgentWithSignIns[];
     plugins?: PluginAgents;
     /* Why: Every agent that runs, Paws' own and the others. Without it, only Paws' own. */
-    agents?: () => readonly AgentProvider[];
+    agents?: () => readonly AgentWithSignIns[];
     inferenceProviders?: readonly InferenceProvider[];
     canRunWork?: (principal: WorkspacePrincipal) => Promise<boolean>;
   } = {},
 ) {
   const now = options.now ?? Date.now;
   const { providers = [] } = options;
-  const browsers = browserSignIns(providers);
   const keyHost = { ...options, agents: options.agents ?? (() => providers) };
   const own = (id: string) => providers.find(({ definition }) => definition.name === id);
   const resolve = (id: string) => {
@@ -138,15 +137,14 @@ export function createAccountManagement(
       return name;
     };
     const pluginSignIns = (id: string): PluginSignIns => {
-      let provider: AgentProvider;
+      let provider: AgentWithSignIns;
       try {
         provider = resolve(id);
       } catch {
         return {};
       }
-      const { signIns, defaultSignIn } = provider;
-      const login = signIns.find((m) => m.id === defaultSignIn.subscription);
-      return login?.kind === "token" || login?.kind === "device" ? { signIn: login.kind } : {};
+      const login = provider.signIns.find(({ kind }) => kind !== "browser");
+      return login ? { signIn: login.kind === "token" ? "token" : "device" } : {};
     };
     try {
       const requireOwner = async (id: string) => {
@@ -173,7 +171,7 @@ export function createAccountManagement(
           return json({ error: "Only a workspace admin can accept this sign-in's notice." }, 403);
         await store.transaction((q) =>
           acceptSignInNoticeSteps(q, { workspaceId, accountId: accountId!, userId, now: now() }, [
-            ...browsers.keys(),
+            ...browserSignIns(providers).keys(),
           ]),
         );
         return json({ ok: true, acceptedBy: userId, acceptedAt: now() });
@@ -211,7 +209,7 @@ export function createAccountManagement(
             const files: { path: string; data: string }[] = JSON.parse(stored.blob);
             // Security: A plugin may have been switched off while waiting for the credential.
             if (!installed()) return unavailable();
-            let provider: AgentProvider;
+            let provider: AgentWithSignIns;
             try {
               provider = resolve(agent);
               if (provider.definition.name !== agent) return unavailable();
@@ -291,7 +289,7 @@ export function createAccountManagement(
         const refused = json(
           {
             error: "A workspace admin must accept this sign-in's notice first.",
-            notice: browsers.get(agent)?.notice,
+            notice: browserSignIns(providers).get(agent)?.notice,
           },
           409,
         );
@@ -374,8 +372,13 @@ export function createAccountManagement(
       if (action === "sign-in" && method === "POST") {
         const account = await store.run((q) => getAgentAccountSteps(q, workspaceId, accountId!));
         const provider = resolve(account.agent);
-        const { label } = provider;
-        const signIn = agentSignIn(provider);
+        const { label, signIns } = provider;
+        const signIn = signIns.find(({ kind }) => kind !== "browser");
+        if (!signIn)
+          return json(
+            { error: `${label} has no plan login here. Install its provider first.` },
+            400,
+          );
         return json(
           {
             error:
@@ -394,8 +397,8 @@ export function createAccountManagement(
         const createdAt = now();
         const account = await store.run((q) => getAgentAccountSteps(q, workspaceId, accountId!));
         const provider = resolve(account.agent);
-        const signIn = agentSignIn(provider);
-        if (signIn.kind !== "token") return json({ error: "Token sign-in is unavailable." }, 503);
+        const signIn = provider.signIns.find(({ kind }) => kind === "token");
+        if (signIn?.kind !== "token") return json({ error: "Token sign-in is unavailable." }, 503);
         const { token } = PastedToken.parse(await request.json());
         const accepted = await signIn.check(token).catch((error: unknown) => {
           journalCaught(error, "account-management.token", null);

@@ -23,7 +23,7 @@ import {
   type Db,
 } from "../src/db";
 import { describePglite, seed, withoutForeignKeys, type PgliteTestDb } from "./pglite-fixtures";
-import { ownAgent } from "./plugin-sources";
+import { ownAgent, fakeAgent } from "./plugin-sources";
 import { seedRunner } from "./runner-rows";
 
 const NOW = 1_800_000_000_000;
@@ -67,12 +67,16 @@ const observe = (db: Db, observation: AccountObservation) =>
 
 test("Paws knows only the sign-ins of installed agents", () => {
   let on = true;
-  const provider = createFakeAgentProvider();
+  const provider = fakeAgent();
   const facts = createSignInFacts((name) =>
     name === "sample-agent" ? (on ? provider : undefined) : ownAgent(name),
   );
   const fact = (agent: string, id: string) => facts(agent)?.find((signIn) => signIn.id === id);
-  expect(fact("sample-agent", "plan")).toEqual({ id: "plan", renewable: false });
+  expect(fact("sample-agent", "plan")).toEqual({
+    id: "plan",
+    provider: "example-inference",
+    renewable: false,
+  });
   expect(fact("sample-agent", "unknown")).toBeUndefined();
   on = false;
   expect(facts("sample-agent")).toBeUndefined();

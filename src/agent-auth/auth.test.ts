@@ -1,4 +1,9 @@
-import { ownAgent, createClaudeProvider, createCodexProvider } from "../../test/plugin-sources";
+import {
+  ownAgent,
+  createClaudeProvider,
+  createCodexProvider,
+  withUsage,
+} from "../../test/plugin-sources";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -27,7 +32,13 @@ import {
   writeAgentCredentialSteps,
 } from "../credentials";
 import { createAccountUsage, createAgentAuth } from "./index";
-import { agentSignIn, type AgentProvider, type AgentUsageResult } from "../plugins";
+import {
+  agentSignIn,
+  type AgentProvider,
+  type AgentUsageResult,
+  type AgentWithSignIns,
+  type AgentSignIn,
+} from "../plugins";
 import { fakeCodexOAuth } from "./fake";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -97,7 +108,7 @@ async function setup(signedIn = false, agent: "codex" | "claude" = "codex") {
 }
 function claudeTokenMethod(now: () => number) {
   const provider = createClaudeProvider(now, async () => true);
-  const method = agentSignIn(provider);
+  const method = agentSignIn(provider, "setup-token");
   if (method.kind !== "token") throw new Error("Expected a token method");
   return method;
 }
@@ -121,31 +132,29 @@ test("usage skips missing methods, and methods removed mid-read", async () => {
   const before = await raw();
   let calls = 0;
   const base = createCodexProvider(s.fake.issuer, s.now);
-  const provider: AgentProvider = {
-    ...base,
-    signIns: [],
-    async usage() {
-      calls++;
-      provider.signIns = [];
-      return { state: "sign-in-refused", retryAfterMs: 0 };
-    },
-  };
+  const provider = { ...base, signIns: [] as AgentWithSignIns["signIns"] };
+  const reading = withUsage(base, async () => {
+    calls++;
+    provider.signIns = [];
+    return { state: "sign-in-refused", retryAfterMs: 0 };
+  }).signIns;
   const options = { store: s.db, secretsDir: s.dir, now: s.now };
   const usage = createAccountUsage({ ...options, provider: () => provider });
   await usage.tick();
   expect(calls).toBe(0);
   await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, s.id, null));
-  provider.signIns = ["one", "two"].map((id) => ({ ...base.signIns[0], id }));
+  provider.signIns = ["one", "two"].map((id) => ({ ...reading[0], id }));
   await usage.tick();
   expect(calls).toBe(0);
   await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, s.id, "device"));
-  provider.signIns = base.signIns;
+  provider.signIns = reading;
   await usage.tick();
   expect(calls).toBe(1);
   expect(await raw()).toBe(before);
   expect(await s.db.run((q) => providerUsageSteps(q, s.id))).toBeUndefined();
   provider.signIns = [
     {
+      provider: "example-inference",
       id: "device",
       kind: "token",
       label: "Sample token",
@@ -770,27 +779,28 @@ test("an expired token leaves the account ready while a refused sign-in stops it
 });
 test("a usage reader that hangs, sends bad data or is missing marks only the reading", async () => {
   const s = await setup(true);
-  const reason = async (provider: Pick<AgentProvider, "usage">) => {
+  const reason = async (usage?: AgentSignIn["usage"]) => {
     await createAccountUsage({
       store: s.db,
       secretsDir: s.dir,
       now: s.now,
-      provider: (name) => ({ ...ownAgent(name), usage: undefined, ...provider }),
+      provider: (name) => {
+        const agent = ownAgent(name);
+        return { ...agent, signIns: agent.signIns.map((method) => ({ ...method, usage })) };
+      },
       readTimeoutMs: 1,
     }).tick();
     const row = await s.db.run((q) => providerUsageSteps(q, s.id));
     return JSON.parse(row!.limitsJson!).unavailable as string;
   };
-  expect(await reason({ usage: () => new Promise(() => {}) })).toBe("Usage unavailable");
+  expect(await reason(() => new Promise(() => {}))).toBe("Usage unavailable");
   expect(
-    await reason({
-      usage: async () => ({
-        state: "ok",
-        limits: [{ window: "", usedPercent: Number.NaN, resetsAt: null }],
-      }),
-    }),
+    await reason(async () => ({
+      state: "ok",
+      limits: [{ window: "", usedPercent: Number.NaN, resetsAt: null }],
+    })),
   ).toBe("Usage unavailable");
-  expect(await reason({})).toBe("This agent does not report usage");
+  expect(await reason()).toBe("This agent does not report usage");
   expect(await s.db.run((q) => centralAgentAccountsSteps(q, "workspace", "codex"))).toHaveLength(1);
 });
 const pendingGrant = async (s: Awaited<ReturnType<typeof setup>>) => ({

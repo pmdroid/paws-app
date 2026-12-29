@@ -3,7 +3,7 @@ import type { PluginDefinition } from "./api";
 /* Security: IDs of Paws' own plugins, whether they still ship with Paws or not. No other package may use one. */
 export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "secrets-provider": ["1password"],
-  "inference-provider": ["anthropic", "openai", "openrouter"],
+  "inference-provider": ["anthropic", "google-ai-plan", "openai", "opencode-console", "openrouter"],
   "agent-tool": ["mcp"],
   "event-source": ["ci-main", "sentry"],
   "agent-provider": ["claude", "codex", "grok", "opencode"],
@@ -172,6 +172,20 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     id: "openrouter",
     label: "OpenRouter",
     package: "@pmdroid/paws-plugin-openrouter",
+    release: null,
+  },
+  {
+    kind: "inference-provider",
+    id: "opencode-console",
+    label: "OpenCode Console",
+    package: "@pmdroid/paws-plugin-opencode-console",
+    release: null,
+  },
+  {
+    kind: "inference-provider",
+    id: "google-ai-plan",
+    label: "Google AI plan",
+    package: "@pmdroid/paws-plugin-google-ai-plan",
     release: null,
   },
 ];

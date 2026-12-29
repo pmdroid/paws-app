@@ -10,6 +10,8 @@ import {
   createFakeAgentProvider,
   runnerAgentRules,
   type AgentProvider,
+  withSignIns,
+  fakeInferenceProvider,
 } from "../src/plugins";
 
 const sample = createFakeAgentProvider();
@@ -39,12 +41,15 @@ test("discovery, stage selection and sign-ins use scoped IDs", async () => {
   ]);
   const provider = registry.resolve("sample-agent");
   expect(provider.models?.()[0]).toMatchObject({ efforts: ["low", "high"], fast: false });
-  const method = agentSignIn(provider);
-  if (method.kind !== "token") throw new Error("wrong default");
-  expect(method.id).toBe("plan");
+  const signedIn = withSignIns(provider, [fakeInferenceProvider("sample-agent", "other")]);
+  expect(signedIn.signIns.map(({ id, provider }) => [id, provider])).toEqual([
+    ["plan", "example-inference"],
+  ]);
+  const method = agentSignIn(signedIn, "plan");
+  if (method.kind !== "token") throw new Error("wrong sign-in");
   expect(await method.check("wrong")).toBeNull();
-  expect(() => agentSignIn(provider, "removed")).toThrow();
-  expect(() => agentSignIn(provider, null)).toThrow();
+  expect(() => agentSignIn(signedIn, "removed")).toThrow();
+  expect(() => agentSignIn(signedIn, null)).toThrow();
   expect(() => registry.resolve("unknown")).toThrow();
   const denied = createAgentProviderRegistry({ ...host, allowed: new Set<string>() });
   expect(denied.list()).toEqual([]);
@@ -71,20 +76,11 @@ test("ambiguous registrations and installation instructions fail before discover
   expect(() => createAgentProviderRegistry({ ...host, installed: () => [sample, sample] })).toThrow(
     /Duplicate plugin/,
   );
-  expect(() => register({ signIns: [...sample.signIns, ...sample.signIns] })).toThrow(
-    /duplicate sign-in/,
-  );
-  expect(() => register({ defaultSignIn: { subscription: "key" } })).toThrow(/default/);
-  expect(() => register({ defaultSignIn: {} })).toThrow(/default/);
-  expect(() => register({ signIns: [], defaultSignIn: {} })).toThrow(/Incomplete/);
-  const inference = { ownProvider: "sample", protocols: ["openai-chat"] } as const;
-  expect(() => register({ signIns: [], defaultSignIn: {}, inference })).not.toThrow();
-  const browser = createOpencodeProvider().signIns[1];
-  expect(browser.quotaRecheckMs).toBe(86_400_000);
-  for (const quotaRecheckMs of [59_999, 60_000.1, 86_400_001])
+  const inference = { protocols: ["openai-chat"] } as const;
+  for (const usualProvider of [undefined, "", "No Name"])
     expect(() =>
-      register({ signIns: [...sample.signIns, { ...browser, quotaRecheckMs }] }),
-    ).toThrow(/quota recheck interval/);
+      register({ inference: { ...inference, usualProvider: usualProvider as string } }),
+    ).toThrow(/usually works with/);
   for (const runnerIntegrationId of [
     "unknown",
     "constructor",
@@ -138,7 +134,12 @@ test("an agent names at least one format for inference providers, and only known
   const register = (protocols?: readonly string[]) =>
     createAgentProviderRegistry({
       ...host,
-      installed: () => [{ ...sample, inference: { protocols: protocols as InferenceProtocol[] } }],
+      installed: () => [
+        {
+          ...sample,
+          inference: { usualProvider: "sample", protocols: protocols as InferenceProtocol[] },
+        },
+      ],
     });
   register(["openai-chat"]);
   for (const protocols of [undefined, [], ["grpc"], ["openai-chat", "grpc"]])

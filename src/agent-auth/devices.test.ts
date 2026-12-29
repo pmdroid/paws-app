@@ -118,8 +118,7 @@ test("a new device grant can serve as the subscription default without a host br
   const method = agentRegistry([
     {
       ...base,
-      signIns: [...base.signIns, extra],
-      defaultSignIn: { ...base.defaultSignIn, subscription: extra.id },
+      signIns: [{ ...extra, provider: "openai" }],
     },
   ]).device("codex");
   expect(await method.poll(await method.start())).toEqual({

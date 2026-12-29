@@ -1,3 +1,4 @@
+export { liveAgents, type LiveAgents } from "./agents";
 export { packPluginPackage } from "./build";
 export { runPluginCli } from "./cli";
 export { handlePluginPackages } from "./http";
@@ -11,7 +12,6 @@ export {
 } from "./registry";
 export { shownPlugins } from "./shown";
 export {
-  takeOwnAgents,
   missingStage,
   costExporter,
   monitoringExporter,

@@ -17,6 +17,7 @@ type Body<T> = (q: Q) => Steps<T>;
 /* Why: What an installed agent declares about one of its sign-ins, for the code that places work and reads accounts. */
 export type SignInFacts = {
   id: string;
+  provider: string;
   renewable: boolean;
   label?: string;
   models?: readonly string[];
@@ -25,14 +26,16 @@ export type SignInFacts = {
 };
 
 export type InferenceCatalogue = {
-  // Invariant: Undefined for an agent that can use no provider's key.
+  // Invariant: Undefined for an agent that isn't installed.
   agent(id: string):
     | Readonly<{
+        usualProvider: string;
         ownProvider?: string;
         protocols: readonly InferenceProtocol[];
         modelNote?(model: string): string | null;
       }>
     | undefined;
+  // Invariant: The running providers. One without an address takes no API key.
   readonly providers: readonly Readonly<{
     name: string;
     label: string;

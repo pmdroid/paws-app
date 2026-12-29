@@ -3,7 +3,7 @@ import { manageHelpers } from "../helper-models";
 import { repositoryIdOf } from "../core";
 import type { IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
-import type { AgentProvider } from "../plugins";
+import type { AgentWithSignIns } from "../plugins";
 import { handleInstalledAgentsRequest } from "./installed-agents";
 import { sameToken, readJson } from "../settings";
 import { approvePreview, workspacePluginSwitchesSteps } from "../db";
@@ -236,7 +236,7 @@ export type ServerOptions = {
     "browse" | "register" | "remove" | "accept" | "change"
   >;
   runnerModels?: (request: Request, principal: WorkspacePrincipal) => Promise<Response>;
-  installedAgents?: () => readonly AgentProvider[];
+  installedAgents?: () => readonly AgentWithSignIns[];
   runnerControl?: (
     request: Request,
     principal: WorkspacePrincipal,

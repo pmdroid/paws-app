@@ -16,7 +16,7 @@ import {
 import { createRunnerPlacement } from "../src/runner-placement";
 import { createRunnerModelCatalog } from "../src/runner-models";
 import { RUNNER_MEMORY_ACCOUNT_PROTOCOL } from "../src/runner-protocol";
-import type { AgentProvider } from "../src/plugins";
+import type { AgentWithSignIns } from "../src/plugins";
 import { GOOGLE_AI_PLAN_MODELS, ownAgent } from "./plugin-sources";
 import { tempStore } from "./pglite";
 import { seed, signInFixtureRunner } from "./pglite-fixtures";
@@ -32,7 +32,7 @@ const MODEL = "google-ai-plan/gemini-4-neon";
 
 type Fixture = {
   stored?: boolean;
-  agents?: (name: string) => AgentProvider | undefined;
+  agents?: (name: string) => AgentWithSignIns | undefined;
   signIn?: string;
 };
 

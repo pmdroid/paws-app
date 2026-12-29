@@ -5,7 +5,7 @@ import {
   agentLabel,
   runnerAgentPinSteps,
   runnerAgentReportSteps,
-  accountServes,
+  servingAccountsSteps,
   runnerAgentBindingsSteps,
   connectedRepositoryTeamIdsSteps,
   delegatedLinearUserIdSteps,
@@ -104,12 +104,14 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
           let expired = false;
           let healthy = false;
           let signInsOnDisk = false;
-          for (const { binding, ...account } of yield* runnerAgentBindingsSteps(q, {
+          const { agent } = input;
+          const bound = yield* runnerAgentBindingsSteps(q, {
             workspaceId: input.workspaceId,
             runnerId: runner.id,
-            agent: input.agent,
-          })) {
-            if (!accountServes(account, input.provider)) continue;
+            agent,
+          });
+          const use = { agent, provider: input.provider };
+          for (const { binding } of yield* servingAccountsSteps(q, bound, use, policy.payer)) {
             const readiness = yield* bindingReadinessSteps(q, { bindingId: binding.id, now: at });
             if (
               readiness.ready ||

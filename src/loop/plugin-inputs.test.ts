@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createOpencodeProvider } from "../../test/plugin-sources";
+import createGoogleAiPlan from "../../packages/plugin-google-ai-plan/src/plugin";
 import { savePluginValues } from "../../test/plugin-values";
 import { tempStore } from "../../test/pglite";
 import { createFakeGitReader } from "../closeout-spec";
@@ -396,14 +396,13 @@ test("a value a VM provider no longer declares stays out of runs and survives a 
   }
 });
 
-test("every run stores the settings of an agent whose sign-in needs one", async () => {
+test("every run stores the settings of an installed inference provider, because any agent can use its sign-in", async () => {
   const { db, close } = await tempStore();
-  const { definition: opencode } = createOpencodeProvider();
-  const plugin = "agent-provider:opencode";
+  const { definition: provider } = createGoogleAiPlan();
+  const plugin = "inference-provider:google-ai-plan";
   const settings = (installed: boolean, workspace: string | null = "team") =>
     pluginSettings(db, async () => workspace, {
-      installations: installed ? [{ definition: opencode }, { definition: agent }] : [],
-      everyRun: new Set([plugin]),
+      installations: installed ? [{ definition: provider }, { definition: agent }] : [],
     });
   const read = (yaml: string) =>
     readMirrorRepositoryConfig(
@@ -422,7 +421,6 @@ test("every run stores the settings of an agent whose sign-in needs one", async 
       const { values, provenanceByKey } = inputs![0]!;
       return [values["googleAiPlan"], provenanceByKey["googleAiPlan"]];
     };
-    // Why: A reviewer can run on OpenCode while another agent writes the code.
     for (const chosen of ["opencode", "claude"]) {
       expect(await used(plain, chosen)).toEqual([true, "default"]);
       for (const value of [true, false])

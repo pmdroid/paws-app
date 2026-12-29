@@ -248,12 +248,18 @@ export type * from "./agent-api";
 export type { OptionText } from "./option-text";
 export type * from "./agent-runner-api";
 export type * from "./inference-api";
-export { inferenceProviderProblem } from "./inference-provider";
+export { inferenceProviderProblem, takesKey } from "./inference-provider";
 export { fakeInferenceProvider } from "./fake-inference-provider";
 export type * from "./code-host-api";
 export type * from "./code-host-parts";
 export { codeHostGuide, type CodeHostGuide, type CodeHostSetupGuide } from "./code-host-guide";
-export { agentProgramTarget, agentSignIn, isOwnAgent } from "./agent-provider";
+export {
+  agentProgramTarget,
+  agentSignIn,
+  isOwnAgent,
+  withSignIns,
+  type AgentWithSignIns,
+} from "./agent-provider";
 export { signInFiles, signInModes } from "./agent-sign-in";
 export { createFakeAgentProvider } from "./fake-agent-provider";
 export { createFakeExporter, type FakeExporter } from "./fake-exporter";
@@ -340,9 +346,6 @@ export function createAgentProviderRegistry(options: {
     },
   };
 }
-
-/* Why: Only the runner uses it, to renew the sign-in of the one agent whose access it can renew. */
-export { createCodexProvider } from "../../packages/plugin-codex/src/plugin";
 
 export {
   runVmProviderContract,

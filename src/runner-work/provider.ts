@@ -2,11 +2,11 @@ import {
   agentProgramTarget,
   agentRunner,
   createPluginRegistry,
-  type createAgentProviderRegistry,
   pluginInputOutdated,
   validatePluginInput,
   type PluginInputs,
   type AgentProvider,
+  type AgentWithSignIns,
 } from "../plugins";
 import {
   agentListText,
@@ -20,9 +20,7 @@ export type ProviderPilot = {
   credentials?: {
     refresh(accountId: string, signal: AbortSignal): Promise<boolean>;
   };
-  forWorkspace(
-    workspaceId: string,
-  ): Pick<ReturnType<typeof createAgentProviderRegistry>, "resolve"> | undefined;
+  forWorkspace(workspaceId: string): { resolve(id: string): AgentWithSignIns } | undefined;
 };
 
 /* Invariant: Null for an agent that can't launch. A provider launch has one frozen configuration and cannot accept secret slots. */

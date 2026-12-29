@@ -1,24 +1,19 @@
 import type { InstalledAgent, InstalledAgentsResponse } from "../dashboard";
 import { journalCaught } from "../journal";
-import { isOwnAgent, type AgentProvider } from "../plugins";
+import { isOwnAgent, type AgentProvider, type AgentWithSignIns } from "../plugins";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
 /* Security: Every member can read this, so it holds only what a provider declares, never a credential or setting. */
-function installedAgentView(provider: AgentProvider): InstalledAgent {
+function installedAgentView(provider: AgentWithSignIns): InstalledAgent {
   const id = provider.definition.name;
   const own = isOwnAgent(id);
-  // Invariant: Paws signs in to an added agent only by its default methods, and never through a browser address.
-  const signIns = own
-    ? provider.signIns
-    : provider.signIns.filter(
-        (method) => method.kind !== "browser" && method.id === provider.defaultSignIn.subscription,
-      );
   const models = declaredModels(provider);
   return {
     id,
     label: provider.label,
-    signIns: signIns.map((method) => ({
+    signIns: provider.signIns.map((method) => ({
       id: method.id,
+      provider: method.provider,
       kind: method.kind,
       label: method.label,
       description: method.description,
@@ -53,7 +48,7 @@ function declaredModels(provider: AgentProvider): InstalledAgent["models"] {
 export function handleInstalledAgentsRequest(
   request: Request,
   principal: Pick<WorkspacePrincipal, "role">,
-  installed: () => readonly AgentProvider[],
+  installed: () => readonly AgentWithSignIns[],
 ): Response {
   if (request.method !== "GET")
     return Response.json({ error: "Method not allowed" }, { status: 405 });

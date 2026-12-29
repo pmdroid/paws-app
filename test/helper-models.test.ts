@@ -44,7 +44,7 @@ const CATALOGUE = {
     ...[anthropic(), openai(), openrouter()].map(({ definition, label, endpoints }) => ({
       name: definition.name,
       label,
-      endpoints,
+      endpoints: endpoints!,
     })),
     { name: "west", label: "West", endpoints: { "openai-chat": "https://west.example/v1" } },
   ],

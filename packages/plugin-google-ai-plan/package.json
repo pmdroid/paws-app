@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-google-ai-plan",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Google AI plan for Paws",
+  "type": "module",
+  "paws": {
+    "label": "Google AI plan",
+    "entry": "src/index.ts"
+  }
+}

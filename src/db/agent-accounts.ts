@@ -629,16 +629,6 @@ export function accountTypeAllowed(required: AccountType | undefined, type: Acco
   return required === undefined || type === null || type === required;
 }
 
-/* Invariant: The key of the named provider pays, or without a name the agent's own sign-in. One never stands in for the other. */
-export function accountServes(
-  { auth, signInMethod }: { auth: AccountType | null; signInMethod: string | null },
-  provider: string | undefined,
-) {
-  return provider === undefined
-    ? auth !== "api_key"
-    : auth === "api_key" && signInMethod === provider;
-}
-
 export type AgentUse = { agent: string; provider?: string };
 
 export function* holderSignInsSteps(
@@ -661,10 +651,50 @@ export function* holderSignInsSteps(
   return rows.filter((row) => accountTypeAllowed(holder.types[row.agent], row.type));
 }
 
-function* servingSignInsSteps(q: Q, owner: AccountHolder, { agent, provider }: AgentUse) {
-  return (yield* holderSignInsSteps(q, owner, agent)).filter(({ type, signInMethod }) =>
-    accountServes({ auth: type, signInMethod }, provider),
-  );
+type Login = Readonly<{
+  ownerUserId: string | null;
+  auth: AccountType | null;
+  signInMethod: string | null;
+}>;
+
+/* Invariant: A person's plan login of the provider pays before the provider's key, also while that
+ * login is used up or refused. Nothing moves on to a paid key by itself: it pays only after the
+ * person signs out, turns the plan off, or a workspace rule allows only keys. Without a provider
+ * any plan login of the agent counts. */
+export function* servingAccountsSteps<T extends Login>(
+  q: Q,
+  accounts: readonly T[],
+  { agent, provider }: AgentUse,
+  payer: Pick<AccountHolder, "workspaceId" | "types">,
+): Steps<T[]> {
+  const isPlan = ({ auth, signInMethod }: Omit<Login, "ownerUserId">) =>
+    auth !== "api_key" &&
+    (provider === undefined ||
+      !!q.signIns?.(agent)?.some((m) => m.id === signInMethod && m.provider === provider));
+  const plansOf = new Map<string, boolean>();
+  const serving: T[] = [];
+  for (const account of accounts) {
+    if (isPlan(account)) serving.push(account);
+    if (account.auth !== "api_key" || account.signInMethod !== provider) continue;
+    const owner = account.ownerUserId;
+    if (owner !== null && payer.types[agent] !== "api_key" && !plansOf.has(owner)) {
+      const rows = yield* q.all(
+        signedInAccounts(q, payer.workspaceId, eq(q.t.agentAccount.ownerUserId, owner), agent),
+      );
+      plansOf.set(
+        owner,
+        rows.some(({ type, signInMethod }) => isPlan({ auth: type, signInMethod })),
+      );
+    }
+    if (owner === null || !plansOf.get(owner)) serving.push(account);
+  }
+  return serving;
+}
+
+function* servingSignInsSteps(q: Q, owner: AccountHolder, use: AgentUse) {
+  const rows = yield* holderSignInsSteps(q, owner, use.agent);
+  const accounts = rows.map((row) => ({ ...row, ownerUserId: row.userId, auth: row.type, row }));
+  return (yield* servingAccountsSteps(q, accounts, use, owner)).map(({ row }) => row);
 }
 
 export function* ownerHasSignedInAgentAccountSteps(q: Q, owner: AccountHolder, use: AgentUse) {
@@ -981,6 +1011,28 @@ export function* accountSlotsInUseSteps(
       ),
   );
   return usage!.count + helpers!.count;
+}
+
+/* Invariant: Whether a turn, check or helper still uses an account of this agent, or a login at this provider. */
+export function* pluginAtWorkSteps(
+  q: Q,
+  { kind, pluginId }: { kind: string; pluginId: string },
+  at: number,
+): Steps<boolean> {
+  if (kind !== "agent-provider" && kind !== "inference-provider") return false;
+  const a = q.t.agentAccount;
+  const accounts = yield* q.all(
+    q.orm.select({ id: a.id, agent: a.agent, auth: a.auth, method: a.signInMethod }).from(a),
+  );
+  const uses = ({ agent, auth, method }: (typeof accounts)[number]) =>
+    kind === "agent-provider"
+      ? agent === pluginId
+      : auth === "api_key"
+        ? method === pluginId
+        : q.signIns?.(agent)?.some(({ id, provider }) => id === method && provider === pluginId);
+  for (const account of accounts.filter(uses))
+    if ((yield* accountSlotsInUseSteps(q, account.id, at)) > 0) return true;
+  return false;
 }
 
 export type RunnerNamedBinding = {

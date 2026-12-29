@@ -36,7 +36,7 @@ import {
   type Q,
   type Steps,
   workAccountPolicySteps,
-  accountServes,
+  servingAccountsSteps,
   providerRouteSteps,
   startsNewSession,
 } from "../db";
@@ -201,11 +201,11 @@ export function* modelRefusalSteps(
   return null;
 }
 
-/* Invariant: Null when the run stored no settings of the agent, so nobody can tell. */
+/* Invariant: Null when the run stored no settings of the provider, so nobody can tell. */
 function* runSettingOnSteps(
   q: Q,
   itemId: string,
-  agent: string,
+  provider: string,
   setting: string,
 ): Steps<boolean | null> {
   const profile = (yield* itemRunProfileSteps(q, itemId)) as {
@@ -214,7 +214,7 @@ function* runSettingOnSteps(
   } | null;
   if (profile?.repositoryConfig?.kind === "unavailable") return false;
   const input = profile?.pluginInputs?.find(
-    ({ pluginId }) => pluginId === `agent-provider:${agent}`,
+    ({ pluginId }) => pluginId === `inference-provider:${provider}`,
   );
   return input ? input.values[setting] === true : null;
 }
@@ -237,7 +237,7 @@ function* signInRefusalSteps(
   if (model && models && !models.includes(model))
     return { reason: `an account with ${label} runs only that sign-in's models`, code: "model" };
   if (!neededSetting) return null;
-  const on = itemId ? yield* runSettingOnSteps(q, itemId, agent, neededSetting) : false;
+  const on = itemId ? yield* runSettingOnSteps(q, itemId, signIn.provider, neededSetting) : false;
   if (on === false || (on === null && !admitting))
     return {
       reason:
@@ -270,11 +270,14 @@ export function* resolveRunnerAccountSteps(
     requesterId: input.requesterId ?? null,
     itemId: input.itemId,
   });
-  const accounts = (yield* runnerAgentBindingsSteps(q, {
-    workspaceId,
-    runnerId: runner.id,
-    agent: input.agent,
-  })).filter((account) => policy.mayPay(account) && accountServes(account, provider));
+  const bound = yield* runnerAgentBindingsSteps(q, { workspaceId, runnerId: runner.id, agent });
+  const accounts = yield* servingAccountsSteps(
+    q,
+    bound.filter(policy.mayPay),
+    { agent, provider },
+    policy.payer,
+  );
+  const keys = new Set(accounts.flatMap((a) => (a.auth === "api_key" ? a.binding.id : [])));
   const revisions = new Map(accounts.map((a) => [a.binding.id, a.routeRevision]));
   const bindings = accounts.map(({ binding }) => binding);
   if (input.preferredAccountId)
@@ -292,7 +295,7 @@ export function* resolveRunnerAccountSteps(
     )
       continue;
     // Why: A provider's key is no sign-in of the agent, so no sign-in's models or settings limit it.
-    const signInRefusal = provider
+    const signInRefusal = keys.has(binding.id)
       ? null
       : yield* signInRefusalSteps(
           q,

@@ -2,9 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createProvider as anthropic } from "../packages/plugin-anthropic/src/plugin";
 import { createProvider as openai } from "../packages/plugin-openai/src/plugin";
 import { createProvider as openrouter } from "../packages/plugin-openrouter/src/plugin";
-import { inferenceProviderProblem, runnerAgents } from "../src/plugins";
+import { inferenceProviderProblem, runnerAgents, type KeyProvider } from "../src/plugins";
 import { ownAgents } from "./plugin-sources";
 
+const openrouterKey = (...args: Parameters<typeof openrouter>) =>
+  openrouter(...args) as KeyProvider;
 const KEY = "sk-private-marker";
 const signal = () => AbortSignal.timeout(5_000);
 const closers: (() => unknown)[] = [];
@@ -51,7 +53,13 @@ const modelsDev = {
 for (const [name, create, url, header, value] of [
   ["Anthropic", anthropic, "https://api.anthropic.com/v1/models", "x-api-key", KEY],
   ["OpenAI", openai, "https://api.openai.com/v1/models", "authorization", `Bearer ${KEY}`],
-  ["OpenRouter", openrouter, "https://openrouter.ai/api/v1/key", "authorization", `Bearer ${KEY}`],
+  [
+    "OpenRouter",
+    openrouterKey,
+    "https://openrouter.ai/api/v1/key",
+    "authorization",
+    `Bearer ${KEY}`,
+  ],
 ] as const)
   describe(name, () => {
     test("its addresses are ones Paws accepts", () => {
@@ -146,7 +154,7 @@ test("Anthropic's and OpenAI's models and prices come from models.dev", async ()
 
 test("OpenRouter's prices are per million tokens, and entries that pick a model per request are left out", async () => {
   const tools = ["tools", "max_tokens"];
-  const models = await openrouter(
+  const models = await openrouterKey(
     answering({
       data: [
         {

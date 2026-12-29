@@ -131,7 +131,13 @@ test.each(["bundled", "packaged"])(title, async (copy) => {
     let daily: JobHandler = () => {};
     let clock = time;
     const loop = { register: (_: string, run: JobHandler) => void (daily = run) };
-    await registerCostExport(db, loop, storage, exporter, () => clock++);
+    await registerCostExport(
+      db,
+      loop,
+      storage,
+      () => exporter,
+      () => clock++,
+    );
     const [job] = await listJobs(db);
     expect(job?.runAt).toBe(time + 3_600_000);
     await daily(job!, {} as JobContext);

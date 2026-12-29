@@ -13,31 +13,38 @@ import { agentAccessProfile } from "../src/acp";
 import { runnerSignIn } from "../src/agent-auth";
 import { fakeCodexOAuth, fakeGoogleOAuth, fakeOpencodeConsole } from "../src/agent-auth/fake";
 import { startInstalledPlugins } from "../src/plugin-packages";
-import { agentSignIn, type AgentCredential, type AgentProvider } from "../src/plugins";
+import {
+  agentSignIn,
+  withSignIns,
+  type AgentCredential,
+  type AgentProvider,
+  type AgentWithSignIns,
+  type InferenceProvider,
+} from "../src/plugins";
 import { agentTarget } from "../src/runner-protocol";
 import { runAgentProviderContract } from "./agent-provider-contract";
 import { installPackagedPlugin, packagedPlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 
-type Package<Options extends unknown[]> = {
-  default: (host?: unknown, ...options: Options) => AgentProvider;
+type Package<Made, Options extends unknown[] = []> = {
+  default: (host?: unknown, ...options: Options) => Made;
 };
-const codex = async () =>
-  ((await packagedPlugin("codex")) as Package<Parameters<typeof createCodexProvider>>).default;
-const claude = async () =>
-  ((await packagedPlugin("claude")) as Package<Parameters<typeof createClaudeProvider>>).default;
-type OpencodePackage = Package<Parameters<typeof createOpencodeProvider>> & {
-  createGoogleAiPlanProvider: typeof createGoogleAiPlanProvider;
-};
-const opencode = async () => (await packagedPlugin("opencode")) as OpencodePackage;
+const agentPackage = async (name: string) =>
+  ((await packagedPlugin(name)) as Package<AgentProvider>).default();
 
-for (const [agent, load, bundled] of [
-  ["claude", claude, createClaudeProvider()],
-  ["codex", codex, createCodexProvider()],
-  ["opencode", async () => (await opencode()).default, createOpencodeProvider()],
-] as const)
+/* Why: The package of a provider with its own sign-in for this agent. */
+async function signInPackage<Options extends unknown[]>(
+  name: string,
+  agent: string,
+  ...options: Options
+) {
+  const { default: create } = (await packagedPlugin(name)) as Package<InferenceProvider, Options>;
+  return withSignIns(await agentPackage(agent), [create(undefined, ...options)]);
+}
+
+for (const agent of ["claude", "codex", "opencode"])
   test(`the built ${agent} package passes the agent contract and describes programs the runner accepts`, async () => {
-    const provider = (await load())();
+    const provider = await agentPackage(agent);
     expect(
       await runAgentProviderContract({ ...provider, runnerIntegrationId: agent }, true),
     ).toMatchObject({ restoresSessions: true });
@@ -51,17 +58,15 @@ for (const [agent, load, bundled] of [
     const other = sha512[1] === "A" ? "B" : "A";
     const changed = lockfile.replace(sha512[0], `sha512-${other}`);
     expect(agentTarget({ ...provider.program, lockfile: changed }).id).not.toBe(target.id);
-    expect(provider.signIns.map(({ id }) => id)).toEqual(bundled.signIns.map(({ id }) => id));
-    expect(provider.defaultSignIn).toEqual(bundled.defaultSignIn);
   });
 
 test("a device sign-in made with the bundled copy renews with the package, and back", async () => {
   const fake = fakeCodexOAuth(Date.now);
   try {
-    const packaged = (await codex())(undefined, fake.issuer);
+    const packaged = await signInPackage("openai", "codex", fake.issuer);
     const bundled = createCodexProvider(fake.issuer);
-    const device = (provider: AgentProvider) => {
-      const method = agentSignIn(provider);
+    const device = (provider: AgentWithSignIns) => {
+      const method = agentSignIn(provider, "device");
       if (method.kind !== "device") throw new Error("wrong sign-in");
       return method;
     };
@@ -97,7 +102,7 @@ test("an OpenCode device sign-in made with the bundled copy renews with the pack
   const fake = fakeOpencodeConsole("previous");
   try {
     const providers = [
-      (await opencode()).default(undefined, fake.server),
+      await signInPackage("opencode-console", "opencode", fake.server),
       createOpencodeProvider(fake.server),
     ];
     const value = {
@@ -127,15 +132,14 @@ test("a Google AI plan sign-in made with the bundled copy renews with the packag
   const now = () => 1_800_000_000_000;
   const fake = fakeGoogleOAuth(now);
   try {
-    const packaged = await opencode();
-    const providers = [
-      createOpencodeProvider(
-        ...([undefined, now] as const),
-        createGoogleAiPlanProvider(fake.endpoints, now),
-      ),
-      packaged.default(
-        undefined,
-        ...([undefined, now] as const),
+    const packaged = (await packagedPlugin("google-ai-plan")) as Package<InferenceProvider> & {
+      createGoogleAiPlanProvider: typeof createGoogleAiPlanProvider;
+    };
+    const providers: AgentWithSignIns[] = [
+      createOpencodeProvider(undefined, now, createGoogleAiPlanProvider(fake.endpoints, now)),
+      await signInPackage(
+        "google-ai-plan",
+        "opencode",
         packaged.createGoogleAiPlanProvider(fake.endpoints, now),
       ),
     ];
@@ -167,10 +171,10 @@ test("a Claude token stored by the bundled copy gives a runner the same access w
   const accept = async () => true;
   const providers = [
     createClaudeProvider(() => 1000, accept),
-    (await claude())(undefined, () => 1000, accept),
+    await signInPackage("anthropic", "claude", () => 1000, accept),
   ];
   const methods = providers.map((provider) => {
-    const method = agentSignIn(provider);
+    const method = agentSignIn(provider, "setup-token");
     if (method.kind !== "token") throw new Error("wrong sign-in");
     return method;
   });
@@ -194,7 +198,7 @@ test("the three installed packages start with Paws", async () => {
     for (const agent of ["claude", "codex", "opencode"])
       expect(started.starts.get(`@pmdroid/paws-plugin-${agent}`)).toEqual([
         {
-          version: agent === "opencode" ? "1.3.0" : "1.2.0",
+          version: agent === "opencode" ? "1.4.0" : "1.3.0",
           sha256: expect.any(String),
           problem: null,
           kind: "agent-provider",
