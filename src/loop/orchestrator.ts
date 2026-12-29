@@ -16,7 +16,6 @@ import { vmRetryQuestionSteps } from "./vm-retry";
 import {
   missingAgentAccountSteps,
   questionSession,
-  type MissingAgentAccount,
   type ProfileRole,
   usesKeySteps,
 } from "./item-reads";
@@ -463,6 +462,7 @@ import {
   MAX_STARTUP_RETRIES,
   MAX_TRANSIENT_RETRIES,
   RunnerBlockedError,
+  type AgentSignInNeed,
   RunnerCapacityWait,
   RunnerModelUnavailable,
   StaleQuestionOwner,
@@ -559,6 +559,7 @@ import {
   releaseStrandedQueuedRunsSteps,
   itemOwnerUserIdSteps,
   type AgentUse,
+  followWorkspacePayerSteps,
   ownerAgentSignInSteps,
   providerLabel,
   ownerHasSignedInAgentAccountSteps,
@@ -1547,7 +1548,10 @@ export class Orchestrator {
           );
           await clearWait();
           const waitingId = readString(job.payload, "itemId");
-          if (waitingId) await settleItemAwake(waits, waitingId);
+          if (waitingId) {
+            await this.noteSignInWait(waitingId, error);
+            await settleItemAwake(waits, waitingId);
+          }
           await waitForRunnerSlot(this.store, job, this.now(), runnerWaitMs(waits, wait), wait);
         }
       });
@@ -2577,11 +2581,38 @@ export class Orchestrator {
         sessionId,
         itemId: current.id,
         kind: "thought",
-        body: yield* this.runnerSetupLineSteps(q, hold, need),
+        body: yield* this.runnerSetupLineSteps(q, current.id, need),
       },
       now,
     });
     yield* markRunnerSetupNotifiedSteps(q, current.id, now);
+  }
+
+  // Why: Work in Closeout or the merge queue isn't held, so its wait for a sign-in tells the requester here, once per run.
+  private async noteSignInWait(itemId: string, error: unknown): Promise<void> {
+    const need = capacityWaitIn(error)?.signIn;
+    if (!need) return;
+    const now = this.now();
+    await this.store.transaction(
+      function* (this: Orchestrator, q: Q) {
+        const item = yield* getWorkItemSteps(q, itemId);
+        if (!item) return;
+        const sessionId = this.questionSession(item);
+        yield* enqueueOutboxOnceSteps(q, {
+          ...OUTBOX_ACTIVITY,
+          orderingKey: sessionId,
+          idempotencyKey: `sign-in-wait:${itemId}:${item.currentRunId ?? ""}:${need.reason}:${need.agent}:${need.provider ?? ""}`,
+          payload: {
+            sessionId,
+            itemId,
+            kind: "thought",
+            body: yield* this.runnerSetupLineSteps(q, itemId, need),
+          },
+          now,
+        });
+      }.bind(this),
+    );
+    await this.flush();
   }
 
   // Why: Nothing tells Paws that a paws.yaml changed, so held work looks at its own again.
@@ -2620,6 +2651,9 @@ export class Orchestrator {
   ): Promise<boolean> {
     const item = await this.store.run((q) => getWorkItemSteps(q, hold.itemId));
     if (!item || item.state !== "queued" || item.cancelRequested) return false;
+    // Why: An admin may have changed who pays since the work began to wait.
+    if (waitsForSignIn(hold))
+      await this.store.transaction((q) => followWorkspacePayerSteps(q, item.id, now));
     let use: AgentUse | undefined = hold.agent
       ? { agent: hold.agent, provider: hold.provider ?? undefined }
       : await this.implementerUse(item);
@@ -2631,16 +2665,20 @@ export class Orchestrator {
       return runner || waitsForSignIn(hold) ? { runnerName: runner?.name } : null;
     };
     let ready = await usable(use);
-    if (!ready && hold.agent) {
+    // Why: One sign-in is not enough for work whose reviewer needs another one that is still missing.
+    if (hold.agent && (!ready || waitsForSignIn(hold))) {
       const current = await this.heldUse(item, use);
       if (current?.need && !sameSetupNeed(hold, current.need)) {
         const { need } = current;
         await this.store.transaction((q) => this.queuedRunnerSetupHoldSteps(q, item.id, need, now));
         emitJobReady(this.store);
       }
-      if (!current || current.need || current.stillHeld) return false;
-      use = current.use;
-      ready = await usable(use);
+      if (current?.need) return false;
+      if (!ready) {
+        if (!current || current.stillHeld) return false;
+        use = current.use;
+        ready = await usable(use);
+      }
     }
     if (!ready) return false;
     const { runnerName } = ready;
@@ -2655,9 +2693,7 @@ export class Orchestrator {
   private async heldUse(
     item: WorkItemRecord,
     heldFor: AgentUse,
-  ): Promise<
-    { use: AgentProfile; need: MissingAgentAccount | null; stillHeld: boolean } | undefined
-  > {
+  ): Promise<{ use: AgentProfile; need: AgentSignInNeed | null; stillHeld: boolean } | undefined> {
     if (!this.options.itemRunners) return undefined;
     if (this.admissionExpired(item.id)) {
       this.repositoryAdmissions.delete(item.id);
@@ -2931,7 +2967,7 @@ export class Orchestrator {
     if (answered) await this.dispatch();
   }
 
-  private *runnerSetupLineSteps(q: Q, hold: RunnerSetupHold, need: RunnerSetupNeed): Steps<string> {
+  private *runnerSetupLineSteps(q: Q, itemId: string, need: RunnerSetupNeed): Steps<string> {
     const origin = this.options.publicUrl ?? "http://127.0.0.1:8787";
     const accounts = `Settings › Agent accounts: ${dashboardUrl(origin, "/settings/agent-accounts")}`;
     const key =
@@ -2956,7 +2992,7 @@ export class Orchestrator {
     }
     if (need.reason === "agent-not-signed-in")
       return `Your runner ${need.runnerName} needs a healthy bound ${agentLabel(q, need.agent)} account${key && !loginsWanted(q, need).plan ? ` with a ${key} API key` : ""}. Add or bind an account in Settings › Agent accounts; I'll start right after.`;
-    const scope = yield* itemOwnerScopeSteps(q, hold.itemId);
+    const scope = yield* itemOwnerScopeSteps(q, itemId);
     const member = scope
       ? yield* workspaceMemberSteps(q, scope.workspaceId, scope.ownerUserId)
       : null;
@@ -9683,7 +9719,7 @@ export class Orchestrator {
       if (entry.expires + STALE_ADMISSION_KEEP_MS <= this.now())
         this.repositoryAdmissions.delete(id);
     const parallel = merge?.overlapHold ? await this.hotParallelFiles(merge) : new Map();
-    const missingAccounts = new Map<string, MissingAgentAccount>();
+    const missingAccounts = new Map<string, AgentSignInNeed>();
     const modelVerdicts = new Map<string, ItemRunnerVerdicts>();
     await dispatch(this.store, {
       now: this.now(),
@@ -9928,7 +9964,7 @@ export class Orchestrator {
 
   private async noteRunnerSetup(
     itemIds: readonly string[],
-    missingAccounts: ReadonlyMap<string, MissingAgentAccount>,
+    missingAccounts: ReadonlyMap<string, AgentSignInNeed>,
     handoff?: string,
   ): Promise<void> {
     const now = this.now();
@@ -13910,7 +13946,7 @@ function completedDependencies(
   return `Completed dependencies:\n${results.join("\n\n")}`;
 }
 
-function sameSetupNeed(hold: RunnerSetupHold, need: MissingAgentAccount): boolean {
+function sameSetupNeed(hold: RunnerSetupHold, need: AgentSignInNeed): boolean {
   return (
     hold.reason === need.reason &&
     hold.agent === need.agent &&

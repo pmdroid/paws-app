@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { eq, notInArray } from "drizzle-orm";
 import {
   bindToOwnerRunnersSteps,
+  followWorkspacePayerSteps,
   listAgentBindings,
   setWorkspacePayerSteps,
   standaloneTeamId,
@@ -467,4 +468,95 @@ test("the workspace key pays for every agent, and personal work stays personal",
   );
   const facts = await db.run((q) => viewerSetupFactsSteps(q, "acme", "requester", false));
   expect(facts.agent).toBe(true);
+});
+
+const setPayer = (payer: "member" | "workspace") =>
+  db.transaction((q) =>
+    setWorkspacePayerSteps(q, { workspaceId: "acme", userId: "requester", payer, now: NOW }),
+  );
+
+const follow = () => db.transaction((q) => followWorkspacePayerSteps(q, itemId, NOW));
+
+async function vmAccounts() {
+  const bound = (await listAgentBindings(db, "acme")).filter(
+    (row) => row.runnerId === "requester-runner" && row.removedAt === null,
+  );
+  return new Set(bound.map((row) => (row.accountId.startsWith("key-") ? "workspace" : "member")));
+}
+
+async function startedOnWorkspaceKey() {
+  await seed(
+    db,
+    (q) => q.orm.delete(q.t.runnerCommandAccount),
+    (q) => q.orm.update(q.t.agentAccount).set({ enabled: 1 }),
+    (q) => q.orm.update(q.t.workItem).set({ paidBy: "member" }).where(eq(q.t.workItem.id, itemId)),
+  );
+  await setPayer("workspace");
+  await follow();
+  expect(await vmAccounts()).toEqual(new Set(["workspace"]));
+}
+
+async function ranOn(owner: "member" | "workspace") {
+  const binding = (await listAgentBindings(db, "acme")).find(
+    (row) =>
+      row.runnerId === "requester-runner" &&
+      row.agent === "claude" &&
+      row.accountId.startsWith("key-") === (owner === "workspace"),
+  )!;
+  await seed(db, (q) =>
+    q.orm.insert(q.t.runnerCommandAccount).values({
+      commandId: "turn",
+      workspaceId: "acme",
+      runnerId: "requester-runner",
+      agent: "claude",
+      accountId: binding.accountId,
+      bindingId: binding.id,
+      named: 1,
+      recordedAt: NOW,
+    }),
+  );
+}
+
+test("work that leaves the workspace's key gets the member's accounts on its VM, and only those", async () => {
+  await startedOnWorkspaceKey();
+  await ranOn("workspace");
+  expect(await follow()).toBe(false);
+
+  await setPayer("member");
+  expect(await follow()).toBe(true);
+  expect(await vmAccounts()).toEqual(new Set(["member"]));
+  expect(await follow()).toBe(false);
+  await reportFixtureBindings(db, "acme", "requester-runner", NOW);
+  expect(await payerOf("codex", false)).not.toBe("key-codex");
+  expect(await placed("codex")).toEqual(usable);
+});
+
+test("work that left the workspace's key follows the rule on sign-in types", async () => {
+  await startedOnWorkspaceKey();
+  await ranOn("workspace");
+  await setPayer("member");
+  await follow();
+  await requireTypes({ claude: "api_key" });
+  expect((await placed("claude")).missing).toEqual({
+    reason: "no-agent-account",
+    agent: "claude",
+    type: "api_key",
+  });
+  await requireTypes({});
+});
+
+test("switching back returns the work to the workspace unless a member's account already ran it", async () => {
+  await startedOnWorkspaceKey();
+  await setPayer("member");
+  await follow();
+  await setPayer("workspace");
+  expect(await follow()).toBe(true);
+  expect(await vmAccounts()).toEqual(new Set(["workspace"]));
+
+  await setPayer("member");
+  await follow();
+  await ranOn("member");
+  await setPayer("workspace");
+  expect(await follow()).toBe(false);
+  expect(await vmAccounts()).toEqual(new Set(["member"]));
 });

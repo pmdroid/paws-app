@@ -1,8 +1,8 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import { accountTypeAllowed, type AccountHolder } from "./agent-accounts";
 import type { Q, Steps } from "./db";
 import { readRequiredAccountsSteps } from "./required-accounts";
-import { workPayerSteps } from "./work-payer";
+import { workPayerSteps, type WorkPayer } from "./work-payer";
 
 type PolicyRunner = { ownerId: string; isolation: string };
 
@@ -21,26 +21,34 @@ export type WorkAccountPolicy = {
   }): boolean;
 };
 
-function* ranTurnSteps(q: Q, itemId: string) {
-  const { run, runnerWork: w, runnerCommandAccount: c } = q.t;
+export function* ranTurnOnSteps(q: Q, itemId: string, payer: WorkPayer): Steps<boolean> {
+  const { run, runnerWork: w, runnerCommandAccount: c, agentAccount: a } = q.t;
   const row = yield* q.one(
     q.orm
       .select({ id: c.commandId })
       .from(run)
       .innerJoin(w, eq(w.runId, run.id))
       .innerJoin(c, and(eq(c.commandId, w.commandId), eq(c.workspaceId, w.workspaceId)))
-      .where(eq(run.itemId, itemId))
+      .innerJoin(a, eq(a.id, c.accountId))
+      .where(
+        and(
+          eq(run.itemId, itemId),
+          payer === "workspace" ? isNull(a.ownerUserId) : isNotNull(a.ownerUserId),
+        ),
+      )
       .limit(1),
   );
   return row !== undefined;
 }
 
-/* Why: A stricter sign-in rule applies to new work. An item that already ran an agent turn finishes on the accounts it could use before. */
+/* Why: A stricter sign-in rule applies to new work. An item that already ran a turn on a member's account finishes on the accounts it could use before. Turns on a workspace key don't count, because the rule never applied to them. */
 function* requiredTypesSteps(q: Q, workspaceId: string, itemId?: string) {
   const types: AccountHolder["types"] = {};
   for (const [agent, required] of Object.entries(yield* readRequiredAccountsSteps(q, workspaceId)))
     if (required && required !== "either") types[agent] = required;
-  return itemId && Object.keys(types).length && (yield* ranTurnSteps(q, itemId)) ? {} : types;
+  return itemId && Object.keys(types).length && (yield* ranTurnOnSteps(q, itemId, "member"))
+    ? {}
+    : types;
 }
 
 /* Why: The one place that decides whose agent account pays for work and which runners may take it. It reads inside the caller's transaction, so placement and its admission check get the same answer. */

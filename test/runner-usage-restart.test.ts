@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "bun:test";
 import { and, eq, sql, type SQL } from "drizzle-orm";
-import { PawsShutdown, usageLimitNotice } from "../src/core";
+import { PawsShutdown, usageLimitNotice, type RunnerSetupRequired } from "../src/core";
 import {
   resumeAccountHealthNow,
   beginImplementRun,
@@ -22,6 +22,7 @@ import {
   putWorkspaceUser,
   recordLinearInstallation,
   resumeUsagePauseNow,
+  setWorkspacePayerSteps,
   syncWorkspaceMember,
 } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
@@ -143,6 +144,24 @@ test("a used-up workspace key holds the work for an admin instead of pausing or 
   });
 }, 60_000);
 
+test("a used-up workspace key moves the work to the member's account once members pay", async () => {
+  const failure = usageLimitScenario(
+    false,
+    "handed-over-key",
+    "Your credit balance is too low to access the Anthropic API.",
+  );
+  const error = await failure.then(
+    () => null,
+    (caught: unknown) => caught,
+  );
+  expect(error).toMatchObject({ name: "RunnerSetupRequired" });
+  expect((error as RunnerSetupRequired).need).toEqual({
+    reason: "no-agent-account",
+    agent: "claude",
+    provider: "anthropic",
+  });
+}, 60_000);
+
 async function usageLimitScenario(
   restart: boolean,
   wake:
@@ -152,10 +171,12 @@ async function usageLimitScenario(
     | "foreign-workspace"
     | "foreign-owner"
     | "before-pause"
-    | "workspace-key" = "resume",
+    | "workspace-key"
+    | "handed-over-key" = "resume",
   limitMessage = LIMIT,
 ) {
   const switchProfiles = wake === "profiles";
+  const workspaceKey = wake === "workspace-key" || wake === "handed-over-key";
   const root = mkdtempSync(join(tmpdir(), "paws-usage-restart-"));
   const source = join(root, "source");
   const origin = join(root, "origin.git");
@@ -318,7 +339,15 @@ async function usageLimitScenario(
   let recoveredBeforePause = false;
   let limitedPlacementReads = 0;
   await boundPlacementAccounts(db);
-  if (wake === "workspace-key") {
+  if (workspaceKey) {
+    await db.transaction((q) =>
+      setWorkspacePayerSteps(q, {
+        workspaceId: workspace.id,
+        userId,
+        payer: wake === "workspace-key" ? "workspace" : "member",
+        now,
+      }),
+    );
     await exec(
       sql`UPDATE agent_account SET owner_user_id=NULL, auth='api_key', sign_in_method='anthropic'`,
     );
@@ -497,7 +526,7 @@ async function usageLimitScenario(
     profile: {
       agent: "claude" as const,
       model: null,
-      ...(wake === "workspace-key" ? { provider: "anthropic" } : {}),
+      ...(workspaceKey ? { provider: "anthropic" } : {}),
     },
     resolveProfile: async () => ({ agent: selectedAgent, model: null }),
     onEvent: (event: { type: string; text?: string }) => {

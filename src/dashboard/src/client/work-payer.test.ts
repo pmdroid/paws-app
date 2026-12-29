@@ -99,6 +99,10 @@ test("the switch to the workspace says what happens to members' sign-ins and can
 test("letting members pay again asks nothing first", async () => {
   payer = "workspace";
   mountWorkPayer(root, "http://127.0.0.1:8787");
+  await waitFor(() => button("member") !== null);
+  expect(root.textContent).toContain(
+    "If you let members pay, work that already started keeps the workspace's keys. If a key stops working, that work goes on with the member's own account once they sign in.",
+  );
   await press("member");
   await waitFor(() => button("workspace") !== null);
   expect(sent).toEqual([{ payer: "member", from: "workspace" }]);
