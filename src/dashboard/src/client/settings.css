@@ -303,8 +303,13 @@
   background: none;
   color: var(--g9);
 }
-.settings-table th[scope="row"] p {
-  max-width: 44ch;
+.settings-table .settings-row-note td {
+  padding-bottom: var(--s-3);
+  border-top: 0;
+}
+.settings-table .settings-row-note p {
+  max-width: 72ch;
+  margin-bottom: var(--s-2);
   color: var(--g7);
   white-space: normal;
 }

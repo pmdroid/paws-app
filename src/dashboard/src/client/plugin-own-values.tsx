@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { journalCaught } from "../journal";
 import { Field, shownFields, valueText, type FormPart, type Values } from "./plugin-fields";
 import { savePluginValues } from "./plugin-requests";
@@ -21,6 +21,17 @@ function withoutOwn({ schema, workspaceDefault, key }: Shown, { defaults }: Form
 /* Why: Without a workspace's value a yes or no is a plain switch. "Use default" would be a third choice that means "off". */
 const isSwitch = ({ schema, workspaceDefault }: Shown) =>
   schema.type === "boolean" && !workspaceDefault;
+
+/* Why: The workspace's value is on the same page, so the table names only where a value comes from and stays narrow. */
+function shownValue(field: Shown, part: FormPart, values: Values) {
+  const { key, schema, workspaceDefault } = field;
+  if (Object.hasOwn(values, key)) return valueText(schema, values[key]);
+  if (workspaceDefault) return "Workspace default";
+  if (isSwitch(field)) return valueText(schema, part.defaults[key]);
+  return Object.hasOwn(part.defaults, key)
+    ? `Default (${valueText(schema, part.defaults[key])})`
+    : "Not set";
+}
 
 const savedValues = ({ revision, values, note, checkAgain }: SavedValues): SavedValues => ({
   revision,
@@ -256,59 +267,57 @@ export function RepositoryValues({
               </tr>
             </thead>
             <tbody>
-              {part.rows.map(({ repository, values, ...rest }) => (
-                <tr key={repository}>
-                  <th scope="row">
-                    {repository}
-                    {rest.note && <p>{rest.note}</p>}
-                    {refused[repository] && editing !== repository && (
-                      <p role="alert">{refused[repository]}</p>
+              {part.rows.map(({ repository, values, ...rest }) => {
+                const refusal = editing === repository ? "" : refused[repository];
+                return (
+                  <Fragment key={repository}>
+                    <tr>
+                      <th scope="row">{repository}</th>
+                      {fields.map((field) => (
+                        <td key={field.key} data-repository-value={field.key}>
+                          {shownValue(field, part, values)}
+                        </td>
+                      ))}
+                      {admin && (
+                        <td className="settings-cell-end">
+                          <Button
+                            variant="outline"
+                            size="compact"
+                            data-repository={repository}
+                            aria-label={`Edit ${repository}`}
+                            aria-expanded={editing === repository}
+                            onClick={() => {
+                              setNote("");
+                              setEditing(repository);
+                            }}
+                          >
+                            Edit
+                          </Button>
+                        </td>
+                      )}
+                    </tr>
+                    {(rest.note || refusal || (admin && rest.checkAgain)) && (
+                      <tr className="settings-row-note">
+                        <td colSpan={fields.length + (admin ? 2 : 1)}>
+                          {rest.note && <p>{rest.note}</p>}
+                          {refusal && <p role="alert">{refusal}</p>}
+                          {admin && rest.checkAgain && (
+                            <Button
+                              variant="outline"
+                              size="compact"
+                              aria-label={`Check ${repository} again`}
+                              disabled={checking !== ""}
+                              onClick={() => void checkAgain({ repository, values, ...rest })}
+                            >
+                              Check again
+                            </Button>
+                          )}
+                        </td>
+                      </tr>
                     )}
-                  </th>
-                  {fields.map((field) => {
-                    const { key, schema } = field;
-                    const own = Object.hasOwn(values, key);
-                    const fallback = withoutOwn(field, part);
-                    const text =
-                      own || isSwitch(field)
-                        ? valueText(schema, values[key] ?? part.defaults[key])
-                        : (fallback ?? "Not set");
-                    return (
-                      <td key={key} data-repository-value={key}>
-                        {own ? text : text.replace(/^./, (first) => first.toUpperCase())}
-                      </td>
-                    );
-                  })}
-                  {admin && (
-                    <td className="settings-cell-end">
-                      {rest.checkAgain && (
-                        <Button
-                          variant="outline"
-                          size="compact"
-                          aria-label={`Check ${repository} again`}
-                          disabled={checking !== ""}
-                          onClick={() => void checkAgain({ repository, values, ...rest })}
-                        >
-                          Check again
-                        </Button>
-                      )}{" "}
-                      <Button
-                        variant="outline"
-                        size="compact"
-                        data-repository={repository}
-                        aria-label={`Edit ${repository}`}
-                        aria-expanded={editing === repository}
-                        onClick={() => {
-                          setNote("");
-                          setEditing(repository);
-                        }}
-                      >
-                        Edit
-                      </Button>
-                    </td>
-                  )}
-                </tr>
-              ))}
+                  </Fragment>
+                );
+              })}
             </tbody>
           </table>
         </div>

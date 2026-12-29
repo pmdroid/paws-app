@@ -504,7 +504,7 @@ test("a repository's row says what is wrong, checks again and has a plain switch
     control(label).click();
     await settleReactWork();
   };
-  expect(cells()).toEqual(["On", "ready", "Off", "Workspace default (paws)"]);
+  expect(cells()).toEqual(["On", "ready", "Off", "Workspace default"]);
   expect(text()).toContain(changed);
   expect(control("Check acme/docs again")).toBeNull();
 
@@ -530,7 +530,7 @@ test("a repository's row says what is wrong, checks again and has a plain switch
   rowAnswer = { status: 400, body: { error } };
   button("Save")!.click();
   await shows(error);
-  expect(cells().slice(2)).toEqual(["Off", "Workspace default (paws)"]);
+  expect(cells().slice(2)).toEqual(["Off", "Workspace default"]);
   button("Cancel")!.click();
   await settleReactWork();
   const row = [...document.querySelectorAll("#plugin-page tr")].at(-1)!;

@@ -16,10 +16,9 @@ const PLAIN_WORDS = new Set([
   "security-scan",
 ]);
 
+/* Invariant: `names` are what code calls a plugin ("opentelemetry"), `labels` what a person reads ("Honeycomb"). */
 export type PluginNames = {
-  /** What a plugin is called in code, such as "opentelemetry". */
   readonly names: readonly string[];
-  /** What a person reads, such as "OpenTelemetry" and "Honeycomb". */
   readonly labels: readonly string[];
 };
 export type NamedPlugin = { path: string; line: number; name: string; content: string };
