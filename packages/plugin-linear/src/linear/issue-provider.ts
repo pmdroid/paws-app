@@ -28,6 +28,8 @@ const FIRST_POLL_LOOKBACK_MS = 60 * 60_000;
 const LINK_ACCOUNT_PATH = "/settings/connections";
 
 export const linkAccountKey = (issueId: string) => `link-account:${issueId}`;
+export const linkNoticeIds = (saved: unknown): string[] =>
+  Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : [];
 
 export type LinearIssueProviderOptions = {
   instance?: string;
@@ -48,7 +50,7 @@ export type LinearIssueProviderOptions = {
   users?: (linearUserId: string) => Promise<ResolvedIssueActor | null>;
   connection: () => Promise<IssueProviderConnection>;
   mirror?: LinearSessionMirror;
-  state?: Pick<LinearMirrorState, "set">;
+  state?: Pick<LinearMirrorState, "get" | "set">;
   takeRequestingSession?: (issueId: string) => string | null | undefined;
   deferSessionStart?: boolean;
   appUserId?: () => Promise<string | null>;
@@ -412,7 +414,11 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
         } catch {
           options.log?.("Linear could not post the account link in the session.");
         }
-        await options.state?.set(linkAccountKey(externalId), stableUuid(key));
+        try {
+          await rememberNotice(externalId, stableUuid(key));
+        } catch {
+          options.log?.("Paws could not save the account link notice for removal.");
+        }
       }
       await attach(externalId, key, link.title, link.url);
     },
@@ -455,6 +461,11 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
       ];
     },
   };
+
+  async function rememberNotice(externalId: string, id: string) {
+    const saved = linkNoticeIds(await options.state?.get(linkAccountKey(externalId)));
+    if (!saved.includes(id)) await options.state?.set(linkAccountKey(externalId), [...saved, id]);
+  }
 
   async function attach(externalId: string, key: string, title: string, url: string) {
     if (!options.tracker.createIssueAttachment)

@@ -1,11 +1,21 @@
-import { createFakeTracker, createLinearSource } from "../../../packages/plugin-linear/src/linear";
+import {
+  createFakeTracker,
+  createLinearSource,
+  type IssueAttachment,
+} from "../../../packages/plugin-linear/src/linear";
 import type { ProgressUpdate } from "../../../src/core";
 import { contextOf } from "../../source-context";
 
+type Activity = {
+  id: string;
+  agentSessionId: string;
+  content: { type: ProgressUpdate["kind"]; body: string };
+};
+
 export async function linearNoticeSource() {
   const tracker = createFakeTracker();
-  const failures = { create: false, delete: false };
-  const answer = async (query: string, id: string, input: Record<string, string>) => {
+  const failures = { activity: false, create: false, delete: false };
+  const answer = async (query: string, id: string, input: unknown) => {
     if (query.includes("query ArtifactAttachment(")) {
       const nodes = tracker.attachments.filter((attachment) => attachment.id === id);
       return {
@@ -13,22 +23,11 @@ export async function linearNoticeSource() {
       };
     }
     if (query.includes("attachmentCreate")) {
-      const {
-        id: attachmentId,
-        issueId,
-        title,
-        url,
-      } = input as Record<"id" | "issueId" | "title" | "url", string>;
-      await tracker.createIssueAttachment!({
-        id: attachmentId,
-        issueId,
-        title,
-        url,
-        evidence: true,
-      });
+      const row = input as IssueAttachment;
+      await tracker.createIssueAttachment!({ ...row, evidence: true });
       if (failures.create) throw new Error("The response was lost");
       return {
-        attachmentCreate: { success: true, attachment: { ...input, issue: { id: issueId } } },
+        attachmentCreate: { success: true, attachment: { ...row, issue: { id: row.issueId } } },
       };
     }
     if (query.includes("attachmentDelete")) {
@@ -36,25 +35,24 @@ export async function linearNoticeSource() {
       return { attachmentDelete: { success: !failures.delete } };
     }
     if (query.includes("agentActivityCreate")) {
-      const { type, body } = input["content"] as unknown as {
-        type: ProgressUpdate["kind"];
-        body: string;
-      };
-      await tracker.createActivity({
-        id: input["id"],
-        sessionId: input["agentSessionId"]!,
-        kind: type,
-        body,
-      });
-      return { agentActivityCreate: { success: true, agentActivity: { id: input["id"] } } };
+      if (failures.activity) throw new Error("Linear is down");
+      const { agentSessionId: sessionId, content, ...row } = input as Activity;
+      const { type: kind, body } = content;
+      await tracker.createActivity({ id: row.id, sessionId, kind, body });
+      return { agentActivityCreate: { success: true, agentActivity: { id: row.id } } };
     }
+    const found = tracker.progress.filter((activity) => activity.id === id);
+    const activities = found.map(({ sessionId, kind, body }) => {
+      const session = { agentSession: { id: sessionId }, ephemeral: false };
+      return { id, ...session, content: { type: kind, body } };
+    });
     const none = { nodes: [], pageInfo: { hasNextPage: false } };
     const issue = { id, identifier: "WID-7", title: "Count widgets", description: null };
     const links = { children: none, relations: none, inverseRelations: none };
     return {
       viewer: { id: "app-user", app: true, organization: { id: "org", name: "Acme" } },
       user: { id, name: "Ada", email: null, active: true, app: false },
-      agentActivities: none,
+      agentActivities: { ...none, nodes: activities },
       issue: { ...issue, ...links, delegate: { id: "app-user" }, state: { type: "started" } },
     };
   };
@@ -67,5 +65,7 @@ export async function linearNoticeSource() {
   });
   const context = contextOf(undefined, "workspace", undefined, Date.now);
   await source.start(context, { callbackUrl: "https://paws.example.test/callback", state: "s" });
-  return { tracker, failures, context, provider: source.provider(context) };
+  const provider = source.provider(context);
+  const errors = () => tracker.progress.filter(({ kind }) => kind === "error");
+  return { tracker, failures, context, provider, errors };
 }

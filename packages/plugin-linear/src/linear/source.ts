@@ -26,7 +26,7 @@ import { sessionCreatedKey } from "./events";
 import { createLinearIssueDelegation } from "./issue-delegation";
 import { assignmentStarts } from "./plugin-redelegation";
 import { startedFromPawsKey } from "./redelegation";
-import { createLinearIssueProvider, linkAccountKey } from "./issue-provider";
+import { createLinearIssueProvider, linkAccountKey, linkNoticeIds } from "./issue-provider";
 import { readLinearMember } from "./membership";
 import {
   exchangeLinearCode,
@@ -777,7 +777,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
       appUserId: settings.appUserId,
     });
     const tracker = createLinearTracker(client);
-    const requestingSessions = new Map<string, string | null>();
+    let requesting: { issueId: string; sessionId: string | null } | null = null;
     const assignments = assignmentStarts({
       context,
       poll: pollSource,
@@ -798,9 +798,9 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
       mirror: mirrorOf(context),
       state,
       takeRequestingSession: (issueId) => {
-        const sessionId = requestingSessions.get(issueId);
-        requestingSessions.delete(issueId);
-        return sessionId;
+        const request = requesting;
+        requesting = null;
+        return request?.issueId === issueId ? request.sessionId : undefined;
       },
       appUserId,
       users: async (linearUserId) => {
@@ -863,9 +863,10 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
     async function removeLinkNotice(issueId: string) {
       try {
         const key = linkAccountKey(issueId);
-        const id = await state.get(key);
-        if (typeof id !== "string") return;
-        await tracker.deleteIssueAttachment!(id, { signal: AbortSignal.timeout(10_000) });
+        const ids = linkNoticeIds(await state.get(key));
+        if (!ids.length) return;
+        for (const id of ids)
+          await tracker.deleteIssueAttachment!(id, { signal: AbortSignal.timeout(10_000) });
         await state.delete(key);
       } catch {
         context.host?.log?.("Linear could not remove the account link notice.");
@@ -875,7 +876,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
     return {
       ...base,
       async prepareStart(issueId, eventId, at) {
-        requestingSessions.delete(issueId);
+        requesting = null;
         if (assignments.matches(issueId, eventId, at)) {
           const viewer = await appUserId();
           if (!viewer || !(await assignments.prepare(issueId, eventId, at, viewer))) return false;
@@ -887,7 +888,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
         const sessionId = /^session:(.+):created$/.exec(eventId)?.[1];
         const assigned = assignments.matches(issueId, eventId, occurredAtMs);
         if (!sessionId && !assigned) return false;
-        requestingSessions.set(issueId, sessionId ?? null);
+        requesting = { issueId, sessionId: sessionId ?? null };
         if (sessionId && (await assignments.reserved(issueId, sessionId))) return false;
         const viewer = await appUserId();
         if (!viewer) throw new Error("Linear app identity is unavailable.");

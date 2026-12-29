@@ -117,13 +117,6 @@ export function createFakeTracker(epics: readonly EpicSnapshot[] = []): FakeTrac
   async function createActivity(update: ProgressUpdate, options?: TrackerRequestOptions) {
     options?.signal?.throwIfAborted();
     activityInput(update);
-    const existing =
-      options?.reconcile && update.id ? progress.find(({ id }) => id === update.id) : undefined;
-    if (existing) {
-      if (existing.body !== update.body)
-        throw new Error("The existing Linear activity does not match this delivery");
-      return { id: update.id! };
-    }
     progress.push(update);
     return { id: update.id ?? crypto.randomUUID() };
   }

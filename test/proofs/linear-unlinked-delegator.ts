@@ -15,7 +15,7 @@ export default {
     "A refused Linear delegation says why in its session, and the link notice goes once the linked person's work starts.",
   agent: () => [],
   async run(proof) {
-    const { tracker, provider } = await linearNoticeSource();
+    const { tracker, provider, errors } = await linearNoticeSource();
     let linked = false;
     const started: string[] = [];
     const intake = createIssueIntake({
@@ -46,7 +46,6 @@ export default {
       { linkAccountUrl: URL },
     );
     await delegate("refused-session");
-    const errors = () => tracker.progress.filter(({ kind }) => kind === "error");
     const refused = errors();
     proof.expect(
       "the refused session says how to link the account",

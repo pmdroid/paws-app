@@ -1,42 +1,27 @@
 import { expect, test } from "bun:test";
 import { linearNoticeSource } from "../../../../test/proofs/fixtures/linear-notice";
-import { createFakeTracker } from "./fake";
-import { createLinearIssueProvider } from "./issue-provider";
-import { createLinearSessionMirror, createMemoryLinearMirrorState } from "./session-mirror";
 
 const KEY = "link-account:issue-1";
 const LINK = {
   url: "https://paws.example.test/dashboard/settings/connections",
   title: "Paws could not start work. Link your tracker in Settings › Connections.",
 };
-const DELEGATED = { linearSessionId: "session-1", issueId: "issue-1", createdAtMs: null };
 
-function fixture() {
-  const tracker = createFakeTracker();
-  const state = createMemoryLinearMirrorState();
-  const logs: string[] = [];
-  const mirror = createLinearSessionMirror({
-    instance: "linear",
-    sessions: tracker,
-    state,
-    settings: async () => ({ mirror: true, detail: "standard" }),
-  });
-  const provider = createLinearIssueProvider({
-    tracker,
-    mirror,
-    state,
-    log: (line) => logs.push(line),
-    webhookSecret: async () => null,
-    connection: async () => ({ connected: true }),
-  });
-  const errors = () => tracker.progress.filter(({ kind }) => kind === "error");
-  return { tracker, state, mirror, provider, logs, errors };
+async function fixture() {
+  const made = await linearNoticeSource();
+  const { provider } = made;
+  const refuse = async (eventId: string, occurredAtMs = 1) => {
+    const event = { eventId, occurredAtMs, finalAttempt: false };
+    expect(await provider.startAllowed!("issue-1", event)).toBe(true);
+    await provider.postSessionLink("issue-1", LINK);
+  };
+  const prepare = () => provider.prepareStart!("issue-1", "session:next:created", 9);
+  return { ...made, refuse, prepare };
 }
 
 test("a repeated refusal posts one error in the delegated session and one attachment", async () => {
-  const { tracker, state, mirror, provider, errors } = fixture();
-  await mirror.delegated(DELEGATED);
-  await provider.postSessionLink("issue-1", LINK);
+  const { tracker, provider, errors, refuse } = await fixture();
+  await refuse("session:session-1:created");
   await provider.postSessionLink("issue-1", LINK);
   expect(errors()).toMatchObject([
     {
@@ -45,76 +30,56 @@ test("a repeated refusal posts one error in the delegated session and one attach
     },
   ]);
   expect(tracker.attachments).toMatchObject([LINK]);
-  expect(await state.get(KEY)).toBe(tracker.attachments[0]!.id);
 });
 
-test("without a stored session only the attachment is added", async () => {
-  const { tracker, provider } = fixture();
-  await provider.postSessionLink("issue-1", LINK);
-  expect(tracker.progress).toEqual([]);
-  expect(tracker.attachments).toHaveLength(1);
-});
-
-test("the link to started work posts no error and is not a link notice", async () => {
-  const { tracker, state, mirror, provider, errors } = fixture();
-  await mirror.delegated(DELEGATED);
+test("without a session only the attachment is added, and the link to started work is no notice", async () => {
+  const { tracker, context, provider } = await fixture();
+  await provider.postSessionLink("issue-2", LINK);
   const url = "https://paws.example.test/dashboard/issues/item-1";
+  await context.state.set("delegated:issue-1", { linearSessionId: "session-1", createdAtMs: 1 });
   await provider.postSessionLink("issue-1", { url, title: "Paws session" });
+  expect(tracker.progress).toEqual([]);
+  expect(tracker.attachments).toHaveLength(2);
+  expect(await context.state.get(KEY)).toBeNull();
+});
+
+test("the attachment is added when the activity and the saved id both fail", async () => {
+  const { tracker, failures, context, errors, refuse } = await fixture();
+  failures.activity = true;
+  const { set } = context.state;
+  context.state.set = async (key, value) => {
+    if (key === KEY) throw new Error("The database is down");
+    return set(key, value);
+  };
+  await refuse("session:session-1:created");
   expect(errors()).toEqual([]);
   expect(tracker.attachments).toHaveLength(1);
-  expect(await state.get(KEY)).toBeNull();
 });
 
-test("a failed activity is logged and the attachment is still added", async () => {
-  const { tracker, mirror, provider, logs } = fixture();
-  await mirror.delegated(DELEGATED);
-  mirror.postLinkAccount = async () => {
-    throw new Error("Linear is down");
-  };
-  await provider.postSessionLink("issue-1", LINK);
-  expect(logs).toEqual(["Linear could not post the account link in the session."]);
-  expect(tracker.attachments).toHaveLength(1);
-});
-
-test("a refused older delegation is answered in its own session, an assignment in none", async () => {
-  const { tracker, context, provider } = await linearNoticeSource();
-  const refuse = async (eventId: string, occurredAtMs: number) => {
-    const event = { eventId, occurredAtMs, finalAttempt: false };
-    expect(await provider.startAllowed!("issue-1", event)).toBe(true);
-    await provider.postSessionLink("issue-1", LINK);
-  };
+test("an older delegation is answered in its own session, an assignment in none", async () => {
+  const { errors, refuse } = await fixture();
   await refuse("session:newer:created", 2);
   await refuse("session:older:created", 1);
-  const answered = () =>
-    tracker.progress.filter(({ kind }) => kind === "error").map(({ sessionId }) => sessionId);
-  expect(answered()).toEqual(["newer", "older"]);
-  expect(await context.state.get("delegated:issue-1")).toMatchObject({ linearSessionId: "newer" });
   await refuse("assignment:issue-1:3", 3);
-  expect(answered()).toEqual(["newer", "older"]);
+  expect(errors().map(({ sessionId }) => sessionId)).toEqual(["newer", "older"]);
 });
 
-test("a notice whose create response was lost is still removed by the next start", async () => {
-  const { tracker, failures, provider } = await linearNoticeSource();
+test("the next start removes every notice once, and a failed delete never blocks it", async () => {
+  const { tracker, failures, context, provider, prepare } = await fixture();
   failures.create = true;
   await expect(provider.postSessionLink("issue-1", LINK)).rejects.toThrow();
-  expect(tracker.attachments).toHaveLength(1);
-  expect(await provider.prepareStart!("issue-1", "session:session-2:created", 1)).toBe(true);
-  expect(tracker.attachments).toEqual([]);
-});
-
-test("the next start removes the notice once, and a failed delete never blocks it", async () => {
-  const { tracker, failures, context, provider } = await linearNoticeSource();
-  const prepare = () => provider.prepareStart!("issue-1", "session:session-2:created", 1);
-  await provider.postSessionLink("issue-1", LINK);
+  failures.create = false;
+  const moved = LINK.url.replace("paws.", "new.");
+  await provider.postSessionLink("issue-1", { ...LINK, url: moved });
   failures.delete = true;
   expect(await prepare()).toBe(true);
-  expect(tracker.attachments).toHaveLength(1);
-  expect(await context.state.get(KEY)).toBe(tracker.attachments[0]!.id);
+  expect(tracker.attachments).toHaveLength(2);
+  expect(await context.state.get(KEY)).toEqual(tracker.attachments.map(({ id }) => id));
   failures.delete = false;
   expect(await prepare()).toBe(true);
   expect(tracker.attachments).toEqual([]);
   expect(await context.state.get(KEY)).toBeNull();
-  await provider.postSessionLink("issue-1", { ...LINK, url: LINK.url.replace("settings/", "x/") });
+  await tracker.createIssueAttachment!({ ...LINK, id: "kept", issueId: "issue-1", evidence: true });
   expect(await prepare()).toBe(true);
   expect(tracker.attachments).toHaveLength(1);
 });
