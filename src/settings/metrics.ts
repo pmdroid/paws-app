@@ -12,7 +12,7 @@ import {
   type MetricStep,
 } from "../metrics";
 import { isWorkspaceAdmin } from "../workspace";
-import { send } from "../http-contract";
+import { send, ContractResponseError } from "../http-contract";
 import { metricContracts as routes } from "./resources";
 import { localRequest } from "./handler";
 
@@ -72,6 +72,7 @@ export async function handleMetricsRequest(
       slowestDatabaseCalls: await readSlowestDbCalls(options.store, { now }),
     });
   } catch (error) {
+    if (error instanceof ContractResponseError) throw error;
     journalCaught(error, "settings.metrics.read", null);
     return send(op, 503, { error: "Metrics could not be read" });
   }
@@ -112,6 +113,7 @@ async function stagesResponse(
       ...(startup ? { startup } : {}),
     });
   } catch (error) {
+    if (error instanceof ContractResponseError) throw error;
     journalCaught(error, "settings.metrics.stages", null);
     return send(routes.stages, 503, { error: "Stage times could not be read" });
   }
