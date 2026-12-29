@@ -1,6 +1,8 @@
+import { send, readBody } from "../http-contract";
+import { resourceContracts as routes } from "./http-contracts";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin } from "../workspace";
-import { json, localRequest, sameToken } from "./handler";
+import { localRequest, sameToken } from "./handler";
 
 export const STORAGE_USAGE_PATH = "/api/settings/storage-usage";
 export const STORAGE_USAGE_REFRESH_PATH = "/api/settings/storage-usage/refresh";
@@ -22,39 +24,51 @@ export async function handleStorageUsageRequest(
 ): Promise<Response | null> {
   const path = new URL(request.url).pathname;
   if (path !== STORAGE_USAGE_PATH && path !== STORAGE_USAGE_REFRESH_PATH) return null;
+  const op = path === STORAGE_USAGE_PATH ? routes.usage : routes.refresh;
   if (!localRequest(request, options.trustedOrigin))
-    return json({ error: "Storage usage is only available on the local Paws origin" }, 403);
+    return send(op, 403, { error: "Storage usage is only available on the local Paws origin" });
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can see storage usage." }, 403);
+    return send(op, 403, { error: "Only workspace admins can see storage usage." });
   const method = path === STORAGE_USAGE_PATH ? "GET" : "POST";
-  if (request.method !== method) return json({ error: "Method not allowed" }, 405);
+  if (request.method !== method) return send(op, 405, { error: "Method not allowed" });
   if (method === "GET") {
     try {
-      return json(await options.usage.read());
+      return send(op, 200, await options.usage.read());
     } catch (error) {
       journalCaught(error, "storage-usage.read", null);
-      return json({ error: "Storage usage could not be read" }, 503);
+      return send(op, 503, { error: "Storage usage could not be read" });
     }
   }
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-    return json({ error: "CSRF token missing" }, 403);
+    return send(op, 403, { error: "CSRF token missing" });
   let machine: unknown;
   try {
     const text = await request.text();
-    machine = text.trim() === "" ? undefined : (JSON.parse(text) as { machine?: unknown }).machine;
+    if (text.trim())
+      machine = (
+        await readBody(
+          routes.refresh,
+          new Request(request.url, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: text,
+          }),
+          Buffer.byteLength(text),
+        )
+      ).machine;
   } catch {
-    return json({ error: "The request body must be JSON." }, 400);
+    return send(op, 400, { error: "The request body must be JSON." });
   }
   if (machine !== undefined && (typeof machine !== "string" || !options.usage.refreshMachine))
-    return json({ error: "machine must name the server or a runner." }, 400);
+    return send(op, 400, { error: "machine must name the server or a runner." });
   const outcome =
     machine === undefined
       ? options.usage.refresh() === null
         ? "busy"
         : "started"
       : await options.usage.refreshMachine!(machine);
-  if (outcome === "busy") return json({ error: "A storage scan is already running." }, 409);
+  if (outcome === "busy") return send(op, 409, { error: "A storage scan is already running." });
   if (outcome === "unavailable")
-    return json({ error: "That runner is offline or too old to report its storage." }, 404);
-  return json({ started: true }, 202);
+    return send(op, 404, { error: "That runner is offline or too old to report its storage." });
+  return send(op, 202, { started: true });
 }
