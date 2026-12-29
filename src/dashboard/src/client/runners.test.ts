@@ -72,3 +72,13 @@ test("an issue VM's page lists its installed agents with no sign-in state", () =
   expect(markup).toContain("Installed");
   expect(markup).not.toContain("sign-in");
 });
+
+test("a paused VM host that has never run work asks for no agent accounts before it is turned on", () => {
+  const markup = runnerDetailMarkup(
+    { ...runner, status: "paused", hasRunWork: false },
+    { ...page, host: { ...host, status: "paused" } },
+  );
+  expect(markup).toContain("Turn on");
+  expect(markup).not.toContain("agent accounts");
+  expect(markup).not.toContain("data-runner-accounts");
+});

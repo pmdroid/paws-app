@@ -1055,13 +1055,6 @@ function agentAccountsAside(runner: Runner, owns: boolean): string {
     : `<span class="muted">Uses ${esc(ownerAccounts(runner))} agent accounts</span>`;
 }
 
-function activationMarkup(runner: Runner, owns: boolean): string {
-  if (!firstActivation(runner)) return "";
-  return owns
-    ? `<p>Add ${accountsLink("your agent accounts")}, then turn it on.</p>`
-    : `<p>Turn it on once ${esc(runner.ownerName ?? "its owner")} has added agent accounts.</p>`;
-}
-
 function statusLine(runner: Runner, view: RunnerListView): string {
   const [tone, state] = availability(runner, view.now);
   const stale =
@@ -1164,7 +1157,7 @@ export function runnerDetailMarkup(
             : "",
           runnerRuntimesMarkup(runner.runtimes),
         );
-  const card = `<section class="runner-detail-body" data-runner-card="${id}" aria-labelledby="runner-${id}-name">${head}${hostWarnings}${activationMarkup(runner, owns)}${
+  const card = `<section class="runner-detail-body" data-runner-card="${id}" aria-labelledby="runner-${id}-name">${head}${hostWarnings}${
     revoked
       ? ""
       : block(
