@@ -1,0 +1,2 @@
+ALTER TABLE "notebook_entry" ADD COLUMN "tier" text DEFAULT 'core' NOT NULL;--> statement-breakpoint
+ALTER TABLE "notebook_entry" ADD CONSTRAINT "notebook_entry_tier" CHECK (tier IN ('core', 'episodic'));

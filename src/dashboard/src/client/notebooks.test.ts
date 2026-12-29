@@ -426,7 +426,10 @@ test("a note's words and paths are shown, changed by note id and kept apart from
       method: "POST",
       body: {
         operations: [
-          { action: "set", id: "e2", triggers: ["dashboard", "static files"], scope_globs: [] },
+          {
+            ...{ action: "set", id: "e2", tier: "core" },
+            ...{ triggers: ["dashboard", "static files"], scope_globs: [] },
+          },
         ],
       },
     },
@@ -455,4 +458,33 @@ test("a refused note setting keeps the fields and shows why", async () => {
   expect(page().querySelector<HTMLInputElement>('[data-notebook-field="scopeGlobs"]')!.value).toBe(
     "**",
   );
+});
+
+test("a search-only note stays out of the text, and can go back to briefs or be removed", async () => {
+  const tiered = {
+    ...{ ...NOTEBOOK, episodicSize: 21, episodicLimit: 480_000 },
+    entries: [...NOTEBOOK.entries, { id: "e3", body: "CI was slow in October", tier: "episodic" }],
+  };
+  reply = (url) => (url.includes("acme%2Fapp") ? Response.json(tiered) : answer(url));
+  await mounted();
+  await click(button("Repositories"));
+  expect(notes("repository:acme/app").value).toBe(`${CHECK}\n\n${STATIC}`);
+  const section = () => page().querySelector(".wp-audience")!.textContent;
+  expect(section()).toContain("Only in search: 21 of 480,000 characters");
+  const openNote = () => click(page().querySelector<HTMLElement>('[data-notebook-edit="e3"]')!);
+  await openNote();
+  const tier = page().querySelector<HTMLSelectElement>('[data-notebook-field="tier"]')!;
+  expect(tier.value).toBe("episodic");
+  tier.value = "core";
+  tier.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
+  await click(button("Save note"));
+  await openNote();
+  await click(button("Remove note"));
+  expect(posts().map((request) => request.body)).toEqual([
+    { operations: [{ action: "set", id: "e3", tier: "core", triggers: [], scope_globs: [] }] },
+    { operations: [{ action: "remove", id: "e3" }] },
+  ]);
+  write("repository:acme/app", CHECK);
+  await save();
+  expect(posts().at(-1)?.body).toEqual({ operations: [{ action: "remove", old_text: STATIC }] });
 });

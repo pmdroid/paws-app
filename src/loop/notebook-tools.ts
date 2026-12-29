@@ -86,7 +86,9 @@ export async function notebookBrief(input: NotebookToolsInput): Promise<string> 
   const name = repositoryIdOf(input.repository);
   const read = async (kind: "repository" | "project", id: string) => {
     const scope = { workspaceId: member.workspaceId, kind, id };
-    const { entries, size } = await readNotebook(store, scope);
+    const { entries: all, size } = await readNotebook(store, scope);
+    const entries = all.filter((entry) => entry.tier === "core");
+    const episodic = all.length - entries.length;
     const budget = NOTEBOOK_BRIEF_BUDGETS[kind];
     const marks =
       size > budget ? await markCounts(input, scope) : (new Map() as NotebookMarkCounts);
@@ -103,7 +105,10 @@ export async function notebookBrief(input: NotebookToolsInput): Promise<string> 
     const more = omitted
       ? `${omitted} more ${omitted === 1 ? "entry" : "entries"} (${omittedChars} characters) ${omitted === 1 ? "is" : "are"} not shown here.`
       : "";
-    return [rendered, more].filter(Boolean).join("\n");
+    const searchable = episodic
+      ? `${episodic} episodic ${episodic === 1 ? "entry is" : "entries are"} not shown here; search with the notebook tool's query.`
+      : "";
+    return [rendered, more, searchable].filter(Boolean).join("\n");
   };
   const repository = await read("repository", name.toLowerCase());
   const project = item.projectId ? await read("project", item.projectId) : "";

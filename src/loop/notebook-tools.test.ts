@@ -221,6 +221,7 @@ test("the tool's description and parameter descriptions are the reviewed texts",
     operations: schema.properties["operations"]!.description,
     action: items["action"]!.description,
     content: items["content"]!.description,
+    tier: items["tier"]!.description,
     triggers: items["triggers"]!.description,
     scope_globs: items["scope_globs"]!.description,
     old_text: items["old_text"]!.description,
@@ -232,7 +233,7 @@ test("the tool's description and parameter descriptions are the reviewed texts",
     "Keep the notebook current: when your work shows an entry is out of date or incomplete, fix the passage with `edit` (`patch` rewrites the whole entry), and merge entries that say the same thing. You may change or remove entries other agents wrote. If the notebook is full and your note is worth keeping, make room in the same call by removing or merging entries that are out of date, duplicated, or obvious from the code or AGENTS.md; don't just trim words from entries that are still right. If nothing should go, skip the add.",
   );
   expect(NOTEBOOK_PARAMETER_DESCRIPTIONS.notebook).toBe(
-    "`repository`: surprising behaviour and constraints of this codebase, useful across projects; 48,000-character total limit. `project`: decisions and requirements shared by this project's issues; 12,000-character total limit.",
+    "`repository`: surprising behaviour and constraints of this codebase, useful across projects; 48,000 characters of core notes and 480,000 of episodic ones. `project`: decisions and requirements shared by this project's issues; 12,000 characters of core notes and 120,000 of episodic ones.",
   );
   expect(NOTEBOOK_PARAMETER_DESCRIPTIONS.content).toStartWith(
     "Required for add, edit and patch; at most 1,000 characters, ideally 200–400. One observation per entry:",
@@ -851,4 +852,46 @@ test("an over-budget brief includes the scoped notes that match the issue and le
       operations: [{ action: "add", content: "x", triggers: "merge" }],
     }),
   ).toStartWith("operation 1: triggers must be a list of strings");
+});
+
+test("an episodic note stays out of the brief and the plain read, and search finds it", async () => {
+  const clock = new FakeClock(1);
+  const { db, item, call } = await setup({ now: () => clock.now() });
+  await call({
+    notebook: "repository",
+    operations: [{ action: "add", content: "Queue workers run one at a time." }],
+  });
+  clock.advance(1);
+  expect(
+    await call({
+      notebook: "repository",
+      operations: [
+        { action: "add", content: "The queue stalled on 3 May.", tier: "episodic" },
+        { action: "add", content: "x", tier: "archive" },
+      ],
+    }),
+  ).toStartWith("operation 2: tier must be core or episodic");
+  expect(
+    await call({
+      notebook: "repository",
+      operations: [{ action: "add", content: "The queue stalled on 3 May.", tier: "episodic" }],
+    }),
+  ).toBe(
+    "Saved. Repository notebook: 32 of 48,000 characters. Episodic notes: 27 of 480,000 characters, found with query.",
+  );
+  const { entries } = await readNotebook(db, repoScope);
+  const core = entries.find((entry) => entry.tier === "core")!.id;
+  const episodic = entries.find((entry) => entry.tier === "episodic")!.id;
+  expect(await notebookBrief({ store: db, item, repository })).toEndWith(
+    "- Queue workers run one at a time.\n1 episodic entry is not shown here; search with the notebook tool's query.",
+  );
+  expect((await uses(db)).at(-1)?.entryIds).toEqual([core]);
+  expect(await call({ notebook: "repository" })).not.toContain("stalled");
+  expect(await call({ notebook: "repository", query: "queue" })).toBe(
+    [
+      "Repository notebook: 2 matching entries, best first.",
+      `- [${episodic}] (episodic) The queue stalled on 3 May.`,
+      `- [${core}] Queue workers run one at a time.`,
+    ].join("\n"),
+  );
 });

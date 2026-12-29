@@ -7,6 +7,7 @@ import {
   notebookBriefEntries,
   notebookChanges,
   notebookScopeMatcher,
+  rankNotebookMatches,
   readNotebook,
   renderNotebook,
   undoNotebookChange,
@@ -505,4 +506,74 @@ test("undoing an older change is refused once the entry's triggers changed", asy
   expect(
     await undoNotebookChange(db, repo, added.ok ? added.changes[0]!.id : "", actor()),
   ).toMatchObject({ ok: false, reason: "the entry has changed since" });
+});
+
+test("episodic entries have their own limit, and a promotion that overfills core writes nothing", async () => {
+  const fill = (label: string) => label.padEnd(1_000, "x");
+  for (const batch of [0, 1])
+    await edit(
+      Array.from({ length: batch ? 4 : 8 }, (_, index) => ({
+        ...{ action: "add" as const, content: fill(`core ${batch}-${index} `) },
+      })),
+      project,
+    );
+  const added = await edit(
+    [{ action: "add", content: "flaky since May", tier: "episodic" }],
+    project,
+  );
+  expect(added).toMatchObject({ ok: true, size: 12_000, episodicSize: 15, episodicLimit: 120_000 });
+  const promote: NotebookOperation = { action: "edit", old_text: "flaky", tier: "core" };
+  const refused = await edit([promote], project);
+  expect(refused).toMatchObject({ ok: false, size: 12_000, episodicSize: 15 });
+  expect(refused.ok ? "" : refused.reason).toContain("would hold 12015 characters");
+  const promoted = await edit([{ action: "remove", old_text: "core 0-0" }, promote], project);
+  expect(promoted).toMatchObject({ ok: true, size: 11_015, episodicSize: 0 });
+  const change = promoted.ok ? promoted.changes[1]! : null;
+  expect(change).toMatchObject({
+    ...{ action: "patch", before: "flaky since May", after: "flaky since May" },
+    ...{ beforeMeta: { tier: "episodic" }, afterMeta: { tier: "core" } },
+  });
+  expect(await undoNotebookChange(db, project, change!.id, actor())).toMatchObject({
+    ...{ ok: true, size: 11_000, episodicSize: 15 },
+  });
+  const over = await edit([{ action: "add", content: "mine", tier: "episodic" }], {
+    ...project,
+    kind: "user",
+  });
+  expect(over).toMatchObject({ ok: false, reason: expect.stringContaining("no episodic notes") });
+});
+
+test("a full episodic tier refuses another entry and names its own limit", async () => {
+  for (let batch = 0; batch < 15; batch++)
+    await edit(
+      Array.from({ length: 8 }, (_, index) => ({
+        ...{ action: "add" as const, tier: "episodic" as const },
+        content: `${batch}-${index} `.padEnd(1_000, "x"),
+      })),
+      project,
+    );
+  const over = await edit([{ action: "add", content: "more", tier: "episodic" }], project);
+  expect(over).toMatchObject({
+    ok: false,
+    reason:
+      "the episodic notes would hold 120004 characters, over their 120000 limit; remove or shorten entries in the same call",
+  });
+  expect(await edit([{ action: "add", content: "more" }], project)).toMatchObject({ ok: true });
+});
+
+test("only episodic matches lose rank with age, by half every 30 days", () => {
+  const day = 86_400_000;
+  const match = (id: string, tier: "core" | "episodic", days: number, relevance = 1) => ({
+    ...{ id, body: id, tier, relevance, updatedAt: (100 - days) * day },
+  });
+  const ranked = (...matches: ReturnType<typeof match>[]) =>
+    rankNotebookMatches(matches, marked({ liked: [3, 0] }), 100 * day).map(({ id }) => id);
+  expect(ranked(match("old", "episodic", 60), match("new", "episodic", 1))).toEqual(["new", "old"]);
+  expect(ranked(match("new", "episodic", 1), match("core", "core", 99))).toEqual(["core", "new"]);
+  expect(ranked(match("a", "episodic", 30, 1), match("b", "core", 99, 0.51))).toEqual(["b", "a"]);
+  expect(ranked(match("a", "episodic", 30, 1), match("b", "core", 99, 0.49))).toEqual(["a", "b"]);
+  expect(ranked(match("new", "episodic", 0), match("liked", "episodic", 29))).toEqual([
+    "liked",
+    "new",
+  ]);
 });
