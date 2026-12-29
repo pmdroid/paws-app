@@ -4,6 +4,7 @@ import {
   NOTEBOOK_SCOPE_LIMITS,
   editNotebook,
   markNotebook,
+  notebookExpiryText,
   notebookMarkCounts,
   notebookSearchWords,
   readNotebook,
@@ -35,7 +36,11 @@ export const NOTEBOOK_PARAMETER_DESCRIPTIONS = {
   action:
     "`add`: create an entry; exact duplicates are ignored. `edit`: replace only the old_text passage inside one entry with content, leaving the rest of the entry as it is. `patch`: replace one entire entry, not just the matched text. `remove`: delete one entire entry.",
   content:
-    "Required for add, edit and patch; at most 1,000 characters, ideally 200–400. One observation per entry: what holds, why it matters and where you saw it. Make it understandable without this session. For patch, include every useful fact that should remain. For edit, the text that replaces old_text, or omit it to change only tier, triggers or scope_globs; an empty string deletes the passage, and the whole entry stays within 1,000 characters.",
+    "Required for add, edit and patch; at most 1,000 characters, ideally 200–400. One observation per entry: what holds, why it matters and where you saw it. Make it understandable without this session. For patch, include every useful fact that should remain. For edit, the text that replaces old_text, or omit it to change only the settings below; an empty string deletes the passage, and the whole entry stays within 1,000 characters.",
+  expires_at:
+    "Optional for add, edit and patch. A date such as 2027-01-31 (through the end of that day, UTC) or a timestamp with a time zone, for a note that is only true until then. After it the note is no longer in briefs, reads or search and frees its space; people can still see and extend it. Omit to keep what the entry has; an empty string clears it.",
+  expires_note:
+    "Optional for add, edit and patch. At most 120 characters: the condition that ends the note, such as 'the v2 API is removed'. It is shown with the note and never hides it, so remove the note when you see the condition is met. Omit to keep it; an empty string clears it.",
   tier: "Optional for add, edit and patch. `core`, the default: durable facts that briefs include. `episodic`: findings of one investigation or period, kept out of briefs, found with query, ranked lower as they age. Move an entry between the two with edit, old_text and tier. Omit to keep the entry's tier.",
   triggers:
     "Optional for add, edit and patch. For a note that matters only for some issues: up to 6 words or phrases, at most 60 characters each. When the notebook is larger than the brief, a note with triggers or scope_globs is in the brief only of issues whose title or description has one of the phrases as whole words, or that name a matching path. Omit to keep what the entry has; an empty list clears it.",
@@ -110,6 +115,8 @@ function definition(kinds: readonly NotebookToolKind[], description: string, mar
                 maxItems: NOTEBOOK_SCOPE_LIMITS.scopeGlobs,
                 items: { type: "string", maxLength: NOTEBOOK_SCOPE_LIMITS.scopeGlobChars },
               }),
+              expires_at: described("expires_at", { type: "string" }),
+              expires_note: described("expires_note", { type: "string", maxLength: 120 }),
             },
             required: ["action"],
             additionalProperties: false,
@@ -191,6 +198,7 @@ function settingsNote(entry: NotebookMeta): string {
     entry.tier === "episodic" ? "episodic" : "",
     entry.triggers.length ? `triggers: ${entry.triggers.join(", ")}` : "",
     entry.scopeGlobs.length ? `paths: ${entry.scopeGlobs.join(", ")}` : "",
+    notebookExpiryText(entry),
   ].filter(Boolean);
   return parts.length ? ` (${parts.join("; ")})` : "";
 }
@@ -213,10 +221,23 @@ function settings(args: Record<string, unknown>, index: number): NotebookSetting
       throw new Error(`operation ${index + 1}: ${key} must be a list of strings`);
     return { [key]: value as string[] };
   };
+  const line = (key: "expires_at" | "expires_note") => {
+    const value = args[key];
+    if (value === undefined || value === null) return {};
+    if (typeof value !== "string")
+      throw new Error(`operation ${index + 1}: ${key} must be a string`);
+    return { [key]: value };
+  };
   const tier = args["tier"];
   if (tier !== undefined && tier !== null && tier !== "core" && tier !== "episodic")
     throw new Error(`operation ${index + 1}: tier must be core or episodic`);
-  return { ...(tier && { tier }), ...list("triggers"), ...list("scope_globs") };
+  return {
+    ...(tier && { tier }),
+    ...list("triggers"),
+    ...list("scope_globs"),
+    ...line("expires_at"),
+    ...line("expires_note"),
+  };
 }
 
 function operation(raw: unknown, index: number): NotebookOperation {
@@ -333,7 +354,7 @@ export function notebookHostTool(input: {
     if (args["operations"] === undefined && args["query"] !== undefined)
       return search(kind, scope, args);
     if (args["operations"] === undefined) {
-      const notebook = await readNotebook(db, scope);
+      const notebook = await readNotebook(db, scope, now());
       const entries = input.marks
         ? counted(coreOf(notebook.entries), await notebookMarkCounts(db, scope))
         : coreOf(notebook.entries);
@@ -349,7 +370,7 @@ export function notebookHostTool(input: {
     try {
       operations = raw.map(operation);
     } catch (error) {
-      return `${(error as Error).message}\n\n${shown(kind, await readNotebook(db, scope))}`;
+      return `${(error as Error).message}\n\n${shown(kind, await readNotebook(db, scope, now()))}`;
     }
     const at = now();
     const result = await editNotebook(

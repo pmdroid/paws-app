@@ -5,9 +5,12 @@ import {
   count,
   desc,
   eq,
-  gte,
   getTableColumns,
+  gt,
+  gte,
   inArray,
+  isNull,
+  or,
   sql,
   type SQL,
 } from "drizzle-orm";
@@ -81,6 +84,9 @@ function columns(scope: NotebookScope) {
   return { workspaceId: scope.workspaceId, scopeKind: scope.kind, scopeId: scope.id };
 }
 
+const unexpired = (table: { expiresAt: PgColumn }, now: number) =>
+  or(isNull(table.expiresAt), gt(table.expiresAt, now));
+
 function entryColumns(q: Q) {
   const { search: _search, ...entry } = getTableColumns(q.t.notebookEntry);
   return entry;
@@ -123,6 +129,7 @@ export function* searchNotebookSteps(
   q: Q,
   scope: NotebookScope,
   words: readonly string[],
+  now: number,
 ): Steps<NotebookMatchRow[]> {
   if (words.length === 0) return [];
   const { notebookEntry: entry } = q.t;
@@ -137,7 +144,7 @@ export function* searchNotebookSteps(
         everyWord: sql<boolean>`${entry.search} @@ ${every}`,
       })
       .from(entry)
-      .where(scoped(entry, scope, sql`${entry.search} @@ ${any}`))
+      .where(scoped(entry, scope, and(sql`${entry.search} @@ ${any}`, unexpired(entry, now))))
       .orderBy(asc(entry.id)),
   );
 }
@@ -156,6 +163,48 @@ export function* notebookChangesSteps(
           select.where(scoped(change, scope)).orderBy(desc(change.id)).limit(query.limit),
         );
   return rows as NotebookChangeRow[];
+}
+
+export type NotebookOrigin = { readonly itemId: string } | { readonly actorId: string };
+
+/* Why: Every change, oldest first, of each entry that this issue or person ever changed here. */
+export function* notebookLineageSteps(
+  q: Q,
+  scope: NotebookScope,
+  origin: NotebookOrigin,
+): Steps<NotebookChangeRow[]> {
+  const { notebookChange: change } = q.t;
+  const by =
+    "itemId" in origin ? eq(change.itemId, origin.itemId) : eq(change.actorId, origin.actorId);
+  const touched = q.orm
+    .select({ entryId: change.entryId })
+    .from(change)
+    .where(scoped(change, scope, by));
+  const rows = yield* q.all(
+    q.orm
+      .select()
+      .from(change)
+      .where(scoped(change, scope, inArray(change.entryId, touched)))
+      .orderBy(asc(change.id)),
+  );
+  return rows as NotebookChangeRow[];
+}
+
+export function* notebookOriginsSteps(
+  q: Q,
+  scope: NotebookScope,
+): Steps<{ itemIds: string[]; actorIds: string[] }> {
+  const { notebookChange: change } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .selectDistinct({ itemId: change.itemId, actorId: change.actorId })
+      .from(change)
+      .where(scoped(change, scope)),
+  );
+  return {
+    itemIds: [...new Set(rows.flatMap(({ itemId }) => itemId ?? []))],
+    actorIds: [...new Set(rows.flatMap(({ actorId }) => actorId ?? []))],
+  };
 }
 
 export function* notebookChangeCountsSteps(q: Q, scope: NotebookScope): Steps<Map<string, number>> {
@@ -232,6 +281,7 @@ export function* writeNotebookSteps(
 export function* workspaceNotebooksSteps(
   q: Q,
   workspaceId: string,
+  now: number,
 ): Steps<{ kind: NotebookScopeKind; id: string; size: number }[]> {
   const { notebook, notebookEntry: entry } = q.t;
   const rows = yield* q.all(
@@ -245,7 +295,9 @@ export function* workspaceNotebooksSteps(
     q.orm
       .select({ kind: entry.scopeKind, id: entry.scopeId, body: entry.body })
       .from(entry)
-      .where(and(eq(entry.workspaceId, workspaceId), eq(entry.tier, "core"))),
+      .where(
+        and(eq(entry.workspaceId, workspaceId), eq(entry.tier, "core"), unexpired(entry, now)),
+      ),
   );
   const sizes = new Map<string, number>();
   for (const row of bodies) {

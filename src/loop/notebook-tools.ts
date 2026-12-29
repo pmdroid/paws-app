@@ -86,7 +86,7 @@ export async function notebookBrief(input: NotebookToolsInput): Promise<string> 
   const name = repositoryIdOf(input.repository);
   const read = async (kind: "repository" | "project", id: string) => {
     const scope = { workspaceId: member.workspaceId, kind, id };
-    const { entries: all, size } = await readNotebook(store, scope);
+    const { entries: all, size } = await readNotebook(store, scope, (input.now ?? Date.now)());
     const entries = all.filter((entry) => entry.tier === "core");
     const episodic = all.length - entries.length;
     const budget = NOTEBOOK_BRIEF_BUDGETS[kind];

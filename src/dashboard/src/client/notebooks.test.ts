@@ -488,3 +488,83 @@ test("a search-only note stays out of the text, and can go back to briefs or be 
   await save();
   expect(posts().at(-1)?.body).toEqual({ operations: [{ action: "remove", old_text: STATIC }] });
 });
+
+test("an expired note is out of the text, and can get a later day", async () => {
+  const expiring = {
+    ...NOTEBOOK,
+    entries: [
+      ...NOTEBOOK.entries,
+      {
+        ...{ id: "e4", body: "The beta flag is on", tier: "core", expired: true },
+        ...{ expiresAt: Date.parse("2026-01-31T23:59:59.999Z"), expiresNote: "beta ends" },
+      },
+    ],
+  };
+  reply = (url) => (url.includes("acme%2Fapp") ? Response.json(expiring) : answer(url));
+  await mounted();
+  await click(button("Repositories"));
+  expect(notes("repository:acme/app").value).toBe(`${CHECK}\n\n${STATIC}`);
+  const section = page().querySelector(".wp-audience")!;
+  expect(section.textContent).toContain("1 note has expired. Agents no longer see it.");
+  expect(section.textContent).toContain("Expired Jan 31, 2026. Valid until: beta ends");
+  const openNote = () => click(page().querySelector<HTMLElement>('[data-notebook-edit="e4"]')!);
+  await openNote();
+  await click(button("Save note"));
+  await openNote();
+  const day = page().querySelector<HTMLInputElement>('[data-notebook-field="expiresAt"]')!;
+  expect(day.value).toBe("2026-01-31");
+  day.value = "2027-01-31";
+  day.dispatchEvent(new window.Event("input", { bubbles: true }) as never);
+  await click(button("Save note"));
+  const same = { action: "set", id: "e4", tier: "core", triggers: [], scope_globs: [] };
+  expect(posts().map((request) => request.body)).toEqual([
+    { operations: [same] },
+    { operations: [{ ...same, expires_at: "2027-01-31" }] },
+  ]);
+});
+
+test("forgetting an issue's notes selects its own ones and leaves shared ones to the person", async () => {
+  const origins = [
+    { by: { actorId: "ann" }, label: "Ann" },
+    { by: { itemId: "item-7" }, label: "ENG-7" },
+  ];
+  const mine = { id: "e1", lineage: "single", body: CHECK, others: [], earlier: null };
+  const shared = {
+    ...{ id: "e2", lineage: "mixed", body: STATIC, earlier: "Old text" },
+    others: [{ item: "ENG-1", actor: "Bob" }],
+  };
+  const gone = { ...mine, id: "e9", lineage: "removed", body: "Gone" };
+  reply = (url) =>
+    url.includes("/forget?")
+      ? Response.json({ revision: 4, entries: [mine, shared, gone] })
+      : url.includes("acme%2Fapp")
+        ? Response.json({ ...NOTEBOOK, origins })
+        : answer(url);
+  await mounted();
+  await click(button("Repositories"));
+  const pick = (selector: string, value: string) => {
+    const field = page().querySelector<HTMLSelectElement>(selector)!;
+    field.value = value;
+    field.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
+  };
+  pick("[data-notebook-origin]", "1");
+  await click(button("Show notes"));
+  const list = page().querySelector('[aria-label="Notes to forget"]')!;
+  expect(list.textContent).toContain("Also written by Bob for ENG-1");
+  expect(list.textContent).toContain("Already removed");
+  const choices = [...page().querySelectorAll<HTMLSelectElement>("[data-notebook-choice]")];
+  expect(choices.map((field) => field.value)).toEqual(["remove", "keep"]);
+  pick('[data-notebook-choice="e2"]', "revert");
+  await click(button("Change 2 notes"));
+  expect(posts().at(-1)).toMatchObject({
+    body: {
+      by: { itemId: "item-7" },
+      revision: 4,
+      entries: [
+        { id: "e1", action: "remove" },
+        { id: "e2", action: "revert" },
+      ],
+    },
+  });
+  expect(page().querySelector('[aria-label="Notes to forget"]')).toBeNull();
+});

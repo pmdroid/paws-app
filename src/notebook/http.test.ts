@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { putWorkspaceUserSteps, syncWorkspaceMemberSteps, type Db } from "../db";
 import { insertWorkItemSteps, withoutForeignKeys } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
-import { createNotebookHttp, notebookChanges } from "./index";
+import { createNotebookHttp, editNotebook, notebookChanges } from "./index";
 
 let db: Db;
 let close: () => Promise<void>;
@@ -211,4 +211,77 @@ test("a member sets which issues a note is for, sees it in the history and undoe
     status: 200,
     body: { entries: [{ id, triggers: [], scopeGlobs: [] }] },
   });
+});
+
+test("an expired note leaves the limit but stays visible, and a member can extend it", async () => {
+  clock = Date.parse("2027-01-01T00:00:00Z");
+  const long = "x".repeat(900);
+  for (let at = 0; at < 4; at++)
+    await call("ann", "/api/notebooks/user/ann/edits", {
+      operations: [{ action: "add", content: `${at} ${long}`, expires_at: "2027-01-31" }],
+    });
+  const add = ADD(`more ${long}`);
+  expect((await call("ann", "/api/notebooks/user/ann/edits", add)).status).toBe(409);
+  clock = Date.parse("2027-02-01T00:00:00Z");
+  const added = await call("ann", "/api/notebooks/user/ann/edits", add);
+  expect(added).toMatchObject({ status: 200, body: { size: 905 } });
+  const { entries } = added.body as unknown as { entries: { id: string; expired: boolean }[] };
+  expect(entries.map((entry) => entry.expired)).toEqual([true, true, true, true, false]);
+  expect((await call("ann", "/api/notebooks")).body.notebooks[0]).toMatchObject({ size: 905 });
+  const set = (expires_at: string) =>
+    call("ann", "/api/notebooks/user/ann/edits", {
+      operations: [{ action: "set", id: entries[0]!.id, expires_at }],
+    });
+  expect(await set("2027-01-15")).toMatchObject({ status: 409 });
+  expect(await set("2027-03-01")).toMatchObject({ status: 200, body: { size: 1_807 } });
+});
+
+test("only a member with access previews and forgets, and each part can be undone", async () => {
+  const scope = { workspaceId: "ws", kind: "repository", id: "acme/app" } as const;
+  const as = (itemId: string | null, actorId: string) => ({ itemId, actorId, now: ++clock });
+  const add = (content: string) => [{ action: "add", content }] as const;
+  await editNotebook(db, scope, add("Theirs"), as(null, "cid"));
+  await editNotebook(db, scope, add("Only the issue's"), as("PAS-1", "ann"));
+  await editNotebook(
+    db,
+    scope,
+    [{ action: "patch", old_text: "Theirs", content: "Theirs, changed" }],
+    as("PAS-1", "ann"),
+  );
+  const path = `${REPO}/forget?itemId=PAS-1`;
+  expect((await call("bob", path)).status).toBe(404);
+  expect((await call("ann", `${REPO}/forget`)).status).toBe(400);
+  expect((await call("ann", `${path}&actorId=ann`)).status).toBe(400);
+  const preview = (await call("ann", path)).body as unknown as {
+    revision: number;
+    entries: { id: string; body: string }[];
+  };
+  expect(preview.entries).toMatchObject([
+    {
+      ...{ lineage: "mixed", body: "Theirs, changed", earlier: "Theirs" },
+      others: [{ item: null, actor: "CID" }],
+    },
+    { lineage: "single", body: "Only the issue's", earlier: null, others: [] },
+  ]);
+  const [shared, single] = preview.entries;
+  const forget = {
+    by: { itemId: "PAS-1" },
+    revision: preview.revision,
+    entries: [
+      { id: shared!.id, action: "revert" },
+      { id: single!.id, action: "remove" },
+    ],
+  };
+  expect((await call("bob", `${REPO}/forget`, forget)).status).toBe(404);
+  expect((await call("ann", `${REPO}/forget`, { ...forget, entries: [] })).status).toBe(400);
+  const done = await call("ann", `${REPO}/forget`, forget);
+  expect(done.status).toBe(200);
+  expect(done.body.entries.map(({ body }) => body)).toEqual(["Theirs"]);
+  expect((await call("ann", `${REPO}/forget`, forget)).body).toMatchObject({
+    error: "the notebook changed since this preview; preview it again",
+  });
+  for (const { id } of done.body.changes.slice(0, 2))
+    expect((await call("ann", `${REPO}/undo`, { changeId: id })).status).toBe(200);
+  const { entries } = (await call("ann", REPO)).body;
+  expect(entries.map(({ body }) => body)).toEqual(["Theirs, changed", "Only the issue's"]);
 });

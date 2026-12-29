@@ -21,4 +21,14 @@ export const NOTEBOOKS_ROUTES: RouteEntry[] = [
     sample: "/api/notebooks/repository/other%2Fsecret/undo",
     member: 403,
   }),
+  api("GET", "/api/notebooks/:kind/:id/forget", "canonical", "PAS-4896", {
+    via: "/api/notebooks/*",
+    sample: "/api/notebooks/repository/other%2Fsecret/forget?itemId=item",
+    member: 404,
+  }),
+  api("POST", "/api/notebooks/:kind/:id/forget", "canonical", "PAS-4896", {
+    via: "/api/notebooks/*",
+    sample: "/api/notebooks/repository/other%2Fsecret/forget",
+    member: 403,
+  }),
 ];

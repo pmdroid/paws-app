@@ -1646,6 +1646,13 @@
       "when": 1798521692685,
       "tag": "0234_notebook_entry_tier",
       "breakpoints": true
+    },
+    {
+      "idx": 235,
+      "version": "7",
+      "when": 1798522937802,
+      "tag": "0235_notebook_entry_expiry",
+      "breakpoints": true
     }
   ]
 }
