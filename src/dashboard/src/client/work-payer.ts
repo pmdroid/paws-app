@@ -18,6 +18,9 @@ import { workspaceReader } from "./workspace-identity";
 const BEFORE_SWITCHING =
   "All members' new work will use the workspace's keys. Work that already started keeps its account. Set a spending limit with each provider first.";
 
+const SIGN_INS_REMOVED =
+  "Members' own agent sign-ins are removed once their running work ends. If you switch back, they sign in again.";
+
 const NO_PROVIDER = `<p class="settings-empty">No provider is installed. <a href="${routeHref({ view: "workspace", page: "plugins" })}">Add a provider</a>.</p>`;
 
 type View = {
@@ -34,7 +37,14 @@ function missingLine(view: View) {
   return missing.length ? `Still needed: ${missing.join(" and ")}.` : "";
 }
 
-function markup(view: View, editing: string | null) {
+function confirmation() {
+  return `<div role="alert">${settingsRow(
+    { label: "Let the workspace pay?", hint: SIGN_INS_REMOVED },
+    `<div class="acct-buttons"><button type="button" class="btn compact primary" data-action="confirm">Let the workspace pay</button><button type="button" class="btn compact" data-action="cancel">Cancel</button></div>`,
+  )}</div>`;
+}
+
+function markup(view: View, editing: string | null, confirming: boolean) {
   const workspace = view.payer === "workspace";
   const missing = missingLine(view);
   const note = missing || (workspace ? "" : BEFORE_SWITCHING);
@@ -43,15 +53,19 @@ function markup(view: View, editing: string | null) {
     : `<button type="button" class="btn compact" data-action="workspace" ${missing ? "disabled" : ""}>Let the workspace pay</button>`;
   return `<fieldset class="settings-agents">
   ${settingsSection("Who pays")}
-  ${settingsRow(
-    {
-      label: workspace ? "The workspace pays" : "Each member pays",
-      hint: workspace
-        ? "New work uses the workspace's keys. Members need no agent account."
-        : "Work runs on the agent account of the person who asked for it.",
-    },
-    action + (note ? `<p class="ds-hint">${esc(note)}</p>` : ""),
-  )}
+  ${
+    confirming
+      ? confirmation()
+      : settingsRow(
+          {
+            label: workspace ? "The workspace pays" : "Each member pays",
+            hint: workspace
+              ? "New work uses the workspace's keys. Members need no agent account."
+              : "Work runs on the agent account of the person who asked for it.",
+          },
+          action + (note ? `<p class="ds-hint">${esc(note)}</p>` : ""),
+        )
+  }
   ${settingsRow(
     { label: "Machines", hint: "Work the workspace pays for runs only in issue VMs." },
     view.machines
@@ -81,12 +95,17 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
   const nameOf = (name: string) => view?.keys.find((key) => key.name === name)?.label ?? name;
   const keyPath = (name: string) =>
     `/api/runners/agent-accounts/workspace/provider-keys/${encodeURIComponent(name)}`;
-  const paint = (message = "", failed = false, editing: string | null = null) => {
+  const paint = (
+    message = "",
+    failed = false,
+    editing: string | null = null,
+    confirming = false,
+  ) => {
     if (!current()) return;
     renderMarkup(
       root,
       (view
-        ? markup(view, editing)
+        ? markup(view, editing, confirming)
         : '<button type="button" class="btn" data-action="retry">Retry loading who pays</button>') +
         `<p role="${failed ? "alert" : "status"}">${esc(message)}</p>`,
       { preserveEdits: false },
@@ -166,11 +185,17 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
       )
     )
       void change(() => call(keyPath(name), "DELETE"), `${nameOf(name)} key removed.`);
-    if (action !== "workspace" && action !== "member") return;
-    if (action === "workspace" && !confirm(BEFORE_SWITCHING)) return;
+    if (action === "workspace" || action === "cancel") {
+      paint("", false, null, action === "workspace");
+      const next = action === "workspace" ? "cancel" : "workspace";
+      root.querySelector<HTMLElement>(`[data-action="${next}"]`)?.focus();
+      return;
+    }
+    if (action !== "confirm" && action !== "member") return;
+    const payer = action === "confirm" ? "workspace" : "member";
     void change(
-      () => call("/api/runners/agent-accounts/payer", "PUT", { payer: action, from: view?.payer }),
-      action === "workspace"
+      () => call("/api/runners/agent-accounts/payer", "PUT", { payer, from: view?.payer }),
+      payer === "workspace"
         ? "The workspace pays for new work."
         : "Members pay for new work with their own accounts.",
     );

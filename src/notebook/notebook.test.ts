@@ -6,6 +6,7 @@ import {
   editNotebook,
   notebookBriefEntries,
   notebookChanges,
+  notebookScopeMatcher,
   readNotebook,
   renderNotebook,
   undoNotebookChange,
@@ -417,4 +418,91 @@ test("repository and project notebooks accept up to 48,000 and 12,000 characters
     expect(over).toMatchObject({ ok: false, size: limit });
     if (!over.ok) expect(over.reason).toContain(`over its ${limit} limit`);
   }
+});
+
+const scopedEntry = (id: string, updatedAt: number, trigger: string) => ({
+  ...briefEntry(id, 10, updatedAt),
+  triggers: [trigger],
+  scopeGlobs: [],
+});
+
+test("over the budget, matching scoped entries come first and unmatched ones are left out", () => {
+  const general = ["a", "b", "c", "d"].map((id, index) => briefEntry(id, 10, index + 10));
+  const entries = [scopedEntry("m", 1, "queue"), scopedEntry("n", 99, "vm"), ...general];
+  const select = (text: string) =>
+    notebookBriefEntries(
+      entries,
+      marked({ n: [9, 0] }),
+      40,
+      notebookScopeMatcher({ text, paths: [] }),
+    );
+  expect(shownIds(select("Fix the queue"))).toEqual(["m", "b", "c", "d"]);
+  expect(select("Fix the queue")).toMatchObject({ omitted: 2, omittedChars: 20 });
+  expect(shownIds(select("Fix the page"))).toEqual(["a", "b", "c", "d"]);
+});
+
+test("matching scoped entries reserve at most five places and half the budget, then the space left", () => {
+  const scoped = Array.from({ length: 7 }, (_, index) => scopedEntry(`s${index}`, index, "queue"));
+  const general = Array.from({ length: 9 }, (_, index) => briefEntry(`g${index}`, 10, index));
+  const matches = notebookScopeMatcher({ text: "queue", paths: [] });
+  const shown = (budget: number, list = [...scoped, ...general]) =>
+    shownIds(notebookBriefEntries(list, new Map(), budget, matches));
+  expect(shown(120).filter((id) => id.startsWith("s"))).toEqual(["s2", "s3", "s4", "s5", "s6"]);
+  expect(shown(40).filter((id) => id.startsWith("s"))).toEqual(["s5", "s6"]);
+  expect(shown(70, [...scoped, general[0]!])).toEqual(["s1", "s2", "s3", "s4", "s5", "s6", "g0"]);
+});
+
+test("triggers match whole words and globs match paths the issue names", () => {
+  const issue = {
+    text: "Rebase stalls the Merge-Queue.\nSee `src/merge/lane.ts`, ./src/db and docs. paths: test/a.ts",
+    paths: ["*", "packages/plugin-x"],
+  };
+  const matches = notebookScopeMatcher(issue);
+  const trigger = (value: string) => matches({ triggers: [value], scopeGlobs: [] });
+  const glob = (value: string) => matches({ triggers: [], scopeGlobs: [value] });
+  expect(["merge queue", "REBASE", "stalls the"].map(trigger)).toEqual([true, true, true]);
+  expect(["merg", "queue merge", "rebases"].map(trigger)).toEqual([false, false, false]);
+  expect(
+    ["src/merge/**", "src/db/**", "test/*.ts", "packages/plugin-x/**", "**/lane.ts"].map(glob),
+  ).toEqual([true, true, true, true, true]);
+  expect(["docs/**", "src/loop/**", "stalls/**"].map(glob)).toEqual([false, false, false]);
+});
+
+test("triggers and globs are cleaned, bounded, kept by later edits and restored by undo", async () => {
+  const scoped = { triggers: ["merge queue"], scopeGlobs: ["src/merge/**"] };
+  await edit([
+    {
+      ...{ action: "add", content: "squash at the head" },
+      ...{ triggers: [" merge  queue ", "merge queue"], scope_globs: ["src/merge/**"] },
+    },
+  ]);
+  const stored = async () => (await readNotebook(db, repo)).entries[0];
+  expect(await stored()).toMatchObject(scoped);
+  await edit([{ action: "patch", old_text: "squash", content: "rebase, then squash" }]);
+  expect(await stored()).toMatchObject({ body: "rebase, then squash", ...scoped });
+  const cleared = await edit([{ action: "edit", old_text: "rebase", triggers: [] }]);
+  expect(await stored()).toMatchObject({ body: "rebase, then squash", triggers: [] });
+  await undoNotebookChange(db, repo, cleared.ok ? cleared.changes[0]!.id : "", actor());
+  expect(await stored()).toMatchObject(scoped);
+  const removed = await edit([{ action: "remove", old_text: "squash" }]);
+  await undoNotebookChange(db, repo, removed.ok ? removed.changes[0]!.id : "", actor());
+  expect(await stored()).toMatchObject({ body: "rebase, then squash", ...scoped });
+  for (const [settings, reason] of [
+    [{ triggers: Array.from({ length: 7 }, (_, i) => `word ${i}`) }, "triggers holds 7 values"],
+    [{ triggers: ["x".repeat(61)] }, "a value in triggers is 61 characters"],
+    [{ triggers: ["a!"] }, 'trigger "a!" needs at least 3'],
+    [{ scope_globs: ["/etc/**"] }, "must be relative to the repository"],
+    [{ scope_globs: ["**/*"] }, "would match every file"],
+  ] as const) {
+    const refused = await edit([{ action: "edit", old_text: "squash", ...settings }]);
+    expect(refused.ok ? "" : refused.reason).toContain(reason);
+  }
+});
+
+test("undoing an older change is refused once the entry's triggers changed", async () => {
+  const added = await edit([{ action: "add", content: "alpha" }]);
+  await edit([{ action: "edit", old_text: "alpha", triggers: ["queue"] }]);
+  expect(
+    await undoNotebookChange(db, repo, added.ok ? added.changes[0]!.id : "", actor()),
+  ).toMatchObject({ ok: false, reason: "the entry has changed since" });
 });

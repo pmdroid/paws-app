@@ -392,3 +392,67 @@ test("refusals read as something to do", () => {
   expect(notebookError("operation 1: old_text matches no entry")).toBe(NOTEBOOK_CHANGED);
   expect(notebookError("the entry has changed since")).toBe("The entry has changed since.");
 });
+
+test("a note's words and paths are shown, changed by note id and kept apart from the text", async () => {
+  const scoped = {
+    ...NOTEBOOK,
+    entries: [
+      { ...NOTEBOOK.entries[0], triggers: ["merge queue"], scopeGlobs: ["src/merge/**"] },
+      NOTEBOOK.entries[1],
+    ],
+    changes: [
+      change("c3", "patch", {
+        ...{ before: CHECK, after: CHECK, beforeMeta: { triggers: [], scopeGlobs: [] } },
+        afterMeta: { triggers: ["merge queue"], scopeGlobs: [] },
+      }),
+    ],
+  };
+  reply = (url) => (url.includes("acme%2Fapp") ? Response.json(scoped) : answer(url));
+  await mounted();
+  expect(page().querySelector(".wp-audience")).toBeNull();
+  await click(button("Repositories"));
+  const rows = () => [...page().querySelectorAll(".wp-audience li")].map((row) => row.textContent);
+  expect(rows()[0]).toContain("Issues that mention merge queue or paths src/merge/**");
+  expect(rows()[1]).toContain("Every issue");
+  expect(page().querySelector(".wp-rail")!.textContent).toContain("Before: Every issue");
+  await click(page().querySelector<HTMLElement>('[data-notebook-edit="e2"]')!);
+  const field = page().querySelector<HTMLInputElement>('[data-notebook-field="triggers"]')!;
+  field.value = "dashboard,  static files ,";
+  field.dispatchEvent(new window.Event("input", { bubbles: true }) as never);
+  await click(button("Save note"));
+  expect(posts()).toEqual([
+    {
+      url: `${ENGINE}/api/notebooks/repository/acme%2Fapp/edits`,
+      method: "POST",
+      body: {
+        operations: [
+          { action: "set", id: "e2", triggers: ["dashboard", "static files"], scope_globs: [] },
+        ],
+      },
+    },
+  ]);
+  expect(page().querySelector("[data-notebook-field]")).toBeNull();
+});
+
+test("a refused note setting keeps the fields and shows why", async () => {
+  reply = (url, body) =>
+    body
+      ? Response.json(
+          { error: 'operation 1: path "**" would match every file', notebook: NOTEBOOK },
+          { status: 409 },
+        )
+      : answer(url);
+  await mounted();
+  await click(button("Repositories"));
+  await click(page().querySelector<HTMLElement>('[data-notebook-edit="e1"]')!);
+  const field = page().querySelector<HTMLInputElement>('[data-notebook-field="scopeGlobs"]')!;
+  field.value = "**";
+  field.dispatchEvent(new window.Event("input", { bubbles: true }) as never);
+  await click(button("Save note"));
+  expect(page().querySelector(".wp-audience [role=alert]")!.textContent).toBe(
+    'Path "**" would match every file.',
+  );
+  expect(page().querySelector<HTMLInputElement>('[data-notebook-field="scopeGlobs"]')!.value).toBe(
+    "**",
+  );
+});
