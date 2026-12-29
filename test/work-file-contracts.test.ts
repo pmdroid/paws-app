@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
 import { send } from "../src/http-contract";
 import { localRepositoryContracts as local } from "../src/local-repositories";
-import { workFileContracts } from "../src/work-files";
+import type { z } from "zod";
+import { workFileContracts, type WorkFilesResponse } from "../src/work-files";
+type FileResponse<T extends WorkFilesResponse> = T;
+export type FileResponses = [
+  FileResponse<z.infer<(typeof workFileContracts.list.responses)[200]>>,
+  FileResponse<z.infer<(typeof workFileContracts.add.responses)[201]>>,
+];
 
 const file = {
   id: "one",
