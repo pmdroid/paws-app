@@ -11,6 +11,7 @@ import {
   type NotebookChangeRow,
   type NotebookEntryRow,
   type NotebookMatchRow,
+  type NotebookMeta,
   type NotebookScope,
   type NotebookWrite,
   type Q,
@@ -33,10 +34,31 @@ export const NOTEBOOK_BRIEF_BUDGETS = {
 
 const OPERATIONS = 8;
 
+export const NOTEBOOK_SCOPE_LIMITS = {
+  triggers: 6,
+  triggerChars: 60,
+  scopeGlobs: 6,
+  scopeGlobChars: 120,
+} as const;
+
+export type NotebookSettings = {
+  readonly triggers?: readonly string[];
+  readonly scope_globs?: readonly string[];
+};
+
 export type NotebookOperation =
-  | { readonly action: "add"; readonly content: string }
-  | { readonly action: "patch"; readonly old_text: string; readonly content: string }
-  | { readonly action: "edit"; readonly old_text: string; readonly content?: string }
+  | ({ readonly action: "add"; readonly content: string } & NotebookSettings)
+  | ({
+      readonly action: "patch";
+      readonly old_text: string;
+      readonly content: string;
+    } & NotebookSettings)
+  | ({
+      readonly action: "edit";
+      readonly old_text: string;
+      readonly content?: string;
+    } & NotebookSettings)
+  | ({ readonly action: "set"; readonly id: string } & NotebookSettings)
   | { readonly action: "remove"; readonly old_text: string };
 
 export type Notebook = {
@@ -85,7 +107,58 @@ class Refusal extends Error {
 
 const PENDING = "pending:";
 
-type Draft = { id: string; body: string };
+type Draft = { id: string; body: string; meta: NotebookMeta };
+
+const metaOf = (value: Partial<NotebookMeta> | null): NotebookMeta => ({
+  triggers: value?.triggers ?? [],
+  scopeGlobs: value?.scopeGlobs ?? [],
+});
+
+const sameMeta = (a: NotebookMeta, b: NotebookMeta) => Bun.deepEquals(a, b);
+
+const textWords = (text: string): string[] =>
+  text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+
+function listOf(
+  values: readonly string[],
+  name: string,
+  limits: { readonly count: number; readonly chars: number },
+): string[] {
+  const clean = values.map((value) => collapsed(sanitizedContextText(value, 2_000)));
+  const list = [...new Set(clean.filter(Boolean))];
+  if (list.length > limits.count)
+    throw new Error(`${name} holds ${list.length} values, over the ${limits.count} limit`);
+  const long = list.find((value) => value.length > limits.chars);
+  if (long)
+    throw new Error(`a value in ${name} is ${long.length} characters, over ${limits.chars}`);
+  return list;
+}
+
+function triggersOf(values: readonly string[]): string[] {
+  const { triggers: count, triggerChars: chars } = NOTEBOOK_SCOPE_LIMITS;
+  const triggers = listOf(values, "triggers", { count, chars });
+  const short = triggers.find((trigger) => textWords(trigger).join("").length < 3);
+  if (short) throw new Error(`trigger "${short}" needs at least 3 letters or digits`);
+  return triggers;
+}
+
+function globsOf(values: readonly string[]): string[] {
+  const { scopeGlobs: count, scopeGlobChars: chars } = NOTEBOOK_SCOPE_LIMITS;
+  const globs = listOf(values, "scope_globs", { count, chars });
+  for (const glob of globs) {
+    if (glob.startsWith("/") || glob.split("/").includes(".."))
+      throw new Error(`path "${glob}" must be relative to the repository`);
+    if (!/[\p{L}\p{N}]/u.test(glob)) throw new Error(`path "${glob}" would match every file`);
+  }
+  return globs;
+}
+
+function changedMeta(meta: NotebookMeta, settings: NotebookSettings): NotebookMeta {
+  return {
+    triggers: settings.triggers ? triggersOf(settings.triggers) : meta.triggers,
+    scopeGlobs: settings.scope_globs ? globsOf(settings.scope_globs) : meta.scopeGlobs,
+  };
+}
 
 const sizeOf = (entries: readonly { body: string }[]) =>
   entries.reduce((total, entry) => total + entry.body.length, 0);
@@ -114,21 +187,35 @@ function matching<T extends Draft>(entries: readonly T[], oldText: string): T {
   return found[0]!;
 }
 
-function edited(before: string, oldText: string, content: string | undefined): string {
-  if (content === undefined)
-    throw new Error("content is required; use an empty string to delete the passage");
+function edited(before: string, oldText: string, content: string): string {
   const count = before.split(oldText).length - 1;
   if (count > 1)
     throw new Error(`old_text occurs ${count} times in the entry; give a longer passage`);
   const at = before.indexOf(oldText);
   const next = before.slice(0, at) + content + before.slice(at + oldText.length);
   if (collapsed(next) === "") throw new Error("the entry would be empty; use remove");
-  const body = cleaned(next);
-  if (body === before) throw new Error("the edit changes nothing");
-  return body;
+  return cleaned(next);
 }
 
-function duplicateOf(entries: readonly Draft[], body: string) {
+function nextBody(
+  before: string,
+  operation: Extract<NotebookOperation, { action: "patch" | "edit" | "set" }>,
+): string {
+  if (operation.action === "set") return before;
+  if (operation.action === "patch") return cleaned(operation.content);
+  if (operation.content !== undefined) return edited(before, operation.old_text, operation.content);
+  if (operation.triggers === undefined && operation.scope_globs === undefined)
+    throw new Error("content is required; use an empty string to delete the passage");
+  return before;
+}
+
+function identified<T extends Draft>(entries: readonly T[], id: string): T {
+  const entry = entries.find((candidate) => candidate.id === id);
+  if (!entry || id.startsWith(PENDING)) throw new Error("the entry is no longer in the notebook");
+  return entry;
+}
+
+function duplicateOf<T extends { body: string }>(entries: readonly T[], body: string) {
   return entries.find((entry) => collapsed(entry.body) === collapsed(body));
 }
 
@@ -146,35 +233,41 @@ function checkLimit(scope: NotebookScope, entries: readonly { body: string }[]):
 }
 
 function plan(current: readonly Draft[], operations: readonly NotebookOperation[]) {
-  const entries: Draft[] = current.map((entry) => ({ id: entry.id, body: entry.body }));
+  const entries: Draft[] = current.map(({ id, body, meta }) => ({ id, body, meta }));
   const writes: NotebookWrite[] = [];
   const applied: NotebookApplied[] = [];
   for (const [index, operation] of operations.entries()) {
     try {
       if (operation.action === "add") {
         const body = cleaned(operation.content);
+        const meta = changedMeta(metaOf(null), operation);
         const existing = duplicateOf(entries, body);
         const entryId =
           existing?.id ?? `${PENDING}${writes.filter((w) => w.action === "add").length}`;
         applied.push({ action: "add", entryId, duplicate: existing !== undefined });
         if (existing) continue;
-        entries.push({ id: entryId, body });
-        writes.push({ action: "add", body });
+        entries.push({ id: entryId, body, meta });
+        writes.push({ action: "add", body, meta });
         continue;
       }
-      const entry = matching(entries, operation.old_text);
+      const entry =
+        operation.action === "set"
+          ? identified(entries, operation.id)
+          : matching(entries, operation.old_text);
+      const before = { before: entry.body, beforeMeta: entry.meta };
       applied.push({ action: operation.action, entryId: entry.id, duplicate: false });
       if (operation.action === "remove") {
-        writes.push({ action: "remove", entryId: entry.id, before: entry.body });
+        writes.push({ action: "remove", entryId: entry.id, ...before });
         entries.splice(entries.indexOf(entry), 1);
         continue;
       }
-      const body =
-        operation.action === "edit"
-          ? edited(entry.body, operation.old_text, operation.content)
-          : cleaned(operation.content);
-      writes.push({ action: "patch", entryId: entry.id, before: entry.body, body });
+      const meta = changedMeta(entry.meta, operation);
+      const body = nextBody(entry.body, operation);
+      if (operation.action !== "patch" && body === entry.body && sameMeta(meta, entry.meta))
+        throw new Error("the edit changes nothing");
+      writes.push({ action: "patch", entryId: entry.id, ...before, body, meta });
       entry.body = body;
+      entry.meta = meta;
     } catch (error) {
       throw new Refusal(`operation ${index + 1}: ${(error as Error).message}`, index);
     }
@@ -225,7 +318,10 @@ export function editNotebook(
       throw new Refusal(`a call carries 1 to ${OPERATIONS} operations`);
     yield* lockNotebookSteps(q, scope, actor.now);
     const current = yield* stateSteps(q, scope);
-    const { writes, applied, entries } = plan(current.entries, operations);
+    const { writes, applied, entries } = plan(
+      current.entries.map((entry) => ({ id: entry.id, body: entry.body, meta: metaOf(entry) })),
+      operations,
+    );
     const reason = limitReason(scope, entries);
     if (reason) {
       if (!options?.capacityDetails)
@@ -259,17 +355,24 @@ function undoWrite(
     if (entry) throw new Refusal("the entry is already in the notebook");
     if (duplicateOf(entries, body)) throw new Refusal("the same text is in the notebook again");
     checkLimit(scope, [...entries, { body }]);
-    return { action: "add", entryId: change.entryId, body };
+    return { action: "add", entryId: change.entryId, body, meta: metaOf(change.beforeMeta) };
   }
   if (!entry) throw new Refusal("the entry is no longer in the notebook");
-  if (entry.body !== change.after) throw new Refusal("the entry has changed since");
+  const beforeMeta = metaOf(entry);
+  if (
+    entry.body !== change.after ||
+    (change.afterMeta !== null && !sameMeta(beforeMeta, metaOf(change.afterMeta)))
+  )
+    throw new Refusal("the entry has changed since");
   const body = change.before;
-  if (body === null) return { action: "remove", entryId: entry.id, before: entry.body };
+  const current = { entryId: entry.id, before: entry.body, beforeMeta };
+  if (body === null) return { action: "remove", ...current };
   checkLimit(
     scope,
     entries.map((other) => (other === entry ? { body } : other)),
   );
-  return { action: "patch", entryId: entry.id, before: entry.body, body };
+  const meta = change.beforeMeta === null ? beforeMeta : metaOf(change.beforeMeta);
+  return { action: "patch", ...current, body, meta };
 }
 
 export function undoableChange(
@@ -368,8 +471,7 @@ export type NotebookSearch = {
 };
 
 export function notebookSearchWords(query: string): string[] {
-  const words = query.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
-  return [...new Set(words)].slice(0, SEARCH_WORDS);
+  return [...new Set(textWords(query))].slice(0, SEARCH_WORDS);
 }
 
 const markScore = (marks: NotebookMarkCounts, id: string) => {
@@ -415,10 +517,40 @@ type NotebookBriefSelection<T> = {
 const newestFirst = (a: BriefEntry, b: BriefEntry) =>
   b.updatedAt - a.updatedAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
 
-export function notebookBriefEntries<T extends BriefEntry>(
+export type NotebookIssue = { readonly text: string; readonly paths: readonly string[] };
+
+const PATH_IN_TEXT = /[\w@.-]+(?:\/[\w@.*-]+)*\/?/g;
+
+const plainPath = (path: string) => path.replace(/^(?:\.\/)+/, "").replace(/[./]+$/, "");
+
+/* Why: A named folder matches a glob over its files, so src/merge matches src/merge/**. */
+export function notebookScopeMatcher(
+  issue: NotebookIssue,
+): (entry: Pick<NotebookMeta, "triggers" | "scopeGlobs">) => boolean {
+  const words = ` ${textWords(issue.text).join(" ")} `;
+  const written = (issue.text.match(PATH_IN_TEXT) ?? []).filter((part) => /\/|\.\w+$/.test(part));
+  const named = [...written, ...issue.paths].map(plainPath);
+  const paths = [...new Set(named)]
+    .filter((path) => /[\p{L}\p{N}]/u.test(path))
+    .flatMap((path) => [path, `${path}/_`]);
+  return ({ triggers, scopeGlobs }) =>
+    triggers.some((trigger) => words.includes(` ${textWords(trigger).join(" ")} `)) ||
+    scopeGlobs.some((pattern) => {
+      const glob = new Bun.Glob(pattern);
+      return paths.some((path) => glob.match(path));
+    });
+}
+
+export const isScopedEntry = (entry: Partial<NotebookMeta>) =>
+  !!entry.triggers?.length || !!entry.scopeGlobs?.length;
+
+const SCOPED_ENTRIES = 5;
+
+export function notebookBriefEntries<T extends BriefEntry & Partial<NotebookMeta>>(
   entries: readonly T[],
   marks: NotebookMarkCounts,
   budget: number,
+  matches: (entry: NotebookMeta) => boolean = () => false,
 ): NotebookBriefSelection<T> {
   if (sizeOf(entries) <= budget) return { shown: [...entries], omitted: 0, omittedChars: 0 };
   const taken = new Set<T>();
@@ -431,11 +563,13 @@ export function notebookBriefEntries<T extends BriefEntry>(
       }
   };
   const score = (entry: T) => markScore(marks, entry.id);
-  fill([...entries].sort(newestFirst), Math.floor(budget / 3));
-  fill(
-    [...entries].sort((a, b) => score(b) - score(a) || newestFirst(a, b)),
-    budget,
-  );
+  const ranked = [...entries].sort((a, b) => score(b) - score(a) || newestFirst(a, b));
+  const general = ranked.filter((entry) => !isScopedEntry(entry));
+  const matched = ranked.filter((entry) => isScopedEntry(entry) && matches(metaOf(entry)));
+  fill(matched.slice(0, SCOPED_ENTRIES), Math.floor(budget / 2));
+  fill(general.toSorted(newestFirst), used + Math.floor((budget - used) / 3));
+  fill(general, budget);
+  fill(matched, budget);
   const shown = entries.filter((entry) => taken.has(entry));
   const left = entries.filter((entry) => !taken.has(entry));
   return { shown, omitted: left.length, omittedChars: sizeOf(left) };

@@ -221,6 +221,8 @@ test("the tool's description and parameter descriptions are the reviewed texts",
     operations: schema.properties["operations"]!.description,
     action: items["action"]!.description,
     content: items["content"]!.description,
+    triggers: items["triggers"]!.description,
+    scope_globs: items["scope_globs"]!.description,
     old_text: items["old_text"]!.description,
     query: schema.properties["query"]!.description,
     page: schema.properties["page"]!.description,
@@ -803,4 +805,50 @@ test("a long search result comes in pages that fit a runner answer and record wh
   }
   expect(seen.toSorted()).toEqual(await ids(db, "repository"));
   expect((await uses(db)).flatMap((row) => row.entryIds).toSorted()).toEqual(seen.toSorted());
+});
+
+test("an over-budget brief includes the scoped notes that match the issue and leaves out the others", async () => {
+  const { db, item, call } = await setup();
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workItem)
+        .set({ title: "Rebase stalls the merge queue" })
+        .where(eq(q.t.workItem.id, "item")),
+    ),
+  );
+  await call({
+    notebook: "repository",
+    operations: [
+      { action: "add", content: "Squash at the expected head.", triggers: ["merge queue"] },
+      { action: "add", content: "Wake the VM first.", scope_globs: ["src/issue-vm/**"] },
+    ],
+  });
+  const brief = async (id = "item") =>
+    notebookBrief({ store: db, item: (await getWorkItem(db, id)) ?? item, repository });
+  expect(await brief()).toContain("Wake the VM first.");
+  for (let batch = 0; batch < 2; batch++)
+    await call({
+      notebook: "repository",
+      operations: Array.from({ length: 7 }, (_, index) => ({
+        action: "add",
+        content: `Fact ${batch}-${index} `.padEnd(1_000, "x"),
+      })),
+    });
+  const text = await brief();
+  expect(text).toContain("- Squash at the expected head.");
+  expect(text).not.toContain("Wake the VM first.");
+  const { entries } = await readNotebook(db, repoScope);
+  const shown = entries.filter((entry) => text.includes(entry.body)).map((entry) => entry.id);
+  expect((await uses(db)).at(-1)?.entryIds).toEqual(shown);
+  const wake = entries.find((entry) => entry.body.startsWith("Wake"))!.id;
+  expect(await call({ notebook: "repository", query: "wake" })).toContain(
+    `- [${wake}] (paths: src/issue-vm/**) Wake the VM first.`,
+  );
+  expect(
+    await call({
+      notebook: "repository",
+      operations: [{ action: "add", content: "x", triggers: "merge" }],
+    }),
+  ).toStartWith("operation 1: triggers must be a list of strings");
 });

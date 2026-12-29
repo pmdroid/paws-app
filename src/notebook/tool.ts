@@ -1,6 +1,7 @@
-import type { Db, NotebookScope, NotebookScopeKind } from "../db";
+import type { Db, NotebookEntryRow, NotebookScope, NotebookScopeKind } from "../db";
 import {
   NOTEBOOK_MARKS,
+  NOTEBOOK_SCOPE_LIMITS,
   editNotebook,
   markNotebook,
   notebookMarkCounts,
@@ -11,6 +12,7 @@ import {
   type Notebook,
   type NotebookMarkCounts,
   type NotebookOperation,
+  type NotebookSettings,
 } from "./notebook";
 
 export const NOTEBOOK_TOOL_DESCRIPTION =
@@ -33,7 +35,11 @@ export const NOTEBOOK_PARAMETER_DESCRIPTIONS = {
   action:
     "`add`: create an entry; exact duplicates are ignored. `edit`: replace only the old_text passage inside one entry with content, leaving the rest of the entry as it is. `patch`: replace one entire entry, not just the matched text. `remove`: delete one entire entry.",
   content:
-    "Required for add, edit and patch; at most 1,000 characters, ideally 200–400. One observation per entry: what holds, why it matters and where you saw it. Make it understandable without this session. For patch, include every useful fact that should remain. For edit, the text that replaces old_text; an empty string deletes the passage, and the whole entry stays within 1,000 characters.",
+    "Required for add, edit and patch; at most 1,000 characters, ideally 200–400. One observation per entry: what holds, why it matters and where you saw it. Make it understandable without this session. For patch, include every useful fact that should remain. For edit, the text that replaces old_text, or omit it to change only triggers or scope_globs; an empty string deletes the passage, and the whole entry stays within 1,000 characters.",
+  triggers:
+    "Optional for add, edit and patch. For a note that matters only for some issues: up to 6 words or phrases, at most 60 characters each. When the notebook is larger than the brief, a note with triggers or scope_globs is in the brief only of issues whose title or description has one of the phrases as whole words, or that name a matching path. Omit to keep what the entry has; an empty list clears it.",
+  scope_globs:
+    "Optional for add, edit and patch. Up to 6 path globs relative to the repository, such as src/merge/**, that say which issues the note is for. Works like triggers, and either one is enough.",
   old_text:
     "Required for edit, patch and remove. A literal substring of the current entry that identifies exactly one entry in the selected notebook. For patch and remove it selects the whole entry to replace or delete. For edit it is the exact passage to replace and must occur only once in that entry.",
   query:
@@ -92,6 +98,16 @@ function definition(kinds: readonly NotebookToolKind[], description: string, mar
               action: described("action", { type: "string", enum: [...ACTIONS] }),
               content: described("content", { type: "string" }),
               old_text: described("old_text", { type: "string" }),
+              triggers: described("triggers", {
+                type: "array",
+                maxItems: NOTEBOOK_SCOPE_LIMITS.triggers,
+                items: { type: "string", maxLength: NOTEBOOK_SCOPE_LIMITS.triggerChars },
+              }),
+              scope_globs: described("scope_globs", {
+                type: "array",
+                maxItems: NOTEBOOK_SCOPE_LIMITS.scopeGlobs,
+                items: { type: "string", maxLength: NOTEBOOK_SCOPE_LIMITS.scopeGlobChars },
+              }),
             },
             required: ["action"],
             additionalProperties: false,
@@ -160,27 +176,53 @@ const shown = (
   ].join("\n");
 };
 
-const counted = (entries: readonly { id: string; body: string }[], counts: NotebookMarkCounts) =>
-  entries.map(({ id, body }) => {
+function settingsNote(entry: Pick<NotebookEntryRow, "triggers" | "scopeGlobs">): string {
+  const parts = [
+    entry.triggers.length ? `triggers: ${entry.triggers.join(", ")}` : "",
+    entry.scopeGlobs.length ? `paths: ${entry.scopeGlobs.join(", ")}` : "",
+  ].filter(Boolean);
+  return parts.length ? ` (${parts.join("; ")})` : "";
+}
+
+const counted = (entries: readonly NotebookEntryRow[], counts: NotebookMarkCounts) =>
+  entries.map((entry) => {
+    const { id, body } = entry;
     const { useful = 0, wrong = 0 } = counts.get(id) ?? {};
     const marked = useful || wrong ? ` (useful ${useful}, wrong ${wrong})` : "";
-    return { id, body: `[${id}]${marked} ${body}` };
+    return { id, body: `[${id}]${marked}${settingsNote(entry)} ${body}` };
   });
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
+function settings(args: Record<string, unknown>, index: number): NotebookSettings {
+  const list = (key: "triggers" | "scope_globs") => {
+    const value = args[key];
+    if (value === undefined || value === null) return {};
+    if (!Array.isArray(value) || !value.every((part) => typeof part === "string"))
+      throw new Error(`operation ${index + 1}: ${key} must be a list of strings`);
+    return { [key]: value as string[] };
+  };
+  return { ...list("triggers"), ...list("scope_globs") };
+}
+
 function operation(raw: unknown, index: number): NotebookOperation {
   const args = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   const action = args["action"];
-  if (action === "add") return { action, content: text(args["content"]) };
+  if (action === "add") return { action, content: text(args["content"]), ...settings(args, index) };
   if (action === "patch")
-    return { action, old_text: text(args["old_text"]), content: text(args["content"]) };
+    return {
+      action,
+      old_text: text(args["old_text"]),
+      content: text(args["content"]),
+      ...settings(args, index),
+    };
   if (action === "edit") {
     const content = args["content"];
     return {
       action,
       old_text: text(args["old_text"]),
       ...(typeof content === "string" && { content }),
+      ...settings(args, index),
     };
   }
   if (action === "remove") return { action, old_text: text(args["old_text"]) };

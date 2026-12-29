@@ -148,6 +148,39 @@
 .wp-revision button svg {
   width: 14px;
 }
+.wp-audience {
+  margin-top: 20px;
+  border-top: var(--hair);
+  padding-top: 14px;
+}
+.wp-audience summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.wp-audience .wp-excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.wp-note-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.wp-note-fields input,
+.wp-note-fields select {
+  display: block;
+  width: 100%;
+  height: 32px;
+  margin-top: 4px;
+  padding: 0 9px;
+  border: var(--line);
+  border-radius: var(--radius-m);
+  background: var(--g0);
+  color: var(--g9);
+}
 .wp-empty {
   padding: 30px 0;
   color: var(--g7);
