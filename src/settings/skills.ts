@@ -1,4 +1,4 @@
-import { send, readBody, ContractBodyError } from "../http-contract";
+import { send, readBody, ContractBodyError, ContractResponseError } from "../http-contract";
 import { bodyErrors, workflowContracts as routes } from "./http-contracts";
 import { JsonBodyError } from "../webhook-body";
 import { isWorkspaceAdmin } from "../workspace";
@@ -36,7 +36,7 @@ import {
   type SkillRequest,
   type SkillUpdates,
 } from "../skills";
-import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
+import { isRecord, localRequest, sameToken } from "./handler";
 import { describeHook } from "./hooks";
 import { readSkillUpload } from "./upload";
 
@@ -62,7 +62,12 @@ export async function handleSkillSettingsRequest(
 ): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname !== SKILL_SETTINGS_PATH) return null;
-  const op = request.method === "PUT" ? routes.saveSkills : routes.skills;
+  const op =
+    request.method === "POST"
+      ? routes.changeSkills
+      : request.method === "PUT"
+        ? routes.saveSkills
+        : routes.skills;
   if (!localRequest(request, options.trustedOrigin))
     return send(op, 403, { error: "Skill settings are only available on the local Paws origin" });
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
@@ -85,7 +90,7 @@ export async function handleSkillSettingsRequest(
       ...(notice ? { notice } : {}),
       ...(found ? { found } : {}),
     };
-    return request.method === "POST" ? json(body) : send(op, 200, body);
+    return send(op, 200, body);
   };
   if (request.method === "GET") {
     const reinstall = await options.updates?.check(await store.run(listSkillsSteps));
@@ -99,9 +104,7 @@ export async function handleSkillSettingsRequest(
   if (request.method !== "POST" && home === undefined)
     return send(op, 405, { error: "Method not allowed" });
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-    return request.method === "POST"
-      ? json({ error: "CSRF token missing" }, 403)
-      : send(op, 403, { error: "CSRF token missing" });
+    return send(op, 403, { error: "CSRF token missing" });
   if (home !== undefined) {
     let projects: ProjectSkills[];
     try {
@@ -136,26 +139,34 @@ export async function handleSkillSettingsRequest(
       await options.audit("settings.skill.add", added(store, skill));
       return await listing(`Added ${skill.name} ${shortVersion(skill)}.`);
     }
-    let body: unknown;
+    let body;
     try {
-      body = await readJson(request);
+      body = await readBody(routes.changeSkills, request, 128 * 1024);
     } catch (caughtError1) {
+      if (caughtError1 instanceof ContractBodyError && caughtError1.issues.length)
+        return send(op, 400, {
+          error:
+            caughtError1.issues[0]?.path[0] === "action"
+              ? "Unknown skill action"
+              : "Expected a JSON object",
+        });
+
       journalCaught(caughtError1, "skills.handleSkillSettingsRequest.readJson", null);
-      return json({ error: "Expected a JSON body of at most 128 KiB" }, 400);
+      return send(op, 400, { error: "Expected a JSON body of at most 128 KiB" });
     }
-    if (!isRecord(body)) return json({ error: "Expected a JSON object" }, 400);
+
     const name = typeof body.name === "string" ? body.name.trim() : "";
-    const agents = stringList(body.agents);
+    const agents = body.agents;
     switch (body.action) {
       case "find":
         return await listing(undefined, await findSkills(registry, parseSource(body.source)));
       case "add": {
-        const paths = stringList(body.paths);
+        const paths = body.paths;
         if (paths) {
           const source = parseSource(body.source);
           const { skills, hooks } = await addSkills(registry, source, paths, {
             ...(agents ? { agents } : {}),
-            hooks: stringList(body.hooks) ?? [],
+            hooks: body.hooks ?? [],
           });
           for (const skill of skills)
             await options.audit("settings.skill.add", added(store, skill));
@@ -186,7 +197,8 @@ export async function handleSkillSettingsRequest(
         return await listing(`Updated ${name} to ${shortVersion(after)}.`);
       }
       case "agents": {
-        if (agents === undefined) return json({ error: "Choose the agents for this skill." }, 400);
+        if (agents === undefined)
+          return send(op, 400, { error: "Choose the agents for this skill." });
         const { after } = await changeSkillAgents(registry, name, agents);
         await options.audit(
           "settings.skill.agents",
@@ -202,13 +214,12 @@ export async function handleSkillSettingsRequest(
         );
         return await listing(`Removed ${name}. Runners uninstall it before their next run.`);
       }
-      default:
-        return json({ error: "Unknown skill action" }, 400);
     }
   } catch (error) {
+    if (error instanceof ContractResponseError) throw error;
     journalCaught(error, "skills.handleSkillSettingsRequest.trim", null);
-    if (error instanceof SkillError) return json({ error: error.message }, error.status);
-    return json({ error: "The skill could not be saved" }, 503);
+    if (error instanceof SkillError) return send(op, error.status, { error: error.message });
+    return send(op, 503, { error: "The skill could not be saved" });
   }
 }
 
@@ -243,10 +254,6 @@ function parseSource(value: unknown): SkillRequest {
     };
   }
   throw new SkillError("Choose an npm package or a git URL.");
-}
-
-function stringList(value: unknown): string[] | undefined {
-  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : undefined;
 }
 
 function added(store: Db, skill: SkillPin): string {

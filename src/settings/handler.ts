@@ -164,30 +164,6 @@ export function sameToken(token: string | null, expected: string): boolean {
   return actual.length === correct.length && timingSafeEqual(actual, correct);
 }
 
-export async function readJson(request: Request): Promise<unknown> {
-  if (request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json")
-    throw new Error("Expected JSON");
-  const reader = request.body?.getReader();
-  if (!reader) throw new Error("Missing body");
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const result = await reader.read();
-      if (result.done) break;
-      size += result.value.byteLength;
-      if (size > 128 * 1024) {
-        await reader.cancel();
-        throw new Error("Body too large");
-      }
-      chunks.push(result.value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-}
-
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

@@ -14,10 +14,10 @@ type Preview = { text: string; total: number; sections: { name: string; characte
 export type Responses = [
   Fits<Brief, Body<"brief" | "saveBrief">>,
   Fits<Preview, Body<"preview">>,
-  Fits<HookListing, Body<"hooks">>,
-  Fits<SkillListing, Body<"skills" | "saveSkills">>,
+  Fits<HookListing, Body<"hooks" | "changeHooks">>,
+  Fits<SkillListing, Body<"skills" | "saveSkills" | "changeSkills">>,
   Fits<MergeSettingsView, Body<"merging" | "saveMerging">>,
   Fits<{ queue: QueueSettings }, Body<"queue" | "saveQueue">>,
-  Fits<FindingSettings, Body<"findings" | "saveFindings">>,
+  Fits<FindingSettings, Body<"findings" | "saveFindings" | "groupFindings">>,
   Fits<ExperimentalSettings, Body<"experimental" | "saveExperimental">>,
 ];
