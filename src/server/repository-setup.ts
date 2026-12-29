@@ -1,3 +1,5 @@
+import { ContractBodyError, ContractResponseError, readBody, send } from "../http-contract";
+import { repositorySetupContracts as routes } from "./repositories";
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import {
@@ -106,6 +108,16 @@ export function createRepositorySetup(options: {
   return async (request: Request): Promise<Response | null> => {
     const url = new URL(request.url);
     if (url.pathname !== START && url.pathname !== CALLBACK) return null;
+    const contract = Object.values(routes).find(
+      ({ path, method }) => path === url.pathname && method === request.method,
+    );
+    function reply(body: unknown, status = 200) {
+      const response = contract
+        ? send(contract, status, body)
+        : Response.json(body, { status, headers: { "cache-control": "no-store" } });
+      response.headers.set("referrer-policy", "no-referrer");
+      return response;
+    }
     const state = url.searchParams.get("state");
     if (
       url.pathname === CALLBACK &&
@@ -335,9 +347,13 @@ export function createRepositorySetup(options: {
         }
       }
       if (request.method === "POST") {
-        const body = await readWorkspaceJson(request);
-        if (!record(body) || Object.keys(body).length)
-          return reply({ error: "Invalid sign-in request." }, 400);
+        try {
+          await readBody(routes.connect, request, 16 * 1024);
+        } catch (error) {
+          if (error instanceof ContractBodyError && error.issues.length)
+            return reply({ error: "Invalid sign-in request." }, 400);
+          throw error;
+        }
         const app = activation.template();
         const secret = newGitHubOAuthSecret();
         await activation.save(secret.id, { app, verifier: secret.verifier });
@@ -496,6 +512,7 @@ export function createRepositorySetup(options: {
         },
       });
     } catch (caughtError1) {
+      if (caughtError1 instanceof ContractResponseError) throw caughtError1;
       journalCaught(caughtError1, "repository-setup.createRepositorySetup.all", null);
       return reply(
         {
@@ -512,10 +529,4 @@ export function createRepositorySetup(options: {
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function reply(body: unknown, status = 200) {
-  return Response.json(body, {
-    status,
-    headers: { "cache-control": "no-store", "referrer-policy": "no-referrer" },
-  });
 }

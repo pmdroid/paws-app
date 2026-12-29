@@ -1,3 +1,6 @@
+import { send } from "../http-contract";
+import { repositoryContracts as contracts } from "./http-contracts";
+export { repositoryContracts, HTTP_CONTRACTS } from "./http-contracts";
 import {
   hasRulecheckRules,
   policyChecks,
@@ -16,10 +19,8 @@ type CheckPlugin = Omit<NonNullable<CheckView["plugin"]>, "id">;
 const QUERY_LENGTH = 8_192;
 const PATHS = 200;
 const PATH_LENGTH = 256;
-const HEADERS = { "cache-control": "no-store" };
 
-const failed = (status: number, error: string) =>
-  Response.json({ error }, { status, headers: HEADERS });
+const failed = (status: number, error: string) => send(contracts.checks, status, { error });
 
 /* Security: These paths come from the address, so they are bounded, only compared with the policy's patterns
    and never opened. */
@@ -80,14 +81,14 @@ export function createRepositoryChecksHandler(options: {
   }
 
   return async (request: Request, principal?: WorkspacePrincipal): Promise<Response> => {
-    if (principal === undefined) return failed(401, "Sign in to Paws.");
-    if (request.method !== "GET") return failed(405, "Method not allowed.");
     const url = new URL(request.url);
+    const route = url.pathname === contracts.list.path ? contracts.list : contracts.checks;
+    if (principal === undefined) return send(route, 401, { error: "Sign in to Paws." });
+    if (request.method !== "GET") return send(route, 405, { error: "Method not allowed." });
     const mine = await options.store.run((q) =>
       memberRepositoriesSteps(q, principal.workspaceId, principal.userId),
     );
-    if (url.pathname === "/api/repositories")
-      return Response.json({ repositories: mine }, { headers: HEADERS });
+    if (route === contracts.list) return send(route, 200, { repositories: mine });
     const named = /^\/api\/repositories\/([\w.-]+)\/([\w.-]+)\/checks$/.exec(url.pathname);
     const name = named && `${named[1]}/${named[2]}`.toLowerCase();
     const repository = mine.find((entry) => entry.toLowerCase() === name);
@@ -102,7 +103,7 @@ export function createRepositoryChecksHandler(options: {
       );
     try {
       const answer = await view(repository, paths, url.searchParams.get("route") || null);
-      return answer instanceof Response ? answer : Response.json(answer, { headers: HEADERS });
+      return answer instanceof Response ? answer : send(route, 200, answer);
     } catch (error) {
       if (!(error instanceof PolicyReadUnavailable)) throw error;
       journalCaught(error, "repository-checks.read", null);
