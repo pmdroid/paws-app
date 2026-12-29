@@ -754,3 +754,21 @@ export const workResultSeen = pgTable(
   },
   (table) => [primaryKey({ columns: [table.userId, table.itemId] })],
 );
+
+export const workCommit = pgTable(
+  "work_commit",
+  {
+    workspaceId: text("workspace_id").notNull(),
+    repository: text().notNull(),
+    sha: text().notNull(),
+    itemId: text("item_id")
+      .notNull()
+      .references(() => workItem.id),
+    kind: text({ enum: ["candidate", "merged"] }).notNull(),
+    at: bigint({ mode: "number" }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.repository, t.sha, t.itemId] }),
+    check("work_commit_kind", sql`kind in ('candidate', 'merged')`),
+  ],
+);

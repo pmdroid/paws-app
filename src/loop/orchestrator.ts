@@ -5804,13 +5804,17 @@ export class Orchestrator {
                 : ["-C", worktree, "update-ref", ref, head, at],
             );
           if (ref !== "HEAD")
-            await this.store.run((q) =>
-              recordItemCandidateSteps(q, {
-                itemId: item.id,
-                sha: head,
-                branch: item.branchName,
-                recordedAt: this.now(),
-              }),
+            await this.store.transaction((q) =>
+              recordItemCandidateSteps(
+                q,
+                {
+                  itemId: item.id,
+                  sha: head,
+                  branch: item.branchName,
+                  recordedAt: this.now(),
+                },
+                { start: false },
+              ),
             );
           reason = "the checks run changed the commit";
         } else if (result.cancelled) reason = "the run was cancelled";
@@ -8088,14 +8092,18 @@ export class Orchestrator {
     const current = await this.store.run((q) => this.publicationStateSteps(q, item.id));
     if (!current || current.state === "awaiting_input") return { kind: "obsolete" };
     const now = () => this.now();
-    await this.store.run(function* (q) {
+    await this.store.transaction(function* (q) {
       if (newPublication)
-        yield* recordItemCandidateSteps(q, {
-          itemId: item.id,
-          sha: published.head,
-          branch: item.branchName,
-          recordedAt: now(),
-        });
+        yield* recordItemCandidateSteps(
+          q,
+          {
+            itemId: item.id,
+            sha: published.head,
+            branch: item.branchName,
+            recordedAt: now(),
+          },
+          { start: false },
+        );
       yield* recordItemPullRequestSteps(q, {
         itemId: item.id,
         pullNumber: published.pull.number,
@@ -12827,13 +12835,17 @@ export class Orchestrator {
     await this.restoreCandidate(item, signal);
     const candidate = await ensureCandidateRef(placement);
     if (!(await this.store.run((q) => getItemCandidateSteps(q, item.id))))
-      await this.store.run((q) =>
-        recordItemCandidateSteps(q, {
-          itemId: item.id,
-          sha: candidate.head,
-          branch: item.branchName,
-          recordedAt: this.now(),
-        }),
+      await this.store.transaction((q) =>
+        recordItemCandidateSteps(
+          q,
+          {
+            itemId: item.id,
+            sha: candidate.head,
+            branch: item.branchName,
+            recordedAt: this.now(),
+          },
+          { start: true },
+        ),
       );
     return candidate.mirrorPath;
   }
@@ -12868,7 +12880,11 @@ export class Orchestrator {
     const now = this.now();
     await this.store.transaction(function* (q) {
       const { id: itemId, branchName: branch } = item;
-      yield* recordItemCandidateSteps(q, { itemId, sha: head, branch, recordedAt: now });
+      yield* recordItemCandidateSteps(
+        q,
+        { itemId, sha: head, branch, recordedAt: now },
+        { start: true },
+      );
       if (baseSha === undefined) return;
       const saved = (yield* getWorkItemSteps(q, itemId))?.checkpoint;
       const start = { phase: "running", wipCommit: head, baseSha } as const;
@@ -12961,13 +12977,17 @@ export class Orchestrator {
     if (!remote) await git(["-C", checkout, "reset", "--hard", tip]);
     else {
       await this.restoreCandidate(item, signal, tip);
-      await this.store.run((q) =>
-        recordItemCandidateSteps(q, {
-          itemId: item.id,
-          sha: tip,
-          branch: item.branchName,
-          recordedAt: this.now(),
-        }),
+      await this.store.transaction((q) =>
+        recordItemCandidateSteps(
+          q,
+          {
+            itemId: item.id,
+            sha: tip,
+            branch: item.branchName,
+            recordedAt: this.now(),
+          },
+          { start: false },
+        ),
       );
     }
     await this.recordAdoptedPatchIds(item, checkout, commits, signal);

@@ -1,3 +1,4 @@
+import { linkCommitSteps } from "./work-commit";
 import { eq } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 
@@ -8,19 +9,26 @@ export type ItemCandidate = {
   recordedAt: number;
 };
 
-export function* recordItemCandidateSteps(q: Q, candidate: ItemCandidate) {
+export function* recordItemCandidateSteps(
+  q: Q,
+  candidate: ItemCandidate,
+  { start }: { start: boolean },
+) {
   const { itemCandidate } = q.t;
   const { sha, branch, recordedAt } = candidate;
+  const previous = start ? null : yield* getItemCandidateSteps(q, candidate.itemId);
   yield* q.exec(
     q.orm
       .insert(itemCandidate)
       .values(candidate)
       .onConflictDoUpdate({ target: itemCandidate.itemId, set: { sha, branch, recordedAt } }),
   );
+  if (!start && previous?.sha !== sha)
+    yield* linkCommitSteps(q, candidate.itemId, sha, "candidate", recordedAt);
 }
 
 export async function recordItemCandidate(store: Db, candidate: ItemCandidate): Promise<void> {
-  await store.run((q) => recordItemCandidateSteps(q, candidate));
+  await store.transaction((q) => recordItemCandidateSteps(q, candidate, { start: false }));
 }
 
 export function* getItemCandidateSteps(q: Q, itemId: string) {
