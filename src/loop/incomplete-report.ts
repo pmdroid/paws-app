@@ -5,7 +5,7 @@ import { journalCaught } from "../journal";
 export function incompleteReport(report: string, skipped: readonly string[]): string | undefined {
   try {
     const parsed = JSON.parse(report) as {
-      required?: { id?: string; kind?: string; result?: { exitCode?: unknown } }[];
+      required?: { id?: string; kind?: string; status?: string; result?: { exitCode?: unknown } }[];
       rules?: unknown[];
       blocked?: unknown;
     };
@@ -16,7 +16,11 @@ export function incompleteReport(report: string, skipped: readonly string[]): st
         : "the runner's Closeout listed no checks";
     if (required.some((entry) => entry.result && entry.result.exitCode !== 0)) return undefined;
     const unstarted = required.find(
-      (entry) => entry.kind === "command" && !entry.result && !skipped.includes(entry.id ?? ""),
+      (entry) =>
+        entry.kind === "command" &&
+        entry.status !== "skipped" &&
+        !entry.result &&
+        !skipped.includes(entry.id ?? ""),
     );
     return unstarted ? `no result for ${unstarted.id} (it never started)` : undefined;
   } catch (caughtError18) {

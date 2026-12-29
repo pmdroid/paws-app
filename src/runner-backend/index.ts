@@ -3797,6 +3797,7 @@ function routeFields(
 ): NonNullable<RunAgentOptions["closeoutRoute"]> {
   return {
     name: route.name,
+    profile: route.profile,
     paths: [...route.paths],
     maxFiles: route.maxFiles,
     maxLines: route.maxLines,

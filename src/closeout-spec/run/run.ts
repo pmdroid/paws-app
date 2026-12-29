@@ -51,6 +51,7 @@ import {
 } from "./exec";
 import { credentialSecrets, scrubCommandEnv, type PullRequestDraft } from "./env";
 import { withRetryLock } from "./lock";
+import { skipReason } from "../evaluate/profile";
 import { matchPaths } from "./paths";
 import {
   createProbeRunner,
@@ -678,7 +679,8 @@ function classify(
   head: string,
   records: EvidenceRecord[],
 ): Classified {
-  if (!inScope(item, changed)) {
+  const skipped = item.kind === "command" ? skipReason(item) : undefined;
+  if (skipped !== undefined || !inScope(item, changed)) {
     return {
       kind: "skip",
       stop: false,
@@ -686,7 +688,7 @@ function classify(
         id: item.id,
         kind: item.kind,
         state: "skipped",
-        message: "no changed path matches",
+        message: skipped ?? "no changed path matches",
       },
     };
   }

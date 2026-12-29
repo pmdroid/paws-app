@@ -88,6 +88,7 @@ test("a run without a route carries none", async () => {
 
 const ROUTE = {
   name: "docs",
+  profile: "light",
   paths: ["docs/**"],
   maxFiles: 3,
   maxLines: 80,

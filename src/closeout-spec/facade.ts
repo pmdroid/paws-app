@@ -44,10 +44,15 @@ import {
 import type { GitBlob, GitReader } from "./policy/git";
 import { recheckDigest } from "./policy/canonical";
 import { anyPathMatches } from "./policy/paths";
-import { PUBLIC_POLICY_PATH } from "./policy/resolve";
+import { PUBLIC_POLICY_PATH, type TreePolicy } from "./policy/resolve";
 import { changesPolicyInput } from "./policy/inputs";
 import { isPreExisting, type ChangedLines } from "./review/changed";
-import type { CloseoutRoute } from "./evaluate/route";
+import {
+  applyProfile,
+  PROFILE_KEPT_ALL_CODE,
+  skipReason,
+  type CloseoutRoute,
+} from "./evaluate/profile";
 import { earlierFindings } from "./review/earlier";
 import { scrubCommandEnv, type PullRequestDraft } from "./run/env";
 import {
@@ -89,7 +94,6 @@ import {
   type PublishedEvidence,
   type ResolvedPolicy,
   type ResolvedCommand,
-  type ResolvedEvidence,
   type ResolvedPolicyAbsent,
   type ResolvedRequirement,
   type ResolvedReview,
@@ -633,6 +637,8 @@ export async function reviewRequirements(
         failOn: Severity;
         paths?: string[];
         minChangedLines?: number;
+        // Why: Set for an optional review. Only these profiles add it.
+        profiles?: string[];
       }>;
       reviewFirst?: { fast: string[]; later: string[]; laterCommands: string[] };
       // Why: Set when a check has `after`. The first run leaves out the commands in `behind`.
@@ -666,7 +672,7 @@ export async function reviewRequirements(
       : {}),
     items: loaded.policy.items
       .filter((item): item is ResolvedReview => item.kind === "review")
-      .map(({ id, gate, independence, parallel, failOn, paths, minChangedLines }) => ({
+      .map(({ id, gate, independence, parallel, failOn, paths, minChangedLines, optional }) => ({
         id,
         gate,
         independence,
@@ -674,8 +680,32 @@ export async function reviewRequirements(
         failOn,
         ...(paths !== undefined ? { paths } : {}),
         ...(minChangedLines !== undefined ? { minChangedLines } : {}),
+        ...(optional === true ? { profiles: profilesAdding(loaded.policy, id) } : {}),
       })),
   };
+}
+
+function profilesAdding(policy: ResolvedPolicy, id: string): string[] {
+  if (policy.source === "none") return [];
+  return Object.entries(policy.profiles ?? {}).flatMap(([name, profile]) =>
+    profile.add?.includes(id) ? [name] : [],
+  );
+}
+
+/* Why: For whoever asks a person about a check before Closeout judges it. An added check comes without
+   its paths, as Closeout judges it. With an unknown profile nothing is left out, because Closeout blocks. */
+export async function checksForChange(input: {
+  repo: string;
+  base: string;
+  head: string;
+  policyCommit?: string;
+  route?: CloseoutRoute;
+}): Promise<ResolvedRequirement[] | null> {
+  const loaded = await loadOrigin(input.repo, [], gitReader, input.policyCommit);
+  if (!loaded.ok) return null;
+  const chosen = await profiled(input, loaded.policy, input.base, input.head);
+  const { items } = chosen.ok ? chosen.policy : loaded.policy;
+  return items.filter((item) => skipReason(item) === undefined);
 }
 
 export async function ciMappings(repo: string): Promise<Array<{ id: string; ci: string }>> {
@@ -718,21 +748,6 @@ export async function broadTestCheck(input: {
   if (selection.mode === "full") return { broad: true, selection: "full/0" };
   const count = Math.max(selection.targets.length, selection.affected ?? 0);
   return { broad: count > BROAD_TEST_FILES, selection: `selected/${count}` };
-}
-
-export async function visualReviewRequirements(
-  repo: string,
-  commit?: string,
-): Promise<{ ok: true; items: ResolvedEvidence[] } | { ok: false; message: string }> {
-  const loaded = await loadOrigin(repo, [], gitReader, commit);
-  if (!loaded.ok) return { ok: false, message: loaded.message };
-  return {
-    ok: true,
-    items: loaded.policy.items.filter(
-      (item): item is ResolvedEvidence =>
-        item.kind === "evidence" && (item as ResolvedEvidence).approval === "human",
-    ),
-  };
 }
 
 export async function approvalRules(repo: string, commit?: string): Promise<ResolvedRule[]> {
@@ -807,10 +822,19 @@ export async function mainTestChecks(
   changed?: readonly string[],
   at?: string,
   remote?: GitReader,
+  routed?: { route: CloseoutRoute | undefined; base: string; head: string },
 ): Promise<{ id: string; resources: TestResources }[] | null> {
   const policy = at ? await commitPolicy(repo, at, remote) : await mainPolicy(repo);
   if (policy === null) return null;
-  return (policy?.items ?? []).flatMap((item) =>
+  const chosen =
+    policy && routed
+      ? await profiled({ repo, route: routed.route }, policy, routed.base, routed.head)
+      : undefined;
+  // Why: Without a change, a VM is sized for every check that a profile could add.
+  const items = (chosen?.ok ? chosen.policy : policy)?.items.filter(
+    (item) => changed === undefined || skipReason(item) === undefined,
+  );
+  return (items ?? []).flatMap((item) =>
     item.kind === "command" &&
     !("supported" in item) &&
     (item.select !== undefined || item.resources !== undefined || item.id === "test") &&
@@ -823,14 +847,7 @@ export async function mainTestChecks(
   );
 }
 
-async function mainPolicy(
-  repo: string,
-  commit?: string,
-): Promise<
-  | { digest: string; retry?: RetryPolicy; rerun?: RerunPolicy; items: ResolvedRequirement[] }
-  | undefined
-  | null
-> {
+async function mainPolicy(repo: string, commit?: string): Promise<TreePolicy | undefined | null> {
   if (commit !== undefined) {
     const input = { repo, git: gitReader };
     const loaded = await filled(input, () => loadCommitPolicy(input, commit));
@@ -1094,13 +1111,27 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
       input.trust,
     );
   }
+  const chosen = await profiled(input, loaded.policy, resolved.base, resolved.head);
+  if (!chosen.ok) {
+    return evaluate(
+      loaded.policy,
+      [],
+      requestOf(input, candidate, {
+        base: resolved.base,
+        head: resolved.head,
+        evidenceError: chosen.message,
+      }),
+      input.trust,
+    );
+  }
+  const { policy } = chosen;
   const evidenceDir = input.evidenceDir ?? join(input.repo, ".closeout");
   const evidence = createEvidenceStore({ root: evidenceDir });
   const rejections = new Map<string, string>();
   const { base, head } = resolved;
   const view = (execute?: string) =>
     finish(input, loaded.policy, candidate, base, head, evidenceDir, execute);
-  const checks = orderedChecks(loaded.policy, input, view);
+  const checks = orderedChecks(policy, input, view);
   const ran = await runCloseoutCommands({
     signal: input.signal,
     onReuseRejected(check, reason, detail) {
@@ -1110,14 +1141,14 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
     ...(input.onTurnReused ? { onTurnReused: input.onTurnReused } : {}),
     changedLineRanges: await reviewLineRanges(
       input,
-      loaded.policy,
+      policy,
       (await evidence.load()).records,
       resolved.base,
       resolved.head,
     ),
     checkoutExclusions: input.checkoutExclusions,
     repo: input.repo,
-    policy: loaded.policy,
+    policy,
     base: resolved.base,
     head: resolved.head,
     resolved: { base: resolved.base, head: resolved.head },
@@ -1419,15 +1450,47 @@ async function judge(
   );
 }
 
+/* Why: The rules come from the same place for a run and for the decision after it, so both leave out the same checks. */
+async function profiled<P extends ResolvedPolicy | TreePolicy>(
+  input: Pick<DecisionInput, "repo" | "route"> & { env?: DecisionInput["env"] },
+  policy: P,
+  base: string,
+  head: string,
+) {
+  if (input.route === undefined || ("source" in policy && policy.source === "none"))
+    return { ok: true as const, policy, note: undefined };
+  const env = scrubCommandEnv(input.env);
+  const [diff, lines, baseHighRiskGlobs] = await Promise.all([
+    trustedChangedPaths(input.repo, base, head, input.env),
+    changedLines(input.repo, base, head, env),
+    highRiskGlobsAt(input.repo, base, env),
+  ]);
+  return applyProfile(policy, input.route, {
+    paths: diff.ok ? diff.paths : undefined,
+    lines,
+    baseHighRiskGlobs,
+  });
+}
+
 async function finish(
   input: DecisionInput,
-  policy: ResolvedPolicy,
+  loaded: ResolvedPolicy,
   candidate: CandidateIdentity,
   base: string,
   head: string,
   evidenceDir: string,
   execute?: string,
 ): Promise<DecisionDocument> {
+  const chosen = await profiled(input, loaded, base, head);
+  if (!chosen.ok) {
+    return evaluate(
+      loaded,
+      [],
+      requestOf(input, candidate, { base, head, evidenceError: chosen.message }),
+      input.trust,
+    );
+  }
+  const { policy } = chosen;
   const evidence = createEvidenceStore({ root: evidenceDir });
   const snapshot = await evidence.load();
   if (snapshot.invalid !== undefined) {
@@ -1438,15 +1501,7 @@ async function finish(
       input.trust,
     );
   }
-  const paths = await readChangedPaths(
-    input.repo,
-    policy,
-    input.gate,
-    base,
-    head,
-    input.env,
-    input.route !== undefined,
-  );
+  const paths = await readChangedPaths(input.repo, policy, input.gate, base, head, input.env);
   if (!paths.ok) {
     return evaluate(
       policy,
@@ -1463,13 +1518,8 @@ async function finish(
     paths.paths,
     input.env,
   );
-  const lines =
-    input.route !== undefined ||
-    policy.items.some((item) => item.gate === input.gate && "minChangedLines" in item)
-      ? await changedLines(input.repo, base, head, scrubCommandEnv(input.env))
-      : undefined;
-  const routeGlobs = input.route
-    ? await highRiskGlobsAt(input.repo, base, scrubCommandEnv(input.env))
+  const lines = policy.items.some((item) => item.gate === input.gate && "minChangedLines" in item)
+    ? await changedLines(input.repo, base, head, scrubCommandEnv(input.env))
     : undefined;
   const lineRanges = await reviewLineRanges(input, policy, snapshot.records, base, head);
   const published =
@@ -1503,8 +1553,6 @@ async function finish(
       head,
       ...(paths.paths !== undefined ? { changedPaths: paths.paths } : {}),
       ...(lines !== undefined ? { changedLines: lines } : {}),
-      ...(input.route ? { route: input.route } : {}),
-      ...(routeGlobs !== undefined ? { routeHighRiskGlobs: routeGlobs } : {}),
       ...(lineRanges !== undefined ? { changedLineRanges: lineRanges } : {}),
       ...(published !== undefined ? { published } : {}),
       ...(approvals !== undefined ? { approvals } : {}),
@@ -1515,6 +1563,8 @@ async function finish(
   if (result.items.some((item) => item.kind === "verify" && item.state === "unsupported")) {
     await verifyItems(result, policy, input.verifyStages, input.evidenceDir, execute);
   }
+  if (chosen.note !== undefined)
+    result.warnings.push({ code: PROFILE_KEPT_ALL_CODE, message: chosen.note });
   if (result.items.length === 0) return result;
   result.items = markWaiting(policy.items, afterView(input, result));
   result.decision = decide(result.items);
@@ -1678,8 +1728,6 @@ function requestOf(
     request.candidatePolicyError = extra.candidatePolicyError;
   if (extra.published !== undefined) request.published = extra.published;
   if (extra.approvals !== undefined) request.approvals = extra.approvals;
-  if (extra.route !== undefined) request.route = extra.route;
-  if (extra.routeHighRiskGlobs !== undefined) request.routeHighRiskGlobs = extra.routeHighRiskGlobs;
   return request;
 }
 
@@ -1690,11 +1738,10 @@ async function readChangedPaths(
   base: string,
   head: string,
   env: NodeJS.ProcessEnv | undefined,
-  routed = false,
 ): Promise<{ ok: true; paths?: string[] } | { ok: false; message: string }> {
-  if (!needsPaths(policy, gate) && !routed) return { ok: true };
+  if (!needsPaths(policy, gate)) return { ok: true };
   const diff = await trustedChangedPaths(repo, base, head, env);
-  if (!diff.ok) return routed && !needsPaths(policy, gate) ? { ok: true } : diff;
+  if (!diff.ok) return diff;
   return { ok: true, paths: diff.paths };
 }
 

@@ -155,6 +155,58 @@ items:
 - Checks with `parallel: true` still wait for the ones they name.
 - A command behind a plugin check, a review or evidence can't run during the agent's turn, so Closeout runs it afterwards. With `review_first`, a `fast` command behind one that isn't `fast` doesn't hold the turn either.
 
+### Choose checks for each kind of work
+
+A profile changes which checks run for the work of one routing rule. List profiles in `.agents/closeout.yaml`, and name one with `checks` on a rule in [`agents.routing`](#configure-a-repository-in-agentspawsyaml):
+
+```yaml
+# .agents/closeout.yaml
+items:
+  - id: test
+    kind: command
+    gate: beforePR
+    exec: ["bun", "test"]
+    timeoutSeconds: 600
+  - id: independent-review
+    kind: review
+    gate: beforePR
+    skill: .agents/skills/review/SKILL.md
+    independence: { differentSession: true, differentModel: true }
+    failOn: P1
+  - id: plan
+    kind: command
+    gate: beforePR
+    exec: ["terraform", "plan"]
+    timeoutSeconds: 300
+    optional: true
+profiles:
+  infra:
+    skip: [test]
+    add: [plan]
+```
+
+```yaml
+# .agents/paws.yaml, under agents
+routing:
+  - {
+      name: infra,
+      preset: small,
+      paths: ["terraform/**"],
+      max_files: 3,
+      max_lines: 150,
+      checks: infra,
+    }
+```
+
+- `optional: true` keeps a check out of Closeout until a profile adds it. Every kind of check accepts it.
+- `add` lists optional checks. They always run for that work, whatever their `paths`, `except` or `minChangedLines` say, also when the change has outgrown the rule.
+- `skip` lists checks that otherwise run. They are skipped only while the change fits the rule: its paths, its limits and no high-risk file. A change that doesn't fit runs every check, and Closeout says why.
+- Work that no rule matches, or whose rule has no `checks`, runs every check that isn't optional.
+
+Closeout and the pull request show which checks a profile skipped. A check that has a skipped one in its `after` doesn't wait for it.
+
+Profiles belong in the repository's own `closeout.yaml`; an imported file with `profiles` doesn't load, but a profile can name imported checks by their prefixed id. A profile that names an unknown check, adds one that isn't optional or skips an optional one makes the policy invalid. If a rule names a profile that the policy doesn't have, Closeout blocks that work until you add the profile. Labels in an issue tracker don't choose a profile.
+
 ### Finish a turn early
 
 A command check can set `fast: true` when it is cheap enough to run every round, such as format, lint, typecheck or a `select` test run. The flag does nothing unless the entry policy also has a top-level `review_first` block:
@@ -346,14 +398,21 @@ agents:
       implementer: { agent: opencode }
       reviewer: { agent: claude, model: opus }
   routing:
-    - { name: infra, preset: small, paths: ["terraform/**"], max_files: 3, max_lines: 150 }
+    - {
+        name: infra,
+        preset: small,
+        paths: ["terraform/**"],
+        max_files: 3,
+        max_lines: 150,
+        checks: infra,
+      }
 ```
 
 A rule that names a preset the file doesn't define makes the file invalid, and every agent that a used preset names must be installed. Labels in an issue tracker don't choose a preset.
 
 When Paws starts a run, it compares the task's scope estimate with the rules in order, and the first rule that fits wins. A rule fits when every estimated file matches one of its `paths` globs, the file and line counts stay within its limits, and no file is high-risk. High-risk files are those under `.agents/`, `.paws/` and `.rulecheck/`, plus those matching `merge.high_risk_paths`. Paws doesn't route an item when the estimate is missing or not confident, when the delegation has other items, when the preset's implementer matches the reviewer, or when that implementer is unusable on the repository's runners. A routed run changes only the implementer; the reviewer stays as it would be. A run keeps its route for retries. Removing a rule affects only new runs.
 
-A rule's optional `review` is `full` (the default), `security` or `none`. Only `security` changes Closeout today. For a routed run whose implementer came from the rule, Closeout skips the `independent-review` item when the head still fits the rule (its files, limits and high-risk paths) and another review item in the policy runs on the head, such as a security review. A head that has grown past the rule gets the full review. Once Paws restarts the item on its unrouted profile, later checks get the full review again. `full` and `none` currently get the full review.
+A rule's optional `checks` names a [profile](#choose-checks-for-each-kind-of-work) in `.agents/closeout.yaml`, so this kind of work runs other checks. The profile stays when another agent does the work, such as after Paws restarts an item that outgrew its rule. If you remove the rule or its `checks`, work that starts again runs without the profile, and Paws says so in the session.
 
 The OpenCode plugin's `googleAiPlan` setting keeps the repository's work off OpenCode accounts signed in with a Google AI plan. Google logs prompts, code and responses on these accounts. With `false`, Paws never places the repository's items on such an account, even when it is the only free one. Without it, the workspace's plugin setting decides, and these accounts are allowed by default.
 

@@ -562,7 +562,7 @@ describe("live status provider", () => {
     const matched = {
       name: "docs",
       preset: "cheap",
-      review: "security",
+      checks: "docs-only",
       reasons: ["only docs paths"],
       unrouted: { agent: "claude", model: "opus" },
     };
@@ -608,14 +608,14 @@ describe("live status provider", () => {
       name: "docs",
       preset: "cheap",
       reasons: ["only docs paths"],
-      reviewSkipped: true,
+      checks: "docs-only",
     });
     expect(await route("ENG-2")).toEqual({ none: "no rule matched" });
     expect(await route("ENG-3")).toEqual({
       name: "docs",
       preset: "cheap",
       reasons: ["only docs paths"],
-      reviewSkipped: false,
+      checks: "docs-only",
       restarted: { on: "Claude opus", reason: "scope exceeded" },
     });
     for (const id of ["ENG-4", "ENG-5", "ENG-6"]) expect(await route(id)).toBeUndefined();

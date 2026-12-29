@@ -2232,7 +2232,7 @@ function matchedRoute(reads: AgentNames, route: unknown) {
   const body = route as {
     name?: unknown;
     preset?: unknown;
-    review?: unknown;
+    checks?: unknown;
     reasons?: unknown;
     unrouted?: { agent?: unknown; model?: unknown };
   } | null;
@@ -2249,7 +2249,7 @@ function matchedRoute(reads: AgentNames, route: unknown) {
     typeof agent === "string" && agent.trim()
       ? reads.agentName(agent) + (typeof model === "string" && model.trim() ? ` ${model}` : "")
       : "the default implementer";
-  return { name: body.name, preset: body.preset, reasons, review: body.review, unrouted };
+  return { name: body.name, preset: body.preset, reasons, checks: body.checks, unrouted };
 }
 
 function runRoute(
@@ -2280,7 +2280,7 @@ function runRoute(
       name: matched.name,
       preset: matched.preset,
       reasons: matched.reasons,
-      reviewSkipped: !disabled && matched.review === "security",
+      ...(typeof matched.checks === "string" ? { checks: matched.checks } : {}),
       ...(disabled ? { restarted: { on: matched.unrouted, reason: disabled } } : {}),
     };
   return typeof none === "string" && none.trim() ? { none } : undefined;

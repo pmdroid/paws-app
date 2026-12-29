@@ -49,6 +49,7 @@ export type PolicyCommand = {
   paths?: PolicyPaths;
   except?: PolicyPaths;
   after?: string[];
+  optional?: boolean;
   ci?: string;
   recheck?: boolean;
   since?: string[];
@@ -87,6 +88,7 @@ export type PolicyReview = {
   paths?: PolicyPaths;
   except?: PolicyPaths;
   after?: string[];
+  optional?: boolean;
   recheck?: boolean;
 };
 
@@ -107,6 +109,7 @@ export type PolicyEvidence = {
   paths?: PolicyPaths;
   except?: PolicyPaths;
   after?: string[];
+  optional?: boolean;
   recheck?: boolean;
 };
 
@@ -119,6 +122,7 @@ export type PolicyPreview = {
   paths?: PolicyPaths;
   except?: PolicyPaths;
   after?: string[];
+  optional?: boolean;
   recheck?: boolean;
 };
 
@@ -138,10 +142,11 @@ export type PolicyVerify = {
   paths?: PolicyPaths;
   except?: PolicyPaths;
   after?: string[];
+  optional?: boolean;
   recheck?: boolean;
 };
 
-export type ResolvedVerify = PolicyVerify;
+export type ResolvedVerify = PolicyVerify & ProfileMarks;
 
 export type RuleOnFail = "fix" | "approve";
 
@@ -173,12 +178,25 @@ export type PolicySetupStep = {
   except?: PolicyPaths;
 };
 
+export type PolicyProfile = { skip?: string[]; add?: string[] };
+
+export type PolicyProfiles = Record<string, PolicyProfile>;
+
+/* Why: `skipped` and `added` are set for one change by `applyProfile` and are never part of a policy file.
+   An item that still has `optional` runs nowhere. `added` keeps what the file gave the item. */
+type ProfileMarks = {
+  optional?: boolean;
+  skipped?: string;
+  added?: { optional?: true; paths?: string[]; except?: string[]; minChangedLines?: number };
+};
+
 export type PolicyDocument = {
   specVersion: SpecVersion;
   description?: string;
   retry?: RetryPolicy;
   rerun?: RerunPolicy;
   review_first?: ReviewFirstPolicy;
+  profiles?: PolicyProfiles;
   imports?: PolicyImport[];
   items?: PolicyItem[];
   setup?: PolicySetupStep[];
@@ -200,7 +218,7 @@ export type RerunPolicy = {
 
 export type ReviewFirstPolicy = { since_reviews?: string[] };
 
-export type ResolvedCommand = {
+export type ResolvedCommand = ProfileMarks & {
   id: string;
   kind: "command";
   gate: Gate;
@@ -219,7 +237,7 @@ export type ResolvedCommand = {
   fast?: boolean;
 };
 
-export type ResolvedReview = {
+export type ResolvedReview = ProfileMarks & {
   id: string;
   kind: "review";
   gate: Gate;
@@ -235,7 +253,7 @@ export type ResolvedReview = {
   recheck?: boolean;
 };
 
-export type ResolvedEvidence = {
+export type ResolvedEvidence = ProfileMarks & {
   id: string;
   kind: "evidence";
   gate: Gate;
@@ -249,7 +267,7 @@ export type ResolvedEvidence = {
   recheck?: boolean;
 };
 
-export type ResolvedPreview = {
+export type ResolvedPreview = ProfileMarks & {
   id: string;
   kind: "preview";
   gate: Gate;
@@ -301,7 +319,7 @@ export type ResolvedRule = {
   recheck?: boolean;
 };
 
-export type ResolvedUnsupported = {
+export type ResolvedUnsupported = ProfileMarks & {
   id: string;
   kind: string;
   gate: Gate;
@@ -334,6 +352,7 @@ export type ResolvedPolicyPresent = {
   retry?: RetryPolicy;
   rerun?: RerunPolicy;
   review_first?: ReviewFirstPolicy;
+  profiles?: PolicyProfiles;
   files: PolicyFile[];
 };
 
@@ -358,6 +377,7 @@ export type PolicyIdentity = {
   retry?: RetryPolicy;
   rerun?: RerunPolicy;
   review_first?: ReviewFirstPolicy;
+  profiles?: PolicyProfiles;
 };
 
 export type PolicyLoadResult =

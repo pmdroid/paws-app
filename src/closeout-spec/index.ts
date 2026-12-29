@@ -99,6 +99,7 @@ export {
   mainRerun,
   mainTestChecks,
   mainPreviewChecks,
+  checksForChange,
   type RerunCommand,
   DEFAULT_NARROW_AFTER_LINES,
   FETCH_TIMEOUT_MS,
@@ -136,11 +137,10 @@ export {
   trustedMainFile,
   validate,
   validateTree,
-  visualReviewRequirements,
   workspacePolicyFiles,
 } from "./facade";
 export { coversAnyPath, type SinceRun } from "./since";
-export type { CloseoutRoute } from "./evaluate/route";
+export { PROFILE_KEPT_ALL_CODE, type CloseoutRoute } from "./evaluate/profile";
 export {
   CARRIED_PREFIX,
   carriedMessage,

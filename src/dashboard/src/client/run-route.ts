@@ -3,14 +3,15 @@ import { esc } from "./format";
 
 export function runRouteValue(route: StatusRunRoute): string {
   if ("none" in route) return `none — ${esc(route.none)}`;
-  if (route.restarted)
-    return `${esc(route.name)}, then restarted on ${esc(route.restarted.on)}: ${esc(route.restarted.reason)}`;
+  const { restarted } = route;
   const notes = [
-    route.reasons.length ? route.reasons.join("; ") : "",
-    route.reviewSkipped ? "Independent review skipped when the change fits the route" : "",
+    restarted ? "" : route.reasons.join("; "),
+    route.checks ? `Checks: profile ${route.checks}` : "",
   ].filter(Boolean);
   return (
-    `${esc(route.name)} (preset ${esc(route.preset)})` +
+    (restarted
+      ? `${esc(route.name)}, then restarted on ${esc(restarted.on)}: ${esc(restarted.reason)}`
+      : `${esc(route.name)} (preset ${esc(route.preset)})`) +
     notes.map((note) => `<p class="muted">${esc(note)}</p>`).join("")
   );
 }

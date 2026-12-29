@@ -8,7 +8,6 @@ const rule = (name: string, paths: string[], preset = "small"): RepositoryRoute 
   paths,
   maxFiles: 3,
   maxLines: 40,
-  review: "full",
 });
 const small = { agent: "codex", model: "mini" } as const;
 const presets = {
