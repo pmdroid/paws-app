@@ -192,7 +192,7 @@ async function handleSpend(request: Request, options: IssueVmHttpOptions, now: n
     journalCaught(error, "issue-vm.handleSpend.parse", null);
     const issue = error instanceof ContractBodyError ? error.issues[0] : undefined;
     changes = issue?.path.length
-      ? `${issue.path[0]} must be a number of US dollars from 0 to ${MAX_USD}`
+      ? `${String(issue.path[0])} must be a number of US dollars from 0 to ${MAX_USD}`
       : (issue?.message ?? "Expected a JSON body");
   }
   if (typeof changes === "string") return send(op, 400, { error: changes });
