@@ -1,5 +1,6 @@
 import { configFromSections, issueVmSettings } from "../config";
 import {
+  ISSUE_VM_DELETE_MAX_FAILURES,
   agentListSteps,
   closeIssueVmAwakeSteps,
   deletingIssueVmsSteps,
@@ -20,6 +21,7 @@ import { revokeIssueVmRunnerSteps } from "./records";
 
 const ISSUE_VM_DELETE_MS = 5 * 60_000;
 export const ISSUE_VM_DELETE_RETRY_MS = 60_000;
+export const ISSUE_VM_DELETE_SLOW_RETRY_MS = 60 * 60_000;
 const HOUR = 3_600_000;
 const MAX_FAILURE = 500;
 
@@ -44,11 +46,18 @@ function* outdatedAgentSteps(q: Q, vm: IssueVm): Steps<Outdated> {
 
 export function createIssueVmDeleter(
   store: Db,
-  options: { drivers: IssueVmDrivers; now?: () => number; deleteMs?: number; retryMs?: number },
+  options: {
+    drivers: IssueVmDrivers;
+    now?: () => number;
+    deleteMs?: number;
+    retryMs?: number;
+    slowRetryMs?: number;
+  },
 ): IssueVmDeleter {
   const now = options.now ?? Date.now;
   const deleteMs = options.deleteMs ?? ISSUE_VM_DELETE_MS;
   const retryMs = options.retryMs ?? ISSUE_VM_DELETE_RETRY_MS;
+  const slowRetryMs = options.slowRetryMs ?? ISSUE_VM_DELETE_SLOW_RETRY_MS;
 
   const move = (vm: IssueVm, set: IssueVmMove, at: number) =>
     store.transaction(function* (q) {
@@ -90,8 +99,21 @@ export function createIssueVmDeleter(
     } catch (error) {
       const failure = errorText(error).slice(0, MAX_FAILURE);
       const at = now();
-      if (await move(begun, { failure, deadlineAt: at + retryMs }, at))
-        journal(`issue_vm_delete_failed vm=${vm.id} error=${JSON.stringify(failure)}`);
+      const deleteFailures = vm.deleteFailures + 1;
+      /* Why: A delete that keeps failing must stop holding its item and its budget place.
+       * The VM may still exist at its provider, so Paws keeps retrying with a longer interval.
+       */
+      const stuck = deleteFailures >= ISSUE_VM_DELETE_MAX_FAILURES;
+      const set: IssueVmMove = {
+        failure,
+        deleteFailures,
+        deadlineAt: at + (stuck ? slowRetryMs : retryMs),
+        ...(stuck && (vm.releasedAt ?? null) === null ? { releasedAt: at } : {}),
+      };
+      if (await move(begun, set, at))
+        journal(
+          `issue_vm_delete_failed vm=${vm.id} error=${JSON.stringify(failure)} failures=${deleteFailures}`,
+        );
       return;
     } finally {
       clearTimeout(timer);

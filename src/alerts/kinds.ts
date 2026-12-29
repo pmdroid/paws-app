@@ -12,6 +12,7 @@ export const ALERT_KINDS = [
   { id: "deploy_lag", label: "Paws deployment is behind" },
   { id: "fix_rounds_spent", label: "Repeated Closeout fix rounds" },
   { id: "idle_capacity", label: "Runner slots are idle" },
+  { id: "issue_vm_delete_failing", label: "An issue VM could not be deleted at its provider" },
   { id: "issue_vm_oversize", label: "A repository requests an issue VM larger than available" },
   { id: "issue_vm_provider_refused", label: "A VM provider refused to create issue VMs" },
   { id: "issue_vm_setup_failing", label: "Issue VM setup is failing or stalled" },

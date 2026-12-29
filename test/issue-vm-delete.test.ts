@@ -3,6 +3,8 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   failingIssueVmDeletesSteps,
+  ISSUE_VM_DELETE_MAX_FAILURES,
+  issueVmsInUseSteps,
   recordVmHostDisksSteps,
   reportHostIssueVmUnitsSteps,
   setIssueVmRunnerSteps,
@@ -12,6 +14,7 @@ import {
   type IssueVmProvider,
   type Q,
 } from "../src/db";
+import { alertKind, readAlerts } from "../src/alerts";
 import {
   createProviderIssueVmDriver,
   createHostIssueVmDriver,
@@ -19,6 +22,7 @@ import {
   createIssueVmSweep,
   issueVmPlacementSteps,
   ISSUE_VM_DELETE_RETRY_MS,
+  ISSUE_VM_DELETE_SLOW_RETRY_MS,
   type PreparedIssueVms,
   type FakeIssueVmDriver,
 } from "../src/issue-vm";
@@ -316,6 +320,80 @@ test("a failed delete stays deleting with its failure, shows as failing and retr
   expect((await vms(w.db))[0]).toMatchObject({ state: "deleted", failure: null });
   expect(ops(w).filter((op) => op.startsWith("delete"))).toHaveLength(2);
   expect(await w.db.run((q) => failingIssueVmDeletesSteps(q, "ws"))).toEqual([]);
+});
+
+test("a delete that fails past the limit frees the item and budget place, alerts once and retries slowly", async () => {
+  const w = await world();
+  await seedSettings(w.db, "[issue_vm]\nper_member = 1\nworkspace_max = 1\n");
+  const vm = await awakeVm(w);
+  await seenVmRunner(w);
+  const refuse = () =>
+    w.driver.aroundNext("delete", async () => {
+      throw new Error("The provider refused the delete");
+    });
+  const budget = () =>
+    w.db.run((q) => issueVmsInUseSteps(q, { workspaceId: "ws", memberUserId: "owner" }));
+  const deletes = () => ops(w).filter((op) => op.startsWith("delete:")).length;
+
+  await setState(w.db, "merged");
+  await w.sweep();
+  w.clock.t += HOUR;
+  for (let failures = 1; failures < ISSUE_VM_DELETE_MAX_FAILURES; failures += 1) {
+    refuse();
+    await w.sweep();
+    expect((await vms(w.db))[0]).toMatchObject({
+      state: "deleting",
+      failure: "The provider refused the delete",
+      deleteFailures: failures,
+      releasedAt: null,
+      deadlineAt: w.clock.t + ISSUE_VM_DELETE_RETRY_MS,
+    });
+    expect(await budget()).toBe(1);
+    w.clock.t += ISSUE_VM_DELETE_RETRY_MS;
+  }
+
+  const releasedAt = w.clock.t;
+  refuse();
+  await w.sweep();
+  expect((await vms(w.db))[0]).toMatchObject({
+    state: "deleting",
+    failure: "The provider refused the delete",
+    deleteFailures: ISSUE_VM_DELETE_MAX_FAILURES,
+    releasedAt,
+    deadlineAt: releasedAt + ISSUE_VM_DELETE_SLOW_RETRY_MS,
+  });
+  expect(await budget()).toBe(0);
+  expect(await w.db.run((q) => failingIssueVmDeletesSteps(q, "ws"))).toMatchObject([
+    { id: vm.id, itemId: "PAS-1", failure: "The provider refused the delete" },
+  ]);
+  const alerts = (await readAlerts(w.db, releasedAt, undefined, "ws")).filter(
+    (alert) => alertKind(alert.id) === "issue_vm_delete_failing",
+  );
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0]).toMatchObject({
+    id: `issue_vm_delete_failing:${vm.id}`,
+    severity: "warning",
+    since: releasedAt,
+  });
+  expect(alerts[0]!.detail).toContain("The provider refused the delete");
+
+  const atLimit = deletes();
+  w.clock.t += ISSUE_VM_DELETE_SLOW_RETRY_MS - 1;
+  await w.sweep();
+  expect(deletes()).toBe(atLimit);
+  refuse();
+  w.clock.t += 1;
+  await w.sweep();
+  expect(deletes()).toBe(atLimit + 1);
+
+  await setState(w.db, "running");
+  w.clock.t += 1;
+  await seed(w.db, (q) => q.orm.update(q.t.runner).set({ lastSeenAt: w.clock.t }));
+  expect(await place(w)).toEqual({ wait: "Waiting for its issue VM to be created" });
+  expect(await vms(w.db)).toMatchObject([
+    { id: vm.id, itemId: "PAS-1", state: "deleting", releasedAt },
+    { itemId: "PAS-1", state: "creating" },
+  ]);
 });
 
 test("a provider 404 for the VM id Paws holds counts as deleted", async () => {

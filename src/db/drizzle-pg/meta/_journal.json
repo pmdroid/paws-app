@@ -1618,6 +1618,13 @@
       "when": 1798505304649,
       "tag": "0230_issue_vm_sign_ins_in_heartbeat",
       "breakpoints": true
+    },
+    {
+      "idx": 231,
+      "version": "7",
+      "when": 1798514180495,
+      "tag": "0231_issue_vm_delete_failures",
+      "breakpoints": true
     }
   ]
 }
