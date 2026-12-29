@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { repositoryIdOf } from "../../../core";
 import { join, relative, sep } from "node:path";
 import {
+  latestMatchSteps,
   getWorkItemRepositorySteps,
   listCloseoutProgressSteps,
   reviewFindingIssuesSteps,
@@ -248,4 +249,34 @@ function readFinding(input: unknown): StoredFinding | null {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export async function issueMatchFor(store: Db, itemId: string, env: NodeJS.ProcessEnv) {
+  const match = await store.run((q) => latestMatchSteps(q, itemId));
+  if (!match) return undefined;
+  const clean = (value: string) => redactCloseoutText(value, env);
+  return {
+    itemId,
+    review: match.review,
+    points: match.points.map(({ id, text, choice, verdict, reason, proof }) => ({
+      id,
+      text: clean(text),
+      verdict,
+      reason: clean(reason),
+      ...(proof ? { proof: clean(proof) } : {}),
+      ...(choice
+        ? {
+            choice: {
+              decision: choice.decision,
+              by: choice.by,
+              at: new Date(choice.at).toISOString(),
+            },
+          }
+        : {}),
+    })),
+    notAskedFor: match.notAskedFor.map(({ location, what }) => ({
+      location: clean(location),
+      what: clean(what),
+    })),
+  };
 }

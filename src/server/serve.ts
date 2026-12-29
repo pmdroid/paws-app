@@ -62,6 +62,7 @@ import { createFollowUpRoute, saveFindingGroupSteps } from "../follow-ups";
 import { webhookChecksNeeded } from "../config";
 import {
   AGENTS_API_PATH,
+  ACCEPTANCE_PATH,
   FINDING_ISSUE_PATH,
   FOLLOW_UP_DISMISS_PATH,
   FOLLOW_UP_START_PATH,
@@ -1086,7 +1087,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         });
         if (response !== null) return response;
       }
-      if (path === FINDING_ISSUE_PATH && secrets.findingIssues !== undefined) {
+      if (
+        (path === FINDING_ISSUE_PATH || path === ACCEPTANCE_PATH) &&
+        secrets.findingIssues !== undefined
+      ) {
         const response = await secrets.findingIssues(request, {
           principal: access.principal,
           session: access.session,

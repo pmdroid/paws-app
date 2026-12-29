@@ -32,6 +32,9 @@ export type OpenFinding = {
 };
 
 export type OpenItems = {
+  match?: {
+    points: readonly { verdict: string; choice?: { decision: string } | undefined }[];
+  } | null;
   findings: readonly OpenFinding[];
   risk: RiskClassification | null;
   link: string | null;
@@ -136,6 +139,24 @@ export function pawsIssueUrl(
 }
 
 export function openFindingsLine(open: OpenItems): string {
+  const points = open.match?.points;
+  const line = findingsLine(open);
+  if (!points?.length) return line;
+  const count = (v: string) =>
+    points.filter(
+      (p) =>
+        (p.choice ? (p.choice.decision === "counts_as_met" ? "met" : "settled") : p.verdict) === v,
+    ).length;
+  const counts = [
+    `${count("met")} met`,
+    `${count("missing")} missing`,
+    `${count("not_checked")} not checked`,
+  ];
+  for (const name of ["unclear", "settled"]) if (count(name)) counts.push(`${count(name)} ${name}`);
+  return [line, `Acceptance points: ${counts.join(", ")}.`].filter(Boolean).join(" ");
+}
+
+function findingsLine(open: OpenItems): string {
   const high = open.risk?.tier === "high";
   if (open.findings.length === 0 && !high) return "";
   const risk = high ? `risk high (${riskLine(open.risk).replace(/^Risk: high — /, "")})` : "";

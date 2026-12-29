@@ -85,7 +85,7 @@ import { filedFromLine } from "./follow-ups";
 import { resultsSection } from "./results";
 import { ciMinutes, failedCiPanel, waitingCiPanel } from "./github-ci";
 import { ciRunsSection, ciFailedWhilePending } from "./issue-ci";
-import { reviewFindingsSection } from "./review-findings";
+import { issueMatchSection, reviewFindingsSection } from "./review-findings";
 import {
   evidencePageHref,
   evidenceSlot,
@@ -873,6 +873,7 @@ function issuePage(
       main: splitParked
         ? asks
         : `${subIssueSections(snapshot)}${mcpStartRequestSlot(item)}${outcomeSection(outcome)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item)}
+        ${issueMatchSection(verdict?.issueMatch)}
         ${conversation}
         ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
@@ -1031,6 +1032,7 @@ function closeoutSection(
     ${ciFailedWhilePending(snapshot.ciRuns, attempt) ? '<p class="issue-meta">CI already failed on this head, see CI below.</p>' : ""}
     <p class="issue-meta closeout-footer">${disclosures.map(({ label }) => label).join(" · ")}</p>
     ${verdict && run ? evidenceSlot(snapshot, run.id) : ""}
+    ${issueMatchSection(verdict?.issueMatch)}
     ${verdict ? reviewFindingsSection(verdict, view) : ""}
     ${disclosures.map(({ panel }) => panel).join("")}
     ${agentChecksSection(snapshot)}

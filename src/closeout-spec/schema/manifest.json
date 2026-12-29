@@ -7,7 +7,7 @@
   "files": {
     "decision.schema.json": "c62d78f6407a562e726624cf9ae6e67d304a795571199e7deee7f0c05be6afa5",
     "evidence.schema.json": "a825771aec0ede548424b0acd28750d242fdc4b2cd1311a715672fc36ddcff52",
-    "policy.schema.json": "c1b17488a2cfd90a88e6179121c5b14e5a2f6692f1f41e014655de627b65b0d4"
+    "policy.schema.json": "7f06230e90f99a7c8d5ea3476198096b26fbc9c8ef9a980f53f787a56f16e2b0"
   },
   "pawsExtensions": [
     "decision.items.stage",

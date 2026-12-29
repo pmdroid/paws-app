@@ -772,3 +772,22 @@ export const workCommit = pgTable(
     check("work_commit_kind", sql`kind in ('candidate', 'merged')`),
   ],
 );
+
+export const acceptanceDecision = pgTable(
+  "acceptance_decision",
+  {
+    itemId: text("item_id")
+      .notNull()
+      .references(() => workItem.id),
+    pointHash: text("point_hash").notNull(),
+    decision: text({ enum: ["counts_as_met", "not_needed"] }).notNull(),
+    byUserId: text("by_user_id")
+      .notNull()
+      .references(() => workspaceUser.id),
+    at: bigint({ mode: "number" }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.itemId, t.pointHash] }),
+    check("acceptance_choice", sql`decision in ('counts_as_met','not_needed')`),
+  ],
+);

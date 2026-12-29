@@ -75,22 +75,10 @@ export type TestSelect = {
   package_roots?: string[];
 };
 
-export type IssueMatchMode = "inform" | "off";
+import type { IssueMatch } from "../core";
+export type IssueMatchMode = "inform" | "block" | "off";
 
-export type PointAnswer = {
-  id: string;
-  verdict: "met" | "missing" | "unclear" | "settled";
-  reason: string;
-  proof?: string;
-};
-
-export type IssueMatch = {
-  hash: string;
-  points: PointAnswer[];
-  notAskedFor: { location: string; what: string }[];
-  notChecked: number;
-};
-
+export type { PointAnswer, IssueMatch } from "../core";
 export type PolicyReview = {
   id: string;
   kind: "review";

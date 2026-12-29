@@ -1,4 +1,5 @@
 export default [
+  "questions",
   "journal",
   "db",
   "http-contract",

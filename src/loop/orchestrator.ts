@@ -571,6 +571,8 @@ import {
   workspaceMemberSteps,
   lockWorkRelationsSteps,
   acceptanceSnapshotSteps,
+  acceptanceJudgementSteps,
+  latestMatchSteps,
   freezeAcceptance,
   workStartSteps,
   landedItemBlockersSteps,
@@ -5574,6 +5576,7 @@ export class Orchestrator {
       checkoutExclusions,
       candidate,
       published: () => publishedEvidence(this.store, item.id),
+      acceptanceJudgement: () => this.store.run((q) => acceptanceJudgementSteps(q, item.id)),
       approvals: () =>
         this.store.run((q) => visualReviewApprovalsSteps(q, item.id, itemPathId(item))),
       ...(fromCi.length > 0 ? { fromCi } : {}),
@@ -7893,6 +7896,7 @@ export class Orchestrator {
     await this.pullCloseoutEvidence(item);
     const publicUrl = this.options.evidence?.publicUrl ?? this.options.publicUrl ?? null;
     const open: OpenItems = {
+      match: await this.store.run((q) => latestMatchSteps(q, item.id)),
       findings: await openFindings(
         this.store,
         item,
