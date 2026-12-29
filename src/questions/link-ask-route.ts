@@ -1,3 +1,5 @@
+import { send, readBody } from "../http-contract";
+import { linkContract as contract, MAX_NOTE } from "./http-contracts";
 import {
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
@@ -14,10 +16,7 @@ import { pawsAnswererId } from "./answer-route";
 
 export const LINK_ASK_ANSWER_PATH = "/api/link-asks";
 
-const MAX_NOTE = 10_000;
 const MAX_BYPASSES = 100;
-
-const DECISIONS = new Set<LinkAskDecision>(Object.values(LINK_ASK_DECISIONS).flat());
 
 export const LINK_ASK_ANSWERERS =
   "Only the person who started this work or a workspace admin can decide this.";
@@ -47,26 +46,17 @@ export async function handleLinkAskAnswer(
   if (new URL(request.url).pathname !== LINK_ASK_ANSWER_PATH) return null;
   const { store, principal, sessionIds } = options;
   if (principal === undefined || sessionIds === undefined)
-    return Response.json({ error: "Sign in to Paws." }, { status: 401 });
+    return send(contract, 401, { error: "Sign in to Paws." });
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { allow: "POST" } });
-  const body = (await request.json().catch(() => null)) as {
-    questionId?: unknown;
-    decision?: unknown;
-    note?: unknown;
-    bypasses?: unknown;
-  } | null;
-  const note = body?.note ?? "";
-  if (
-    typeof body?.questionId !== "string" ||
-    typeof body.decision !== "string" ||
-    !DECISIONS.has(body.decision as LinkAskDecision) ||
-    typeof note !== "string" ||
-    note.length > MAX_NOTE
-  )
-    return Response.json({ error: "Send a question, a decision and a note." }, { status: 400 });
-  const decision = body.decision as LinkAskDecision;
-  const questionId = body.questionId;
+  const body = await readBody(
+    contract,
+    new Request(request, { headers: { "content-type": "application/json" } }),
+    25 * 1024 * 1024,
+  ).catch(() => null);
+  if (!body) return send(contract, 400, { error: "Send a question, a decision and a note." });
+  const note = body.note ?? "";
+  const { questionId, decision } = body;
   const ask = await store.run((q) => getLinkAskSteps(q, questionId));
   const item = ask ? await store.run((q) => getWorkItemSteps(q, ask.itemId)) : null;
   if (
@@ -77,26 +67,21 @@ export async function handleLinkAskAnswer(
       workspaceReachesItemSteps(q, item, { workspaceId: principal.workspaceId, sessionIds }),
     ))
   )
-    return Response.json(
-      { error: "This decision is no longer waiting. Refresh the issue." },
-      { status: 409 },
-    );
+    return send(contract, 409, { error: "This decision is no longer waiting. Refresh the issue." });
   if (!LINK_ASK_DECISIONS[ask.kind].includes(decision))
-    return Response.json({ error: "That decision does not fit this question." }, { status: 400 });
+    return send(contract, 400, { error: "That decision does not fit this question." });
   const bypassing = ask.kind === "bypass" && decision === "approve";
   const bypasses = bypassing ? readBypasses(body.bypasses) : undefined;
   if (bypasses === null)
-    return Response.json(
-      { error: "Select a failed check and write why it may be bypassed." },
-      { status: 400 },
-    );
+    return send(contract, 400, {
+      error: "Select a failed check and write why it may be bypassed.",
+    });
   if (LINK_ASK_NOTE_REQUIRED.has(decision) && note.trim() === "")
-    return Response.json(
-      { error: decision === "answer" ? "Write your answer." : "Write what to change." },
-      { status: 400 },
-    );
+    return send(contract, 400, {
+      error: decision === "answer" ? "Write your answer." : "Write what to change.",
+    });
   if (ask.kind === "rule" && note.trim() === "")
-    return Response.json({ error: "Write why the rule may break." }, { status: 400 });
+    return send(contract, 400, { error: "Write why the rule may break." });
   const member = await store.run((q) =>
     workspaceMemberSteps(q, principal.workspaceId, principal.userId),
   );
@@ -111,7 +96,7 @@ export async function handleLinkAskAnswer(
         now: (options.now ?? Date.now)(),
       }),
     );
-    return Response.json({ error: LINK_ASK_ANSWERERS }, { status: 403 });
+    return send(contract, 403, { error: LINK_ASK_ANSWERERS });
   };
   if (!workspaceMemberUsable(member)) return refuse();
   const answeredBy = member.linearUserId ?? pawsAnswererId(principal.userId);
@@ -124,12 +109,9 @@ export async function handleLinkAskAnswer(
     actor: { workspaceId: principal.workspaceId, userId: principal.userId, name: member.name },
     ...(member.role === "admin" ? { workspaceAdmin: true } : {}),
   });
-  if (result === "answered") return Response.json({ ok: true });
+  if (result === "answered") return send(contract, 200, { ok: true });
   if (result === "forbidden") return refuse();
-  return Response.json(
-    { error: "This decision is no longer waiting. Refresh the issue." },
-    { status: 409 },
-  );
+  return send(contract, 409, { error: "This decision is no longer waiting. Refresh the issue." });
 }
 
 function readBypasses(input: unknown): { checkId: string; reason: string }[] | null {

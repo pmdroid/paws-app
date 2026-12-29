@@ -1,3 +1,5 @@
+import { send, readBody, ContractResponseError } from "../http-contract";
+import { findingContract as contract } from "./http-contracts";
 import {
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
@@ -31,8 +33,6 @@ import { validWorkspaceCsrf } from "../workspace";
 import { findingIssueDescription, findingIssueTitle } from "./body";
 import { dashboardIssuePath } from "../dashboard-links";
 
-const MAX_TEXT = 100_000;
-
 export const FINDING_ISSUE_FILERS =
   "Only an active member of this Paws workspace can save a finding as a follow-up.";
 
@@ -59,7 +59,7 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
     access: FindingIssueAccess | undefined,
   ): Promise<Response | null> {
     if (new URL(request.url).pathname !== FINDING_ISSUE_PATH) return null;
-    if (access === undefined) return Response.json({ error: "Sign in to Paws." }, { status: 401 });
+    if (access === undefined) return send(contract, 401, { error: "Sign in to Paws." });
     if (request.method !== "POST")
       return new Response(null, { status: 405, headers: { allow: "POST" } });
     const store = options.db;
@@ -73,7 +73,7 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
         now: now(),
       };
       await store.run((q) => auditWorkspaceAccessSteps(q, audit));
-      return Response.json({ error }, { status: 403 });
+      return send(contract, 403, { error });
     };
     if (
       request.headers.get("origin") !== access.origin ||
@@ -84,21 +84,18 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
       workspaceMemberSteps(q, principal.workspaceId, principal.userId),
     );
     if (!workspaceMemberUsable(member)) return refuse(FINDING_ISSUE_PATH, FINDING_ISSUE_FILERS);
-    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-    const { itemId, reviewId, location, explanation } = body ?? {};
-    if (
-      typeof itemId !== "string" ||
-      typeof reviewId !== "string" ||
-      typeof location !== "string" ||
-      typeof explanation !== "string" ||
-      explanation.length > MAX_TEXT
-    )
-      return Response.json(
-        { error: "Send the issue, the review, and the finding's location and text." },
-        { status: 400 },
-      );
+    const body = await readBody(
+      contract,
+      new Request(request, { headers: { "content-type": "application/json" } }),
+      25 * 1024 * 1024,
+    ).catch(() => null);
+    if (!body)
+      return send(contract, 400, {
+        error: "Send the issue, the review, and the finding's location and text.",
+      });
+    const { itemId, reviewId, location, explanation } = body;
     const item = await store.run((q) => visibleItemSteps(q, itemId, access));
-    if (item === null) return Response.json({ error: "Issue not found." }, { status: 404 });
+    if (item === null) return send(contract, 404, { error: "Issue not found." });
     const found = latestPreExisting(
       await options.reviews(item.id),
       reviewId,
@@ -106,21 +103,17 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
       explanation,
     );
     if (found === null)
-      return Response.json(
-        { error: "That pre-existing finding is not on this issue. Refresh the issue." },
-        { status: 409 },
-      );
+      return send(contract, 409, {
+        error: "That pre-existing finding is not on this issue. Refresh the issue.",
+      });
     const bound = await store.run((q) => getWorkItemRepositorySteps(q, item.id));
     if (bound === null)
-      return Response.json(
-        { error: "Paws does not know this issue's repository." },
-        { status: 409 },
-      );
+      return send(contract, 409, { error: "Paws does not know this issue's repository." });
     const repository = repositoryIdOf(bound);
     const key = reviewFindingKey({ repository, location, text: explanation });
     const place = reviewFindingPlace(location);
     if (key === null || place === null)
-      return Response.json({ error: "The finding names no line." }, { status: 409 });
+      return send(contract, 409, { error: "The finding names no line." });
     const description = findingIssueDescription({
       finding: found.finding,
       reviewId,
@@ -140,11 +133,12 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
       const kept = await store.transaction((q) =>
         keepFindingSteps(q, item, followUp, access, principal, now()),
       );
-      return Response.json(kept);
+      return send(contract, 200, kept);
     } catch (error) {
-      if (error instanceof NotKept) return Response.json({ error: error.message }, { status: 409 });
+      if (error instanceof ContractResponseError) throw error;
+      if (error instanceof NotKept) return send(contract, 409, { error: error.message });
       journalCaught(error, "finding-issues.keep", item.id);
-      return Response.json({ error: "Paws did not keep the follow-up." }, { status: 500 });
+      return send(contract, 500, { error: "Paws did not keep the follow-up." });
     }
   };
 }

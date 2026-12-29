@@ -1,3 +1,5 @@
+import { send as reply, readBody } from "../http-contract";
+import { messageContract as contract, MAX_REQUEST_ID } from "./http-contracts";
 import {
   isTerminalWorkItemState,
   journalCaught,
@@ -65,8 +67,6 @@ export const SESSION_MESSAGE_PATH = "/api/session/messages";
 
 export const SESSION_MESSAGE_JOB = "session.message";
 
-const MAX_MESSAGE = 10_000;
-const MAX_REQUEST_ID = 100;
 const CLAIM_STALE_MS = 60_000;
 
 /* Invariant: States where work with no source can keep a message until an agent is available. */
@@ -768,32 +768,16 @@ export async function handleSessionMessage(
   if (new URL(request.url).pathname !== SESSION_MESSAGE_PATH) return null;
   const { store, principal, sessionIds } = options;
   if (principal === undefined || sessionIds === undefined)
-    return Response.json({ error: "Sign in to Paws." }, { status: 401 });
+    return reply(contract, 401, { error: "Sign in to Paws." });
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { allow: "POST" } });
-  const body = (await request.json().catch(() => null)) as {
-    itemId?: unknown;
-    message?: unknown;
-    requestId?: unknown;
-    startFresh?: unknown;
-    continueChange?: unknown;
-  } | null;
-  const message = typeof body?.message === "string" ? body.message.trim() : "";
-  const requestId = body?.requestId;
-  if (
-    typeof body?.itemId !== "string" ||
-    body.itemId === "" ||
-    message === "" ||
-    message.length > MAX_MESSAGE ||
-    (requestId !== undefined &&
-      (typeof requestId !== "string" ||
-        requestId.trim() === "" ||
-        requestId.length > MAX_REQUEST_ID)) ||
-    (body.startFresh !== undefined && typeof body.startFresh !== "boolean") ||
-    (body.continueChange !== undefined &&
-      (typeof body.continueChange !== "boolean" || body.startFresh !== true))
-  )
-    return Response.json({ error: "Send an item and a message." }, { status: 400 });
+  const body = await readBody(
+    contract,
+    new Request(request, { headers: { "content-type": "application/json" } }),
+    25 * 1024 * 1024,
+  ).catch(() => null);
+  if (!body) return reply(contract, 400, { error: "Send an item and a message." });
+  const { message, requestId } = body;
   const startFresh = body.startFresh === true;
   const now = (options.now ?? Date.now)();
   const permission = await sessionMessagePermission(
@@ -802,8 +786,7 @@ export async function handleSessionMessage(
     principal,
     sessionIds,
   );
-  if (permission.status === "missing")
-    return Response.json({ error: NOT_AVAILABLE }, { status: 404 });
+  if (permission.status === "missing") return reply(contract, 404, { error: NOT_AVAILABLE });
   if (permission.status === "refused") {
     await auditWorkspaceAccess(store, {
       ...principal,
@@ -811,10 +794,9 @@ export async function handleSessionMessage(
       subject: permission.subject,
       now,
     });
-    return Response.json({ error: SESSION_MESSAGE_REFUSED }, { status: 403 });
+    return reply(contract, 403, { error: SESSION_MESSAGE_REFUSED });
   }
-  if (permission.status === "conflict")
-    return Response.json({ error: permission.error }, { status: 409 });
+  if (permission.status === "conflict") return reply(contract, 409, { error: permission.error });
   const normalizedRequestId = typeof requestId === "string" ? requestId.trim() : ulid(now);
   const queued: QueuedMessage = {
     itemId: permission.item.id,
@@ -836,7 +818,7 @@ export async function handleSessionMessage(
         principal.workspaceId,
         options.freshIssue,
       );
-      if ("error" in read) return Response.json({ error: read.error }, { status: 409 });
+      if ("error" in read) return reply(contract, 409, { error: read.error });
       await enqueueCommandJob(store, {
         queue: SESSION_MESSAGE_JOB,
         jobKey: `${SESSION_MESSAGE_JOB}:${queued.key}`,
@@ -844,18 +826,16 @@ export async function handleSessionMessage(
         now,
         runAt: now,
       });
-      return Response.json({ ok: true, queued: true }, { status: 202 });
+      return reply(contract, 202, { ok: true, queued: true });
     }
     const delivered = await deliverFresh(store, queued, permission, options.freshIssue);
-    if (delivered.outcome === "sent") return Response.json({ ok: true });
-    if (delivered.outcome === "conflict")
-      return Response.json({ error: delivered.error }, { status: 409 });
+    if (delivered.outcome === "sent") return reply(contract, 200, { ok: true });
+    if (delivered.outcome === "conflict") return reply(contract, 409, { error: delivered.error });
     if (delivered.outcome === "refused")
-      return Response.json({ error: delivered.error || SESSION_MESSAGE_REFUSED }, { status: 403 });
-    return Response.json(
-      { error: "This work changed before the message was sent. Refresh the session." },
-      { status: 409 },
-    );
+      return reply(contract, 403, { error: delivered.error || SESSION_MESSAGE_REFUSED });
+    return reply(contract, 409, {
+      error: "This work changed before the message was sent. Refresh the session.",
+    });
   }
 
   const refusal = messageTargetRefusal(permission.item);
@@ -869,7 +849,7 @@ export async function handleSessionMessage(
       key: `message-refused:${queued.key}`,
       now,
     });
-    return Response.json({ error: refusal }, { status: 409 });
+    return reply(contract, 409, { error: refusal });
   }
   const stored = await insertSessionMessageOnce(store, {
     itemId: permission.item.id,
@@ -886,10 +866,10 @@ export async function handleSessionMessage(
     row.workspaceId !== principal.workspaceId ||
     row.userId !== principal.userId
   )
-    return Response.json({ error: SESSION_MESSAGE_REFUSED }, { status: 403 });
+    return reply(contract, 403, { error: SESSION_MESSAGE_REFUSED });
   if (row.state === "refused")
-    return Response.json({ error: row.reason ?? SESSION_MESSAGE_REFUSED }, { status: 409 });
-  if (row.state === "delivered") return Response.json({ ok: true });
+    return reply(contract, 409, { error: row.reason ?? SESSION_MESSAGE_REFUSED });
+  if (row.state === "delivered") return reply(contract, 200, { ok: true });
   if (options.queue) {
     await enqueueCommandJob(store, {
       queue: SESSION_MESSAGE_JOB,
@@ -900,7 +880,7 @@ export async function handleSessionMessage(
     });
     if (stored.inserted && row.state === "pending")
       await recordQueuedMessage(store, row, permission.item, permission.name, row.createdAt);
-    return Response.json({ ok: true, queued: true }, { status: 202 });
+    return reply(contract, 202, { ok: true, queued: true });
   }
   await drainPendingSessionMessages(
     store,
@@ -909,16 +889,15 @@ export async function handleSessionMessage(
     options.now ?? Date.now,
   );
   const latest = await getSessionMessageByKey(store, queued.key);
-  if (latest?.state === "delivered") return Response.json({ ok: true });
+  if (latest?.state === "delivered") return reply(contract, 200, { ok: true });
   if (latest?.state === "refused")
-    return Response.json({ error: latest.reason ?? SESSION_MESSAGE_REFUSED }, { status: 409 });
+    return reply(contract, 409, { error: latest.reason ?? SESSION_MESSAGE_REFUSED });
   if (latest?.state === "pending" || latest?.state === "delivering" || latest === null) {
     if (stored.inserted && latest?.state === "pending")
       await recordQueuedMessage(store, latest, permission.item, permission.name, latest.createdAt);
-    return Response.json({ ok: true, queued: true }, { status: 202 });
+    return reply(contract, 202, { ok: true, queued: true });
   }
-  return Response.json(
-    { error: "This work changed before the message was sent. Refresh the session." },
-    { status: 409 },
-  );
+  return reply(contract, 409, {
+    error: "This work changed before the message was sent. Refresh the session.",
+  });
 }
