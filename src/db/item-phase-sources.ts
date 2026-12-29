@@ -227,7 +227,7 @@ export function* itemWorkspaceIdsSteps(
   return new Map(rows.map((row) => [row.id, row.workspaceId ?? owners.get(row.id) ?? null]));
 }
 
-/* Why: Work with no Linear session belongs to the workspace it was started in, or to the only
+/* Why: Work with no tracker session belongs to the workspace it was started in, or to the only
  * workspace when there is one, as the dashboard decides who sees it. Without this, work started
  * from the dashboard or another issue source had no current phase at all.
  */
