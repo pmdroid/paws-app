@@ -16,6 +16,8 @@ import type { StatusSessionTimeline } from "../contract";
 const QUESTION_STATUSES = new Set(["queued", "open", "answered"]);
 const TERMINAL = new Set(["completed", "merged", "cancelled"]);
 const PERSON_ACTION = "paws-action:";
+// Why: Paws stores its own notices under `post:` too, and the page would show those under the agent's name.
+const AGENT_UPDATE = "post:update:";
 const iso = (at: number) => new Date(at).toISOString();
 
 export function* sessionTimelineSteps(
@@ -35,7 +37,10 @@ export function* sessionTimelineSteps(
   const own = yield* sessionActivitySteps(q, { itemId: item.id, sessionIds: [] });
   const activities = pawsOnly
     ? own
-    : own.filter((entry) => entry.sourceKey.startsWith(PERSON_ACTION));
+    : own.filter(
+        (entry) =>
+          entry.sourceKey.startsWith(PERSON_ACTION) || entry.sourceKey.startsWith(AGENT_UPDATE),
+      );
   const finished = TERMINAL.has(item.state);
   // Invariant: A dismissed proposal is terminal but never started: it has no finished session to continue.
   const start = finished ? yield* workStartSteps(q, item.id) : null;
