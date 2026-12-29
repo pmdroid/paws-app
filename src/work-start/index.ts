@@ -57,3 +57,4 @@ export {
   updateWorkSchedule,
   workScheduleJobHandler,
 } from "./schedules";
+export { HTTP_CONTRACTS, workContracts } from "./http-contracts";
