@@ -18,6 +18,9 @@ import { workspaceReader } from "./workspace-identity";
 const BEFORE_SWITCHING =
   "All members' new work will use the workspace's keys. Work that already started keeps its account. Set a spending limit with each provider first.";
 
+const BEFORE_LETTING_MEMBERS_PAY =
+  "If you let members pay, work that already started keeps the workspace's keys. If a key stops working, that work goes on with the member's own account once they sign in.";
+
 const SIGN_INS_REMOVED =
   "Members' own agent sign-ins are removed once their running work ends. If you switch back, they sign in again.";
 
@@ -47,7 +50,7 @@ function confirmation() {
 function markup(view: View, editing: string | null, confirming: boolean) {
   const workspace = view.payer === "workspace";
   const missing = missingLine(view);
-  const note = missing || (workspace ? "" : BEFORE_SWITCHING);
+  const note = missing || (workspace ? BEFORE_LETTING_MEMBERS_PAY : BEFORE_SWITCHING);
   const action = workspace
     ? `<button type="button" class="btn compact" data-action="member">Let members pay</button>`
     : `<button type="button" class="btn compact" data-action="workspace" ${missing ? "disabled" : ""}>Let the workspace pay</button>`;
@@ -181,7 +184,11 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
       keyAction === "remove" &&
       name &&
       confirm(
-        `Remove the workspace's ${nameOf(name)} key? Work that uses it waits until you save another.`,
+        `Remove the workspace's ${nameOf(name)} key? ${
+          view?.payer === "member"
+            ? "Work that still uses it goes on with the member's own account once they sign in."
+            : "Work that uses it waits until you save another."
+        }`,
       )
     )
       void change(() => call(keyPath(name), "DELETE"), `${nameOf(name)} key removed.`);

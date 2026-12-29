@@ -28,6 +28,8 @@ import {
   workspaceMemberSteps,
   workspaceMemberUsable,
   workspaceUserIdForLinearUserSteps,
+  type AccountHolder,
+  type AgentUse,
   type PlacementRefusalCode,
   type Q,
   type RunnerVerdictsMissing,
@@ -41,7 +43,7 @@ import type {
   EligibleRunnersInput,
   RepositoryRefusal,
 } from "./index";
-import { repositoryIdOf, type RunnerSetupNeed } from "../core";
+import { repositoryIdOf, type AgentSignInNeed, type RunnerSetupNeed } from "../core";
 
 export { RUNNER_ONLINE_MS };
 
@@ -173,6 +175,45 @@ function* runnerNameOrIdSteps(q: Q, runnerId: string) {
   return (yield* runnerNameSteps(q, runnerId)) ?? runnerId;
 }
 
+function* signInNeedSteps(
+  q: Q,
+  payer: AccountHolder,
+  { agent, provider }: AgentUse,
+): Steps<AgentSignInNeed | null> {
+  const use = { agent, ...(provider ? { provider } : {}) };
+  const { signedIn, expired, key } = yield* ownerAgentSignInSteps(q, payer, use);
+  const type = payer.types[agent];
+  if (!signedIn)
+    return {
+      reason: "no-agent-account",
+      ...use,
+      ...(type ? { type } : {}),
+      ...(payer.workspace ? { workspace: true } : {}),
+    };
+  if (!expired) return null;
+  return {
+    reason: "sign-in-expired",
+    ...use,
+    ...(key ? { key } : {}),
+    ...(payer.workspace ? { workspaceKey: true } : {}),
+  };
+}
+
+export function* itemSignInNeedSteps(
+  q: Q,
+  itemId: string,
+  use: AgentUse,
+): Steps<AgentSignInNeed | null> {
+  const owner = yield* itemOwnerScopeSteps(q, itemId);
+  if (!owner) return null;
+  const { payer } = yield* workAccountPolicySteps(q, {
+    workspaceId: owner.workspaceId,
+    requesterId: owner.ownerUserId,
+    itemId,
+  });
+  return yield* signInNeedSteps(q, payer, use);
+}
+
 export function* runnerSetupNeedSteps(
   q: Q,
   runners: readonly EligibleRunner[],
@@ -184,28 +225,16 @@ export function* runnerSetupNeedSteps(
     requesterId: owner.ownerUserId,
     itemId: owner.itemId,
   });
-  const { payer } = policy;
   const use = { agent, ...(provider ? { provider } : {}) };
-  const type = payer.types[agent];
-  if (owner.ownerUserId && !(yield* ownerHasSignedInAgentAccountSteps(q, payer, use)))
-    return {
-      reason: "no-agent-account",
-      ...use,
-      ...(type ? { type } : {}),
-      ...(payer.workspace ? { workspace: true } : {}),
-    };
+  const need = yield* signInNeedSteps(q, policy.payer, use);
+  if (owner.ownerUserId && need?.reason === "no-agent-account") return need;
   if (runners.some((runner) => runner.eligible)) return null;
   const usable = (runner: EligibleRunner) => policy.runnerRefusal(runner) === null;
-  if (runners.some((runner) => usable(runner) && runner.reason === "auth-expired")) {
-    const { expired, key } = yield* ownerAgentSignInSteps(q, payer, use);
-    if (expired)
-      return {
-        reason: "sign-in-expired",
-        ...use,
-        ...(key ? { key } : {}),
-        ...(payer.workspace ? { workspaceKey: true } : {}),
-      };
-  }
+  if (
+    need?.reason === "sign-in-expired" &&
+    runners.some((runner) => usable(runner) && runner.reason === "auth-expired")
+  )
+    return need;
   const signIn = runners.find(
     (runner) =>
       policy.carriesPayer(runner) &&

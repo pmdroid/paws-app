@@ -77,6 +77,7 @@ export {
   itemOwnerHasEligibleRunnerSteps,
   itemOwnerRunnerSetupNeedSteps,
   itemOwnerScopeSteps,
+  itemSignInNeedSteps,
   itemRepositoryRunnerSteps,
   itemRunnerOnReleaseSteps,
   RUNNER_ONLINE_MS,

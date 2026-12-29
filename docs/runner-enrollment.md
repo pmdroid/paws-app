@@ -169,8 +169,9 @@ A workspace pays for new work in one of two ways. By default each member's own a
 
 - Paws needs at least one valid key, and a cloud provider or VM host that can create issue VMs, before it accepts the change. Work then runs only on the providers whose key is saved, so each agent needs one of them: the provider that `paws.yaml` names, or else the agent's default provider.
 - Members then need no agent account. They stay the requester: they answer questions and see the results. Paws signs out the accounts members added for themselves once the work they pay for has ended. If you switch back, they sign in again.
-- The change applies to work that has no issue VM yet. Started work stays on the account it began with.
-- When a key is missing or stops working, the work waits. Paws never uses a member's account instead. Admins see a refused or used-up key in the health alerts and in Doctor, and saving a valid key lets the waiting work go on. Paws checks a refused key again every 10 minutes. After adding credit to a used-up key, save the key again.
+- The change applies to work that has no issue VM yet. Started work stays on the account it began with while that account works.
+- If you let members pay again and a workspace key is then missing, refused or used up, started work that needs it moves to the requester's own account. Paws tells them which sign-in is missing, waits for it, and then goes on in the same issue VM with the work saved so far. The account must be of a type that the workspace allows. If you let the workspace pay again before the work ran on a member's account, it goes back to the workspace's keys. After that it stays with the member.
+- While the workspace pays, work waits when a key is missing or stops working. Paws never uses a member's account instead. Admins see a refused or used-up key in the health alerts and in Doctor, and saving a valid key lets the waiting work go on. Paws checks a refused key again every 10 minutes. After adding credit to a used-up key, save the key again.
 - [Background helpers](configuration.md#background-helpers) can use the workspace's keys too, whoever pays for new work.
 
 An agent can read the key it runs with. Create a separate key for Paws and set a spending limit at the provider ([Security considerations](security-considerations.md)).

@@ -182,6 +182,8 @@ export class RunnerCapacityWait extends Error {
     readonly accountLimits: readonly RunnerAccountLimit[] = [],
     readonly modelProbe?: { agent: string; runnerIds: readonly string[] },
     readonly runnerFault = false,
+    // Why: Closeout and the merge queue can't be held for a sign-in, so the wait carries the one that the requester has to give.
+    readonly signIn?: AgentSignInNeed,
   ) {
     super(
       runnerIds.length
@@ -314,6 +316,11 @@ export type RunnerSetupNeed =
       // Why: The workspace's own key failed, so an admin replaces it and not the requester.
       workspaceKey?: true;
     };
+
+export type AgentSignInNeed = Extract<
+  RunnerSetupNeed,
+  { reason: "no-agent-account" | "sign-in-expired" }
+>;
 
 export class RunnerSetupRequired extends Error {
   override readonly name = "RunnerSetupRequired";

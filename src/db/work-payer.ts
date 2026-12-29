@@ -23,7 +23,7 @@ export function* workPayerSteps(q: Q, workspaceId: string, itemId?: string) {
   return item?.paidBy ?? (yield* workspacePayerSteps(q, workspaceId));
 }
 
-/* Why: The payer is fixed when Paws first asks for the item's VM, because that VM gets only the payer's accounts. A later change of the setting applies to work that has no VM yet. */
+/* Why: The payer is fixed when Paws first asks for the item's VM, because that VM gets only the payer's accounts. A later change of the setting applies to work that has no VM yet, and to started work once its payer's account can't pay (`followWorkspacePayerSteps`). */
 export function* fixWorkPayerSteps(q: Q, workspaceId: string, itemId: string) {
   const w = q.t.workItem;
   const paidBy = yield* workPayerSteps(q, workspaceId, itemId);

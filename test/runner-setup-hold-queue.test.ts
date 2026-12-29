@@ -850,3 +850,98 @@ test("work whose run already started keeps waiting for that run's key when paws.
     await work.close();
   }
 });
+
+type HeldWork = Awaited<ReturnType<typeof heldForSignIn>>;
+
+async function setPayer(work: HeldWork, payer: "member" | "workspace") {
+  await work.db.transaction((q) =>
+    setWorkspacePayerSteps(q, {
+      workspaceId: "ws",
+      userId: work.users.other!,
+      payer,
+      now: work.clock.now(),
+    }),
+  );
+}
+
+// Why: The work started while the workspace paid, and the workspace has no key that works.
+async function heldForWorkspaceKey(work: HeldWork) {
+  await setPayer(work, "workspace");
+  await seed(work.db, (q) =>
+    q.orm.update(q.t.workItem).set({ paidBy: "workspace" }).where(eq(q.t.workItem.id, "mine")),
+  );
+  await work.recheck();
+}
+
+const paidBy = async (work: HeldWork) =>
+  (await work.db.run((q) =>
+    q.one(
+      q.orm
+        .select({ paidBy: q.t.workItem.paidBy })
+        .from(q.t.workItem)
+        .where(eq(q.t.workItem.id, "mine")),
+    ),
+  ))!.paidBy;
+
+const NORTH_KEY = { enabled: 1, auth: "api_key", signInMethod: "north" } as const;
+
+test("work held for the workspace's key asks the member to sign in once members pay, then starts", async () => {
+  const work = await heldForSignIn(NORTH);
+  try {
+    await heldForWorkspaceKey(work);
+    expect(await work.hold()).toMatchObject({ provider: "north", workspacePays: true });
+    const before = await work.asked();
+
+    await setPayer(work, "member");
+    await work.recheck();
+    await work.recheck();
+    expect(await paidBy(work)).toBe("member");
+    expect(await work.hold()).toMatchObject({ provider: "north", workspacePays: false });
+    const asked = (await work.asked()).slice(before.length);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toStartWith("Claude needs your North API key, and Paws has none yet.");
+
+    await work.claude(NORTH_KEY);
+    await work.recheck();
+    expect(await work.hold()).toBeNull();
+  } finally {
+    await work.close();
+  }
+});
+
+test("work held for the workspace's key starts at once when members pay and theirs is saved", async () => {
+  const work = await heldForSignIn(NORTH);
+  try {
+    await heldForWorkspaceKey(work);
+    await work.claude(NORTH_KEY);
+    await work.recheck();
+    // Security: The member's key doesn't pay while the workspace pays.
+    expect(await work.hold()).toMatchObject({ workspacePays: true });
+    expect(await paidBy(work)).toBe("workspace");
+    const before = await work.asked();
+
+    await setPayer(work, "member");
+    await work.recheck();
+    expect(await work.hold()).toBeNull();
+    expect(await paidBy(work)).toBe("member");
+    expect(await work.asked()).toEqual(before);
+  } finally {
+    await work.close();
+  }
+});
+
+test("moved work also waits for the sign-in that its reviewer needs", async () => {
+  const work = await heldForSignIn(NORTH);
+  try {
+    await seed(work.db, inferenceModels("north", { model: "maker/two" }));
+    work.file.reviewer = { agent: "codex", provider: "north", model: "maker/two" };
+    await heldForWorkspaceKey(work);
+    await work.claude(NORTH_KEY);
+    await setPayer(work, "member");
+    await work.recheck();
+    expect(await work.hold()).toMatchObject({ agent: "codex", workspacePays: false });
+    expect((await work.asked()).at(-1)).toStartWith("Codex needs your North API key for reviews");
+  } finally {
+    await work.close();
+  }
+});

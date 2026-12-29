@@ -302,6 +302,12 @@ test(
   180_000,
 );
 
+test(
+  "Closeout that waits for the requester's sign-in tells them once and goes on afterwards",
+  () => pushedCandidate("sign-in"),
+  180_000,
+);
+
 type Selection =
   | "refused"
   | "full"
@@ -310,6 +316,7 @@ type Selection =
   | "unwritable"
   | "late"
   | "parked"
+  | "sign-in"
   | "transient"
   | "in-turn";
 
@@ -325,12 +332,13 @@ async function pushedCandidate(mode: Selection): Promise<void> {
     unwritable: 0,
     late: 0,
     parked: 0,
+    "sign-in": 0,
     transient: 0,
     "in-turn": 0,
   }[mode];
   const inTurn = mode === "in-turn";
-  const pushed = ["full", "over", "late", "parked", "transient"].includes(mode);
-  const ci = mode === "late" || mode === "parked" ? "late" : pushed ? "passed" : mode;
+  const pushed = ["full", "over", "late", "parked", "sign-in", "transient"].includes(mode);
+  const ci = ["late", "parked", "sign-in"].includes(mode) ? "late" : pushed ? "passed" : mode;
   const marks: Promise<unknown>[] = [];
   const layout = await repoLayout("paws-ci-refused-");
   const tests = Object.fromEntries(
@@ -365,6 +373,11 @@ async function pushedCandidate(mode: Selection): Promise<void> {
           slotFree.push(await runnerSlotFree(db, ["box"], Date.now()));
         if (request.itemId === "test" && mode === "parked" && ran.length === 1)
           throw new RunnerCapacityWait(["box"]);
+        if (request.itemId === "test" && mode === "sign-in" && ran.length <= 2)
+          throw new RunnerCapacityWait([], undefined, ["Claude"], false, [], undefined, true, {
+            reason: "no-agent-account",
+            agent: "claude",
+          });
         return runner.runLogged(request);
       },
     };
@@ -490,7 +503,7 @@ async function pushedCandidate(mode: Selection): Promise<void> {
             clock.advance(300_000);
           }
         }
-        if (mode === "parked") {
+        if (mode === "parked" || mode === "sign-in") {
           const parked = (await listJobs(db)).find(
             (job) => job.status === "pending" && job.runAt > Date.now(),
           );
@@ -535,6 +548,16 @@ async function pushedCandidate(mode: Selection): Promise<void> {
         ran.filter((entry) => entry.startsWith("test@")),
         detail,
       ).toHaveLength(2);
+    if (mode === "sign-in") {
+      expect(
+        ran.filter((entry) => entry.startsWith("test@")),
+        detail,
+      ).toHaveLength(3);
+      const asked = (await postedTexts(db, "thought")).filter(({ body }) =>
+        body.startsWith("You haven't signed in to Claude in Paws yet."),
+      );
+      expect(asked, detail).toHaveLength(1);
+    }
     if (ci === "passed")
       expect(JSON.stringify(await Promise.all(marks)), detail).not.toContain('"kind":"ci"');
     const failed = journal.filter((line) => line.includes("ci_candidate_push_failed"));

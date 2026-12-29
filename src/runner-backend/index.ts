@@ -73,6 +73,10 @@ import {
   dedicatedCheckRunnerSteps,
   DEDICATED_CHECK_RUNNER_REQUIRED,
   workspaceKeyWaitLine,
+  followWorkspacePayerSteps,
+  itemOwnerScopeRowSteps,
+  workPayerSteps,
+  ranTurnOnSteps,
   type AgentUse,
   providerLabel,
   providerModelNote,
@@ -195,6 +199,8 @@ import {
   checkpointStart,
   isLocalRepository,
   PawsShutdown,
+  type AgentSignInNeed,
+  type RunnerSetupNeed,
   RunnerCapacityWait,
   RunnerModelUnavailable,
   StaleQuestionOwner,
@@ -214,6 +220,7 @@ import {
 import {
   BINDING_REASON_TEXT,
   isInRunnerScope,
+  itemSignInNeedSteps,
   sessionHolderSteps,
   sessionPreferenceSteps,
   handedOverFromSteps,
@@ -437,6 +444,10 @@ export function createRemoteAgentRunner(options: {
     if (agent && model && alternatives)
       throw new RunnerModelUnavailable(placement.role, agent, model, alternatives, details);
     const placementReasons = [runnerRejectionsLine(details)];
+    const need =
+      offered.length === 0 ? ((await options.placement?.setupNeed?.(placement)) ?? null) : null;
+    const unpaid = await payerNeed(itemId, need);
+    if (unpaid) throw await signInWait(itemId, unpaid, placement.role);
     if (agent && !offered.length && rejected.some(({ code }) => code === "not_signed_in")) {
       const vm = await store.run((q) => latestItemIssueVmSteps(q, itemId));
       if (
@@ -455,16 +466,11 @@ export function createRemoteAgentRunner(options: {
         ? ((await options.placement?.repositoryRefusals?.(placement)) ?? null)
         : null;
     if (refused) throw new RunnerRepositoryRefused(refused.repository, refused.refusals);
-    if (offered.length === 0 && options.placement?.setupNeed) {
-      const need = await options.placement.setupNeed(placement);
-      if (need?.reason === "sign-in-expired" && need.workspaceKey)
-        throw await workspaceKeyWait(itemId, need);
-      if (need && !(await startedWork(itemId))) {
-        // Why: Setup is complete when Paws can make a VM. A setup hold would wait for a runner that nobody starts.
-        if (need.reason === "no-runner" && (await options.placement.canCreateIssueVm?.(placement)))
-          throw noRunnerError(agent ?? "the agent", details);
-        throw new RunnerSetupRequired(need);
-      }
+    if (need && !(await startedWork(itemId))) {
+      // Why: Setup is complete when Paws can make a VM. A setup hold would wait for a runner that nobody starts.
+      if (need.reason === "no-runner" && (await options.placement?.canCreateIssueVm?.(placement)))
+        throw noRunnerError(agent ?? "the agent", details);
+      throw new RunnerSetupRequired(need);
     }
     const accountCheck = untils.filter((until) => until > now()).sort((a, b) => a - b)[0];
     const resetsAt = agent
@@ -615,21 +621,47 @@ export function createRemoteAgentRunner(options: {
       `${name}: the agent no longer offers ${model}`,
     );
   }
-  /* Why: Only an admin can end this wait, so it spends no recovery and rules out no VM. Closeout and the merge queue keep their state, so there it is a runner wait instead of a hold. */
-  async function workspaceKeyWait(itemId: string, { agent, provider }: AgentUse): Promise<Error> {
-    const [state, keyWait] = await store.run(function* (q) {
+  /* Why: Work whose payer changed starts again on accounts that nobody checked for it, so it waits for those like new work does. */
+  async function payerNeed(
+    itemId: string,
+    need: RunnerSetupNeed | null,
+  ): Promise<AgentSignInNeed | null> {
+    if (need?.reason !== "no-agent-account" && need?.reason !== "sign-in-expired") return null;
+    const workspacePays = need.reason === "no-agent-account" ? need.workspace : need.workspaceKey;
+    return workspacePays || (await store.run((q) => ranTurnOnSteps(q, itemId, "workspace")))
+      ? need
+      : null;
+  }
+  /* Why: Only a person can end this wait, so it spends no recovery and rules out no VM. Closeout and the merge queue keep their state, so there it is a runner wait instead of a hold. */
+  async function signInWait(
+    itemId: string,
+    { agent, provider }: AgentUse,
+    role: WorkPlacement["role"],
+  ): Promise<Error> {
+    const use = { agent, ...(provider ? { provider } : {}) };
+    return store.transaction(function* (q) {
+      yield* followWorkspacePayerSteps(q, itemId, now());
       const name = provider ? providerLabel(q, provider) : agentLabel(q, agent);
-      return [(yield* getWorkItemSteps(q, itemId))?.state, workspaceKeyWaitLine(name)] as const;
+      const workspaceId = (yield* itemOwnerScopeRowSteps(q, itemId))?.workspaceId ?? "";
+      const workspacePays = (yield* workPayerSteps(q, workspaceId, itemId)) === "workspace";
+      const found = yield* itemSignInNeedSteps(q, itemId, use);
+      const need: AgentSignInNeed | null =
+        found?.reason === "no-agent-account" && role === "reviewer"
+          ? { ...found, forReviews: true }
+          : (found ??
+            (workspacePays
+              ? { reason: "sign-in-expired", ...use, key: true, workspaceKey: true }
+              : null));
+      const wait = (line: string, signIn?: AgentSignInNeed) =>
+        new RunnerCapacityWait([], undefined, [line], false, [], undefined, true, signIn);
+      // Why: The member is signed in already, so the work only has to be placed again.
+      if (!need) return wait(`${name}: now on the requester's own account`);
+      const state = (yield* getWorkItemSteps(q, itemId))?.state;
+      if (state !== "verifying" && state !== "merge_queue") return new RunnerSetupRequired(need);
+      return workspacePays
+        ? wait(workspaceKeyWaitLine(name))
+        : wait(`${name}: waiting for the requester's sign-in`, need);
     });
-    return state === "verifying" || state === "merge_queue"
-      ? new RunnerCapacityWait([], undefined, [keyWait], false, [], undefined, true)
-      : new RunnerSetupRequired({
-          reason: "sign-in-expired",
-          agent,
-          ...(provider ? { provider } : {}),
-          key: true,
-          workspaceKey: true,
-        });
   }
   function startedWork(itemId: string) {
     return store.run((q) => itemStartedRunnerWorkSteps(q, itemId));
@@ -1312,7 +1344,7 @@ export function createRemoteAgentRunner(options: {
                     placementRequest,
                   );
                 if (disposition?.workspaceKeyFailed && !result.cancelled)
-                  throw await workspaceKeyWait(itemId, probeProfile);
+                  throw await signInWait(itemId, probeProfile, input.role);
                 if (
                   disposition?.retryable &&
                   result.agentExited &&
@@ -2330,7 +2362,7 @@ export function createRemoteAgentRunner(options: {
           const keyWait = async () => {
             await work.finish(assigned.runId, assigned.generation, ownedStore);
             command = undefined;
-            return await workspaceKeyWait(itemId, profile!);
+            return await signInWait(itemId, profile!, input.role);
           };
           let heardAt = now();
           let savedAt = heardAt;
