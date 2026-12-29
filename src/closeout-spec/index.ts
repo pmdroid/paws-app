@@ -99,6 +99,7 @@ export {
   mainRerun,
   mainTestChecks,
   mainPreviewChecks,
+  checksForChange,
   type RerunCommand,
   DEFAULT_NARROW_AFTER_LINES,
   FETCH_TIMEOUT_MS,
@@ -112,6 +113,7 @@ export {
   checksToRunNow,
   commandsLeftOut,
   reviewRequirements,
+  policyChecks,
   policySummary,
   diskMirrorMain,
   reviewRoundFindings,
@@ -136,11 +138,10 @@ export {
   trustedMainFile,
   validate,
   validateTree,
-  visualReviewRequirements,
   workspacePolicyFiles,
 } from "./facade";
 export { coversAnyPath, type SinceRun } from "./since";
-export type { CloseoutRoute } from "./evaluate/route";
+export { PROFILE_KEPT_ALL_CODE, type CloseoutRoute } from "./evaluate/profile";
 export {
   CARRIED_PREFIX,
   carriedMessage,
@@ -235,3 +236,4 @@ export { createFakeGitReader, type GitReader } from "./policy/git";
 
 export { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 export type { VerifyStages } from "./verify";
+export type { PolicyCheck } from "./checks-view";

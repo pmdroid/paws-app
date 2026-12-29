@@ -73,6 +73,36 @@ function digest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
+const holdText = (checkId: string, stageId: string, reason: string) =>
+  `${checkId} needs the ${stageId} plugin, ${reason}`;
+
+/* Why: What a repository's page says of a plugin check before any work runs it. What the work itself must bring,
+   such as a browser, shows only on that work. */
+export async function verifyStageInfo(
+  registrations: readonly VerifyRegistration[],
+  check: { id: string; stage: { id: string; config: JsonValue } },
+  missing: (stageId: string) => Promise<string>,
+): Promise<{ label: string; hold?: string }> {
+  const { id, config } = check.stage;
+  const entry = registrations.find(({ plugin }) => plugin.definition.name === id);
+  if (entry?.plugin.phase !== "verify")
+    return { label: id, hold: holdText(check.id, id, await missing(id)) };
+  const label = entry.displayName ?? id;
+  return installed(entry.plugin, config)
+    ? { label }
+    : { label, hold: holdText(check.id, id, BAD_SETTINGS) };
+}
+
+const BAD_SETTINGS = "which doesn't accept this check's settings. Correct them on main.";
+
+function installed(plugin: VerifyRegistration["plugin"], config: JsonValue) {
+  try {
+    return installStage(plugin, config);
+  } catch {
+    return undefined;
+  }
+}
+
 export function closeoutStages(
   registrations: readonly VerifyRegistration[],
   host: Verification,
@@ -80,9 +110,7 @@ export function closeoutStages(
   const signal = host.signal ?? new AbortController().signal;
   return {
     async resolve(stageId, config, checkId) {
-      const hold = (reason: string) => ({
-        hold: `${checkId} needs the ${stageId} plugin, ${reason}`,
-      });
+      const hold = (reason: string) => ({ hold: holdText(checkId, stageId, reason) });
       const entry = registrations.find(({ plugin }) => plugin.definition.name === stageId);
       if (!entry || entry.plugin.phase !== "verify")
         return hold((await host.missing?.(stageId)) ?? "which isn't installed.");
@@ -100,12 +128,8 @@ export function closeoutStages(
         return hold(`which needs ${lacking.join(" and ")}. Paws can't give a check that yet.`);
       if (needs.includes("storeEvidence") && !host.evidence)
         return hold("which saves evidence. Paws can't store that without a public address.");
-      let invoke: ReturnType<typeof installStage>;
-      try {
-        invoke = installStage(entry.plugin, config);
-      } catch {
-        return hold("which doesn't accept this check's settings. Correct them on main.");
-      }
+      const invoke = installed(entry.plugin, config);
+      if (!invoke) return hold(BAD_SETTINGS);
       const repository = host.repository;
       if (!repository) throw new Error("Missing verifier repository");
       signal.throwIfAborted();

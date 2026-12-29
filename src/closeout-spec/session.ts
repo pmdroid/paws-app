@@ -32,7 +32,7 @@ import {
 import { scrubText } from "./run/scrub";
 import { trackCommandOutput, type LiveCommandOutput } from "./command-output";
 import { changedLines, git, highRiskGlobsAt, readHead, resolveCommit } from "./run/exec";
-import { routeSkips, type CloseoutRoute } from "./evaluate/route";
+import { applyProfile, skipReason, type CloseoutRoute } from "./evaluate/profile";
 import { executeProbe, PROBE_TIMEOUT_SECONDS } from "./run/probe";
 import { probeArgv, probeCheckId } from "./rule-result";
 import {
@@ -330,10 +330,15 @@ export function createCloseoutSession(
     if (loaded.absent || loaded.policy.digest !== source.digest)
       return { kind: "blocked", message: "The Closeout policy does not match its digest" };
     const focus = options.focus;
-    const policy =
+    const chosen = await profiled(
+      workspace,
+      options.route,
       focus?.since && focus.policyDigest === loaded.policy.digest
         ? withSince(loaded.policy, { head: focus.head, ids: focus.since })
-        : loaded.policy;
+        : loaded.policy,
+    );
+    if (!chosen.ok) return { kind: "blocked", message: chosen.message };
+    const { policy } = chosen;
     const current = await candidateOf(workspace, policy);
     if (!current.ok) return { kind: "blocked", message: current.message };
     const { head, paths, fingerprint: next } = current;
@@ -373,7 +378,7 @@ export function createCloseoutSession(
       ...(rulecheck ? [rulecheck] : []),
       ...select(policy, paths, options.probeChecks),
     ];
-    const routed = await routedReviews(workspace, options.route, policy);
+    const left = policy.items.filter((item) => item.skipped !== undefined);
     return {
       kind: "ready",
       policy,
@@ -381,9 +386,7 @@ export function createCloseoutSession(
       rules: options.probeChecks ? [] : selectRules(policy.rules, paths),
       published,
       deferred: await deferredOf(workspace, policy, required, options.focus),
-      skipped: routed.size
-        ? new Map([...skipped, ...[...routed.keys()].map((id) => [id, "skipped"] as const)])
-        : skipped,
+      skipped: new Map([...skipped, ...left.map((item) => [item.id, "skipped"] as const)]),
       policyChanged: changesPolicyInput(policy, paths),
     };
   };
@@ -489,7 +492,7 @@ export function createCloseoutSession(
           if (prepared.kind === "empty") return `No closeout check ${id}. Call list_checks.`;
           const skip = prepared.skipped.get(id);
           if (skip && prepared.required.some((item) => item.id === id)) {
-            if (skip === "skipped") return `Check ${id} was skipped by the task's route.`;
+            if (skip === "skipped") return `Check ${id} is skipped for this kind of work.`;
             return skip === "from_ci"
               ? `Check ${id} was taken from CI.`
               : `Check ${id} was carried from an earlier pass.`;
@@ -530,7 +533,8 @@ export function createCloseoutSession(
             check.kind === kind &&
             !check.result &&
             check.status !== "from_ci" &&
-            check.status !== "carried",
+            check.status !== "carried" &&
+            check.status !== "skipped",
         );
       for (const setup of listed.policy.setup.filter((entry) => remaining(entry.id, "setup"))) {
         options.signal?.throwIfAborted();
@@ -934,6 +938,7 @@ function reportOf(
   const exhausted = prepared.required.filter(
     (item) =>
       holdsTurn(prepared, item) &&
+      !prepared.skipped.has(item.id) &&
       statusOf(memory.get(item.id), item.kind === "setup" ? 2 : max) === "exhausted",
   );
   const blocked =
@@ -1843,7 +1848,11 @@ function select(policy: TreePolicy, paths: readonly string[], probeChecks = fals
     : [];
   if (paths.length === 0) return probes;
   const items = policy.items.filter(
-    (item) => item.gate === "beforePR" && matches(item, paths) && !("supported" in item),
+    (item) =>
+      item.gate === "beforePR" &&
+      (item.skipped !== undefined || skipReason(item) === undefined) &&
+      matches(item, paths) &&
+      !("supported" in item),
   );
   const setup = policy.setup.filter((step) => step.gate === "beforePR" && matches(step, paths));
   if (items.length === 0 && setup.length === 0) return probes;
@@ -1969,17 +1978,14 @@ async function changedPaths(
   return { ...listed, base };
 }
 
-async function routedReviews(
-  workspace: string,
-  route: CloseoutRoute | undefined,
-  policy: TreePolicy,
-): Promise<Map<string, string>> {
-  if (!route || !(await clean(workspace))) return new Map();
+async function profiled(workspace: string, route: CloseoutRoute | undefined, policy: TreePolicy) {
+  const unknown = { paths: undefined, lines: undefined, baseHighRiskGlobs: undefined };
+  if (!route || !(await clean(workspace))) return applyProfile(policy, route, unknown);
   const base = await comparisonBase(workspace);
-  if (base === undefined) return new Map();
+  if (base === undefined) return applyProfile(policy, route, unknown);
   const env = commandEnv();
   const listed = await listChanges(workspace, base);
-  return routeSkips(route, policy.items, "beforePR", {
+  return applyProfile(policy, route, {
     paths: listed?.paths,
     lines: await changedLines(workspace, base, "HEAD", env),
     baseHighRiskGlobs: await highRiskGlobsAt(workspace, base, env),

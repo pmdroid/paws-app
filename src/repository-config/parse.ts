@@ -92,7 +92,8 @@ export type RepositoryRoute = {
   paths: string[];
   maxFiles: number;
   maxLines: number;
-  review: "full" | "security" | "none";
+  // Why: Names a profile in `.agents/closeout.yaml`. Closeout reads that file later and checks the name.
+  checks?: string;
 };
 
 const routeSchema = z.strictObject({
@@ -113,7 +114,12 @@ const routeSchema = z.strictObject({
     .max(50),
   max_files: z.number().int().min(1).max(100),
   max_lines: z.number().int().min(1).max(2000),
-  review: z.enum(["full", "security", "none"]).default("full"),
+  checks: z
+    .string()
+    .min(1)
+    .max(100)
+    .regex(/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/)
+    .optional(),
 });
 
 const routingSchema = z
@@ -136,7 +142,7 @@ const routingSchema = z
       paths: route.paths,
       maxFiles: route.max_files,
       maxLines: route.max_lines,
-      review: route.review,
+      ...(route.checks === undefined ? {} : { checks: route.checks }),
     })),
   );
 

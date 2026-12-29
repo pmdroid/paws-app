@@ -15,9 +15,11 @@ import {
 } from "./canonical";
 import { decodeUtf8, isRecord, parsePolicy, parseProbe } from "./document";
 import { checkAfter, earlyCommands } from "./after";
+import { checkProfiles } from "./profiles";
 import { checkPathPatterns, insideDir, isSlug, patternCovers, repoPath } from "./paths";
 import type {
   PolicyFile,
+  PolicyProfiles,
   PolicyRule,
   ResolvedCommand,
   ResolvedEvidence,
@@ -80,6 +82,8 @@ export type TreePolicy = {
   retry?: RetryPolicy;
   rerun?: RerunPolicy;
   review_first?: ReviewFirstPolicy;
+  profiles?: PolicyProfiles;
+  importFiles?: Record<string, string>;
   unknownKeys: string[];
 };
 
@@ -125,6 +129,7 @@ function loadTree(tree: PolicyTree): TreeLoad {
     retry: undefined,
     rerun: undefined,
     reviewFirst: undefined,
+    profiles: undefined,
     setup: [],
     items: [],
     rules: [],
@@ -133,6 +138,7 @@ function loadTree(tree: PolicyTree): TreeLoad {
     skillFiles: new Map(),
     probeFiles: new Map(),
     ids: new Set<string>(),
+    importFiles: {},
     unknownKeys: [],
   };
   const walked = walk(state, PUBLIC_POLICY_PATH, "", []);
@@ -148,7 +154,8 @@ function loadTree(tree: PolicyTree): TreeLoad {
   const crossed =
     checkAfter(state.items, new Set(state.setup.map((step) => step.id))) ??
     checkRerun(state) ??
-    checkReviewFirst(state);
+    checkReviewFirst(state) ??
+    checkProfiles(state.items, state.profiles);
   if (crossed !== undefined) return { ok: false, message: `${PUBLIC_POLICY_PATH}: ${crossed}` };
   const skills = hashSkills(state);
   if (skills !== undefined) return { ok: false, message: skills };
@@ -170,6 +177,7 @@ function loadTree(tree: PolicyTree): TreeLoad {
     ...(state.retry !== undefined ? { retry: state.retry } : {}),
     ...(state.rerun !== undefined ? { rerun: state.rerun } : {}),
     ...(state.reviewFirst !== undefined ? { review_first: state.reviewFirst } : {}),
+    ...(state.profiles !== undefined ? { profiles: state.profiles } : {}),
   });
   const policy: TreePolicy = {
     skillFiles: state.skillFiles,
@@ -185,6 +193,8 @@ function loadTree(tree: PolicyTree): TreeLoad {
   if (state.retry !== undefined) policy.retry = state.retry;
   if (state.rerun !== undefined) policy.rerun = state.rerun;
   if (state.reviewFirst !== undefined) policy.review_first = state.reviewFirst;
+  if (state.profiles !== undefined) policy.profiles = state.profiles;
+  if (Object.keys(state.importFiles).length > 0) policy.importFiles = state.importFiles;
   if (state.unknownKeys.length > 0 && !journaledUnknownKeys.has(policy.digest)) {
     journaledUnknownKeys.add(policy.digest);
     journal(
@@ -201,12 +211,14 @@ type WalkState = {
   retry: RetryPolicy | undefined;
   rerun: RerunPolicy | undefined;
   reviewFirst: ReviewFirstPolicy | undefined;
+  profiles: PolicyProfiles | undefined;
   setup: ResolvedSetup[];
   items: ResolvedRequirement[];
   rules: ResolvedRule[];
   files: PolicyFile[];
   seenFiles: Set<string>;
   ids: Set<string>;
+  importFiles: Record<string, string>;
   unknownKeys: string[];
 };
 
@@ -241,6 +253,10 @@ function walk(
     return "review_first is only allowed on the entry policy";
   }
   if (prefix.length === 0) state.reviewFirst = document.review_first;
+  if (prefix.length > 0 && document.profiles !== undefined) {
+    return "profiles is only allowed on the entry policy";
+  }
+  if (prefix.length === 0) state.profiles = document.profiles;
   if (prefix.length > 0 && document.setup !== undefined && document.setup.length > 0) {
     return "setup is only allowed on the entry policy";
   }
@@ -267,6 +283,7 @@ function walk(
       from: entry.paths === undefined ? scope.from : childPrefix,
     });
     if (nested !== undefined) return nested;
+    state.importFiles[childPrefix] = repoPath(entry.path) ?? entry.path;
   }
   if (prefix.length === 0) {
     for (const step of document.setup ?? []) {
@@ -299,6 +316,7 @@ function walk(
     const add = (item: ResolvedRequirement) => {
       if (raw.after !== undefined)
         item.after = raw.after.map((name) => (prefix.length === 0 ? name : `${prefix}/${name}`));
+      if (raw.optional === true) item.optional = true;
       state.items.push(item);
     };
     if (raw.kind === "command") {
@@ -446,7 +464,7 @@ function checkRerun(state: WalkState): string | undefined {
 function checkReviewFirst(state: WalkState): string | undefined {
   if (state.reviewFirst === undefined) return undefined;
   const early = earlyCommands(state.items);
-  const fast = state.items.filter((item) => early.has(item.id));
+  const fast = state.items.filter((item) => early.has(item.id) && item.optional !== true);
   if (fast.length === 0) return "review_first needs at least one fast command";
   if (fast.every((item) => item.paths !== undefined || item.except !== undefined))
     return "review_first needs at least one fast command without paths or except";

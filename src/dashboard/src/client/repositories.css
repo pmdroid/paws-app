@@ -1,0 +1,60 @@
+.repo-checks {
+  max-width: 860px;
+  overflow-wrap: anywhere;
+}
+.repo-checks .repo-list {
+  border-top: var(--hair);
+}
+.repo-checks .repo-list > li {
+  padding: 10px 0;
+  border-bottom: var(--hair);
+}
+.repo-checks .repo-list a:hover {
+  text-decoration: underline;
+}
+.repo-checks .repo-check {
+  flex-wrap: wrap;
+}
+.repo-checks .repo-check > span:not([data-slot="badge"], .good),
+.repo-checks .repo-list :is(p, dt) {
+  color: var(--g7);
+}
+.repo-checks .repo-list dl > div {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 4px;
+  font-size: var(--t-meta);
+}
+.repo-checks .repo-list dd {
+  font-family: var(--font-mono);
+}
+.repo-checks .repo-file {
+  margin-top: 24px;
+  font: var(--t-meta)/28px var(--font-mono);
+}
+.repo-checks .repo-problem {
+  padding: 12px;
+  border: var(--line);
+  border-radius: var(--radius-s);
+}
+.repo-checks .repo-problem p {
+  white-space: pre-wrap;
+}
+.repo-checks .repo-preview {
+  display: grid;
+  gap: 10px;
+}
+.repo-checks .repo-preview form,
+.repo-checks .repo-preview label {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.repo-checks .repo-preview form {
+  gap: 12px;
+}
+.repo-checks .repo-preview label {
+  width: 100%;
+  max-width: 520px;
+}

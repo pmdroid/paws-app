@@ -121,6 +121,9 @@ const localChange = createLocalChange();
 const workFiles = createWorkFiles();
 const issueRelations = createIssueRelations(reload);
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
+const repositoriesPage = lazyPage(
+  async () => (await import("./repositories-page")).RepositoriesPage,
+);
 const issueStart = createIssueStart(reload);
 function updateRunnerSummary() {
   const label = document.querySelector("#workspace-summary [data-online]");
@@ -769,17 +772,19 @@ function paint(): void {
             ? findingsPage
             : route.view === "costs"
               ? costsPage
-              : null;
+              : route.view === "repositories"
+                ? repositoriesPage
+                : null;
   lazy?.load();
   const browserList = route.view === "issues" && route.id === null && standaloneWorkspace();
   if (browserList) issueBrowser.load();
-  if (route.view !== "overview" && route.view !== "costs") pageRenderer.load();
+  const ownPage =
+    route.view === "overview" || route.view === "costs" || route.view === "repositories";
+  if (!ownPage) pageRenderer.load();
   const evidence = evidencePage.value;
   const settings = settingsPage.value;
   const chunkFailed =
-    lazy?.failed ||
-    (browserList && issueBrowser.failed) ||
-    (route.view !== "overview" && route.view !== "costs" && pageRenderer.failed);
+    lazy?.failed || (browserList && issueBrowser.failed) || (!ownPage && pageRenderer.failed);
   const model: RenderModel = {
     route,
     phase: chunkFailed ? "error" : phase,
@@ -804,6 +809,7 @@ function paint(): void {
     mediaInfo: evidence?.info,
   };
   const CostsPage = costsPage.value;
+  const RepositoriesPage = repositoriesPage.value;
   const view =
     route.view === "overview"
       ? {
@@ -879,12 +885,22 @@ function paint(): void {
                 admin: settingsAreEditable(),
               }),
             }
-          : ((route.view === "costs" || browserList ? null : pageRenderer.value?.render(model)) ?? {
-              top: "",
-              banner: renderBanner(model),
-              title: "Paws status",
-              content: renderPending({ ...model, phase: chunkFailed ? "error" : "loading" }),
-            });
+          : route.view === "repositories" && RepositoriesPage
+            ? {
+                top: "",
+                banner: "",
+                title: `Paws status · ${route.id ?? "Repositories"}`,
+                content: createElement(RepositoriesPage, {
+                  key: workspaceReader(),
+                  repository: route.id,
+                }),
+              }
+            : ((ownPage || browserList ? null : pageRenderer.value?.render(model)) ?? {
+                top: "",
+                banner: renderBanner(model),
+                title: "Paws status",
+                content: renderPending({ ...model, phase: chunkFailed ? "error" : "loading" }),
+              });
   const data = pageData();
   const shown =
     route.view === "evidence" && page.evidence?.evidence.id === route.id

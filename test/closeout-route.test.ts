@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,15 +8,20 @@ import { promisify } from "node:util";
 import {
   createCloseoutGate,
   formatPullRequestCloseout,
+  formatEvidenceSummary,
   formatStoredPullRequestCloseout,
   runCloseoutGate,
 } from "../src/closeout";
 import {
   createCloseoutSession,
+  checksForChange,
+  mainTestChecks,
   workspacePolicyFiles,
   type CloseoutRoute,
 } from "../src/closeout-spec";
-import { routeSkips } from "../src/closeout-spec/evaluate/route";
+import { profileNotes } from "../src/closeout/summary";
+import { applyProfile } from "../src/closeout-spec/evaluate/profile";
+import type { ResolvedPolicy } from "../src/closeout-spec/types";
 
 const exec = promisify(execFile);
 const roots: string[] = [];
@@ -25,23 +30,23 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-const SECURITY: CloseoutRoute = {
+const LIGHT: CloseoutRoute = {
   name: "config-only",
-  review: "security",
+  profile: "light",
   paths: ["config/**"],
   maxFiles: 2,
   maxLines: 10,
   highRiskGlobs: [],
 };
-const NONE: CloseoutRoute = { ...SECURITY, review: "none" };
+const FULL_PLUS: CloseoutRoute = { ...LIGHT, profile: "thorough" };
+const BY = "skipped by profile light of route config-only";
 
-function review(id: string, paths?: string): string[] {
+function review(id: string): string[] {
   return [
     `  - id: ${id}`,
     "    kind: review",
     "    gate: beforePR",
     "    skill: .agents/skills/review/SKILL.md",
-    ...(paths ? [`    paths: ["${paths}"]`] : []),
     "    independence:",
     "      differentSession: true",
     "      differentModel: true",
@@ -51,9 +56,10 @@ function review(id: string, paths?: string): string[] {
 
 async function seed(options: {
   change: Record<string, string>;
-  securityPaths?: string;
   highRisk?: string;
+  resources?: { slow: string; extra: string };
 }) {
+  const { resources } = options;
   const root = mkdtempSync(path.join(tmpdir(), "paws-route-"));
   roots.push(root);
   const dir = path.join(root, "repo");
@@ -71,7 +77,27 @@ async function seed(options: {
       '    exec: ["true"]',
       "    timeoutSeconds: 30",
       ...review("independent-review"),
-      ...review("security-review", options.securityPaths),
+      ...review("security-review"),
+      "  - id: slow",
+      "    kind: command",
+      "    gate: beforePR",
+      `    exec: ["sh", "-c", "echo slow >> ${path.join(root, "ran")}"]`,
+      "    timeoutSeconds: 30",
+      ...(resources ? [`    resources: ${resources.slow}`] : []),
+      "  - id: extra",
+      "    kind: command",
+      "    gate: beforePR",
+      `    exec: ["sh", "-c", "echo extra >> ${path.join(root, "ran")}"]`,
+      "    timeoutSeconds: 30",
+      ...(resources ? [`    resources: ${resources.extra}`] : []),
+      '    paths: ["never/**"]',
+      "    optional: true",
+      "profiles:",
+      "  light:",
+      "    skip: [independent-review, slow]",
+      "  thorough:",
+      "    skip: [slow]",
+      "    add: [extra]",
     ].join("\n"),
   );
   await writeFile(path.join(dir, ".agents/skills/review/SKILL.md"), "# Review\n");
@@ -102,7 +128,11 @@ async function seed(options: {
       },
     },
   };
-  return { dir, root, input, reviewed: () => [...reviewed].sort() };
+  const ran = () => {
+    const file = path.join(root, "ran");
+    return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").sort() : [];
+  };
+  return { dir, root, input, ran, reviewed: () => [...reviewed].sort() };
 }
 
 async function commit(dir: string, message: string): Promise<string> {
@@ -123,125 +153,188 @@ async function commit(dir: string, message: string): Promise<string> {
 
 function rows(result: Awaited<ReturnType<typeof runCloseoutGate>>) {
   return Object.fromEntries(
-    (result.decision?.items ?? [])
-      .filter((item) => item.kind === "review")
-      .map((item) => [item.id, `${item.state}: ${item.message}`]),
+    (result.decision?.items ?? []).map((item) => [item.id, `${item.state}: ${item.message}`]),
   );
 }
 
 const FITS = { "config/app.yaml": "a: 1\n" };
 
-test("a fitting security route skips the independent review while the security review runs", async () => {
+test("a profile skips its checks on a fitting change and the summary says so", async () => {
   const repo = await seed({ change: FITS });
-  const result = await runCloseoutGate({ ...repo.input, route: SECURITY });
+  const result = await runCloseoutGate({ ...repo.input, route: LIGHT });
   expect(result.outcome).toBe("accepted");
   expect(repo.reviewed()).toEqual(["security-review"]);
-  expect(rows(result)["independent-review"]).toBe("skipped: skipped by route config-only");
+  expect(repo.ran()).toEqual([]);
+  expect(rows(result)).toMatchObject({
+    "independent-review": `skipped: ${BY}`,
+    slow: `skipped: ${BY}`,
+    extra: "skipped: optional, no profile added it",
+  });
+  const line = "Skipped by profile `light` of route `config-only`: `independent-review`, `slow`.";
   const verdict = JSON.parse(
     readFileSync(path.join(repo.input.reportDir, "closeout-verdict.json"), "utf8"),
   ) as { notes?: string[] };
-  expect(verdict.notes).toEqual(["Independent review skipped by route `config-only`."]);
+  expect(verdict.notes).toEqual([line]);
   const { worktree, taskId, base, head, ...options } = repo.input;
   const decided = await createCloseoutGate(options).decide({
     worktree,
     taskId,
     baseSha: base,
     headSha: head,
-    route: SECURITY,
+    route: LIGHT,
   });
   expect(decided.decision).toBe("accepted");
-  expect(formatStoredPullRequestCloseout(decided.summary, "Risk: normal")).toContain(
-    "Independent review skipped by route `config-only`.",
-  );
+  const text = formatStoredPullRequestCloseout(decided.summary, "Risk: normal");
+  expect(text).toContain(line);
+  expect(text).toContain("Optional, no profile added it: extra");
 });
 
-test("without a route both reviews run", async () => {
+test("without a route every check runs but the optional ones", async () => {
   const repo = await seed({ change: FITS });
   const result = await runCloseoutGate(repo.input);
   expect(result.outcome).toBe("accepted");
   expect(repo.reviewed()).toEqual(["independent-review", "security-review"]);
+  expect(repo.ran()).toEqual(["slow"]);
+  expect(rows(result)["extra"]).toBe("skipped: optional, no profile added it");
 });
 
-test("a security route keeps the independent review when the security review is skipped by its paths", async () => {
-  const repo = await seed({ change: FITS, securityPaths: "src/auth/**" });
-  const result = await runCloseoutGate({ ...repo.input, route: SECURITY });
-  expect(repo.reviewed()).toEqual(["independent-review"]);
-  expect(rows(result)["security-review"]).toBe("skipped: no changed path matches");
-});
-
-for (const [name, change, highRisk] of [
-  ["over maxLines", { "config/app.yaml": "x\n".repeat(11) }, undefined],
-  ["over maxFiles", { "config/a.yaml": "a\n", "config/b.yaml": "b\n", "config/c.yaml": "c\n" }],
-  ["a path outside the route", { "config/app.yaml": "a\n", "src/app.ts": "a\n" }],
-  ["a path in .paws/high-risk-paths at the base", FITS, "config/app.yaml"],
+for (const [name, change, highRisk, reason] of [
+  ["over maxLines", { "config/app.yaml": "x\n".repeat(11) }, undefined, "11 lines"],
+  [
+    "over maxFiles",
+    { "config/a.yaml": "a\n", "config/b.yaml": "b\n", "config/c.yaml": "c\n" },
+    undefined,
+    "3 files",
+  ],
+  [
+    "a path outside the route",
+    { "config/app.yaml": "a\n", "src/app.ts": "a\n" },
+    undefined,
+    "src/app.ts",
+  ],
+  ["a path in .paws/high-risk-paths at the base", FITS, "config/app.yaml", "config/app.yaml"],
 ] as const) {
-  for (const route of [SECURITY, NONE]) {
-    test(`${name} runs every review for review: ${route.review}`, async () => {
-      const repo = await seed({ change, ...(highRisk ? { highRisk } : {}) });
-      await runCloseoutGate({ ...repo.input, route });
-      expect(repo.reviewed()).toEqual(["independent-review", "security-review"]);
-    });
-  }
+  test(`${name}: the profile skips nothing, still adds its checks and says why`, async () => {
+    const repo = await seed({ change, ...(highRisk ? { highRisk } : {}) });
+    const result = await runCloseoutGate({ ...repo.input, route: FULL_PLUS });
+    expect(result.outcome).toBe("accepted");
+    expect(repo.reviewed()).toEqual(["independent-review", "security-review"]);
+    expect(repo.ran()).toEqual(["extra", "slow"]);
+    const notes = profileNotes(result.decision);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toStartWith("Profile thorough of route config-only skipped no check. ");
+    expect(notes[0]).toContain(reason);
+    const stored = formatStoredPullRequestCloseout(formatEvidenceSummary(result), "Risk: normal");
+    expect(stored).toContain(notes[0]!);
+  });
 }
 
-test("a fitting none route runs no review and passes on the checks alone", async () => {
-  const repo = await seed({ change: FITS, securityPaths: "src/auth/**" });
-  const result = await runCloseoutGate({ ...repo.input, route: NONE });
-  expect(result.outcome).toBe("accepted");
-  expect(repo.reviewed()).toEqual([]);
-  expect(rows(result)).toEqual({
-    "independent-review": "skipped: skipped by route `config-only` (review: none)",
-    "security-review": "skipped: no changed path matches",
-  });
-});
-
-test("a none route skips every review that would run", async () => {
+test("a profile that the policy lacks blocks before any check runs", async () => {
   const repo = await seed({ change: FITS });
-  const result = await runCloseoutGate({ ...repo.input, route: NONE });
-  expect(result.outcome).toBe("accepted");
+  const result = await runCloseoutGate({ ...repo.input, route: { ...LIGHT, profile: "gone" } });
+  expect(result.outcome).toBe("blocked");
+  expect(repo.ran()).toEqual([]);
   expect(repo.reviewed()).toEqual([]);
-  expect(rows(result)["security-review"]).toBe(
-    "skipped: skipped by route `config-only` (review: none)",
+  expect(formatEvidenceSummary(result)).toContain(
+    "The route config-only asks for the profile gone, which .agents/closeout.yaml does not have.",
   );
 });
 
-test("unreadable changed paths, lines or base globs skip nothing", () => {
+test("a change that can't be read or compared skips nothing and still adds", () => {
   const items = [
-    { id: "independent-review", kind: "review", gate: "beforePR" as const },
-    { id: "security-review", kind: "review", gate: "beforePR" as const },
+    { id: "tests", kind: "command", gate: "beforePR" },
+    { id: "extra", kind: "command", gate: "beforePR", optional: true, paths: ["never/**"] },
   ];
+  const policy = {
+    items,
+    profiles: { light: { skip: ["tests"], add: ["extra"] } },
+  } as unknown as ResolvedPolicy;
   const change = { paths: ["config/app.yaml"], lines: 1, baseHighRiskGlobs: [] };
-  expect([...routeSkips(SECURITY, items, "beforePR", change).keys()]).toEqual([
-    "independent-review",
-  ]);
+  const added = {
+    id: "extra",
+    kind: "command",
+    gate: "beforePR",
+    added: { optional: true, paths: ["never/**"] },
+  };
+  const fits = applyProfile(policy, LIGHT, change);
+  expect(fits).toMatchObject({ ok: true, policy: { items: [{ skipped: BY }, added] } });
+  expect(fits).not.toHaveProperty("note");
   for (const broken of [{ paths: null }, { lines: undefined }, { baseHighRiskGlobs: undefined }])
-    expect(routeSkips(SECURITY, items, "beforePR", { ...change, ...broken }).size).toBe(0);
-  expect(routeSkips(SECURITY, items.slice(1), "beforePR", change).size).toBe(0);
+    expect(applyProfile(policy, LIGHT, { ...change, ...broken })).toEqual({
+      ok: true,
+      policy: { ...policy, items: [items[0], added] } as unknown as ResolvedPolicy,
+      note: "Profile light of route config-only skipped no check. The changed files could not be compared with the route.",
+    });
 });
 
-test("a routed session lists the independent review as skipped", async () => {
+test("a session follows the profile, and the server accepts what it ran", async () => {
   const repo = await seed({ change: FITS });
-  const status = async (route?: CloseoutRoute) => {
-    const session = createCloseoutSession(repo.dir, {
+  const session = (route?: CloseoutRoute) =>
+    createCloseoutSession(repo.dir, {
       policy: async () => workspacePolicyFiles(repo.dir),
       ...(route ? { route } : {}),
     });
-    const report = JSON.parse(await session.report()) as {
+  const status = async (route?: CloseoutRoute) => {
+    const report = JSON.parse(await session(route).report()) as {
       required: { id: string; status: string }[];
     };
     return Object.fromEntries(report.required.map((item) => [item.id, item.status]));
   };
-  expect(await status(SECURITY)).toMatchObject({
+  expect(await status(LIGHT)).toEqual({
+    check: "missing",
     "independent-review": "skipped",
     "security-review": "missing",
+    slow: "skipped",
   });
-  expect(await status()).toMatchObject({
-    "independent-review": "missing",
-    "security-review": "missing",
-  });
+  expect(await status(FULL_PLUS)).toMatchObject({ slow: "skipped", extra: "missing" });
+  expect(await status()).toMatchObject({ slow: "missing" });
+  await session(FULL_PLUS).runRemaining();
+  expect(repo.ran()).toEqual(["extra"]);
 });
 
-test("the pull request summary states the route skip above the skipped checks", () => {
+test("the checks a person is asked about are the ones Closeout judges", async () => {
+  const repo = await seed({ change: FITS });
+  const { base, head } = repo.input;
+  const asked = async (route?: CloseoutRoute) =>
+    (await checksForChange({ repo: repo.dir, base, head, route }))?.map((item) => item.id);
+  const always = ["check", "independent-review", "security-review", "slow"];
+  expect(await asked()).toEqual(always);
+  expect(await asked(LIGHT)).toEqual(["check", "security-review"]);
+  expect(await asked(FULL_PLUS)).toEqual([
+    "check",
+    "independent-review",
+    "security-review",
+    "extra",
+  ]);
+  expect(await asked({ ...LIGHT, profile: "gone" })).toEqual(always);
+  // Why: Nothing in the change matches the check's own paths, and a person must still be asked.
+  const added = await checksForChange({ repo: repo.dir, base, head, route: FULL_PLUS });
+  expect(added?.find((item) => item.id === "extra")).not.toHaveProperty("paths");
+});
+
+test("the test checks a run waits for follow the profile, and a VM fits every optional one", async () => {
+  const repo = await seed({
+    change: FITS,
+    resources: { slow: "{ cpus: 2, memory_gb: 4 }", extra: "{ cpus: 6, memory_gb: 12 }" },
+  });
+  const { base, head } = repo.input;
+  const run = async (route?: CloseoutRoute) =>
+    (
+      await mainTestChecks(repo.dir, ["config/app.yaml"], base, undefined, { route, base, head })
+    )?.map((check) => check.id);
+  expect(await run()).toEqual(["slow"]);
+  expect(await run(LIGHT)).toEqual([]);
+  expect(await run(FULL_PLUS)).toEqual(["extra"]);
+  expect((await mainTestChecks(repo.dir))?.map((check) => check.id)).toEqual(["slow", "extra"]);
+});
+
+test("the pull request summary states the profile's skips above the other skipped checks", () => {
+  const skip = (id: string, kind: string, message: string) => ({
+    id,
+    kind,
+    state: "skipped",
+    message,
+  });
   const text = formatPullRequestCloseout(
     {
       outcome: "accepted",
@@ -251,18 +344,14 @@ test("the pull request summary states the route skip above the skipped checks", 
       evaluations: 1,
       decision: {
         items: [
-          {
-            id: "independent-review",
-            kind: "review",
-            state: "skipped",
-            message: "skipped by route config-only",
-          },
-          { id: "web", kind: "command", state: "skipped", message: "no changed path matches" },
+          skip("independent-review", "review", BY),
+          skip("e2e", "verify", BY),
+          skip("web", "command", "no changed path matches"),
         ],
       },
     },
     "Risk: normal",
   );
-  const line = "Independent review skipped by route `config-only`.";
+  const line = "Skipped by profile `light` of route `config-only`: `independent-review`, `e2e`.";
   expect(text).toContain(`${line}\n\n<details><summary>1 skipped</summary>`);
 });

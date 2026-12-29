@@ -34,7 +34,7 @@ import { evidenceAttemptKey } from "../retry";
 import { probeArgv, probeArtifactPath } from "../rule-result";
 import { isSinceArgv } from "../since";
 import { isPreExisting, type ChangedLines } from "../review/changed";
-import { routeSkips, type CloseoutRoute } from "./route";
+import { skipReason } from "./profile";
 import { POLICY_SCHEMA_SUMMARY } from "../policy/schema-summary";
 import { anyPathMatches } from "./paths";
 import { producerTrusted, type EvaluateTrust } from "./trust";
@@ -67,8 +67,6 @@ export type EvaluateRequest = {
   candidatePolicyError?: string;
   published?: readonly PublishedEvidence[];
   approvals?: readonly EvidenceApproval[];
-  route?: CloseoutRoute;
-  routeHighRiskGlobs?: readonly string[];
 };
 
 export const POLICY_VALID_ID = "policy-valid";
@@ -133,11 +131,6 @@ export function evaluate(
   const taskError = retryTaskError(policy, taskOf(request));
   if (taskError !== undefined) return blocked(taskError);
 
-  const skips = routeSkips(request.route, policy.items, request.gate, {
-    paths: request.changedPaths,
-    lines: request.changedLines,
-    baseHighRiskGlobs: request.routeHighRiskGlobs,
-  });
   const items: DecisionItem[] = [];
   let setupFailed = false;
   let pathsUnreadable = false;
@@ -153,7 +146,7 @@ export function evaluate(
   }
   for (const item of policy.items) {
     if (item.gate !== request.gate) continue;
-    let result = judgeItem(item, policy, records, request, trust, skips);
+    let result = judgeItem(item, policy, records, request, trust);
     if (result.message === "changed paths are unavailable") pathsUnreadable = true;
     if (
       setupFailed &&
@@ -212,8 +205,9 @@ function judgeItem(
   records: readonly EvidenceRecord[],
   request: EvaluateRequest,
   trust: EvaluateTrust | undefined,
-  skips?: ReadonlyMap<string, string>,
 ): DecisionItem {
+  const skipped = "optional" in item || "skipped" in item ? skipReason(item) : undefined;
+  if (skipped !== undefined) return row(item, "skipped", skipped);
   const paths = item.paths;
   if (paths !== undefined && paths.length > 0) {
     if (request.changedPaths == null) {
@@ -235,8 +229,6 @@ function judgeItem(
       `${request.changedLines} changed lines, under minChangedLines ${item.minChangedLines}`,
     );
   }
-  const routed = isReview(item) ? skips?.get(item.id) : undefined;
-  if (routed !== undefined) return row(item, "skipped", routed);
   if (isUnsupported(item)) {
     return row(item, "unsupported", `kind ${item.kind} is not supported`);
   }

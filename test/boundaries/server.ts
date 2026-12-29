@@ -31,6 +31,7 @@ export default [
   "alerts",
   "alert-destinations",
   "costs",
+  "repository-checks",
   "webhook-body",
   "follow-ups",
   "issue-intake",

@@ -756,6 +756,7 @@ test("a kept Closeout command for another head is cancelled and the checks are p
 
 const ROUTE = {
   name: "docs",
+  profile: "light",
   paths: ["docs/**"],
   maxFiles: 3,
   maxLines: 80,

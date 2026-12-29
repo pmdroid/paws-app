@@ -56,7 +56,7 @@ const ROUTE = {
   paths: ["feature.txt"],
   maxFiles: 2,
   maxLines: 40,
-  review: "security",
+  checks: "light",
   reasons: ["estimate"],
   unrouted: { agent: "claude", model: null },
 };
@@ -73,7 +73,7 @@ async function scenario(commits: boolean, routed?: object) {
   await mkdir(path.join(seed, ".agents"), { recursive: true });
   await writeFile(
     path.join(seed, ".agents", "closeout.yaml"),
-    'specVersion: "0.1"\nitems:\n  - id: test\n    kind: command\n    gate: beforePR\n    exec: ["true"]\n    timeoutSeconds: 30\n',
+    'specVersion: "0.1"\nitems:\n  - id: test\n    kind: command\n    gate: beforePR\n    exec: ["true"]\n    timeoutSeconds: 30\n  - id: extra\n    kind: command\n    gate: beforePR\n    exec: ["true"]\n    timeoutSeconds: 30\n    optional: true\nprofiles:\n  light:\n    add: [extra]\n',
   );
   await writeFile(
     path.join(seed, ".agents", "paws.yaml"),
@@ -243,16 +243,12 @@ test("a head with a new commit and an empty Closeout report still asks the block
 }, 120_000);
 
 test.each([
-  ["a security route", { sources: { implementer: "route" }, route: ROUTE }, true],
+  ["a route with a profile", { route: ROUTE, checksRoute: ROUTE }, true],
+  ["a route without a profile", { route: { ...ROUTE, checks: undefined } }, false],
   [
-    "a full route",
-    { sources: { implementer: "route" }, route: { ...ROUTE, review: "full" } },
-    false,
-  ],
-  [
-    "a disabled route",
-    { sources: { implementer: "route" }, route: ROUTE, routeDisabled: "scope_exceeded" },
-    false,
+    "a disabled route whose profile stays",
+    { route: { none: "route feature disabled" }, checksRoute: ROUTE, routeDisabled: "escalated" },
+    true,
   ],
 ] as const)(
   "with %s the checks command and the local gate get the route as sent",
@@ -264,6 +260,7 @@ test.each([
     try {
       const fields = {
         name: "feature",
+        profile: "light",
         paths: ["feature.txt"],
         maxFiles: 2,
         maxLines: 40,
@@ -271,8 +268,7 @@ test.each([
       };
       expect(s.checksRoutes).toEqual([sent ? fields : undefined]);
       expect(s.gateRoutes.length).toBeGreaterThan(0);
-      for (const route of s.gateRoutes)
-        expect(route).toEqual(sent ? { ...fields, review: "security" } : undefined);
+      for (const route of s.gateRoutes) expect(route).toEqual(sent ? fields : undefined);
     } finally {
       await s.close();
     }

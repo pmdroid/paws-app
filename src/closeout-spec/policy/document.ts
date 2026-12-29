@@ -16,6 +16,8 @@ import type {
   PolicyImport,
   PolicyItem,
   PolicyPreview,
+  PolicyProfile,
+  PolicyProfiles,
   PolicyReview,
   PolicyVerify,
   PolicyRule,
@@ -276,6 +278,7 @@ function decodeDocument(value: unknown): PolicyDocument {
   if (value.rerun !== undefined) document.rerun = decodeRerun(value.rerun);
   if (value.review_first !== undefined)
     document.review_first = decodeReviewFirst(value.review_first);
+  if (value.profiles !== undefined) document.profiles = decodeProfiles(value.profiles);
   if (value.setup !== undefined) document.setup = decodeSetup(value.setup);
   return document;
 }
@@ -346,6 +349,19 @@ function decodeReviewFirst(value: unknown): ReviewFirstPolicy {
   return value.since_reviews === undefined
     ? {}
     : { since_reviews: expectStrings(value.since_reviews) };
+}
+
+function decodeProfiles(value: unknown): PolicyProfiles {
+  if (!isRecord(value)) throw new Error("document does not match the schema");
+  return Object.fromEntries(
+    Object.entries(value).map(([name, entry]) => {
+      if (!isRecord(entry)) throw new Error("document does not match the schema");
+      const profile: PolicyProfile = {};
+      if (entry.skip !== undefined) profile.skip = expectStrings(entry.skip);
+      if (entry.add !== undefined) profile.add = expectStrings(entry.add);
+      return [name, profile];
+    }),
+  );
 }
 
 function insideRoot(path: string): boolean {
@@ -421,6 +437,7 @@ function decodeItems(value: unknown): PolicyItem[] {
   return value.map((entry) => {
     const item = decodeItem(entry);
     if (isRecord(entry) && entry.after !== undefined) item.after = expectStrings(entry.after);
+    if (isRecord(entry) && entry.optional === true) item.optional = true;
     return item;
   });
 }

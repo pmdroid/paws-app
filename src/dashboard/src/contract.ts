@@ -368,7 +368,7 @@ export type StatusRunRoute =
       name: string;
       preset: string;
       reasons: string[];
-      reviewSkipped: boolean;
+      checks?: string;
       restarted?: { on: string; reason: string };
     };
 
@@ -2809,7 +2809,7 @@ function readRunRoute(input: unknown, path: string): StatusRunRoute {
     name: text(body, "name", path),
     preset: text(body, "preset", path),
     reasons: stringArray(body, "reasons", path),
-    reviewSkipped: optionalBoolean(body, "reviewSkipped"),
+    ...(body.checks === undefined ? {} : { checks: text(body, "checks", path) }),
     ...(restarted
       ? {
           restarted: {

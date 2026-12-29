@@ -23,10 +23,10 @@ const routing = (...rules: string[]) =>
     ].join("\n"),
   );
 
-test("agents.routing parses with camelCased keys and review defaulting to full", () => {
+test("agents.routing parses with camelCased keys and an optional checks profile", () => {
   const file = routing(
     rule(),
-    `    - { name: infra, preset: Small Model, paths: ["terraform/**/*.tfvars"], max_files: 1, max_lines: 2000, review: security }`,
+    `    - { name: infra, preset: Small Model, paths: ["terraform/**/*.tfvars"], max_files: 1, max_lines: 2000, checks: light }`,
   );
   expect(file).toMatchObject({
     vm: { packages: [] },
@@ -44,7 +44,6 @@ test("agents.routing parses with camelCased keys and review defaulting to full",
           paths: ["**/*.yaml"],
           maxFiles: 3,
           maxLines: 40,
-          review: "full",
         },
         {
           name: "infra",
@@ -52,12 +51,14 @@ test("agents.routing parses with camelCased keys and review defaulting to full",
           paths: ["terraform/**/*.tfvars"],
           maxFiles: 1,
           maxLines: 2000,
-          review: "security",
+          checks: "light",
         },
       ],
     },
   });
-  expect(routing(rule(", review: none")).agents?.routing?.[0]?.review).toBe("none");
+  expect(file.agents?.routing?.[0]).not.toHaveProperty("checks");
+  expect(routing(rule(", checks: Light")).error).toContain("/agents/routing/0/checks ");
+  expect(routing(rule(", review: none")).error).toContain("review");
 });
 
 test("an invalid agents.routing rule invalidates the file with its path", () => {
@@ -75,7 +76,7 @@ test("an invalid agents.routing rule invalidates the file with its path", () => 
   expect(invalid(routing(rule().replace(", max_lines: 40", "")))).toStartWith(
     "/agents/routing/0/max_lines ",
   );
-  expect(invalid(routing(rule(", review: skip")))).toStartWith("/agents/routing/0/review ");
+  expect(invalid(routing(rule(", checks: a b")))).toStartWith("/agents/routing/0/checks ");
   const many = Array.from({ length: 21 }, (_, index) =>
     rule().replace("config-only", `rule-${index}`),
   );

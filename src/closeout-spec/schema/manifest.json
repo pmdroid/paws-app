@@ -7,7 +7,7 @@
   "files": {
     "decision.schema.json": "c62d78f6407a562e726624cf9ae6e67d304a795571199e7deee7f0c05be6afa5",
     "evidence.schema.json": "a7273182a313748134b43810e018be4a2262898fcf6cda576e644b260f1aebda",
-    "policy.schema.json": "55608320a041168f2ff0f375121748c5f2e36a3d6cfb2194df7deef93db84e28"
+    "policy.schema.json": "548c9b2a412b3a538c51061429e90fb8d5e9b2ac5b769154fee8c4f30dbe05e5"
   },
   "pawsExtensions": [
     "decision.items.stage",
@@ -30,6 +30,8 @@
     "verify",
     "imports.scope",
     "after",
+    "optional",
+    "profiles",
     "decision.items.waiting",
     "evidence.producer.requestedThrough"
   ]

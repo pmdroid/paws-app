@@ -727,7 +727,7 @@ async function verifyIssueRoute() {
     name: "docs",
     preset: "cheap",
     reasons: ["only docs paths"],
-    reviewSkipped: true,
+    checks: "light",
   };
   for (const width of [1440, 390]) {
     const page = await open(width);
@@ -739,7 +739,7 @@ async function verifyIssueRoute() {
     await page.goto(`${f.origin}/dashboard/issues/PAS-1`);
     const rail = page.getByRole("complementary", { name: "Issue properties" });
     await expect(rail).toContainText("docs (preset cheap)");
-    await expect(rail).toContainText("Independent review skipped when the change fits the route");
+    await expect(rail).toContainText("Checks: profile light");
     await rail.getByText("docs (preset cheap)").scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(out, `issue-route-${width}.png`) });
     await page.context().close();

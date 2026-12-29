@@ -378,7 +378,6 @@ import {
   trustedChangedPaths,
   hasRulecheckRules,
   changedRepositoryConfigError,
-  visualReviewRequirements,
   pullRequestDraftKey,
   usesPullRequestDraft,
   type PullRequestDraft,
@@ -398,6 +397,7 @@ import {
   trustedMergeResultPolicyError,
   mainTestChecks,
   mainPreviewChecks,
+  checksForChange,
   POLICY_SCHEMA_SUMMARY,
   STALE_POLICY_EVIDENCE,
 } from "../closeout-spec";
@@ -736,7 +736,7 @@ import { runChecksStage } from "./checks-stage";
 import { runImplementStage } from "./implement-stage";
 import { isIndependentOfImplementer, runReviewStage } from "./review-stage";
 import { closeoutFocus } from "./closeout-focus";
-import { closeoutRouteFor, commandRoute } from "./closeout-route";
+import { closeoutRouteFor, commandRoute, reviewsEveryChange } from "./closeout-route";
 import {
   readRulecheckResult,
   incompleteReport,
@@ -5847,11 +5847,18 @@ export class Orchestrator {
         const listed = await trustedChangedPaths(repo, input.base, input.head);
         if (listed.ok) changed = listed.paths;
       }
-      const atBase = await mainTestChecks(repo, changed, input.base);
+      const routed = {
+        route: await this.closeoutRoute(item.id),
+        base: input.base,
+        head: input.head,
+      };
+      const atBase = await mainTestChecks(repo, changed, input.base, undefined, routed);
       sized = atBase !== null;
-      const checks = (atBase ?? (await mainTestChecks(repo, changed)) ?? []).filter(
-        (check) => !skipped.includes(check.id),
-      );
+      const checks = (
+        atBase ??
+        (await mainTestChecks(repo, changed, undefined, undefined, routed)) ??
+        []
+      ).filter((check) => !skipped.includes(check.id));
       tests.clear();
       for (const check of checks) tests.add(check.id);
       need.cpus = Math.max(0, ...checks.map((check) => check.resources.cpus));
@@ -10219,6 +10226,16 @@ export class Orchestrator {
     const unrouted = selection.profiles.implementer;
     let routed: { profile: AgentProfile; model?: string } | undefined;
     const rules = repository?.agents?.routing;
+    // Why: The checks a profile added must still run after the work outgrew its route or its estimate changed.
+    const kept = current?.snapshot?.checksRoute ?? previous?.checksRoute;
+    let checksRoute =
+      repository === undefined
+        ? kept
+        : rules?.find((rule) => rule.name === kept?.name && rule.checks !== undefined);
+    if (kept && !checksRoute)
+      thoughts.push(
+        `\`.agents/paws.yaml\` no longer has the routing rule ${kept.name} with \`checks\`, so the profile ${kept.checks} no longer applies to this work.`,
+      );
     if (exceeded) {
       route = {
         none: `route ${exceeded.rule} disabled: ${disabled === "escalated" ? "a person chose the default implementer" : "scope exceeded"}`,
@@ -10235,6 +10252,7 @@ export class Orchestrator {
         route = { none: choice.none };
       } else {
         const { rule, profile, reasons } = choice;
+        checksRoute = rule.checks === undefined ? undefined : rule;
         const check = this.options.repositoryProfile;
         const checked = check
           ? yield* check(q, itemId, "implementer", profile, binding)
@@ -10311,6 +10329,7 @@ export class Orchestrator {
       ...selection,
       sources,
       ...(route || previous?.route ? { route } : {}),
+      ...(checksRoute ? { checksRoute } : {}),
       ...(exceeded ? { routeDisabled: disabled, routeExceeded: exceeded } : {}),
       ...(current?.snapshot?.reviewerNamedAt
         ? { reviewerNamedAt: current.snapshot.reviewerNamedAt }
@@ -11533,11 +11552,22 @@ export class Orchestrator {
   private async visualReviewRequirements(
     item: WorkItemRecord,
     worktree: string,
+    base: string,
+    head: string,
   ): Promise<ResolvedEvidence[]> {
     const repository = await this.repositoryForItem(item);
     if (!repository) return [];
-    const required = await visualReviewRequirements(worktree, await this.rulesCommit(item.id));
-    return required.ok ? required.items : [];
+    const checks = await checksForChange({
+      repo: worktree,
+      base,
+      head,
+      policyCommit: await this.rulesCommit(item.id),
+      route: await this.closeoutRoute(item.id),
+    });
+    return (checks ?? []).filter(
+      (check): check is ResolvedEvidence =>
+        check.kind === "evidence" && !("supported" in check) && check.approval === "human",
+    );
   }
 
   private async openVisualReviewCheck(
@@ -11549,7 +11579,7 @@ export class Orchestrator {
     const evidence = this.options.evidence;
     const sessionId = this.questionSession(item);
     if (!evidence) return false;
-    const requirements = await this.visualReviewRequirements(item, worktree);
+    const requirements = await this.visualReviewRequirements(item, worktree, base, head);
     const pending = await this.store.run((q) => pendingVisualReviewSteps(q, item));
     if (pending) {
       const reviewed = pending.review.headCommit;
@@ -11792,7 +11822,7 @@ export class Orchestrator {
   ): Promise<boolean> {
     const reviews = await this.store.run((q) => acceptedVisualReviewsSteps(q, item.id));
     if (reviews.length === 0) return false;
-    const requirements = await this.visualReviewRequirements(item, worktree);
+    const requirements = await this.visualReviewRequirements(item, worktree, base, head);
     if (requirements.length === 0) return false;
     const checks = new Set(requirements.map((entry) => entry.id));
     const approvals = await this.store.run((q) =>
@@ -12278,11 +12308,9 @@ export class Orchestrator {
       throw required.unread && isTransientGitError(required.message)
         ? new PolicyFetchError(required.message)
         : new Error(required.message);
+    const route = await this.closeoutRoute(item.id);
     const requirements = required.items.filter(
-      (check) =>
-        check.gate === "beforePR" &&
-        !check.paths?.length &&
-        !(check.minChangedLines !== undefined && check.minChangedLines > 0),
+      (check) => check.gate === "beforePR" && reviewsEveryChange(check, route),
     );
     if (!requirements.length) return;
     const reason = unverifiableModel(profiles.implementer.agent);
@@ -13634,7 +13662,7 @@ function catalogDefaultModel(
 function routeLine(itemId: string, route: NonNullable<ProfileSnapshot["route"]>): string {
   return "none" in route
     ? `route item=${itemId} none reason=${JSON.stringify(route.none)}`
-    : `route item=${itemId} rule=${route.name} preset=${route.preset} review=${route.review}`;
+    : `route item=${itemId} rule=${route.name} preset=${route.preset} checks=${route.checks ?? "default"}`;
 }
 
 function profileDescription(profile: AgentProfile): string {
@@ -13656,6 +13684,8 @@ type ProfileSnapshot = ProfileSelection & {
   sources?: Record<ProfileRole, RouteSource>;
   route?: MatchedRoute | { none: string };
   scopeRoute?: MatchedRoute;
+  // Why: Separate from `route`, because the profile stays when another agent does the work.
+  checksRoute?: RepositoryRoute;
   routeDisabled?: "scope_exceeded" | "escalated";
   routeEscalation?: "asked" | "kept";
   escalationRoute?: MatchedRoute | { none: string };

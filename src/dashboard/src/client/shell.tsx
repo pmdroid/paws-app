@@ -24,6 +24,7 @@ import {
   Building2,
   Book,
   ChartColumn,
+  FolderGit2,
 } from "lucide-react";
 import { parseRoute, routePath, routerBase, type Route } from "./route";
 import { NAVIGATION, PAGES } from "./navigation";
@@ -72,6 +73,7 @@ const ICONS = {
   runners: Server,
   notebooks: Book,
   costs: ChartColumn,
+  repositories: FolderGit2,
 };
 const ControllerRegions = memo(function ControllerRegions() {
   return (

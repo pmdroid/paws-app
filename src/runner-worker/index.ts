@@ -43,6 +43,7 @@ import {
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
 import {
   checkoutPolicyFiles,
+  checksForChange,
   anyPathMatches,
   createCloseoutSession,
   createReviewCommandRunner,
@@ -1894,9 +1895,7 @@ export async function executeRunnerCommand(
         fromCi: command.fromCi,
         carried: command.carried,
         focus: command.closeoutFocus,
-        ...(command.closeoutRoute
-          ? { route: { ...command.closeoutRoute, review: "security" } }
-          : {}),
+        ...(command.closeoutRoute ? { route: command.closeoutRoute } : {}),
         pullRequest: async () => command.pullRequestDraft,
         basePath: withAgentBin("/usr/local/bin:/usr/bin:/bin"),
         rulecheckFallbackPath: RUNNER_BIN_DIR,
@@ -3264,20 +3263,19 @@ export async function executeRunnerCommand(
     ) {
       const live = await preview;
       const head = result.candidateSha;
-      const changed = (
-        await invokeGit([
-          "-C",
-          worktree,
-          "diff",
-          "--name-only",
-          "-z",
-          command.repository.mainSha ?? command.repository.baseSha,
-          head,
-        ])
-      )
+      const base = command.repository.mainSha ?? command.repository.baseSha;
+      const changed = (await invokeGit(["-C", worktree, "diff", "--name-only", "-z", base, head]))
         .split("\0")
         .filter(Boolean);
+      const applied = await checksForChange({
+        repo: worktree,
+        base,
+        head,
+        policyCommit: base,
+        route: command.closeoutRoute,
+      });
       const ids = command.livePreview.checks
+        .flatMap((c) => (applied ? (applied.find((item) => item.id === c.id) ?? []) : c))
         .filter((c) => !c.paths?.length || anyPathMatches(c.paths, changed, c.except))
         .map((c) => c.id);
       if (live && ids.length) {

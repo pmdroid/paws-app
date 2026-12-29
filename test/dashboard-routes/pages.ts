@@ -27,6 +27,8 @@ export const PAGE_ROUTES: RouteEntry[] = [
   spa("/questions/:id", "question", "canonical", "PAS-904"),
   spa("/notebooks", "notebooks", "canonical", "PAS-2293"),
   spa("/costs", "costs", "canonical", "PAS-3098"),
+  spa("/repositories", "repositories", "canonical", "src/repository-checks"),
+  spa("/repositories/:owner/:repo", "repositories", "canonical", "src/repository-checks"),
   spa("/merge-queue", "mergeQueue", "canonical", "PAS-905"),
   spa("/evidence", "evidence", "canonical", "PAS-906"),
   spa("/evidence/:id", "evidence", "canonical", "PAS-906"),

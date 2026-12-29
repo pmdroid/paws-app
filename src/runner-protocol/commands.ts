@@ -220,6 +220,10 @@ const closeoutFields = {
         .min(1)
         .max(40)
         .regex(/^[a-z0-9][a-z0-9-]*$/),
+      profile: z
+        .string()
+        .max(100)
+        .regex(/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/),
       paths: z.array(z.string().min(1).max(300)).min(1).max(50),
       maxFiles: z.number().int().min(1).max(100),
       maxLines: z.number().int().min(1).max(2000),

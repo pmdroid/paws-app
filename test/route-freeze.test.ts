@@ -38,7 +38,7 @@ afterEach(async () => {
 async function fixture(
   options: {
     presets?: AgentPresets;
-    routing?: (typeof rule)[];
+    routing?: (typeof rule & { checks?: string })[];
     highRiskPaths?: string[];
     classification?: StoredTaskClassification | null;
     sibling?: boolean;
@@ -123,6 +123,7 @@ async function fixture(
         profiles: { implementer: AgentProfile; reviewer: AgentProfile };
         sources: Record<string, string>;
         route?: Record<string, unknown>;
+        checksRoute?: Record<string, unknown>;
         profileThoughts?: string[];
       },
     };
@@ -148,13 +149,12 @@ test("a confident small estimate routes the implementer and leaves the reviewer"
   expect(snapshot.route).toMatchObject({
     name: "infra",
     preset: "small",
-    review: "full",
     unrouted: implementer,
   });
   const again = await f.start();
   expect(again.id).toBe(id);
   expect(again.snapshot.profiles.implementer).toMatchObject(small);
-  expect(f.lines()).toEqual(["route item=item-1 rule=infra preset=small review=full"]);
+  expect(f.lines()).toEqual(["route item=item-1 rule=infra preset=small checks=default"]);
 });
 
 test("a VM checks a routing rule's agent that Paws couldn't use yet", async () => {
@@ -290,4 +290,23 @@ test("without routing rules the snapshot has no route", async () => {
   const { snapshot } = await f.start();
   expect(snapshot.route).toBeUndefined();
   expect(f.lines()).toEqual([]);
+});
+
+test("work keeps its profile while the rule exists, and says so when the rule is gone", async () => {
+  const options: NonNullable<Parameters<typeof fixture>[0]> = {
+    routing: [{ ...rule, checks: "light" }],
+  };
+  const f = await fixture(options);
+  expect((await f.start()).snapshot.checksRoute).toMatchObject({ name: "infra", checks: "light" });
+  options.classification = null;
+  options.routing = [{ ...rule, checks: "strict" }];
+  const kept = await f.start(true);
+  expect(kept.snapshot.checksRoute).toMatchObject({ checks: "strict" });
+  options.routing = [];
+  const gone = await f.start(true);
+  expect(gone.snapshot.checksRoute).toBeUndefined();
+  expect(gone.snapshot.profileThoughts?.join()).toContain(
+    "so the profile strict no longer applies to this work",
+  );
+  expect((await f.start(true)).snapshot.profileThoughts).toBeUndefined();
 });
