@@ -16,16 +16,26 @@
   margin-top: 26px;
   margin-bottom: 14px;
 }
-.issue-browser .new-button {
+.issue-browser .new-button,
+.issue-browser .start-button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--on-accent);
-  background: var(--accent);
   border-radius: var(--radius-m);
   padding-inline: 14px;
   min-height: 34px;
   font-weight: 500;
+  white-space: nowrap;
+}
+.issue-browser .new-button {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+.issue-browser .start-button {
+  border: 1px solid var(--g4);
+}
+.issue-browser .start-button:hover {
+  background: var(--g1);
 }
 .issue-browser .new-button:hover {
   background: var(--accent-hover);
@@ -785,6 +795,7 @@
   }
 }
 @media (max-width: 420px) {
+  .issue-browser .ov-heading .start-button,
   .issue-browser .ov-heading .new-button {
     padding-inline: 9px;
     font-size: 12px;

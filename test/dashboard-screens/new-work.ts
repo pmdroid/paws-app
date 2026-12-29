@@ -112,6 +112,7 @@ export default [
   {
     name: "issue-start",
     path: "/issues",
+    widths: [1440, 1024, 390],
     api: { ...api, "/api/issue-starts": { trackers: [WIDGET_TRACKER] } },
     act: openIssueStart,
   },

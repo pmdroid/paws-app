@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { fullStatusFixture, issueList } from "../../test/fixtures";
+import { IssueBrowser } from "./issue-browser";
 import { createIssueStart, renderIssueStart, renderStarted } from "./issue-start";
+import type { createNewWork } from "./new-work";
 import { unmountReactRoots } from "./react-roots";
+import { issueStatusText } from "./render";
+import { ISSUE_START_PANEL } from "./work-panel";
 
 const WIDGETS = {
   source: "widget-board",
@@ -103,6 +110,32 @@ describe("the panel in the page", () => {
     restore();
     expect(root.hidden).toBe(true);
     expect(root.querySelector("form")).toBeNull();
+  });
+
+  test("the Issues page offers the panel once a tracker can start work", async () => {
+    const small = globalThis.matchMedia;
+    globalThis.matchMedia = (() => ({ matches: false })) as unknown as typeof matchMedia;
+    page.document.body.innerHTML = renderToStaticMarkup(
+      createElement(IssueBrowser, {
+        list: issueList(fullStatusFixture()),
+        newWork: { saved: [] } as unknown as ReturnType<typeof createNewWork>,
+        viewer: null,
+        local: false,
+        reload: async () => {},
+        search: "",
+        savedOwner: "all",
+        open: () => {},
+        updateSearch: () => {},
+        describe: issueStatusText,
+      }),
+    );
+    globalThis.matchMedia = small;
+    const button = page.document.querySelector(`[popovertarget="${ISSUE_START_PANEL}"]`)!;
+    expect(button.hasAttribute("hidden")).toBe(true);
+    const { root, restore } = await mounted([WIDGETS], () => Response.json({}));
+    restore();
+    expect(button.hasAttribute("hidden")).toBe(false);
+    expect(root.querySelector(`#${ISSUE_START_PANEL}`)).not.toBeNull();
   });
 
   test("the chosen tracker sets the hint and is sent with the issue", async () => {
