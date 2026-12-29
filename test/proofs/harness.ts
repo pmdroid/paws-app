@@ -169,6 +169,7 @@ function fixtureGitHub(input: {
   };
   git: { failRemote: boolean; calls: string[][] };
   calls: GitHubCall[];
+  squashMessages: string[];
   comments: Map<number, FakeComment[]>;
   closed: Set<number>;
   merged: Map<number, string>;
@@ -179,6 +180,7 @@ function fixtureGitHub(input: {
 } {
   const { pulls, repository } = input;
   const calls: GitHubCall[] = [];
+  const squashMessages: string[] = [];
   const closed = new Set<number>();
   const merged = new Map<number, string>();
   const ci = {
@@ -455,7 +457,8 @@ function fixtureGitHub(input: {
     if (method === "PUT" && /\/pulls\/\d+\/merge$/.test(path)) {
       if (serverErrors-- > 0)
         return { status: 500, body: { message: "Server Error" }, requestId: "PROOF:500" };
-      const { sha } = request.body as { sha: string };
+      const { sha, commit_message } = request.body as { sha: string; commit_message: string };
+      squashMessages.push(commit_message);
       await git("-C", input.origin, "merge-base", "--is-ancestor", "main", sha);
       await git("-C", input.origin, "update-ref", "refs/heads/main", sha);
       merged.set(number, sha);
@@ -495,6 +498,7 @@ function fixtureGitHub(input: {
     ci,
     git: publication,
     calls,
+    squashMessages,
     comments,
     closed,
     merged,

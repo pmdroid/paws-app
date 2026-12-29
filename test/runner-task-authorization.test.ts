@@ -182,9 +182,10 @@ test("GET /api/runners lists only tasks in the caller's authorized sessions", as
     for (const hidden of ["PRIVATE-42", "Confidential acquisition plan", runIds["PRIVATE-42"]!])
       expect(member.text).not.toContain(hidden);
     expect(member.text).not.toContain(runIds["ORPHAN-7"]!);
-    expect(
-      (await fetch(`${origin}/api/issues/PRIVATE-42`, { headers: sessions["member"] })).status,
-    ).toBe(404);
+    const hidden = await fetch(`${origin}/api/issues/PRIVATE-42`, { headers: sessions["member"] });
+    expect(hidden.status).toBe(404);
+    expect(await hidden.json()).toEqual({ error: "Not found" });
+    expect((await fetch(`${origin}/api/issues/PRIVATE-42`)).status).toBe(401);
     expect(
       (await fetch(`${origin}/api/issues/PRIVATE-42`, { headers: sessions["administrator"] }))
         .status,

@@ -121,7 +121,10 @@ beforeEach(async () => {
     ...{ id: commandId, runnerId: RUNNER, workspaceId: workspace, itemId, type: "run" },
     ...{ issuedAt: now, expiresAt: now + 300_000, runId: started.run.id, generation: 1 },
     ...{ repository: { id: repositoryIdOf(repository), baseSha: head }, prompt: "Fix" },
-    ...{ profile: { agent: "claude", model: "scripted" }, commitPolicy: { bot, credit: null } },
+    ...{
+      profile: { agent: "claude", model: "scripted" },
+      commitPolicy: { bot, credit: null, session: null },
+    },
     inputFiles: [
       { id: 0, path: "secret", mimeType: "text/plain", sizeBytes: 1, sha256: "0".repeat(64) },
     ],

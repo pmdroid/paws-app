@@ -33,7 +33,9 @@ const policy: GitCommitPolicy = {
     email: "88+paws-test[bot]@users.noreply.github.com",
   },
   credit,
+  session: "https://paws.example.com/dashboard/issues/01KDEXAMPLE0000000000000",
 };
+const SESSION = `Paws-Session: ${policy.session}`;
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -42,7 +44,7 @@ afterEach(() => {
 test("the policy credits exactly the delegating member with one trailer and one PR line", () => {
   expect(policyCoauthors(policy)).toEqual([credit]);
   expect(commitPolicyMessage("change", policy)).toBe(
-    "change\n\nCo-authored-by: Task Steerer <8+steerer@users.noreply.github.com>\n",
+    `change\n\nCo-authored-by: Task Steerer <8+steerer@users.noreply.github.com>\n${SESSION}\n`,
   );
   expect(policyPullRequestCredit(policy)).toBe("Credit: [@steerer](https://github.com/steerer)");
   expect(() => policyCoauthors({ ...policy, credit: undefined! })).toThrow(
@@ -57,7 +59,7 @@ test("the policy credits exactly the delegating member with one trailer and one 
 });
 
 test("bot-only policy omits human credit and still rejects malformed identities", () => {
-  const botOnly = { ...policy, credit: null };
+  const botOnly = { ...policy, credit: null, session: null };
   expect(policyCoauthors(botOnly)).toEqual([]);
   expect(commitPolicyMessage("change", botOnly)).toBe("change\n");
   expect(policyPullRequestCredit(botOnly)).toBe("");
@@ -129,6 +131,7 @@ async function agent(
   f: Awaited<ReturnType<typeof fixture>>,
   override = false,
   commitPolicy = policy,
+  commits = true,
 ) {
   const script = join(f.root, `script-${override}.json`);
   writeFileSync(
@@ -137,17 +140,21 @@ async function agent(
       model: "fixture-model",
       steps: [
         { type: "fs_write", path: "change", content: "new" },
-        { type: "terminal", command: "git", args: ["add", "."] },
-        {
-          type: "terminal",
-          command: "git",
-          args: [
-            "commit",
-            ...(override ? ["--author=Imposter <wrong@example.invalid>"] : []),
-            "-m",
-            commitPolicyMessage("agent commit", commitPolicy),
-          ],
-        },
+        ...(commits
+          ? [
+              { type: "terminal", command: "git", args: ["add", "."] },
+              {
+                type: "terminal",
+                command: "git",
+                args: [
+                  "commit",
+                  ...(override ? ["--author=Imposter <wrong@example.invalid>"] : []),
+                  "-m",
+                  commitPolicyMessage("agent commit", commitPolicy),
+                ],
+              },
+            ]
+          : []),
         { type: "end" },
       ],
     }),
@@ -190,8 +197,9 @@ test("real ACP normal agent commit and recovery checkpoint share bot and one hum
   expect(result.errorMessage).toBeUndefined();
   const transcript = JSON.parse(await Bun.file(join(f.root, "result-false.json")).text());
   expect(JSON.stringify(transcript.prompts)).toContain(
-    "Include these exact human attribution trailers",
+    "End every new commit message with this exact block, once, as its last lines",
   );
+  expect(JSON.stringify(transcript.prompts)).toContain(SESSION);
   const first = (await f.invoke(["rev-parse", "HEAD"])).trim();
   await validateCandidateAttribution(f.tree, f.base, first, policy, f.env);
   writeFileSync(join(f.tree, "repair"), "checkpoint");
@@ -201,6 +209,45 @@ test("real ACP normal agent commit and recovery checkpoint share bot and one hum
   expect(
     (await f.invoke(["log", "--format=%B", `${f.base}..HEAD`])).match(/Co-authored-by:/g),
   ).toHaveLength(2);
+  for (const sha of [first, recovery.sha!]) {
+    const block = (await f.invoke(["show", "-s", "--format=%B", sha])).trim().split("\n\n").at(-1);
+    expect(block).toBe(`Co-authored-by: ${credit.name} <${credit.email}>\n${SESSION}`);
+  }
+});
+
+test("leftover work that Paws commits after the turn carries the session line once", async () => {
+  const f = await fixture();
+  writeFileSync(join(f.tree, "leftover"), "not committed by the agent");
+  const result = await agent(f, false, policy, false);
+  expect(result.errorMessage).toBeUndefined();
+  expect(result.checkpoint?.committed).toBe(true);
+  const message = await f.invoke(["show", "-s", "--format=%B", result.checkpoint!.sha!]);
+  expect(message.trimEnd().split("\n").at(-1)).toBe(SESSION);
+  expect(message.match(/Paws-Session:/g)).toHaveLength(1);
+  await validateCandidateAttribution(f.tree, f.base, result.checkpoint!.sha!, policy, f.env);
+});
+
+test("a message that already holds a session line gets the policy's line once, or none", () => {
+  const earlier = `Squashed\n\n${SESSION}\n\n* second commit\n\n${SESSION}\n`;
+  const message = commitPolicyMessage(earlier, policy);
+  expect(message.match(/Paws-Session:/g)).toHaveLength(1);
+  expect(message.trimEnd().split("\n").at(-1)).toBe(SESSION);
+  const id = "01KDEXAMPLE0000000000000";
+  const published = commitPolicyMessage(earlier, { ...policy, session: id });
+  expect(published).toEndWith(`\nPaws-Session: ${id}\n`);
+  expect(published).not.toContain("paws.example.com");
+  expect(commitPolicyMessage(earlier, { ...policy, session: null })).not.toContain("Paws-Session");
+});
+
+test("the attribution check judges only the credit, with and without a session line", () => {
+  const { bot } = policy;
+  const metadata = [bot.name, bot.email, bot.name, bot.email];
+  for (const session of [policy.session, "01KDOTHER", null]) {
+    const message = commitPolicyMessage("change", { ...policy, session });
+    expect(() =>
+      validateCommitAttribution(policy, metadata, commitCoauthorTrailers(message)),
+    ).not.toThrow();
+  }
 });
 
 test("bot-only ACP commits and checkpoints validate without granting unconsented credit", async () => {

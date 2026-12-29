@@ -106,6 +106,15 @@
         }
       }
     },
+    "commits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "session_line": {
+          "enum": ["link", "id", "off"]
+        }
+      }
+    },
     "limits": {
       "type": "object",
       "additionalProperties": false,

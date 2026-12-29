@@ -12,7 +12,7 @@ import {
 
 const paws = { name: "paws[bot]", email: "123+paws[bot]@users.noreply.github.com" };
 const person = { name: "Pascal", email: "434505+pmdroid@users.noreply.github.com" };
-const policy = { bot: { login: "paws[bot]", ...paws }, credit: null };
+const policy = { bot: { login: "paws[bot]", ...paws }, credit: null, session: null };
 
 const remotes: { remove(): void }[] = [];
 afterEach(() => {

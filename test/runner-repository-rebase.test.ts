@@ -229,7 +229,8 @@ test("a single-commit branch keeps its message", async () => {
 test("a candidate for a moved branch lands on its tip as one commit", async () => {
   const f = fixture();
   const human = { login: "ada", name: "Ada", email: "ada@acme.dev" };
-  const policy: GitCommitPolicy = { bot, credit: human };
+  const session = "01KDEXAMPLE0000000000000";
+  const policy: GitCommitPolicy = { bot, credit: human, session };
   const identity = commitIdentityEnv(bot) as Record<string, string>;
   const repositories = createRunnerRepositories({
     root: join(f.root, "publish-cache"),
@@ -259,7 +260,12 @@ test("a candidate for a moved branch lands on its tip as one commit", async () =
   for (const name of ["c1", "c2"]) {
     writeFileSync(join(f.source, `${name}.txt`), `${name}\n`);
     git(["add", "."], f.source);
-    git(["commit", "-q", "-m", `candidate ${name}\n\n${ADA}`], f.source, undefined, identity);
+    git(
+      ["commit", "-q", "-m", `candidate ${name}\n\n${ADA}\nPaws-Session: ${session}`],
+      f.source,
+      undefined,
+      identity,
+    );
   }
   const sha = git(["rev-parse", "HEAD"], f.source);
   const path = join(f.root, "candidate.bundle");
@@ -273,7 +279,7 @@ test("a candidate for a moved branch lands on its tip as one commit", async () =
   expect(await f.publish(rebased, f.command.head)).toMatchObject({ state: "published" });
   expect(git(["rev-parse", `${published}^`], f.origin)).toBe(f.command.head);
   expect(git(["log", "-1", "--format=%B", published], f.origin)).toBe(
-    `${TITLE}\n\ncandidate c1\ncandidate c2\n\n${ADA}`,
+    `${TITLE}\n\ncandidate c1\ncandidate c2\n\n${ADA}\nPaws-Session: ${session}`,
   );
   expect(git(["show", `${published}:c2.txt`], f.origin)).toBe("c2");
   await validateCandidateAttribution(f.origin, f.command.head, published, policy, {
@@ -444,7 +450,7 @@ test("a candidate that went on from a newer main lands on the moved branch witho
     profile: { agent: "claude", model: "fixture-model" },
     repository: { id: "acme/widgets", baseSha: f.base },
     prompt: "Implement the request",
-    commitPolicy: { bot, credit: null },
+    commitPolicy: { bot, credit: null, session: null },
   } as Extract<RunnerCommand, { type: "run" }>;
   git(["checkout", "-q", "-b", "candidate", f.command.main], f.source);
   writeFileSync(join(f.source, "work.txt"), "work\n");

@@ -43,6 +43,7 @@ const policy: GitCommitPolicy = {
     email: "88+paws-test[bot]@users.noreply.github.com",
   },
   credit: null,
+  session: null,
 };
 const person = { name: "Pascal", email: "434505+pmdroid@users.noreply.github.com" };
 const bot = { name: "paws-test[bot]", email: "88+paws-test[bot]@users.noreply.github.com" };

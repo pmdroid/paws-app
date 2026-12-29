@@ -12,6 +12,7 @@ const policy: GitCommitPolicy = {
     email: "88+paws-test[bot]@users.noreply.github.com",
   },
   credit: null,
+  session: null,
 };
 const roots: string[] = [];
 afterEach(() => {

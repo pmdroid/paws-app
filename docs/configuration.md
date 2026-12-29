@@ -97,6 +97,32 @@ A plan works only with its own agent: the Claude plan with Claude, the ChatGPT p
 - Claude and Codex start a new session for each turn, and don't run the hooks of the workspace. OpenCode continues its session.
 - The agent's maker may not support the model. Paws shows a note on the work when it knows that.
 
+## The session line in commits
+
+Every commit that Paws makes for a piece of work ends with a `Paws-Session` line, in the same block as `Co-authored-by`. All commits of that work, and the commit that merges it, have the same line, so you can find the work behind a commit.
+
+```text
+Retry the webhook when the tracker answers 429
+
+Co-authored-by: Ada <ada@example.com>
+Paws-Session: https://paws.example.com/dashboard/issues/01KDEXAMPLE0000000000000
+```
+
+In a private repository, the line is the address of the work's page. The page needs a sign-in, and a person without access to the work sees that it wasn't found. In a public repository, the line is only the ID, so commits don't show the address of your Paws. It is also only the ID when Paws can't tell whether the repository is private, or when `PAWS_PUBLIC_URL` isn't set.
+
+Set `commits.session_line` in the repository's `.agents/paws.yaml` to choose for yourself:
+
+```yaml
+commits:
+  session_line: id
+```
+
+- `link` always writes the address, also in a public repository. Without `PAWS_PUBLIC_URL` it writes the ID.
+- `id` always writes only the ID.
+- `off` leaves the line out.
+
+Work keeps the line it started with. If you make a private repository public, its old commits and work that already started keep the address.
+
 ## Settings
 
 Workspace admins change settings under **Workspace** in the dashboard. Invalid saved settings stop startup with what to change. A saved section this Paws does not know, such as one a newer or older build wrote, does not stop startup: Paws ignores it and journals its name.

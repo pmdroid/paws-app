@@ -4,7 +4,7 @@ import type { ErrorObject } from "ajv/dist/2020";
 import { parse } from "yaml";
 import { z } from "zod";
 import { agentPresetsSchema, agentProfileSchema, presetNamed, profilesProblem } from "../config";
-import { highRiskGlobError } from "../core";
+import { highRiskGlobError, type CommitSessionLine } from "../core";
 import { repositoryMergeSchema, repositorySplitsSchema, type SuggestedFindingsMode } from "./merge";
 import schema from "./schema/paws.schema.json" with { type: "json" };
 
@@ -28,6 +28,8 @@ type RepositoryCloseout = {
   test?: "runner" | "ci";
   check_results?: "poll" | "notify";
 };
+
+type RepositoryCommits = { session_line?: CommitSessionLine };
 
 type RepositoryLimits = {
   ci_fix_attempts?: number;
@@ -63,6 +65,7 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError &
     probes?: RepositoryProbe[];
     closeout?: RepositoryCloseout;
     browser_check?: { command: string; port: number };
+    commits?: RepositoryCommits;
     limits?: RepositoryLimits;
     merge?: RepositoryMerge;
     splits?: RepositorySplits;
@@ -83,6 +86,7 @@ type ConfigDocument = RunConfiguration & {
   probes?: RepositoryProbe[];
   closeout?: RepositoryCloseout;
   browser_check?: { command: string; port: number };
+  commits?: RepositoryCommits;
   limits?: RepositoryLimits;
   merge?: unknown;
   splits?: unknown;
@@ -246,6 +250,7 @@ export function parseRepositoryConfig(
     ...(value.tools ? { tools: value.tools } : {}),
     ...(value.secrets ? { secrets: value.secrets } : {}),
     ...(value.events ? { events: value.events } : {}),
+    ...(value.commits === undefined ? {} : { commits: value.commits }),
     ...(value.limits === undefined ? {} : { limits: value.limits }),
     vm: { ...value.vm, packages },
     ...(agents.data === undefined ? {} : { agents: agents.data }),

@@ -370,6 +370,7 @@ limits:
 
 - `version` is required and must be the number `1`.
 - `description` is optional and accepts 1 to 2,000 characters after trimming. It takes precedence over saved and generated descriptions. To change it, edit the file on `main`.
+- `commits.session_line` is optional and sets what the [session line](configuration.md#the-session-line-in-commits) of each commit holds: `link`, `id` or `off`.
 - `closeout.check_results` defaults to `poll`. Set it to `notify` to deliver finished checks to the implementer after all runners for the repository support notifications.
 - `vm` is optional. Omit it to use the default VM settings.
 - `vm.resources` is optional. Each resource is an optional positive number with its own maximum. `cpus` allows up to 64, `memory_gb` up to 256 and `disk_gb` up to 1000. On exe.dev and VM hosts, `disk_gb` sets the VM's disk size, rounded up to a whole GB. The minimum sizes are 25 GB on exe.dev and 10 GB on VM hosts. VM hosts support up to 500 GB and use their configured default when `disk_gb` is omitted. Boat picks the smallest type that meets the resource request, with fixed disks of 51, 111 or 251 GB.

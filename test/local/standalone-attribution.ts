@@ -78,6 +78,7 @@ export async function probeStandaloneAttribution(root: string) {
   const policyForItem = async (): Promise<GitCommitPolicy> => ({
     bot,
     credit: await delegatorCommitCredit(db, item.id),
+    session: null,
   });
   const requests: string[] = [];
   const realFetch = globalThis.fetch;
@@ -90,7 +91,7 @@ export async function probeStandaloneAttribution(root: string) {
   ) as typeof fetch;
   try {
     const policy = await policyForItem();
-    assert.deepEqual(policy, { bot, credit: null });
+    assert.deepEqual(policy, { bot, credit: null, session: null });
     assert.equal(policyCoauthors(policy).length, 0);
     assert.equal((await getWorkItem(db, item.id))!.state, "running");
     assert.equal((await listJobs(db)).filter((job) => job.queue === "run.resume").length, 0);

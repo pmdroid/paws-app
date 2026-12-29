@@ -5,6 +5,8 @@ import {
   checkpointRef,
   checkpointStart,
   commitCoauthorTrailers,
+  commitSessionTrailer,
+  commitTrailerLines,
   commitIdentityEnv,
   type RepositoryId,
 } from "../core";
@@ -242,7 +244,12 @@ export function createRunnerRepositories(options: {
     if (await sameTree(mirror, tree, range.onto)) return range.onto;
     const originals = await Promise.all(commits.map((sha) => readCommit(mirror, sha, signal)));
     const subjects = originals.map((commit) => commit.message.split("\n", 1)[0]!.trim());
-    const trailers = new Set(originals.flatMap((commit) => commitCoauthorTrailers(commit.message)));
+    const coauthors = new Set(
+      originals.flatMap((commit) => commitCoauthorTrailers(commit.message)),
+    );
+    const session = originals
+      .map((commit) => commitSessionTrailer(commit.message))
+      .findLast(Boolean);
     return writeCommit(
       mirror,
       {
@@ -251,7 +258,7 @@ export function createRunnerRepositories(options: {
         message: `${[
           range.title ?? subjects[0]!,
           subjects.join("\n"),
-          [...trailers].map((trailer) => `Co-authored-by: ${trailer}`).join("\n"),
+          commitTrailerLines([...coauthors], session).join("\n"),
         ]
           .filter(Boolean)
           .join("\n\n")}\n`,

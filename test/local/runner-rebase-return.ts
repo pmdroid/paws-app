@@ -16,6 +16,7 @@ import { publishThroughPaws } from "../run-bundle-fake";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "../runner-account-home";
 
 const policy: GitCommitPolicy = {
+  session: null,
   bot: {
     login: "paws-test[bot]",
     name: "Paws",

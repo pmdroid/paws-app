@@ -331,6 +331,7 @@ test("signed bot-only commit policies preserve an explicit absent credit", () =>
   const commitPolicy = {
     bot: { login: "paws", name: "Paws", email: "paws@paws.invalid" },
     credit: null,
+    session: "01KDEXAMPLE0000000000000",
   };
   const command = { ...run, commitPolicy };
   expect(checkRunnerCommand(sent(command), context())).toEqual({ ok: true, command });
@@ -352,6 +353,16 @@ test("signed bot-only commit policies preserve an explicit absent credit", () =>
       commitPolicy: { ...commitPolicy, projectLead: null },
     }).success,
   ).toBe(false);
+  const accepts = (session: unknown) =>
+    RunnerCommandSchema.safeParse({ ...command, commitPolicy: { ...commitPolicy, session } })
+      .success;
+  expect([null, "a".repeat(512)].map(accepts)).toEqual([true, true]);
+  expect([undefined, "", "a\nb", "a".repeat(513)].map(accepts)).toEqual([
+    false,
+    false,
+    false,
+    false,
+  ]);
 });
 
 test.each([

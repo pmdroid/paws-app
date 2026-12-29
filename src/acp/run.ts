@@ -145,7 +145,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   const attributionEnv = commitPolicy ? commitIdentityEnv(commitPolicy.bot) : {};
   if (commitPolicy) {
     const trailers = commitPolicyMessage("", commitPolicy).trim();
-    preparedInput.prompt += `\n\nUse the configured App bot author and committer for every new commit. ${trailers ? `Include these exact human attribution trailers in every new commit message:\n${trailers}` : "Do not add human Co-authored-by trailers."}`;
+    guard.commitTrailers = trailers.split("\n");
+    preparedInput.prompt += `\n\nUse the configured App bot author and committer for every new commit.${commitPolicy.credit ? "" : " Do not add human Co-authored-by trailers."}${trailers ? ` End every new commit message with this exact block, once, as its last lines:\n${trailers}` : ""}`;
   }
   const adapter = options.command
     ? { command: options.command, args: options.args ?? [] }

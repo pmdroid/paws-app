@@ -55,6 +55,23 @@ describe("permission guard", () => {
     });
   });
 
+  test("a turn without network access may write the session line of its commits, and no other address", () => {
+    const line = "Paws-Session: https://paws.example.com/dashboard/issues/01KD";
+    const guard: GuardContext = { ...ctx, commitTrailers: [line] };
+    const allows = (command: string, context = guard) =>
+      decidePermission({ kind: "execute", rawInput: { command } }, context).allow;
+    expect(allows(`git commit -m "Fix it\n\n${line}"`)).toBe(true);
+    expect(allows(`git commit -F - <<'EOF'\nFix it\n\n${line}\nEOF`)).toBe(true);
+    expect(allows(`git commit -m "Fix it\n\n${line}"`, ctx)).toBe(false);
+    for (const command of [
+      `git commit -m "${line}/more"`,
+      `git commit -m "${line}" && git fetch https://example.com/x.git`,
+      `python3 -c "get('https://paws.example.com/dashboard/issues/01KD')"`,
+      `curl "${line}"`,
+    ])
+      expect(allows(command)).toBe(false);
+  });
+
   test("denies the Paws home, ssh, gh config, keychains, git push, and gh", () => {
     const denied = [
       { kind: "read", locations: [{ path: `${pawsRoot}/paws.db` }] },

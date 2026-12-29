@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { git } from "../../src/acp";
 import { getItemRunCommitPolicySteps, getWorkItemSteps, standaloneTeamId } from "../../src/db";
 import { saveAndStartWorkSteps } from "../../src/work-start";
-import { delegatorCommitCredit } from "../../src/workspace";
+import { commitSessionForItem, delegatorCommitCredit } from "../../src/workspace";
 import type { Proof } from "./harness";
 
 const WORKSPACE = "01JZSTANDALONECREDIT00000W";
@@ -17,12 +17,14 @@ const COAUTHOR = "Co-authored-by: Ada Lovelace <7+ada@users.noreply.github.com>"
 export default {
   covers: [
     "src/workspace/commit-attribution.ts",
+    "src/workspace/commit-session.ts",
+    "src/core/commit-policy.ts",
     "src/db/github-attribution.ts",
     "src/db/work-start.ts",
     "src/work-start/**",
   ],
   summary:
-    "A member of a workspace with no Linear organization, signed in with GitHub, starts work in Paws. The work merges, and its commit on main credits them as co-author with their GitHub no-reply address.",
+    "A member of a workspace with no Linear organization, signed in with GitHub, starts work in Paws. The work merges, and its commit on main credits them as co-author with their GitHub no-reply address and names the work item in one session line.",
   agent: (input) =>
     input.purpose === "implement"
       ? [
@@ -39,6 +41,11 @@ export default {
   commitPolicyForItem: (db) => async (item) => ({
     bot: BOT,
     credit: await delegatorCommitCredit(db, item.id),
+    session: await commitSessionForItem(item.id, {
+      publicUrl: "https://paws.example.com",
+      readConfig: async () => ({}),
+      isPrivate: async () => true,
+    }),
   }),
   async run(proof) {
     await proof.store.transaction(function* (q) {
@@ -124,6 +131,14 @@ export default {
       "the merged commit on main credits the person who started the work",
       message.split("\n").includes(COAUTHOR),
       { message },
+    );
+    const squash = proof.github.squashMessages.at(-1) ?? "";
+    const session = `Paws-Session: https://paws.example.com/dashboard/issues/${itemId}`;
+    proof.expect(
+      "the squash message names the work item once, in the same last block as the credit",
+      squash.trimEnd().endsWith(`\n\n${COAUTHOR}\n${session}`) &&
+        squash.split("Paws-Session:").length === 2,
+      { squash },
     );
     const author = await git(["-C", proof.origin, "log", "-1", "--format=%an <%ae>", "main"]);
     proof.expect("no private address is written into the commit", !author.includes("ada@"), {

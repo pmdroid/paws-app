@@ -6,6 +6,7 @@ import type { CommitBot } from "./repository-access";
 export type GitCommitPolicy = {
   bot: CommitBot;
   credit: CommitBot | null;
+  session: string | null;
 };
 const COMMIT_EMAIL = /^[^\s<>@]+@[^\s<>@]+$/;
 
@@ -21,11 +22,48 @@ export function policyCoauthors(policy: GitCommitPolicy): CommitBot[] {
   return [human];
 }
 
+const SESSION_LINE = /^Paws-Session:/i;
+const SESSION_LIMIT = 512;
+
+export function commitTrailerLines(
+  coauthors: readonly string[],
+  session: string | null | undefined,
+): string[] {
+  return [
+    ...coauthors.map((coauthor) => `Co-authored-by: ${coauthor}`),
+    ...(session ? [`Paws-Session: ${session}`] : []),
+  ];
+}
+
 export function commitPolicyMessage(message: string, policy: GitCommitPolicy): string {
-  const trailers = policyCoauthors(policy).map(
-    (human) => `Co-authored-by: ${human.name} <${human.email}>`,
+  const trailers = commitTrailerLines(
+    policyCoauthors(policy).map((human) => `${human.name} <${human.email}>`),
+    policy.session,
   );
-  return `${message.trim()}${trailers.length ? `\n\n${trailers.join("\n")}` : ""}\n`;
+  // Security: An earlier commit's line can hold the address of this Paws, so only the policy's own line stays.
+  const text = message
+    .split("\n")
+    .filter((line) => !SESSION_LINE.test(line))
+    .join("\n")
+    .trim();
+  return `${text}${trailers.length ? `\n\n${trailers.join("\n")}` : ""}\n`;
+}
+
+export type CommitSessionLine = "link" | "id" | "off";
+
+export function commitSession(input: {
+  itemId: string;
+  address: string | null;
+  // Invariant: Null when Paws can't tell.
+  private: boolean | null;
+  setting?: CommitSessionLine;
+}): string | null {
+  const { itemId, address, setting } = input;
+  if (setting === "off") return null;
+  const linked = setting === "link" || (setting === undefined && input.private === true);
+  return linked && address && address.length <= SESSION_LIMIT && /^\S+$/.test(address)
+    ? address
+    : itemId;
 }
 
 export const COAUTHOR_REJECTION =
@@ -161,7 +199,7 @@ export function policyPullRequestCredit(policy: GitCommitPolicy): string {
   return `Credit: ${url ? `[@${human.login}](${url})` : `@${human.login}`}`;
 }
 
-export function commitCoauthorTrailers(message: string): string[] {
+function lastBlockTrailers(message: string, name: RegExp): string[] {
   const block = message
     .trimEnd()
     .split(/\n\s*\n/)
@@ -169,8 +207,16 @@ export function commitCoauthorTrailers(message: string): string[] {
     .split("\n");
   if (block.some((line) => !/^[A-Za-z0-9-]+:[ \t]+\S/.test(line))) return [];
   return block
-    .filter((line) => /^Co-authored-by:/i.test(line))
+    .filter((line) => name.test(line))
     .map((line) => line.slice(line.indexOf(":") + 1).trim());
+}
+
+export function commitCoauthorTrailers(message: string): string[] {
+  return lastBlockTrailers(message, /^Co-authored-by:/i);
+}
+
+export function commitSessionTrailer(message: string): string | null {
+  return lastBlockTrailers(message, SESSION_LINE).at(-1) ?? null;
 }
 
 export async function assertDescendsFromAny(

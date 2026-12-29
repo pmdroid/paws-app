@@ -10,6 +10,7 @@ export interface GuardContext {
   pawsRoot: string;
   skillRoots?: readonly string[];
   definedTools?: readonly string[];
+  commitTrailers?: readonly string[];
 }
 
 export interface PermissionSubject {
@@ -94,7 +95,7 @@ export function decidePermission(subject: PermissionSubject, ctx: GuardContext):
   const denied = command ? deniedCommandReason(command) : undefined;
   if (denied) return { allow: false, reason: denied };
 
-  if (command && /:\/\//.test(command) && !isPackageManager(command)) {
+  if (command && namesAddress(command, ctx) && !isPackageManager(command)) {
     return { allow: false, reason: "network access is denied" };
   }
   if (subject.kind === "fetch" && !isPackageManager(command)) {
@@ -136,6 +137,15 @@ export function decidePermission(subject: PermissionSubject, ctx: GuardContext):
   }
 
   return { allow: true, reason: "inside the worktree" };
+}
+
+/* Security: Only a whole trailer line that Paws told the agent to write is left out. Any longer address, and every other one, still counts. */
+function namesAddress(command: string, ctx: GuardContext): boolean {
+  const rest = (ctx.commitTrailers ?? []).reduce(
+    (text, line) => text.replace(new RegExp(`${RegExp.escape(line)}(?![^\\s"'\\\\])`, "g"), ""),
+    command,
+  );
+  return rest.includes("://");
 }
 
 export function isLocalSkillPath(input: string, ctx: GuardContext): boolean {
