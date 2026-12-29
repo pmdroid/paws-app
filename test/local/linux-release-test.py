@@ -1952,7 +1952,8 @@ class VmHostSetup(unittest.TestCase):
         self.log.touch()
         self.overlays = self.root / "var/lib/paws-issue-vm-disks"
         self.disks = self.root / "var/lib/paws-issue-vm"
-        self.built = self.disks / f"paws-issue-vm-20261017-runner-0.1.149-{self.arch}.raw"
+        self.runner = self.vm.read_image_env(REPOSITORY / "deploy/issue-vm/image.env")["PAWS_RUNNER_VERSION"]
+        self.built = self.disks / f"paws-issue-vm-20261017-runner-{self.runner}-{self.arch}.raw"
         self.script("base-disk.sh", f'mkdir -p "$3" && : > "$3/{self.built.name}"')
         self.bin = self.root / "bin"
         self.bin.mkdir()
@@ -2076,7 +2077,7 @@ class VmHostSetup(unittest.TestCase):
     def test_build_makes_the_base_disk_once_for_its_pins(self):
         report = self.init(build=True)
         self.assertEqual(self.tools(), [f"base-disk.sh build --out {self.disks}"])
-        self.assertEqual(report["baseDisk"], {"status": "created", "image": self.built.name, "runner": "0.1.149"})
+        self.assertEqual(report["baseDisk"], {"status": "created", "image": self.built.name, "runner": self.runner})
         self.assertEqual(stat.S_IMODE(self.built.stat().st_mode), 0o444)
         self.assertEqual(self.init(build=True)["baseDisk"]["status"], "kept")
         self.assertEqual(self.tools(), [])
