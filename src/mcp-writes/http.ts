@@ -1,58 +1,45 @@
-import { z } from "zod";
-import { JsonBodyError, jsonResponse, readBoundedJson } from "../webhook-body";
+import type { z } from "zod";
+import { JsonBodyError } from "../webhook-body";
+import { ContractBodyError, readBody, send, type RouteContract } from "../http-contract";
+import { writeContracts as routes } from "./http-contracts";
 import type { WorkspacePrincipal } from "../workspace";
 import type { McpWorkControl } from "./control";
 
-export const MCP_REQUESTS_PATH = "/api/mcp-requests";
-export const MCP_PRE_APPROVALS_PATH = "/api/mcp-pre-approvals";
-const APPROVE_PATH = "/api/mcp-requests/approve";
-const REFUSE_PATH = "/api/mcp-requests/refuse";
-const REMOVE_PATH = "/api/mcp-pre-approvals/remove";
+export const MCP_REQUESTS_PATH = routes.requests.path;
+export const MCP_PRE_APPROVALS_PATH = routes.list.path;
+const APPROVE_PATH = routes.approve.path;
+const REFUSE_PATH = routes.refuse.path;
+const REMOVE_PATH = routes.remove.path;
 const BODY_LIMIT = 4096;
 
-const DecisionBody = z.object({ id: z.string().min(1).max(64) }).strict();
-const PreApprovalBody = z
-  .object({
-    action: z.enum(["pause", "resume", "stop"]),
-    repository: z
-      .string()
-      .max(200)
-      .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
-  })
-  .strict();
-
-const error = (message: string, status: number) => jsonResponse({ error: message }, status);
+const error = (contract: RouteContract, message: string, status: number) =>
+  send(contract, status, { error: message });
 
 export function isMcpWritesPath(path: string): boolean {
-  return [
-    MCP_REQUESTS_PATH,
-    APPROVE_PATH,
-    REFUSE_PATH,
-    MCP_PRE_APPROVALS_PATH,
-    REMOVE_PATH,
-  ].includes(path);
+  return Object.values(routes).some((contract) => contract.path === path);
 }
 
-async function body<T>(request: Request, schema: z.ZodType<T>): Promise<T | Response> {
-  let value: unknown;
+async function body<S extends z.ZodType>(
+  request: Request,
+  contract: RouteContract & { request: S },
+) {
   try {
-    value = await readBoundedJson(request, BODY_LIMIT);
+    return await readBody(contract, request, BODY_LIMIT);
   } catch (caught) {
     if (caught instanceof JsonBodyError && caught.reason === "size")
-      return error("Request body is too large.", 413);
+      return error(contract, "Request body is too large.", 413);
     if (caught instanceof JsonBodyError && caught.reason === "type")
-      return error("JSON is required.", 415);
-    return error("Send a JSON body.", 400);
+      return error(contract, "JSON is required.", 415);
+    if (caught instanceof ContractBodyError && caught.issues.length)
+      return error(contract, "The request body is not valid.", 400);
+    return error(contract, "Send a JSON body.", 400);
   }
-  const parsed = schema.safeParse(value);
-  return parsed.success ? parsed.data : error("The request body is not valid.", 400);
 }
 
-function methodNotAllowed(allow: string): Response {
-  return Response.json(
-    { error: "Method not allowed." },
-    { status: 405, headers: { allow, "cache-control": "no-store" } },
-  );
+function methodNotAllowed(contract: RouteContract, allow: string): Response {
+  const response = error(contract, "Method not allowed.", 405);
+  response.headers.set("allow", allow);
+  return response;
 }
 
 export async function handleMcpWritesRequest(
@@ -60,46 +47,49 @@ export async function handleMcpWritesRequest(
   options: { control: McpWorkControl | null; principal: WorkspacePrincipal },
 ): Promise<Response | null> {
   const path = new URL(request.url).pathname;
-  if (!isMcpWritesPath(path)) return null;
+  const contract =
+    path === MCP_PRE_APPROVALS_PATH && request.method === "GET"
+      ? routes.list
+      : Object.values(routes).find((r) => r.path === path && r !== routes.list);
+  if (!contract) return null;
   const { control } = options;
-  if (control === null) return error("MCP requests are not available.", 404);
+  if (control === null) return error(contract, "MCP requests are not available.", 404);
   const principal = {
     workspaceId: options.principal.workspaceId,
     userId: options.principal.userId,
   };
   if (path === MCP_REQUESTS_PATH) {
-    if (request.method !== "GET") return methodNotAllowed("GET");
-    return jsonResponse({ requests: await control.requests(principal) });
+    if (request.method !== "GET") return methodNotAllowed(contract, "GET");
+    return send(contract, 200, { requests: await control.requests(principal) });
   }
   if (path === APPROVE_PATH || path === REFUSE_PATH) {
-    if (request.method !== "POST") return methodNotAllowed("POST");
-    const parsed = await body(request, DecisionBody);
+    if (request.method !== "POST") return methodNotAllowed(contract, "POST");
+    const parsed = await body(request, path === APPROVE_PATH ? routes.approve : routes.refuse);
     if (parsed instanceof Response) return parsed;
     const decision = await control.decide(
       principal,
       parsed.id,
       path === APPROVE_PATH ? "approve" : "refuse",
     );
-    if (decision.kind === "not_found") return error("Request not found.", 404);
+    if (decision.kind === "not_found") return error(contract, "Request not found.", 404);
     if (decision.kind === "unavailable")
-      return error("Paws can't change work right now. Try again.", 503);
-    return jsonResponse(
-      { request: decision.request },
-      decision.kind === "already_decided" ? 409 : 200,
-    );
+      return error(contract, "Paws can't change work right now. Try again.", 503);
+    return send(contract, decision.kind === "already_decided" ? 409 : 200, {
+      request: decision.request,
+    });
   }
   if (path === MCP_PRE_APPROVALS_PATH && request.method === "GET")
-    return jsonResponse({ preApprovals: await control.preApprovals(principal) });
+    return send(contract, 200, { preApprovals: await control.preApprovals(principal) });
   if (request.method !== "POST")
-    return methodNotAllowed(path === REMOVE_PATH ? "POST" : "GET, POST");
-  const parsed = await body(request, PreApprovalBody);
+    return methodNotAllowed(contract, path === REMOVE_PATH ? "POST" : "GET, POST");
+  const parsed = await body(request, path === REMOVE_PATH ? routes.remove : routes.add);
   if (parsed instanceof Response) return parsed;
   if (path === REMOVE_PATH)
     return (await control.removePreApproval(principal, parsed.action, parsed.repository))
-      ? jsonResponse({ removed: true })
-      : error("Pre-approval not found.", 404);
+      ? send(contract, 200, { removed: true })
+      : error(contract, "Pre-approval not found.", 404);
   const added = await control.addPreApproval(principal, parsed.action, parsed.repository);
   return added === null
-    ? error("Pick a repository you can see.", 400)
-    : jsonResponse({ preApprovals: added });
+    ? error(contract, "Pick a repository you can see.", 400)
+    : send(contract, 200, { preApprovals: added });
 }
