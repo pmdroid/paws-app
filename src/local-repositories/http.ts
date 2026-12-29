@@ -1,9 +1,10 @@
 import type { WorkspaceSession } from "../db";
 import { journalCaught } from "../journal";
-import { jsonResponse, readBoundedJson } from "../webhook-body";
+import { ContractBodyError, ContractResponseError, readBody, send } from "../http-contract";
+import { localRepositoryContracts as routes } from "./http-contracts";
 import { validWorkspaceCsrf, type WorkspacePrincipal } from "../workspace";
 import type { LocalRepositories } from "./folders";
-import { AcceptLocalChangeSchema, type LocalRepository } from "./types";
+import type { LocalRepository } from "./types";
 
 export const LOCAL_REPOSITORIES_PATH = "/api/local-repositories";
 
@@ -19,22 +20,6 @@ export const isLocalRepositoriesPath = (path: string): boolean =>
 // Security: This holds no path, not even in the answer to the request that sent it. Only the list to pick from does.
 const folderView = ({ id, name, branch }: LocalRepository) => ({ id, name, branch });
 
-function folderInput(body: unknown) {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return null;
-  const { path, branch = null, name = null } = body as Record<string, unknown>;
-  const optional = (value: unknown): value is string | null =>
-    value === null || typeof value === "string";
-  return typeof path === "string" && optional(branch) && optional(name)
-    ? { path, branch, name }
-    : null;
-}
-
-function browsedPath(body: unknown): string | null | undefined {
-  if (typeof body !== "object" || body === null || !("path" in body)) return undefined;
-  const { path } = body;
-  return path === null || typeof path === "string" ? path : undefined;
-}
-
 export async function handleLocalRepositoriesRequest(
   request: Request,
   options: {
@@ -44,46 +29,51 @@ export async function handleLocalRepositoriesRequest(
   },
 ): Promise<Response> {
   const { folders, principal, session } = options;
-  if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
   const [, id] = new URL(request.url).pathname.split(`${LOCAL_REPOSITORIES_PATH}/`);
+  const contract =
+    id === undefined ? routes.register : id === BROWSE ? routes.browse : routes.remove;
+  if (principal === undefined) return send(contract, 401, { error: "Sign in to Paws." });
   const allowed = id === undefined || id === BROWSE ? "POST" : "DELETE";
   if (request.method !== allowed)
     return new Response(null, { status: 405, headers: { allow: allowed } });
   if (session !== undefined && !validWorkspaceCsrf(request, session))
-    return jsonResponse({ error: "A valid CSRF token is required." }, 403);
+    return send(contract, 403, { error: "A valid CSRF token is required." });
   if (principal.role !== "admin" || !folders)
-    return jsonResponse({ error: "Only the owner of a local Paws can change its folders." }, 403);
+    return send(contract, 403, { error: "Only the owner of a local Paws can change its folders." });
   const { workspaceId, userId } = principal;
   const actor = { workspaceId, userId };
   if (id === BROWSE) {
-    const body = await readBoundedJson(request, MAX_BODY).catch(() => null);
-    const path = browsedPath(body);
-    if (path === undefined) return jsonResponse({ error: "Send the folder's path as JSON." }, 400);
+    const body = await readBody(routes.browse, request, MAX_BODY).catch(() => null);
+    if (body === null) return send(contract, 400, { error: "Send the folder's path as JSON." });
     try {
-      const listed = await folders.browse(workspaceId, path);
-      return listed.ok ? jsonResponse(listed) : jsonResponse({ error: listed.message }, 400);
+      const listed = await folders.browse(workspaceId, body.path);
+      return listed.ok
+        ? send(contract, 200, listed)
+        : send(contract, 400, { error: listed.message });
     } catch (error) {
+      if (error instanceof ContractResponseError) throw error;
       journalCaught(error, "local-repositories.browse", null);
-      return jsonResponse({ error: "Paws couldn't list the folders. Try again." }, 500);
+      return send(contract, 500, { error: "Paws couldn't list the folders. Try again." });
     }
   }
   if (id !== undefined) {
     // Why: Clients may send the colon of an ID encoded. No ID holds any other special character.
     const removed = await folders.remove(actor, id.replace(/%3a/i, ":"));
     return removed
-      ? jsonResponse({ ok: true })
-      : jsonResponse({ error: "Paws has no such folder." }, 404);
+      ? send(contract, 200, { ok: true })
+      : send(contract, 404, { error: "Paws has no such folder." });
   }
-  const input = folderInput(await readBoundedJson(request, MAX_BODY).catch(() => null));
-  if (input === null) return jsonResponse({ error: "Send the folder's path as JSON." }, 400);
+  const input = await readBody(routes.register, request, MAX_BODY).catch(() => null);
+  if (input === null) return send(contract, 400, { error: "Send the folder's path as JSON." });
   try {
     const result = await folders.register({ actor, ...input }, request.signal);
     return result.ok
-      ? jsonResponse(folderView(result.repository), 201)
-      : jsonResponse({ error: result.message, reason: result.reason }, 400);
+      ? send(contract, 201, folderView(result.repository))
+      : send(contract, 400, { error: result.message, reason: result.reason });
   } catch (error) {
+    if (error instanceof ContractResponseError) throw error;
     journalCaught(error, "local-repositories.register", null);
-    return jsonResponse({ error: "Paws couldn't read the folder. Try again." }, 500);
+    return send(contract, 500, { error: "Paws couldn't read the folder. Try again." });
   }
 }
 
@@ -98,34 +88,41 @@ export async function handleLocalChangeRequest(
   request: Request,
   { folders, principal, session }: ChangeOptions,
 ): Promise<Response> {
-  if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
   const { method } = request;
+  const contract = method === "GET" ? routes.change : routes.accept;
+  if (principal === undefined) return send(contract, 401, { error: "Sign in to Paws." });
   if (method !== "GET" && method !== "POST")
     return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
   if (method === "POST" && session !== undefined && !validWorkspaceCsrf(request, session))
-    return jsonResponse({ error: "A valid CSRF token is required." }, 403);
+    return send(contract, 403, { error: "A valid CSRF token is required." });
   const { workspaceId, userId } = principal;
   const mayAccept = principal.role === "admin" && folders;
   try {
     if (method === "GET") {
       // Why: The page asks this about all finished work, and most of it has no change of a folder.
       const itemId = new URL(request.url).searchParams.get("item") ?? "";
-      return jsonResponse(
+      return send(
+        contract,
+        200,
         mayAccept ? await mayAccept.change(workspaceId, itemId, request.signal) : null,
       );
     }
     if (!mayAccept)
-      return jsonResponse({ error: "Only the owner of a local Paws can accept a change." }, 403);
-    const body = AcceptLocalChangeSchema.safeParse(
-      await readBoundedJson(request, MAX_BODY).catch(() => null),
+      return send(contract, 403, { error: "Only the owner of a local Paws can accept a change." });
+    const body = await readBody(routes.accept, request, MAX_BODY).catch((error) =>
+      error instanceof ContractBodyError &&
+      error.issues.length > 0 &&
+      error.issues.every(({ path }) => path[0] === "newBranch")
+        ? ("bad_name" as const)
+        : null,
     );
-    if (body.success)
-      return jsonResponse(await mayAccept.accept({ workspaceId, userId }, body.data));
-    if (body.error.issues.every(({ path }) => path[0] === "newBranch"))
-      return jsonResponse({ outcome: "refused", reason: "bad_name" });
-    return jsonResponse({ error: "Send the change and a branch name as JSON." }, 400);
+    if (body === null)
+      return send(contract, 400, { error: "Send the change and a branch name as JSON." });
+    if (body === "bad_name") return send(contract, 200, { outcome: "refused", reason: body });
+    return send(contract, 200, await mayAccept.accept({ workspaceId, userId }, body));
   } catch (error) {
+    if (error instanceof ContractResponseError) throw error;
     if (!request.signal.aborted) journalCaught(error, "local-repositories.change", null);
-    return jsonResponse({ error: "Paws couldn't finish this. Try again." }, 500);
+    return send(contract, 500, { error: "Paws couldn't finish this. Try again." });
   }
 }
