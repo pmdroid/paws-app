@@ -4,7 +4,7 @@ export LC_ALL=C
 
 lib=${PAWS_ISSUE_VM_LIB:-/var/lib/paws-issue-vm/host}
 state=${PAWS_ISSUE_VM_STATE:-/var/lib/paws-issue-vm-state}
-dev=${PAWS_ISSUE_VM_DEV:-/dev/paws-issue-vms}
+disks=${PAWS_ISSUE_VM_DISKS:-/var/lib/paws-issue-vm-disks}
 enroll=${PAWS_ISSUE_VM_ENROLL:-/var/lib/paws-runner/issue-vm-enroll}
 config=${PAWS_ISSUE_VM_CONFIG:-/etc/paws-runner/config.json}
 proc=${PAWS_ISSUE_VM_PROC:-/proc}
@@ -27,7 +27,9 @@ parse() {
   instance=$1
   dir=$state/$id
   seed=$state/seed-$id
-  disk=$dev/$id
+  disk=
+  local found=("$disks/$id"-*-*.qcow2)
+  if ((${#found[@]} == 1)) && [[ ${found[0]##*/} =~ ^$id-[1-9][0-9]{1,2}-[1-9][0-9]{0,2}\.qcow2$ ]]; then disk=${found[0]}; fi
   tap=pawsvm$slot
   host_ip=10.199.$slot.1
   guest_ip=10.199.$slot.2
@@ -111,7 +113,7 @@ EOF
 }
 
 prepare() {
-  [[ -e $disk ]] || die "No disk for $id at $disk"
+  [[ -n $disk && -f $disk && ! -L $disk ]] || die "No disk for $id in $disks"
   [[ -z $(others "$id-*") ]] || die "Issue VM $id already runs"
   [[ -z $(others "*-$slot-*-*") ]] || die "Slot $slot is taken"
   mkdir -p "$state"
@@ -125,12 +127,13 @@ prepare() {
   chown "$user:$runner" "$dir/serial.log"
   chmod 0640 "$dir/serial.log"
   write_seed
-  chown "$user" "$(readlink -f "$disk")"
+  # Security: paws-runner owns the disk folder and could swap the file for a link, so chown never follows one.
+  chown -h "$user" "$disk"
 }
 
 run() {
   exec "$lib/cloud-hypervisor" --kernel "$lib/firmware.fd" \
-    --disk "path=$disk,image_type=raw" "path=$seed.img,readonly=on,image_type=raw" \
+    --disk "path=$disk,image_type=qcow2,backing_files=on" "path=$seed.img,readonly=on,image_type=raw" \
     --cpus "boot=$cpus" --memory "size=${memory}G" \
     --net "tap=$tap,ip=$host_ip,mask=255.255.255.0,mac=52:54:00:c7:00:$(printf %02x "$slot")" \
     --serial "file=$dir/serial.log" --console off --api-socket "path=$dir/api.sock"
@@ -140,7 +143,7 @@ clean() {
   if [[ -z $(others "$id-*") ]]; then
     rm -f "$dir/api.sock"
     rm -rf "$seed" "$seed.img"
-    if [[ -e $disk ]]; then chown root "$(readlink -f "$disk")"; fi
+    if [[ -n $disk && -f $disk && ! -L $disk ]]; then chown -h root "$disk"; fi
   fi
 }
 

@@ -140,7 +140,6 @@ RUNNER_TMPFILES = pathlib.Path("/usr/lib/tmpfiles.d/paws-runner.conf")
 ROLE_FILES = {
     "paws-runner.polkit": POLKIT_RULE,
     "paws-issue-vm.polkit": pathlib.Path("/etc/polkit-1/rules.d/60-paws-issue-vm.rules"),
-    "paws-issue-vm-disk.polkit": pathlib.Path("/etc/polkit-1/rules.d/60-paws-issue-vm-disk.rules"),
     "paws-issue-vm.sysusers": pathlib.Path("/etc/sysusers.d/paws-issue-vm.conf"),
 }
 

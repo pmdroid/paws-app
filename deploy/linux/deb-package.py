@@ -48,8 +48,7 @@ case "$1" in
     if command -v systemctl >/dev/null 2>&1; then
       systemctl disable --now -- paws-runner.service paws-runner-agents.path paws-runner-packages.path || true
       systemctl stop -- paws-runner-agents.service paws-runner-packages.service 'paws-agent@*.service' || true
-      systemctl stop -- 'paws-issue-vm@*.service' 'paws-issue-vm-disk@*.service' || true
-      systemctl disable --now -- paws-issue-vm-pool.service || true
+      systemctl stop -- 'paws-issue-vm@*.service' || true
     fi
     ;;
 esac

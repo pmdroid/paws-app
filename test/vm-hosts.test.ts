@@ -54,7 +54,7 @@ test("memory, the cap and missing metrics decide the slots", () => {
   });
 });
 
-test("the thin pool limits slots to its size less 20%, counting each VM's memory snapshot", () => {
+test("the disk filesystem limits slots to its size less 20%, counting each VM's memory snapshot", () => {
   expect(vmHostSlots({ ...GOLDBOX, poolBytes: 200 * GIB }, DEFAULTS)).toEqual({
     slots: 4,
     reason: "disk",

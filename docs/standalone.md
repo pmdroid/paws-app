@@ -16,7 +16,7 @@ Install the host tools:
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y curl git jq openssl unzip qemu-utils dosfstools mtools nftables lvm2 thin-provisioning-tools openssh-client polkitd
+sudo apt-get install -y curl git jq openssl unzip qemu-utils dosfstools mtools nftables openssh-client polkitd
 ```
 
 ## Install Paws
@@ -79,10 +79,10 @@ Open `http://127.0.0.1:8787`. An empty Paws opens on **New work** without asking
 
 1. In Paws, open **Runners**, select **Add a machine**, enter a name and the size of each VM, then select **Create command**.
 2. Run the command on this computer within ten minutes. It installs the newest runner from `https://get.paws.boo` and connects it.
-3. Make this computer a VM host, with `150` GB for the disk pool. The pool file only takes the space it uses. This builds the base disk that every issue VM starts from, which takes a while and downloads Ubuntu packages, and restarts the runner. If the computer runs Docker, let its firewall forward `pawsimg0` first ([Build](../deploy/issue-vm/README.md#build)).
+3. Make this computer a VM host. This builds the base disk that every issue VM starts from, which takes a while and downloads Ubuntu packages, and restarts the runner. If the computer runs Docker, let its firewall forward `pawsimg0` first ([Build](../deploy/issue-vm/README.md#build)).
 
    ```sh
-   sudo PAWS_IMAGE_FILES=/srv/paws-files /opt/paws-runner/bin/paws-runner runner vm-host init --build --disk-gb 150
+   sudo PAWS_IMAGE_FILES=/srv/paws-files /opt/paws-runner/bin/paws-runner runner vm-host init --build
    ```
 
 4. Add the network rules of [Network for microVMs](../deploy/issue-vm/README.md#network-for-microvms), with the line that opens port `8789`, because Paws runs on this computer. Without them a VM can't enroll.
@@ -290,7 +290,7 @@ Use this list on a clean computer, before you rely on an installation or after a
 
 2. **Open Paws without an account.** [Make the certificate](#make-a-certificate-for-the-issue-vms) and [start Paws](#start-paws) with a new `~/.paws`, adding `2>&1 | tee ~/paws.log` to the start command. The dashboard opens on **New work** and never asks who you are.
 3. **Add the machine.** After [Add this computer as the machine](#add-this-computer-as-the-machine), **Runners** shows it online and turned on.
-4. **Check the VM host.** `sudo /opt/paws-runner/bin/paws-runner runner vm-host status` shows the marker, `/dev/kvm`, no missing tools, the hypervisor and firmware that match their pins, and a pool that exists and whose unit is enabled and active.
+4. **Check the VM host.** `sudo /opt/paws-runner/bin/paws-runner runner vm-host status` shows the marker, `/dev/kvm`, no missing tools, the hypervisor and firmware that match their pins, and a disk folder that exists.
 5. **Install and sign in one agent.** Only one account is listed in **Settings › Agent accounts**. Then run `sudo nft list table inet paws_offline` and note the three counters.
 6. **Run two changes at once.** Make a new Git folder for this check, with the two files that [Work on a folder](#work-on-a-folder-of-this-computer) asks for, and add it under **New work**. Start two small changes on it: "Add hello.txt with a greeting" and "Add countries.csv with the ten largest countries and their area". `systemctl list-units 'paws-issue-vm@*'` shows two VMs, and each work ends with its change on its page.
 7. **Look at both again after a restart.** Restart Paws. The pages show the same changes, at the same commits, and the transcript of each work still opens.
@@ -300,7 +300,7 @@ Use this list on a clean computer, before you rely on an installation or after a
    ```sh
    read -rs TOKEN
    grep -rlaF -f - ~/.paws ~/paws.log <<< "$TOKEN"
-   sudo grep -rlaF --exclude=pool.img -f - /var/lib/paws-runner /var/lib/paws-issue-vm-state /etc/paws-runner <<< "$TOKEN"
+   sudo grep -rlaF -f - /var/lib/paws-runner /var/lib/paws-issue-vm-state /etc/paws-runner <<< "$TOKEN"
    sudo journalctl -b | grep -caF -f <(printf '%s\n' "$TOKEN")
    unset TOKEN
    ```

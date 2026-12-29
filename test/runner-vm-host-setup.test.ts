@@ -19,21 +19,23 @@ test("vm-host init, update and status set up a VM host against a fake root with 
     child.exited,
   ]);
   expect(stdout + stderr).not.toContain("skipped");
-  expect(stderr).toMatch(/Ran 11 tests[\s\S]*\nOK\n?$/);
+  expect(stderr).toMatch(/Ran 13 tests[\s\S]*\nOK\n?$/);
   expect(code).toBe(0);
 });
 
-test("the daemon is a VM host only where the marker exists, whatever unit files the package left", () => {
+test("the daemon is a VM host only where the marker exists, and makes disks once vm-host init made their folder", () => {
   const units = [
     "/usr/lib/systemd/system/paws-issue-vm@.service",
-    "/usr/lib/systemd/system/paws-issue-vm-disk@.service",
     "/etc/systemd/system/paws-issue-vm@.service",
-    "/etc/systemd/system/paws-issue-vm-disk@.service",
   ];
+  const folder = "/var/lib/paws-issue-vm-disks";
   const on = (...paths: string[]) => issueVmHostRole((path) => paths.includes(path));
-  expect(on(...units)).toEqual({ vmHost: false, disks: false });
-  expect(on("/etc/paws-runner/issue-vm", ...units)).toEqual({ vmHost: false, disks: false });
-  expect(on(VM_HOST_MARKER)).toEqual({ vmHost: true, disks: false });
-  expect(on(VM_HOST_MARKER, ...units)).toEqual({ vmHost: true, disks: true });
+  expect(on(folder, ...units)).toEqual({ vmHost: false, disks: false });
+  expect(on("/etc/paws-runner/issue-vm", folder, ...units)).toEqual({
+    vmHost: false,
+    disks: false,
+  });
+  expect(on(VM_HOST_MARKER, ...units)).toEqual({ vmHost: true, disks: false });
+  expect(on(VM_HOST_MARKER, folder)).toEqual({ vmHost: true, disks: true });
   expect(VM_HOST_MARKER).toBe("/etc/paws-runner/vm-host");
 });
