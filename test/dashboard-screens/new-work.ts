@@ -39,6 +39,18 @@ const pickerFolders: FolderList = {
   more: false,
 };
 
+const WIDGET_TRACKER = {
+  source: "widget-board",
+  label: "Widget Board",
+  hint: "Enter an issue key or paste the link to an issue or a comment.",
+  example: "WID-12",
+};
+
+async function openIssueStart(page: Page): Promise<void> {
+  await page.locator('[data-panel-open="issue-start-panel"]').first().click();
+  await expect(page.locator('#issue-start [name="target"]')).toBeVisible();
+}
+
 async function fillIn(page: Page, people = "team-leads.csv"): Promise<void> {
   await page.locator('#new-work summary, [data-panel-open="new-work-panel"]').first().click();
   const form = page.locator("#new-work");
@@ -96,6 +108,31 @@ export default [
       await page.locator('#new-work summary, [data-panel-open="new-work-panel"]').first().click();
       await page.locator('[data-schedule-action="create"]').scrollIntoViewIfNeeded();
     },
+  },
+  {
+    name: "issue-start",
+    path: "/issues",
+    api: { ...api, "/api/issue-starts": { trackers: [WIDGET_TRACKER] } },
+    act: openIssueStart,
+  },
+  {
+    name: "issue-start-trackers",
+    path: "/issues",
+    api: {
+      ...api,
+      "/api/issue-starts": {
+        trackers: [
+          WIDGET_TRACKER,
+          {
+            source: "garden-notes",
+            label: "Garden Notes",
+            hint: "Enter the number of a note.",
+            example: "note 24",
+          },
+        ],
+      },
+    },
+    act: openIssueStart,
   },
   { name: "new-work", path: "/issues", api, act: async (page) => await fillIn(page) },
   {

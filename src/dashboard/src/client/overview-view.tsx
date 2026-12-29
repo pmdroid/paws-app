@@ -563,4 +563,4 @@ function overviewRow(
   );
 }
 
-export const EMPTY_ISSUES = "No issues yet. Delegate an issue to Paws in Linear.";
+export const EMPTY_ISSUES = "No issues yet. Delegate an issue to Paws in your tracker.";

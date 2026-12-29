@@ -149,6 +149,6 @@ Use a staging installation with a dedicated Linear project and a separate provid
 Set `PAWS_ISSUE_VM_DEBUG` to a JSON object with the Paws `workspaceId`, Linear workspace UUID (`organizationId`), and Linear `teamId` and `projectId` UUIDs. Restart Paws. If any identifier is missing or invalid, diagnostics stay unavailable.
 
 1. Sign in as a workspace admin who belongs to the test team. In **Workspace › Virtual machines › Test a VM**, enter a new test issue key and select **Check test issue**.
-2. Follow the Linear link and delegate the issue to Paws. The check alone does not start a VM.
+2. Follow the link to the issue in your tracker and delegate it to Paws. The check alone does not start a VM.
 3. Check the issue again and open its run. Confirm the runner reports **Ready** and the run starts.
 4. Stop the issue and confirm the provider has cleaned up the test resources.

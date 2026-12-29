@@ -101,7 +101,7 @@ export function createIssueStart(reload: () => Promise<void>) {
 }
 
 export function renderStarted({ url, label, existing }: Started): string {
-  if (existing?.startsWith("/dashboard/"))
+  if (existing)
     return `Paws already works on this issue. <a href="${esc(existing)}">Open the work</a>`;
   const link = url ? httpsHref(url) : null;
   return link && label
