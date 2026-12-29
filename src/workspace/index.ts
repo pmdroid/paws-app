@@ -40,3 +40,4 @@ export { readWorkspaceJson } from "./administration";
 
 export { canAct, canStartWork, isWorkspaceAdmin } from "./eligibility";
 export type { ActionActor } from "./eligibility";
+export { workspaceContracts, HTTP_CONTRACTS } from "./http-contracts";

@@ -1,5 +1,7 @@
 export default [
   "network",
+  "http-contract",
+  "webhook-body",
   "journal",
   "credentials",
   "config",
