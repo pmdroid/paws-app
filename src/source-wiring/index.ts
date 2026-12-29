@@ -6,4 +6,3 @@ export {
   stoppedGitHubIssues,
 } from "./github-issue-routes";
 export { createSourceWebhookRoute } from "./webhook";
-export type { IssueStarts } from "./issue-starts";

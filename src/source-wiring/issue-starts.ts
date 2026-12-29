@@ -167,5 +167,3 @@ export function createIssueStarts(options: {
     },
   };
 }
-
-export type IssueStarts = ReturnType<typeof createIssueStarts>;

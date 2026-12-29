@@ -26,7 +26,7 @@ import {
 } from "../packages/plugin-linear/src/linear";
 import { type IssueWebhookRequest } from "../src/plugins";
 import { startServer } from "../src/server";
-import type { IssueStarts } from "../src/source-wiring";
+import type { createSourceWiring } from "../src/source-wiring";
 import {
   createWorkspaceAccess,
   issueWorkspaceSession,
@@ -783,8 +783,10 @@ describe("Linear source in the source host", () => {
     return { installedIssueSources: [createSource()], sourceFetch: linear.fetch };
   }
 
-  const startFromPaws = (starts: IssueStarts, target = "ENG-1") =>
-    starts.start("workspace", { source: "linear", target }, "https://paws.example/dashboard/");
+  const startFromPaws = (
+    starts: Awaited<ReturnType<typeof createSourceWiring>>["issueStarts"],
+    target = "ENG-1",
+  ) => starts.start("workspace", { source: "linear", target }, "https://paws.example/dashboard/");
 
   async function wireLinear(
     db: Db,

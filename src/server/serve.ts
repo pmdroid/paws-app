@@ -2,7 +2,6 @@ import { networkFor } from "../network";
 import { manageHelpers } from "../helper-models";
 import { repositoryIdOf } from "../core";
 import type { IssueIntake } from "../issue-intake";
-import type { IssueStarts } from "../source-wiring";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
 import type { AgentProvider } from "../plugins";
 import { handleInstalledAgentsRequest } from "./installed-agents";
@@ -71,6 +70,7 @@ import {
   dashboardResources,
   SETUP_API_PATH,
   ISSUE_STARTS_API_PATH,
+  type IssueStartsOption,
   type SetupResponse,
   type LiveStatusOptions,
   type StatusServerOptions,
@@ -207,6 +207,14 @@ import {
   isVmHostPath,
   VM_HOSTS_PATH,
 } from "../vm-hosts";
+
+/* Why: Starting work on a tracker's issue, for each workspace. */
+type IssueStarts = {
+  [Name in keyof IssueStartsOption]: (
+    workspaceId: string,
+    ...input: Parameters<IssueStartsOption[Name]>
+  ) => ReturnType<IssueStartsOption[Name]>;
+};
 
 export type ServerOptions = {
   metrics?: RequestMetrics;
