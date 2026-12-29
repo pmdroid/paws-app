@@ -614,7 +614,15 @@ describe("Linear source Doctor rows", () => {
       ["linear-team", true, "ENG"],
       ["linear-webhook", true, "secret configured (settings)"],
     ]);
-    expect(rows.every((row) => row.label === row.id && row.fix === undefined)).toBe(true);
+    expect(rows.map((row) => row.label)).toEqual([
+      "OAuth client",
+      "Linear",
+      "Granted scopes",
+      "Linear workspace",
+      "Linear team",
+      "Webhook signing secret",
+    ]);
+    expect(rows.every((row) => row.fix === undefined)).toBe(true);
   });
 
   test("a token without a scope Paws asks for names the scope and how to get it", async () => {
@@ -755,7 +763,7 @@ describe("Linear source in the source host", () => {
         await host.connect("workspace", "linear", { userId: null, callbackUrl: CALLBACK }),
       ).toEqual({ ok: true, kind: "connected" });
       const rows = await host.health("workspace");
-      expect(rows.map((row) => [row.label, row.ok, row.detail])).toEqual([
+      expect(rows.map((row) => [row.id, row.ok, row.detail])).toEqual([
         ["linear-client", true, "OAuth client from settings"],
         ["linear", true, "viewer app-user"],
         ["linear-scopes", true, "read, write, app:assignable, app:mentionable"],
@@ -767,7 +775,7 @@ describe("Linear source in the source host", () => {
       expect(
         (await host.saveSettings("workspace", "linear", { clientId: "client-2", team: "" })).ok,
       ).toBe(true);
-      const linearRow = (await host.health("workspace")).find((row) => row.label === "linear")!;
+      const linearRow = (await host.health("workspace")).find((row) => row.id === "linear")!;
       expect(linearRow.ok).toBe(false);
       expect(linearRow.fix).toContain("connect it again");
       await host.stop();
