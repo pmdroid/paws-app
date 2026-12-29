@@ -362,6 +362,7 @@ import {
   approvalsAtHead,
   fixChangedPaths,
   samePatch,
+  commandsLeftOut,
   reviewRequirements,
   reviewIndependenceFailure,
   PolicyReadUnavailable,
@@ -5622,7 +5623,7 @@ export class Orchestrator {
           runnerResults(
             head,
             undefined,
-            await this.reviewFirstLater(mirror?.path ?? worktree, base),
+            await this.commandsForLater(mirror?.path ?? worktree, base),
           ),
         evaluate,
       });
@@ -11942,13 +11943,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return runner;
   }
 
-  private async reviewFirstLater(repo: string, base: string): Promise<readonly string[]> {
+  private async commandsForLater(repo: string, base: string): Promise<readonly string[]> {
     const required = await (this.options.reviewRequirements ?? reviewRequirements)(
       repo,
       undefined,
       base,
     );
-    return required.ok ? (required.reviewFirst?.later ?? []) : [];
+    return commandsLeftOut(required);
   }
 
   private async commitPolicy(item: WorkItemRecord): Promise<GitCommitPolicy | undefined> {

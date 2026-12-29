@@ -134,6 +134,7 @@ export type CloseoutRunInput = {
   pullRequest?: PullRequestDraft;
   only?: readonly string[];
   deferredDetail?: string;
+  deferSetup?: boolean;
   // Why: Runs the plugin checks that come before this command, and answers which of its `after` checks have not passed.
   before?: (id: string) => Promise<readonly string[]>;
 };
@@ -193,7 +194,11 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
     const actions = [
       // Why: Rules first, so the probes see the pristine checkout and not files a setup step left.
       ...classifyRules(gate, changed, input, base, head, records),
-      ...deferExcluded(classifyAll(steps, commands, changed, input, base, head, records), input),
+      ...deferExcluded(
+        classifyAll(steps, commands, changed, input, base, head, records),
+        input,
+        (id) => evaluated.items.some((item) => item.id === id && item.state === "passed"),
+      ),
     ];
     input.onTurnReused?.(
       actions.flatMap((action) =>
@@ -462,7 +467,13 @@ type Action =
   | { kind: "skip"; item: Runnable; disposition: CommandDisposition }
   | { kind: "deferred"; item: Runnable };
 
-function deferExcluded(actions: Action[], input: CloseoutRunInput): Action[] {
+/* Why: Setup only prepares the worktree for commands. A run without one needs no setup that already
+   passed at this commit, or that a later run does anyway. */
+function deferExcluded(
+  actions: Action[],
+  input: CloseoutRunInput,
+  passedSetup: (id: string) => boolean,
+): Action[] {
   const only = input.only;
   if (only === undefined) return actions;
   const kept = actions.map((action): Action =>
@@ -474,13 +485,12 @@ function deferExcluded(actions: Action[], input: CloseoutRunInput): Action[] {
     (action) =>
       action.item.kind === "command" && (action.kind === "run" || action.kind === "later"),
   );
-  return commandsRun ||
-    input.deferredDetail === undefined ||
-    !kept.some((action) => action.kind === "deferred")
-    ? kept
-    : kept.map((action) =>
-        action.kind === "run" ? { kind: "deferred", item: action.item } : action,
-      );
+  if (commandsRun || !kept.some((action) => action.kind === "deferred")) return kept;
+  return kept.map((action) =>
+    action.kind === "run" && (input.deferSetup || passedSetup(action.item.id))
+      ? { kind: "deferred", item: action.item }
+      : action,
+  );
 }
 
 function classifyRules(

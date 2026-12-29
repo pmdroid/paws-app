@@ -3,7 +3,14 @@ import { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 import { journalCaught } from "../journal";
 import { parseRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { decodeUtf8 } from "./policy/document";
-import { afterOrder, earlyCommands, markWaiting, openAfter } from "./policy/after";
+import {
+  afterOrder,
+  commandsBehind,
+  earlyCommands,
+  freeChecks,
+  markWaiting,
+  openAfter,
+} from "./policy/after";
 
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
@@ -175,6 +182,7 @@ export type RunRequest = {
   route?: CloseoutRoute;
   only?: readonly string[];
   deferredDetail?: string;
+  deferSetup?: boolean;
 };
 
 export type ReviewIntake = Reviewer;
@@ -597,6 +605,16 @@ export async function policySummary(
   };
 }
 
+type OrderedCheck = { id: string; kind: "command" | "verify"; after?: string[] };
+
+/* Why: Paws can start the first run before Closeout does, and only the same list reuses that run. */
+export function commandsLeftOut(
+  required: Awaited<ReturnType<typeof reviewRequirements>>,
+): readonly string[] {
+  if (!required.ok) return [];
+  return required.reviewFirst?.laterCommands ?? required.ordered?.behind ?? [];
+}
+
 export async function reviewRequirements(
   repo: string,
   reader: GitReader = gitReader,
@@ -613,9 +631,9 @@ export async function reviewRequirements(
         paths?: string[];
         minChangedLines?: number;
       }>;
-      reviewFirst?: { fast: string[]; later: string[] };
-      // Why: Commands and plugin checks with `after`. A passed review can free one of them.
-      ordered?: string[];
+      reviewFirst?: { fast: string[]; later: string[]; laterCommands: string[] };
+      // Why: Set when a check has `after`. The first run leaves out the commands in `behind`.
+      ordered?: { checks: OrderedCheck[]; behind: string[] };
     }
   | { ok: false; message: string; unread?: true }
 > {
@@ -626,24 +644,23 @@ export async function reviewRequirements(
     (item): item is ResolvedCommand => item.kind === "command",
   );
   const early = earlyCommands(loaded.policy.items);
+  const checks = loaded.policy.items.flatMap(({ id, kind, after }): OrderedCheck[] =>
+    kind === "command" || kind === "verify" ? [{ id, kind, ...(after ? { after } : {}) }] : [],
+  );
   return {
     ok: true,
     ...(loaded.policy.source !== "none" && loaded.policy.review_first !== undefined
       ? {
           reviewFirst: {
             fast: commands.filter((item) => early.has(item.id)).map((item) => item.id),
-            later: loaded.policy.items
-              .filter(
-                (item) =>
-                  (item.kind === "command" && !early.has(item.id)) || item.kind === "verify",
-              )
-              .map((item) => item.id),
+            later: checks.filter((item) => !early.has(item.id)).map((item) => item.id),
+            laterCommands: commands.filter((item) => !early.has(item.id)).map((item) => item.id),
           },
         }
       : {}),
-    ordered: loaded.policy.items
-      .filter((item) => item.after !== undefined && ["command", "verify"].includes(item.kind))
-      .map((item) => item.id),
+    ...(checks.some((item) => item.after !== undefined)
+      ? { ordered: { checks, behind: commandsBehind(loaded.policy.items) } }
+      : {}),
     items: loaded.policy.items
       .filter((item): item is ResolvedReview => item.kind === "review")
       .map(({ id, gate, independence, parallel, failOn, paths, minChangedLines }) => ({
@@ -1116,6 +1133,7 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
     ...(input.pullRequest !== undefined ? { pullRequest: input.pullRequest } : {}),
     ...(input.only !== undefined ? { only: input.only } : {}),
     ...(input.deferredDetail !== undefined ? { deferredDetail: input.deferredDetail } : {}),
+    ...(input.deferSetup ? { deferSetup: true } : {}),
     before: checks.before,
   });
   if (ran.blocked !== undefined) {
@@ -1304,6 +1322,14 @@ function afterView(input: AfterInput, document: DecisionDocument) {
     ),
     empty: document.base === document.head,
   };
+}
+
+export function checksToRunNow(
+  checks: readonly OrderedCheck[],
+  document: DecisionDocument,
+  bypassed: readonly BypassedChecks[],
+): string[] {
+  return freeChecks(checks, afterView({ bypassed }, document));
 }
 
 /* Invariant: Plugin checks and commands share one order: `after` first, then the order in the file.

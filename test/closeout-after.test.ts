@@ -1,18 +1,21 @@
 import { describe, expect, test } from "bun:test";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { runCloseoutGate } from "./run";
-import type { Reviewer } from "./reviewer";
-import type { CloseoutBypass } from "./bypass";
+import { runCloseoutGate } from "../src/closeout/run";
+import { loggedSessionCloseout } from "../src/closeout/session-report";
+import { incompleteReport } from "../src/loop/incomplete-report";
+import type { Reviewer } from "../src/closeout/reviewer";
+import type { CloseoutBypass } from "../src/closeout/bypass";
+import { checkoutPolicyFiles, createCloseoutSession } from "../src/closeout-spec";
 import type {
   CloseoutCommandPort,
   CloseoutProgressStep,
   Finding,
   VerifyStages,
-} from "../closeout-spec";
+} from "../src/closeout-spec";
 
 const exec = promisify(execFile);
 const TASK = "PAS-4707";
@@ -37,6 +40,8 @@ type Scenario = {
   bypass?: string[];
   verdicts?: Record<string, "pass" | "blocked">;
   top?: string;
+  remote?: boolean;
+  laterCi?: string[];
 };
 
 async function scenario(items: string[], options: Scenario = {}) {
@@ -47,8 +52,29 @@ async function scenario(items: string[], options: Scenario = {}) {
   const git = (...args: string[]) => exec("git", ["-C", dir, ...args]);
   const events: string[] = [];
   const steps = new Map<string, CloseoutProgressStep>();
+  let base = "";
+  const log = path.join(root, "commands.log");
+  // Why: Written like the runner does it, one session for each set of commands that Closeout asks for.
+  const remoteSession = async (carried: readonly string[]) => {
+    await writeFile(log, "");
+    const report = await createCloseoutSession(dir, {
+      policy: () => checkoutPolicyFiles(dir, base),
+      carried,
+    }).runRemaining();
+    events.push(...(await readFile(log, "utf8")).split("\n").filter(Boolean));
+    expect(incompleteReport(report, carried)).toBeUndefined();
+    return report;
+  };
+  const reports = new Map<string, Promise<string>>();
   const commandRunner: CloseoutCommandPort = {
     async runLogged(request) {
+      if (options.remote) {
+        const carried = request.deferred ?? [];
+        const key = carried.join();
+        const report = reports.get(key) ?? remoteSession(carried);
+        reports.set(key, report);
+        return loggedSessionCloseout(await report, request);
+      }
       events.push(`${request.itemId}`);
       await Promise.resolve();
       return {
@@ -99,15 +125,27 @@ async function scenario(items: string[], options: Scenario = {}) {
     await mkdir(path.join(dir, ".agents/skills/review"), { recursive: true });
     await writeFile(
       path.join(dir, ".agents/closeout.yaml"),
-      ['specVersion: "0.1"', ...(options.top ? [options.top] : []), "items:", ...items, ""].join(
-        "\n",
-      ),
+      [
+        'specVersion: "0.1"',
+        ...(options.top ? [options.top] : []),
+        "items:",
+        ...items.map((item) =>
+          options.remote
+            ? item.replace(
+                /exec: \["(.*?)"\]/,
+                (_, id) =>
+                  `exec: ["sh", "-c", "echo ${id} >> ${log}; exit ${options.failing?.includes(id) ? 1 : 0}"]`,
+              )
+            : item,
+        ),
+        "",
+      ].join("\n"),
     );
     await writeFile(path.join(dir, ".agents/skills/review/SKILL.md"), "# Review\n");
     await git("add", ".");
     await git("commit", "-m", "init");
     await git("push", "origin", "HEAD:main");
-    const base = (await git("rev-parse", "HEAD")).stdout.trim();
+    base = (await git("rev-parse", "HEAD")).stdout.trim();
     await mkdir(path.join(dir, "src"));
     await writeFile(path.join(dir, "src/a.ts"), "export const unused = 1;\n");
     await git("add", ".");
@@ -133,6 +171,17 @@ async function scenario(items: string[], options: Scenario = {}) {
           async finish() {},
         },
         bypasses,
+        ...(options.laterCi
+          ? {
+              fromCi: options.laterCi.map((id) => ({
+                id,
+                later: async () => {
+                  events.push(`waited for ${id} in CI`);
+                  return null;
+                },
+              })),
+            }
+          : {}),
       });
     let result = await gate();
     if (options.bypass) {
@@ -160,6 +209,88 @@ async function scenario(items: string[], options: Scenario = {}) {
 }
 
 describe("after", () => {
+  test("on a remote runner, commands behind a plugin check or a review run once those passed", async () => {
+    const items = [
+      command("test"),
+      plugin("flow", ", after: [test]"),
+      command("smoke", ", after: [flow]"),
+      command("report", ", after: [smoke]"),
+      review("review"),
+      command("publish", ", after: [review]"),
+    ];
+    const { result, events, rows } = await scenario(items, { remote: true });
+    expect(events).toEqual(["test", "flow", "smoke", "report", "review", "publish"]);
+    expect(rows.publish?.[0]).toBe("passed");
+    expect(result.outcome).toBe("accepted");
+    const held = await scenario(items, { remote: true, verdicts: { flow: "blocked" } });
+    expect(held.events).toEqual(["test", "flow", "review", "publish"]);
+    expect(held.rows.smoke).toEqual(["waiting", "waiting for flow"]);
+    expect(held.result.outcome).not.toBe("accepted");
+  }, 30_000);
+
+  test("on a remote runner, an approved bypass frees the checks behind the failed one", async () => {
+    const { result, events, rows } = await scenario(
+      [command("test"), command("smoke", ", after: [test]")],
+      { remote: true, failing: ["test"], bypass: ["test"] },
+    );
+    expect(events).toContain("smoke");
+    expect(rows.smoke?.[0]).toBe("passed");
+    expect(result.outcome).toBe("accepted");
+  }, 30_000);
+
+  test("on a remote runner, review_first keeps a check behind a plugin check for last", async () => {
+    const { result, events } = await scenario(
+      [
+        command("smoke", ", after: [flow]"),
+        command("lint", ", fast: true"),
+        command("slow"),
+        plugin("flow", ", after: [slow]"),
+        review("review"),
+      ],
+      { remote: true, top: "review_first: {}" },
+    );
+    expect(events.slice(0, 2).sort()).toEqual(["lint", "review"]);
+    expect(events.slice(2)).toEqual(["slow", "flow", "smoke"]);
+    expect(result.outcome).toBe("accepted");
+  }, 30_000);
+
+  test("a check that CI still runs is not awaited once another check failed", async () => {
+    const { events, rows } = await scenario(
+      [command("lint"), plugin("flow"), command("deploy", ", after: [flow]")],
+      { failing: ["lint"], laterCi: ["deploy"] },
+    );
+    expect(events).toEqual(["lint", "flow"]);
+    expect(rows.deploy?.[0]).toBe("missing");
+  }, 30_000);
+
+  test("setup runs once, though the checks behind a plugin check get their own run", async () => {
+    const { result, events } = await scenario(
+      [
+        command("test"),
+        plugin("flow", ", after: [test]"),
+        plugin("check", ", after: [flow]"),
+        review("review"),
+        plugin("last", ", after: [review]"),
+      ],
+      { top: 'setup: [{ id: install, gate: beforePR, exec: ["install"], timeoutSeconds: 30 }]' },
+    );
+    expect(events).toEqual(["install", "test", "flow", "check", "review", "last"]);
+    expect(result.outcome).toBe("accepted");
+  }, 30_000);
+
+  test("evidence waits for the check it names, and a waiting step doesn't count as failed", async () => {
+    const { rows, steps } = await scenario(
+      [
+        command("test"),
+        plugin("flow", ", after: [test]"),
+        "  - { id: video, kind: evidence, gate: beforePR, media: [video], producer: demo, after: [test] }",
+      ],
+      { failing: ["test"] },
+    );
+    expect(rows.video).toEqual(["waiting", "waiting for test"]);
+    expect(steps.get("flow")?.state).not.toBe("blocked");
+  }, 30_000);
+
   test("a plugin check waits for a failed command, and nothing of it runs", async () => {
     const { result, events, rows } = await scenario(
       [command("test"), plugin("black-box-verifier", ", after: [test]")],

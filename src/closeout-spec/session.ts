@@ -1482,9 +1482,11 @@ async function runId(
       if (failed) return `${id} not run: fix ${failed.step.id} first.\n${failed.result.text}`;
     }
     const later = laterChecks(prepared, item);
-    if (later.length > 0)
+    // Why: Closeout's own run gets a command only once the plugin checks and reviews before it passed.
+    if (later.length > 0 && !keepGoing)
       return `${id} not run: ${waitingMessage(later)}. Closeout runs it after this turn.`;
     for (const step of checksBefore(prepared, item)) {
+      if (step.kind !== "command") continue;
       if (isDeferred(prepared, memory, step) || memory.get(step.id)?.passed) continue;
       if (statusOf(memory.get(step.id), max) === "exhausted")
         return `${id} not run: fix ${step.id} first. Check ${step.id} is exhausted. Stop retrying and report the blocker.`;

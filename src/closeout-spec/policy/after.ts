@@ -79,6 +79,20 @@ export function waitingMessage(ids: readonly string[]): string {
   return `waiting for ${ids.join(", ")}`;
 }
 
+/* Why: Only Closeout runs plugin checks and reviews, and only Paws sees published evidence. The run that
+   holds the other commands can't answer for a command behind one of these, so it gets a run of its own. */
+export function commandsBehind(items: readonly Item[]): string[] {
+  const kinds = new Map(items.map((item) => [item.id, item.kind]));
+  const before = prerequisites(items);
+  return items
+    .filter(
+      (item) =>
+        item.kind === "command" &&
+        [...(before.get(item.id) ?? [])].some((id) => kinds.get(id) !== "command"),
+    )
+    .map((item) => item.id);
+}
+
 type AfterView = { rows: readonly DecisionItem[]; bypassed: ReadonlySet<string>; empty: boolean };
 
 export function openAfter(after: readonly string[] | undefined, view: AfterView): string[] {
@@ -92,10 +106,28 @@ export function openAfter(after: readonly string[] | undefined, view: AfterView)
   });
 }
 
-/* Invariant: Only a check without a result can wait. A real result stays, so a failure is never hidden. */
+/* Why: One run takes every command and plugin check whose turn has come, together with those that only
+   wait for them. A command can't share a run with the plugin check it waits for. */
+export function freeChecks(items: readonly Item[], view: AfterView): string[] {
+  const free = new Map<string, string>();
+  for (const item of afterOrder(items, (entry) => entry)) {
+    const row = view.rows.find((entry) => entry.id === item.id);
+    if (row === undefined || !["missing", "stale", "waiting"].includes(row.state)) continue;
+    if (row.stage?.visualReview === true) continue;
+    const ready = openAfter(item.after, view).every(
+      (id) => free.get(id) === "command" || (item.kind === "verify" && free.has(id)),
+    );
+    if (ready) free.set(item.id, item.kind);
+  }
+  return [...free.keys()];
+}
+
+/* Invariant: Only a check without a result can wait. A real result stays, so a failure is never hidden.
+   Evidence without enough files is judged as failed, though nobody could have been asked for it yet. */
 export function markWaiting(items: readonly Item[], view: AfterView): DecisionItem[] {
   return view.rows.map((row) => {
-    if (row.state !== "missing" && row.state !== "stale") return row;
+    const unpublished = row.state === "failed" && row.kind === "evidence";
+    if (row.state !== "missing" && row.state !== "stale" && !unpublished) return row;
     if (row.stage?.visualReview === true) return row;
     const open = openAfter(items.find((item) => item.id === row.id)?.after, view);
     return open.length === 0

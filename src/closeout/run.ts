@@ -37,6 +37,7 @@ import {
   setAsideUnreadableReviews,
   parseLocation,
   reviewRoundFindings,
+  checksToRunNow,
   reviewRequirements,
   decision as decide,
   rulecheckPasses,
@@ -239,6 +240,9 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
     policyAt(input).policyCommit,
   );
   const order = required.ok ? required.reviewFirst : undefined;
+  const ordered = required.ok ? required.ordered : undefined;
+  const behind = ordered?.behind ?? [];
+  const inTurn = (ids: readonly string[]) => ids.filter((id) => !behind.includes(id));
   const early = await startParallelReviews(
     input,
     required,
@@ -250,7 +254,10 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   const progress =
     early && input.progress ? withoutReviewPlan(input.progress, early.gaps) : input.progress;
   const reuseRejections = new Map<string, string>();
-  const runChecks = async (only?: readonly string[], deferredDetail?: string) =>
+  const runChecks = async (
+    only?: readonly string[],
+    options: { deferredDetail?: string; deferSetup?: boolean; replan?: CloseoutProgress } = {},
+  ) =>
     run({
       signal: input.signal,
       checkoutExclusions: input.checkoutExclusions,
@@ -268,7 +275,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       bypassed: bypassesAt(input),
       ...(await publishedOf(input)),
       ...(input.pawsHome !== undefined ? { pawsHome: input.pawsHome } : {}),
-      ...(progress !== undefined ? { progress } : {}),
+      ...(progress !== undefined ? { progress: options.replan ?? progress } : {}),
       ...(input.commandRunner ? { commandRunner: input.commandRunner } : {}),
       ...(input.fromCi ? { fromCi: input.fromCi } : {}),
       ...(input.fromTurn ? { fromTurn: input.fromTurn } : {}),
@@ -281,7 +288,8 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       ...(input.since ? { since: input.since } : {}),
       ...(await pullRequestOf(input)),
       ...(only ? { only } : {}),
-      ...(deferredDetail ? { deferredDetail } : {}),
+      ...(options.deferredDetail ? { deferredDetail: options.deferredDetail } : {}),
+      ...(options.deferSetup ? { deferSetup: true } : {}),
     });
   const runFailed = (error: unknown): Evaluation => {
     if (input.signal?.aborted || isTransient(error)) throw error;
@@ -291,7 +299,13 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   };
   let ran: DecisionDocument;
   try {
-    ran = await (order ? runChecks(order.fast, DEFERRED_DETAIL) : runChecks());
+    if (order)
+      ran = await runChecks(order.fast, { deferredDetail: DEFERRED_DETAIL, deferSetup: true });
+    else if (behind.length > 0)
+      ran = await runChecks(inTurn(ordered!.checks.map((item) => item.id)), {
+        deferredDetail: BEHIND_DETAIL,
+      });
+    else ran = await runChecks();
   } catch (error) {
     await early?.done.catch((caughtError1) => {
       journalCaught(caughtError1, "run.evaluateUnsealed", input.taskId);
@@ -322,7 +336,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       return stopped;
     }
     try {
-      ran = await runChecks(order.later);
+      ran = await runChecks(inTurn(order.later));
     } catch (error) {
       return runFailed(error);
     }
@@ -346,18 +360,11 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   const freed = new Set<string>();
   for (;;) {
     // Why: A check may wait for a review, so a passed review can free checks, and those more reviews.
-    const free = current.items.filter(
-      (item) =>
-        required.ok &&
-        required.ordered?.includes(item.id) &&
-        !freed.has(item.id) &&
-        (item.state === "missing" || item.state === "stale") &&
-        item.stage?.visualReview !== true,
-    );
-    if (judgedReviews && free.length > 0) {
-      for (const item of free) freed.add(item.id);
+    const free = judgedReviews && ordered ? checksLeft(input, ordered.checks, current, freed) : [];
+    if (free.length > 0) {
+      for (const id of free) freed.add(id);
       try {
-        ran = await runChecks(free.map((item) => item.id));
+        ran = await runChecks(free, progress ? { replan: withoutReviewPlan(progress) } : {});
       } catch (error) {
         return runFailed(error);
       }
@@ -769,6 +776,7 @@ async function repairFeedback(
 type ReviewMetrics = Map<string, { durationMs: number; tokens: number | null }>;
 
 const DEFERRED_DETAIL = "Runs after the reviews and fast checks pass";
+const BEHIND_DETAIL = "Runs after the checks it waits for";
 
 async function uncheckedDecision(
   input: EvaluateInput,
@@ -781,6 +789,33 @@ async function uncheckedDecision(
     return failure("invalid", exitOf(ran.decision), "decision gate is not beforePR", input.head);
   }
   return undefined;
+}
+
+/* Why: Every check gets one more run here, once what it names has passed. One without `after` had its turn. */
+function checksLeft(
+  input: EvaluateInput,
+  checks: Parameters<typeof checksToRunNow>[0],
+  current: DecisionDocument,
+  freed: ReadonlySet<string>,
+): string[] {
+  const bypassed = bypassesAt(input);
+  const failed = current.items.filter(
+    (item) =>
+      ["setup", "command"].includes(item.kind) &&
+      !["passed", "skipped", "waiting", "missing", "stale"].includes(item.state) &&
+      !bypassed.some((entry) => entry.checkIds.includes(item.id)),
+  );
+  if (failed.some((item) => item.kind === "setup")) return [];
+  // Why: Nothing waits for GitHub CI once the work goes back to the agent anyway.
+  const awaitsCi = (id: string) =>
+    input.fromCi?.some((entry) => entry.id === id && "later" in entry) === true;
+  const left = checks.filter(
+    (item) =>
+      item.after !== undefined &&
+      !freed.has(item.id) &&
+      !(failed.length > 0 && item.kind === "command" && awaitsCi(item.id)),
+  );
+  return checksToRunNow(left, current, bypassed);
 }
 
 function heldBack(item: CloseoutItem): boolean {
@@ -890,13 +925,13 @@ async function startParallelReviews(
 
 function withoutReviewPlan(
   progress: CloseoutProgress,
-  reviews: readonly CloseoutItem[],
+  reviews?: readonly CloseoutItem[],
 ): CloseoutProgress {
   return {
     previousFailedTests: progress.previousFailedTests,
     begin: (identity) => progress.begin(identity),
     async step(identity, step) {
-      if (step.kind === "review" && reviews.some((item) => item.id === step.id)) return;
+      if (step.kind === "review" && (reviews?.some((item) => item.id === step.id) ?? true)) return;
       await progress.step(identity, step);
     },
     output: (identity, stepId, stream, chunk, truncated) =>
@@ -1214,6 +1249,7 @@ function reviewStepState(state: string): CloseoutStepState {
     return state;
   }
   if (state === "missing" || state === "stale") return "pending";
+  if (state === "waiting") return "skipped";
   return "blocked";
 }
 
