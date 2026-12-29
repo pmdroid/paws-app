@@ -23,8 +23,9 @@ export async function linearNoticeSource() {
       };
     }
     if (query.includes("attachmentCreate")) {
-      const row = input as IssueAttachment;
-      await tracker.createIssueAttachment!({ ...row, evidence: true });
+      const sent = input as IssueAttachment;
+      const row = tracker.attachments.find(({ url }) => url === sent.url) ?? sent;
+      if (row === sent) await tracker.createIssueAttachment!({ ...row, evidence: true });
       if (failures.create) throw new Error("The response was lost");
       return {
         attachmentCreate: { success: true, attachment: { ...row, issue: { id: row.issueId } } },

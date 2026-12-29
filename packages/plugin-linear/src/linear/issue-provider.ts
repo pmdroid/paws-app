@@ -414,13 +414,10 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
         } catch {
           options.log?.("Linear could not post the account link in the session.");
         }
-        try {
-          await rememberNotice(externalId, stableUuid(key));
-        } catch {
-          options.log?.("Paws could not save the account link notice for removal.");
-        }
+        await rememberNotice(externalId, stableUuid(key));
       }
-      await attach(externalId, key, link.title, link.url);
+      const id = await attach(externalId, key, link.title, link.url);
+      if (linkAccount) await rememberNotice(externalId, id);
     },
 
     async linkPullRequest(externalId, pull) {
@@ -463,14 +460,19 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
   };
 
   async function rememberNotice(externalId: string, id: string) {
-    const saved = linkNoticeIds(await options.state?.get(linkAccountKey(externalId)));
-    if (!saved.includes(id)) await options.state?.set(linkAccountKey(externalId), [...saved, id]);
+    const key = linkAccountKey(externalId);
+    try {
+      const saved = linkNoticeIds(await options.state?.get(key));
+      if (!saved.includes(id)) await options.state?.set(key, [...saved, id]);
+    } catch {
+      options.log?.("Paws could not save the account link notice for removal.");
+    }
   }
 
   async function attach(externalId: string, key: string, title: string, url: string) {
     if (!options.tracker.createIssueAttachment)
       throw new Error("This Linear connection can't add links to issues");
-    await options.tracker.createIssueAttachment({
+    return options.tracker.createIssueAttachment({
       id: stableUuid(key),
       issueId: externalId,
       title,

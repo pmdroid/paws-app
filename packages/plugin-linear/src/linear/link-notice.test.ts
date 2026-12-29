@@ -43,17 +43,29 @@ test("without a session only the attachment is added, and the link to started wo
   expect(await context.state.get(KEY)).toBeNull();
 });
 
-test("the attachment is added when the activity and the saved id both fail", async () => {
-  const { tracker, failures, context, errors, refuse } = await fixture();
+test("a failed activity and one failed save still leave a notice the next start removes", async () => {
+  const { tracker, failures, context, errors, refuse, prepare } = await fixture();
   failures.activity = true;
   const { set } = context.state;
   context.state.set = async (key, value) => {
+    if (key === KEY) context.state.set = set;
     if (key === KEY) throw new Error("The database is down");
     return set(key, value);
   };
   await refuse("session:session-1:created");
   expect(errors()).toEqual([]);
   expect(tracker.attachments).toHaveLength(1);
+  expect(await prepare()).toBe(true);
+  expect(tracker.attachments).toEqual([]);
+});
+
+test("a notice that already has another id in Linear is removed under that id", async () => {
+  const { tracker, provider, prepare } = await fixture();
+  await tracker.createIssueAttachment!({ ...LINK, id: "held", issueId: "issue-1", evidence: true });
+  await provider.postSessionLink("issue-1", LINK);
+  expect(tracker.attachments.map(({ id }) => id)).toEqual(["held"]);
+  expect(await prepare()).toBe(true);
+  expect(tracker.attachments).toEqual([]);
 });
 
 test("an older delegation is answered in its own session, an assignment in none", async () => {
