@@ -1,5 +1,11 @@
 import type { AccountRedaction } from "./account-redaction";
-import type { GitCommitIdentity, GitCommitPolicy, HookEvent, WorkspaceHook } from "../core";
+import type {
+  AcceptanceSnapshot,
+  GitCommitIdentity,
+  GitCommitPolicy,
+  HookEvent,
+  WorkspaceHook,
+} from "../core";
 import type { InferenceRoute, RunnerCommand, RunnerResult } from "../runner-protocol";
 import type { AgentInputFile } from "./input-files";
 import type {
@@ -217,7 +223,12 @@ export interface RunAgentOptions {
   mainSha?: string;
   commitIdentityAtPublish?: boolean;
   resume?: { sessionId: string; replayPrompt: string };
-  reviewCommand?: { base: string; brief?: string; earlier?: readonly EarlierFinding[] };
+  reviewCommand?: {
+    base: string;
+    acceptance?: AcceptanceSnapshot;
+    brief?: string;
+    earlier?: readonly EarlierFinding[];
+  };
 }
 
 export interface RunAgentResult {

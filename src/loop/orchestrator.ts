@@ -570,6 +570,8 @@ import {
   workspaceKeyWaitLine,
   workspaceMemberSteps,
   lockWorkRelationsSteps,
+  acceptanceSnapshotSteps,
+  freezeAcceptance,
   workStartSteps,
   landedItemBlockersSteps,
   afterCommit,
@@ -12130,6 +12132,9 @@ export class Orchestrator {
       agentRunner: this.remoteAgentForItem(item.id),
       ...(this.options.home ? { home: this.options.home } : {}),
       launch: this.launchAgent.bind(this),
+      acceptance:
+        (await this.store.run((q) => acceptanceSnapshotSteps(q, item.id))) ??
+        freezeAcceptance(null),
       brief: await this.workContext(item),
       ...(decisions.length > 0 ? { decisions } : {}),
     };

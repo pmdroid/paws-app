@@ -81,6 +81,7 @@ describe("closeout gate", () => {
             id: "adversarial-review",
             gate: "beforePR",
             independence: { differentSession: true, differentModel: true },
+            issueMatch: "inform",
             parallel: false,
             failOn: "P1",
           },

@@ -1072,6 +1072,7 @@ async function addReviewEvidence(
                 worktree: request.worktree,
                 taskId: input.taskId,
                 itemId: request.item.id,
+                issueMatch: request.item.issueMatch,
                 base: request.base,
                 head: request.head,
                 candidate: {
@@ -1094,6 +1095,9 @@ async function addReviewEvidence(
                 ...(result.requestedThrough ? { requestedThrough: result.requestedThrough } : {}),
               },
               findings: result.findings,
+              ...(request.item.issueMatch !== "off" && result.issueMatch
+                ? { issueMatch: result.issueMatch }
+                : {}),
               artifacts: [],
             };
           },

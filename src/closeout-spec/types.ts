@@ -75,6 +75,22 @@ export type TestSelect = {
   package_roots?: string[];
 };
 
+export type IssueMatchMode = "inform" | "off";
+
+export type PointAnswer = {
+  id: string;
+  verdict: "met" | "missing" | "unclear" | "settled";
+  reason: string;
+  proof?: string;
+};
+
+export type IssueMatch = {
+  hash: string;
+  points: PointAnswer[];
+  notAskedFor: { location: string; what: string }[];
+  notChecked: number;
+};
+
 export type PolicyReview = {
   id: string;
   kind: "review";
@@ -82,6 +98,7 @@ export type PolicyReview = {
   skill: string;
   independence: Independence;
   failOn: Severity;
+  issueMatch?: IssueMatchMode;
   scope?: ReviewScope;
   parallel?: boolean;
   minChangedLines?: number;
@@ -244,6 +261,7 @@ export type ResolvedReview = ProfileMarks & {
   skill: string;
   independence: Independence;
   failOn: Severity;
+  issueMatch?: IssueMatchMode;
   scope?: ReviewScope;
   parallel?: boolean;
   minChangedLines?: number;
@@ -487,6 +505,7 @@ export type ReviewRecord = {
   evaluator: ProducerIdentity;
   producer: ReviewProducer;
   findings: Finding[];
+  issueMatch?: IssueMatch;
   artifacts: Artifact[];
   carried?: { head: string };
 };
@@ -611,6 +630,7 @@ export type EarlierFinding = {
 export type ReviewResult = {
   producer: ReviewProducer;
   findings: Finding[];
+  issueMatch?: IssueMatch;
   artifacts: Artifact[];
 };
 

@@ -645,6 +645,7 @@ export async function reviewRequirements(
         independence: Independence;
         parallel: boolean;
         failOn: Severity;
+        issueMatch?: ResolvedReview["issueMatch"];
         paths?: string[];
         minChangedLines?: number;
         // Why: Set for an optional review. Only these profiles add it.
@@ -682,16 +683,29 @@ export async function reviewRequirements(
       : {}),
     items: loaded.policy.items
       .filter((item): item is ResolvedReview => item.kind === "review")
-      .map(({ id, gate, independence, parallel, failOn, paths, minChangedLines, optional }) => ({
-        id,
-        gate,
-        independence,
-        parallel: parallel === true,
-        failOn,
-        ...(paths !== undefined ? { paths } : {}),
-        ...(minChangedLines !== undefined ? { minChangedLines } : {}),
-        ...(optional === true ? { profiles: profilesAdding(loaded.policy, id) } : {}),
-      })),
+      .map(
+        ({
+          id,
+          gate,
+          independence,
+          parallel,
+          failOn,
+          issueMatch,
+          paths,
+          minChangedLines,
+          optional,
+        }) => ({
+          id,
+          gate,
+          independence,
+          parallel: parallel === true,
+          failOn,
+          issueMatch,
+          ...(paths !== undefined ? { paths } : {}),
+          ...(minChangedLines !== undefined ? { minChangedLines } : {}),
+          ...(optional === true ? { profiles: profilesAdding(loaded.policy, id) } : {}),
+        }),
+      ),
   };
 }
 
@@ -1916,6 +1930,7 @@ function toReviewRecord(
     evaluator: { name: PAWS_CLOSEOUT_NAME, version: PAWS_CLOSEOUT_VERSION },
     producer: reviewed.producer,
     findings: reviewed.findings,
+    ...(reviewed.issueMatch ? { issueMatch: reviewed.issueMatch } : {}),
     artifacts: reviewed.artifacts,
   };
 }

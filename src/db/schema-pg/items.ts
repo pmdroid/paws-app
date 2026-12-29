@@ -14,7 +14,7 @@ import { jsonb } from "./types";
 import { sql } from "drizzle-orm";
 import { question } from "./asks";
 import { workspace, workspaceUser } from "./workspace";
-import type { AcceptanceSnapshot } from "../acceptance";
+import type { AcceptanceSnapshot } from "../../core";
 import { DELIVERIES, ulid } from "../../core";
 
 export const run = pgTable(

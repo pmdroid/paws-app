@@ -298,6 +298,11 @@ function reviewContext(
     }));
   return {
     base: review.base,
+    ...(review.acceptance
+      ? {
+          acceptance: { hash: review.acceptance.hash, scenarios: [...review.acceptance.scenarios] },
+        }
+      : {}),
     ...(brief ? { brief } : {}),
     ...(earlier.length > 0 ? { earlier } : {}),
   };
