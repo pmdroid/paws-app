@@ -24,13 +24,12 @@ import {
   type Steps,
   type WorkItemRecord,
   type WorkStartRecord,
-  type WorkTemplateFields,
   type WorkTemplateRecord,
   type WorkspaceSession,
 } from "../db";
 import { setWorkRelationsSteps, type WorkRelationsRefusal } from "../intake";
 import { journalCaught } from "../journal";
-import { createBodyReader, jsonResponse, readBoundedJson } from "../webhook-body";
+import { createBodyReader } from "../webhook-body";
 import { canAct, validWorkspaceCsrf, type WorkspacePrincipal } from "../workspace";
 import {
   missingRepositorySteps,
@@ -57,7 +56,6 @@ export const WORK_TEMPLATES_PATH = "/api/work/templates";
 
 const WORK_TEMPLATE_ROUTE = /^\/api\/work\/templates\/([a-z0-9_-]+)$/i;
 const TEMPLATE_NOT_FOUND = "Paws has no such template in this workspace.";
-const MAX_NAME = 200;
 export const WORK_SCHEDULES_PATH = "/api/work/schedules";
 
 export function isWorkSchedulesPath(path: string): boolean {
@@ -178,10 +176,6 @@ function proposalKey(clientToken: string): string {
 
 function csrfAllowed(request: Request, options: WorkRequestOptions): boolean {
   return options.session === undefined || validWorkspaceCsrf(request, options.session);
-}
-
-function deniedWrite(error = "A valid CSRF token is required."): Response {
-  return jsonResponse({ error }, 403);
 }
 
 async function proposalView(store: Db, item: WorkItemRecord, start: WorkStartRecord) {
@@ -379,33 +373,6 @@ function templateView(row: WorkTemplateRecord, connected: ReadonlySet<string>) {
   };
 }
 
-function templateFields(raw: unknown): WorkTemplateFields | string {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
-    return "Send the template as JSON.";
-  const value = raw as Record<string, unknown>;
-  const text = (key: string) =>
-    typeof value[key] === "string" ? (value[key] as string).trim() : null;
-  const name = text("name");
-  if (!name || name.length > MAX_NAME) return `Add a template name under ${MAX_NAME} characters.`;
-  const title = text("title");
-  if (!title || title.length > MAX_NAME) return `Add a title under ${MAX_NAME} characters.`;
-  const brief = text("brief");
-  if (!brief || brief.length > MAX_TEXT)
-    return `Describe the work under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
-  const rawCriteria = value["acceptanceCriteria"] ?? value["criteria"] ?? null;
-  if (rawCriteria !== null && typeof rawCriteria !== "string")
-    return "The acceptance criteria must be text.";
-  const acceptanceCriteria =
-    typeof rawCriteria === "string" && rawCriteria.trim() ? rawCriteria.trim() : null;
-  if ((acceptanceCriteria ?? "").length > MAX_TEXT)
-    return `Keep the acceptance criteria under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
-  const rawRepository = value["repository"] ?? null;
-  if (rawRepository !== null && typeof rawRepository !== "string")
-    return "The repository must be text.";
-  const repository = typeof rawRepository === "string" ? rawRepository.trim() || null : null;
-  return { name, title, brief, acceptanceCriteria, repository };
-}
-
 async function handleTemplatesRequest(
   request: Request,
   options: WorkRequestOptions,
@@ -414,26 +381,38 @@ async function handleTemplatesRequest(
   const collection = path === WORK_TEMPLATES_PATH;
   const match = collection ? null : WORK_TEMPLATE_ROUTE.exec(path);
   const { store, principal } = options;
-  if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
-  if (!collection && match === null) return jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
-  const templateId = match ? decodeURIComponent(match[1]!) : null;
   const method = request.method;
+  const contract = collection
+    ? method === "GET"
+      ? routes.templates
+      : routes.createTemplate
+    : method === "DELETE"
+      ? routes.removeTemplate
+      : routes.updateTemplate;
+  if (principal === undefined) return send(contract, 401, { error: "Sign in to Paws." });
+  if (!collection && match === null) return send(contract, 404, { error: TEMPLATE_NOT_FOUND });
+  const templateId = match ? decodeURIComponent(match[1]!) : null;
   const methods = collection ? "GET, POST" : "PUT, DELETE";
   if (collection ? method !== "GET" && method !== "POST" : method !== "PUT" && method !== "DELETE")
     return new Response(null, { status: 405, headers: { allow: methods } });
-  if (method !== "GET" && !csrfAllowed(request, options)) return deniedWrite();
+  if (method !== "GET" && !csrfAllowed(request, options))
+    return send(contract, 403, { error: "A valid CSRF token is required." });
   const actor = { workspaceId: principal.workspaceId, userId: principal.userId };
-  const body =
-    method === "POST" || method === "PUT"
-      ? await readBoundedJson(request, MAX_BODY).catch(() => null)
-      : null;
+  const fields =
+    "request" in contract
+      ? await readBody(contract, request, MAX_BODY).catch((error) =>
+          error instanceof ContractBodyError && error.issues[0]
+            ? error.issues[0].message
+            : "Send the template as JSON.",
+        )
+      : "Send the template as JSON.";
   return store.transaction(function* (q) {
     yield* lockWorkTemplateMemberSteps(q, actor.workspaceId, actor.userId);
     const allowed = yield* startAllowedSteps(q, principal);
     if (allowed !== null)
       return templateId !== null
-        ? jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404)
-        : deniedWrite(allowed);
+        ? send(contract, 404, { error: TEMPLATE_NOT_FOUND })
+        : send(contract, 403, { error: allowed });
     if (method === "GET") {
       const connected = new Set(
         [
@@ -442,29 +421,27 @@ async function handleTemplatesRequest(
         ].map((name) => name.toLowerCase()),
       );
       const rows = yield* workTemplatesForUserSteps(q, actor.workspaceId, actor.userId);
-      return jsonResponse({ templates: rows.map((row) => templateView(row, connected)) });
+      return send(contract, 200, { templates: rows.map((row) => templateView(row, connected)) });
     }
     if (method === "DELETE") {
       const removed = yield* deleteWorkTemplateSteps(q, { ...actor, id: templateId! });
       return removed
-        ? jsonResponse({ ok: true })
-        : jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
+        ? send(contract, 200, { ok: true })
+        : send(contract, 404, { error: TEMPLATE_NOT_FOUND });
     }
     if (
       templateId !== null &&
       !(yield* workTemplateExistsSteps(q, actor.workspaceId, actor.userId, templateId))
     )
-      return jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
-    const fields = templateFields(body);
-    if (typeof fields === "string") return jsonResponse({ error: fields }, 400);
+      return send(contract, 404, { error: TEMPLATE_NOT_FOUND });
+    if (typeof fields === "string") return send(contract, 400, { error: fields });
     let repository = fields.repository;
     if (repository !== null) {
       const binding = yield* connectedRepositorySteps(q, actor.workspaceId, repository);
       if (binding === null)
-        return jsonResponse(
-          { error: `${repository} is not a repository this workspace has connected.` },
-          400,
-        );
+        return send(contract, 400, {
+          error: `${repository} is not a repository this workspace has connected.`,
+        });
       repository = repositoryIdOf(binding);
     }
     const now = options.now?.() ?? Date.now();
@@ -473,9 +450,9 @@ async function handleTemplatesRequest(
       templateId === null
         ? yield* insertWorkTemplateSteps(q, { ...input, id: ulid(now) })
         : yield* updateWorkTemplateSteps(q, { ...input, id: templateId });
-    if (row === null) return jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
+    if (row === null) return send(contract, 404, { error: TEMPLATE_NOT_FOUND });
     const names = new Set(row.repository ? [row.repository.toLowerCase()] : []);
-    return jsonResponse(templateView(row, names), templateId === null ? 201 : 200);
+    return send(contract, templateId === null ? 201 : 200, templateView(row, names));
   });
 }
 
@@ -484,64 +461,62 @@ async function handleSchedulesRequest(
   options: WorkRequestOptions,
 ): Promise<Response | null> {
   const { store, principal } = options;
-  if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
   const path = new URL(request.url).pathname;
   const method = request.method;
   const collection = path === WORK_SCHEDULES_PATH;
+  const contract = !collection
+    ? routes.updateSchedule
+    : method === "GET"
+      ? routes.schedules
+      : routes.createSchedule;
+  if (principal === undefined) return send(contract, 401, { error: "Sign in to Paws." });
   if (collection ? method !== "GET" && method !== "POST" : method !== "PATCH")
     return new Response(null, {
       status: 405,
       headers: { allow: collection ? "GET, POST" : "PATCH" },
     });
   const allowed = await store.run((q) => startAllowedSteps(q, principal));
-  if (allowed !== null) return deniedWrite(allowed);
+  if (allowed !== null) return send(contract, 403, { error: allowed });
   if (method === "GET")
-    return jsonResponse({
+    return send(contract, 200, {
       schedules: (await listWorkSchedules(store, principal.workspaceId, principal.userId)).map(
         scheduleView,
       ),
     });
-  if (!csrfAllowed(request, options)) return deniedWrite();
-  const body = await readBoundedJson(request, MAX_BODY).catch(() => null);
-  if (typeof body !== "object" || body === null || Array.isArray(body))
-    return jsonResponse({ error: "Send the schedule as JSON." }, 400);
-  const record = body as Record<string, unknown>;
+  if (!csrfAllowed(request, options))
+    return send(contract, 403, { error: "A valid CSRF token is required." });
   const actor = { workspaceId: principal.workspaceId, userId: principal.userId };
   const now = options.now?.();
   const timing = now === undefined ? {} : { now };
   if (collection) {
-    const { itemId, version, frequency, localTime, timeZone } = record;
-    if (
-      ![itemId, frequency, localTime, timeZone].every((value) => typeof value === "string") ||
-      typeof version !== "number"
-    )
-      return jsonResponse(
-        { error: "Send itemId, version, frequency, localTime and timeZone." },
-        400,
-      );
+    const input = await readBody(routes.createSchedule, request, MAX_BODY).catch((error) =>
+      error instanceof ContractBodyError && error.issues[0]?.path.length
+        ? "Send itemId, version, frequency, localTime and timeZone."
+        : "Send the schedule as JSON.",
+    );
+    if (typeof input === "string") return send(contract, 400, { error: input });
     const result = await createWorkSchedule(store, {
       actor,
-      itemId: itemId as string,
-      version,
-      frequency: frequency as string,
-      localTime: localTime as string,
-      timeZone: timeZone as string,
+      ...input,
       sessionIds: options.sessionIds ?? [],
       ...timing,
     });
     return result.ok
-      ? jsonResponse(scheduleView(result.schedule), 201)
-      : jsonResponse({ error: result.refusal.message }, refusalStatus(result.refusal));
+      ? send(contract, 201, scheduleView(result.schedule))
+      : send(contract, refusalStatus(result.refusal), { error: result.refusal.message });
   }
+  const body = await readBody(routes.updateSchedule, request, MAX_BODY).catch((error) =>
+    error instanceof ContractBodyError && error.issues[0]?.path.length ? "invalid" : null,
+  );
+  if (body === null) return send(contract, 400, { error: "Send the schedule as JSON." });
   const id = path.slice(WORK_SCHEDULES_PATH.length + 1);
-  if (!id || id.includes("/")) return jsonResponse({ error: "Paws has no such schedule." }, 404);
-  const action = record["action"];
-  if (action !== "pause" && action !== "resume" && action !== "end")
-    return jsonResponse({ error: "Choose pause, resume or end." }, 400);
-  const result = await updateWorkSchedule(store, { actor, id, action, ...timing });
+  if (!id || id.includes("/")) return send(contract, 404, { error: "Paws has no such schedule." });
+  if (typeof body === "string")
+    return send(contract, 400, { error: "Choose pause, resume or end." });
+  const result = await updateWorkSchedule(store, { actor, id, action: body.action, ...timing });
   return result.ok
-    ? jsonResponse(scheduleView(result.schedule))
-    : jsonResponse({ error: result.refusal.message }, refusalStatus(result.refusal));
+    ? send(contract, 200, scheduleView(result.schedule))
+    : send(contract, refusalStatus(result.refusal), { error: result.refusal.message });
 }
 
 async function startWithFiles(

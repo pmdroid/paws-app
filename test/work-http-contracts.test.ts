@@ -56,3 +56,56 @@ test("relationship changes retain readiness, blockers and refusal reasons", asyn
   const refusal = { error: "These blockers would make a cycle.", reason: "dependency_cycle" };
   expect(await send(routes.relations, 409, refusal).json()).toEqual(refusal);
 });
+
+const detail = {
+  title: "Review",
+  brief: "Review changes",
+  acceptanceCriteria: "Approved",
+  repository: "acme/docs",
+};
+const template = { ...detail, id: "template", name: "Weekly review" };
+const schedule = {
+  ...detail,
+  id: "schedule",
+  workspaceId: "workspace",
+  userId: "ada",
+  sourceItemId: "item",
+  itemId: "item",
+  frequency: "weekly",
+  localTime: "09:00",
+  timeZone: "UTC",
+  weekday: 1,
+  state: "paused",
+  nextOccurrence: 5,
+  failureReason: "Missing repository",
+};
+
+for (const [contract, status, body] of [
+  [routes.templates, 200, { templates: [template] }],
+  [routes.createTemplate, 201, template],
+  [routes.updateTemplate, 200, template],
+  [routes.removeTemplate, 200, { ok: true }],
+  [routes.schedules, 200, { schedules: [schedule] }],
+  [routes.createSchedule, 201, schedule],
+  [routes.updateSchedule, 200, schedule],
+  [routes.archive, 200, { itemId: "item", archived: true, version: 3 }],
+  [routes.archive, 409, { error: "Changed", stale: true }],
+] as const)
+  test(`${contract.method} ${contract.path} preserves the ${status} body`, async () => {
+    expect(await send(contract, status, body).json()).toEqual(body);
+  });
+
+test("templates keep the criteria alias and prefer explicit acceptance criteria", () => {
+  const input = { name: " Review ", title: " Topic ", brief: " Work ", criteria: " Done " };
+  expect(routes.createTemplate.request.parse(input)).toEqual({
+    name: "Review",
+    title: "Topic",
+    brief: "Work",
+    acceptanceCriteria: "Done",
+    repository: null,
+  });
+  expect(routes.updateTemplate.request.parse({ ...template, criteria: 10 })).toEqual({
+    ...detail,
+    name: template.name,
+  });
+});

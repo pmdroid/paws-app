@@ -19,11 +19,13 @@ import {
   type WorkStartRecord,
   type WorkspaceSession,
 } from "../db";
-import { readBoundedJson } from "../webhook-body";
+import { readBody, send } from "../http-contract";
+import { workContracts } from "./http-contracts";
 import { validWorkspaceCsrf } from "../workspace";
 import type { StartActor } from "./start";
 
-export const WORK_ARCHIVE_PATH = "/api/work/archive";
+const contract = workContracts.archive;
+export const WORK_ARCHIVE_PATH = contract.path;
 
 type ArchiveRefusal = { status: 400 | 403 | 404 | 409; message: string; stale?: true };
 type ArchiveWorkInput = {
@@ -123,7 +125,7 @@ export function createWorkArchiveRoute(options: { db: Db; now?: () => number }) 
   ): Promise<Response | null> {
     const path = new URL(request.url).pathname;
     if (path !== WORK_ARCHIVE_PATH) return null;
-    if (access === undefined) return Response.json({ error: "Sign in to Paws." }, { status: 401 });
+    if (access === undefined) return send(contract, 401, { error: "Sign in to Paws." });
     if (request.method !== "PUT")
       return new Response(null, { status: 405, headers: { allow: "PUT" } });
     const { principal } = access;
@@ -139,24 +141,11 @@ export function createWorkArchiveRoute(options: { db: Db; now?: () => number }) 
           now: now(),
         }),
       );
-      return Response.json({ error: "A valid CSRF token is required." }, { status: 403 });
+      return send(contract, 403, { error: "A valid CSRF token is required." });
     }
-    const body = (await readBoundedJson(request, MAX_BODY).catch(() => null)) as Record<
-      string,
-      unknown
-    > | null;
-    const itemId = body?.["itemId"];
-    const version = body?.["version"];
-    const archived = body?.["archived"];
-    if (
-      typeof itemId !== "string" ||
-      itemId.trim() === "" ||
-      typeof version !== "number" ||
-      !Number.isInteger(version) ||
-      version < 0 ||
-      typeof archived !== "boolean"
-    )
-      return Response.json({ error: INVALID }, { status: 400 });
+    const body = await readBody(contract, request, MAX_BODY).catch(() => null);
+    if (!body) return send(contract, 400, { error: INVALID });
+    const { itemId, version, archived } = body;
     const result = await archiveWork(options.db, {
       actor: { workspaceId: principal.workspaceId, userId: principal.userId },
       itemId,
@@ -166,11 +155,11 @@ export function createWorkArchiveRoute(options: { db: Db; now?: () => number }) 
       now: now(),
     });
     if (!result.ok)
-      return Response.json(
-        { error: result.refusal.message, ...(result.refusal.stale ? { stale: true } : {}) },
-        { status: result.refusal.status },
-      );
-    return Response.json({
+      return send(contract, result.refusal.status, {
+        error: result.refusal.message,
+        ...(result.refusal.stale ? { stale: true } : {}),
+      });
+    return send(contract, 200, {
       itemId: result.item.id,
       archived: result.item.archivedAt !== null,
       version: result.item.version,
