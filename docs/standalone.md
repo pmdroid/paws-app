@@ -36,6 +36,8 @@ These downloads, and Bun's own installer, are the only steps that use GitHub. Ev
 
 The dashboard listens on `127.0.0.1` unless `PAWS_HOST` names another address for your tailnet. The computer and its issue VMs reach Paws through another address, which needs HTTPS. Use the computer's own network address, `192.168.1.20` here. An issue VM can't read the computer's `/etc/hosts` and asks public DNS for names, so an address works where a name of your own like `paws.home.arpa` wouldn't. Don't use `127.0.0.1` or `127.0.1.1`: an issue VM can't reach those. Give the computer a fixed address, or make a new certificate when the address changes.
 
+To skip the certificate, use plain HTTP for that address instead: in [Start Paws](#start-paws), set `PAWS_RUNNER_ENROLLMENT_URL=http://192.168.1.20:8789` and leave out the three lines that name `paws-tls`. The runners' tokens and the agents' sign-ins then cross your network unencrypted ([Plain HTTP](runner-enrollment.md#plain-http)).
+
 Make a private CA and a certificate for that address:
 
 ```sh

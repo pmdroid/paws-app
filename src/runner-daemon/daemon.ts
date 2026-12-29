@@ -88,7 +88,7 @@ import {
 import { forgetState, identifier, readState, writeState, type RunnerState } from "./state";
 import { downloadRunnerInputs } from "./inputs";
 import {
-  httpsOrigin,
+  runnerOrigin,
   isIdentityRejected,
   requestBytes,
   requestJson,
@@ -168,7 +168,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     options.conversationConcurrency === undefined
       ? undefined
       : z.number().int().min(0).max(16).parse(options.conversationConcurrency);
-  const controlPlaneUrl = httpsOrigin(options.controlPlaneUrl);
+  const controlPlaneUrl = runnerOrigin(options.controlPlaneUrl, options.serverCa);
   const now = options.now ?? Date.now;
   let state = readState(options.root);
   let closed = false;

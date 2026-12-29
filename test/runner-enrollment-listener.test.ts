@@ -216,11 +216,60 @@ test("an enrollment over plain HTTP gets no answer and leaves the token unused",
   });
   expect(answer).not.toContain("HTTP/1.1 2");
   expect(() => daemon("plain-origin", { ...config, controlPlaneUrl: "http://localhost" })).toThrow(
-    "HTTPS origin",
+    "serverCa needs an https controlPlaneUrl",
+  );
+  expect(() => daemon("ftp-origin", { ...config, controlPlaneUrl: "ftp://localhost" })).toThrow(
+    "HTTP or HTTPS origin",
   );
   const runner = daemon("plain", config);
   expect((await runner.enroll("plain", token)).phase).toBe("paired");
   runner.close();
+});
+
+test("a plain http address lets a runner join and work without TLS", async () => {
+  const reserved = await open({
+    enrollment: {
+      url: "http://localhost:1",
+      listener: { hostname: "127.0.0.1", port: 0, tls: null },
+    },
+  });
+  const port = reserved.enrollmentPort!;
+  await reserved.stop();
+  const plain = await open({
+    enrollment: {
+      url: `http://localhost:${port}`,
+      listener: { hostname: "127.0.0.1", port, tls: null },
+    },
+  });
+  try {
+    const { token, config } = await offer(plain, "Plain HTTP");
+    expect(config).toEqual({ controlPlaneUrl: `http://localhost:${port}` });
+    const runner = daemon("plain-http", config);
+    try {
+      expect((await runner.enroll("plain-http", token)).phase).toBe("paired");
+      await runner.heartbeat();
+      expect(runner.status().phase).toBe("paired");
+    } finally {
+      runner.close();
+    }
+    const dashboard = new URL(DASHBOARD).hostname;
+    expect(JSON.stringify(config)).not.toContain(dashboard);
+    const origin = `http://127.0.0.1:${port}`;
+    for (const path of ["/", "/api/runners"])
+      expect((await fetch(`${origin}${path}`)).status).toBe(404);
+    expect((await fetch(`${origin}/v1/commands`)).status).toBe(403);
+    const refused = await plain.http.api(new Request(`http://localhost:${port}/v1/commands`));
+    expect(refused.status).toBe(400);
+    const enrollment = new Request(`http://localhost:${port}/api/runner-enrollments`, {
+      method: "POST",
+      body: "{}",
+    });
+    expect(await (await plain.http.hostEnrollment(enrollment)).json()).toEqual({
+      error: "HTTPS is required.",
+    });
+  } finally {
+    await plain.stop();
+  }
 });
 
 test("a reload serves the new certificate", async () => {

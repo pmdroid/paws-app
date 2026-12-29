@@ -14,6 +14,8 @@ Agents run as the same user as their runner, so an agent can read the VM's token
 
 When enabling Docker for agent work, use the rootless daemon the runner package provides. A container can read and write what `paws-runner` can, including the runner's token and the sign-ins. Never add `paws-runner` to the `docker` group, because every agent could then act as root on that machine.
 
+A [plain HTTP runner address](runner-enrollment.md#plain-http) sends the runners' tokens, the agents' sign-ins and API keys, and each run's code and transcripts over the network unencrypted. Use it only on a network you trust, or under a VPN that encrypts the traffic.
+
 Review runner access when a member leaves or a host is retired. Use the Runners page to manage enrolled hosts, and Settings › Agent accounts to manage agent sign-ins ([Sign in to agent accounts](runner-enrollment.md#sign-in-to-agent-accounts)).
 
 When the workspace pays with its own API keys, every agent turn can read the key it runs with. Use keys made only for Paws, set a spending limit at the provider, and replace a key there if it may have leaked.

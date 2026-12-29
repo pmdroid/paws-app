@@ -53,7 +53,7 @@ test("the pinned mise release matches the one the runner package ships", () => {
 test("each missing prerequisite is named before any exe.dev call", async () => {
   const cases: [Partial<IssueVmBootstrapSource>, RegExp][] = [
     [{ publicUrl: null }, /PAWS_PUBLIC_URL/],
-    [{ runnerControl: async () => false }, /HTTPS address of this Paws/],
+    [{ runnerControl: async () => false }, /address of this Paws for runners/],
     [{ runnerRelease: async () => null }, /latest runner release/],
     [{ installer: () => null }, /install\.sh/],
   ];

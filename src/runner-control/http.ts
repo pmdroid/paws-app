@@ -58,8 +58,9 @@ export function createRunnerHttp(
 ) {
   let enrolling = 0;
   return {
-    async hostEnrollment(request: Request): Promise<Response> {
-      if (new URL(request.url).protocol !== "https:")
+    // Security: `plain` is true only from an http enrollment address, which the operator chose; the dashboard's server takes runners over HTTPS alone.
+    async hostEnrollment(request: Request, plain = false): Promise<Response> {
+      if (!plain && new URL(request.url).protocol !== "https:")
         return jsonResponse({ error: "HTTPS is required." }, 400);
       if (request.method !== "POST") return jsonResponse({ error: "Use POST." }, 405);
       if (enrolling >= 4)
