@@ -28,3 +28,4 @@ export { createRepositorySetup } from "./repository-setup";
 export type { HealthReport } from "./health";
 export { createIssueVmDebug, parseIssueVmDebugScope } from "./issue-vm-debug";
 export { gitHubContracts, HTTP_CONTRACTS } from "./http-contracts";
+export { hootContracts, HTTP_CONTRACTS as HOOT_HTTP_CONTRACTS } from "./hoot";

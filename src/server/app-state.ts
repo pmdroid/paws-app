@@ -1,3 +1,4 @@
+import { send, type RouteContract } from "../http-contract";
 import { jsonResponse } from "../webhook-body";
 import { openSecret, sealSecret } from "../credentials";
 import { deleteSettingSteps, readSettingForUpdateSteps, updateSetting, type Db } from "../db";
@@ -33,7 +34,11 @@ export function appState(
   };
 }
 
-export async function appResponse(signal: AbortSignal, response: Promise<Response>) {
+export async function appResponse(
+  signal: AbortSignal,
+  response: Promise<Response>,
+  contract?: RouteContract,
+) {
   const stopped = Promise.withResolvers<never>();
   const abort = () => stopped.reject(new Error("App request ended"));
   signal.addEventListener("abort", abort, { once: true });
@@ -42,7 +47,10 @@ export async function appResponse(signal: AbortSignal, response: Promise<Respons
     // Security: Never forward plugin cookies, redirects or active content under the Paws origin.
     return await Promise.race([
       stopped.promise,
-      response.then(async (r) => jsonResponse(await r.json(), r.status)),
+      response.then(async (r) => {
+        const body = await r.json();
+        return contract ? send(contract, r.status, body) : jsonResponse(body, r.status);
+      }),
     ]);
   } finally {
     signal.removeEventListener("abort", abort);
