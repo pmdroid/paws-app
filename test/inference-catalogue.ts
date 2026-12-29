@@ -62,7 +62,8 @@ export function testInferenceProviders(accepted: Iterable<string>, catalogue = T
   const checks: { provider: string; key: string }[] = [];
   let offline = false;
   const base = fakeInferenceProvider();
-  const providers = catalogue.providers.map(({ name, label, endpoints }): InferenceProvider => ({
+  const withKey = catalogue.providers.filter(({ endpoints }) => Object.keys(endpoints).length > 0);
+  const providers = withKey.map(({ name, label, endpoints }): InferenceProvider => ({
     ...base,
     definition: { ...base.definition, name },
     label,

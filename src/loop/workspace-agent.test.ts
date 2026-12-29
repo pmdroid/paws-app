@@ -146,6 +146,11 @@ test("an agent that isn't installed stops the work and is named, also in a prese
   expect(
     await read(named, { small: { implementer: { agent: "opencode", model: null }, reviewer } }),
   ).toContain("names OpenCode as the implementer of preset small, and that agent isn't installed");
+  const file = parseRepositoryConfig(agentsYaml({ reviewer: { agent: "opencode", model: null } }));
+  const installProblem = "OpenCode isn't on npm yet.";
+  expect(await paws.profiles("code", { ...file, installProblem })).toContain(
+    "that agent isn't installed. Paws tried to install what the file names. OpenCode isn't on npm yet. Add it under Plugins",
+  );
   paws.broken.add("codex");
   expect(await read(named)).toContain(
     "names Codex as the reviewer, and that agent can't start with its current plugin settings",
