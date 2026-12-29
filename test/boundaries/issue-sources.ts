@@ -1,4 +1,5 @@
 export default [
+  "http-contract",
   "dashboard-links",
   "db",
   "issue-intake",

@@ -1,3 +1,5 @@
+import { send } from "../http-contract";
+import { costContracts } from "./http-contracts";
 import {
   COST_BILLING,
   COST_FILTERS,
@@ -55,25 +57,27 @@ function parseQuery(params: URLSearchParams, workspaceId: string, now: number) {
 
 export function createCostsHandler(db: Db, now = Date.now) {
   return async (request: Request, principal?: WorkspacePrincipal) => {
-    if (principal === undefined)
-      return Response.json({ error: "Sign in to Paws." }, { status: 401 });
+    const op = costContracts.costs;
+    if (principal === undefined) return send(op, 401, { error: "Sign in to Paws." });
     const admin = isWorkspaceAdmin(principal.role);
-    if (request.method !== "GET")
-      return Response.json({ error: "Method not allowed." }, { status: 405 });
+    if (request.method !== "GET") return send(op, 405, { error: "Method not allowed." });
     const parsed = parseQuery(new URL(request.url).searchParams, principal.workspaceId, now());
-    if (parsed === null) return Response.json({ error: "Invalid costs query." }, { status: 400 });
+    if (parsed === null) return send(op, 400, { error: "Invalid costs query." });
     const { item, ...query } = parsed;
     if (!admin && ["member", "account", "runner"].includes(query.group))
-      return Response.json({ error: "Workspace admin required." }, { status: 403 });
+      return send(op, 403, { error: "Workspace admin required." });
     let itemIds: string[] | undefined;
     if (item !== undefined) {
       const matches = await db.run((q) => itemIdsWithKeySteps(q, item));
       itemIds = matches.length > 0 ? matches : [item];
     }
     const result = await readCosts(db, { ...query, itemIds }, admin ? undefined : principal.userId);
-    return Response.json(
-      { from: query.from, to: query.to, group: query.group, billing: query.billing, ...result },
-      { headers: { "cache-control": "no-store" } },
-    );
+    return send(op, 200, {
+      from: query.from,
+      to: query.to,
+      group: query.group,
+      billing: query.billing,
+      ...result,
+    });
   };
 }

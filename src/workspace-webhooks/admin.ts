@@ -1,3 +1,5 @@
+import { send } from "../http-contract";
+import { webhookContracts as routes } from "./http-contracts";
 import { networkFor } from "../network";
 import { randomBytes } from "node:crypto";
 import {
@@ -26,8 +28,6 @@ const mutationLimit = createRateLimiter({
   limit: 12,
   windowMs: 60_000,
 });
-const error = (message: string, status: number) => jsonResponse({ error: message }, status);
-
 const NEW_SUBSCRIPTION_KEYS = new Set(["url", "projectId", "events"]);
 
 function newSubscription(value: unknown, store: Db) {
@@ -69,11 +69,19 @@ export async function manageWorkspaceWebhooks(
 ) {
   const { store, principal, secretsDir } = options;
   const { workspaceId } = principal;
+  const error = (message: string, status: number) =>
+    request.method === "DELETE"
+      ? send(routes.remove, status, { error: message })
+      : request.method === "GET" && status === 403
+        ? send(routes.list, status, { error: message })
+        : jsonResponse({ error: message }, status);
   if (!isWorkspaceAdmin(principal.role))
     return error("Only workspace administrators can manage webhooks.", 403);
   const path = new URL(request.url).pathname;
   if (path === WORKSPACE_WEBHOOKS_PATH && request.method === "GET") {
-    return jsonResponse(
+    return send(
+      routes.list,
+      200,
       await store.run(function* (q) {
         const subscriptions = [];
         for (const row of yield* workspaceWebhooksSteps(q, workspaceId))
@@ -145,7 +153,7 @@ export async function manageWorkspaceWebhooks(
       }),
     );
     return deleted
-      ? jsonResponse({ deleted: true })
+      ? send(routes.remove, 200, { deleted: true })
       : error("The webhook changed. Reload and try again.", 409);
   }
   if (request.method !== "POST") return error("Method not allowed.", 405);
