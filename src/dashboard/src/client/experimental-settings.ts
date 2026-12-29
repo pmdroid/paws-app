@@ -121,9 +121,7 @@ export function createExperimentalSettings() {
       root,
       `<div>${settingsSection("Agents and pull requests")}${SWITCHES.map((entry) =>
         row(entry, values),
-      ).join(
-        "",
-      )}</div>`,
+      ).join("")}</div>`,
     );
     if (!busy)
       for (const entry of SWITCHES) {
