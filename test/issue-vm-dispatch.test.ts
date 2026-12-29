@@ -28,6 +28,7 @@ import {
   type Db,
   type IssueVm,
   type Q,
+  recordRunnerSignInsSteps,
 } from "../src/db";
 import {
   canCreateIssueVmSteps,
@@ -69,6 +70,7 @@ import type { RepositoryVm } from "../src/repository-config";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { issueVmRunnersSignedOut } from "./issue-vm-sign-ins";
 import { savePluginValues } from "./plugin-values";
 import { sectionSettings } from "./saved-settings";
 
@@ -286,6 +288,7 @@ test("with a VM host on, an item waits for its VM, runs in it and sleeps on awai
   await sweep();
   expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
 
+  await issueVmRunnersSignedOut(db, Date.now());
   await setState(db, "awaiting_input");
   await sweep();
   expect((await vms(db))[0]).toMatchObject({ state: "asleep", want: "asleep" });
@@ -308,6 +311,7 @@ test("an item that waits for an answer keeps its VM awake for five minutes", asy
   const [vm] = await vms(db);
   await sweep();
   await db.run((q) => setIssueVmRunnerSteps(q, { id: vm!.id, runnerId: "vm-runner" }));
+  await issueVmRunnersSignedOut(db, now);
   let version = 100;
   const moved = async (fromState: string, toState: string) => {
     await seed(db, (q) =>
@@ -366,7 +370,7 @@ test("a question asked before the item's VM was made starts no VM", async () => 
   expect(driver.calls).toEqual([]);
 });
 
-test("Stop keeps the guest available for checkpoint and confirmed teardown", async () => {
+test("Stop keeps the guest available for checkpoint and confirmed teardown, and it sleeps on a heartbeat from after both", async () => {
   const db = await world();
   await vmHost(db);
   const drivers = { host: createFakeIssueVmDriver() };
@@ -386,13 +390,27 @@ test("Stop keeps the guest available for checkpoint and confirmed teardown", asy
       leaseUntil: Date.now() + 60_000,
     }),
   );
+  const ended = Date.now();
+  const beat = (at: number, left: string[] = []) =>
+    db.run((q) => recordRunnerSignInsSteps(q, "runner", left, at));
+  await beat(ended - 1);
   await setState(db, "cancelled");
   await sweep();
   expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
-  await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ endedAt: Date.now() }));
+  await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ endedAt: ended }));
   await sweep();
   expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
-  await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ teardownConfirmedAt: Date.now() }));
+  await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ teardownConfirmedAt: ended }));
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "asleep", operation: null });
+  await beat(ended, ["binding-1/.claude/.credentials.json"]);
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "asleep", operation: null });
+  await beat(ended + 1, ["binding-1/.claude/.credentials.json"]);
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "asleep", operation: null });
+  expect(drivers.host.calls.map((call) => call.op)).toEqual(["create"]);
+  await beat(ended + 2);
   await sweep();
   expect((await vms(db))[0]).toMatchObject({ state: "asleep", want: "asleep" });
 });
@@ -1418,6 +1436,9 @@ test("a packaged VM provider runs a fake turn, sleeps, wakes and deletes only af
   });
   expect(turn.stopReason).toBe("end_turn");
   await setState(db, "awaiting_input");
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "asleep" });
+  await issueVmRunnersSignedOut(db, now);
   await sweep();
   expect((await vms(db))[0]?.state).toBe("asleep");
   await setState(db, "running");

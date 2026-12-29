@@ -58,9 +58,9 @@ beforeAll(() => {
     cpSync(join(source, file), join(repo, file));
   }
   const policy = Bun.YAML.parse(readFileSync(join(source, ".agents/closeout.yaml"), "utf8")) as {
-    items: { id: string }[];
+    items: { id: string; after?: string[] }[];
   };
-  const proof = policy.items.find((item) => item.id === "proof");
+  const { after: _after, ...proof } = policy.items.find((item) => item.id === "proof")!;
   writeFileSync(
     join(repo, ".agents/closeout.yaml"),
     JSON.stringify({ specVersion: "0.1", items: [proof] }),

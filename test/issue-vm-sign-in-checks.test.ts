@@ -8,7 +8,7 @@ import {
 } from "../src/db";
 import { createRunnerHealth } from "../src/runner-health";
 import { RunnerWorkFencedError } from "../src/runner-protocol";
-import { createRunnerWork } from "../src/runner-work";
+import { createRunnerWork, createRunnerWorkHttp } from "../src/runner-work";
 import { workspaceId } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { bindFixtureAccounts, seed, signInFixtureRunner } from "./pglite-fixtures";
@@ -176,4 +176,44 @@ test("Paws refuses a check or a probe of another agent on an issue VM", async ()
     error: "The issue of vm doesn't use opencode, so its sign-in isn't sent to that VM.",
   });
   expect(await f.checked()).toEqual([]);
+});
+
+test("an issue VM's heartbeat keeps what its runner says is left, and Paws refuses a list it can't trust", async () => {
+  const f = await fixture();
+  const http = createRunnerWorkHttp(f.work, { log: () => undefined });
+  const beat = (body: unknown) =>
+    http(
+      new Request("https://paws.test/v1/heartbeat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      f.runnerId,
+    );
+  const kept = () =>
+    f.db.run((q) =>
+      q.one(
+        q.orm
+          .select({ left: q.t.runner.signInsLeft, at: q.t.runner.signInsAt })
+          .from(q.t.runner)
+          .where(eq(q.t.runner.id, f.runnerId)),
+      ),
+    );
+  expect(await kept()).toEqual({ left: null, at: null });
+  expect((await beat({}))!.status).toBe(200);
+  expect(await kept()).toEqual({ left: null, at: null });
+  const left = ["binding-1/.claude/.credentials.json", "run secret cleanup is pending"];
+  expect((await beat({ signIns: { left } }))!.status).toBe(200);
+  expect(await kept()).toEqual({ left, at: NOW });
+  for (const bad of [
+    { left: [""] },
+    { left: ["x".repeat(201)] },
+    { left: Array.from({ length: 21 }, (_, n) => `binding-${n}`) },
+    { left: [], extra: true },
+    { left: "none" },
+  ])
+    expect((await beat({ signIns: bad }))!.status).toBe(403);
+  expect(await kept()).toEqual({ left, at: NOW });
+  expect((await beat({ signIns: { left: [] } }))!.status).toBe(200);
+  expect(await kept()).toEqual({ left: [], at: NOW });
 });

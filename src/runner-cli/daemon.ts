@@ -12,7 +12,7 @@ import {
   systemdIssueVmUnits,
   type IssueVmDisks,
   type IssueVmHostView,
-  type IssueVmSleepRefusal,
+  type IssueVmPackageFailure,
   type IssueVmUnits,
   type RunnerDaemon,
 } from "../runner-daemon";
@@ -40,7 +40,7 @@ export function issueVmReconciler(
   daemon: {
     issueVmHost(
       running: string[],
-      refused?: IssueVmSleepRefusal[],
+      packageFailures?: IssueVmPackageFailure[],
       disks?: string[],
     ): Promise<IssueVmHostView>;
   },
@@ -74,11 +74,14 @@ export function issueVmReconciler(
       const view = await daemon.issueVmHost(await running(), [], sent);
       const result = await reconcileIssueVms(units, view, stage, disks);
       held = result.disks && result.disks.length <= 500 ? result.disks.sort() : undefined;
-      const refused = result.refused.map(({ machine, reason }) => ({ id: machine.id, reason }));
+      const failures = result.packageFailures.map(({ machine, reason }) => ({
+        id: machine.id,
+        reason,
+      }));
       const changed =
         result.started.length > 0 || result.stopped.length > 0 || held?.join() !== sent?.join();
-      if (view.vmHost && (changed || refused.length > 0))
-        await daemon.issueVmHost(await running(), refused, held);
+      if (view.vmHost && (changed || failures.length > 0))
+        await daemon.issueVmHost(await running(), failures, held);
     } catch (error) {
       journalCaught(error, "runner-cli/daemon.issueVmReconciler", null);
     }

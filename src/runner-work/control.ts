@@ -54,6 +54,7 @@ import {
   noteRunnerLiveReportSteps,
   noteRunnerSeenSteps,
   noteRunnerTerminationsSteps,
+  recordRunnerSignInsSteps,
   openRunnerAssignmentsSteps,
   recordCommandAccountSteps,
   providerAccountSteps,
@@ -119,6 +120,7 @@ import {
   type RunnerCommand,
   type RunnerAccount,
   type RunnerAccountCapability,
+  type RunnerSignIns,
   type RunnerAgentCredentialFiles,
   type RunnerInstalledAgent,
   type RunnerInstalledRuntime,
@@ -1044,6 +1046,7 @@ export function createRunnerWork(options: {
       liveAfter?: number,
       accounts?: RunnerAccountCapability,
       conversations?: number,
+      signIns?: RunnerSignIns,
     ) {
       const running =
         reported && new Set(reported.map(({ runId, generation }) => `${runId}:${generation}`));
@@ -1155,6 +1158,7 @@ export function createRunnerWork(options: {
          * out.
          */
         if (reported && terminated) yield* noteRunnerTerminationsSteps(q, runnerId, at);
+        if (signIns) yield* recordRunnerSignInsSteps(q, runnerId, signIns.left, at);
         if (reported) {
           yield* noteRunnerLiveReportSteps(q, runnerId, at);
           for (const { runId, generation, renew } of reported)

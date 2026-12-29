@@ -49,6 +49,7 @@ async function fixture(
   let releasePost: (() => void) | undefined;
   let postGate: Promise<void> | undefined;
   const reports: string[][] = [];
+  let reportsBeforeResult: number | undefined;
   let renewed = false;
   const events: unknown[] = [];
   let down = false;
@@ -200,6 +201,7 @@ async function fixture(
           );
         if (postFailures-- > 0) throw new RunnerRequestError(503, "POST", "/result", 1);
         posted.push(result);
+        reportsBeforeResult ??= reports.length;
         return { duplicate: false };
       },
       async uploadArtifact() {
@@ -234,6 +236,7 @@ async function fixture(
     status: () => runtime.status(),
     stop: () => runtime.stop(),
     reports,
+    reportsBeforeResult: () => reportsBeforeResult,
     renewed: () => renewed,
     exitWorker: () => (finished = true),
     agentExited: () =>
@@ -790,7 +793,11 @@ test("pending failure remains reported after active cleanup until Paws accepts i
     await f.tickUntil(() => f.postAttempts() >= 2);
     await f.tickUntil(() => f.posted.length > 0);
     expect(f.posted).toHaveLength(1);
-    expect(f.reports.slice(1).every((report) => report.includes("run"))).toBe(true);
+    const named = f.reports.slice(1, f.reportsBeforeResult());
+    expect(named.length).toBeGreaterThan(0);
+    expect(named.every((report) => report.includes("run"))).toBe(true);
+    await f.tickUntil(() => f.reports.length > f.reportsBeforeResult()!);
+    expect(f.reports.at(-1)).not.toContain("run");
   } finally {
     await f.cleanup();
   }

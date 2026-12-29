@@ -9,6 +9,7 @@ import {
   issueVmProviderIdSteps,
   latestItemIssueVmSteps,
   noteRunnerSeenSteps,
+  recordRunnerSignInsSteps,
   type Q,
 } from "../../src/db";
 import {
@@ -124,6 +125,10 @@ export default {
         issueVm: placement(false, 4, diskGb, packages),
       });
     const vm = (id = "first") => db.run((q) => latestItemIssueVmSteps(q, id));
+    const signedOut = async (id: string) => {
+      const runnerId = (await vm(id))?.runnerId;
+      if (runnerId) await db.run((q) => recordRunnerSignInsSteps(q, runnerId, [], now));
+    };
     await queue("first");
     await db.transaction(placement(true));
     proof.expect("a disabled provider creates no VM", (await vm()) === null);
@@ -137,7 +142,7 @@ export default {
     const row = (await vm())!;
     const name = issueVmName(row.id, "exe-dev");
     exeDev.scriptExec(name, ACCOUNT_HOMES_TMPFS_COMMAND, {});
-    exeDev.scriptExec(name, /apt-get install .* -- binutils|runner sleep-check/, {});
+    exeDev.scriptExec(name, /apt-get install .* -- binutils/, {});
     exeDev.scriptExec(name, /^if \[ -s \/tmp\/paws-iv-packages/, [
       { stdout: "running\n" },
       { stdout: "exited 0\n" },
@@ -190,6 +195,12 @@ export default {
     now += hour;
     await setState("first", "merged");
     await sweep();
+    proof.expect(
+      "a VM whose runner hasn't said that no sign-in is left stays awake",
+      (await vm())?.state === "awake" && (await vm())?.want === "asleep",
+    );
+    await signedOut("first");
+    await sweep();
     proof.expect("merge puts the VM to sleep", (await vm())?.state === "asleep");
     await queue("second");
     await place();
@@ -201,7 +212,7 @@ export default {
     );
     const secondName = issueVmName(second!.id, "exe-dev");
     exeDev.scriptExec(secondName, ACCOUNT_HOMES_TMPFS_COMMAND, {});
-    exeDev.scriptExec(secondName, /apt-get install .* -- binutils|runner sleep-check/, {});
+    exeDev.scriptExec(secondName, /apt-get install .* -- binutils/, {});
     exeDev.scriptExec(secondName, /^if \[ -s \/tmp\/paws-iv-packages/, { stdout: "exited 0\n" });
     await sweep();
     proof.expect(
@@ -211,6 +222,7 @@ export default {
     );
     now += hour;
     await setState("second", "awaiting_input");
+    await signedOut("second");
     await sweep();
     now += 60_000;
     await setState("second", "queued");

@@ -4,7 +4,9 @@ import { eq } from "drizzle-orm";
 import {
   issueVmsInUseSteps,
   moveIssueVmSteps,
+  recordRunnerSignInsSteps,
   releaseIssueVmSteps,
+  setIssueVmRunnerSteps,
   type Db,
   type IssueVm,
 } from "../src/db";
@@ -312,6 +314,55 @@ describePglite((connect) => {
       q.all(q.orm.select().from(q.t.issueVmAwake).orderBy(q.t.issueVmAwake.startedAt)),
     );
     expect(awakes.map((spell) => spell.endedAt === null)).toEqual([false, true]);
+  });
+
+  test("a VM sleeps only once its runner runs nothing and says, after its last turn, that nothing is left", async () => {
+    const w = await world(connect);
+    await awakeVm(w);
+    const { id } = await row(w.db);
+    const work = { runId: "run", runnerId: "vm-runner", workspaceId: "acme", generation: 1 };
+    await w.db.run((q) =>
+      q.exec(
+        q.orm.insert(q.t.runner).values({
+          ...{ id: "vm-runner", workspaceId: "acme", ownerUserId: "ada", name: "vm-runner" },
+          ...{ status: "active", createdAt: 0 },
+        }),
+      ),
+    );
+    await w.db.run((q) => setIssueVmRunnerSteps(q, { id, runnerId: "vm-runner" }));
+    const beat = (left: string[] = []) =>
+      w.db.run((q) => recordRunnerSignInsSteps(q, "vm-runner", left, w.clock.t));
+    const kept = async () => {
+      await sweep(w);
+      expect(await row(w.db)).toMatchObject({ state: "awake", want: "asleep", operation: null });
+    };
+    expect(await asleep(w)).toBe(true);
+    await kept();
+    await beat();
+    await w.db.run((q) =>
+      q.exec(
+        q.orm.insert(q.t.runnerWork).values({
+          ...work,
+          runnerFence: 0,
+          commandId: "command",
+          leaseUntil: w.clock.t + 60_000,
+        }),
+      ),
+    );
+    await kept();
+    w.clock.t += 1;
+    const ended = w.clock.t;
+    await w.db.run((q) =>
+      q.exec(q.orm.update(q.t.runnerWork).set({ endedAt: ended, teardownConfirmedAt: ended })),
+    );
+    await kept();
+    await beat(["binding-1/.claude/.credentials.json"]);
+    await kept();
+    expect(ops(w)).toEqual(["create"]);
+    await beat();
+    await sweep(w);
+    expect(await row(w.db)).toMatchObject({ state: "asleep", want: "asleep" });
+    expect(ops(w)).toEqual(["create", "sleep"]);
   });
 
   test("a result after the deadline is ignored and the record becomes unknown", async () => {

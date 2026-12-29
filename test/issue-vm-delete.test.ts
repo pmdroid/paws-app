@@ -25,6 +25,7 @@ import {
 import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { seedSettings } from "./saved-settings";
+import { issueVmRunnersSignedOut } from "./issue-vm-sign-ins";
 
 const GIB = 1024 ** 3;
 const MINUTE = 60_000;
@@ -115,12 +116,22 @@ const setState = (db: Db, state: string) =>
 
 const ops = (w: World) => w.driver.calls.map((call) => `${call.op}:${call.name}`);
 
+// Why: awakeVm already made the VM's runner, with the heartbeat that says no sign-in is left.
+const seenVmRunner = (w: World) =>
+  seed(w.db, (q) =>
+    q.orm
+      .update(q.t.runner)
+      .set({ lastSeenAt: w.clock.t, tokenHash: "vm-runner-token-hash" })
+      .where(eq(q.t.runner.id, "vm-runner")),
+  );
+
 async function awakeVm(w: World) {
   await setState(w.db, "running");
   await place(w);
   await w.sweep();
   const [vm] = await vms(w.db);
   await w.db.run((q) => setIssueVmRunnerSteps(q, { id: vm!.id, runnerId: "vm-runner" }));
+  await issueVmRunnersSignedOut(w.db, w.clock.t);
   expect(vm).toMatchObject({ state: "awake" });
   return vm!;
 }
@@ -154,10 +165,7 @@ test.each(["merged", "awaiting_input"])(
   async (state) => {
     const w = await world();
     const vm = await awakeVm(w);
-    await seed(
-      w.db,
-      runner("vm-runner", () => w.clock.t),
-    );
+    await seenVmRunner(w);
     await setState(w.db, state);
     await w.sweep();
     await insertWorkItem(w.db, "PAS-2");
@@ -192,10 +200,7 @@ test("an ended item's sleeping VM leaves its owner's slot to work it can't serve
   const w = await world();
   await seedSettings(w.db, "[issue_vm]\nper_member = 1\nworkspace_max = 1\n");
   const vm = await awakeVm(w);
-  await seed(
-    w.db,
-    runner("vm-runner", () => w.clock.t),
-  );
+  await seenVmRunner(w);
   await setState(w.db, "failed");
   w.clock.t += 1;
   await w.sweep();
@@ -224,10 +229,7 @@ test("a sleeping VM of an item still waiting keeps its owner's slot", async () =
 test("an issue that waits for an answer wakes its own VM within the hour", async () => {
   const w = await world();
   const vm = await awakeVm(w);
-  await seed(
-    w.db,
-    runner("vm-runner", () => w.clock.t),
-  );
+  await seenVmRunner(w);
   await setState(w.db, "awaiting_input");
   await w.sweep();
   w.clock.t = (await vms(w.db))[0]!.stateAt + 59 * MINUTE;

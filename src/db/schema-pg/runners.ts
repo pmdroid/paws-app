@@ -38,6 +38,9 @@ export const runner = pgTable(
     testCpus: doublePrecision("test_cpus"),
     testMemoryGb: doublePrecision("test_memory_gb"),
     isolation: text().default("none").notNull(),
+    // Security: What an issue VM's runner last said is left on it, and when; it gates sleep.
+    signInsLeft: jsonb("sign_ins_left"),
+    signInsAt: bigint("sign_ins_at", { mode: "number" }),
     /* Security: Only the hash of the runner's token. A runner without one can't connect. */
     tokenHash: text("token_hash"),
   },

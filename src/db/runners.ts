@@ -1484,6 +1484,21 @@ export function* noteRunnerTerminationsSteps(q: Q, runnerId: string, at: number)
   );
 }
 
+export function* recordRunnerSignInsSteps(
+  q: Q,
+  runnerId: string,
+  left: readonly string[],
+  at: number,
+): Steps<void> {
+  const { runner: r } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(r)
+      .set({ signInsLeft: [...left], signInsAt: at })
+      .where(eq(r.id, runnerId)),
+  );
+}
+
 export function* runnerNameAndOwnerSteps(q: Q, id: string) {
   const { runner: r, workspaceUser: u } = q.t;
   const row = yield* q.one(

@@ -84,7 +84,7 @@ test("a runner reports its VM disks, and retries once without them when Paws ref
     root: temporaryRoot(),
   });
   expect(compatibilityFailures(accepted)).toEqual([]);
-  expect(accepted.issueVmBodies).toEqual([["running", "sleepCheck", "disks"]]);
+  expect(accepted.issueVmBodies).toEqual([["running", "disks"]]);
   const refused = await checkRunnerCompatibility({
     pawsTree: tree,
     runnerTree: tree,
@@ -92,10 +92,7 @@ test("a runner reports its VM disks, and retries once without them when Paws ref
     refusedIssueVmField: "disks",
   });
   expect(compatibilityFailures(refused)).toEqual([]);
-  expect(refused.issueVmBodies).toEqual([
-    ["running", "sleepCheck", "disks"],
-    ["running", "sleepCheck"],
-  ]);
+  expect(refused.issueVmBodies).toEqual([["running", "disks"], ["running"]]);
 }, 120_000);
 
 test("a release from before runner tokens is left out, and a deployed Paws without them stops the check", async () => {

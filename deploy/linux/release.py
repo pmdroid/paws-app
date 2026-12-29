@@ -63,7 +63,6 @@ ASSETS = {
 VM_HOST_ASSETS = {
     "vm.sh",
     "paws-issue-vm@.service",
-    "paws-issue-vm-sleep-check@.service",
     "paws-issue-vm.polkit",
     "paws-issue-vm.sysusers",
     "base-disk.sh",

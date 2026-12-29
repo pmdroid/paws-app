@@ -1,12 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { BOAT_PREPARE_COMMAND, boatVmDefinition } from "../packages/plugin-boat/src/plugin";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
-import {
-  IssueVmLifecycleError,
-  createPreparedIssueVms,
-  createStartQueue,
-  ISSUE_VM_SLEEP_CHECK,
-} from "../src/issue-vm";
+import { IssueVmLifecycleError, createPreparedIssueVms, createStartQueue } from "../src/issue-vm";
 import {
   ACCOUNT_HOMES_TMPFS_COMMAND,
   ISSUE_SWAP_COMMAND,
@@ -342,25 +337,11 @@ describe("boat issue VMs", () => {
   });
 });
 
-test("a boat VM sleeps only after its sign-in check passes", async () => {
+test("a boat VM sleeps without running anything in it, and only while it runs", async () => {
   const { boat, vms, create } = setup();
   await create("pas-1-vm");
-  const execVm = boat.execVm;
-  boat.execVm = async () => ({
-    exitCode: 1,
-    stdout: "",
-    stderr: "Agent sign-ins remain: binding-1",
-  });
-  const refused = await rejection(vms.sleep("pas-1-vm"));
-  expect(refused).toBeInstanceOf(IssueVmLifecycleError);
-  expect(String(refused)).toContain("Agent sign-ins remain: binding-1");
-  expect(boat.sandboxes.get("pas-1-vm")?.state).toBe("ready");
-  boat.execVm = async () => {
-    throw new ProvisioningError("execVm", "timeout", "exec timed out");
-  };
-  expect(await rejection(vms.sleep("pas-1-vm"))).toBeInstanceOf(ProvisioningError);
-  expect(boat.sandboxes.get("pas-1-vm")?.state).toBe("ready");
-  boat.execVm = execVm;
+  const execs = () => boat.calls.filter((call) => call.operation === "execVm").length;
+  const ran = execs();
   const stops = () => boat.calls.filter((call) => call.operation === "stopVm").length;
   const stopped = stops();
   const getVm = boat.getVm;
@@ -369,8 +350,6 @@ test("a boat VM sleeps only after its sign-in check passes", async () => {
   boat.getVm = getVm;
   expect(stops()).toBe(stopped);
   await vms.sleep("pas-1-vm");
-  expect(boat.calls.filter((call) => call.operation === "execVm").at(-1)?.command).toBe(
-    ISSUE_VM_SLEEP_CHECK,
-  );
+  expect(execs()).toBe(ran);
   expect(boat.sandboxes.get("pas-1-vm")?.state).not.toBe("ready");
 });
