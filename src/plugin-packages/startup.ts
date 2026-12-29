@@ -18,6 +18,7 @@ import {
 } from "../issue-vm";
 import { journal, journalCaught } from "../journal";
 import {
+  usualAgentOf,
   createAgentProviderRegistry,
   knownVm,
   type AgentProvider,
@@ -79,7 +80,7 @@ export type InstalledPlugins = Readonly<{
   leaving: ReadonlySet<string>;
   onChange(listener: () => unknown): void;
   /* Invariant: Starts and stops plugins until the running ones match the stored ones, as far as that works without a restart. */
-  sync(): Promise<boolean>;
+  sync(retry?: "failed"): Promise<boolean>;
 }>;
 
 const referencesOf = (plugin: Extension) => ("references" in plugin && plugin.references) || [];
@@ -147,6 +148,7 @@ export async function startInstalledPlugins(options: {
   const running = new Map<string, Running>();
   const listeners: (() => unknown)[] = [];
   let started = false;
+  let untold = false;
   let last: Promise<unknown> = Promise.resolve();
   const result: { -readonly [K in keyof InstalledPlugins]: InstalledPlugins[K] } = {
     off,
@@ -164,8 +166,8 @@ export async function startInstalledPlugins(options: {
     onChange(listener) {
       listeners.push(listener);
     },
-    sync() {
-      const next = last.then(sync);
+    sync(retry) {
+      const next = last.then(() => sync(retry === "failed"));
       last = next.catch(() => undefined);
       return next;
     },
@@ -193,6 +195,15 @@ export async function startInstalledPlugins(options: {
         ),
         timeoutMs,
       );
+      if (plugin.definition.kind === "inference-provider") {
+        const { definition, signIns } = plugin as InferenceProvider;
+        const agent = usualAgentOf(definition.name);
+        // Security: Without its plan login, Paws would take the plan accounts for missing and let a key pay.
+        if (agent && !signIns?.some((method) => method.agent === agent.id))
+          throw new PluginPackageError(
+            `This version has no login for ${agent.label}. Install the version that was made for this Paws.`,
+          );
+      }
       if (plugin.definition.kind === "agent-provider") {
         const provider = plugin as AgentProvider;
         const { name: id } = provider.definition;
@@ -350,23 +361,51 @@ export async function startInstalledPlugins(options: {
     }
   }
 
-  async function sync(): Promise<boolean> {
+  /* Invariant: The rest of Paws hears of every change, also when a step after it fails or it isn't listening yet. */
+  async function sync(retryFailed: boolean): Promise<boolean> {
     if (off) return false;
+    try {
+      const changed = await startAndStop(retryFailed);
+      untold ||= changed;
+      return changed;
+    } finally {
+      if (untold && listeners.length) {
+        untold = false;
+        for (const listener of listeners)
+          try {
+            await listener();
+          } catch (error) {
+            untold = true;
+            journalCaught(error, "pluginPackages.onChange", null);
+          }
+      }
+    }
+  }
+
+  async function startAndStop(retryFailed: boolean): Promise<boolean> {
     // Why: The list is in installation order, so the newest version of a package wins.
     const stored = new Map(
       (await store.run(pluginPackagesSteps)).map((row) => [row.package, row] as const),
     );
     let changed = false;
     let removed = false;
+    if (retryFailed)
+      for (const [name, tried] of starts)
+        if (tried.every(startsLive))
+          starts.set(
+            name,
+            tried.filter(({ problem }) => problem === null),
+          );
     for (const [name, entry] of running) {
       const id = `${entry.kind}:${entry.pluginId}`;
       if (stored.has(name)) changed = leaving.delete(id) || changed;
       else if (startsLive(entry)) {
         if (await busy(entry)) {
-          changed ||= !leaving.has(id);
+          if (!leaving.has(id)) changed = untold = true;
           leaving.add(id);
           continue;
         }
+        untold = true;
         entry.take();
         leaving.delete(id);
         running.delete(name);
@@ -385,10 +424,12 @@ export async function startInstalledPlugins(options: {
       const tried = starts.get(row.package) ?? [];
       if (tried.some((entry) => entry.version === row.version && entry.sha256 === row.sha256))
         continue;
+      // Invariant: A plugin that is being removed keeps its ID until its last turns have ended.
+      if (leaving.has(`${row.kind}:${row.pluginId}`)) continue;
+      untold = true;
       await start(row);
       changed = true;
     }
-    if (changed) for (const listener of listeners) await listener();
     return changed;
   }
 

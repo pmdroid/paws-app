@@ -36,12 +36,16 @@ export type InferenceCatalogue = {
       }>
     | undefined;
   // Invariant: The running providers. One without an address takes no API key.
-  readonly providers: readonly Readonly<{
-    name: string;
-    label: string;
-    endpoints: Readonly<Partial<Record<InferenceProtocol, string>>>;
-  }>[];
+  readonly providers: readonly CatalogueProvider[];
+  // Invariant: Providers that are being removed. Only work that is already assigned may use them.
+  readonly leaving?: readonly CatalogueProvider[];
 };
+
+type CatalogueProvider = Readonly<{
+  name: string;
+  label: string;
+  endpoints: Readonly<Partial<Record<InferenceProtocol, string>>>;
+}>;
 
 /* Why: What the plugin of an installed agent declares, for all code that decides by agent. */
 export type AgentFacts = Readonly<{
@@ -64,7 +68,11 @@ export type AgentFacts = Readonly<{
 type AgentProviders = () => ReadonlyMap<string, AgentFacts>;
 export type Q = {
   readonly agentProviders?: AgentProviders;
-  readonly workspaceAgents?: (workspaceId: string) => readonly {
+  /* Why: Work that is already assigned may still use an agent that is being removed. */
+  readonly workspaceAgents?: (
+    workspaceId: string,
+    assigned?: boolean,
+  ) => readonly {
     id: string;
     label: string;
     version: string;

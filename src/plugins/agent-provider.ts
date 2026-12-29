@@ -88,18 +88,16 @@ export function withSignIns(
 ): AgentWithSignIns {
   const { name } = agent.definition;
   const own = isOwnAgent(name);
-  const seen = new Set<string>();
-  const signIns = providers.flatMap(({ definition, signIns: offered = [] }) =>
-    own && !isOwnProvider(definition.name)
-      ? []
-      : offered.flatMap((method) => {
-          if (method.agent !== name || seen.has(method.id)) return [];
-          if (!own && method.kind === "browser") return [];
-          seen.add(method.id);
-          return [{ ...method, provider: definition.name }];
-        }),
-  );
-  return { ...agent, signIns };
+  const offered = providers
+    .filter(({ definition }) => !own || isOwnProvider(definition.name))
+    .flatMap(({ definition, signIns = [] }) =>
+      signIns
+        .filter((method) => method.agent === name && (own || method.kind !== "browser"))
+        .map((method) => ({ ...method, provider: definition.name })),
+    );
+  // Security: A stored login names only its method, so one that two providers offer goes to neither.
+  const signIns = offered.filter(({ id }) => offered.filter((m) => m.id === id).length === 1);
+  return Object.assign(Object.create(Object.getPrototypeOf(agent)), agent, { signIns });
 }
 
 export function agentSignIn(provider: AgentWithSignIns, id: string | null | undefined) {

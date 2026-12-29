@@ -1032,7 +1032,9 @@ export function* pluginAtWorkSteps(
       ? agent === pluginId
       : auth === "api_key"
         ? method === pluginId
-        : q.signIns?.(agent)?.some(({ id, provider }) => id === method && provider === pluginId);
+        : q
+            .signIns?.(agent)
+            ?.some(({ id, provider }) => provider === pluginId && (method ?? id) === id);
   for (const { id } of accounts.filter(uses))
     if ((yield* accountSlotsInUseSteps(q, id, at)) > 0) return true;
   return false;

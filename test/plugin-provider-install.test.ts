@@ -71,6 +71,7 @@ async function fixture() {
   const actor = { workspaceId: workspace.id, userId };
   const missing = new Set<string>();
   const built: string[] = [];
+  const during = new Map<string, () => Promise<unknown>>();
   const versions = new Map<string, string>();
   const plugin = (id: string) => MOVED.find((entry) => entry.id === id)!;
   const packages = createPluginPackages({
@@ -86,6 +87,9 @@ async function fixture() {
       pack: async (name) => {
         const found = MOVED.find((entry) => entry.package === name)!;
         built.push(found.id);
+        const meanwhile = during.get(found.id);
+        during.delete(found.id);
+        await meanwhile?.();
         return packed(found, versions.get(name));
       },
     },
@@ -117,7 +121,19 @@ async function fixture() {
     (await db.run(pluginPackagesSteps)).map(({ pluginId }) => pluginId).toSorted();
   const current = async (agent: string) =>
     (await db.run((q) => agentProviderChoicesSteps(q, agent))).current;
-  return { db, actor, packages, plugin, missing, built, versions, call, installed, current };
+  return {
+    db,
+    actor,
+    packages,
+    plugin,
+    missing,
+    built,
+    during,
+    versions,
+    call,
+    installed,
+    current,
+  };
 }
 
 const clone = ({ package: name }: MovedPlugin, provider?: string) => ({
@@ -236,6 +252,18 @@ test("Paws installs the agents and providers that a paws.yaml names, and only fr
   });
   expect(await off([{ agent: "claude", provider: "anthropic" }])).toBeNull();
   expect(await installed()).not.toContain("anthropic");
+});
+
+test("what Paws installs by itself never replaces a version that an admin installs meanwhile", async () => {
+  const { db, packages, plugin, during, call } = await fixture();
+  for (const id of ["anthropic", "claude"])
+    during.set(id, () => call("POST", packed(plugin(id), "0.9.0")));
+  await packages.installNamed({ agent: "claude" });
+  const rows = await db.run(pluginPackagesSteps);
+  expect(rows.map(({ pluginId, version }) => `${pluginId} ${version}`).toSorted()).toEqual([
+    "anthropic 0.9.0",
+    "claude 0.9.0",
+  ]);
 });
 
 test("a failed automatic install says why, and isn't tried again at once", async () => {

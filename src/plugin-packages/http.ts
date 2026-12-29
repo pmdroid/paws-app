@@ -120,10 +120,10 @@ export async function handlePluginPackages(
     const answer = await change(request, packages, actor);
     if (answer instanceof Response) {
       // Why: The page that asked shows the plugins as they run after its change.
-      if (answer.ok) await options.installed.sync();
+      if (answer.ok) await options.installed.sync("failed");
       return answer;
     }
-    await options.installed.sync();
+    await options.installed.sync("failed");
     return json({ removed: true, stops: removalEnds(options.installed, answer.removed) });
   } catch (error) {
     if (error instanceof PluginInstallDenied) return denied(error.message);

@@ -272,6 +272,8 @@ test("an agent gets the logins of the providers that run, and Paws' own agents o
   const example = fakeInferenceProvider("sample-agent", "claude");
   expect(ids("sample-agent", example)).toEqual(["example-inference:plan"]);
   expect(ids("sample-agent")).toEqual([]);
+  const other = { ...example, definition: { ...example.definition, name: "other-inference" } };
+  expect(ids("sample-agent", example, other)).toEqual([]);
   expect(ids("claude", example, anthropic(), openai())).toEqual(["anthropic:setup-token"]);
   expect(ids("codex", anthropic(), openai())).toEqual(["openai:device"]);
   expect(ids("opencode", anthropic(), openai(), opencodeConsole())).toEqual([

@@ -158,7 +158,10 @@ test("a new run saves the named agents and asks nothing", async () => {
   };
   const run = await gate.ensureRun(await item());
   expect(await gate.checkRunProfiles(await item(), run.id)).toBe(true);
-  expect((await storedProfile(f.db, run.id))!.profiles).toEqual(oldProfiles);
+  expect((await storedProfile(f.db, run.id))!.profiles).toMatchObject({
+    implementer: { ...oldProfiles.implementer, provider: "anthropic" },
+    reviewer: { ...oldProfiles.reviewer, provider: "openai" },
+  });
   expect(await findOpenQuestion(f.db, "acme-session")).toBeNull();
 });
 

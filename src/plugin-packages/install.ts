@@ -177,6 +177,16 @@ type NewPlugin = Parameters<typeof storePluginSteps>[1];
 /* Why: The provider that an agent works through, with its plugin when that one isn't installed yet. */
 type NeededProvider = Readonly<{ id: string; picked: boolean; plugin: NewPlugin | null }>;
 
+const holds = (rows: readonly { kind: string; pluginId: string }[], kind: string, id: string) =>
+  rows.some((row) => row.kind === kind && row.pluginId === id);
+
+/* Invariant: What Paws adds by itself never replaces a version that a person installed in the meantime. */
+function* storeMissingSteps(q: Q, plugin: NewPlugin, actor: PluginActor | null, now: number) {
+  const { kind, id } = plugin.manifest;
+  if (!holds(yield* pluginPackagesSteps(q), kind, id))
+    yield* storePluginSteps(q, plugin, actor, now);
+}
+
 /* Invariant: An agent and the provider that it needs are installed together or not at all. */
 function* storeWithProviderSteps(
   q: Q,
@@ -186,7 +196,7 @@ function* storeWithProviderSteps(
   now: number,
 ) {
   yield* lockPluginPackagesSteps(q);
-  if (provider?.plugin) yield* storePluginSteps(q, provider.plugin, actor, now);
+  if (provider?.plugin) yield* storeMissingSteps(q, provider.plugin, actor, now);
   const stored = yield* storePluginSteps(q, plugin, actor, now);
   if (provider?.picked)
     yield* saveDefaultProviderSteps(q, plugin.manifest.id, provider.id, actor, now);
@@ -356,9 +366,6 @@ export function createPluginPackages(options: {
       .toSorted((a, b) => Number(b.id === usualProvider) - Number(a.id === usualProvider));
   };
 
-  const holds = (rows: readonly { kind: string; pluginId: string }[], kind: string, id: string) =>
-    rows.some((row) => row.kind === kind && row.pluginId === id);
-
   /* Why: Without a choice an agent keeps the provider it had, or else gets its usual one, which comes first. */
   async function neededProvider(agent: string, chosen?: string) {
     const fitting = providersFor(agent);
@@ -423,7 +430,7 @@ export function createPluginPackages(options: {
       ];
       await store.transaction(function* (q) {
         yield* lockPluginPackagesSteps(q);
-        for (const plugin of plugins) yield* storePluginSteps(q, plugin, null, now());
+        for (const plugin of plugins) yield* storeMissingSteps(q, plugin, null, now());
       });
     },
 

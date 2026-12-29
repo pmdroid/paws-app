@@ -788,14 +788,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ...installedPlugins.issueSources,
     ...(installedPlugins.repositoryTracker ? [installedPlugins.repositoryTracker] : []),
   ];
+  const catalogued = ({ definition, label, endpoints = {} }: InferenceProvider) => ({
+    name: definition.name,
+    label,
+    endpoints,
+  });
   const providersStore = postgresDb(
     database.store.orm,
     () => facts,
     vmCatalogues,
     createSignInFacts(agentProvider),
-    () =>
-      agents
-        .forNewWork()
+    (_workspaceId, assigned) =>
+      (assigned ? agents.list() : agents.forNewWork())
         .map((provider) => ({
           id: provider.definition.name,
           label: provider.label,
@@ -806,11 +810,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     {
       agent: (id) => agentProvider(id)?.inference,
       get providers() {
-        return agents.providersForNewWork().map(({ definition, label, endpoints = {} }) => ({
-          name: definition.name,
-          label,
-          endpoints,
-        }));
+        return agents.providersForNewWork().map(catalogued);
+      },
+      get leaving() {
+        const current = agents.providersForNewWork();
+        return agents.providers.filter((entry) => !current.includes(entry)).map(catalogued);
       },
     },
     new Map(trackers.map(({ definition, label }) => [definition.name, label])),
@@ -1886,7 +1890,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     );
   };
   const runPlugins = runPluginsNow();
-  installedPlugins.onChange(async () => {
+  installedPlugins.onChange(() => {
     agents.refresh();
     facts = factsNow();
     vmPlugins.refresh();
@@ -1894,10 +1898,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     verifyStages.splice(0, verifyStages.length, ...stagesNow());
     extensions.refresh();
     doctorCache.forget();
-    await shareProviderKeys(providerKeys);
-    await refreshTelemetry?.();
-    await refreshModelPricesSoon(store);
   });
+  installedPlugins.onChange(() => shareProviderKeys(providerKeys));
+  installedPlugins.onChange(() => refreshTelemetry?.());
+  installedPlugins.onChange(() => refreshModelPricesSoon(store));
   const whyStageMissing = async (id: string) =>
     missingStage(installedPlugins, await store.run(pluginPackagesSteps), id);
   let server: TlsServer;

@@ -20,10 +20,14 @@ export type ProviderRoute = {
 
 type Catalogued = Pick<Q, "inference" | "agentProviders" | "signIns">;
 
-const providerNamed = (q: Catalogued, name: string) =>
-  q.inference?.providers.find((provider) => provider.name === name);
+/* Why: Work that is already assigned may still use a provider that is being removed. */
+const providerNamed = (q: Catalogued, name: string, assigned = false) =>
+  [...(q.inference?.providers ?? []), ...((assigned && q.inference?.leaving) || [])].find(
+    (provider) => provider.name === name,
+  );
 
-export const providerLabel = (q: Catalogued, name: string) => providerNamed(q, name)?.label ?? name;
+export const providerLabel = (q: Catalogued, name: string) =>
+  providerNamed(q, name, true)?.label ?? name;
 
 const offersPlan = (q: Catalogued, agent: string, provider: string) =>
   !!q.signIns?.(agent)?.some((signIn) => signIn.provider === provider);
@@ -41,8 +45,8 @@ export function needsProviderRoute(q: Catalogued, { agent, provider }: ProviderU
 
 /* Invariant: The logins of this provider that the agent can work with. A provider with a plan login
  * for an agent serves that agent by key only when it is the agent's own maker. */
-export function providerLogins(q: Catalogued, agent: string, name: string) {
-  const provider = providerNamed(q, name);
+export function providerLogins(q: Catalogued, agent: string, name: string, assigned = false) {
+  const provider = providerNamed(q, name, assigned);
   if (!provider) return { plan: false, key: false };
   const { endpoints } = provider;
   const plan = offersPlan(q, agent, name);
@@ -52,8 +56,8 @@ export function providerLogins(q: Catalogued, agent: string, name: string) {
   return { plan, key: !!shared && (own || (!plan && !!agentFacts(q, agent)?.route)) };
 }
 
-export const providerServes = (q: Catalogued, agent: string, name: string) =>
-  Object.values(providerLogins(q, agent, name)).includes(true);
+export const providerServes = (q: Catalogued, agent: string, name: string, assigned = false) =>
+  Object.values(providerLogins(q, agent, name, assigned)).includes(true);
 
 export const defaultProviderKey = (agent: string) => "agent-default-provider:" + agent;
 
@@ -129,10 +133,11 @@ export function* providerRouteSteps(
   workspaceId: string,
   use: ProviderUse,
   role: "implementer" | "reviewer",
+  assigned = false,
 ): Steps<{ route: ProviderRoute | null } | { problem: string }> {
   const { provider: name, model } = use;
   if (name === undefined) return { route: null };
-  const provider = providerNamed(q, name);
+  const provider = providerNamed(q, name, assigned);
   if (!provider)
     return {
       problem:
@@ -147,7 +152,7 @@ export function* providerRouteSteps(
   const agent = agentLabel(q, use.agent);
   const inference = q.inference?.agent(use.agent);
   const shared = (inference?.protocols ?? []).filter((protocol) => provider.endpoints[protocol]);
-  if (!providerServes(q, use.agent, name))
+  if (!providerServes(q, use.agent, name, assigned))
     return {
       problem: `${agent} can't use it, because they share no format. Name another provider or agent in the file.`,
     };

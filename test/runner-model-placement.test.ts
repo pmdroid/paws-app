@@ -496,7 +496,17 @@ test.each(PROVIDER_CASES)(
       account: { accountId: native.accountId, bindingId: native.id, named: true },
       low: false,
     });
+    const usePlan = (enabled: 0 | 1) =>
+      seed(db, (q) =>
+        q.orm
+          .update(q.t.agentAccount)
+          .set({ enabled })
+          .where(eq(q.t.agentAccount.id, native.accountId)),
+      );
     if (own) {
+      expect(await fit(own)).toMatchObject({ account: { accountId: native.accountId } });
+      // Why: The key of the agent's own maker pays only while no plan login of the owner does.
+      await usePlan(0);
       const found = await fit(own);
       expect(found).toMatchObject({ account: { accountId: keys.get(own) } });
       expect(found).not.toHaveProperty("account.route");
@@ -539,16 +549,18 @@ test.each(PROVIDER_CASES)(
       });
     for (const [provider, id] of keys) {
       await observe("exhausted", id, NOW);
-      expect(await fit(provider)).toMatchObject({ code: "exhausted" });
+      // Why: The plan login that is off is refused too, so the key's own reason can come second.
+      expect(JSON.stringify(await fit(provider))).toContain('"code":"exhausted"');
       await observe("ok", id, NOW + 1);
       await observe("auth_required", id, NOW + 2);
       expect(await fit(provider)).toHaveProperty("reason");
       await seed(db, (q) =>
         q.orm.update(q.t.agentAccount).set({ removedAt: NOW }).where(eq(q.t.agentAccount.id, id)),
       );
-      expect(await fit(provider)).toMatchObject({ code: "removed" });
+      expect(JSON.stringify(await fit(provider))).toContain('"code":"removed"');
       if (provider !== own) expect(await placed(provider)).toBeUndefined();
     }
+    await usePlan(1);
     expect(await fit()).toMatchObject({ account: { accountId: native.accountId } });
   },
 );

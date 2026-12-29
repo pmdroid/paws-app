@@ -201,6 +201,12 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   },
 ];
 
+/* Why: The agent that people use this provider's plan login with. */
+export const usualAgentOf = (provider: string) =>
+  MOVED_PLUGINS.find(
+    (plugin) => plugin.kind === "agent-provider" && plugin.usualProvider === provider,
+  );
+
 /* Why: A plugin that isn't installed can't say its own name. */
 export function shippedPluginLabel(kind: MovedPlugin["kind"], id: string): string {
   return MOVED_PLUGINS.find((plugin) => plugin.kind === kind && plugin.id === id)?.label ?? id;

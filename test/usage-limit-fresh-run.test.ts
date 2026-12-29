@@ -147,7 +147,10 @@ test("a frozen Codex run in a 3-day cooldown starts a fresh Claude run, ends the
   const next = await f.internals.ensureRun(await f.item(), true);
   expect(next.id).not.toBe(f.run.id);
   expect((await f.item()).currentRunId).toBe(next.id);
-  expect((await f.internals.readProfileSnapshot(next.id))!.profiles).toEqual(claude);
+  expect((await f.internals.readProfileSnapshot(next.id))!.profiles).toMatchObject({
+    implementer: { ...claude.implementer, provider: "anthropic" },
+    reviewer: { ...claude.reviewer, provider: "anthropic" },
+  });
   const runs = new Map((await listRuns(f.db)).map((run) => [run.id, run.status]));
   expect(runs.get(f.run.id)).toBe("ended");
   expect(runs.get(next.id)).toBe("active");

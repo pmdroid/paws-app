@@ -1,6 +1,7 @@
 import { itemOwnerScopeSteps } from "../runner-placement";
 import {
   type AgentUse,
+  needsProviderRoute,
   ownerAgentSignInSteps,
   ownerHasSignedInAgentAccountSteps,
   type Q,
@@ -19,6 +20,19 @@ export type MissingAgentAccount = Extract<
 
 export function questionSession(item: WorkItemRecord): string {
   return item.sessionId;
+}
+
+/* Why: Says whether an agent that reports a refused sign-in worked with a key or with a plan login. */
+export function* usesKeySteps(q: Q, itemId: string, use: AgentUse): Steps<boolean> {
+  if (needsProviderRoute(q, use)) return true;
+  const owner = yield* itemOwnerScopeSteps(q, itemId);
+  if (!owner) return false;
+  const { payer } = yield* workAccountPolicySteps(q, {
+    workspaceId: owner.workspaceId,
+    requesterId: owner.ownerUserId,
+    itemId,
+  });
+  return (yield* ownerAgentSignInSteps(q, payer, use)).key;
 }
 
 export function* missingAgentAccountSteps(

@@ -66,8 +66,9 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
       ...AGENTS,
     ]);
     expect(installed.own.map(({ program }) => program?.agent).toSorted()).toEqual([...AGENTS]);
-    const db = postgresDb(store.db.orm, TEST_AGENTS, undefined, undefined, () =>
-      installed.own.map((provider) => ({
+    let removed = false;
+    const db = postgresDb(store.db.orm, TEST_AGENTS, undefined, undefined, (_id, assigned) =>
+      (removed && !assigned ? [] : installed.own).map((provider) => ({
         id: provider.definition.name,
         label: provider.label,
         version: provider.definition.implementationVersion,
@@ -121,7 +122,10 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
           repository: { id: REPOSITORY, baseSha: "a".repeat(40) },
           prompt: "Work",
         });
+      // Invariant: A turn that was assigned before its agent's plugin was removed is still delivered.
+      removed = type !== "probe";
       const sent = await work.commands(runnerId, { providerLaunch: true });
+      removed = false;
       const mine = sent
         .map((envelope) =>
           checkRunnerCommand(envelope, {

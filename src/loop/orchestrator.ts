@@ -18,6 +18,7 @@ import {
   questionSession,
   type MissingAgentAccount,
   type ProfileRole,
+  usesKeySteps,
 } from "./item-reads";
 import { itemOwnerScopeSteps, type RunnerPlacement } from "../runner-placement";
 import {
@@ -4011,9 +4012,11 @@ export class Orchestrator {
           throw new AgentServiceError(message);
         const { agent, provider } = profiles.implementer;
         const name = agentLabel(this.store, agent);
-        const body = provider
-          ? unusableKeyQuestion(finished.key, name, providerLabel(this.store, provider))
-          : signedOutQuestion(finished.key, name, message);
+        const body =
+          provider &&
+          (await this.store.run((q) => usesKeySteps(q, finished.id, profiles.implementer)))
+            ? unusableKeyQuestion(finished.key, name, providerLabel(this.store, provider))
+            : signedOutQuestion(finished.key, name, message);
         if (!(await this.askUnchangingError(finished, body)))
           await this.fail(finished, "auth", message);
         return;
@@ -6152,7 +6155,7 @@ export class Orchestrator {
       await this.post(
         item,
         "thought",
-        `\`.agents/paws.yaml\` now names ${profileDescription(profiles.reviewer)} as the reviewer, but the same model wrote this change. ${profileDescription(snapshot.profiles.reviewer)} stays its reviewer.`,
+        `\`.agents/paws.yaml\` now names ${profileDescription(this.store, profiles.reviewer)} as the reviewer, but the same model wrote this change. ${profileDescription(this.store, snapshot.profiles.reviewer)} stays its reviewer.`,
         `reviewer-kept:${runId}:${change}`,
       );
       return;
@@ -6171,7 +6174,7 @@ export class Orchestrator {
     await this.post(
       item,
       "thought",
-      `\`.agents/paws.yaml\` now names ${profileDescription(profiles.reviewer)} as the reviewer, so it reviews from here on.`,
+      `\`.agents/paws.yaml\` now names ${profileDescription(this.store, profiles.reviewer)} as the reviewer, so it reviews from here on.`,
       `reviewer-changed:${runId}:${change}`,
     );
   }
@@ -10280,10 +10283,10 @@ export class Orchestrator {
           route = { none: checked };
           onRouteRefused?.(profile);
           thoughts.push(
-            `\`.agents/paws.yaml\` routing rule ${rule.name} asks for implementer ${profileDescription(profile)}; ${checked}. Using ${profileDescription(unrouted)}.`,
+            `\`.agents/paws.yaml\` routing rule ${rule.name} asks for implementer ${profileDescription(q, profile)}; ${checked}. Using ${profileDescription(q, unrouted)}.`,
           );
           refusals?.push(
-            `repository profile refused item=${itemId} role=implementer rule=${rule.name} requested=${JSON.stringify(profileDescription(profile))} reason=${JSON.stringify(checked)} using=${JSON.stringify(profileDescription(unrouted))}`,
+            `repository profile refused item=${itemId} role=implementer rule=${rule.name} requested=${JSON.stringify(profileDescription(q, profile))} reason=${JSON.stringify(checked)} using=${JSON.stringify(profileDescription(q, unrouted))}`,
           );
         } else {
           const resolved = yield* this.resolveProfileModelSteps(
@@ -13684,11 +13687,10 @@ function routeLine(itemId: string, route: NonNullable<ProfileSnapshot["route"]>)
     : `route item=${itemId} rule=${route.name} preset=${route.preset} checks=${route.checks ?? "default"}`;
 }
 
-function profileDescription(profile: AgentProfile): string {
+function profileDescription(q: Parameters<typeof needsProviderRoute>[0], profile: AgentProfile) {
   const { agent, provider, model, effort } = profile;
-  return [agent, model ?? "(default model)", effort, provider && `through ${provider}`]
-    .filter(Boolean)
-    .join(" ");
+  const through = needsProviderRoute(q, profile) && `through ${provider}`;
+  return [agent, model ?? "(default model)", effort, through].filter(Boolean).join(" ");
 }
 
 type RouteSource = "label" | "repository" | "workspace" | "override" | "route";

@@ -45,7 +45,7 @@ import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../
 import { githubClient } from "../e2e-harness";
 import { workspaceAdmission } from "../fake-workspace";
 import { runtimeProcess } from "./runner-runtime-process";
-import { ownAgents } from "../plugin-sources";
+import { ownAgents, ownInferenceProviders } from "../plugin-sources";
 import { postedTexts } from "../start-work";
 import { waitFor } from "../wait-for";
 import { forGitHub } from "../github-repository";
@@ -194,7 +194,11 @@ const start = () =>
       PAWS_HOME: home,
       PAWS_PORT: "0",
     },
-    { refreshRepositories: false, ownAgents: ownAgents() },
+    {
+      refreshRepositories: false,
+      ownAgents: ownAgents(),
+      inferenceProviders: ownInferenceProviders(),
+    },
   );
 let paws = await start();
 await paws.ready;
