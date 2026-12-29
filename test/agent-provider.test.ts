@@ -41,7 +41,7 @@ test("discovery, stage selection and sign-ins use scoped IDs", async () => {
   const provider = registry.resolve("sample-agent");
   expect(provider.models?.()[0]).toMatchObject({ efforts: ["low", "high"], fast: false });
   const signedIn = withSignIns(provider, [fakeInferenceProvider("sample-agent", "other")]);
-  expect(signedIn.signIns.map(({ id, provider }) => [id, provider])).toEqual([
+  expect(signedIn.signIns.map((method) => [method.id, method.provider])).toEqual([
     ["plan", "example-inference"],
   ]);
   const method = agentSignIn(signedIn, "plan");

@@ -161,7 +161,9 @@ export async function startInstalledPlugins(options: {
     stages,
     starts,
     leaving,
-    onChange: (listener) => void listeners.push(listener),
+    onChange(listener) {
+      listeners.push(listener);
+    },
     sync() {
       const next = last.then(sync);
       last = next.catch(() => undefined);

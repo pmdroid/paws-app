@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import createGoogleAiPlan from "../../packages/plugin-google-ai-plan/src/plugin";
+import { createGoogleAiPlanPlugin } from "../../test/plugin-sources";
 import { savePluginValues } from "../../test/plugin-values";
 import { tempStore } from "../../test/pglite";
 import { createFakeGitReader } from "../closeout-spec";
@@ -398,7 +398,7 @@ test("a value a VM provider no longer declares stays out of runs and survives a 
 
 test("every run stores the settings of an installed inference provider, because any agent can use its sign-in", async () => {
   const { db, close } = await tempStore();
-  const { definition: provider } = createGoogleAiPlan();
+  const { definition: provider } = createGoogleAiPlanPlugin();
   const plugin = "inference-provider:google-ai-plan";
   const settings = (installed: boolean, workspace: string | null = "team") =>
     pluginSettings(db, async () => workspace, {

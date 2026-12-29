@@ -236,7 +236,7 @@ test("each coding agent names its formats and its own maker", () => {
 });
 
 test("a provider offers a plan login, an API key or both, and each login is complete", () => {
-  const { definition, label, signIns, ...key } = fakeInferenceProvider("sample-agent");
+  const { definition, label: _label, signIns, ...key } = fakeInferenceProvider("sample-agent");
   const [plan] = signIns!;
   const problem = (change: Partial<InferenceProvider>) =>
     inferenceProviderProblem({ definition, ...change });

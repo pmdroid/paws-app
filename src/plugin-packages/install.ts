@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import {
+  agentsUsingProviderSteps,
   auditWorkspaceAccessSteps,
+  defaultProviderKey,
   deletePluginPackageSteps,
   deletePluginVersionSteps,
   insertPluginPackageSteps,
@@ -12,6 +14,9 @@ import {
   pluginPackagesSteps,
   pluginPackageSteps,
   pluginProvidedByOtherSteps,
+  providerServes,
+  readSettingSteps,
+  updateSettingSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
   type Db,
@@ -45,6 +50,15 @@ export type InstalledPlugin = Readonly<{
   integrity: string;
   installedBy: string;
   installedAt: number;
+}>;
+
+export type AgentProviderChoice = Readonly<{
+  id: string;
+  label: string;
+  package: string;
+  installed: boolean;
+  version: string | null;
+  source: "npm" | "clone" | null;
 }>;
 
 /* Invariant: A plugin this Paws uses that has moved to its own package, which isn't installed yet. */
@@ -156,6 +170,43 @@ function* storePluginSteps(
   return { manifest, replaced: same?.source ?? null, unchanged: false };
 }
 
+type NewPlugin = Parameters<typeof storePluginSteps>[1];
+/* Why: The provider that an agent works through, with its plugin when that one isn't installed yet. */
+type NeededProvider = Readonly<{ id: string; picked: boolean; plugin: NewPlugin | null }>;
+
+/* Invariant: An agent and the provider that it needs are installed together or not at all. */
+function* storeWithProviderSteps(
+  q: Q,
+  plugin: NewPlugin,
+  provider: NeededProvider | null,
+  actor: PluginActor | null,
+  now: number,
+) {
+  yield* lockPluginPackagesSteps(q);
+  if (provider?.plugin) yield* storePluginSteps(q, provider.plugin, actor, now);
+  const stored = yield* storePluginSteps(q, plugin, actor, now);
+  if (provider?.picked)
+    yield* saveDefaultProviderSteps(q, plugin.manifest.id, provider.id, actor, now);
+  return stored;
+}
+
+function* saveDefaultProviderSteps(
+  q: Q,
+  agent: string,
+  provider: string,
+  actor: PluginActor | null,
+  now: number,
+) {
+  yield* updateSettingSteps(q, defaultProviderKey(agent), () => provider, now);
+  yield* auditWorkspaceAccessSteps(q, {
+    workspaceId: actor?.workspaceId ?? (yield* onlyWorkspaceSteps(q)),
+    userId: actor?.userId ?? null,
+    action: "agent.default_provider",
+    subject: `${agent}: ${provider}`,
+    now,
+  });
+}
+
 /* Security: For the command line only. Whoever can open this Paws' database already stands above its admins. */
 export function installPluginFile(store: Db, file: Uint8Array, now = Date.now()) {
   const plugin = readPluginFile(file);
@@ -263,7 +314,124 @@ export function createPluginPackages(options: {
       : { version, source: "clone" as const };
   }
 
+  async function fetchFromNpm(name: string, version: string): Promise<NewPlugin> {
+    const signal = AbortSignal.timeout(timeoutMs);
+    const integrity = await listedIntegrity(name, version, signal);
+    const stored = await store.run((q) => pluginPackageSteps(q, name, version));
+    refuseChanged(stored, integrity);
+    // Why: The same checksum means the same file, so it isn't downloaded again.
+    const plugin =
+      stored?.integrity === integrity
+        ? { manifest: stored.manifest as PluginManifest, code: stored.code }
+        : await fetchPackage(name, version, integrity, signal).catch(unreachable);
+    return { ...plugin, integrity, source: "npm" };
+  }
+
+  /* Security: Only for the fixed names of Paws' own plugins, and only from the source beside the running Paws, which is trusted as much as Paws itself. */
+  async function buildFromClone(own: MovedPlugin): Promise<NewPlugin> {
+    const plugin = { ...readPluginFile(await clone.pack(own.package)), source: "clone" as const };
+    const { manifest } = plugin;
+    if (manifest.package !== own.package || manifest.kind !== own.kind || manifest.id !== own.id)
+      throw new PluginPackageError("The build gave another plugin, so it wasn't installed.");
+    return plugin;
+  }
+
+  async function fetchOwn(own: MovedPlugin): Promise<NewPlugin> {
+    const { version, source } = await offered(own);
+    if (source === null)
+      throw new PluginPackageError(
+        `Paws can't get the ${own.label} plugin by itself here. Install it from a file first.`,
+      );
+    return source === "npm" ? fetchFromNpm(own.package, version) : buildFromClone(own);
+  }
+
+  const providersFor = (agent: string) => {
+    const { usualProvider } = moved.find((p) => p.kind === "agent-provider" && p.id === agent) ?? {};
+    return moved
+      .filter((plugin) => plugin.kind === "inference-provider" && plugin.agents?.includes(agent))
+      .toSorted((a, b) => Number(b.id === usualProvider) - Number(a.id === usualProvider));
+  };
+
+  /* Why: Without a pick an agent gets the provider it had, or else its usual one, which comes first. */
+  async function neededProvider(
+    { kind, id, label }: PluginManifest,
+    picked?: string,
+  ): Promise<NeededProvider | null> {
+    const fitting = kind === "agent-provider" ? providersFor(id) : [];
+    const { rows, saved } = await store.run(function* (q) {
+      return {
+        rows: yield* pluginPackagesSteps(q),
+        saved: yield* readSettingSteps(q, defaultProviderKey(id)),
+      };
+    });
+    const name = picked ?? saved ?? fitting[0]?.id;
+    const own = fitting.find((plugin) => plugin.id === name);
+    if (picked !== undefined && !own)
+      throw new PluginPackageError(`${label} can't use this provider. Pick another one.`);
+    if (!own) return null;
+    const there = rows.some((row) => row.kind === own.kind && row.pluginId === own.id);
+    return {
+      id: own.id,
+      picked: picked !== undefined,
+      plugin: there ? null : await fetchOwn(own),
+    };
+  }
+
+  async function storeAgentOrPlugin(plugin: NewPlugin, actor: PluginActor | null, pick?: string) {
+    const provider = await neededProvider(plugin.manifest, pick);
+    return store.transaction((q) => storeWithProviderSteps(q, plugin, provider, actor, now()));
+  }
+
   return {
+    /* Invariant: Only plugins from the fixed list, and only where one workspace's admin could install them. */
+    async installNamed(
+      kind: "agent-provider" | "inference-provider",
+      id: string,
+      provider?: string,
+    ): Promise<boolean> {
+      const own = moved.find((plugin) => plugin.kind === kind && plugin.id === id);
+      if (!own || (await store.run(onlyWorkspaceSteps)) === null) return false;
+      const plugin = await fetchOwn(own);
+      if (kind === "agent-provider" && provider !== undefined) {
+        const named = providersFor(id).find((entry) => entry.id === provider);
+        const rows = await store.run(pluginPackagesSteps);
+        const there = rows.some((row) => row.kind === "inference-provider" && row.pluginId === provider);
+        const needed = named && !there ? await fetchOwn(named) : null;
+        await store.transaction((q) =>
+          storeWithProviderSteps(
+            q,
+            plugin,
+            { id: provider, picked: false, plugin: needed },
+            null,
+            now(),
+          ),
+        );
+      } else await storeAgentOrPlugin(plugin, null);
+      return true;
+    },
+
+    /* Why: What an admin can pick from when an agent is installed, its usual provider first. */
+    async providers(agent: string): Promise<AgentProviderChoice[]> {
+      const rows = await store.run(pluginPackagesSteps);
+      return Promise.all(
+        providersFor(agent).map(async ({ kind, id, label, package: name, ...own }) => ({
+          ...{ id, label, package: name },
+          installed: rows.some((row) => row.kind === kind && row.pluginId === id),
+          ...(await offered({ kind, id, label, package: name, ...own })),
+        })),
+      );
+    },
+
+    async setDefaultProvider(actor: PluginActor, agent: string, provider: string): Promise<void> {
+      await store.transaction(function* (q) {
+        yield* lockPluginPackagesSteps(q);
+        yield* requireInstallerSteps(q, actor);
+        if (!providerServes(q, agent, provider))
+          throw new PluginPackageError("This agent can't use this provider. Pick another one.");
+        yield* saveDefaultProviderSteps(q, agent, provider, actor, now());
+      });
+    },
+
     /* Why: The packages that a new build from the clone can update, by name. */
     async rebuildable(): Promise<ReadonlySet<string>> {
       const found = await Promise.all(
@@ -355,41 +523,32 @@ export function createPluginPackages(options: {
     /* Invariant: Fetches, checks and stores one exact version. It never runs the plugin's code. */
     async install(
       actor: PluginActor,
-      input: { package: string; version: string },
+      input: { package: string; version: string; provider?: string },
     ): Promise<PluginManifest> {
       const { name, version } = checkedInput(input);
       await store.run((q) => requireInstallerSteps(q, actor));
-      const signal = AbortSignal.timeout(timeoutMs);
-      const integrity = await listedIntegrity(name, version, signal);
-      const stored = await store.run((q) => pluginPackageSteps(q, name, version));
-      refuseChanged(stored, integrity);
-      // Why: The same checksum means the same file, so it isn't downloaded again.
-      const plugin =
-        stored?.integrity === integrity
-          ? { manifest: stored.manifest as PluginManifest, code: stored.code }
-          : await fetchPackage(name, version, integrity, signal).catch(unreachable);
-      const stores = { ...plugin, integrity, source: "npm" as const };
-      return (await store.transaction((q) => storePluginSteps(q, stores, actor, now()))).manifest;
+      const plugin = await fetchFromNpm(name, version);
+      return (await storeAgentOrPlugin(plugin, actor, input.provider)).manifest;
     },
 
-    async installFile(actor: PluginActor, file: Uint8Array): Promise<PluginManifest> {
+    async installFile(
+      actor: PluginActor,
+      file: Uint8Array,
+      provider?: string,
+    ): Promise<PluginManifest> {
       await store.run((q) => requireInstallerSteps(q, actor));
-      const plugin = readPluginFile(file);
-      return (await store.transaction((q) => storePluginSteps(q, plugin, actor, now()))).manifest;
+      return (await storeAgentOrPlugin(readPluginFile(file), actor, provider)).manifest;
     },
 
-    /* Security: Only for the fixed names of Paws' own plugins, and only from the source beside the running Paws, which is trusted as much as Paws itself. */
-    async installClone(actor: PluginActor, name: string) {
+    async installClone(actor: PluginActor, name: string, provider?: string) {
       await store.run((q) => requireInstallerSteps(q, actor));
       const own = moved.find((plugin) => plugin.package === name);
       if (own === undefined || (await offered(own)).source !== "clone")
         throw new PluginPackageError("Paws can't build this plugin from its own source here.");
-      const plugin = { ...readPluginFile(await clone.pack(name)), source: "clone" as const };
-      const { manifest } = plugin;
-      if (manifest.package !== name || manifest.kind !== own.kind || manifest.id !== own.id)
-        throw new PluginPackageError("The build gave another plugin, so it wasn't installed.");
-      const { unchanged } = await store.transaction((q) =>
-        storePluginSteps(q, plugin, actor, now()),
+      const { manifest, unchanged } = await storeAgentOrPlugin(
+        await buildFromClone(own),
+        actor,
+        provider,
       );
       return { manifest, unchanged };
     },
@@ -411,9 +570,16 @@ export function createPluginPackages(options: {
           // Why: Its connection or its accounts stay stored, and its work goes on once a package that starts is installed. A code host's connection has no other end.
           if (
             kind === "code-host" ||
-            (["issue-provider", "agent-provider"].includes(kind) && !running(name))
+            (["issue-provider", "agent-provider", "inference-provider"].includes(kind) &&
+              !running(name))
           )
             continue;
+          const agents =
+            kind === "inference-provider" ? yield* agentsUsingProviderSteps(q, pluginId) : [];
+          if (agents.length)
+            throw new PluginPackageError(
+              `${agents.join(" and ")} ${agents.length === 1 ? "uses" : "use"} this provider. Pick another one on the agent's page first, or remove the agent.`,
+            );
           if (yield* pluginInUseSteps(q, kind, pluginId))
             throw new PluginPackageError(
               kind === "issue-provider"

@@ -23,6 +23,9 @@ export type MovedPlugin = Readonly<{
   package: string;
   /* Security: The exact version Paws offers and its SHA-512 on npm. Null until the package is published. */
   release: Readonly<{ version: string; integrity: string }> | null;
+  /* Why: A plugin that isn't installed can't say which others it works with, and an agent needs a provider from its first turn. */
+  usualProvider?: string;
+  agents?: readonly string[];
 }>;
 
 /* Security: Paws' own plugins that have a package. Only that package may use the ID, also after Paws stops shipping its copy. */
@@ -138,6 +141,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     label: "Claude",
     package: "@pmdroid/paws-plugin-claude",
     release: null,
+    usualProvider: "anthropic",
   },
   {
     kind: "agent-provider",
@@ -145,6 +149,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     label: "Codex",
     package: "@pmdroid/paws-plugin-codex",
     release: null,
+    usualProvider: "openai",
   },
   {
     kind: "agent-provider",
@@ -152,6 +157,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     label: "OpenCode",
     package: "@pmdroid/paws-plugin-opencode",
     release: null,
+    usualProvider: "opencode-console",
   },
   {
     kind: "inference-provider",
@@ -159,6 +165,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     label: "Anthropic",
     package: "@pmdroid/paws-plugin-anthropic",
     release: null,
+    agents: ["claude", "opencode"],
   },
   {
     kind: "inference-provider",
@@ -166,6 +173,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     label: "OpenAI",
     package: "@pmdroid/paws-plugin-openai",
     release: null,
+    agents: ["codex", "opencode"],
   },
   {
     kind: "inference-provider",
@@ -173,6 +181,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     label: "OpenRouter",
     package: "@pmdroid/paws-plugin-openrouter",
     release: null,
+    agents: ["claude", "codex", "opencode"],
   },
   {
     kind: "inference-provider",
@@ -180,6 +189,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     label: "OpenCode Console",
     package: "@pmdroid/paws-plugin-opencode-console",
     release: null,
+    agents: ["opencode"],
   },
   {
     kind: "inference-provider",
@@ -187,6 +197,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     label: "Google AI plan",
     package: "@pmdroid/paws-plugin-google-ai-plan",
     release: null,
+    agents: ["opencode"],
   },
 ];
 

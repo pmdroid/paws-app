@@ -30,8 +30,9 @@ export function liveAgents(
     first: readonly T[],
     rest: readonly T[] = [],
   ) => [...first, ...rest.filter((entry) => !first.some((one) => nameOf(one) === nameOf(entry)))];
-  const fill = <T>(list: T[], entries: readonly T[]) =>
-    void list.splice(0, list.length, ...entries);
+  const fill = <T>(list: T[], entries: readonly T[]) => {
+    list.splice(0, list.length, ...entries);
+  };
 
   function refresh() {
     fill(providers, merged(installed.inferenceProviders ?? [], others.providers));

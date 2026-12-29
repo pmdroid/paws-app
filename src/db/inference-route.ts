@@ -66,6 +66,14 @@ export function* defaultProviderSteps(q: Q, agent: string): Steps<string | undef
   );
 }
 
+/* Why: Removing the provider would leave these agents without one. */
+export function* agentsUsingProviderSteps(q: Q, provider: string): Steps<string[]> {
+  const labels: string[] = [];
+  for (const [agent, { label }] of q.agentProviders?.() ?? [])
+    if ((yield* defaultProviderSteps(q, agent)) === provider) labels.push(label);
+  return labels;
+}
+
 /* Why: Only accounts of these sign-ins run the model, so a runner's own model list doesn't show it. */
 export const signInsForModel = (q: Catalogued, agent: string, model: string | null | undefined) =>
   (model && q.signIns?.(agent)?.filter(({ models }) => models?.includes(model))) || [];

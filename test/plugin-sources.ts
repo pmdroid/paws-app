@@ -46,7 +46,7 @@ export {
 } from "../packages/plugin-opentelemetry/src/plugin";
 export { checkClaudeToken } from "../packages/plugin-anthropic/src/claude-plan";
 export { GOOGLE_AI_PLAN_MODELS } from "../packages/plugin-google-ai-plan/src/google-ai-plan";
-export { createGoogleAiPlanProvider };
+export { createGoogleAiPlanProvider, googleAiPlan as createGoogleAiPlanPlugin };
 
 /* Why: An agent signs in through its provider's plugin, so a test gets both together. */
 type With<Methods extends readonly AgentSignIn[]> = AgentWithSignIns & {
