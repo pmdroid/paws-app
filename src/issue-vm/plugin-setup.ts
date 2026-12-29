@@ -22,7 +22,6 @@ import type { NewVmRunnerRelease } from "./runner-release";
 export type VmPluginHostOptions = Pick<VmPluginSetupHost, "publicUrl" | "serverCa"> & {
   store: Db;
   home: string;
-  source: Readonly<Record<string, string | undefined>>;
   runnerRelease: NewVmRunnerRelease;
   vmId(provider: string, name: string): Promise<string | null>;
 };
@@ -42,10 +41,8 @@ export function* vmSetupCurrentSteps(q: Q, { definition, setup }: VmProviderPlug
 }
 
 function setupHost(provider: string, options: VmPluginHostOptions): VmPluginSetupHost {
-  const { store, home, source, runnerRelease } = options;
-  const variable = `PAWS_${provider.toUpperCase().replaceAll("-", "_")}_ISSUE_VM`;
+  const { store, home, runnerRelease } = options;
   return {
-    operatorProfile: source[variable],
     isPrivateAddress: (host) => isPrivateAddress(host, networkFor(store)?.addresses),
     publicUrl: options.publicUrl,
     serverCa: options.serverCa,
@@ -66,9 +63,15 @@ function setupHost(provider: string, options: VmPluginHostOptions): VmPluginSetu
         return false;
       }
     },
-    saveKey: (key, { first = false } = {}) => saveVmProviderToken(home, provider, key, first),
-    hasOpenVms: async () =>
-      (await store.run((q) => openVmAllocationsSteps(q, provider))).length > 0,
+    saveKey: (key) => saveVmProviderToken(home, provider, key),
+    openVms: async () =>
+      (await store.run((q) => openVmAllocationsSteps(q, provider))).map(
+        ({ installation, serverType, location }) => ({
+          installationId: installation,
+          serverType,
+          location,
+        }),
+      ),
     read: (name) => store.run((q) => readSettingSteps(q, vmSetupKey(provider, name))),
     replace: (name, from, to, { onlyWithoutVms = false } = {}) =>
       store.transaction(function* (q) {

@@ -102,7 +102,7 @@ export function isSetupVm(plugin: VmProviderPlugin): plugin is SetupVmPlugin {
         supportsVmBilling(billing) &&
         !!billing?.allocation &&
         // Why: Settings from the form can change while Paws runs, so the plugin must be able to tell.
-        (setup.firstKeyOnly || works(setup.current))))
+        works(setup.current)))
   );
 }
 

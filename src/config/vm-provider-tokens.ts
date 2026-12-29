@@ -31,8 +31,8 @@ export function readVmProviderToken(home: string, id: string): string | null {
   return readSecretFile(vmProviderTokenPath(home, id))?.trim() || null;
 }
 
-export async function saveVmProviderToken(home: string, id: string, token: string, first = false) {
-  await saveSecret(vmProviderTokenPath(home, id), token, first);
+export async function saveVmProviderToken(home: string, id: string, token: string) {
+  await saveSecret(vmProviderTokenPath(home, id), token);
 }
 
 export type VmProviderTokenStatus = "absent" | "empty" | "readable" | "unreadable";

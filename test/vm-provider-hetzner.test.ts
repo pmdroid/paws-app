@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { eq } from "drizzle-orm";
 import {
   enrollRunnerSteps,
   insertPluginPackageSteps,
@@ -1001,11 +1002,7 @@ const savedSetup = JSON.stringify({
 });
 
 /* Why: Everything a running Paws uses, with a fake Hetzner behind the global fetch. */
-async function switching(
-  fail: FixtureOptions = {},
-  saved: string | null = savedSetup,
-  operatorProfile?: string,
-) {
+async function switching(fail: FixtureOptions = {}, saved: string | null = savedSetup) {
   const { db, close } = await tempStore();
   closers.push(close);
   const home = mkdtempSync(join(tmpdir(), "paws-hetzner-switch-"));
@@ -1045,12 +1042,11 @@ async function switching(
   const spy = spyOn(globalThis, "fetch").mockImplementation(api.fetch as typeof fetch);
   closers.push(() => spy.mockRestore());
 
-  const source = { PAWS_HETZNER_ISSUE_VM: operatorProfile };
   const runnerRelease = createNewVmRunnerRelease({
     installed: runnerVersion,
     latest: async () => runnerVersion,
   });
-  const host = hetznerHost(db, { home, runnerRelease, source });
+  const host = hetznerHost(db, { home, runnerRelease });
   if (fail.token === undefined) await host("hetzner").setup!.saveKey("fixture-only-token");
   const install = async (change: (code: string) => string = asBuilt) => {
     const dist = join(import.meta.dir, "../packages/plugin-hetzner/dist");
@@ -1122,8 +1118,12 @@ async function switching(
     row: () => db.run((q) => issueVmByIdSteps(q, vmId)),
     bill: () => db.run((q) => vmAllocationForUpdateSteps(q, vmId)),
     setting: (name: string) => db.run((q) => readSettingSteps(q, name)),
-    save: (text: string) =>
-      db.transaction((q) => updateSettingSteps(q, "vm-provider.hetzner.setup", () => text)),
+    save: (text: string | null) =>
+      text === null
+        ? seed(db, (q) =>
+            q.orm.delete(q.t.setting).where(eq(q.t.setting.key, "vm-provider.hetzner.setup")),
+          )
+        : db.transaction((q) => updateSettingSteps(q, "vm-provider.hetzner.setup", () => text)),
     release: () => db.transaction((q) => releaseIssueVmSteps(q, { id: vmId, now: Date.now() })),
   };
 }
@@ -1299,64 +1299,47 @@ test.each([
   },
 );
 
-test("the operator's own settings start a server and delete it after a restart", async () => {
-  const { serverHourlyUsdMicros, primaryIpv4HourlyUsdMicros, ...rest } = JSON.parse(savedSetup);
-  const profile = JSON.stringify({
-    ...rest,
-    image: "ubuntu-24.04",
-    runnerSha256: { amd64: rest.runnerSha256 },
-    architecture: undefined,
-    controlPlaneUrl: "https://paws.example.com",
-    runnerApiUrl: "https://paws.example.com:8788",
-    quote: {
-      currency: "USD",
-      location: "hel1",
-      serverType: "cpx22",
-      // Why: An old profile's own quote is ignored; Hetzner's price list sets the price.
-      serverHourlyUsdMicros: serverHourlyUsdMicros / 4,
-      primaryIpv4HourlyUsdMicros,
-      hourlyCeilingUsdMicros: 11_000,
-      expiresAt: Date.now() - 1,
-    },
-  });
-  const w = await switching({}, null, profile);
-  await w.install();
-  await (await w.start()).sweep();
-  expect(await w.bill()).toMatchObject({ serverId: "75", endedAt: null, hourlyUsdMicros: 42_000 });
-  expect(w.api.calls.some(({ path }) => path === "/pricing")).toBe(true);
-  const { plugin, sweep } = await w.start();
-  expect(plugin.setup).toMatchObject({ firstKeyOnly: true, ready: true });
-  expect(plugin.setup.note()).toBe(
-    "Token configured. Prices come from Hetzner's price list at each start.",
-  );
-  expect(await w.release()).toBe(true);
-  await sweep();
-  await sweep();
-  expect(await w.bill()).toMatchObject({ serverId: "75", cleanup: "deleted" });
-});
+test.each([
+  ["no saved settings", null],
+  [
+    "settings for another account",
+    JSON.stringify({ ...JSON.parse(savedSetup), installationId: "paws-fedcba9876543210" }),
+  ],
+])(
+  "a server made with earlier settings is deleted with %s, and then the page takes new ones",
+  async (_name, later) => {
+    const w = await switching();
+    await w.install();
+    await (await w.start()).sweep();
+    const open = await w.bill();
+    expect(open).toMatchObject({ installationId: "paws-0123456789abcdef", serverId: "75" });
 
-test("an operator profile makes no new server while Hetzner's price list can't be read", async () => {
-  const { quote: _quote, ...rest } = JSON.parse(savedSetup);
-  const profile = JSON.stringify({
-    ...rest,
-    image: "ubuntu-24.04",
-    runnerSha256: { amd64: rest.runnerSha256 },
-    architecture: undefined,
-    serverHourlyUsdMicros: undefined,
-    primaryIpv4HourlyUsdMicros: undefined,
-    controlPlaneUrl: "https://paws.example.com",
-  });
-  const w = await switching({ noPricing: true }, null, profile);
-  await w.install();
-  const { plugin, sweep } = await w.start();
-  expect(plugin.setup).toMatchObject({ firstKeyOnly: true, ready: true });
-  expect(plugin.canPlace()).toBe(false);
-  expect(plugin.setup.note()).toBe(
-    "Paws could not read Hetzner's price for cpx22 in hel1, so it makes no new Hetzner VMs. Restart Paws to try again.",
-  );
-  await sweep();
-  expect(await w.bill()).toBeNull();
-});
+    await w.save(later);
+    const after = await w.start();
+    expect(after.plugin.canPlace()).toBe(false);
+    expect(after.plugin.setup.note()).toContain("from earlier settings is still open");
+    const page = await w.page(after.plugin);
+    const id = "vm-provider:hetzner";
+    const form = { location: "hel1", serverType: "cpx22", placement: true };
+    const early = await page.save(id, form, { token: "other-token" });
+    expect(await early.json()).toEqual({ error: expect.stringContaining("still open") });
+
+    expect(await w.release()).toBe(true);
+    for (let pass = 1; pass < 4; pass++) await after.sweep(() => Date.now() + pass * 600_000);
+    expect((await w.row())?.state).toBe("deleted");
+    expect(await w.bill()).toMatchObject({
+      ...open,
+      endedAt: expect.any(Number),
+      cleanup: "deleted",
+    });
+    expect(w.api.count("POST", "/servers")).toBe(1);
+    expect(w.api.count("DELETE", "/servers/75")).toBe(1);
+
+    const saved = await page.save(id, form);
+    expect({ status: saved.status, body: await saved.text() }).toMatchObject({ status: 200 });
+    expect((await w.start()).plugin.canPlace()).toBe(true);
+  },
+);
 
 test("settings that a newer version extended still work, so its server can be deleted", async () => {
   const w = await switching({}, JSON.stringify({ ...JSON.parse(savedSetup), later: true }));
