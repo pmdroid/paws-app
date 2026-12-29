@@ -64,7 +64,7 @@ test("the workspace menu groups its pages by person, work and machines", () => {
   expect(workspaceGroups.flatMap(([, ids]) => ids).length).toBe(WORKSPACE_PAGES.length - 1);
 });
 
-test("the settings have 19 pages, and a plugin has none of its own there", () => {
+test("the settings have 20 pages, and a plugin has none of its own there", () => {
   expect(SETTINGS_PAGES.map((page) => page.name).sort()).toEqual([
     "Account",
     "Agent accounts",
@@ -83,6 +83,7 @@ test("the settings have 19 pages, and a plugin has none of its own there", () =>
     "Plugins",
     "Queue and limits",
     "Storage",
+    "VM costs",
     "Virtual machines",
     "Webhooks",
   ]);

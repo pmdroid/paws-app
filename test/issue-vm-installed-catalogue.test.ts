@@ -92,12 +92,18 @@ test("installed VM sizes and rates appear in settings and price two awake hours"
   const wake = (providers: readonly VmProviderCatalogue[]) =>
     postgresDb(db.orm, TEST_AGENTS, providers).transaction((q) =>
       q.transaction((nested) =>
-        issueVmWakeAdmissionSteps(nested, { workspaceId: "w", provider: "fake", at: now }),
+        issueVmWakeAdmissionSteps(nested, {
+          workspaceId: "w",
+          memberUserId: "ada",
+          provider: "fake",
+          at: now,
+        }),
       ),
     );
   expect(await wake(installed)).toEqual({ ok: true });
-  expect(await wake([allocation])).toMatchObject({ ok: false, spentUsd: null });
-  expect(await wake([])).toMatchObject({ ok: false, spentUsd: null });
+  const unknown = { ok: false, message: expect.stringContaining("spend is unknown") };
+  expect(await wake([allocation])).toMatchObject(unknown);
+  expect(await wake([])).toMatchObject(unknown);
 });
 
 async function interval(hourlyUsd: number | null) {

@@ -340,9 +340,7 @@ describePglite((connect) => {
         refusal: {
           ok: false,
           reason: "spend_limit",
-          spentUsd: expect.any(Number),
-          limitUsd: 0,
-          message: expect.stringContaining("Monthly issue VM spend limit reached"),
+          message: expect.stringContaining("The workspace has reached its monthly cloud VM limit"),
         },
         oldDeleted: true,
       },

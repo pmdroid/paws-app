@@ -9,7 +9,7 @@ import { NativeSelect } from "./ui/native-select";
 const BUDGET = "/api/settings/cost-budget";
 const DESTINATIONS = "/api/settings/alert-destinations";
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
   const result = await response.json().catch(() => null);
   if (!response.ok) throw new Error(result?.error ?? `Request failed (${response.status}).`);
@@ -17,7 +17,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return result as T;
 }
 
-function write(method: "PUT" | "POST", body?: object): RequestInit {
+export function write(method: "PUT" | "POST", body?: object): RequestInit {
   return {
     method,
     headers: {
@@ -28,13 +28,13 @@ function write(method: "PUT" | "POST", body?: object): RequestInit {
   };
 }
 
-type Message = { text: string; error?: boolean };
-const failure = (cause: unknown): Message => ({
+export type Message = { text: string; error?: boolean };
+export const failure = (cause: unknown): Message => ({
   text: String((cause as Error).message),
   error: true,
 });
 
-function Feedback({ message }: { message: Message | null }) {
+export function Feedback({ message }: { message: Message | null }) {
   return (
     message && (
       <p className="ds-hint break-words" role={message.error ? "alert" : "status"}>
@@ -44,7 +44,7 @@ function Feedback({ message }: { message: Message | null }) {
   );
 }
 
-function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
+export function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
   const [data, setData] = useState<T>();
   const [message, setMessage] = useState<Message | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -71,7 +71,13 @@ function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
   };
 }
 
-function ResourceFeedback({ message, retry }: { message: Message | null; retry: () => void }) {
+export function ResourceFeedback({
+  message,
+  retry,
+}: {
+  message: Message | null;
+  retry: () => void;
+}) {
   return message ? (
     <div className="flex flex-wrap items-center gap-2">
       <Feedback message={message} />

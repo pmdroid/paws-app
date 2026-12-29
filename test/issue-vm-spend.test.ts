@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import type { Db, IssueVmProvider, WorkspaceRole } from "../src/db";
 import {
   handleIssueVmGrantRequest,
+  ISSUE_VM_OWN_SPEND_PATH,
   issueVmAdmissionSteps,
   issueVmSpendSteps,
   issueVmSizes,
@@ -34,10 +35,16 @@ async function connected(connect: () => Promise<PgliteTestDb>): Promise<Db> {
 function call(
   db: Db,
   method: string,
-  options: { body?: unknown; role?: WorkspaceRole; at?: number } = {},
+  options: {
+    body?: unknown;
+    role?: WorkspaceRole;
+    at?: number;
+    path?: string;
+    userId?: string;
+  } = {},
 ) {
   return handleIssueVmGrantRequest(
-    new Request(`${ORIGIN}/api/settings/issue-vm/spend`, {
+    new Request(`${ORIGIN}${options.path ?? "/api/settings/issue-vm/spend"}`, {
       method,
       headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
       ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
@@ -48,7 +55,7 @@ function call(
       now: () => options.at ?? NOV + 14 * 24 * HOUR,
       principal: {
         workspaceId: "acme",
-        userId: options.role === "member" ? "ada" : "admin",
+        userId: options.userId ?? (options.role === "member" ? "ada" : "admin"),
         role: options.role ?? "admin",
         authenticatedAt: 0,
         teamIds: [],
@@ -57,13 +64,33 @@ function call(
   );
 }
 
-async function awake(db: Db, id: string, provider: IssueVmProvider, from: number, to?: number) {
+const own = (
+  db: Db,
+  userId: string,
+  options: { monthlyLimitUsd?: unknown; role?: WorkspaceRole; at?: number } = {},
+) =>
+  call(db, "monthlyLimitUsd" in options ? "PUT" : "GET", {
+    path: ISSUE_VM_OWN_SPEND_PATH,
+    userId,
+    role: options.role ?? "member",
+    at: options.at,
+    ...("monthlyLimitUsd" in options ? { body: { monthlyLimitUsd: options.monthlyLimitUsd } } : {}),
+  });
+
+async function awake(
+  db: Db,
+  id: string,
+  provider: IssueVmProvider,
+  from: number,
+  to?: number,
+  memberUserId = `owner-${id}`,
+) {
   await db.run((q) =>
     recordIssueVmSteps(q, {
       id,
       workspaceId: "acme",
       itemId: `item-${id}`,
-      memberUserId: `owner-${id}`,
+      memberUserId,
       provider,
       now: from,
     }),
@@ -73,14 +100,16 @@ async function awake(db: Db, id: string, provider: IssueVmProvider, from: number
     expect(await db.run((q) => markIssueVmAsleepSteps(q, { id, now: to }))).toEqual({ ok: true });
 }
 
-function start(db: Db, provider: IssueVmProvider, at: number) {
+function start(db: Db, provider: IssueVmProvider, at: number, memberUserId = "ada") {
   return db.run((q) =>
-    issueVmAdmissionSteps(q, { workspaceId: "acme", memberUserId: "ada", provider, at }),
+    issueVmAdmissionSteps(q, { workspaceId: "acme", memberUserId, provider, at }),
   );
 }
 
-function wake(db: Db, provider: IssueVmProvider, at: number) {
-  return db.run((q) => issueVmWakeAdmissionSteps(q, { workspaceId: "acme", provider, at }));
+function wake(db: Db, provider: IssueVmProvider, at: number, memberUserId = "ada") {
+  return db.run((q) =>
+    issueVmWakeAdmissionSteps(q, { workspaceId: "acme", memberUserId, provider, at }),
+  );
 }
 
 function spent(db: Db, at: number) {
@@ -124,9 +153,8 @@ describePglite((connect) => {
     const refused = {
       ok: false,
       reason: "spend_limit",
-      spentUsd: 0.072,
-      limitUsd: 0.072,
-      message: "Monthly issue VM spend limit reached ($0.07 of $0.07)",
+      message:
+        "The workspace has reached its monthly cloud VM limit. An admin can change it in Workspace › Virtual machines.",
     } as const;
     expect(await start(db, "boat", at)).toEqual(refused);
     expect(await start(db, "exe-dev", at)).toEqual(refused);
@@ -140,9 +168,72 @@ describePglite((connect) => {
     expect(await wake(db, "boat", at)).toEqual({ ok: true });
   });
 
-  test("members read the spend, only admins set it, and bad values are refused", async () => {
+  test("a member's own limit holds only their cloud starts and wakes until they raise it", async () => {
     const db = await connected(connect);
-    const read = await call(db, "GET", { role: "member" });
+    const at = NOV + 5 * HOUR;
+    await awake(db, "one", "boat", NOV, NOV + 2 * HOUR, "ada");
+    await awake(db, "two", "boat", NOV, NOV + 3 * HOUR, "grace");
+    expect(await (await own(db, "ada", { at }))!.json()).toEqual({
+      month: "2026-11",
+      spentUsd: 0.072,
+      monthlyLimitUsd: 50,
+    });
+
+    const lowered = await own(db, "ada", { monthlyLimitUsd: 0.072, at });
+    expect(await lowered!.json()).toEqual({
+      month: "2026-11",
+      spentUsd: 0.072,
+      monthlyLimitUsd: 0.072,
+    });
+    const refused = {
+      ok: false,
+      reason: "spend_limit",
+      message:
+        "The member this work runs for has reached their monthly cloud VM limit. They can change it in Settings › VM costs.",
+    } as const;
+    expect(await start(db, "boat", at)).toEqual(refused);
+    expect(await wake(db, "exe-dev", at)).toEqual(refused);
+    expect(await start(db, "host", at)).toEqual({ ok: true });
+    expect(await start(db, "boat", at, "grace")).toEqual({ ok: true });
+    expect(await wake(db, "boat", at, "grace")).toEqual({ ok: true });
+    expect(await (await own(db, "grace", { at }))!.json()).toMatchObject({
+      spentUsd: 0.108,
+      monthlyLimitUsd: 50,
+    });
+
+    await own(db, "ada", { monthlyLimitUsd: 1, at });
+    expect(await start(db, "boat", at)).toEqual({ ok: true });
+    expect(await wake(db, "boat", at)).toEqual({ ok: true });
+    expect((await spent(db, at)).monthlyLimitUsd).toBe(50);
+  });
+
+  test("a member's limit counts their spend in this workspace and this month only", async () => {
+    const db = await connected(connect);
+    await own(db, "ada", { monthlyLimitUsd: 0.036 });
+    await awake(db, "one", "boat", NOV, NOV + HOUR, "ada");
+    expect(await start(db, "boat", NOV + 2 * HOUR)).toMatchObject({ reason: "spend_limit" });
+    expect(await start(db, "boat", Date.UTC(2026, 11, 1))).toEqual({ ok: true });
+    await db.run((q) => q.exec(q.orm.update(q.t.issueVm).set({ workspaceId: "other" })));
+    expect(await start(db, "boat", NOV + 2 * HOUR)).toEqual({ ok: true });
+  });
+
+  test("an admin's own limit isn't the workspace's, and bad own limits are refused", async () => {
+    const db = await connected(connect);
+    await own(db, "admin", { role: "admin", monthlyLimitUsd: 5 });
+    expect(await (await own(db, "admin", { role: "admin" }))!.json()).toMatchObject({
+      monthlyLimitUsd: 5,
+    });
+    expect(await (await call(db, "GET"))!.json()).toMatchObject({ monthlyLimitUsd: 50 });
+    for (const monthlyLimitUsd of [-1, null, "7", 1_000_001])
+      expect((await own(db, "ada", { monthlyLimitUsd }))?.status).toBe(400);
+    expect(await (await own(db, "ada"))!.json()).toMatchObject({ monthlyLimitUsd: 50 });
+  });
+
+  test("members read only the prices, only admins set the total limit, and bad values are refused", async () => {
+    const db = await connected(connect);
+    const prices = (await (await call(db, "GET", { role: "member" }))!.json()) as object;
+    expect(Object.keys(prices).toSorted()).toEqual(["catalog", "prices"]);
+    const read = await call(db, "GET");
     expect(read?.status).toBe(200);
     const spend = (await read!.json()) as { catalog: unknown };
     expect(spend).toMatchObject({
@@ -180,7 +271,7 @@ describePglite((connect) => {
     expect(await start(db, "removed", NOV)).toMatchObject({
       ok: false,
       reason: "spend_limit",
-      spentUsd: 0,
+      message: expect.stringContaining("price is unknown"),
     });
   });
 
@@ -206,7 +297,11 @@ describePglite((connect) => {
         ok: true,
       });
       expect((await spent(db, at)).spentUsd).toBeNull();
-      const refused = { ok: false, reason: "spend_limit", spentUsd: null };
+      const refused = {
+        ok: false,
+        reason: "spend_limit",
+        message: expect.stringContaining("spend is unknown"),
+      };
       expect(await start(db, "boat", at)).toMatchObject(refused);
       expect(await wake(db, "exe-dev", at)).toMatchObject(refused);
       expect(await start(db, "host", at)).toEqual({ ok: true });

@@ -13,7 +13,7 @@ import {
   type VmAllocationIdentity,
 } from "../db";
 import { knownVm } from "../plugins";
-import { issueVmSpendSteps } from "./spend";
+import { issueVmMemberSpendSteps, issueVmSpendSteps } from "./spend";
 
 const MICRO = 1_000_000;
 const PROVIDER_ID = /^[1-9][0-9]{0,18}$/;
@@ -38,6 +38,7 @@ type ReservationResult =
         | "settings_changed"
         | "capacity"
         | "monthly_limit"
+        | "member_monthly_limit"
         | "already_reserved";
     };
 
@@ -80,11 +81,14 @@ export async function reserveIssueVmAllocation(
     for (const row of later)
       if ((row.endedAt ?? row.startedAt) > input.now && row.cleanup !== "not_allocated")
         return { ok: false, reason: "monthly_limit" };
-    const spend = yield* issueVmSpendSteps(q, { workspaceId: vm.workspaceId, at: input.now });
-    if (spend.spentUsd === null) return { ok: false, reason: "monthly_limit" };
-    const remaining =
-      Math.floor(spend.monthlyLimitUsd * MICRO) - Math.round(spend.spentUsd * MICRO);
-    if (rate > remaining) return { ok: false, reason: "monthly_limit" };
+    const { workspaceId, memberUserId } = vm;
+    const fits = (spend: { spentUsd: number | null; monthlyLimitUsd: number }) =>
+      spend.spentUsd !== null &&
+      rate <= Math.floor(spend.monthlyLimitUsd * MICRO) - Math.round(spend.spentUsd * MICRO);
+    if (!fits(yield* issueVmSpendSteps(q, { workspaceId, at: input.now })))
+      return { ok: false, reason: "monthly_limit" };
+    if (!fits(yield* issueVmMemberSpendSteps(q, { workspaceId, memberUserId, at: input.now })))
+      return { ok: false, reason: "member_monthly_limit" };
     if (
       !(yield* openVmAllocationSteps(q, {
         vmId: vm.id,

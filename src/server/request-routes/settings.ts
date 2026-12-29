@@ -17,6 +17,7 @@ export const routes: readonly string[] = `
 /api/settings/issue-vm/grants
 /api/settings/issue-vm/grants/:id
 /api/settings/issue-vm/members
+/api/settings/issue-vm/own-spend
 /api/settings/issue-vm/provider-order
 /api/settings/issue-vm/spend
 /api/settings/item-limits

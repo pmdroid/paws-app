@@ -57,7 +57,12 @@ export const workspaceIcons = {
   plugins: Box,
   experimental: FlaskConical,
 };
-const ownIcons = { account: CircleUserRound, "agent-accounts": Bot, connections: Link2 };
+const ownIcons = {
+  account: CircleUserRound,
+  "agent-accounts": Bot,
+  connections: Link2,
+  "vm-costs": Cpu,
+};
 const path = (page: WorkspacePage) => routePath({ view: "workspace", page });
 const directory = () =>
   settingsAreEditable() ? path("overview") : routePath({ view: "settings" });

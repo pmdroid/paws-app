@@ -740,7 +740,7 @@ export function* closeIssueVmAwakeSteps(q: Q, input: { issueVmId: string; now: n
 
 export function* issueVmAwakeIntervalsSteps(
   q: Q,
-  input: { workspaceId: string; from: number; to: number },
+  input: { workspaceId: string; memberUserId?: string; from: number; to: number },
 ) {
   const { issueVmAwake: a, issueVm: v } = q.t;
   const rows = yield* q.all(
@@ -760,6 +760,7 @@ export function* issueVmAwakeIntervalsSteps(
         and(
           isNull(q.t.hetznerAllocation.vmId),
           eq(v.workspaceId, input.workspaceId),
+          input.memberUserId === undefined ? undefined : eq(v.memberUserId, input.memberUserId),
           lt(a.startedAt, input.to),
           or(isNull(a.endedAt), gt(a.endedAt, input.from)),
         ),
@@ -779,6 +780,35 @@ export function* issueVmSpendSettingsSteps(q: Q, workspaceId: string) {
         .from(s)
         .where(eq(s.workspaceId, workspaceId)),
     )) ?? null
+  );
+}
+
+export function* issueVmMemberLimitSteps(
+  q: Q,
+  input: { workspaceId: string; memberUserId: string },
+) {
+  const { issueVmMemberSpend: s } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ monthlyLimitUsd: s.monthlyLimitUsd })
+      .from(s)
+      .where(and(eq(s.workspaceId, input.workspaceId), eq(s.memberUserId, input.memberUserId))),
+  );
+  return row?.monthlyLimitUsd ?? null;
+}
+
+export function* saveIssueVmMemberLimitSteps(
+  q: Q,
+  input: { workspaceId: string; memberUserId: string; monthlyLimitUsd: number; now: number },
+) {
+  yield* lockVmAllocationBudgetSteps(q, input.workspaceId);
+  const { issueVmMemberSpend: s } = q.t;
+  const set = { monthlyLimitUsd: input.monthlyLimitUsd, updatedAt: input.now };
+  yield* q.exec(
+    q.orm
+      .insert(s)
+      .values({ workspaceId: input.workspaceId, memberUserId: input.memberUserId, ...set })
+      .onConflictDoUpdate({ target: [s.workspaceId, s.memberUserId], set }),
   );
 }
 

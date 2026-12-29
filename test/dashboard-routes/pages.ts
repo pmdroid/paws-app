@@ -1,6 +1,6 @@
 import { settingsPage, spa, type RouteEntry } from "./entry";
 
-const USER_SETTINGS_PAGE_IDS = ["account", "agent-accounts", "connections"];
+const USER_SETTINGS_PAGE_IDS = ["account", "agent-accounts", "connections", "vm-costs"];
 
 const WORKSPACE_PAGE_IDS = [
   "helpers",

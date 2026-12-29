@@ -21,6 +21,7 @@ import { createSkillSettings } from "./skills";
 import { createStorageDisk } from "./storage-disk";
 import { createStorageSettings } from "./storage-settings";
 import { createAlertSettings } from "./alert-settings";
+import { mountVmCosts } from "./vm-costs";
 import { createVmTest } from "./vm-test";
 import { createItemLimitSettings } from "./item-limit-settings";
 import { createLimitSettings } from "./limit-settings";
@@ -84,6 +85,8 @@ export function createSettingsMounts(paint: () => void, open: (path: string) => 
       const performanceRoot = document.querySelector<HTMLElement>("#performance-settings");
       if (performanceRoot) performancePage.mount(performanceRoot, engine);
       vmTest.mount(document.querySelector<HTMLElement>("#test-vm"), engine);
+      const vmCostsRoot = document.querySelector<HTMLElement>("#vm-costs");
+      if (vmCostsRoot) mountVmCosts(vmCostsRoot);
       const issueVmRoot = document.querySelector<HTMLElement>("#issue-vm-settings");
       if (issueVmRoot) issueVmSettings.mount(issueVmRoot, engine);
       const doctorRoot = document.querySelector<HTMLElement>("#doctor-checks");
