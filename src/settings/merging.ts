@@ -1,3 +1,5 @@
+import { send, readBody, ContractBodyError } from "../http-contract";
+import { workflowContracts as routes } from "./http-contracts";
 import { CI_FIX_ATTEMPTS_NOT_SAVED, ciFixSettingsView } from "./handler";
 import { isWorkspaceAdmin } from "../workspace";
 import { journalCaught } from "../journal";
@@ -20,7 +22,7 @@ import {
   type StoredMerge,
 } from "../config";
 import { resolveRepositoryMergeSettings, type RepositoryConfigReader } from "../repository-config";
-import { json, localRequest, readJson, sameToken } from "./handler";
+import { localRequest, sameToken } from "./handler";
 
 export type MergeSettingsOptions = {
   trustedOrigin?: string;
@@ -68,8 +70,11 @@ export async function handleMergeSettingsRequest(
 ): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname !== MERGE_SETTINGS_PATH) return null;
+  const op = request.method === "PUT" ? routes.saveMerging : routes.merging;
   if (!localRequest(request, options.trustedOrigin))
-    return json({ error: "Merging settings are only available on the local Paws origin" }, 403);
+    return send(op, 403, {
+      error: "Merging settings are only available on the local Paws origin",
+    });
   if (request.method === "GET") {
     let policy: MergeSettings;
     let env = {};
@@ -79,9 +84,9 @@ export async function handleMergeSettingsRequest(
       env = config.deploymentDefaults.env ?? {};
     } catch (caughtError1) {
       journalCaught(caughtError1, "merging.handleMergeSettingsRequest.readMergeSettings", null);
-      return json({ error: "Merging settings could not be read" }, 503);
+      return send(op, 503, { error: "Merging settings could not be read" });
     }
-    return json({
+    return send(op, 200, {
       default: policy.default,
       ...ciFixSettingsView(policy.ciFixAttempts, env),
       autoApproveHighRisk: policy.autoApproveHighRisk,
@@ -104,17 +109,20 @@ export async function handleMergeSettingsRequest(
         : {}),
     });
   }
-  if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
+  if (request.method !== "PUT") return send(op, 405, { error: "Method not allowed" });
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can change merging settings." }, 403);
+    return send(op, 403, { error: "Only workspace admins can change merging settings." });
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-    return json({ error: "CSRF token missing" }, 403);
+    return send(op, 403, { error: "CSRF token missing" });
   let body: unknown;
   try {
-    body = await readJson(request);
+    body = await readBody(routes.saveMerging, request, 128 * 1024);
   } catch (caughtError3) {
-    journalCaught(caughtError3, "merging.handleMergeSettingsRequest.readJson", null);
-    return json({ error: "Expected a JSON body of at most 128 KiB" }, 400);
+    if (caughtError3 instanceof ContractBodyError && caughtError3.issues.length) body = null;
+    else {
+      journalCaught(caughtError3, "merging.handleMergeSettingsRequest.readJson", null);
+      return send(op, 400, { error: "Expected a JSON body of at most 128 KiB" });
+    }
   }
   let policy: MergePolicy;
   let autoApproveHighRisk: boolean | undefined;
@@ -141,7 +149,10 @@ export async function handleMergeSettingsRequest(
       if (isRecord(body) && field in body) {
         const { [field]: count, ...rest } = body;
         if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > max)
-          return json({ error: `${field} must be a whole number from 1 to ${max}`, field }, 400);
+          return send(op, 400, {
+            error: `${field} must be a whole number from 1 to ${max}`,
+            field,
+          });
         conflictProne[field] = count;
         body = rest;
       }
@@ -166,10 +177,9 @@ export async function handleMergeSettingsRequest(
     policy = parseMergePolicy(body);
   } catch (error) {
     journalCaught(error, "merging.handleMergeSettingsRequest.parseMergePolicy", null);
-    return json(
-      { error: error instanceof Error ? error.message : "Invalid merging settings" },
-      400,
-    );
+    return send(op, 400, {
+      error: error instanceof Error ? error.message : "Invalid merging settings",
+    });
   }
   let current: StoredMerge = {};
   let before: MergeSettings | null = null;
@@ -182,10 +192,9 @@ export async function handleMergeSettingsRequest(
     journalCaught(caughtError4, "merging.handleMergeSettingsRequest.loadSettings", null);
   }
   if (autoApproveHighRisk === true && !before?.autoApproveHighRisk && !options.riskGate?.on)
-    return json(
-      { error: "Turn on the risk gate before enabling automatic high-risk approval." },
-      400,
-    );
+    return send(op, 400, {
+      error: "Turn on the risk gate before enabling automatic high-risk approval.",
+    });
   try {
     await writeMergePolicy(options.home, policy, {
       ...current,
@@ -196,7 +205,7 @@ export async function handleMergeSettingsRequest(
     });
   } catch (caughtError6) {
     journalCaught(caughtError6, "merging.handleMergeSettingsRequest.writeMergePolicy", null);
-    return json({ error: "Merging settings could not be saved" }, 503);
+    return send(op, 503, { error: "Merging settings could not be saved" });
   }
   try {
     options.changed?.();
@@ -247,7 +256,7 @@ export async function handleMergeSettingsRequest(
   } catch (caughtError) {
     journalCaught(caughtError, "merging.handleMergeSettingsRequest.readSaved", null);
   }
-  return json({
+  return send(op, 200, {
     default: policy.default,
     ...ciFixSettingsView(deployment.ciFixAttempts, deployment.env ?? {}),
     autoApproveHighRisk: autoApproveHighRisk ?? before?.autoApproveHighRisk ?? false,

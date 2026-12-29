@@ -1,3 +1,5 @@
+import { send } from "../http-contract";
+import { workflowContracts as routes } from "./http-contracts";
 import { isWorkspaceAdmin } from "../workspace";
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
@@ -52,17 +54,18 @@ export async function handleHookSettingsRequest(
   options: HookSettingsOptions,
 ): Promise<Response | null> {
   if (new URL(request.url).pathname !== HOOK_SETTINGS_PATH) return null;
+  const op = routes.hooks;
   if (!localRequest(request, options.trustedOrigin))
-    return json({ error: "Hook settings are only available on the local Paws origin" }, 403);
+    return send(op, 403, { error: "Hook settings are only available on the local Paws origin" });
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can change hooks." }, 403);
+    return send(op, 403, { error: "Only workspace admins can change hooks." });
   const { store } = options;
   const skills = async () =>
     (await store.run(listSkillsSteps))
       .filter((skill) => skill.removedAt === null)
       .map((skill) => ({ name: skill.name, agents: skill.agents }));
-  const listing = async (notice?: string, uploaded?: UploadedHook) =>
-    json({
+  const listing = async (notice?: string, uploaded?: UploadedHook) => {
+    const body = {
       hooks: await store.run(listHooksSteps),
       events: HOOK_EVENTS.map((id) => ({ id, label: HOOK_EVENT_LABELS[id] })),
       skills: await skills(),
@@ -70,7 +73,9 @@ export async function handleHookSettingsRequest(
       limitBytes: options.limit ?? SKILL_BUNDLE_LIMIT,
       ...(notice ? { notice } : {}),
       ...(uploaded ? { uploaded } : {}),
-    });
+    };
+    return request.method === "POST" ? json(body) : send(op, 200, body);
+  };
   if (request.method === "GET") return listing();
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))

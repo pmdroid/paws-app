@@ -1,3 +1,6 @@
+import { send, readBody, ContractBodyError } from "../http-contract";
+import { bodyErrors, workflowContracts as routes } from "./http-contracts";
+import { JsonBodyError } from "../webhook-body";
 import { isWorkspaceAdmin } from "../workspace";
 import {
   loadSettings,
@@ -59,20 +62,21 @@ export async function handleSkillSettingsRequest(
 ): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname !== SKILL_SETTINGS_PATH) return null;
+  const op = request.method === "PUT" ? routes.saveSkills : routes.skills;
   if (!localRequest(request, options.trustedOrigin))
-    return json({ error: "Skill settings are only available on the local Paws origin" }, 403);
+    return send(op, 403, { error: "Skill settings are only available on the local Paws origin" });
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can change skills." }, 403);
+    return send(op, 403, { error: "Only workspace admins can change skills." });
   const { store } = options;
   if (
     options.objects &&
     options.workspaceId &&
     options.workspaceId !== (await firstWorkspaceId(store))
   )
-    return json({ error: "Skill settings are available in the primary workspace." }, 403);
+    return send(op, 403, { error: "Skill settings are available in the primary workspace." });
   const listing = async (notice?: string, found?: FoundSkill[]) => {
     const skills = await store.run(listSkillsSteps);
-    return json({
+    const body = {
       skills,
       rollouts: await store.run((q) => skillRolloutsSteps(q, skills)),
       ...(options.updates ? { updates: await options.updates.available(skills) } : {}),
@@ -80,7 +84,8 @@ export async function handleSkillSettingsRequest(
       ...(options.home ? { projectRoots: readProjectSkillRoots(loadSettings(options.home)) } : {}),
       ...(notice ? { notice } : {}),
       ...(found ? { found } : {}),
-    });
+    };
+    return request.method === "POST" ? json(body) : send(op, 200, body);
   };
   if (request.method === "GET") {
     const reinstall = await options.updates?.check(await store.run(listSkillsSteps));
@@ -92,20 +97,24 @@ export async function handleSkillSettingsRequest(
   }
   const home = request.method === "PUT" ? options.home : undefined;
   if (request.method !== "POST" && home === undefined)
-    return json({ error: "Method not allowed" }, 405);
+    return send(op, 405, { error: "Method not allowed" });
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-    return json({ error: "CSRF token missing" }, 403);
+    return request.method === "POST"
+      ? json({ error: "CSRF token missing" }, 403)
+      : send(op, 403, { error: "CSRF token missing" });
   if (home !== undefined) {
     let projects: ProjectSkills[];
     try {
-      const body = await readJson(request);
+      const body = await readBody(routes.saveSkills, request, 128 * 1024);
       projects = parseProjectSkillRoots(isRecord(body) ? body.projectRoots : undefined);
     } catch (error) {
+      if (error instanceof ContractBodyError && error.issues.length)
+        return send(op, 400, { error: 'Expected { projects: { "owner/repo": { root } } }' });
+      if (error instanceof JsonBodyError) return send(op, 400, { error: bodyErrors[error.reason] });
       journalCaught(error, "skills.handleSkillSettingsRequest.projectRoots", null);
-      return json(
-        { error: error instanceof Error ? error.message : "Invalid project skill roots" },
-        400,
-      );
+      return send(op, 400, {
+        error: error instanceof Error ? error.message : "Invalid project skill roots",
+      });
     }
     await writeProjectSkills(home, projects);
     await options.audit(
