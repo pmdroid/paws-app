@@ -15,6 +15,7 @@ export default [
   "evidence",
   "config",
   "plugins",
+  "probe-collector",
   "git",
   "dashboard",
   "auth",

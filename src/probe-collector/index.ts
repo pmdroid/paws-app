@@ -1,4 +1,8 @@
-import { z } from "zod";
+import { ContractBodyError, readBody, send } from "../http-contract";
+import { StartSchema, requestSchema, collectContract } from "./http-contracts";
+export { collectContract, HTTP_CONTRACTS } from "./http-contracts";
+export type { Collection } from "./collect";
+import type { z } from "zod";
 import {
   enqueueJobSteps,
   getJobSteps,
@@ -12,21 +16,13 @@ import {
   type Steps,
 } from "../db";
 import { helperReady, type HelperHost } from "../helper-models";
-import { json, localRequest, readJson, sameToken } from "../settings";
+import { localRequest, sameToken } from "../settings";
 import { isWorkspaceAdmin } from "../workspace";
 import { retryRacedWrite, saveAndStartWorkSteps } from "../work-start";
 import { collectProbes, probeBrief, type Collection, type CollectOptions } from "./collect";
 import { DEFAULT_SINCE_DAYS } from "./sources";
 
 export const PROBE_COLLECT_JOB = "probes.collect";
-const StartSchema = z.strictObject({
-  workspaceId: z.string().min(1),
-  userId: z.string().min(1),
-  repository: z
-    .string()
-    .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9_.-]{1,100}$/)
-    .refine((name) => !/^\.{1,2}$/.test(name.split("/")[1]!)),
-});
 type Start = z.infer<typeof StartSchema>;
 
 type Located = Pick<CollectOptions, "codeHost" | "networkGit" | "repository">;
@@ -34,11 +30,6 @@ type Saved = { jobId: number; collection?: Collection };
 const key = (input: Start) =>
   JSON.stringify([PROBE_COLLECT_JOB, input.workspaceId, input.repository.toLowerCase()]);
 const saved = (raw: string | null): Saved | null => (raw ? JSON.parse(raw) : null);
-const requestSchema = StartSchema.extend({
-  action: z.enum(["collect", "read", "keep"]).default("collect"),
-  id: z.string().optional(),
-  keep: z.array(z.string()).optional(),
-});
 export function* probeCollectionAllowedSteps(
   q: Q,
   input: { workspaceId: string; userId: string; repository?: string },
@@ -181,17 +172,21 @@ export async function handleProbeCollectionRequest(
   },
 ): Promise<Response> {
   if (!localRequest(request, options.trustedOrigin))
-    return json({ error: "Probe collection is only available on the local Paws origin" }, 403);
+    return send(collectContract, 403, {
+      error: "Probe collection is only available on the local Paws origin",
+    });
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can collect probes." }, 403);
-  if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+    return send(collectContract, 403, { error: "Only workspace admins can collect probes." });
+  if (request.method !== "POST") return send(collectContract, 405, { error: "Method not allowed" });
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-    return json({ error: "CSRF token missing" }, 403);
+    return send(collectContract, 403, { error: "CSRF token missing" });
   let body: unknown;
   try {
-    body = await readJson(request);
-  } catch {
-    return json({ error: "Expected a JSON body of at most 128 KiB" }, 400);
+    body = await readBody(collectContract, request, 128 * 1024);
+  } catch (error) {
+    if (error instanceof ContractBodyError && error.issues.length)
+      return send(collectContract, 400, { error: "Name a repository as owner/repo." });
+    return send(collectContract, 400, { error: "Expected a JSON body of at most 128 KiB" });
   }
 
   const reply = await options.collection.start({
@@ -199,5 +194,5 @@ export async function handleProbeCollectionRequest(
     workspaceId: options.workspaceId,
     userId: options.userId ?? null,
   });
-  return json(reply.body, reply.status);
+  return send(collectContract, reply.status, reply.body);
 }

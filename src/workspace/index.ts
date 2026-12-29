@@ -28,6 +28,7 @@ export type { LocalRequestFacts } from "./local-access";
 export { decideWorkspaceMode } from "./mode";
 export type { WorkspaceMode, WorkspaceModeAtStart } from "./mode";
 
+export { integrationContracts, HTTP_CONTRACTS as INTEGRATION_HTTP_CONTRACTS } from "./integration";
 export { handleWorkspaceGitHubIntegration } from "./github-integration";
 export {
   saveGitHubAppSteps,

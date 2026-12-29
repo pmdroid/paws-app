@@ -1,3 +1,5 @@
+import { send } from "../http-contract";
+import { integrationContracts } from "./integration";
 import {
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
@@ -24,6 +26,8 @@ export async function handleWorkspaceGitHubIntegration(
   },
 ): Promise<Response | null> {
   if (new URL(request.url).pathname !== "/api/workspaces/github-integration") return null;
+  const contract =
+    request.method === "GET" ? integrationContracts.read : integrationContracts.verify;
   const principal = options.principal;
   const { store } = options;
   function* permittedSteps(q: Q) {
@@ -40,27 +44,23 @@ export async function handleWorkspaceGitHubIntegration(
     });
   function* denySteps(q: Q) {
     yield* auditSteps(q, "access.denied");
-    return Response.json(
-      { error: "Workspace administration and a valid CSRF token are required." },
-      { status: 403 },
-    );
+    return send(contract, 403, {
+      error: "Workspace administration and a valid CSRF token are required.",
+    });
   }
   const deny = () => store.run(denySteps);
   if (!(await store.run(permittedSteps))) return deny();
   if (!["GET", "POST"].includes(request.method))
-    return Response.json({ error: "Use GET or POST." }, { status: 405 });
+    return send(contract, 405, { error: "Use GET or POST." });
   const repositories = await store.run((q) =>
     listWorkspaceRepositoriesSteps(q, principal.workspaceId),
   );
   if (request.method === "GET")
-    return Response.json(
-      {
-        authority: "github-app-installation",
-        repositories,
-        recovery: "POST /api/workspaces/github-integration",
-      },
-      { headers: { "cache-control": "no-store" } },
-    );
+    return send(contract, 200, {
+      authority: "github-app-installation",
+      repositories,
+      recovery: "POST /api/workspaces/github-integration",
+    });
   function* authorizedSteps(q: Q) {
     return (
       (yield* permittedSteps(q)) &&
@@ -88,15 +88,12 @@ export async function handleWorkspaceGitHubIntegration(
       return yield* denySteps(q);
     if (!ready || signal.aborted) {
       yield* auditSteps(q, "github.integration.unavailable");
-      return Response.json(
-        {
-          error:
-            "Restore the configured GitHub App installation and approved repository permissions, then retry.",
-        },
-        { status: 409 },
-      );
+      return send(contract, 409, {
+        error:
+          "Restore the configured GitHub App installation and approved repository permissions, then retry.",
+      });
     }
     yield* auditSteps(q, "github.integration.revalidated");
-    return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
+    return send(contract, 200, { ok: true });
   });
 }
