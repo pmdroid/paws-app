@@ -1,0 +1,91 @@
+import { z } from "zod";
+import { errorBody, route, type RouteContract } from "../http-contract";
+
+const install = z.union([
+  z.strictObject({
+    package: z.string().max(214),
+    source: z.literal("clone"),
+    provider: z.string().max(64).optional(),
+  }),
+  z.strictObject({
+    package: z.string().max(214),
+    version: z.string().max(64),
+    preview: z.literal(true).optional(),
+    provider: z.string().max(64).optional(),
+  }),
+]);
+const defaultProvider = z.strictObject({
+  agent: z.string().max(64),
+  provider: z.string().max(64),
+});
+const remove = z.strictObject({ package: z.string().max(214) });
+
+const text = z.string(),
+  flag = z.boolean(),
+  source = z.enum(["clone", "npm"]).nullable();
+const identity = z.object({ id: text, label: text, package: text });
+const providers = identity.extend({ installed: flag, source }).array().optional();
+const moved = identity.extend({ kind: text, version: text.nullable(), source, providers }).array();
+const manifest = identity.extend({ kind: text, version: text, needs: text.array() });
+const plugin = manifest.extend({
+  rebuildable: flag,
+  installedAt: z.number(),
+  source: z.enum(["npm", "file", "clone"]),
+  state: z.enum(["running", "waiting_for_restart", "failed", "off"]),
+  problem: text.nullable(),
+});
+const listing = z.object({
+  moved,
+  available: moved,
+  canInstall: flag,
+  needsRestart: flag,
+  pluginsOff: flag,
+  plugins: plugin.array(),
+});
+const answer = z.union([
+  z.object({ preview: manifest.extend({ providers }) }),
+  z.object({
+    installed: manifest.pick({ package: true, version: true }),
+    unchanged: flag.optional(),
+  }),
+]);
+const path = "/api/settings/plugin-packages";
+const denied = { 403: errorBody, 405: errorBody },
+  errors = { ...denied, 400: errorBody };
+export const packageContracts = {
+  list: route({
+    method: "GET",
+    path,
+    summary: "List installed and available plugin packages",
+    responses: { 200: listing, ...denied },
+  }),
+  install: route({
+    method: "POST",
+    path,
+    summary: "Preview or install a plugin package",
+    request: install,
+    responses: { 200: answer, ...errors, 408: errorBody, 413: errorBody, 503: errorBody },
+  }),
+  provider: route({
+    method: "PUT",
+    path,
+    summary: "Set the default agent provider",
+    request: defaultProvider,
+    responses: { 200: z.object({ saved: z.literal(true) }), ...errors },
+  }),
+  remove: route({
+    method: "DELETE",
+    path,
+    summary: "Remove a plugin package",
+    request: remove,
+    responses: {
+      200: z.object({
+        removed: z.literal(true),
+        stops: z.enum(["now", "after_work", "at_restart"]),
+      }),
+      ...errors,
+      404: errorBody,
+    },
+  }),
+};
+export const HTTP_CONTRACTS: readonly RouteContract[] = Object.values(packageContracts);
