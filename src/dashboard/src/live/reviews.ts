@@ -10,7 +10,7 @@ import {
   type CloseoutProgressRecord,
   type CloseoutStepRecord,
 } from "../../../db";
-import { redactCloseoutText } from "../server/artifact";
+import { redactCloseoutText } from "../../../runner-transcripts";
 import {
   REVIEW_SEVERITIES,
   type ReviewSeverity,

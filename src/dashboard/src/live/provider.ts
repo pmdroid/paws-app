@@ -134,7 +134,7 @@ import {
   riskCarryOverReason,
   repositoryIdOf,
 } from "../../../core";
-import { redactCloseoutText } from "../server/artifact";
+import { redactCloseoutText } from "../../../runner-transcripts";
 import { doingOf } from "./doing";
 import { currentPhasesFor } from "./phases";
 import { readOverview } from "./overview";
