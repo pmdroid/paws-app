@@ -205,6 +205,7 @@ export function createRunnerWork(options: {
   eventKey: Buffer;
   secretsDir?: string;
   onFirstHeartbeat?: (runnerId: string) => Promise<void>;
+  onAgentsInstalled?: (runnerId: string) => Promise<void>;
   now?: () => number;
 }) {
   const { store, eventKey } = options;
@@ -1083,7 +1084,9 @@ export function createRunnerWork(options: {
         if (runtimes) yield* recordRunnerRuntimesSteps(q, runnerId, runtimes, at);
         const known = ({ agent }: { agent: string }) => agentFacts(q, agent) !== undefined;
         if (accounts) accounts = { ...accounts, bindings: accounts.bindings.filter(known) };
-        if (agents) yield* recordRunnerAgentsSteps(q, runnerId, agents.filter(known), at);
+        const agentsInstalled = agents
+          ? yield* recordRunnerAgentsSteps(q, runnerId, agents.filter(known), at)
+          : false;
         if (
           repositories !== undefined &&
           (yield* q.transaction((savepoint) =>
@@ -1179,14 +1182,19 @@ export function createRunnerWork(options: {
           ...(skills === undefined ? {} : { skills }),
           ...(agentsList === undefined ? {} : { agents: agentsList }),
           firstHeartbeat: lastSeenAt === null,
+          agentsInstalled,
         };
       });
-      const { firstHeartbeat, reactivated, ...heartbeat } = reply;
+      const { firstHeartbeat, agentsInstalled, reactivated, ...heartbeat } = reply;
       if (reactivated) reactivatedRunner(store, runnerId);
       else if (woke) emitJobReady(store);
       if (firstHeartbeat && accounts)
         await options.onFirstHeartbeat?.(runnerId).catch((error: unknown) => {
           journalCaught(error, "control.heartbeat.onFirstHeartbeat", null);
+        });
+      if (agentsInstalled)
+        await options.onAgentsInstalled?.(runnerId).catch((error: unknown) => {
+          journalCaught(error, "control.heartbeat.onAgentsInstalled", null);
         });
       return heartbeat;
     },

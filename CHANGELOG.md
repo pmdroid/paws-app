@@ -2,6 +2,13 @@
 
 Changes that need action on upgrade come first in each entry. Settings are in the [configuration reference](docs/configuration.md).
 
+## 2026-12-29: New issue VMs start work sooner
+
+### Changed
+
+- **A new issue VM gets its models as soon as its agent is installed.** Paws checks them then, reads each result when it arrives, and starts the waiting work. When another VM in the workspace already checked the same agent account and agent version, the new VM uses that list.
+- **A sign-in check before the agent is installed no longer counts as a missing sign-in.** Paws also checks a refused sign-in on an issue VM once more after a minute.
+
 ## 2026-12-29: Paws notices credit added to a workspace key
 
 ### Changed
