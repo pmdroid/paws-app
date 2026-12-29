@@ -96,7 +96,8 @@ beforeEach(() => {
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, path: pathname + search, body });
-    if (pathname === "/api/settings/plugin-packages") return Response.json({ canInstall: true });
+    if (pathname === "/api/settings/plugin-packages")
+      return Response.json({ canInstall: true, stops: "at_restart" });
     if (pathname === "/api/settings/plugins/values")
       return Response.json(rowAnswer.body, { status: rowAnswer.status });
     if (pathname !== "/api/settings/plugins") return Response.json({});

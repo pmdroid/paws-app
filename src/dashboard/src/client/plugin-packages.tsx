@@ -186,12 +186,17 @@ function PluginPackages({ engine }: { engine: string }) {
         setName("");
         setVersion("");
       }
-      const { needsRestart } = await load();
+      const { plugins } = await load();
       if (unchanged.length > 0) setNote(`${unchanged.join(", ")} is up to date.`);
       if (done.length === 0) return;
       const installed = done.join(", ");
       const [are, them] = done.length === 1 ? ["is", "it"] : ["are", "them"];
-      const next = needsRestart
+      const waits = newestPackages(plugins).some(
+        (entry) =>
+          entry.state === "waiting_for_restart" &&
+          wanted.some((plugin) => plugin.package === entry.package),
+      );
+      const next = waits
         ? `Restart Paws to start ${them}. You can install more before you restart.`
         : wanted.some(({ provider }) => provider)
           ? "Next, add the login or key under Settings › Agent accounts."

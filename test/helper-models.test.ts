@@ -187,7 +187,8 @@ for (const [provider, url, header] of [
       await f.saveKey(provider);
       const offered = await f.helpers();
       expect(offered.status).toBe("no-provider");
-      expect(offered.providers.map((row: { name: string }) => row.name)).toEqual([provider]);
+      const ready = offered.providers.filter((row: { state: string }) => row.state === "ready");
+      expect(ready.map((row: { name: string }) => row.name)).toEqual([provider]);
       expect(await f.change({ provider, model: "test" })).toMatchObject({ status: "ready" });
       const { sent, fetch } = vendor((call) =>
         call.headers.get(header)?.endsWith(key)
@@ -221,8 +222,9 @@ test("only admins choose among providers with a key, and the choice spends token
     expect(await f.helpers()).toMatchObject({
       status: "no-provider",
       provider: null,
-      providers: [],
-      withoutKey: ["Anthropic", "OpenAI", "OpenRouter", "West"],
+      providers: ["Anthropic", "OpenAI", "OpenRouter", "West"].map((label) => ({
+        ...{ name: label.toLowerCase(), label, models: [], state: "no-key" },
+      })),
       limit: 10000000,
     });
     expect(await f.change({ provider: "west", model: "small" })).toMatchObject({
@@ -240,9 +242,9 @@ test("only admins choose among providers with a key, and the choice spends token
     for (const method of ["POST", "DELETE"])
       expect((await f.request(method, { revision: 0 })).code).toBe(405);
     await f.store.run((q) => q.exec(inferenceModels("west", { model: "small" })(q)));
-    expect((await f.helpers()).providers).toEqual([
-      { name: "west", label: "West", models: ["small"] },
-    ]);
+    expect((await f.helpers()).providers).toContainEqual({
+      ...{ name: "west", label: "West", models: ["small"], state: "ready" },
+    });
     expect(await f.change({ provider: "west", model: "unlisted" })).toMatchObject({
       code: 400,
       error: "model",
@@ -340,7 +342,10 @@ test("helpers stop with the reason when the provider goes, and never take a memb
     const call = () => callHelper({ ...f.host, fetch }, f.input);
     await f.saveKey("west", key, "provider-keys");
     expect(await f.account("GET", "payer")).toMatchObject({ payer: "member" });
-    expect(await f.helpers()).toMatchObject({ status: "no-provider", providers: [] });
+    expect(await f.helpers()).toMatchObject({ status: "no-provider" });
+    expect((await f.helpers()).providers).toContainEqual(
+      expect.objectContaining({ name: "west", state: "no-key" }),
+    );
     expect((await f.change({ provider: "west", model: "test" })).error).toBe("no-key");
 
     await f.saveKey("west");

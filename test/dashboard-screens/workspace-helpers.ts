@@ -12,11 +12,17 @@ const helpers = {
   status: "ready",
   used: 25400,
   providers: [
-    { name: "north", label: "North", models: ["north-large-2", "north-small-2"] },
-    { name: "south", label: "South", models: [] },
+    { name: "north", label: "North", models: ["north-large-2", "north-small-2"], state: "ready" },
+    { name: "south", label: "South", models: [], state: "ready" },
+    { name: "east", label: "East", models: [], state: "no-key" },
+    { name: "west", label: "West", models: [], state: "provider-off" },
   ],
-  withoutKey: ["East"],
 };
+const withoutKey = (...names: string[]) =>
+  helpers.providers.map((entry) => ({
+    ...entry,
+    ...(names.includes(entry.name) && { state: "no-key" }),
+  }));
 const api = (body: object) => ({ ...statusApi(), "/api/settings/helpers": body });
 
 export default [
@@ -28,8 +34,7 @@ export default [
     api: api({
       ...helpers,
       ...{ provider: null, label: null, model: "", status: "no-provider", used: 0 },
-      providers: [],
-      withoutKey: ["North", "South"],
+      providers: withoutKey("north", "south"),
     }),
   },
   {
@@ -39,8 +44,7 @@ export default [
     api: api({
       ...helpers,
       status: "no-key",
-      providers: helpers.providers.slice(1),
-      withoutKey: ["North", "East"],
+      providers: withoutKey("north"),
     }),
   },
   {

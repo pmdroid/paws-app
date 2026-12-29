@@ -5,7 +5,15 @@ import { renderMarkup } from "./theme";
 import { settingsRow, settingsSection } from "./ui/design-markup";
 import { workspaceReader } from "./workspace-identity";
 
-type Provider = { name: string; label: string; models: string[] };
+type Provider = { name: string; label: string; models: string[]; state: ProviderState };
+type ProviderState =
+  | "ready"
+  | "refused"
+  | "used-up"
+  | "no-key"
+  | "provider-off"
+  | "not-installed"
+  | "takes-no-key";
 type Helpers = {
   status: keyof typeof states;
   provider: string | null;
@@ -17,19 +25,49 @@ type Helpers = {
   used: number;
   limit: number;
   providers: Provider[];
-  withoutKey: string[];
 };
 const link = (page: "plugins" | "required-accounts", text: string) =>
   `<a href="${routeHref({ view: "workspace", page })}">${text}</a>`;
 const accounts = () => link("required-accounts", "Agent accounts");
-const either = new Intl.ListFormat("en", { type: "disjunction" });
+const every = new Intl.ListFormat("en", { type: "conjunction" });
+
+/* Why: Every running provider is listed, so an admin sees what the missing ones need. */
+const missing: Partial<Record<ProviderState, string>> = {
+  "no-key": "needs a workspace key",
+  "provider-off": "off in this workspace",
+  "takes-no-key": "takes no API key",
+};
+const usable = ({ state }: Provider) => !missing[state];
+function needs({ providers }: Helpers): string {
+  const named = (state: ProviderState) =>
+    providers.filter((entry) => entry.state === state).map(({ label }) => label);
+  const line = (labels: string[], one: string, more: string, rest: string) =>
+    labels.length ? `${esc(every.format(labels))} ${labels.length === 1 ? one : more} ${rest}` : "";
+  return [
+    line(
+      named("no-key"),
+      "needs",
+      "need",
+      `an API key of the workspace first. Save one under ${accounts()}. A plan login isn't enough.`,
+    ),
+    line(
+      named("provider-off"),
+      "is",
+      "are",
+      `off in this workspace. Turn providers on under ${link("plugins", "Plugins")}.`,
+    ),
+    line(named("takes-no-key"), "takes", "take", "only a plan login, so helpers can't use it."),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
 
 const states = {
-  "no-provider": ({ providers, withoutKey }: Helpers) =>
-    providers.length
+  "no-provider": (data: Helpers) =>
+    data.providers.some(usable)
       ? "Not set up. Choose a provider and a model to start using helpers."
-      : withoutKey.length
-        ? `The workspace has no key for ${esc(either.format(withoutKey))}. Save one under ${accounts()}.`
+      : data.providers.length
+        ? `No provider can run helpers yet. ${needs(data)}`
         : `No provider is installed and on. Add one under ${link("plugins", "Plugins")}.`,
   "no-key": ({ label }: Helpers) =>
     `The workspace has no ${esc(label!)} key. Save one under ${accounts()}, or choose another provider.`,
@@ -57,16 +95,23 @@ function choices({ provider, label, providers }: Helpers) {
   const offered = providers.some(({ name }) => name === provider);
   const option = (value: string, text: string, rest = "") =>
     `<option value="${esc(value)}"${rest}>${esc(text)}</option>`;
+  const told = ({ label: name, state }: Provider) =>
+    missing[state] ? `${name} (${missing[state]})` : name;
   return [
     offered ? "" : option(provider ?? "", label ?? "Choose a provider", " selected"),
     ...providers.map((entry) =>
-      option(entry.name, entry.label, entry.name === provider ? " selected" : ""),
+      option(
+        entry.name,
+        told(entry),
+        entry.name === provider ? " selected" : usable(entry) ? "" : " disabled",
+      ),
     ),
   ].join("");
 }
 
 function fields(data: Helpers) {
-  const empty = data.provider === null && !data.providers.length;
+  const empty = data.provider === null && !data.providers.some(usable);
+  const wanting = empty ? "" : needs(data);
   return `<form id="helper-form"><fieldset class="settings-agents">
   ${settingsSection("Background helpers")}
   ${settingsRow(
@@ -79,7 +124,7 @@ function fields(data: Helpers) {
   ${
     empty
       ? ""
-      : `${row("provider", "Provider", "Every provider that is on and has a workspace key.", `<select id="helper-provider" required>${choices(data)}</select>`)}
+      : `${row("provider", "Provider", "Every installed provider. Helpers need an API key of the workspace.", `<select id="helper-provider" required>${choices(data)}</select>${wanting && `<p class="ds-hint">${wanting}</p>`}`)}
   ${row("model", "Model", "Pick one of the provider's models. If Paws has no list, type the model ID.", `<input id="helper-model" type="text" required maxlength="200" list="helper-models" autocomplete="off" spellcheck="false" value="${esc(data.model)}"><datalist id="helper-models">${modelOptions(data, data.provider)}</datalist>`)}
   ${row("limit", "Monthly token limit", `${data.used.toLocaleString("en-US")} tokens used by helpers this month. Coding and review don't count. Resets on the first day of the month (UTC).`, `<input id="helper-limit" type="number" required min="0" step="1" value="${data.limit}">`)}
   ${row("enabled", "Enable helpers", "Turn off helper calls. Coding and review keep using the key.", `<input type="checkbox" id="helper-enabled" ${data.enabled ? "checked" : ""}> <button type="submit" class="btn primary">Save helpers</button>`)}`

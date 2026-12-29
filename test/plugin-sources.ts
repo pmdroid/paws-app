@@ -17,6 +17,7 @@ import { createGoogleAiPlanProvider } from "../packages/plugin-google-ai-plan/sr
 import { createProvider as openai } from "../packages/plugin-openai/src/plugin";
 import { createOpencodeProvider as opencode } from "../packages/plugin-opencode/src/plugin";
 import { createProvider as opencodeConsole } from "../packages/plugin-opencode-console/src/plugin";
+import { createProvider as openrouter } from "../packages/plugin-openrouter/src/plugin";
 
 type Rest<T extends (...args: never[]) => unknown> =
   Parameters<T> extends [unknown?, ...infer Plan] ? Plan : never;
@@ -102,6 +103,14 @@ export function ownAgents(
     createOpencodeProvider(undefined, now),
   ];
 }
+
+export const ownInferenceProviders = () => [
+  anthropic(),
+  openai(),
+  opencodeConsole(),
+  googleAiPlan(),
+  openrouter(),
+];
 
 export const ownAgent = (name: string, ...args: Parameters<typeof ownAgents>) =>
   ownAgents(...args).find(({ definition }) => definition.name === name)!;
