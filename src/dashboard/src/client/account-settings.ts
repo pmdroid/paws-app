@@ -29,7 +29,7 @@ function signedInMarkup(account: SignedInAccount): string {
   )}</span><span class="adm-copy"><b>${esc(name)}</b><small>${esc(account.user?.email ?? "")}</small></span></div>
  <div class="adm-row">${icon(ShieldCheck)}<span class="adm-copy"><b>Workspace role</b><small>${esc(account.workspace)}</small></span>${esc(role)}</div></section>
  <section><h2>Agents</h2>${link("agent-accounts", "Agent accounts", "Manage sign-ins and credentials", Bot)}</section>
- <section><h2>Services</h2>${link("connections", "Connections", "Trackers, your code host and MCP clients", Link2)}${link("vm-costs", "VM costs", "Your cloud VMs, their cost and your limits", Cpu)}</section>
+ <section><h2>Services</h2>${link("connections", "Connections", "Trackers, your code host and MCP clients", Link2)}${link("vm-costs", "VM costs", "Your cloud VMs and what they cost", Cpu)}</section>
  <section><button ${actionStyle("outline")} type="button" id="workspace-signout">Sign out</button><p id="workspace-feedback" role="status"></p></section></div></div>`;
 }
 

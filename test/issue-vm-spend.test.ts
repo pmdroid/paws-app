@@ -64,18 +64,11 @@ function call(
   );
 }
 
-const own = (
-  db: Db,
-  userId: string,
-  options: { monthlyLimitUsd?: unknown; role?: WorkspaceRole; at?: number } = {},
-) =>
-  call(db, "monthlyLimitUsd" in options ? "PUT" : "GET", {
-    path: ISSUE_VM_OWN_SPEND_PATH,
-    userId,
-    role: options.role ?? "member",
-    at: options.at,
-    ...("monthlyLimitUsd" in options ? { body: { monthlyLimitUsd: options.monthlyLimitUsd } } : {}),
-  });
+const own = (db: Db, userId: string, at?: number, role: WorkspaceRole = "member") =>
+  call(db, "GET", { path: ISSUE_VM_OWN_SPEND_PATH, userId, role, at });
+
+const memberLimit = (db: Db, memberMonthlyLimitUsd: unknown) =>
+  call(db, "PUT", { body: { memberMonthlyLimitUsd } });
 
 async function awake(
   db: Db,
@@ -168,48 +161,46 @@ describePglite((connect) => {
     expect(await wake(db, "boat", at)).toEqual({ ok: true });
   });
 
-  test("a member's own limit holds only their cloud starts and wakes until they raise it", async () => {
+  test("the limit for each member holds the cloud starts and wakes of who reached it", async () => {
     const db = await connected(connect);
     const at = NOV + 5 * HOUR;
-    await awake(db, "one", "boat", NOV, NOV + 2 * HOUR, "ada");
-    await awake(db, "two", "boat", NOV, NOV + 3 * HOUR, "grace");
-    expect(await (await own(db, "ada", { at }))!.json()).toEqual({
+    await awake(db, "one", "boat", NOV, NOV + 3 * HOUR, "ada");
+    await awake(db, "two", "boat", NOV, NOV + 2 * HOUR, "grace");
+    expect(await (await own(db, "ada", at))!.json()).toEqual({
       month: "2026-11",
-      spentUsd: 0.072,
+      spentUsd: 0.108,
       monthlyLimitUsd: 50,
     });
 
-    const lowered = await own(db, "ada", { monthlyLimitUsd: 0.072, at });
-    expect(await lowered!.json()).toEqual({
-      month: "2026-11",
-      spentUsd: 0.072,
-      monthlyLimitUsd: 0.072,
+    expect(await (await memberLimit(db, 0.108))!.json()).toMatchObject({
+      monthlyLimitUsd: 50,
+      memberMonthlyLimitUsd: 0.108,
     });
     const refused = {
       ok: false,
       reason: "spend_limit",
       message:
-        "The member this work runs for has reached their monthly cloud VM limit. They can change it in Settings › VM costs.",
+        "The member this work runs for has reached their monthly cloud VM limit. An admin can change it in Workspace › Virtual machines.",
     } as const;
     expect(await start(db, "boat", at)).toEqual(refused);
     expect(await wake(db, "exe-dev", at)).toEqual(refused);
     expect(await start(db, "host", at)).toEqual({ ok: true });
     expect(await start(db, "boat", at, "grace")).toEqual({ ok: true });
     expect(await wake(db, "boat", at, "grace")).toEqual({ ok: true });
-    expect(await (await own(db, "grace", { at }))!.json()).toMatchObject({
-      spentUsd: 0.108,
-      monthlyLimitUsd: 50,
+    expect(await (await own(db, "grace", at))!.json()).toEqual({
+      month: "2026-11",
+      spentUsd: 0.072,
+      monthlyLimitUsd: 0.108,
     });
 
-    await own(db, "ada", { monthlyLimitUsd: 1, at });
+    await memberLimit(db, 1);
     expect(await start(db, "boat", at)).toEqual({ ok: true });
     expect(await wake(db, "boat", at)).toEqual({ ok: true });
-    expect((await spent(db, at)).monthlyLimitUsd).toBe(50);
   });
 
   test("a member's limit counts their spend in this workspace and this month only", async () => {
     const db = await connected(connect);
-    await own(db, "ada", { monthlyLimitUsd: 0.036 });
+    await memberLimit(db, 0.036);
     await awake(db, "one", "boat", NOV, NOV + HOUR, "ada");
     expect(await start(db, "boat", NOV + 2 * HOUR)).toMatchObject({ reason: "spend_limit" });
     expect(await start(db, "boat", Date.UTC(2026, 11, 1))).toEqual({ ok: true });
@@ -217,16 +208,42 @@ describePglite((connect) => {
     expect(await start(db, "boat", NOV + 2 * HOUR)).toEqual({ ok: true });
   });
 
-  test("an admin's own limit isn't the workspace's, and bad own limits are refused", async () => {
+  test("nobody changes a limit through their own spend, and only admins set the one for each member", async () => {
     const db = await connected(connect);
-    await own(db, "admin", { role: "admin", monthlyLimitUsd: 5 });
-    expect(await (await own(db, "admin", { role: "admin" }))!.json()).toMatchObject({
-      monthlyLimitUsd: 5,
-    });
-    expect(await (await call(db, "GET"))!.json()).toMatchObject({ monthlyLimitUsd: 50 });
-    for (const monthlyLimitUsd of [-1, null, "7", 1_000_001])
-      expect((await own(db, "ada", { monthlyLimitUsd }))?.status).toBe(400);
+    for (const role of ["member", "admin"] as const)
+      expect(
+        (
+          await call(db, "PUT", {
+            path: ISSUE_VM_OWN_SPEND_PATH,
+            role,
+            body: { monthlyLimitUsd: 5 },
+          })
+        )?.status,
+      ).toBe(405);
+    expect(
+      (await call(db, "PUT", { role: "member", body: { memberMonthlyLimitUsd: 5 } }))?.status,
+    ).toBe(403);
+    for (const limit of [-1, null, "7", 1_000_001])
+      expect((await memberLimit(db, limit))?.status).toBe(400);
     expect(await (await own(db, "ada"))!.json()).toMatchObject({ monthlyLimitUsd: 50 });
+  });
+
+  test("saving one of the two limits keeps the other", async () => {
+    const db = await connected(connect);
+    await memberLimit(db, 5);
+    await call(db, "PUT", { body: { monthlyLimitUsd: 80 } });
+    expect(await (await call(db, "GET"))!.json()).toMatchObject({
+      monthlyLimitUsd: 80,
+      memberMonthlyLimitUsd: 5,
+    });
+    await memberLimit(db, 7);
+    expect(await (await call(db, "GET"))!.json()).toMatchObject({
+      monthlyLimitUsd: 80,
+      memberMonthlyLimitUsd: 7,
+    });
+    expect(await (await own(db, "admin", undefined, "admin"))!.json()).toMatchObject({
+      monthlyLimitUsd: 7,
+    });
   });
 
   test("only admins read the spend and prices and set the total limit, and bad values are refused", async () => {

@@ -65,6 +65,7 @@ beforeEach(() => {
     month: "2026-11",
     spentUsd: 40,
     monthlyLimitUsd: 50,
+    memberMonthlyLimitUsd: 50,
     catalog: {
       checkedAt: "2026-12-06",
       labels: { "acme-vm": "Acme VMs", harbor: "harbor", hetzner: "Hetzner Cloud" },
@@ -141,8 +142,7 @@ beforeEach(() => {
       if (method === "PUT")
         spend = {
           ...spend,
-          ...(body.monthlyLimitUsd === undefined ? {} : { monthlyLimitUsd: body.monthlyLimitUsd }),
-          snapshots: { ...(spend.snapshots as object), ...body.snapshots },
+          ...body,
         };
       return Response.json(spend);
     }
@@ -258,10 +258,10 @@ test("an admin sees the mockup's groups in order, with the default beside each l
     "Deleted after 1 hour",
   ]);
   expect(
-    ["perMember", "workspaceMax", "deleteAfterHours", "spend-limit"].map(
+    ["perMember", "workspaceMax", "deleteAfterHours", "spend-limit", "member-spend-limit"].map(
       (id) => root.querySelector(`#issue-vm-${id}-default`)?.textContent,
     ),
-  ).toEqual(["Default 2", "Default 10", "Default 1 hour", "Default 50"]);
+  ).toEqual(["Default 2", "Default 10", "Default 1 hour", "Default 50", "Default 50"]);
   expect(root.querySelectorAll("details[open]").length).toBe(0);
   expect(window.document.querySelectorAll("#workspace-save #issue-vm-save")).toHaveLength(1);
   expect(window.document.querySelector("#settings-head-actions")?.textContent).toBe("");
@@ -288,6 +288,13 @@ test("one save sends only the settings that changed", async () => {
     { method: "PUT", path: "/api/settings/issue-vm/spend", body: { monthlyLimitUsd: 80 } },
   ]);
   expect(root.querySelector<HTMLInputElement>("#issue-vm-spend-limit")!.value).toBe("80.00");
+  expect(root.textContent).toContain("$40.00 of $80.00");
+  type(root, "#issue-vm-member-spend-limit", "25");
+  await save(root);
+  expect(puts().slice(2)).toEqual([
+    { method: "PUT", path: "/api/settings/issue-vm/spend", body: { memberMonthlyLimitUsd: 25 } },
+  ]);
+  expect(root.querySelector<HTMLInputElement>("#issue-vm-member-spend-limit")!.value).toBe("25.00");
   expect(root.textContent).toContain("$40.00 of $80.00");
 });
 
@@ -332,9 +339,9 @@ test("a refused save keeps the edit and says what was already saved", async () =
   expect(feedback()).toBe("Issue VM settings saved.");
 });
 
-test("an unreadable or blank monthly limit does not send a PUT", async () => {
+test.each(["spend-limit", "member-spend-limit"])("a blank %s does not send a PUT", async (id) => {
   const root = await mount();
-  type(root, "#issue-vm-spend-limit", "");
+  type(root, `#issue-vm-${id}`, "");
   await save(root);
   expect(feedback()).toBe("Enter the monthly limit in US dollars.");
   expect(puts()).toEqual([]);

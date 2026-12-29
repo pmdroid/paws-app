@@ -3,7 +3,7 @@ import { statusApi, type Screen } from "./screen";
 const path = "/settings/vm-costs";
 const now = "2026-12-21T22:15:00.000Z";
 const minutesAgo = (minutes: number) => Date.parse(now) - minutes * 60_000;
-const ready = "#vm-cost-limit";
+const ready = "[data-vm-allowance]";
 
 const vm = { memberName: "Omar Haddad", hostRunnerName: null, runnerId: null, failure: null };
 const own = {

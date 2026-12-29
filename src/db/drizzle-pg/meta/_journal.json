@@ -1653,6 +1653,13 @@
       "when": 1798522937802,
       "tag": "0235_notebook_entry_expiry",
       "breakpoints": true
+    },
+    {
+      "idx": 236,
+      "version": "7",
+      "when": 1798567452968,
+      "tag": "0236_issue_vm_member_monthly_limit",
+      "breakpoints": true
     }
   ]
 }

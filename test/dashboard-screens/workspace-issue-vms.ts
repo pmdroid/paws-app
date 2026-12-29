@@ -105,6 +105,7 @@ const admin = {
     month: "2026-12",
     spentUsd: 128.4,
     monthlyLimitUsd: 500,
+    memberMonthlyLimitUsd: 100,
     ...prices,
   },
   "/api/settings/issue-vm": limits,
