@@ -83,6 +83,11 @@ export function* itemPhaseSourcesSteps(
       .leftJoin(w, eq(w.linearOrganizationId, s.organizationId))
       .where(inArray(i.id, ids)),
   )) as ItemPhaseItem[];
+  const owners = yield* workWorkspacesSteps(
+    q,
+    items.filter((item) => item.workspaceId === null).map((item) => item.id),
+  );
+  for (const item of items) item.workspaceId ??= owners.get(item.id) ?? null;
   const jobs = yield* q.all(
     q.orm
       .select({ itemId: jsonField(job.payload, "itemId") })
@@ -215,5 +220,28 @@ export function* itemWorkspaceIdsSteps(
       .leftJoin(w, eq(w.linearOrganizationId, s.organizationId))
       .where(inArray(i.id, [...itemIds])),
   );
-  return new Map(rows.map((row) => [row.id, row.workspaceId]));
+  const owners = yield* workWorkspacesSteps(
+    q,
+    rows.filter((row) => row.workspaceId === null).map((row) => row.id),
+  );
+  return new Map(rows.map((row) => [row.id, row.workspaceId ?? owners.get(row.id) ?? null]));
+}
+
+/* Why: Work with no Linear session belongs to the workspace it was started in, or to the only
+ * workspace when there is one, as the dashboard decides who sees it. Without this, work started
+ * from the dashboard or another issue source had no current phase at all.
+ */
+function* workWorkspacesSteps(q: Q, itemIds: readonly string[]): Steps<Map<string, string | null>> {
+  if (itemIds.length === 0) return new Map();
+  const { workItem, workStart, workspace } = q.t;
+  const unlinked = yield* q.all(
+    q.orm
+      .select({ itemId: workItem.id, workspaceId: workStart.workspaceId })
+      .from(workItem)
+      .leftJoin(workStart, eq(workStart.itemId, workItem.id))
+      .where(and(inArray(workItem.id, [...itemIds]), isNull(workItem.sessionKey))),
+  );
+  const all = yield* q.all(q.orm.select({ id: workspace.id }).from(workspace).limit(2));
+  const only = all.length === 1 ? all[0]!.id : null;
+  return new Map(unlinked.map((row) => [row.itemId, row.workspaceId ?? only]));
 }

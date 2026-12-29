@@ -58,6 +58,8 @@ export function issueStatus({
       : journey.step === "checking"
         ? { kind: "working", glyph: "verifying", label: "Closeout in progress" }
         : { kind: "waiting", glyph: "merge_queue", label: "In merge queue" };
+  if (item.state === "queued" && item.doing?.kind === "vm")
+    return { kind: "working", glyph: "running", label: "Starting issue VM" };
   if (item.state === "queued" || item.state === "planning" || phase === "waiting")
     return { kind: "waiting", glyph: "queued", label: "Waiting" };
   if (item.state === "verifying")

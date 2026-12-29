@@ -268,6 +268,7 @@ function overviewIssue(
     },
     reads.activity.get(record.id)!,
     record.state === "running" && active !== undefined ? (active ? "agent" : "preparing") : null,
+    currentPhase,
   );
   return {
     id,

@@ -144,10 +144,15 @@ export default {
       onPhase: reportIssueVmPhaseSteps,
     });
     const provider = createLiveStatusProvider(store, { now: () => new Date(now()), env: {} });
-    const vmStatus = async (id: string) => {
+    const issueDetail = async (id: string) => {
       const result = parseIssueDetailResponse(await provider.issue(id));
       if (!result.ok) throw new Error(result.error);
-      return result.response.issueVm;
+      return result.response;
+    };
+    const vmStatus = async (id: string) => (await issueDetail(id)).issueVm;
+    const itemStatus = async (id: string) => {
+      const { issue } = await issueDetail(id);
+      return { phase: issue.currentPhase, doing: issue.doing };
     };
     const thoughts = async (id: string) =>
       (await proof.posts())
@@ -375,6 +380,14 @@ export default {
           ),
         { boundItem, bound, holds: await listItemHolds(store) },
       );
+      const requested = await itemStatus(boundItem.key!);
+      proof.expect(
+        "While its VM is requested the item shows that step, not a wait for a free runner",
+        requested.phase?.code === "issue_vm_requested" &&
+          requested.phase.text === "Requesting its issue VM" &&
+          requested.doing?.kind === "vm",
+        requested,
+      );
       await bind("recovering");
       await recover("recovering");
       await jobs.tick([JOB_KIND.resume]);
@@ -487,6 +500,14 @@ export default {
         await store.run((q) => markIssueVmTokenMintedSteps(q, { id: bound!.id, now: now() }));
         await observeTwice();
         const installing = await vmStatus(boundItem.key!);
+        const assigned = await itemStatus(boundItem.key!);
+        proof.expect(
+          "While the runner installs the item follows its VM's step",
+          assigned.phase?.text === "Installing the runner on its issue VM" &&
+            assigned.phase.kind === "working" &&
+            assigned.doing?.kind === "vm",
+          assigned,
+        );
         proof.expect(
           "The status contract preserves the installing phase and its token timestamp",
           installing?.phase === "installing" &&

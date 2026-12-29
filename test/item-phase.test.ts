@@ -397,3 +397,64 @@ test("a restore outcome names its reason and never claims a transfer for a missi
     await operation("restore", "session_new").end();
   }
 });
+
+test("an item whose issue VM is being set up shows the VM's step, not a runner wait", async () => {
+  const { db, queue, dashboard, linear } = await world();
+  await queue("booting");
+  const hold = (blocker: string, reason: "slot" | "blocked" = "slot") =>
+    saveItemHolds(db, [{ itemId: "booting", reason, blockers: [blocker] }], NOW - 5_000);
+  const read = async (
+    vm: { phase: string; detail?: string } | null,
+    audience: PhaseAudience = dashboard,
+  ) =>
+    (
+      await db.run((q) =>
+        currentPhasesForItemsSteps(q, ["booting"], NOW, audience, () =>
+          syncSteps(() =>
+            vm ? { phase: vm.phase, since: NOW - 1_000, detail: vm.detail ?? null } : null,
+          ),
+        ),
+      )
+    ).get("booting")?.currentPhase;
+  await hold("Waiting for its issue VM to be created");
+  expect(await read({ phase: "booting" })).toEqual({
+    code: "issue_vm_booting",
+    text: "Starting its issue VM",
+    kind: "working",
+    since: iso(NOW - 1_000),
+    lastSignalAt: iso(NOW - 1_000),
+  });
+  expect((await read({ phase: "requested" }, linear))?.text).toBe("Requesting its issue VM");
+  expect((await read({ phase: "installing" }))?.text).toBe("Installing the runner on its issue VM");
+  expect((await read({ phase: "connecting", detail: "Installing Claude 2.1" }))?.text).toBe(
+    "Setting up its issue VM: installing Claude 2.1",
+  );
+  expect((await read({ phase: "connecting" }))?.text).toBe(
+    "Waiting for its issue VM's runner to connect",
+  );
+  expect((await read(null))?.code).toBe("runner_wait");
+  expect((await read({ phase: "failed" }))?.code).toBe("runner_wait");
+
+  await hold("Waiting for a free runner");
+  expect((await read({ phase: "packages" }))?.text).toBe("Installing packages on its issue VM");
+  expect((await read({ phase: "ready" }))?.text).toBe("Starting work on its issue VM");
+
+  await hold("Its issue VM paws-iv-1 can't take it: no Claude sign-in");
+  expect((await read({ phase: "ready" }))?.text).toBe(
+    "Its issue VM paws-iv-1 can't take it: no Claude sign-in",
+  );
+  expect((await read({ phase: "booting" }))?.code).toBe("issue_vm_booting");
+
+  await hold("PAS-1", "blocked");
+  expect((await read({ phase: "booting" }))?.code).toBe("blocked");
+});
+
+test("work with no Linear session has a phase in its workspace", async () => {
+  const { db, queue, phase } = await world();
+  await queue("native");
+  await seed(db, (q) =>
+    q.orm.update(q.t.workItem).set({ sessionKey: null }).where(eq(q.t.workItem.id, "native")),
+  );
+  await saveItemHolds(db, [{ itemId: "native", reason: "slot", blockers: [] }], NOW);
+  expect((await phase("native"))?.text).toBe("Waiting for a free runner");
+});
