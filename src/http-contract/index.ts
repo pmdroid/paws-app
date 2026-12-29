@@ -69,9 +69,9 @@ function operation(contract: RouteContract) {
       ? { requestBody: { required: true, content: content(contract.request, "input") } }
       : {}),
     responses: Object.fromEntries(
-      Object.entries(contract.responses).map(([status, schema]) => [
+      Object.entries(contract.responses).map(([status, response]) => [
         status,
-        { description: `HTTP ${status}`, content: content(schema, "output") },
+        { description: `HTTP ${status}`, content: content(response, "output") },
       ]),
     ),
   };
