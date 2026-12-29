@@ -68,6 +68,7 @@ test.each([undefined, false, true])(
         expect(experimentalSettings(env.PAWS_HOME)).toEqual({
           prLabelTool: saved !== undefined,
           pullRequestArtifacts: false,
+          notebookFlush: false,
         });
         expect(await vmCatalogue(paws.server)).toMatchObject({ plugins: [] });
         for (const name of ["exe-dev", "boat", "hetzner"])
