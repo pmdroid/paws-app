@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getWorkItemSteps } from "../../src/db";
 import { setupLink } from "../../src/onboarding";
-import type { InferenceProvider } from "../../src/plugins";
+import type { KeyProvider } from "../../src/plugins";
 import { readAgentList } from "../../src/runner-protocol";
 import type { RunnerAgents } from "../../src/runner-runtime";
 import { agentsYaml } from "../fixture-agents";
@@ -32,7 +32,7 @@ const REVIEW_MODEL = "claude-sonnet-5-6";
 const KEYS = { example: "example-key-7f3a91", anthropic: "sk-ant-api03-fixture" };
 const PRICES = ["https://models.dev", "https://openrouter.ai"];
 
-const model: Awaited<ReturnType<InferenceProvider["models"]>>[number] = {
+const model: Awaited<ReturnType<KeyProvider["models"]>>[number] = {
   id: MODEL,
   label: "Example Large 2",
   contextTokens: 128_000,

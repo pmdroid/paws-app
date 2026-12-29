@@ -38,6 +38,7 @@ import {
   type Q,
   type Steps,
   type Db,
+  signInsForModel,
 } from "../db";
 import { journal, journalCaught } from "../journal";
 import type { AgentProvider } from "../plugins";
@@ -49,7 +50,6 @@ import {
   modelProbeSaves,
   PlacementUnavailableError,
   resolveRunnerAccountSteps,
-  signInsForModel,
   type RunnerPlacement,
 } from "../runner-placement";
 import { MODELS_DEV_URL } from "../core";

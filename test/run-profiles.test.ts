@@ -107,7 +107,10 @@ test("a second worker whose paws.yaml names other agents goes on with the saved 
   );
   const b = worker(db, two);
   expect((await b.ensureRun((await getWorkItem(db, queued.id))!)).id).toBe(run.id);
-  expect(await b.profileSnapshot(run.id)).toEqual(first);
+  expect(await b.profileSnapshot(run.id)).toEqual({
+    implementer: { ...first.implementer, provider: "anthropic" },
+    reviewer: { ...first.reviewer, provider: "openai" },
+  });
   expect(await b.candidateFor(run.id)).toEqual(candidate);
   expect(existsSync(join(runDir(two, run.id), "agent-profile.json"))).toBe(false);
 });

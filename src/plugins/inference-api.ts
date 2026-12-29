@@ -1,4 +1,5 @@
 import type { InferenceProtocol } from "../core";
+import type { AgentSignIn } from "./agent-api";
 import type { PluginActions, PluginDefinition } from "./api";
 import type { OptionText } from "./option-text";
 
@@ -21,15 +22,23 @@ export type InferenceModel = Readonly<{
   price: InferencePrice | null;
 }>;
 
+/* Invariant: A plan login that works in the one coding agent it names. */
+export type ProviderSignIn = AgentSignIn & Readonly<{ agent: string }>;
+
+/* Invariant: Offers plan logins, an API key or both. The four parts of a key come together or not at all. */
 export interface InferenceProvider extends Partial<PluginActions> {
   readonly definition: PluginDefinition & Readonly<{ kind: "inference-provider" }>;
   readonly label: string;
+  readonly signIns?: readonly ProviderSignIn[];
   /* Invariant: The text that the settings page shows where a key of this provider is saved. */
-  readonly key: OptionText;
+  readonly key?: OptionText;
   // Why: A coding agent adds its own path to the base address, and each format has another one.
-  readonly endpoints: Readonly<Partial<Record<InferenceProtocol, `https://${string}`>>>;
+  readonly endpoints?: Readonly<Partial<Record<InferenceProtocol, `https://${string}`>>>;
   /* Security: False only when the provider refuses the key. Any other failure throws, and no message holds the key. */
-  checkKey(key: string, signal: AbortSignal): Promise<boolean>;
+  checkKey?(key: string, signal: AbortSignal): Promise<boolean>;
   // Invariant: Needs no key, and leaves out entries that pick another model per request.
-  models(signal: AbortSignal): Promise<readonly InferenceModel[]>;
+  models?(signal: AbortSignal): Promise<readonly InferenceModel[]>;
 }
+
+export type KeyProvider = InferenceProvider &
+  Required<Pick<InferenceProvider, "key" | "endpoints" | "checkKey" | "models">>;

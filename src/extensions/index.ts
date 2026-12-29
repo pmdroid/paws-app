@@ -60,7 +60,7 @@ async function bounded<T>(signal: AbortSignal, work: () => Promise<T>) {
   }
 }
 const failure = { text: "That tool is not available.", isError: true };
-export function createExtensions(store: Db, dir: string, plugins: readonly Extension[]) {
+function extensionsOf(store: Db, dir: string, plugins: readonly Extension[]) {
   const registry = createPluginRegistry(plugins);
   const byId = new Map(plugins.map((p) => [String(pluginIdOf(p.definition)), p]));
   const readerOf = (value: string) =>
@@ -418,4 +418,26 @@ export function createExtensions(store: Db, dir: string, plugins: readonly Exten
   }
   return { checks: healthChecks, forRun, inspectRepository, ...events };
 }
-export type RunExtensions = ReturnType<typeof createExtensions>;
+
+type Running = ReturnType<typeof extensionsOf>;
+/* Invariant: A run keeps the plugins that it started with. `refresh` takes over the plugins that run now. */
+export function createExtensions(store: Db, dir: string, plugins: readonly Extension[]) {
+  let current = extensionsOf(store, dir, plugins);
+  return {
+    get checks() {
+      return current.checks;
+    },
+    forRun: (...input: Parameters<Running["forRun"]>) => current.forRun(...input),
+    inspectRepository: (...input: Parameters<Running["inspectRepository"]>) =>
+      current.inspectRepository(...input),
+    details: (...input: Parameters<Running["details"]>) => current.details(...input),
+    webhook: (...input: Parameters<Running["webhook"]>) => current.webhook(...input),
+    poll: () => current.poll(),
+    codeHostEvent: (...input: Parameters<Running["codeHostEvent"]>) =>
+      current.codeHostEvent(...input),
+    refresh() {
+      current = extensionsOf(store, dir, plugins);
+    },
+  };
+}
+export type RunExtensions = Omit<ReturnType<typeof createExtensions>, "refresh">;

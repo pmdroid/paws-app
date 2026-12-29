@@ -25,7 +25,7 @@ import {
 } from "./cost-export";
 import { createRepositoryChecksHandler } from "./repository-checks";
 import { registerInfraCosts } from "./infra-costs";
-import { registerModelPrices } from "./model-prices";
+import { refreshModelPricesSoon, registerModelPrices } from "./model-prices";
 import { revokeTokensInText } from "./mcp-oauth";
 import { assetPath, buildVersion, compiled } from "./assets";
 import { createAccountUsage, createAgentAuth, createSignInFacts } from "./agent-auth";
@@ -198,6 +198,7 @@ import {
   standaloneWorkspace,
   anyWorkspace,
   ISSUE_SOURCE_TARGET,
+  pluginAtWorkSteps,
   pluginPackagesSteps,
 } from "./db";
 import {
@@ -232,18 +233,20 @@ import {
   runSettingsOf,
   vmKeyOf,
   type AgentProvider,
+  type InferenceProvider,
   type IssueProviderInstance,
   type IssueSource,
   type PluginInstallation,
 } from "./plugins";
-import { pluginIdOf, startupPluginSettingsSteps, trackerSessionReader } from "./plugin-settings";
+import { startupPluginSettingsSteps, trackerSessionReader } from "./plugin-settings";
 import {
   costExporter,
   monitoringExporter,
   createNpmRegistry,
+  createNamedPluginInstall,
   createPluginPackages,
   handlePluginPackages,
-  takeOwnAgents,
+  liveAgents,
   missingStage,
   movedPluginChecks,
   pluginsOffChecks,
@@ -537,6 +540,8 @@ export type StartOptions = {
   >;
   /* Invariant: Agents to use besides the installed packages, for tests. Without it only installed packages bring agents. */
   ownAgents?: readonly AgentProvider[];
+  /* Invariant: Inference providers to use besides the installed packages, for tests. */
+  inferenceProviders?: readonly InferenceProvider[];
   issueProviders?: readonly IssueProviderInstance[];
   /* Invariant: The code host to use in place of the installed package, for tests. Without it only the package brings one. */
   gitHub?: CodeHostEngine;
@@ -742,6 +747,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     githubPeople: githubSignIn || local,
     codeHost: options?.gitHub !== undefined,
     runsCodeHost: (plugin) => codeHostEngineOf(plugin) !== null,
+    busy: (plugin) => store.run((q) => pluginAtWorkSteps(q, plugin, Date.now())),
   }).catch(async (error: unknown) => {
     await database.close().catch(() => undefined);
     throw error;
@@ -750,29 +756,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   /* Invariant: Null when Paws has no code host. Everything that needs one says so. */
   const codeHostEngine =
     options?.gitHub ?? (startedPlugins.codeHost ? codeHostEngineOf(startedPlugins.codeHost) : null);
-  const { imageVms, preparedVms, setupVms, ownAgents, ...installedPlugins } = takeInstalledVms(
-    takeOwnAgents(startedPlugins, options?.ownAgents),
-  );
-  const agentProviders = installedPlugins.agentProviders.length
-    ? {
-        installed: () => [
-          ...(options?.agentProviders?.installed?.() ?? []),
-          ...installedPlugins.agentProviders,
-        ],
-        allowed: new Set([
-          ...(options?.agentProviders?.allowed ?? []),
-          ...installedPlugins.agentProviders.map(({ definition }) => definition.name),
-        ]),
-      }
-    : options?.agentProviders;
-  let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
-  const pluginAgent = (agent: string) => agentPlugins?.find(agent);
-  const agentProvider = (agent: string) =>
-    ownAgents.find(({ definition }) => definition.name === agent) ?? pluginAgent(agent);
+  const { imageVms, preparedVms, setupVms, ...installedPlugins } = takeInstalledVms(startedPlugins);
+  const agents = liveAgents(installedPlugins, {
+    own: options?.ownAgents,
+    providers: options?.inferenceProviders,
+    added: options?.agentProviders,
+  });
+  const { own: ownAgents, providers: inferenceProviders, find: agentProvider } = agents;
   const agentPrograms = {
     forWorkspace: () => ({
       resolve(id: string) {
-        const found = agentPlugins?.find(id);
+        const found = agents.findAdded(id);
         if (!found) throw new Error("Unknown agent provider.");
         return found;
       },
@@ -784,30 +778,30 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const hoot = hootSetup(envSource, hootApp !== undefined);
   if (hoot.problem !== null) journal(hoot.problem);
   const { config: hootConfig } = hoot;
-  const exporter = costExporter(installedPlugins);
-  const monitoring = monitoringExporter(installedPlugins);
+  const costExport = () => costExporter(installedPlugins);
+  const monitoringPlugin = () => monitoringExporter(installedPlugins);
   const ownVmPlugins = [...imageVms, ...preparedVms, ...setupVms];
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders, ownVmPlugins);
-  const installedAgents = () => [
-    ...ownAgents,
-    ...(agentPlugins?.list().map(({ name }) => agentPlugins!.resolve(name)) ?? []),
-  ];
   const factsNow = () =>
-    new Map(installedAgents().map((entry) => [entry.definition.name, agentFacts(entry)] as const));
+    new Map(agents.list().map((entry) => [entry.definition.name, agentFacts(entry)] as const));
   let facts = factsNow();
-  const { inferenceProviders = [] } = installedPlugins;
   const trackers = [
     ...(options?.issueSources ?? []),
     ...installedPlugins.issueSources,
     ...(installedPlugins.repositoryTracker ? [installedPlugins.repositoryTracker] : []),
   ];
+  const catalogued = ({ definition, label, endpoints = {} }: InferenceProvider) => ({
+    name: definition.name,
+    label,
+    endpoints,
+  });
   const providersStore = postgresDb(
     database.store.orm,
     () => facts,
     vmCatalogues,
     createSignInFacts(agentProvider),
-    () =>
-      installedAgents()
+    (_workspaceId, assigned) =>
+      (assigned ? agents.list() : agents.forNewWork())
         .map((provider) => ({
           id: provider.definition.name,
           label: provider.label,
@@ -817,11 +811,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         .sort((a, b) => a.id.localeCompare(b.id)),
     {
       agent: (id) => agentProvider(id)?.inference,
-      providers: inferenceProviders.map(({ definition, label, endpoints }) => ({
-        name: definition.name,
-        label,
-        endpoints,
-      })),
+      get providers() {
+        return agents.providersForNewWork().map(catalogued);
+      },
+      get leaving() {
+        const current = agents.providersForNewWork();
+        return agents.providers.filter((entry) => !current.includes(entry)).map(catalogued);
+      },
     },
     new Map(trackers.map(({ definition, label }) => [definition.name, label])),
     trackerSessionReader(trackers.map(({ definition }) => definition)),
@@ -875,33 +871,31 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const registry = pluginModule.createPluginRegistry(
       ownVmPlugins.map(({ definition }) => ({ definition })),
     );
-    if (agentProviders) {
-      agentPlugins = pluginModule.createAgentProviderRegistry({
-        ...agentProviders,
-        builtins: [],
-      });
-      facts = factsNow();
-    }
-    const installations = [
+    const installationsNow = (): PluginInstallation[] => [
       ...(options?.pluginInstallations ?? []),
-      ...(agentPlugins?.list().flatMap(({ name }) => {
-        const provider = agentPlugins!.resolve(name);
-        return providerProgramPin(provider).program === null
-          ? []
-          : [{ definition: provider.definition }];
-      }) ?? []),
+      ...agents.added.flatMap((provider) =>
+        providerProgramPin(provider).program === null ? [] : [{ definition: provider.definition }],
+      ),
       ...ownAgents.flatMap(({ definition }) => (runSettingsOf(definition) ? [{ definition }] : [])),
       ...(installedPlugins.extensions ?? []).map(({ definition }) => ({ definition })),
       ...(installedPlugins.networks ?? []).map(({ definition }) => ({ definition })),
       ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
-      ...(installedPlugins.inferenceProviders ?? []).map(({ definition }) => ({ definition })),
+      ...inferenceProviders.map(({ definition }) => ({ definition })),
       ...((githubSignIn || local) && issueTracker ? [{ definition: issueTracker.definition }] : []),
     ];
+    // Invariant: Whoever holds this list sees the plugins that run now.
+    const installations = installationsNow();
+    let installed = pluginModule.createPluginRegistry(installations);
     return {
       ...registry,
       vms: ownVmPlugins,
-      installed: pluginModule.createPluginRegistry(installations),
+      installed: () => installed,
       installations,
+      refresh() {
+        const next = installationsNow();
+        installed = pluginModule.createPluginRegistry(next);
+        installations.splice(0, installations.length, ...next);
+      },
     };
   }).catch(async (error: unknown) => {
     savedSettings.release();
@@ -921,6 +915,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     void refreshTelemetry?.().catch((error: unknown) =>
       journalCaught(error, "index.startPaws.refreshTelemetry", null),
     );
+    // Why: Another process of this Paws may have installed or removed a plugin.
+    void installedPlugins
+      .sync()
+      .catch((error: unknown) => journalCaught(error, "index.startPaws.syncPlugins", null));
   }, SETTINGS_REFRESH_MS);
   settingsTimer.unref?.();
   let repositorySweep: ReturnType<typeof setInterval> | undefined;
@@ -1118,6 +1116,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       installedPlugins.starts.get(name)?.some(({ problem }) => problem === null) ?? false,
     usedExporters: async () => {
       const used = [];
+      const exporter = costExport();
       if (
         (exporter?.definition.name ?? "parquet") === "parquet" &&
         (await costExportEnabled(store, exporter))
@@ -1312,13 +1311,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const telemetry = createTelemetry({
     version: installedPawsVersion() ?? "unknown",
     instanceId: instance.id,
-    exporter: monitoring,
+    exporter: monitoringPlugin(),
   });
-  if (monitoring)
-    refreshTelemetry = () =>
-      telemetry.refresh(store, () =>
+  refreshTelemetry = async () => {
+    const monitoring = monitoringPlugin();
+    telemetry.use(monitoring);
+    if (monitoring)
+      await telemetry.refresh(store, () =>
         readInstallationPlugin(store, paths.secretsDir, monitoring.definition),
       );
+  };
   await refreshTelemetry?.().catch((error: unknown) =>
     journalCaught(error, "index.startPaws.telemetry", null),
   );
@@ -1335,18 +1337,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   const runnerModels = createRunnerModelCatalog({
     store,
-    agents: installedAgents,
+    agents: agents.list,
   });
   const runnerServiceOptions = (root: string): RunnerServiceOptions => ({
     renewSignIn: (id: string) => agentAuth.renew(id),
-    ...(agentPlugins
-      ? {
-          providerPilot: {
-            ...agentPrograms,
-            credentials: { refresh: (id: string) => agentAuth.refresh(id) },
-          },
-        }
-      : {}),
+    providerPilot: {
+      ...agentPrograms,
+      credentials: { refresh: (id: string) => agentAuth.refresh(id) },
+    },
     db: store,
     agents: ownAgents,
     discoverModels: false,
@@ -1446,7 +1444,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       plugin,
       bootstrap: () => issueVmBootstrap(id),
       agents: () => {
-        return agentRequestFile(installedAgents());
+        return agentRequestFile(agents.forNewWork());
       },
       readToken: () => readVmProviderToken(paths.home, id),
       enabled: () => issueVmProviders().includes(id),
@@ -1533,7 +1531,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     secretsDir: paths.secretsDir,
     providers: ownAgents,
-    plugins: pluginAgent,
+    plugins: agents.findAdded,
   });
   periodic.push({
     queue: "agent.auth.refresh",
@@ -1555,21 +1553,22 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   periodic.push({
     queue: "agent.workspace-key.recheck",
     everyMs: 60_000,
-    run: () => recheckWorkspaceKeys({ store, secretsDir: paths.secretsDir, inferenceProviders }),
+    run: () => recheckWorkspaceKeys(providerKeys),
   });
-  await shareProviderKeys({
+  const providerKeys = {
     store,
     secretsDir: paths.secretsDir,
     inferenceProviders,
-    agents: installedAgents,
-  });
+    agents: agents.list,
+  };
+  await shareProviderKeys(providerKeys);
   const accountManagement = createAccountManagement({
     store,
     agentAuth,
     secretsDir: paths.secretsDir,
     providers: ownAgents,
-    plugins: pluginAgent,
-    agents: installedAgents,
+    plugins: agents.findAdded,
+    agents: agents.list,
     inferenceProviders,
     canRunWork: ({ workspaceId, userId }) =>
       store.run((q) =>
@@ -1794,8 +1793,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearWebhooks: true,
   });
   const extensions = createExtensions(store, paths.secretsDir, installedPlugins.extensions ?? []);
-  if (installedPlugins.extensions?.some((p) => "poll" in p && p.poll))
-    periodic.push({ queue: "event-source.poll", everyMs: 60000, run: extensions.poll });
+  periodic.push({ queue: "event-source.poll", everyMs: 60000, run: extensions.poll });
   const forWorkspace = (id: string, stopped: readonly PluginInstallation[] = []) =>
     pluginSettings(store, async () => id, {
       installations: [...vmPlugins.installations, ...stopped],
@@ -1867,12 +1865,45 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     issueIntake: intakeWebhooks,
     webhooks: () => webhooks || gitHubWebhookSecret(paths.home) !== null,
   };
-  const verifyStages = () =>
-    verifyRegistrations(
+  const stagesNow = () => [
+    ...verifyRegistrations(
       BUILTIN_VERIFY_STAGES,
       options?.verifyStages ?? [],
       installedPlugins.stages,
+    ),
+  ];
+  // Invariant: Whoever holds these lists sees the plugins that run now.
+  const verifyStages = stagesNow();
+  const runPluginsNow = () => {
+    const allowed = new Set(
+      agents
+        .list()
+        .flatMap(({ signIns }) =>
+          signIns.flatMap((method) =>
+            method.kind === "browser" && method.neededSetting ? [method.provider] : [],
+          ),
+        ),
     );
+    return vmPlugins.installations.filter(
+      ({ definition }) =>
+        runSettingsOf(definition) &&
+        !["network", "event-source", "agent-tool", "secrets-provider"].includes(definition.kind) &&
+        (definition.kind !== "inference-provider" || allowed.has(definition.name)),
+    );
+  };
+  const runPlugins = runPluginsNow();
+  installedPlugins.onChange(() => {
+    agents.refresh();
+    facts = factsNow();
+    vmPlugins.refresh();
+    runPlugins.splice(0, runPlugins.length, ...runPluginsNow());
+    verifyStages.splice(0, verifyStages.length, ...stagesNow());
+    extensions.refresh();
+    doctorCache.forget();
+  });
+  installedPlugins.onChange(() => shareProviderKeys(providerKeys));
+  installedPlugins.onChange(() => refreshTelemetry?.());
+  installedPlugins.onChange(() => refreshModelPricesSoon(store));
   const whyStageMissing = async (id: string) =>
     missingStage(installedPlugins, await store.run(pluginPackagesSteps), id);
   let server: TlsServer;
@@ -1921,7 +1952,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             .flat()
             .find((entry) => entry.kind === "stage" && entry.pluginId === check.stage.id);
           return {
-            ...(await verifyStageInfo(verifyStages(), check, whyStageMissing)),
+            ...(await verifyStageInfo(verifyStages, check, whyStageMissing)),
             ...(start && start.problem === null ? { version: start.version } : {}),
           };
         },
@@ -1932,7 +1963,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         return {
           codeHost: codeHost ? "ready" : pluginSetup(installedPlugins, stored, "code-host"),
           agent: pluginSetup(
-            { ...installedPlugins, agentProviders: installedAgents() },
+            { ...installedPlugins, agentProviders: agents.list() },
             stored,
             "agent-provider",
           ),
@@ -1988,6 +2019,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             }),
           );
           const rows: DoctorCheck[] = own.flat();
+          const monitoring = monitoringPlugin();
           if (monitoring) {
             const status = telemetry.status();
             rows.push(
@@ -1998,6 +2030,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               }),
             );
           }
+          const exporter = costExport();
           if (exporter) {
             const last = await store.run((q) => lastScheduledCostExportSteps(q, workspaceId));
             rows.push(
@@ -2018,10 +2051,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 agents: running
                   .filter((plugin) => plugin.kind === "agent-provider")
                   .map((plugin) => {
-                    const provider =
-                      installedAgents().find(
-                        (agent) => agent.definition.name === plugin.pluginId,
-                      ) ?? null;
+                    const provider = agentProvider(plugin.pluginId) ?? null;
                     return {
                       id: plugin.pluginId,
                       label: provider?.label ?? plugin.label,
@@ -2144,11 +2174,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const entries = [];
         for (const { kind, name: id } of [
           ...vmPlugins.list(),
-          ...vmPlugins.installed.list().filter(({ name }) => !knownVm(name)),
+          ...vmPlugins
+            .installed()
+            .list()
+            .filter(({ name }) => !knownVm(name)),
         ]) {
           if (kind !== "vm-provider") continue;
           const builtin = vmPlugins.resolveInstalled(kind, id);
-          const definition = builtin ?? vmPlugins.installed.resolveInstalled(kind, id);
+          const definition = builtin ?? vmPlugins.installed().resolveInstalled(kind, id);
           const vm = definition?.vm;
           const plugin = installedVms.find((p) => p.definition.name === id);
           if (!definition || !vmKeyOf(definition)) continue;
@@ -2200,7 +2233,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...(workspace ? { workspaceAccess: workspace.access } : {}),
       closed: closedReason,
       runnerModels: runnerModels.browser,
-      installedAgents,
+      installedAgents: agents.forNewWork,
       agentAccounts: accountManagement,
       localRepositories,
       ...(runnerConfig === null
@@ -2327,56 +2360,62 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           packages: async () => shownPlugins(installedPlugins, await pluginPackages.list()),
           vms: vmPlugins.vms,
           networks: installedPlugins.networks,
-          inferenceProviders: installedPlugins.inferenceProviders,
+          inferenceProviders,
           forWorkspace,
           repositoryRows: new Map([
             ["issue-provider:github-issues", githubIssues?.rows ?? stoppedGitHubIssues],
           ]),
-          ...(installedPlugins.extensions?.length
-            ? {
-                inspectRepository: async (workspaceId: string, repository: string) =>
-                  extensions.inspectRepository(
-                    workspaceId,
-                    repository,
-                    await readRepositoryConfig(repository),
-                  ),
-              }
-            : {}),
-          checks: new Map<string, import("./settings").PluginCheckRun>([
-            ...extensions.checks,
-            ...vmPluginPageChecks(vmProviderChecks),
-            ...(options?.pluginChecks ?? []),
-          ]),
+          get inspectRepository() {
+            if (!installedPlugins.extensions?.length) return;
+            return async (workspaceId: string, repository: string) =>
+              extensions.inspectRepository(
+                workspaceId,
+                repository,
+                await readRepositoryConfig(repository),
+              );
+          },
+          get checks() {
+            return new Map<string, import("./settings").PluginCheckRun>([
+              ...extensions.checks,
+              ...vmPluginPageChecks(vmProviderChecks),
+              ...(options?.pluginChecks ?? []),
+            ]);
+          },
           vmKeyChanged: (provider) => vmProviderChecks.runVmProviderCheck(provider),
           saved: async (id) => {
             doctorCache.forget();
+            const monitoring = monitoringPlugin();
             if (monitoring && id === `exporter:${monitoring.definition.name}`)
               await refreshTelemetry?.().catch((error: unknown) =>
                 journalCaught(error, "index.savedTelemetry", null),
               );
           },
           changed: issueSources.settingsChanged,
-          actions: pluginButtonsOf([
-            ...(installedPlugins.extensions ?? []),
-            ...(installedPlugins.networks ?? []),
-            ...(installedPlugins.inferenceProviders ?? []),
-            ...ownVmPlugins,
-            ...installedVms,
-            ...installedAgents(),
-            issueTracker,
-            ...trackerButtons(issueSources),
-            codeHost ?? undefined,
-            ...(exporter ? [{ ...exporter, ...costExportButtons(store, s3, exporter) }] : []),
-            ...(monitoring
-              ? [
-                  {
-                    definition: monitoring.definition,
-                    runAction: monitoring.runAction,
-                    settingsStatus: async () => ({ facts: telemetryFacts(telemetry) }),
-                  },
-                ]
-              : []),
-          ]),
+          get actions() {
+            const exporter = costExport();
+            const monitoring = monitoringPlugin();
+            return pluginButtonsOf([
+              ...(installedPlugins.extensions ?? []),
+              ...(installedPlugins.networks ?? []),
+              ...inferenceProviders,
+              ...ownVmPlugins,
+              ...installedVms,
+              ...agents.list(),
+              issueTracker,
+              ...trackerButtons(issueSources),
+              codeHost ?? undefined,
+              ...(exporter ? [{ ...exporter, ...costExportButtons(store, s3, exporter) }] : []),
+              ...(monitoring
+                ? [
+                    {
+                      definition: monitoring.definition,
+                      runAction: monitoring.runAction,
+                      settingsStatus: async () => ({ facts: telemetryFacts(telemetry) }),
+                    },
+                  ]
+                : []),
+            ]);
+          },
           accountLinks: (request) =>
             codeHostAccountLink(codeHost, async (workspaceId, userId) =>
               (await workspace!.access).githubAccount(request, { workspaceId, userId }),
@@ -2548,28 +2587,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
       const attached = attachOrchestrator({
-        verifyStages: verifyStages(),
+        verifyStages,
         missingStage: whyStageMissing,
         extensions,
         pluginHost: {
-          installations: vmPlugins.installations.filter(
-            ({ definition }) =>
-              runSettingsOf(definition) &&
-              ![
-                "network",
-                "event-source",
-                "agent-tool",
-                "secrets-provider",
-                "inference-provider",
-              ].includes(definition.kind),
-          ),
-          everyRun: new Set(
-            installedAgents()
-              .filter(({ signIns }) =>
-                signIns.some((method) => method.kind === "browser" && method.neededSetting),
-              )
-              .map(({ definition }) => pluginIdOf(definition)),
-          ),
+          installations: runPlugins,
           granted: options?.pluginGrant,
         },
         store,
@@ -2586,6 +2608,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         remoteExecution,
         readRepositoryConfig: (mirror, commit) =>
           readMirrorRepositoryConfig(mirror, repositoryReader, commit),
+        installNamedPlugins: createNamedPluginInstall({
+          packages: pluginPackages,
+          installed: installedPlugins,
+        }),
         readDescriptionConfig: readRepositoryConfig,
         repositoryProfile: function* (q, itemId, role, profile, repository) {
           try {
@@ -2976,10 +3002,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       await maintainPglite(store, created.jobs, journal);
       await registerInfraCosts(store, created.jobs);
       await registerModelPrices(store, created.jobs, {
-        agents: installedAgents,
-        providers: installedPlugins.inferenceProviders,
+        agents: agents.list,
+        providers: inferenceProviders,
       });
-      await registerCostExport(store, created.jobs, s3, exporter);
+      await registerCostExport(store, created.jobs, s3, costExport);
       created.jobs.register(PROBE_COLLECT_JOB, async (job, context) => {
         await probeCollection.run(job.payload, AbortSignal.any([context.signal, abort.signal]));
       });

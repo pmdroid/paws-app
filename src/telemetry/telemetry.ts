@@ -39,6 +39,8 @@ export type Telemetry = {
   exportMetricMinutes(rows: readonly MetricMinuteRow[]): void;
   sendLogs(records: readonly MonitoringLog[]): void;
   apply(settings: MonitoringSettings, headerValue: string | null): Promise<void>;
+  /* Why: A monitoring plugin can start, change or stop while Paws runs. */
+  use(exporter: Exporter | null): void;
   refresh(store: Db, saved: () => Promise<SavedMonitoring>): Promise<void>;
   status(): TelemetryStatus;
   flush(signal?: TelemetrySignal): Promise<boolean>;
@@ -120,9 +122,12 @@ const OFF: MonitoringHandle = {
 };
 
 export function createTelemetry(options: TelemetryOptions): Telemetry {
-  const monitoring = options.exporter?.monitoring ?? null;
-  if (options.exporter && !monitoring)
-    throw new Error(`Exporter "${options.exporter.definition.name}" does not export monitoring.`);
+  const monitoringOf = (exporter: Exporter | null) => {
+    if (exporter && !exporter.monitoring)
+      throw new Error(`Exporter "${exporter.definition.name}" does not export monitoring.`);
+    return exporter?.monitoring ?? null;
+  };
+  let monitoring = monitoringOf(options.exporter);
   const answerTimeoutMs = options.answerTimeoutMs ?? ANSWER_TIMEOUT_MS;
   const now = options.now ?? Date.now;
   const countFailure =
@@ -215,8 +220,9 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       const { endpoint, environment, metrics, items, alerts, traces } = settings;
       const { protocol, headerName, temporality } = settings.connection;
       const { intervalMinutes, durations } = metrics;
+      const exporter = monitoring;
       const opening = Promise.try(() =>
-        monitoring.open({
+        exporter.open({
           endpoint,
           protocol,
           headers: headerValue ? { [headerName]: headerValue } : {},
@@ -246,6 +252,18 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       } catch (error) {
         if (mine === generation) loadError = redact(message(error), headerValue);
       }
+    },
+    use(exporter) {
+      const next = monitoringOf(exporter);
+      if (next === monitoring) return;
+      reads++;
+      generation++;
+      close(active);
+      active = OFF;
+      monitoring = next;
+      applied = undefined;
+      current = NOTHING_SENT;
+      loadError = null;
     },
     async refresh(store, saved) {
       const mine = ++reads;

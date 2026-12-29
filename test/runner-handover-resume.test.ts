@@ -1771,9 +1771,10 @@ test("a review that reports Not logged in marks its binding auth-required and mo
   });
 });
 
-function setAccount(id: string, values: Partial<Q["t"]["agentAccount"]["$inferInsert"]>) {
+// Why: A signed-in plan pays before a key, so every Claude account of the owner changes with it.
+function setAccounts(values: Partial<Q["t"]["agentAccount"]["$inferInsert"]>) {
   return context.db.run((q) =>
-    q.exec(q.orm.update(q.t.agentAccount).set(values).where(eq(q.t.agentAccount.id, id))),
+    q.exec(q.orm.update(q.t.agentAccount).set(values).where(eq(q.t.agentAccount.agent, "claude"))),
   );
 }
 
@@ -1829,13 +1830,13 @@ test("a key of the agent's own maker gives the job a plan login gives, another p
   const profile = { agent: "claude" as const, model: "model", effort: "high" };
   try {
     const plan = await firstJob(profile);
-    await setAccount(accountId, { auth: "api_key", signInMethod: "anthropic", routeRevision: 1 });
+    await setAccounts({ auth: "api_key", signInMethod: "anthropic", routeRevision: 1 });
     const own = await firstJob({ ...profile, provider: "anthropic" });
     expect(sameParts(own)).toEqual(sameParts(plan));
     expect(own.profile).toEqual(profile);
     expect(own.account).not.toHaveProperty("route");
 
-    await setAccount(accountId, { signInMethod: "north" });
+    await setAccounts({ signInMethod: "north" });
     await context.db.run((q) => q.exec(inferenceModels("north", { model: "north/model" })(q)));
     const notices: string[] = [];
     const routed = await firstJob(
@@ -1854,6 +1855,6 @@ test("a key of the agent's own maker gives the job a plan login gives, another p
     });
     expect(notices).toContain("Not a Claude model.\n");
   } finally {
-    await setAccount(accountId, { auth: "subscription", signInMethod: null, routeRevision: 0 });
+    await setAccounts({ auth: "subscription", signInMethod: null, routeRevision: 0 });
   }
 });

@@ -38,6 +38,7 @@ export function* runnerAccountRouteSteps(q: Q, accountId: string, command?: Runn
     command!.workspaceId,
     { agent, provider: route.provider, model: route.model },
     command!.type === "review" ? "reviewer" : "implementer",
+    true,
   );
   return "route" in current && Bun.deepEquals(current.route, route) ? signIn : null;
 }
@@ -57,7 +58,7 @@ export function* workAdmissionSteps(q: Q, command: RunnerCommand) {
     profile: { agent },
     account,
   } = command;
-  const pin = yield* runnerAgentPinSteps(q, workspaceId, runnerId, agent);
+  const pin = yield* runnerAgentPinSteps(q, workspaceId, runnerId, agent, true);
   if (!pin || !account) return null;
   if (command.type === "run" && !command.provider) {
     const profile = (yield* getRunProfileSteps(q, command.runId)) as {

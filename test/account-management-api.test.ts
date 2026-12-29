@@ -1,8 +1,7 @@
 import { SAMPLE_AGENTS, TEST_AGENTS } from "./agent-facts";
-import { ownAgent, ownAgents } from "./plugin-sources";
+import { ownAgent, ownAgents, withUsage, fakeAgent } from "./plugin-sources";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { createFakeAgentProvider } from "../src/plugins";
 import { createAccountManagement, shareProviderKeys } from "../src/account-management";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -118,16 +117,13 @@ describePglite((connect) => {
         now: () => time,
         provider: (agent) =>
           enabled && agent === id
-            ? {
-                ...createFakeAgentProvider(),
-                usage: async (credential) => {
-                  seen.push(credential.files);
-                  return {
-                    state: "ok",
-                    limits: [{ window: "Weekly", usedPercent, resetsAt: NOW + 60_000 }],
-                  };
-                },
-              }
+            ? withUsage(fakeAgent(), async (credential) => {
+                seen.push(credential.files);
+                return {
+                  state: "ok",
+                  limits: [{ window: "Weekly", usedPercent, resetsAt: NOW + 60_000 }],
+                };
+              })
             : undefined,
       });
       const stored = () => store.run((q) => providerUsageSteps(q, account.id));
@@ -147,7 +143,7 @@ describePglite((connect) => {
         const entered = Promise.withResolvers<void>();
         const resume = Promise.withResolvers<void>();
         const queued = Promise.withResolvers<void>();
-        const provider = createFakeAgentProvider();
+        const provider = fakeAgent();
         const method = provider.signIns[0];
         if (method?.kind !== "token") throw new Error("Expected a token method");
         let checks = 0;
@@ -155,7 +151,7 @@ describePglite((connect) => {
           checks++;
           return null;
         };
-        provider.usage = async (credential) => {
+        method.usage = async (credential) => {
           seen.push(credential.files);
           entered.resolve();
           await resume.promise;
@@ -263,7 +259,7 @@ describePglite((connect) => {
       const id = "sample-agent";
       let enabled = true;
       const store = postgresDb(db.orm, () => (enabled ? SAMPLE_AGENTS() : TEST_AGENTS()));
-      const provider = { ...createFakeAgentProvider(), inference: OWN_KEY_INFERENCE.agent(id)! };
+      const provider = { ...fakeAgent(), inference: OWN_KEY_INFERENCE.agent(id)! };
       const checked = testInferenceProviders(["sample"], OWN_KEY_INFERENCE);
       const api = createAccountManagement({
         store,
@@ -375,7 +371,7 @@ describePglite((connect) => {
           now: NOW,
         }),
       );
-      const provider = createFakeAgentProvider("codex");
+      const provider = fakeAgent("codex");
       const api = createAccountManagement({ store: db, secretsDir, providers: [provider] });
       const request = new Request(
         `http://localhost/api/runners/agent-accounts/${account.id}/token`,

@@ -23,8 +23,8 @@ const NOT_BILLING: Record<string, { count: number; why: string }> = {
     why: "permission: a member lists their own accounts",
   },
   "db/agent-accounts.ts": {
-    count: 5,
-    why: "permission: bindings stay within one member; signedInAgentAccounts filters by the payer it is given",
+    count: 6,
+    why: "permission: bindings stay within one member; signedInAgentAccounts filters by the payer it is given, and a key waits while its own owner has the plan",
   },
   "db/agent-models.ts": {
     count: 3,

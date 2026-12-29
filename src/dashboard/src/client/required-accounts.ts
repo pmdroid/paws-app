@@ -16,6 +16,15 @@ const choices = {
   api_key: "API key",
   either: "Subscription or API key",
 };
+const effects = [
+  ["Not required", "no rule. A member's work runs on any login they have."],
+  ["Subscription", "a member's work runs only on their plan login."],
+  ["API key", "a member's work runs only on their API key."],
+  ["Subscription or API key", "either one works."],
+] as const;
+const explained = `<p class="ds-hint">Choose which login each member needs for an agent. Paws asks members without it to sign in. Nothing is required until you save a choice, and work that already started isn't affected.</p>
+<ul class="ds-hint">${effects.map(([choice, effect]) => `<li><b>${choice}</b>: ${effect}</li>`).join("")}</ul>
+<p class="ds-hint">These rules don't count for work that the workspace pays for.</p>`;
 const labels = { ready: "Ready", wrong_type: "Wrong type", expired: "Expired", missing: "Missing" };
 type Agents = readonly InstalledAgent[] | null;
 type Requirements = Record<string, keyof typeof choices>;
@@ -51,7 +60,7 @@ function readiness(view: View, agents: Agents, page: number) {
   const count = view.members.length;
   return (
     settingsSection("Member readiness") +
-    `<p class="ds-hint">${saved.length ? "Based on saved requirements." : "Requirements are off. This table shows the agents that your work can use."}</p>` +
+    `<p class="ds-hint">${saved.length ? "Based on saved requirements." : "Nothing is required yet. This table shows who is signed in to the agents that your work can use."}</p>` +
     table +
     (count <= 50
       ? ""
@@ -133,9 +142,6 @@ export function createRequiredAccounts() {
             {
               label: installedName(agents, agent),
               controlId: id,
-              hint: view.suggested.includes(agent)
-                ? "Suggested, because your work can use this agent."
-                : undefined,
             },
             `<select id="${esc(id)}" name="${esc(agent)}">${options}</select>`,
           );
@@ -143,7 +149,7 @@ export function createRequiredAccounts() {
         page = Math.max(0, Math.min(page, Math.ceil(view.members.length / 50) - 1));
         renderMarkup(
           root,
-          `<form id="${prefix}-settings-form">${settingsSection("Sign-in requirements")}${note}${rows.join("")}</form>${saved ? '<p role="status">Requirements saved.</p>' : ""}<div data-readiness>${agents?.length === 0 && !ids.size ? "" : readiness(view, agents, page)}</div>`,
+          `<form id="${prefix}-settings-form">${settingsSection("Sign-in requirements")}${ids.size ? explained : ""}${note}${rows.join("")}</form>${saved ? '<p role="status">Requirements saved.</p>' : ""}<div data-readiness>${agents?.length === 0 && !ids.size ? "" : readiness(view, agents, page)}</div>`,
           { preserveEdits: false },
         );
         if (root.closest(".ws-layout"))

@@ -4,18 +4,23 @@ import { fakeInferenceProvider } from "../src/plugins/fake-inference-provider";
 
 const AGENTS: Readonly<Record<string, ReturnType<InferenceCatalogue["agent"]>>> = {
   claude: {
+    usualProvider: "anthropic",
     ownProvider: "anthropic",
     protocols: ["anthropic-messages"],
     modelNote: (model) => (model.includes("claude-") ? null : "Not a Claude model."),
   },
-  codex: { ownProvider: "openai", protocols: ["openai-responses"] },
-  opencode: { protocols: ["anthropic-messages", "openai-responses", "openai-chat"] },
+  codex: { usualProvider: "openai", ownProvider: "openai", protocols: ["openai-responses"] },
+  opencode: {
+    usualProvider: "opencode-console",
+    protocols: ["anthropic-messages", "openai-responses", "openai-chat"],
+  },
 };
 
 /* Why: The two made-up providers prove that nothing depends on a provider's name. */
 export const TEST_INFERENCE: InferenceCatalogue = {
   agent: (id) => AGENTS[id],
   providers: [
+    { name: "opencode-console", label: "OpenCode account", endpoints: {} },
     {
       name: "anthropic",
       label: "Anthropic",
@@ -45,7 +50,7 @@ export const TEST_INFERENCE: InferenceCatalogue = {
 
 /* Why: A made-up agent whose maker takes the key its test account holds. */
 export const OWN_KEY_INFERENCE: InferenceCatalogue = {
-  agent: () => ({ ownProvider: "key", protocols: ["openai-chat"] }),
+  agent: () => ({ usualProvider: "key", ownProvider: "key", protocols: ["openai-chat"] }),
   providers: [
     { name: "key", label: "Sample", endpoints: { "openai-chat": "https://sample.example" } },
   ],
@@ -57,7 +62,8 @@ export function testInferenceProviders(accepted: Iterable<string>, catalogue = T
   const checks: { provider: string; key: string }[] = [];
   let offline = false;
   const base = fakeInferenceProvider();
-  const providers = catalogue.providers.map(({ name, label, endpoints }): InferenceProvider => ({
+  const withKey = catalogue.providers.filter(({ endpoints }) => Object.keys(endpoints).length > 0);
+  const providers = withKey.map(({ name, label, endpoints }): InferenceProvider => ({
     ...base,
     definition: { ...base.definition, name },
     label,

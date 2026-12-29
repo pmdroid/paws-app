@@ -292,7 +292,6 @@ export type RunnerSetupNeed =
   | {
       reason: "no-agent-account";
       agent: string;
-      // Invariant: Named when paws.yaml asks for this provider's key and not for the agent's own sign-in.
       provider?: string;
       forReviews?: boolean;
       type?: "subscription" | "api_key";
@@ -310,6 +309,8 @@ export type RunnerSetupNeed =
       reason: "sign-in-expired";
       agent: string;
       provider?: string;
+      // Why: The refused login is the provider's key and no plan login.
+      key?: true;
       // Why: The workspace's own key failed, so an admin replaces it and not the requester.
       workspaceKey?: true;
     };
@@ -321,7 +322,7 @@ export class RunnerSetupRequired extends Error {
       need.reason === "no-runner"
         ? "No issue VM is set up for this work"
         : need.reason === "sign-in-expired"
-          ? need.provider
+          ? need.key
             ? `${need.provider} refused the API key`
             : `${need.agent} sign-in was rejected by the provider`
           : `${need.agent} isn't signed in${need.reason === "agent-not-signed-in" ? ` on runner ${need.runnerName}` : ""}`,

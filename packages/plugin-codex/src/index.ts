@@ -27,11 +27,8 @@ const program = {
   lockfile,
 } satisfies AgentProvider["program"];
 
-export default function plugin(
-  _host?: unknown,
-  ...options: Parameters<typeof createCodexProvider>
-): AgentProvider {
-  const codex = createCodexProvider(...options);
+export default function plugin(): AgentProvider {
+  const codex = createCodexProvider();
   return {
     ...codex,
     definition: { ...codex.definition, implementationVersion: version },

@@ -5,7 +5,7 @@ import {
   agentLabel,
   runnerAgentPinSteps,
   runnerAgentReportSteps,
-  accountServes,
+  servingAccountsSteps,
   runnerAgentBindingsSteps,
   connectedRepositoryTeamIdsSteps,
   delegatedLinearUserIdSteps,
@@ -104,12 +104,14 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
           let expired = false;
           let healthy = false;
           let signInsOnDisk = false;
-          for (const { binding, ...account } of yield* runnerAgentBindingsSteps(q, {
+          const { agent } = input;
+          const bound = yield* runnerAgentBindingsSteps(q, {
             workspaceId: input.workspaceId,
             runnerId: runner.id,
-            agent: input.agent,
-          })) {
-            if (!accountServes(account, input.provider)) continue;
+            agent,
+          });
+          const use = { agent, provider: input.provider };
+          for (const { binding } of yield* servingAccountsSteps(q, bound, use, policy.payer)) {
             const readiness = yield* bindingReadinessSteps(q, { bindingId: binding.id, now: at });
             if (
               readiness.ready ||
@@ -195,10 +197,12 @@ export function* runnerSetupNeedSteps(
   if (runners.some((runner) => runner.eligible)) return null;
   const usable = (runner: EligibleRunner) => policy.runnerRefusal(runner) === null;
   if (runners.some((runner) => usable(runner) && runner.reason === "auth-expired")) {
-    if ((yield* ownerAgentSignInSteps(q, payer, use)).expired)
+    const { expired, key } = yield* ownerAgentSignInSteps(q, payer, use);
+    if (expired)
       return {
         reason: "sign-in-expired",
         ...use,
+        ...(key ? { key } : {}),
         ...(payer.workspace ? { workspaceKey: true } : {}),
       };
   }

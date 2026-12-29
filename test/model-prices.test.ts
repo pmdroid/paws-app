@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { FakeClock } from "../src/core";
 import { inferenceModelSteps, JobLoop, modelsDevPricesSteps } from "../src/db";
 import { createModelPrices, modelsDevPrices, registerModelPrices } from "../src/model-prices";
-import type { InferenceModel, InferenceProvider } from "../src/plugins";
+import type { InferenceModel, KeyProvider } from "../src/plugins";
 import { startDashboardFixture } from "./dashboard-fixture";
 import { createCodexProvider, createOpencodeProvider } from "./plugin-sources";
 import { fakeInferenceProvider } from "../src/plugins";
@@ -180,8 +180,9 @@ test("cost reads estimate unreported turns from models.dev and stay unknown when
   }
 });
 
-function provider(name: string, models: InferenceProvider["models"]) {
-  return { definition: { ...fakeInferenceProvider().definition, name }, models };
+function provider(name: string, models: KeyProvider["models"]) {
+  const base = fakeInferenceProvider();
+  return { ...base, definition: { ...base.definition, name }, models };
 }
 
 const offer = (id: string, price: InferenceModel["price"]): InferenceModel => ({
@@ -199,7 +200,7 @@ describePglite((connect) => {
   test("every start and refresh reads each provider's models, and one that failed keeps its last list", async () => {
     const { db, close } = await connect();
     let at = 1_000;
-    const answers: Record<string, InferenceProvider["models"]> = {
+    const answers: Record<string, KeyProvider["models"]> = {
       first: async () => [
         offer("maker/large", { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }),
         offer("maker/free", { input: 0, output: 0 }),
@@ -264,7 +265,7 @@ describePglite((connect) => {
     });
 
     const prices = createModelPrices(db, options);
-    const failures: InferenceProvider["models"][] = [
+    const failures: KeyProvider["models"][] = [
       () => Promise.reject(new Error("The provider is unreachable.")),
       () => {
         throw new Error("The provider is broken.");

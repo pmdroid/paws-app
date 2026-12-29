@@ -1,3 +1,4 @@
+import { fakeAgent } from "./plugin-sources";
 import { SAMPLE_AGENTS } from "./agent-facts";
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -6,14 +7,14 @@ import { join } from "node:path";
 import { agentAccountChecks } from "../src/account-management";
 import { writeAgentCredentialSteps } from "../src/credentials";
 import { createAgentAccountSteps, postgresDb } from "../src/db";
-import { createFakeAgentProvider, type AgentProvider } from "../src/plugins";
+import { type AgentWithSignIns } from "../src/plugins";
 import { describePglite, seed, withoutForeignKeys } from "./pglite-fixtures";
 
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
 
-const expiring = (expiresAt: number): AgentProvider => {
-  const provider = createFakeAgentProvider();
+const expiring = (expiresAt: number): AgentWithSignIns => {
+  const provider = fakeAgent();
   return {
     ...provider,
     signIns: provider.signIns.map((signIn) =>
@@ -50,7 +51,7 @@ describePglite((connect) => {
           now: NOW,
         }),
       );
-      const run = (provider: AgentProvider | null) =>
+      const run = (provider: AgentWithSignIns | null) =>
         agentAccountChecks({
           store,
           secretsDir,
@@ -94,8 +95,8 @@ describePglite((connect) => {
         (await run(expiring(NOW - DAY))).find(({ name }) => name.startsWith("sample-agent-token-")),
       ).toMatchObject({ ok: false });
 
-      const broken = createFakeAgentProvider();
-      const throwing: AgentProvider = {
+      const broken = fakeAgent();
+      const throwing: AgentWithSignIns = {
         ...broken,
         signIns: broken.signIns.map((signIn) =>
           signIn.kind === "token"

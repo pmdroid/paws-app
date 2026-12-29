@@ -18,6 +18,7 @@ import {
   questionSession,
   type MissingAgentAccount,
   type ProfileRole,
+  usesKeySteps,
 } from "./item-reads";
 import { itemOwnerScopeSteps, type RunnerPlacement } from "../runner-placement";
 import {
@@ -43,6 +44,7 @@ import {
   recoveryQuestionsSteps,
   localRepositoryNamesSteps,
   repositoryNameSteps,
+  loginsWanted,
 } from "../db";
 import { pluginSettings, type PluginHost } from "./plugin-inputs";
 import { hostPart, NO_CODE_HOST } from "../code-host";
@@ -1072,6 +1074,10 @@ export type OrchestratorOptions = {
     now: number,
   ) => Steps<boolean | "no-agent-account" | null>;
   readRepositoryConfig: RepositoryConfigReader;
+  /* Why: Installs the plugins of these agents and their providers, and says what stopped it. */
+  installNamedPlugins?: (
+    named: readonly { agent: string; provider?: string }[],
+  ) => Promise<string | null>;
   readDescriptionConfig?: RepositoryConfigReader;
   repositoryProfile?: (
     q: Q,
@@ -2934,18 +2940,20 @@ export class Orchestrator {
       return `The workspace pays for this work and has no ${key ?? agentLabel(q, need.agent)} API key yet. Ask a workspace admin to add one. I'll start as soon as it's saved.`;
     if (need.reason === "no-agent-account") {
       const role = need.forReviews ? " for reviews" : "";
-      return key
-        ? `${agentLabel(q, need.agent)} needs your ${key} API key${role}, and Paws has none yet. Add it in ${accounts}. I'll start as soon as it's saved.`
-        : `You haven't signed in to ${agentLabel(q, need.agent)}${role} in Paws yet. Sign in under ${accounts}. I'll start as soon as it's signed in.`;
+      const wants = loginsWanted(q, need);
+      if (!wants.plan)
+        return `${agentLabel(q, need.agent)} needs your ${key} API key${role}, and Paws has none yet. Add it in ${accounts}. I'll start as soon as it's saved.`;
+      const other = wants.key ? `, or add your ${key} API key,` : "";
+      return `You haven't signed in to ${agentLabel(q, need.agent)}${role} in Paws yet. Sign in${other} under ${accounts}. I'll start as soon as it's signed in.`;
     }
     if (need.reason === "sign-in-expired") {
       if (need.workspaceKey) return workspaceKeyWaitLine(key ?? agentLabel(q, need.agent));
-      return key
+      return need.key
         ? `Your ${key} API key was rejected by ${key}. Save a new one in ${accounts}. I'll start as soon as it works.`
         : `Your ${agentLabel(q, need.agent)} sign-in was rejected by the provider. Sign in again in ${accounts}. I'll start as soon as it works.`;
     }
     if (need.reason === "agent-not-signed-in")
-      return `Your runner ${need.runnerName} needs a healthy bound ${agentLabel(q, need.agent)} account${key ? ` with a ${key} API key` : ""}. Add or bind an account in Settings › Agent accounts; I'll start right after.`;
+      return `Your runner ${need.runnerName} needs a healthy bound ${agentLabel(q, need.agent)} account${key && !loginsWanted(q, need).plan ? ` with a ${key} API key` : ""}. Add or bind an account in Settings › Agent accounts; I'll start right after.`;
     const scope = yield* itemOwnerScopeSteps(q, hold.itemId);
     const member = scope
       ? yield* workspaceMemberSteps(q, scope.workspaceId, scope.ownerUserId)
@@ -3519,6 +3527,7 @@ export class Orchestrator {
     file: RepositoryConfig,
   ): Promise<boolean> {
     if (file.kind === "unavailable") return true;
+    await this.installNamedPlugins(file);
     // Why: The file of the commit that a folder's work started from never changes, so no wait helps.
     if ((await this.rulesCommit(item.id)) !== undefined) return true;
     const name = repositoryIdOf(repository);
@@ -4003,9 +4012,11 @@ export class Orchestrator {
           throw new AgentServiceError(message);
         const { agent, provider } = profiles.implementer;
         const name = agentLabel(this.store, agent);
-        const body = provider
-          ? unusableKeyQuestion(finished.key, name, providerLabel(this.store, provider))
-          : signedOutQuestion(finished.key, name, message);
+        const body =
+          provider &&
+          (await this.store.run((q) => usesKeySteps(q, finished.id, profiles.implementer)))
+            ? unusableKeyQuestion(finished.key, name, providerLabel(this.store, provider))
+            : signedOutQuestion(finished.key, name, message);
         if (!(await this.askUnchangingError(finished, body)))
           await this.fail(finished, "auth", message);
         return;
@@ -6144,7 +6155,7 @@ export class Orchestrator {
       await this.post(
         item,
         "thought",
-        `\`.agents/paws.yaml\` now names ${profileDescription(profiles.reviewer)} as the reviewer, but the same model wrote this change. ${profileDescription(snapshot.profiles.reviewer)} stays its reviewer.`,
+        `\`.agents/paws.yaml\` now names ${profileDescription(this.store, profiles.reviewer)} as the reviewer, but the same model wrote this change. ${profileDescription(this.store, snapshot.profiles.reviewer)} stays its reviewer.`,
         `reviewer-kept:${runId}:${change}`,
       );
       return;
@@ -6163,7 +6174,7 @@ export class Orchestrator {
     await this.post(
       item,
       "thought",
-      `\`.agents/paws.yaml\` now names ${profileDescription(profiles.reviewer)} as the reviewer, so it reviews from here on.`,
+      `\`.agents/paws.yaml\` now names ${profileDescription(this.store, profiles.reviewer)} as the reviewer, so it reviews from here on.`,
       `reviewer-changed:${runId}:${change}`,
     );
   }
@@ -9429,11 +9440,22 @@ export class Orchestrator {
     });
   }
 
+  private async installNamedPlugins(file: RepositoryConfig): Promise<void> {
+    const { implementer, reviewer, presets = {} } = file.agents ?? {};
+    const named = [{ implementer, reviewer }, ...Object.values(presets)]
+      .flatMap((agents) => [agents.implementer, agents.reviewer])
+      .flatMap((profile) => (profile ? { agent: profile.agent, provider: profile.provider } : []));
+    const problem = await this.options.installNamedPlugins?.(named);
+    if (problem) file.installProblem = problem;
+    else delete file.installProblem;
+  }
+
   private async settingsError(
     repository: string,
     file: RepositoryConfig,
     itemId: string | null,
   ): Promise<string | null> {
+    await this.installNamedPlugins(file);
     const agents =
       itemId === null
         ? repositoryAgents(this.store, file)
@@ -10261,10 +10283,10 @@ export class Orchestrator {
           route = { none: checked };
           onRouteRefused?.(profile);
           thoughts.push(
-            `\`.agents/paws.yaml\` routing rule ${rule.name} asks for implementer ${profileDescription(profile)}; ${checked}. Using ${profileDescription(unrouted)}.`,
+            `\`.agents/paws.yaml\` routing rule ${rule.name} asks for implementer ${profileDescription(q, profile)}; ${checked}. Using ${profileDescription(q, unrouted)}.`,
           );
           refusals?.push(
-            `repository profile refused item=${itemId} role=implementer rule=${rule.name} requested=${JSON.stringify(profileDescription(profile))} reason=${JSON.stringify(checked)} using=${JSON.stringify(profileDescription(unrouted))}`,
+            `repository profile refused item=${itemId} role=implementer rule=${rule.name} requested=${JSON.stringify(profileDescription(q, profile))} reason=${JSON.stringify(checked)} using=${JSON.stringify(profileDescription(q, unrouted))}`,
           );
         } else {
           const resolved = yield* this.resolveProfileModelSteps(
@@ -13665,11 +13687,10 @@ function routeLine(itemId: string, route: NonNullable<ProfileSnapshot["route"]>)
     : `route item=${itemId} rule=${route.name} preset=${route.preset} checks=${route.checks ?? "default"}`;
 }
 
-function profileDescription(profile: AgentProfile): string {
+function profileDescription(q: Parameters<typeof needsProviderRoute>[0], profile: AgentProfile) {
   const { agent, provider, model, effort } = profile;
-  return [agent, model ?? "(default model)", effort, provider && `through ${provider}`]
-    .filter(Boolean)
-    .join(" ");
+  const through = needsProviderRoute(q, profile) && `through ${provider}`;
+  return [agent, model ?? "(default model)", effort, through].filter(Boolean).join(" ");
 }
 
 type RouteSource = "label" | "repository" | "workspace" | "override" | "route";

@@ -492,7 +492,12 @@ export function* listPluginAuditSteps(
   plugin: { id: string; package: string | null },
 ) {
   const { workspaceAccessAudit: audit, workspaceUser: user } = q.t;
-  const actions = ["settings.plugins", "plugin.installed", "plugin.removed"];
+  const actions = [
+    "settings.plugins",
+    "plugin.installed",
+    "plugin.removed",
+    "agent.default_provider",
+  ];
   const rows = yield* q.all(
     q.orm
       .select({
@@ -512,7 +517,7 @@ export function* listPluginAuditSteps(
   const { package: name } = plugin;
   return rows
     .filter(({ subject }) => {
-      const words = subject.split(" ");
+      const words = subject.split(/:? /);
       return (
         words.includes(plugin.id) ||
         (name !== null && (words[0] === name || words[0]!.startsWith(`${name}@`)))

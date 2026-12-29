@@ -202,11 +202,15 @@ test("Paws starts without the packages of plugins in use, names each one, and go
   ).toEqual(grant);
 }, 60_000);
 
+const installCodex = async (db: Db) => {
+  for (const name of ["codex", "openai"]) await installPackagedPlugin(db, name);
+};
+
 test("work and accounts of an agent without its package wait, and go on once it is installed", async () => {
   const home = await migratedHome();
   closers.push(() => rmSync(home, { recursive: true, force: true }));
   const env = localEnv(home);
-  await withHomeStore(home, (db) => installPackagedPlugin(db, "codex"));
+  await withHomeStore(home, installCodex);
   const first = await running(env);
   const { workspaceId, userId } = first.session;
   const { id } = await createAgentAccount(first.paws.store, {
@@ -266,13 +270,13 @@ test("work and accounts of an agent without its package wait, and go on once it 
     "install @pmdroid/paws-plugin-codex",
   );
   expect(await agents(without)).toContain(
-    "names codex as the implementer, and that agent isn't installed",
+    "names Codex as the implementer, and that agent isn't installed",
   );
   expect(await without.read("/api/agents")).toMatchObject({ agents: [] });
   expect(await accounts(without)).toEqual([{ id, agent: "codex" }]);
   await without.stop();
 
-  await withHomeStore(home, (db) => installPackagedPlugin(db, "codex"));
+  await withHomeStore(home, installCodex);
   const installed = await running(env);
   expect(await agents(installed)).toMatchObject(chosen);
   expect(await accounts(installed)).toEqual([{ id, agent: "codex" }]);

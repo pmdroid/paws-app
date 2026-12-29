@@ -4,7 +4,7 @@ import {
   isOwnAgent,
   type AgentCredential,
   type AgentDevicePrompt,
-  type AgentProvider,
+  type AgentWithSignIns,
 } from "../plugins";
 import { browserSignIns } from "./methods";
 export { browserSignIns } from "./methods";
@@ -53,15 +53,15 @@ const OUTAGE_LIMIT_MS = 24 * 60 * 60_000;
 export function createAgentAuth(options: {
   store: Db;
   secretsDir: string;
-  providers: readonly AgentProvider[];
+  providers: readonly AgentWithSignIns[];
   plugins?: PluginAgents;
   now?: () => number;
 }) {
   const { store, secretsDir, providers } = options;
   const now = options.now ?? Date.now;
   const registry = agentRegistry(providers, options.plugins);
-  const browsers = browserSignIns(providers);
   async function browser(workspaceId: string, id: string) {
+    const browsers = browserSignIns(providers);
     const { agent, acceptedAt } = await store.run((q) =>
       noticeAccountSteps(q, workspaceId, id, [...browsers.keys()]),
     );
@@ -247,7 +247,7 @@ export function createAgentAuth(options: {
         return { current: stored, methodId: storedId };
       });
       if (!current?.blob || !methodId) return null;
-      let provider: AgentProvider;
+      let provider: AgentWithSignIns;
       try {
         provider = registry.resolve(current.agent);
       } catch (error) {

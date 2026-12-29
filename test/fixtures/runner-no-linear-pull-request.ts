@@ -35,7 +35,7 @@ import { createAdmission } from "../../src/scheduler";
 import { saveAndStartWork } from "../../src/work-start";
 import { workspaceId } from "../../src/workspace";
 import { githubClient } from "../e2e-harness";
-import { ownAgents } from "../plugin-sources";
+import { ownAgents, ownInferenceProviders } from "../plugin-sources";
 import { waitFor } from "../wait-for";
 import { forGitHub } from "../github-repository";
 
@@ -184,7 +184,11 @@ const paws = await startPaws(
     PAWS_HOME: home,
     PAWS_PORT: "0",
   },
-  { refreshRepositories: false, ownAgents: ownAgents() },
+  {
+    refreshRepositories: false,
+    ownAgents: ownAgents(),
+    inferenceProviders: ownInferenceProviders(),
+  },
 );
 await paws.ready;
 

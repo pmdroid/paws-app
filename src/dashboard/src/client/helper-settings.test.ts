@@ -36,10 +36,10 @@ const base = {
   limit: 3000,
   used: 12,
   providers: [
-    { name: "north", label: "North", models: ["large-2", "small-2"] },
-    { name: "south", label: "South", models: [] },
+    { name: "north", label: "North", models: ["large-2", "small-2"], state: "ready" },
+    { name: "south", label: "South", models: [], state: "ready" },
+    { name: "east", label: "East", models: [], state: "no-key" },
   ],
-  withoutKey: ["East"],
 };
 
 async function mounted(stored: object, answer = () => Response.json(stored)) {
@@ -64,13 +64,17 @@ async function mounted(stored: object, answer = () => Response.json(stored)) {
 const models = (root: HTMLElement) =>
   [...root.querySelectorAll("datalist option")].map((option) => option.getAttribute("value"));
 
-test("the page offers each provider with a key, its models, and no field for a key", async () => {
+test("the page lists every provider, offers those with a key, and has no field for a key", async () => {
   const { root, puts, field, pick, save } = await mounted({ ...base });
   expect(root.querySelector("input[type=password]")).toBeNull();
   expect([...root.querySelectorAll("option")].map((option) => option.textContent)).toEqual([
     "North",
     "South",
+    "East (needs a workspace key)",
   ]);
+  const east = root.querySelector<HTMLOptionElement>('option[value="east"]')!;
+  expect(east.disabled).toBe(true);
+  expect(root.textContent).toContain("East needs an API key of the workspace first.");
   expect(root.textContent).toContain("The workspace's provider key pays for them");
   expect(field("model").value).toBe("small-1");
   expect(models(root)).toEqual([]);
@@ -105,19 +109,23 @@ test("a refused choice keeps what was typed, and a conflict shows the latest val
 });
 
 test("the page names the missing key and links to where it is fixed", async () => {
+  const [north, south] = base.providers.map((entry) => ({ ...entry, state: "no-key" }));
+  const plan = { name: "plan", label: "Plan", models: [], state: "takes-no-key" };
   const none = await mounted({
     ...base,
-    ...{ status: "no-provider", provider: null, label: null, model: "", providers: [] },
-    withoutKey: ["North", "South"],
+    ...{ status: "no-provider", provider: null, label: null, model: "" },
+    providers: [north, south, plan],
   });
-  expect(none.root.textContent).toContain("The workspace has no key for North or South.");
+  expect(none.root.textContent).toContain(
+    "North and South need an API key of the workspace first.",
+  );
+  expect(none.root.textContent).toContain("Plan takes only a plan login");
   const target = (root: HTMLElement) =>
     root.querySelector("p[role=status] a")?.getAttribute("href") ?? "";
   expect(target(none.root)).toEndWith("/workspace/agent-accounts");
   expect(none.root.querySelector("select")).toBeNull();
 
-  const providers = base.providers.slice(0, 1);
-  const missing = { ...base, providers, withoutKey: ["South"] };
+  const missing = { ...base, providers: [base.providers[0], south] };
   const removed = await mounted({ ...missing, status: "no-key" });
   expect(removed.root.textContent).toContain("The workspace has no South key.");
   expect(target(removed.root)).toEndWith("/workspace/agent-accounts");
@@ -127,7 +135,11 @@ test("the page names the missing key and links to where it is fixed", async () =
   expect(refused.root.textContent).toContain("South refused the workspace's key.");
   expect(target(refused.root)).toEndWith("/workspace/agent-accounts");
 
-  const off = await mounted({ ...missing, status: "provider-off", label: "<b>South</b>" });
+  const off = await mounted({
+    ...base,
+    ...{ status: "provider-off", label: "<b>South</b>" },
+    providers: [base.providers[0], { ...south, label: "<b>South</b>", state: "provider-off" }],
+  });
   expect(off.root.textContent).toContain("<b>South</b> is off in this workspace.");
   expect(target(off.root)).toEndWith("/workspace/plugins");
 });

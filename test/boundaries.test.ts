@@ -339,12 +339,7 @@ describe("plugin import boundary", () => {
     const file = join(SRC, "plugins/index.ts");
     let source = readFileSync(file, "utf8");
     // Why: Runners still start their own copy of each agent, and it needs these parts.
-    for (const part of [
-      "claude/src/runner",
-      "codex/src/runner",
-      "opencode/src/runner",
-      "codex/src/plugin",
-    ]) {
+    for (const part of ["claude/src/runner", "codex/src/runner", "opencode/src/runner"]) {
       expect(source).toContain(`"../../packages/plugin-${part}"`);
       source = source.replace(`"../../packages/plugin-${part}"`, `"runner"`);
     }

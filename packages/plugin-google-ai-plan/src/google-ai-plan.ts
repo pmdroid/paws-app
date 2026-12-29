@@ -1,8 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { AgentBrowserSignIn } from "../../../src/plugins/api";
-import { GOOGLE_AI_PLAN, GOOGLE_AI_PLAN_FILE } from "./sign-in-files";
 
+export const GOOGLE_AI_PLAN = "google-ai-plan";
+// Why: OpenCode's runner side reads the sign-in from this file.
+const GOOGLE_AI_PLAN_FILE = ".paws/opencode-google-ai-plan.json";
 export const GOOGLE_AI_PLAN_SETTING = "googleAiPlan";
 export const GOOGLE_AI_PLAN_MODELS = [
   "gemini-4-hydrogen",
@@ -250,17 +252,19 @@ export function createGoogleAiPlanProvider(
 }
 export type GoogleAiPlanProvider = ReturnType<typeof createGoogleAiPlanProvider>;
 
-export function googlePlan(oauth: GoogleAiPlanProvider): AgentBrowserSignIn {
+export function googlePlan(
+  oauth: GoogleAiPlanProvider,
+): AgentBrowserSignIn & { agent: "opencode" } {
   const credential = (tokens: GoogleTokens) => ({
     files: oauth.credentialFiles(tokens),
     expiresAt: tokens.expiresAt,
   });
   return {
+    agent: "opencode",
     kind: "browser",
     id: GOOGLE_AI_PLAN,
     label: "Google AI plan",
-    description:
-      "Uses your Google AI plan and its limits, for Gemini models only. Paws uses it where paws.yaml names no provider for OpenCode.",
+    description: "Uses your Google AI plan and its limits, for Gemini models only.",
     link: { label: "Google's terms for this plan", url: GOOGLE_AI_PLAN_NOTICE.url },
     models: GOOGLE_AI_PLAN_MODELS,
     neededSetting: GOOGLE_AI_PLAN_SETTING,

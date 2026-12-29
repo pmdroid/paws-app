@@ -1,19 +1,8 @@
-import {
-  bigint,
-  check,
-  customType,
-  index,
-  pgTable,
-  text,
-  unique,
-  uniqueIndex,
-} from "drizzle-orm/pg-core";
-import { jsonb } from "./types";
+import { bigint, check, index, pgTable, text, unique, uniqueIndex } from "drizzle-orm/pg-core";
+import { jsonb, tsvector } from "./types";
 import { sql } from "drizzle-orm";
 import { workspace, workspaceUser } from "./workspace";
 import { workItem } from "./items";
-
-const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
 
 export const decisionMemory = pgTable(
   "decision_memory",

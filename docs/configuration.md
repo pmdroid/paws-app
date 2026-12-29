@@ -71,25 +71,26 @@ agents:
 ```
 
 - `agent` is the ID of an [installed](plugins.md) coding agent: `claude`, `codex` or `opencode`. `model` and `effort` are optional; without them the agent uses its own default.
-- `provider` is optional. Without it the agent works with its plan login. With it, the agent works only with that [inference provider's](plugins.md) API key, which you save once under [Settings › Agent accounts](runner-enrollment.md#sign-in-to-agent-accounts).
+- `provider` is optional and names the [inference provider](plugins.md#choose-the-provider-of-an-agent) that runs the agent's models, such as `anthropic`. Without it the agent uses the provider that an admin chose for it. You sign in to a provider with a plan or an API key under [Settings › Agent accounts](runner-enrollment.md#sign-in-to-agent-accounts). If you have both at one provider, the plan pays. The key isn't used when the plan's limit is reached.
+- When the file names an agent or a provider that isn't installed, Paws installs it if it is one of [our own plugins](plugins.md#install-our-plugins). For any other plugin, work waits until an admin installs it.
 - The implementer and the reviewer must use different models, also when they are different agents. With only Claude, give the reviewer another model, such as `claude-sonnet-5-6`.
 - A change to the file applies to new work once it is on the main branch or, for a folder, on the folder's branch. Paws needs no restart. Work that already started keeps its agents and providers, also while it waits for a plan login or key.
-- Paws doesn't pick another agent for a run when something is wrong. If the file is missing or invalid, names no agents or names one that isn't installed, work that needs it waits and says what to change.
+- Paws doesn't pick another agent for a run when something is wrong. If the file is missing or invalid, names no agents or names one that Paws can't install, work that needs it waits and says what to change.
 - When the reviewer reaches its usage limit, reviews wait until it is available again. The same goes for a plan login or key that is missing, refused or used up: Paws never uses another one in its place.
 
-This file mixes plan logins and API keys:
+This file mixes providers:
 
 ```yaml
 agents:
-  implementer: { agent: claude, model: opus } # Claude plan login
-  reviewer: { agent: codex, provider: openai, model: gpt-6.2-sol, effort: medium } # OpenAI key
+  implementer: { agent: claude, model: opus } # Claude's own provider
+  reviewer: { agent: codex, provider: openai, model: gpt-6.2-sol, effort: medium }
   presets:
     small:
       implementer: { agent: opencode, provider: anthropic, model: claude-sonnet-4-6 }
       reviewer: { agent: codex, provider: openrouter, model: openai/gpt-6.2-sol }
 ```
 
-Claude with `provider: anthropic` and Codex with `provider: openai` work as they do with a plan login. Every other combination has these limits:
+A plan works only with its own agent: the Claude plan with Claude, the ChatGPT plan with Codex. An API key works with every agent that can use the provider. Claude at Anthropic, Codex at OpenAI and OpenCode with one of its plans have no limits. Every other combination has these:
 
 - The entry must name one of the provider's models in `model`, and can't set `effort`.
 - Claude can write code but can't review.
@@ -104,7 +105,7 @@ A setting without a control on its page is described by what it does and marked 
 
 ### Plugins
 
-A plugin that an admin [installed](plugins.md) runs from the next start of Paws. There is no switch to turn on first. A repository's `.agents/paws.yaml` can set a plugin's settings, but can't install a plugin or load code.
+A plugin that an admin [installed](plugins.md) runs at once, or [after a restart](plugins.md#which-plugins-need-a-restart) for some kinds. There is no switch to turn on first. A repository's `.agents/paws.yaml` can set a plugin's settings. If it names one of our own agents or providers that isn't installed, Paws installs that one. It can't install any other plugin or load code.
 
 ### Merging
 
@@ -158,7 +159,7 @@ Work takes its agents from [paws.yaml](#choose-the-agents-in-pawsyaml), not from
 
 ### Background helpers
 
-Background helpers choose the kind of work and the repository, describe repositories, group findings and suggest rules. An admin sets them up under **Workspace › Background helpers**: choose a provider, one of its models and a monthly token limit. The page offers each [provider](plugins.md) that is on and has a key of the workspace under **Workspace › Agent accounts**. That key pays for the helpers, also when each member pays for their own work. Helpers never use a member's key.
+Background helpers choose the kind of work and the repository, describe repositories, group findings and suggest rules. An admin sets them up under **Workspace › Background helpers**: choose a provider, one of its models and a monthly token limit. The page lists every [provider](plugins.md) that is installed. One that can't run helpers yet says why, such as a missing key. Helpers need an API key of the workspace, which an admin saves under **Workspace › Agent accounts**. A plan login doesn't work for them. That key pays for the helpers, also when each member pays for their own work. Helpers never use a member's key.
 
 Until an admin chooses a provider and a model, helpers don't run, and a saved key alone doesn't start them. They also stop when the provider is off or removed, or when its key is missing, refused or used up. The page then says why. Work goes on without them: it starts as a code task and Paws asks which repository to use. A provider that refuses the key from a helper marks it as refused for coding work too, and Paws checks it again every 10 minutes.
 

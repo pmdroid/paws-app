@@ -21,14 +21,8 @@ const program = {
   lockfile,
 } satisfies AgentProvider["program"];
 
-// Why: The sign-in tests run the package's own Google sign-in against a fake Google.
-export { createGoogleAiPlanProvider } from "./google-ai-plan";
-
-export default function plugin(
-  _host?: unknown,
-  ...options: Parameters<typeof createOpencodeProvider>
-): AgentProvider {
-  const opencode = createOpencodeProvider(...options);
+export default function plugin(): AgentProvider {
+  const opencode = createOpencodeProvider();
   return {
     ...opencode,
     definition: { ...opencode.definition, implementationVersion: version },

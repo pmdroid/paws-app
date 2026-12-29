@@ -135,9 +135,15 @@ export function connectedAppRoutes(
   env: Record<string, string | undefined>,
   secrets: string,
 ) {
-  const routes = new Map(installed.map((entry) => [entry.id, connect(store, entry, env, secrets)]));
+  const routes = new WeakMap<Installed, ReturnType<typeof connect>>();
   return (request: Request) =>
-    routeApp(request, (id, url, path) => routes.get(id)?.(request, url, path));
+    routeApp(request, (id, url, path) => {
+      const entry = installed.find((app) => app.id === id);
+      if (!entry) return undefined;
+      const route = routes.get(entry) ?? connect(store, entry, env, secrets);
+      routes.set(entry, route);
+      return route?.(request, url, path);
+    });
 }
 
 export function routeApp(
@@ -146,6 +152,6 @@ export function routeApp(
 ) {
   const url = new URL(request.url);
   const match = /^\/api\/integrations\/([a-z][a-z0-9-]*)\/v1(\/.*)$/.exec(url.pathname);
-  if (!match || match[1] === "hoot") return;
+  if (!match || match[1] === "hoot") return undefined;
   return handle?.(match[1]!, url, match[2]!) ?? Promise.resolve(fail(404));
 }

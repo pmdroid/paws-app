@@ -27,7 +27,7 @@ const tracker = {
   kind: "issue-provider" as const,
   label: "Acme Tracker",
   needs: ["network"],
-  source: "npm" as "npm" | "clone",
+  source: "npm" as "npm" | "clone" | "file",
   rebuildable: false,
   installedAt: 1,
   state: "running" as const,
@@ -178,7 +178,10 @@ test("an admin installs a file, and the page says that it came from one", async 
   input.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
   await shows("From a file. Paws can't check who made it");
   expect(text()).toContain("It replaces the installed build of the same version.");
-  answers.push(() => Response.json({ installed: {} }));
+  answers.push(() => {
+    listing.plugins = [{ ...tracker, source: "file", state: "waiting_for_restart" }];
+    return Response.json({ installed: {} });
+  });
   button("Update plugin").click();
   await shows("Acme Tracker 1.0.0 is installed. Restart Paws to start it.");
   expect(calls).toEqual([
@@ -262,6 +265,7 @@ test("an admin installs the package of a plugin in use with one button", async (
   expect(text()).toContain("This plugin isn’t installed, so its work waits.");
   answers.push(() => {
     listing.moved = [];
+    listing.plugins = [{ ...tracker, ...orbit, state: "waiting_for_restart" }];
     return Response.json({ installed: { package: orbit.package, version: orbit.version } });
   });
   button("Install Orbit").click();
@@ -293,14 +297,14 @@ test("one button installs the packages of all agents in use, also after one of t
   );
   button("Install Lantern, Quill").click();
   await shows("Lantern: npm is down.");
-  await shows("Quill 1.0.0 is installed. Restart Paws to start it.");
+  await shows("Quill 1.0.0 is installed.");
   expect(text()).toContain("Work for Lantern waits until its package is installed.");
   answers.push(() => {
     listing.moved = [orbit];
     return Response.json({ installed: {} });
   });
   button("Install Lantern").click();
-  await shows("Lantern 1.0.0 is installed. Restart Paws to start it.");
+  await shows("Lantern 1.0.0 is installed.");
   expect(calls.map(({ body }) => (body as { package: string }).package)).toEqual([
     "@acme/paws-lantern",
     "@acme/paws-quill",
@@ -309,7 +313,7 @@ test("one button installs the packages of all agents in use, also after one of t
   expect(button("Install Orbit")).toBeDefined();
 });
 
-test("a new Paws offers its known plugins, and all of them need one restart", async () => {
+test("a new Paws offers its known plugins, and says which of them need a restart", async () => {
   const agent = {
     ...orbit,
     package: "@acme/paws-quill",
@@ -319,11 +323,16 @@ test("a new Paws offers its known plugins, and all of them need one restart", as
   };
   listing.available = [agent, orbit];
   await open();
-  for (const label of ["Quill", "Orbit"]) {
-    answers.push(() => Response.json({ installed: {} }));
-    button(`Install ${label}`).click();
-    await shows(`${label} 1.0.0 is installed.`);
-  }
+  answers.push(() => Response.json({ installed: {} }));
+  button("Install Quill").click();
+  await shows("Quill 1.0.0 is installed.");
+  expect(text()).not.toContain("before you restart");
+  answers.push(() => {
+    listing.plugins = [{ ...tracker, ...orbit, state: "waiting_for_restart" }];
+    return Response.json({ installed: {} });
+  });
+  button("Install Orbit").click();
+  await shows("Orbit 1.0.0 is installed.");
   expect(text()).toContain("You can install more before you restart.");
   expect(calls.map(({ body }) => body)).toEqual([
     { package: "@acme/paws-quill", version: "1.0.0" },
@@ -377,7 +386,7 @@ test("a plugin that isn't on npm yet asks for its file", async () => {
     { ...orbit, version: null, source: null, package: "@acme/paws-quill", label: "Quill" },
   ];
   await open();
-  expect(text()).toContain("Install @acme/paws-orbit from a file, then restart Paws.");
+  expect(text()).toContain("Install @acme/paws-orbit from a file.");
   expect(text()).toContain("@acme/paws-quill · install it from a file");
   expect(button("Install Orbit")).toBeUndefined();
   expect(button("Install Quill")).toBeUndefined();
@@ -389,15 +398,16 @@ test("a plugin that Paws builds from its own source installs, and updates, with 
   mountPluginPackages(root, "https://paws.example.test");
   await shows("@acme/paws-quill · version 1.0.0 · built from this Paws’ source");
   const answer = (version: string, unchanged: boolean) => () => {
+    const state = version === "1.0.0" ? "running" : "waiting_for_restart";
     listing.available = [];
     listing.plugins = [
-      { ...tracker, ...quill, version, source: "clone", rebuildable: true, state: "running" },
+      { ...tracker, ...quill, version, source: "clone", rebuildable: true, state },
     ];
     return Response.json({ installed: { package: quill.package, version }, unchanged });
   };
   answers.push(answer("1.0.0", false));
   button("Install Quill").click();
-  await shows("Quill 1.0.0 is installed. Restart Paws to start it.");
+  await shows("Quill 1.0.0 is installed.");
   expect(text()).toContain("version 1.0.0 · built from this Paws’ source");
   answers.push(answer("1.0.0", true));
   button("Update Quill").click();

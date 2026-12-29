@@ -498,6 +498,14 @@ async function checkFile(page: Page) {
   await page.locator("[data-plugin-preview]").scrollIntoViewIfNeeded();
 }
 
+const PROVIDERS = [
+  ["fern", "Fern Models", true, "clone"],
+  ["meadow", "Meadow AI", false, "clone"],
+  ["orchard", "Orchard", false, null],
+].map(([id, label, installed, source]) => ({
+  ...{ id, label, installed, source },
+  package: `@acme/paws-${String(id)}`,
+}));
 const own = [
   ["boat", "Boat", "vm-provider"],
   ["jira", "Jira", "issue-provider"],
@@ -520,6 +528,7 @@ const local = {
       id,
       kind,
       label,
+      ...(kind === "agent-provider" && { providers: PROVIDERS }),
     })),
   },
 };
@@ -571,6 +580,17 @@ export default [
     widths: [1440, 390],
     api: local,
     ready: "#plugin-package-name",
+  },
+  {
+    name: "workspace-plugin-provider",
+    path,
+    widths: [1440, 390],
+    api: local,
+    ready: "#plugin-package-name",
+    async act(tab) {
+      await tab.getByRole("button", { name: "Install Claude" }).click();
+      await tab.locator("[data-provider-picker]").scrollIntoViewIfNeeded();
+    },
   },
   {
     name: "workspace-plugin-update",

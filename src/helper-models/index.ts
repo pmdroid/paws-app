@@ -70,22 +70,20 @@ function* modelsSteps(q: data.Q, provider: Provider) {
 
 function* view(q: data.Q, id: string) {
   const { settings, status, used } = yield* read(q, id);
-  const providers: { name: string; label: string; models: string[] }[] = [];
-  const withoutKey: string[] = [];
+  const providers = [];
   let label = settings.provider;
   for (const provider of q.inference?.providers ?? []) {
     if (provider.name === settings.provider) label = provider.label;
     const { state } = yield* data.workspaceProviderKeySteps(q, id, provider.name);
-    if (state === "provider-off") continue;
-    if (state === "no-key") withoutKey.push(provider.label);
-    else
-      providers.push({
-        name: provider.name,
-        label: provider.label,
-        models: yield* modelsSteps(q, provider),
-      });
+    providers.push({
+      name: provider.name,
+      label: provider.label,
+      // Why: A provider without an address takes only plan logins, which never pay for helpers.
+      state: formatFor(provider) ? state : ("takes-no-key" as const),
+      models: yield* modelsSteps(q, provider),
+    });
   }
-  return { ...settings, label, status, used, providers, withoutKey };
+  return { ...settings, label, status, used, providers };
 }
 
 function* changeProblemSteps(q: data.Q, host: Host, id: string, next: Settings) {

@@ -1,9 +1,10 @@
-import { and, asc, eq, isNotNull, isNull, lt, ne, notInArray, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import { journalCaught } from "../journal";
 import type { Q, Steps } from "./db";
 import { githubConnectionSteps } from "./github-oauth";
+import { agentsUsingProviderSteps } from "./inference-route";
 import { readSettingsByPrefixSteps } from "./settings";
 import type { pluginPackage } from "./schema-pg";
 
@@ -137,8 +138,8 @@ function* gitHubIssuesInUseSteps(q: Q): Steps<boolean> {
   return false;
 }
 
-export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
-  const { issueSourceInstall: s, issueVm: v, agentAccount: a } = q.t;
+export function* pluginInUseSteps(q: Q, kind: string, pluginId: string): Steps<boolean> {
+  const { issueSourceInstall: s, issueVm: v } = q.t;
   const { workspaceGithubConnection: g } = q.t;
   // Why: An export can always be removed. Nothing is exported until it is installed again.
   if (kind === "connected-app" || kind === "exporter") return false;
@@ -193,7 +194,19 @@ export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
       )) !== undefined
     );
   }
-  // Why: A provider's key belongs to every agent that takes that provider, so it keeps none of them.
+  if (kind === "inference-provider") {
+    if ((yield* agentsUsingProviderSteps(q, pluginId)).length) return true;
+    for (const [agent] of q.agentProviders?.() ?? [])
+      for (const { id, provider } of q.signIns?.(agent) ?? [])
+        if (provider === pluginId && (yield* planAccountSteps(q, agent, id))) return true;
+    return false;
+  }
+  return yield* planAccountSteps(q, pluginId);
+}
+
+/* Why: A provider's key belongs to every agent that takes that provider, so it keeps none of them. */
+function* planAccountSteps(q: Q, agent: string, signIn?: string): Steps<boolean> {
+  const a = q.t.agentAccount;
   return (
     (yield* q.one(
       q.orm
@@ -201,7 +214,10 @@ export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
         .from(a)
         .where(
           and(
-            eq(a.agent, pluginId),
+            eq(a.agent, agent),
+            signIn === undefined
+              ? undefined
+              : or(eq(a.signInMethod, signIn), isNull(a.signInMethod)),
             isNull(a.removedAt),
             sql`${a.auth} IS DISTINCT FROM 'api_key'`,
           ),

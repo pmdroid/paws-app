@@ -10,7 +10,7 @@ import {
   type Db,
 } from "../db";
 import { agentCredentialAuth, readAgentCredentialSteps } from "../credentials";
-import type { AgentSignIn, AgentProvider, AgentUsageResult } from "../plugins";
+import type { AgentSignIn, AgentWithSignIns, AgentUsageResult } from "../plugins";
 
 const CredentialFiles = z.array(z.object({ path: z.string(), data: z.string() }));
 const READ_TIMEOUT_MS = 45_000;
@@ -43,8 +43,8 @@ const UsageResult = z.discriminatedUnion("state", [
 const unavailable = (message: string) =>
   ({ state: "unavailable", code: "vendor-error", message }) as const;
 
-type UsageProvider = Pick<AgentProvider, "usage" | "signIns"> &
-  Partial<Pick<AgentProvider, "definition">>;
+type UsageProvider = Pick<AgentWithSignIns, "signIns"> &
+  Partial<Pick<AgentWithSignIns, "definition">>;
 export function createAccountUsage(options: {
   store: Db;
   secretsDir: string;
@@ -62,10 +62,9 @@ export function createAccountUsage(options: {
     const provider = providerFor(account.agent);
     if (!provider || (provider.definition && provider.definition.name !== account.agent)) return;
     const method = provider.signIns.find((m) => m.id === account.signInMethod);
-    if (method) return { provider, method };
+    return method;
   }
   async function readUsage(
-    provider: Pick<AgentProvider, "usage">,
     files: Files,
     method: AgentSignIn,
   ): Promise<z.infer<typeof UsageResult>> {
@@ -85,9 +84,9 @@ export function createAccountUsage(options: {
             message: "Sign in again to see usage",
           };
       }
-      if (!provider.usage) return unavailable("This agent does not report usage");
+      if (!method.usage) return unavailable("This agent does not report usage");
       return UsageResult.parse(
-        await Promise.race([provider.usage({ files, expiresAt: 0 }), late.promise]),
+        await Promise.race([method.usage({ files, expiresAt: 0 }), late.promise]),
       );
     } catch {
       return unavailable("Usage unavailable");
@@ -113,15 +112,14 @@ export function createAccountUsage(options: {
     }
     if (agentCredentialAuth(files) === "api_key") return;
     // Security: A plugin may have been disabled while queued or while loading credentials.
-    const live = resolve(account);
-    if (!live) return;
-    const { provider, method } = live;
-    const result = await readUsage(provider, files, method);
+    const method = resolve(account);
+    if (!method) return;
+    const result = await readUsage(files, method);
     await options.store.transaction(function* (q) {
       const current = yield* currentCredential(q, account);
       if (current?.version !== credential.version) return;
       const installed = resolve(account);
-      if (installed?.method.id !== method.id || installed.method.kind !== method.kind) return;
+      if (installed?.id !== method.id || installed.kind !== method.kind) return;
       if (result.state === "ok") {
         yield* saveProviderUsageSteps(q, account, result.limits, startedAt);
         return;

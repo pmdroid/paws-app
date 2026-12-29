@@ -69,13 +69,13 @@ const METHODS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   stage: ["run"],
   "agent-tool": ["tools", "call"],
   "secrets-provider": ["resolve"],
-  "inference-provider": ["checkKey", "models"],
+  "inference-provider": [],
   "event-source": [],
   network: [],
 };
 const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "issue-provider": ["label"],
-  "agent-provider": ["label", "signIns", "defaultSignIn"],
+  "agent-provider": ["label", "inference"],
   exporter: [],
   "vm-provider": ["capabilities", "adapter", "catalogue"],
   "connected-app": [],
@@ -83,7 +83,7 @@ const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   stage: ["phase"],
   "agent-tool": [],
   "secrets-provider": [],
-  "inference-provider": ["label", "key", "endpoints"],
+  "inference-provider": ["label"],
   "event-source": [],
   network: [],
 };
