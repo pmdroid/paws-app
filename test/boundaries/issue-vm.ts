@@ -1,4 +1,5 @@
 export default [
+  "http-contract",
   "network",
   "runner-placement",
   "runner-protocol",
