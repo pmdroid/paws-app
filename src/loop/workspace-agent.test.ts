@@ -1,4 +1,5 @@
-import { TEST_AGENTS } from "../../test/agent-facts";
+import { GOOGLE_AI_PLAN_MODELS } from "../../test/plugin-sources";
+import { TEST_AGENTS, TEST_SIGN_INS } from "../../test/agent-facts";
 import { agentsYaml } from "../../test/fixture-agents";
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
@@ -41,7 +42,7 @@ async function installed(...agents: string[]) {
     db.orm,
     TEST_AGENTS,
     undefined,
-    undefined,
+    TEST_SIGN_INS,
     registry,
     TEST_INFERENCE,
   );
@@ -65,14 +66,42 @@ async function installed(...agents: string[]) {
 const implementer: AgentProfile = { agent: "claude", model: "opus", effort: "high" };
 const reviewer: AgentProfile = { agent: "codex", model: null };
 const named: AgentProfiles = { implementer, reviewer };
+const withDefaults: AgentProfiles = {
+  implementer: { ...implementer, provider: "anthropic" },
+  reviewer: { ...reviewer, provider: "openai" },
+};
 
 test("work in a repository takes both agents from its paws.yaml", async () => {
   await using paws = await installed("claude", "codex");
   await paws.queue("code");
   expect(await paws.profiles("code", parseRepositoryConfig(agentsYaml(named)))).toEqual({
-    profiles: named,
+    profiles: withDefaults,
     source: "repository",
   });
+});
+
+test("an entry without a provider uses the one picked for its agent, or the one its model needs", async () => {
+  await using paws = await installed("claude", "codex", "opencode");
+  const { store } = paws;
+  await seed(store, inferenceModels("north", { model: "maker/one" }));
+  await paws.queue("code");
+  const read = async (entry: AgentProfile) => {
+    const found = await paws.profiles(
+      "code",
+      parseRepositoryConfig(agentsYaml({ implementer: entry, reviewer })),
+    );
+    return typeof found === "string" ? found : found.profiles.implementer.provider;
+  };
+  const open: AgentProfile = { agent: "opencode", model: "maker/one" };
+  expect(await read(open)).toBe("opencode-console");
+  expect(await read({ ...open, model: GOOGLE_AI_PLAN_MODELS[0]! })).toContain(
+    "without a provider, so it uses google-ai-plan, and that provider isn't installed.",
+  );
+  await store.run((q) =>
+    records.updateSettingSteps(q, records.defaultProviderKey("opencode"), () => "north"),
+  );
+  expect(await read(open)).toBe("north");
+  expect(await read({ ...open, provider: "opencode-console" })).toBe("opencode-console");
 });
 
 test("a paws.yaml that is missing or names no agents says what to add", async () => {
@@ -181,20 +210,20 @@ const REFUSED_PROVIDERS: readonly (readonly [
   ],
   [
     "is named where only plan logins count",
-    { agent: "codex", provider: "openai", model: null },
-    "the provider OpenAI for USE, and this workspace allows only plan logins for Codex. Remove `provider` from that entry, or ask an admin to change the rule.",
-    { types: { codex: "subscription" } },
+    { agent: "opencode", provider: "north", model: "maker/one" },
+    "the provider North for USE, and this workspace allows only plan logins for OpenCode. Name a provider with a plan login, or ask an admin to change the rule.",
+    { types: { opencode: "subscription" } },
   ],
   [
     "is missing where only API keys count",
-    { agent: "codex", model: null },
-    "no provider for USE, and this workspace allows only API keys for Codex. Add for example `provider: openai` to that entry.",
-    { types: { codex: "api_key" } },
+    { agent: "opencode", model: null },
+    "OpenCode as USE without a provider, so it uses OpenCode account, and this workspace allows only API keys for OpenCode. Name a provider that takes one, for example `provider: north`.",
+    { types: { opencode: "api_key" } },
   ],
   [
     "is missing where the workspace pays",
     { agent: "opencode", model: null },
-    "no provider for USE, and the workspace pays for this work with its API keys. Add for example `provider: north` to that entry.",
+    "OpenCode as USE without a provider, so it uses OpenCode account, and the workspace pays for this work with its API keys. Name a provider that takes one, for example `provider: north`.",
     { payer: "workspace" },
   ],
 ];
@@ -226,9 +255,7 @@ test.each(REFUSED_PROVIDERS)(
       if (change?.payer)
         yield* records.updateSettingSteps(q, `work-payer:${workspaceId}`, () => change.payer!);
     });
-    const other: AgentProfile = change?.payer
-      ? { agent: "claude", provider: "anthropic", model: "opus" }
-      : { agent: "claude", model: "opus" };
+    const other: AgentProfile = { agent: "claude", provider: "anthropic", model: "opus" };
     const good: AgentProfiles = {
       implementer: other,
       reviewer: { ...other, model: "sonnet" },
@@ -255,8 +282,10 @@ test("Claude writes through a provider but doesn't review through one", async ()
   expect(await read({ implementer: reviewer, reviewer: routed })).toBe(
     "`.agents/paws.yaml` names the provider North for the reviewer, and Claude can't review through North. Name another agent as the reviewer.",
   );
-  const profiles = { implementer: routed, reviewer };
-  expect(await read(profiles)).toEqual({ profiles, source: "repository" });
+  expect(await read({ implementer: routed, reviewer })).toEqual({
+    profiles: { implementer: routed, reviewer: withDefaults.reviewer },
+    source: "repository",
+  });
 });
 
 test("an agent that a person picked works as paws.yaml names it, or as the payer allows", async () => {
@@ -279,13 +308,16 @@ test("an agent that a person picked works as paws.yaml names it, or as the payer
       )
     )?.profile;
   const routed: AgentProfile = { agent: "opencode", provider: "north", model: "maker/one" };
-  expect(await pick("claude")).toEqual({ agent: "claude", model: null });
+  const claude = { agent: "claude", provider: "anthropic", model: null };
+  const codex = { agent: "codex", provider: "openai", model: null };
+  expect(await pick("claude")).toEqual(claude);
   expect(await pick("opencode", { implementer, reviewer: routed })).toEqual(routed);
-  expect(await pick("codex", named)).toEqual({ agent: "codex", model: null });
+  expect(await pick("codex", named)).toEqual(codex);
   await save("required-accounts", JSON.stringify({ codex: "api_key" }));
-  expect(await pick("codex")).toEqual({ agent: "codex", provider: "openai", model: null });
+  expect(await pick("codex")).toEqual(codex);
   await save("work-payer", "workspace");
-  expect(await pick("claude")).toEqual({ agent: "claude", provider: "anthropic", model: null });
+  expect(await pick("claude")).toEqual(claude);
+  expect(await pick("opencode")).toEqual(routed);
   expect(await paws.profiles("code", undefined, true)).toMatchObject({
     profiles: { implementer: { agent: "claude", provider: "anthropic" } },
   });

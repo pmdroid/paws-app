@@ -20,30 +20,7 @@ import {
   type ProfileRole,
 } from "./item-reads";
 import { itemOwnerScopeSteps, type RunnerPlacement } from "../runner-placement";
-import {
-  pendingRestartHandoffSteps,
-  spendSplitGrantedSteps,
-  getCandidatePathsSteps,
-  hotFilesSteps,
-  getTaskMergeSettingsSteps,
-  getTaskLinearReadEntrySteps,
-  sourceIssueOfItemSteps,
-  getTaskLinearReadSteps,
-  sourceIssueHintsSteps,
-  keepTaskLinearReadSteps,
-  keepTaskMergeSettingsSteps,
-  mergeCallInFlightSteps,
-  itemTrackerSessionSteps,
-  saveCandidateRiskSteps,
-  itemWorkspaceGitHubMembers,
-  answeredItemQuestionBodiesSteps,
-  getSessionMessageByKeySteps,
-  pendingSessionMessageItemIds,
-  agentLabel,
-  recoveryQuestionsSteps,
-  localRepositoryNamesSteps,
-  repositoryNameSteps,
-} from "../db";
+import { pendingRestartHandoffSteps, spendSplitGrantedSteps, getCandidatePathsSteps, hotFilesSteps, getTaskMergeSettingsSteps, getTaskLinearReadEntrySteps, sourceIssueOfItemSteps, getTaskLinearReadSteps, sourceIssueHintsSteps, keepTaskLinearReadSteps, keepTaskMergeSettingsSteps, mergeCallInFlightSteps, itemTrackerSessionSteps, saveCandidateRiskSteps, itemWorkspaceGitHubMembers, answeredItemQuestionBodiesSteps, getSessionMessageByKeySteps, pendingSessionMessageItemIds, agentLabel, recoveryQuestionsSteps, localRepositoryNamesSteps, repositoryNameSteps, loginsWanted } from "../db";
 import { pluginSettings, type PluginHost } from "./plugin-inputs";
 import { hostPart, NO_CODE_HOST } from "../code-host";
 import {
@@ -2934,18 +2911,20 @@ export class Orchestrator {
       return `The workspace pays for this work and has no ${key ?? agentLabel(q, need.agent)} API key yet. Ask a workspace admin to add one. I'll start as soon as it's saved.`;
     if (need.reason === "no-agent-account") {
       const role = need.forReviews ? " for reviews" : "";
-      return key
-        ? `${agentLabel(q, need.agent)} needs your ${key} API key${role}, and Paws has none yet. Add it in ${accounts}. I'll start as soon as it's saved.`
-        : `You haven't signed in to ${agentLabel(q, need.agent)}${role} in Paws yet. Sign in under ${accounts}. I'll start as soon as it's signed in.`;
+      const wants = loginsWanted(q, need);
+      if (!wants.plan)
+        return `${agentLabel(q, need.agent)} needs your ${key} API key${role}, and Paws has none yet. Add it in ${accounts}. I'll start as soon as it's saved.`;
+      const other = wants.key ? `, or add your ${key} API key,` : "";
+      return `You haven't signed in to ${agentLabel(q, need.agent)}${role} in Paws yet. Sign in${other} under ${accounts}. I'll start as soon as it's signed in.`;
     }
     if (need.reason === "sign-in-expired") {
       if (need.workspaceKey) return workspaceKeyWaitLine(key ?? agentLabel(q, need.agent));
-      return key
+      return need.key
         ? `Your ${key} API key was rejected by ${key}. Save a new one in ${accounts}. I'll start as soon as it works.`
         : `Your ${agentLabel(q, need.agent)} sign-in was rejected by the provider. Sign in again in ${accounts}. I'll start as soon as it works.`;
     }
     if (need.reason === "agent-not-signed-in")
-      return `Your runner ${need.runnerName} needs a healthy bound ${agentLabel(q, need.agent)} account${key ? ` with a ${key} API key` : ""}. Add or bind an account in Settings › Agent accounts; I'll start right after.`;
+      return `Your runner ${need.runnerName} needs a healthy bound ${agentLabel(q, need.agent)} account${key && !loginsWanted(q, need).plan ? ` with a ${key} API key` : ""}. Add or bind an account in Settings › Agent accounts; I'll start right after.`;
     const scope = yield* itemOwnerScopeSteps(q, hold.itemId);
     const member = scope
       ? yield* workspaceMemberSteps(q, scope.workspaceId, scope.ownerUserId)

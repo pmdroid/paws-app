@@ -32,13 +32,7 @@ import {
   writeAgentCredentialSteps,
 } from "../credentials";
 import { createAccountUsage, createAgentAuth } from "./index";
-import {
-  agentSignIn,
-  type AgentProvider,
-  type AgentUsageResult,
-  type AgentWithSignIns,
-  type AgentSignIn,
-} from "../plugins";
+import { agentSignIn, type AgentUsageResult, type AgentWithSignIns, type AgentSignIn } from "../plugins";
 import { fakeCodexOAuth } from "./fake";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {

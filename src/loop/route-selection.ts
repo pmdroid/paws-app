@@ -1,14 +1,6 @@
 import { presetNamed, type AgentPresets, type AgentProfile } from "../config";
 import { routeFits } from "../core";
-import {
-  getTaskClassificationSteps,
-  getWorkItemSteps,
-  itemParentTaskKeySteps,
-  listDelegationItemsSteps,
-  type Q,
-  type Steps,
-  type TaskScopeEstimate,
-} from "../db";
+import { getTaskClassificationSteps, getWorkItemSteps, itemParentTaskKeySteps, listDelegationItemsSteps, type Q, type Steps, type TaskScopeEstimate, withProviderSteps } from "../db";
 import type { RepositoryRoute } from "../repository-config";
 
 type RouteChoice =
@@ -59,11 +51,13 @@ export function* routeChoiceSteps(
     classification = yield* getTaskClassificationSteps(q, classification.redirect.taskKey);
   const item = yield* getWorkItemSteps(q, itemId);
   const items = item ? yield* listDelegationItemsSteps(q, item.delegationId) : [];
-  return chooseRoute({
+  const choice = chooseRoute({
     rules,
     estimate: classification && "estimate" in classification ? classification.estimate : undefined,
     presets,
     highRiskGlobs,
     siblings: items.filter((entry) => entry.id !== itemId).length,
   });
+  if ("none" in choice) return choice;
+  return { ...choice, profile: yield* withProviderSteps(q, choice.profile) };
 }

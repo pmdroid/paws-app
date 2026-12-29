@@ -103,7 +103,7 @@ function* agentUsesProblemSteps(
     itemId,
   });
   for (const { profile, role, preset } of uses) {
-    const { agent, provider } = profile;
+    const { agent } = profile;
     const use = `the ${role}${preset === undefined ? "" : ` of preset ${preset}`}`;
     const name = db.agentLabel(q, agent);
     if (!db.workspaceAgent(q, workspaceId, agent)) {
@@ -115,22 +115,28 @@ function* agentUsesProblemSteps(
     if (role === "reviewer" && db.agentFacts(q, agent)?.review === null)
       return `${file} names ${name} as ${use}, and that agent can't review. Name another agent in the file.`;
     const required = payer.types[agent];
-    if (provider === undefined && (payer.workspace || required === "api_key")) {
+    const effective = yield* db.withProviderSteps(q, profile);
+    const { provider } = effective;
+    if (provider === undefined) continue;
+    const label = db.providerLabel(q, provider);
+    const named = profile.provider
+      ? `${file} names the provider ${label} for ${use}, and`
+      : `${file} names ${name} as ${use} without a provider, so it uses ${label}, and`;
+    const found = yield* db.providerRouteSteps(q, workspaceId, effective, role);
+    if ("problem" in found) return `${named} ${found.problem}`;
+    const logins = db.providerLogins(q, agent, provider);
+    if ((payer.workspace || required === "api_key") && !logins.key) {
       const rule = payer.workspace
         ? "the workspace pays for this work with its API keys"
         : `this workspace allows only API keys for ${name}`;
       const example = (yield* db.agentKeyUsesSteps(q, workspaceId, agent))[0]?.provider;
       const fix = example
-        ? `Add for example \`provider: ${example}\` to that entry.`
-        : `No installed provider fits ${name}. Add one under Plugins, or name another agent in the file.`;
-      return `${file} names no provider for ${use}, and ${rule}. ${fix}`;
+        ? `Name a provider that takes one, for example \`provider: ${example}\`.`
+        : `No installed provider takes one for ${name}. Add one under Plugins, or name another agent in the file.`;
+      return `${named} ${rule}. ${fix}`;
     }
-    if (provider === undefined) continue;
-    const named = `${file} names the provider ${db.providerLabel(q, provider)} for ${use}, and`;
-    if (required === "subscription")
-      return `${named} this workspace allows only plan logins for ${name}. Remove \`provider\` from that entry, or ask an admin to change the rule.`;
-    const found = yield* db.providerRouteSteps(q, workspaceId, profile, role);
-    if ("problem" in found) return `${named} ${found.problem}`;
+    if (required === "subscription" && !logins.plan)
+      return `${named} this workspace allows only plan logins for ${name}. Name a provider with a plan login, or ask an admin to change the rule.`;
   }
   return null;
 }
@@ -174,9 +180,11 @@ export function* itemProfilesSteps(
   if (file) {
     const profiles = repositoryAgents(q, file);
     if (typeof profiles === "string") return profiles;
-    return (
-      (yield* repositoryAgentsProblemSteps(q, itemId, file)) ?? { profiles, source: "repository" }
-    );
+    const problem = yield* repositoryAgentsProblemSteps(q, itemId, file);
+    if (problem) return problem;
+    const implementer = yield* db.withProviderSteps(q, profiles.implementer);
+    const reviewer = yield* db.withProviderSteps(q, profiles.reviewer);
+    return { profiles: { implementer, reviewer }, source: "repository" };
   }
   const workspaceId = (yield* db.itemOwnerScopeRowSteps(q, itemId))?.workspaceId;
   if (!options.placing || !workspaceId)
@@ -193,11 +201,11 @@ function* standInProfilesSteps(
 ): db.Steps<ItemProfiles | string> {
   const { off } = yield* db.workspacePluginSwitchesSteps(q, workspaceId);
   let first: ItemProfiles | undefined;
-  let keyless = false;
+  let startable = false;
   for (const { id, program } of q.workspaceAgents?.(workspaceId) ?? []) {
     if (program === null || off.includes("agent-provider:" + id)) continue;
+    startable = true;
     const use = yield* agentUseSteps(q, itemId, workspaceId, id as AgentProfile["agent"]);
-    keyless ||= !use;
     if (!use) continue;
     const found: ItemProfiles = {
       profiles: { implementer: use.profile, reviewer: use.profile },
@@ -208,8 +216,8 @@ function* standInProfilesSteps(
   }
   return (
     first ??
-    (keyless
-      ? "Only API keys may pay for this work, and no installed provider fits a coding agent. Add a provider under Plugins."
+    (startable
+      ? "No installed coding agent has a provider that can pay for this work. Add a provider under Plugins."
       : "Add a coding agent under Plugins.")
   );
 }
@@ -240,11 +248,15 @@ export function* agentUseSteps(
   const all: AgentProfile[] = named.length
     ? named
     : [{ agent, model: null }, ...keys.map((use) => ({ agent, ...use }))];
-  const uses = all.filter(({ provider }) =>
-    provider === undefined
-      ? !payer.workspace && required !== "api_key"
-      : required !== "subscription",
-  );
+  const uses: AgentProfile[] = [];
+  for (const entry of all) {
+    const use = yield* db.withProviderSteps(q, entry);
+    const { plan, key } = use.provider
+      ? db.providerLogins(q, agent, use.provider)
+      : { plan: true, key: false };
+    if (payer.workspace || required === "api_key" ? key : plan || (key && !required))
+      uses.push(use);
+  }
   for (const profile of uses)
     if (!(yield* missingAgentAccountSteps(q, itemId, { implementer: profile, reviewer: profile })))
       return { profile, signedIn: true };

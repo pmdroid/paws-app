@@ -31,7 +31,7 @@ import { itemRunnersSteps } from "../src/loop/issue-vm-placement";
 import { queueWaitingFor } from "../src/loop/queue-waiting-for";
 import { noteQueued, type WaitNoteState } from "../src/loop/wait-notes";
 import { createMetricsRecorder, recordQueueDepths } from "../src/metrics";
-import { createFakeAgentProvider, type AgentUsageResult } from "../src/plugins";
+import { type AgentUsageResult } from "../src/plugins";
 import { bindingReadinessSteps, itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { RunnerResultSchema } from "../src/runner-protocol";
 import { providerProgramPin } from "../src/runner-work";

@@ -9,14 +9,7 @@ import { createAgentAuth, guardedProvider } from "../src/agent-auth";
 import { readAgentCredentialSteps } from "../src/credentials";
 import { postgresDb, readAgentAuthSteps } from "../src/db";
 import { setJournalSink } from "../src/journal";
-import {
-  createFakeAgentProvider,
-  type AgentCredential,
-  type AgentDeviceResult,
-  type AgentDeviceSignIn,
-  type AgentProvider,
-  type AgentWithSignIns,
-} from "../src/plugins";
+import { type AgentCredential, type AgentDeviceResult, type AgentDeviceSignIn, type AgentWithSignIns } from "../src/plugins";
 import type { WorkspacePrincipal } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";

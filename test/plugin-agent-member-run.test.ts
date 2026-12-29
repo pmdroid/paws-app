@@ -37,16 +37,7 @@ import {
   writeAgentAuthSteps,
 } from "../src/db";
 import { setJournalSink } from "../src/journal";
-import {
-  createAgentProviderRegistry,
-  createFakeAgentProvider,
-  createPluginRegistry,
-  resolvePluginInputs,
-  type AgentCredential,
-  type AgentDeviceSignIn,
-  type AgentTokenSignIn,
-  runnerAgentRules,
-} from "../src/plugins";
+import { createFakeAgentProvider, createPluginRegistry, resolvePluginInputs, type AgentCredential, type AgentDeviceSignIn, type AgentTokenSignIn, runnerAgentRules } from "../src/plugins";
 import { publishRunnerAnswer } from "../src/runner-answers";
 import {
   publishRunnerJob,

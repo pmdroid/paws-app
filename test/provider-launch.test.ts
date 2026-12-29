@@ -39,14 +39,7 @@ import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { OWN_KEY_INFERENCE } from "./inference-catalogue";
-import {
-  createAgentProviderRegistry,
-  createFakeAgentProvider,
-  createPluginRegistry,
-  resolvePluginInputs,
-  runnerAgentRules,
-  type AgentWithSignIns,
-} from "../src/plugins";
+import { createPluginRegistry, resolvePluginInputs, runnerAgentRules, type AgentWithSignIns } from "../src/plugins";
 import { repositoryBinding } from "./repository-binding";
 import { workspaceSettings } from "./plugin-values";
 

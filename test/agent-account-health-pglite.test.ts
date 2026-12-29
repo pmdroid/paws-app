@@ -1,7 +1,6 @@
 import { TEST_AGENTS } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { createSignInFacts } from "../src/agent-auth";
-import { createFakeAgentProvider } from "../src/plugins";
 import { eq } from "drizzle-orm";
 import { JOB_KIND, USAGE_LIMIT_RETRY_MS } from "../src/core";
 import {

@@ -2,7 +2,6 @@ import { SAMPLE_AGENTS, TEST_AGENTS } from "./agent-facts";
 import { ownAgent, ownAgents, withUsage, fakeAgent } from "./plugin-sources";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { createFakeAgentProvider } from "../src/plugins";
 import { createAccountManagement, shareProviderKeys } from "../src/account-management";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

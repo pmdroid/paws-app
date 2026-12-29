@@ -238,7 +238,7 @@ import {
   type IssueSource,
   type PluginInstallation,
 } from "./plugins";
-import { pluginIdOf, startupPluginSettingsSteps, trackerSessionReader } from "./plugin-settings";
+import { startupPluginSettingsSteps, trackerSessionReader } from "./plugin-settings";
 import {
   costExporter,
   monitoringExporter,

@@ -11,7 +11,7 @@ const AGENTS: Readonly<Record<string, ReturnType<InferenceCatalogue["agent"]>>> 
   },
   codex: { usualProvider: "openai", ownProvider: "openai", protocols: ["openai-responses"] },
   opencode: {
-    usualProvider: "north",
+    usualProvider: "opencode-console",
     protocols: ["anthropic-messages", "openai-responses", "openai-chat"],
   },
 };
@@ -20,6 +20,7 @@ const AGENTS: Readonly<Record<string, ReturnType<InferenceCatalogue["agent"]>>> 
 export const TEST_INFERENCE: InferenceCatalogue = {
   agent: (id) => AGENTS[id],
   providers: [
+    { name: "opencode-console", label: "OpenCode account", endpoints: {} },
     {
       name: "anthropic",
       label: "Anthropic",

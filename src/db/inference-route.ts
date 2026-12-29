@@ -58,12 +58,36 @@ export const providerServes = (q: Catalogued, agent: string, name: string) =>
 export const defaultProviderKey = (agent: string) => "agent-default-provider:" + agent;
 
 /* Why: Work uses this provider where paws.yaml names none: the one picked for the agent, or else
- * its usual one. Undefined means that somebody has to pick or add one. */
+ * its usual one. It may be missing or unfit, because work never moves to another payer by itself. */
 export function* defaultProviderSteps(q: Q, agent: string): Steps<string | undefined> {
-  const picked = yield* readSettingSteps(q, defaultProviderKey(agent));
-  return [picked, q.inference?.agent(agent)?.usualProvider].find(
-    (name): name is string => !!name && providerServes(q, agent, name),
+  return (
+    (yield* readSettingSteps(q, defaultProviderKey(agent))) ??
+    q.inference?.agent(agent)?.usualProvider
   );
+}
+
+/* Why: Only accounts of these sign-ins run the model, so a runner's own model list doesn't show it. */
+export const signInsForModel = (q: Catalogued, agent: string, model: string | null | undefined) =>
+  (model && q.signIns?.(agent)?.filter(({ models }) => models?.includes(model))) || [];
+
+/* Why: Every entry of paws.yaml works through one provider, so its login, its waiting text and its
+ * route all mean the same one. */
+export function* withProviderSteps<T extends ProviderUse>(q: Q, use: T): Steps<T> {
+  if (use.provider !== undefined) return use;
+  const provider =
+    signInsForModel(q, use.agent, use.model)[0]?.provider ??
+    (yield* defaultProviderSteps(q, use.agent));
+  return provider ? { ...use, provider } : use;
+}
+
+type LoginUse = ProviderUse & { type?: "subscription" | "api_key"; workspace?: boolean };
+
+/* Why: What can end a wait for a login: a plan sign-in, the provider's key, or either. */
+export function loginsWanted(q: Catalogued, { agent, provider, type, workspace }: LoginUse) {
+  if (provider === undefined) return { plan: true, key: false };
+  const { plan, key } = providerLogins(q, agent, provider);
+  const keyOnly = workspace || type === "api_key" || !plan;
+  return { plan: !keyOnly, key: keyOnly || (key && type !== "subscription") };
 }
 
 /* Security: Without a route an agent sends its key to its own maker, so a key for anyone else never

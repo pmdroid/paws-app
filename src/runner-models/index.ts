@@ -1,44 +1,4 @@
-import {
-  afterCommit,
-  getWorkItemSteps,
-  itemOwnerScopeRowSteps,
-  itemWorkspaceAgentOffSteps,
-  agentAccountOverviewSteps,
-  workAccountPolicySteps,
-  agentModelSourcesSteps,
-  availableRunnerIdentitySteps,
-  issueVmItemAgentsSteps,
-  issueVmModelTargetsSteps,
-  queuedModelWaitsSteps,
-  runnerCapacityWait,
-  cachedAgentModelsSteps,
-  newestAgentModelsSteps,
-  latestModelCatalogRowSteps,
-  finishAgentModelProbeSteps,
-  getRunnerSteps,
-  insertAgentModelProbeSteps,
-  lastAgentModelProbeAtSteps,
-  needsProviderRoute,
-  pendingAgentModelProbesSteps,
-  recentAgentModelsSteps,
-  runnerHealthCommandOutstandingSteps,
-  runnerAgentCurrentSinceSteps,
-  runnerOccupancySteps,
-  runnerStandingSteps,
-  setSyncCursorSteps,
-  syncCursorSteps,
-  saveAgentModelCatalogSteps,
-  workspaceMemberSteps,
-  workspaceMemberUsable,
-  agentFacts,
-  ownAgent,
-  type AgentFacts,
-  type AgentModelSource,
-  type ProbeProfile,
-  type Q,
-  type Steps,
-  type Db,
-} from "../db";
+import { afterCommit, getWorkItemSteps, itemOwnerScopeRowSteps, itemWorkspaceAgentOffSteps, agentAccountOverviewSteps, workAccountPolicySteps, agentModelSourcesSteps, availableRunnerIdentitySteps, issueVmItemAgentsSteps, issueVmModelTargetsSteps, queuedModelWaitsSteps, runnerCapacityWait, cachedAgentModelsSteps, newestAgentModelsSteps, latestModelCatalogRowSteps, finishAgentModelProbeSteps, getRunnerSteps, insertAgentModelProbeSteps, lastAgentModelProbeAtSteps, needsProviderRoute, pendingAgentModelProbesSteps, recentAgentModelsSteps, runnerHealthCommandOutstandingSteps, runnerAgentCurrentSinceSteps, runnerOccupancySteps, runnerStandingSteps, setSyncCursorSteps, syncCursorSteps, saveAgentModelCatalogSteps, workspaceMemberSteps, workspaceMemberUsable, agentFacts, ownAgent, type AgentFacts, type AgentModelSource, type ProbeProfile, type Q, type Steps, type Db, signInsForModel } from "../db";
 import { journal, journalCaught } from "../journal";
 import type { AgentProvider } from "../plugins";
 import { randomUUID } from "node:crypto";
@@ -49,7 +9,6 @@ import {
   modelProbeSaves,
   PlacementUnavailableError,
   resolveRunnerAccountSteps,
-  signInsForModel,
   type RunnerPlacement,
 } from "../runner-placement";
 import { MODELS_DEV_URL } from "../core";

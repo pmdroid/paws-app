@@ -237,9 +237,11 @@ function queuedPhase(
             ? `Waiting for the workspace's ${setup.key} key`
             : "Add an agent account"
           : setup.reason === "sign-in-expired"
-            ? setup.needsKey
-              ? `Save a new ${setup.key} key`
-              : "Sign in again"
+            ? !setup.wants.key
+              ? "Sign in again"
+              : setup.wants.plan
+                ? `Renew your ${setup.key} login`
+                : `Save a new ${setup.key} key`
             : `Sign in on ${runner}`;
     return { code: `setup_${setup.reason}`, text, kind: "attention", since: setup.since };
   }

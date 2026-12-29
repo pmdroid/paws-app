@@ -6,40 +6,7 @@ import {
   PlacementUnavailableError,
   type PlacementPrecomputed,
 } from "./placement";
-import {
-  agentFacts,
-  agentLabel,
-  agentAccountSignInMethodSteps,
-  bindingAccountHealthSteps,
-  agentAccountNameSteps,
-  getRunnerSteps,
-  runnerAgentCurrentVersionSteps,
-  getWorkItemRepositorySteps,
-  itemRunProfileSteps,
-  latestModelCatalogRowSteps,
-  localRepositoryNamesSteps,
-  runnerAgentBindingsSteps,
-  modelUnofferedReason,
-  modelsNotProbedReason,
-  recentFinishedAgentModelProbesSteps,
-  runnerAccountUnsupportedSteps,
-  runnerRepositoryRefusalSteps,
-  runnerSlotFreeSteps,
-  slotWaitRunnersSteps,
-  type RunnerCapacityWaitState,
-  type ItemRunnerVerdict,
-  runnerVerdictsOnly,
-  type ItemRunnerVerdicts,
-  type ItemRunnerVerdictsOutcome,
-  type PlacementRefusalCode,
-  type Db,
-  type Q,
-  type Steps,
-  workAccountPolicySteps,
-  servingAccountsSteps,
-  providerRouteSteps,
-  startsNewSession,
-} from "../db";
+import { agentFacts, agentLabel, agentAccountSignInMethodSteps, bindingAccountHealthSteps, agentAccountNameSteps, getRunnerSteps, runnerAgentCurrentVersionSteps, getWorkItemRepositorySteps, itemRunProfileSteps, latestModelCatalogRowSteps, localRepositoryNamesSteps, runnerAgentBindingsSteps, modelUnofferedReason, modelsNotProbedReason, recentFinishedAgentModelProbesSteps, runnerAccountUnsupportedSteps, runnerRepositoryRefusalSteps, runnerSlotFreeSteps, slotWaitRunnersSteps, type RunnerCapacityWaitState, type ItemRunnerVerdict, runnerVerdictsOnly, type ItemRunnerVerdicts, type ItemRunnerVerdictsOutcome, type PlacementRefusalCode, type Db, type Q, type Steps, workAccountPolicySteps, servingAccountsSteps, providerRouteSteps, startsNewSession, signInsForModel } from "../db";
 import { catalogModelId, RunnerHealthResultSchema } from "../runner-protocol";
 import {
   bindingReadinessSteps,
@@ -173,10 +140,6 @@ function* notProbedSteps(q: Q, runnerId: string, agent: string): Steps<AccountRe
       : `${modelsNotProbedReason(agent)}; the last ${MODEL_PROBE_FAILURE_STREAK} probes failed: ${failures.lastError}`;
   return { reason, code: "model" };
 }
-
-/* Why: Only accounts of these sign-ins run the model, so a runner's own model list doesn't show it. */
-export const signInsForModel = (q: Q, agent: string, model: string | null | undefined) =>
-  (model && q.signIns?.(agent)?.filter(({ models }) => models?.includes(model))) || [];
 
 export function* modelRefusalSteps(
   q: Q,

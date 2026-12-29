@@ -1,4 +1,3 @@
-import { createOpencodeProvider } from "./plugin-sources";
 import { expect, test } from "bun:test";
 import type { InferenceProtocol } from "../src/core";
 import { declaredProgram, INTEGRITY } from "./agent-package";

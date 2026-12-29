@@ -670,13 +670,15 @@ export function* servingAccountsSteps<T extends Login>(
   const isPlan = ({ auth, signInMethod }: Omit<Login, "ownerUserId">) =>
     auth !== "api_key" &&
     (provider === undefined ||
-      !!q.signIns?.(agent)?.some((m) => m.id === signInMethod && m.provider === provider));
+      !!q
+        .signIns?.(agent)
+        ?.some((m) => m.provider === provider && (signInMethod ?? m.id) === m.id));
   const plansOf = new Map<string, boolean>();
   const serving: T[] = [];
-  for (const account of accounts) {
-    if (isPlan(account)) serving.push(account);
-    if (account.auth !== "api_key" || account.signInMethod !== provider) continue;
-    const owner = account.ownerUserId;
+  for (const login of accounts) {
+    if (isPlan(login)) serving.push(login);
+    if (login.auth !== "api_key" || login.signInMethod !== provider) continue;
+    const owner = login.ownerUserId;
     if (owner !== null && payer.types[agent] !== "api_key" && !plansOf.has(owner)) {
       const rows = yield* q.all(
         signedInAccounts(q, payer.workspaceId, eq(q.t.agentAccount.ownerUserId, owner), agent),
@@ -686,7 +688,7 @@ export function* servingAccountsSteps<T extends Login>(
         rows.some(({ type, signInMethod }) => isPlan({ auth: type, signInMethod })),
       );
     }
-    if (owner === null || !plansOf.get(owner)) serving.push(account);
+    if (owner === null || !plansOf.get(owner)) serving.push(login);
   }
   return serving;
 }
@@ -705,10 +707,11 @@ export function* ownerAgentSignInSteps(
   q: Q,
   owner: AccountHolder,
   use: AgentUse,
-): Steps<{ signedIn: boolean; expired: boolean }> {
+): Steps<{ signedIn: boolean; expired: boolean; key: boolean }> {
   const accounts = yield* servingSignInsSteps(q, owner, use);
-  if (accounts.some((row) => !signInExpired(row))) return { signedIn: true, expired: false };
-  return { signedIn: accounts.length > 0, expired: accounts.length > 0 };
+  const key = accounts[0]?.type === "api_key";
+  if (accounts.some((row) => !signInExpired(row))) return { signedIn: true, expired: false, key };
+  return { signedIn: accounts.length > 0, expired: accounts.length > 0, key };
 }
 
 export async function bindAgentAccount(
@@ -1030,8 +1033,8 @@ export function* pluginAtWorkSteps(
       : auth === "api_key"
         ? method === pluginId
         : q.signIns?.(agent)?.some(({ id, provider }) => id === method && provider === pluginId);
-  for (const account of accounts.filter(uses))
-    if ((yield* accountSlotsInUseSteps(q, account.id, at)) > 0) return true;
+  for (const { id } of accounts.filter(uses))
+    if ((yield* accountSlotsInUseSteps(q, id, at)) > 0) return true;
   return false;
 }
 

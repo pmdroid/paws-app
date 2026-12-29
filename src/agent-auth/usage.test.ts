@@ -4,12 +4,7 @@ import {
   createOpencodeProvider,
 } from "../../test/plugin-sources";
 import { expect, test } from "bun:test";
-import {
-  type AgentCredentialFile,
-  type AgentProvider,
-  type AgentUsageResult,
-  type AgentWithSignIns,
-} from "../plugins";
+import { type AgentCredentialFile, type AgentUsageResult, type AgentWithSignIns } from "../plugins";
 
 const reader =
   (provider: AgentWithSignIns) =>

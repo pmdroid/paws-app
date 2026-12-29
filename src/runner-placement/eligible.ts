@@ -197,10 +197,12 @@ export function* runnerSetupNeedSteps(
   if (runners.some((runner) => runner.eligible)) return null;
   const usable = (runner: EligibleRunner) => policy.runnerRefusal(runner) === null;
   if (runners.some((runner) => usable(runner) && runner.reason === "auth-expired")) {
-    if ((yield* ownerAgentSignInSteps(q, payer, use)).expired)
+    const { expired, key } = yield* ownerAgentSignInSteps(q, payer, use);
+    if (expired)
       return {
         reason: "sign-in-expired",
         ...use,
+        ...(key ? { key } : {}),
         ...(payer.workspace ? { workspaceKey: true } : {}),
       };
   }

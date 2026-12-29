@@ -1,4 +1,4 @@
-import { TEST_AGENTS } from "./agent-facts";
+import { TEST_AGENTS, TEST_SIGN_INS } from "./agent-facts";
 import { fixtureRepositoryConfig } from "./fixture-agents";
 import { bindFixtureAccounts, bindFixtureRepository, withInstalledAgents } from "./pglite-fixtures";
 import { inferenceModels, TEST_INFERENCE } from "./inference-catalogue";
@@ -579,7 +579,7 @@ async function heldForSignIn(implementer: AgentProfile) {
   const clock = new FakeClock(START);
   const jobs = new JobLoop(db, clock);
   const agents = ["claude", "codex"].map((id) => ({ id, label: id, version: "1.0.0" }));
-  const store = postgresDb(db.orm, TEST_AGENTS, TEST_VMS, undefined, () => agents, TEST_INFERENCE);
+  const store = postgresDb(db.orm, TEST_AGENTS, TEST_VMS, TEST_SIGN_INS, () => agents, TEST_INFERENCE);
   const file = {
     implementer,
     reviewer: { agent: "codex", model: null } as AgentProfile,
@@ -654,10 +654,10 @@ const NORTH = { agent: "claude", provider: "north", model: "maker/one" } as cons
 test("held work starts once paws.yaml names a provider whose key is saved", async () => {
   const work = await heldForSignIn(PLAN);
   try {
-    expect(await work.hold()).toMatchObject({ agent: "claude", provider: null });
+    expect(await work.hold()).toMatchObject({ agent: "claude", provider: "anthropic" });
     await work.claude({ enabled: 1, auth: "api_key", signInMethod: "north" });
     await work.recheck();
-    expect(await work.hold()).toMatchObject({ agent: "claude", provider: null });
+    expect(await work.hold()).toMatchObject({ agent: "claude", provider: "anthropic" });
     work.file.implementer = NORTH;
     await work.recheck();
     expect(await work.hold()).toBeNull();
@@ -708,6 +708,7 @@ test("work held for the reviewer's refused login waits until that login works, a
       ownerUserId: users.me!,
       reason: "no-agent-account",
       agent: "codex",
+      provider: "openai",
       now: clock.now(),
     });
     const before = await work.asked();
