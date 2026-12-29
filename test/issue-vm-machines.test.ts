@@ -441,7 +441,7 @@ async function host(db: Db) {
 const request = (path: string, method = "GET") =>
   new Request(`https://runner.paws.test${path}`, { method });
 
-test("Paws gives a VM host its slots, VM size and live issue VMs", async () => {
+test("Paws gives a VM host its slots, VM size and live issue VMs, and holds a creating VM it can't give a token", async () => {
   const db = await store();
   await host(db);
   const read = async () =>
@@ -478,10 +478,10 @@ test("Paws gives a VM host its slots, VM size and live issue VMs", async () => {
   expect(await read()).toEqual({
     vmHost: true,
     slots: 3,
-    size: { vcpus: 2, memoryGb: 4 },
+    size: { vcpus: 2, memoryGb: 4, diskGb: 30 },
     vms: [
       { id: A, state: "awake", want: "awake" },
-      { id: D, state: "creating", want: "awake" },
+      { id: D, state: "creating", want: "awake", hold: true },
     ],
   });
   expect(await handleVmHostRunnerRequest(request("/v1/other"), HOST, db)).toBeNull();
@@ -505,10 +505,10 @@ test("Paws gives a VM host its slots, VM size and live issue VMs", async () => {
   expect(await (await report({ running: [A, E] }))!.json()).toEqual({
     vmHost: true,
     slots: 3,
-    size: { vcpus: 2, memoryGb: 4 },
+    size: { vcpus: 2, memoryGb: 4, diskGb: 30 },
     vms: [
       { id: A, state: "awake", want: "awake" },
-      { id: D, state: "creating", want: "awake" },
+      { id: D, state: "creating", want: "awake", hold: true },
     ],
   });
 
@@ -795,7 +795,6 @@ test("a failed package install reaches Paws, which fails the creating VM, and th
     [{ id: A, reason: "x".repeat(301) }],
   ])
     expect((await post({ running: [A], packageFailures: bad }))!.status).toBe(400);
-  expect((await post({ running: [A], sleepCheck: true }))!.status).toBe(400);
   expect((await post({ running: [A], refused: [{ id: A, reason: "x" }] }))!.status).toBe(400);
 });
 
@@ -937,7 +936,7 @@ test("Paws mints one live bootstrap token for a creating host VM whose unit isn'
   );
   const report = async (running: string[]) =>
     (await (await handleVmHostRunnerRequest(
-      new Request("https://runner.paws.test/v1/issue-vms?disks=1", {
+      new Request("https://runner.paws.test/v1/issue-vms", {
         method: "POST",
         body: JSON.stringify({ running }),
       }),
@@ -1027,7 +1026,7 @@ test("the host holds a creating VM Paws couldn't give a token rather than boot i
   expect([...disk.volumes.keys()]).toEqual([B]);
 });
 
-test("host create waits for enrollment only for a VM Paws gave a token, so older host runners still create", async () => {
+test("host create waits until the VM's runner enrolled with the token Paws gave its host", async () => {
   const db = await store();
   await host(db);
   await db.run((q) =>
@@ -1061,9 +1060,9 @@ test("host create waits for enrollment only for a VM Paws gave a token, so older
   await vm(db, A, "creating");
   await vm(db, B, "creating");
   let clock = 100;
-  const report = async (running: string[], disks: boolean) =>
+  const report = async (running: string[]) =>
     (await (await handleVmHostRunnerRequest(
-      new Request(`https://runner.paws.test/v1/issue-vms${disks ? "?disks=1" : ""}`, {
+      new Request("https://runner.paws.test/v1/issue-vms", {
         method: "POST",
         body: JSON.stringify({ running }),
       }),
@@ -1073,29 +1072,16 @@ test("host create waits for enrollment only for a VM Paws gave a token, so older
     ))!.json()) as Extract<VmHostRunnerView, { vmHost: true }>;
   const call = { generation: 0, signal: new AbortController().signal };
 
-  let polls = 0;
-  const older = createHostIssueVmDriver({
-    store: db,
-    now: () => clock,
-    wait: async () => {
-      polls += 1;
-      clock += 1;
-      await report([A], false);
-    },
-  });
-  await older.create(A, call);
-  expect(polls).toBe(1);
-
-  const token = (await report([], true)).vms.find((row) => row.id === B)?.token;
+  const token = (await report([])).vms.find((row) => row.id === B)?.token;
   expect(token).toBeDefined();
-  polls = 0;
-  const newer = createHostIssueVmDriver({
+  let polls = 0;
+  const driver = createHostIssueVmDriver({
     store: db,
     now: () => clock,
     wait: async () => {
       polls += 1;
       clock += 1;
-      await report([A, B], true);
+      await report([A, B]);
       if (polls === 3)
         await db.transaction((q) =>
           enrollRunnerSteps(q, {
@@ -1108,7 +1094,7 @@ test("host create waits for enrollment only for a VM Paws gave a token, so older
         );
     },
   });
-  await newer.create(B, call);
+  await driver.create(B, call);
   expect(polls).toBe(3);
 });
 
@@ -1134,7 +1120,7 @@ test("the host sends the disks it still holds, and Paws keeps the newest list wi
   await vm(db, A, "awake");
   const report = (at: number, body: unknown) =>
     handleVmHostRunnerRequest(
-      new Request("https://runner.paws.test/v1/issue-vms?disks=1", {
+      new Request("https://runner.paws.test/v1/issue-vms", {
         method: "POST",
         body: JSON.stringify(body),
       }),

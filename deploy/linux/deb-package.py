@@ -84,10 +84,10 @@ esac
 if [ "$1" = purge ]; then
   rm -f -- {root}/etc/paws-runner/config.json {root}{installer.VM_HOST}
   rm -rf -- {root}{deb_control.vm_host.HOST_FILES}
-  rm -rf -- {root}/var/lib/paws-runner-install {root}/var/lib/paws-runner-docker {root}/var/lib/paws-agent-docker
+  rm -rf -- {root}/var/lib/paws-runner-install {root}/var/lib/paws-runner-docker
 {control().apt_source_purge(root, "/usr/lib/paws/paws")}  for file in {root}/etc/subuid {root}/etc/subgid; do
-    if [ -f "$file" ] && grep -Eq '^paws-(runner|agent):' "$file"; then
-      sed -i -E '/^paws-(runner|agent):/d' "$file"
+    if [ -f "$file" ] && grep -q '^paws-runner:' "$file"; then
+      sed -i '/^paws-runner:/d' "$file"
     fi
   done
 fi

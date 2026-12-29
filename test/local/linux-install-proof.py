@@ -28,8 +28,8 @@ def docker_group_members():
 
 def add_docker_group():
     """A docker group with paws-runner in it, as the host owner could leave it."""
-    if not pathlib.Path("/usr/sbin/usermod").is_file() or not pathlib.Path("/usr/bin/gpasswd").is_file():
-        raise RuntimeError("The proof image needs usermod and gpasswd")
+    if not pathlib.Path("/usr/sbin/usermod").is_file():
+        raise RuntimeError("The proof image needs usermod")
     groups = pathlib.Path("/etc/group")
     original = groups.read_text()
     gid = max(group.gr_gid for group in grp.getgrall()) + 1

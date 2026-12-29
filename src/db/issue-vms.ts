@@ -577,7 +577,6 @@ export type HostIssueVmUnit = {
   deletedAt: number | null;
   unitRunning: boolean | null;
   unitSeenAt: number | null;
-  tokenMintedAt: number | null;
 };
 
 export function* hostIssueVmUnitSteps(q: Q, id: string) {
@@ -592,7 +591,6 @@ export function* hostIssueVmUnitSteps(q: Q, id: string) {
         deletedAt: v.deletedAt,
         unitRunning: v.unitRunning,
         unitSeenAt: v.unitSeenAt,
-        tokenMintedAt: v.tokenMintedAt,
       })
       .from(v)
       .where(eq(v.id, id)),

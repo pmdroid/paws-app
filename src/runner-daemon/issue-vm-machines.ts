@@ -14,8 +14,6 @@ const PACKAGE_FAILURE = "PAWS_APT_FAILURE ";
 const MAX_FAILURE_LINE = 300;
 const SERIAL_TAIL_BYTES = 65_536;
 
-export const ISSUE_VM_DISKS_QUERY = "disks=1&resources=1";
-
 export type IssueVmUnits = {
   active(): Promise<string[]>;
   start(unit: string): Promise<void>;
