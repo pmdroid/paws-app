@@ -7,5 +7,5 @@ export {
   type RunnerApi,
   type RunnerRequestLabels,
 } from "./api";
-export { createRunnerHttp } from "./http";
+export { createRunnerHttp, runnerContracts } from "./http";
 export type { RunnerHostConfig } from "./http";

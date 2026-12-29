@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { ContractBodyError, errorBody, readBody, route, send } from "../http-contract";
 import {
   auditWorkspaceAccessSteps,
   deleteVmHostSteps,
@@ -46,22 +48,66 @@ export function isVmHostPath(path: string): boolean {
   return VM_HOST_ROUTE.test(path);
 }
 
+function setting(key: keyof VmHostSettings) {
+  const [min, max] = RANGES[key];
+  return z.int().min(min).max(max);
+}
+
+const settingsSchema = z.object({
+  vmVcpus: setting("vmVcpus"),
+  vmMemoryGb: setting("vmMemoryGb"),
+  vmDiskGb: setting("vmDiskGb"),
+  reserveVcpus: setting("reserveVcpus"),
+  reserveMemoryGb: setting("reserveMemoryGb"),
+  slotCap: setting("slotCap").nullable(),
+});
+const hostSettings = settingsSchema
+  .partial()
+  .strict()
+  .transform((input) => ({ ...VM_HOST_DEFAULTS, ...input }));
+const host = z.object({
+  runnerId: z.string(),
+  vmHost: z.boolean(),
+  settings: settingsSchema,
+  cpuCount: z.number().nullable(),
+  memoryTotalBytes: z.number().nullable(),
+  slots: z.object({
+    slots: z.number(),
+    reason: z.enum(["cpu", "memory", "disk", "cap", "unknown"]),
+  }),
+});
+const path = "/api/runners/:id/vm-host";
+const responses = { 200: host, 403: errorBody, 404: errorBody };
+export const vmHostContracts = {
+  GET: route({ method: "GET", path, summary: "Read VM host settings and capacity", responses }),
+  PUT: route({
+    method: "PUT",
+    path,
+    summary: "Set up or resize a VM host",
+    request: hostSettings,
+    responses: { ...responses, 400: errorBody, 409: errorBody },
+  }),
+  DELETE: route({
+    method: "DELETE",
+    path,
+    summary: "Stop hosting issue VMs",
+    responses: { ...responses, 409: errorBody },
+  }),
+};
+
+function settingsError(issues: z.core.$ZodIssue[]) {
+  const unknown = issues.find((issue) => issue.code === "unrecognized_keys");
+  if (unknown) return `Unknown VM host setting: ${unknown.keys[0]}`;
+  const key = issues[0]?.path[0] as keyof VmHostSettings | undefined;
+  if (!key) return "Send the VM host settings as a JSON object.";
+  const [min, max] = RANGES[key];
+  return `${key} must be a whole number from ${min} to ${max}.`;
+}
+
 export function parseVmHostSettings(body: unknown): VmHostSettings {
-  if (typeof body !== "object" || body === null || Array.isArray(body))
-    throw new Error("Send the VM host settings as a JSON object.");
-  const input = body as Record<string, unknown>;
-  const unknownKey = Object.keys(input).find((key) => !(key in RANGES));
-  if (unknownKey !== undefined) throw new Error(`Unknown VM host setting: ${unknownKey}`);
-  const settings = { ...VM_HOST_DEFAULTS };
-  for (const key of Object.keys(RANGES) as (keyof VmHostSettings)[]) {
-    const value = input[key];
-    if (value === undefined || (key === "slotCap" && value === null)) continue;
-    const [min, max] = RANGES[key];
-    if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max)
-      throw new Error(`${key} must be a whole number from ${min} to ${max}.`);
-    settings[key] = value;
-  }
-  return settings;
+  const parsed = hostSettings.safeParse(body);
+  if (!parsed.success) throw new Error(settingsError(parsed.error.issues));
+  return parsed.data;
 }
 
 function view(machine: VmHostMachine): VmHostView {
@@ -95,14 +141,19 @@ export async function handleVmHostRequest(
   if (match === null) return null;
   const runnerId = match[1]!;
   const { db, principal } = options;
-  if (!isWorkspaceAdmin(principal.role))
-    return Response.json({ error: "Only workspace admins can set up VM hosts." }, { status: 403 });
-  if (!["GET", "PUT", "DELETE"].includes(request.method))
-    return Response.json({ error: "Method not allowed" }, { status: 405 });
+  const { method } = request;
+  const admin = isWorkspaceAdmin(principal.role);
+  const denied = { error: "Only workspace admins can set up VM hosts." };
+  if (method !== "GET" && method !== "PUT" && method !== "DELETE")
+    return admin
+      ? Response.json({ error: "Method not allowed" }, { status: 405 })
+      : Response.json(denied, { status: 403 });
+  const contract = vmHostContracts[method];
+  if (!admin) return send(contract, 403, denied);
   const read = () => db.run((q) => vmHostMachineSteps(q, principal.workspaceId, runnerId));
   const machine = await read();
-  if (machine === null) return Response.json({ error: "Runner not found." }, { status: 404 });
-  if (request.method === "GET") return Response.json(view(machine));
+  if (machine === null) return send(contract, 404, { error: "Runner not found." });
+  if (request.method === "GET") return send(contract, 200, view(machine));
   const now = (options.now ?? Date.now)();
   const audit = { workspaceId: principal.workspaceId, userId: principal.userId, now };
   const refuse = async (error: string) => {
@@ -113,7 +164,7 @@ export async function handleVmHostRequest(
         subject: `Refused VM host ${runnerId}: ${error}`,
       });
     });
-    return Response.json({ error }, { status: 409 });
+    return send(contract, 409, { error });
   };
   if (request.method === "DELETE") {
     const live = await db.run((q) => liveHostIssueVmsSteps(q, runnerId));
@@ -127,17 +178,20 @@ export async function handleVmHostRequest(
         subject: `Removed VM host ${runnerId}`,
       });
     });
-    return Response.json(view((await read())!));
+    return send(contract, 200, view((await read())!));
   }
   let settings: VmHostSettings;
   try {
-    settings = parseVmHostSettings(await request.json());
+    settings = await readBody(vmHostContracts.PUT, request, 24_576);
   } catch (error) {
     journalCaught(error, "vm-hosts.handleVmHostRequest.parse", null);
-    return Response.json(
-      { error: error instanceof Error ? error.message : "Invalid VM host settings" },
-      { status: 400 },
-    );
+    const message =
+      error instanceof ContractBodyError && error.issues.length
+        ? settingsError(error.issues)
+        : error instanceof Error
+          ? error.message
+          : "Invalid VM host settings";
+    return send(contract, 400, { error: message });
   }
   if (machine.host === null) {
     if (machine.ownerUserId !== principal.userId)
@@ -158,5 +212,5 @@ export async function handleVmHostRequest(
       subject: `Set VM host ${runnerId}: ${settings.vmVcpus} vCPU, ${settings.vmMemoryGb} GB memory, ${settings.vmDiskGb} GB disk, reserve ${settings.reserveVcpus} vCPU and ${settings.reserveMemoryGb} GB, cap ${settings.slotCap ?? "none"}`,
     });
   });
-  return Response.json(view((await read())!));
+  return send(contract, 200, view((await read())!));
 }

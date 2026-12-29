@@ -1,0 +1,4 @@
+{
+  "extends": "./src/dashboard/tsconfig.client.json",
+  "files": ["scripts/check-runner-contracts.ts"]
+}

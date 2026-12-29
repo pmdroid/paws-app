@@ -1,3 +1,5 @@
+import { ContractBodyError, errorBody, route, readBody, send } from "../http-contract";
+import { runnerList, runnerState } from "./runner-list";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { journalCaught } from "../journal";
 import { z } from "zod";
@@ -27,9 +29,7 @@ const enrollmentRequest = z
   })
   .strict();
 const CONTROL_BODY_LIMIT = 24_576;
-const runnerStatus = z
-  .object({ status: z.enum(["active", "paused", "draining", "revoked"]) })
-  .strict();
+const runnerStatus = z.object({ status: runnerState }).strict();
 const runnerRepositories = z
   .object({
     repositories: z
@@ -42,6 +42,45 @@ const runnerRepositories = z
       .nullable(),
   })
   .strict();
+
+const enrollment = z.object({
+  token: z.string(),
+  name: z.string(),
+  expiresAt: z.number(),
+  config: z.object({ controlPlaneUrl: z.string(), serverCa: z.string().optional() }).nullable(),
+});
+const ok = z.object({ ok: z.literal(true) });
+export const runnerContracts = {
+  list: route({
+    method: "GET",
+    path: "/api/runners",
+    summary: "List workspace runners",
+    responses: { 200: runnerList, 403: errorBody },
+  }),
+  enroll: route({
+    method: "POST",
+    path: "/api/runners/enrollments",
+    summary: "Create a VM host enrollment",
+    request: enrollmentRequest,
+    responses: { 200: enrollment, 400: errorBody, 403: errorBody },
+  }),
+  status: route({
+    method: "POST",
+    path: "/api/runners/:id/status",
+    summary: "Change runner status",
+    request: runnerStatus,
+    responses: { 200: ok, 403: errorBody },
+  }),
+  repositories: route({
+    method: "POST",
+    path: "/api/runners/:id/repositories",
+    summary: "Set the runner repository allowlist",
+    request: runnerRepositories,
+    responses: { 200: ok, 400: errorBody, 403: errorBody },
+  }),
+};
+
+type RunnerContract = (typeof runnerContracts)[keyof typeof runnerContracts];
 
 export type RunnerHostConfig = {
   controlPlaneUrl: string;
@@ -91,61 +130,60 @@ export function createRunnerHttp(
       sessionIds: readonly string[],
     ): Promise<Response | null> {
       const path = new URL(request.url).pathname;
-      try {
-        if (path === "/api/runners" && request.method === "GET")
-          return jsonResponse({
-            runners: (await control.list(principal, sessionIds)).map((runner) => ({
-              ...runner,
-              ...(options.hostWarnings?.(runner.id).length
-                ? { hostWarnings: options.hostWarnings(runner.id) }
-                : {}),
-            })),
-            serverVersion: control.serverVersion(),
-            latestRunnerVersion: (await options.latestRunnerVersion?.()) ?? null,
-          });
-        if (path === "/api/runners/enrollments" && request.method === "POST") {
-          const input = enrollmentRequest.safeParse(
-            await readBoundedJson(request, CONTROL_BODY_LIMIT),
-          );
-          if (!input.success)
-            return jsonResponse({ error: 'A runner enrollment needs "kind": "vm_host".' }, 400);
-          const config = (await options.hostConfig?.()) ?? null;
-          return jsonResponse({
-            ...(await control.createEnrollment(principal, input.data)),
-            config,
-          });
+      async function respond(contract: RunnerContract, run: () => Promise<unknown>) {
+        let body: unknown;
+        try {
+          body = await run();
+        } catch (error) {
+          journalCaught(error, "http.browser.json", null);
+          if (error instanceof ContractBodyError && error.issues.length) {
+            if (contract === runnerContracts.enroll)
+              return send(contract, 400, { error: 'A runner enrollment needs "kind": "vm_host".' });
+            if (contract === runnerContracts.repositories)
+              return send(contract, 400, {
+                error: "Repositories must be owner/repo names, at most 256.",
+              });
+          }
+          if (contract === runnerContracts.enroll && error instanceof RunnerEnrollmentInvalid)
+            return send(contract, 400, { error: error.message });
+          if (error instanceof VmHostEnrollmentForbidden)
+            return send(contract, 403, { error: error.message });
+          return send(contract, 403, { error: "Runner access denied or request is invalid." });
         }
-        const match = /^\/api\/runners\/([0-9A-HJKMNP-TV-Z]{26})\/status$/.exec(path);
-        if (match && request.method === "POST") {
-          await control.setStatus(
-            principal,
-            match[1]!,
-            runnerStatus.parse(await readBoundedJson(request, CONTROL_BODY_LIMIT)).status,
-          );
-          return jsonResponse({ ok: true });
-        }
-        const repositories = /^\/api\/runners\/([0-9A-HJKMNP-TV-Z]{26})\/repositories$/.exec(path);
-        if (repositories && request.method === "POST") {
-          const parsed = runnerRepositories.safeParse(
-            await readBoundedJson(request, CONTROL_BODY_LIMIT),
-          );
-          if (!parsed.success)
-            return jsonResponse(
-              { error: "Repositories must be owner/repo names, at most 256." },
-              400,
-            );
-          await control.setRepositories(principal, repositories[1]!, parsed.data.repositories);
-          return jsonResponse({ ok: true });
-        }
-        return null;
-      } catch (error) {
-        journalCaught(error, "http.browser.json", null);
-        if (error instanceof RunnerEnrollmentInvalid)
-          return jsonResponse({ error: error.message }, 400);
-        if (error instanceof VmHostEnrollmentForbidden)
-          return jsonResponse({ error: error.message }, 403);
-        return jsonResponse({ error: "Runner access denied or request is invalid." }, 403);
+        return send(contract, 200, body);
       }
+
+      if (path === runnerContracts.list.path && request.method === "GET")
+        return respond(runnerContracts.list, async () => ({
+          runners: (await control.list(principal, sessionIds)).map((runner) => {
+            const hostWarnings = options.hostWarnings?.(runner.id);
+            return hostWarnings?.length ? { ...runner, hostWarnings } : runner;
+          }),
+          serverVersion: control.serverVersion(),
+          latestRunnerVersion: (await options.latestRunnerVersion?.()) ?? null,
+        }));
+      if (path === runnerContracts.enroll.path && request.method === "POST")
+        return respond(runnerContracts.enroll, async () => {
+          const input = await readBody(runnerContracts.enroll, request, CONTROL_BODY_LIMIT);
+          const config = (await options.hostConfig?.()) ?? null;
+          const created = await control.createEnrollment(principal, input);
+          return { ...created, name: created.name ?? input.name.trim(), config };
+        });
+      const match = /^\/api\/runners\/([0-9A-HJKMNP-TV-Z]{26})\/status$/.exec(path);
+      if (match && request.method === "POST")
+        return respond(runnerContracts.status, async () => {
+          const { status } = await readBody(runnerContracts.status, request, CONTROL_BODY_LIMIT);
+          await control.setStatus(principal, match[1]!, status);
+          return { ok: true };
+        });
+      const repositories = /^\/api\/runners\/([0-9A-HJKMNP-TV-Z]{26})\/repositories$/.exec(path);
+      if (repositories && request.method === "POST")
+        return respond(runnerContracts.repositories, async () => {
+          const parsed = await readBody(runnerContracts.repositories, request, CONTROL_BODY_LIMIT);
+          await control.setRepositories(principal, repositories[1]!, parsed.repositories);
+          return { ok: true };
+        });
+      return null;
     },
   };
 }

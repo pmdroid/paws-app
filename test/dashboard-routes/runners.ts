@@ -1,25 +1,28 @@
+import { runnerContracts } from "../../src/runner-control";
+import { vmHostContracts } from "../../src/vm-hosts";
 import { api, type RouteEntry } from "./entry";
 
+const runner = (method: string, pattern: string, contract?: RouteEntry["contract"]) =>
+  api(method, pattern, "delegated", "src/runner-control", {
+    sample: pattern.replaceAll(":id", "01JRUNNER0000000000000000A"),
+    contract,
+  });
+
 export const RUNNERS_ROUTES: RouteEntry[] = [
-  api("GET", "/api/runners", "delegated", "src/runner-control", { sample: "/api/runners" }),
-  ...["GET", "PUT", "DELETE"].map((method) =>
+  runner("GET", "/api/runners", runnerContracts.list),
+  ...(["GET", "PUT", "DELETE"] as const).map((method) =>
     api(method, "/api/runners/:id/vm-host", "canonical", "src/vm-hosts", {
       sample: "/api/runners/01JRRNNER0000000000000000A/vm-host",
       member: 403,
+      contract: vmHostContracts[method],
     }),
   ),
-  ...[
-    ["POST", "/api/runners/enrollments"],
-    ["GET", "/api/runners/usage"],
-    ["GET", "/api/runners/models"],
-    ["POST", "/api/runners/:id/status"],
-    ["GET", "/api/runners/:id/health"],
-    ["PUT", "/api/runners/:id/repositories"],
-  ].map(([method, pattern]) =>
-    api(method!, pattern!, "delegated", "src/runner-control", {
-      sample: pattern!.replaceAll(":id", "01JRUNNER0000000000000000A"),
-    }),
-  ),
+  runner("POST", "/api/runners/enrollments", runnerContracts.enroll),
+  runner("GET", "/api/runners/usage"),
+  runner("GET", "/api/runners/models"),
+  runner("POST", "/api/runners/:id/status", runnerContracts.status),
+  runner("GET", "/api/runners/:id/health"),
+  runner("POST", "/api/runners/:id/repositories", runnerContracts.repositories),
   api("GET", "/api/runners/issue-vms", "delegated", "src/issue-vm"),
   api("GET POST", "/api/runners/agent-accounts", "delegated", "src/account-management"),
   ...[

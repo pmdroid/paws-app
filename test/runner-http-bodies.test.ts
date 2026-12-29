@@ -226,3 +226,10 @@ test("runner-control refuses a malformed content length before reading", async (
     expect(await answer(response)).toEqual(expected(route.oversize));
   }
 });
+
+test("a runner response mismatch escapes the access error handler", async () => {
+  const broken = { list: async () => [], serverVersion: () => 42 } as unknown as RunnerControl;
+  const request = new Request("https://paws.invalid/api/runners");
+  const response = createRunnerHttp(broken).browser(request, principal, []);
+  await expect(response).rejects.toThrow("http_contract_mismatch route=GET /api/runners");
+});
