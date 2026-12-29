@@ -1,1 +1,1 @@
-export default ["db", "project-context"];
+export default ["db", "http-contract", "project-context"];
