@@ -124,6 +124,7 @@ export type LinearSessionMirror = SessionMirror & {
       Partial<Pick<IntakeSighting, "comments">>,
   ): Promise<SessionMirrorInboundEvent[]>;
   addLink(issueId: string, link: SessionUrl, options?: IssueRequestOptions): Promise<void>;
+  postLinkAccount(issueId: string, url: string, options?: IssueRequestOptions): Promise<void>;
   startSession(
     input: { sessionId: string; issueId: string },
     options?: IssueRequestOptions,
@@ -184,6 +185,8 @@ export function createLinearSessionMirror(
     stableUuid(`linear-mirror:${linearSessionId}:${eventId}`);
   const acknowledgementId = (linearSessionId: string) =>
     stableUuid(`linear-mirror:${linearSessionId}:acknowledged`);
+  const linkAccountId = (linearSessionId: string) =>
+    stableUuid(`linear-mirror:${linearSessionId}:link-account`);
 
   async function bind(
     sessionId: string,
@@ -602,6 +605,20 @@ export function createLinearSessionMirror(
       if (typeof linearSessionId !== "string") return;
       await sessions.updateSession(
         { sessionId: linearSessionId, addedExternalUrls: [link] },
+        request(signal),
+      );
+    },
+
+    async postLinkAccount(issueId, url, signal) {
+      const session = await currentSession(issueId);
+      if (session === null) return;
+      await sessions.createActivity(
+        {
+          id: linkAccountId(session.id),
+          sessionId: session.id,
+          kind: "error",
+          body: `Paws could not start work because your Linear account isn't linked to Paws. [Link it in Settings › Connections](${url}), then delegate the issue again.`,
+        },
         request(signal),
       );
     },

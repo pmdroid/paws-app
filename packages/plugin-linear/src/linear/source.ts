@@ -26,7 +26,7 @@ import { sessionCreatedKey } from "./events";
 import { createLinearIssueDelegation } from "./issue-delegation";
 import { assignmentStarts } from "./plugin-redelegation";
 import { startedFromPawsKey } from "./redelegation";
-import { createLinearIssueProvider } from "./issue-provider";
+import { createLinearIssueProvider, linkAccountKey } from "./issue-provider";
 import { readLinearMember } from "./membership";
 import {
   exchangeLinearCode,
@@ -795,6 +795,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
       pollSource,
       connection: () => connection(context),
       mirror: mirrorOf(context),
+      state,
       appUserId,
       users: async (linearUserId) => {
         const data = await client.query(
@@ -853,12 +854,27 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
       return [notice({ change, occurredAtMs })];
     }
 
+    async function removeLinkNotice(issueId: string) {
+      try {
+        const key = linkAccountKey(issueId);
+        const id = await state.get(key);
+        if (typeof id !== "string") return;
+        await tracker.deleteIssueAttachment!(id, { signal: AbortSignal.timeout(10_000) });
+        await state.delete(key);
+      } catch {
+        context.host?.log?.("Linear could not remove the account link notice.");
+      }
+    }
+
     return {
       ...base,
       async prepareStart(issueId, eventId, at) {
-        if (!assignments.matches(issueId, eventId, at)) return true;
-        const viewer = await appUserId();
-        return !!viewer && assignments.prepare(issueId, eventId, at, viewer);
+        if (assignments.matches(issueId, eventId, at)) {
+          const viewer = await appUserId();
+          if (!viewer || !(await assignments.prepare(issueId, eventId, at, viewer))) return false;
+        }
+        await removeLinkNotice(issueId);
+        return true;
       },
       async startAllowed(issueId, { eventId, occurredAtMs, finalAttempt }) {
         const sessionId = /^session:(.+):created$/.exec(eventId)?.[1];
