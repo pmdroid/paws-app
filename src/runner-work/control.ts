@@ -1084,9 +1084,9 @@ export function createRunnerWork(options: {
         if (runtimes) yield* recordRunnerRuntimesSteps(q, runnerId, runtimes, at);
         const known = ({ agent }: { agent: string }) => agentFacts(q, agent) !== undefined;
         if (accounts) accounts = { ...accounts, bindings: accounts.bindings.filter(known) };
-        const agentsInstalled =
-          agents !== undefined &&
-          (yield* recordRunnerAgentsSteps(q, runnerId, agents.filter(known), at));
+        const agentsInstalled = agents
+          ? yield* recordRunnerAgentsSteps(q, runnerId, agents.filter(known), at)
+          : false;
         if (
           repositories !== undefined &&
           (yield* q.transaction((savepoint) =>
