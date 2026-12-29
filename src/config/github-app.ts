@@ -45,7 +45,7 @@ function usableKey(pem: string | null): string | null {
 }
 
 const value = z.string().trim().min(1).max(4096).regex(/^\S+$/);
-const appSchema = z.strictObject({
+export const appSchema = z.strictObject({
   appId: z
     .string()
     .trim()
