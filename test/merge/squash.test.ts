@@ -4,6 +4,7 @@ import path from "node:path";
 import { GitCommandError } from "../../src/git";
 import { GitHubHttpError } from "../../packages/plugin-github/src/host-fault";
 import {
+  capCommitMessage,
   fakeMergeReadiness,
   rebaseOntoMain,
   type GitHubClient,
@@ -430,6 +431,18 @@ describe("merge lane: read facts, rebase, squash with the expected head", () => 
     } finally {
       await repo.cleanup();
     }
+  });
+
+  test("a cut message keeps its last block of trailers", () => {
+    const trailers =
+      "Co-authored-by: Ada <ada@acme.dev>\nPaws-Session: https://paws.example.com/dashboard/issues/01KD";
+    const cut = capCommitMessage(`Fixes ENG-8\n\n${"é".repeat(40_000)}\n\n${trailers}\n`);
+    expect(Buffer.byteLength(cut)).toBeLessThanOrEqual(32 * 1024);
+    expect(cut).toStartWith("Fixes ENG-8\n\n");
+    expect(cut).toEndWith(`\n… message truncated by Paws\n\n${trailers}\n`);
+    expect(cut.match(/Paws-Session:/g)).toHaveLength(1);
+    const short = `Done\n\n${trailers}\n`;
+    expect(capCommitMessage(short)).toBe(short);
   });
 
   test("work with no issue squashes with no closing line", async () => {
