@@ -1,3 +1,5 @@
+import { ContractResponseError, send, type RouteContract } from "../../../http-contract";
+import { dashboardContracts as routes } from "../../http-contracts";
 import { assetPath } from "../../../assets";
 import { journalCaught } from "../journal";
 import { createHash } from "node:crypto";
@@ -337,9 +339,10 @@ async function issuesResponse(
   const provider = liveProvider(options);
   const source = options.provider ?? options.store ?? EMPTY_SOURCE;
   const rest = new URL(request.url).pathname.slice(ISSUES_API_PATH.length + 1);
+  const contract = rest === "" ? routes.issues : undefined;
   try {
     if (rest === "") {
-      if (provider.issues === undefined) return json({ error: "Not found" }, 404);
+      if (provider.issues === undefined) return json({ error: "Not found" }, 404, contract);
       const read = provider.issues.bind(provider);
       const built = await cache.get<IssueListResponse>(
         source,
@@ -349,8 +352,8 @@ async function issuesResponse(
           return parsed.ok ? { value: parsed.response } : { error: parsed.error };
         },
       );
-      if ("error" in built) return json({ error: built.error }, 500);
-      return conditional(sizes, request, built.value);
+      if ("error" in built) return json({ error: built.error }, 500, contract);
+      return conditional(sizes, request, built.value, contract);
     }
     const segments = rest.split("/");
     if (segments.length > 1) return issueCheckLogResponse(request, provider, segments, sizes);
@@ -371,8 +374,9 @@ async function issuesResponse(
     if (built.value === null) return json({ error: "Not found" }, 404);
     return conditional(sizes, request, built.value);
   } catch (caughtError6) {
+    if (caughtError6 instanceof ContractResponseError) throw caughtError6;
     journalCaught(caughtError6, "handler.issuesResponse", null);
-    return json({ error: "status unavailable" }, 500);
+    return json({ error: "status unavailable" }, 500, contract);
   }
 }
 
@@ -386,8 +390,9 @@ async function overviewResponse(
     return new Response(null, { status: 204, headers: { ...CORS } });
   if (request.method !== "GET" && request.method !== "HEAD")
     return json({ error: "Method not allowed" }, 405);
+  const contract = routes.overview;
   const provider = liveProvider(options);
-  if (provider.overview === undefined) return json({ error: "Not found" }, 404);
+  if (provider.overview === undefined) return json({ error: "Not found" }, 404, contract);
   const read = provider.overview.bind(provider);
   try {
     const built = await cache.get<OverviewResponse>(
@@ -398,11 +403,12 @@ async function overviewResponse(
         return parsed.ok ? { value: parsed.response } : { error: parsed.error };
       },
     );
-    if ("error" in built) return json({ error: built.error }, 500);
-    return conditional(sizes, request, built.value);
+    if ("error" in built) return json({ error: built.error }, 500, contract);
+    return conditional(sizes, request, built.value, contract);
   } catch (caught) {
+    if (caught instanceof ContractResponseError) throw caught;
     journalCaught(caught, "handler.overviewResponse", null);
-    return json({ error: "status unavailable" }, 500);
+    return json({ error: "status unavailable" }, 500, contract);
   }
 }
 
@@ -416,8 +422,9 @@ async function mergeQueueResponse(
     return new Response(null, { status: 204, headers: { ...CORS } });
   if (request.method !== "GET" && request.method !== "HEAD")
     return json({ error: "Method not allowed" }, 405);
+  const contract = routes.mergeQueue;
   const provider = liveProvider(options);
-  if (provider.mergeQueue === undefined) return json({ error: "Not found" }, 404);
+  if (provider.mergeQueue === undefined) return json({ error: "Not found" }, 404, contract);
   const read = provider.mergeQueue.bind(provider);
   try {
     const built = await cache.get<MergeQueueResponse>(
@@ -428,11 +435,12 @@ async function mergeQueueResponse(
         return parsed.ok ? { value: parsed.response } : { error: parsed.error };
       },
     );
-    if ("error" in built) return json({ error: built.error }, 500);
-    return conditional(sizes, request, built.value);
+    if ("error" in built) return json({ error: built.error }, 500, contract);
+    return conditional(sizes, request, built.value, contract);
   } catch (caughtError7) {
+    if (caughtError7 instanceof ContractResponseError) throw caughtError7;
     journalCaught(caughtError7, "handler.mergeQueueResponse", null);
-    return json({ error: "status unavailable" }, 500);
+    return json({ error: "status unavailable" }, 500, contract);
   }
 }
 
@@ -752,21 +760,24 @@ function conditional(
   sizes: ResponseSizeJournal,
   request: Request,
   body: { generatedAt: string },
-): Response {
+  contract?: RouteContract,
+): Response | Promise<Response> {
   const etag = statusEtag(body);
   const headers = { ETag: etag, [GENERATED_AT_HEADER]: body.generatedAt };
   if (etagMatches(request.headers.get("If-None-Match"), etag))
     return new Response(null, { status: 304, headers: { ...CORS, ...JSON_HEADERS, ...headers } });
-  return served(sizes, request, body, headers);
+  if (!contract) return served(sizes, request, JSON.stringify(body), headers);
+  const response = json(body, 200, contract);
+  if (!response.ok) return response;
+  return response.text().then((encoded) => served(sizes, request, encoded, headers));
 }
 
 function served(
   sizes: ResponseSizeJournal,
   request: Request,
-  body: unknown,
+  encoded: string,
   headers: Record<string, string> = {},
 ): Response {
-  const encoded = JSON.stringify(body);
   const bytes = Buffer.byteLength(encoded);
   sizes.record(new URL(request.url).pathname, bytes);
   if (bytes < GZIP_MIN_BYTES || !acceptsGzip(request.headers.get("Accept-Encoding")))
@@ -803,8 +814,12 @@ function encodingWeights(header: string | null): Map<string, number> {
   return weights;
 }
 
-function json(body: unknown, status: number): Response {
-  return jsonText(JSON.stringify(body), status);
+function json(body: unknown, status: number, contract?: RouteContract): Response {
+  if (!contract) return jsonText(JSON.stringify(body), status);
+  const response = send(contract, status, body);
+  for (const [name, value] of Object.entries({ ...CORS, ...JSON_HEADERS }))
+    response.headers.set(name, value);
+  return response;
 }
 
 function jsonText(body: string, status: number, headers: Record<string, string> = {}): Response {

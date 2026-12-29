@@ -122,6 +122,8 @@ beforeEach(() => {
       }
       return Response.json(limits);
     }
+    if (path === "/api/settings/restart")
+      return Response.json({ refusal: null, instance: "one", live: ["one"], working: 0 });
     if (path === "/api/settings/issue-vm/provider-order")
       return Response.json(method === "PUT" ? body : ["acme-vm", "harbor", "hetzner"]);
     if (path === "/api/settings/vm-providers") {
@@ -759,7 +761,9 @@ test("an admin turns a provider off and on, and sees why one can't be used", asy
 
 test("an admin chooses the network, its private networks and the preview host", async () => {
   network = {
-    ...{ active: "example", choices: ["direct", "example"] },
+    ...{ active: "example", choices: ["auto", "direct", "example"] },
+    next: { network: "example", reason: "An admin chose Example." },
+    automatic: "example",
     settings: { network: "direct", direct: { private: ["10.8.0.0/24"], preview_host: null } },
     check: { ok: true, detail: "Direct" },
     reach: { vm: "paws-vm-1", ok: true, at: 1 },
@@ -787,6 +791,43 @@ test("an admin chooses the network, its private networks and the preview host", 
   expect(root.querySelector<HTMLInputElement>("#issue-vm-network-preview")!.value).toBe(
     "10.8.0.12",
   );
+});
+
+test("the network that applies after a restart is named with its reason and a restart button", async () => {
+  network = {
+    ...{ active: "direct", choices: ["auto", "direct", "example"], automatic: "example" },
+    next: { network: "example", reason: "Example is installed and has its key." },
+    settings: { network: "auto", direct: { private: [], preview_host: null } },
+    check: { ok: true, detail: "Direct" },
+    ...{ setup: null, reach: null, preview: null },
+  };
+  const root = await mount();
+  const select = root.querySelector<HTMLSelectElement>("#issue-vm-network")!;
+  expect([...select.options].map(({ text }) => text)).toEqual([
+    "Automatic (Example)",
+    "Direct",
+    "Example",
+  ]);
+  expect(select.value).toBe("auto");
+  for (const text of ["Runs nowDirect", "After a restartExample", "Example is installed and has"])
+    expect(row(root, "Network")).toContain(text);
+  await settleReactWork();
+  expect(root.querySelector("#issue-vm-network-restart button")?.textContent).toBe("Restart Paws");
+});
+
+test("a chosen network whose plugin is gone stays chosen and is named", async () => {
+  network = {
+    ...{ active: "direct", choices: ["auto", "direct"], automatic: "direct" },
+    next: { network: "direct", reason: "An admin chose Example, but its plugin isn't installed." },
+    settings: { network: "example", direct: { private: [], preview_host: null } },
+    check: { ok: true, detail: "Direct" },
+    ...{ setup: null, reach: null, preview: null },
+  };
+  const root = await mount();
+  const select = root.querySelector<HTMLSelectElement>("#issue-vm-network")!;
+  expect(select.selectedOptions[0]!.text).toBe("Example (not installed)");
+  expect(row(root, "Network")).toContain("its plugin isn't installed");
+  expect(root.querySelector("#issue-vm-network-restart")).toBeNull();
 });
 
 test("the VM test is off when it isn't set up", async () => {

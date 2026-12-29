@@ -2,6 +2,7 @@ import { configFromSections, issueVmSettings } from "../config";
 import {
   activeIssueVmGrantLimitSteps,
   activeIssueVmProviderHoldsSteps,
+  ISSUE_VM_NETWORK_HOLD_STATUS,
   issueVmsInUseSteps,
   readSettingSectionsSteps,
   type Q,
@@ -23,18 +24,22 @@ export class PluginVmRefusal extends Error {
   }
 }
 
-export function* heldIssueVmProvidersSteps(q: Q, workspaceId: string, at: number) {
-  return (yield* activeIssueVmProviderHoldsSteps(q, workspaceId, at)).map(
-    ({ provider }) => provider,
-  );
+type IssueVmProviderHold = { provider: string; status: number; message: string };
+
+export function issueVmHoldReason({ provider, status, message }: IssueVmProviderHold): string {
+  return status === ISSUE_VM_NETWORK_HOLD_STATUS
+    ? `VMs at ${provider} can't reach this Paws. ${message.replace(/\.$/, "")}`
+    : `${provider} refused to create issue VMs`;
 }
 
 export function* issueVmAdmissionSteps(q: Q, input: IssueVmSpendRequest) {
-  if ((yield* heldIssueVmProvidersSteps(q, input.workspaceId, input.at)).includes(input.provider))
+  const holds = yield* activeIssueVmProviderHoldsSteps(q, input.workspaceId, input.at);
+  const hold = holds.find(({ provider }) => provider === input.provider);
+  if (hold)
     return {
       ok: false,
       reason: "provider_hold",
-      message: `${input.provider} refused to create issue VMs`,
+      message: issueVmHoldReason(hold),
     } satisfies IssueVmAdmission as IssueVmAdmission;
   const sections = yield* readSettingSectionsSteps(q, ["issue_vm"]);
   const settings = issueVmSettings(configFromSections(sections).issueVm);

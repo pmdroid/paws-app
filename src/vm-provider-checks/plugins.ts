@@ -1,3 +1,4 @@
+import { releaseNetworkIssueVmHoldsSteps, type Db } from "../db";
 import { readVmProviderToken } from "../config";
 import { vmKeyOf, type VmProviderPlugin } from "../plugins";
 import { isProvisioningError } from "../provisioning";
@@ -69,11 +70,14 @@ export function vmPluginKeyChecks(
 }
 
 /* Why: "Check now" on a plugin's page runs the check that Paws also runs every 6 hours, and saves its result, so the page and Health always say the same. */
-export function vmPluginPageChecks(checks: VmProviderChecks) {
+export function vmPluginPageChecks(checks: VmProviderChecks, db: Db) {
   return checks.names.map((name) => {
     const id = name.includes(":") ? name : `vm-provider:${name}`;
     const run = async (_workspaceId: string, signal: AbortSignal) => {
       const row = await checks.checkNow(name, signal);
+      // Why: An admin who fixed the network and checked it shouldn't wait until Paws tries again.
+      if (name.startsWith("network:") && (row?.state === "working" || row?.state === "limited"))
+        await db.run(releaseNetworkIssueVmHoldsSteps);
       return row
         ? { state: row.state, facts: row.facts }
         : {

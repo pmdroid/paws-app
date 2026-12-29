@@ -1,3 +1,5 @@
+import { send, readBody, ContractBodyError } from "../http-contract";
+import { workflowContracts as routes } from "./http-contracts";
 import type { WorkContextInput } from "../core";
 import { journalCaught } from "../journal";
 import { loadSettings, writeBriefTemplates, type BriefTemplates } from "../config";
@@ -11,7 +13,7 @@ import {
   renderWorkContext,
 } from "../core";
 import type { QueueSettingsOptions } from "./handler";
-import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
+import { localRequest, sameToken } from "./handler";
 
 export const BRIEF_SETTINGS_PATH = "/api/settings/brief";
 export const BRIEF_PREVIEW_PATH = "/api/settings/brief/preview";
@@ -27,99 +29,110 @@ export async function handleBriefSettingsRequest(
   const url = new URL(request.url);
   const preview = url.pathname === BRIEF_PREVIEW_PATH;
   if (url.pathname !== BRIEF_SETTINGS_PATH && !preview) return null;
+  const op = preview ? routes.preview : request.method === "PUT" ? routes.saveBrief : routes.brief;
   if (!localRequest(request, options.trustedOrigin))
-    return json({ error: "Brief settings are only available on the local Paws origin" }, 403);
+    return send(op, 403, {
+      error: "Brief settings are only available on the local Paws origin",
+    });
   if (request.method === "GET" && !preview) return getBrief(options);
   if (request.method === "PUT" && !preview) return putBrief(request, options);
   if (request.method === "POST" && preview) return previewBrief(request, options);
-  return json({ error: "Method not allowed" }, 405);
+  return send(op, 405, { error: "Method not allowed" });
 }
 
 function getBrief(options: BriefSettingsOptions): Response {
   try {
-    return json(listing(options));
+    return send(routes.brief, 200, listing(options));
   } catch (error) {
     journalCaught(error, "brief.handleBriefSettingsRequest.load", null);
-    return json({ error: "Brief settings could not be read" }, 503);
+    return send(routes.brief, 503, { error: "Brief settings could not be read" });
   }
 }
 
 async function putBrief(request: Request, options: BriefSettingsOptions): Promise<Response> {
+  const op = routes.saveBrief;
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-    return json({ error: "CSRF token missing" }, 403);
-  let body: unknown;
+    return send(op, 403, { error: "CSRF token missing" });
+  let body;
   try {
-    body = await readJson(request);
+    body = await readBody(routes.saveBrief, request, 128 * 1024);
   } catch (error) {
+    if (error instanceof ContractBodyError && error.issues.length)
+      return send(op, 400, {
+        error: error.issues[0]!.path.length
+          ? "The brief template must be text, or null to reset it."
+          : "Expected a JSON object",
+      });
     journalCaught(error, "brief.handleBriefSettingsRequest.readJson", null);
-    return json({ error: "Expected a JSON body of at most 128 KiB" }, 400);
+    return send(op, 400, { error: "Expected a JSON body of at most 128 KiB" });
   }
-  if (!isRecord(body)) return json({ error: "Expected a JSON object" }, 400);
-  if (body.template !== null && typeof body.template !== "string")
-    return json({ error: "The brief template must be text, or null to reset it." }, 400);
-  const template = body.template as string | null;
+  const template = body.template;
   if (typeof template === "string") {
     const problem = briefTemplateProblem(template);
-    if (problem) return json({ error: problem }, 400);
+    if (problem) return send(op, 400, { error: problem });
   }
   let previous: BriefTemplates;
   try {
     previous = stored(options.home);
   } catch (error) {
     journalCaught(error, "brief.handleBriefSettingsRequest.stored", null);
-    return json({ error: "Brief settings could not be read" }, 503);
+    return send(op, 503, { error: "Brief settings could not be read" });
   }
-  if (previous.template === template) return json(listing(options));
+  if (previous.template === template) return send(op, 200, listing(options));
   try {
     await writeBriefTemplates(options.home, { template });
   } catch (error) {
     journalCaught(error, "brief.handleBriefSettingsRequest.write", null);
     const problem = error instanceof Error ? error.message : "";
     if (problem.startsWith("Unknown placeholder") || problem.startsWith("The brief template"))
-      return json({ error: problem }, 400);
-    return json({ error: "Brief settings could not be saved" }, 503);
+      return send(op, 400, { error: problem });
+    return send(op, 503, { error: "Brief settings could not be saved" });
   }
   await options.audit?.(
     "settings.brief",
     template === null ? "Reset the workspace brief template" : "Saved the workspace brief template",
   );
-  return json(listing(options));
+  return send(op, 200, listing(options));
 }
 
 async function previewBrief(request: Request, options: BriefSettingsOptions): Promise<Response> {
+  const op = routes.preview;
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-    return json({ error: "CSRF token missing" }, 403);
-  let body: unknown;
+    return send(op, 403, { error: "CSRF token missing" });
+  let body;
   try {
-    body = await readJson(request);
+    body = await readBody(routes.preview, request, 128 * 1024);
   } catch (error) {
+    if (error instanceof ContractBodyError && error.issues.length)
+      return send(op, 400, {
+        error: error.issues[0]!.path.length
+          ? "The brief template must be text."
+          : "Expected a JSON object",
+      });
     journalCaught(error, "brief.preview.readJson", null);
-    return json({ error: "Expected a JSON body of at most 128 KiB" }, 400);
+    return send(op, 400, { error: "Expected a JSON body of at most 128 KiB" });
   }
-  if (!isRecord(body)) return json({ error: "Expected a JSON object" }, 400);
-  if (typeof body.template !== "string")
-    return json({ error: "The brief template must be text." }, 400);
   const problem = briefTemplateProblem(body.template);
-  if (problem) return json({ error: problem }, 400);
+  if (problem) return send(op, 400, { error: problem });
   if (typeof body.identifier !== "string" || !isIssueKey(body.identifier))
-    return json({ error: "Enter a work item such as PAS-864." }, 400);
+    return send(op, 400, { error: "Enter a work item such as PAS-864." });
   let run: WorkContextInput | null;
   try {
     run = await options.readRunValues(body.identifier);
   } catch (error) {
-    if (request.signal.aborted) return json({ error: "The preview was cancelled." }, 400);
+    if (request.signal.aborted) return send(op, 400, { error: "The preview was cancelled." });
     journalCaught(error, "brief.preview.readRunValues", null);
-    return json({ error: "The work item could not be read." }, 502);
+    return send(op, 502, { error: "The work item could not be read." });
   }
-  if (!run) return json({ error: `No work item is named ${body.identifier}.` }, 404);
+  if (!run) return send(op, 404, { error: `No work item is named ${body.identifier}.` });
   let text: string;
   try {
     text = renderWorkContext(body.template, run);
   } catch (error) {
     const message = error instanceof Error ? error.message : "The brief template is invalid.";
-    return json({ error: message }, 400);
+    return send(op, 400, { error: message });
   }
-  return json({
+  return send(op, 200, {
     identifier: body.identifier,
     text,
     total: text.length,

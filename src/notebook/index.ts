@@ -30,3 +30,4 @@ export {
   type NotebookToolActor,
   type NotebookToolScope,
 } from "./tool";
+export { notebookContracts, HTTP_CONTRACTS } from "./http-contracts";

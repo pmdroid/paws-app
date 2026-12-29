@@ -5,11 +5,12 @@ import {
   getWorkspaceSteps,
   listWorkspaceInvites,
   revokeWorkspaceInvite,
-  type WorkspaceRole,
   type WorkspaceSession,
   type Db,
 } from "../db";
-import { readWorkspaceJson } from "./administration";
+import { JsonBodyError } from "../webhook-body";
+import { ContractBodyError, readBody, send } from "../http-contract";
+import { workspaceContracts as routes } from "./http-contracts";
 import { isWorkspaceAdmin } from "./eligibility";
 import { GITHUB_LOGIN } from "./github-identity";
 import { validWorkspaceCsrf, workspaceId, type WorkspacePrincipal } from "./session";
@@ -27,6 +28,12 @@ export async function handleWorkspaceInvites(
   },
 ): Promise<Response | null> {
   if (new URL(request.url).pathname !== PATH) return null;
+  const contract =
+    request.method === "POST"
+      ? routes.invite
+      : request.method === "PUT"
+        ? routes.revoke
+        : routes.invites;
   const { store, principal } = options;
   if (!isWorkspaceAdmin(principal.role)) {
     const audit = {
@@ -37,75 +44,65 @@ export async function handleWorkspaceInvites(
       now: options.now,
     };
     await store.run((q) => auditWorkspaceAccessSteps(q, audit));
-    return reply({ error: "Workspace administration is required." }, 403);
+    return send(contract, 403, { error: "Workspace administration is required." });
   }
   const workspace = await store.run((q) => getWorkspaceSteps(q, principal.workspaceId));
-  if (workspace === null) return reply({ error: "Workspace no longer exists." }, 404);
+  if (workspace === null) return send(contract, 404, { error: "Workspace no longer exists." });
   if (workspace.organizationId !== null)
-    return reply({ error: "This workspace does not accept GitHub invites." }, 409);
+    return send(contract, 409, { error: "This workspace does not accept GitHub invites." });
   if (request.method === "GET")
-    return reply({ invites: await listWorkspaceInvites(store, principal.workspaceId) });
+    return send(routes.invites, 200, {
+      invites: await listWorkspaceInvites(store, principal.workspaceId),
+    });
   if (request.method !== "POST" && request.method !== "PUT")
-    return reply({ error: "Method not allowed" }, 405);
+    return Response.json(
+      { error: "Method not allowed" },
+      { status: 405, headers: { "cache-control": "no-store" } },
+    );
   if (
     request.headers.get("origin") !== options.origin ||
     !validWorkspaceCsrf(request, options.session)
   )
-    return reply({ error: "CSRF token required." }, 403);
-  let body: unknown;
-  try {
-    body = await readWorkspaceJson(request);
-  } catch (error) {
-    journalCaught(error, "invites.handleWorkspaceInvites.readWorkspaceJson", null);
-    return reply({ error: "Expected a JSON body of at most 16 KiB." }, 400);
-  }
+    return send(contract, 403, { error: "CSRF token required." });
   try {
     if (request.method === "POST") {
-      if (
-        !record(body) ||
-        Object.keys(body).some((key) => key !== "login" && key !== "role") ||
-        typeof body["login"] !== "string" ||
-        !GITHUB_LOGIN.test(body["login"].trim().replace(/^@/, "")) ||
-        (body["role"] !== undefined && body["role"] !== "admin" && body["role"] !== "member")
-      )
+      const body = await readBody(routes.invite, request, 16 * 1024);
+      const githubLogin = body.login.trim().replace(/^@/, "");
+      if (!GITHUB_LOGIN.test(githubLogin))
         throw new Error("Enter a GitHub user name and choose admin or member.");
       await createWorkspaceInvite(store, {
         id: workspaceId(options.now),
         workspaceId: principal.workspaceId,
         actorId: principal.userId,
-        githubLogin: body["login"].trim().replace(/^@/, ""),
-        role: (body["role"] ?? "member") as WorkspaceRole,
+        githubLogin,
+        role: body.role ?? "member",
         now: options.now,
       });
     } else {
-      if (
-        !record(body) ||
-        Object.keys(body).length !== 2 ||
-        typeof body["inviteId"] !== "string" ||
-        body["revoked"] !== true
-      )
-        throw new Error("Choose an invite and set revoked to true.");
+      const { inviteId } = await readBody(routes.revoke, request, 16 * 1024);
       await revokeWorkspaceInvite(store, {
         workspaceId: principal.workspaceId,
         actorId: principal.userId,
-        inviteId: body["inviteId"],
+        inviteId,
         now: options.now,
       });
     }
-    return reply({ ok: true });
   } catch (error) {
+    if (error instanceof ContractBodyError && error.issues.length)
+      return send(contract, 400, {
+        error:
+          request.method === "POST"
+            ? "Enter a GitHub user name and choose admin or member."
+            : "Choose an invite and set revoked to true.",
+      });
     journalCaught(error, "invites.handleWorkspaceInvites", null);
-    return reply(
-      { error: error instanceof Error ? error.message : "The invite could not be changed." },
-      400,
-    );
+    const message =
+      error instanceof ContractBodyError || error instanceof JsonBodyError
+        ? "Expected a JSON body of at most 16 KiB."
+        : error instanceof Error
+          ? error.message
+          : "The invite could not be changed.";
+    return send(contract, 400, { error: message });
   }
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function reply(body: unknown, status = 200): Response {
-  return Response.json(body, { status, headers: { "cache-control": "no-store" } });
+  return send(contract, 200, { ok: true });
 }

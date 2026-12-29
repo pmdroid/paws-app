@@ -1,3 +1,5 @@
+import { send } from "../http-contract";
+import { vmHostsListContract } from "./http-contracts";
 import {
   listWorkspaceMembersSteps,
   liveHostIssueVmsSteps,
@@ -63,10 +65,10 @@ export async function handleVmHostsListRequest(
 ): Promise<Response | null> {
   if (new URL(request.url).pathname !== VM_HOSTS_PATH) return null;
   if (request.method !== "GET")
-    return Response.json({ error: "Method not allowed" }, { status: 405 });
+    return send(vmHostsListContract, 405, { error: "Method not allowed" });
   const now = (options.now ?? Date.now)();
   const listing = await options.db.run((q) => listSteps(q, options.principal, now));
   if (listing === null)
-    return Response.json({ error: "Only workspace members can see VM hosts." }, { status: 403 });
-  return Response.json(listing);
+    return send(vmHostsListContract, 403, { error: "Only workspace members can see VM hosts." });
+  return send(vmHostsListContract, 200, listing);
 }

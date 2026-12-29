@@ -1,3 +1,6 @@
+import type { z } from "zod";
+import { ContractBodyError, readBody, send } from "../http-contract";
+import { workContracts as routes } from "./http-contracts";
 import { PROPOSED_PRIORITIES, ulid, type ProposedPriority, repositoryIdOf } from "../core";
 import {
   auditWorkspaceAccessSteps,
@@ -134,21 +137,28 @@ export async function handleWorkRequest(
   if (isWorkSchedulesPath(path)) return handleSchedulesRequest(request, options);
   if (path !== WORK_API_PATH) return null;
   const { store, principal } = options;
-  if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
+  const contract = request.method === "GET" ? routes.form : routes.start;
+  if (principal === undefined) return send(contract, 401, { error: "Sign in to Paws." });
   if (request.method === "GET")
-    return jsonResponse(
+    return send(
+      contract,
+      200,
       await store.run((q) => workFormOptionsSteps(q, principal, options.machineReady)),
     );
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
-  if (!csrfAllowed(request, options)) return deniedWrite();
+  if (!csrfAllowed(request, options))
+    return send(contract, 403, { error: "A valid CSRF token is required." });
   const allowed = await store.run((q) => startAllowedSteps(q, principal));
-  if (allowed !== null) return deniedWrite(allowed);
+  if (allowed !== null) return send(contract, 403, { error: allowed });
   const multipart = /^multipart\/form-data\b/i.test(request.headers.get("content-type") ?? "");
   if (multipart) return startWithFiles(request, options, principal);
-  const body = await readBoundedJson(request, MAX_BODY).catch(() => null);
-  const input = workInput(body);
-  if (typeof input === "string") return jsonResponse({ error: input }, 400);
+  const input = await readBody(routes.start, request, MAX_BODY).then(workInput, (error) =>
+    error instanceof ContractBodyError && error.issues[0]
+      ? error.issues[0].message
+      : "Send the New work form as JSON.",
+  );
+  if (typeof input === "string") return send(contract, 400, { error: input });
   const result = await saveAndStartWork(store, {
     actor: { workspaceId: principal.workspaceId, userId: principal.userId },
     ...input,
@@ -242,17 +252,18 @@ async function handleProposalsRequest(
   options: WorkRequestOptions,
 ): Promise<Response | null> {
   const { store, principal } = options;
-  if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
   const method = request.method;
+  const contract = method === "GET" ? routes.proposals : routes.propose;
+  if (principal === undefined) return send(contract, 401, { error: "Sign in to Paws." });
   if (method !== "GET" && method !== "POST")
     return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
-  if (method === "POST" && !csrfAllowed(request, options)) return deniedWrite();
+  if (method === "POST" && !csrfAllowed(request, options))
+    return send(contract, 403, { error: "A valid CSRF token is required." });
   const allowed = await store.run((q) => startAllowedSteps(q, principal));
-  if (allowed !== null)
-    return method === "POST" ? deniedWrite(allowed) : jsonResponse({ error: allowed }, 403);
+  if (allowed !== null) return send(contract, 403, { error: allowed });
   const sessionIds = options.sessionIds ?? [];
   if (method === "GET")
-    return jsonResponse({
+    return send(contract, 200, {
       proposals: await store.run(function* (q) {
         const rows = yield* proposedWorkSteps(q, principal.workspaceId);
         const names = new Map(
@@ -268,21 +279,21 @@ async function handleProposalsRequest(
         return visible;
       }),
     });
-  const body = await readBoundedJson(request, MAX_BODY).catch(() => null);
-  if (typeof body !== "object" || body === null || Array.isArray(body))
-    return jsonResponse({ error: "Send the proposal as JSON." }, 400);
-  const record = body as Record<string, unknown>;
-  const action = record["action"];
-  if (action !== undefined && action !== "revise" && action !== "start" && action !== "dismiss")
-    return jsonResponse({ error: "Choose revise, start or dismiss." }, 400);
-  const itemId = record["itemId"];
+  const record = await readBody(routes.propose, request, MAX_BODY).catch((error) =>
+    error instanceof ContractBodyError && error.issues[0]?.path.length
+      ? error.issues[0].message
+      : "Send the proposal as JSON.",
+  );
+  if (typeof record === "string") return send(contract, 400, { error: record });
+  const action = record.action;
+  const itemId = record.itemId;
   const actor = { workspaceId: principal.workspaceId, userId: principal.userId };
   const now = options.now?.();
   const nowField = now !== undefined ? { now } : {};
   if (itemId === undefined) {
-    if (action !== undefined) return jsonResponse({ error: "Send the proposal to change." }, 400);
-    const input = workInput(record);
-    if (typeof input === "string") return jsonResponse({ error: input }, 400);
+    if (action !== undefined) return send(contract, 400, { error: "Send the proposal to change." });
+    const input = parseWorkInput(record);
+    if (typeof input === "string") return send(contract, 400, { error: input });
     const saved = await saveWork(store, {
       actor,
       ...input,
@@ -291,31 +302,30 @@ async function handleProposalsRequest(
       ...nowField,
     });
     if (!saved.ok)
-      return jsonResponse({ error: saved.refusal.message }, refusalStatus(saved.refusal));
+      return send(contract, refusalStatus(saved.refusal), { error: saved.refusal.message });
     if (
       !saved.created &&
       !(await store.run((q) => proposalVisibleSteps(q, saved.item.id, sessionIds)))
     )
-      return jsonResponse({ error: "Paws has no such work in this workspace." }, 404);
-    return jsonResponse(
-      await proposalView(store, saved.item, saved.start),
+      return send(contract, 404, { error: "Paws has no such work in this workspace." });
+    return send(
+      contract,
       saved.created ? 201 : 200,
+      await proposalView(store, saved.item, saved.start),
     );
   }
   const version = record["version"];
-  if (typeof itemId !== "string" || itemId.length === 0)
-    return jsonResponse({ error: "Send the proposal to change." }, 400);
   if (typeof version !== "number" || !Number.isInteger(version) || version < 0)
-    return jsonResponse({ error: "Send the version you saw." }, 400);
-  if (action !== "revise" && action !== "start" && action !== "dismiss")
-    return jsonResponse({ error: "Choose revise, start or dismiss." }, 400);
+    return send(contract, 400, { error: "Send the version you saw." });
+  if (action === undefined)
+    return send(contract, 400, { error: "Choose revise, start or dismiss." });
   if (!(await store.run((q) => proposalVisibleSteps(q, itemId, sessionIds))))
-    return jsonResponse({ error: "Paws has no such work in this workspace." }, 404);
+    return send(contract, 404, { error: "Paws has no such work in this workspace." });
   const refused = (result: Extract<StartWorkResult, { ok: false }>) =>
-    jsonResponse({ error: result.refusal.message }, refusalStatus(result.refusal));
+    send(contract, refusalStatus(result.refusal), { error: result.refusal.message });
   if (action === "revise") {
     const fields = proposalFields(record["fields"] !== undefined ? record["fields"] : record);
-    if (typeof fields === "string") return jsonResponse({ error: fields }, 400);
+    if (typeof fields === "string") return send(contract, 400, { error: fields });
     const revised = await reviseWork(store, {
       actor,
       itemId,
@@ -324,7 +334,7 @@ async function handleProposalsRequest(
       ...nowField,
     });
     return revised.ok
-      ? jsonResponse(await proposalView(store, revised.item, revised.start))
+      ? send(contract, 200, await proposalView(store, revised.item, revised.start))
       : refused(revised);
   }
   if (action === "start") {
@@ -336,9 +346,10 @@ async function handleProposalsRequest(
       ...nowField,
     });
     return started.ok
-      ? jsonResponse(
-          await proposalView(store, started.item, started.start),
+      ? send(
+          contract,
           started.started ? 201 : 200,
+          await proposalView(store, started.item, started.start),
         )
       : refused(started);
   }
@@ -351,7 +362,7 @@ async function handleProposalsRequest(
   });
   if (!dismissed.ok) return refused(dismissed);
   if (options.files?.remove) await options.files.remove(itemId);
-  return jsonResponse(await proposalView(store, dismissed.item, dismissed.start));
+  return send(contract, 200, await proposalView(store, dismissed.item, dismissed.start));
 }
 
 function templateView(row: WorkTemplateRecord, connected: ReadonlySet<string>) {
@@ -548,13 +559,9 @@ async function startWithFiles(
 }
 
 function tooManyUploads(error: string, retryAfterSeconds: number): Response {
-  return Response.json(
-    { error },
-    {
-      status: 429,
-      headers: { "cache-control": "no-store", "retry-after": String(retryAfterSeconds) },
-    },
-  );
+  const response = send(routes.start, 429, { error });
+  response.headers.set("retry-after", String(retryAfterSeconds));
+  return response;
 }
 
 async function startFromForm(
@@ -564,23 +571,20 @@ async function startFromForm(
 ): Promise<Response> {
   const body = await readForm(request, MAX_FORM, 60_000);
   if (body instanceof Response)
-    return jsonResponse(
-      {
-        error:
-          body.status === 413
-            ? "The files are too large to send at once."
-            : "Send the New work form again.",
-      },
-      body.status,
-    );
+    return send(routes.start, body.status, {
+      error:
+        body.status === 413
+          ? "The files are too large to send at once."
+          : "Send the New work form again.",
+    });
   let form: Form;
   try {
-    form = await new Response(body, {
+    form = await new Response(body as Buffer<ArrayBuffer>, {
       headers: { "content-type": request.headers.get("content-type") ?? "" },
     }).formData();
   } catch (error) {
     journalCaught(error, "work-start.http.startWithFiles", null);
-    return jsonResponse({ error: "Send the New work form again." }, 400);
+    return send(routes.start, 400, { error: "Send the New work form again." });
   }
   const work = form.get("work");
   let fields: unknown = null;
@@ -589,14 +593,14 @@ async function startFromForm(
   } catch (error) {
     journalCaught(error, "work-start.http.startWithFiles.json", null);
   }
-  const input = workInput(fields);
-  if (typeof input === "string") return jsonResponse({ error: input }, 400);
+  const input = parseWorkInput(fields);
+  if (typeof input === "string") return send(routes.start, 400, { error: input });
   if (!options.files && form.getAll("file").length > 0)
-    return jsonResponse({ error: "This Paws has no place to keep files." }, 503);
+    return send(routes.start, 503, { error: "This Paws has no place to keep files." });
   const files = options.files ? await options.files.check(form, principal) : null;
   if (files && !files.ok)
     return files.retryAfterSeconds === undefined
-      ? jsonResponse({ error: files.error }, 400)
+      ? send(routes.start, 400, { error: files.error })
       : tooManyUploads(files.error, files.retryAfterSeconds);
   const actor = { workspaceId: principal.workspaceId, userId: principal.userId };
   const now = options.now?.();
@@ -608,10 +612,10 @@ async function startFromForm(
     ...(now !== undefined ? { now } : {}),
   });
   if (!saved.ok)
-    return jsonResponse({ error: saved.refusal.message }, refusalStatus(saved.refusal));
+    return send(routes.start, refusalStatus(saved.refusal), { error: saved.refusal.message });
   if (files && saved.start.startedAt === null) {
     const kept = await files.keep(saved.item.id, principal.userId, now);
-    if (kept !== null) return jsonResponse({ error: kept }, 400);
+    if (kept !== null) return send(routes.start, 400, { error: kept });
   }
   const result = await startWork(options.store, {
     actor,
@@ -624,13 +628,13 @@ async function startFromForm(
 
 function startedResponse(result: Awaited<ReturnType<typeof startWork>>): Response {
   if (!result.ok)
-    return jsonResponse({ error: result.refusal.message }, refusalStatus(result.refusal));
+    return send(routes.start, refusalStatus(result.refusal), { error: result.refusal.message });
   const started: StartedWork = {
     itemId: result.item.id,
     key: result.item.key,
     created: result.started,
   };
-  return jsonResponse(started, result.started ? 201 : 200);
+  return send(routes.start, result.started ? 201 : 200, started);
 }
 
 /* Why: Observers may follow work but not start it. The stored role allows `observer` while the typed role names only admin and member, so the check reads the stored text. */
@@ -684,26 +688,19 @@ type WorkInput = {
   proposedPriority: ProposedPriority | null;
 };
 
-function workInput(body: unknown): WorkInput | string {
-  if (typeof body !== "object" || body === null || Array.isArray(body))
-    return "Send the New work form as JSON.";
-  const field = (name: string): unknown => (body as Record<string, unknown>)[name];
-  const text = (name: string): string | null | undefined => {
-    const value = field(name);
-    if (value === undefined || value === null) return null;
-    return typeof value === "string" ? value : undefined;
-  };
-  const clientToken = text("clientToken");
-  const title = text("title");
-  const brief = text("brief");
-  const acceptanceCriteria = text("acceptanceCriteria");
-  const repository = text("repository");
-  const proposedPriority = text("proposedPriority");
-  if (!clientToken) return "Reload the dashboard and try again.";
-  if (title === undefined || brief === undefined || acceptanceCriteria === undefined)
-    return "Title, brief and acceptance criteria must be text.";
-  if (repository === undefined || proposedPriority === undefined)
-    return "Choose a repository and a priority.";
+function parseWorkInput(body: unknown): WorkInput | string {
+  const result = routes.start.request.safeParse(body);
+  return result.success ? workInput(result.data) : result.error.issues[0]!.message;
+}
+
+function workInput({
+  clientToken,
+  title,
+  brief,
+  acceptanceCriteria,
+  repository,
+  proposedPriority = null,
+}: z.infer<typeof routes.start.request>): WorkInput | string {
   if ((brief ?? "").length > MAX_TEXT)
     return `Keep the brief under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
   if ((acceptanceCriteria ?? "").length > MAX_TEXT)
@@ -752,7 +749,7 @@ export function createWorkRelationsRoute(options: { db: Db; now?: () => number }
   const now = options.now ?? Date.now;
   return async (request: Request, access: WorkRelationsAccess | undefined) => {
     if (new URL(request.url).pathname !== WORK_RELATIONS_API_PATH) return null;
-    if (!access) return jsonResponse({ error: "Sign in to Paws." }, 401);
+    if (!access) return send(routes.relations, 401, { error: "Sign in to Paws." });
     if (request.method !== "PUT")
       return new Response(null, { status: 405, headers: { allow: "PUT" } });
     const { principal } = access;
@@ -769,24 +766,15 @@ export function createWorkRelationsRoute(options: { db: Db; now?: () => number }
           now: now(),
         }),
       );
-      return jsonResponse({ error: "A valid CSRF token is required." }, 403);
+      return send(routes.relations, 403, { error: "A valid CSRF token is required." });
     }
-    const ok = (v: unknown): v is string =>
-      typeof v === "string" && v.length > 0 && v.length <= 200;
-    const raw = await readBoundedJson(request, 16 * 1024).catch(() => null);
-    if (!raw || typeof raw !== "object" || Array.isArray(raw))
-      return jsonResponse({ error: "Send the relationships as JSON." }, 400);
-    const { key, version, dependsOn, parentKey } = raw as Record<string, unknown>;
-    if (
-      !ok(key) ||
-      typeof version !== "number" ||
-      !Number.isInteger(version) ||
-      version < 0 ||
-      !Array.isArray(dependsOn) ||
-      !dependsOn.every(ok) ||
-      (parentKey !== null && !ok(parentKey))
-    )
-      return jsonResponse({ error: "Send key, version, blockers and parentKey." }, 400);
+    const raw = await readBody(routes.relations, request, 16 * 1024).catch((error) =>
+      error instanceof ContractBodyError && error.issues[0]?.path.length
+        ? "Send key, version, blockers and parentKey."
+        : "Send the relationships as JSON.",
+    );
+    if (typeof raw === "string") return send(routes.relations, 400, { error: raw });
+    const { key, version, dependsOn, parentKey } = raw;
     const result = await options.db.transaction((q) =>
       setWorkRelationsSteps(q, {
         workspaceId: principal.workspaceId,
@@ -801,8 +789,8 @@ export function createWorkRelationsRoute(options: { db: Db; now?: () => number }
     );
     if (!result.ok) {
       const [status, error] = RELATION_REFUSALS[result.reason];
-      return jsonResponse({ error, reason: result.reason }, status);
+      return send(routes.relations, status, { error, reason: result.reason });
     }
-    return jsonResponse({ ...result });
+    return send(routes.relations, 200, result);
   };
 }

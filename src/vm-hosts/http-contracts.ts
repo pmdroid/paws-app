@@ -51,4 +51,22 @@ export function settingsError(issues: z.core.$ZodIssue[]) {
     : "Send the VM host settings as a JSON object.";
 }
 
-export const HTTP_CONTRACTS: readonly RouteContract[] = Object.values(vmHostContracts);
+const workspaceHost = z.object({
+  id: z.string(),
+  name: z.string(),
+  status: z.string(),
+  online: z.boolean(),
+  slots: z.object({ used: z.number(), total: z.number() }),
+  vm: z.object({ vcpus: z.number(), memoryGb: z.number(), diskGb: z.number() }),
+  addedBy: z.string().nullable(),
+});
+export const vmHostsListContract = route({
+  method: "GET",
+  path: "/api/vm-hosts",
+  summary: "List workspace VM hosts",
+  responses: { 200: z.object({ hosts: workspaceHost.array() }), 403: errorBody, 405: errorBody },
+});
+export const HTTP_CONTRACTS: readonly RouteContract[] = [
+  ...Object.values(vmHostContracts),
+  vmHostsListContract,
+];
