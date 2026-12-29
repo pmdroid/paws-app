@@ -62,12 +62,26 @@ describe("permission guard", () => {
       decidePermission({ kind: "execute", rawInput: { command } }, context).allow;
     expect(allows(`git commit -m "Fix it\n\n${line}"`)).toBe(true);
     expect(allows(`git commit -F - <<'EOF'\nFix it\n\n${line}\nEOF`)).toBe(true);
+    expect(allows(`git add . && git commit -am 'Fix it\n\n${line}' && git status`)).toBe(true);
+    const nested = `git commit -m "$(cat <<'EOF'\nFix \`it\`\n\n${line}\nEOF\n)"`;
+    expect(allows(nested)).toBe(true);
+    const run = (command: string, args: string[]) =>
+      decidePermission({ kind: "execute", command, args }, guard).allow;
+    expect(run("git", ["commit", "-m", `Fix it\n\n${line}`])).toBe(true);
+    expect(run("python3", ["fetch.py", line])).toBe(false);
+    expect(run("git", ["fetch", line])).toBe(false);
     expect(allows(`git commit -m "Fix it\n\n${line}"`, ctx)).toBe(false);
     for (const command of [
       `git commit -m "${line}/more"`,
       `git commit -m "${line}" && git fetch https://example.com/x.git`,
       `python3 -c "get('https://paws.example.com/dashboard/issues/01KD')"`,
       `curl "${line}"`,
+      `python3 fetch.py "${line}"`,
+      `git commit -m "Fix it" && python3 fetch.py "${line}"`,
+      `python3 - <<'X'\ngit commit -m "${line}"\nX`,
+      `git commit -m "$(python3 fetch.py '${line}')"`,
+      `git fetch ${line} && git commit -m "Fix it"`,
+      `git commit -F - <<'EOF'\nFix it\nEOF\npython3 fetch.py '${line}'\nEOF`,
     ])
       expect(allows(command)).toBe(false);
   });

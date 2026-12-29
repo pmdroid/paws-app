@@ -95,7 +95,7 @@ export function decidePermission(subject: PermissionSubject, ctx: GuardContext):
   const denied = command ? deniedCommandReason(command) : undefined;
   if (denied) return { allow: false, reason: denied };
 
-  if (command && namesAddress(command, ctx) && !isPackageManager(command)) {
+  if (command && namesAddress(subject, ctx) && !isPackageManager(command)) {
     return { allow: false, reason: "network access is denied" };
   }
   if (subject.kind === "fetch" && !isPackageManager(command)) {
@@ -139,13 +139,41 @@ export function decidePermission(subject: PermissionSubject, ctx: GuardContext):
   return { allow: true, reason: "inside the worktree" };
 }
 
-/* Security: Only a whole trailer line that Paws told the agent to write is left out. Any longer address, and every other one, still counts. */
-function namesAddress(command: string, ctx: GuardContext): boolean {
-  const rest = (ctx.commitTrailers ?? []).reduce(
-    (text, line) => text.replace(new RegExp(`${RegExp.escape(line)}(?![^\\s"'\\\\])`, "g"), ""),
-    command,
+const WORD = String.raw`[^\s"'\\$\x60;|&<>()#]+`;
+const HEREDOC = (name: string) =>
+  String.raw`<<'(?<${name}>\w+)'\n(?:(?!\k<${name}>(?:\n|$))[^\n]*\n)*\k<${name}>(?=\n|$)`;
+const COMMIT_ARGUMENT = String.raw`(?:${WORD}|"[^"\\$\x60]*"|'[^']*'|"\$\(cat ${HEREDOC("inner")}\n[ \t]*\)"|${HEREDOC("input")})`;
+const COMMIT_COMMAND = new RegExp(
+  String.raw`^(?<before>\s*(?:(?:cd|git)(?:[ \t]+${WORD})+[ \t]*&&\s*)*)git(?:[ \t]+-C[ \t]+${WORD})?[ \t]+commit(?:[ \t]+${COMMIT_ARGUMENT})*`,
+);
+
+/* Security: The trailers that Paws told the agent to write are left out only where they are literal text of a `git commit`. Every other address, also the same one in another command, still counts. */
+function namesAddress(subject: PermissionSubject, ctx: GuardContext): boolean {
+  const { command, args } = subject;
+  const own = [command ?? "", ...(args ?? [])];
+  const first = own[1] === "-C" ? 3 : 1;
+  const commits = command === "git" && own[first] === "commit";
+  return [
+    ...(commits ? own.map((arg) => withoutTrailers(arg, ctx)) : own),
+    ...shellTexts(subject).map((text) => withoutCommitTrailers(text, ctx)),
+  ].some((text) => text.includes("://"));
+}
+
+function withoutCommitTrailers(text: string, ctx: GuardContext): string {
+  // Why: An agent may show the command as its title in backticks.
+  const shell = /^`[\s\S]*`$/.test(text) ? text.slice(1, -1) : text;
+  const match = COMMIT_COMMAND.exec(shell);
+  if (!match) return text;
+  const start = match.groups!.before!.length;
+  const end = match[0].length;
+  return `${shell.slice(0, start)}${withoutTrailers(shell.slice(start, end), ctx)}${shell.slice(end)}`;
+}
+
+function withoutTrailers(text: string, ctx: GuardContext): string {
+  return (ctx.commitTrailers ?? []).reduce(
+    (rest, line) => rest.replace(new RegExp(`${RegExp.escape(line)}(?![^\\s"'])`, "g"), ""),
+    text,
   );
-  return rest.includes("://");
 }
 
 export function isLocalSkillPath(input: string, ctx: GuardContext): boolean {
@@ -272,15 +300,19 @@ function sensitiveReason(candidate: string, home: string): string | undefined {
 }
 
 function commandText(subject: PermissionSubject): string {
+  const program = subject.command ? [subject.command, ...(subject.args ?? [])].join(" ") : "";
+  return [program, ...shellTexts(subject)].filter(Boolean).join("\n");
+}
+
+function shellTexts(subject: PermissionSubject): string[] {
   const parts: string[] = [];
-  if (subject.command) parts.push([subject.command, ...(subject.args ?? [])].join(" "));
   const rawCommands: string[] = [];
   walkRaw(subject.rawInput, rawCommands, []);
   parts.push(...rawCommands);
   if (subject.title && (subject.kind === "execute" || looksLikeCommand(subject.title))) {
     parts.push(subject.title);
   }
-  return parts.filter(Boolean).join("\n");
+  return parts;
 }
 
 function collectPaths(subject: PermissionSubject, command: string): string[] {
