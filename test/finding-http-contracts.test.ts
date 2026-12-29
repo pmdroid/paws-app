@@ -89,7 +89,7 @@ for (const [contract, status, body] of [
 
 test("finding validation reports the first invalid field in the original order", () => {
   const schema = routes.changeFinding.request;
-  const dismiss = { id: 1, action: "dismiss" };
+  const dismiss = { id: 1, action: "dismiss" } as const;
   for (const [input, message] of [
     [null, "Send a finding and an action."],
     [{}, "Send the finding's id."],
