@@ -1,5 +1,5 @@
 import type { ItemActivityFacts, ItemHold } from "../../../db";
-import type { DoingPhase, StatusDoing } from "../contract";
+import type { DoingPhase, StatusCurrentPhase, StatusDoing } from "../contract";
 
 export const STALL_MS = 30 * 60_000;
 
@@ -19,6 +19,7 @@ export type DoingInput = {
   hold: ItemHold | undefined;
   question: string | null;
   phase: DoingPhase | null;
+  currentPhase?: Pick<StatusCurrentPhase, "code" | "since"> | undefined;
   lastChange: number;
   now: number;
 };
@@ -33,7 +34,15 @@ export function doingOf(input: DoingInput): StatusDoing | undefined {
   return stalled ? { ...doing, stalled: true } : doing;
 }
 
-function baseDoing({ state, facts, hold, question, phase, lastChange }: DoingInput): StatusDoing {
+function baseDoing({
+  state,
+  facts,
+  hold,
+  question,
+  phase,
+  currentPhase,
+  lastChange,
+}: DoingInput): StatusDoing {
   const changed = new Date(lastChange).toISOString();
   if (state === "awaiting_input")
     return { kind: "person", runners: [], since: changed, ...(question ? { question } : {}) };
@@ -53,6 +62,9 @@ function baseDoing({ state, facts, hold, question, phase, lastChange }: DoingInp
       since: null,
       ...(state === "running" && phase !== null ? { phase } : {}),
     };
+  // Why: An item whose issue VM is being set up is assigned to that VM; it isn't waiting for a slot.
+  if ((facts.slotWait || hold?.reason === "slot") && currentPhase?.code.startsWith("issue_vm_"))
+    return { kind: "vm", runners: [], since: currentPhase.since };
   if (facts.slotWait)
     return {
       kind: "slot",

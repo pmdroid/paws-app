@@ -202,7 +202,7 @@ export const TIME_STAGES = ["implementation", "fixes", "closeout"] as const;
 export type TimeStage = (typeof TIME_STAGES)[number];
 export type StatusStageTimes = Record<TimeStage, { ms: number; limitMs: number }>;
 
-export const DOING_KINDS = ["running", "slot", "paused", "person", "idle"] as const;
+export const DOING_KINDS = ["running", "slot", "vm", "paused", "person", "idle"] as const;
 export type DoingKind = (typeof DOING_KINDS)[number];
 export const DOING_PHASES = ["preparing", "agent"] as const;
 export type DoingPhase = (typeof DOING_PHASES)[number];

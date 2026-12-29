@@ -149,6 +149,7 @@ import {
   type ActivityKind,
   type CheckKind,
   type DoingPhase,
+  type StatusCurrentPhase,
   type CheckState,
   type EvidenceListResponse,
   type EvidenceMetadataResponse,
@@ -1309,6 +1310,7 @@ async function readIssueScope(
       options.viewer ?? null,
     ),
   );
+  const phases = await currentPhasesFor(store, records, options.sessionIds, now.getTime());
   const items: StatusItem[] = [];
   for (const record of records) {
     const item = toItem(
@@ -1343,6 +1345,7 @@ async function readIssueScope(
       },
       reads.activity.get(record.id)!,
       record.state === "running" && active !== undefined ? (active ? "agent" : "preparing") : null,
+      phases.get(record.id),
     );
     const ownerId = facts.get(record.id)?.ownerId;
     const relations = reads.relations.get(record.id) ?? null;
@@ -1357,7 +1360,6 @@ async function readIssueScope(
       stageTimes: stageTimesOf(record),
     });
   }
-  const phases = await currentPhasesFor(store, records, options.sessionIds, now.getTime());
   records.forEach((record, index) => {
     const currentPhase = phases.get(record.id);
     if (currentPhase) items[index]!.currentPhase = currentPhase;
@@ -2024,8 +2026,9 @@ export function doingFrom(
   input: { hold: ItemHold | undefined; question: string | null; lastChange: number; now: number },
   facts: ItemActivityFacts,
   phase: DoingPhase | null,
+  currentPhase?: StatusCurrentPhase,
 ): Pick<StatusItem, "doing" | "activeMs"> {
-  const doing = doingOf({ ...input, state: record.state, facts, phase });
+  const doing = doingOf({ ...input, state: record.state, facts, phase, currentPhase });
   const activeMs = Math.max(0, Math.round(record.awakeMs));
   return doing === undefined ? { activeMs } : { doing, activeMs };
 }

@@ -115,6 +115,53 @@ function holdPhase(audience: PhaseAudience, hold: ItemPhaseHold): Selected | nul
     : null;
 }
 
+/* Why: The steps of an issue VM that is being set up for a queued item. Its hold still says it waits
+ * for a runner, because no runner can take it until the VM's runner is online, but the item is
+ * already assigned to that VM: show what the VM is doing instead.
+ */
+export type ItemVmPhase = { phase: string; since: number; detail: string | null };
+
+const VM_SETUP_TEXT: Record<string, string> = {
+  requested: "Requesting its issue VM",
+  creating: "Creating its issue VM",
+  securing: "Checking its issue VM's network protection",
+  booting: "Starting its issue VM",
+  packages: "Installing packages on its issue VM",
+  installing: "Installing the runner on its issue VM",
+  connecting: "Waiting for its issue VM's runner to connect",
+  waking: "Waking its issue VM",
+  ready: "Starting work on its issue VM",
+  online: "Starting work on its issue VM",
+};
+
+/* Invariant: A VM line from the scheduler that only says the VM isn't ready yet. Any other line,
+ * such as a refusal by the VM's runner, keeps showing once the VM is ready.
+ */
+function vmStartLine(line: string | undefined): boolean {
+  return (
+    line === undefined ||
+    line === "Waiting for a free runner" ||
+    /^Waiting for its issue VM\b/.test(line) ||
+    /^Waiting for its issue VM runner to (activate|come online)$/.test(line)
+  );
+}
+
+function vmSetupPhase(hold: ItemPhaseHold | undefined, vm: ItemVmPhase | null): Selected | null {
+  if (!vm || !Object.hasOwn(VM_SETUP_TEXT, vm.phase)) return null;
+  if (hold && hold.reason !== "slot") return null;
+  if ((vm.phase === "ready" || vm.phase === "online") && !vmStartLine(hold?.blockers[0]))
+    return null;
+  const detail = vm.phase === "connecting" && vm.detail ? vm.detail : null;
+  return {
+    code: `issue_vm_${vm.phase}`,
+    text: detail
+      ? `Setting up its issue VM: ${detail[0]!.toLowerCase()}${detail.slice(1)}`
+      : VM_SETUP_TEXT[vm.phase]!,
+    kind: "working",
+    since: vm.since,
+  };
+}
+
 const START_TEXT: Record<string, string> = {
   placement: "Placing on a runner",
   start_commit: "Preparing starting commit",
@@ -216,6 +263,7 @@ function queuedPhase(
   audience: PhaseAudience,
   item: ItemPhaseItem,
   sources: ItemPhaseSources,
+  vm: ItemVmPhase | null,
 ): Selected {
   const started = observedPhase(audience, item, sources, ["start:"]);
   if (started) return started;
@@ -246,6 +294,8 @@ function queuedPhase(
     return { code: `setup_${setup.reason}`, text, kind: "attention", since: setup.since };
   }
   const hold = sources.holds.get(item.id);
+  const settingUp = vmSetupPhase(hold, vm);
+  if (settingUp) return settingUp;
   const held = hold && holdPhase(audience, hold);
   if (held) return held;
   const observed = sources.observations.find(
@@ -296,6 +346,7 @@ function statePhase(
   item: ItemPhaseItem,
   sources: ItemPhaseSources,
   now: number,
+  vm: ItemVmPhase | null,
 ): Selected {
   const turn =
     item.state === "running" || item.state === "recovering"
@@ -339,10 +390,11 @@ function statePhase(
       kind: "attention",
       since: entered,
     } as const;
-  return queuedPhase(audience, item, sources);
+  return queuedPhase(audience, item, sources, vm);
 }
 
 const turnStates = new Set<WorkItemState>(["running", "recovering"]);
+const QUEUED = new Set<WorkItemState>(["queued"]);
 
 function iso(at: number | null | undefined): string | null {
   return at == null ? null : new Date(at).toISOString();
@@ -353,13 +405,18 @@ export function* currentPhasesForItemsSteps(
   items: readonly string[] | readonly { id: string }[],
   now: number,
   audience: PhaseAudience,
+  issueVm?: (q: Q, itemId: string, now: number) => Steps<ItemVmPhase | null>,
 ): Steps<Map<string, ItemPhase>> {
   const ids = items.map((item) => (typeof item === "string" ? item : item.id));
   const sources = yield* itemPhaseSourcesSteps(q, ids, now);
   const phases = new Map<string, ItemPhase>();
   for (const item of sources.items) {
     if (item.workspaceId !== audience.workspaceId) continue;
-    const phase: Selected = statePhase(audience, item, sources, now);
+    const vm =
+      issueVm && QUEUED.has(item.state) && !sources.setupHolds.has(item.id)
+        ? yield* issueVm(q, item.id, now)
+        : null;
+    const phase: Selected = statePhase(audience, item, sources, now, vm);
     const lastSignalAt = phase.lastSignalAt === undefined ? phase.since : phase.lastSignalAt;
     const occurrence = createHash("sha256")
       .update(JSON.stringify([item.id, phase.code, phase.subject ?? null, phase.since]))

@@ -15,7 +15,7 @@ import type { StatusItem } from "../contract";
 import { doingTimeLine, issueTimeLine, itemTimingDetail } from "../client/doing";
 import { createLiveStatusProvider } from "./provider";
 import { issueRecords } from "../../test/issue-records";
-import { STALL_MS } from "./doing";
+import { STALL_MS, doingOf } from "./doing";
 import { seed, withoutForeignKeys } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
 
@@ -274,4 +274,45 @@ describe("runner slots", () => {
       ["d", false],
     ]);
   });
+});
+
+const VM_NOW = Date.UTC(2027, 0, 15, 8);
+const vmFacts = {
+  liveRunner: null,
+  pinnedRunner: null,
+  liveJob: false,
+  ciWaitSince: null,
+  slotWait: null,
+  usagePause: null,
+  heldSince: VM_NOW - 60_000,
+};
+const vmHold = { itemId: "item", reason: "slot" as const, blockers: ["Waiting for a free runner"] };
+const vmInput = {
+  state: "queued",
+  facts: vmFacts,
+  hold: vmHold,
+  question: null,
+  phase: null,
+  lastChange: VM_NOW - 120_000,
+  now: VM_NOW,
+};
+
+test("an item whose issue VM is being set up is starting that VM, not waiting for a runner", () => {
+  const since = new Date(VM_NOW - 5_000).toISOString();
+  const booting = { code: "issue_vm_booting", since };
+  expect(doingOf({ ...vmInput, currentPhase: booting })).toEqual({
+    kind: "vm",
+    runners: [],
+    since,
+  });
+  expect(
+    doingOf({
+      ...vmInput,
+      hold: undefined,
+      facts: { ...vmFacts, slotWait: { since: VM_NOW - 60_000, runners: [] } },
+      currentPhase: booting,
+    })?.kind,
+  ).toBe("vm");
+  expect(doingOf({ ...vmInput, currentPhase: { code: "runner_wait", since } })?.kind).toBe("slot");
+  expect(doingOf(vmInput)?.kind).toBe("slot");
 });

@@ -185,6 +185,14 @@ export function waitOf(item: WorkFacts): Wait | null {
       blockers: [],
     };
   }
+  if (item.doing?.kind === "vm") {
+    return {
+      kind: "runner",
+      text: "Waits for its issue VM to start.",
+      until: null,
+      blockers: item.held?.blockers.slice(0, 20) ?? [],
+    };
+  }
   if (item.held !== undefined) {
     return {
       kind: HELD_WAIT[item.held.reason],
