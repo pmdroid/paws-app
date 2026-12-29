@@ -1,1 +1,1 @@
-export default ["core", "db", "journal", "webhook-body", "workspace", "intake"];
+export default ["core", "http-contract", "db", "journal", "webhook-body", "workspace", "intake"];
