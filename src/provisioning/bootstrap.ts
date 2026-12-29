@@ -23,6 +23,8 @@ export type BootstrapStep =
 export class BootstrapError extends Error {
   readonly step: BootstrapStep;
   join?: NetworkJoinFailure;
+  /* Invariant: True only when the VM itself could not reach this Paws, so another VM would fail too. */
+  unreachable = false;
 
   constructor(
     step: BootstrapStep,
@@ -393,13 +395,10 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
         reachCommand(pinned.controlPlaneUrl, pinned.serverCa),
         NETWORK_REACH_TIMEOUT_MS,
       );
-      if (reached.exitCode !== 0)
-        throw failure(
-          "network",
-          vm,
-          "network: the VM cannot reach this Paws at " + pinned.controlPlaneUrl,
-          reached,
-        );
+      if (reached.exitCode !== 0) {
+        const what = "network: the VM cannot reach this Paws at " + pinned.controlPlaneUrl;
+        throw Object.assign(failure("network", vm, what, reached), { unreachable: true });
+      }
       const resolved = await exec("network", vm, resolveCommand(pinned.controlPlaneUrl));
       if (resolved.exitCode !== 0)
         throw failure("network", vm, "network: the VM cannot resolve *.localhost names", resolved);

@@ -1,6 +1,7 @@
 import { providerOrderSteps } from "./provider-order";
 import { RUNNER_ONLINE_MS } from "../runner-placement";
 import {
+  activeIssueVmProviderHoldsSteps,
   afterCommit,
   deleteIssueVmOversizeSteps,
   errorText,
@@ -46,9 +47,9 @@ import {
   limitTestGrowth,
 } from "./resources";
 import {
-  heldIssueVmProvidersSteps,
   issueVmAdmissionSteps,
   issueVmAllowanceSteps,
+  issueVmHoldReason,
   type IssueVmAdmission,
 } from "./admission";
 import {
@@ -159,7 +160,9 @@ function* availableProvidersSteps(
   providers: readonly IssueVmProvider[],
   at: number,
 ) {
-  const held = yield* heldIssueVmProvidersSteps(q, workspaceId, at);
+  const held = (yield* activeIssueVmProviderHoldsSteps(q, workspaceId, at)).map(
+    ({ provider }) => provider,
+  );
   const reserved = yield* openVmAllocationsSteps(q);
   return providers.filter(
     (provider) => !held.includes(provider) && !reserved.some((row) => row.provider === provider),
@@ -190,12 +193,12 @@ function* noIssueVmSteps(q: Q, given: IssueVmDispatchInput): Steps<{ wait: strin
     return {
       wait: "Waiting for an issue VM: no VM host or cloud provider is set up. An admin can add one under Workspace › Virtual machines",
     };
-  const held = (yield* heldIssueVmProvidersSteps(q, given.workspaceId, given.now)).filter(
-    (provider) => given.providers.includes(provider),
+  const held = (yield* activeIssueVmProviderHoldsSteps(q, given.workspaceId, given.now)).filter(
+    ({ provider }) => given.providers.includes(provider),
   );
   return {
     wait: held.length
-      ? `Waiting for an issue VM: ${held.join(" and ")} refused to create VMs. Paws tries again within 30 minutes`
+      ? `Waiting for an issue VM: ${held.map(issueVmHoldReason).join(". ")}. Paws tries again within 30 minutes`
       : "Waiting for an issue VM: no VM provider can take this item right now",
   };
 }

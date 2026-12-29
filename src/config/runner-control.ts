@@ -23,6 +23,13 @@ export function loadRunnerControl(source: EnvSource, env: PawsEnv) {
   return { enrollment, caPath, root: runnerIdentityRoot(env.home) };
 }
 
+/* Invariant: The address a network plugin gives this computer adds to the ones above. Port 8789 is the private enrollment address, 8787 the dashboard. */
+export function loadNetworkControl(source: EnvSource, env: PawsEnv) {
+  const port = bindPort(source.PAWS_RUNNER_NETWORK_PORT ?? "8791", "PAWS_RUNNER_NETWORK_PORT");
+  if (port === 0) throw new Error("PAWS_RUNNER_NETWORK_PORT must be an integer from 1 to 65535.");
+  return { port, control: { enrollment: null, caPath: null, root: runnerIdentityRoot(env.home) } };
+}
+
 function loadRunnerEnrollment(source: EnvSource, env: PawsEnv) {
   const hostname = source.PAWS_RUNNER_ENROLLMENT_HOST?.trim();
   const rawUrl = source.PAWS_RUNNER_ENROLLMENT_URL?.trim();

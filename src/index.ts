@@ -111,6 +111,7 @@ import {
   savedVmProviderKeys,
   readVmProviderToken,
   resolveTimeLimits,
+  loadNetworkControl,
   loadRunnerRoles,
   loadRunnerControl,
   pawsPaths,
@@ -173,6 +174,7 @@ import {
   maintainPglite,
   getPullRequestDraftSteps,
   issueVmByIdSteps,
+  releaseNetworkIssueVmHoldsSteps,
   getWorkItemRepositorySteps,
   listSkillsSteps,
   type AgentUse,
@@ -236,8 +238,10 @@ import {
   type InferenceProvider,
   type IssueProviderInstance,
   type IssueSource,
+  type NetworkComputerHost,
   type PluginInstallation,
 } from "./plugins";
+import { createNetworkAddress, networkLabel } from "./network";
 import { startupPluginSettingsSteps, trackerSessionReader } from "./plugin-settings";
 import {
   costExporter,
@@ -356,6 +360,7 @@ import {
   enabledIssueVmProviders,
   pluginVmId,
   VM_SNAPSHOT_EVERY_MS,
+  createIssueVmNetworkCheck,
   createVmSnapshots,
   runVmSnapshots,
   createIssueVmSweep,
@@ -368,6 +373,7 @@ import {
   buildIssueVmProviders,
   vmAllocationChecks,
   issueVmDriverProblem,
+  type IssueVmBootstrapSource,
   type IssueVmDrivers,
 } from "./issue-vm";
 import { createAdmission, registerScheduler } from "./scheduler";
@@ -561,8 +567,12 @@ export type StartOptions = {
   healthStatfs?: (path: string) => { bavail: number; blocks: number; bsize: number };
   /* Why: Stops this Paws and starts it again. Without it the dashboard says how to restart by hand. */
   restart?: () => void;
+  /* Invariant: How Paws asks a network plugin for this computer's address, for tests. */
+  networkAddress?: { run?: NetworkComputerHost["run"]; everyMs?: number };
 };
 
+const RUNNER_ADDRESS_MISSING =
+  "Remote execution requires a runner address: an HTTPS dashboard at PAWS_PUBLIC_URL, PAWS_RUNNER_ENROLLMENT_URL, or a network plugin that gives this computer an address.";
 const LOOPBACK = "127.0.0.1";
 const SKILL_UPDATES_KEY = "skills.updates";
 const SETTINGS_REFRESH_MS = 5_000;
@@ -583,10 +593,18 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
     settings.role,
     execution,
   );
-  if (execution === "remote" && runnerDispatch === null)
-    throw new Error(
-      "Remote execution requires a runner address: an HTTPS dashboard at PAWS_PUBLIC_URL, or PAWS_RUNNER_ENROLLMENT_URL.",
-    );
+  // Why: Only one process may listen at the network's address, and a shared Paws can have several.
+  const networkControl =
+    settings.role === "all" && storageModeOf(envSource) !== "shared"
+      ? loadNetworkControl(envSource, settings.env)
+      : null;
+  // Why: Without a database there is no network plugin either, so Paws refuses before it opens a file.
+  const mayHaveNetwork =
+    networkControl !== null &&
+    !installedPluginsOff(envSource) &&
+    (settings.databaseUrl !== null || existsSync(pawsPaths(settings.env.home).pgliteDir));
+  if (execution === "remote" && runnerDispatch === null && !mayHaveNetwork)
+    throw new Error(RUNNER_ADDRESS_MISSING);
   const enrollmentTls = loadEnrollmentTls(envSource, runnerConfig?.enrollment ?? null);
   const runnerAddress = loadRunnerControl(envSource, settings.env);
   const runnerCa = loadRunnerCa(runnerAddress?.caPath ?? null, enrollmentTls ?? tls);
@@ -611,6 +629,7 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
     tls,
     runnerConfig,
     runnerDispatch,
+    networkControl,
     enrollmentTls,
     runnerAddress,
     runnerCa,
@@ -675,7 +694,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   if (execution !== undefined && execution !== "remote")
     throw new Error("PAWS_EXECUTION must be remote.");
   const startup = checkStartup(envSource, execution);
-  const { publicDashboard, proxy, tls, runnerConfig, runnerDispatch, enrollmentTls } = startup;
+  const { publicDashboard, proxy, tls, enrollmentTls } = startup;
   const { runnerAddress, runnerCa } = startup;
   const { databaseUrl } = startup.settings;
   const components = roleComponents(startup.settings.role);
@@ -717,7 +736,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const webhookOrigin = webhookAddress?.url ?? (local ? null : runtime.publicUrl);
   const githubSignIn = publicDashboard;
   const env = { ...runtime.env, host: publicDashboard || local ? runtime.env.host : LOOPBACK };
-  const placeOnRunner = runnerDispatch !== null;
   const recordDbCall = observeDbCalls({ log: journal });
   const snapshotJobs = new Map<string, NonNullable<ReturnType<typeof createVmSnapshots>>>();
   const newVmRunner = createNewVmRunnerRelease({
@@ -829,11 +847,21 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     recordDuration("db.transaction", {}, ms);
     recordDbCall(ms, site);
   });
-  const activeNetwork = await networks.activate(store, installedPlugins.networks ?? [], [
-    runnerAddress?.enrollment?.url ?? runtime.publicUrl,
-  ]);
+  const activeNetwork = await networks.activate(store, installedPlugins.networks ?? [], {
+    enrollmentUrl: runnerAddress?.enrollment?.url ?? null,
+    publicUrl: runtime.publicUrl,
+  });
   const network = activeNetwork.plugin;
   const networkId = "network:" + activeNetwork.settings.network;
+  const networkControl = network?.computer ? startup.networkControl : null;
+  const runnerConfig = startup.runnerConfig ?? networkControl?.control ?? null;
+  const runnerDispatch =
+    startup.runnerDispatch ?? (networkControl && { root: networkControl.control.root });
+  const placeOnRunner = runnerDispatch !== null;
+  if (execution === "remote" && !placeOnRunner) {
+    await database.close().catch(() => undefined);
+    throw new Error(RUNNER_ADDRESS_MISSING);
+  }
   const s3 = await Promise.try(() =>
     options?.runnerTranscriptObjects ? null : loadRunnerTranscriptS3(paths.home),
   ).catch(async (error: unknown) => {
@@ -1385,7 +1413,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       latestRunnerVersion,
       skillsRoot: paths.skillsDir,
       skillObjects: skillRegistry.objects,
-      publicUrl: runtime.publicUrl,
+      publicUrl: runnerAddress === null ? null : runtime.publicUrl,
       enrollment: runnerConfig.enrollment && {
         url: runnerConfig.enrollment.url,
         listener: { ...runnerConfig.enrollment, tls: enrollmentTls ?? null },
@@ -1398,6 +1426,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     runnerHttp = coordinator.http;
     return coordinator;
   };
+  const networkAddress =
+    networkControl && network?.computer
+      ? createNetworkAddress({
+          label: networkLabel(network.definition.name),
+          computer: network.computer.bind(network),
+          port: networkControl.port,
+          async listen(address) {
+            await runnerReady;
+            return runnerHttp!.openNetworkListener(address);
+          },
+          onReady: () => store.run(releaseNetworkIssueVmHoldsSteps),
+          ...options?.networkAddress,
+        })
+      : null;
   const runnerReady =
     runnerDispatch === null
       ? Promise.resolve(undefined)
@@ -1410,6 +1452,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           runner = value;
           return value;
         });
+  // Why: An admin restarts Paws after a change to the network, so what stopped the VMs before may be gone.
+  await store.run(releaseNetworkIssueVmHoldsSteps);
+  void networkAddress?.refresh();
   if (runnerDispatch !== null)
     void runnerReady.catch((caughtError1) => {
       journalCaught(caughtError1, "index.startPaws", null);
@@ -1451,7 +1496,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
       readToken: () => readVmProviderToken(paths.home, id),
       enabled: () => issueVmProviders().includes(id),
-      controlPlaneUrl: runtime.publicUrl ?? runnerAddress?.enrollment?.url ?? null,
+      controlPlaneUrl: () =>
+        runtime.publicUrl ?? runnerAddress?.enrollment?.url ?? networkAddress?.state().url ?? null,
+      checkNetwork: () => checkIssueVmNetwork(id),
     });
     if (job && !snapshotJobs.has(id)) snapshotJobs.set(id, job);
   }
@@ -1459,6 +1506,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ...ownVms({ imageVms, preparedVms }),
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: (provider) => issueVmBootstrap(provider),
+    checkNetwork: (provider) => checkIssueVmNetwork(provider),
     installed: {
       providers: installedVms,
       startupSettings: startupPlugins,
@@ -1480,7 +1528,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ...enabledIssueVmProviders(issueVmDrivers, paths.home, vmSizeSettings()),
           ...setupVms.filter((vm) => vm.canPlace()).map(({ definition }) => definition.name),
         ];
-  const issueVmBootstrap = createIssueVmBootstrap({
+  const issueVmSource: IssueVmBootstrapSource = {
     network,
     direct: activeNetwork.settings.direct,
     previewTag: async (name) => {
@@ -1519,10 +1567,22 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     enrollmentUrl: runnerAddress?.enrollment?.url ?? null,
     serverCa: runnerCa,
     runnerRelease: () => newVmRunner.resolve(),
+    ...(networkAddress ? { networkAddress: networkAddress.state } : {}),
+    // Why: A listener only for the network doesn't open PAWS_PUBLIC_URL to runners.
     runnerControl: async () => {
       await runnerReady;
-      return runnerHttp !== undefined || (runnerConfig === null && Boolean(runnerDispatch?.root));
+      return startup.runnerConfig === null
+        ? Boolean(startup.runnerDispatch?.root)
+        : runnerHttp !== undefined;
     },
+  };
+  const issueVmBootstrap = createIssueVmBootstrap(issueVmSource);
+  const checkIssueVmNetwork = createIssueVmNetworkCheck({
+    store,
+    source: issueVmSource,
+    direct: activeNetwork.settings.direct,
+    refresh: networkAddress?.refresh,
+    checks: vmProviderChecks,
   });
   const placement = createRunnerPlacement({
     store,
@@ -1691,6 +1751,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       journalCaught(caughtError5, "index.stopRunner", null);
     });
     await runner?.stop();
+    await networkAddress?.stop();
   }
   type StopGroups = Parameters<typeof stopPawsComponents>[0]["groups"];
   const issueVmSweep = createIssueVmSweep(store, {
@@ -2381,7 +2442,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           get checks() {
             return new Map<string, import("./settings").PluginCheckRun>([
               ...extensions.checks,
-              ...vmPluginPageChecks(vmProviderChecks),
+              ...vmPluginPageChecks(vmProviderChecks, store),
               ...(options?.pluginChecks ?? []),
             ]);
           },
