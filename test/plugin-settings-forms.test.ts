@@ -1,14 +1,11 @@
 import { expect, test } from "bun:test";
 import { parquetExporter } from "../packages/plugin-cost-export/src/plugin";
-import { hetznerVmTokenDefinition } from "../packages/plugin-hetzner/src/plugin";
 import {
   createPluginRegistry,
   definePlugin,
   PLUGIN_API_VERSION,
   type PluginDefinition,
 } from "../src/plugins";
-
-const OPERATOR = "vm-provider:hetzner (operator profile)";
 
 const host = {
   apiVersion: PLUGIN_API_VERSION,
@@ -17,7 +14,6 @@ const host = {
 };
 async function definitionOf(id: string): Promise<PluginDefinition> {
   if (id === "exporter:parquet") return parquetExporter.definition;
-  if (id === OPERATOR) return hetznerVmTokenDefinition;
   const name = id.split(":")[1]!;
   const module = await import(`../packages/plugin-${name}/src/index.ts`);
   return (await module.default(host)).definition;
@@ -186,7 +182,6 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { ...hetzner, token: "x" },
     ],
   },
-  [OPERATOR]: { accepted: [{}], refused: [{ location: "fsn1" }] },
   "agent-tool:mcp": {
     accepted: [
       {},

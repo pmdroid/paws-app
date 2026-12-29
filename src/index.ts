@@ -713,7 +713,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const vmHost = createVmPluginHost({
     store: database.store,
     home: paths.home,
-    source: envSource,
     publicUrl: runnerAddress?.enrollment?.url ?? runtime.publicUrl,
     serverCa: runnerCa,
     runnerRelease: newVmRunner,
