@@ -75,11 +75,17 @@ test("the issue VM route lists recent workspace VMs within the viewer's session 
     const url = `${fixture.origin}/api/runners/issue-vms`;
     expect((await fetch(url)).status).toBe(401);
 
-    const list = async (cookie: string) => {
+    type Listing = { vms: object[]; allowance: object };
+    const read = async (cookie: string) => {
       const response = await fetch(url, { headers: { cookie } });
       expect(response.status).toBe(200);
-      return ((await response.json()) as { vms: unknown[] }).vms;
+      return (await response.json()) as Listing;
     };
+    const list = async (cookie: string) => (await read(cookie)).vms;
+    // Why: Deleted and failed VMs don't count, whoever is asking.
+    const allowance = { inUse: 1, limit: 2, grantEndsAt: null };
+    expect((await read(fixture.adminCookie)).allowance).toEqual(allowance);
+    expect((await read(fixture.cookie)).allowance).toEqual(allowance);
     const admin = await list(fixture.adminCookie);
     expect(admin).toHaveLength(3);
     expect(admin).toMatchObject([
@@ -107,7 +113,11 @@ test("the issue VM route lists recent workspace VMs within the viewer's session 
       },
       { id: "recent-failure", failure: "No capacity" },
     ]);
-    expect(await list(fixture.cookie)).toEqual(admin.slice(1));
+    const own = (vms: object[]) => vms.map((vm) => (vm as { own: boolean }).own);
+    expect(own(admin)).toEqual([false, true, true]);
+    const seen = await list(fixture.cookie);
+    expect(seen).toEqual(admin.slice(1).map((vm) => ({ ...vm, own: false })));
+    expect(JSON.stringify(seen)).not.toContain("memberUserId");
     await seed(fixture.db, (q) =>
       q.orm
         .update(q.t.issueVm)
@@ -124,7 +134,7 @@ test("the issue VM route lists recent workspace VMs within the viewer's session 
     expect(member).toMatchObject({ installed: false });
     expect(member).not.toHaveProperty("providerVmId");
     await fixture.revoke();
-    expect(await list(fixture.cookie)).toEqual(admin.slice(0, 1));
+    expect(await list(fixture.cookie)).toEqual([{ ...admin[0], own: true }]);
   } finally {
     await fixture.close();
   }

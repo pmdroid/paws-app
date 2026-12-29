@@ -277,7 +277,7 @@ test("an expired or revoked auth key fails the tailnet step with how to replace 
   const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinNetwork(VM));
   expect(error.step).toBe("network");
   expect(error.message).toBe(
-    "ada-paws: network credential rejected. Replace it on Workspace › Plugins.",
+    "ada-paws: network credential rejected. An admin can replace it under Workspace › Plugins.",
   );
   expect(error.join).toBe("rejected");
 });

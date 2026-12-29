@@ -278,7 +278,7 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
           stage,
           vm +
             (refused === "rejected"
-              ? ": network credential rejected. Replace it on Workspace › Plugins."
+              ? ": network credential rejected. An admin can replace it under Workspace › Plugins."
               : ": the VM is waiting for network approval."),
           { join: refused },
         );

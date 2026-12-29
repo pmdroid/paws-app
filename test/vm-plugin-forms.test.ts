@@ -165,10 +165,8 @@ test("VM provider settings check declared fields, name the wrong one and refuse 
     409,
   );
   expect((await save("exe-dev", { values: { exeDevImage: true } })).status).toBe(200);
-  expect(await entry("boat", "u2")).toMatchObject({
-    canEdit: false,
-    workspace: { snapshot: "bsh_1" },
-  });
+  expect(await entry("boat")).toMatchObject({ workspace: { snapshot: "bsh_1" } });
+  expect(await entry("boat", "u2")).toBeUndefined();
   const audited = await db.run((q) =>
     q.all(
       q.orm

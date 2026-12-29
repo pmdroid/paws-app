@@ -97,13 +97,9 @@ const prices = {
   prices: { "exe-dev": 0.21, boat: 0.036 },
   catalog: issueVmCatalog(TEST_VMS),
 };
-const shared = {
+const admin = {
   ...statusApi(),
   "/api/settings/issue-vm/provider-order": ["exe-dev", "boat", "hetzner"],
-  "/api/settings/issue-vm/spend": prices,
-};
-const admin = {
-  ...shared,
   "/api/auth/session": session("admin"),
   "/api/settings/issue-vm/spend": {
     month: "2026-12",
@@ -157,13 +153,6 @@ const admin = {
 const path = "/workspace/virtual-machines";
 const ready = "#issue-vm-settings .ds-setting";
 
-const memberApi = {
-  ...shared,
-  "/api/auth/session": session("member"),
-  "/api/settings/issue-vm/members": members([{ ...aisha, role: "member" }]),
-  "/api/runners/issue-vms": { vms: own },
-};
-
 export default [
   { name: "workspace-issue-vms", path, now, ready, api: admin },
   {
@@ -201,14 +190,5 @@ export default [
       await page.locator(`#vm-host-edit-${HOST} > summary`).click();
       await page.locator(`#vm-host-${HOST}-slotCap`).scrollIntoViewIfNeeded();
     },
-  },
-  { name: "workspace-issue-vms-member", path, now, ready, api: memberApi },
-  {
-    name: "workspace-issue-vms-member-sizes",
-    path,
-    now,
-    ready,
-    api: memberApi,
-    act: (page) => page.locator("#issue-vm-settings .ds-setting").last().scrollIntoViewIfNeeded(),
   },
 ] satisfies Screen[];

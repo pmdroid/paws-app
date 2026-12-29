@@ -31,7 +31,6 @@ export default [
     api: {
       ...api,
       "/api/settings/plugins": {
-        admin: true,
         entries: [
           {
             id: "vm-provider:harbor",

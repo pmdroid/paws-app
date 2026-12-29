@@ -20,7 +20,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-test("members read experimental switches, only admins change them, and retired switches are refused", async () => {
+test("only admins read and change experimental switches, and retired switches are refused", async () => {
   const home = tempHome();
   const { db, close } = await tempStore();
   const settings = await useSettingsStore(home, sectionSettings(db));
@@ -47,7 +47,7 @@ test("members read experimental switches, only admins change them, and retired s
   const call = async (request: Request, role: string) =>
     (await handleExperimentalSettingsRequest(request, options(role)))!;
   const read = async () =>
-    (await call(new Request(`${origin}/api/settings/experimental`), "member")).json();
+    (await call(new Request(`${origin}/api/settings/experimental`), "admin")).json();
   const path = "/api/settings/experimental";
 
   expect(experimentalSettings(home)).toMatchObject({
@@ -60,6 +60,7 @@ test("members read experimental switches, only admins change them, and retired s
     pullRequestArtifacts: false,
     notebookFlush: false,
   });
+  expect((await call(new Request(origin + path), "member")).status).toBe(403);
   expect((await call(put(path, { prLabelTool: true }), "member")).status).toBe(403);
   expect((await call(put(path, { prLabelTool: "yes" }), "admin")).status).toBe(400);
   expect((await call(put(path, { planningSessions: true }), "admin")).status).toBe(400);

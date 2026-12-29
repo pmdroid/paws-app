@@ -125,3 +125,10 @@ test("an account whose agent isn't installed is still listed and can only be rem
     ["remove"],
   );
 });
+
+test("only an admin gets links to the plugins' pages", () => {
+  const links = (admin: boolean) =>
+    render([], { admin }).querySelectorAll('a[href^="/workspace/plugins"]').length;
+  expect(links(true)).toBe(bundledAgents.length);
+  expect(links(false)).toBe(0);
+});

@@ -110,7 +110,6 @@ test("a declaration that doesn't fit its own schema is refused", () => {
     { fields: [{ id: "effort", scope: "member" }] },
     { fields: [{ id: "model", workspaceDefault: true }] },
     { actions: [{ id: "go", label: "Go", kind: "script" }] },
-    { actions: [{ id: "go", label: "Go", kind: "run", scope: "member", adminOnly: true }] },
     {
       actions: [
         { id: "go", label: "Go", kind: "run" },

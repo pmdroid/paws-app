@@ -209,8 +209,8 @@ async function setup() {
     });
     return { status: response.status, body: (await response.json()) as Record<string, unknown> };
   }
-  async function page(member = false) {
-    const { entries } = (await call("GET", "", undefined, member)).body as {
+  async function page() {
+    const { entries } = (await call("GET")).body as {
       entries: { id: string; repository: { rows: Row[] } }[];
     };
     return entries.find(({ id }) => id === PLUGIN)!.repository.rows;
@@ -416,7 +416,7 @@ test("a repository that leaves the connection has no row and takes nothing, and 
 });
 
 test("with another App every repository waits until it is checked again", async () => {
-  const { save, restart, label, page, github, connect } = paws;
+  const { call, save, restart, label, page, github, connect } = paws;
   for (const name of [WEB, API]) await save(name, { takeIssues: true });
   await restart();
   expect(await label(55, "paws:start")).toBe(true);
@@ -426,8 +426,8 @@ test("with another App every repository waits until it is checked again", async 
   const notes = async () => (await page()).map(({ note, checkAgain }) => [note, checkAgain]);
   const again = [AGAIN, true];
   expect(await notes()).toEqual([again, again]);
-  // Why: A member sees the values, but only an admin can check a repository again.
-  expect((await page(true)).map(({ note }) => note)).toEqual([undefined, undefined]);
+  // Why: The plugin's page is for admins, and the plugin has nothing that a member sets.
+  expect((await call("GET", "", undefined, true)).body).toEqual({ entries: [] });
   expect(await label(55, "paws:start", { installation: 21 })).toBe(false);
   await restart();
   expect(await notes()).toEqual([again, again]);

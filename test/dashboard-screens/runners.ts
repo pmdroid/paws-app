@@ -201,10 +201,9 @@ const api = {
       host(HOSTS[0], "vm-host-01", "active", 1, 4),
       host(HOSTS[1], "vm-host-02", "draining", 0, 2),
     ],
-    grant: null,
   },
-  "/api/settings/issue-vm/members": { defaultLimit: 2, members: [] },
   "/api/runners/issue-vms": {
+    allowance: { inUse: 1, limit: 2, grantEndsAt: null },
     vms: [
       {
         state: "awake",
@@ -271,8 +270,8 @@ const api = {
 const noRunners = {
   ...api,
   "/api/runners": { ...listing, runners: [] },
-  "/api/vm-hosts": { hosts: [], grant: null },
-  "/api/runners/issue-vms": { vms: [] },
+  "/api/vm-hosts": { hosts: [] },
+  "/api/runners/issue-vms": { allowance: { inUse: 0, limit: 2, grantEndsAt: null }, vms: [] },
   "/api/settings/vm-providers": {
     plugins: [{ id: "exe-dev", canPlace: true, status: { set: true } }],
   },
@@ -327,7 +326,7 @@ export default [
           r.id === HOSTS[0] ? { ...r, status: "draining", idle: true } : r,
         ),
       },
-      "/api/vm-hosts": { hosts: [host(HOSTS[0], "vm-host-01", "draining", 1, 4)], grant: null },
+      "/api/vm-hosts": { hosts: [host(HOSTS[0], "vm-host-01", "draining", 1, 4)] },
     },
     widths: [1440, 390],
   },

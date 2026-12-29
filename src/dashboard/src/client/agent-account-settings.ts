@@ -338,7 +338,7 @@ export function renderAgentAccountSettings(view: AccountsView): string {
     ? `<section class="acct-group" data-providers>${settingsSection("Providers")}<p class="acct-message">One key per provider. Every agent that works with the provider can use it.</p><div class="acct-panel">${view.providers.map((key) => `${keyError(key, view)}${providerKeyRow(key, view.editingKey === key.name, Boolean(view.busy))}`).join("")}</div></section>`
     : "";
   const wide = view.accounts.some((account) => accountState(account)[1].length > 10);
-  return `<section class="acct-page${wide ? " acct-status-wide" : ""}">${agentAccountsHeader()}${message}${!view.agents || agents.length ? "" : addAgentNotice(view.admin === true)}${groups || (agents.length ? '<p class="acct-message">No agent accounts yet.</p>' : "")}${keys}${accountPlugins(view.agents, view.providers)}</section>`;
+  return `<section class="acct-page${wide ? " acct-status-wide" : ""}">${agentAccountsHeader()}${message}${!view.agents || agents.length ? "" : addAgentNotice(view.admin === true)}${groups || (agents.length ? '<p class="acct-message">No agent accounts yet.</p>' : "")}${keys}${view.admin ? accountPlugins(view.agents, view.providers) : ""}</section>`;
 }
 
 export function createAgentAccountSettings(): {

@@ -39,13 +39,7 @@ import { itemLabel, safeHref } from "./format";
 import { NAVIGATION, PAGES } from "./navigation";
 import { issueSearchText } from "./issue-filter";
 import { parseRoute, routePath, type Route } from "./route";
-import {
-  userSettingsPages,
-  workspacePages,
-  pageSections,
-  settingsAreEditable,
-  settingsPageRoute,
-} from "./settings-pages";
+import { openableSettingsPages, settingsPageRoute } from "./settings-pages";
 import { PAGE_SHORTCUTS, typing } from "./shortcuts";
 import { GridRow, KeyboardFooter, StatusGlyph } from "./ui/design";
 
@@ -94,17 +88,12 @@ const VIEW_ITEMS: PaletteItem[] = NAVIGATION.flatMap((group) => group.views).map
   };
 });
 
-const settingsPages = () => [
-  ...userSettingsPages(),
-  ...(settingsAreEditable() ? workspacePages() : []),
-];
-
 function settingsItems(needle: string): PaletteItem[] {
   const has = (text: string) => text.toLowerCase().includes(needle);
-  return settingsPages().flatMap((page) => {
+  return openableSettingsPages().flatMap((page) => {
     const route = settingsPageRoute(page.id);
     const title = `${PAGES[route.view].title} · ${page.name}`;
-    const section = has(title) ? undefined : pageSections(page).find(has);
+    const section = has(title) ? undefined : page.sections.find(has);
     if (!has(title) && !has(page.description) && section === undefined) return [];
     return [
       {
@@ -253,7 +242,7 @@ export function paletteItems(
   const work = [...typed, ...issues, ...pulls];
   const named = [
     ...VIEW_ITEMS.map((item) => item.title),
-    ...settingsPages().map((page) => page.name),
+    ...openableSettingsPages().map((page) => page.name),
   ];
   return named.some((name) => name.toLowerCase().startsWith(needle))
     ? [...pages, ...settings, ...work, ...run]

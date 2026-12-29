@@ -128,7 +128,7 @@ Paws has another agent or model review each change: the reviewer in the folder's
 
 4. Describe the change and select **Start work**. The first work takes longer, because Paws starts a VM for it.
 
-You can have 2 issue VMs at once, so a third piece of work waits until one is free. To change that, open **Workspace › Virtual machines** and set **Each member**. New work can also start in a VM that finished earlier work of yours and is asleep. Transcripts are stored encrypted in `~/.paws/runner-transcripts`. Open one from the work's page.
+You can have 2 issue VMs at once, so a third piece of work waits until one is free. **Settings › VM costs** shows how many are in use. To change that, open **Workspace › Virtual machines** and set **Each member**. New work can also start in a VM that finished earlier work of yours and is asleep. Transcripts are stored encrypted in `~/.paws/runner-transcripts`. Open one from the work's page.
 
 What you can rely on:
 

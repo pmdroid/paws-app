@@ -196,8 +196,6 @@ async function ask<T>(
 }
 
 const scopeOf = ({ scope = "workspace" }: PluginAction) => scope;
-const forAdmins = (action: PluginAction) =>
-  scopeOf(action) === "workspace" && action.adminOnly !== false;
 
 async function contextOf(parts: PluginParts, id: string, scope: "workspace" | "member") {
   const { store, workspaceId, userId } = parts;
@@ -210,7 +208,7 @@ async function contextOf(parts: PluginParts, id: string, scope: "workspace" | "m
   return { workspaceId, memberId: userId, values: { ...saved, ...own?.rows[0]!.effective } };
 }
 
-/* Invariant: What the pages draw for one plugin beside the workspace's form. */
+/* Invariant: What the pages draw for one plugin beside the workspace's form. A member gets only their own part. */
 export async function readPluginParts(parts: PluginParts, id: string) {
   const { store, plugins, workspaceId, userId, admin } = parts;
   const definition = parts.definition(id)!;
@@ -244,7 +242,6 @@ export async function readPluginParts(parts: PluginParts, id: string) {
           .filter(
             (action) =>
               scopeOf(action) === scope &&
-              (admin || !forAdmins(action)) &&
               (connected === undefined ||
                 action.when === undefined ||
                 (action.when === "connected") === connected),
@@ -269,6 +266,7 @@ export async function readPluginParts(parts: PluginParts, id: string) {
       actions: buttons("member", shown?.connected),
     };
   };
+  if (!admin) return { member: await own() };
   const repositories = async () => {
     const part = settingsPart(settings, "repository");
     if (!settingNames(part).length) return;
@@ -289,19 +287,19 @@ export async function readPluginParts(parts: PluginParts, id: string) {
       fields: part.fields ?? [],
       defaults: read!.defaults,
       rows: read!.rows.map(({ revision, values }, index) => ({
-        ...(admin ? listed[index]! : { repository: listed[index]!.repository }),
+        ...listed[index]!,
         revision,
         values,
       })),
     };
   };
   const copied = async () => {
-    if (!admin || !settings.copy?.length) return [];
+    if (!settings.copy?.length) return [];
     const known = await plugins.addresses?.(workspaceId, id, parts.origin);
     return settings.copy.map((entry) => ({ ...entry, value: known?.[entry.id] ?? null }));
   };
   const [shown, member, repository, copy] = await Promise.all([
-    admin ? status("workspace") : undefined,
+    status("workspace"),
     own(),
     repositories(),
     copied(),
@@ -415,12 +413,7 @@ export async function pressPluginButton(parts: PluginParts, body: unknown): Prom
   if (!definition || !action || !(link ?? plugin?.press ?? plugin?.runAction))
     return json({ error: "This plugin has no such button. Reload and try again." }, 404);
   const scope = scopeOf(action);
-  // Security: Only an admin fills in the workspace's form, so nobody else can have its saved secrets used with other values.
-  if (
-    !parts.admin &&
-    (forAdmins(action) || (scope === "workspace" && (values || parsed.data.secrets)))
-  )
-    return denied();
+  if (scope === "workspace" && !parts.admin) return denied();
   if (parts.off.includes(id)) return turnedOff();
   if (scope === "member" && Object.keys(secrets).length) return invalid();
 

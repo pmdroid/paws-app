@@ -12,7 +12,6 @@ import {
 import { SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
 
 export type PluginSettingsListing = {
-  admin: boolean;
   entries: PluginSummary[];
   switches?: WorkspaceSwitches;
 };
@@ -29,7 +28,7 @@ export function PluginList({
   reload: () => Promise<void>;
 }) {
   const health = usePluginHealth(engine, listing);
-  const { entries, switches, admin } = listing;
+  const { entries, switches } = listing;
   // Why: A tracker or agent that Paws got without a package can still be turned off here.
   const plugins = [
     ...new Map<string, PluginSummary>(
@@ -75,7 +74,6 @@ export function PluginList({
                 id={id}
                 engine={engine}
                 switches={switches}
-                admin={admin}
                 disabled={disabled}
                 onChange={reload}
               />

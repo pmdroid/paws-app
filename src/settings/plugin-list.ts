@@ -35,12 +35,11 @@ export function pluginList(
     labelOf: (id: string) => packages.get(id)?.label,
     packageOf: (id: string) => packages.get(id)?.package ?? null,
     ownSettings: (id: string) => packages.get(id)?.ownSettings === true && !known.has(id),
-    about(id: string, admin: boolean) {
+    about(id: string) {
       const plugin = packages.get(id);
       if (!plugin) return {};
       const { package: name, version, state, problem, runningVersion } = plugin;
-      // Security: The reason can quote a plugin's own text, so only admins get it.
-      const reason = admin && problem ? { reason: problem } : {};
+      const reason = problem ? { reason: problem } : {};
       return { package: name, version, state, runningVersion, ...reason };
     },
   };
@@ -55,8 +54,8 @@ export type PluginCheck = Readonly<{
 }>;
 export type PluginHealth = "working" | "attention" | "failing";
 
-/* Why: The Health page already checks every running plugin, so the list shows the worst of those results. Members get the word without the details. */
-export function pluginHealth(checks: readonly PluginCheck[], admin: boolean) {
+/* Why: The Health page already checks every running plugin, so the list shows the worst of those results. */
+export function pluginHealth(checks: readonly PluginCheck[]) {
   const health: Record<
     string,
     { state: PluginHealth; checkedAt: number | null; text?: string; fix?: string }
@@ -67,8 +66,7 @@ export function pluginHealth(checks: readonly PluginCheck[], admin: boolean) {
     const state = !ok ? "failing" : warn ? "attention" : "working";
     const known = health[plugin.id];
     if (known && rank[known.state] >= rank[state]) continue;
-    const text =
-      admin && state !== "working" ? { text: detail, ...(fix === undefined ? {} : { fix }) } : {};
+    const text = state === "working" ? {} : { text: detail, ...(fix === undefined ? {} : { fix }) };
     health[plugin.id] = { state, checkedAt: plugin.checkedAt, ...text };
   }
   return health;

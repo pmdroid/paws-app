@@ -51,25 +51,20 @@ test("an unknown address opens the overview for an admin and the account page fo
   expect(shownAt("/settings/unknown")).toBe("account");
 });
 
-test("a member opens four workspace pages and lands on the account page for the others", () => {
+test("a member lands on the account page for every workspace page", () => {
   setSettingsAdmin(false);
-  const open = ["item-limits", "virtual-machines", "plugins", "experimental"];
-  expect(
-    openableSettingsPages()
-      .map((page) => page.id as string)
-      .filter((id) => WORKSPACE_PAGES.some((page) => page.id === id))
-      .toSorted(),
-  ).toEqual(open.toSorted());
+  const own = openableSettingsPages().map((page) => page.id as string);
+  expect(own).toContain("vm-costs");
+  expect(WORKSPACE_PAGES.filter((page) => own.includes(page.id))).toEqual([]);
   expect(settingsRedirect("/workspace")).toBe("/settings/account");
   for (const page of WORKSPACE_PAGES) {
     const address = routePath(settingsPageRoute(page.id));
-    const reached = open.includes(page.id);
     expect([address, settingsRedirect(address), shownAt(address)]).toEqual([
       address,
-      reached ? null : "/settings/account",
-      reached ? page.id : "account",
+      "/settings/account",
+      "account",
     ]);
-    if (!reached) expect(renderSettingsPage(page.id)).toBe(renderSettingsPage("account"));
+    expect(renderSettingsPage(page.id)).toBe(renderSettingsPage("account"));
   }
 });
 

@@ -63,6 +63,7 @@ export type IssueVmRow = Pick<StatusIssueVm, "provider" | "state" | "phase" | "d
   identifier: string;
   title: string;
   memberName: string | null;
+  own?: boolean;
   hostRunnerName: string | null;
   runnerId?: string | null;
   spec: { vcpus: number; memoryGb: number } | null;

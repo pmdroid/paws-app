@@ -23,14 +23,13 @@ test("installed provider settings validate on save and never echo repository val
       body: JSON.stringify(body),
     });
   try {
-    const data = await (await request("GET", undefined, true)).json();
-    expect(data).toMatchObject({
-      admin: false,
+    // Security: A plugin without a personal setting has nothing for a member.
+    expect(await (await request("GET", undefined, true)).json()).toEqual({ entries: [] });
+    expect(await (await request("GET")).json()).toMatchObject({
       entries: [
         { id, revision: 0, defaults: { allow: true, count: 2 }, repositoryKeys: ["count"] },
       ],
     });
-    expect(data).not.toHaveProperty("repositories");
     const save = { id, expectedRevision: 0, values: { allow: false, count: 3 } };
     expect((await request("PUT", save, true)).status).toBe(403);
     expect((await request("PUT", save, false, "wrong")).status).toBe(403);
@@ -231,18 +230,17 @@ test("a plugin that can't start is listed with its reason and log for admins onl
       state: "failed",
       reason: "The plugin failed to start.",
     });
-    const seen = ((await read("", true)).body as { entries: object[] }).entries[0];
-    expect(seen).toMatchObject({ label: "Files", state: "failed", canEdit: false });
-    expect(seen).not.toHaveProperty("reason");
+    expect(await read("", true)).toEqual({ status: 200, body: { entries: [] } });
     expect(await read("?log=exporter:files")).toEqual({ status: 200, body: { log: [] } });
     expect((await read("?log=exporter:files", true)).status).toBe(403);
-    expect((await read("?health=1", true)).body).toEqual({ health: {} });
+    expect((await read("?health=1")).body).toEqual({ health: {} });
+    expect((await read("?health=1", true)).status).toBe(403);
   } finally {
     await site.close();
   }
 }, 30000);
 
-test("a plugin's health is its worst check, and only admins get the details", () => {
+test("a plugin's health is its worst check", () => {
   const about = { id: "vm-provider:harbor", checkedAt: 5 };
   const checks = [
     { ok: true, detail: "Version 1.0.0 is running.", plugin: about },
@@ -250,15 +248,12 @@ test("a plugin's health is its worst check, and only admins get the details", ()
     { ok: true, warn: true, detail: "Little space.", plugin: about },
     { ok: false, detail: "No plugin." },
   ];
-  expect(pluginHealth(checks, true)).toEqual({
+  expect(pluginHealth(checks)).toEqual({
     "vm-provider:harbor": {
       state: "failing",
       checkedAt: 5,
       text: "The key was refused.",
       fix: "Save a new key.",
     },
-  });
-  expect(pluginHealth(checks, false)).toEqual({
-    "vm-provider:harbor": { state: "failing", checkedAt: 5 },
   });
 });

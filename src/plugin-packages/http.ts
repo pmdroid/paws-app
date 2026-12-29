@@ -77,9 +77,8 @@ export async function handlePluginPackages(
   const member = await options.store.run((q) =>
     workspaceMemberSteps(q, actor.workspaceId, actor.userId),
   );
-  if (!workspaceMemberUsable(member)) return denied();
+  if (!workspaceMemberUsable(member) || !isWorkspaceAdmin(member.role)) return denied();
   if (request.method === "GET") {
-    const admin = isWorkspaceAdmin(member.role);
     const plugins = await packages.list();
     const moved = await packages.moved();
     const rebuildable = await packages.rebuildable();
@@ -93,7 +92,7 @@ export async function handlePluginPackages(
     return json({
       moved: await withProviders(moved.inUse),
       available: await withProviders(moved.available),
-      canInstall: admin && (await packages.mayInstall(actor)),
+      canInstall: await packages.mayInstall(actor),
       pluginsOff: options.installed.off,
       needsRestart: pluginsNeedRestart(options.installed, plugins),
       plugins: plugins.map(({ manifest, source, installedAt }) => ({
@@ -107,12 +106,9 @@ export async function handlePluginPackages(
         rebuildable: source === "clone" && rebuildable.has(manifest.package),
         installedAt,
         ...pluginState(options.installed, manifest.package, manifest.version, manifest.sha256),
-        // Security: The reason can quote a plugin's own text, so only admins get it.
-        ...(admin ? {} : { problem: null }),
       })),
     });
   }
-  if (!isWorkspaceAdmin(member.role)) return denied();
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken)) return denied();
   if (!["POST", "PUT", "DELETE"].includes(request.method))
     return json({ error: "Method not allowed." }, 405);

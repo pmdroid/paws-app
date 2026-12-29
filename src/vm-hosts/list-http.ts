@@ -1,6 +1,4 @@
 import {
-  activeIssueVmGrantsSteps,
-  issueVmStateCountsSteps,
   listWorkspaceMembersSteps,
   liveHostIssueVmsSteps,
   workspaceMemberSteps,
@@ -26,7 +24,6 @@ export type WorkspaceVmHostView = {
 
 export type WorkspaceVmHostsView = {
   hosts: WorkspaceVmHostView[];
-  grant: { limit: number; endsAt: number; running: number } | null;
 };
 
 function* listSteps(q: Q, principal: WorkspacePrincipal, now: number) {
@@ -57,17 +54,7 @@ function* listSteps(q: Q, principal: WorkspacePrincipal, now: number) {
       },
       addedBy: names.get(machine.ownerUserId) ?? null,
     });
-  const grant = (yield* activeIssueVmGrantsSteps(q, { workspaceId, at: now })).find(
-    (candidate) => candidate.memberUserId === userId,
-  );
-  if (grant === undefined) return { hosts, grant: null } satisfies WorkspaceVmHostsView;
-  const running = (yield* issueVmStateCountsSteps(q, workspaceId))
-    .filter((row) => row.memberUserId === userId)
-    .reduce((total, row) => total + row.vms, 0);
-  return {
-    hosts,
-    grant: { limit: grant.limit, endsAt: grant.endsAt, running },
-  } satisfies WorkspaceVmHostsView;
+  return { hosts } satisfies WorkspaceVmHostsView;
 }
 
 export async function handleVmHostsListRequest(

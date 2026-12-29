@@ -229,10 +229,11 @@ describePglite((connect) => {
     expect(await (await own(db, "ada"))!.json()).toMatchObject({ monthlyLimitUsd: 50 });
   });
 
-  test("members read only the prices, only admins set the total limit, and bad values are refused", async () => {
+  test("only admins read the spend and prices and set the total limit, and bad values are refused", async () => {
     const db = await connected(connect);
-    const prices = (await (await call(db, "GET", { role: "member" }))!.json()) as object;
-    expect(Object.keys(prices).toSorted()).toEqual(["catalog", "prices"]);
+    const refused = (await call(db, "GET", { role: "member" }))!;
+    expect(refused.status).toBe(403);
+    expect(Object.keys((await refused.json()) as object)).toEqual(["error"]);
     const read = await call(db, "GET");
     expect(read?.status).toBe(200);
     const spend = (await read!.json()) as { catalog: unknown };

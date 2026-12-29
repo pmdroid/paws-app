@@ -1266,7 +1266,7 @@ async function verifyCodeHostPage(admin: Page, width: number) {
     route.fulfill({
       json: route.request().url().includes("?")
         ? { health: {}, log: [] }
-        : { admin: true, entries: [gitHubEntry()] },
+        : { entries: [gitHubEntry()] },
     }),
   );
   await visit(
@@ -1489,22 +1489,6 @@ async function verifyDashboard() {
     await expect(labelTool).toBeChecked();
     expect(experimental).toMatchObject({ prLabelTool: true, pullRequestArtifacts: false });
     await admin.screenshot({ path: join(out, `experimental-saved-${width}.png`), fullPage: true });
-    const experimentalMember = await open(width);
-    await experimentalMember.route("**/api/settings/experimental", experimentalRoute);
-    await visit(
-      experimentalMember,
-      width,
-      "experimental-member",
-      "/dashboard/workspace/experimental",
-      "Experimental",
-    );
-    const memberSwitches = experimentalMember.locator("#experimental-settings").getByRole("switch");
-    await expect(memberSwitches).toHaveCount(2);
-    await expect(memberSwitches.and(experimentalMember.locator(":disabled"))).toHaveCount(2);
-    await expect(experimentalMember.locator("#experimental-settings")).toContainText(
-      "Only a workspace admin can change this.",
-    );
-    await experimentalMember.context().close();
     const fact = (name: string, text: string, level = "ok") => ({ name, text, level });
     const checked = (state: string, message: string, facts: unknown[]) => ({
       ...{ state, message, facts, checkedAt: Date.now() - 600_000, lastWorkingAt: null },
@@ -1559,9 +1543,7 @@ async function verifyDashboard() {
         { canCheck: true, bindings: [{ id: "token", label: "Boat key", version: boatVersion }] },
       );
       return route.fulfill({
-        json: route.request().url().includes("?")
-          ? { health: {}, log: [] }
-          : { admin: true, entries: [entry] },
+        json: route.request().url().includes("?") ? { health: {}, log: [] } : { entries: [entry] },
       });
     });
     await vmProvider("boat").getByRole("link", { name: "Boat" }).click();
@@ -2167,7 +2149,7 @@ async function verifyDashboard() {
     for (const viewer of [admin, page]) {
       if (viewer === admin) await viewer.goto(`${f.origin}/dashboard/settings`);
       const tabs = viewer.getByRole("navigation", { name: "Personal settings" }).getByRole("link");
-      await expect(tabs).toHaveText(["Account", "Agent accounts", "Connections"]);
+      await expect(tabs).toHaveText(["Account", "Agent accounts", "Connections", "VM costs"]);
       await expect(tabs.and(viewer.locator('[aria-current="page"]'))).toHaveText("Account");
       await viewer.screenshot({
         path: join(out, `settings-submenu-${viewer === admin ? "admin" : "member"}-${width}.png`),
@@ -2186,15 +2168,13 @@ async function verifyDashboard() {
       path: join(out, `settings-merging-member-${width}.png`),
       fullPage: true,
     });
-    await visit(
-      page,
-      width,
-      "issue-vms-member",
-      "/dashboard/workspace/virtual-machines",
-      "Virtual machines",
+    await page.route("**/api/runners/issue-vms", (route) =>
+      route.fulfill({
+        json: { allowance: { inUse: 1, limit: 2, grantEndsAt: null }, vms: [] },
+      }),
     );
-    await expect(page.locator("#settings-head-actions")).toHaveText("View only");
-    await expect(page.locator("#issue-vm-settings :is(input, select, button)")).toHaveCount(0);
+    await visit(page, width, "vm-costs-member", "/dashboard/settings/vm-costs", "VM costs");
+    await expect(page.locator("[data-vm-allowance]")).toHaveText("1 of 2 in use");
     await verifyCodeHostPage(admin, width);
     for (const [reader, name, canManage] of [
       [admin, "settings-agent-accounts", true],

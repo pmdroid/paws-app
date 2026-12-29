@@ -26,6 +26,8 @@ export async function handleItemLimitSettingsRequest(
   if (new URL(request.url).pathname !== ITEM_LIMIT_SETTINGS_PATH) return null;
   if (!localRequest(request, options.trustedOrigin))
     return json({ error: "Item limit settings are only available on the local Paws origin" }, 403);
+  if (options.role !== undefined && !isWorkspaceAdmin(options.role))
+    return json({ error: "Only workspace admins can see and change item limits." }, 403);
   const listing = () => {
     try {
       return json(readItemLimitSettings(readSettingSections(options.home)));
@@ -36,8 +38,6 @@ export async function handleItemLimitSettingsRequest(
   };
   if (request.method === "GET") return listing();
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
-  if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can change item limits." }, 403);
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
     return json({ error: "CSRF token missing" }, 403);
   let settings: StoredItemLimits;

@@ -20,6 +20,7 @@ const realFetch = globalThis.fetch;
 let window: Window;
 let root: HTMLElement;
 let calls: { method: string; path: string; body?: unknown }[];
+let own: { vms: object[]; allowance: object };
 let spend: { month: string; spentUsd: number | null; monthlyLimitUsd: number };
 
 beforeEach(() => {
@@ -31,6 +32,7 @@ beforeEach(() => {
   root = document.body.appendChild(document.createElement("div"));
   calls = [];
   spend = { month: "2026-12", spentUsd: 12.4, monthlyLimitUsd: 50 };
+  own = { vms: [], allowance: { inUse: 0, limit: 2, grantEndsAt: null } };
   globalThis.fetch = (async (path: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -40,7 +42,7 @@ beforeEach(() => {
         return Response.json({ error: "That limit is too high." }, { status: 400 });
       spend = { ...spend, ...body };
     }
-    return Response.json(spend);
+    return Response.json(path === "/api/runners/issue-vms" ? own : spend);
   }) as unknown as typeof fetch;
 });
 
@@ -80,7 +82,7 @@ test("a member sees their own month and saves their own limit", async () => {
   expect(limit().value).toBe("50.00");
   await save("12");
   await shows("Limit saved.");
-  expect(calls).toEqual([
+  expect(calls.filter(({ path }) => path !== "/api/runners/issue-vms")).toEqual([
     { method: "GET", path: "/api/settings/issue-vm/own-spend" },
     { method: "PUT", path: "/api/settings/issue-vm/own-spend", body: { monthlyLimitUsd: 12 } },
   ]);
@@ -103,4 +105,45 @@ test("unknown spend shows no zero balance", async () => {
   await open();
   expect(root.querySelector("[data-spend-unknown]")?.textContent).toContain("on hold");
   expect(root.textContent).not.toContain("$0.00");
+});
+
+const vm = (identifier: string, more: object = {}) => ({
+  id: identifier,
+  own: true,
+  provider: "harbor",
+  providerLabel: "Harbor Cloud",
+  state: "awake",
+  identifier,
+  title: `Work on ${identifier}`,
+  stateSince: Date.now(),
+  hostRunnerName: null,
+  failure: null,
+  spec: null,
+  ...more,
+});
+const vmSection = () => root.querySelector('[aria-label="Your VMs"]')!;
+
+test("a member sees their own VMs and how many they can have, and nobody else's", async () => {
+  own.vms = [vm("ACME-1"), vm("ACME-2", { own: false })];
+  own.allowance = { inUse: 1, limit: 2, grantEndsAt: null };
+  await open();
+  await waitFor(() => vmSection().querySelector("table"), { what: "the VM list" });
+  expect(vmSection().querySelector("[data-vm-allowance]")?.textContent).toBe("1 of 2 in use");
+  expect(vmSection().textContent).toContain("ACME-1");
+  expect(vmSection().textContent).not.toContain("ACME-2");
+  expect(vmSection().textContent).not.toContain("A workspace admin");
+});
+
+test("a limit an admin gave shows until when", async () => {
+  own.allowance = { inUse: 3, limit: 4, grantEndsAt: Date.UTC(2099, 0, 31, 12) };
+  await open();
+  await shows("3 of 4 in use");
+  expect(vmSection().textContent).toContain("A workspace admin gave you this limit until");
+});
+
+test("a member without a VM learns that an admin must give them one", async () => {
+  own.allowance = { inUse: 0, limit: 0, grantEndsAt: null };
+  await open();
+  await shows("0 of 0 in use");
+  expect(vmSection().textContent).toContain("A workspace admin must give you a VM");
 });

@@ -47,7 +47,7 @@ export function pluginState(plugin: PluginSummary, switches: WorkspaceSwitches |
     runningVersion ? ` Version ${runningVersion} is running ${until}.` : "";
   const reason =
     state === "failed"
-      ? (plugin.reason ?? "Ask a workspace admin for the reason.") + kept("instead")
+      ? ((plugin.reason ?? "") + kept("instead")).trim()
       : state === "waiting_for_restart"
         ? kept("until then").trim()
         : state === "off"
@@ -109,21 +109,19 @@ export function WorkspaceSwitch({
   id,
   engine,
   switches,
-  admin,
   disabled,
   onChange,
 }: {
   id: string;
   engine: string;
   switches: WorkspaceSwitches | undefined;
-  admin: boolean;
   disabled?: boolean;
   onChange: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const entry = switches?.entries.find((row) => row.id === id);
-  if (!entry || !admin) return null;
+  if (!entry) return null;
   const toggle = async (enabled: boolean) => {
     setBusy(true);
     setError("");

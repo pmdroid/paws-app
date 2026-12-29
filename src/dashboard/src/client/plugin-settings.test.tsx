@@ -72,7 +72,6 @@ let switches: object | undefined;
 let health: Record<string, object>;
 let log: object[];
 let opened: string[];
-let admin: boolean;
 let calls: { method: string; path: string; body: unknown }[];
 let refusal: string | null;
 let rowAnswer: { status: number; body: object };
@@ -84,7 +83,6 @@ beforeEach(() => {
     host[name] = name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
   }
   entries = [harbor];
-  admin = true;
   calls = [];
   refusal = null;
   switches = undefined;
@@ -114,7 +112,7 @@ beforeEach(() => {
         workspace: body.values,
       }));
     }
-    return Response.json({ admin, entries, switches });
+    return Response.json({ entries, switches });
   }) as typeof fetch;
 });
 
@@ -153,7 +151,7 @@ const change = async (label: string, value: string) => {
   await settleReactWork();
 };
 async function open(id = harbor.id) {
-  setSettingsAdmin(admin);
+  setSettingsAdmin(true);
   document.body.innerHTML = `${renderSettingsPage("plugins", id)}<div id="page-chrome"></div>`;
   const root = document.querySelector<HTMLElement>("#plugin-page")!;
   mountPluginPage(root, ENGINE, (path) => opened.push(path));
@@ -231,29 +229,6 @@ test("a stale revision shows the reason, keeps the edit and offers a reload", as
   expect(document.querySelector("#plugin-page [role=alert]")).toBeNull();
 });
 
-test("a member sees the values without a form", async () => {
-  admin = false;
-  await open();
-  expect(shownValue("snapshot")).toBe("nightly");
-  expect(shownValue("profile")).toBe("Ubuntu · Low capacity");
-  expect(shownValue("network")).toBe("Off");
-  expect(document.querySelector("form, input, select, textarea, fieldset, button")).toBeNull();
-  expect(text()).toContain("View only. Ask a workspace admin to change these settings.");
-  expect(calls.map(({ path }) => path)).toEqual([
-    "/api/settings/plugins",
-    "/api/settings/plugins?health=1",
-  ]);
-});
-
-test("an admin who can't change installation settings sees them read-only", async () => {
-  entries = [{ ...harbor, canEdit: false }];
-  await open();
-  expect(shownValue("snapshot")).toBe("nightly");
-  expect(control("Issue VM snapshot")).toBeNull();
-  expect(control("Harbor token")).toBeNull();
-  expect(text()).toContain("The operator of this Paws manages these settings.");
-});
-
 test("a VM provider's page connects, replaces and removes its key", async () => {
   const slot = { id: "token", label: "Harbor key", help: "Paste it." };
   entries = [{ ...harbor, secrets: [], bindings: [{ ...slot, version: 0 }] }];
@@ -301,13 +276,6 @@ test.each(states)(
     expect(puts()).toHaveLength(1);
   },
 );
-
-test("a member learns that a plugin can't start, without the plugin's own words", async () => {
-  admin = false;
-  entries = [{ ...harbor, state: "failed" }];
-  await open();
-  expect(status()).toContain("Ask a workspace admin for the reason.");
-});
 
 test("the parts of a plugin's page keep their order", async () => {
   health = { "agent-tool:sample": { state: "attention", checkedAt: null, text: "Two tools." } };
@@ -463,16 +431,7 @@ test("settings Paws can't read show no Save", async () => {
   entries = [{ ...harbor, canEdit: false, problem: "Paws can’t read the saved settings." }];
   await open();
   expect(text()).toContain("Paws can’t read the saved settings.");
-  expect(text()).not.toContain("The operator of this Paws manages these settings.");
-  expect(button("Save settings")).toBeUndefined();
-});
-
-test("a member is not asked to repair settings", async () => {
-  admin = false;
-  entries = [{ ...harbor, problem: "Check them and save." }];
-  await open();
-  expect(text()).toContain("A workspace admin has to check these settings.");
-  expect(text()).not.toContain("Check them and save.");
+  expect(shownValue("snapshot")).toBe("nightly");
   expect(button("Save settings")).toBeUndefined();
 });
 
