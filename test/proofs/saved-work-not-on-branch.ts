@@ -74,7 +74,7 @@ export default {
           .join(",")
           .startsWith("work_started,restart,dispatched,turn_ended") &&
         proof.launches.some((launch) => launch.purpose === "implement") &&
-        !transitions.some((row) => row.event === "start_timed_out"),
+        !transitions.some((row) => row.event === "work_failed"),
       { transitions, launches: proof.launches.map((launch) => launch.purpose) },
     );
   },

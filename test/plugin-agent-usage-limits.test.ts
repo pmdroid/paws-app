@@ -244,9 +244,7 @@ test("a plugin agent's own reader feeds meters, metrics, alerts and placement, a
     undefined,
     new Map([["item", wait]]),
   );
-  await noteQueued({ store: s.db, now, queueStartTimeoutHours: () => 24 } as WaitNoteState, [
-    "item",
-  ]);
+  await noteQueued({ store: s.db, now } as WaitNoteState, ["item"]);
   const notes = (await listOutbox(s.db)).map(({ payload }) => (payload as { body?: string }).body);
   expect(notes).toContainEqual(
     expect.stringContaining(`Queued. ${LABEL} usage limit reached until`),

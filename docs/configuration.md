@@ -161,7 +161,7 @@ Paws merges after verification, required CI, reviews and branch protection permi
 
 Workspace › Queue and limits. Saves apply to the next scheduling pass.
 
-- **Start timeout**: how many hours an item may wait to start before Paws fails it, 1 to 720, default 24. Delegating the item again retries.
+- **Start timeout** sets how many hours Paws waits before asking whether to keep waiting or stop. Choose 1 to 720 hours. The default is 24. The clock starts when work enters the queue. A known usage reset starts the clock at the reset time. Work waiting for an unfinished dependency has no separate deadline. **Keep waiting** adds another full interval. If the item can start before you answer, Paws closes the question and starts it.
 - **Running at once per person or project**: 1 to 1000; empty (default) means no limit. Free runners take turns between the people and projects with queued work.
 
 #### Time limits

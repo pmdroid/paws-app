@@ -1,8 +1,9 @@
 import { itemKeySql } from "./item-key";
 import { and, eq, gt, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
-import { HOLD_REASONS, type WorkItemState } from "../core";
+import type { WorkItemState } from "../core";
+import { schedulerWaitFilter } from "./wait-record";
 import { type Q, type Steps } from "./db";
-import { type ItemHoldReason } from "./item-hold";
+import type { ItemHoldReason, QueueHold } from "./item-hold";
 import { itemPhaseObservationsSteps, type ItemPhaseObservation } from "./item-phase-observations";
 import { itemStateSinceSql } from "./item-state-since";
 import { providerLabel, loginsWanted } from "./inference-route";
@@ -25,10 +26,12 @@ export type ItemPhaseItem = {
 };
 
 export type ItemPhaseHold = {
-  reason: ItemHoldReason;
   blockers: string[];
   since: number | null;
-};
+} & (
+  | { reason: ItemHoldReason; queueLine?: undefined }
+  | { reason: QueueHold["reason"]; queueLine: string }
+);
 
 export type ItemPhaseSources = {
   items: ItemPhaseItem[];
@@ -162,6 +165,7 @@ export function* itemPhaseSourcesSteps(
         itemId: waitRecord.itemId,
         reason: waitRecord.reason,
         detail: waitRecord.detail,
+        line: waitRecord.line,
         since: waitRecord.since,
         intervalSince: itemHoldInterval.startedAt,
       })
@@ -170,7 +174,7 @@ export function* itemPhaseSourcesSteps(
         itemHoldInterval,
         and(eq(itemHoldInterval.itemId, waitRecord.itemId), isNull(itemHoldInterval.endedAt)),
       )
-      .where(and(inArray(waitRecord.itemId, ids), inArray(waitRecord.reason, HOLD_REASONS))),
+      .where(and(inArray(waitRecord.itemId, ids), schedulerWaitFilter(q))),
   );
   const positions = yield* q.all(
     q.orm
@@ -197,11 +201,13 @@ export function* itemPhaseSourcesSteps(
       ]),
     ),
     holds: new Map(
-      holds.map(({ itemId, reason, detail, since, intervalSince }) => [
+      holds.map(({ itemId, reason, detail, since, intervalSince, line }) => [
         itemId,
         {
           since: intervalSince ?? since,
-          reason: reason as ItemHoldReason,
+          ...(detail.blockers
+            ? { reason: (detail.hold ?? reason) as ItemHoldReason }
+            : { reason: reason as QueueHold["reason"], queueLine: line }),
           blockers: (detail.blockers ?? []) as string[],
         },
       ]),

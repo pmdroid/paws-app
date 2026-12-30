@@ -11,7 +11,6 @@ export const ALERT_KINDS = [
   { id: "dead_outbox", label: "Outbox delivery failed permanently" },
   { id: "deploy_lag", label: "Paws deployment is behind" },
   { id: "fix_rounds_spent", label: "Repeated Closeout fix rounds" },
-  { id: "idle_capacity", label: "Runner slots are idle" },
   { id: "issue_vm_oversize", label: "A repository requests an issue VM larger than available" },
   { id: "issue_vm_provider_refused", label: "A VM provider is paused" },
   { id: "issue_vm_setup_failing", label: "Issue VM setup is failing or stalled" },

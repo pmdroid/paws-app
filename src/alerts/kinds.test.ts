@@ -72,9 +72,6 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
       jobs: [{ itemId: "a", status: "failed", attempts: 5, lastError: "failed", at }],
       testTimeouts: [at, at, at],
       deadOutbox: [{ id: 1, op: "plan", error: "failed", at }],
-      queuedNow: false,
-      lastQueuedAt: null,
-      freeSlots: 2,
       capacity: 0,
     },
     {

@@ -77,7 +77,6 @@ test("stage reports keep optional startup timings and open Closeout episodes", a
         acknowledgementMs: timing,
         phasesMs,
         cancelled: 0,
-        timedOut: 0,
         failed: 0,
         waiting: 0,
         failedInstalls: 0,

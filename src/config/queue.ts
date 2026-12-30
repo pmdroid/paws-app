@@ -1,6 +1,7 @@
+import { DEFAULT_QUEUE_START_TIMEOUT_HOURS } from "../core";
 import { saveSettingsSection, type PawsConfigFile } from "./file";
 
-export const DEFAULT_QUEUE_START_TIMEOUT_HOURS = 24;
+export { DEFAULT_QUEUE_START_TIMEOUT_HOURS };
 export const MAX_QUEUE_START_TIMEOUT_HOURS = 720;
 export const MAX_RUNNING_PER_OWNER = 1000;
 

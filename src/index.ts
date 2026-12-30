@@ -3089,7 +3089,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
       created.jobs.register(JOB_KIND.workLiveness, async () => {
-        await sweepLiveness(store, Date.now(), { codeHostMissing: codeHost === null });
+        await sweepLiveness(store, Date.now(), {
+          pickup: ["queued"],
+          codeHostMissing: codeHost === null,
+        });
       });
       await enqueueJobOnce(store, {
         queue: JOB_KIND.workLiveness,

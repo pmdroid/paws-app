@@ -317,21 +317,10 @@ test("dead_outbox names the op and the error of a row that died in the last hour
   expect(alerts[0]!.title).toContain("plan");
 });
 
-test("idle_capacity fires on 2 free slots and no queued item for 30 minutes", async () => {
+test("free slots in a quiet workspace need no alert", async () => {
   const db = await store();
   await idleRunner(db, 2, NOW - 31 * MINUTE);
-  expect(await readAlerts(db, NOW)).toEqual([
-    expect.objectContaining({ id: "idle_capacity", severity: "info", count: 2 }),
-  ]);
-});
-
-test("idle_capacity stays quiet with one free slot or a recent queue", async () => {
-  const one = await store();
-  await idleRunner(one, 1, NOW - 31 * MINUTE);
-  expect(await ids(one)).toEqual([]);
-  const recent = await store();
-  await idleRunner(recent, 2, NOW - 29 * MINUTE);
-  expect(await ids(recent)).toEqual([]);
+  expect(await readAlerts(db, NOW)).toEqual([]);
 });
 
 test("alerts are listed newest first", async () => {

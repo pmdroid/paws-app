@@ -60,8 +60,6 @@ export const REPEATED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
 export const TEST_TIMEOUT_THRESHOLD = 3;
 export const TEST_TIMEOUT_WINDOW_MS = 2 * 60 * MINUTE_MS;
 export const DEAD_OUTBOX_WINDOW_MS = 60 * MINUTE_MS;
-export const IDLE_FREE_SLOTS = 2;
-export const IDLE_WINDOW_MS = 30 * MINUTE_MS;
 export const SHARED_FAILURE_ITEMS = 2;
 export const SHARED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
 export const MERGE_STALL_WARNING_MS = 45 * MINUTE_MS;
@@ -202,24 +200,6 @@ function deadOutbox(
     since: Math.min(...group.at),
     count: group.at.length,
   }));
-}
-
-function idleCapacity(
-  facts: { queuedNow: boolean; lastQueuedAt: number | null; freeSlots: number },
-  now: number,
-): Alert[] {
-  if (facts.freeSlots < IDLE_FREE_SLOTS || facts.queuedNow) return [];
-  if (facts.lastQueuedAt !== null && facts.lastQueuedAt > now - IDLE_WINDOW_MS) return [];
-  return [
-    {
-      id: "idle_capacity",
-      severity: "info",
-      title: `${facts.freeSlots} runner slots are free and nothing is queued`,
-      detail: `No item has been queued for ${IDLE_WINDOW_MS / MINUTE_MS} minutes.`,
-      since: facts.lastQueuedAt ?? now - IDLE_WINDOW_MS,
-      count: facts.freeSlots,
-    },
-  ];
 }
 
 function duration(ms: number): string {
@@ -957,7 +937,6 @@ export async function readAlerts(
     ...repeatedFailures(facts.jobs),
     ...testTimeouts(facts.testTimeouts),
     ...deadOutbox(facts.deadOutbox),
-    ...idleCapacity(facts, now),
     ...agentQuotaExhausted(quota, now),
     ...mergeStalled(merges, now),
     ...stuck
