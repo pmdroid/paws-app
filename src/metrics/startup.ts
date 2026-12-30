@@ -16,7 +16,7 @@ export const STARTUP_PHASES = [
 
 export type StartupPhase = (typeof STARTUP_PHASES)[number];
 
-export type StartupOutcome = "started" | "cancelled" | "timed_out" | "failed" | "waiting";
+export type StartupOutcome = "started" | "cancelled" | "failed" | "waiting";
 
 export type StartupRecord = StartupItemRow;
 
@@ -47,9 +47,9 @@ function failedAttempt(vm: StartupVmRow): boolean {
 function outcomeOf(record: StartupRecord, firstTurnAt: number | null): StartupOutcome {
   if (firstTurnAt !== null) return "started";
   const names = new Set(record.events.map((event) => event.event));
-  if (names.has("start_timed_out")) return "timed_out";
   if (names.has("cancel") || record.state === "cancelled") return "cancelled";
-  if (names.has("run_failed") || record.state === "failed") return "failed";
+  if (names.has("work_failed") || names.has("run_failed") || record.state === "failed")
+    return "failed";
   return "waiting";
 }
 
@@ -161,7 +161,6 @@ export function summarizeStartup(samples: readonly StartupSample[]) {
           ]),
         ) as Record<StartupPhase, ReturnType<typeof distribution>>,
         cancelled: outcomes("cancelled"),
-        timedOut: outcomes("timed_out"),
         failed: outcomes("failed"),
         waiting: outcomes("waiting"),
         failedInstalls: sum("failedInstalls"),

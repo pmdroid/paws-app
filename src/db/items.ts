@@ -1883,7 +1883,6 @@ function failureEvent(state: WorkItemState): WorkItemEvent | null {
     case "recovering":
       return "crash_budget_used";
     case "queued":
-      return "start_timed_out";
     case "merge_queue":
       return "work_failed";
     default:

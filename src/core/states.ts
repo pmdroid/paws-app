@@ -57,7 +57,6 @@ export const WORK_ITEM_EVENTS = [
   "answer_stopped",
   "work_failed",
   "cancel",
-  "start_timed_out",
   "work_started",
 ] as const;
 
