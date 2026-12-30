@@ -100,6 +100,9 @@ export type StartWorkResult =
   | ({ ok: true; started: boolean } & SavedWork)
   | { ok: false; refusal: StartRefusal };
 
+/* Security: The kinds of saved work that a member's Start in the dashboard approves: a person's proposal, a scheduled run and an event source's report. Any other kind, such as work added through MCP, needs its own approval first. */
+const START_APPROVES = ["proposal:", "schedule:", "event-source:"];
+
 const MAX_TITLE = 200;
 const MAX_KEY = 200;
 const REPOSITORY = /^(?:[a-z0-9_.-]+\/[a-z0-9_.-]+|local:[0-9A-HJKMNP-TV-Z]{26})$/i;
@@ -350,7 +353,7 @@ export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkRes
       return refuse("changed", "The work changed after it was approved. It needs a new approval.");
     if (
       input.fromDashboardProposals &&
-      (start.idempotencyKey.startsWith("proposal:") || start.idempotencyKey.startsWith("schedule:"))
+      START_APPROVES.some((kind) => start.idempotencyKey.startsWith(kind))
     ) {
       const approved = yield* approveProposedWorkSteps(q, {
         itemId: start.itemId,
