@@ -79,9 +79,7 @@ try {
       return route.fulfill({ json: { ok: true, queued: true }, status: 202 });
     });
     const base = "http://127.0.0.1:" + server.port + "/dashboard";
-    await page.goto(base);
-    const answer = page.locator('a[href$="/issues/ENG-103#issue-questions"]').first();
-    await answer.click();
+    await page.goto(base + "/issues/ENG-103#issue-questions");
     const chat = page.locator(".issue-chat");
     const card = chat.locator("#issue-questions");
     await expect(card.getByText(question.title)).toBeVisible();

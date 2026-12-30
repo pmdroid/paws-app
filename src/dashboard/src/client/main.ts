@@ -1,3 +1,5 @@
+import { showsBoard } from "./board-view";
+import { viewBoard } from "./issues-board";
 import { createElement, type ReactElement } from "react";
 import { typing } from "./shortcuts";
 import { journalCaught } from "../journal";
@@ -50,7 +52,8 @@ import {
   type IssueListFilter,
 } from "./issue-filter";
 import { openDetail, renderBanner, renderPending, type RenderModel } from "./render-model";
-import { viewOverview } from "./overview-view";
+import { Inbox } from "./inbox";
+import { linearBacklog } from "./backlog";
 import { focusFilterOnSlash, selectedOverviewRow } from "./shortcuts";
 import type { LaneFilter } from "./merge-queue";
 import { mergeQueueShortcut, mergeRows, toggleMergeRow } from "./merge-queue-rows";
@@ -147,7 +150,8 @@ const newWork = createNewWork(
     await router.navigate(routePath({ view: "issues", id: key }));
   },
   () => {
-    if (workspaceReady && currentRoute().view === "issues" && page.issues) paint();
+    if (workspaceReady && currentRoute().view === "issues" && (page.issues || page.overview))
+      paint();
     else refreshOverview();
   },
 );
@@ -255,7 +259,13 @@ document.addEventListener("change", (event) => rememberLinkAskDraft(event.target
 router.subscribe((state) => {
   if (state.location.pathname === shownPath) {
     if (state.location.search === shownSearch) return;
+    const swapped =
+      showsBoard(currentRoute(), shownSearch) !== showsBoard(currentRoute(), state.location.search);
     shownSearch = state.location.search;
+    if (swapped) {
+      routeChanged();
+      return;
+    }
     paint();
     return;
   }
@@ -322,7 +332,10 @@ function routeChanged(): void {
   loader.navigate();
   if (workspaceReady && followSettingsRedirect()) return;
   const route = currentRoute();
-  const resource = routeResource(route);
+  shell.setSummary(null);
+  const resource = showsBoard(route, router.state.location.search)
+    ? "overview"
+    : routeResource(route);
   const shown =
     route.view === "question"
       ? false
@@ -363,7 +376,9 @@ async function refresh(): Promise<boolean> {
     return false;
   }
   void needsInput.refresh(currentEngine());
-  const loaded = await loader.load(route);
+  const loaded = await loader.load(
+    showsBoard(route, router.state.location.search) ? { view: "overview" } : route,
+  );
   if (loaded === "stale" || loaded === "signed-out") return false;
   if (loaded === "applied") {
     phase = "ready";
@@ -803,10 +818,11 @@ function paint(): void {
                 ? repositoriesPage
                 : null;
   lazy?.load();
-  const browserList = route.view === "issues" && route.id === null && standaloneWorkspace();
+  const board = showsBoard(route, router.state.location.search);
+  const browserList =
+    !board && route.view === "issues" && route.id === null && standaloneWorkspace();
   if (browserList) issueBrowser.load();
-  const ownPage =
-    route.view === "overview" || route.view === "costs" || route.view === "repositories";
+  const ownPage = board || route.view === "costs" || route.view === "repositories";
   if (!ownPage) pageRenderer.load();
   const evidence = evidencePage.value;
   const settings = settingsPage.value;
@@ -837,29 +853,66 @@ function paint(): void {
   };
   const CostsPage = costsPage.value;
   const RepositoriesPage = repositoriesPage.value;
-  const view =
-    route.view === "overview"
+  const view = board
+    ? {
+        top: "",
+        banner: renderBanner(model),
+        title: "Paws status · Issues",
+        content: model.overview
+          ? viewBoard(model.overview, model.setup, themedMarkup, model.overviewSelection, {
+              runners: overviewRunners,
+              control: drawsLocally()
+                ? async (action, workItemId, version) => {
+                    const queued = await sendExecutionControl(workItemId, action, {
+                      workItemId,
+                      version,
+                    });
+                    await reload();
+                    return queued;
+                  }
+                : undefined,
+              focusSearch: focusFilterOnSlash,
+              newWork,
+              search: router.state.location.search,
+              update: (search) =>
+                void router.navigate(routePath({ view: "issues", id: null }) + search, {
+                  replace: true,
+                }),
+              summary: (total, needs) =>
+                shell.setSummary(
+                  needs
+                    ? {
+                        tone: "warn",
+                        label: needs + (needs === 1 ? " needs you" : " need you"),
+                        detail: total + (total === 1 ? " issue" : " issues") + " shown",
+                      }
+                    : {
+                        tone: "accent",
+                        label: total + (total === 1 ? " issue" : " issues") + " shown",
+                      },
+                ),
+            })
+          : renderPending(model),
+      }
+    : route.view === "overview"
       ? {
           top: "",
           banner: renderBanner(model),
           title: "Paws status · Overview",
-          content: model.overview
-            ? viewOverview(model.overview, model.setup, themedMarkup, model.overviewSelection, {
-                runners: overviewRunners,
-                control: drawsLocally()
-                  ? async (action, workItemId, version) => {
-                      const queued = await sendExecutionControl(workItemId, action, {
-                        workItemId,
-                        version,
-                      });
-                      await reload();
-                      return queued;
-                    }
-                  : undefined,
-                focusSearch: focusFilterOnSlash,
-                newWork,
-              })
-            : renderPending(model),
+          content:
+            model.overview && pageRenderer.value
+              ? createElement(Inbox, {
+                  key: workspaceReader(),
+                  overview: model.overview,
+                  setup: model.setup,
+                  search: router.state.location.search,
+                  navigate: (url, replace = false) => void router.navigate(url, { replace }),
+                  renderConversation: (detail) =>
+                    pageRenderer.value!.inboxConversation(detail, closeout),
+                  summary: shell.setSummary,
+                  seen: (id) => void needsInput.seen(currentEngine(), id, readCsrfToken(document)),
+                })
+              : renderPending(model),
         }
       : route.view === "issues" &&
           route.id === null &&
@@ -922,7 +975,12 @@ function paint(): void {
                   repository: route.id,
                 }),
               }
-            : ((ownPage || browserList ? null : pageRenderer.value?.render(model)) ?? {
+            : ((ownPage || browserList
+                ? null
+                : pageRenderer.value?.render({
+                    ...model,
+                    backlog: route.view === "issues" && !route.id ? linearBacklog(newWork) : "",
+                  })) ?? {
                 top: "",
                 banner: renderBanner(model),
                 title: "Paws status",
@@ -1018,9 +1076,7 @@ function paint(): void {
       newWorkRoot,
       currentEngine(),
       source(),
-      model.route.view === "overview" ||
-        model.route.view === "findings" ||
-        (model.route.view === "issues" && model.route.id === null),
+      model.route.view === "findings" || (model.route.view === "issues" && model.route.id === null),
     );
   const executionRoot = document.querySelector<HTMLElement>("#execution-controls");
   if (executionRoot) {
@@ -1362,9 +1418,15 @@ function onClick(event: MouseEvent): void {
     void reload();
     if (currentRoute().view === "runners") void runnerPage.value?.refresh();
   }
+  if (action === "backlog-start" || action === "backlog-edit") {
+    const id = target.closest("[data-item]")?.getAttribute("data-item");
+    if (id) newWork.openProposal(id, action === "backlog-edit" ? "edit" : "start");
+    return;
+  }
   if (action === "issue-filter") {
     const filter = target.closest("[data-issue-filter]")?.getAttribute("data-issue-filter");
     if (
+      filter === "backlog" ||
       filter === "all" ||
       filter === "active" ||
       filter === "needs" ||
@@ -1743,7 +1805,7 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   currentIssueId = id;
   if (event.key === "x") {
-    if (event.repeat) return;
+    if (event.repeat || row.dataset.issueState === "backlog") return;
     if (selectedIssueIds.has(id)) selectedIssueIds.delete(id);
     else selectedIssueIds.add(id);
     markIssueSelection(row);
@@ -1827,7 +1889,7 @@ function applyIssueFilter(search = router.state.location.search): void {
   const field = root.querySelector<HTMLInputElement>("[data-issue-search-field]");
   if (field && field.value !== filter.query) field.value = filter.query;
 
-  const counts = { all: 0, active: 0, needs: 0, done: 0, ci: 0, archived: 0 };
+  const counts = { backlog: 0, all: 0, active: 0, needs: 0, done: 0, ci: 0, archived: 0 };
   let visible = 0;
   for (const group of root.querySelectorAll<HTMLElement>("[data-issue-group]")) {
     let count = 0;
@@ -1848,7 +1910,8 @@ function applyIssueFilter(search = router.state.location.search): void {
         else {
           counts.all += 1;
           if (groupKey === "ci") counts.ci += 1;
-          if (state === "active" || state === "needs" || state === "done") counts[state] += 1;
+          if (state === "backlog" || state === "active" || state === "needs" || state === "done")
+            counts[state] += 1;
         }
       }
       const show = issueRowMatches(entry, filter, viewerId);
@@ -1869,7 +1932,14 @@ function applyIssueFilter(search = router.state.location.search): void {
     }
   }
   const empty = root.querySelector<HTMLElement>(".issue-filter-empty");
-  if (empty) empty.hidden = visible > 0;
+  if (empty) {
+    empty.hidden = visible > 0;
+    if (empty.tagName === "P")
+      empty.textContent =
+        filter.state === "backlog" && !root.querySelector("[data-issue-group=backlog]")
+          ? "No backlog items. Choose New work and select Add to backlog."
+          : "No issues match this filter.";
+  }
   for (const button of root.querySelectorAll<HTMLButtonElement>("[data-issue-filter]")) {
     const state = button.dataset.issueFilter as IssueListFilter["state"];
     button.setAttribute("aria-pressed", String(state === filter.state));

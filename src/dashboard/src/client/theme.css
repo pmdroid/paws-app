@@ -6050,3 +6050,5 @@ div:has(> #content .costs-page) {
 @import "./view-status.css";
 @import "./issue-tracker.css";
 @import "./issue-details.css";
+@import "./kanban.css";
+@import "./inbox.css";

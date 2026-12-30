@@ -15,6 +15,7 @@ import { errorBanner } from "./page-states";
 import { routeResource, type Route } from "./route";
 
 export interface RenderModel {
+  backlog?: string;
   route: Route;
   phase: "loading" | "ready" | "error";
   overview?: OverviewResponse | null;

@@ -139,6 +139,7 @@ const event = z.object({
 });
 const review = z.object({ round: number, state: z.enum(view.VISUAL_REVIEW_STATES) });
 const overviewItem = item.extend({
+  message: z.object({ id: number, at: text, preview: text.max(480) }).optional(),
   workItemId: optional,
   pr: pull,
   mergePhase,
@@ -179,7 +180,15 @@ const ask = z.object({
 const overview = z.object({
   ...resource,
   issues: z.array(overviewItem),
-  questions: z.array(z.object({ id: text, itemId: text, title: text, linkAsk: ask.nullable() })),
+  questions: z.array(
+    z.object({
+      id: text,
+      itemId: text,
+      title: text,
+      askedAt: text.optional(),
+      linkAsk: ask.nullable(),
+    }),
+  ),
   mergedTimes: z
     .object({ since: text, merged: number, medianMs: number, p90Ms: number, states: z.array(time) })
     .nullable(),

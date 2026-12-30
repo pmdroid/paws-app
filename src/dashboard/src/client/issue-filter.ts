@@ -3,7 +3,7 @@ import { itemLabel } from "./format";
 
 export const NO_PROJECT_FILTER = "none";
 
-export type IssueStateFilter = "all" | "active" | "needs" | "done" | "ci" | "archived";
+export type IssueStateFilter = "backlog" | "all" | "active" | "needs" | "done" | "ci" | "archived";
 
 export type IssueListFilter = {
   state: IssueStateFilter;
@@ -49,6 +49,7 @@ export function issueFilterFromSearch(
   const state = params.get("state");
   return {
     state:
+      state === "backlog" ||
       state === "active" ||
       state === "needs" ||
       state === "done" ||

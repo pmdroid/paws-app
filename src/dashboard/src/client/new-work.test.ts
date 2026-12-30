@@ -594,7 +594,7 @@ describe("New work panel", () => {
       const status = root.querySelector<HTMLElement>("[data-panel-status]")!;
       await until(() => status.textContent !== "");
       expect(status.textContent).toBe(
-        "Saved for later. It can start once Paws has what it needs to run.",
+        "Added to backlog. It can start once Paws has what it needs to run.",
       );
       local = { ...local, missing: [] };
       const toggle = Object.assign(new Event("toggle"), { newState: "open" });
@@ -675,6 +675,7 @@ describe("New work panel", () => {
       proposal.version = 1;
       form.mount(root, ENGINE, "live");
       await until(() => form.saved?.[0]?.version === 1);
+      form.openProposal(proposal.itemId, "edit");
       root.querySelector<HTMLButtonElement>('[data-proposal-action="dismiss"]')!.click();
       await until(() => versions.length > 0);
       expect(versions).toEqual([1]);
@@ -746,9 +747,9 @@ describe("New work panel", () => {
         return Response.json({ canStart: true, repositories: ["acme/web"] });
       return Response.json({ key: "PAWS-1" }, { status: 201 });
     }) as unknown as typeof fetch;
-    const { root } = await mounted();
-    await until(() => root.querySelector("[data-proposal-item]") !== null);
-    root.querySelector<HTMLButtonElement>('[data-proposal-action="edit"]')!.click();
+    const { root, form } = await mounted();
+    await until(() => form.saved?.length === 1);
+    form.openProposal(proposal.itemId, "edit");
     const select = root.querySelector<HTMLSelectElement>('[name="repository"]')!;
     expect(select.value).toBe("gone/repo");
     expect(
@@ -861,9 +862,9 @@ describe("New work panel", () => {
         return Response.json({ canStart: true, repositories: ["acme/web"] });
       return Response.json({ key: "PAWS-2" }, { status: 201 });
     }) as unknown as typeof fetch;
-    const { root } = await mounted();
-    await until(() => root.querySelector("[data-proposal-item]") !== null);
-    root.querySelector<HTMLButtonElement>('[data-proposal-action="edit"]')!.click();
+    const { root, form } = await mounted();
+    await until(() => form.saved?.length === 1);
+    form.openProposal(proposal.itemId, "edit");
     expect(root.querySelector<HTMLInputElement>('[name="title"]')!.value).toBe("Old title");
     const panel = root.querySelector<HTMLElement>(".work-panel")!;
     const closed = new Event("toggle") as Event & { newState?: string };
@@ -917,13 +918,13 @@ describe("New work panel", () => {
         return Response.json({ canStart: true, repositories: ["acme/web"] });
       return Response.json({ key: "PAWS-1" }, { status: 201 });
     }) as unknown as typeof fetch;
-    const { root } = await mounted();
-    await until(() => root.querySelector("[data-proposal-item]") !== null);
-    root.querySelector<HTMLButtonElement>('[data-proposal-action="edit"]')!.click();
+    const { root, form } = await mounted();
+    await until(() => form.saved?.length === 1);
+    form.openProposal(proposal.itemId, "edit");
     const priority = root.querySelector<HTMLSelectElement>('[name="proposedPriority"]')!;
     expect(priority.value).toBe("low");
     priority.value = "high";
-    root.querySelector<HTMLButtonElement>('[data-proposal-action="start"]')!.click();
+    form.openProposal(proposal.itemId, "start");
     await until(() => calls.length > 0);
     await until(() => root.querySelector<HTMLElement>("[data-panel-error]")!.hidden === false);
     expect(priority.value).toBe("high");
@@ -935,7 +936,7 @@ describe("New work panel", () => {
     });
 
     allowRevision = true;
-    root.querySelector<HTMLButtonElement>('[data-proposal-action="start"]')!.click();
+    form.openProposal(proposal.itemId, "start");
     await until(() => opened.length === 1);
     expect(calls).toHaveLength(3);
     expect(calls[1]).toMatchObject({ action: "revise", version: 0 });
