@@ -77,7 +77,7 @@ try {
       if (response.status() >= 400) errors.push(response.status() + " " + response.url());
     });
     const root = "http://127.0.0.1:" + server.port + "/dashboard/issues";
-    await page.goto(root);
+    await page.goto(root + "?view=list");
     try {
       const rows = page.locator(".il-row");
       const pick = (key: string) => page.locator("#row-" + key + " .il-grid").click();

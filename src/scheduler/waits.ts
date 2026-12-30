@@ -21,8 +21,9 @@ export type ItemWait = {
   | { kind: "overlap"; blocker: string; files: string[]; start?: true }
   | {
       kind: "runner";
-      position: number;
+      position: number | null;
       noRunner?: string;
+      capped?: true;
       reminderKey?: string;
       restart: Exclude<RestartReason, "follow_up" | "answer"> | null;
     }
@@ -114,12 +115,14 @@ export function* itemWaitsSteps(
         continue;
       }
       const position = positions.get(item.id);
-      if ((hold?.reason === "slot" || hold?.reason === "cap") && position !== undefined)
+      const noRunner = hold?.reason === "slot" ? hold.blockers[0] : undefined;
+      if (hold?.reason === "cap" || noRunner || (hold?.reason === "slot" && position !== undefined))
         faces.push({
           ...base,
           kind: "runner",
-          position,
-          ...(hold.reason === "slot" && hold.blockers[0] ? { noRunner: hold.blockers[0] } : {}),
+          position: position ?? null,
+          ...(hold?.reason === "cap" ? { capped: true } : {}),
+          ...(noRunner ? { noRunner } : {}),
           restart: yield* restartReasonSteps(q, item.id),
         });
     }

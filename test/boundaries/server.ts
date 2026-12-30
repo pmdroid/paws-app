@@ -1,6 +1,7 @@
 export default [
   "session-search",
   "network",
+  "assets",
   "core",
   "http-contract",
   "server-status",
@@ -34,6 +35,7 @@ export default [
   "vm-hosts",
   "metrics",
   "alerts",
+  "liveness",
   "alert-destinations",
   "costs",
   "repository-checks",

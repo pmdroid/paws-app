@@ -205,7 +205,7 @@ test("a signed-out agent account before the first tool call asks at once", async
     startup: {
       error: () =>
         new UserFacingError(
-          "No paired runner can run claude for this issue right now: goldbox: agent not signed in. Check runner status in Settings.",
+          "No runner can run claude for this issue right now: goldbox: agent not signed in. Check runner status in Settings.",
         ),
     },
     times: Infinity,

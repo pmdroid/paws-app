@@ -132,7 +132,7 @@ function signedInAccount({
       signal?.throwIfAborted();
       const { owner, repo } = splitRepository(repository);
       const { client } = await app();
-      const token = await (await provider({ owner, repo })).tokenFor("merge");
+      const token = await (await provider({ owner, repo })).tokenFor("merge", signal);
       const send: SignedIn["send"] = (method, suffix, body, as = token) =>
         client.request({
           method,

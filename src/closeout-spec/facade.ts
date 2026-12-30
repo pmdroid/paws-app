@@ -348,6 +348,16 @@ export async function changedRepositoryConfigError(
   return parseRepositoryConfig(text, "all").error;
 }
 
+export async function trustedRulecheckDigest(
+  repo: string,
+  base: string,
+): Promise<string | undefined> {
+  const listed = await filled({ repo, git: gitReader }, () =>
+    gitReader.listBlobs(repo, base, ".rulecheck"),
+  );
+  return listed.ok ? rulecheckTreeDigest(listed.blobs) : undefined;
+}
+
 export async function trustedRulecheckPass(
   repo: string,
   passes: readonly TurnPass[],
@@ -372,10 +382,7 @@ export async function trustedRulecheckPass(
     )
   )
     return undefined;
-  const listed = await filled({ repo, git: gitReader }, () =>
-    gitReader.listBlobs(repo, base, ".rulecheck"),
-  );
-  const digest = listed.ok ? rulecheckTreeDigest(listed.blobs) : undefined;
+  const digest = await trustedRulecheckDigest(repo, base);
   return digest === undefined ? undefined : candidates.find((pass) => pass.command === digest);
 }
 

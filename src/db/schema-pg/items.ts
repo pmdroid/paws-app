@@ -131,6 +131,7 @@ export const workDependency = pgTable(
     hold: text(),
     /* Invariant: The runner release that has the merge, or the deployed merge commit. Null until then. */
     holdMet: text("hold_met"),
+    releasedAt: bigint("released_at", { mode: "number" }),
   },
   (table) => [
     primaryKey({

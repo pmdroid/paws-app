@@ -1,3 +1,4 @@
+import { issueVmLimitSteps } from "../issue-vm";
 import { livePreviewFor } from "../repository-config";
 import type { RunExtensions } from "../extensions";
 import { assertReviewerInstalledSteps, ReviewerNotInstalled } from "./missing-reviewer";
@@ -160,6 +161,7 @@ import {
   type RunnerHostRefusal,
 } from "../db";
 import { finishOpenedSessions } from "./session-done";
+import { reconcileStoppedBlockers } from "./stopped-blockers";
 import { noteQueued, noteWaits, type WaitNoteState } from "./wait-notes";
 import { createHash, randomUUID } from "node:crypto";
 import { askSteps, restartSteps, awaitQuestionSteps } from "./operations";
@@ -241,6 +243,8 @@ import {
   unsupportedModelsSteps,
   getCloseoutProgressSteps,
   getWorkItemSteps,
+  itemHasOpenQuestionSteps,
+  listJobsForItemsSteps,
   openSpendLinkAsksSteps,
   type LinkAsk,
   publicationHeldWorkSteps,
@@ -369,6 +373,7 @@ import {
   trustedPolicyFiles,
   trustedProbePassIds,
   trustedRulecheckPass,
+  trustedRulecheckDigest,
   RULECHECK_REUSED,
   rulecheckPasses,
   type RulecheckResult,
@@ -536,6 +541,7 @@ import {
   listRunsSteps,
   itemFiledIssuesSteps,
   type Job,
+  CONTROL_JOB_MS,
   type JobLoop,
   type JobContext,
   type OutboxDispatcher,
@@ -634,12 +640,13 @@ import { blockingIssuesSteps, startupFailedSteps, startupPausedSteps } from "../
 import {
   createAdmission,
   dispatch,
+  SCHEDULER_TICK_MS,
   type IssueVmPlacement,
   type ItemAdmission,
   type ItemWait,
   type SchedulerOptions,
 } from "../scheduler";
-import { isIssueSourceRateLimit } from "../core";
+import { isIssueSourceRateLimit, untilAborted } from "../core";
 import {
   ASK_TEAM_REASON,
   answerSteps,
@@ -668,6 +675,7 @@ import {
   visualReviewApprovalsSteps,
   visualReviewPullRequestNote,
   visualReviewHandoffSteps,
+  postNoteSteps,
 } from "./visual-review";
 import {
   closeLinkAsksOnHead,
@@ -741,6 +749,7 @@ import { sweepHandMerges, type HandMergeSweep } from "./hand-merges";
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
 import { runChecksStage } from "./checks-stage";
+import { installedRulecheck } from "./rulecheck-adapter";
 import { runImplementStage } from "./implement-stage";
 import { isIndependentOfImplementer, runReviewStage } from "./review-stage";
 import { closeoutFocus } from "./closeout-focus";
@@ -915,7 +924,7 @@ import {
 import { TEST_LANE_ACTIVITY, waitForTestLane } from "./test-lane";
 import { createRepositoryGit } from "./repository-git";
 import { readFixDiff, settleReviewEscapes } from "./review-escapes";
-import { recordAcceptedFindings } from "./review-findings";
+import { acceptedReviewEvent, recordAcceptedFindings } from "./review-findings";
 import {
   failedReviewFindings,
   openFindings,
@@ -971,6 +980,7 @@ export type OrchestratorOptions = {
   extensions?: RunExtensions;
   pluginHost?: PluginHost;
   verifyStages?: readonly VerifyRegistration[];
+  requireRulecheckAdapter?: boolean;
   /* Why: Says why a stage that a check names isn't registered. */
   missingStage?: (stageId: string) => Promise<string>;
   closeoutGate?: (options: CloseoutGateOptions) => CloseoutGate;
@@ -1117,6 +1127,7 @@ export type OrchestratorOptions = {
   ) => Steps<IssueVmPlacement | null>;
   // Why: The runner release new issue VMs get, so a VM with another one is replaced at its next turn.
   issueVmRunner?: () => { version: string; since: number } | null;
+  canCreateIssueVm?: (itemId: string, now: number) => Promise<boolean>;
   runnerSetupNeed?: (itemId: string, use: AgentUse, now: number) => Promise<RunnerSetupNeed | null>;
   repositoryRefusals?: (
     itemId: string,
@@ -1226,6 +1237,7 @@ export class Orchestrator {
       expires: number;
     }
   >();
+  private readonly repositoryReadRetries = new Map<string, number>();
   private readonly repositoryReads = new Set<string>();
   private readonly repositoryPasses = new Set<Promise<void>>();
   private readonly activitySeqs = new Map<string, Map<string, number>>();
@@ -1457,13 +1469,11 @@ export class Orchestrator {
       const itemId = readString(job.payload, "itemId");
       const item =
         itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
-      if (
-        !item ||
-        !this.reverifyEligible(item) ||
-        !(await context.isCurrent()) ||
-        !(await this.reverifyJobCurrent(job, item))
-      )
+      if (!item || !this.reverifyEligible(item) || !(await context.isCurrent())) return;
+      if (!(await this.reverifyJobCurrent(job, item))) {
+        await this.replaceStaleReverify(job, context, item.id);
         return;
+      }
       if (
         await this.store.transaction((q) =>
           checkHoldParkedSteps(q, item, job.payload, this.now(), job.id),
@@ -1471,7 +1481,10 @@ export class Orchestrator {
       )
         return;
       const kept = await this.supersededReverify(job, item);
-      if (!kept) return;
+      if (!kept) {
+        await this.replaceStaleReverify(job, context, item.id);
+        return;
+      }
       job = kept;
       await this.failOnLastAttempt(job, context, "reverify", async () => {
         if (await this.reverifyHeld(item)) {
@@ -2666,7 +2679,11 @@ export class Orchestrator {
       // Why: Read before the runner: a sign-in that arrives between the two would resume the item without a runner to name.
       if (!(await this.store.run((q) => this.holdSignedInSteps(q, hold, candidate)))) return null;
       const runner = await eligibleRunner(item.id, candidate, now);
-      return runner || waitsForSignIn(hold) ? { runnerName: runner?.name } : null;
+      return runner ||
+        waitsForSignIn(hold) ||
+        (hold.reason === "no-runner" && (await this.options.canCreateIssueVm?.(item.id, now)))
+        ? { runnerName: runner?.name }
+        : null;
     };
     let ready = await usable(use);
     // Why: One sign-in is not enough for work whose reviewer needs another one that is still missing.
@@ -2997,6 +3014,15 @@ export class Orchestrator {
     if (need.reason === "agent-not-signed-in")
       return `Your runner ${need.runnerName} needs a healthy bound ${agentLabel(q, need.agent)} account${key && !loginsWanted(q, need).plan ? ` with a ${key} API key` : ""}. Add or bind an account in Settings › Agent accounts; I'll start right after.`;
     const scope = yield* itemOwnerScopeSteps(q, itemId);
+    if (scope) {
+      const limit = yield* issueVmLimitSteps(q, {
+        workspaceId: scope.workspaceId,
+        memberUserId: scope.ownerUserId,
+        at: this.now(),
+      });
+      if (limit)
+        return `${limit.reason === "member_limit" ? "Your" : "The workspace"} issue VM limit is ${limit.limit}. I'll start as soon as a slot opens or an admin raises the limit.`;
+    }
     const member = scope
       ? yield* workspaceMemberSteps(q, scope.workspaceId, scope.ownerUserId)
       : null;
@@ -4238,6 +4264,7 @@ export class Orchestrator {
           head,
           executed.run.closeoutReport,
           pullRequestDraftKey(await this.savedDraft(item.id)),
+          { itemId: item.id, attemptId: run.id, base },
         );
       else await this.store.run((q) => closeActiveRunSteps(q, run.id, this.now()));
       await this.pushCloseoutEvidence(item).catch((error: unknown) =>
@@ -4422,17 +4449,17 @@ export class Orchestrator {
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (current === null || current.state !== "running") return;
     if (await this.visualReviewOutdated(current, worktree, base, head)) return;
-    await this.store.transaction((q) => applyWorkItemEventSteps(q, item.id, "turn_ended"));
-    const verifying = await this.store.run((q) => getWorkItemSteps(q, item.id));
-    if (verifying === null) return;
-    await this.store.run((q) =>
-      saveCheckpointSteps(q, item.id, {
-        ...verifying.checkpoint,
-        phase: "verifying",
+    const verifying = await this.store.transaction(function* (q) {
+      const ended = yield* applyWorkItemEventSteps(q, item.id, "turn_ended");
+      const checkpoint = {
+        ...ended.checkpoint,
+        phase: "verifying" as const,
         baseSha: base,
         wipCommit: head,
-      }),
-    );
+      };
+      yield* saveCheckpointSteps(q, item.id, checkpoint);
+      return { ...ended, checkpoint };
+    });
     // Invariant: The item is already verifying here, so a restart during this step resumes the checks and never repeats the work turn.
     await afterTurn?.();
     await this.evaluateHead(verifying, worktree, base, head, candidate, {
@@ -4602,7 +4629,14 @@ export class Orchestrator {
           acceptedHead !== verdict.result.decision.head
         )
           throw new Error("The candidate changed after verification");
+        const reviewJob = this.options.extensions?.suggestions
+          ? await this.acceptedReviewJob(item, acceptedHead).catch((error: unknown) => {
+              journalCaught(error, "orchestrator.acceptedReviewJob", item.id);
+              return undefined;
+            })
+          : undefined;
         const mergeJob = await acceptCloseout(this.store, {
+          reviewJob,
           itemId: item.id,
           expected: verdict.owner,
           base,
@@ -4836,6 +4870,31 @@ export class Orchestrator {
       await this.signalForItem(item.id),
     );
     return true;
+  }
+
+  private async acceptedReviewJob(item: WorkItemRecord, head: string) {
+    const extensions = this.options.extensions;
+    if (!extensions) return;
+    const binding = await this.repositoryForItem(item);
+    if (!binding) return;
+    const workspaceId = await this.store.run(function* (q) {
+      return (
+        (yield* itemOwnerScopeRowSteps(q, item.id))?.workspaceId ??
+        (yield* delegationWorkspaceIdSteps(q, item.delegationId))
+      );
+    });
+    if (!workspaceId) return;
+    const event = await acceptedReviewEvent(this.store, {
+      itemId: item.id,
+      head,
+      version: item.version,
+      now: this.now(),
+      repository: repositoryIdOf(binding),
+      pawsRoot: this.options.pawsRoot,
+    });
+    if (!event) return;
+    const file = await this.readRepositoryFile(item.id, binding);
+    return extensions.reviewJob(workspaceId, file, event);
   }
 
   private async recordFindings(
@@ -5671,8 +5730,33 @@ export class Orchestrator {
       runnerChecks.clear();
       return await gate.run(evaluated);
     };
+    const installed = () => installedRulecheck(this.options.verifyStages ?? []);
+    const useAdapter = rulecheckScheduled && (this.options.requireRulecheckAdapter || installed());
     try {
+      const rulesDigest =
+        useAdapter && mirror ? await trustedRulecheckDigest(mirror.path, base) : undefined;
       return await runChecksStage(request, {
+        adapter: useAdapter
+          ? {
+              required: this.options.requireRulecheckAdapter === true,
+              installed,
+              warn: (reason) => (this.options.journal ?? journal)(`${item.key}: ${reason}`),
+              attempt: (body) => {
+                const saved = readTaskSessionCloseout(this.options.pawsRoot, itemPathId(item));
+                const origin = saved?.execution;
+                if (
+                  !rulesDigest ||
+                  !origin ||
+                  origin.itemId !== item.id ||
+                  origin.base !== base ||
+                  saved?.head !== head ||
+                  saved.report !== body
+                )
+                  return undefined;
+                return { ...origin, head, rulesDigest };
+              },
+            }
+          : undefined,
         remote: !!this.options.remoteExecution,
         decide,
         reportDir,
@@ -5695,7 +5779,10 @@ export class Orchestrator {
     }
   }
 
-  private readonly checksActivity = new Map<string, { since: number; commands: Set<string> }>();
+  private readonly checksActivity = new Map<
+    string,
+    { since: number; commands: Set<string>; resultAt?: number }
+  >();
 
   private async runRunnerCloseout(
     item: WorkItemRecord,
@@ -5844,6 +5931,7 @@ export class Orchestrator {
             head,
             result.closeoutReport,
             pullRequestDraftKey(draft),
+            { itemId: item.id, attemptId: checksRunId, base: input.base },
           );
           return;
         }
@@ -6129,7 +6217,7 @@ export class Orchestrator {
     error: AgentHungError,
   ): Promise<void> {
     const sessionId = this.questionSession(item);
-    const body = `The agent on runner ${error.runnerId} hung after its first tool call ${error.hangs} times in a row for ${item.key}: the runner kept confirming the command, but the agent sent nothing for ${error.minutes} minutes. Runs: ${error.runIds.join(", ")}. Paws stopped retrying. Retry once, or stop?`;
+    const body = `The agent on ${error.runnerName} hung after its first tool call ${error.hangs} times in a row for ${item.key}: the runner kept confirming the command, but the agent sent nothing for ${error.minutes} minutes. Runs: ${error.runIds.join(", ")}. Paws stopped retrying. Retry once, or stop?`;
     const now = this.now();
     await this.store.transaction(function* (q) {
       const version = (yield* getWorkItemSteps(q, item.id))?.version;
@@ -7344,6 +7432,32 @@ export class Orchestrator {
 
   private reverifyEligible(item: WorkItemRecord): boolean {
     return !item.cancelRequested && (item.state === "verifying" || item.state === "merge_queue");
+  }
+
+  private async replaceStaleReverify(job: Job, context: JobContext, itemId: string) {
+    const now = this.now();
+    const inserted = await this.store.transaction(function* (q) {
+      const item = yield* getWorkItemSteps(q, itemId, true);
+      if (
+        !item ||
+        item.state !== "verifying" ||
+        item.cancelRequested ||
+        !(yield* context.isCurrentSteps(q))
+      )
+        return false;
+      if (
+        (yield* hasOpenItemJobSteps(q, JOB_KIND.reverify, itemId, job.id)) ||
+        (yield* hasLiveJobSteps(q, itemId, now, job.id))
+      )
+        return false;
+      return (yield* enqueueJobOnceSteps(q, {
+        queue: JOB_KIND.reverify,
+        jobKey: `reverify:stale:${itemId}:${item.version}`,
+        payload: { itemId, runId: item.currentRunId, recheckHead: true, failClosed: true },
+        now,
+      })).inserted;
+    });
+    if (inserted) emitJobReady(this.store);
   }
 
   private async reverifyJobCurrent(job: Job, item: WorkItemRecord): Promise<boolean> {
@@ -9384,12 +9498,19 @@ export class Orchestrator {
     if (failure?.status === "rejected") throw failure.reason;
   }
 
-  async reconcileExecution(): Promise<void> {
+  async reconcileExecution(signal = AbortSignal.timeout(CONTROL_JOB_MS)): Promise<void> {
     if (this.options.executes === false) return;
-    await this.releaseStaleOperations();
-    await this.forgetEndedItems();
-    await this.deliverPendingSessionMessages();
-    await this.dispatch();
+    await untilAborted(signal, async () => {
+      await this.releaseStaleOperations();
+      signal.throwIfAborted();
+      await this.forgetEndedItems();
+      signal.throwIfAborted();
+      await reconcileStoppedBlockers(this.store, this.now());
+      signal.throwIfAborted();
+      await this.deliverPendingSessionMessages();
+      signal.throwIfAborted();
+      await this.dispatch(signal);
+    });
   }
 
   private async forgetEndedItems(): Promise<void> {
@@ -9421,10 +9542,17 @@ export class Orchestrator {
     await recoverStalledCloseout(this.store, {
       now: this.now(),
       candidateCiMaxWaitMs: this.options.ciRecheckWait?.maxWaitMs,
-      retryLimit: async (item) => (await this.repositoryLimits(item.id))?.closeout_stall_retries,
+      limits: (item) => this.repositoryLimits(item.id),
       checksActivity: (id) => {
         const activity = this.checksActivity.get(id);
-        return activity && { since: activity.since, running: activity.commands.size > 0 };
+        return (
+          activity && {
+            since: activity.since,
+            running: activity.commands.size > 0,
+            resultAt: activity.resultAt,
+            busy: activity.commands.has(TEST_LANE_ACTIVITY),
+          }
+        );
       },
       waiting: (item) => this.needsMissingCodeHost(item),
       cancel: (id) => this.joinChangedItems([id]),
@@ -9642,7 +9770,7 @@ export class Orchestrator {
     return completedDependencies(yield* landedItemBlockersSteps(q, itemId));
   }
 
-  private async dispatch(): Promise<void> {
+  private async dispatch(signal?: AbortSignal): Promise<void> {
     if (this.options.executes === false) return;
     const { ownerHasRunner, itemRunners, issueVm } = this.options;
     const placement = {
@@ -9665,6 +9793,8 @@ export class Orchestrator {
       );
       config = null;
     }
+    for (const [id, retryAt] of this.repositoryReadRetries)
+      if (retryAt <= this.now()) this.repositoryReadRetries.delete(id);
     for (const [id, entry] of this.repositoryAdmissions)
       if (entry.expires + STALE_ADMISSION_KEEP_MS <= this.now())
         this.repositoryAdmissions.delete(id);
@@ -9681,6 +9811,7 @@ export class Orchestrator {
         return entry?.version === version ? (entry.repository ?? undefined) : undefined;
       },
       ...(await this.options.scheduling?.()),
+      signal,
       ...(this.options.codeHostMissing ? { codeHostMissing: true } : {}),
       codeHostLabel: this.options.codeHostLabel,
       ...(merge
@@ -9711,8 +9842,8 @@ export class Orchestrator {
           }
         : {}),
       onWaiting: (itemIds) => noteQueued(this.waitNoteState(), itemIds),
-      onWaits: async (waits) => {
-        await this.noteWaits(waits, modelVerdicts);
+      onWaits: async (waits, blocked) => {
+        await this.noteWaits(waits, modelVerdicts, blocked);
         await this.finishOpenedSessions();
       },
       ...(itemRunners
@@ -9749,26 +9880,18 @@ export class Orchestrator {
     const current = entry?.version === item.version ? entry : undefined;
     if (current && current.expires > this.now()) return current;
     afterCommit(q, () => {
-      if (this.shuttingDown || this.repositoryReads.has(item.id) || this.repositoryReads.size >= 4)
+      if (
+        this.shuttingDown ||
+        this.repositoryReadRetries.has(item.id) ||
+        this.repositoryReads.has(item.id) ||
+        this.repositoryReads.size >= 4
+      )
         return;
       this.repositoryReads.add(item.id);
       const pass: Promise<void> = this.readRepositoryAdmission(item)
         .then(
-          () => {
-            this.repositoryReads.delete(item.id);
-            if (!this.shuttingDown)
-              return this.dispatch().catch((error: unknown) =>
-                journalCaught(
-                  error,
-                  "orchestrator.repositoryAdmission.dispatch",
-                  item.id,
-                  undefined,
-                  this.options.journal,
-                ),
-              );
-          },
+          () => true,
           (error: unknown) => {
-            this.repositoryReads.delete(item.id);
             journalCaught(
               error,
               "orchestrator.readRepositoryAdmission",
@@ -9776,7 +9899,23 @@ export class Orchestrator {
               undefined,
               this.options.journal,
             );
+            if (!(error instanceof Error && error.name === "TimeoutError")) return false;
+            this.repositoryReadRetries.set(item.id, this.now() + SCHEDULER_TICK_MS);
+            return true;
           },
+        )
+        .then((redispatch) => {
+          this.repositoryReads.delete(item.id);
+          if (redispatch && !this.shuttingDown) return this.dispatch();
+        })
+        .catch((error: unknown) =>
+          journalCaught(
+            error,
+            "orchestrator.repositoryAdmission.dispatch",
+            item.id,
+            undefined,
+            this.options.journal,
+          ),
         )
         .finally(() => {
           this.repositoryPasses.delete(pass);
@@ -9809,7 +9948,12 @@ export class Orchestrator {
     return (this.repositoryAdmissions.get(itemId)?.expires ?? 0) <= this.now();
   }
 
-  private async readRepositoryAdmission(item: WorkItemRecord) {
+  private readRepositoryAdmission(item: WorkItemRecord) {
+    const signal = AbortSignal.timeout(60_000);
+    return untilAborted(signal, () => this.loadRepositoryAdmission(item, signal));
+  }
+
+  private async loadRepositoryAdmission(item: WorkItemRecord, signal: AbortSignal) {
     const repository = await this.repositoryBeforeSelection(item)
       .then((known) => known ?? this.suggestedRepository(item))
       .catch((error: unknown) => {
@@ -9822,6 +9966,7 @@ export class Orchestrator {
         );
         return null;
       });
+    signal.throwIfAborted();
     let file: RepositoryConfig | undefined;
     if (repository && !this.lacksCodeHost(repository)) {
       if (this.repositoryAdmissions.get(item.id)?.version !== item.version)
@@ -9829,7 +9974,8 @@ export class Orchestrator {
       const key = `${repositoryIdOf(repository)}/${REPOSITORY_CONFIG_PATH}`;
       const retry = this.pendingPolicyRead(key);
       if (!retry || this.now() >= retry.at) {
-        file = await this.readRepositoryFile(item.id, repository);
+        file = await this.readRepositoryFile(item.id, repository, undefined, signal);
+        signal.throwIfAborted();
         try {
           if (file.kind === "unavailable")
             throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
@@ -9841,6 +9987,7 @@ export class Orchestrator {
         }
       }
     }
+    signal.throwIfAborted();
     this.repositoryAdmissions.set(item.id, {
       version: item.version,
       repository,
@@ -9935,6 +10082,8 @@ export class Orchestrator {
       await clearQueueWait(this.store, item.id);
       const use = missing ? undefined : await this.implementerUse(item);
       const need = missing ?? (use && (await this.options.runnerSetupNeed?.(item.id, use, now)));
+      if (need?.reason === "no-runner" && (await this.options.canCreateIssueVm?.(item.id, now)))
+        continue;
       if (need) {
         await this.store.transaction((q) => this.queuedRunnerSetupHoldSteps(q, item.id, need, now));
         emitJobReady(this.store);
@@ -9963,8 +10112,9 @@ export class Orchestrator {
   private async noteWaits(
     waits: readonly ItemWait[],
     modelVerdicts?: ReadonlyMap<string, ItemRunnerVerdicts>,
+    blocked: readonly string[] = [],
   ): Promise<void> {
-    await noteWaits(this.waitNoteState(), waits, modelVerdicts);
+    await noteWaits(this.waitNoteState(), waits, modelVerdicts, blocked, this.options.publicUrl);
   }
 
   private waitNoteState(): WaitNoteState {
@@ -10164,6 +10314,7 @@ export class Orchestrator {
     itemId: string | null,
     repository: Pick<RepositoryBinding, "owner" | "repo">,
     q?: Q,
+    signal?: AbortSignal,
   ): Promise<RepositoryConfig> {
     const key = `${repositoryIdOf(repository)}/${REPOSITORY_CONFIG_PATH}`;
     // Why: A caller with an open transaction can't wait for a second one, and only CI reads need it.
@@ -10177,7 +10328,9 @@ export class Orchestrator {
     try {
       const readAt = this.now();
       const path = mirrorPath(this.options.pawsRoot, repository.owner, repository.repo);
-      const file = await this.options.readRepositoryConfig(path, commit);
+      signal?.throwIfAborted();
+      const file = await this.options.readRepositoryConfig(path, commit, signal);
+      signal?.throwIfAborted();
       const main = commit === undefined ? file.mainCommit : undefined;
       if (itemId && main) {
         const record = () => this.recordMirrorPolicy(itemId, repository, path, main, readAt, false);
@@ -10191,6 +10344,7 @@ export class Orchestrator {
       }
       return file;
     } catch (error) {
+      signal?.throwIfAborted();
       journalCaught(
         error,
         "orchestrator.readRunRepositoryConfig",
@@ -10598,9 +10752,17 @@ export class Orchestrator {
           if (progress.type === "finished") activity.commands.delete(progress.id);
         }
         if (progress.type === "report") return;
-        await this.store.transaction((q) =>
-          applyRunnerCloseoutStepSteps(q, item.id, head, progress, this.now()),
+        const now = this.now();
+        const applied = await this.store.transaction((q) =>
+          applyRunnerCloseoutStepSteps(q, item.id, head, progress, now),
         );
+        if (
+          applied &&
+          activity &&
+          progress.type === "finished" &&
+          (progress.state === "passed" || progress.state === "failed")
+        )
+          activity.resultAt = now;
         if (progress.type !== "output") await this.refreshCloseout(item.id);
       },
     };
@@ -11885,7 +12047,31 @@ export class Orchestrator {
   }
 
   private async answerInStore(reply: QuestionReply, effects: AnswerEffects) {
-    const outcome = await this.store.transaction((q) => answerSteps(q, reply, effects));
+    const now = reply.now ?? this.now();
+    const outcome = await this.store.transaction(function* (q) {
+      const result = yield* answerSteps(q, reply, effects);
+      if (result.status !== "answered") return result;
+      const { question } = result;
+      const item = yield* getWorkItemSteps(q, question.itemId);
+      if (item?.state !== "awaiting_input" || (yield* itemHasOpenQuestionSteps(q, item.id)))
+        return result;
+      const jobs = yield* listJobsForItemsSteps(q, [item.id]);
+      if (
+        !jobs.some(
+          (job) =>
+            job.status === "pending" || (job.status === "running" && (job.lockedUntil ?? 0) > now),
+        )
+      )
+        yield* postNoteSteps(
+          q,
+          question.sessionId,
+          item,
+          "Paws saved your answer, but work did not resume.",
+          `answer-idle:${question.id}`,
+          now,
+        );
+      return result;
+    });
     emitJobReady(this.store);
     return outcome;
   }

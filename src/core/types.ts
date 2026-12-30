@@ -20,4 +20,5 @@ export type Checkpoint = {
   hangs?: { runnerId: string; at: number }[];
   adoptedPatchIds?: string[];
   localTestHead?: string;
+  closeoutResultAt?: number;
 };

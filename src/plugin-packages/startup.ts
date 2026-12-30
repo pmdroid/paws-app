@@ -24,6 +24,7 @@ import {
   type AgentProvider,
   type CodeHostPlugin,
   type ConnectedApp,
+  type AlertAdapter,
   type Exporter,
   type IssueSource,
   type RepositoryTracker,
@@ -74,6 +75,7 @@ export type InstalledPlugins = Readonly<{
   networks?: readonly NetworkPlugin[];
   extensions?: readonly Extension[];
   exporters: readonly Exporter[];
+  alertAdapter?: (kind: AlertAdapter["kind"]) => Promise<AlertAdapter | null>;
   stages: readonly InstalledStage[];
   starts: ReadonlyMap<string, readonly PluginStart[]>;
   /* Why: Removed plugins, as "kind:id", whose last turns still run. No new work may use them. */
@@ -112,9 +114,8 @@ const LIVE_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 /* Why: Paws sets up its code host, issue trackers, network and VM providers once, when it starts: their
- * sign-in pages, webhook addresses, listeners and running VMs depend on them. Hoot is set up there too. */
-export const startsLive = ({ kind, pluginId }: { kind: string; pluginId: string }) =>
-  LIVE_KINDS.has(kind) && !(kind === "connected-app" && pluginId === "hoot");
+ * sign-in pages, webhook addresses, listeners and running VMs depend on them. */
+export const startsLive = ({ kind }: { kind: string }) => LIVE_KINDS.has(kind);
 
 /* Invariant: Loads the newest stored version of each package. A plugin that fails never stops Paws: the version before it runs instead, if it is still stored. */
 export async function startInstalledPlugins(options: {
@@ -141,6 +142,7 @@ export async function startInstalledPlugins(options: {
   const networks: NetworkPlugin[] = [];
   const extensions: Extension[] = [];
   const exporters: Exporter[] = [];
+  const alerts = new Map<string, { adapter: AlertAdapter; row: StoredPluginPackage }>();
   const stages: InstalledStage[] = [];
   const starts = new Map<string, PluginStart[]>();
   const leaving = new Set<string>();
@@ -160,6 +162,30 @@ export async function startInstalledPlugins(options: {
     vmProviders,
     networks,
     exporters,
+    async alertAdapter(kind) {
+      const entry = alerts.get(kind);
+      if (!entry) return null;
+      const { row, adapter } = entry;
+      // Security: Another Paws process may have removed or replaced this build since startup.
+      const tried = starts.get(row.package);
+      const current = (await store.run(pluginPackagesSteps)).findLast(
+        (p) =>
+          p.package === row.package &&
+          !tried?.some(
+            (attempt) =>
+              attempt.version === p.version &&
+              attempt.sha256 === p.sha256 &&
+              attempt.problem !== null,
+          ),
+      );
+      return current?.sha256 === row.sha256 &&
+        current.version === row.version &&
+        current.kind === "exporter" &&
+        current.pluginId === row.pluginId &&
+        alerts.get(kind) === entry
+        ? adapter
+        : null;
+    },
     stages,
     starts,
     leaving,
@@ -273,12 +299,17 @@ export async function startInstalledPlugins(options: {
         throw new PluginPackageError("This Paws can't use this version of Linear.");
       return add(issueSources, source);
     }
-    if (kind === "connected-app")
+    if (kind === "connected-app") {
+      if (connectedApps.some((entry) => entry.id === pluginId))
+        throw new PluginPackageError("Another connected app already uses this route.");
+      const app = plugin as ConnectedApp;
       return add(connectedApps, {
-        app: plugin as ConnectedApp,
+        app,
         id: pluginId,
         async current() {
           const installed = await store.run(pluginPackagesSteps);
+          // Security: Reinstalling the same version must not revive a removed handler.
+          if (!connectedApps.some((entry) => entry.app === app)) return false;
           return installed.some(
             (p) =>
               p.package === name &&
@@ -289,6 +320,7 @@ export async function startInstalledPlugins(options: {
         },
         package: name,
       });
+    }
     if (kind === "agent-provider") return add(agentProviders, plugin as AgentProvider);
     if (kind === "network") return add(networks, plugin as NetworkPlugin);
     if (kind === "vm-provider") {
@@ -298,7 +330,24 @@ export async function startInstalledPlugins(options: {
         );
       return add(vmProviders, plugin as VmProviderPlugin);
     }
-    if (kind === "exporter") return add(exporters, plugin as Exporter);
+    if (kind === "exporter") {
+      const exporter = plugin as Exporter;
+      const adapter = exporter.alerts;
+      if (!adapter) return add(exporters, exporter);
+      // Security: Only the package that owns a legacy destination may use its saved credentials.
+      if (
+        name !== `@pmdroid/paws-plugin-alert-${adapter.kind}` ||
+        pluginId !== `alert-${adapter.kind}` ||
+        alerts.has(adapter.kind)
+      )
+        throw new PluginPackageError("This package cannot use that alert destination.");
+      alerts.set(adapter.kind, { adapter, row });
+      const remove = add(exporters, exporter);
+      return () => {
+        alerts.delete(adapter.kind);
+        remove();
+      };
+    }
     if (kind === "agent-tool" || kind === "event-source" || kind === "secrets-provider") {
       const extension = plugin as Extension;
       for (const address of referencesOf(extension)) {
@@ -315,7 +364,7 @@ export async function startInstalledPlugins(options: {
       const stage = plugin as StagePlugin<StageNeed>;
       if (stage.phase !== "verify")
         throw new PluginPackageError("Paws only runs plugins that check finished work.");
-      requireStageNeeds(stage.definition.needs);
+      requireStageNeeds(stage.definition.needs, pluginId);
       if (stages.some((other) => other.plugin.definition.name === pluginId))
         throw new PluginPackageError("Another installed plugin has the same ID.");
       return add(stages, { plugin: stage, displayName: (manifest as PluginManifest).label });

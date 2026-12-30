@@ -33,9 +33,12 @@ export function issuePropertiesList(
   { issue: item, project, splitParent }: IssueDetailResponse,
   run: StatusRun | undefined,
   elapsed: string,
+  timestamp: string,
 ): string {
   const rows = [
+    fact(UserRound, "Assignee", esc(item.assignee || "Unassigned")),
     fact(UserRound, "Owner", esc(item.owner ?? "Unassigned")),
+    ...(item.project ? [fact(Folder, "Project", esc(item.project.name))] : []),
     fact(BookMarked, "Repository", esc(project.repo)),
   ];
   if (item.branch)
@@ -47,6 +50,7 @@ export function issuePropertiesList(
       ),
     );
   rows.push(fact(Bot, "Agent", esc(pastAgentName(run?.agent ?? item.agent))));
+  rows.push(timestamp);
   if (elapsed) rows.push(fact(Clock3, "Elapsed", esc(elapsed)));
   const pr = item.pr;
   if (pr) {
@@ -92,7 +96,6 @@ export function issueRunList(
   source: string,
 ): string {
   const rows = [
-    fact(Folder, "Project", esc(item.project?.name ?? "No project")),
     fact(
       Server,
       "Runner",
@@ -113,7 +116,7 @@ export function issueRunList(
   if (attempt > 0) rows.push(fact(History, "Attempt", String(attempt)));
   if (route) rows.push(fact(Waypoints, "Route", route));
   rows.push(fact(BookMarked, "Source", esc(source)));
-  const caption = [item.project?.name, attempt > 0 ? `Attempt ${attempt}` : "", run?.runner]
+  const caption = [attempt > 0 ? `Attempt ${attempt}` : "", run?.runner]
     .filter(Boolean)
     .join(" · ");
   const rounds = questions.find((q) => q.itemId === item.id && q.linkAsk?.rounds)?.linkAsk?.rounds;

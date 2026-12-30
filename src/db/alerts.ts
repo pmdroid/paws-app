@@ -26,7 +26,7 @@ import {
 } from "drizzle-orm";
 import type { AnyColumn } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { JOB_KIND, LINEAR_PROVIDER } from "../core";
+import { JOB_KIND } from "../core";
 import type { CloseoutFailedTests } from "./closeout-progress";
 import { agentLabel } from "./agent-id";
 import { type Q, type Steps } from "./db";
@@ -368,97 +368,6 @@ export function* closeoutTestPassesSteps(
       passes.push({ file, base: row.base, at: Number(row.at) });
   }
   return passes;
-}
-
-export type OrphanedBlockerRow = {
-  blocker: string;
-  state: string;
-  endedAt: number;
-  blocked: string;
-  heldSince: number;
-};
-
-export function* orphanedBlockerFactsSteps(q: Q): Steps<OrphanedBlockerRow[]> {
-  const { itemHold, workDependency, workItem, workItemEvent } = q.t;
-  const holds = (yield* q.all(
-    q.orm
-      .select({
-        id: workItem.id,
-        issueId: workItem.linearIssueId,
-        identifier: itemKeySql(workItem),
-        createdAt: workItem.createdAt,
-        blockers: jsonText(itemHold.blockers),
-      })
-      .from(itemHold)
-      .innerJoin(workItem, eq(workItem.id, itemHold.itemId))
-      .where(
-        and(
-          eq(itemHold.reason, "blocked"),
-          eq(workItem.state, "queued"),
-          isNotNull(workItem.linearIssueId),
-        ),
-      ),
-  )) as { id: string; issueId: string; identifier: string; createdAt: number; blockers: string }[];
-  if (holds.length === 0) return [];
-  const edges = yield* q.all(
-    q.orm
-      .select({
-        blockerLinearIssueId: workDependency.blockerRef,
-        blockedLinearIssueId: workDependency.blockedRef,
-      })
-      .from(workDependency)
-      .where(
-        and(
-          eq(workDependency.blockerKind, LINEAR_PROVIDER),
-          eq(workDependency.blockedKind, LINEAR_PROVIDER),
-          inArray(workDependency.blockedRef, [...new Set(holds.map((h) => h.issueId))]),
-        ),
-      ),
-  );
-  if (edges.length === 0) return [];
-  const latest = new Map<string, { id: string; identifier: string; state: string }>();
-  for (const row of yield* q.all(
-    q.orm
-      .select({
-        id: workItem.id,
-        issueId: workItem.linearIssueId,
-        identifier: itemKeySql(workItem),
-        state: workItem.state,
-      })
-      .from(workItem)
-      .where(
-        inArray(workItem.linearIssueId, [...new Set(edges.map((e) => e.blockerLinearIssueId))]),
-      )
-      .orderBy(desc(workItem.createdAt), desc(workItem.id)),
-  ))
-    if (row.issueId !== null && !latest.has(row.issueId)) latest.set(row.issueId, row);
-  const lastAt = function* (itemId: string, state: string) {
-    const row = yield* q.one(
-      q.orm
-        .select({ at: max(workItemEvent.at) })
-        .from(workItemEvent)
-        .where(and(eq(workItemEvent.itemId, itemId), eq(workItemEvent.toState, state))),
-    );
-    return row?.at == null ? null : Number(row.at);
-  };
-  const rows: OrphanedBlockerRow[] = [];
-  for (const hold of holds) {
-    const named = new Set(JSON.parse(hold.blockers) as string[]);
-    for (const edge of edges) {
-      const blocker = latest.get(edge.blockerLinearIssueId);
-      const ended = blocker?.state === "cancelled" || blocker?.state === "failed";
-      if (edge.blockedLinearIssueId !== hold.issueId || !ended || !named.has(blocker.identifier))
-        continue;
-      rows.push({
-        blocker: blocker.identifier,
-        state: blocker.state,
-        endedAt: (yield* lastAt(blocker.id, blocker.state)) ?? 0,
-        blocked: hold.identifier,
-        heldSince: (yield* lastAt(hold.id, "queued")) ?? Number(hold.createdAt),
-      });
-    }
-  }
-  return rows;
 }
 
 export function* admittedRunnerVersionsSteps(q: Q) {

@@ -126,6 +126,7 @@ export * from "./queue-wait";
 export * from "./item-hold";
 export * from "./item-phase-observations";
 export * from "./item-phase-sources";
+export * from "./liveness";
 export * from "./startup-pause";
 export * from "./check-hold";
 export * from "./item-activity";
@@ -277,6 +278,8 @@ export {
 } from "./agent-id";
 
 export * from "./workspace-plugin-switches";
+
+export { onboardingSteps, saveOnboardingSteps } from "./onboarding";
 export { workScopeSteps, workForCommitSteps } from "./work-commit";
 export * from "./acceptance-decisions";
 export * from "./session-index";

@@ -130,7 +130,9 @@ export {
   trustedPolicyFiles,
   trustedProbePassIds,
   trustedRulecheckPass,
+  trustedRulecheckDigest,
   checkoutPolicyFiles,
+  createGitReader,
   COMMIT_LOOKUP_UNREACHABLE,
   trustedMirrorMain,
   readMainPolicy,
@@ -248,3 +250,4 @@ export { createFakeGitReader, type GitReader } from "./policy/git";
 export { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 export type { VerifyStages } from "./verify";
 export type { PolicyCheck } from "./checks-view";
+export { loadMemoryPolicy } from "./policy/resolve";

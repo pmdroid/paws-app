@@ -206,7 +206,19 @@ async function reads(extra: number) {
   });
   const issues = stable(await provider.issues());
   const calls = store.calls();
-  const overview = stable(await provider.overview());
+  const response = await provider.overview();
+  expect(response.issues.find((issue) => issue.id === "PAS-2")).toMatchObject({
+    state: "queued",
+    workItemId: "PAS-2",
+    version: 0,
+  });
+  expect(response.issues.find((issue) => issue.id === "PAS-1")).toMatchObject({
+    state: "running",
+    workItemId: "PAS-1",
+    version: 1,
+  });
+  expect(response.issues.find((issue) => issue.id === "PAS-3")).not.toHaveProperty("workItemId");
+  const overview = stable(response);
   expect(overview).not.toContain('"linearRequests":');
   return { calls, overviewCalls: store.calls() - calls, json: [issues, overview].map(digest) };
 }
@@ -216,11 +228,11 @@ const digest = (json: string) => createHash("sha256").update(json).digest("hex")
 const LIST_RESPONSE_DIGESTS = [
   [
     "878f7f5c0105e10fe62a1067a21eab9f5e3b1e320886600a31a2029c4bed375a",
-    "50af614286194b3b5586c29df1131f1c0215d0db7a0ab7d164bc028eddd084bf",
+    "d31e5fd108a6ecd2dc5468cf51b7c056d0eb4ca71f69a95363380a547d231443",
   ],
   [
     "a37f6375f534fd6f0129dc308d36ce12a0bed34ffb8b259caf9ebc8221c317e7",
-    "c73bd951a7bb612083198099c6873c28f086749e39dea9b7cdbd992a6c916adc",
+    "75ae2c8c3ca5ce0c52c17ec029189395b0eea9873f66b7ae2921590bf4bf3ee7",
   ],
 ];
 

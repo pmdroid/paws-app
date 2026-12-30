@@ -253,8 +253,11 @@ test("a run held between commands keeps its slot, and the rejection names what f
       role: "implementer",
       purpose: "prepare",
       rejected: [
-        "agentbox: offline",
-        "goldbox: no free capacity (work 0, unassigned 0, between commands 1, reserved 0 of 1)",
+        { runnerId: f.agentbox, detail: "offline" },
+        {
+          runnerId: f.goldbox,
+          detail: "no free capacity (work 0, unassigned 0, between commands 1, reserved 0 of 1)",
+        },
       ],
     });
   } finally {
@@ -315,7 +318,10 @@ test("an item with a missing issue VM binding reports sign-in and refuses anothe
   try {
     await expect(f.item()).rejects.toThrow("goldbox: agent not signed in");
     expect(warn.mock.calls[0]![1]).toMatchObject({
-      rejected: expect.arrayContaining(["agentbox: the item runs only in its own issue VM"]),
+      rejected: expect.arrayContaining([
+        { runnerId: f.agentbox, detail: "the item runs only in its own issue VM" },
+        { runnerId: f.goldbox, detail: "agent not signed in" },
+      ]),
     });
   } finally {
     warn.mockRestore();

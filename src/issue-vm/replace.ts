@@ -23,6 +23,7 @@ import {
   type IssueVmProvider,
   type Steps,
 } from "../db";
+import { deleteWithDeadline } from "./delete";
 import { journal } from "../journal";
 import { issueVmAdmissionSteps, type IssueVmAdmission } from "./admission";
 import { issueVmStopFailure, scheduleIssueVmAdvanceSteps, type IssueVmDriver } from "./lifecycle";
@@ -168,8 +169,7 @@ export function createIssueVmReplacer(
   }
 
   async function removeOld(failed: IssueVm, driver: IssueVmDriver, keepRow: boolean) {
-    const call = { generation: failed.generation, signal: new AbortController().signal };
-    await driver.delete(failed.id, call);
+    await deleteWithDeadline(driver, failed);
     const at = now();
     await store.transaction(function* (q) {
       yield* revokeIssueVmRunnerSteps(q, failed, at);

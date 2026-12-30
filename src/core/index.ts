@@ -95,7 +95,7 @@ export { RESTART_REASONS, type RestartReason, type WorkItemEventKind } from "./i
 export { WORK_ITEM_EDGES, transition } from "./transition";
 export type { Checkpoint, RunKind, RunStatus } from "./types";
 export { FakeClock, systemClock, type Clock } from "./clock";
-export { sleep } from "./sleep";
+export { sleep, untilAborted } from "./sleep";
 export {
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_CAP_MS,
@@ -220,7 +220,7 @@ export {
   SavedWorkRewritten,
   transientRetryDelayMs,
 } from "./failure";
-export { mergeQueueLine, ordinal, queueLine } from "./queue-line";
+export { mergeQueueLine, ordinal, OWNER_CAP_WAIT, queueLine } from "./queue-line";
 export {
   HOOK_EVENTS,
   HOOK_EVENT_LABELS,

@@ -89,7 +89,10 @@ export function spaced(act: () => Promise<unknown>) {
 /* Why: Paws ships no coding agent, so its owner has installed Claude's package. */
 export async function homeWithClaude(root: string): Promise<string> {
   const home = await migratedHome(join(root, "paws"));
-  await withHomeStore(home, (db) => installPackagedPlugin(db, "claude"));
+  await withHomeStore(home, async (db) => {
+    await installPackagedPlugin(db, "claude");
+    await installPackagedPlugin(db, "anthropic");
+  });
   return home;
 }
 

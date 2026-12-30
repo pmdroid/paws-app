@@ -2,6 +2,9 @@
 @import "tw-animate-css";
 @import "video.js/dist/video-js.css";
 @import "./settings.css";
+@import "./onboarding.css";
+@import "./onboarding-delivery.css";
+@import "./plugin-setup.css";
 @source "./**/*.{ts,tsx}";
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -6043,8 +6046,13 @@ div:has(> #content .costs-page) {
 @import "./work-shell.css";
 @import "./issue-browser.css";
 @import "./remaining-pages.css";
+@import "./personal-settings.css";
 @import "./work-pages.css";
 @import "./operations.css";
 @import "./repositories.css";
 @import "./workspace-settings.css";
 @import "./view-status.css";
+@import "./issue-tracker.css";
+@import "./issue-details.css";
+@import "./kanban.css";
+@import "./inbox.css";

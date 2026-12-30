@@ -4,14 +4,14 @@ import type { PluginDefinition } from "./api";
 export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "secrets-provider": ["1password"],
   "inference-provider": ["anthropic", "google-ai-plan", "openai", "opencode-console", "openrouter"],
-  "agent-tool": ["mcp"],
+  "agent-tool": ["mcp", "rule-suggestions"],
   "event-source": ["ci-main", "sentry"],
   "agent-provider": ["claude", "codex", "grok", "opencode"],
   "code-host": ["github"],
   "connected-app": ["hoot"],
-  exporter: ["opentelemetry", "parquet"],
+  exporter: ["alert-chat", "alert-email", "opentelemetry", "parquet"],
   "issue-provider": ["github", "github-issues", "jira", "linear"],
-  stage: ["checks", "implement", "review"],
+  stage: ["checks", "implement", "review", "rulecheck"],
   "vm-provider": ["boat", "exe-dev", "hetzner", "host"],
   network: ["auto", "direct", "tailscale"],
 };
@@ -24,12 +24,42 @@ export type MovedPlugin = Readonly<{
   /* Security: The exact version Paws offers and its SHA-512 on npm. Null until the package is published. */
   release: Readonly<{ version: string; integrity: string }> | null;
   /* Why: A plugin that isn't installed can't say which others it works with, and an agent needs a provider from its first turn. */
+  setup?: "host" | "tracker";
+  setupIcon?: "burst" | "code" | "frame";
   usualProvider?: string;
   agents?: readonly string[];
 }>;
 
 /* Security: Paws' own plugins that have a package. Only that package may use the ID, also after Paws stops shipping its copy. */
 export const MOVED_PLUGINS: readonly MovedPlugin[] = [
+  {
+    kind: "exporter",
+    id: "alert-chat",
+    label: "Budget alerts for chat",
+    package: "@pmdroid/paws-plugin-alert-chat",
+    release: null,
+  },
+  {
+    kind: "exporter",
+    id: "alert-email",
+    label: "Budget alerts by email",
+    package: "@pmdroid/paws-plugin-alert-email",
+    release: null,
+  },
+  {
+    kind: "agent-tool",
+    id: "rule-suggestions",
+    label: "Rule suggestions",
+    package: "@pmdroid/paws-plugin-rule-suggestions",
+    release: null,
+  },
+  {
+    kind: "stage",
+    id: "rulecheck",
+    label: "Rulecheck",
+    package: "@pmdroid/paws-plugin-rulecheck",
+    release: null,
+  },
   {
     kind: "network",
     id: "tailscale",
@@ -82,6 +112,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
     kind: "code-host",
     id: "github",
+    setup: "host",
     label: "GitHub",
     package: "@pmdroid/paws-plugin-github",
     release: null,
@@ -131,6 +162,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
     kind: "issue-provider",
     id: "linear",
+    setup: "tracker",
     label: "Linear",
     package: "@pmdroid/paws-plugin-linear",
     release: null,
@@ -141,6 +173,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     label: "Claude",
     package: "@pmdroid/paws-plugin-claude",
     release: null,
+    setupIcon: "burst",
     usualProvider: "anthropic",
   },
   {
@@ -149,6 +182,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     label: "Codex",
     package: "@pmdroid/paws-plugin-codex",
     release: null,
+    setupIcon: "code",
     usualProvider: "openai",
   },
   {
@@ -157,6 +191,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     label: "OpenCode",
     package: "@pmdroid/paws-plugin-opencode",
     release: null,
+    setupIcon: "frame",
     usualProvider: "opencode-console",
   },
   {
@@ -211,3 +246,10 @@ export const usualAgentOf = (provider: string) =>
 export function shippedPluginLabel(kind: MovedPlugin["kind"], id: string): string {
   return MOVED_PLUGINS.find((plugin) => plugin.kind === kind && plugin.id === id)?.label ?? id;
 }
+
+function setupProvider(preset: "host" | "tracker") {
+  const { kind, id, label } = MOVED_PLUGINS.find((p) => p.setup === preset)!;
+  return { id: kind + ":" + id, label, name: id };
+}
+
+export const SETUP_PROVIDERS = { host: setupProvider("host"), tracker: setupProvider("tracker") };

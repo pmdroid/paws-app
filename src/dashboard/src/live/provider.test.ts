@@ -1961,7 +1961,7 @@ describe("live status provider", () => {
     const { run } = await beginImplementRun(db, item.id, now);
     await applyWorkItemEvent(db, item.id, "turn_ended");
     await withoutForeignKeys(db);
-    await seedRunner(db, "box");
+    await seedRunner(db, "box", { lastSeenAt: now + 180_000 });
     await seedCommand(db, `command-${run.id}`, { runnerId: "box", runId: run.id, kind: "review" });
     await seedWork(db, run.id, "box");
     const identity = {
@@ -2031,6 +2031,8 @@ describe("live status provider", () => {
       payload: { itemId: item.id, capacityWait: { since: now, attempt: 0, runnerIds: ["box"] } },
     });
     expect((await read()).waiting).toEqual({ kind: "slot" });
+    const offline = createLiveStatusProvider(db, { now: () => new Date(now + 300_000) });
+    expect((await offline.issue(item.id))!.verdicts[0]!.checks[0]!.waiting).toBeNull();
     const resetsAt = now + 240_000;
     await startUsagePause(db, {
       runId: run.id,

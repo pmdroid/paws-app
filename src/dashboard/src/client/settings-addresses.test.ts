@@ -81,14 +81,19 @@ test("search shows a member no admin page and no admin section", () => {
   expect(renderSettingsPage("virtual-machines")).not.toContain("test-vm");
 });
 
-test("search finds both pages named Agent accounts, and each title says whose it is", () => {
+test("search distinguishes personal sign-ins from workspace accounts and payment", () => {
   expect(searchSettings("Agent accounts").map((match) => match.id)).toEqual(
     expect.arrayContaining(["agent-accounts", "required-accounts"]),
   );
   expect(paletteTitles("agent accounts")).toEqual(
-    expect.arrayContaining(["Settings · Agent accounts", "Workspace · Agent accounts"]),
+    expect.arrayContaining([
+      "Settings · Agent accounts",
+      "Workspace · Accounts & payment · Agent accounts",
+    ]),
   );
-  const title = (html: string) => /page-owner">([^<]*)<\/p><h1>([^<]*)</.exec(html)?.slice(1);
-  expect(title(renderSettingsPage("agent-accounts"))).toEqual(["Yours", "Agent accounts"]);
-  expect(title(renderSettingsPage("required-accounts"))).toEqual(["Workspace", "Agent accounts"]);
+  expect(renderSettingsPage("agent-accounts")).toContain('aria-label="Personal settings"');
+  expect(renderSettingsPage("agent-accounts")).toContain('<h1 class="sr-only">Agent accounts</h1>');
+  expect(renderSettingsPage("required-accounts")).toContain(
+    '<h1 class="sr-only">Accounts &amp; payment</h1>',
+  );
 });

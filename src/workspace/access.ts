@@ -1,4 +1,7 @@
 import {
+  memberCreditSteps,
+  onboardingSteps,
+  saveOnboardingSteps,
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
   claimStandaloneWorkspaceSteps,
@@ -7,6 +10,7 @@ import {
   signInWithGitHub,
   standaloneWorkspaceSteps,
   countWorkspaceRepositoriesSteps,
+  workspacePayerSteps,
   deleteWorkspaceSessionSteps,
   getWorkspaceSteps,
   standaloneTeamId,
@@ -17,7 +21,12 @@ import {
 } from "../db";
 import { refreshStoredSecrets } from "../credentials";
 import { GITHUB_APP_RECORD, type GitHubAppFields } from "../config";
-import { githubSetupPage, githubSetupFields, githubSetupForm } from "../onboarding";
+import {
+  invitationRefused,
+  githubSetupPage,
+  githubSetupFields,
+  githubSetupForm,
+} from "../onboarding";
 import type { GitHubAppClient } from "./github-identity";
 import { journalCaught } from "../journal";
 import { ADMIN_LINK_PATH } from "./admin-link";
@@ -167,6 +176,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         ...(signIn === "github" ? GITHUB_SIGN_IN_PATHS : []),
         ...(local ? [] : [ADMIN_LINK_PATH]),
         "/api/auth/session",
+        "/api/setup/onboarding",
         "/api/workspaces/audit",
         "/api/workspaces/decisions",
         "/api/auth/logout",
@@ -328,7 +338,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     client: GitHubAppClient | undefined,
   ): Promise<Response> {
     const refuse = (message: string) => {
-      const refusal = page(message, 403);
+      const refusal = page(message, 403, true);
       refusal.headers.append("set-cookie", CLEAR_LOGIN_COOKIE);
       return refusal;
     };
@@ -409,10 +419,11 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           now: now(),
         });
         if (signedIn.outcome === "revoked") throw new WorkspaceAccessRevoked();
-        if (signedIn.outcome === "not-invited")
-          return refuse(
-            `${result.user.login} has not been invited to this Paws workspace. Ask a workspace admin to invite your GitHub account.`,
-          );
+        if (signedIn.outcome === "not-invited") {
+          const refused = invitationRefused(result.user.login);
+          refused.headers.append("set-cookie", CLEAR_LOGIN_COOKIE);
+          return refused;
+        }
         userId = signedIn.userId;
       }
       return await openDashboard(request, { userId, workspaceId: workspace.id }, result.mcp);
@@ -501,13 +512,54 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       now: now(),
     });
     if (invites !== null) return invites;
+    if (path === "/api/setup/onboarding" && request.method === "PUT") {
+      if (request.headers.get("origin") !== origin || !validWorkspaceCsrf(request, access.session))
+        return json({ error: "CSRF token required." }, 403, contract);
+      const change = await readBody(routes.onboarding, request, 2048).catch((error) => {
+        journalCaught(error, "access.onboarding.read", null);
+        return null;
+      });
+      if (
+        !change ||
+        (change.role === "member" &&
+          (change.preset !== "local" ||
+            !["workspace", "connections", "review"].includes(change.resumeAt))) ||
+        (change.role === "admin" && change.resumeAt === "connections")
+      )
+        return json({ error: "Invalid onboarding step." }, 400, contract);
+      const viewer = access.principal;
+      if (viewer.workspaceId !== change.workspaceId || viewer.role !== change.role)
+        return json({ error: "Workspace access changed." }, 403, contract);
+      const saved = await store.transaction(function* (q) {
+        const member = yield* workspaceMemberSteps(q, viewer.workspaceId, viewer.userId);
+        if (!workspaceMemberUsable(member) || member.role !== viewer.role) return false;
+        return yield* saveOnboardingSteps(q, viewer, change, now());
+      });
+      if (saved === false) return json({ error: "Workspace access changed." }, 403, contract);
+      if (!saved)
+        return json({ error: "Setup changed in another tab. Reload to continue." }, 409, contract);
+      return json(saved, 200, contract);
+    }
     if (path === "/api/auth/session" && request.method === "GET") {
       const member = await memberOf(access.principal.workspaceId, access.principal.userId);
-      const repositories = await store.run((q) =>
-        countWorkspaceRepositoriesSteps(q, access.principal.workspaceId),
-      );
+      const { repositories, payer } = await store.run(function* (q) {
+        const workspaceKey = access.principal.workspaceId;
+        return {
+          repositories: yield* countWorkspaceRepositoriesSteps(q, workspaceKey),
+          payer: yield* workspacePayerSteps(q, workspaceKey),
+        };
+      });
       return json({
         ...access.principal,
+        ...(payer === "workspace" ? { workspacePays: true } : {}),
+        onboarding: await store.run((q) => onboardingSteps(q, access.principal)),
+        ...(access.principal.role === "member"
+          ? {
+              commitCredit: await store.run((q) =>
+                memberCreditSteps(q, access.principal.workspaceId, access.principal.userId),
+              ),
+            }
+          : {}),
         ...(options.codeHostMissing ? { codeHostMissing: true } : {}),
         ...(options.codeHost ? { codeHost: options.codeHost } : {}),
         user: member ? { name: member.name, email: member.email } : null,
@@ -608,14 +660,14 @@ function json(body: unknown, status = 200, contract?: RouteContract): Response {
   });
 }
 
-function page(message: string, status: number): Response {
+function page(message: string, status: number, retry = false): Response {
   const text = message
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
   return new Response(
-    `<!doctype html><meta charset="utf-8"><title>Paws</title><main><p>${text}</p></main>\n`,
+    `<!doctype html><meta charset="utf-8"><title>Paws</title><main><p>${text}</p>${retry ? '<a href="/auth/github">Use the invited account</a>' : ""}</main>\n`,
     {
       status,
       headers: {

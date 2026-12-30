@@ -1,0 +1,212 @@
+import { boardSetting, saveBoardSetting } from "./board-view";
+import { useState } from "react";
+import { Menu } from "@base-ui/react/menu";
+import { Check, Inbox, Play, SlidersHorizontal } from "lucide-react";
+import type { ProposedWork, createNewWork } from "./new-work";
+import { workContext } from "./overview-rail";
+import { GridRow } from "./ui/design";
+import { gridRow, groupHeader, statusGlyph } from "./ui/design-markup";
+import { esc } from "./format";
+
+type Controller = ReturnType<typeof createNewWork>;
+type Entry = ProposedWork & { repo: string };
+
+export function useBacklog() {
+  const key = "paws.issues.showBacklog";
+  const [visible, setVisible] = useState(() => boardSetting(key) !== "no");
+  return {
+    visible,
+    display: (
+      <Menu.Root modal={false}>
+        <Menu.Trigger
+          className="backlog-display"
+          type="button"
+          aria-label="Display options"
+          title="Display options"
+        >
+          <SlidersHorizontal size={15} />
+          <span>Display</span>
+        </Menu.Trigger>
+        <Menu.Portal>
+          <Menu.Positioner className="kb-position" align="end" sideOffset={6}>
+            <Menu.Popup className="kb-menu">
+              <Menu.CheckboxItem
+                checked={visible}
+                onCheckedChange={(value) => {
+                  setVisible(value);
+                  saveBoardSetting(key, value ? "yes" : "no");
+                }}
+                className="backlog-choice"
+              >
+                <span>
+                  <Menu.CheckboxItemIndicator>
+                    <Check size={13} />
+                  </Menu.CheckboxItemIndicator>
+                </span>
+                Show backlog
+              </Menu.CheckboxItem>
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
+    ),
+  };
+}
+
+export function backlogEntries(work?: Controller) {
+  const entries = new Map<string, Entry>();
+  if (work)
+    for (const item of work.saved ?? []) {
+      const repo = item.repository ? work.repositoryName(item.repository) : "Unassigned";
+      entries.set(item.key, { ...item, repo });
+    }
+  return entries;
+}
+export function matchesBacklog(item: Entry, repo: string, term: string) {
+  return (
+    (!repo || item.repo === repo) &&
+    [
+      item.key,
+      item.title,
+      item.repo,
+      item.brief,
+      item.proposedByName,
+      item.proposedPriority,
+      "Backlog",
+    ]
+      .join(" ")
+      .toLowerCase()
+      .includes(term)
+  );
+}
+
+export function BacklogRow({
+  entry,
+  work,
+  selected,
+  focus,
+}: {
+  entry: Entry;
+  work: Controller;
+  selected: boolean;
+  focus: (key: string) => void;
+}) {
+  const edit = () => work.openProposal(entry.itemId, "edit");
+  const priority = entry.proposedPriority ?? "normal";
+  return (
+    <GridRow className="overview-grid backlog-row" selected={selected}>
+      <Inbox className="ds-glyph" size={15} aria-label="Backlog" />
+      <button
+        type="button"
+        data-overview-open={entry.key}
+        aria-label={"Edit " + entry.key}
+        className="overview-id"
+        onFocus={() => focus(entry.key)}
+        onClick={edit}
+      >
+        {entry.key}
+      </button>
+      <button
+        type="button"
+        tabIndex={-1}
+        className="overview-title"
+        title={"Edit " + entry.key}
+        onClick={edit}
+      >
+        <span>{entry.title}</span>
+        <small>{workContext({ repository: entry.repo })}</small>
+      </button>
+      <span className="overview-detail" title={entry.brief}>
+        {priority.charAt(0).toUpperCase() + priority.slice(1)} priority
+      </span>
+      <span className="overview-action">
+        <button
+          type="button"
+          aria-label={"Start " + entry.key}
+          className="overview-wait-link"
+          onClick={() => work.openProposal(entry.itemId, "start")}
+        >
+          <Play size={12} /> Start
+        </button>
+      </span>
+      <button
+        type="button"
+        className="overview-age"
+        onClick={edit}
+        aria-label={"Edit backlog item " + entry.key}
+      >
+        Edit
+      </button>
+    </GridRow>
+  );
+}
+
+export function listBacklog(work: Controller) {
+  const entries = backlogEntries(work);
+  if (!entries.size) return "";
+  const rows = Array.from(entries.values(), (entry) => {
+    const item = esc(entry.itemId),
+      id = esc(entry.key);
+    const button = 'type="button" data-item="' + item + '" ';
+    const detail = workContext({ repository: entry.repo });
+    return gridRow(
+      {
+        className: "issue-columns issue-row backlog-issue",
+        role: "row",
+        ...{
+          "data-issue-state": "backlog",
+          "data-issue-id": entry.key,
+          "data-issue-project": "none",
+          "data-issue-owner-id": entry.proposedBy ?? "",
+          "data-issue-search": [
+            entry.key,
+            entry.title,
+            entry.repo,
+            entry.brief,
+            entry.proposedByName,
+            "Backlog",
+          ].join(" "),
+        },
+      },
+      [
+        '<span role="cell">' + statusGlyph({ state: "queued", glyphOnly: true }) + "</span>",
+        '<span role="cell" class="issue-id"><button ' +
+          button +
+          'data-action="backlog-edit" data-issue-open aria-label="Edit ' +
+          id +
+          '">' +
+          id +
+          "</button></span>",
+        '<span role="cell" class="issue-title"><button ' +
+          button +
+          'data-action="backlog-edit" title="' +
+          esc(entry.title) +
+          '">' +
+          esc(entry.title) +
+          "</button></span>",
+        '<span role="cell" class="issue-meta">—</span><span role="cell" class="issue-meta">—</span>',
+        '<span role="cell" class="issue-detail" title="' +
+          esc(detail) +
+          '">' +
+          esc(detail) +
+          "</span>",
+        '<span role="cell" class="issue-action"><button ' +
+          button +
+          'class="btn sm" aria-label="Start ' +
+          id +
+          '" data-action="backlog-start">Start</button></span>',
+        '<span role="cell" class="issue-age"><button ' +
+          button +
+          'data-action="backlog-edit" aria-label="Edit backlog item ' +
+          id +
+          '">Edit</button></span>',
+      ].join(""),
+    );
+  }).join("");
+  return (
+    '<section role="rowgroup" data-issue-group="backlog">' +
+    groupHeader({ state: "queued", name: "Backlog", count: entries.size }) +
+    rows +
+    "</section>"
+  );
+}

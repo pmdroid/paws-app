@@ -123,6 +123,11 @@
           "minimum": 0,
           "maximum": 3
         },
+        "closeout_quiet_minutes": {
+          "type": "integer",
+          "minimum": 15,
+          "maximum": 720
+        },
         "turn_recoveries": {
           "type": "integer",
           "minimum": 0,

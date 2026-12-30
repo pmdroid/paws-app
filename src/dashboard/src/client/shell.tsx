@@ -1,5 +1,7 @@
+import { showsBoard } from "./board-view";
 import { WorkspaceNavigation, WorkspaceTrail } from "./workspace-navigation";
 import { AGENT_ACCOUNT_SHORTCUTS, agentAccountShortcut } from "./agent-account-shortcuts";
+import type { ViewStatus } from "./issue-tracker";
 import { loadBudget } from "./costs-settings";
 import { costSums, fetchCosts, money } from "./costs";
 import { journalCaught } from "../journal";
@@ -19,6 +21,8 @@ import {
   Layers,
   Inbox,
   Info,
+  CircleAlert,
+  CircleCheck,
   Lightbulb,
   CircleCheckBig,
   Server,
@@ -29,6 +33,8 @@ import {
   Building2,
   Book,
   CircleDollarSign,
+  Columns3,
+  List,
   FolderGit2,
 } from "lucide-react";
 import { parseRoute, routePath, routerBase, type Route } from "./route";
@@ -37,6 +43,7 @@ import {
   isWorkspacePage,
   userSettingsPages,
   settingsAreEditable,
+  SIGN_IN_SERVICE,
   SETTINGS_PAGES,
   settingsPagesVersion,
   shownSettingsPage,
@@ -66,7 +73,7 @@ import {
   SidebarMenu,
   SidebarMenuLink,
 } from "./ui/sidebar";
-import { workspaceReader } from "./workspace-identity";
+import { localWorkspace, workspaceReader } from "./workspace-identity";
 import { SidebarFlyoutItem } from "./sidebar-flyout";
 import { SettingsSubmenu } from "./settings-search";
 
@@ -79,7 +86,27 @@ const ICONS = {
   notebooks: Book,
   costs: CircleDollarSign,
   repositories: FolderGit2,
+  projects: Layers,
 };
+function PageStatus({ tone, label, detail }: ViewStatus) {
+  const Icon =
+    tone === "ok"
+      ? CircleCheck
+      : tone === "warn"
+        ? TriangleAlert
+        : tone === "bad"
+          ? CircleAlert
+          : Info;
+  return (
+    <div className="view-status" role="status" aria-atomic="true">
+      <span className={"flag " + tone}>
+        <Icon size={14} aria-hidden="true" />
+        {label}
+      </span>
+      {detail && <span className="status-detail">{detail}</span>}
+    </div>
+  );
+}
 function MonthlySpend() {
   const [label, setLabel] = useState("Loading costs…");
   const admin = settingsAreEditable();
@@ -124,23 +151,20 @@ function MonthlySpend() {
     return () => controller.abort();
   }, [today, admin]);
   const over = admin && budget != null && spent >= budget;
-  const Icon = over ? TriangleAlert : Info;
   return (
-    <div className="view-status" role="status" aria-atomic="true">
-      <span className={over ? "flag warn" : "flag accent"}>
-        <Icon size={14} aria-hidden="true" />
-        {label}
-      </span>
-      <span className="status-detail">
-        {!admin
+    <PageStatus
+      label={label}
+      tone={over ? "warn" : "accent"}
+      detail={
+        !admin
           ? "Your usage"
           : budget === undefined
             ? ""
             : budget === null
               ? "No budget set"
-              : "$" + budget.toLocaleString("en-US") + " monthly budget"}
-      </span>
-    </div>
+              : "$" + budget.toLocaleString("en-US") + " monthly budget"
+      }
+    />
   );
 }
 
@@ -369,6 +393,7 @@ interface PageDetail {
   issueId: string | null;
   entityId: string;
   view?: IssueViewToggle;
+  status?: ViewStatus;
 }
 
 function IssueViewButton({ view }: { view: IssueViewToggle }) {
@@ -386,7 +411,7 @@ function IssueViewButton({ view }: { view: IssueViewToggle }) {
         ? { "data-mode": view.value }
         : { "data-full": view.value })}
     >
-      <Layers className="size-4" aria-hidden="true" />
+      <Layers size={14} aria-hidden="true" />
       <span>{view.label}</span>
     </Button>
   );
@@ -436,17 +461,15 @@ export function Breadcrumb({
             <span aria-hidden="true" className="ds-crumb-sep">
               /
             </span>
-            <code className="truncate" aria-current="page">
-              {detail.entityId}
-            </code>
             <button
               type="button"
-              className="copy-key"
-              aria-label="Copy issue ID"
+              className="issue-key truncate"
+              aria-label={"Copy issue ID " + detail.entityId}
               title="Copy issue ID"
               data-copy-issue={detail.entityId}
             >
-              <Copy aria-hidden="true" />
+              <code aria-current="page">{detail.entityId}</code>
+              <Copy aria-hidden="true" size={13} />
             </button>
           </>
         ) : (
@@ -505,6 +528,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
   setRunners(value: RunnerPresence | null): void;
   setBreadcrumb(value: PageDetail | null): void;
   setCounts(value: NavigationCounts): void;
+  setSummary(value: ViewStatus | null): void;
 } {
   initializeAppearance();
   const root = document.querySelector<HTMLElement>("#app");
@@ -512,9 +536,10 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
   let authenticate = (_value: boolean, _workspace: string | null) => {};
   let runnersSeen = (_value: RunnerPresence | null) => {};
   let breadcrumb = (_value: PageDetail | null) => {};
+  let updateSummary = (_summary: ViewStatus | null) => {};
   let counted = (_value: NavigationCounts) => {};
   function Shell() {
-    const { pathname } = useLocation();
+    const { pathname, search: routeSearch } = useLocation();
     const route = parseRoute(pathname);
     const issueDetail = route.view === "issues" && route.id !== null;
     const settingsPage = shownSettingsPage(route);
@@ -534,6 +559,8 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const overview = authenticated && route.view === "overview";
     const [detail, setDetail] = useState<PageDetail | null>(null);
     breadcrumb = (value) => setDetail(value);
+    const [summary, setSummary] = useState<ViewStatus | null>(null);
+    updateSummary = setSummary;
     const [counts, setCounts] = useState<NavigationCounts>({});
     counted = (value) =>
       setCounts((current) =>
@@ -604,6 +631,18 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
       navigating.current = true;
       setOpen(false);
     }, [pathname]);
+    const board = authenticated && showsBoard(route, routeSearch);
+    const changeLayout = (toBoard: boolean) => {
+      const params = new URLSearchParams(routeSearch);
+      if (toBoard) {
+        params.delete("view");
+        params.delete("state");
+        params.delete("archive");
+      } else params.set("view", "list");
+      void router.navigate(
+        routePath({ view: "issues", id: null }) + (params.size ? "?" + params.toString() : ""),
+      );
+    };
     const issueList = authenticated && route.view === "issues" && !route.id;
     return (
       <div
@@ -660,7 +699,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
           </Sidebar>
         )}
         <div
-          className={`flex min-w-0 flex-1 flex-col${issueList ? " issue-shell" : authenticated && settings ? " settings-shell" : overview ? " h-dvh" : ""}`}
+          className={`flex min-w-0 flex-1 flex-col${board ? " h-dvh" : issueList ? " issue-shell" : authenticated && settings ? " settings-shell" : overview ? " h-dvh" : ""}`}
         >
           <header className="ds-topbar sticky top-0 z-20 shrink-0 justify-between">
             <div className="flex min-w-0 items-center gap-3">
@@ -721,6 +760,43 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               )}
               <Breadcrumb authenticated={authenticated} route={route} detail={detail} />
             </div>
+            {authenticated && (board || overview) && summary && <PageStatus {...summary} />}
+            {issueList && (
+              <div className="kb-switch issue-views" role="group" aria-label="Issues layout">
+                <button
+                  aria-label="Board"
+                  title="Board"
+                  type="button"
+                  aria-pressed={board}
+                  onClick={() => changeLayout(true)}
+                >
+                  <Columns3 size={15} />
+                  <span>Board</span>
+                </button>
+                <button
+                  aria-label="List"
+                  title="List"
+                  type="button"
+                  aria-pressed={!board}
+                  onClick={() => changeLayout(false)}
+                >
+                  <List size={16} />
+                  <span>List</span>
+                </button>
+              </div>
+            )}
+            {authenticated && issueDetail && detail?.status && <PageStatus {...detail.status} />}
+            {authenticated && route.view === "settings" && (
+              <PageStatus
+                tone="ok"
+                label={localWorkspace() ? "Local owner" : "Signed in"}
+                detail={
+                  localWorkspace()
+                    ? "This computer"
+                    : SIGN_IN_SERVICE + " · " + (settingsAreEditable() ? "Admin" : "Member")
+                }
+              />
+            )}
             {authenticated && route.view === "costs" && <MonthlySpend key={workspaceReader()} />}
             <div className="flex shrink-0 items-center gap-2 workspace-actions">
               {authenticated && issueDetail && detail?.view && (
@@ -754,20 +830,22 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               data-workspace-page={(authenticated && nested) || undefined}
               className={
                 overview
-                  ? "overview-scroll min-h-0 flex-1 overflow-auto"
-                  : issueList
-                    ? "issue-scroll"
-                    : authenticated
-                      ? issueDetail
-                        ? "issue-content flex w-full flex-1 flex-col"
-                        : settings
-                          ? nested
-                            ? "settings-scroll settings-page workspace-detail workspace-pane"
-                            : settingsOverview
-                              ? "settings-scroll settings-page workspace-directory"
-                              : "settings-scroll settings-page personal-settings"
-                          : "ds-page extra-page"
-                      : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
+                  ? "inbox-scroll"
+                  : board
+                    ? "overview-scroll min-h-0 flex-1 overflow-auto"
+                    : issueList
+                      ? "issue-scroll"
+                      : authenticated
+                        ? issueDetail
+                          ? "issue-content flex w-full flex-1 flex-col"
+                          : settings
+                            ? nested
+                              ? "settings-scroll settings-page workspace-detail workspace-pane"
+                              : settingsOverview
+                                ? "settings-scroll settings-page workspace-directory"
+                                : "settings-scroll settings-page personal-settings"
+                            : "ds-page extra-page"
+                        : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
               }
             >
               {authenticated && nested && (
@@ -830,6 +908,9 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     router,
     setBreadcrumb(value) {
       flushSync(() => breadcrumb(value));
+    },
+    setSummary(value) {
+      updateSummary(value);
     },
     setCounts(value) {
       flushSync(() => counted(value));

@@ -615,14 +615,26 @@ function* setItemSteps(q: Q, id: string, values: Partial<PgWorkItem>) {
 }
 
 export function* saveCheckpointSteps(q: Q, id: string, checkpoint: Checkpoint | null) {
-  const kept = checkpoint ? (yield* getWorkItemSteps(q, id))?.checkpoint : undefined;
+  const kept = checkpoint ? (yield* getWorkItemSteps(q, id, true))?.checkpoint : undefined;
   const { adoptedPatchIds, localTestHead } = { ...kept, ...checkpoint };
   const saved = checkpoint && {
     ...checkpoint,
     adoptedPatchIds,
     localTestHead,
+    closeoutResultAt: kept?.wipCommit === checkpoint.wipCommit ? kept?.closeoutResultAt : undefined,
   };
   yield* setItemSteps(q, id, { checkpoint: saved });
+}
+
+export function* recordCloseoutResultSteps(q: Q, item: WorkItemRecord, head: string, at: number) {
+  const saved = item.checkpoint;
+  if (
+    item.state !== "verifying" ||
+    saved?.wipCommit !== head ||
+    (saved.closeoutResultAt ?? 0) >= at
+  )
+    return;
+  yield* setItemSteps(q, item.id, { checkpoint: { ...saved, closeoutResultAt: at } });
 }
 
 export function* recordLocalTestSteps(q: Q, id: string, head: string) {

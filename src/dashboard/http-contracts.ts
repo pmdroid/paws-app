@@ -139,6 +139,7 @@ const event = z.object({
 });
 const review = z.object({ round: number, state: z.enum(view.VISUAL_REVIEW_STATES) });
 const overviewItem = item.extend({
+  message: z.object({ id: number, at: text, preview: text.max(480) }).optional(),
   workItemId: optional,
   pr: pull,
   mergePhase,
@@ -184,6 +185,7 @@ const overview = z.object({
       id: text,
       itemId: text,
       title: text,
+      askedAt: text.optional(),
       undeliveredTo: text.optional(),
       linkAsk: ask.nullable(),
     }),

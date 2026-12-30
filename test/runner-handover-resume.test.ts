@@ -1248,7 +1248,7 @@ test("the work turn after start_work waits for a slot on the session's runner, t
 
   const waiting = context.turn(next, []);
   expect(String(await waiting.running)).toBe(
-    `RunnerCapacityWait: Waiting for a free slot on runner ${runners.a}`,
+    "RunnerCapacityWait: Waiting for a free slot on runner A",
   );
   expect(await context.next(runners.a, 50)).toBeNull();
   expect(await context.next(runners.b, 50)).toBeNull();

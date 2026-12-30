@@ -3,6 +3,8 @@ import { TIME_LIMIT_MERGE, repositoryIdOf } from "../core";
 import {
   markedReadySteps,
   armCiWakeSteps,
+  enqueueJobOnceSteps,
+  type NewJob,
   ciWaitingJobsSteps,
   getJob,
   githubDeliveryRecordedSteps,
@@ -439,7 +441,13 @@ export type VerificationOwner = { version: number; runId: string | null };
 
 function* applyCloseoutAcceptanceSteps(
   q: Q,
-  { itemId, expected, head, now }: Omit<VerifiedMerge, "summary"> & { expected: VerificationOwner },
+  {
+    itemId,
+    expected,
+    head,
+    now,
+    reviewJob,
+  }: Omit<VerifiedMerge, "summary"> & { expected: VerificationOwner; reviewJob?: NewJob },
 ) {
   const current = yield* getWorkItemSteps(q, itemId);
   if (
@@ -453,12 +461,15 @@ function* applyCloseoutAcceptanceSteps(
     return false;
   // Why: A local item is finished here. Its owner still has to accept the branch, so `delivered_head` stays null.
   if (current.delivery === "local_branch") {
-    if (yield* completeWithoutPullSteps(q, itemId, now, "verifying"))
+    if (yield* completeWithoutPullSteps(q, itemId, now, "verifying")) {
       yield* markCloseoutAcceptedSteps(q, itemId, head);
+      if (reviewJob) yield* enqueueJobOnceSteps(q, reviewJob);
+    }
     return false;
   }
   if (current.state === "verifying")
     yield* applyWorkItemEventSteps(q, current.id, "closeout_accepted");
+  if (reviewJob) yield* enqueueJobOnceSteps(q, reviewJob);
   return true;
 }
 
@@ -467,6 +478,7 @@ export async function acceptCloseout(
   input: {
     itemId: string;
     expected: VerificationOwner;
+    reviewJob?: NewJob;
     base: string;
     head: string;
     summary: string;
@@ -495,9 +507,8 @@ export async function acceptCloseout(
       reverifyJobId: input.reverifyJobId,
     });
   });
-  if (accepted === null) return null;
-  if (accepted.armed) emitJobReady(store);
-  return accepted.id;
+  if (accepted?.armed || input.reviewJob) emitJobReady(store);
+  return accepted?.id ?? null;
 }
 
 export const SLOW_CI_REASON = "ci_slow";
