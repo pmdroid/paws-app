@@ -216,5 +216,5 @@ export async function verifyItems(
 function unavailable(row: DecisionItem, error: unknown, task: string) {
   journalCaught(error, "verifyItems", task);
   row.state = "invalid";
-  row.message = "Verifier unavailable or result invalid";
+  row.message = `${row.id} could not run, or its answer is not one that Paws can use.`;
 }

@@ -46,13 +46,17 @@ export function createRepositoryChecksHandler(options: {
   mirror(repository: string): string;
   readConfig(repository: string): Promise<RepositoryConfig>;
   rulecheckProblem?(): string | undefined;
-  plugin(check: { id: string; stage: NonNullable<PolicyCheck["stage"]> }): Promise<CheckPlugin>;
+  plugin(
+    check: { id: string; stage: NonNullable<PolicyCheck["stage"]> },
+    workspaceId: string,
+  ): Promise<CheckPlugin>;
 }) {
   async function view(
     repository: string,
     paths: readonly string[],
     routeName: string | null,
     detailed: boolean,
+    workspaceId: string,
     folder?: { name: string; branch: string },
   ): Promise<RepositoryChecksView | Response> {
     const config = await options.readConfig(repository);
@@ -96,7 +100,10 @@ export function createRepositoryChecksHandler(options: {
             ? check
             : {
                 ...check,
-                plugin: { id: stage.id, ...(await options.plugin({ id: check.id, stage })) },
+                plugin: {
+                  id: stage.id,
+                  ...(await options.plugin({ id: check.id, stage }, workspaceId)),
+                },
               },
         ),
       ),
@@ -154,6 +161,7 @@ export function createRepositoryChecksHandler(options: {
         paths,
         url.searchParams.get("route") || null,
         url.searchParams.get("policy") === "1",
+        workspaceId,
         folder,
       );
       return answer instanceof Response ? answer : send(route, 200, answer);

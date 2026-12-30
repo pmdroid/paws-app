@@ -1,5 +1,7 @@
 export {
   pluginIdOf,
+  pluginSettingsKey,
+  pluginSettingsOwner,
   pluginSettingsRowSteps,
   readPluginSettingsSteps,
   savePluginSettingsSteps,

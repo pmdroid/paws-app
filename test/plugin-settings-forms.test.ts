@@ -283,7 +283,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { credential: "x" },
     ],
   },
-  "stage:accessibility": {
+  "extension:accessibility": {
     accepted: [
       { pages: ["/"] },
       { pages: paths(20), colorSchemes: "dark" },

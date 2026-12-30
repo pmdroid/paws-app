@@ -77,6 +77,15 @@ const checkPlugin = (id: string, change = "", needs: string[] = []) => `
     }, ${change}
   });`;
 
+const extension = (id: string, change = "") => `
+  export default () => ({
+    check: { run: async () => ({ kind: "pass", evidence: [] }) },
+    definition: {
+      kind: "extension", name: "${id}", apiVersion: 1, implementationVersion: "1.0.0", needs: [],
+      configSchema: true,
+    }, ${change}
+  });`;
+
 async function store(
   db: Db,
   code: string,
@@ -90,6 +99,7 @@ async function store(
     label?: string;
     settings?: unknown;
     hosts?: string[];
+    check?: object;
   } = {},
   installedAt = NOW,
   stored = code,
@@ -482,6 +492,57 @@ test("a check runs from its package, and work that needs one that doesn't run is
   const off = await start({ off: true });
   expect(off.stages).toEqual([]);
   expect(missingStage(off, stored, "good")).toContain("PAWS_PLUGINS=off");
+});
+
+test("an extension runs only as the version installed last, and a check has one name among all kinds", async () => {
+  const { db, start } = await fixture();
+  const add = (name: string, code: string, change = {}, at = NOW) =>
+    store(
+      db,
+      code,
+      { package: name, id: name, kind: "extension", check: { configSchema: true }, ...change },
+      at,
+    );
+  await add("look", extension("look"));
+  await add("taken", checkPlugin("look"), { id: "look", kind: "stage", check: undefined }, NOW - 1);
+  await add("handler", extension("handler", "onEvent() {},"));
+  await add("needy", extension("needy").replace("needs: []", 'needs: ["shell"]'), {
+    needs: ["shell"],
+  });
+  const installed = await start();
+  expect(installed.stages.map(({ plugin }) => plugin.definition.name)).toEqual(["look"]);
+  expect(pluginRows(installed).filter(({ ok }) => !ok)).toEqual([
+    {
+      name: "plugin:extension:handler",
+      ok: false,
+      detail: "Version 1.0.0: An extension can only hold a check. Remove: onEvent.",
+    },
+    {
+      name: "plugin:extension:needy",
+      ok: false,
+      detail:
+        "Version 1.0.0: An extension can only need browser and evidence, each once. This one asks for shell.",
+    },
+    {
+      name: "plugin:stage:look",
+      ok: false,
+      detail: "Version 1.0.0: Another installed plugin has the same ID.",
+    },
+  ]);
+
+  await add("look", "throw new Error('No start');", { version: "2.0.0" }, NOW + 2);
+  await installed.sync();
+  for (const paws of [installed, await start()]) {
+    expect(paws.stages.some(({ displayName, build }) => displayName === "Acme" && build)).toBe(
+      false,
+    );
+    expect(stateOf(paws, "look", "2.0.0")).toMatchObject({ state: "failed" });
+  }
+  const stored = await db.run(pluginPackagesSteps);
+  expect(stored.filter((row) => row.package === "look").map((row) => row.version)).toEqual([
+    "1.0.0",
+    "2.0.0",
+  ]);
 });
 
 test("with plugins off, nothing is loaded", async () => {

@@ -184,11 +184,13 @@ test("new work holds for disabled reviewers and repo profiles while a previous p
   }
 });
 
-test("an inference provider is off only in the workspace that switched it off", async () => {
+test.each([
+  ["an inference provider", "inference-provider:openrouter"],
+  ["an extension", "extension:accessibility"],
+])("%s is off only in the workspace that switched it off", async (_kind, id) => {
   const { db, close } = await tempStore();
   try {
     const { workspace, userId } = await workspaceWithRunners(db);
-    const id = "inference-provider:openrouter";
     const change = { id, enabled: false, expectedRevision: 0 };
     const saved = await db.transaction((q) =>
       setWorkspacePluginSwitchSteps(q, { workspaceId: workspace.id, userId }, change, NOW),

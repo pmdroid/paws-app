@@ -97,6 +97,20 @@ export function* movePluginRepositoryValuesSteps(
   return true;
 }
 
+export function* hasPluginScopedValuesSteps(q: Q, pluginId: string) {
+  const { pluginScopedValue: v } = q.t;
+  const row = yield* q.one(
+    q.orm.select({ id: v.scopeId }).from(v).where(eq(v.pluginId, pluginId)).limit(1),
+  );
+  return row !== undefined;
+}
+
+/* Invariant: Values, scopes and revisions stay. Fails when the new ID already has a row for one of them. */
+export function* renamePluginScopedValuesSteps(q: Q, from: string, to: string) {
+  const { pluginScopedValue: v } = q.t;
+  yield* q.exec(q.orm.update(v).set({ pluginId: to }).where(eq(v.pluginId, from)));
+}
+
 export function* deleteMemberPluginValuesSteps(q: Q, workspaceId: string, userId: string) {
   const { pluginScopedValue: v } = q.t;
   yield* q.exec(

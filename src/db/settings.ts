@@ -1,4 +1,4 @@
-import { and, eq, inArray, like, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, like, or, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { type Q, type Db } from "./db";
 import { enqueueJobSteps } from "./jobs";
@@ -20,6 +20,25 @@ export function* readSettingsByPrefixSteps(q: Q, prefix: string) {
       .where(like(setting.key, prefix.replace(/[\\%_]/g, "\\$&") + "%")),
   );
   return new Map(rows.map(({ key, value }) => [key, value]));
+}
+
+/* Why: Finds every row that mentions a text, also in its value, so nothing that names a plugin is missed. */
+export function* settingsNamingSteps(q: Q, text: string) {
+  const { setting } = q.t;
+  const pattern = `%${text.replace(/[\\%_]/g, "\\$&")}%`;
+  return yield* q.all(
+    q.orm
+      .select({ key: setting.key, value: setting.value })
+      .from(setting)
+      .where(or(like(setting.key, pattern), like(setting.value, pattern)))
+      .orderBy(asc(setting.key)),
+  );
+}
+
+/* Invariant: The value and its time stay. Fails when the new key is taken. */
+export function* renameSettingSteps(q: Q, from: string, to: string) {
+  const { setting } = q.t;
+  yield* q.exec(q.orm.update(setting).set({ key: to }).where(eq(setting.key, from)));
 }
 
 /* Invariant: Holds the row until the transaction ends, so a reader and a writer of one setting take turns. */

@@ -249,6 +249,25 @@ export default () => ({ costs: { extension: "csv", export() {} }, definition: { 
       `The ID "linear" belongs to one of Paws' own plugins.`,
     );
 
+    // Why: A Closeout file says only "accessibility", so another plugin must not take that name under any kind.
+    const stage = ["stage", "", 'phase: "verify", run() {}'];
+    const extension = ["extension", ", configSchema: true", "check: { run() {} }"];
+    for (const [name, [kind, options, parts]] of [
+      ["accessibility", stage],
+      ["rulecheck", extension],
+      ["linear", extension],
+      ["claude", extension],
+      ["review", extension],
+    ] as const) {
+      writeFileSync(
+        join(reserved, "src/index.ts"),
+        `export default () => ({ definition: { kind: "${kind}", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: []${options} }, ${parts} });`,
+      );
+      expect((await paws("build", reserved)).text).toContain(
+        `The ID "${name}" belongs to one of Paws' own plugins.`,
+      );
+    }
+
     const incomplete = sample();
     write(incomplete, "half", ', label: "Half", start() {}');
     expect((await paws("build", incomplete)).text).toContain(

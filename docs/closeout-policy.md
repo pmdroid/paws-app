@@ -270,7 +270,7 @@ items:
 
 This is the only place to list a plugin check. Leave out `paths` to run it on every change, and use `config: {}` for a plugin without settings. `config` is stored in the repository, so keep credentials out of it. A `pipeline` list in `.agents/paws.yaml` makes that file invalid, and Paws holds the repository's work until someone removes it on main.
 
-Work whose changed files match `paths` never merges without this check. If the plugin isn't installed, didn't start or Paws runs with `PAWS_PLUGINS=off`, the work waits and says why, such as "blackbox needs the black-box-verifier plugin, which isn't installed." Install the plugin or remove that setting, restart Paws, then choose **Retry Closeout** on the work. After you update the plugin, the check runs again the next time Closeout checks the work. Work that Closeout already accepted keeps its result.
+Work whose changed files match `paths` never merges without this check. If the plugin isn't installed, is turned off for the workspace, didn't start or Paws runs with `PAWS_PLUGINS=off`, the work waits and says why, such as "blackbox needs the black-box-verifier plugin, which isn't installed." Install the plugin or remove that setting, restart Paws, then choose **Retry Closeout** on the work. After you update the plugin, the check runs again the next time Closeout checks the work. Work that Closeout already accepted keeps its result.
 
 ### Page speed
 
