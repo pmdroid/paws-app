@@ -1,4 +1,5 @@
-import { API_KEY_FILE, openSecret } from "../credentials";
+import { join } from "node:path";
+import { API_KEY_FILE, openSecretAt } from "../credentials";
 import { type Db, secretRowsSteps } from "../db";
 import { redactSecretShapes } from "../project-context";
 
@@ -38,7 +39,7 @@ function isCredential(key: string): boolean {
 export async function sessionSecrets(store: Db, secretsDir: string, env = process.env) {
   const secrets = new Set(credentialValues(env));
   for (const row of await store.run(secretRowsSteps)) {
-    const value = openSecret(secretsDir, row.name, row.ciphertext);
+    const value = openSecretAt(join(secretsDir, row.name), row.ciphertext);
     if (value) secrets.add(value);
     let parsed: unknown;
     try {
