@@ -251,3 +251,30 @@ test("a cancelled replacement is named instead of an older completed attempt and
   expect(await blockers()).toEqual([]);
   expect(await starts()).toHaveLength(1);
 });
+
+test("a completed local edit awaits acceptance without offering to bypass it", async () => {
+  const { db, add, save, tick, open, blockers, state, starts } = await fixture();
+  await add("first", "completed");
+  await seed(db, (q) =>
+    q.orm
+      .update(q.t.workItem)
+      .set({ delivery: "local_branch" })
+      .where(eq(q.t.workItem.id, "first")),
+  );
+  await save("work", [edge("first")]);
+  await tick();
+  await tick();
+  expect(await state()).toBe("queued");
+  expect(await open()).toBeNull();
+  expect(await blockers()).toEqual(["first"]);
+  expect(await starts()).toEqual([]);
+  await seed(db, (q) =>
+    q.orm
+      .update(q.t.workItem)
+      .set({ deliveredHead: "a".repeat(40) })
+      .where(eq(q.t.workItem.id, "first")),
+  );
+  await tick();
+  expect(await blockers()).toEqual([]);
+  expect(await starts()).toHaveLength(1);
+});
