@@ -1,9 +1,34 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { startDashboardFixture, type DashboardFixture } from "./dashboard-fixture";
+import { seed } from "./pglite-fixtures";
 
 let f: DashboardFixture;
 beforeAll(async () => {
   f = await startDashboardFixture();
+  for (const id of ["PAS-1", "PAS-2"])
+    await seed(
+      f.db,
+      (q) =>
+        q.orm.insert(q.t.linkAsk).values({
+          questionId: `q-${id}`,
+          itemId: id,
+          kind: "screenshots",
+          headCommit: "c".repeat(40),
+          title: "Is it right?",
+          detail: "",
+          link: "https://paws.example/",
+          answerers: [],
+          createdAt: 1,
+        }),
+      (q) =>
+        q.orm.insert(q.t.visualReview).values({
+          questionId: `q-${id}`,
+          itemId: id,
+          checkId: "visual-proof",
+          evidenceIds: [f.evidence[id]!],
+          createdAt: 1,
+        }),
+    );
 });
 afterAll(async () => {
   await f.close();
@@ -21,11 +46,13 @@ const LISTS = [
   "/api/questions",
   "/api/merge-queue",
   "/api/evidence",
+  "/api/approvals",
 ];
 const DETAILS = (item: string) => [
   `/api/issues/${item}`,
   `/api/questions/q-${item}`,
   `/api/evidence/${f.evidence[item]}/metadata`,
+  `/api/approvals/q-${item}`,
 ];
 
 const MINE = ["PAS-1", "PAS-3"];
@@ -54,6 +81,7 @@ test("lists and details show only the member's sessions; a hidden item is an unk
     "/api/issues/PAS-404",
     "/api/questions/q-404",
     "/api/evidence/01JEV1DENCE0000000000000AB/metadata",
+    "/api/approvals/q-404",
   ];
   const hidden = DETAILS("PAS-2");
   for (const [index, path] of hidden.entries()) {

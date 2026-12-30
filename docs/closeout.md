@@ -14,6 +14,8 @@ When a check fails, Paws can send the findings back to the agent for another att
 
 Open each evidence file and compare it with the requested change. A visual review may ask you to accept the result or request changes. Explain what needs to change when rejecting it. Review the latest files: replacements need a fresh review.
 
+The Approvals page lists every open request of a check that you can see, oldest first, and its menu entry counts the ones you may answer. You can answer there or on the page of the work.
+
 An approval applies to the evidence and candidate you reviewed. Changed evidence may require another approval.
 
 ## Resolve a verification question

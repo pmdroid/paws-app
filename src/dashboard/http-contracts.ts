@@ -379,6 +379,38 @@ const visualReview = review.extend({
       }),
     )
     .optional(),
+  approval: z
+    .object({
+      question: text,
+      draw: flag,
+      items: z.array(
+        z.discriminatedUnion("kind", [
+          z.object({ kind: z.enum(["image", "video"]), title: text, evidenceId: text }),
+          z.object({
+            kind: z.literal("compare"),
+            title: text,
+            before: text,
+            after: text,
+            difference: optional,
+          }),
+          z.object({ kind: z.literal("text"), title: text, text }),
+          z.object({ kind: z.literal("preview"), title: text, url: optional }),
+        ]),
+      ),
+    })
+    .optional(),
+});
+const approvalRow = z.object({
+  questionId: text,
+  checkId: text,
+  question: text,
+  items: number,
+  round: number,
+  askedAt: text,
+  itemId: text,
+  title: text,
+  owner: nullable,
+  mayAnswer: flag,
 });
 const relations = z.object({
   version: number,
@@ -966,6 +998,28 @@ export const dashboardContracts = {
     path: "/api/questions/:id",
     summary: "Read a question",
     responses: { 200: z.object({ ...resource, question: card }), ...errors },
+  }),
+  approvals: route({
+    method: "GET",
+    path: view.APPROVALS_API_PATH,
+    summary: "List the visible requests that wait for a person's approval",
+    responses: { 200: z.object({ ...evidenceHead, approvals: approvalRow.array() }), ...errors },
+  }),
+  approval: route({
+    method: "GET",
+    path: "/api/approvals/:id",
+    summary: "Read an approval request with its files and earlier rounds",
+    responses: {
+      200: z.object({
+        ...evidenceHead,
+        approval: approvalRow.extend({
+          open: flag,
+          reviews: visualReview.array(),
+          evidence: evidence.array(),
+        }),
+      }),
+      ...errors,
+    },
   }),
   evidence: route({
     method: "GET",

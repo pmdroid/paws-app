@@ -10,6 +10,7 @@ import { SESSION_ROUTES } from "./dashboard-routes/session";
 import { WORK_ROUTES } from "./dashboard-routes/work";
 import { NEEDS_INPUT_ROUTES } from "./dashboard-routes/needs-input";
 import { MERGE_QUEUE_ROUTES } from "./dashboard-routes/merge-queue";
+import { APPROVAL_ROUTES } from "./dashboard-routes/approvals";
 import { EVIDENCE_ROUTES } from "./dashboard-routes/evidence";
 import { NOTEBOOKS_ROUTES } from "./dashboard-routes/notebooks";
 import { STATUS_ROUTES } from "./dashboard-routes/status";
@@ -53,6 +54,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...NEEDS_INPUT_ROUTES,
   ...MERGE_QUEUE_ROUTES,
   ...EVIDENCE_ROUTES,
+  ...APPROVAL_ROUTES,
   ...NOTEBOOKS_ROUTES,
   ...STATUS_ROUTES,
   ...STUCK_WORK_ROUTES,

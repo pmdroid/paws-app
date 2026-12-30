@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, posix, sep } from "node:path";
 import type { Db } from "../../../db";
 import {
+  APPROVALS_API_PATH,
   CHECK_LOG_TAIL_BYTES,
   EVIDENCE_RESOURCE_PATH,
   GENERATED_AT_HEADER,
@@ -14,6 +15,8 @@ import {
   MERGE_QUEUE_API_PATH,
   OVERVIEW_API_PATH,
   issueCheckLogPath,
+  parseApprovalDetailResponse,
+  parseApprovalListResponse,
   parseEvidenceListResponse,
   parseEvidenceMetadataResponse,
   parseIssueCheckLogResponse,
@@ -24,6 +27,8 @@ import {
   parseQuestionDetailResponse,
   parseQuestionListResponse,
   QUESTIONS_API_PATH,
+  type ApprovalDetailResponse,
+  type ApprovalListResponse,
   type EvidenceListResponse,
   type EvidenceMetadataResponse,
   type IssueCheckLogResponse,
@@ -36,6 +41,7 @@ import {
 } from "../contract";
 import {
   createLiveStatusProvider,
+  emptyApprovals,
   emptyEvidenceList,
   emptyIssueList,
   emptyMergeQueue,
@@ -61,6 +67,8 @@ export interface StatusProvider {
   mergeQueue?(): MergeQueueResponse | Promise<MergeQueueResponse>;
   questions?(): QuestionListResponse | Promise<QuestionListResponse>;
   question?(id: string): QuestionDetailResponse | null | Promise<QuestionDetailResponse | null>;
+  approvals?(): ApprovalListResponse | Promise<ApprovalListResponse>;
+  approval?(id: string): ApprovalDetailResponse | null | Promise<ApprovalDetailResponse | null>;
   evidence?(): EvidenceListResponse | Promise<EvidenceListResponse>;
   evidenceMetadata?(
     id: string,
@@ -113,6 +121,12 @@ export function fakeStatusProvider(): StatusProvider {
     question() {
       return null;
     },
+    approvals() {
+      return emptyApprovals();
+    },
+    approval() {
+      return null;
+    },
     evidence() {
       return emptyEvidenceList();
     },
@@ -157,6 +171,8 @@ export async function handleStatusRequest(
     return issuesResponse(request, options, sizes, options.resourceCache ?? UNCACHED);
   if (pathname === QUESTIONS_API_PATH || pathname.startsWith(`${QUESTIONS_API_PATH}/`))
     return questionsResponse(request, options, sizes, options.resourceCache ?? UNCACHED);
+  if (pathname === APPROVALS_API_PATH || pathname.startsWith(`${APPROVALS_API_PATH}/`))
+    return approvalsResponse(request, options, sizes, options.resourceCache ?? UNCACHED);
   if (pathname === MERGE_QUEUE_API_PATH)
     return mergeQueueResponse(request, options, sizes, options.resourceCache ?? UNCACHED);
   if (pathname === EVIDENCE_RESOURCE_PATH || pathname.startsWith(`${EVIDENCE_RESOURCE_PATH}/`))
@@ -193,6 +209,8 @@ function liveProvider(options: StatusServerOptions): StatusProvider {
     mergeQueue: () => emptyMergeQueue(),
     questions: () => emptyQuestionList(),
     question: () => null,
+    approvals: () => emptyApprovals(),
+    approval: () => null,
     evidence: () => emptyEvidenceList(),
     evidenceMetadata: () => null,
   };
@@ -494,6 +512,59 @@ async function questionsResponse(
   } catch (caughtError7) {
     if (caughtError7 instanceof ContractResponseError) throw caughtError7;
     journalCaught(caughtError7, "handler.questionsResponse", null);
+    return json({ error: "status unavailable" }, 500, contract);
+  }
+}
+
+async function approvalsResponse(
+  request: Request,
+  options: StatusServerOptions,
+  sizes: ResponseSizeJournal,
+  cache: ResourceCache,
+): Promise<Response> {
+  if (request.method === "OPTIONS")
+    return new Response(null, { status: 204, headers: { ...CORS } });
+  if (request.method !== "GET" && request.method !== "HEAD")
+    return json({ error: "Method not allowed" }, 405);
+  const provider = liveProvider(options);
+  const source = options.provider ?? options.store ?? EMPTY_SOURCE;
+  const rest = new URL(request.url).pathname.slice(APPROVALS_API_PATH.length + 1);
+  const contract = rest === "" ? routes.approvals : routes.approval;
+  try {
+    if (rest === "") {
+      if (provider.approvals === undefined) return json({ error: "Not found" }, 404, contract);
+      const read = provider.approvals.bind(provider);
+      const built = await cache.get<ApprovalListResponse>(
+        source,
+        cacheKey("approvals", "", options, true),
+        async () => {
+          const parsed = parseApprovalListResponse(await read());
+          return parsed.ok ? { value: parsed.response } : { error: parsed.error };
+        },
+      );
+      if ("error" in built) return json({ error: built.error }, 500, contract);
+      return conditional(sizes, request, built.value, contract);
+    }
+    const id = rest.includes("/") ? null : itemId(rest);
+    if (id === null || provider.approval === undefined)
+      return json({ error: "Not found" }, 404, contract);
+    const read = provider.approval.bind(provider);
+    const built = await cache.get<ApprovalDetailResponse | null>(
+      source,
+      cacheKey("approval", id, options, true),
+      async () => {
+        const detail = await read(id);
+        if (detail === null) return { value: null };
+        const parsed = parseApprovalDetailResponse(detail);
+        return parsed.ok ? { value: parsed.response } : { error: parsed.error };
+      },
+    );
+    if ("error" in built) return json({ error: built.error }, 500, contract);
+    if (built.value === null) return json({ error: "Not found" }, 404, contract);
+    return conditional(sizes, request, built.value, contract);
+  } catch (caughtError7) {
+    if (caughtError7 instanceof ContractResponseError) throw caughtError7;
+    journalCaught(caughtError7, "handler.approvalsResponse", null);
     return json({ error: "status unavailable" }, 500, contract);
   }
 }
