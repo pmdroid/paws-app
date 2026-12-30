@@ -903,7 +903,7 @@ test("only an authorized collection spends helper budget, and cancellation prese
   }
 });
 
-test("upgrading or rolling back a provider retains the saved selection without enabling new operations", async () => {
+test("a provider without an operation keeps the saved selection and doesn't run it", async () => {
   const f = await setup();
   try {
     const { workspaceId } = f.admin;
@@ -968,7 +968,7 @@ test("upgrading or rolling back a provider retains the saved selection without e
         error: "embedding",
       });
     expect(await f.change({ embeddingModel: "west-vector-v2" })).toMatchObject({ code: 200 });
-    expect((await raw()).embeddingModel).toBeNull();
+    expect((await raw()).embeddingModel).toBe("west-vector-v2");
     expect(await embedSessionText({ ...f.host, fetch }, input)).toBeNull();
     expect(
       (

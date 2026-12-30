@@ -675,7 +675,7 @@ export function movedPluginChecks({
   const missing = inUse.map(({ kind, label, package: name, version, source, vms }) => ({
     name: `Plugin ${label}`,
     ok: false,
-    detail: `${label} isn't installed, but this Paws uses it. ${kind === "model-catalog" ? "Saved model lists and prices remain available but cannot refresh." : kind === "exporter" ? "The export has stopped." : "Its work waits."} An admin has to install ${name}${source === null ? " from a file" : ` ${version}`} under Workspace › Plugins, or with "paws plugin install" where Paws runs${LIVE_KINDS.has(kind) ? "" : ", and restart Paws"}.${vms ? ` These VMs still exist: ${vms.join(", ")}.` : ""}`,
+    detail: `${label} isn't installed, but this Paws uses it. ${kind === "exporter" ? "The export has stopped." : "Its work waits."} An admin has to install ${name}${source === null ? " from a file" : ` ${version}`} under Workspace › Plugins, or with "paws plugin install" where Paws runs${LIVE_KINDS.has(kind) ? "" : ", and restart Paws"}.${vms ? ` These VMs still exist: ${vms.join(", ")}.` : ""}`,
   }));
   return [
     ...missing,

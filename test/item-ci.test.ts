@@ -463,11 +463,11 @@ test("transient GitHub errors are retried and exhausted retries leave a dead job
   }
 });
 
-test("an older receipt repairs CI history on upgrade and remains visible on rollback", async () => {
+test("a repeated receipt repairs missing CI history", async () => {
   const { db, close } = await tempStore();
   try {
     await seed(db);
-    const deliveryId = "pre-upgrade";
+    const deliveryId = "repeated";
     const event = "check_suite";
     const head = "e".repeat(40);
     expect(await recordGitHubDelivery(db, { deliveryId, event }, 1)).toBe(true);

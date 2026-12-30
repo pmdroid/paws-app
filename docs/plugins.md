@@ -134,15 +134,15 @@ Look under **Workspace › Plugins** for detected file types, project counts and
 
 Paws can use the packages in its Linux executable offline. If installation fails, Paws waits five minutes before trying again on a scan. A repository with an unreadable tree or an unavailable plugin keeps its required checks. A compatible runner uses the full configured suite when it cannot safely narrow the tests. Missing executables, invalid policy and required reports still block a pass.
 
-For upgrades, use the runners and language packages built with that Paws release. Older runners keep their existing behavior until upgraded. If you roll back, restore the matching packages and runners together, or turn off the new language packages first. Saved [Closeout checks](closeout-policy.md) and earlier results need no conversion.
+Use the runners and language packages built with the same Paws release.
 
 ### Model lists and prices
 
-On a new Paws with one workspace, the first agent or provider that needs the public catalog adds **models.dev** from Paws’ own packages. On upgrade, if Paws already has saved prices or maker lists, install **models.dev** under **Workspace › Plugins**. Use models.dev 0.1.0 and update the OpenAI and Anthropic plugins to 0.3.0 or later. The catalog uses no account key. OpenRouter reads its own list separately.
+On a Paws with one workspace, the first agent or provider that needs the public catalog adds **models.dev** from Paws’ own packages. It needs the OpenAI and Anthropic plugins from version 0.3.0. The catalog uses no account key. OpenRouter reads its own list separately.
 
 Paws checks prices and provider lists at startup and every six hours. It retries a missing first list after five minutes. Before a runner reports its models, Paws supplements the bundled choices once a day. A runner’s list takes precedence. A public download serves every workspace. Turning the catalog off in all workspaces or removing it stops downloads. Enable or reinstall it to resume updates.
 
-If the catalog is unavailable, saved provider lists and prices remain available. A model removed from a provider’s list keeps its price for old work. A reported cost takes precedence over an estimate. Estimates use the exact provider and model. A missing price stays unknown, and a free model counts as zero. If you roll back Paws, restore the OpenAI and Anthropic packages built for that release. Saved prices and model lists need no conversion.
+If the catalog is unavailable, saved provider lists and prices remain available. A model removed from a provider’s list keeps its price for old work. A reported cost takes precedence over an estimate. Estimates use the exact provider and model. A missing price stays unknown, and a free model counts as zero.
 
 ### Build our plugins as files
 
@@ -167,7 +167,7 @@ While a package that this Paws uses is missing, Doctor names it. Work for a miss
 
 Without the GitHub package, Paws can't read or change repositories and doesn't take GitHub's webhooks. Work in a GitHub repository can't go on, so finish running work before you change this package. People still sign in with GitHub, and the App and the chosen repositories stay stored. After you install the package and restart, nothing has to be connected again.
 
-This release uses version 2 of the code host webhook format. Install GitHub 0.3.0 from this release and restart Paws. If **Workspace › Plugins** says that Paws can’t use this version of GitHub, update the plugin from the same release as Paws. To roll back, restore both the earlier Paws release and its matching GitHub package, then restart. Keep your existing App, webhook address and secret. Redeliver any failed requests from the GitHub App’s **Advanced** page. Paws remembers which deliveries it accepted before the restart.
+This release uses version 2 of the code host webhook format. Install GitHub 0.3.0 from this release and restart Paws. If **Workspace › Plugins** says that Paws can’t use this version of GitHub, update the plugin from the same release as Paws. Keep your existing App, webhook address and secret. Redeliver any failed requests from the GitHub App’s **Advanced** page. Paws remembers which deliveries it accepted before the restart.
 
 Without the exe.dev, Boat or Hetzner package, Paws makes, wakes and deletes no VM there. Doctor and the log at the start name each of these VMs that still exists, a VM that is on keeps costing money, and an unfinished one still counts toward its member's VM limit. Paws keeps its record of each one, with your key, the sizes and the times, and goes on with them after you install the package and restart. A VM in which Paws was just preparing a Boat snapshot isn't named. Boat ends it after an hour, and Paws deletes it once the package is back. The cost record of a Hetzner server stays open and counts toward the month until Paws has deleted the server.
 

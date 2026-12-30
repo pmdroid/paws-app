@@ -7,7 +7,6 @@ import {
   deleteSettingSteps,
   deletePluginVersionSteps,
   insertPluginPackageSteps,
-  hasPublicCatalogSteps,
   lockPluginPackagesSteps,
   onlyWorkspaceSteps,
   openVmAllocationsSteps,
@@ -315,7 +314,6 @@ export function createPluginPackages(options: {
   const { moved = MOVED_PLUGINS, savedVmKeys = () => [] } = options;
   const { usedExporters = async () => [], running = () => true } = options;
   const { shutdown, clone = createPluginClone({ shutdown }) } = options;
-  const makers = moved.filter((plugin) => plugin.usesCatalog).map(({ id }) => id);
   const base = (options.baseUrl ?? NPM_REGISTRY_URL).replace(/\/+$/, "");
 
   async function fetchPackage(
@@ -464,10 +462,7 @@ export function createPluginPackages(options: {
       function* missing(q: Q) {
         if (yield* automaticInstallBlockedSteps(q, kind, id)) return false;
         const rows = yield* pluginPackagesSteps(q);
-        if (kind === "model-catalog")
-          return (
-            !rows.some((row) => row.kind === kind) && !(yield* hasPublicCatalogSteps(q, makers))
-          );
+        if (kind === "model-catalog") return !rows.some((row) => row.kind === kind);
         return !holds(rows, kind, id);
       }
       if (!own || !(await store.run(missing))) return false;
@@ -589,12 +584,7 @@ export function createPluginPackages(options: {
           if (installed.has(name)) continue;
           const keyed = kind === "vm-provider" && keys.includes(id);
           const exporting = kind === "exporter" && exporters.includes(id);
-          const needsCatalog =
-            kind === "model-catalog" &&
-            !rows.some((row) => row.kind === kind) &&
-            !(yield* readSettingSteps(q, removalKey(kind, id))) &&
-            (yield* hasPublicCatalogSteps(q, makers));
-          const used = keyed || exporting || needsCatalog || (yield* pluginInUseSteps(q, kind, id));
+          const used = keyed || exporting || (yield* pluginInUseSteps(q, kind, id));
           (used ? inUse : available).push({
             kind,
             id,

@@ -93,7 +93,7 @@ type Catalog = () => Promise<CatalogSnapshot>;
 
 // Why: A plugin that ignores the signal must not hold up the other providers.
 async function modelsFrom(provider: Provider, limitMs: number, catalog: Catalog) {
-  // Why: Older maker packages would still fetch the public feed on their own, even when disabled.
+  // Security: Only the catalog plugin reads the public feed, so an admin can turn the feed off.
   const { name } = provider.definition;
   if (!provider.catalogProvider && MOVED_PLUGINS.some((p) => p.usesCatalog && p.id === name))
     throw new Error(

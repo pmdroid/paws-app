@@ -28,14 +28,8 @@ const Settings = z.object({
 });
 type Settings = z.infer<typeof Settings>;
 
-/* Why: Legacy models keep their IDs. Older Paws ignores new embedding selections and uses keyword search. */
-const SavedSettings = Settings.extend({ sessionEmbedding: embeddingModel.optional() });
-function savedSettings(value: string | undefined | null) {
-  const { sessionEmbedding, ...settings } = SavedSettings.parse(JSON.parse(value ?? "{}"));
-  const legacy = settings.embeddingModel !== null;
-  settings.embeddingModel ??= sessionEmbedding ?? null;
-  return { settings, legacy };
-}
+const savedSettings = (value: string | undefined | null) =>
+  Settings.parse(JSON.parse(value ?? "{}"));
 
 type Host = {
   store: data.Db;
@@ -59,10 +53,10 @@ const name = (id: string) => "helper-" + id;
 
 function* read(q: data.Q, id: string) {
   const { busy, used } = yield* data.helperBudgetSteps(q, id);
-  const { settings, legacy } = savedSettings(yield* data.readSettingSteps(q, name(id)));
+  const settings = savedSettings(yield* data.readSettingSteps(q, name(id)));
   const { provider, enabled, limit } = settings;
   if (provider === null)
-    return { settings, legacy, busy, used, status: "no-provider", accountIds: [] } as const;
+    return { settings, busy, used, status: "no-provider", accountIds: [] } as const;
   const { state, accountIds } = yield* data.workspaceProviderKeySteps(q, id, provider);
   const usable = state === "ready" || state === "refused" || state === "used-up";
   const selected = q.inference?.providers.find((p) => p.name === provider);
@@ -78,7 +72,7 @@ function* read(q: data.Q, id: string) {
             : used >= limit
               ? "limit"
               : state;
-  return { settings, legacy, busy, used, status, accountIds } as const;
+  return { settings, busy, used, status, accountIds } as const;
 }
 function* modelsSteps(q: data.Q, provider: Provider) {
   return (yield* data.codingModelsSteps(q, provider.name))
@@ -160,7 +154,7 @@ export async function manageHelpers(request: Request, principal: WorkspacePrinci
     if (!parsed) return send(contract, 400, { error: "invalid" });
     const { revision, ...patch } = parsed;
     const result = await store.transaction(function* (q) {
-      const { settings, legacy } = yield* read(q, id);
+      const { settings } = yield* read(q, id);
       if (settings.revision !== revision) return "conflict";
       const next = { ...settings, ...patch, revision: revision + 1 };
       // Security: Only initial setup may choose a default. A saved key alone never starts helpers.
@@ -181,12 +175,7 @@ export async function manageHelpers(request: Request, principal: WorkspacePrinci
       }
       if (settings.embeddingModel && (moved || next.embeddingModel !== settings.embeddingModel))
         yield* data.clearSessionEmbeddingsSteps(q, id);
-      const preserve = legacy && !moved && next.embeddingModel === settings.embeddingModel;
-      const saved =
-        preserve || !next.embeddingModel
-          ? next
-          : { ...next, embeddingModel: null, sessionEmbedding: next.embeddingModel };
-      yield* data.updateSettingSteps(q, name(id), () => JSON.stringify(saved));
+      yield* data.updateSettingSteps(q, name(id), () => JSON.stringify(next));
       return yield* view(q, id);
     });
     if (typeof result !== "string") return send(contract, 200, result);
@@ -363,13 +352,13 @@ export function* sessionEmbeddingWorkspacesSteps(q: data.Q) {
   const prefix = name("");
   const workspaces: string[] = [];
   for (const [key, value] of yield* data.readSettingsByPrefixSteps(q, prefix)) {
-    if (embeddingProfile(savedSettings(value).settings)) workspaces.push(key.slice(prefix.length));
+    if (embeddingProfile(savedSettings(value))) workspaces.push(key.slice(prefix.length));
   }
   return workspaces;
 }
 
 export function* sessionEmbeddingProfileSteps(q: data.Q, workspaceId: string) {
-  const { settings } = savedSettings(yield* data.readSettingSteps(q, name(workspaceId)));
+  const settings = savedSettings(yield* data.readSettingSteps(q, name(workspaceId)));
   const provider = q.inference?.providers.find(({ name: id }) => id === settings.provider);
   if (
     !provider ||

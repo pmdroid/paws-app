@@ -271,6 +271,9 @@ test("a fresh installation gets the packaged default on first use and honors rem
     const get = () => activeCatalog(db, running, packages);
     expect(await activeCatalog(db, await start(true), packages)).toBeUndefined();
     expect(await packages.list()).toHaveLength(0);
+    const cached = { cachedReadMicros: 3, cachedWriteMicros: null };
+    const price = { agent: "codex", model: "old", inputMicros: 12, outputMicros: 33, ...cached };
+    await db.transaction((q) => saveModelsDevPricesSteps(q, [price], NOW));
     expect((await get())?.definition.name).toBe("models-dev");
     expect((await packages.list()).map(({ manifest }) => manifest.package)).toEqual([name]);
     const set = (enabled: boolean, expectedRevision: number) =>
@@ -312,7 +315,7 @@ test("a fresh installation gets the packaged default on first use and honors rem
   }
 }, 30_000);
 
-test("upgrade keeps prior prices, offers installation and never invokes a legacy provider's direct reader", async () => {
+test("a maker without a catalog entry never reads the feed itself and saved prices stay", async () => {
   const { db, close } = await tempStore();
   try {
     await workspaceWithRunners(db);
@@ -327,14 +330,8 @@ test("upgrade keeps prior prices, offers installation and never invokes a legacy
       },
     ];
     await db.transaction((q) => saveModelsDevPricesSteps(q, rows, NOW));
-    const packages = createPluginPackages({
-      store: db,
-      registry: createFakeNpmRegistry().registry,
-    });
-    expect((await packages.moved()).inUse.map((plugin) => plugin.package)).toContain(name);
-    expect(await packages.installOwn("model-catalog", "models-dev")).toBe(false);
     let direct = 0;
-    const legacy = {
+    const maker = {
       ...openai(),
       catalogProvider: undefined,
       async models() {
@@ -342,7 +339,7 @@ test("upgrade keeps prior prices, offers installation and never invokes a legacy
         return [];
       },
     };
-    const prices = createModelPrices(db, { agents: ownAgents, providers: [legacy] });
+    const prices = createModelPrices(db, { agents: ownAgents, providers: [maker] });
     await prices.refresh();
     expect(direct).toBe(0);
     expect(await db.run(modelsDevPricesSteps)).toEqual([{ ...rows[0]!, fetchedAt: NOW }]);
