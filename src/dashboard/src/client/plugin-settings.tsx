@@ -154,9 +154,10 @@ function PluginHead({ plugin, name }: { plugin: Entry | undefined; name: string 
     <header className="settings-head">
       <div>
         <a href={routeHref({ view: "workspace", page: "plugins" })}>Plugins</a>
-        <h1>{plugin?.label ?? name}</h1>
+        <h1 className="sr-only">{plugin?.label ?? name}</h1>
+        <span className="plugin-name">{plugin?.label ?? name}</span>
         {plugin && (
-          <p className="settings-lede">
+          <p className="ds-hint">
             {pluginKindLabel(plugin.id.split(":")[0]!)} · Version {plugin.version}
             {plugin.package && ` · ${plugin.package}`}
           </p>

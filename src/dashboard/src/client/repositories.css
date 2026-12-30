@@ -696,7 +696,7 @@
   padding-bottom: var(--s-4);
   align-items: center;
 }
-.project-controls {
+:is(.project-controls, .workspace-home-settings) {
   fieldset {
     min-width: 0;
   }
@@ -779,7 +779,7 @@
   }
 }
 
-.project-controls {
+:is(.project-controls, .workspace-home-settings) {
   .head-buttons {
     max-width: 100%;
     min-width: 0;
