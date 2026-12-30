@@ -1,8 +1,9 @@
 import { itemKeySql } from "./item-key";
 import { and, eq, gt, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
-import { QUEUE_WAITS, type WorkItemState } from "../core";
+import type { WorkItemState } from "../core";
+import { schedulerWaitFilter } from "./wait-record";
 import { type Q, type Steps } from "./db";
-import { type ItemHoldReason } from "./item-hold";
+import type { ItemHoldReason, QueueHold } from "./item-hold";
 import { itemPhaseObservationsSteps, type ItemPhaseObservation } from "./item-phase-observations";
 import { itemStateSinceSql } from "./item-state-since";
 import { providerLabel, loginsWanted } from "./inference-route";
@@ -25,11 +26,12 @@ export type ItemPhaseItem = {
 };
 
 export type ItemPhaseHold = {
-  reason: ItemHoldReason;
-  queueLine?: { code: string; text: string };
   blockers: string[];
   since: number | null;
-};
+} & (
+  | { reason: ItemHoldReason; queueLine?: undefined }
+  | { reason: QueueHold["reason"]; queueLine: string }
+);
 
 export type ItemPhaseSources = {
   items: ItemPhaseItem[];
@@ -172,7 +174,7 @@ export function* itemPhaseSourcesSteps(
         itemHoldInterval,
         and(eq(itemHoldInterval.itemId, waitRecord.itemId), isNull(itemHoldInterval.endedAt)),
       )
-      .where(and(inArray(waitRecord.itemId, ids), inArray(waitRecord.reason, QUEUE_WAITS))),
+      .where(and(inArray(waitRecord.itemId, ids), schedulerWaitFilter(q))),
   );
   const positions = yield* q.all(
     q.orm
@@ -203,8 +205,9 @@ export function* itemPhaseSourcesSteps(
         itemId,
         {
           since: intervalSince ?? since,
-          reason: (detail.hold ?? reason) as ItemHoldReason,
-          ...(!detail.blockers ? { queueLine: { code: reason, text: line } } : {}),
+          ...(detail.blockers
+            ? { reason: (detail.hold ?? reason) as ItemHoldReason }
+            : { reason: reason as QueueHold["reason"], queueLine: line }),
           blockers: (detail.blockers ?? []) as string[],
         },
       ]),

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { OWNER_CAP_WAIT, type WorkItemState } from "../core";
+import { OWNER_CAP_WAIT, WAIT_REASONS, type WorkItemState } from "../core";
 import {
   itemPhaseSourcesSteps,
   runnerVerdictsMissingLine,
@@ -102,6 +102,11 @@ function holdPhase(audience: PhaseAudience, hold: ItemPhaseHold): Selected | nul
     since: hold.since,
     subject: hold.blockers,
   });
+  if (hold.queueLine !== undefined)
+    return waiting(
+      hold.reason,
+      fullDetail(audience) ? hold.queueLine : WAIT_REASONS[hold.reason].line,
+    );
   if (hold.reason === "blocked")
     return waiting("blocked", `Blocked by ${issueList(audience, hold.blockers)}`);
   if (hold.reason === "overlap")
@@ -294,13 +299,6 @@ function queuedPhase(
     return { code: `setup_${setup.reason}`, text, kind: "attention", since: setup.since };
   }
   const hold = sources.holds.get(item.id);
-  if (hold?.queueLine)
-    return {
-      code: hold.queueLine.code,
-      text: fullDetail(audience) ? hold.queueLine.text : "Waiting for setup",
-      kind: "waiting",
-      since: hold.since,
-    };
   const settingUp = vmSetupPhase(hold, vm);
   if (settingUp) return settingUp;
   const held = hold && holdPhase(audience, hold);

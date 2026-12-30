@@ -2,7 +2,7 @@ import { itemKeySql } from "./item-key";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, notInArray, sql } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
 import { jsonField } from "./json-text";
-import { syncWaitsSteps } from "./wait-record";
+import { schedulerWaitFilter, syncWaitsSteps } from "./wait-record";
 import {
   DEFAULT_QUEUE_START_TIMEOUT_HOURS,
   SLOT_WAITS,
@@ -34,7 +34,7 @@ export function* listItemHoldsSteps(q: Q) {
     q.orm
       .select({ itemId: r.itemId, reason: r.reason, detail: r.detail })
       .from(r)
-      .where(inArray(r.reason, [...HOLD_REASONS, ...SLOT_WAITS]))
+      .where(and(schedulerWaitFilter(q), inArray(r.reason, [...HOLD_REASONS, ...SLOT_WAITS])))
       .orderBy(asc(r.itemId)),
   );
   return rows.map(({ itemId, reason, detail }): ItemHold => {

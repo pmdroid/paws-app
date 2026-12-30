@@ -134,20 +134,19 @@ export function* clearWaitSteps(q: Q, itemId: string, reason: WaitReason | null,
   return rows;
 }
 
+export function schedulerWaitFilter(q: Q) {
+  const w = q.t.waitRecord;
+  return and(
+    eq(w.itemState, "queued"),
+    inArray(w.reason, QUEUE_WAITS),
+    eq(jsonField(w.detail, "scheduler"), "true"),
+  );
+}
+
 export function* syncWaitsSteps(q: Q, waits: readonly Wait[], now: number, queueMs: number) {
   const w = q.t.waitRecord;
   const before = yield* q.all(
-    q.orm
-      .select()
-      .from(w)
-      .where(
-        and(
-          eq(w.itemState, "queued"),
-          inArray(w.reason, QUEUE_WAITS),
-          eq(jsonField(w.detail, "scheduler"), "true"),
-        ),
-      )
-      .orderBy(asc(w.itemId)),
+    q.orm.select().from(w).where(schedulerWaitFilter(q)).orderBy(asc(w.itemId)),
   );
   const kept = new Map(waits.map((wait) => [wait.itemId, wait.reason]));
   for (const row of before) {
