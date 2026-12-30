@@ -139,7 +139,7 @@ test("the core wait checks run independently of the tracker, GitHub and local VM
 });
 
 test("wait decisions have focused checks and keep workflow fixtures out of core", () => {
-  const ids = ["F85", "F86", "F87", "F88", "F89"];
+  const ids = ["F85", "F86", "F87", "F88", "F89", "F90"];
   const focused = checksFor(ids, "core");
   const workflows = checksFor(ids);
   expect(focused.proofs).toEqual([]);
@@ -154,6 +154,11 @@ test("wait decisions have focused checks and keep workflow fixtures out of core"
     "src/loop/risk-approval.test.ts",
     "src/liveness/verification.test.ts",
     "src/merge/wait-clock.test.ts",
+    "src/db/runless-recovery.test.ts",
+    "test/scheduler-orphan-tick.test.ts",
+    "test/publication-recovery-sweeps.test.ts",
+    "test/usage-pause-pglite.test.ts",
+    "src/loop/push-outage.test.ts",
   ]) {
     expect(focused.tests).toContain(file);
     expect(workflows.tests).toContain(file);
@@ -165,6 +170,7 @@ test("wait decisions have focused checks and keep workflow fixtures out of core"
     "test/loop.visual-review.test.ts",
     "test/loop.reviewer-park.test.ts",
     "test/merge-deadlines.test.ts",
+    "test/workflow-recovery-matrix.test.ts",
   ]) {
     expect(focused.tests).not.toContain(file);
     expect(workflows.tests).toContain(file);
