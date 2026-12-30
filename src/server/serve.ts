@@ -64,10 +64,13 @@ import { ALERTS_PATH, alertsContract, readAlerts, type DeployLagCheck } from "..
 import { ALERT_DESTINATIONS_PATH, handleAlertDestinationsRequest } from "../alert-destinations";
 import type { PublicTls } from "../deployment";
 import { DEFAULT_HOST, DEFAULT_PORT, loadRuntime, pawsPaths } from "../config";
+import { sessionVisibility } from "../session-search";
 import { createFollowUpRoute, saveFindingGroupSteps } from "../follow-ups";
 import { webhookChecksNeeded } from "../config";
 import {
   AGENTS_API_PATH,
+  SESSION_VISIBILITY_PATH,
+  ACCEPTANCE_PATH,
   FINDING_ISSUE_PATH,
   FOLLOW_UP_DISMISS_PATH,
   FOLLOW_UP_START_PATH,
@@ -1030,6 +1033,13 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           principal: access.principal,
           session: access.session,
         });
+      if (path === SESSION_VISIBILITY_PATH)
+        return sessionVisibility(store, request, {
+          principal: access.principal,
+          session: access.session,
+          origin: workspace.origin,
+          sessionIds,
+        });
       if (path === WORK_ARCHIVE_PATH) {
         const response = await createWorkArchiveRoute({ db: store })(request, {
           principal: access.principal,
@@ -1092,7 +1102,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         });
         if (response !== null) return response;
       }
-      if (path === FINDING_ISSUE_PATH && secrets.findingIssues !== undefined) {
+      if (
+        (path === FINDING_ISSUE_PATH || path === ACCEPTANCE_PATH) &&
+        secrets.findingIssues !== undefined
+      ) {
         const response = await secrets.findingIssues(request, {
           principal: access.principal,
           session: access.session,

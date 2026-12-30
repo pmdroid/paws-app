@@ -10,7 +10,7 @@ export {
   readAgentLockfile,
   type LockedPackage,
 } from "./agent-lockfile";
-export type { IssueBrief, WorkBrief } from "./brief";
+export type { IssueBrief, WorkBrief, AcceptanceSnapshot } from "./brief";
 export {
   INFERENCE_PROTOCOLS,
   isInferenceAddress,
@@ -266,6 +266,7 @@ export {
   renderWorkContext,
   type WorkContextInput,
 } from "./brief-template";
+export type { IssueMatch, PointAnswer, ReviewedMatch, AcceptanceJudgement } from "./issue-match";
 export { renderWorkBrief } from "./render-brief";
 
 export {

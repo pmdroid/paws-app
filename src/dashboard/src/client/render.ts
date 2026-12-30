@@ -85,7 +85,7 @@ import { filedFromLine } from "./follow-ups";
 import { resultsSection } from "./results";
 import { ciMinutes, failedCiPanel, waitingCiPanel } from "./github-ci";
 import { ciRunsSection, ciFailedWhilePending } from "./issue-ci";
-import { reviewFindingsSection } from "./review-findings";
+import { issueMatchSection, reviewFindingsSection } from "./review-findings";
 import {
   evidencePageHref,
   evidenceSlot,
@@ -845,6 +845,7 @@ function issuePage(
       headerActions: issueActions(
         item,
         [
+          visibilityControl(snapshot),
           snapshot.request
             ? `<button class="issue-link-button" type="button" data-action="section-toggle" data-item="issue-request:${esc(item.id)}" data-attempt="1" data-open="false">Original request</button>`
             : "",
@@ -873,6 +874,7 @@ function issuePage(
       main: splitParked
         ? asks
         : `${subIssueSections(snapshot)}${mcpStartRequestSlot(item)}${outcomeSection(outcome)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item)}
+        ${issueMatchSection(verdict?.issueMatch)}
         ${conversation}
         ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
@@ -905,7 +907,7 @@ function issuePage(
     <div class="issue-document">
     <nav class="crumbs" aria-label="Breadcrumb" hidden><a href="${routeHref({ view: "issues", id: null })}">Issues</a></nav>
     <header class="issue-heading">
-      <div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${status}${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${issueActions(item)}</div>
+      <div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${status}${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${issueActions(item, visibilityControl(snapshot))}</div>
       <h1 class="issue-title">${esc(item.title)}</h1>${originLine(item, snapshot.generatedAt)}
       ${previewLink}
       <p id="issue-costs" class="mt-2 text-xs tabular-nums text-muted-foreground" hidden></p>
@@ -1031,6 +1033,7 @@ function closeoutSection(
     ${ciFailedWhilePending(snapshot.ciRuns, attempt) ? '<p class="issue-meta">CI already failed on this head, see CI below.</p>' : ""}
     <p class="issue-meta closeout-footer">${disclosures.map(({ label }) => label).join(" · ")}</p>
     ${verdict && run ? evidenceSlot(snapshot, run.id) : ""}
+    ${issueMatchSection(verdict?.issueMatch)}
     ${verdict ? reviewFindingsSection(verdict, view) : ""}
     ${disclosures.map(({ panel }) => panel).join("")}
     ${agentChecksSection(snapshot)}
@@ -1232,6 +1235,12 @@ function sessionLink({ session, source }: StatusItem): string {
     : "";
   const shared = session.shared.length ? `shared with ${issueLinks(session.shared, ", ")}` : "";
   return [link, shared].filter(Boolean).join(" ");
+}
+
+function visibilityControl({ sessionSearch }: IssueDetailResponse) {
+  return sessionSearch
+    ? `<button class="issue-link-button" type="button" data-action="session-visibility" data-work="${esc(sessionSearch.itemId)}" data-hidden="${!sessionSearch.hidden}">${sessionSearch.hidden ? "Restore to search" : "Hide from search"}</button>`
+    : "";
 }
 
 function issueActions(item: StatusItem, extras = ""): string {

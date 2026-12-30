@@ -590,7 +590,7 @@ async function runRemoteFault(fault: Fault) {
                 sessionId,
                 update: {
                   sessionUpdate: "agent_message_chunk",
-                  content: { type: "text", text: "[]" },
+                  content: { type: "text", text: JSON.stringify({ findings: [] }) },
                 },
               });
             return {

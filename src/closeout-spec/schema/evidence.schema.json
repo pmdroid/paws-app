@@ -150,6 +150,43 @@
             "requestedThrough": { "type": "string", "maxLength": 256 }
           }
         },
+        "issueMatch": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["hash", "points", "notAskedFor", "notChecked"],
+          "properties": {
+            "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "points": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "verdict", "reason"],
+                "properties": {
+                  "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+                  "verdict": { "enum": ["met", "missing", "unclear", "settled"] },
+                  "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+                  "proof": { "type": "string", "maxLength": 512 }
+                }
+              }
+            },
+            "notAskedFor": {
+              "type": "array",
+              "maxItems": 5,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["location", "what"],
+                "properties": {
+                  "location": { "type": "string", "minLength": 1, "maxLength": 512 },
+                  "what": { "type": "string", "minLength": 1, "maxLength": 300 }
+                }
+              }
+            },
+            "notChecked": { "type": "integer", "minimum": 0 }
+          }
+        },
         "findings": {
           "type": "array",
           "maxItems": 200,

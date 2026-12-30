@@ -58,6 +58,7 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError &
   RunConfiguration & {
     vm: RepositoryVm;
     description?: string;
+    session_search?: boolean;
     agents?: z.infer<typeof agentsSchema>;
     rulecheck?: RepositoryRulecheck;
     probes?: RepositoryProbe[];
@@ -77,6 +78,7 @@ type ConfigDocument = RunConfiguration & {
   plugins?: Record<string, unknown>;
   version: 1;
   description?: string;
+  session_search?: boolean;
   vm?: Partial<RepositoryVm>;
   agents?: unknown;
   rulecheck?: RepositoryRulecheck;
@@ -232,6 +234,7 @@ export function parseRepositoryConfig(
   }
   return {
     ...(value.description === undefined ? {} : { description: value.description }),
+    ...(value.session_search === undefined ? {} : { session_search: value.session_search }),
     ...(value.rulecheck === undefined ? {} : { rulecheck: value.rulecheck }),
     ...(value.probes === undefined ? {} : { probes: value.probes }),
     ...(value.closeout === undefined ? {} : { closeout: value.closeout }),

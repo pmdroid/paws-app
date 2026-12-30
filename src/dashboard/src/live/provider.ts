@@ -1,4 +1,4 @@
-import { agentLabel, isAgentId, livePreviewSteps } from "../../../db";
+import { searchControlSteps, agentLabel, isAgentId, livePreviewSteps } from "../../../db";
 import {
   issueVmProviderLabel,
   itemIssueVmAttemptsSteps,
@@ -134,11 +134,11 @@ import {
   riskCarryOverReason,
   repositoryIdOf,
 } from "../../../core";
-import { redactCloseoutText } from "../server/artifact";
+import { redactCloseoutText } from "../../../runner-transcripts";
 import { doingOf } from "./doing";
 import { currentPhasesFor } from "./phases";
 import { readOverview } from "./overview";
-import { itemReviews } from "./reviews";
+import { issueMatchFor, itemReviews } from "./reviews";
 import { readRulecheckReport, withRulecheckCheck } from "./rulecheck";
 import { isRuleStep, skippedRules, withRuleDetail } from "./rules";
 import { mergedTimes, stateTotals, toStateTimes, type StateTotals } from "./state-times";
@@ -757,7 +757,12 @@ async function readItemDetail(
   const preview = previewRun
     ? await store.run((q) => livePreviewSteps(q, records[issueIndex]!.id, previewRun, nowMs))
     : null;
+  const viewer = options.viewer;
+  const control = viewer
+    ? await store.run((q) => searchControlSteps(q, records[issueIndex]!.id, viewer))
+    : null;
   const detail = {
+    ...(control ? { sessionSearch: { itemId: control.itemId, hidden: control.hidden } } : {}),
     ...(preview?.url
       ? {
           preview: {
@@ -849,7 +854,12 @@ async function readItemDetail(
             options.sessionIds === undefined || visible.some((entry) => entry.id === source),
         )
       : [];
-    verdicts.push(reviews.length === 0 ? verdict : { ...verdict, reviews });
+    const issueMatch = record ? await issueMatchFor(store, record.id, env) : undefined;
+    verdicts.push({
+      ...verdict,
+      ...(issueMatch ? { issueMatch } : {}),
+      ...(reviews.length ? { reviews } : {}),
+    });
   }
   return {
     ...detail,

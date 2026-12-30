@@ -2,6 +2,7 @@ export default [
   "assets",
   "config",
   "db",
+  "runner-transcripts",
   "core",
   "dashboard-links",
   "http-contract",

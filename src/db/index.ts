@@ -192,6 +192,7 @@ export * from "./runner-file-objects";
 export * from "./run-file-chunks";
 export * from "./runner-transcripts";
 export * from "./work-item-fields";
+export { freezeAcceptance } from "./acceptance";
 export * from "./work-start";
 export * from "./work-template";
 export * from "./work-schedules";
@@ -276,3 +277,7 @@ export {
 } from "./agent-id";
 
 export * from "./workspace-plugin-switches";
+export { workScopeSteps, workForCommitSteps } from "./work-commit";
+export * from "./acceptance-decisions";
+export * from "./session-index";
+export * from "./session-search";

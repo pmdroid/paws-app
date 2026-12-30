@@ -288,7 +288,16 @@ test("a working code run gets the notebook tool and no remember or recall; read-
     return (inputs.hostTools?.definitions ?? []).map((tool) => tool.name);
   };
   try {
-    expect(await tools(false)).toContain("notebook");
+    expect(await tools(false)).toEqual(
+      expect.arrayContaining(["notebook", "session_search", "session_read"]),
+    );
+    const review = await orchestrator.trustedRunInputs(item, {
+      role: "reviewer",
+      runId: "review",
+      worktreePath: tmpdir(),
+      readOnly: false,
+    });
+    expect(review.hostTools).toBeUndefined();
     expect(await tools(true)).toEqual([]);
     for (const rulecheckMode of ["shadow", "enforce"] as const)
       expect(await tools(false, { rulecheckMode })).toEqual([]);
