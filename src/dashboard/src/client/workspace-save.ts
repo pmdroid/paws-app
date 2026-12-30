@@ -37,7 +37,7 @@ function createBar(region: HTMLElement, prefix: string) {
     const dirty = changes.size > 0;
     const disabled = state.busy || !dirty ? " disabled" : "";
     const countLabel = `${changes.size} unsaved ${changes.size === 1 ? "change" : "changes"}`;
-    // Blurring a field can change the count between pointerdown and click on Save.
+    // Why: Updating the count on blur must keep the same Save button between pointerdown and click.
     const currentCount = region.querySelector("[data-unsaved-count]");
     if (currentCount && dirty && !state.busy && !state.error) {
       if (currentCount.textContent !== countLabel) currentCount.textContent = countLabel;

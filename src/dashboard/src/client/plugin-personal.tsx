@@ -21,9 +21,11 @@ type Entry = { id: string; label: string; member?: Personal };
 export function PersonalPlugins({
   engine,
   onboarding = false,
+  report,
 }: {
   engine: string;
   onboarding?: boolean;
+  report?: (entries: Entry[] | null) => void;
 }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [error, setError] = useState("");
@@ -33,9 +35,11 @@ export function PersonalPlugins({
       "GET",
     );
     setEntries(next);
+    report?.(next);
   };
   useEffect(() => {
     load().catch((caught) => {
+      report?.(null);
       journalCaught(caught, "plugin-personal.load", null);
       setError("Paws can’t read your plugin settings. Reload the page to try again.");
     });
@@ -87,8 +91,11 @@ export function PersonalPlugins({
   );
 }
 
-export function mountPersonalPlugins(root: HTMLElement): void {
-  renderMarkup(root, <PersonalPlugins engine="" key={workspaceReader()} />, {
+export function mountPersonalPlugins(
+  root: HTMLElement,
+  report?: (entries: Entry[] | null) => void,
+): void {
+  renderMarkup(root, <PersonalPlugins engine="" key={workspaceReader()} report={report} />, {
     preserveEdits: false,
   });
 }

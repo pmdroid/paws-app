@@ -1788,6 +1788,8 @@ async function verifyDashboard() {
     );
     await admin.getByRole("button", { name: "Check connection" }).click();
     await expect(admin.getByText("Connection OK.", { exact: true })).toBeVisible();
+    await expect(admin.locator("#storage-save")).toBeDisabled();
+    await admin.locator("#storage-region").fill("us-west-2");
     await admin.locator("#storage-save").click();
     await expect(admin.getByText("Storage settings saved.", { exact: true })).toBeVisible();
     await admin.screenshot({ path: join(out, `storage-s3-${width}.png`), fullPage: true });
@@ -2209,15 +2211,7 @@ async function verifyDashboard() {
     await member.screenshot({ path: join(out, `notebook-${width}.png`), fullPage: true });
     await member.unroute("**/api/notebooks**");
     await member.close();
-    for (const [name, path, heading] of [["findings", "/dashboard/findings", "Findings"]] as const)
-      await visit(
-        page,
-        width,
-        name,
-        path,
-        heading,
-        name.startsWith("evidence") ? undefined : expected[0],
-      );
+    await visit(page, width, "findings", "/dashboard/findings", "Findings");
     for (const [name, path, heading] of [
       ["runners", "/dashboard/runners", "Runners"],
       ["settings-brief", "/dashboard/workspace/brief", "Agent instructions"],
@@ -2294,7 +2288,7 @@ async function verifyDashboard() {
       await expect(
         sidebar(admin).filter({ hasText: /^(Workspace settings|My settings)$/ }),
       ).toHaveText(["Workspace settings", "My settings"]);
-    await visit(page, width, "settings-member", "/dashboard/workspace/merging", "Settings");
+    await visit(page, width, "settings-member", "/dashboard/workspace/merging", "Account");
     await expect(page).toHaveURL(`${f.origin}/dashboard/settings/account`);
     await expect(page.getByRole("list", { name: "Workspace pages" })).toHaveCount(0);
     for (const viewer of [admin, page]) {

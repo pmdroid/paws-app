@@ -1,3 +1,4 @@
+import type { ViewStatus } from "./issue-tracker";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server.browser";
 import {
@@ -1199,7 +1200,7 @@ export function runnerDetailMarkup(
   return `${card}${settings ? block("settings", "Settings", "", settings) : ""}`;
 }
 
-export function createRunners() {
+export function createRunners(report?: (value: ViewStatus) => void) {
   let root: HTMLElement | null = null;
   let selected: string | null = null;
   let loaded = false;
@@ -1614,6 +1615,27 @@ export function createRunners() {
         .filter((details) => details.open)
         .map((details) => details.dataset.details!),
     );
+    if (report && loaded) {
+      const target =
+        runners.find((r) => r.id === selected) ?? vmHosts.find((h) => h.id === selected);
+      const active = runners.filter((r) => r.status === "active").length;
+      report(
+        selected
+          ? !target
+            ? { tone: "mute", label: "Unavailable" }
+            : {
+                tone:
+                  target.status === "active" ? "ok" : target.status === "revoked" ? "bad" : "warn",
+                label: target.status[0]!.toUpperCase() + target.status.slice(1),
+              }
+          : !runners.length
+            ? { tone: "mute", label: "No runners" }
+            : {
+                tone: active === runners.length ? "ok" : "warn",
+                label: active + " of " + runners.length + " active",
+              },
+      );
+    }
     const html = markup(open);
     if (html === painted) return;
     const active = document.activeElement;

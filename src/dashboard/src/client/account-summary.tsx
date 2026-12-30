@@ -27,10 +27,10 @@ import { workspaceReader } from "./workspace-identity";
 
 type Status = { tone: "ok" | "warn" | "bad" | "mute"; label: string; detail: string };
 type Accounts = { accounts: CentralAccount[]; providers?: ProviderKey[]; offAgents?: string[] };
-type Connections = {
+export type Connections = {
   entries: { label: string; member?: { status?: { connected?: boolean } | null } }[];
 };
-type Clients = { connections: { state: string }[] };
+export type Clients = { connections: { state: string }[] };
 type Machines = { allowance: { inUse: number; limit: number } };
 const unavailable: Status = { tone: "warn", label: "Unavailable", detail: "Open to try again" };
 const pending: Status = { tone: "mute", label: "Checking", detail: "Reading your settings" };
@@ -97,7 +97,7 @@ export function vmSummary(
   return { tone: "ok", label: "Within limits", detail };
 }
 
-function connectionSummary({ entries }: Connections, clients: Clients): Status {
+export function connectionSummary({ entries }: Connections, clients: Clients): Status {
   const services = entries.filter((e) => e.member);
   const linked = services.filter((e) => e.member?.status?.connected).map((e) => e.label);
   const count = clients.connections.filter((c) => c.state === "active").length;

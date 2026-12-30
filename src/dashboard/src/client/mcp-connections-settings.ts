@@ -105,7 +105,11 @@ function connectRow(origin: string, empty: boolean): string {
   );
 }
 
-export function initializeMcpConnections(root: HTMLElement, csrfToken: string): void {
+export function initializeMcpConnections(
+  root: HTMLElement,
+  csrfToken: string,
+  report?: (connections: Connection[] | null) => void,
+): void {
   const section = document.createElement("section");
   section.id = "mcp-connections";
   root.append(section);
@@ -137,6 +141,7 @@ export function initializeMcpConnections(root: HTMLElement, csrfToken: string): 
   }
 
   function show(connections: Connection[], status = "") {
+    report?.(connections);
     paint(
       connectRow(window.location.origin, connections.length === 0) +
         connections.map(connectionRow).join(""),
@@ -205,6 +210,7 @@ export function initializeMcpConnections(root: HTMLElement, csrfToken: string): 
       const data = await request("GET");
       show(data.connections ?? [], status);
     } catch (error) {
+      report?.(null);
       journalCaught(error, "mcp-connections-settings.load", null);
       try {
         paint(

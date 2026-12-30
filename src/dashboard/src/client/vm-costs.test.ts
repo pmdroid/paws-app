@@ -100,9 +100,10 @@ test("a member sees their own VMs and how many they can have, and nobody else's"
   own.vms = [vm("ACME-1"), vm("ACME-2", { own: false })];
   own.allowance = { inUse: 1, limit: 2, grantEndsAt: null };
   await open();
-  await waitFor(() => vmSection().querySelector("table"), { what: "the VM list" });
+  await waitFor(() => vmSection().querySelector('[data-own-vm="ACME-1"]'), { what: "the VM list" });
   expect(vmSection().querySelector("[data-vm-allowance]")?.textContent).toBe("1 of 2 in use");
   expect(vmSection().textContent).toContain("ACME-1");
+  expect(vmSection().querySelector("[data-own-vm]")?.getAttribute("href")).toBe("/issues/ACME-1");
   expect(vmSection().textContent).not.toContain("ACME-2");
   expect(vmSection().textContent).not.toContain("A workspace admin");
 });

@@ -1,5 +1,6 @@
 import { clearGuide, renderInvitation, initializeGuide, type GuideProgress } from "./onboarding";
 import { initializeAccountSettings } from "./account-settings";
+import type { ViewStatus } from "./issue-tracker";
 import { initializeConnections } from "./connections-settings";
 import { clearAllTextDrafts } from "./draft-store";
 import { setWorkspaceReader } from "./workspace-identity";
@@ -66,10 +67,13 @@ export function takeSignInReturn(): string | null {
   }
 }
 
-export async function initializeWorkspaceAccess(page: () => SettingsPage | null): Promise<boolean> {
+export async function initializeWorkspaceAccess(
+  page: () => SettingsPage | null,
+  summary?: (value: ViewStatus) => void,
+): Promise<boolean> {
   let ready = false;
   try {
-    ready = await loadWorkspaceAccess(page);
+    ready = await loadWorkspaceAccess(page, summary);
     return ready;
   } finally {
     if (!ready) {
@@ -81,7 +85,10 @@ export async function initializeWorkspaceAccess(page: () => SettingsPage | null)
   }
 }
 
-async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boolean> {
+async function loadWorkspaceAccess(
+  page: () => SettingsPage | null,
+  summary?: (value: ViewStatus) => void,
+): Promise<boolean> {
   const root = document.querySelector<HTMLElement>("#workspace-access");
   let response: Response;
   try {
@@ -196,6 +203,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   );
   const account = root.querySelector<HTMLElement>("#account-settings")!;
   initializeConnections(root.querySelector<HTMLElement>("#connections-settings")!, {
+    summary,
     csrfToken: session.csrfToken,
     local,
     codeHostMissing: session.codeHostMissing === true,

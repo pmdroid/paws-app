@@ -82,7 +82,13 @@
 .personal-settings #workspace-access:not([hidden]) {
   margin: 0;
 }
+.personal-settings #vm-costs > div {
+  gap: 0;
+}
+.personal-settings #vm-costs .ds-settings-section,
 .personal-settings .account-identity h2 {
+  border: 0;
+  padding: 0;
   margin: 22px 0 7px;
   font-size: var(--t-head);
   font-weight: 600;
@@ -111,11 +117,26 @@
 .personal-settings #issue-view-mode {
   height: 34px;
 }
+.personal-settings #vm-costs .ds-setting {
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) clamp(175px, 16vw, 300px);
+  gap: 20px;
+  padding-block: 14px;
+  border: 0;
+}
+.personal-settings #vm-costs .ds-setting:has(.ds-controls > div) {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+}
+.personal-settings #vm-costs .ds-setting > :first-child {
+  max-width: 394px;
+}
+.personal-settings #vm-costs .ds-hint,
 .personal-settings #account-settings .ds-hint {
   line-height: 1.45;
   margin-top: 4px;
 }
 @container (max-width:600px) {
+  .personal-settings #vm-costs .ds-setting:has(.ds-controls),
   .personal-settings #account-settings .ds-setting {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
@@ -125,7 +146,7 @@
   min-width: 0;
   flex: 1;
 }
-.personal-settings .account-summary .flag {
+.personal-settings :is(.account-summary, .own-vms) .flag {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -133,7 +154,7 @@
   font-size: var(--t-meta);
   line-height: 1.4;
 }
-.personal-settings .account-summary .flag svg {
+.personal-settings :is(.account-summary, .own-vms) .flag svg {
   width: 14px;
   height: 14px;
   stroke-width: 1.8;
@@ -210,4 +231,59 @@
   .personal-settings #workspace-signout {
     min-height: 34px;
   }
+}
+
+.own-vms {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.own-vms li + li {
+  border-top: var(--hair);
+}
+.own-vms .adm-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block: 16px;
+  color: inherit;
+}
+.own-vms .adm-copy {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: 4px;
+}
+.own-vms .adm-copy b {
+  font-weight: 550;
+}
+.own-vms .adm-copy small {
+  color: var(--g7);
+}
+.own-vms .flag,
+.own-vms .adm-row > svg {
+  flex: none;
+}
+.own-vms .adm-row:hover b {
+  color: var(--accent-fg);
+}
+.own-vms .adm-row > svg {
+  width: 15px;
+  height: 15px;
+}
+.own-vms .ok {
+  color: var(--ok-text);
+}
+.own-vms .bad {
+  color: var(--bad-text);
+}
+.own-vms .warn {
+  color: var(--wait-text);
+}
+.own-vms .accent {
+  color: var(--accent-fg);
+}
+.own-vms .mute {
+  color: var(--g7);
 }

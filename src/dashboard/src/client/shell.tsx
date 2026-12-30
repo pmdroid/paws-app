@@ -846,6 +846,9 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
             {authenticated &&
               (board ||
                 overview ||
+                route.view === "settings" ||
+                route.view === "findings" ||
+                route.view === "runners" ||
                 route.view === "repositories" ||
                 route.view === "projects" ||
                 onboarding ||
@@ -887,7 +890,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               </div>
             )}
             {authenticated && issueDetail && detail?.status && <PageStatus {...detail.status} />}
-            {authenticated && route.view === "settings" && (
+            {authenticated && route.view === "settings" && !summary && (
               <PageStatus
                 tone="ok"
                 label={localWorkspace() ? "Local owner" : "Signed in"}

@@ -151,7 +151,9 @@ const newWork = createNewWork(
     else refreshOverview();
   },
 );
-const findingsPage = lazyPage(async () => (await import("./findings")).createFindings(newWork));
+const findingsPage = lazyPage(async () =>
+  (await import("./findings")).createFindings(newWork, shell.setSummary),
+);
 const needsInput = createNeedsInput((list) => {
   shell.setCounts({ issues: list?.count ?? 0 });
   if (currentRoute().view === "issues") paint();
@@ -171,7 +173,9 @@ const deadDeliveryRetry = createDeadDeliveryRetry(reload);
 const reviewDraw = createReviewDraw(reload);
 const issueBrowser = lazyPage(() => import("./issue-browser"));
 const pageRenderer = lazyPage(() => import("./render"));
-const runnerPage = lazyPage(async () => (await import("./runners")).createRunners());
+const runnerPage = lazyPage(async () =>
+  (await import("./runners")).createRunners(shell.setSummary),
+);
 const evidencePage = lazyPage(async () =>
   (await import("./evidence-media")).createEvidenceMedia(paint),
 );
@@ -296,7 +300,10 @@ document.addEventListener("change", (event) => {
 void boot();
 
 async function boot(): Promise<void> {
-  const ready = await initializeWorkspaceAccess(() => shownSettingsPage(currentRoute()));
+  const ready = await initializeWorkspaceAccess(
+    () => shownSettingsPage(currentRoute()),
+    shell.setSummary,
+  );
   workspaceReady = ready;
   shell.setAuthenticated(workspaceReady, workspaceName());
   shownReader = workspaceReader();
@@ -402,7 +409,10 @@ function openIssue(route: Route): string | null {
 
 async function signedIn(response: Response): Promise<boolean> {
   if (response.status !== 401) return true;
-  workspaceReady = await initializeWorkspaceAccess(() => shownSettingsPage(currentRoute()));
+  workspaceReady = await initializeWorkspaceAccess(
+    () => shownSettingsPage(currentRoute()),
+    shell.setSummary,
+  );
   shell.setAuthenticated(workspaceReady, workspaceName());
   readerChanged();
   return workspaceReady;

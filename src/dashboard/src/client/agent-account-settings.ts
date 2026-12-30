@@ -1,5 +1,8 @@
+import { agentSummary } from "./account-summary";
+import { workspaceReader } from "./workspace-identity";
+import type { ViewStatus } from "./issue-tracker";
 import type { InstalledAgent } from "../agents";
-import type { AgentAccountUsage } from "../contract";
+import type { AgentAccountUsage, SetupResponse } from "../contract";
 import { journalCaught } from "../journal";
 import { openAgentDeviceDialog } from "./agent-device-dialog";
 import { signInOption } from "./agent-sign-in-options";
@@ -337,7 +340,7 @@ export function renderAgentAccountSettings(view: AccountsView): string {
   return `<section class="acct-page${wide ? " acct-status-wide" : ""}">${agentAccountsHeader()}${message}${!view.agents || agents.length ? "" : addAgentNotice(view.admin === true)}${groups || (agents.length ? '<p class="acct-message">No agent accounts yet.</p>' : "")}${keys}${view.admin ? accountPlugins(view.agents, view.providers) : ""}</section>`;
 }
 
-export function createAgentAccountSettings(): {
+export function createAgentAccountSettings(summary?: (status: ViewStatus) => void): {
   mount(root: HTMLElement, engine: string | null): void;
 } {
   let root: HTMLElement | null = null;
@@ -351,8 +354,13 @@ export function createAgentAccountSettings(): {
     error: null,
     confirm: null,
   };
+  let reader = workspaceReader();
+  let headerStatus: ViewStatus | null = null;
   const paint = () => {
-    if (root) renderMarkup(root, renderAgentAccountSettings(view));
+    if (root && reader === workspaceReader()) {
+      renderMarkup(root, renderAgentAccountSettings(view));
+      if (headerStatus && root.isConnected) summary?.(headerStatus);
+    }
   };
   const request = async <T>(path: string, method = "GET", body?: unknown): Promise<T> => {
     const response = await fetch(new URL(path, engine!), {
@@ -373,6 +381,7 @@ export function createAgentAccountSettings(): {
     return result as T;
   };
   const load = async () => {
+    const owner = reader;
     const [listing, installed, setup] = await Promise.all([
       request<{
         canManage: boolean;
@@ -382,12 +391,18 @@ export function createAgentAccountSettings(): {
         offAgents?: string[];
       }>("/api/runners/agent-accounts"),
       loadAgents(engine!),
-      request<{ workspacePays?: boolean }>("/api/setup").catch((error) => {
+      request<SetupResponse>("/api/setup").catch((error) => {
         journalCaught(error, "agent-account-settings.load.setup", null);
         return null;
       }),
     ]);
+    if (owner !== reader || owner !== workspaceReader()) return;
     view.workspacePays = setup?.workspacePays === true;
+    headerStatus = view.workspacePays
+      ? { tone: "ok", label: "Workspace pays" }
+      : setup && installed
+        ? agentSummary(setup, installed, listing)
+        : { tone: "warn", label: "Account status unavailable" };
     view.canManage = listing.canManage;
     view.admin = listing.admin === true;
     view.accounts = listing.accounts;
@@ -630,8 +645,19 @@ export function createAgentAccountSettings(): {
       if (root === next && engine === nextEngine) return;
       for (const [name, listener] of Object.entries(listeners))
         root?.removeEventListener(name, listener);
-      if (engine !== nextEngine)
-        view = { ...view, accounts: null, providers: [], error: null, confirm: null, open: null };
+      if (engine !== nextEngine || reader !== workspaceReader()) {
+        reader = workspaceReader();
+        headerStatus = null;
+        view = {
+          canManage: false,
+          accounts: null,
+          agents: null,
+          providers: [],
+          busy: null,
+          error: null,
+          confirm: null,
+        };
+      }
       root = next;
       engine = nextEngine;
       for (const [name, listener] of Object.entries(listeners))

@@ -1,3 +1,4 @@
+import type { ViewStatus } from "./issue-tracker";
 import { createElement, Fragment } from "react";
 import {
   compactAge,
@@ -36,7 +37,7 @@ import { routeHref } from "./route";
 import { renderMarkup, themedMarkup } from "./theme";
 import { filterChip } from "./ui/design-markup";
 import { ChevronDown, Plus, Search, ArrowRight } from "lucide-react";
-import { icon, actionStyle, heading, workToolbar } from "./work-pages";
+import { icon, actionStyle, workToolbar } from "./work-pages";
 import { NEW_WORK_PANEL } from "./work-panel";
 import type { createNewWork } from "./new-work";
 
@@ -115,15 +116,11 @@ export function renderFindings(view: FindingsView): string {
   const create = view.local
     ? `<button ${actionStyle()} data-panel-open="${NEW_WORK_PANEL}" data-finding-work type="button"${selectedWork(view) && !view.busy ? "" : " disabled"}${view.canCreate ? "" : " hidden"}>${icon(Plus)}New work</button>`
     : "";
-  const header = heading(
-    "Findings",
-    "Review issues flagged by Closeout and decide what to fix next.",
-    create,
-  );
+  const header = '<h1 class="sr-only">Findings</h1>';
   const body = groups ? groupsBody(view) : findingsBody(view);
   const schedule = renderGrouping(view.groups, view.local, view.busy, view.groupingTime);
   return plain(
-    `<div class="wp-view">${header}${workToolbar(modeTabs(view), groups ? groupsBar(view) : filterBar(view))}${message(view)}${body}<div class="line wp-schedule">${controls(schedule)}</div></div>`,
+    `<div class="wp-view">${header}${workToolbar(modeTabs(view), (groups ? groupsBar(view) : filterBar(view)) + create)}${message(view)}${body}<div class="line wp-schedule">${controls(schedule)}</div></div>`,
   );
 }
 
@@ -386,6 +383,7 @@ export async function findingsRequest(
 
 export function createFindings(
   newWork?: Pick<ReturnType<typeof createNewWork>, "reuse" | "saved">,
+  summary?: (value: ViewStatus) => void,
 ): {
   mount(root: HTMLElement, engine: string | null, source: string | undefined): void;
   key(key: string): boolean;
@@ -404,6 +402,29 @@ export function createFindings(
   };
   const paint = () => {
     if (!root) return;
+    if (summary && root.isConnected) {
+      const status = view.filter.status;
+      const total = view.data ? severityTotal(view.data) : 0;
+      summary(
+        view.error
+          ? { tone: "warn", label: "Couldn’t load findings" }
+          : !view.data
+            ? { tone: "mute", label: "Loading findings" }
+            : status === "open" && !total
+              ? { tone: "ok", label: "No open findings" }
+              : {
+                  tone: "accent",
+                  label:
+                    total +
+                    " " +
+                    (status === "all"
+                      ? total === 1
+                        ? "finding"
+                        : "findings"
+                      : STATUS_LABEL[status].toLowerCase()),
+                },
+      );
+    }
     view.canCreate = !!newWork?.saved;
     renderMarkup(root, createElement(Fragment, null, themedMarkup(renderFindings(view))));
     const grouping = root.querySelector<HTMLInputElement>('[name="finding-grouping"]');
