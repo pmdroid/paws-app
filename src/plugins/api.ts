@@ -573,6 +573,8 @@ export interface IssueProvider {
   ): Promise<void>;
   /* Invariant: The new issue has no assignee and asks Paws for no work. */
   create?(request: IssueCreateRequest, options?: IssueRequestOptions): Promise<IssueCreateResult>;
+  /* Invariant: What stops new issues, in words for an admin, or null. It reads only what is saved, because the tracker's page waits for it. */
+  createProblem?(): Promise<string | null>;
   closingKeyword(issue: Readonly<{ externalId: string; key: string }>): string;
   connection(): Promise<IssueProviderConnection>;
   health?(): Promise<readonly IssueProviderHealthRow[]>;

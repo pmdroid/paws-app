@@ -1,95 +1,45 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { IssueSourceRateLimit } from "../src/core";
-import { bindWorkItemRepository, type Db } from "../src/db";
-import { createPluginIssues, type Owner } from "../src/extensions";
+import type { Db } from "../src/db";
 import { createOwnExtensions } from "../src/extensions/own";
 import type { InstalledExtension } from "../src/plugin-packages";
-import { createFakeIssueProvider, type FakeIssueProvider } from "../src/plugins";
+import {
+  createFakeIssueProvider,
+  type FakeIssueProvider,
+  type IssueProvider,
+} from "../src/plugins";
 import plugin from "./fixtures/plugin-notes/src/index";
 import { tempStore } from "./pglite";
-import { insertWorkItemSteps, insertWorkStartSteps } from "./pglite-fixtures";
+import {
+  addWork,
+  ISSUE,
+  issueAsker,
+  issueClock,
+  OWNER,
+  PLACE,
+  seedWork,
+} from "./plugin-issue-fixture";
 
 const START = Date.parse("2026-12-30T12:00:00.000Z");
 const MINUTE = 60_000;
-const OWNER: Owner = { workspaceId: "w", package: "@acme/paws-notes", plugin: "notes" };
-const PLACE = { repository: "acme/app" };
-const ISSUE = { key: "a", itemId: "work", title: "Fix the shelf", body: "It is crooked." };
 
 let store: { db: Db; close(): Promise<void> };
 let tracker: FakeIssueProvider;
-let time: number;
-let waits: number[];
-let onWait: () => void;
+let clock: ReturnType<typeof issueClock>;
+let ask: ReturnType<typeof issueAsker>;
 
+const asker = (provider: () => IssueProvider | undefined = () => tracker) =>
+  issueAsker(store.db, clock, provider);
 beforeEach(async () => {
   store = await tempStore();
   tracker = createFakeIssueProvider({ instance: "fake" });
   tracker.addIssue({ externalId: "src-work", key: "FAKE-1", title: "Plan the shelf" });
-  [time, waits, onWait] = [START, [], () => {}];
-  await store.db.transaction(function* (q) {
-    for (const id of ["w", "other"]) {
-      yield* q.exec(q.orm.insert(q.t.workspace).values({ id, name: id, createdAt: 1 }));
-      yield* q.exec(
-        q.orm
-          .insert(q.t.workspaceUser)
-          .values({ id: `user-${id}`, linearUserId: id, name: id, email: `${id}@acme.test` }),
-      );
-    }
-  });
-  await work("work");
+  clock = issueClock(START);
+  ask = asker();
+  await seedWork(store.db);
 });
 afterEach(() => store.close());
 
-async function work(
-  id: string,
-  change: { workspaceId?: string; repo?: string; source?: null } = {},
-) {
-  const workspaceId = change.workspaceId ?? "w";
-  await store.db.transaction(function* (q) {
-    yield* insertWorkItemSteps(q, id);
-    yield* insertWorkStartSteps(q, id, { workspaceId, userId: `user-${workspaceId}` });
-    const issue = {
-      issueProvider: "fake",
-      issueInstance: "fake",
-      issueExternalId: `src-${id}`,
-      issueKey: "FAKE-1",
-    };
-    const none = {
-      issueProvider: null,
-      issueInstance: null,
-      issueExternalId: null,
-      issueKey: null,
-    };
-    yield* q.exec(
-      q.orm
-        .update(q.t.workItem)
-        .set(change.source === null ? none : issue)
-        .where(eq(q.t.workItem.id, id)),
-    );
-  });
-  const repo = change.repo ?? "app";
-  await bindWorkItemRepository(store.db, id, {
-    ...{ owner: "acme", repo, remoteUrl: `https://github.com/acme/${repo}.git` },
-  });
-}
-
-/* Why: Each call is another Paws process, so nothing is shared but the database. */
-const issues = (provider: (instance: string) => FakeIssueProvider | undefined = () => tracker) =>
-  createPluginIssues({
-    store: store.db,
-    provider,
-    workUrl: (itemId) => `https://paws.example.test/issues/${itemId}`,
-    now: () => time,
-    async wait(ms) {
-      waits.push(ms);
-      time += ms;
-      onWait();
-    },
-  });
-const signal = new AbortController().signal;
-const ask = (change: Partial<typeof ISSUE> = {}, create = issues()) =>
-  create(OWNER, PLACE, { ...ISSUE, ...change }, signal);
 const rows = () => store.db.run((q) => q.all(q.orm.select().from(q.t.pluginIssue)));
 const items = () =>
   store.db.run((q) => q.all(q.orm.select({ id: q.t.workItem.id }).from(q.t.workItem)));
@@ -119,16 +69,15 @@ test("a plugin gets a new issue next to the original one, and it starts no work"
 });
 
 test("the same key with another text is refused, and another repository has keys of its own", async () => {
-  await work("web", { repo: "web" });
+  await addWork(store.db, "web", { repo: "web" });
   tracker.addIssue({ externalId: "src-web", key: "FAKE-2", title: "Show the shelf" });
   await ask();
   expect(await ask({ body: "Something else." })).toMatchObject({ why: "conflict" });
   expect(await ask({ title: "Something else" })).toMatchObject({ why: "conflict" });
   expect(tracker.createdIssues.size).toBe(1);
-  const other = { ...ISSUE, itemId: "web", body: "Something else." };
-  expect(await issues()(OWNER, { repository: "acme/web" }, other, signal)).toMatchObject({
-    kind: "created",
-  });
+  const other = { itemId: "web", body: "Something else." };
+  const web = { repository: "acme/web" };
+  expect(await ask(other, OWNER, web)).toMatchObject({ kind: "created" });
 });
 
 test("two equal requests at the same time create one issue", async () => {
@@ -137,11 +86,10 @@ test("two equal requests at the same time create one issue", async () => {
     sent.resolve();
     return answer.promise;
   };
-  const create = issues();
-  const first = ask({}, create);
+  const first = ask();
   await sent.promise;
-  const same = ask({}, create);
-  const elsewhere = await ask({}, issues());
+  const same = ask();
+  const elsewhere = await asker()();
   expect(elsewhere).toMatchObject({ kind: "refused", why: "unavailable" });
   answer.resolve();
   expect(await first).toMatchObject({ kind: "created", key: "FAKE-NEW-1" });
@@ -149,7 +97,7 @@ test("two equal requests at the same time create one issue", async () => {
   expect(tracker.createRequests).toHaveLength(1);
 
   tracker.afterCreate = null;
-  const both = await Promise.all([ask({ key: "b" }, create), ask({ key: "b" }, create)]);
+  const both = await Promise.all([ask({ key: "b" }), ask({ key: "b" })]);
   expect(both.map(({ kind }) => kind).sort()).toEqual(["created", "exists"]);
   expect(tracker.createdIssues.size).toBe(2);
 });
@@ -162,17 +110,17 @@ test("a lost answer leads to the issue that the tracker already made", async () 
   const [first, check] = tracker.createRequests;
   expect(check).toEqual({ ...first!, checkSince: START - 60 * MINUTE });
   expect(tracker.createdIssues.size).toBe(1);
-  expect(waits).toEqual([]);
+  expect(clock.waits).toEqual([]);
 });
 
 test("an issue that shows up late is found on the second look", async () => {
   tracker.failures.set("create", [new Error("lost")]);
-  onWait = () =>
+  clock.onWait = () =>
     void tracker.createdIssues.set(tracker.createRequests[0]!.id, {
       ...{ kind: "created", key: "FAKE-9", url: "https://issues.example.test/FAKE-9" },
     });
   expect(await ask()).toMatchObject({ kind: "created", key: "FAKE-9" });
-  expect(waits).toEqual([30_000]);
+  expect(clock.waits).toEqual([30_000]);
 });
 
 test("when Paws can't find the issue, the answer stays uncertain and nothing is sent again", async () => {
@@ -187,7 +135,7 @@ test("when Paws can't find the issue, the answer stays uncertain and nothing is 
     expect(tracker.createRequests.map((request) => request.checkSince !== undefined)).toEqual([
       ...[false, true, true],
     ]);
-    time += 24 * 60 * MINUTE;
+    clock.at += 24 * 60 * MINUTE;
     expect(await ask({ key })).toEqual(answer);
     expect(tracker.createRequests).toHaveLength(3);
   }
@@ -198,8 +146,9 @@ test("a Paws that stopped in the middle looks for the issue before anything else
   tracker.afterCreate = () => new Promise(() => {});
   void ask();
   while (!tracker.createdIssues.size) await rows();
+  ask = asker();
   expect(await ask()).toMatchObject({ kind: "refused", why: "unavailable" });
-  time += 6 * MINUTE;
+  clock.at += 6 * MINUTE;
   expect(await ask()).toMatchObject({ kind: "created", key: "FAKE-NEW-1" });
   expect(tracker.createRequests.map((request) => request.checkSince)).toEqual([
     ...[undefined, START - 60 * MINUTE],
@@ -229,47 +178,36 @@ test("a tracker that refuses keeps the request, and the next ask sends it again"
 test("the 21st request of a day is refused, and a repeat of an earlier one is not", async () => {
   for (let n = 0; n < 20; n += 1) {
     expect(await ask({ key: `k${n}` })).toMatchObject({ kind: "created" });
-    time += MINUTE;
+    clock.at += MINUTE;
   }
   expect(await ask({ key: "k20" })).toMatchObject({ kind: "refused", why: "daily_limit" });
   expect(await ask({ key: "k3" })).toMatchObject({ kind: "exists" });
   const other = { ...OWNER, plugin: "other-notes" };
-  expect(await issues()(other, PLACE, ISSUE, signal)).toMatchObject({ kind: "created" });
-  time = START + 24 * 60 * MINUTE;
+  expect(await ask({}, other)).toMatchObject({ kind: "created" });
+  clock.at = START + 24 * 60 * MINUTE;
   expect(await ask({ key: "k20" })).toMatchObject({ kind: "created" });
   expect(await ask({ key: "k21" })).toMatchObject({ kind: "refused", why: "daily_limit" });
 });
 
 test("a plugin names only work of its workspace and of this repository", async () => {
-  await work("theirs", { workspaceId: "other" });
-  await work("web", { repo: "web" });
+  await addWork(store.db, "theirs", { workspaceId: "other" });
+  await addWork(store.db, "web", { repo: "web" });
   for (const itemId of ["theirs", "web", "nothing"])
     expect(await ask({ itemId })).toEqual({
       ...{ kind: "refused", why: "unavailable" },
       reason: "Paws knows no such work in this repository.",
     });
-  const nowhere = await issues()(OWNER, { repository: null }, ISSUE, signal);
-  expect(nowhere).toMatchObject({ why: "unavailable" });
+  expect(await ask({}, OWNER, { repository: null })).toMatchObject({ why: "unavailable" });
   expect(tracker.createRequests).toEqual([]);
   expect(await rows()).toEqual([]);
 });
 
 test("without a tracker, or with one that can't create issues, the plugin gets a clear answer", async () => {
-  await work("native", { source: null });
+  await addWork(store.db, "native", { externalId: null });
   expect(await ask({ itemId: "native" })).toMatchObject({ why: "no_tracker" });
-  expect(
-    await ask(
-      {},
-      issues(() => undefined),
-    ),
-  ).toMatchObject({ why: "no_tracker" });
+  expect(await asker(() => undefined)()).toMatchObject({ why: "no_tracker" });
   const old = { ...tracker, create: undefined };
-  expect(
-    await ask(
-      {},
-      issues(() => old),
-    ),
-  ).toMatchObject({ why: "unsupported" });
+  expect(await asker(() => old)()).toMatchObject({ why: "unsupported" });
   tracker.connected = { connected: false, reason: "The token expired." };
   expect(await ask()).toMatchObject({ why: "unavailable" });
   expect(await rows()).toEqual([]);
@@ -289,8 +227,8 @@ test("secrets that the plugin read never reach the tracker", async () => {
     package: OWNER.package,
     extension: plugin(),
   } as unknown as InstalledExtension;
-  const own = createOwnExtensions(store.db, "unused", () => [installed], issues());
-  const call = { workspaceId: "w", place: PLACE, values: {}, signal };
+  const own = createOwnExtensions(store.db, "unused", () => [installed], ask.create);
+  const call = { workspaceId: "w", place: PLACE, values: {}, signal: new AbortController().signal };
   const paws = own.pawsOf(
     {
       ...installed,

@@ -68,3 +68,28 @@ export function adfParagraph(lead: string, link?: { url: string; title: string }
     });
   return { version: 1, type: "doc", content: [{ type: "paragraph", content }] };
 }
+
+/* Why: Plain text as Jira keeps it: an empty line starts a paragraph. The last paragraph has the links. */
+export function adfDocument(text: string, links: readonly { title: string; url: string }[]) {
+  const paragraphs = text
+    .split(/\n{2,}/)
+    .filter((part) => part.trim())
+    .map((part) => ({
+      type: "paragraph",
+      content: part
+        .split("\n")
+        .flatMap((line, n) => [
+          ...(n ? [{ type: "hardBreak" }] : []),
+          ...(line ? [{ type: "text", text: line }] : []),
+        ]),
+    }));
+  const linked = links.flatMap(({ title, url }, n): AdfText[] => [
+    ...(n ? [{ type: "text" as const, text: " · " }] : []),
+    { type: "text", text: title, marks: [{ type: "link", attrs: { href: url } }] },
+  ]);
+  return {
+    version: 1,
+    type: "doc",
+    content: [...paragraphs, { type: "paragraph", content: linked }],
+  };
+}

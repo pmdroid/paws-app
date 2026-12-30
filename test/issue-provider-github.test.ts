@@ -15,7 +15,9 @@ import {
   type RepositoryTracker,
   type RepositoryTrackerOptions,
 } from "../src/plugins";
+import { CodeHostError } from "../src/core";
 import { tempHome } from "./helpers";
+import { issueAsker, issueClock, seedWork } from "./plugin-issue-fixture";
 import { wireSources } from "./wire-sources";
 import {
   applyWorkItemEvent,
@@ -83,8 +85,26 @@ function delivery(data: unknown = event, key = secret) {
     },
   };
 }
+type NewIssue = {
+  number: number;
+  title: string;
+  body: string;
+  created_at: string;
+  user: { type: string };
+  performed_via_github_app: { id: number } | null;
+};
 function fake() {
   const creates: string[] = [];
+  /* Why: What GitHub does with new issues. `before` breaks a request that never arrives, `after` loses an answer. */
+  const newIssues = {
+    rows: [] as NewIssue[],
+    sent: [] as Record<string, unknown>[],
+    before: null as Error | null,
+    after: null as Error | null,
+    status: 201,
+    shows: () => true,
+    at: () => Date.now(),
+  };
   const row = structuredClone(issue);
   const comments: { body: string; performed_via_github_app: { id: number } }[] = [];
   const access = { enabled: true, issuesEvents: true, issuesWrite: true };
@@ -100,8 +120,34 @@ function fake() {
     binding: async () => access,
     async request(input) {
       const { method, path: url, body } = input;
-      if (method === "POST" && url === root + "/issues") creates.push(url);
       const ok = (value: unknown) => ({ body: value, status: 200 });
+      if (method === "POST" && url === root + "/issues") {
+        creates.push(url);
+        if (newIssues.before) throw newIssues.before;
+        if (newIssues.status !== 201) return { status: newIssues.status, body: {} };
+        const sent = body as { title: string; body: string };
+        newIssues.sent.push(sent);
+        const made = {
+          ...sent,
+          number: 100 + newIssues.rows.length,
+          created_at: new Date(newIssues.at()).toISOString(),
+          user: { type: "Bot" },
+          performed_via_github_app: { id: 9 },
+        };
+        newIssues.rows.unshift(made);
+        if (newIssues.after) throw newIssues.after;
+        return { status: 201, body: made };
+      }
+      if (method === "GET" && url.startsWith(root + "/issues?")) {
+        const query = new URLSearchParams(url.slice(url.indexOf("?")));
+        const since = Date.parse(query.get("since")!);
+        const page = Number(query.get("page"));
+        if (!newIssues.shows()) return ok([]);
+        const rows = newIssues.rows
+          .filter((r) => Date.parse(r.created_at) >= since)
+          .sort((a, b) => b.created_at.localeCompare(a.created_at));
+        return ok(rows.slice((page - 1) * 100, page * 100));
+      }
       if (method === "GET") {
         if (url === root) return ok(currentRepo);
         if (url === path) return ok(row);
@@ -129,6 +175,7 @@ function fake() {
   return {
     options,
     creates,
+    newIssues,
     row,
     comments,
     access,
@@ -152,6 +199,122 @@ test("GitHub Issues passes the provider contract without a conversation mirror",
   expect(results.filter((r) => !r.ok)).toEqual([]);
   expect(comments).toHaveLength(1);
   expect(row).toMatchObject({ state: "closed", state_reason: "completed" });
+});
+async function pluginIssues() {
+  const { db, close } = await tempStore();
+  const github = fake();
+  await seedWork(db, "github-issues", externalId);
+  const clock = issueClock(now);
+  github.newIssues.at = clock.now;
+  const ask = issueAsker(db, clock, () => github.provider);
+  return { ...github, clock, ask, close };
+}
+test("a plugin's issue lands in the original one's repository, links back and notifies nobody", async () => {
+  const { ask, newIssues, provider, close } = await pluginIssues();
+  try {
+    const text = { title: "Tell @alex", body: "Ask @alex or @demo/team." };
+    expect(await ask(text)).toEqual({
+      ...{ kind: "created", key: "demo/tools#100" },
+      url: "https://github.com/demo/tools/issues/100",
+    });
+    expect(newIssues.sent).toEqual([
+      {
+        title: "Tell @\u200balex",
+        body: expect.stringMatching(
+          /^From \[demo\/tools#7\]\(https:\/\/github\.com\/demo\/tools\/issues\/7\)\. \[Work in Paws\]\(https:\/\/paws\.example\.test\/issues\/work\)\.\n\nAsk @\u200balex or @\u200bdemo\/team\.\n\n<!-- paws-id: [\w-]{36} -->$/,
+        ),
+      },
+    ]);
+    // Invariant: The App's own issue asks for no work, whatever its labels are.
+    const opened = { ...issue, number: 100, body: String(newIssues.sent[0]!.body) };
+    const bot = { ...sender, type: "Bot" };
+    for (const action of ["opened", "labeled"])
+      expect(
+        await provider.webhook(delivery({ ...event, action, issue: opened, sender: bot })),
+      ).toMatchObject({ verified: true, events: [] });
+  } finally {
+    await close();
+  }
+});
+test("a lost answer from GitHub finds the issue, also when it shows up late, and never makes a second one", async () => {
+  const { ask, newIssues, creates, clock, close } = await pluginIssues();
+  try {
+    newIssues.after = new Error("socket closed");
+    expect(await ask()).toMatchObject({ kind: "created", key: "demo/tools#100" });
+    expect(clock.waits).toEqual([]);
+
+    const visible = clock.at + 20_000;
+    newIssues.shows = () => clock.at >= visible;
+    expect(await ask({ key: "late" })).toMatchObject({ kind: "created", key: "demo/tools#101" });
+    expect(clock.waits).toEqual([30_000]);
+
+    newIssues.before = new Error("socket closed");
+    expect(await ask({ key: "never" })).toMatchObject({ kind: "uncertain" });
+    newIssues.before = null;
+    expect(await ask({ key: "never" })).toMatchObject({ kind: "uncertain" });
+    expect([creates.length, newIssues.rows.length]).toEqual([3, 2]);
+  } finally {
+    await close();
+  }
+});
+test("only the App's own issue counts, and more than 300 new ones leave the answer uncertain", async () => {
+  const { ask, newIssues, clock, close } = await pluginIssues();
+  try {
+    const mine = () => newIssues.rows[0]!;
+    for (const copied of [
+      { user: { type: "User" }, performed_via_github_app: null },
+      { user: { type: "Bot" }, performed_via_github_app: { id: 10 } },
+    ]) {
+      newIssues.after = new Error("socket closed");
+      newIssues.shows = () => {
+        Object.assign(mine(), copied);
+        return true;
+      };
+      expect(await ask({ key: JSON.stringify(copied) })).toMatchObject({ kind: "uncertain" });
+    }
+    newIssues.shows = () => true;
+    const newer = new Date(clock.at + 60 * 60_000).toISOString();
+    const other = { ...mine(), body: "Another issue", created_at: newer };
+    for (const [others, kind] of [
+      [299, "created"],
+      [300, "uncertain"],
+    ] as const) {
+      newIssues.rows = Array(others).fill(other);
+      expect(await ask({ key: `crowd-${others}` })).toMatchObject({ kind });
+    }
+    expect(clock.waits).toHaveLength(3);
+  } finally {
+    await close();
+  }
+});
+test("a refusal or a rate limit from GitHub keeps the request for the next ask", async () => {
+  const { ask, newIssues, row, options, close } = await pluginIssues();
+  try {
+    const refused = { kind: "refused", why: "unavailable" };
+    newIssues.status = 410;
+    expect(await ask()).toMatchObject(refused);
+    newIssues.status = 201;
+    newIssues.before = new CodeHostError("rate_limited", "slow down");
+    expect(await ask()).toEqual({
+      ...refused,
+      reason: "GitHub takes no more requests right now. Ask again later.",
+    } as Awaited<ReturnType<typeof ask>>);
+    newIssues.before = null;
+    const { request } = options;
+    options.request = async () => {
+      throw new Error("socket closed");
+    };
+    expect(await ask()).toMatchObject({ ...refused, reason: expect.stringContaining("answer") });
+    options.request = request;
+    const { number } = row;
+    row.number = 8;
+    expect(await ask()).toMatchObject({ ...refused, reason: expect.stringContaining("gone") });
+    row.number = number;
+    expect(await ask()).toMatchObject({ kind: "created" });
+    expect(newIssues.rows).toHaveLength(1);
+  } finally {
+    await close();
+  }
 });
 test("workspace label names have defaults and cannot be overridden in a repository", () => {
   const registry = createPluginRegistry([{ definition: githubIssuesDefinition }]);
@@ -735,7 +898,9 @@ test("repositories connected before go on with the installed package, each on it
           "/installation": { app_id: 9, id: 8, suspended_at: null, ...grants },
           "/collaborators/alex/permission": { user: sender, permission: "write" },
           "/issues/7": issueNow(name),
+          "/issues": { number: 100 },
         };
+        if (rest?.startsWith("/issues?")) return { status: 200, body: [] };
         return { status: 200, body: url === "/user/42" ? sender : answers[rest!] };
       },
     },
@@ -823,6 +988,8 @@ test("repositories connected before go on with the installed package, each on it
         root + "/issues/7/../../../api/issues/7",
         root + "/..%2Fapi/issues/7",
         root + "/pulls/7",
+        root + "/issues?per_page=100#/../../api",
+        root + "/issues",
         "/user/repos",
         ".example.test" + root,
       ])
@@ -835,6 +1002,10 @@ test("repositories connected before go on with the installed package, each on it
       const running = after.intake.provider(instance)!;
       await running.setStatus(before.starts[0]!.issue.externalId, "started");
       expect(writes).toEqual(["POST " + path + "/labels"]);
+      const wanted = { id: "a", sourceId: externalId, title: "A", body: "", workUrl: null };
+      expect(await running.create!(wanted)).toMatchObject({ key: "demo/tools#100" });
+      expect(writes.at(-1)).toBe("POST " + root + "/issues");
+      expect(await running.create!({ ...wanted, checkSince: 0 })).toEqual({ kind: "missing" });
       await cover(["demo/api"]);
       const spent = tokens;
       await expect(get(path)).rejects.toThrow("binding");
