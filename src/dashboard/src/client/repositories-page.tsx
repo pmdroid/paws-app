@@ -94,7 +94,7 @@ type Folder = { id: string; name: string; branch: string };
 type Directory = { repositories: string[]; folders?: Folder[] };
 type Entry = Folder & { local: boolean };
 const checksPath = (id: string) =>
-  "/api/repositories/" + id.split("/").map(encodeURIComponent).join("/") + "/checks";
+  `/api/repositories/${id.split("/").map(encodeURIComponent).join("/")}/checks`;
 const issueLink = (name: string) =>
   routeHref({ view: "issues", id: null }) + "?repo=" + encodeURIComponent(name);
 
