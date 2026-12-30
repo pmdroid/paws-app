@@ -85,11 +85,18 @@ export async function handleIssueVmListRequest(
 ): Promise<Response> {
   if (request.method !== "GET") return send(routes.list, 405, { error: "Method not allowed" });
   const scope = isWorkspaceAdmin(principal.role) ? undefined : sessionIds;
+  const personal = scope !== undefined || new URL(request.url).searchParams.get("own") === "1";
   const failedSince = Date.now() - DAY;
   const { workspaceId, userId } = principal;
   const { vms, allowance } = await db.run(function* (q) {
     return {
-      vms: yield* listIssueVmsSteps(q, workspaceId, failedSince, scope),
+      vms: yield* listIssueVmsSteps(
+        q,
+        workspaceId,
+        failedSince,
+        scope,
+        personal ? userId : undefined,
+      ),
       allowance: yield* ownAllowanceSteps(q, { workspaceId, memberUserId: userId, at: Date.now() }),
     };
   });
@@ -112,6 +119,16 @@ export async function handleIssueVmListRequest(
         state: vm.state as Parameters<typeof issueVmProviderPhase>[0]["state"],
         operation: vm.operation as Parameters<typeof issueVmProviderPhase>[0]["operation"],
       });
+      if (personal)
+        return {
+          identifier: row.identifier,
+          title: row.title,
+          state: row.state,
+          stateSince: row.stateSince,
+          own: true,
+          phase: progress?.phase,
+          installed: vm.installed,
+        };
       return progress ? { ...vm, phase: progress.phase, detail: progress.detail } : vm;
     }),
   });

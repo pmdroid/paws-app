@@ -1,4 +1,4 @@
-import { indexSessions, refreshSessions } from "./session-search";
+import { embedSessions, indexSessions, refreshSessions } from "./session-search";
 import {
   codeHostAccountLink,
   createNetworkHost,
@@ -3093,6 +3093,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           queue: "session-search.index",
           everyMs: 60_000,
           run: (signal) => indexSessions(sessionSearch(signal)),
+        },
+        {
+          queue: "session-search.embed",
+          everyMs: 60_000,
+          run: (signal) => embedSessions(sessionSearch(signal)),
         },
         {
           queue: "session-search.refresh",

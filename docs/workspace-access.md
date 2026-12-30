@@ -30,6 +30,8 @@ Invited members sign in with the invited GitHub account. The member guide shows 
 
 ## Settings of a person and of the workspace
 
+**My costs** shows paid usage recorded against your work, including agent charges, runner time and VMs. Grouping by project still shows only your share. Reassigning an issue does not move past charges. **Workspace costs** lets admins compare members, see unused runner time and include the estimated value of subscription usage. Dates use UTC.
+
 **Settings** has what counts only for you: **Account**, **Agent accounts**, **Connections** and **VM costs**. **VM costs** only shows: your own VMs, how many you have in use and can have at once, and what they cost this month. **Workspace** has what counts for everyone. Only admins can open it:
 
 | Group    | Pages                                                                             |

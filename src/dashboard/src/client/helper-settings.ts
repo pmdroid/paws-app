@@ -5,7 +5,13 @@ import { renderMarkup } from "./theme";
 import { settingsRow, settingsSection } from "./ui/design-markup";
 import { workspaceReader } from "./workspace-identity";
 
-type Provider = { name: string; label: string; models: string[]; state: ProviderState };
+type Provider = {
+  embeddings: boolean;
+  name: string;
+  label: string;
+  models: string[];
+  state: ProviderState;
+};
 type ProviderState =
   | "ready"
   | "refused"
@@ -20,6 +26,7 @@ type Helpers = {
   /* Why: The chosen provider's own name, or its ID when its plugin is gone. */
   label: string | null;
   model: string;
+  embeddingModel: string | null;
   revision: number;
   enabled: boolean;
   used: number;
@@ -126,6 +133,15 @@ function fields(data: Helpers) {
       ? ""
       : `${row("provider", "Provider", "Every installed provider. Helpers need an API key of the workspace.", `<select id="helper-provider" required>${choices(data)}</select>${wanting && `<p class="ds-hint">${wanting}</p>`}`)}
   ${row("model", "Model", "Pick one of the provider's models. If Paws has no list, type the model ID.", `<input id="helper-model" type="text" required maxlength="200" list="helper-models" autocomplete="off" spellcheck="false" value="${esc(data.model)}"><datalist id="helper-models">${modelOptions(data, data.provider)}</datalist>`)}
+  ${row(
+    "embedding",
+    "Session search",
+    "Choosing an embedding model sends cleaned passages from past and future sessions and search queries to the selected provider. Calls count toward the monthly limit. Choose keyword search to erase stored embeddings.",
+    `<select id="helper-embedding" ${!data.embeddingModel && !data.providers.some((p) => p.name === data.provider && p.embeddings) ? "disabled" : ""}>
+    <option value="">Keyword search only</option>
+    ${["openai/text-embedding-3-small", "text-embedding-3-small"].map((model) => `<option value="${model}"${data.embeddingModel === model ? " selected" : ""}>${model}</option>`).join("")}
+  </select>`,
+  )}
   ${row("limit", "Monthly token limit", `${data.used.toLocaleString("en-US")} tokens used by helpers this month. Coding and review don't count. Resets on the first day of the month (UTC).`, `<input id="helper-limit" type="number" required min="0" step="1" value="${data.limit}">`)}
   ${row("enabled", "Enable helpers", "Turn off helper calls. Coding and review keep using the key.", `<input type="checkbox" id="helper-enabled" ${data.enabled ? "checked" : ""}> <button type="submit" class="btn primary">Save helpers</button>`)}`
   }
@@ -135,6 +151,7 @@ function fields(data: Helpers) {
 const refusals: Record<string, string> = {
   "no-key": "This provider is off or has no workspace key. Choose another one.",
   model: "Choose one of the provider's models.",
+  embedding: "Choose a provider with a compatible embedding endpoint.",
   invalid: "Check the model and monthly limit.",
 };
 
@@ -219,6 +236,10 @@ export function mountHelpers(root: HTMLElement, engine: string) {
   root.onchange = (event) => {
     if ((event.target as Element).id !== "helper-provider" || !saved) return;
     input("model").value = "";
+    input("embedding").value = "";
+    input("embedding").disabled = !saved.providers.some(
+      (p) => p.name === input("provider").value && p.embeddings,
+    );
     renderMarkup(
       root.querySelector<HTMLElement>("#helper-models")!,
       modelOptions(saved, input("provider").value),
@@ -231,6 +252,7 @@ export function mountHelpers(root: HTMLElement, engine: string) {
       {
         provider: input("provider").value,
         model: input("model").value.trim(),
+        embeddingModel: input("embedding").value || null,
         limit: input("limit").valueAsNumber,
         enabled: input("enabled").checked,
       },

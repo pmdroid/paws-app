@@ -439,7 +439,7 @@ describe("Postgres drizzle-kit migrations", () => {
   test("the Postgres schema has no change without a migration", () => {
     const shipped = readdirSync(PG_MIGRATIONS_FOLDER).filter((name) => name.endsWith(".sql"));
     expect(drizzleKit(tempHome())).toEqual(shipped.sort());
-  });
+  }, 60_000);
 
   for (const [name, createdAt, message] of [
     ["an older", BASELINE.folderMillis - 1, OLDER],

@@ -338,6 +338,486 @@ const checkLog = z.object({
   fullPath: nullable,
 });
 
+const visualReview = review.extend({
+  questionId: text,
+  checkId: text,
+  evidenceIds: strings,
+  commit: nullable,
+  askedAt: text,
+  answeredBy: nullable,
+  answeredAt: nullable,
+  feedback: nullable,
+  marks: z.array(z.object({ id: text, evidenceId: text })).optional(),
+  carried: z
+    .array(
+      z.object({
+        evidenceId: text,
+        fromEvidenceId: text,
+        approvalId: text,
+        approvedBy: text,
+        approvedAt: text,
+        match: z.enum(["identical", "similar"]),
+      }),
+    )
+    .optional(),
+});
+const relations = z.object({
+  version: number,
+  dependsOn: strings,
+  parentKey: nullable,
+  parentManaged: flag,
+  readiness: z.enum(["ready", "blocked", "finished", "cancelled"]),
+  blocking: strings,
+  canEdit: flag,
+  reason: nullable,
+});
+const detailItem = issue
+  .omit({ repository: true, workState: true, pullNumber: true, finishedAt: true })
+  .extend({
+    mergePhase,
+    agent: text,
+    assignee: text,
+    owner: nullable,
+    attempts: number,
+    branch: nullable,
+    runId: nullable,
+    pr: pull,
+    links,
+    workItemId: optional,
+    noControls: flag.optional(),
+    mergeQueue: overviewItem.shape.mergeQueue,
+    githubQueue: z.object({ position: number.nullable(), state: text, line: text }).optional(),
+    visualReviews: visualReview.array().optional(),
+    riskCarryOver: z
+      .object({ head: text, approvedHead: text, changed: strings, reason: text })
+      .optional(),
+    session: z.object({ id: text, url: nullable, shared: strings }).optional(),
+    endedAt: optional,
+    timeline: overviewItem.shape.timeline,
+    stageTimes: z
+      .record(z.enum(view.TIME_STAGES), z.object({ ms: number, limitMs: number }))
+      .optional(),
+    hostDiskFull: optional,
+    usageWait: z.object({ agent: text, until: nullable, checkedAt: nullable }).optional(),
+    start: z
+      .discriminatedUnion("state", [
+        z.object({ state: z.literal("requested"), requestedAt: text }),
+        z.object({ state: z.literal("started"), owner: text, startedAt: text }),
+      ])
+      .optional(),
+    relations: relations.optional(),
+  });
+const runRoute = z.union([
+  z.object({ none: text }),
+  z.object({
+    name: text,
+    preset: text,
+    reasons: strings,
+    checks: optional,
+    restarted: z.object({ on: text, reason: text }).optional(),
+  }),
+]);
+const run = overviewItem.shape.run.unwrap().extend({
+  runner: nullable.optional(),
+  id: text,
+  attempts: strings.optional(),
+  itemId: text,
+  agent: text,
+  reviewer: text,
+  startedAt: text,
+  attempt: number,
+  summary: text,
+  activity: z.array(z.object({ at: text, kind: z.enum(view.ACTIVITY_KINDS), text })),
+  links,
+  setup: z
+    .object({
+      skills: z.array(z.object({ name: text, version: text, installing: flag })),
+      hooks: z.array(z.object({ name: text, event: text })),
+    })
+    .optional(),
+  route: runRoute.optional(),
+});
+const checkWait = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("slot") }),
+  z.object({ kind: z.literal("usage_limit"), agent: text, resetsAt: nullable }),
+  z.object({ kind: z.literal("sign_in"), agent: text }),
+  z.object({
+    kind: z.literal("ci"),
+    check: z.literal("test"),
+    head: text,
+    runUrl: nullable,
+    since: text,
+  }),
+]);
+const failedTest = z.object({
+  file: optional,
+  name: optional,
+  message: text,
+  kind: z.enum(["failed", "error", "skipped-crash"]),
+});
+const testSelection = z.object({
+  mode: z.enum(["full", "selected"]),
+  reasons: strings,
+  selected: number,
+  total: number.optional(),
+  base: text,
+  head: optional,
+  selectedBy: z.enum(["graph", "direct"]).optional(),
+});
+const approval = z.object({
+  state: z.enum(view.RULE_APPROVAL_STATES),
+  questionId: nullable,
+  head: text,
+  by: nullable,
+  reason: nullable,
+  at: nullable,
+});
+const checkState = z.enum(view.CHECK_STATES);
+const closeoutCheck = z.object({
+  runner: text.nullish(),
+  lastActivityAt: text.nullish(),
+  waiting: checkWait.nullish(),
+  lastAction: text.nullish(),
+  id: text,
+  kind: z.enum(view.CHECK_KINDS),
+  state: checkState,
+  command: text,
+  detail: nullable,
+  attempt: number.nullish(),
+  timeoutSeconds: number.nullish(),
+  elapsedMs: number.nullish(),
+  exitCode: number.nullish(),
+  timedOut: flag.optional(),
+  timeoutReason: text.nullish(),
+  stdout: text.nullish(),
+  stderr: text.nullish(),
+  truncated: flag.optional(),
+  findings: text.nullish(),
+  logPath: text.nullish(),
+  evidencePath: text.nullish(),
+  active: flag.optional(),
+  tokens: number.nullish(),
+  probeSha256: text.nullish(),
+  approval: approval.optional(),
+  failedTests: z.object({ total: number, shown: failedTest.array() }).nullish(),
+  testSelection: testSelection.nullish(),
+  selectedFileCount: number.nullish(),
+  liveTail: text.nullish(),
+  liveAt: number.nullish(),
+});
+const priority = z.enum(view.REVIEW_SEVERITIES);
+const reviewFinding = z.object({
+  severity: priority,
+  location: text,
+  explanation: text,
+  evidence: text,
+  preExisting: flag,
+  blocking: flag,
+  since: z.enum(view.REVIEW_FINDING_SINCE).nullable(),
+  filed: z.object({ identifier: text, url: nullable }).optional(),
+});
+const round = z.object({
+  attempt: number,
+  baseSha: text,
+  headSha: text,
+  failOn: priority.nullable(),
+  findings: reviewFinding.array(),
+  fixed: reviewFinding.array(),
+});
+const closeout = {
+  decision: z.enum(view.VERDICT_DECISIONS),
+  baseSha: nullable,
+  headSha: nullable,
+  checks: closeoutCheck.array(),
+  skippedRules: strings.optional(),
+};
+const attempt = z.object({
+  ...closeout,
+  number,
+  round: number.optional(),
+  startedAt: text,
+  policyDigest: nullable,
+});
+const point = z.object({
+  id: text,
+  text,
+  verdict: z.enum(["met", "missing", "settled", "unclear", "not_checked"]),
+  reason: text,
+  proof: optional,
+  choice: z
+    .object({ decision: z.enum(["counts_as_met", "not_needed"]), by: text, at: text })
+    .optional(),
+});
+const issueMatch = z.object({
+  itemId: text,
+  review: text,
+  points: point.array(),
+  notAskedFor: z.array(z.object({ location: text, what: text })),
+});
+const verdict = z.object({
+  issueMatch: issueMatch.optional(),
+  ...closeout,
+  itemId: text,
+  runId: optional,
+  attempt: number,
+  maxAttempts: number,
+  summary: text,
+  failingCheck: nullable,
+  sealed: flag,
+  links,
+  policyDigest: text.nullish(),
+  policyPath: text.nullish(),
+  attempts: attempt.array().optional(),
+  reviews: z.array(z.object({ id: text, rounds: round.array() })).optional(),
+});
+const risk = z.object({
+  automaticApproval: optional,
+  tier: z.enum(view.RISK_TIERS).nullable(),
+  head: nullable,
+  base: nullable,
+  classifiedAt: nullable,
+  paths: z.array(z.object({ path: text, lists: z.array(z.enum(view.RISK_LISTS)) })),
+  securityReview: z.object({ state: checkState, detail: nullable, head: nullable }).nullable(),
+});
+const ciRound = z.object({
+  itemId: text,
+  runId: nullable,
+  round: number,
+  head: text,
+  next: z.enum(view.CI_ROUND_NEXT),
+  fix: number.nullable(),
+  fixLimit: number,
+  recordedAt: text,
+  checks: check.omit({ required: true }).array(),
+});
+const failedJob = z.object({
+  name: text,
+  tests: z.array(z.object({ name: text, location: nullable })),
+});
+const ciRun = z.object({
+  head: text,
+  kind: z.enum(["candidate", "pull_request"]),
+  runId: number,
+  attempt: number,
+  status: text,
+  conclusion: nullable,
+  updatedAt: text,
+  completedAt: nullable,
+  url: text,
+  failedJobs: failedJob.array(),
+});
+const issueVm = z.object({
+  provider: text,
+  providerLabel: optional,
+  state: z.enum(view.ISSUE_VM_STATES),
+  phase: z.enum(view.ISSUE_VM_PHASES).optional(),
+  since: optional,
+  detail: text.nullish(),
+});
+const vmAttempt = z.object({
+  attempt: number,
+  provider: text,
+  providerLabel: optional,
+  state: z.enum(view.ISSUE_VM_ATTEMPT_STATES),
+  runner: nullable,
+  host: nullable,
+  name: text.nullish(),
+  requestedAt: text,
+  createdAt: nullable,
+  packagesAt: nullable,
+  runnerInstallAt: nullable,
+  runnerOnlineAt: nullable,
+  endedAt: nullable,
+  failure: nullable,
+});
+const agentCheck = z.object({
+  id: text,
+  state: z.enum(["running", "passed", "failed"]),
+  startedAt: text,
+  finishedAt: nullable,
+  attempt: number,
+  detail: nullable,
+});
+const filedFrom = z.object({ identifier: text, title: optional, path: optional });
+const followUp = filedFrom.extend({
+  url: text.nullish(),
+  started: flag.optional(),
+  proposed: z.object({ itemId: text, version: number }).optional(),
+  dismissed: flag.optional(),
+  state: item.shape.state.optional(),
+  pull: pull
+    .unwrap()
+    .pick({ number: true, url: true, state: true, ci: true, size: true })
+    .required({ state: true })
+    .optional(),
+});
+const delivery = z.object({
+  itemId: text,
+  kind: z.enum(view.DEAD_DELIVERY_KINDS),
+  target: text,
+  name: text,
+  attempts: number,
+  lastError: nullable,
+  at: text,
+  retryable: flag.optional(),
+});
+const feedback = z.object({
+  kind: z.enum(view.UNTRUSTED_FEEDBACK_KINDS),
+  authorLogin: nullable,
+  linked: flag,
+  permission: nullable,
+  url: nullable,
+  body: text,
+  createdAt: text,
+});
+const activity = z.object({
+  kind: z.enum(view.SESSION_ACTIVITY_KINDS),
+  body: text,
+  at: text,
+  personMessage: flag.optional(),
+});
+const prompt = z.object({
+  id: text,
+  body: text,
+  status: z.enum(view.SESSION_QUESTION_STATUSES),
+  answer: nullable,
+  answeredByName: nullable,
+  askedAt: text,
+  answeredAt: nullable,
+});
+const session = z.object({
+  pawsOnly: flag,
+  tracker: optional,
+  mirrorQuestions: flag,
+  messageItemId: text.nullish(),
+  startFresh: flag.optional(),
+  activities: activity.array(),
+  questions: prompt.array(),
+});
+const draft = z.object({
+  title: text,
+  problem: optional,
+  evidence: optional,
+  change: strings.optional(),
+  hardCases: optional,
+  leaveAlone: optional,
+  sizeBudget: number.optional(),
+  other: optional,
+  acceptance: strings,
+  waitsFor: number.array(),
+});
+const child = z.object({
+  position: number,
+  identifier: text,
+  url: nullable,
+  merged: flag,
+  mergedAt: optional,
+  path: optional,
+  state: item.shape.state.optional(),
+  questions: question.array().optional(),
+});
+const split = z.object({
+  id: text,
+  status: z.enum(view.SPLIT_STATUSES),
+  questionId: nullable,
+  stale: flag,
+  revision: number,
+  proposedAt: text,
+  filedAt: nullable,
+  closedAt: nullable,
+  drafts: draft.array(),
+  children: child.array(),
+});
+const amounts = z.array(z.object({ currency: text, micros: number, estimatedMicros: number }));
+const rates = z.array(z.object({ currency: text, hourlyMicros: number }));
+const charge = { amounts, status: z.enum(view.AMOUNT_STATUSES) };
+const totals = z.object({
+  elapsed: z.object({ since: text, until: text, ms: number, open: flag }).nullable(),
+  agent: z.object({ ...charge, turns: number, records: number, unreported: number }),
+  vm: z.object({
+    ...charge,
+    runtimeMs: number,
+    vms: number,
+    unpricedMs: number,
+    rates: rates.optional(),
+  }),
+  runner: z.object({ ...charge, ms: number }),
+  combined: z.object({ amounts, complete: flag }),
+});
+const interval = z.object({
+  state: text,
+  startedAt: text,
+  endedAt: nullable,
+  ms: number,
+  entry: number,
+  event: nullable,
+  kind: z.enum(["transition", "restart", "ask"]).nullable(),
+  reason: nullable,
+  vmMs: number,
+});
+const stateCost = z.object({
+  state: text,
+  ms: number,
+  entries: number,
+  vmMs: number,
+  turns: number,
+  agent: amounts,
+  agentUnreported: number,
+  vm: amounts,
+});
+const cost = z.object({
+  workItemId: text,
+  role: z.enum(view.TIME_COST_ROLES),
+  key: text,
+  title: text,
+  state: text,
+  totals,
+  intervals: interval.array(),
+  intervalsOmitted: number,
+  states: stateCost.array(),
+});
+const timeCost = z.object({
+  asOf: text,
+  ledgerThrough: nullable,
+  issue: totals,
+  group: totals.optional(),
+  items: cost.array(),
+});
+const detail = z.object({
+  sessionSearch: z.object({ itemId: text, hidden: flag }).optional(),
+  ...resource,
+  project: workspace,
+  issue: detailItem,
+  costItemId: optional,
+  preview: z.object({ itemId: text, runId: text, url: text, head: optional }).optional(),
+  issueVm: issueVm.optional(),
+  issueVmAttempts: vmAttempt.array().optional(),
+  earlierSessions: detailItem.array(),
+  blocks: strings,
+  risk: risk.nullable(),
+  runs: run.array(),
+  questions: question.array(),
+  verdicts: verdict.array(),
+  agentChecks: agentCheck.array().optional(),
+  evidence: evidence.array(),
+  ciRounds: ciRound.array(),
+  ciRuns: ciRun.array().optional(),
+  mergeQueue: entry.array(),
+  mergeHistory: outcome.array(),
+  dead: delivery.array(),
+  followUps: followUp.array(),
+  filedFrom: filedFrom.optional(),
+  untrustedFeedback: feedback.array().optional(),
+  timeCost: timeCost.optional(),
+  workspaceLimits: z.object({ turns: number, spendUsd: number }).optional(),
+  session: session.optional(),
+  split: split.optional(),
+  splitParent: z
+    .object({ identifier: text, path: optional, position: number, split: split.optional() })
+    .optional(),
+  request: z.object({ description: nullable, acceptanceCriteria: nullable }).optional(),
+});
+
 const severity = z.enum(FINDING_SEVERITIES);
 const finding = z.object({
   id: number,
@@ -508,6 +988,12 @@ export const dashboardContracts = {
       200: z.object({ ...resource, project: workspace, issues: z.array(issue) }),
       ...errors,
     },
+  }),
+  issue: route({
+    method: "GET",
+    path: `${view.ISSUES_API_PATH}/:id`,
+    summary: "Read an issue and its execution history",
+    responses: { 200: detail, ...errors },
   }),
   mergeQueue: route({
     method: "GET",

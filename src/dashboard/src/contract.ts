@@ -854,7 +854,14 @@ export function issueListItem(item: StatusItem): IssueListItem {
 
 export type IssueListResponse = z.infer<(typeof dashboardContracts.issues.responses)[200]>;
 
-type StatusCiRun = ReturnType<typeof readCiRun>;
+export {
+  ISSUE_VM_STATES,
+  ISSUE_VM_PHASES,
+  ISSUE_VM_ATTEMPT_STATES,
+  SESSION_ACTIVITY_KINDS,
+  SESSION_QUESTION_STATUSES,
+  UNTRUSTED_FEEDBACK_KINDS,
+};
 
 const ISSUE_VM_STATES = ["creating", "awake", "asleep", "unknown", "deleting", "failed"] as const;
 
@@ -937,40 +944,7 @@ export interface StatusAgentCheck {
 }
 
 export const SESSION_VISIBILITY_PATH = "/api/issues/session-search";
-export interface IssueDetailResponse {
-  sessionSearch?: { itemId: string; hidden: boolean };
-  source: StatusSource;
-  generatedAt: string;
-  project: StatusProject;
-  issue: StatusItem;
-  costItemId?: string;
-  preview?: { itemId: string; runId: string; url: string; head?: string };
-  issueVm?: StatusIssueVm;
-  /* Invariant: Every issue VM the item had, oldest first; absent when it never had one. */
-  issueVmAttempts?: StatusIssueVmAttempt[];
-  earlierSessions: StatusItem[];
-  blocks: string[];
-  risk: StatusItemRisk | null;
-  runs: StatusRun[];
-  questions: StatusQuestion[];
-  verdicts: StatusVerdict[];
-  agentChecks?: StatusAgentCheck[];
-  evidence: StatusEvidence[];
-  ciRounds: StatusCiRound[];
-  ciRuns?: StatusCiRun[];
-  mergeQueue: StatusMergeEntry[];
-  mergeHistory: StatusMergeOutcome[];
-  dead: StatusDeadDelivery[];
-  followUps: StatusFollowUp[];
-  filedFrom?: StatusFiledFrom;
-  untrustedFeedback?: StatusUntrustedFeedback[];
-  timeCost?: StatusTimeCost;
-  workspaceLimits?: { turns: number; spendUsd: number };
-  session?: StatusSessionTimeline;
-  split?: StatusSplit;
-  splitParent?: StatusSplitParent;
-  request?: StatusRequest;
-}
+export type IssueDetailResponse = z.infer<(typeof dashboardContracts.issue.responses)[200]>;
 
 export interface StatusRequest {
   description: string | null;

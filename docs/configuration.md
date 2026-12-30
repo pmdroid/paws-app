@@ -223,3 +223,11 @@ Each workspace spends at most one helper turn per UTC day, including **Run now**
 By default, implementers can search earlier work in the same repository, including work started by other members. Paws removes known credentials and patterns from the passages it indexes. It cannot recognise every secret, such as a password written in ordinary words. The starter or an admin can choose **Hide from search** on the work page to delete the passages immediately. **Restore to search** queues a fresh index.
 
 To turn search off for this repository, set `session_search: false` in `.agents/paws.yaml`. The tools disappear on the next work turn and Paws deletes the index within a day. Paws keeps hidden choices and encrypted transcripts. If the configuration is unreadable, search and indexing pause until the file is valid.
+
+#### Optional semantic search
+
+Keyword search works locally by default. To include passages with similar meaning, a workspace admin can open **Background helpers**, choose OpenRouter with a workspace key and a text model, and set **Session search** to `openai/text-embedding-3-small`. For a direct OpenAI connection choose `text-embedding-3-small`. Save the settings. Other providers need a compatible embeddings endpoint and model ID.
+
+This sends cleaned messages and plans from existing and new searchable sessions and the words in searches to the selected provider. The separate changed-file list stays local. Messages and queries can still mention file names. Review your provider's data policy first. Embeddings share the helpers' monthly token limit. Paws indexes passages in batches, so keyword results are available while the index fills or if the provider is unavailable. Postgres stores vectors with each passage and uses pgvector for cosine similarity when installed.
+
+Turning off helpers pauses semantic search. Saving **Keyword search only** removes stored embeddings. Changing providers resets the model choice. Hiding work or disabling search for a repository removes its embeddings along with the indexed text. These actions cannot recall data already sent.

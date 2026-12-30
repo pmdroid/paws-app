@@ -6050,3 +6050,4 @@ div:has(> #content .costs-page) {
 @import "./operations.css";
 @import "./repositories.css";
 @import "./workspace-settings.css";
+@import "./view-status.css";

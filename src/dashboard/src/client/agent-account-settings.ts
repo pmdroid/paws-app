@@ -46,7 +46,6 @@ export type AccountsView = {
   providers: ProviderKey[];
   /* Why: Null until the list loads. Accounts then show without sign-in, never as "not installed". */
   agents: InstalledAgent[] | null;
-  runners: Record<string, string> | null;
   busy: string | null;
   error: string | null;
   rowError?: { id: string; message: string } | null;
@@ -93,16 +92,13 @@ function accountBadge(account: CentralAccount): string {
   return statusGlyph({ state, label });
 }
 
-function accountStatus(account: CentralAccount, runners: Record<string, string> | null): string {
-  const runner = (id: string | null) => (id ? (runners?.[id] ?? id) : "a runner");
+function accountStatus(account: CentralAccount): string {
   if (account.enabled === false) return "Disabled · runs skip this account";
   const parts: string[] = [];
   if (account.credential?.expiresAt)
     parts.push(`Token valid until ${new Date(account.credential.expiresAt).toLocaleDateString()}`);
   else if (account.credential)
-    parts.push(
-      `Refreshed ${when(account.credential.refreshedAt, true)}${account.credential.runner ? ` by ${runner(account.credential.runner)}` : ""}`,
-    );
+    parts.push(`Refreshed ${when(account.credential.refreshedAt, true)}`);
   if (account.health === "expiring") parts.push("paste a new token to renew it");
   return parts.join(" · ");
 }
@@ -187,7 +183,7 @@ function accountPanel(account: CentralAccount, view: AccountsView, busy: string)
     `<button class="btn compact${kind}" type="button" data-account-action="${action}"${disabled}>${text}</button>`;
   const buttons = (...html: string[]) => `<div class="acct-buttons">${html.join("")}</div>`;
   const status = account.credential
-    ? `<p class="ds-hint" data-account-status>${esc(accountStatus(account, view.runners))}</p>`
+    ? `<p class="ds-hint" data-account-status>${esc(accountStatus(account))}</p>`
     : "";
   const agent = view.agents?.find(({ id }) => id === account.agent);
   const signIn = account.credential
@@ -227,7 +223,7 @@ function accountRow(account: CentralAccount, view: AccountsView) {
   const name = esc(agentName(view.agents ?? [], account.agent));
   const title = esc(accountTitle(account, view));
   const busy = view.busy ? " disabled" : "";
-  const status = view.canManage ? "" : accountStatus(account, view.runners);
+  const status = view.canManage ? "" : accountStatus(account);
   const statusLine = status ? `<p class="ds-hint" data-account-status>${esc(status)}</p>` : "";
   const error =
     view.rowError?.id === account.id
@@ -351,7 +347,6 @@ export function createAgentAccountSettings(): {
     accounts: null,
     providers: [],
     agents: null,
-    runners: null,
     busy: null,
     error: null,
     confirm: null,
@@ -378,7 +373,7 @@ export function createAgentAccountSettings(): {
     return result as T;
   };
   const load = async () => {
-    const [listing, installed, listed, setup] = await Promise.all([
+    const [listing, installed, setup] = await Promise.all([
       request<{
         canManage: boolean;
         admin?: boolean;
@@ -387,13 +382,6 @@ export function createAgentAccountSettings(): {
         offAgents?: string[];
       }>("/api/runners/agent-accounts"),
       loadAgents(engine!),
-      Promise.all([
-        request<{ userId: string }>("/api/auth/session"),
-        request<{ runners: { id: string; name: string; ownerUserId: string }[] }>("/api/runners"),
-      ]).catch((error) => {
-        journalCaught(error, "agent-account-settings.load.runners", null);
-        return null;
-      }),
       request<{ workspacePays?: boolean }>("/api/setup").catch((error) => {
         journalCaught(error, "agent-account-settings.load.setup", null);
         return null;
@@ -406,14 +394,6 @@ export function createAgentAccountSettings(): {
     view.providers = listing.providers ?? [];
     view.offAgents = listing.offAgents ?? [];
     view.agents = installed?.agents ?? view.agents;
-    view.runners = listed
-      ? Object.fromEntries(
-          listed[1].runners.flatMap((runner) =>
-            runner.ownerUserId === listed[0].userId ? [[runner.id, runner.name]] : [],
-          ),
-        )
-      : null;
-    if (!listed) view.error = "Your runners could not be loaded. Reload to try again.";
     if (!installed) view.error = UNREADABLE_AGENTS;
   };
   const run = async (busy: string, change?: () => Promise<void>, id?: string) => {

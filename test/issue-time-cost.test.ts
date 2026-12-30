@@ -88,13 +88,19 @@ afterAll(async () => {
 
 const get = (path: string) => fetch(`${f.origin}${path}`, { headers: { cookie: f.cookie } });
 
-test("the issue resource carries the reader's own time and cost figures only", async () => {
-  const response = await get("/api/issues/PAS-1");
+test("members get no cross-attempt meter, admins get the visible sessions only", async () => {
+  const response = await fetch(f.origin + "/api/issues/PAS-1", {
+    headers: { cookie: f.adminCookie },
+  });
   expect(response.status).toBe(200);
   const body = (await response.json()) as { timeCost?: unknown };
   const parsed = parseIssueDetailResponse(body);
   if (!parsed.ok) throw new Error(parsed.error);
-  const model = parsed.response.timeCost!;
+  expect(parsed.response.timeCost?.issue.agent.turns).toBe(1);
+  const restricted = await createLiveStatusProvider(f.db, { sessionIds: ["session-mine"] }).issue(
+    "PAS-1",
+  );
+  const model = restricted!.timeCost!;
   expect(model.issue.agent).toMatchObject({
     records: 1,
     turns: 1,
@@ -108,9 +114,12 @@ test("the issue resource carries the reader's own time and cost figures only", a
     ["PAS-3", "sibling"],
   ]);
   expect(model.group?.agent.records).toBe(1);
-  const text = JSON.stringify(body.timeCost);
+  const text = JSON.stringify(model);
   for (const hidden of ["PAS-2", "PAS-4", "vm-theirs", "7000000"])
     expect(text).not.toContain(hidden);
+  const personal = await get("/api/issues/PAS-1");
+  expect(personal.status).toBe(200);
+  expect(await personal.json()).not.toHaveProperty("timeCost");
 });
 
 test("another team's or workspace's issue stays unknown", async () => {

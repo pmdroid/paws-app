@@ -26,6 +26,7 @@ import {
   getWorkItemSteps,
   listInFlightItemsSteps,
   listWorkItemsByStatesSteps,
+  markResumedSteps,
   saveCheckpointSteps,
 } from "./items";
 import type { WorkItemRecord } from "./items";
@@ -228,6 +229,8 @@ function* decideRecoverySteps(
   if (yield* hasParkedCapacityWaitSteps(q, item)) return null;
   if (yield* hasPendingAnswerResumeSteps(q, item.id)) return null;
   if (yield* hasPendingTransientRetrySteps(q, item)) return null;
+  if (item.state === "recovering" && (yield* hasPendingResumeSteps(q, item, "orphaned")))
+    return null;
   const holds = yield* runnerHoldsWorkSteps(q, item, now);
   const decision = decideStartup({
     itemState: item.state,
@@ -240,11 +243,14 @@ function* decideRecoverySteps(
   });
   const followed =
     decision.type === "resume"
-      ? decision.reattach === true && (yield* hasPendingResumeSteps(q, item.id, "process_restart"))
+      ? (decision.reattach === true || item.state === "recovering") &&
+        (yield* hasPendingResumeSteps(q, item, "process_restart"))
       : decision.type === "reverify" &&
         holds &&
         item.state === "verifying" &&
         (yield* hasOpenReverifySteps(q, item.id));
+  if (followed && decision.type === "resume" && !decision.reattach)
+    yield* markResumedSteps(q, item.id, now);
   if (
     !followed &&
     (yield* applyDecisionSteps(q, item, decision, now, {
@@ -287,7 +293,7 @@ function* jobExistsSteps(q: Q, ...conditions: (SQL | undefined)[]) {
   return row !== undefined;
 }
 
-function payloadIs(q: Q, key: "itemId" | "reason", value: string): SQL {
+function payloadIs(q: Q, key: "itemId" | "reason" | "runId", value: string): SQL {
   return sql`${jsonField(q.t.job.payload, key)} = ${value}`;
 }
 
@@ -317,14 +323,18 @@ function keepsVerification(item: WorkItemRecord): boolean {
   return item.state === "verifying" && hasVerificationCandidate(item.checkpoint);
 }
 
-function* hasPendingResumeSteps(q: Q, itemId: string, reason: string) {
+function* hasPendingResumeSteps(q: Q, item: WorkItemRecord, reason: string) {
   const { job } = q.t;
   return yield* jobExistsSteps(
     q,
     eq(job.queue, JOB_KIND.resume),
     eq(job.status, "pending"),
-    payloadIs(q, "itemId", itemId),
+    payloadIs(q, "itemId", item.id),
     payloadIs(q, "reason", reason),
+    or(isNull(job.itemVersion), eq(job.itemVersion, item.version)),
+    item.currentRunId === null
+      ? isNull(jsonField(job.payload, "runId"))
+      : payloadIs(q, "runId", item.currentRunId),
   );
 }
 
@@ -436,16 +446,17 @@ function* hasPendingAnswerResumeSteps(q: Q, itemId: string): Steps<boolean> {
 
 type RecoveryResult = { ids: string[]; armed: boolean };
 
-export function* requeueOrphanedWorkSteps(q: Q, now: number): Steps<RecoveryResult> {
-  const orphans = yield* q.all(
-    q.orm
-      .select({
-        id: sql<string>`i.id`,
-        finished: sql<number>`(SELECT MAX(j.finished_at) FROM job j
+function orphanedWork(q: Q, now: number, id?: string) {
+  return q.orm
+    .select({
+      id: sql<string>`i.id`,
+      finished: sql<number>`(SELECT MAX(j.finished_at) FROM job j
           WHERE ${jobPayloadText(q, "j", "itemId")} = i.id)`.mapWith(Number),
-      })
-      .from(sql`work_item i`)
-      .where(
+    })
+    .from(sql`work_item i`)
+    .where(
+      and(
+        id === undefined ? undefined : sql`i.id = ${id}`,
         sql`i.state IN ('running','verifying','recovering','merge_queue') AND i.cancel_requested = 0
        AND NOT ${progressJobSql(q)}
        AND NOT EXISTS (SELECT 1 FROM runner_work w WHERE w.run_id = i.current_run_id
@@ -455,61 +466,77 @@ export function* requeueOrphanedWorkSteps(q: Q, now: number): Steps<RecoveryResu
        AND (SELECT MAX(j.finished_at) FROM job j WHERE ${jobPayloadText(q, "j", "itemId")} = i.id)
          < ${now - ORPHAN_GRACE_MS}`,
       ),
-  );
+    );
+}
+
+export function* requeueOrphanedWorkSteps(q: Q, now: number): Steps<RecoveryResult> {
+  const orphans = yield* q.all(orphanedWork(q, now));
   const requeued: string[] = [];
   let armed = false;
-  for (const { id, finished } of orphans) {
-    const found = yield* getWorkItemSteps(q, id);
-    if (!found) continue;
-    const runless = yield* runlessSinceSteps(q, found, finished);
-    if (runless !== null && runless > now - RUNLESS_BREACH_MS) continue;
-    if (runless !== null && (yield* runlessRestartedSteps(q, found.id, now))) {
-      journal(`item ${found.key} is running without an active run again; asking`);
-      armed = (yield* applyDecisionSteps(q, found, { type: "ask_restart" }, now)) || armed;
-      continue;
-    }
-    if (runless !== null)
-      journal(
-        `item ${found.key} is running without an active run or a pending start for 10 minutes; starting a fresh run`,
-      );
-    const hold = yield* q.transaction((tx) => ensureRestartQuestionSteps(tx, found, now));
-    armed ||= hold.armed;
-    if (hold.held) continue;
-    if (found.state === "merge_queue")
-      yield* q.transaction((tx) => applyWorkItemEventSteps(tx, found.id, "lease_expired"));
-    const item = (yield* getWorkItemSteps(q, id)) ?? found;
-    const key = `${runless === null ? "orphan" : "runless"}:${item.id}:${now}`;
-    const { inserted } = yield* enqueueJobOnceSteps(q, {
-      queue: item.state === "verifying" ? JOB_KIND.reverify : JOB_KIND.resume,
-      jobKey: key,
-      payload:
-        item.state === "verifying"
-          ? { itemId: item.id, runId: item.currentRunId, recheckHead: true, failClosed: true }
-          : {
-              itemId: item.id,
-              runId: item.currentRunId,
-              freshSession: true,
-              checkpoint: item.checkpoint,
-              reason: "orphaned",
-              ...(runless === null ? {} : { freshRun: true }),
-              ...(yield* pendingRestartHandoffSteps(q, item.id)),
-            },
-      now,
-    });
-    armed ||= inserted;
-    yield* q.transaction((tx) =>
-      recordSessionActivitySteps(tx, {
-        sessionId: item.sessionId,
-        itemId: item.id,
-        kind: "thought",
-        body: `Nothing was moving ${item.key} forward, so Paws picked it up again.`,
-        sourceKey: `post:${key}`,
-        now,
-      }),
-    );
-    requeued.push(item.id);
+  for (const { id } of orphans) {
+    const result = yield* q.transaction((tx) => recoverOrphanSteps(tx, id, now));
+    if (result === "requeued") requeued.push(id);
+    if (result !== null) armed = true;
   }
   return { ids: requeued, armed };
+}
+
+function* recoverOrphanSteps(q: Q, id: string, now: number): Steps<"requeued" | "ask" | null> {
+  const found = yield* getWorkItemSteps(q, id, true);
+  if (!found) return null;
+  const orphan = yield* q.one(orphanedWork(q, now, id));
+  if (!orphan) return null;
+  const runless = yield* runlessSinceSteps(q, found, orphan.finished);
+  if (runless !== null && runless > now - RUNLESS_BREACH_MS) return null;
+  if (runless !== null && (yield* runlessRestartedSteps(q, id, now))) {
+    journal(`item ${found.key} is running without an active run again; asking`);
+    return (yield* applyDecisionSteps(q, found, { type: "ask_restart" }, now)) ? "ask" : null;
+  }
+  if (runless !== null)
+    journal(
+      `item ${found.key} is running without an active run or a pending start for 10 minutes; starting a fresh run`,
+    );
+  const hold = yield* ensureRestartQuestionSteps(q, found, now);
+  if (hold.held) return hold.armed ? "ask" : null;
+  if (found.state === "merge_queue" && (yield* mergeCallInFlightSteps(q, id))) {
+    const queued = yield* applyDecisionSteps(
+      q,
+      found,
+      { type: "keep_place", mergeCallInFlight: true },
+      now,
+    );
+    return queued ? "requeued" : null;
+  }
+  const item =
+    found.state === "merge_queue" ? yield* applyWorkItemEventSteps(q, id, "lease_expired") : found;
+  const key = `${runless === null ? "orphan" : "runless"}:${item.id}:${now}`;
+  const { inserted } = yield* enqueueJobOnceSteps(q, {
+    queue: item.state === "verifying" ? JOB_KIND.reverify : JOB_KIND.resume,
+    jobKey: key,
+    payload:
+      item.state === "verifying"
+        ? { itemId: item.id, runId: item.currentRunId, recheckHead: true, failClosed: true }
+        : {
+            itemId: item.id,
+            runId: item.currentRunId,
+            freshSession: true,
+            checkpoint: item.checkpoint,
+            reason: "orphaned",
+            ...(runless === null ? {} : { freshRun: true }),
+            ...(yield* pendingRestartHandoffSteps(q, item.id)),
+          },
+    now,
+  });
+  if (!inserted) return null;
+  yield* recordSessionActivitySteps(q, {
+    sessionId: item.sessionId,
+    itemId: item.id,
+    kind: "thought",
+    body: `Nothing was moving ${item.key} forward, so Paws picked it up again.`,
+    sourceKey: `post:${key}`,
+    now,
+  });
+  return "requeued";
 }
 
 const UNPLACED_RUN_MS = 2 * 60_000;
@@ -647,7 +674,8 @@ export function* closeExpiredRunnerLeasesSteps(
            AND NOT EXISTS (SELECT 1 FROM runner_result result
              WHERE result.run_id=w.run_id AND result.generation=w.generation
                AND result.command_id=w.command_id)`,
-      ),
+      )
+      .for("update", { skipLocked: true }),
   );
   let armed = false;
   const closed: string[] = [];

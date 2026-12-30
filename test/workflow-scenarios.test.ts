@@ -46,7 +46,7 @@ import {
   World,
   leaseRunnerWork,
   factsOf,
-  unexpectedViolations,
+  violations,
 } from "./workflow-world";
 import { repositoryBinding } from "./repository-binding";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
@@ -118,7 +118,7 @@ describe("combined recovery scenarios", () => {
       expect(await pendingRestartHandoff(w.db, id)).toEqual({
         handoff: "second failure",
       });
-      expect(await unexpectedViolations(w.db, w.now)).toEqual([]);
+      expect(await violations(w.db, w.now)).toEqual([]);
     } finally {
       await w.close();
     }
@@ -146,7 +146,7 @@ describe("combined recovery scenarios", () => {
       await w.settle();
       expect((await factsOf(w.db, id)).state).not.toBe("merge_queue");
       expect((await itemJobs(w, id)).some((job) => job.queue === JOB_KIND.merge)).toBe(false);
-      expect(await unexpectedViolations(w.db, w.now)).toEqual([]);
+      expect(await violations(w.db, w.now)).toEqual([]);
     } finally {
       await w.close();
     }
@@ -212,7 +212,7 @@ describe("combined recovery scenarios", () => {
       await w.settle();
       expect(await factsOf(w.db, id)).toMatchObject({ state: "merged", version: merged.version });
       expect(await liveExecution(w, id)).toEqual([]);
-      expect(await unexpectedViolations(w.db, w.now)).toEqual([]);
+      expect(await violations(w.db, w.now)).toEqual([]);
     } finally {
       await w.close();
     }
@@ -284,7 +284,7 @@ describe("combined recovery scenarios", () => {
       expect(await jobs()).toEqual(effects);
       expect((await liveExecution(w, id)).map((job) => job.id)).toEqual(merge);
       expect((await factsOf(w.db, "merge_active_run")).state).toBe("verifying");
-      expect(await unexpectedViolations(w.db, w.now)).toEqual([]);
+      expect(await violations(w.db, w.now)).toEqual([]);
     } finally {
       await w.close();
     }
@@ -314,7 +314,7 @@ describe("combined recovery scenarios", () => {
             restartHold: false,
             runStatus: "lost",
           });
-        expect(await unexpectedViolations(w.db, w.now)).toEqual([]);
+        expect(await violations(w.db, w.now)).toEqual([]);
       };
       await check();
       await w.crash();
@@ -463,7 +463,7 @@ describe("runner control across Paws restarts", () => {
         expect(await factsOf(w.db, "item")).toMatchObject({ state: "paused", liveJobs: [] });
         expect((await runnerOccupancy(w.db, "box", w.now)).occupied).toBe(1);
         expect(await runnerCancelPending(w.db, "box")).toBe(true);
-        expect(await unexpectedViolations(w.db, w.now)).toEqual([]);
+        expect(await violations(w.db, w.now)).toEqual([]);
       };
       await held();
       await w.crash();
@@ -532,7 +532,7 @@ describe("runner control across Paws restarts", () => {
         liveJobs: ["run.resume:pending"],
       });
       expect((await liveExecution(w, "item")).map((job) => job.status)).toEqual(["pending"]);
-      expect(await unexpectedViolations(w.db, w.now)).toEqual([]);
+      expect(await violations(w.db, w.now)).toEqual([]);
     } finally {
       await w.close();
     }
