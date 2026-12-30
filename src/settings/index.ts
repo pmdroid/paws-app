@@ -1,5 +1,5 @@
 export { codeHostAccountLink, opensPullRequestsAsMember } from "./account-link";
-export { handleQueueSettingsRequest, json, localRequest, sameToken } from "./handler";
+export { handleQueueSettingsRequest, localRequest, sameToken } from "./handler";
 export {
   PLUGINS_SETTINGS_PATH,
   PLUGIN_PACKAGES_PATH,
