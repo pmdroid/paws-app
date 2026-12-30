@@ -458,6 +458,7 @@ function decodeItem(value: unknown): PolicyItem {
     };
     if (paths !== undefined) item.paths = paths;
     if (value.except !== undefined) item.except = expectStrings(value.except);
+    if (value.run_in === "ci") item.run_in = "ci";
     if (value.ci !== undefined) item.ci = expectString(value.ci);
     if (recheck !== undefined) item.recheck = recheck;
     if (value.since !== undefined) {

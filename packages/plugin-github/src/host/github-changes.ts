@@ -23,6 +23,8 @@ const endSchema = z.object({
   repo: z.object({ full_name: z.string() }).nullable(),
 });
 const pullSchema = z.object({
+  draft: z.boolean().optional(),
+  node_id: z.string().optional(),
   number: z.number(),
   html_url: z.string(),
   title: z.string(),
@@ -51,6 +53,7 @@ function toChange(repository: string, pull: z.infer<typeof pullSchema>): Change 
   return {
     ref: { repository, number: pull.number },
     url: pull.html_url,
+    ...(pull.draft === undefined ? {} : { draft: pull.draft }),
     title: pull.title,
     body: pull.body ?? "",
     state: merged ? "merged" : pull.state,
@@ -122,13 +125,31 @@ async function openChange(repo: SignedIn, input: OpenChange): Promise<OpenChange
   const used = atHead.find((change) => change.state === "merged") ?? atHead[0];
   if (used && used.state !== "open") return { outcome: "taken", why: used.state, change: used.ref };
 
-  const body = { title: input.title, head: branch, base, body: input.body };
-  let created = await repo.send("POST", "/pulls", body, member?.token);
+  const body = {
+    ...(input.draft ? { draft: true } : {}),
+    title: input.title,
+    head: branch,
+    base,
+    body: input.body,
+  };
   let refused: { memberRefused?: string } = {};
-  if (member && [401, 403, 404].includes(created.status)) {
-    const memberRefused = `GitHub refused ${member.login}'s token (${created.status}).`;
-    refused = { memberRefused };
-    created = await repo.send("POST", "/pulls", body);
+  const create = async () => {
+    if (!member || refused.memberRefused) return repo.send("POST", "/pulls", body);
+    const response = await repo.send("POST", "/pulls", body, member.token);
+    if (![401, 403, 404].includes(response.status)) return response;
+    refused = { memberRefused: `GitHub refused ${member.login}'s token (${response.status}).` };
+    return repo.send("POST", "/pulls", body);
+  };
+  let created = await create();
+  if (
+    created.status === 422 &&
+    input.draft &&
+    /draft.*(?:not supported|not available|not enabled|unsupported|not allowed|unavailable)/i.test(
+      denialReason(created.body) ?? "",
+    )
+  ) {
+    delete body.draft;
+    created = await create();
   }
   if (created.status === 422) {
     const message = denialReason(created.body) ?? "GitHub answered 422.";
@@ -141,7 +162,11 @@ async function openChange(repo: SignedIn, input: OpenChange): Promise<OpenChange
   const change = toChange(repository, parsed(created, pullSchema, "the new pull request"));
   // Why: The change exists now. An error here would lose it, and the next try would find a change that nobody knows.
   const opened = await atBaseTip(repo, change).catch(() => change);
-  return { outcome: "opened", change: opened, ...refused };
+  return {
+    outcome: "opened",
+    change: input.draft && !body.draft ? { ...opened, draft: false } : opened,
+    ...refused,
+  };
 }
 
 async function listComments(repo: SignedIn, { number }: ChangeRef): Promise<ChangeComment[]> {
@@ -193,6 +218,41 @@ export function gitHubChanges(account: GitHubAccount, now: () => number): HostCh
         const changes = await listChanges(repo, repository, branch);
         return Promise.all(changes.map((change) => atBaseTip(repo, change)));
       }),
+    markReady(ref, call) {
+      return on(ref.repository, call, async (repo): Promise<"ready" | "closed"> => {
+        const pull = await repo.get(`/pulls/${ref.number}`, pullSchema);
+        if (pull.state !== "open") return "closed";
+        if (!pull.draft) return "ready";
+        if (!pull.node_id) throw new Error("GitHub omitted the draft node ID.");
+        const response = await repo.client.request({
+          method: "POST",
+          path: "/graphql",
+          token: repo.token,
+          ...(repo.signal ? { signal: repo.signal } : {}),
+          body: {
+            query:
+              "mutation MarkReady($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }",
+            variables: { id: pull.node_id },
+          },
+        });
+        const result = z.object({
+          data: z.object({
+            markPullRequestReadyForReview: z.object({
+              pullRequest: z.object({ isDraft: z.literal(false) }),
+            }),
+          }),
+        });
+        if (!result.safeParse(response.body).success) {
+          const current = await readChange(repo, ref);
+          if (current?.state !== "open") return "closed";
+          if (current.draft)
+            throw new Error(
+              denialReason(response.body) ?? "GitHub could not mark the draft ready.",
+            );
+        }
+        return "ready";
+      });
+    },
     async open(input, call) {
       try {
         return await openChange(await account.signIn(input.repository, call), input);

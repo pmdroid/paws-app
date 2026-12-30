@@ -51,6 +51,7 @@ export type PolicyCommand = {
   after?: string[];
   optional?: boolean;
   ci?: string;
+  run_in?: "ci";
   recheck?: boolean;
   since?: string[];
   select?: TestSelect;
@@ -233,6 +234,7 @@ export type ResolvedCommand = ProfileMarks & {
   except?: string[];
   after?: string[];
   ci?: string;
+  run_in?: "ci";
   recheck?: boolean;
   since?: string[];
   select?: TestSelect;
@@ -455,6 +457,7 @@ export type CommandRecord = {
 };
 
 export type CiProvenance = {
+  log?: string;
   run: string | null;
   checks: CiCheckConclusion[];
 };
@@ -463,6 +466,8 @@ export type CiCheckConclusion = { name: string; conclusion: string; url: string 
 
 export type CiResult = CiProvenance & { id: string };
 
+export class DraftCiTimeout extends Error {}
+export class DraftConflict extends Error {}
 export type CiSource = CiResult | { id: string; later: () => Promise<CiResult | null> };
 
 export type CarriedPass = { id: string; head: string };

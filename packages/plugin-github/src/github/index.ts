@@ -96,7 +96,6 @@ export {
 export { rerunFailedCi, CI_ALREADY_RERUN, CI_RERUN_PERMISSION_MISSING } from "./ci-rerun";
 export type { CiRerunRequest, CiRerunTarget } from "./ci-rerun";
 export { classifyCiFailure, failedRunJobs } from "./ci-result";
-export { cancelSupersededCiRuns } from "./ci-cancel";
 export { readinessClient } from "./readiness";
 export type { GitHubCheck, HeadChecks, PassedCheck, PullCi, PullReads } from "./readiness";
 export {

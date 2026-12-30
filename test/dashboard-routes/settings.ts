@@ -1,6 +1,9 @@
 import { api, type RouteEntry } from "./entry";
 
 export const SETTINGS_ROUTES: RouteEntry[] = [
+  api("GET PUT", "/api/settings/pull-request-ready", "canonical", "src/settings", {
+    sample: "/api/settings/pull-request-ready",
+  }),
   api("GET PUT", "/api/settings/helpers", "canonical", "src/helper-models", {
     view: "helpers",
     sample: "/api/settings/helpers",

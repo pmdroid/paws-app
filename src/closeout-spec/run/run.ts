@@ -942,7 +942,11 @@ async function recordFromCi(
       truncated: false,
     },
     artifacts: [],
-    ci: { run: ci.run, checks: ci.checks.map((check) => ({ ...check })) },
+    ci: {
+      ...(ci.log ? { log: ci.log } : {}),
+      run: ci.run,
+      checks: ci.checks.map((check) => ({ ...check })),
+    },
   };
   await input.evidence.add(record);
   records.push(record);

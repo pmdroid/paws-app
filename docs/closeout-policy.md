@@ -228,7 +228,27 @@ review_first:
 
 A check with `select` is a test check, and Paws admits test checks onto each runner by size. `resources: { cpus: 4, memory_gb: 8 }` on the check says how many CPUs and how many GB of memory one run of it needs. Both are positive numbers, at most 512 CPUs and 4096 GB, and a test check without `resources` counts as 4 CPUs and 8 GB. A runner's test capacity is its CPU count and memory less 2 CPUs and 4 GB kept for agent turns, or 4 CPUs and 8 GB before it reports them. A test check starts when it and the test checks already running fit that capacity. Otherwise it waits its turn, in the order the checks asked, without using an attempt. A test check larger than the whole capacity waits until no other test check runs on the runner, then runs alone, and its waiting step says so.
 
-Paws reads `closeout.test` from `.agents/paws.yaml` on `origin/main`. The default, `runner`, runs Closeout's `test` check on the runner using the policy's usual test selection. Set `closeout: { test: ci }` to let a broad test check use candidate CI. This requires a CI workflow that runs on pushes to `paws-ci/**`. The pull request's own CI must still pass before Paws can merge.
+### Run a check in pull request CI
+
+Commands run on the VM by default. To use an existing CI job, set `run_in: ci` and give the job's name in `ci`. For example, if your workflow runs **Unit tests** on every pull request, including drafts, add this command to `.agents/closeout.yaml` on main.
+
+```yaml
+specVersion: "0.1"
+items:
+  - id: test
+    kind: command
+    gate: beforePR
+    exec: ["bun", "test"]
+    timeoutSeconds: 600
+    run_in: ci
+    ci: "Unit tests"
+```
+
+The workflow must run on `pull_request` and include draft pull requests. The pattern matches the whole job name. Use `*` to match several jobs, for example `ci: "Unit tests (*)"`. All matching jobs must pass on the exact commit. A skipped, cancelled or missing job cannot pass the check. After 45 minutes you can keep waiting or run the command on the VM for this commit. Remove the old `closeout.test` key from `.agents/paws.yaml`.
+
+When a change needs a CI check, Paws pushes the branch and opens a draft after the agent finishes. The same CI results count for Closeout and the pull request. Fixes go to the same draft. Without a CI check, Paws opens the draft after Closeout. Repositories without draft support get a regular pull request.
+
+Under **Settings → Your account → Pull requests**, choose when Paws marks a draft ready. The workspace initially waits for Closeout to accept the work, CI to pass and 10 minutes without a comment or push. Choose 1–120 minutes, mark ready as soon as Paws checks pass, or leave it to a person. Admins can set the workspace default. A draft cannot merge. Marking it ready still leaves required reviews and CI in force.
 
 With `rerun.ci.run: failed`, the fix after failed GitHub CI on a commit Closeout accepted runs only what the failure needs. Each command check whose `ci:` pattern matches a failed CI check runs its `since` command with `{since}` set to that commit, or its `exec` without `since`. The other command checks that passed there are carried when the fix changes none of the files in their `paths`; reviews, evidence and rules run as before. This applies only when Paws recorded the failed CI checks for that commit, every one of them matches a `ci:` pattern, main's policy is the one the commit was verified with, and the checks the turn ran used the same policy. Otherwise every check runs. GitHub CI must still pass on the fixed commit before the merge.
 

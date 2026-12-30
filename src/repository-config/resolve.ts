@@ -35,7 +35,7 @@ export function resolveRepositorySettings(file: RepositoryConfig | undefined) {
   const config = file?.error === undefined ? file : undefined;
   return {
     ruleMode: resolve<RuleMode>(config?.rulecheck?.mode, "shadow"),
-    closeoutTest: resolve<"runner" | "ci">(config?.closeout?.test, "runner"),
+
     agents: { reviewer: config?.agents?.reviewer ?? null },
   };
 }

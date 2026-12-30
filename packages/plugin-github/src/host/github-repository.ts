@@ -10,7 +10,6 @@ import {
   adoptRunnerRebase,
   branchContains,
   canPushToRepository,
-  cancelSupersededCiRuns,
   classifyCiFailure,
   createAppTokenProvider,
   deleteHiddenRef,
@@ -173,8 +172,6 @@ function repositoryCalls(
       readPullCi({ ...at, ...input, prNumber: number }),
     headChecks: (input: Input<typeof readHeadCheckRuns>) => readHeadCheckRuns({ ...at, ...input }),
     rerunFailedCi: (input: Input<typeof rerunFailedCi>) => rerunFailedCi({ ...at, ...input }),
-    cancelSupersededCi: (input: Input<typeof cancelSupersededCiRuns>) =>
-      cancelSupersededCiRuns({ ...at, ...input }),
   };
 }
 

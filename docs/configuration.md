@@ -104,6 +104,14 @@ Workspace admins change settings under **Workspace** in the dashboard. Invalid s
 
 A setting without a control on its page is described by what it does and marked "set through the Settings API": an admin's `PUT` to the page's `/api/settings/…` endpoint saves it.
 
+### Pull requests
+
+In **Settings → Your account → Pull requests**, choose when Paws marks your drafts ready for review. The default waits for Closeout to accept the work, CI to pass and 10 minutes without a new push or comment. You can set the quiet period to 1–120 minutes, request review as soon as Paws checks pass, or leave the draft for someone to mark ready manually.
+
+Admins set the workspace default here. Your choice applies to work you started, including drafts still waiting. Select the workspace default to clear your override. Work without a starter uses the workspace default.
+
+To run a command in pull request CI, set `run_in: ci` and `ci` on that command in [the Closeout policy](closeout-policy.md).
+
 ### Plugins
 
 A plugin that an admin [installed](plugins.md) runs at once, or [after a restart](plugins.md#which-plugins-need-a-restart) for some kinds. There is no switch to turn on first. A repository's `.agents/paws.yaml` can set a plugin's settings. If it names one of our own agents or providers that isn't installed, Paws installs that one. It can't install any other plugin or load code.

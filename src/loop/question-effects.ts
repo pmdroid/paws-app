@@ -22,6 +22,7 @@ import {
   enqueueJobOnceSteps,
   failWorkItemSteps,
   getPublishedHeadSteps,
+  recordLocalTestSteps,
   getWorkItemSteps,
   hasLiveJobSteps,
   heldHandoffsSteps,
@@ -224,6 +225,13 @@ export function questionEffects(
    * the item page.
    */
   function* closeoutHelp(q: Q, question: StoredQuestion): Steps<void> {
+    if (question.reason === "draft_ci") {
+      const item = yield* getWorkItemSteps(q, question.itemId);
+      if (item?.checkpoint?.wipCommit && question.answer === "Run on the VM this time")
+        yield* recordLocalTestSteps(q, item.id, item.checkpoint.wipCommit);
+      yield* verifyAgainSteps(q, question, { now: input.now, key: "draft-ci" });
+      return;
+    }
     const recovery = (yield* listCloseoutRecoveriesSteps(q, question.itemId)).find(
       (entry) => entry.questionId === question.id,
     );

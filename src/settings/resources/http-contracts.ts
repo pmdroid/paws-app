@@ -214,7 +214,25 @@ export const metricContracts = {
     responses: { 200: report, ...load, 400: errorBody },
   }),
 };
+const readyChoice = z.object({
+  mode: z.enum(["green_and_quiet", "checks_passed", "never"]),
+  minutes: z.number().int().min(1).max(120),
+});
+const readyView = z.object({ defaults: readyChoice, personal: readyChoice.nullable() });
 export const resourceContracts = {
+  pullReady: route({
+    method: "GET",
+    path: "/api/settings/pull-request-ready",
+    summary: "Read draft preferences",
+    responses: { 200: readyView, ...read },
+  }),
+  savePullReady: route({
+    method: "PUT",
+    path: "/api/settings/pull-request-ready",
+    summary: "Save draft preferences",
+    request: z.object({ workspace: z.boolean(), choice: readyChoice.nullable() }).strict(),
+    responses: { 200: readyView, 400: errorBody, ...read },
+  }),
   storage: route({
     method: "GET",
     path: "/api/settings/storage",

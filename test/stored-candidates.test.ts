@@ -192,7 +192,7 @@ test("stored candidates on linked branches require a fast-forward and an exact t
 
 test("cleanup only removes the exact Paws tip and leaves concurrent work alone", async () => {
   const theirs = "d".repeat(40);
-  for (const branch of ["paws/acme-1", "paws-ci/acme-1"]) {
+  for (const branch of ["paws/acme-1", "paws/acme-2"]) {
     for (const race of [undefined, theirs]) {
       const github = fakeRefs({ [branch]: CANDIDATE }, race);
       await deleteRemoteBranch({
@@ -409,18 +409,10 @@ test("a hidden checkpoint is checked through the API and starts on its parent", 
   await expect(storedCheckpointStart(failing, checkpoint, [MAIN], signal)).rejects.toThrow(/502/);
 });
 
-test("a matching stored CI candidate is not proof that Paws published it", async () => {
-  const branch = "paws-ci/acme-1";
-  for (const github of [
-    fakeRefs({ [branch]: CANDIDATE }),
-    fakeRefs({}, CANDIDATE),
-    fakeRefs({ [branch]: MAIN }, CANDIDATE),
-  ]) {
-    const expected = github.branches[branch] === MAIN ? MAIN : null;
-    await expect(publish(github.client, CANDIDATE, expected, branch)).rejects.toMatchObject({
-      code: "branch_moved",
-      tip: CANDIDATE,
-    });
+test("publishing the same draft head is idempotent", async () => {
+  const branch = "paws/acme-1";
+  for (const github of [fakeRefs({ [branch]: CANDIDATE }), fakeRefs({}, CANDIDATE)]) {
+    await publish(github.client, CANDIDATE, null, branch);
     expect(github.branches[branch]).toBe(CANDIDATE);
   }
 });

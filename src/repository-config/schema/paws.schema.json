@@ -99,9 +99,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "test": {
-          "enum": ["runner", "ci"]
-        },
         "check_results": {
           "enum": ["poll", "notify"]
         }
