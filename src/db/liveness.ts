@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, gt, inArray, isNotNull, notInArray, or } from "drizzle-orm";
-import { TERMINAL_WORK_ITEM_STATES } from "../core";
+import { and, asc, desc, eq, gt, inArray, isNotNull, notInArray, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { JOB_KIND, TERMINAL_WORK_ITEM_STATES } from "../core";
 import { checkHoldKey } from "./check-hold";
 import type { Q } from "./db";
 import { itemWorkspaceIdsSteps } from "./item-phase-sources";
@@ -20,8 +21,15 @@ export function* unfinishedItemIdsSteps(q: Q, workspaceId?: string) {
   return ids.filter((id) => owners.get(id) === workspaceId);
 }
 
+export function currentJobVersion() {
+  return sql`(candidate.item_version = work_item.version OR candidate.queue = ${JOB_KIND.command}
+    OR (candidate.queue = ${JOB_KIND.reverify} AND candidate.payload->>'verificationWaitRunId' = work_item.current_run_id)
+    OR (candidate.item_version IS NULL AND candidate.queue <> ${JOB_KIND.reverify}))`;
+}
+
 export function* itemDriverFactsSteps(q: Q, ids: string[], now: number) {
-  const { job, question, closeoutCheckHold: hold } = q.t;
+  const { workItem, question, closeoutCheckHold: hold } = q.t;
+  const job = alias(q.t.job, "candidate");
   const itemId = jsonField(job.payload, "itemId");
   const jobs = yield* q.all(
     q.orm
@@ -30,14 +38,15 @@ export function* itemDriverFactsSteps(q: Q, ids: string[], now: number) {
         id: job.id,
         queue: job.queue,
         createdAt: job.createdAt,
-        version: job.itemVersion,
         status: job.status,
         payload: job.payload,
       })
       .from(job)
+      .innerJoin(workItem, eq(workItem.id, itemId))
       .where(
         and(
           inArray(itemId, ids),
+          currentJobVersion(),
           or(eq(job.status, "pending"), and(eq(job.status, "running"), gt(job.lockedUntil, now))),
         ),
       )

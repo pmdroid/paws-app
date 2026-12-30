@@ -1,3 +1,4 @@
+import { currentJobVersion } from "./liveness";
 import { journalCaught, journalReason } from "../journal";
 import { journal } from "./journal";
 import {
@@ -474,11 +475,9 @@ const ORPHAN_GRACE_MS = 5 * 60_000;
 
 function progressJobSql(q: Q, now: number): SQL {
   return sql`EXISTS (SELECT 1 FROM job candidate WHERE candidate.payload->>'itemId' = work_item.id
-    AND ((candidate.status = 'running' AND candidate.locked_until > ${now})
-      OR ((candidate.status = 'pending' OR (candidate.status = 'running' AND ${claimWhere(q, now, undefined, 1, false)}))
-        AND (candidate.item_version = work_item.version OR candidate.queue = ${JOB_KIND.command}
-          OR (candidate.queue = ${JOB_KIND.reverify} AND candidate.payload->>'verificationWaitRunId' = work_item.current_run_id)
-          OR (candidate.item_version IS NULL AND candidate.queue <> ${JOB_KIND.reverify})))))`;
+    AND ${currentJobVersion()}
+    AND (candidate.status = 'pending' OR (candidate.status = 'running'
+      AND (candidate.locked_until > ${now} OR (${claimWhere(q, now, undefined, 1, false)})))))`;
 }
 
 function jobPayloadText(q: Q, alias: "job" | "j", key: "itemId" | "retry"): SQL {

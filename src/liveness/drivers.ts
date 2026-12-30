@@ -1,5 +1,5 @@
 import { NO_CODE_HOST } from "../code-host";
-import { JOB_KIND, isLocalRepository, repositoryIdOf } from "../core";
+import { isLocalRepository, repositoryIdOf } from "../core";
 import {
   type CheckHold,
   type Job,
@@ -21,7 +21,6 @@ import { currentPhasesForItemsSteps } from "../item-phase";
 import type { ItemDriver, StuckWork } from "./http-contracts";
 
 type Payload = {
-  verificationWaitRunId?: string;
   checkHold?: string;
   usageLimitUntil?: number;
 };
@@ -107,18 +106,7 @@ export function* itemDriversSteps(
       const stateSince = item.stateSince ?? item.createdAt;
       const phase = phases.get(id)?.currentPhase;
       const work = sources.work.get(id);
-      const job = jobs
-        .get(id)
-        ?.find(
-          (row) =>
-            row.status === "running" ||
-            row.version === item.version ||
-            row.queue === JOB_KIND.command ||
-            (row.queue === JOB_KIND.reverify
-              ? currentRunId !== null &&
-                (row.payload as Payload)?.verificationWaitRunId === currentRunId
-              : row.version === null),
-        );
+      const job = jobs.get(id)?.[0];
       const open = questions.get(id);
       const question = open?.[0];
       const wait = (reason: string, since: number | null, text: string | null) => ({
