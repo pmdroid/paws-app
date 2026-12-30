@@ -19,6 +19,7 @@ import {
   mergedPathsSinceSteps,
   metricMinutesSteps,
   listStartupPausesSteps,
+  stuckIssueVmDeletesSteps,
   stuckOverlapHoldersSteps,
   quotaExhaustionFactsSteps,
   questionAlertFactsSteps,
@@ -843,14 +844,16 @@ export async function readAlerts(
   const disks = await db.run((q) => activeRunnerFilesystemsSteps(q, workspaceId));
   const closeout = await db.run((q) => closeoutAlertFactsSteps(q, now - 60 * MINUTE_MS, now));
   const paused = await db.run((q) => listStartupPausesSteps(q));
-  const { oversize, holds, keys, budget, drivers } = await db.run(function* (q) {
+  const { oversize, holds, keys, budget, stuckDeletes, drivers } = await db.run(function* (q) {
     const id = workspaceId ?? (yield* firstWorkspaceIdSteps(q));
-    if (id === null) return { oversize: [], holds: [], keys: [], budget: [], drivers: [] };
+    if (id === null)
+      return { oversize: [], holds: [], keys: [], budget: [], stuckDeletes: [], drivers: [] };
     return {
       oversize: yield* listIssueVmOversizeSteps(q, id),
       holds: yield* activeIssueVmProviderHoldsSteps(q, id, now),
       keys: yield* failedWorkspaceKeysSteps(q, id),
       budget: yield* reachedCostBudgetLevelsSteps(q, id, now),
+      stuckDeletes: yield* stuckIssueVmDeletesSteps(q, id),
       drivers: (yield* itemDriversSteps(q, now, { workspaceId: id, codeHostMissing: !codeHost }))
         .items,
     };
@@ -968,6 +971,15 @@ export async function readAlerts(
       detail: `${status === ISSUE_VM_NETWORK_HOLD_STATUS ? "" : `${provider} said: `}${message.replace(/\.?$/, ".")} Paws creates no ${provider} VMs until ${utcWhen(until)}, and items wait or use another provider.`,
       since,
     })),
+    ...stuckDeletes.map(
+      ({ id, itemId, provider, failure, deleteFailures, releasedAt, stateAt }): Alert => ({
+        id: `issue_vm_delete_failing:${id}`,
+        severity: "warning",
+        title: `${provider} issue VM ${id} could not be deleted and may still cost money`,
+        detail: `The VM for ${itemId}: Paws released its item and budget place after the delete failed ${deleteFailures} times, and keeps retrying. The VM may still exist at ${provider} and cost money.${failure ? ` Last error: ${failure}` : ""}`,
+        since: releasedAt ?? stateAt,
+      }),
+    ),
     ...sharedCheckFailures(failures, passes, now, fixes),
     ...sharedFailureCauses(causes, now),
     ...reviews.map(({ agent, model, message, since, count }): Alert => ({

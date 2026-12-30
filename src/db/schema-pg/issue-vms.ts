@@ -75,6 +75,8 @@ export const issueVm = pgTable(
     deadlineAt: bigint("deadline_at", { mode: "number" }),
     generation: integer().notNull().default(0),
     failure: text(),
+    // Why: Counts failed provider deletes. After a few the VM stops blocking its item and its budget place.
+    deleteFailures: integer("delete_failures").notNull().default(0),
     providerProgress: jsonb("provider_progress").$type<IssueVmProviderProgress>(),
     unitRunning: boolean("unit_running"),
     unitSeenAt: bigint("unit_seen_at", { mode: "number" }),
