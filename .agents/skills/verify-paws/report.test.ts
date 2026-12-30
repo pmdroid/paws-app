@@ -159,6 +159,7 @@ test("wait decisions have focused checks and keep workflow fixtures out of core"
     expect(workflows.tests).toContain(file);
   }
   for (const file of [
+    "src/dashboard/src/live/doing.test.ts",
     "src/dashboard/src/client/session-section.test.ts",
     "test/work-start.test.ts",
     "test/loop.visual-review.test.ts",
