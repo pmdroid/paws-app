@@ -166,11 +166,7 @@ export function issueViewChecks(
   const commit = attempt.headSha ? ` <code>${esc(attempt.headSha.slice(0, 7))}</code>` : "";
   const count = passCount(all.map(({ progress }) => progress.kind));
   const key = `closeout:${verdict.itemId}:${attempt.number}`;
-  const expanded = sectionOpen(
-    view,
-    key,
-    !context.decisionHref && (active.length > 0 || failed.length > 0 || Boolean(chosen)),
-  );
+  const expanded = sectionOpen(view, key, Boolean(view.linkedChecks || chosen));
   const state =
     !failed.length && active.some((check) => check.state === "running") ? "Running" : "";
   const heading = checkHeading(
