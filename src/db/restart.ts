@@ -39,7 +39,7 @@ export function* restartSteps(
   item: WorkItemRecord,
   handoff: RestartHandoff,
 ): Steps<{ id: number; armed: boolean } | null> {
-  const { workItem } = q.t;
+  const { workItem, restartHold } = q.t;
   if (yield* mergeCallInFlightSteps(q, item.id)) return null;
   if (!(yield* haltSteps(q, item, handoff.now))) return null;
   if (item.currentRunId) yield* markRunSteps(q, item.currentRunId, "ended", handoff.now);
@@ -57,6 +57,7 @@ export function* restartSteps(
     now: handoff.now,
   };
   const queued = yield* applyWorkItemEventSteps(q, item.id, "restart", record);
+  yield* q.exec(q.orm.delete(restartHold).where(eq(restartHold.itemId, item.id)));
   if (item.checkpoint)
     yield* saveCheckpointSteps(q, item.id, { ...item.checkpoint, phase: "running" });
   const fixReason = handoff.fix?.reason ?? (handoff.reason === "answer" ? null : handoff.reason);

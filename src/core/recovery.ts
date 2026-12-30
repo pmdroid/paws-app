@@ -78,9 +78,9 @@ export function decideStartup(input: {
   if (input.runnerHoldsWork && input.itemState === "verifying") return { type: "reverify" };
   if (input.runnerHoldsWork)
     return { type: "resume", freshSession: true, checkpoint: input.checkpoint, reattach: true };
-  if (input.recoveryAttempts >= 1 && (input.sinceResumeMs ?? 0) < RESUME_AGAIN_AFTER_MS)
-    return { type: "ask_restart" };
   if (input.itemState === "verifying" && hasVerificationCandidate(input.checkpoint))
     return { type: "reverify", resumed: true };
+  if (input.recoveryAttempts >= 1 && (input.sinceResumeMs ?? 0) < RESUME_AGAIN_AFTER_MS)
+    return { type: "ask_restart" };
   return { type: "resume", freshSession: true, checkpoint: input.checkpoint };
 }

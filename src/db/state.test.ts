@@ -125,18 +125,38 @@ describe("restart recovery", () => {
     expect(await listOutbox(db)).toHaveLength(0);
   });
 
-  test("a second restart without a session to ask in fails the item", async () => {
+  test("a second restart without a tracker asks once in the Paws session", async () => {
     const { db, clock } = await harness();
     const item = await insertQueuedItem(db, { now: clock.now() });
     await updateItem(db, item.id, { sessionKey: null });
     await beginImplementRun(db, item.id, clock.now(), checkpoint);
     await recoverOnStartup(db, clock.now());
     expect(await recoverOnStartup(db, clock.now())).toEqual([{ type: "ask_restart" }]);
-    expect((await getWorkItem(db, item.id))?.state).toBe("failed");
-    expect((await listOutbox(db))[0]?.payload).toMatchObject({
-      kind: "error",
-      body: "Stopped after a restart because this run was already resumed once.",
-    });
+    await recoverOnStartup(db, clock.now() + 1);
+    expect((await getWorkItem(db, item.id))?.state).toBe("recovering");
+    expect((await listJobs(db)).filter((job) => job.queue === "item.ask")).toMatchObject([
+      {
+        status: "pending",
+        payload: { itemId: item.id, reason: "restart", options: ["Start again"] },
+      },
+    ]);
+    expect(await listOutbox(db)).toHaveLength(0);
+  });
+
+  test("ending a recovered turn allows one resume for the next turn", async () => {
+    const { db, clock } = await harness();
+    const item = await insertQueuedItem(db, { now: clock.now() });
+    await beginImplementRun(db, item.id, clock.now(), checkpoint);
+    await recoverOnStartup(db, clock.now());
+    await finishJobs(db, JOB_KIND.resume, clock.now());
+    await applyWorkItemEvent(db, item.id, "recovered");
+    await applyWorkItemEvent(db, item.id, "turn_ended");
+    expect((await getWorkItem(db, item.id))?.recoveryAttempts).toBe(0);
+    await applyWorkItemEvent(db, item.id, "restart");
+    await beginImplementRun(db, item.id, clock.now() + 1, checkpoint);
+    expect(await recoverOnStartup(db, clock.now() + 2)).toEqual([
+      { type: "resume", freshSession: true, checkpoint },
+    ]);
   });
 
   test("a code task with no checkpoint starts again from its branch", async () => {

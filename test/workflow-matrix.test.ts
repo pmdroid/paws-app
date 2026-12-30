@@ -37,18 +37,20 @@ test("startup follows the first matching matrix decision and preserves the check
     decideStartup(held),
     decideStartup({ ...held, itemState: "recovering" }),
     decideStartup(recent),
-    decideStartup({ ...recent, recoveryAttempts: 0 }),
+    decideStartup({ ...recent, checkpoint: null }),
     decideStartup({ ...recent, recoveryAttempts: 0, checkpoint: null }),
   ];
   expect(matrixTable("Condition").map((row) => row[1])).toEqual(examples.map(({ type }) => type));
   expect(examples[1]).toEqual({ type: "keep_place", mergeCallInFlight: true });
   expect(examples[4]).toEqual({ type: "resume", freshSession: true, checkpoint, reattach: true });
-  expect(examples[6]).toEqual({ type: "reverify", resumed: true });
+  expect(examples[5]).toEqual({ type: "reverify", resumed: true });
+  expect(examples[6]).toEqual({ type: "ask_restart" });
   expect(examples[7]).toEqual({ type: "resume", freshSession: true, checkpoint: null });
   expect(decideStartup({ ...held, checkpoint: { phase: "merge_queue" } })).toEqual(examples[2]!);
   for (const sinceResumeMs of [1_799_999, 1_800_000, 1_800_001]) {
-    expect(decideStartup({ ...recent, sinceResumeMs })).toEqual(
-      sinceResumeMs < 1_800_000 ? { type: "ask_restart" } : { type: "reverify", resumed: true },
+    expect(decideStartup({ ...recent, sinceResumeMs })).toEqual(examples[5]!);
+    expect(decideStartup({ ...recent, checkpoint: null, sinceResumeMs })).toEqual(
+      sinceResumeMs < 1_800_000 ? examples[6]! : examples[7]!,
     );
     expect(decideStartup({ ...held, sinceResumeMs, itemState: "running" })).toEqual({
       type: "resume",
