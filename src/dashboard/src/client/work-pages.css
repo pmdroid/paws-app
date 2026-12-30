@@ -844,3 +844,9 @@ button.wp-finding[aria-pressed="true"] {
     grid-area: 2 / 2;
   }
 }
+
+.issue-content #page-content .empty:has(+ .entity-picker) {
+  font-size: var(--t-body);
+  padding: var(--s-2) 0;
+  line-height: 1.6;
+}
