@@ -29,7 +29,7 @@ export function* itemActivityFactsForItemsSteps(
   items: readonly { id: string; currentRunId: string | null }[],
   now: number,
 ) {
-  const { itemWait, job, runner, runnerWork } = q.t;
+  const { waitRecord, job, runner, runnerWork } = q.t;
   const itemIds = items.map((item) => item.id);
   const runIds = items.flatMap((item) => (item.currentRunId === null ? [] : [item.currentRunId]));
   const work = new Map(
@@ -71,9 +71,9 @@ export function* itemActivityFactsForItemsSteps(
   const held = new Map(
     (yield* q.all(
       q.orm
-        .select({ itemId: itemWait.itemId, since: itemWait.since })
-        .from(itemWait)
-        .where(and(inArray(itemWait.itemId, itemIds), eq(itemWait.kind, "item"))),
+        .select({ itemId: waitRecord.itemId, since: waitRecord.since })
+        .from(waitRecord)
+        .where(and(inArray(waitRecord.itemId, itemIds), eq(waitRecord.reason, "item_clock"))),
     )).map((row) => [row.itemId, row.since]),
   );
   const pauses = yield* usagePausesSteps(q, runIds);

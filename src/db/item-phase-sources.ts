@@ -1,6 +1,6 @@
 import { itemKeySql } from "./item-key";
-import { and, eq, gt, inArray, isNotNull, isNull, like, ne, or, sql } from "drizzle-orm";
-import { type WorkItemState } from "../core";
+import { and, eq, gt, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
+import { HOLD_REASONS, type WorkItemState } from "../core";
 import { type Q, type Steps } from "./db";
 import { type ItemHoldReason } from "./item-hold";
 import { itemPhaseObservationsSteps, type ItemPhaseObservation } from "./item-phase-observations";
@@ -63,7 +63,7 @@ export function* itemPhaseSourcesSteps(
 ): Steps<ItemPhaseSources> {
   const { workItem: i, linearSession: s, workspace: w } = q.t;
   const { agentWait, runnerCommand } = q.t;
-  const { job, runnerWork, runner, runnerSetupHold, itemHold, itemHoldInterval, queuePosition } =
+  const { job, runnerWork, runner, runnerSetupHold, waitRecord, itemHoldInterval, queuePosition } =
     q.t;
   const ids = [...itemIds];
   const items = (yield* q.all(
@@ -159,17 +159,18 @@ export function* itemPhaseSourcesSteps(
   const holds = yield* q.all(
     q.orm
       .select({
-        itemId: itemHold.itemId,
-        reason: itemHold.reason,
-        blockers: itemHold.blockers,
-        since: itemHoldInterval.startedAt,
+        itemId: waitRecord.itemId,
+        reason: waitRecord.reason,
+        detail: waitRecord.detail,
+        since: waitRecord.since,
+        intervalSince: itemHoldInterval.startedAt,
       })
-      .from(itemHold)
+      .from(waitRecord)
       .leftJoin(
         itemHoldInterval,
-        and(eq(itemHoldInterval.itemId, itemHold.itemId), isNull(itemHoldInterval.endedAt)),
+        and(eq(itemHoldInterval.itemId, waitRecord.itemId), isNull(itemHoldInterval.endedAt)),
       )
-      .where(and(inArray(itemHold.itemId, ids), isNotNull(itemHold.reason))),
+      .where(and(inArray(waitRecord.itemId, ids), inArray(waitRecord.reason, HOLD_REASONS))),
   );
   const positions = yield* q.all(
     q.orm
@@ -196,9 +197,13 @@ export function* itemPhaseSourcesSteps(
       ]),
     ),
     holds: new Map(
-      holds.map(({ itemId, ...hold }) => [
+      holds.map(({ itemId, reason, detail, since, intervalSince }) => [
         itemId,
-        { ...hold, reason: hold.reason as ItemHoldReason, blockers: hold.blockers as string[] },
+        {
+          since: intervalSince ?? since,
+          reason: reason as ItemHoldReason,
+          blockers: (detail.blockers ?? []) as string[],
+        },
       ]),
     ),
     positions: new Map(positions.map((row) => [row.itemId, row.position])),

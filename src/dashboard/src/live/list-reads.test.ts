@@ -7,6 +7,7 @@ import {
   enterMergeQueue,
   insertQueuedItem,
   recordConfirmedRemoteMerge,
+  saveItemHolds,
   startUsagePause,
   type Db,
 } from "../../../db";
@@ -166,10 +167,6 @@ async function world(extra: number): Promise<Db> {
           blockedRef: "lin-PAS-2",
         },
       ]),
-    (q) =>
-      q.orm
-        .insert(q.t.itemHold)
-        .values({ itemId: "PAS-2", reason: "blocked", blockers: ["PAS-1"] }),
     (q) => q.orm.insert(q.t.linearConversation).values({ itemId: "PAS-4", blocked: 1 }),
     (q) =>
       q.orm.insert(q.t.inboxEvent).values({
@@ -181,6 +178,11 @@ async function world(extra: number): Promise<Db> {
         updatedAtMs: 1,
         receivedAt: 1,
       }),
+  );
+  await saveItemHolds(
+    db,
+    [{ itemId: "PAS-2", reason: "blocked", blockers: ["PAS-1"] }],
+    T0 + 4_500,
   );
   for (let index = 0; index < extra; index += 1) {
     const id = `PAS-${100 + index}`;

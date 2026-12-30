@@ -15,6 +15,7 @@ import {
   getWorkItem,
   insertQueuedItem,
   insertRun,
+  itemWaitSinceSteps,
   listJobs,
   recordAgentCloseout,
   saveCheckpoint,
@@ -322,14 +323,7 @@ test("items waiting on a runner slot or item hold are not aborted as stalled Clo
         })
         .where(eq(q.t.job.id, waitJob)),
     );
-    await seed(db, (q) =>
-      q.orm.insert(q.t.itemWait).values({
-        itemId: "held",
-        kind: "item",
-        version: 1,
-        since: clock.now(),
-      }),
-    );
+    await db.run((q) => itemWaitSinceSteps(q, "held", 1, clock.now()));
     clock.advance(31 * 60_000);
     const cancelled: string[] = [];
     await recoverStalledCloseout(db, {

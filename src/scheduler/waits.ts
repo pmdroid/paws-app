@@ -1,4 +1,4 @@
-import { type RestartReason, type WorkItemState } from "../core";
+import { bothChange, type RestartReason, type WorkItemState } from "../core";
 import {
   itemWaitSinceSteps,
   keepItemWaitsSteps,
@@ -142,14 +142,7 @@ export function* itemWaitsSteps(
   return waits;
 }
 
-export function overlapLine(blocker: string, files: readonly string[], start?: true): string {
-  return `waiting for ${blocker} to ${start ? "start" : "merge"}${bothChange(files)}`;
-}
-
-function bothChange(files: readonly string[]): string {
-  const names = [...new Set(files.map((path) => path.slice(path.lastIndexOf("/") + 1)))];
-  return names.length ? ` (both change ${names.join(", ")})` : "";
-}
+export { overlapLine } from "../core";
 
 /* Why: An item sent back to rebase and held behind another item that changes the same files says
  * so once per blocker, after its pull request response. A blocker that has not started yet gets its
