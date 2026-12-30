@@ -59,6 +59,18 @@ test("in-turn, a check runs after the ones it names, also when it is asked for f
   expect(order.indexOf("smoke")).toBeGreaterThan(order.indexOf("build"));
 }, 30_000);
 
+test("in-turn, checks that declare resources never overlap, also after one failed", async () => {
+  const sized = (id: string, code = 0) =>
+    `  - { id: ${id}, kind: command, gate: beforePR, exec: ["sh", "-c", "mkdir ../busy || exit 9; sleep 0.3; rmdir ../busy; exit ${code}"], timeoutSeconds: 60, resources: { cpus: 1, memory_gb: 1 } }`;
+  const fx = fixture(() => [sized("unit", 1), sized("browser"), sized("smoke")]);
+  const [unit, browser, smoke] = await Promise.all(
+    ["unit", "browser", "smoke"].map((id) => fx.closeout.run(id)),
+  );
+  expect(unit).toContain("unit failed");
+  expect(browser).toContain("browser passed");
+  expect(smoke).toContain("smoke passed");
+}, 30_000);
+
 test("in-turn, a failed check keeps the ones behind it from running", async () => {
   const fx = fixture((command) => [command("build"), command("smoke", ", after: [build]")]);
   fx.fail("build", true);

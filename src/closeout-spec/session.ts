@@ -139,12 +139,6 @@ export type CloseoutSessionOptions = {
   rulecheckFallbackPath?: string;
   allowCommand?: (argv: readonly string[]) => void;
   onProgress?: (event: CloseoutSessionEvent) => void;
-  withTestPermit?: <T>(
-    check: CloseoutAttempt,
-    resources: TestResources,
-    signal: AbortSignal,
-    run: (onProgress: CloseoutSessionOptions["onProgress"]) => Promise<T>,
-  ) => Promise<T>;
   rulesFirst?: boolean;
   probeChecks?: boolean;
   fromCi?: readonly string[];
@@ -172,6 +166,7 @@ export type CloseoutSessionCheck = {
   failedAttempts: number;
 };
 
+type Alone = <T>(work: () => Promise<T>) => Promise<T>;
 type CloseoutAttempt = {
   head: string;
   id: string;
@@ -303,6 +298,13 @@ export function createCloseoutSession(
   };
   const inFlight = new Set<Promise<string>>();
   const failedOn: FailedOn = new Map();
+  // Why: The VM is sized for the largest of the checks that declare `resources`, not for two at once.
+  let sized: Promise<unknown> = Promise.resolve();
+  const alone: Alone = (work) => {
+    const run = sized.then(work, work);
+    sized = run;
+    return run;
+  };
 
   const exclusive = <T>(work: () => Promise<T>): Promise<T> => {
     const run = chain.then(work, work);
@@ -509,6 +511,7 @@ export function createCloseoutSession(
           failedOn,
           fingerprint: ready.fingerprint,
           busy: (check) => running.has(check),
+          alone,
         });
       })();
       inFlight.add(run);
@@ -1382,6 +1385,7 @@ async function runId(
     failedOn,
     fingerprint,
     busy,
+    alone,
   }: {
     halt: Halt;
     since: number;
@@ -1389,6 +1393,7 @@ async function runId(
     failedOn: FailedOn;
     fingerprint: string;
     busy: (id: string) => boolean;
+    alone: Alone;
   },
 ): Promise<string> {
   const { policy, required } = prepared;
@@ -1424,7 +1429,8 @@ async function runId(
   const digest = policy.digest;
   const tracked = (step: Listed, limit: number | null, stop?: Halt) =>
     once(step.id, async () => {
-      const result = await execute(workspace, step, memory, options, limit, digest, stop);
+      const work = () => execute(workspace, step, memory, options, limit, digest, stop);
+      const result = await (step.resources ? alone(work) : work());
       if (result.ok) failedOn.delete(step.id);
       else if (result.failed) failedOn.set(step.id, { fingerprint, text: result.text });
       return result;
@@ -1535,29 +1541,25 @@ async function execute(
   };
   const signals = [options.signal, stop].filter((signal) => signal !== undefined);
   const signal = AbortSignal.any(signals);
-  const run = (onProgress: CloseoutSessionOptions["onProgress"]) =>
-    executePrepared({
-      workspace,
-      item,
-      memory,
-      options: { ...options, onProgress },
-      policyDigest,
-      halt,
-      signal,
-      stop,
-      gitEnv,
-      head,
-      base,
-      probe,
-      checked,
-      argv,
-      cleanBefore,
-      covered,
-      progress,
-    });
-  if (item.resources && options.withTestPermit)
-    return options.withTestPermit(progress, item.resources, signal, run);
-  return run(options.onProgress);
+  return executePrepared({
+    workspace,
+    item,
+    memory,
+    options,
+    policyDigest,
+    halt,
+    signal,
+    stop,
+    gitEnv,
+    head,
+    base,
+    probe,
+    checked,
+    argv,
+    cleanBefore,
+    covered,
+    progress,
+  });
 }
 
 async function executePrepared({

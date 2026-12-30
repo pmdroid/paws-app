@@ -25,8 +25,6 @@ import {
   endLostRunnerWorkSteps,
   awaitLostPublicationSteps,
   getRunSteps,
-  releaseTestPermit,
-  takeTestPermitSteps,
   runnerTestCapacitySteps,
   markRunSteps,
   applyWorkItemEventSteps,
@@ -1651,19 +1649,9 @@ export function createRemoteAgentRunner(options: {
               });
             return lostCommits;
           };
-          const lane = async (rejoined: boolean) =>
-            input.testLane?.({
-              runId: selected.runId,
-              runnerId: selected.id,
-              runner: await runnerName(selected.id),
-              ...(rejoined ? { attached: true } : {}),
-              hold: check,
-            });
-          if (attached) await lane(true);
           const placed =
             attached ??
             (await (async () => {
-              await lane(false);
               const scoped = await work.scope(selected.runId, selected.workspaceId, true);
               /* Invariant: A runner's saved WIP comes first; then the head it gives must be on
                * GitHub.
@@ -2770,28 +2758,6 @@ export function createRemoteAgentRunner(options: {
                   answer: answerPolicyRequest(policy, event),
                 });
               }
-              if (event.type === "test_permit" && assigned.type === "run") {
-                await answerOwned({
-                  ...origin,
-                  answer: function* (q) {
-                    const permit = yield* takeTestPermitSteps(q, {
-                      runId: assigned.runId,
-                      runnerId: selected.id,
-                      now: now(),
-                      cpus: event.cpus,
-                      memoryGb: event.memory_gb,
-                    });
-                    if (permit.granted) return JSON.stringify({ granted: true });
-                    const holdRun = permit.holder ? yield* getRunSteps(q, permit.holder) : null;
-                    const item = holdRun ? yield* getWorkItemSteps(q, holdRun.itemId) : null;
-                    return JSON.stringify({
-                      granted: false,
-                      holder: item?.linearIdentifier ?? null,
-                      retryAfterMs: 5000,
-                    });
-                  },
-                });
-              }
               if (event.type === "ci_rerun" && !answered) {
                 await check();
                 const rerun = input.ciRerun
@@ -2959,12 +2925,6 @@ export function createRemoteAgentRunner(options: {
                   ...(event.labels?.length ? { labels: event.labels } : {}),
                 });
               if (event.type === "closeout") {
-                if (
-                  assigned.type === "run" &&
-                  event.progress.type === "finished" &&
-                  event.progress.testPermit
-                )
-                  await releaseTestPermit(ownedStore, assigned.runId, now(), true);
                 await input.closeoutProgress?.record(event.progress);
               }
               if (event.type === "plan")
@@ -3583,8 +3543,6 @@ export function createRemoteAgentRunner(options: {
               });
             if (!detached)
               try {
-                if (command?.type === "run")
-                  await releaseTestPermit(ownedStore, command.runId, now());
                 if (command && !(questionError instanceof StaleQuestionOwner))
                   await endAgentWait(
                     ownedStore,
