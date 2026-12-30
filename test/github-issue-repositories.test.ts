@@ -75,6 +75,7 @@ async function setup() {
       [56, API],
     ]),
     installation: { id: 8, app_id: 9, suspended_at: null as string | null },
+    verified: true,
     issues: "write",
     events: ["issues"],
     down: false,
@@ -161,7 +162,14 @@ async function setup() {
         ...{ installationId: row!.installationId, generation: row!.generation },
       };
     });
-    const routes = createGitHubIssueRoutes(db, intake, credentials, calls, githubIssuesTracker);
+    const routes = createGitHubIssueRoutes(
+      db,
+      intake,
+      credentials,
+      calls,
+      githubIssuesTracker,
+      async (workspaceId) => workspaceId === "workspace" && github.verified,
+    );
     await routes.start();
     rows = routes.rows;
     receive = async (body, request) => {
@@ -476,4 +484,22 @@ test("a repository that only an older Paws turned on stays off, and nothing stor
   expect(await label(55, "paws:start")).toBe(false);
   expect(await page()).toContainEqual({ repository: WEB, revision: 0, values: {} });
   expect(await readSetting(db, old)).toBe(stored);
+});
+
+test("a managed webhook needs signed delivery before activation and while serving issues", async () => {
+  const { github, save, page, restart, label, record } = paws;
+  github.verified = false;
+  expect((await save(WEB, { takeIssues: true })).status).toBe(400);
+  expect(await record()).toEqual([]);
+  expect((await page()).find((entry) => entry.repository === WEB)?.note).toContain(
+    "signed delivery",
+  );
+  github.verified = true;
+  expect((await save(WEB, { takeIssues: true })).status).toBe(200);
+  await restart();
+  expect(await label(55, "paws:start")).toBe(true);
+  github.verified = false;
+  expect(await label(55, "paws:start")).toBe(false);
+  expect((await save(WEB, {})).status).toBe(200);
+  expect(await record()).toEqual([]);
 });

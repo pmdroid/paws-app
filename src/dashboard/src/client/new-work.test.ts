@@ -1079,3 +1079,17 @@ describe("New work panel", () => {
     expect(root.querySelector<HTMLInputElement>('[name="title"]')!.disabled).toBe(false);
   });
 });
+
+test("new work exposes the server's queued admission separately from a refusal", async () => {
+  const { send } = stubFetch([
+    json({ error: "Missing repository" }, 400),
+    json({ key: "PAWS-1", created: true, admission: "queued" }, 201),
+  ]);
+  const submit = createNewWorkSubmit(
+    send,
+    () => "csrf",
+    () => "token",
+  );
+  expect(await submit(fields)).toEqual({ ok: false, error: "Missing repository" });
+  expect(await submit(fields)).toEqual({ ok: true, key: "PAWS-1", admission: "queued" });
+});

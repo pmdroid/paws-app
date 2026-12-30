@@ -1,3 +1,4 @@
+import { GuideLauncher, hasGuide } from "./onboarding";
 import { createElement, type ReactElement } from "react";
 import { typing } from "./shortcuts";
 import { journalCaught } from "../journal";
@@ -123,6 +124,7 @@ const localChange = createLocalChange();
 const workFiles = createWorkFiles();
 const issueRelations = createIssueRelations(reload);
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
+const projectsPage = lazyPage(async () => (await import("./projects-page")).ProjectsPage);
 const repositoriesPage = lazyPage(
   async () => (await import("./repositories-page")).RepositoriesPage,
 );
@@ -801,12 +803,17 @@ function paint(): void {
               ? costsPage
               : route.view === "repositories"
                 ? repositoriesPage
-                : null;
+                : route.view === "projects"
+                  ? projectsPage
+                  : null;
   lazy?.load();
   const browserList = route.view === "issues" && route.id === null && standaloneWorkspace();
   if (browserList) issueBrowser.load();
   const ownPage =
-    route.view === "overview" || route.view === "costs" || route.view === "repositories";
+    route.view === "overview" ||
+    route.view === "costs" ||
+    route.view === "repositories" ||
+    route.view === "projects";
   if (!ownPage) pageRenderer.load();
   const evidence = evidencePage.value;
   const settings = settingsPage.value;
@@ -837,6 +844,7 @@ function paint(): void {
   };
   const CostsPage = costsPage.value;
   const RepositoriesPage = repositoriesPage.value;
+  const ProjectsPage = projectsPage.value;
   const view =
     route.view === "overview"
       ? {
@@ -844,21 +852,28 @@ function paint(): void {
           banner: renderBanner(model),
           title: "Paws status · Overview",
           content: model.overview
-            ? viewOverview(model.overview, model.setup, themedMarkup, model.overviewSelection, {
-                runners: overviewRunners,
-                control: drawsLocally()
-                  ? async (action, workItemId, version) => {
-                      const queued = await sendExecutionControl(workItemId, action, {
-                        workItemId,
-                        version,
-                      });
-                      await reload();
-                      return queued;
-                    }
-                  : undefined,
-                focusSearch: focusFilterOnSlash,
-                newWork,
-              })
+            ? viewOverview(
+                model.overview,
+                hasGuide() ? null : model.setup,
+                themedMarkup,
+                model.overviewSelection,
+                {
+                  runners: overviewRunners,
+                  control: drawsLocally()
+                    ? async (action, workItemId, version) => {
+                        const queued = await sendExecutionControl(workItemId, action, {
+                          workItemId,
+                          version,
+                        });
+                        await reload();
+                        return queued;
+                      }
+                    : undefined,
+                  focusSearch: focusFilterOnSlash,
+                  newWork,
+                },
+                createElement(GuideLauncher),
+              )
             : renderPending(model),
         }
       : route.view === "issues" &&
@@ -912,22 +927,32 @@ function paint(): void {
                 admin: settingsAreEditable(),
               }),
             }
-          : route.view === "repositories" && RepositoriesPage
+          : route.view === "projects" && ProjectsPage
             ? {
                 top: "",
                 banner: "",
-                title: `Paws status · ${route.id ?? "Repositories"}`,
-                content: createElement(RepositoriesPage, {
+                title: "Paws status · Projects",
+                content: createElement(ProjectsPage, {
                   key: workspaceReader(),
-                  repository: route.id,
+                  admin: settingsAreEditable(),
                 }),
               }
-            : ((ownPage || browserList ? null : pageRenderer.value?.render(model)) ?? {
-                top: "",
-                banner: renderBanner(model),
-                title: "Paws status",
-                content: renderPending({ ...model, phase: chunkFailed ? "error" : "loading" }),
-              });
+            : route.view === "repositories" && RepositoriesPage
+              ? {
+                  top: "",
+                  banner: "",
+                  title: `Paws status · ${route.id ?? "Repositories"}`,
+                  content: createElement(RepositoriesPage, {
+                    key: workspaceReader(),
+                    repository: route.id,
+                  }),
+                }
+              : ((ownPage || browserList ? null : pageRenderer.value?.render(model)) ?? {
+                  top: "",
+                  banner: renderBanner(model),
+                  title: "Paws status",
+                  content: renderPending({ ...model, phase: chunkFailed ? "error" : "loading" }),
+                });
   const data = pageData();
   const shown =
     route.view === "evidence" && page.evidence?.evidence.id === route.id

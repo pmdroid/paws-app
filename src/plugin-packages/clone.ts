@@ -9,7 +9,7 @@ import { PluginPackageError } from "./manifest";
 
 const PREFIX = "@pmdroid/paws-plugin-";
 
-/* Invariant: The source of Paws' own plugins, where Paws runs from a clone of its repository. A packaged Paws has none. */
+/* Invariant: First-party packages are built from the same revision as the running Paws. */
 export type PluginClone = Readonly<{
   version(name: string): Promise<string | null>;
   pack(name: string): Promise<Uint8Array>;
@@ -18,6 +18,20 @@ export type PluginClone = Readonly<{
 export function createPluginClone(
   options: { root?: string | null; timeoutMs?: number } = {},
 ): PluginClone {
+  // Security: Read only the archives in the running executable. The extracted asset cache is writable.
+  const packs = globalThis.pawsEmbeddedPlugins;
+  if (options.root === undefined && compiled() && packs) {
+    return {
+      async version(name) {
+        return Object.hasOwn(packs, name) ? packs[name]!.version : null;
+      },
+      async pack(name) {
+        if (!Object.hasOwn(packs, name))
+          throw new PluginPackageError("No bundled package for " + name);
+        return readFile(packs[name]!.path);
+      },
+    };
+  }
   const { timeoutMs = 120_000 } = options;
   const root =
     options.root === undefined

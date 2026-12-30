@@ -97,12 +97,7 @@ const RUN_HUNG = "The agent sent nothing for ";
 const GITHUB_URL = "https://github.com/acme/fixture.git";
 const REPOSITORY = { owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL };
 test.each([
-  [
-    "no paired runner",
-    "unpaired",
-    "No available paired runner can access this task's repository",
-    1,
-  ],
+  ["no runner", "unpaired", "No available runner can access this task's repository", 1],
 ] as const)(
   "%s escapes failover, defers the task, and reaches Closeout once the runner is back",
   async (_label, fault, message, attempts) => {

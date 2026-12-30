@@ -24,6 +24,8 @@ export type MovedPlugin = Readonly<{
   /* Security: The exact version Paws offers and its SHA-512 on npm. Null until the package is published. */
   release: Readonly<{ version: string; integrity: string }> | null;
   /* Why: A plugin that isn't installed can't say which others it works with, and an agent needs a provider from its first turn. */
+  setup?: "host" | "tracker";
+  setupIcon?: "burst" | "code" | "frame";
   usualProvider?: string;
   agents?: readonly string[];
 }>;
@@ -110,6 +112,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
     kind: "code-host",
     id: "github",
+    setup: "host",
     label: "GitHub",
     package: "@pmdroid/paws-plugin-github",
     release: null,
@@ -159,6 +162,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
     kind: "issue-provider",
     id: "linear",
+    setup: "tracker",
     label: "Linear",
     package: "@pmdroid/paws-plugin-linear",
     release: null,
@@ -169,6 +173,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     label: "Claude",
     package: "@pmdroid/paws-plugin-claude",
     release: null,
+    setupIcon: "burst",
     usualProvider: "anthropic",
   },
   {
@@ -177,6 +182,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     label: "Codex",
     package: "@pmdroid/paws-plugin-codex",
     release: null,
+    setupIcon: "code",
     usualProvider: "openai",
   },
   {
@@ -185,6 +191,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     label: "OpenCode",
     package: "@pmdroid/paws-plugin-opencode",
     release: null,
+    setupIcon: "frame",
     usualProvider: "opencode-console",
   },
   {
@@ -239,3 +246,10 @@ export const usualAgentOf = (provider: string) =>
 export function shippedPluginLabel(kind: MovedPlugin["kind"], id: string): string {
   return MOVED_PLUGINS.find((plugin) => plugin.kind === kind && plugin.id === id)?.label ?? id;
 }
+
+function setupProvider(preset: "host" | "tracker") {
+  const { kind, id, label } = MOVED_PLUGINS.find((p) => p.setup === preset)!;
+  return { id: kind + ":" + id, label, name: id };
+}
+
+export const SETUP_PROVIDERS = { host: setupProvider("host"), tracker: setupProvider("tracker") };

@@ -3,6 +3,7 @@ import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 
 declare global {
+  var pawsEmbeddedPlugins: Record<string, { version: string; path: string }> | undefined;
   var pawsEmbeddedAssets: Record<string, string> | undefined;
 }
 declare const PAWS_VERSION: string;
@@ -33,4 +34,11 @@ export function assetPath(
 
 export function childArgs(name: "ask-team-mcp" | "process-anchor", source: string): string[] {
   return compiled() ? [`__${name}`] : ["--no-env-file", "--config=/dev/null", source];
+}
+
+export function dashboardStylesheet() {
+  const index = assetPath("src/dashboard/dist/index.html");
+  return existsSync(index)
+    ? readFileSync(index, "utf8").match(/href="assets\/(app-[a-f0-9]+\.css)"/)?.[1]
+    : undefined;
 }

@@ -82,6 +82,7 @@ const ICONS = {
   notebooks: Book,
   costs: CircleDollarSign,
   repositories: FolderGit2,
+  projects: Layers,
 };
 function PageStatus({ tone, label, detail }: ViewStatus) {
   const Icon =

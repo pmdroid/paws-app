@@ -1316,7 +1316,7 @@ async function connectedWorkspace() {
   };
   const listed = async () =>
     ((await get()).body.repositories as { repository: string }[]).map((repo) => repo.repository);
-  const put = (repositories: string[]) =>
+  const put = (repositories: string[], expectedGeneration?: number) =>
     f.setup(
       undefined,
       installations,
@@ -1329,6 +1329,7 @@ async function connectedWorkspace() {
           "x-paws-csrf": f.sessions.admin!.session.csrfToken,
         },
         body: JSON.stringify({
+          expectedGeneration,
           mappings: repositories.map((repository) => ({ repository, teamId: "team" })),
         }),
       }),
@@ -1404,6 +1405,7 @@ test("after first setup an admin lists and saves cached repositories without Git
       body: {
         signedIn: true,
         cached: true,
+        generation: expect.any(Number),
         installationId: "22",
         repositories: [
           { repository: "acme/gadgets", private: false },
@@ -1775,5 +1777,18 @@ test("webhooks follow secrets saved by another process after the secret table re
     expect(r.f.hook.secrets[0]).toBe("pending-webhook-marker");
   } finally {
     await r.close();
+  }
+});
+
+test("a stale repository editor cannot replace mappings added from Projects", async () => {
+  const { f, get, put } = await connectedWorkspace();
+  try {
+    f.github.installed.push(gadgets);
+    const generation = (await get()).body.generation as number;
+    expect((await put(["acme/widgets", "acme/gadgets"], generation))?.status).toBe(200);
+    expect((await put(["acme/widgets"], generation))?.status).toBe(409);
+    expect(await repositoryCount(f.db)).toBe(2);
+  } finally {
+    await f.close();
   }
 });
