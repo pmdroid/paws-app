@@ -1463,13 +1463,11 @@ export class Orchestrator {
       const itemId = readString(job.payload, "itemId");
       const item =
         itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
-      if (
-        !item ||
-        !this.reverifyEligible(item) ||
-        !(await context.isCurrent()) ||
-        !(await this.reverifyJobCurrent(job, item))
-      )
+      if (!item || !this.reverifyEligible(item) || !(await context.isCurrent())) return;
+      if (!(await this.reverifyJobCurrent(job, item))) {
+        await this.replaceStaleReverify(job, context, item.id);
         return;
+      }
       if (
         await this.store.transaction((q) =>
           checkHoldParkedSteps(q, item, job.payload, this.now(), job.id),
@@ -1477,7 +1475,10 @@ export class Orchestrator {
       )
         return;
       const kept = await this.supersededReverify(job, item);
-      if (!kept) return;
+      if (!kept) {
+        await this.replaceStaleReverify(job, context, item.id);
+        return;
+      }
       job = kept;
       await this.failOnLastAttempt(job, context, "reverify", async () => {
         if (await this.reverifyHeld(item)) {
@@ -7344,6 +7345,32 @@ export class Orchestrator {
 
   private reverifyEligible(item: WorkItemRecord): boolean {
     return !item.cancelRequested && (item.state === "verifying" || item.state === "merge_queue");
+  }
+
+  private async replaceStaleReverify(job: Job, context: JobContext, itemId: string) {
+    const now = this.now();
+    const inserted = await this.store.transaction(function* (q) {
+      const item = yield* getWorkItemSteps(q, itemId, true);
+      if (
+        !item ||
+        item.state !== "verifying" ||
+        item.cancelRequested ||
+        !(yield* context.isCurrentSteps(q))
+      )
+        return false;
+      if (
+        (yield* hasOpenItemJobSteps(q, JOB_KIND.reverify, itemId, job.id)) ||
+        (yield* hasLiveJobSteps(q, itemId, now, job.id))
+      )
+        return false;
+      return (yield* enqueueJobOnceSteps(q, {
+        queue: JOB_KIND.reverify,
+        jobKey: `reverify:stale:${itemId}:${item.version}`,
+        payload: { itemId, runId: item.currentRunId, recheckHead: true, failClosed: true },
+        now,
+      })).inserted;
+    });
+    if (inserted) emitJobReady(this.store);
   }
 
   private async reverifyJobCurrent(job: Job, item: WorkItemRecord): Promise<boolean> {
