@@ -1,6 +1,17 @@
-import type { Db } from "../db";
-import { applyQueuedAnswer, getQuestionSteps, type QuestionAnswer } from "../questions";
-import { sendSessionMessageAs, type SendSessionMessage } from "../session-controls";
+import { type Db, getWorkItemSteps, getSessionMessageByKey } from "../db";
+import {
+  applyQueuedAnswer,
+  findOpenQuestionSteps,
+  getQuestionSteps,
+  isPawsAnswerKind,
+  type QuestionAnswer,
+} from "../questions";
+import {
+  MESSAGE_FINISHED,
+  MESSAGE_STOPPED,
+  sendSessionMessageAs,
+  type SendSessionMessage,
+} from "../session-controls";
 import type { SessionMirrorActs } from "./mirror";
 
 /* Why: The process isn't ready to act yet, so the act is retried. */
@@ -30,49 +41,46 @@ export function sessionPageActs(input: {
         input.db,
         { itemId, message: body, key, ...person, requestedAt: at },
         ready(input.send()),
+        now,
       );
       if (outcome === "sent") return { outcome: "applied" };
+      if (outcome === "queued") {
+        const question = await input.db.run(function* (q) {
+          const item = yield* getWorkItemSteps(q, itemId);
+          return item ? yield* findOpenQuestionSteps(q, item.sessionId) : null;
+        });
+        const decision = question?.itemId === itemId && !isPawsAnswerKind(question.kind);
+        return { outcome: "applied", reason: decision ? "queued_decision" : "queued" };
+      }
+      const reason = (await getSessionMessageByKey(input.db, key))?.reason;
+      if (reason === MESSAGE_FINISHED) return { outcome: "refused", reason: "finished" };
+      if (reason === MESSAGE_STOPPED) return { outcome: "refused", reason: "stopped" };
       return {
         outcome: "refused",
-        reason:
-          outcome === "refused"
-            ? "the person may not send messages to this work"
-            : outcome === "not_running"
-              ? "the work's agent isn't running"
-              : "the work changed before the message was sent",
+        reason: outcome === "refused" ? "message_denied" : "message_stale",
       };
     },
     async answer({ itemId, person, questionId, body }) {
-      const submit = ready(input.submit());
       const question = await input.db.run((q) => getQuestionSteps(q, questionId));
       if (question === null || question.itemId !== itemId)
-        return { outcome: "refused", reason: "the question isn't part of this session" };
+        return { outcome: "refused", reason: "question_missing" };
+      if (question.status === "answered") return { outcome: "refused", reason: "answered" };
+      if (question.status !== "open") return { outcome: "refused", reason: "closed" };
+      if (!isPawsAnswerKind(question.kind)) return { outcome: "refused", reason: "decision" };
       const outcome = await applyQueuedAnswer(
         input.db,
         { questionId, answer: body, ...person },
-        submit,
+        ready(input.submit()),
         now,
       );
       if (outcome === "answered") return { outcome: "applied" };
       if (outcome === "retry") throw new NotReady("The question is still open.");
-      return {
-        outcome: "refused",
-        reason:
-          outcome === "refused"
-            ? "the person may not answer this question"
-            : "the question is no longer waiting",
-      };
+      return { outcome: "refused", reason: outcome === "refused" ? "answer_denied" : "closed" };
     },
     async stop({ itemId, person }) {
       const outcome = await ready(input.stop())(itemId, person);
       if (outcome === "applied") return { outcome: "applied" };
-      return {
-        outcome: "refused",
-        reason:
-          outcome === "denied"
-            ? "the person may not stop this work"
-            : "the work can't be stopped now",
-      };
+      return { outcome: "refused", reason: outcome === "denied" ? "stop_denied" : "stop_stale" };
     },
   };
 }
