@@ -34,9 +34,11 @@ export function createSourceWebhookRoute(options: SourceWebhookRouteOptions) {
     if (!delivery) return new Response(null, { status: 401 });
     const workspaceId = await options.workspaceFor(delivery.accountId);
     if (workspaceId === null) return new Response(null, { status: 503 });
+    const accepted = await options.plugin(replay(), workspaceId);
+    if (!accepted?.ok) return accepted ?? new Response(null, { status: 503 });
     /* Why: The health check and the disabled-webhook warning read these cursors to check that the source reaches Paws. A delivery that skipped them would read as silence. */
     await options.setCursor(`${options.source}:webhook`, receivedAt);
     if (delivery.session) await options.setCursor(`${options.source}:webhook-session`, receivedAt);
-    return (await options.plugin(replay(), workspaceId)) ?? new Response(null, { status: 503 });
+    return accepted;
   };
 }

@@ -353,7 +353,13 @@ export {
   type VmProviderContract,
   type VmProviderContractFixture,
 } from "./vm-provider-contract";
-export { MOVED_PLUGINS, shippedPluginLabel, SHIPPED_PLUGIN_IDS, usualAgentOf } from "./shipped";
+export {
+  SETUP_PROVIDERS,
+  MOVED_PLUGINS,
+  shippedPluginLabel,
+  SHIPPED_PLUGIN_IDS,
+  usualAgentOf,
+} from "./shipped";
 export type { MovedPlugin } from "./shipped";
 export type * from "./stage-api";
 export type * from "./rulecheck-api";

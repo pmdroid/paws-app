@@ -619,3 +619,14 @@ test("RPM smoke checks retry only Fedora updates metadata drift and still requir
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("guided installation cannot change a runner or silently choose another owner", async () => {
+  await withRelease({}, "/tag/1.0.0", async (origin, directory, aptLog, installed) => {
+    const env = envFor(origin, directory, aptLog, installed);
+    for (const args of [["--setup", "--runner"], ["--setup", "--team-setup"], ["--setup"]]) {
+      const result = await install(args, env);
+      expect(result.code).toBe(1);
+      expect(existsSync(aptLog)).toBe(false);
+    }
+  });
+});

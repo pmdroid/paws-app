@@ -78,11 +78,37 @@ const auth = {
 const write = { 200: ok, 400: errorBody, ...auth };
 const invitations = { ...auth, 404: errorBody, 409: errorBody };
 const path = "/api/workspaces";
+const progress = z.strictObject({
+  status: z.enum(["active", "paused", "complete"]),
+  resumeAt: z.enum([
+    "workflow",
+    "workspace",
+    "webhooks",
+    "host",
+    "tracker",
+    "agents",
+    "connections",
+    "review",
+  ]),
+  preset: z.enum(["local", "host", "tracker"]),
+});
 const membersPath = "/api/workspaces/members";
 const invites = "/api/workspaces/invites";
 const repositories = "/api/workspaces/repositories";
 const decisions = "/api/workspaces/decisions";
 export const workspaceContracts = {
+  onboarding: route({
+    method: "PUT",
+    path: "/api/setup/onboarding",
+    summary: "Save onboarding progress",
+    request: progress.extend({ expectedRevision: z.int().positive(), workspaceId: text, role }),
+    responses: {
+      ...auth,
+      400: errorBody,
+      409: errorBody,
+      200: progress.extend({ revision: z.int() }),
+    },
+  }),
   list: route({
     method: "GET",
     path,

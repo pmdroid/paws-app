@@ -1,3 +1,4 @@
+export { registrationForHost, trackerSetupRegistration, trackerRegistration } from "./registration";
 export const DASHBOARD_PATH = "/dashboard";
 
 function under(pathname: string, base: string): boolean {
