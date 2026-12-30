@@ -141,7 +141,7 @@ export function BacklogRow({
   );
 }
 
-export function linearBacklog(work: Controller) {
+export function listBacklog(work: Controller) {
   const entries = backlogEntries(work);
   if (!entries.size) return "";
   const rows = Array.from(entries.values(), (entry) => {

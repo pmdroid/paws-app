@@ -53,7 +53,7 @@ import {
 } from "./issue-filter";
 import { openDetail, renderBanner, renderPending, type RenderModel } from "./render-model";
 import { Inbox } from "./inbox";
-import { linearBacklog } from "./backlog";
+import { listBacklog } from "./backlog";
 import { focusFilterOnSlash, selectedOverviewRow } from "./shortcuts";
 import type { LaneFilter } from "./merge-queue";
 import { mergeQueueShortcut, mergeRows, toggleMergeRow } from "./merge-queue-rows";
@@ -984,7 +984,7 @@ function paint(): void {
                 ? null
                 : pageRenderer.value?.render({
                     ...model,
-                    backlog: route.view === "issues" && !route.id ? linearBacklog(newWork) : "",
+                    backlog: route.view === "issues" && !route.id ? listBacklog(newWork) : "",
                   })) ?? {
                 top: "",
                 banner: renderBanner(model),

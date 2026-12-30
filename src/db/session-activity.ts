@@ -63,14 +63,12 @@ export const SESSION_ACTIVITY_LIMIT = 500;
 // Invariant: Match the same per-item messages as the issue reader. A shared tracker session must not supply a sibling issue's preview.
 export function* latestSessionMessagesSteps(
   q: Q,
-  items: readonly { id: string; linearIssueId: string | null; sessionKey: string | null }[],
+  items: readonly { id: string; pawsOnly: boolean }[],
 ) {
   const latest = new Map<string, { id: number; at: string; preview: string }>();
   if (!items.length) return latest;
   const t = q.t.sessionActivity;
-  const native = items
-    .filter((row) => row.linearIssueId === null && row.sessionKey === null)
-    .map((row) => row.id);
+  const native = items.filter((row) => row.pawsOnly).map((row) => row.id);
   const rows = yield* q.all(
     q.orm
       .selectDistinctOn([t.itemId], {
