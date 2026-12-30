@@ -154,18 +154,12 @@ export function* listPullRequestItemsSteps(
   pullNumbers: readonly number[],
 ) {
   if (pullNumbers.length === 0) return [];
-  const { itemPullRequest, remoteMergeFact, workItem, workItemRepository } = q.t;
-  const item = {
-    id: workItem.id,
-    linearIssueId: workItem.linearIssueId,
-    sessionKey: workItem.sessionKey,
-  };
+  const { itemPullRequest, remoteMergeFact, workItemRepository } = q.t;
   const numbers = [...pullNumbers];
   return yield* q.all(
     q.orm
-      .select({ ...item, pullNumber: itemPullRequest.pullNumber })
+      .select({ itemId: itemPullRequest.itemId, pullNumber: itemPullRequest.pullNumber })
       .from(itemPullRequest)
-      .innerJoin(workItem, eq(workItem.id, itemPullRequest.itemId))
       .innerJoin(workItemRepository, eq(workItemRepository.itemId, itemPullRequest.itemId))
       .where(
         and(
@@ -176,9 +170,8 @@ export function* listPullRequestItemsSteps(
       )
       .union(
         q.orm
-          .select({ ...item, pullNumber: remoteMergeFact.pullNumber })
+          .select({ itemId: remoteMergeFact.itemId, pullNumber: remoteMergeFact.pullNumber })
           .from(remoteMergeFact)
-          .innerJoin(workItem, eq(workItem.id, remoteMergeFact.itemId))
           .where(
             and(
               sql`lower(${remoteMergeFact.repositoryOwner}) = lower(${owner})`,

@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   activeLocalRepositorySteps,
   getJobSteps,
+  getWorkItemSteps,
   listPullRequestItemsSteps,
   lockWorkspacePluginSwitchesSteps,
   memberRepositoriesSteps,
@@ -80,13 +81,16 @@ export function* outsidePullItemsSteps(
   pullNumbers: readonly number[],
 ): Steps<Map<number, string[]>> {
   const outside = new Map<number, string[]>();
-  for (const item of yield* listPullRequestItemsSteps(q, repository, pullNumbers)) {
+  const opened = yield* listPullRequestItemsSteps(q, repository, pullNumbers);
+  for (const { itemId, pullNumber } of opened) {
+    const item = yield* getWorkItemSteps(q, itemId);
     if (
-      (yield* outsideOriginSteps(q, item.id)) === null &&
+      item &&
+      (yield* outsideOriginSteps(q, itemId)) === null &&
       !(yield* personMergeRequiredSteps(q, item))
     )
       continue;
-    outside.set(item.pullNumber, [...(outside.get(item.pullNumber) ?? []), item.id]);
+    outside.set(pullNumber, [...(outside.get(pullNumber) ?? []), itemId]);
   }
   return outside;
 }
