@@ -16,7 +16,6 @@ export const ALERT_KINDS = [
   { id: "issue_vm_provider_refused", label: "A VM provider is paused" },
   { id: "issue_vm_setup_failing", label: "Issue VM setup is failing or stalled" },
   { id: "merge_stalled", label: "Merge queue is stalled" },
-  { id: "orphaned_blocker", label: "A blocker has no active Paws item" },
   { id: "overlap_hold_stuck", label: "File overlap blocker has stalled" },
   { id: "paws_overloaded", label: "Paws is overloaded" },
   { id: "question_burst", label: "Several open questions have the same reason" },

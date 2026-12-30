@@ -77,7 +77,6 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
       freeSlots: 2,
       capacity: 0,
     },
-    [{ blocker: "A", blocked: "B", state: "cancelled", endedAt: since, heldSince: since }],
     {
       accounts: [{ agent: "codex", accountId: "ac", label: "Team", resetsAt: now + minute, since }],
       paused: [],
