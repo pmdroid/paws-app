@@ -1,3 +1,4 @@
+import { GuideLauncher, hasGuide } from "./onboarding";
 import { createElement, type ReactElement } from "react";
 import { typing } from "./shortcuts";
 import { journalCaught } from "../journal";
@@ -36,7 +37,7 @@ import { toggleTranscriptFilter } from "./transcript-filter";
 import { viewToggle } from "./issue-layout";
 import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
-import { createIssueCosts } from "./costs";
+import { createIssueCosts } from "./issue-costs";
 import { createLocalChange } from "./local-change";
 import { createWorkFiles } from "./work-files";
 import { createIssueRelations } from "./issue-relations-submit";
@@ -123,6 +124,7 @@ const localChange = createLocalChange();
 const workFiles = createWorkFiles();
 const issueRelations = createIssueRelations(reload);
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
+const projectsPage = lazyPage(async () => (await import("./projects-page")).ProjectsPage);
 const repositoriesPage = lazyPage(
   async () => (await import("./repositories-page")).RepositoriesPage,
 );
@@ -801,12 +803,17 @@ function paint(): void {
               ? costsPage
               : route.view === "repositories"
                 ? repositoriesPage
-                : null;
+                : route.view === "projects"
+                  ? projectsPage
+                  : null;
   lazy?.load();
   const browserList = route.view === "issues" && route.id === null && standaloneWorkspace();
   if (browserList) issueBrowser.load();
   const ownPage =
-    route.view === "overview" || route.view === "costs" || route.view === "repositories";
+    route.view === "overview" ||
+    route.view === "costs" ||
+    route.view === "repositories" ||
+    route.view === "projects";
   if (!ownPage) pageRenderer.load();
   const evidence = evidencePage.value;
   const settings = settingsPage.value;
@@ -829,7 +836,7 @@ function paint(): void {
     missingEvidence: page.missingEvidence,
     error: chunkFailed ? "Could not load this page. Reload to try again" : error,
     engineUrl: currentEngine(),
-    closeout,
+    closeout: { ...closeout, linkedChecks: location.hash === "#issue-closeout" },
     issueViewMode: issueMode(),
     issueFullTranscript: fullTranscript(),
     issueRailDefault: railDefault(),
@@ -837,6 +844,7 @@ function paint(): void {
   };
   const CostsPage = costsPage.value;
   const RepositoriesPage = repositoriesPage.value;
+  const ProjectsPage = projectsPage.value;
   const view =
     route.view === "overview"
       ? {
@@ -844,21 +852,28 @@ function paint(): void {
           banner: renderBanner(model),
           title: "Paws status · Overview",
           content: model.overview
-            ? viewOverview(model.overview, model.setup, themedMarkup, model.overviewSelection, {
-                runners: overviewRunners,
-                control: drawsLocally()
-                  ? async (action, workItemId, version) => {
-                      const queued = await sendExecutionControl(workItemId, action, {
-                        workItemId,
-                        version,
-                      });
-                      await reload();
-                      return queued;
-                    }
-                  : undefined,
-                focusSearch: focusFilterOnSlash,
-                newWork,
-              })
+            ? viewOverview(
+                model.overview,
+                hasGuide() ? null : model.setup,
+                themedMarkup,
+                model.overviewSelection,
+                {
+                  runners: overviewRunners,
+                  control: drawsLocally()
+                    ? async (action, workItemId, version) => {
+                        const queued = await sendExecutionControl(workItemId, action, {
+                          workItemId,
+                          version,
+                        });
+                        await reload();
+                        return queued;
+                      }
+                    : undefined,
+                  focusSearch: focusFilterOnSlash,
+                  newWork,
+                },
+                createElement(GuideLauncher),
+              )
             : renderPending(model),
         }
       : route.view === "issues" &&
@@ -912,41 +927,38 @@ function paint(): void {
                 admin: settingsAreEditable(),
               }),
             }
-          : route.view === "repositories" && RepositoriesPage
+          : route.view === "projects" && ProjectsPage
             ? {
                 top: "",
                 banner: "",
-                title: `Paws status · ${route.id ?? "Repositories"}`,
-                content: createElement(RepositoriesPage, {
+                title: "Paws status · Projects",
+                content: createElement(ProjectsPage, {
                   key: workspaceReader(),
-                  repository: route.id,
+                  admin: settingsAreEditable(),
                 }),
               }
-            : ((ownPage || browserList ? null : pageRenderer.value?.render(model)) ?? {
-                top: "",
-                banner: renderBanner(model),
-                title: "Paws status",
-                content: renderPending({ ...model, phase: chunkFailed ? "error" : "loading" }),
-              });
+            : route.view === "repositories" && RepositoriesPage
+              ? {
+                  top: "",
+                  banner: "",
+                  title: `Paws status · ${route.id ?? "Repositories"}`,
+                  content: createElement(RepositoriesPage, {
+                    key: workspaceReader(),
+                    repository: route.id,
+                  }),
+                }
+              : ((ownPage || browserList ? null : pageRenderer.value?.render(model)) ?? {
+                  top: "",
+                  banner: renderBanner(model),
+                  title: "Paws status",
+                  content: renderPending({ ...model, phase: chunkFailed ? "error" : "loading" }),
+                });
   const data = pageData();
   const shown =
     route.view === "evidence" && page.evidence?.evidence.id === route.id
       ? page.evidence.evidence
       : null;
 
-  if (route.view === "settings") {
-    const toggle = document.getElementById("issue-details-preference");
-    if (toggle) {
-      const key = "section\nissue-rail";
-      const open = () => closeout.open[key] ?? railDefault();
-      const sync = () => toggle.setAttribute("aria-checked", String(open()));
-      sync();
-      toggle.onclick = () => {
-        closeout.open[key] = !open();
-        sync();
-      };
-    }
-  }
   if (route.view === "overview" && page.overview !== null)
     shell.setCounts({ mergeQueue: page.overview.mergeQueueCount });
   else if (route.view === "mergeQueue" && page.mergeQueue !== null)
@@ -961,7 +973,12 @@ function paint(): void {
             issueId: null,
             entityId: model.route.id,
             ...(openDetail(model) && model.issueViewMode
-              ? { view: viewToggle(model.issueViewMode, model.issueFullTranscript) }
+              ? {
+                  view: viewToggle(model.issueViewMode, model.issueFullTranscript),
+                  ...(model.issue && pageRenderer.value
+                    ? { status: pageRenderer.value.issueHeader(model.issue) }
+                    : {}),
+                }
               : {}),
           }
         : null,
@@ -1464,7 +1481,7 @@ function onClick(event: MouseEvent): void {
   if (action === "section-toggle") {
     // Why: A disclosure's summary toggles through the saved state, not natively, so a refresh keeps it.
     if (holder instanceof HTMLElement && holder.tagName === "SUMMARY") event.preventDefault();
-    if (itemId.startsWith("time-cost:")) holder?.closest("dialog")?.close();
+
     closeout.open[`section\n${itemId}`] = holder?.getAttribute("data-open") !== "true";
     paint();
   }

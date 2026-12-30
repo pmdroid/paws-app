@@ -229,7 +229,7 @@ const READY: Record<Scenario, { simple: string; detailed: string }> = {
   },
   closeout: { simple: ".issue-layout .issue-title", detailed: "#issue-agent-checks" },
   ready: { simple: "#issue-outcome", detailed: "#issue-outcome" },
-  queue: { simple: "#issue-outcome", detailed: "#issue-outcome" },
+  queue: { simple: ".work-progress, #issue-outcome", detailed: ".work-progress, #issue-outcome" },
   conflict: { simple: "#issue-outcome", detailed: "#issue-outcome" },
   merged: { simple: "#issue-outcome", detailed: "#issue-outcome" },
   paused: { simple: ".issue-layout", detailed: "#issue-agent-checks" },
@@ -272,6 +272,10 @@ export default SCENARIOS.flatMap((scenario): Screen[] => [
       const target = page.locator(READY[scenario].detailed).first();
       const setup = page.locator("details.issue-setup:not([open]) > summary");
       if (await setup.isVisible()) await setup.click();
+      if (scenario === "verify") {
+        const checks = page.locator('#issue-closeout-toggle[aria-expanded="false"]');
+        if (await checks.isVisible()) await checks.click();
+      }
       await target.waitFor();
       if (scenario === "verify") await target.scrollIntoViewIfNeeded();
     },

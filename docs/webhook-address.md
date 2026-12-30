@@ -12,6 +12,17 @@ Your dashboard doesn't have to be public for this. Set `PAWS_WEBHOOK_PORT`, a po
 
 A Paws without sign-in never takes webhooks on its dashboard's port, because whoever reaches that port is its owner. Point `PAWS_WEBHOOK_URL` at `PAWS_WEBHOOK_PORT` there, as [Let webhooks in](standalone.md#let-webhooks-in) shows.
 
+## Configure delivery in Set up Paws
+
+On a single host, open **Webhooks** in the GitHub or Linear setup flow. The dashboard and runner keep their private addresses. Deployment settings take precedence and appear read-only.
+
+1. Choose **Tailscale Funnel** and **Check Funnel**, or select **Existing HTTPS** and enter the public origin. Checking Funnel reads this host's network status without changing routes.
+2. Choose the receivers you need, confirm the destination and save. Restart Paws. If the listener fails to start, use the same private dashboard to fix the settings.
+3. For Funnel, check again once the listener is ready. The host operator must confirm the policy and run the displayed command. For an existing HTTPS tunnel, forward it to `http://127.0.0.1:8790`. Leave unrelated routes alone.
+4. Copy the receiver URLs into the integrations. Use **Check deliveries** after a provider sends a signed event. Paws verifies each receiver separately. You can finish setup while you wait. Enable GitHub Issues later on each project.
+
+To remove access, select **Paws dashboard only** for GitHub, then **Off**, or **Polling** for Linear. Confirm **Disable delivery**. The listener immediately refuses requests. Remove its public mapping on the host before restarting Paws. Setup never creates or deletes a tunnel for you.
+
 ## The paths
 
 Every delivery is a signed `POST`, and Paws refuses one without a valid signature.

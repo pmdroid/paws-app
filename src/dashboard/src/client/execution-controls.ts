@@ -66,7 +66,7 @@ export function createExecutionControls(reload: () => Promise<void>) {
       )
       .join(
         "",
-      )}${actions.includes("stop") ? `<details${confirming ? ' open=""' : ""}><summary class="btn sm">${detailed ? issueIcon(Square) + "Stop agent" : actions.includes("resume_now") ? "Stop" : "Stop this item"}</summary><p>Stop this item and keep its branch?</p><button class="btn sm" type="button" data-control="stop"${pending ? ' disabled=""' : ""}>${pending === "stop" ? "Stopping…" : "Confirm stop"}</button></details>` : ""}</div>${notice ? `<p class="muted">${esc(notice)}</p>` : ""}<p class="muted" role="status">${esc(message)}</p>`;
+      )}${actions.includes("stop") ? `<details${confirming ? ' open=""' : ""}><summary class="btn sm">${detailed ? issueIcon(Square) + (root.dataset["starting"] === "true" ? "Cancel run" : "Stop agent") : actions.includes("resume_now") ? "Stop" : "Stop this item"}</summary><p>${root.dataset["starting"] === "true" ? "Cancel this run before the agent starts?" : "Stop this item and keep its branch?"}</p><button class="btn sm" type="button" data-control="stop"${pending ? ' disabled=""' : ""}>${pending === "stop" ? "Stopping…" : "Confirm stop"}</button></details>` : ""}</div>${notice ? `<p class="muted">${esc(notice)}</p>` : ""}<p class="muted" role="status">${esc(message)}</p>`;
     if (painted === html) return;
     painted = html;
     renderMarkup(root, html);

@@ -21,9 +21,9 @@ function ownAccess(purpose: TokenPurpose): TokenAccess | undefined {
   return undefined;
 }
 
-export function createAppTokenProvider(
-  options: AppTokenProviderOptions,
-): GitHubTokenProvider & { signIn(purpose: TokenPurpose): Promise<TokenSignIn> } {
+export function createAppTokenProvider(options: AppTokenProviderOptions): GitHubTokenProvider & {
+  signIn(purpose: TokenPurpose, signal?: AbortSignal): Promise<TokenSignIn>;
+} {
   const app = createGitHubApp({
     client: options.client,
     appId: options.appId,
@@ -31,18 +31,19 @@ export function createAppTokenProvider(
     ...(options.now ? { now: options.now } : {}),
   });
   const repository = `${options.owner}/${options.repo}`;
-  const signIn = (purpose: TokenPurpose) => {
+  const signIn = (purpose: TokenPurpose, signal?: AbortSignal) => {
     const access = ownAccess(purpose) ?? options.access;
     return app.mintInstallationToken({
       installationId: options.installationId,
       repository,
+      signal,
       ...(access ? { access } : {}),
     });
   };
   return {
     mode: "app",
     signIn,
-    tokenFor: async (purpose) => (await signIn(purpose)).token,
+    tokenFor: async (purpose, signal) => (await signIn(purpose, signal)).token,
   };
 }
 
@@ -56,10 +57,11 @@ export async function acquireOperationToken(
     owner: string;
     repo: string;
     now?: Date | undefined;
+    signal?: AbortSignal;
   },
   purpose: TokenPurpose,
 ): Promise<string> {
-  if (input.tokenProvider) return input.tokenProvider.tokenFor(purpose);
+  if (input.tokenProvider) return input.tokenProvider.tokenFor(purpose, input.signal);
   if (
     input.client === undefined ||
     input.appId === undefined ||
@@ -76,6 +78,7 @@ export async function acquireOperationToken(
     owner: input.owner,
     repo: input.repo,
     access: ownAccess(purpose),
+    signal: input.signal,
     ...(input.now ? { now: input.now } : {}),
   });
   return minted.token;

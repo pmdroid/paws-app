@@ -1,3 +1,4 @@
+.ds-sidebar[data-collapsed] .ds-nav .ds-nav-count[data-attention],
 .ds-sidebar[data-collapsed] .ds-nav [data-secondary] {
   display: none;
 }
@@ -182,6 +183,60 @@
     display: none;
   }
   .ds-topbar:has(.mobile-nav-trigger) .workspace-actions {
+    gap: 4px;
+  }
+}
+
+.view-status .mute {
+  color: var(--g7);
+}
+.view-status .bad {
+  color: var(--bad-text);
+}
+.view-status .ok {
+  color: var(--ok-text);
+}
+@media (max-width: 860px) {
+  .ds-topbar #issue-view-toggle span {
+    display: none;
+  }
+  [data-work-view] .ds-topbar #issue-view-toggle svg {
+    display: block;
+  }
+  .ds-topbar #issue-view-toggle {
+    min-width: 28px;
+  }
+  [data-work-view] .ds-topbar:has(#issue-view-toggle) .ds-crumbs :is(.ds-crumb, .ds-crumb-sep) {
+    display: block;
+  }
+}
+
+.issue-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  min-width: 0;
+}
+.issue-key svg {
+  display: none;
+}
+.issue-key:is(:hover, :focus-visible):not([data-copied]) svg {
+  display: block;
+}
+.issue-key code {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+@media (max-width: 460px) {
+  [data-work-view] .ds-topbar:has(#issue-view-toggle) {
+    padding-inline: 9px;
+  }
+  [data-work-view] .ds-topbar:has(#issue-view-toggle) .ds-crumbs {
+    gap: 4px;
+  }
+  .ds-topbar:has(#issue-view-toggle) > div:first-child {
     gap: 4px;
   }
 }

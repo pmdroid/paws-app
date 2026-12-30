@@ -22,6 +22,11 @@ export type ServerCodeHost = {
   inbox?: {
     /* Invariant: Called for a verified event only. The same delivery twice has the effect of one. */
     accept: (request: IssueWebhookRequest) => Promise<unknown>;
+    confirmed?: (
+      connection: string | null,
+      deliveryId: string,
+      receivedAt: number,
+    ) => Promise<void>;
     issues?: (event: IssueWebhookRequest, original: Request) => Promise<Response | null>;
     checks?: (id: string, event: CodeHostEvent) => Promise<void>;
     repositoriesChanged?: (connection: string | null) => Promise<unknown>;
@@ -85,5 +90,10 @@ export async function handleCodeHostWebhook(
     journalCaught(error, "code-host-webhook.accept", null);
     return answer("inbox_unavailable", 503);
   }
+  // Security: Only a successful signature and durable intake can attest to this receiver.
+  if (inbox.confirmed)
+    await inbox
+      .confirmed(result.connection, result.deliveryId, shared.receivedAtMs)
+      .catch((error: unknown) => journalCaught(error, "code-host-webhook.confirmed", null));
   return Response.json({ ok: true });
 }

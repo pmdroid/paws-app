@@ -1,3 +1,4 @@
+import { startOnboardingSteps } from "./onboarding";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, notExists, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { anyWorkspaceSteps } from "./github-activation-reads";
@@ -334,6 +335,11 @@ export function* consumeWorkspaceBootstrapSteps(q: Q, input: WorkspaceBootstrapC
       active: 1,
       checkedAt: input.now,
     }),
+  );
+  yield* startOnboardingSteps(
+    q,
+    { workspaceId: input.id, userId: input.userId, role: "admin" },
+    input.now,
   );
   yield* auditWorkspaceAccessSteps(q, {
     workspaceId: input.id,

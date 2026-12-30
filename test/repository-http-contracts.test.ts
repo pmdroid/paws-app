@@ -53,6 +53,17 @@ export type Replies = [
 ];
 const repository = "acme/repo";
 const examples = {
+  policy: {
+    ok: true,
+    branch: "main",
+    head: "a".repeat(40),
+    config: "missing",
+    checks: "invalid",
+    agents: [],
+    roles: [],
+    checkIds: [],
+    patch: "diff",
+  },
   list: { repositories: [repository] },
   checks: {
     repository,

@@ -14,6 +14,15 @@ export interface LinearAccessReads {
   installation(options?: TrackerRequestOptions): Promise<LinearInstallation>;
   session(sessionId: string, options?: TrackerRequestOptions): Promise<LinearSessionInstallation>;
   team(teamId: string, options?: TrackerRequestOptions): Promise<boolean>;
+  projects?(
+    input: {
+      cursor: string | null;
+      team: string | null;
+      organizationId: string;
+      appUserId: string;
+    },
+    options?: TrackerRequestOptions,
+  ): Promise<{ items: { id: string; name: string }[]; next: string | null }>;
   teams?(options?: TrackerRequestOptions): Promise<{ id: string; name: string; key: string }[]>;
 }
 
@@ -131,6 +140,44 @@ export function createLinearAccessReads(
         after = cursor;
       }
       throw new Error("Linear team pagination exceeded its limit.");
+    },
+    async projects(input, options) {
+      const teams = await this.teams!(options);
+      const ids = teams
+        .filter(({ id, key }) => input.team === null || id === input.team || key === input.team)
+        .map(({ id }) => id);
+      if (!ids.length) return { items: [], next: null };
+      const data = await client.query(
+        `query PawsRoutingProjects($ids: [ID!]!, $after: String) {
+          viewer { id app organization { id } }
+          projects(filter: { accessibleTeams: { some: { id: { in: $ids } } } }, first: 50, after: $after) {
+            nodes { id name teams(first: 50) { nodes { id } } }
+            pageInfo { hasNextPage endCursor }
+          }
+        }`,
+        { ids, after: input.cursor },
+        options,
+      );
+      const current = await installation(data);
+      if (current.organizationId !== input.organizationId || current.appUserId !== input.appUserId)
+        throw new Error("The tracker installation changed.");
+      const projects = child(data, "projects");
+      const page = child(projects, "pageInfo");
+      if (!Array.isArray(projects?.["nodes"]) || typeof page?.["hasNextPage"] !== "boolean")
+        throw new Error("Project discovery was incomplete.");
+      const next = page["hasNextPage"] ? required(page, "endCursor") : null;
+      if (next && next === input.cursor) throw new Error("Project pagination did not advance.");
+      const items = projects["nodes"].flatMap((row) => {
+        const members = child(row, "teams")?.["nodes"];
+        if (
+          !isRecord(row) ||
+          !Array.isArray(members) ||
+          !members.some((team) => isRecord(team) && ids.includes(required(team, "id")))
+        )
+          return [];
+        return [{ id: required(row, "id"), name: required(row, "name") }];
+      });
+      return { items, next };
     },
     async team(teamId, options) {
       const data = await client.query(TEAM, { id: teamId }, options);

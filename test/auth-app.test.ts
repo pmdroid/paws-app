@@ -8,7 +8,17 @@ import {
   scriptedApp,
 } from "./github-host";
 import { isTransient } from "../src/core";
-import { INSTALLATION_PERMISSIONS } from "../packages/plugin-github/src/github";
+import {
+  acquireOperationToken,
+  createAppTokenProvider,
+  createFetchGitHubClient,
+  INSTALLATION_PERMISSIONS,
+} from "../packages/plugin-github/src/github";
+import {
+  createGitHubRepositorySetup,
+  createGitHubSetupCalls,
+} from "../packages/plugin-github/src/host";
+import { deadlineClock } from "./deadline-clock";
 
 const key = generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -156,3 +166,60 @@ function fixture(failure?: "client" | "installation" | "permissions" | "key") {
   };
   return { options, calls };
 }
+
+test.each(["app setup", "repository setup", "installation", "operation", "provider"])(
+  "%s requests keep the GitHub deadline and earlier cancellation",
+  async (path) => {
+    const timer = deadlineClock(60_000);
+    const app = await scriptedApp(key, "22")();
+    for (const finish of ["healthy", "deadline", "cancel"]) {
+      const owner = new AbortController();
+      const started = Promise.withResolvers<AbortSignal>();
+      const release = Promise.withResolvers<void>();
+      const { options } = fixture();
+      const fetch = async (url: string, init?: RequestInit) => {
+        if (path !== "installation" || url.endsWith("/access_tokens")) {
+          const signal = init!.signal!;
+          started.resolve(signal);
+          signal.addEventListener("abort", () => release.reject(signal.reason), { once: true });
+          await release.promise;
+        }
+        return options.fetch(url, init);
+      };
+      const run = () => {
+        const signal = owner.signal;
+        if (path === "app setup")
+          return createGitHubSetupCalls(fetch as typeof globalThis.fetch).registration(app, signal);
+        if (path === "repository setup")
+          return createGitHubRepositorySetup(fetch as typeof globalThis.fetch).discover(
+            app,
+            [],
+            signal,
+          );
+        if (path === "installation")
+          return createGitHubInstallationCheck({ resolve: async () => app, fetch })(
+            "acme/widgets",
+            "write",
+            signal,
+          );
+        const client = createFetchGitHubClient((url, init) => fetch(String(url), init));
+        const input = { ...app, client, owner: "acme", repo: "widgets", signal };
+        const tokenProvider = path === "provider" ? createAppTokenProvider(input) : undefined;
+        return acquireOperationToken({ ...input, tokenProvider }, "pr");
+      };
+      const pending = run();
+      const received = await started.promise;
+      timer.advance(59_999);
+      expect(received.aborted).toBe(false);
+      if (finish === "healthy") {
+        release.resolve();
+        expect(await pending).toBeTruthy();
+      } else {
+        if (finish === "cancel") owner.abort(new Error("stopped early"));
+        else timer.advance(1);
+        expect(received.aborted).toBe(true);
+        await expect(pending).rejects.toThrow(finish === "cancel" ? "stopped early" : "Timed out");
+      }
+    }
+  },
+);
