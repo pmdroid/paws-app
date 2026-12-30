@@ -46,6 +46,8 @@ try {
     await expect(note).toBeHidden();
     await note.locator("..").getByRole("button").hover();
     await expect(note).toBeVisible();
+    await page.locator(".settings-scroll").first().dispatchEvent("scroll");
+    await expect(note).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(note).toBeHidden();
     for (const label of ["Save", "Replace"]) {

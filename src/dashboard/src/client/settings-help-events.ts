@@ -1,10 +1,12 @@
 export function installSettingsHelp() {
+  let position: DOMRect | null = null;
   let pinned: HTMLElement | null = null;
   const triggerFor = (event: Event) =>
     event.target instanceof Element ? event.target.closest<HTMLElement>(".ds-help-trigger") : null;
   const close = () => {
     document.querySelector<HTMLElement>(".ds-help-tip:popover-open")?.hidePopover();
     pinned = null;
+    position = null;
   };
   const show = (trigger: HTMLElement) => {
     const popup = trigger.parentElement?.querySelector<HTMLElement>(".ds-help-tip");
@@ -12,6 +14,7 @@ export function installSettingsHelp() {
     pinned = null;
     popup.showPopover();
     const anchor = trigger.getBoundingClientRect();
+    position = anchor;
     const { width, height } = popup.getBoundingClientRect();
     const above = anchor.top >= height + 8;
     popup.style.left = Math.max(8, Math.min(anchor.right - width, innerWidth - width - 8)) + "px";
@@ -60,7 +63,13 @@ export function installSettingsHelp() {
   document.addEventListener(
     "scroll",
     (event) => {
-      if (!(event.target instanceof Element && event.target.closest(".ds-help-tip"))) close();
+      if (!position || (event.target instanceof Element && event.target.closest(".ds-help-tip")))
+        return;
+      // Why: Scroll into view can deliver its event after focus or hover has opened the tip.
+      const anchor = document
+        .querySelector(".ds-help:has(.ds-help-tip:popover-open) .ds-help-trigger")
+        ?.getBoundingClientRect();
+      if (!anchor || anchor.top !== position.top || anchor.right !== position.right) close();
     },
     true,
   );
