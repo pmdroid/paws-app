@@ -4,13 +4,10 @@ import {
   amendQuestionRowSteps,
   cancelQueuedQuestionsSteps,
   closeLinkAskSteps,
-  dropQuestionElicitationsSteps,
-  enqueueOutboxOnceSteps,
   getLinkAskSteps,
   getWorkItemSteps,
   journal,
   latestCloseoutIdentitySteps,
-  linearSessionForQuestionSteps,
   listCloseoutRecoveriesSteps,
   markQuestionAnsweredSteps,
   promoteQuestionRowSteps,
@@ -22,8 +19,6 @@ import {
 } from "../db";
 import { isPawsAnswerKind } from "./answer-route";
 import type { QuestionOption } from "./channel";
-import { elicitationBody } from "./note";
-import type { VisualReviewShown } from "./visual-review";
 import {
   findOpenQuestionSteps,
   getQuestionSteps,
@@ -182,7 +177,6 @@ export function* answerQuestionSteps(
     answerEventKey: input.eventKey ?? null,
   });
   if (!updated) return null;
-  yield* dropQuestionElicitationsSteps(q, id, "Question already answered.");
   const answered = yield* getQuestionSteps(q, id);
   if (answered !== null && isActionableWait(answered))
     yield* enqueueWorkspaceWebhookSteps(q, {
@@ -207,7 +201,6 @@ export function* cancelQuestionSteps(q: Q, id: string, now = Date.now()): Steps<
   const question = yield* getQuestionSteps(q, id);
   if (question?.status !== "open" && question?.status !== "queued") return;
   yield* setQuestionCancelledSteps(q, id, now);
-  yield* dropQuestionElicitationsSteps(q, id, "Question cancelled.");
   if (question.kind === "link") yield* closeLinkAskSteps(q, id, { reason: "cancelled", now });
   yield* promoteNextSteps(q, question.sessionId, now);
 }
@@ -257,7 +250,6 @@ export function* cancelItemQuestionsSteps(
   }
   for (const question of questions) {
     yield* setQuestionCancelledSteps(q, question.id, now);
-    yield* dropQuestionElicitationsSteps(q, question.id, "Question cancelled.");
     if (question.kind === "link")
       yield* closeLinkAskSteps(q, question.id, { reason: "cancelled", now });
   }
@@ -276,7 +268,6 @@ function* promoteNextSteps(q: Q, sessionId: string, now: number): Steps<void> {
       return;
     }
     yield* setQuestionCancelledSteps(q, next.id, now);
-    yield* dropQuestionElicitationsSteps(q, next.id, "Question cancelled.");
     if (next.kind === "link") yield* closeLinkAskSteps(q, next.id, { reason: "cancelled", now });
     journal(`question ${next.id} dropped from the queue: ${stale}`);
     next = yield* nextQueuedQuestionSteps(q, sessionId);
@@ -339,28 +330,4 @@ function* deliverSteps(q: Q, question: StoredQuestion, now: number): Steps<void>
       now,
     });
   }
-  const linearSessionId = yield* linearSessionForQuestionSteps(q, question);
-  if (linearSessionId === null) return;
-  yield* enqueueOutboxOnceSteps(q, {
-    target: "linear",
-    op: "elicitation",
-    orderingKey: linearSessionId,
-    delivery: "ordered",
-    idempotencyKey: `question:${question.id}`,
-    payload: {
-      id: question.id,
-      sessionId: linearSessionId,
-      questionId: question.id,
-      options: question.options,
-      ...(question.kind === "visual-review"
-        ? { body: question.body, ...(JSON.parse(question.context ?? "{}") as VisualReviewShown) }
-        : question.kind === "link"
-          ? // Why: The Markdown body carries the link; the context only feeds the session link.
-            { body: question.body }
-          : {
-              body: elicitationBody(question.body, question.context ?? undefined, question.options),
-            }),
-    },
-    now,
-  });
 }

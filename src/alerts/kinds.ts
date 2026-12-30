@@ -21,6 +21,7 @@ export const ALERT_KINDS = [
   { id: "paws_overloaded", label: "Paws is overloaded" },
   { id: "question_burst", label: "Several open questions have the same reason" },
   { id: "question_infra", label: "An open question reports an infrastructure fault" },
+  { id: "question_not_delivered", label: "A question could not reach the issue tracker" },
   { id: "repeated_failure", label: "An item repeatedly failed with the same error" },
   { id: "resume_waiting", label: "Work waited over five minutes for a runner slot" },
   { id: "reviewer_failure", label: "Reviews are repeatedly failing" },
