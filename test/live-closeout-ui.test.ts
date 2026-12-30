@@ -14,6 +14,8 @@ import {
   enterMergeQueue,
   ensureCloseoutProgress,
   finishCloseoutProgress,
+  getCloseoutProgress,
+  recoverOnStartup,
   insertQueuedItem,
   markRun,
   saveCheckpoint,
@@ -227,6 +229,77 @@ function paint(snapshot: Status, id: string, checkId: string): string {
 }
 
 describe("live closeout ui", () => {
+  test("reopening a crashed review stops the interrupted step and shows the retry", async () => {
+    const file = join(tempDir(), "pglite");
+    await copyMigratedPglite(file);
+    const { db: first, close } = await persisted(file);
+    const now = 1_700_000_000_000;
+    const id = "ENG-42";
+    const current = identity(id, sha("a"), policy("a"));
+    await insertQueuedItem(first, { id, now });
+    await seedVerifying(first, id, current.head, now);
+    const review = step("review", "running", { kind: "review" });
+    await upsertCloseoutStep(first, id, current, review, now + 1);
+    await close();
+    const reopened = await persisted(file);
+    open.push(reopened.close);
+    const db = reopened.db;
+    await recoverOnStartup(db, now + 2);
+    expect((await getCloseoutProgress(db, id, current.head))?.steps[0]).toMatchObject({
+      state: "blocked",
+      detail: expect.stringMatching(/^Stopped: .+/),
+      finishedAt: now + 2,
+    });
+    await ensureCloseoutProgress(db, id, current, now + 3, true);
+    await upsertCloseoutStep(db, id, current, { ...review, attempt: 2 }, now + 4);
+    expect(verdictOf(await snapshotOf(db, now + 5), id).checks[0]).toMatchObject({
+      id: "review",
+      state: "running",
+    });
+  });
+
+  test("starting a new Closeout stops earlier steps and leaves parallel reviews alone until restart", async () => {
+    const db = await database();
+    const id = "ENG-43";
+    const previous = identity(id, sha("a"), policy("a"));
+    const current = identity(id, sha("b"), policy("b"));
+    await insertQueuedItem(db, { id, now: 1 });
+    await seedVerifying(db, id, current.head, 2);
+    await upsertCloseoutStep(db, id, previous, step("old", "running"), 3);
+    await ensureCloseoutProgress(db, id, current, 4, true);
+    expect((await getCloseoutProgress(db, id, previous.head))?.steps[0]).toMatchObject({
+      state: "blocked",
+      finishedAt: 4,
+    });
+    await upsertCloseoutStep(db, id, current, step("one", "running", { kind: "review" }), 5);
+    await ensureCloseoutProgress(db, id, current, 6, true);
+    await upsertCloseoutStep(db, id, current, step("two", "running", { kind: "review" }), 7);
+    const read = async () => (await getCloseoutProgress(db, id, current.head))?.steps;
+    expect((await read())?.map((s) => s.state)).toEqual(["running", "running"]);
+    await applyWorkItemEvent(db, id, "restart", { now: 8 });
+    expect((await read())?.map((s) => [s.state, s.finishedAt])).toEqual([
+      ["blocked", 8],
+      ["blocked", 8],
+    ]);
+  });
+
+  test("a superseded review with a running step cannot hide a completed Closeout", async () => {
+    const db = await database();
+    const id = "ENG-44";
+    const now = 1_700_000_000_000;
+    const previous = identity(id, sha("a"), policy("a"));
+    const current = identity(id, sha("b"), policy("b"));
+    await insertQueuedItem(db, { id, now });
+    await seedVerifying(db, id, current.head, now);
+    await upsertCloseoutStep(db, id, current, step("latest", "passed"), now + 4);
+    await finishCloseoutProgress(db, id, current, "accepted", now + 5);
+    await upsertCloseoutStep(db, id, previous, step("old", "running", { kind: "review" }), now + 1);
+    await finishCloseoutProgress(db, id, previous, "superseded", now + 2);
+    const result = verdictOf(await snapshotOf(db, now + 6), id);
+    expect(result).toMatchObject({ headSha: current.head, decision: "accepted" });
+    expect(result.attempts?.[0]?.decision).toBe("blocked");
+  });
+
   test("a paused task retains its status when its prior session is lost", async () => {
     const db = await database();
     const id = "ENG-302";
