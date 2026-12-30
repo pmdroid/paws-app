@@ -11,6 +11,7 @@ export type OptionText = {
 
 export type AgentSignInView = OptionText & {
   id: string;
+  provider?: string;
   kind: "device" | "browser" | "token";
   notice?: { text: string; url: string };
 };

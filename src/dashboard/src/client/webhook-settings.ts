@@ -219,6 +219,7 @@ export function createWebhookSettings() {
 
   const paint = () => {
     if (!root) return;
+    const enabled = view?.subscriptions.filter((sub) => sub.enabled).length ?? 0;
     const deliveries = view?.subscriptions.flatMap((sub) => sub.deliveries ?? []) ?? [];
     workspaceContext(
       root,
@@ -229,7 +230,7 @@ export function createWebhookSettings() {
               contextFacts([
                 ["Delivered", deliveries.filter((d) => d.status === "delivered").length],
                 ["Failed", deliveries.filter((d) => d.status === "failed").length],
-                ["Active subscriptions", view.subscriptions.filter((sub) => sub.enabled).length],
+                ["Active subscriptions", enabled],
               ]),
           )
         : "",
@@ -254,7 +255,7 @@ export function createWebhookSettings() {
         : "";
     renderMarkup(
       root,
-      `<div>${setup}${settingsSection("Subscriptions")}${subscriptionsMarkup()}</div>`,
+      `<div ${view ? `data-workspace-status="${enabled ? "Delivery enabled" : "Delivery off"}" data-workspace-tone="${enabled ? "ok" : "mute"}" data-workspace-detail="${enabled} active ${enabled === 1 ? "subscription" : "subscriptions"}"` : ""}>${setup}${settingsSection("Subscriptions")}${subscriptionsMarkup()}</div>`,
     );
     // Invariant: The token is set on the field and never written into the markup.
     const field = root.querySelector<HTMLInputElement>("#webhook-setup-token");

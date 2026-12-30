@@ -5,7 +5,7 @@ type Destination = Exclude<WorkspacePage, "overview">;
 export const workspaceGroups: readonly (readonly [string, readonly Destination[]])[] = [
   ["Services and access", ["onboarding", "webhooks", "members", "required-accounts", "audit"]],
   ["Work", ["limits", "item-limits", "merging", "brief", "helpers"]],
-  ["System", ["virtual-machines", "plugins", "storage", "health", "alerts", "experimental"]],
+  ["System", ["virtual-machines", "plugins", "storage", "alerts", "health", "experimental"]],
 ];
 export function workspaceSection(page: WorkspacePage): WorkspacePage {
   if (page === "merging" || page === "item-limits") return "limits";

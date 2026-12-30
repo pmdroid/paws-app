@@ -108,3 +108,13 @@ test("letting members pay again asks nothing first", async () => {
   expect(sent).toEqual([{ payer: "member", from: "workspace" }]);
   expect(asked).toBe(0);
 });
+
+test("admins can open installed agent and provider plugins from workspace payment settings", async () => {
+  mountWorkPayer(root, "http://127.0.0.1:8787");
+  await waitFor(() => button("workspace") !== null);
+  const links = root.querySelectorAll('a[href^="/workspace/plugins/agent-provider/"]');
+  expect(links).toHaveLength(bundledAgents.length);
+  expect(
+    root.querySelector('a[href="/workspace/plugins/inference-provider/anthropic"]'),
+  ).not.toBeNull();
+});

@@ -52,10 +52,13 @@ export function createAlertSettings() {
         ),
       );
     }
+    const status = active
+      ? `data-workspace-status="${active.length === 0 ? "No active alerts" : active.length + (active.length === 1 ? " active alert" : " active alerts")}" data-workspace-tone="${active.length ? "warn" : "ok"}"`
+      : "";
     renderMarkup(
       root,
       engine
-        ? `<div>${settingsSection("Active")}${list()}</div>`
+        ? `<div ${status}>${settingsSection("Active")}${list()}</div>`
         : `<div role="alert">${settingsStatus("bad", "Connect to your Paws dashboard to see alerts.")}</div>`,
     );
   };

@@ -8,6 +8,7 @@ import {
   ArrowRight,
   Info,
 } from "lucide-react";
+import { SIGN_IN_SERVICE } from "./settings-pages";
 import { SetupRail } from "./setup-rail";
 import { AppearanceControl } from "./appearance";
 import { Delivery, NetworkDetails } from "./onboarding-delivery";
@@ -280,7 +281,12 @@ function Workflow({
 }
 
 function Workspace({ viewer }: { viewer: Viewer }) {
-  return <MemberAccess identity={viewer.handle ? "@" + viewer.handle : viewer.user} />;
+  return (
+    <MemberAccess
+      account={viewer.handle ? SIGN_IN_SERVICE + " account" : "Your account"}
+      identity={viewer.handle ? "@" + viewer.handle : viewer.user}
+    />
+  );
 }
 
 function Account({ viewer }: { viewer: Viewer }) {
@@ -431,21 +437,24 @@ function InvitationPage({ configured, prompt, evidence, signIn, href, failure }:
 function GuideHeader({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
     <div className="guide-top">
-      <div className="workspace-home">
-        <span className="ds-brand" aria-hidden="true">
-          P
+      <div className="guide-crumbs">
+        <div className="workspace-home">
+          <span className="ds-brand" aria-hidden="true">
+            P
+          </span>
+          <b>Paws</b>
+        </div>
+        <span className="ds-crumb-sep" aria-hidden="true">
+          /
         </span>
-        <b>Paws</b>
+        <span>Onboarding</span>
       </div>
-      <span className="ds-crumb-sep" aria-hidden="true">
-        /
-      </span>
-      <span>Onboarding</span>
       <div className="view-status" role="status" aria-atomic="true">
         <span className="flag accent">{children}</span>
       </div>
       <div className="guide-tools">
         {action}
+        {action && <span className="workspace-divider" aria-hidden="true" />}
         <AppearanceControl />
       </div>
     </div>
@@ -457,8 +466,10 @@ function Rail({
   steps,
   index,
   go,
+  exit,
 }: {
   title: string;
+  exit?: () => void;
   steps: Step[];
   index: number;
   go?: (key: Step) => void;
@@ -471,7 +482,12 @@ function Rail({
       sequence={steps.map((key, i) => ({ id: key, title: labels[key], complete: i < index }))}
       visit={go}
       back={
-        go && index > 0 ? (
+        exit ? (
+          <button className="ob-back" type="button" onClick={exit}>
+            <ArrowLeft size={14} />
+            Your workspace
+          </button>
+        ) : go && index > 0 ? (
           <button className="ob-back" type="button" onClick={() => go(steps[0]!)}>
             <ArrowLeft size={14} />
             {labels[steps[0]!]}
@@ -572,7 +588,7 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
   const [title, intro] = {
     workflow: ["Where will work start?", "Choose how to configure Paws. Add projects after setup."],
     workspace: member
-      ? ["Welcome to " + viewer.name, "You’re signed in to the team workspace."]
+      ? ["Join " + viewer.name, "You’re signed in to the team workspace."]
       : [
           "Who will use Paws?",
           viewer.local
@@ -653,7 +669,7 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
           )
         ) : (
           <>
-            {member ? <Users size={14} /> : <Info size={14} />}
+            <Info size={14} />
             Step {index + 1} of {steps.length}
           </>
         )}
@@ -676,7 +692,14 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
       ) : (
         <div className="ob-flow">
           <Rail
-            title={plugin ? "Plugin settings" : member ? "Join Paws" : mode.label + " setup"}
+            title={
+              plugin
+                ? "Plugin settings"
+                : member
+                  ? SIGN_IN_SERVICE + " · Member"
+                  : mode.label + " setup"
+            }
+            exit={member && !plugin ? close : undefined}
             steps={steps}
             index={index}
             go={busy || plugin ? undefined : (key) => void save(key)}

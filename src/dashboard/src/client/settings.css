@@ -166,6 +166,9 @@
   gap: var(--s-3);
   width: 100%;
 }
+.settings-panel[role="status"]:empty {
+  display: none;
+}
 .settings-panel-field {
   gap: var(--s-1);
 }
@@ -328,19 +331,6 @@
 }
 .settings-records > * {
   min-width: 0;
-}
-.settings-records .settings-records-note {
-  margin-top: var(--s-3);
-}
-[data-members-table] .settings-table :is(td:first-child, td .ds-hint) {
-  white-space: normal;
-}
-.settings-records-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s-2) var(--s-4);
 }
 .settings-menu-button {
   display: inline-flex;

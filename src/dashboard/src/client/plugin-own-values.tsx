@@ -12,10 +12,15 @@ export type RepositoryPart = FormPart & { rows: (SavedValues & { repository: str
 type Shown = ReturnType<typeof shownFields>[number];
 
 /* Invariant: What counts without a value of one's own. The server puts the workspace's values among the defaults. */
-function withoutOwn({ schema, workspaceDefault, key }: Shown, { defaults }: FormPart) {
+function withoutOwn(
+  { schema, workspaceDefault, key }: Shown,
+  { defaults }: FormPart,
+  choice: boolean,
+) {
+  if (!workspaceDefault && !Object.hasOwn(defaults, key)) return null;
   const value = valueText(schema, defaults[key]);
-  if (workspaceDefault) return `workspace default (${value})`;
-  return Object.hasOwn(defaults, key) ? `default (${value})` : null;
+  const label = workspaceDefault ? "workspace default" : "default";
+  return choice ? `${label} · ${value}` : `${label} (${value})`;
 }
 
 /* Why: Without a workspace's value a yes or no is a plain switch. "Use default" would be a third choice that means "off". */
@@ -109,10 +114,10 @@ export function OwnValuesForm({
       {fields.map((field) => {
         const { key, schema, label, help } = field;
         const isSet = Object.hasOwn(values, key);
-        const fallback = withoutOwn(field, part);
         const typed = ["string", "integer", "number"].includes(schema.type ?? "");
         const choice =
           !!(schema.oneOf ?? schema.enum) || (schema.type === "boolean" && !isSwitch(field));
+        const fallback = withoutOwn(field, part, choice);
         const change = (next: unknown) => {
           const { [key]: _old, ...rest } = values;
           setNote("");

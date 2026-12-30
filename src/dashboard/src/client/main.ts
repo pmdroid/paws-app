@@ -1,4 +1,4 @@
-import { showsBoard } from "./board-view";
+import { showsBacklog, showsBoard } from "./board-view";
 import { viewBoard } from "./issues-board";
 import { createElement, type ReactElement } from "react";
 import { typing } from "./shortcuts";
@@ -841,7 +841,11 @@ function paint(): void {
   lazy?.load();
   const board = showsBoard(route, router.state.location.search);
   const browserList =
-    !board && route.view === "issues" && route.id === null && standaloneWorkspace();
+    !board &&
+    route.view === "issues" &&
+    route.id === null &&
+    standaloneWorkspace() &&
+    !showsBacklog(router.state.location.search);
   if (browserList) issueBrowser.load();
   const ownPage =
     onboarding ||
@@ -943,12 +947,7 @@ function paint(): void {
                 })
               : renderPending(model),
         }
-      : route.view === "issues" &&
-          route.id === null &&
-          standaloneWorkspace() &&
-          model.issues &&
-          pageRenderer.value &&
-          issueBrowser.value
+      : browserList && model.issues && pageRenderer.value && issueBrowser.value
         ? {
             top: "",
             banner: renderBanner(model),
@@ -1924,6 +1923,12 @@ function setIssueFilter(change: Partial<IssueListFilter>): void {
   if (change.owner === undefined && savedOwner === "mine" && filter.owner === "all")
     next += `${next ? "&" : "?"}owner=all`;
   if (next !== search) {
+    if (showsBacklog(search) && !showsBacklog(next) && standaloneWorkspace()) {
+      const params = new URLSearchParams(next);
+      params.set("view", "list");
+      void router.navigate(routePath(currentRoute()) + "?" + params, { replace: true });
+      return;
+    }
     shownSearch = next;
     void router.navigate(`${routePath(currentRoute())}${next}${location.hash}`, {
       replace: true,
@@ -2019,6 +2024,11 @@ function applyIssueFilter(search = router.state.location.search): void {
     if (state === "ci")
       button.hidden = filter.state !== "ci" && !root.querySelector('[data-issue-group="ci"]');
   }
+  if (showsBacklog(search))
+    shell.setSummary({
+      tone: "mute",
+      label: visible + (visible === 1 ? " backlog item" : " backlog items"),
+    });
   bulkArchive.sync(root);
 }
 

@@ -203,7 +203,12 @@ export default [
       await page.locator("#provider-key-openrouter").waitFor();
     },
   },
-  { ...screen, name: "settings-agent-accounts-member", api: api([claude, codex], false) },
+  {
+    ...screen,
+    name: "settings-agent-accounts-member",
+    api: api([claude, codex], false),
+    widths: [1440, 390],
+  },
   {
     ...screen,
     name: "settings-agent-accounts-workspace-pays",

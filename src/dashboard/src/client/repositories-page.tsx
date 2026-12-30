@@ -415,6 +415,12 @@ function Checks({ name, summary, admin, local }: Summary & { name: string }) {
   }, [value, blocked, summary, error]);
   if (!value) return error ? <Failed error={error} retry={retry} /> : <p>Loading checks…</p>;
   const policy = value.policy;
+  const closeoutCount = value.checks.filter((c) => c.kind !== "rule").length;
+  const pipelineSummary = [
+    `${closeoutCount} Closeout checks`,
+    `${policy?.preparation.length ?? 0} setup`,
+    ...(policy?.probes ? [`${policy.probes} probes`] : []),
+  ].join(" · ");
   const groups = policy?.groups ?? [];
   const group = groups.find((item) => item.title === tab);
   const fact = (label: string) =>
@@ -512,9 +518,7 @@ function Checks({ name, summary, admin, local }: Summary & { name: string }) {
                 <div>
                   <h2>Check pipeline</h2>
                   <small className="ds-hint" aria-live="polite">
-                    {value.checks.filter((c) => c.kind !== "rule").length} Closeout checks ·{" "}
-                    {policy?.preparation.length ?? 0} setup
-                    {policy?.probes ? " · " + policy.probes + " probes" : ""}
+                    {pipelineSummary}
                   </small>
                 </div>
                 <div>

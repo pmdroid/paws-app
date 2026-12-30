@@ -110,7 +110,7 @@ export function PluginRemoval({
     }
   };
   return (
-    <section aria-label="Remove">
+    <section aria-label="Remove" className="plugin-removal">
       <SettingsSection>Remove</SettingsSection>
       <SettingsRow
         label={`Remove ${label}`}
