@@ -85,6 +85,17 @@ const api = (
   },
 });
 
+const summaryApi = {
+  "/api/settings/plugins": { entries: [] },
+  "/api/mcp-connections": { connections: [] },
+  "/api/settings/issue-vm/own-spend": {
+    month: "2026-10",
+    spentUsd: 1.73,
+    monthlyLimitUsd: 150,
+  },
+  "/api/runners/issue-vms": { vms: [], allowance: { inUse: 1, limit: 2, grantEndsAt: null } },
+};
+
 const manage = (agent: string) => async (page: Page) => {
   await page.getByRole("button", { name: `Manage ${agent}` }).click();
   await page.locator(".acct-item .acct-panel").waitFor();
@@ -116,8 +127,27 @@ export default [
     ...screen,
     name: `settings-agent-accounts-none${admin ? "" : "-member"}`,
     widths: [1440, 390],
-    ready: "[data-no-agent]",
-    api: api([], true, [], admin),
+    ready: ".account-summary",
+    act: async (page: Page) => {
+      await page.waitForURL("**/settings/account");
+      if (await page.locator('a[href$="/settings/agent-accounts"]').count())
+        throw new Error("Agent sign-in appeared without an installed coding agent.");
+    },
+    api: {
+      ...api([], true, [], admin),
+      ...summaryApi,
+      "/api/auth/session": {
+        ...standaloneSession,
+        role: admin ? "admin" : "member",
+        userId: admin ? "admin" : "member",
+      },
+      "/api/setup": {
+        workspacePays: false,
+        role: admin ? "admin" : "member",
+        agent: false,
+        issueVms: true,
+      },
+    },
   })),
   { ...screen, name: "settings-agent-accounts-manage", act: manage("Claude") },
   {
@@ -174,14 +204,7 @@ export default [
         issueVms: true,
         delegated: true,
       },
-      "/api/settings/plugins": { entries: [] },
-      "/api/mcp-connections": { connections: [] },
-      "/api/settings/issue-vm/own-spend": {
-        month: "2026-10",
-        spentUsd: 1.73,
-        monthlyLimitUsd: 150,
-      },
-      "/api/runners/issue-vms": { vms: [], allowance: { inUse: 1, limit: 2, grantEndsAt: null } },
+      ...summaryApi,
     },
   },
 ] satisfies Screen[];
