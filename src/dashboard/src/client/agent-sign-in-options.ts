@@ -1,6 +1,7 @@
 import type { AgentSignInView } from "../agents";
 import { esc, httpsHref } from "./format";
-import { optionRow } from "./ui/design-markup";
+import { settingsStatus } from "./settings-markup";
+import { optionRow, settingsRow } from "./ui/design-markup";
 
 export function secretForm(
   field: { id: string; name: string; placeholder: string; save: string },
@@ -49,7 +50,7 @@ function browserControls(
 export function signInOption(
   agent: { id: string; label: string },
   method: AgentSignInView,
-  state: { busy: boolean; signedIn?: boolean; browser?: OpenBrowser | null },
+  state: { busy: boolean; personal?: boolean; signedIn?: boolean; browser?: OpenBrowser | null },
 ): string {
   const busy = state.busy ? " disabled" : "";
   const field = `sign-in-${agent.id}-${method.id}`;
@@ -67,6 +68,19 @@ export function signInOption(
   } else if (method.kind === "browser" && state.browser) {
     if (!method.notice || state.browser.accepted) controlId = field;
     controls = browserControls(method, state.browser, field, busy);
+  }
+  if (method.kind === "token" && state.personal && !state.signedIn) {
+    const href = httpsHref(method.link.url);
+    const help = href
+      ? ` <a href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-option-link>${esc(method.link.label)}</a>`
+      : "";
+    const identity = settingsRow({ label: "Sign in with" }, esc(method.label));
+    const editor = `<details id="${esc(field)}-edit" class="personal-token"><summary><span>Add</span><span>Cancel</span></summary>${controls}</details>`;
+    const token = settingsRow(
+      { label: "Setup token", controlId: field, hint: method.label },
+      `${settingsStatus("off", "Not set")}${editor}`,
+    );
+    return `<div data-sign-in-option="${esc(method.id)}"><p class="acct-method-note">${esc(method.description)}${help}</p>${identity}${token}</div>`;
   }
   return `<div data-sign-in-option="${esc(method.id)}"${method.kind === "browser" && state.browser ? " data-browser-sign-in" : ""}>${optionRow(method, controls, { controlId })}</div>`;
 }

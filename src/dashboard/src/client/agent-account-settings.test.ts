@@ -131,3 +131,64 @@ test("only an admin gets links to the plugins' pages", () => {
   expect(links(true)).toBe(bundledAgents.length);
   expect(links(false)).toBe(0);
 });
+
+test("agent folds keep workspace rules separate from optional sign-ins", () => {
+  const page = render([], { requirements: { claude: "api_key", codex: "subscription" } });
+  const headings = [...page.querySelectorAll(".acct-group .ds-settings-section")];
+  expect(headings.map((n) => n.textContent)).toEqual([
+    "Required by your workspace",
+    "Optional accounts",
+  ]);
+  const first = page.querySelector("#personal-agent-claude")!;
+  expect(first.hasAttribute("open")).toBe(true);
+  expect(first.textContent).toContain("Use a compatible provider key");
+  expect(first.querySelectorAll("input, button")).toHaveLength(0);
+  expect(page.querySelector("#personal-agent-codex")?.textContent).toContain("Subscription");
+  expect(page.querySelector("#personal-agent-opencode")?.closest("section")?.textContent).toContain(
+    "Optional accounts",
+  );
+  expect(options(page, "codex").length).toBeGreaterThan(0);
+});
+
+test("only an eligible provider key counts as connected in the fold", () => {
+  const page = render([], {
+    requirements: { claude: "subscription", codex: "either" },
+    expanded: new Set(["codex"]),
+    providers: [
+      {
+        name: "north",
+        label: "North",
+        saved: true,
+        key: null,
+        agents: ["Claude", "Codex"],
+        state: "ready",
+      },
+    ],
+  });
+  expect(page.querySelector("#personal-agent-claude summary")?.textContent).toContain("Sign in");
+  expect(page.querySelector("#personal-agent-codex[open] summary")?.textContent).toContain(
+    "North · Connected",
+  );
+  expect(page.querySelectorAll("details[open]")).toHaveLength(1);
+});
+
+test("a plan-only rule omits unused key prompts but keeps stored keys removable", () => {
+  const provider = {
+    name: "north",
+    label: "North",
+    key: null,
+    agents: ["Claude"],
+    saved: false,
+    state: "missing" as const,
+  };
+  const requirements = { claude: "subscription" as const };
+  expect(
+    render([], { requirements, providers: [provider] }).querySelector("[data-providers]"),
+  ).toBeNull();
+  const saved = render([], {
+    requirements,
+    providers: [{ ...provider, saved: true, state: "ready" }],
+  });
+  expect(saved.querySelector('[data-key-action="remove"]')).not.toBeNull();
+  expect(saved.querySelector("#personal-agent-claude summary")?.textContent).toContain("Sign in");
+});

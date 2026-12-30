@@ -13,6 +13,7 @@ import {
   ChevronRight,
   FolderGit2,
   GitBranch,
+  GitPullRequest,
   Info,
   Search,
   TriangleAlert,
@@ -660,9 +661,20 @@ function Checks({ name, summary, admin, local }: Summary & { name: string }) {
               <p>This is a policy preview. No checks have run.</p>
             </section>
           )}
-          <a className="ws-link" href={issueLink(title)}>
-            View issues <ArrowRight size={14} />
-          </a>
+          <section>
+            <h2>Related</h2>
+            <a className="ws-link" href={routeHref({ view: "repositories", id: null })}>
+              {local ? "All folders" : "All repositories"} <ArrowRight size={14} />
+            </a>
+            {admin && !local && guide && (
+              <button className="ws-link" onClick={() => setTab("Access")}>
+                Repository access <ArrowRight size={14} />
+              </button>
+            )}
+            <a className="ws-link" href={issueLink(title)}>
+              Repository issues <ArrowRight size={14} />
+            </a>
+          </section>
         </aside>
       </div>
     </>
@@ -784,6 +796,21 @@ function Pipeline({ view, file }: { view: RepositoryChecksView; file?: string })
             ))}
           </section>
         ),
+      )}
+      {!file && (
+        <section className="pipe-group">
+          <span className="stage-icon">
+            <GitPullRequest size={16} />
+          </span>
+          <div className="pipe-name">
+            <h2>{view.folder ? "Accept a local branch" : "Pull request"}</h2>
+          </div>
+          <p className="muted-copy">
+            {view.folder
+              ? "When Closeout accepts the change, review the result and add it to the original folder as a new branch."
+              : "Closeout must accept this commit. Required checks and approval rules still apply before merging."}
+          </p>
+        </section>
       )}
     </div>
   );

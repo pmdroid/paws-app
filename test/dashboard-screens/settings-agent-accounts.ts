@@ -72,7 +72,7 @@ const providers = [
 const api = (
   accounts: object[],
   canManage = true,
-  agents: readonly object[] = bundledAgents,
+  agents: readonly { id: string }[] = bundledAgents,
   admin = canManage,
 ) => ({
   ...statusApi(),
@@ -81,6 +81,9 @@ const api = (
     canManage,
     admin,
     accounts,
+    requirements: Object.fromEntries(
+      agents.filter((a) => a.id === "claude" || a.id === "codex").map((a) => [a.id, "either"]),
+    ),
     providers,
   },
 });
@@ -97,6 +100,10 @@ const summaryApi = {
 };
 
 const manage = (agent: string) => async (page: Page) => {
+  const fold = page
+    .locator(".acct-group details")
+    .filter({ has: page.getByText(agent, { exact: true }).first() });
+  if ((await fold.getAttribute("open")) === null) await fold.locator("summary").click();
   await page.getByRole("button", { name: `Manage ${agent}` }).click();
   await page.locator(".acct-item .acct-panel").waitFor();
 };
@@ -104,7 +111,7 @@ const manage = (agent: string) => async (page: Page) => {
 const screen = {
   path: "/settings/agent-accounts",
   now,
-  ready: "[data-account-id]",
+  ready: ".acct-group summary",
   api: api([claude, codex]),
 };
 
@@ -162,6 +169,7 @@ export default [
     name: "settings-agent-accounts-browser",
     widths: [1440, 390],
     act: async (page) => {
+      await page.locator("#personal-agent-opencode summary").click();
       await page.getByRole("button", { name: "Sign in to OpenCode with Google AI plan" }).click();
       await page.getByRole("button", { name: "I accept for this account" }).waitFor();
     },

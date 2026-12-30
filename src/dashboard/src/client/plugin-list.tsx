@@ -1,5 +1,15 @@
 import { useState } from "react";
-import { Box, Bot, Code2, Link2, Server, Webhook, ShieldCheck, ChevronRight } from "lucide-react";
+import {
+  Box,
+  Bot,
+  Code2,
+  GitBranch,
+  CheckCircle2,
+  Server,
+  Webhook,
+  ShieldCheck,
+  ChevronRight,
+} from "lucide-react";
 import { pluginHref } from "./route";
 import { groupPlugins, pluginKindLabel } from "./plugin-groups";
 import {
@@ -38,6 +48,20 @@ export function PluginList({
       [...(switches?.entries ?? []), ...entries].map((plugin) => [plugin.id, plugin]),
     ).values(),
   ];
+  const providerLabels = new Map<string, string[]>();
+  for (const plugin of plugins) {
+    for (const choice of plugin.defaultProvider?.choices ?? []) {
+      const key = "inference-provider:" + choice.id;
+      const names = providerLabels.get(key) ?? [];
+      names.push(plugin.label);
+      providerLabels.set(key, names);
+    }
+  }
+  function relationship(plugin: PluginSummary) {
+    const provider = plugin.defaultProvider;
+    if (provider) return provider.choices.find((choice) => choice.id === provider.current)?.label;
+    return providerLabels.get(plugin.id)?.join(", ");
+  }
   const named = new Map<string, number>();
   for (const { label } of plugins) named.set(label, (named.get(label) ?? 0) + 1);
   if (!plugins.length) return <p className="settings-empty">No plugins installed yet.</p>;
@@ -47,6 +71,7 @@ export function PluginList({
       plugin.label,
       plugin.id,
       plugin.package,
+      relationship(plugin),
       pluginKindLabel(plugin.id.split(":")[0]!),
       pluginState(plugin, switches).label,
     ].some((text) => text?.toLowerCase().includes(needle)),
@@ -75,7 +100,7 @@ export function PluginList({
               (
                 {
                   "agent-provider": Bot,
-                  "issue-provider": Link2,
+                  "issue-provider": GitBranch,
                   "code-host": Code2,
                   stage: ShieldCheck,
                   "vm-provider": Server,
@@ -83,7 +108,11 @@ export function PluginList({
                 } as Record<string, typeof Box>
               )[id.split(":")[0]!] ?? Box;
             const { glyph, label: state, reason, works } = pluginState(plugin, switches);
-            const about = [pluginKindLabel(id.split(":")[0]!), version && `v${version}`];
+            const about = [
+              pluginKindLabel(id.split(":")[0]!),
+              version && `v${version}`,
+              relationship(plugin),
+            ];
             return (
               <SettingsRow
                 key={id}
@@ -111,9 +140,15 @@ export function PluginList({
                   {(!works ||
                     !health?.[id] ||
                     plugin.state === "failed" ||
-                    plugin.state === "waiting_for_restart") && (
-                    <StatusGlyph state={glyph} label={state} />
-                  )}
+                    plugin.state === "waiting_for_restart") &&
+                    (state === "Running" ? (
+                      <span className="flag ok">
+                        <CheckCircle2 size={14} />
+                        {state}
+                      </span>
+                    ) : (
+                      <StatusGlyph state={glyph} label={state} />
+                    ))}
                   {(!works || health?.[id]) && (
                     <PluginHealthState id={id} works={works} health={health} />
                   )}

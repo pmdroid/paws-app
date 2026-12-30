@@ -49,7 +49,7 @@ export function createSettingsMounts(
   const limitSettings = createLimitSettings();
   const experimentalSettings = createExperimentalSettings();
   const notebooks = createNotebooks();
-  const agentAccountSettings = createAgentAccountSettings();
+  const agentAccountSettings = createAgentAccountSettings(summary);
 
   const required = createRequiredAccounts();
   const membersSettings = createMembersSettings();
@@ -91,7 +91,7 @@ export function createSettingsMounts(
       if (performanceRoot) performancePage.mount(performanceRoot, engine);
       vmTest.mount(document.querySelector<HTMLElement>("#test-vm"), engine);
       const vmCostsRoot = document.querySelector<HTMLElement>("#vm-costs");
-      if (vmCostsRoot) mountVmCosts(vmCostsRoot);
+      if (vmCostsRoot) mountVmCosts(vmCostsRoot, summary);
       const issueVmRoot = document.querySelector<HTMLElement>("#issue-vm-settings");
       if (issueVmRoot) issueVmSettings.mount(issueVmRoot, engine);
       const doctorRoot = document.querySelector<HTMLElement>("#doctor-checks");

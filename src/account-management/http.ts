@@ -6,6 +6,7 @@ import {
   agentLabel,
   type AgentAccountOverview,
   agentAccountRouteSteps,
+  readRequiredAccountsSteps,
   agentCredentialCiphertextSteps,
   bindToOwnerRunnersSteps,
   getAgentAccountSteps,
@@ -286,8 +287,14 @@ export function createAccountManagement(
             .map((id) => id.slice("agent-provider:".length));
           const owner = { workspaceId, ownerUserId: userId };
           const inferenceKeys = yield* providerKeyStatesSteps(q, owner, keyHost);
+          /* Why: The personal page needs the method for each installed agent even after sign-in succeeds. The admin report also includes other members. */
+          const rules = yield* readRequiredAccountsSteps(q, workspaceId);
+          const requirements = Object.fromEntries(
+            Object.entries(rules).filter(([id]) => agentFacts(q, id) && !offAgents.includes(id)),
+          );
           return {
             accounts: result,
+            requirements,
             offAgents,
             providers: inferenceKeys,
             ...(plugins.length ? { plugins } : {}),

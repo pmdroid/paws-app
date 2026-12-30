@@ -22,6 +22,7 @@ function screen(mode: (typeof modes)[number], member: boolean, fresh: boolean): 
       role,
       local,
       workspacePays,
+      ...(local && !member ? { dataFolder: "~/.paws" } : {}),
       codeHost: !local,
       agent: !fresh,
       issueVms: !fresh,

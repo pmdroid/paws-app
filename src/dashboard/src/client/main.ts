@@ -151,7 +151,9 @@ const newWork = createNewWork(
     else refreshOverview();
   },
 );
-const findingsPage = lazyPage(async () => (await import("./findings")).createFindings(newWork));
+const findingsPage = lazyPage(async () =>
+  (await import("./findings")).createFindings(newWork, shell.setSummary),
+);
 const needsInput = createNeedsInput((list) => {
   shell.setCounts({ issues: list?.count ?? 0 });
   if (currentRoute().view === "issues") paint();
@@ -171,7 +173,9 @@ const deadDeliveryRetry = createDeadDeliveryRetry(reload);
 const reviewDraw = createReviewDraw(reload);
 const issueBrowser = lazyPage(() => import("./issue-browser"));
 const pageRenderer = lazyPage(() => import("./render"));
-const runnerPage = lazyPage(async () => (await import("./runners")).createRunners());
+const runnerPage = lazyPage(async () =>
+  (await import("./runners")).createRunners(shell.setSummary),
+);
 const evidencePage = lazyPage(async () =>
   (await import("./evidence-media")).createEvidenceMedia(paint),
 );
@@ -296,7 +300,10 @@ document.addEventListener("change", (event) => {
 void boot();
 
 async function boot(): Promise<void> {
-  const ready = await initializeWorkspaceAccess(() => shownSettingsPage(currentRoute()));
+  const ready = await initializeWorkspaceAccess(
+    () => shownSettingsPage(currentRoute()),
+    shell.setSummary,
+  );
   workspaceReady = ready;
   shell.setAuthenticated(workspaceReady, workspaceName());
   shownReader = workspaceReader();
@@ -402,7 +409,10 @@ function openIssue(route: Route): string | null {
 
 async function signedIn(response: Response): Promise<boolean> {
   if (response.status !== 401) return true;
-  workspaceReady = await initializeWorkspaceAccess(() => shownSettingsPage(currentRoute()));
+  workspaceReady = await initializeWorkspaceAccess(
+    () => shownSettingsPage(currentRoute()),
+    shell.setSummary,
+  );
   shell.setAuthenticated(workspaceReady, workspaceName());
   readerChanged();
   return workspaceReady;
@@ -958,7 +968,7 @@ function paint(): void {
               updateSearch: (search: string, owner: "all" | "mine") => {
                 if (savedIssueOwner() !== owner) {
                   try {
-                    localStorage.setItem(ISSUE_OWNER_STORAGE, owner);
+                    localStorage.setItem(issueOwnerStorage(), owner);
                   } catch (caught) {
                     journalCaught(caught, "main.setIssueFilter.owner", null);
                   }
@@ -1050,6 +1060,7 @@ function paint(): void {
     shell.setCounts({
       mergeQueue: page.mergeQueue.entries.filter((entry) => entry.waitingFor !== "closeout").length,
     });
+  const issueId = model.route.view === "issues" ? model.route.id : null;
   shell.setBreadcrumb(
     shown
       ? { issueId: shown.itemId, entityId: shown.id }
@@ -1057,6 +1068,13 @@ function paint(): void {
         ? {
             issueId: null,
             entityId: model.route.id,
+            ...(issueId &&
+            model.phase === "ready" &&
+            !openDetail(model) &&
+            model.issues &&
+            !model.issues.issues.some((item) => item.id === issueId)
+              ? { status: { tone: "mute" as const, label: "Unavailable" } }
+              : {}),
             ...(openDetail(model) && model.issueViewMode
               ? {
                   view: viewToggle(model.issueViewMode, model.issueFullTranscript),
@@ -1878,11 +1896,11 @@ function markIssueSelection(row: HTMLElement): void {
   if (box) box.checked = selected;
 }
 
-const ISSUE_OWNER_STORAGE = "paws.issues.owner";
+const issueOwnerStorage = () => "paws.issues.owner." + workspaceReader();
 
 function savedIssueOwner(): IssueListFilter["owner"] {
   try {
-    return localStorage.getItem(ISSUE_OWNER_STORAGE) === "mine" ? "mine" : "all";
+    return localStorage.getItem(issueOwnerStorage()) === "mine" ? "mine" : "all";
   } catch (caught) {
     journalCaught(caught, "main.savedIssueOwner", null);
     return "all";
@@ -1893,7 +1911,7 @@ function setIssueFilter(change: Partial<IssueListFilter>): void {
   const search = router.state.location.search;
   if (change.owner !== undefined) {
     try {
-      localStorage.setItem(ISSUE_OWNER_STORAGE, change.owner);
+      localStorage.setItem(issueOwnerStorage(), change.owner);
     } catch (caught) {
       journalCaught(caught, "main.setIssueFilter.owner", null);
     }

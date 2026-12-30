@@ -39,6 +39,7 @@ const list = {
   accounts: [account],
   providers: [provider],
   offAgents: ["off"],
+  requirements: { example: "either" },
   plugins: [{ id: "example", label: "Example", installed: true, signIn: "device" }],
 };
 const ok = { ok: true };

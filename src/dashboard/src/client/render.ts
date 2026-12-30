@@ -850,7 +850,8 @@ function issuePage(
       : "";
     const session =
       !run && !steer ? "" : sessionSection(snapshot.session, { form: !steer, history: false });
-    const historyBody = `${recent}${diagnostics}${steer ? session : ""}`;
+    const events = detailed && recent ? historySection(snapshot, item, run, closeout, null) : "";
+    const historyBody = `${events || recent}${diagnostics}${steer ? session : ""}`;
     const history = historyBody ? issueDialog("issue-history", "Run history", historyBody) : "";
     const conversation =
       !transcript && !steer

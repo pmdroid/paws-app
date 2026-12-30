@@ -1340,6 +1340,9 @@ export function parseSetupResponse(input: unknown) {
       return {
         role: oneOf(string(body, "role", path), ["admin", "member"], `${path}.role`),
         ...(body["local"] === undefined ? {} : { local: boolean(body, "local", path) }),
+        ...(body["dataFolder"] === undefined
+          ? {}
+          : { dataFolder: string(body, "dataFolder", path) }),
         codeHost: boolean(body, "codeHost", path),
         ...(body.accountNeeds === undefined
           ? {}
