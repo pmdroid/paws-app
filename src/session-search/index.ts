@@ -1,5 +1,8 @@
 import {
   backfillItemSteps,
+  claimSessionEmbeddingsSteps,
+  pendingEmbeddingScopesSteps,
+  saveSessionEmbeddingsSteps,
   forgetRepositorySteps,
   indexedRepositoriesSteps,
   replaceSessionSteps,
@@ -10,7 +13,18 @@ import {
   workScopeSteps,
   type Db,
 } from "../db";
-import { SESSION_RULES_VERSION, sessionPassages, sessionSecrets } from "../runner-transcripts";
+import {
+  embedSessionText,
+  helperReady,
+  sessionEmbeddingProfileSteps,
+  sessionEmbeddingWorkspacesSteps,
+} from "../helper-models";
+import {
+  sessionCleaner,
+  SESSION_RULES_VERSION,
+  sessionPassages,
+  sessionSecrets,
+} from "../runner-transcripts";
 
 type Settings = { missing?: boolean; error?: string; session_search?: boolean };
 export function sessionSearchState(file: Settings | undefined) {
@@ -24,6 +38,7 @@ type Options = {
   download: (runId: string, generation: number) => Promise<Buffer>;
   secretsDir: string;
   env?: NodeJS.ProcessEnv;
+  fetch?: typeof fetch;
   signal?: AbortSignal;
   log: (line: string) => void;
 };
@@ -103,6 +118,59 @@ export async function indexSessions(options: Options) {
     }
     if (rows.length < 100) return;
     before = rows.at(-1);
+  }
+}
+export async function embedSessions(options: Options) {
+  const { store, signal } = options;
+  const enabled = batch(options);
+  const workspaces = await store.run(sessionEmbeddingWorkspacesSteps);
+  if (!workspaces.length) return;
+  const scopes = await store.run((q) =>
+    pendingEmbeddingScopesSteps(q, SESSION_RULES_VERSION, workspaces),
+  );
+  let clean: ReturnType<typeof sessionCleaner> | undefined;
+  for (const scope of scopes) {
+    signal?.throwIfAborted();
+    const { workspaceId, repository } = scope;
+    try {
+      const profile = await store.run((q) => sessionEmbeddingProfileSteps(q, workspaceId));
+      if (
+        !profile ||
+        !(await helperReady(store, workspaceId)) ||
+        (await enabled(repository)) !== "on"
+      )
+        continue;
+      clean ??= sessionCleaner(await sessionSecrets(store, options.secretsDir, options.env));
+      const { rows, lease } = await store.transaction((q) =>
+        claimSessionEmbeddingsSteps(q, scope, SESSION_RULES_VERSION),
+      );
+      const safe = rows.flatMap(({ id, body }) => {
+        const text = clean!(body);
+        return text ? [{ id, text }] : [];
+      });
+      if (!safe.length) continue;
+      const embeddings = await embedSessionText(options, {
+        workspaceId,
+        profile,
+        texts: safe.map((row) => row.text),
+        signal,
+      });
+      if (!embeddings) continue;
+      await store.transaction(function* (q) {
+        if ((yield* sessionEmbeddingProfileSteps(q, workspaceId)) !== profile) return;
+        yield* saveSessionEmbeddingsSteps(
+          q,
+          workspaceId,
+          profile,
+          lease,
+          safe.map(({ id }, i) => ({ id, embedding: embeddings[i]! })),
+        );
+      });
+    } catch {
+      signal?.throwIfAborted();
+      // Security: Database errors can contain complete passages and vectors.
+      options.log("Could not update semantic session search.");
+    }
   }
 }
 export { HTTP_CONTRACTS } from "./http-contracts";

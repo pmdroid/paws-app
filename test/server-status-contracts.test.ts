@@ -61,6 +61,7 @@ const model = { ...choice, longContext: true, efforts: [choice], defaultEffort: 
 const state = { refusal: null, instance: "id", live: ["id"], working: 1 };
 const helpers = {
   revision: 1,
+  embeddingModel: "openai/text-embedding-3-small",
   enabled: true,
   provider: "provider",
   model: "id",
@@ -68,7 +69,9 @@ const helpers = {
   limit: 10,
   used: 1,
   status: "ready",
-  providers: [{ name: "provider", label: "Test", state: "ready", models: ["id"] }],
+  providers: [
+    { embeddings: true, name: "provider", label: "Test", state: "ready", models: ["id"] },
+  ],
 };
 const candidate = {
   id: "item",
