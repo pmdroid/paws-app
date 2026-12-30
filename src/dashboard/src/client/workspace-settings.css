@@ -363,15 +363,44 @@
   pointer-events: none;
 }
 
+.workspace-trail:has(+ .workspace-tabs) {
+  margin-bottom: 0;
+}
 .workspace-tabs {
   margin-bottom: var(--s-3);
-  border-bottom: var(--hair);
-  display: flex;
-  gap: var(--s-5);
-  overflow: auto;
 }
-.workspace-tabs a {
-  white-space: nowrap;
+:is(.workspace-detail, .repository-policy) .inner-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 23px;
+  border-bottom: 1px solid var(--g4);
+}
+.inner-tabs :is(a, button) {
+  padding: 12px 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  line-height: 20px;
+  color: var(--g7);
+  font-size: var(--t-body);
+  font-weight: 500;
+}
+.inner-tabs :is(a, button):is(:hover, :focus-visible) {
+  color: var(--g9);
+  border-color: var(--g5);
+}
+.inner-tabs :is(a, button)[aria-current="page"] {
+  color: var(--g9);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+@container (max-width: 660px) {
+  :is(.workspace-detail, .repository-policy) .inner-tabs {
+    gap: 0 17px;
+  }
+  .inner-tabs button {
+    padding: 9px 0;
+  }
 }
 .workspace-detail .settings-head:has(> #settings-head-actions:empty) {
   display: none;
