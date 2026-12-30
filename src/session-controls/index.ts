@@ -4,6 +4,8 @@ export {
   memberSessionIds,
   runQueuedSessionMessage,
   sendSessionMessageAs,
+  MESSAGE_FINISHED,
+  MESSAGE_STOPPED,
   SESSION_MESSAGE_JOB,
   SESSION_MESSAGE_NOT_RUNNING,
   SESSION_MESSAGE_PATH,

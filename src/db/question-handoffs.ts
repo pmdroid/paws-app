@@ -1,6 +1,6 @@
-import { and, asc, eq, isNull, notInArray, sql, type SQLWrapper } from "drizzle-orm";
+import { and, asc, eq, isNull, notInArray } from "drizzle-orm";
 import { type Q } from "./db";
-import { jsonField, jsonText } from "./json-text";
+import { jsonText } from "./json-text";
 
 export function* setQuestionHandoffVersionSteps(q: Q, questionId: string, version: number) {
   const { question } = q.t;
@@ -46,30 +46,9 @@ export function* pendingAnswerHandoffsSteps(
   );
 }
 
-export function openQuestionFilter(q: Q, sessionId?: string | SQLWrapper) {
+export function openQuestionFilter(q: Q) {
   const { question } = q.t;
-  return and(
-    sessionId === undefined ? undefined : eq(question.sessionId, sessionId),
-    eq(question.status, "open"),
-    isNull(question.cancelledAt),
-  );
-}
-
-export function sentOpenElicitation(q: Q, sessionId: string | SQLWrapper) {
-  const { question, outbox } = q.t;
-  return q.orm
-    .select({ one: sql`1` })
-    .from(question)
-    .innerJoin(outbox, eq(jsonField(outbox.payload, "questionId"), question.id))
-    .where(
-      and(
-        openQuestionFilter(q, sessionId),
-        eq(outbox.orderingKey, question.sessionId),
-        eq(outbox.target, "linear"),
-        eq(outbox.op, "elicitation"),
-        eq(outbox.status, "sent"),
-      ),
-    );
+  return and(eq(question.status, "open"), isNull(question.cancelledAt));
 }
 
 export function* itemHasOpenQuestionSteps(q: Q, itemId: string) {

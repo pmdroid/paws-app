@@ -5,4 +5,5 @@ export default [
   "repository-config",
   "worktree-checkout",
   "runner-protocol",
+  "plugins",
 ];

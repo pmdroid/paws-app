@@ -22,6 +22,8 @@ import {
   stuckOverlapHoldersSteps,
   quotaExhaustionFactsSteps,
   questionAlertFactsSteps,
+  questionDeliverySteps,
+  oneLine,
   policyOutageAlertFactsSteps,
   runningAlertFactsSteps,
   type AlertJobRow,
@@ -898,6 +900,8 @@ export async function readAlerts(
   const questions = await db.run((q) =>
     questionAlertFactsSteps(q, now - QUESTION_BURST_WINDOW_MS, now, QUESTION_INFRA_REASONS),
   );
+  const failed = [...(await db.run(questionDeliverySteps)).values()];
+  const last = failed.at(0);
   const outages = await db.run(policyOutageAlertFactsSteps);
   return [
     ...workspaceKeyAlerts(keys),
@@ -911,6 +915,18 @@ export async function readAlerts(
     ...setup,
     ...outages.map((outage) => policyOutageAlert(outage, codeHost?.label)),
     ...questionAlerts(questions),
+    ...(last
+      ? [
+          {
+            id: "question_not_delivered",
+            severity: "warning",
+            count: failed.length,
+            title: `${failed.length} open ${failed.length === 1 ? "question" : "questions"} could not reach the issue tracker`,
+            detail: `${last.undeliveredTo}: ${oneLine(last.error)}`,
+            since: failed.at(-1)!.at,
+          } satisfies Alert,
+        ]
+      : []),
     ...metricLoadAlerts(load),
     ...runningAlerts(running, facts.capacity, now),
     ...runnerHttp4xx(metrics),

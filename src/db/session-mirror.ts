@@ -4,6 +4,8 @@ import {
   eq,
   inArray,
   isNull,
+  isNotNull,
+  ne,
   lt,
   lte,
   notExists,
@@ -12,6 +14,8 @@ import {
   sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { openQuestionFilter } from "./question-handoffs";
+import { itemTrackerSessionSteps } from "./tracker-session";
 import { ulid } from "../core";
 import { afterCommit, type Q, type Steps } from "./db";
 import type { sessionMirrorEvent, sessionMirrorInbound } from "./schema-pg";
@@ -282,6 +286,88 @@ export function* sessionMirrorEventsSteps(
   return rows.map(eventRecord);
 }
 
+function openDelivery(q: Q) {
+  const { question, sessionMirrorEvent: event } = q.t;
+  return and(
+    eq(event.itemId, question.itemId),
+    eq(event.eventId, sql`'question:' || ${question.id} || ':opened'`),
+    eq(event.kind, "question_opened"),
+    openQuestionFilter(q),
+  );
+}
+
+export function* questionDeliverySteps(q: Q, ids?: readonly string[]) {
+  const { question, sessionMirrorEvent: event } = q.t;
+  const failed = new Map<
+    string,
+    { provider: string; undeliveredTo: string; error: string; at: number }
+  >();
+  if (ids?.length === 0) return failed;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        questionId: question.id,
+        itemId: event.itemId,
+        provider: event.provider,
+        error: event.lastError,
+        at: event.deliveredAt,
+        openedAt: event.occurredAt,
+      })
+      .from(question)
+      .innerJoin(event, openDelivery(q))
+      .where(
+        and(
+          ids ? inArray(question.id, [...ids]) : undefined,
+          or(
+            eq(event.outcome, "failed"),
+            and(isNull(event.outcome), isNull(event.nextAttemptAt), isNotNull(event.lastError)),
+          ),
+        ),
+      )
+      .orderBy(desc(event.deliveredAt), desc(event.id)),
+  );
+  for (const row of rows) {
+    if (!(yield* itemTrackerSessionSteps(q, row.itemId)).mirrorQuestions) continue;
+    failed.set(row.questionId, {
+      provider: row.provider,
+      undeliveredTo: q.trackerLabels?.get(row.provider) ?? row.provider,
+      error: row.error ?? "Delivery failed",
+      at: row.at ?? row.openedAt,
+    });
+  }
+  return failed;
+}
+
+export function* retryFailedQuestionsSteps(
+  q: Q,
+  before: number,
+  maxAttempts: number,
+  providers: readonly string[],
+) {
+  if (providers.length === 0) return;
+  const { question, sessionMirrorEvent: event } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(event)
+      .set({
+        attempts: maxAttempts - 1,
+        deliveredAt: null,
+        outcome: null,
+      })
+      .where(
+        and(
+          eq(event.outcome, "failed"),
+          lte(event.deliveredAt, before),
+          inArray(event.provider, [...providers]),
+          inArray(
+            event.id,
+            q.orm.select({ id: event.id }).from(event).innerJoin(question, openDelivery(q)),
+          ),
+        ),
+      ),
+  );
+}
+
 /* Why: Claim the next undelivered event of one of these plugins. A session's events are claimed one at a time, oldest first, so the mirror sees them in order. */
 export function* claimNextSessionMirrorEventSteps(
   q: Q,
@@ -307,6 +393,11 @@ export function* claimNextSessionMirrorEventSteps(
             .where(
               and(
                 isNull(earlier.deliveredAt),
+                or(
+                  ne(earlier.kind, "question_opened"),
+                  isNull(earlier.nextAttemptAt),
+                  lte(earlier.nextAttemptAt, claim.now),
+                ),
                 eq(earlier.sessionId, candidate.sessionId),
                 lt(earlier.id, candidate.id),
               ),
@@ -579,14 +670,11 @@ export function* retrySessionMirrorInboundSteps(
   return failed ? "failed" : "retry";
 }
 
-export function* mirroredSessionItemSteps(
-  q: Q,
-  input: { sessionId: string; provider: string },
-): Steps<string | null> {
+export function* mirroredSessionItemSteps(q: Q, input: { sessionId: string; provider: string }) {
   const { workItem } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ id: workItem.id })
+      .select({ itemId: workItem.id, issueExternalId: workItem.issueExternalId })
       .from(workItem)
       .where(
         and(eq(workItem.sessionId, input.sessionId), eq(workItem.issueProvider, input.provider)),
@@ -594,7 +682,9 @@ export function* mirroredSessionItemSteps(
       .orderBy(desc(workItem.id))
       .limit(1),
   );
-  return row?.id ?? null;
+  return row?.issueExternalId
+    ? { itemId: row.itemId, issueExternalId: row.issueExternalId, provider: input.provider }
+    : null;
 }
 
 export function* issueStartInstanceSteps(

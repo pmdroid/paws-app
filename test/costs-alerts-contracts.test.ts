@@ -32,7 +32,11 @@ const budget = { monthlyUsd: 100 };
 const state = { enabled: true, last: { status: "sent", at: 1, error: null } };
 const sender = "a@example.com";
 const email = { ...state, host: "example.com", user: "a", port: 465, sender, recipients: [sender] };
-const destinations = { chat: { ...state, service: "teams" }, email };
+const destinations = {
+  adapters: { chat: null, email: null },
+  chat: { ...state, service: "teams" },
+  email,
+};
 const events = ["item.failed"];
 const subscription = {
   id: "s",
@@ -45,7 +49,7 @@ const subscription = {
 const delivery = { eventId: "e", type: events[0], status: "queued", attemptedAt: null };
 const setup = { state: "issued", expiresAt: 2, events, projectId: null, callbackOrigin: null };
 const subscriptions = [{ ...subscription, deliveries: [delivery] }];
-const listings = { subscriptions, eventTypes: events, projects: [], setup, hoot: true };
+const listings = { subscriptions, eventTypes: events, projects: [], setup, receiverHints: [] };
 const account = { id: "a", name: null };
 const source = { source: "test", label: "Test", state: "connected", problem: null, account };
 const query = { from: "2026-01-01", to: "2026-01-31", group: "project", billing: "all" };
