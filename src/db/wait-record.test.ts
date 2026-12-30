@@ -42,3 +42,24 @@ test("waits age independently until a state change clears both the records and t
     expect(yield* q.one(q.orm.select().from(q.t.itemHoldInterval))).toMatchObject({ endedAt: 120 });
   });
 });
+
+test("a running resume keeps its scheduler slot hold until the scheduler releases it", async () => {
+  const { db, close } = await tempStore();
+  onTestFinished(close);
+  await insertWorkItem(db, "running");
+  await db.transaction(function* (q) {
+    yield* applyWorkItemEventSteps(q, "running", "dispatched", { now: 1 });
+    const active = yield* recordWaitSteps(q, { itemId: "running", reason: "capacity" }, 2);
+    const hold = { itemId: "running", reason: "slot" as const, blockers: [] };
+    yield* saveItemHoldsSteps(q, [hold], 3);
+    expect(yield* listItemHoldsSteps(q)).toEqual([hold]);
+    expect((yield* itemPhaseSourcesSteps(q, ["running"], 4)).holds.get("running")?.reason).toBe(
+      "slot",
+    );
+    expect(
+      (yield* listWaitsSteps(q, ["running"])).find((row) => row.reason === "slot"),
+    ).toMatchObject({ itemState: "running", deadlineAt: null });
+    yield* saveItemHoldsSteps(q, [], 5);
+    expect(yield* listWaitsSteps(q, ["running"])).toEqual([active]);
+  });
+});
