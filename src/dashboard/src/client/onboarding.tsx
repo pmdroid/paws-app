@@ -110,6 +110,11 @@ function LocalSetup({ data, refresh }: { data: SetupData; refresh: () => void })
       >
         <code>{location.origin}</code>
       </Row>
+      {data.setup.dataFolder && (
+        <Row label="Data folder" hint="Keep a backup while Paws is stopped.">
+          <code>{data.setup.dataFolder}</code>
+        </Row>
+      )}
       <details className="ob-detail">
         <summary>
           Host requirements

@@ -144,13 +144,6 @@ export function createWorkspaceRelated() {
         show(contextSection("Available capacity", summary + link));
       }).refresh();
     }
-    if (page === "plugins")
-      show(
-        contextSection(
-          "Plugin access",
-          "<p>Review package permissions before installing a plugin in this workspace.</p>",
-        ),
-      );
     if (page === "brief" || page === "item-limits") {
       const heading = page === "brief" ? "Preview context" : "Example issue";
       const link =

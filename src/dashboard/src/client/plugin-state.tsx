@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { DefaultProvider } from "./agent-provider";
 import { ago } from "./format";
 import { journalCaught } from "../journal";
 import { pluginSettingsRequest } from "./plugin-requests";
@@ -12,6 +13,7 @@ export type PluginSummary = {
   state?: "running" | "waiting_for_restart" | "failed" | "off";
   reason?: string;
   runningVersion?: string | null;
+  defaultProvider?: DefaultProvider;
 };
 export type WorkspaceSwitches = {
   revision: number;

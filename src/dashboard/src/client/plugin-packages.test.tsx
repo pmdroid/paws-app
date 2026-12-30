@@ -431,6 +431,33 @@ test("someone who can't install sees the list without the form", async () => {
   expect(root.querySelectorAll("button")).toHaveLength(0);
 });
 
+test("the catalog connects agents with the providers offered by the workspace", async () => {
+  pages = [
+    {
+      id: "agent-provider:editor",
+      label: "Editor",
+      defaultProvider: {
+        current: "models",
+        choices: [
+          { id: "models", label: "Model service" },
+          { id: "alternative", label: "Alternative" },
+        ],
+      },
+    },
+    { id: "inference-provider:models", label: "Model service" },
+    { id: "inference-provider:alternative", label: "Alternative" },
+  ];
+  await open();
+  const hints = [...root.querySelectorAll("[data-plugin-group] .ds-hint")].map(
+    (el) => el.textContent,
+  );
+  expect(hints).toEqual([
+    "Inference provider · Editor",
+    "Coding agent · Model service",
+    "Inference provider · Editor",
+  ]);
+});
+
 test("every plugin shows once, under the job of its kind, and its name opens its page", async () => {
   const jobs: Record<(typeof PLUGIN_KINDS)[number], string> = {
     "issue-provider": "Trackers and code",

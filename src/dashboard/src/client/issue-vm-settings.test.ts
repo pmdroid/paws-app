@@ -480,6 +480,21 @@ test("an admin changes a host's VM size and sees the new slots", async () => {
   expect(slots()).toBe("3 slots, limited by vCPU · each VM 4 vCPU / 8 GB / 60 GB disk");
 });
 
+test("changing a host size on blur keeps the save button under the pointer", async () => {
+  const root = await mount();
+  const id = `#vm-host-${RUNNER}-vmVcpus`;
+  type(root, id, "3");
+  root.querySelector(id)!.dispatchEvent(new window.Event("input", { bubbles: true }) as never);
+  await settle();
+  const saveButton = document.getElementById("issue-vm-save")!;
+  expect(saveButton).toBeTruthy();
+  type(root, `#vm-host-${RUNNER}-vmMemoryGb`, "8");
+  change(root.querySelector(id));
+  await settle();
+  expect(document.getElementById("issue-vm-save") === saveButton).toBe(true);
+  expect(feedback()).toContain("unsaved");
+});
+
 test("a host size typed by hand shows as a custom size and is checked before it is sent", async () => {
   const root = await mount();
   const vcpus = `#vm-host-${RUNNER}-vmVcpus`;

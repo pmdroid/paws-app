@@ -96,10 +96,12 @@ function PluginPackages({
   engine,
   summary,
   aside,
+  actions,
 }: {
   engine: string;
   summary?: Summary | undefined;
   aside: Element | null;
+  actions: Element | null;
 }) {
   const [manage, setManage] = useState(() => window.location.hash === "#packages");
   useEffect(() => {
@@ -328,6 +330,20 @@ function PluginPackages({
     settings?.entries.filter((p) => pluginState(p, settings.switches).works).length ?? 0;
   const off =
     settings?.entries.filter((p) => pluginState(p, settings.switches).label === "Off").length ?? 0;
+  const togglePackages = (
+    <Button
+      data-packages-action=""
+      type="button"
+      variant="neutral"
+      onClick={() => {
+        window.location.hash = manage ? "catalog" : "packages";
+        setManage(!manage);
+      }}
+    >
+      {manage ? <ArrowLeft size={15} /> : <PackagePlus size={15} />}
+      {manage ? "Back to plugins" : "Manage packages"}
+    </Button>
+  );
   const added = preview?.needs.filter((need) => !current?.needs.includes(need)) ?? [];
   return (
     <div data-design-primitive="" className="plugin-catalog">
@@ -352,6 +368,12 @@ function PluginPackages({
                   <dd>{off}</dd>
                 </div>
               </dl>
+              {data.canInstall && (
+                <p>
+                  Review package permissions before installing a plugin. Some changes require a
+                  restart.
+                </p>
+              )}
             </section>
             <section>
               <h2>Configuration</h2>
@@ -382,31 +404,30 @@ function PluginPackages({
                   Your agent accounts <ArrowRight size={14} />
                 </a>
               )}
+            </section>
+            <section>
+              <h2>Related</h2>
               <a
                 className="ws-link"
                 href={routeHref({ view: "workspace", page: "virtual-machines" })}
               >
                 VM placement <ArrowRight size={14} />
               </a>
+              {data.canInstall && !manage && (
+                <a className="ws-link" href="#packages">
+                  Install or remove plugins <ArrowRight size={14} />
+                </a>
+              )}
             </section>
           </>,
           aside,
         )}
-      {data?.canInstall && (
-        <div className="settings-head">
-          <Button
-            type="button"
-            variant="neutral"
-            onClick={() => {
-              window.location.hash = manage ? "catalog" : "packages";
-              setManage(!manage);
-            }}
-          >
-            {manage ? <ArrowLeft size={15} /> : <PackagePlus size={15} />}
-            {manage ? "Back to plugins" : "Manage packages"}
-          </Button>
-        </div>
-      )}
+      {data?.canInstall &&
+        (actions ? (
+          createPortal(togglePackages, actions)
+        ) : (
+          <div className="settings-head">{togglePackages}</div>
+        ))}
       {error && <p role="alert">{error}</p>}
       {(busy || note) && <p role="status">{busy || note}</p>}
       {data?.needsRestart && restart}
@@ -724,6 +745,7 @@ export function mountPluginPackages(root: HTMLElement, engine: string, summary?:
   renderMarkup(
     root,
     <PluginPackages
+      actions={root.closest(".workspace-detail")?.querySelector("#settings-head-actions") ?? null}
       aside={root.closest(".ws-layout")?.querySelector("[data-ws-summary]") ?? null}
       engine={engine}
       summary={summary}

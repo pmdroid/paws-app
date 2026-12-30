@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { networkFor } from "../network";
 import { manageHelpers } from "../helper-models";
 import { repositoryIdOf } from "../core";
@@ -955,6 +957,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
             issueVmAllowance: (yield* issueVmAllowanceSteps(q, viewer)) > 0,
           };
         });
+        if (setup.local && admin) {
+          const folder =
+            secrets.agentSettings?.home ?? loadRuntime(secrets.statusEnv ?? process.env).env.home;
+          setup.dataFolder = folder === join(homedir(), ".paws") ? "~/.paws" : folder;
+        }
         return send(contracts.setup, 200, setup);
       }
       if (path === MCP_CONNECTIONS_API_PATH || path.startsWith(`${MCP_CONNECTIONS_API_PATH}/`)) {

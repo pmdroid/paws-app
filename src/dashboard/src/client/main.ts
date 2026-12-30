@@ -955,7 +955,7 @@ function paint(): void {
               updateSearch: (search: string, owner: "all" | "mine") => {
                 if (savedIssueOwner() !== owner) {
                   try {
-                    localStorage.setItem(ISSUE_OWNER_STORAGE, owner);
+                    localStorage.setItem(issueOwnerStorage(), owner);
                   } catch (caught) {
                     journalCaught(caught, "main.setIssueFilter.owner", null);
                   }
@@ -1866,11 +1866,11 @@ function markIssueSelection(row: HTMLElement): void {
   if (box) box.checked = selected;
 }
 
-const ISSUE_OWNER_STORAGE = "paws.issues.owner";
+const issueOwnerStorage = () => "paws.issues.owner." + workspaceReader();
 
 function savedIssueOwner(): IssueListFilter["owner"] {
   try {
-    return localStorage.getItem(ISSUE_OWNER_STORAGE) === "mine" ? "mine" : "all";
+    return localStorage.getItem(issueOwnerStorage()) === "mine" ? "mine" : "all";
   } catch (caught) {
     journalCaught(caught, "main.savedIssueOwner", null);
     return "all";
@@ -1881,7 +1881,7 @@ function setIssueFilter(change: Partial<IssueListFilter>): void {
   const search = router.state.location.search;
   if (change.owner !== undefined) {
     try {
-      localStorage.setItem(ISSUE_OWNER_STORAGE, change.owner);
+      localStorage.setItem(issueOwnerStorage(), change.owner);
     } catch (caught) {
       journalCaught(caught, "main.setIssueFilter.owner", null);
     }

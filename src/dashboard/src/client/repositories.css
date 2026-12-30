@@ -293,8 +293,20 @@
   .ws-layout > aside h2 {
     margin-bottom: 8px;
   }
-  .ws-layout > aside p {
+  .ws-layout > aside .file-link + p {
     margin-top: var(--s-3);
+  }
+  .pipe-group .muted-copy {
+    color: var(--g7);
+    line-height: 1.6;
+  }
+  .ws-layout > aside :is(.file-link, .flex-line) > svg {
+    width: 15px;
+    height: 15px;
+  }
+  .ws-layout > aside .repo-flag svg {
+    width: 14px;
+    height: 14px;
   }
   .ws-layout > aside .file-link {
     width: 100%;
@@ -322,12 +334,6 @@
   }
   .check-heading {
     flex-wrap: wrap;
-  }
-  .ws-link {
-    font-size: var(--t-meta);
-    color: var(--accent-fg);
-    font-weight: 500;
-    margin-top: 10px;
   }
   .mono {
     font-family: var(--font-mono);
@@ -702,7 +708,6 @@
   }
   .ws-layout .ds-settings-section {
     margin: 22px 0 7px;
-    letter-spacing: -0.018em;
   }
   .ws-layout b {
     font-weight: 550;

@@ -307,7 +307,7 @@ function pageHasFilter(route: Route): boolean {
     route.view === "workspace" ||
     [
       ...document.querySelectorAll<HTMLInputElement>(
-        ".ds-filter-field input, input[data-merge-search]",
+        ".ds-filter-field input, .il-search input, input[data-merge-search]",
       ),
     ].some((field) => !field.disabled && field.getClientRects().length > 0)
   );

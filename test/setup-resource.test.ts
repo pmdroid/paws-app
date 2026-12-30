@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { parseSetupResponse, SETUP_API_PATH } from "../src/dashboard";
 import {
+  claimWorkspaceModeSteps,
   createAgentAccount,
   insertIssueVmGrantSteps,
   saveVmHostSteps,
@@ -119,4 +120,28 @@ test("setup facts scope credentials and delegation to the viewer", async () => {
   expect((await readSetup(f.cookie)).delegated).toBe(false);
   await seed(f.db, (q) => q.orm.update(q.t.workItem).set({ ownerUserId: "member" }));
   expect((await readSetup(f.cookie)).delegated).toBe(true);
+});
+
+test("only a local owner gets the actual data folder", async () => {
+  expect(await readSetup(f.adminCookie)).not.toHaveProperty("dataFolder");
+  expect(await readSetup(f.cookie)).not.toHaveProperty("dataFolder");
+  const local = await startDashboardFixture({ agentSettings: true });
+  try {
+    const result = await local.db.run((q) => claimWorkspaceModeSteps(q, "local"));
+    expect(result.claimed).toBe(true);
+    const setup = async (cookie: string) => {
+      const response = await fetch(local.origin + SETUP_API_PATH, { headers: { cookie } });
+      expect(response.status).toBe(200);
+      const parsed = parseSetupResponse(await response.json());
+      if (!parsed.ok) throw new Error(parsed.error);
+      return parsed.response;
+    };
+    expect(await setup(local.adminCookie)).toMatchObject({
+      local: true,
+      dataFolder: expect.stringContaining("paws-dashboard-fixture-"),
+    });
+    expect(await setup(local.cookie)).not.toHaveProperty("dataFolder");
+  } finally {
+    await local.close();
+  }
 });
