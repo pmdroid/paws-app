@@ -24,9 +24,9 @@ export const PAGES = {
 export const NAVIGATION = [
   {
     label: "Work",
-    views: ["overview", "issues", "notebooks", "mergeQueue", "findings"],
+    views: ["overview", "issues", "notebooks", "mergeQueue", "findings", "repositories"],
   },
-  { label: "Manage", views: ["costs", "repositories", "runners"] },
+  { label: "Manage", views: ["costs", "runners"] },
 ] as const;
 
 export function visiblePage(view: Route["view"]) {

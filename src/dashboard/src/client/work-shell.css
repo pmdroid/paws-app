@@ -319,20 +319,3 @@
 [data-work-view] .op-costs .extra-heading p {
   margin: 0;
 }
-.monthly-spend {
-  font-size: var(--t-meta);
-  color: var(--accent);
-  border: 1px solid var(--g3);
-  padding: var(--s-1) var(--s-2);
-  border-radius: var(--radius-m);
-  text-wrap: balance;
-}
-@media (max-width: 760px) {
-  [data-work-view] .workspace-badge {
-    display: none;
-  }
-  .monthly-spend {
-    font-size: 11px;
-    line-height: 1.2;
-  }
-}

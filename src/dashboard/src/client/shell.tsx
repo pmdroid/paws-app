@@ -1,5 +1,6 @@
 import { WorkspaceNavigation, WorkspaceTrail } from "./workspace-navigation";
 import { AGENT_ACCOUNT_SHORTCUTS, agentAccountShortcut } from "./agent-account-shortcuts";
+import { loadBudget } from "./costs-settings";
 import { costSums, fetchCosts, money } from "./costs";
 import { journalCaught } from "../journal";
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -16,8 +17,10 @@ import {
   ChevronsLeft,
   Copy,
   Layers,
-  LayoutDashboard,
-  CircleCheck,
+  Inbox,
+  Info,
+  Lightbulb,
+  CircleCheckBig,
   Server,
   Menu,
   GitMerge,
@@ -25,7 +28,7 @@ import {
   Settings,
   Building2,
   Book,
-  ChartColumn,
+  CircleDollarSign,
   FolderGit2,
 } from "lucide-react";
 import { parseRoute, routePath, routerBase, type Route } from "./route";
@@ -68,21 +71,32 @@ import { SidebarFlyoutItem } from "./sidebar-flyout";
 import { SettingsSubmenu } from "./settings-search";
 
 const ICONS = {
-  overview: LayoutDashboard,
-  issues: CircleCheck,
+  overview: Inbox,
+  issues: CircleCheckBig,
   mergeQueue: GitMerge,
-  findings: TriangleAlert,
+  findings: Lightbulb,
   runners: Server,
   notebooks: Book,
-  costs: ChartColumn,
+  costs: CircleDollarSign,
   repositories: FolderGit2,
 };
 function MonthlySpend() {
   const [label, setLabel] = useState("Loading costs…");
+  const admin = settingsAreEditable();
+  const [budget, setBudget] = useState<number | null>();
+  const [spent, setSpent] = useState(0);
   const today = new Date().toISOString().slice(0, 10);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
+    if (admin)
+      void loadBudget(signal)
+        .then(({ monthlyUsd }) => {
+          if (!signal.aborted) setBudget(monthlyUsd);
+        })
+        .catch((error: unknown) => {
+          if (!signal.aborted) journalCaught(error, "costs.budget", null);
+        });
     void fetchCosts(
       new URLSearchParams({
         group: "day",
@@ -93,12 +107,14 @@ function MonthlySpend() {
       signal,
     )
       .then(({ total }) => {
-        if (!signal.aborted)
-          setLabel(
-            Object.entries(costSums(total))
-              .map(([currency, value]) => money(value, currency))
-              .join(" / ") + " paid this month",
-          );
+        if (signal.aborted) return;
+        const sums = costSums(total);
+        setSpent((sums["USD"] ?? 0) / 1_000_000);
+        setLabel(
+          Object.entries(sums)
+            .map(([currency, value]) => money(value, currency))
+            .join(" / ") + " paid this month",
+        );
       })
       .catch((error: unknown) => {
         if (signal.aborted) return;
@@ -106,11 +122,25 @@ function MonthlySpend() {
         setLabel("Monthly spend unavailable");
       });
     return () => controller.abort();
-  }, [today]);
+  }, [today, admin]);
+  const over = admin && budget != null && spent >= budget;
+  const Icon = over ? TriangleAlert : Info;
   return (
-    <span role="status" className="monthly-spend">
-      {label}
-    </span>
+    <div className="view-status" role="status" aria-atomic="true">
+      <span className={over ? "flag warn" : "flag accent"}>
+        <Icon size={14} aria-hidden="true" />
+        {label}
+      </span>
+      <span className="status-detail">
+        {!admin
+          ? "Your usage"
+          : budget === undefined
+            ? ""
+            : budget === null
+              ? "No budget set"
+              : "$" + budget.toLocaleString("en-US") + " monthly budget"}
+      </span>
+    </div>
   );
 }
 
@@ -252,7 +282,13 @@ export function Navigation({
               const Icon = ICONS[view];
               const count = counts[view] ?? 0;
               return (
-                <li key={view}>
+                <li
+                  key={view}
+                  data-secondary={
+                    ((view === "notebooks" || view === "mergeQueue") && route.view !== view) ||
+                    undefined
+                  }
+                >
                   <SidebarMenuLink
                     title={pageTitle(view)}
                     to={routePath({ view, id: null } as Route)}
@@ -274,55 +310,57 @@ export function Navigation({
                 </li>
               );
             })}
-            {group.label === "Manage" && settingsAreEditable() && (
-              <SidebarFlyoutItem
-                to={routePath({ view: "workspace", page: "overview" })}
-                active={route.view === "workspace"}
-                flyout={flyout}
-                label="Workspace pages"
-                pages={pages}
-                onNavigate={onNavigate}
-                submenu={
-                  flyout ? null : (
-                    <SettingsSubmenu
-                      label="Workspace pages"
-                      pages={pages}
-                      route={route}
-                      onNavigate={onNavigate}
-                    />
-                  )
-                }
-              >
-                <Building2 className="size-4 shrink-0" aria-hidden="true" />
-                <span>{pageTitle("workspace")}</span>
-              </SidebarFlyoutItem>
-            )}
           </SidebarMenu>
         </SidebarGroup>
       ))}
-      <SidebarMenu>
-        <SidebarFlyoutItem
-          to={routePath({ view: "settings" })}
-          active={route.view === "settings"}
-          flyout={flyout}
-          label="Settings pages"
-          pages={userSettingsPages()}
-          onNavigate={onNavigate}
-          submenu={
-            flyout ? null : (
-              <SettingsSubmenu
-                label="Settings pages"
-                pages={userSettingsPages()}
-                route={route}
-                onNavigate={onNavigate}
-              />
-            )
-          }
-        >
-          <Settings className="size-4 shrink-0" aria-hidden="true" />
-          <span>My settings</span>
-        </SidebarFlyoutItem>
-      </SidebarMenu>
+      <SidebarGroup aria-label="Settings">
+        <SidebarMenu>
+          {settingsAreEditable() && (
+            <SidebarFlyoutItem
+              to={routePath({ view: "workspace", page: "overview" })}
+              active={route.view === "workspace"}
+              flyout={flyout}
+              label="Workspace pages"
+              pages={pages}
+              onNavigate={onNavigate}
+              submenu={
+                flyout ? null : (
+                  <SettingsSubmenu
+                    label="Workspace pages"
+                    pages={pages}
+                    route={route}
+                    onNavigate={onNavigate}
+                  />
+                )
+              }
+            >
+              <Building2 className="size-4 shrink-0" aria-hidden="true" />
+              <span>{pageTitle("workspace")}</span>
+            </SidebarFlyoutItem>
+          )}
+          <SidebarFlyoutItem
+            to={routePath({ view: "settings" })}
+            active={route.view === "settings"}
+            flyout={flyout}
+            label="Settings pages"
+            pages={userSettingsPages()}
+            onNavigate={onNavigate}
+            submenu={
+              flyout ? null : (
+                <SettingsSubmenu
+                  label="Settings pages"
+                  pages={userSettingsPages()}
+                  route={route}
+                  onNavigate={onNavigate}
+                />
+              )
+            }
+          >
+            <Settings className="size-4 shrink-0" aria-hidden="true" />
+            <span>My settings</span>
+          </SidebarFlyoutItem>
+        </SidebarMenu>
+      </SidebarGroup>
     </nav>
   );
 }
@@ -682,22 +720,23 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                 </Sheet>
               )}
               <Breadcrumb authenticated={authenticated} route={route} detail={detail} />
-              {authenticated && route.view === "costs" && <MonthlySpend key={workspaceReader()} />}
             </div>
-            <div className="flex shrink-0 items-center gap-2">
+            {authenticated && route.view === "costs" && <MonthlySpend key={workspaceReader()} />}
+            <div className="flex shrink-0 items-center gap-2 workspace-actions">
               {authenticated && issueDetail && detail?.view && (
                 <IssueViewButton view={detail.view} />
               )}
               {authenticated && (
                 <CommandPalette onNavigate={(path) => void router.navigate(path)} />
               )}
-              {authenticated && workView && !issueDetail && route.view !== "settings" && (
+              {authenticated && workView && route.view !== "settings" && (
                 <Link
-                  className="workspace-badge"
-                  title={workspace ?? "My settings"}
+                  className="work-settings"
+                  aria-label="My settings"
+                  title="My settings"
                   to={routePath({ view: "settings" })}
                 >
-                  <Settings size={15} aria-hidden="true" /> My settings
+                  <Settings size={14} aria-hidden="true" /> <span>My settings</span>
                 </Link>
               )}
               {authenticated && workView && (

@@ -672,7 +672,7 @@ export function CostsPage({ admin }: { admin: boolean }) {
                   : "Subscription usage is valued at the equivalent API price."}{" "}
                 {admin
                   ? "Totals include unused runner time."
-                  : "Only charges for your work are included."}
+                  : "Only work you started is included."}
               </p>
             </div>
           )}
