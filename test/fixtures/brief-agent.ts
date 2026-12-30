@@ -110,7 +110,7 @@ for await (const line of createInterface({ input: process.stdin })) {
           sessionId,
           update: {
             sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: JSON.stringify(findings) },
+            content: { type: "text", text: JSON.stringify({ findings }) },
           },
         },
       });

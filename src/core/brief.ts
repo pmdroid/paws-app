@@ -9,6 +9,11 @@ export type IssueBrief = {
   acceptanceCriteria: string | null;
 };
 
+export type AcceptanceSnapshot = {
+  scenarios: readonly { id: string; text: string }[];
+  hash: string;
+};
+
 export type WorkBrief = {
   issue: IssueBrief;
   epic: IssueBrief | null;

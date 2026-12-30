@@ -1,3 +1,4 @@
+import { indexSessions, refreshSessions } from "./session-search";
 import {
   codeHostAccountLink,
   createNetworkHost,
@@ -2684,6 +2685,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           installed: installedPlugins,
         }),
         readDescriptionConfig: readRepositoryConfig,
+        sessionClientId: async () => (workspace ? (await workspace.access).clientId() : ""),
         repositoryProfile: function* (q, itemId, role, profile, repository) {
           try {
             return yield* repositoryProfileSteps(q, placement, itemId, role, profile, repository);
@@ -3021,6 +3023,32 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: 3_600_000,
         now: Date.now(),
       });
+      const sessionSearch = (signal: AbortSignal) => ({
+        store,
+        signal,
+        readConfig: readRepositoryConfig,
+        log: journal,
+        secretsDir: paths.secretsDir,
+        env: envSource,
+        async download(runId: string, generation: number) {
+          const transcripts = (await runnerReady)?.transcripts;
+          if (!transcripts) throw new Error("Transcript storage is unavailable.");
+          return transcripts.download(runId, generation);
+        },
+      });
+      periodic.push(
+        {
+          queue: "session-search.index",
+          everyMs: 60_000,
+          run: (signal) => indexSessions(sessionSearch(signal)),
+        },
+        {
+          queue: "session-search.refresh",
+          everyMs: 86_400_000,
+          atStartup: true,
+          run: (signal) => refreshSessions(sessionSearch(signal)),
+        },
+      );
       created.jobs.register(RUNNER_TRANSCRIPT_ENCRYPT_JOB, (_job, context) =>
         encryptRunnerTranscripts({
           store,

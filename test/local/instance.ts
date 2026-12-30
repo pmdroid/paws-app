@@ -8,6 +8,7 @@ import { createCloseoutGate } from "../../src/closeout";
 import { useGitReader } from "../../src/closeout-spec";
 import type { AgentProfiles } from "../../src/config";
 import {
+  freezeAcceptance,
   JobLoop,
   OutboxDispatcher,
   listJobs,
@@ -89,7 +90,15 @@ items:
 const reviewInstruction = "LOCAL_REVIEW_SENTINEL: verify the complete issue acceptance criteria.";
 const issueBody = "ACCEPTANCE_SENTINEL: preserve archived rows when the team answers yes.";
 const token = "local-fake-token";
-async function scenario(name: string, reviewerText = "[]", agents: Partial<AgentProfiles> = {}) {
+const passedReview = JSON.stringify({
+  findings: [],
+  issueMatch: { hash: freezeAcceptance(null).hash, points: [], notAskedFor: [], notChecked: 0 },
+});
+async function scenario(
+  name: string,
+  reviewerText = passedReview,
+  agents: Partial<AgentProfiles> = {},
+) {
   const dir = join(evidenceRoot, name);
   const pawsRoot = join(dir, "paws");
   const bare = join(dir, "origin.git");
@@ -481,7 +490,7 @@ try {
       states: malformed.states,
       merges: malformed.merged.length,
     });
-    const codex = await scenario("codex", "[]", {
+    const codex = await scenario("codex", passedReview, {
       implementer: { agent: "codex", model: "test-codex-implementer" },
       reviewer: { agent: "codex", model: "test-codex-reviewer" },
     });
@@ -496,7 +505,7 @@ try {
           .map((launch) => launch.profile),
       },
     );
-    const incompatible = await scenario("same-model", "[]", {
+    const incompatible = await scenario("same-model", passedReview, {
       implementer: { agent: "codex", model: null },
     });
     observe(

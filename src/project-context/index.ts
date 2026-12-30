@@ -1,1 +1,1 @@
-export { sanitizedContextText } from "./sanitize";
+export { sanitizedContextText, redactSecretShapes } from "./sanitize";

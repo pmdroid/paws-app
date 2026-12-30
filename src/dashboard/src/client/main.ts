@@ -6,6 +6,8 @@ import { renderMarkup, themedMarkup } from "./theme";
 import { mountShell } from "./shell";
 
 import {
+  SESSION_VISIBILITY_PATH,
+  ACCEPTANCE_PATH,
   FINDING_ISSUE_PATH,
   FOLLOW_UP_DISMISS_PATH,
   FOLLOW_UP_START_PATH,
@@ -556,6 +558,30 @@ async function fileFindingIssue(
     };
   }
   paint();
+}
+
+async function saveWorkChoice(
+  button: HTMLButtonElement,
+  path: string,
+  body: object,
+): Promise<void> {
+  button.disabled = true;
+  try {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok && response.status !== 409)
+      throw new Error("Could not save. Check your access and try again.");
+    await reload();
+  } catch {
+    button.disabled = false;
+    const notice = document.createElement("span");
+    notice.setAttribute("role", "alert");
+    notice.textContent = "Could not save. Check your access and try again.";
+    button.after(notice);
+  }
 }
 
 async function decideFollowUp(button: HTMLButtonElement, start: boolean): Promise<void> {
@@ -1412,6 +1438,23 @@ function onClick(event: MouseEvent): void {
   }
   if (action === "issue-bulk-retry") {
     void bulkArchive.retry();
+    return;
+  }
+  if (action === "session-visibility") {
+    const button = target.closest<HTMLButtonElement>("button[data-hidden]");
+    if (button && !button.disabled)
+      void saveWorkChoice(button, SESSION_VISIBILITY_PATH, {
+        itemId: button.dataset.work,
+        hidden: button.dataset.hidden === "true",
+      });
+    return;
+  }
+  if (action === "acceptance") {
+    const button = target.closest<HTMLButtonElement>("button[data-decision]");
+    if (button && !button.disabled) {
+      const { work, review, point, decision } = button.dataset;
+      void saveWorkChoice(button, ACCEPTANCE_PATH, { itemId: work, review, point, decision });
+    }
     return;
   }
   if (action === "work-archive") {

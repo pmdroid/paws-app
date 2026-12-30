@@ -85,7 +85,7 @@ export async function githubSetupForm(request: Request): Promise<URLSearchParams
   if (type !== "multipart/form-data") return new URLSearchParams(body.toString());
   const invalid = () => new Response("Choose a non-empty .pem file up to 8 KB.", { status: 400 });
   try {
-    const entries = await new Response(body, {
+    const entries = await new Response(new Uint8Array(body), {
       headers: { "content-type": contentType },
     }).formData();
     const fields = new URLSearchParams();

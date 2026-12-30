@@ -433,13 +433,17 @@ export async function advanceMerge(
           ? await updateOnHost(store, item, caps, lane, facts)
           : await rebaseOnRunner(item, caps, lane, facts);
       if (rebased.rebased)
-        await store.run((q) =>
-          recordItemCandidateSteps(q, {
-            itemId: item.id,
-            sha: rebased.head,
-            branch: rebased.branch,
-            recordedAt: caps.now(),
-          }),
+        await store.transaction((q) =>
+          recordItemCandidateSteps(
+            q,
+            {
+              itemId: item.id,
+              sha: rebased.head,
+              branch: rebased.branch,
+              recordedAt: caps.now(),
+            },
+            { start: false },
+          ),
         );
 
       return rebased;
@@ -946,13 +950,17 @@ async function updateOnHost(
   journal(`item ${item.key} rebases without GitHub's update-branch: ${reason}`);
   if (moved !== null) {
     const sha = moved;
-    await store.run((q) =>
-      recordItemCandidateSteps(q, {
-        itemId: item.id,
-        sha,
-        branch: pull.branch,
-        recordedAt: caps.now(),
-      }),
+    await store.transaction((q) =>
+      recordItemCandidateSteps(
+        q,
+        {
+          itemId: item.id,
+          sha,
+          branch: pull.branch,
+          recordedAt: caps.now(),
+        },
+        { start: false },
+      ),
     );
   }
   return rebaseOnRunner(item, caps, lane, pull, moved ?? undefined);

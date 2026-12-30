@@ -487,6 +487,8 @@ function decodeItem(value: unknown): PolicyItem {
       independence: decodeIndependence(value.independence),
       failOn: expectSeverity(value.failOn),
     };
+    if (value.issueMatch === "inform" || value.issueMatch === "block" || value.issueMatch === "off")
+      item.issueMatch = value.issueMatch;
     if (value.scope !== undefined) item.scope = expectReviewScope(value.scope);
     if (value.parallel !== undefined) item.parallel = value.parallel === true;
     if (value.minChangedLines !== undefined)

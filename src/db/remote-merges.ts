@@ -1,3 +1,4 @@
+import { linkCommitSteps } from "./work-commit";
 import { and, eq, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
 import { JOB_KIND, hostAddress } from "../core";
 import { type Q, type Db, type Steps } from "./db";
@@ -134,7 +135,16 @@ export function* recordConfirmedRemoteMergeSteps(q: Q, input: ConfirmedRemoteMer
         mergeSha: input.mergeSha,
         confirmedAt: input.confirmedAt,
       })
-      .onConflictDoNothing({ target: remoteMergeFact.itemId }),
+      .onConflictDoUpdate({
+        target: remoteMergeFact.itemId,
+        set: { mergeSha: input.mergeSha },
+        setWhere: and(
+          isNull(remoteMergeFact.mergeSha),
+          eq(remoteMergeFact.repositoryOwner, input.repositoryOwner),
+          eq(remoteMergeFact.repositoryName, input.repositoryName),
+          eq(remoteMergeFact.pullNumber, input.pullNumber),
+        ),
+      }),
   );
   const saved = yield* getConfirmedRemoteMergeSteps(q, input.itemId);
   if (
@@ -142,9 +152,11 @@ export function* recordConfirmedRemoteMergeSteps(q: Q, input: ConfirmedRemoteMer
     saved.repositoryOwner !== input.repositoryOwner ||
     saved.repositoryName !== input.repositoryName ||
     saved.pullNumber !== input.pullNumber ||
-    saved.mergeSha !== input.mergeSha
+    (input.mergeSha !== null && saved.mergeSha !== input.mergeSha)
   )
     throw new Error("The confirmed remote merge conflicts with its saved task history.");
+  if (saved.mergeSha)
+    yield* linkCommitSteps(q, input.itemId, saved.mergeSha, "merged", saved.confirmedAt);
   const repository = `${saved.repositoryOwner}/${saved.repositoryName}`;
   const number = saved.pullNumber;
   const url = saved.pullUrl ?? hostAddress("change", { repository, number });

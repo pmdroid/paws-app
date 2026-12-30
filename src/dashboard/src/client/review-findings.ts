@@ -133,3 +133,38 @@ function fileIssue(finding: StatusReviewFinding, at: FindingAt): string {
       : "";
   return `<div class="row wrap review-file"><button type="button" class="btn sm" data-action="file-finding-issue" data-item="${esc(at.itemId)}" data-attempt="1" data-check="${esc(at.reviewId)}" data-location="${esc(finding.location)}" data-explanation="${esc(finding.explanation)}"${sending ? " disabled" : ""}>${sending ? "Saving…" : "Save as follow-up"}</button>${error}</div>`;
 }
+
+export function issueMatchSection(match: StatusVerdict["issueMatch"]): string {
+  if (!match) return "";
+  const points = match.points
+    .map((point) => {
+      const button = (decision: string, label: string) =>
+        `<button type="button" class="btn sm" data-action="acceptance" data-work="${esc(match.itemId)}" data-review="${esc(match.review)}" data-point="${esc(point.id)}" data-decision="${decision}">${label}</button>`;
+      const choice = point.choice;
+      const verdict = choice ? "settled" : point.verdict;
+      const label = {
+        met: "Met",
+        missing: "Missing",
+        settled: "Settled",
+        unclear: "Unclear",
+        not_checked: "Not checked",
+      }[verdict];
+      const detail = choice
+        ? `${choice.decision === "counts_as_met" ? "Counts as met" : "Not needed"} · ${choice.by} · ${new Date(choice.at).toLocaleString()}`
+        : point.proof || point.reason;
+      const actions = choice
+        ? button("undo", "Undo")
+        : verdict === "missing" || verdict === "unclear"
+          ? button("counts_as_met", "Counts as met") + button("not_needed", "Not needed")
+          : "";
+      return `<li class="review-finding"><div class="row wrap"><span class="pill ${verdict === "met" ? "ok" : verdict === "missing" ? "bad" : verdict === "unclear" ? "warn" : ""}">${label}</span><strong>${esc(point.text)}</strong></div>${detail ? `<p class="review-evidence">${esc(detail)}</p>` : ""}${actions ? `<div class="row wrap review-file">${actions}</div>` : ""}</li>`;
+    })
+    .join("");
+  const extra = match.notAskedFor
+    .map(
+      (entry) =>
+        `<li class="review-finding"><code>${esc(entry.location)}</code> · ${esc(entry.what)}</li>`,
+    )
+    .join("");
+  return `<section class="closeout-section review-findings" aria-label="Issue match"><h2>Issue match</h2>${points ? `<ul class="review-finding-list">${points}</ul>` : '<p class="dim">No acceptance points.</p>'}${extra ? `<h3>Not asked for</h3><ul class="review-finding-list">${extra}</ul>` : ""}</section>`;
+}

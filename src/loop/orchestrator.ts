@@ -254,6 +254,7 @@ import { journal, journalCaught } from "../journal";
 import type { HostTools } from "./host-tools";
 import { flushNotebook } from "./notebook-flush";
 import { notebookBrief, notebookToolsFor } from "./notebook-tools";
+import { sessionSearchToolsFor } from "./session-search-tools";
 import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
 import { joinHostTools, repositoryNote, repositoryTools } from "./repositories";
 import { pullRequestLabelTools } from "./pull-request-label-tool";
@@ -505,7 +506,7 @@ import {
   latestHumanTurnSteps,
   itemIdsWithKeySteps,
   itemParentTaskKeySteps,
-  listLinearTurnsForItemSteps,
+  listAppliedTurnsForItemSteps,
   restartLimitSteps,
   hasLiveJobSteps,
   hasOpenAgentCloseoutSteps,
@@ -570,6 +571,10 @@ import {
   workspaceKeyWaitLine,
   workspaceMemberSteps,
   lockWorkRelationsSteps,
+  acceptanceSnapshotSteps,
+  acceptanceJudgementSteps,
+  latestMatchSteps,
+  freezeAcceptance,
   workStartSteps,
   landedItemBlockersSteps,
   afterCommit,
@@ -1082,6 +1087,7 @@ export type OrchestratorOptions = {
     named: readonly { agent: string; provider?: string }[],
   ) => Promise<string | null>;
   readDescriptionConfig?: RepositoryConfigReader;
+  sessionClientId?: () => Promise<string>;
   repositoryProfile?: (
     q: Q,
     itemId: string,
@@ -5572,6 +5578,7 @@ export class Orchestrator {
       checkoutExclusions,
       candidate,
       published: () => publishedEvidence(this.store, item.id),
+      acceptanceJudgement: () => this.store.run((q) => acceptanceJudgementSteps(q, item.id)),
       approvals: () =>
         this.store.run((q) => visualReviewApprovalsSteps(q, item.id, itemPathId(item))),
       ...(fromCi.length > 0 ? { fromCi } : {}),
@@ -5804,13 +5811,17 @@ export class Orchestrator {
                 : ["-C", worktree, "update-ref", ref, head, at],
             );
           if (ref !== "HEAD")
-            await this.store.run((q) =>
-              recordItemCandidateSteps(q, {
-                itemId: item.id,
-                sha: head,
-                branch: item.branchName,
-                recordedAt: this.now(),
-              }),
+            await this.store.transaction((q) =>
+              recordItemCandidateSteps(
+                q,
+                {
+                  itemId: item.id,
+                  sha: head,
+                  branch: item.branchName,
+                  recordedAt: this.now(),
+                },
+                { start: false },
+              ),
             );
           reason = "the checks run changed the commit";
         } else if (result.cancelled) reason = "the run was cancelled";
@@ -7887,6 +7898,7 @@ export class Orchestrator {
     await this.pullCloseoutEvidence(item);
     const publicUrl = this.options.evidence?.publicUrl ?? this.options.publicUrl ?? null;
     const open: OpenItems = {
+      match: await this.store.run((q) => latestMatchSteps(q, item.id)),
       findings: await openFindings(
         this.store,
         item,
@@ -8088,14 +8100,18 @@ export class Orchestrator {
     const current = await this.store.run((q) => this.publicationStateSteps(q, item.id));
     if (!current || current.state === "awaiting_input") return { kind: "obsolete" };
     const now = () => this.now();
-    await this.store.run(function* (q) {
+    await this.store.transaction(function* (q) {
       if (newPublication)
-        yield* recordItemCandidateSteps(q, {
-          itemId: item.id,
-          sha: published.head,
-          branch: item.branchName,
-          recordedAt: now(),
-        });
+        yield* recordItemCandidateSteps(
+          q,
+          {
+            itemId: item.id,
+            sha: published.head,
+            branch: item.branchName,
+            recordedAt: now(),
+          },
+          { start: false },
+        );
       yield* recordItemPullRequestSteps(q, {
         itemId: item.id,
         pullNumber: published.pull.number,
@@ -12122,6 +12138,9 @@ export class Orchestrator {
       agentRunner: this.remoteAgentForItem(item.id),
       ...(this.options.home ? { home: this.options.home } : {}),
       launch: this.launchAgent.bind(this),
+      acceptance:
+        (await this.store.run((q) => acceptanceSnapshotSteps(q, item.id))) ??
+        freezeAcceptance(null),
       brief: await this.workContext(item),
       ...(decisions.length > 0 ? { decisions } : {}),
     };
@@ -12573,6 +12592,16 @@ export class Orchestrator {
       repositories,
       working ? await notebookToolsFor(this.notebookInput(item, repository)) : undefined,
       working
+        ? await sessionSearchToolsFor({
+            store: this.store,
+            item,
+            repository,
+            file,
+            clientId: this.options.sessionClientId ?? (async () => ""),
+            secretsDir: this.options.secretsDir ?? join(this.options.pawsRoot, "secrets"),
+          })
+        : undefined,
+      working
         ? await splitToolsFor({
             store: this.store,
             item,
@@ -12827,13 +12856,17 @@ export class Orchestrator {
     await this.restoreCandidate(item, signal);
     const candidate = await ensureCandidateRef(placement);
     if (!(await this.store.run((q) => getItemCandidateSteps(q, item.id))))
-      await this.store.run((q) =>
-        recordItemCandidateSteps(q, {
-          itemId: item.id,
-          sha: candidate.head,
-          branch: item.branchName,
-          recordedAt: this.now(),
-        }),
+      await this.store.transaction((q) =>
+        recordItemCandidateSteps(
+          q,
+          {
+            itemId: item.id,
+            sha: candidate.head,
+            branch: item.branchName,
+            recordedAt: this.now(),
+          },
+          { start: true },
+        ),
       );
     return candidate.mirrorPath;
   }
@@ -12868,7 +12901,11 @@ export class Orchestrator {
     const now = this.now();
     await this.store.transaction(function* (q) {
       const { id: itemId, branchName: branch } = item;
-      yield* recordItemCandidateSteps(q, { itemId, sha: head, branch, recordedAt: now });
+      yield* recordItemCandidateSteps(
+        q,
+        { itemId, sha: head, branch, recordedAt: now },
+        { start: true },
+      );
       if (baseSha === undefined) return;
       const saved = (yield* getWorkItemSteps(q, itemId))?.checkpoint;
       const start = { phase: "running", wipCommit: head, baseSha } as const;
@@ -12961,13 +12998,17 @@ export class Orchestrator {
     if (!remote) await git(["-C", checkout, "reset", "--hard", tip]);
     else {
       await this.restoreCandidate(item, signal, tip);
-      await this.store.run((q) =>
-        recordItemCandidateSteps(q, {
-          itemId: item.id,
-          sha: tip,
-          branch: item.branchName,
-          recordedAt: this.now(),
-        }),
+      await this.store.transaction((q) =>
+        recordItemCandidateSteps(
+          q,
+          {
+            itemId: item.id,
+            sha: tip,
+            branch: item.branchName,
+            recordedAt: this.now(),
+          },
+          { start: false },
+        ),
       );
     }
     await this.recordAdoptedPatchIds(item, checkout, commits, signal);
@@ -13648,7 +13689,7 @@ export function* workContextValuesSteps(
   const projectOverview = memory
     ? [overview, PROJECT_MEMORY_NOTE].filter(Boolean).join("\n\n")
     : overview;
-  const userUpdates = (yield* listLinearTurnsForItemSteps(q, item.id)).map((turn) => turn.body);
+  const userUpdates = (yield* listAppliedTurnsForItemSteps(q, item.id)).map((turn) => turn.body);
   return {
     brief: item.brief,
     projectOverview,

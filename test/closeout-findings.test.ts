@@ -78,3 +78,30 @@ test("the re-ask format carries the severity scale and accepts an answer the com
   expect(commandValidator()(answer)).toBe(true);
   expect(parseFindings(JSON.stringify(answer))).toEqual({ ok: true, findings: answer.findings });
 });
+
+test("empty acceptance keeps unrequested changes and malformed matches leave findings valid", () => {
+  const acceptance = { hash: "a".repeat(64), scenarios: [] };
+  const issueMatch = {
+    hash: acceptance.hash,
+    points: [],
+    notChecked: 0,
+    notAskedFor: [{ location: "src/other.ts:1", what: "Added another menu" }],
+  };
+  const answer = { findings: [finding], issueMatch };
+  const validate = new Ajv2020({ strict: false }).compile(findingsJsonSchema(true));
+  expect(validate(answer)).toBe(true);
+  expect(parseFindings(JSON.stringify(answer), acceptance)).toEqual({ ok: true, ...answer });
+  for (const invalid of [
+    { ...issueMatch, notAskedFor: Array(6).fill(issueMatch.notAskedFor[0]) },
+    {
+      ...issueMatch,
+      points: [{ id: "scenario-1", verdict: "missing", reason: "Did not find it." }],
+    },
+    { ...issueMatch, hash: "b".repeat(64) },
+  ]) {
+    expect(parseFindings(JSON.stringify({ ...answer, issueMatch: invalid }), acceptance)).toEqual({
+      ok: true,
+      findings: [finding],
+    });
+  }
+});

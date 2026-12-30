@@ -1,6 +1,6 @@
 import { journalCaught } from "../journal";
 import { getRunSteps, getWorkItemSteps, itemVisibleWith } from "../../../db";
-import { fullAgentTranscript, readLocalAgentTranscript } from "../live/transcript";
+import { fullAgentTranscript, readLocalAgentTranscript } from "../../../runner-transcripts";
 import { dashboardOrigin } from "./request-origin";
 import type { StatusServerOptions } from "./handler";
 
