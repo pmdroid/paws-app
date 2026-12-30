@@ -389,6 +389,11 @@ export function questionEffects(
     if (item?.state === "awaiting_input")
       yield* applyWorkItemEventSteps(q, item.id, "pause", { now: input.now });
   }
+  function* askedFrom(q: Q, question: StoredQuestion) {
+    const events = yield* listWorkItemEventRowsSteps(q, question.itemId);
+    return events.find((event) => event.kind === "ask" && event.payloadDigest === question.id)
+      ?.fromState;
+  }
   function* outOfMemory(
     q: Q,
     question: StoredQuestion,
@@ -402,7 +407,7 @@ export function questionEffects(
     if (
       (question.reason === UNCHANGING_ERROR_REASON ||
         question.reason.startsWith(`${SAVED_WORK_REASON}:`)) &&
-      item?.state === "queued"
+      (yield* askedFrom(q, question)) === "queued"
     ) {
       yield* answerRunnerRepositorySteps(q, question, input.now, commandInstance(store), {
         ready: false,
@@ -475,12 +480,8 @@ export function questionEffects(
         return;
       }
       if (question.reason.startsWith(MISSING_MODEL_REASON)) {
-        const item = yield* getWorkItemSteps(q, question.itemId);
-        if (item?.state === "queued") return;
-        const asked = (yield* listWorkItemEventRowsSteps(q, question.itemId)).find(
-          (event) => event.kind === "ask" && event.payloadDigest === question.id,
-        );
-        if (asked?.fromState === "running" || asked?.fromState === "recovering")
+        const from = yield* askedFrom(q, question);
+        if (from === "queued" || from === "running" || from === "recovering")
           yield* resume(q, question);
         else yield* verifyAgainSteps(q, question, { now: input.now, key: "missing-model" });
         return;
