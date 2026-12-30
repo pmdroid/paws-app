@@ -138,6 +138,49 @@ test("the core wait checks run independently of the tracker, GitHub and local VM
   expect(workflows.proofs).toContain("standalone-dependencies");
 });
 
+test("wait decisions have focused checks and keep workflow fixtures out of core", () => {
+  const ids = ["F85", "F86", "F87", "F88", "F89"];
+  const focused = checksFor(ids, "core");
+  const workflows = checksFor(ids);
+  expect(focused.proofs).toEqual([]);
+  expect(workflows.proofs).toEqual([]);
+  for (const file of [
+    "src/db/wait-record.test.ts",
+    "src/db/drive-item.test.ts",
+    "src/liveness/sweep.test.ts",
+    "test/scheduler-parked-overflow.test.ts",
+    "test/mcp-work-writer.test.ts",
+    "src/loop/risk-approval.test.ts",
+    "src/liveness/verification.test.ts",
+    "src/merge/wait-clock.test.ts",
+  ]) {
+    expect(focused.tests).toContain(file);
+    expect(workflows.tests).toContain(file);
+  }
+  for (const file of [
+    "src/dashboard/src/client/session-section.test.ts",
+    "test/work-start.test.ts",
+    "test/loop.visual-review.test.ts",
+    "test/loop.reviewer-park.test.ts",
+    "test/merge-deadlines.test.ts",
+  ]) {
+    expect(focused.tests).not.toContain(file);
+    expect(workflows.tests).toContain(file);
+  }
+});
+
+test("the merge wait row tracks CI, queue and blocker work together", () => {
+  const directory = mkdtempSync(join(tmpdir(), "paws-wait-report-"));
+  try {
+    report(directory, [{ id: "F89", ...checksFor(["F89"]) }], "abc");
+    const md = readFileSync(join(directory, "matrix-results.md"), "utf8");
+    for (const issue of ["PAS-4357", "PAS-4358", "PAS-3651"])
+      expect(md).toContain(`[${issue}](https://linear.app/kyku/issue/${issue})`);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("core results require every selected suite and show the decision under test", () => {
   const directory = mkdtempSync(join(tmpdir(), "paws-core-report-"));
   try {

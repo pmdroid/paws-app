@@ -171,15 +171,23 @@ export function report(
           F82: "PAS-4287",
           F83: "PAS-3291",
           F84: "PAS-4283",
+          F85: "PAS-4286",
+          F86: "PAS-4320",
+          F87: "PAS-4301",
+          F88: "PAS-4339",
+          F89: "PAS-4357",
         } as Record<string, string>
       )[id] ?? "PAS-4765";
     const evidence =
       screenshots === "Pass"
         ? "[Diff](browser/diff.png) and [accepted branch](browser/accepted.png)"
         : screenshots;
+    const tracking = (id === "F89" ? [tracker, "PAS-4358", "PAS-3651"] : [tracker])
+      .map((issue) => `[${issue}](https://linear.app/kyku/issue/${issue})`)
+      .join(", ");
     const verified = date.slice(0, 10) + " " + revision;
     lines.push(
-      `| ${id} | ${automated} | ${scripted} | Not run | ${guestCheck} | ${evidence} | [${tracker}](https://linear.app/kyku/issue/${tracker}) | ${verified} |`,
+      `| ${id} | ${automated} | ${scripted} | Not run | ${guestCheck} | ${evidence} | ${tracking} | ${verified} |`,
     );
     return {
       id,
